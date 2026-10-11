@@ -150,6 +150,9 @@ if ($Action -eq 'checkpoint') {
     exit 0
 }
 if ($Action -eq 'protect') {
+    if (Test-Path -LiteralPath (Join-Path $Run 'outputs-retired.json')) {
+        throw 'Historical test outputs were intentionally retired. Keep before.json immutable; use a fresh run and reviewed current inputs for new protection checks.'
+    }
     $baseline = Get-Content -LiteralPath (Join-Path $Run 'before.json') -Raw | ConvertFrom-Json
     $changed = @()
     $violations = @()

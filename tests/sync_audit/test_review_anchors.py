@@ -79,7 +79,8 @@ class ReviewAnchorTests(unittest.TestCase):
             if "anchors" in names or selected:
                 selected.append(node)
         self.assertTrue(selected)
-        inputs = json.loads((PROJECT / "local/sync-audit-20261010-023900-291/inputs.json").read_text())
+        # The retained baseline binds unchanged native inputs; current source is rebound below.
+        inputs = json.loads((PROJECT / "local/sync-audit-20261009-000500/inputs.json").read_text())
         baseline = {r["path"]: r["sha256"] for r in inputs["files"]}
         baseline.update({str(p): review.digest(p) for p in (PROJECT / "src").glob("*.cs")})
         scope = dict(vars(review), project=PROJECT, baseline=baseline)

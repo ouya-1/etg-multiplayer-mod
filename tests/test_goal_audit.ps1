@@ -4,7 +4,9 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 . (Join-Path $PSScriptRoot 'GoalAudit.ps1')
 $project = Split-Path -Parent $PSScriptRoot
 $json = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'goal-audit.json') -Raw
-$goal = Get-Content -LiteralPath (Join-Path $project 'GOAL.md') -Raw
+$fixture = Join-Path $PSScriptRoot 'fixtures/legacy-goal-20261008'
+$goal = Get-Content -LiteralPath (Join-Path $fixture 'GOAL.md') -Raw
+$fixtureManifest = Get-Content -LiteralPath (Join-Path $fixture 'manifest.json') -Raw | ConvertFrom-Json
 $matches = [regex]::Matches($goal, '(?m)^- \[([ xX])\] \*\*((?:LOG\d{4}|SAFE|WORLD|VIS|NPC|PERF|NET|END|FINAL)-\d{2})')
 $ids = @($matches | ForEach-Object { $_.Groups[2].Value })
 $closed = @($matches | Where-Object { $_.Groups[1].Value -ne ' ' } | ForEach-Object { $_.Groups[2].Value })
@@ -17,7 +19,7 @@ $audit = Get-GoalAudit -Json $json -TaskIds $ids -ClosedTaskIds $closed
 Assert (($audit.tasks.id -join ',') -ceq ($ids -join ',')) 'All 83 rows retain ledger order'
 Assert (@($audit.tasks | Where-Object implementation -eq 'ACCEPTED').Count -eq $closed.Count) 'Closure alignment'
 $archiveName = 'GOAL_HISTORY_2026-10-06_before_priority_cleanup.md'
-$archivePath = Join-Path $project $archiveName
+$archivePath = Join-Path $fixture $archiveName
 Assert ((Get-FileHash -LiteralPath $archivePath).Hash -ceq '3FE4E9B4B9523339A3B9F93632B0994CE500FEDA9654C578559E59F3F23019E7') 'Original criteria archive preserved'
 $archivedIds = @([regex]::Matches([IO.File]::ReadAllText($archivePath),
     '(?m)^- \[([ xX])\] \*\*((?:LOG\d{4}|SAFE|WORLD|VIS|NPC|PERF|NET|END|FINAL)-\d{2})') |
@@ -29,7 +31,14 @@ foreach ($id in @('LOG1003-01','LOG1002-01','LOG1005-04')) {
     Assert ($id -cin $closed -and $row.nextCheck.StartsWith('No acceptance retest requested')) "User acceptance retained: $id"
 }
 foreach ($path in @($audit.tasks.evidence | Select-Object -Unique)) {
-    Assert (Test-Path -LiteralPath (Join-Path $project $path) -PathType Leaf) "Missing evidence: $path"
+    $evidenceRoot = if ($path.StartsWith('docs/')) { $fixture } else { $project }
+    $evidencePath = Join-Path $evidenceRoot $path
+    Assert (Test-Path -LiteralPath $evidencePath -PathType Leaf) "Missing evidence: $path"
+    if ($evidenceRoot -eq $fixture) {
+        $records = @($fixtureManifest.inputs | Where-Object path -CEQ $path)
+        Assert ($records.Count -eq 1 -and
+            (Get-FileHash -LiteralPath $evidencePath).Hash -ceq $records[0].sha256) "Frozen evidence identity: $path"
+    }
 }
 foreach ($mutation in @(
     @{name='missing task'; change={param($a) $a.tasks=@($a.tasks | Select-Object -Skip 1)}},

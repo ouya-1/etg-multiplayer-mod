@@ -305,8 +305,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
     }
+    $legacyGoal = Join-Path $PSScriptRoot 'fixtures/legacy-goal-20261008'
     foreach ($name in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) {
-        Copy-Item -LiteralPath (Join-Path $project $name) -Destination $inputs
+        Copy-Item -LiteralPath (Join-Path $legacyGoal $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
     }
     foreach ($relative in @('tests/ProbeNetworkFaults.ps1','tests/R1FaultEngine.cs','tools/R1UdpFaultProxy.cs')) {

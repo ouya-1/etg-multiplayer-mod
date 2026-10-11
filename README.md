@@ -12,11 +12,21 @@
 | 后续完整目标与接续规则 | [下一轮 Goal 提示词](docs/current/NEXT_GOAL.md) |
 | 提交、推送、Issue 和发布流程 | [Gitea 协作规则](docs/current/GITEA_WORKFLOW.md) |
 | 全部文档怎么找、哪些属于历史 | [文档导航](docs/README.md) |
-| 数周开发历史与分主题文档 | [历史进度目录](docs/history/INDEX.md) |
+| 数周开发历史与已退役文档 | [Git 历史入口](docs/history/INDEX.md) |
 | 本次整理、归档和上传的核验结果 | [迁移记录](docs/current/MIGRATION_REPORT.md) |
-| 原有测试入口与参数 | [测试脚本使用手册](docs/test-scripts-guide.md) |
+| 当前构建与测试边界 | [开发验证入口](docs/current/DEVELOPMENT.md) |
+| 清理结果与每轮测试清理规则 | [存储清理](docs/current/STORAGE_CLEANUP.md) |
 
 Gitea 私有仓库：<http://192.168.5.4:51873/admin/etg-multiplayer-mod>
+
+后续在 Orca 的 **`multiplayer_mod` 项目、现有 `main` 工作树**中开新 Codex 会话。
+路径就是本游戏目录下的 `multiplayer_mod`，不需要搬文件。
+旧 `Enter the Gungeon` 项目保留历史会话和游戏环境，不再作为新开发主入口。
+
+[V47 测试版与校验文件](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.9.6-p131-v47)
+已上传并下载回读核验。完整开发仍由
+[#4](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/4)追踪，
+管理迁移收尾记录在 [#16](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/16)。
 
 ## 项目边界
 
@@ -26,6 +36,8 @@ Gitea 私有仓库：<http://192.168.5.4:51873/admin/etg-multiplayer-mod>
   “真实异地四人连续通关”是不同证据，不能互相替代。
 - 旧清单的 59/59、旧 83 项中的 16 项接受、V47 的断言数与八组未关闭状态，
   不是同一个分母，不能换算为整个项目的完成率。
+- 当前开发只从 V47 或后续合法检查点继续。九月和十月初旧计划已经退役，
+  不再继承其待办；此前实现和已接受结论仍然有效。
 - 源码、工具、历史文档和轻量台账入 Git。游戏文件、存档、个人配置、密钥、
   SDK 私有文件和大型实跑/审计原始数据不入 Git；发行包通过 Release 管理。
 
@@ -55,5 +67,6 @@ New-Item -ItemType Directory -Path build -Force | Out-Null
 这里没有后台自动上传器。只有同步命令成功且远端提交号核对一致，才能记录为
 “已同步”。NAS 不可用时明确记录待推送提交，不得声称已上传。
 
-旧根目录进度文件已改成导航入口，`GOAL.md` 保留门禁依赖的 83 项历史清单；原始内容在
-[完整归档及哈希清单](docs/history/root-status/archive-manifest.json) 中保留。
+旧计划和重复进度文件已实际删除，原文通过 [Git 历史与恢复映射](docs/history/INDEX.md)
+查阅。仅 21 份仍被旧审核测试读取的文件保留为固定 fixture，不是当前任务。
+`local` 仅保留开发必需文件，已退役测试输出不保证原样恢复，也不另存整套压缩副本。

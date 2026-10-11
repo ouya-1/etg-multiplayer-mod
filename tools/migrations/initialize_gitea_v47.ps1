@@ -5,6 +5,9 @@ param([switch]$Publish)
 $ErrorActionPreference = 'Stop'
 if (-not $Publish) { throw '这是 V47 首次迁移脚本。确认范围后用 -Publish 执行，不用于日常同步。' }
 $project = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+if (Test-Path -LiteralPath (Join-Path $project 'docs/current/gitea-tracking-import.json')) {
+    throw 'V47 首次导入已经完成。旧计划已退役，禁止重跑导入；请修改现有 Issue。'
+}
 $api = Join-Path $project 'tools/gitea_api.ps1'
 $prefix = 'repos/admin/etg-multiplayer-mod'
 $web = 'http://192.168.5.4:51873/admin/etg-multiplayer-mod'

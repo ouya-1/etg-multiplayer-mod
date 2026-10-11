@@ -2,6 +2,7 @@ param([switch]$Mutations, [switch]$BossRushOnly)
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project=Split-Path -Parent $PSScriptRoot
+$legacyGoal=Join-Path $PSScriptRoot 'fixtures/legacy-goal-20261008'
 $out=Join-Path $project ('build/fullrun-coverage-test-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs=Join-Path $out 'inputs'
 $null=New-Item -ItemType Directory -Path $inputs
@@ -9,7 +10,7 @@ foreach ($file in @('analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.j
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $inputs
 }
 foreach ($name in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) {
-    Copy-Item -LiteralPath (Join-Path $project $name) -Destination $inputs
+    Copy-Item -LiteralPath (Join-Path $legacyGoal $name) -Destination $inputs
 }
 $hashes=@(Get-ChildItem -LiteralPath $inputs -File | ForEach-Object {
     [pscustomobject]@{path=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
@@ -489,7 +490,8 @@ if($Mutations) {
 $runner=[IO.File]::ReadAllText((Join-Path $inputs 'run_real_play_probe.ps1'))
 Assert ($runner.Contains("'analyze_fullrun_coverage.ps1'") -and
     $runner.Contains("foreach (`$name in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md'))") -and
-    $runner.Contains('Copy-Item -LiteralPath (Join-Path $project $name) -Destination $inputs')) 'runner freezes analyzer, ledger and detailed criteria'
+    $runner.Contains("`$legacyGoal = Join-Path `$PSScriptRoot 'fixtures/legacy-goal-20261008'") -and
+    $runner.Contains('Copy-Item -LiteralPath (Join-Path $legacyGoal $name) -Destination $inputs')) 'runner freezes analyzer, ledger and detailed criteria'
 Assert ($runner.Contains('& $coverage -Run $run') -and $runner.IndexOf('& $coverage -Run $run') -gt $runner.IndexOf('Invoke-ProbeRunSafetyFinalization')) 'coverage runs after safety finalization'
 Assert ($runner.Contains('fixtureHash=$fixtureHash') -and $runner.Contains('FULLRUN_COVERAGE_ANALYSIS_FAILED')) 'fixture identity and analysis errors integrated'
 [ordered]@{passed=$true;checks=$checks;mutations=$mutationCount;nativeUnityExecution=$false;syntheticRunReceipts=$true} |

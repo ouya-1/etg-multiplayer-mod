@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "status": "APPROVED",
+  "reviewedScope": "按用户 2026-10-12 授权：删除非 V1-V47 的 build 输出；local 仅留必要输入、脚本、当前记录、回退及活跃候选。不是无损归档。",
+  "metadataSources": [
+    "tools/sync_implementation_progress.json",
+    "local/sync-implementation-20261009-084000/matrix-v47.json"
+  ],
+  "buildFiles": [
+    "protocol115-build-20261008-182844-864/compile-inputs-before.json",
+    "fullrun-coverage-test-20261012-005254-572/result.json",
+    "fullrun-coverage-test-20261012-005254-572/source-manifest.json"
+  ],
+  "buildTrees": [
+    "companion-admission-20261009-121616-692",
+    "npc-transaction-result-coordinator119-20261009-112658-108",
+    "next-round/s3-baseline-postfix-20261009-113914-366",
+    "next-round/s3-baseline-postfix-20261009-114304-569",
+    "real-play-20261010-181258-096",
+    "real-play-20261010-190954-998",
+    "real-play-20261011-173120-509",
+    "real-play-20261011-180224-020"
+  ],
+  "localFiles": [
+    "sync-implementation-20261009-084000/before.json",
+    "sync-audit-20261009-000500/inputs.json",
+    "sync-audit-20261009-000500/mechanisms.json",
+    "sync-audit-20261009-000500/longitudinal.json",
+    "sync-audit-20261011-185540-814/inputs.json",
+    "sync-audit-20261011-185540-814/mechanisms.json",
+    "sync-audit-20261010-194527-218/inputs.json",
+    "sync-audit-20261010-194527-218/mechanisms.json",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerCurrency.cs",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerHostContinuation.cs",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerIncome.cs",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerProtocol.cs",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerReconnect.cs",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerRecoveryCommit.cs",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerRecoveryJournal.cs",
+    "sync-implementation-20261009-084000/shrine-identity-review-20261011-082743-166/full-source/EtgMultiplayerRecoveryState.cs"
+  ],
+  "localTrees": [
+    "gitea-migration-20261011",
+    "manual-dual-logs",
+    "manual-dual-save-backup-20260927",
+    "plugin-backups",
+    "sync-implementation-20261009-084000/before-src",
+    "sync-implementation-20261009-084000/pi-shot-next-20261011-190935-083"
+  ]
+}
