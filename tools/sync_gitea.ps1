@@ -11,7 +11,7 @@ param(
     [switch]$Check
 )
 $ErrorActionPreference = 'Stop'
-$python = Get-Command python -CommandType Application -ErrorAction Stop
+$python = Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $arguments = @((Join-Path $PSScriptRoot 'gitea_sync.py'))
 switch ($PSCmdlet.ParameterSetName) {
     'Commit' { $arguments += @('sync', '--message', $Message, '--paths') + $Paths }
