@@ -29,6 +29,7 @@ G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod
 现有构建脚本仍使用项目父目录定位游戏程序集。将来需要独立工作树时，
 先明确其合法游戏依赖和本地审计输入如何提供，不把游戏/SDK复制进 Git，也不盲目启动构建部署。
 当前可直接使用的入口是上述现有 `main`，接续提示词见 [NEXT_GOAL.md](NEXT_GOAL.md)。
+该提示词可在每个新会话重复使用，接续点由下面的实时查询确定，不绑定 V47 或某个候选。
 
 ## 每次开始
 
@@ -39,6 +40,33 @@ G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod
    本文编写时为 V47，但以后应继承更晚、证据成立的版本。
 4. 选择范围明确的 Issue 或子任务，写清前置状态和验收条件。
    已确认的历史根因、用户接受与失败边界继续保留。
+
+### 主动读取远端进度
+
+新会话不能只看本地文档或首次导入快照。先 fetch，再读取远端主分支文档：
+
+```powershell
+git status --short
+git fetch origin
+git show origin/main:docs/current/PROJECT_STATUS.md
+git show origin/main:docs/current/NEXT_GOAL.md
+```
+
+使用现有安全 API 助手，不向用户索要已经安全保存的凭据，也不输出凭据：
+
+```powershell
+.\tools\gitea_api.ps1 -ApiPath 'repos/admin/etg-multiplayer-mod/commits?limit=10&page=1'
+.\tools\gitea_api.ps1 -ApiPath 'repos/admin/etg-multiplayer-mod/issues?state=open&limit=50&page=1'
+.\tools\gitea_api.ps1 -ApiPath 'repos/admin/etg-multiplayer-mod/milestones?state=all&limit=50&page=1'
+.\tools\gitea_api.ps1 -ApiPath 'repos/admin/etg-multiplayer-mod/releases?limit=50&page=1'
+```
+
+列表逐页读取至末尾；对主目标及相关未完成任务，再读取
+`repos/admin/etg-multiplayer-mod/issues/实际编号/comments?limit=50&page=1` 的全部评论。
+Issue 正文与评论、最新状态文档和源绑定证据共同确定真实接续点，
+不能只看标题、最后更新时间或最后一次 Git 提交。
+已有本地未提交工作需保留并比较，不自动用远端覆盖。
+NAS 不可用时明确说明尚未读取最新进度，不能假装远端没有更新。
 
 ## 每次完成
 

@@ -9,7 +9,7 @@
 | 需要了解的内容 | 入口 |
 | --- | --- |
 | 整体进度、已有功能、证据强度和剩余风险 | [当前项目状态](docs/current/PROJECT_STATUS.md) |
-| 后续完整目标与接续规则 | [下一轮 Goal 提示词](docs/current/NEXT_GOAL.md) |
+| 每个新会话自动读取 Gitea 进度后接续 | [通用 Goal 提示词](docs/current/NEXT_GOAL.md) |
 | 提交、推送、Issue 和发布流程 | [Gitea 协作规则](docs/current/GITEA_WORKFLOW.md) |
 | 全部文档怎么找、哪些属于历史 | [文档导航](docs/README.md) |
 | 数周开发历史与已退役文档 | [Git 历史入口](docs/history/INDEX.md) |
