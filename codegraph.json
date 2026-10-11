@@ -1,0 +1,8 @@
+{
+  "exclude": [
+    "build/",
+    "save_backup/",
+    "**/bin/**",
+    "**/obj/**"
+  ]
+}

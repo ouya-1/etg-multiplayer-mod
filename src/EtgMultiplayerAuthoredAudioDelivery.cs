@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace EtgMultiplayer
+{
+    internal static class AuthoredAudioDeliveryWire
+    {
+        internal const byte Message = 0xBF, AckMessage = 0xC0;
+        internal const byte Open = 0, Event = 1, Ack = 2, Position = 3, End = 4;
+        internal const int HeaderSize = 32, EventHeaderSize = 80, StringLimit = 256;
+        private static readonly Encoding Text = new UnicodeEncoding(false, false, true);
+
+        internal struct Frame
+        {
+            internal byte Kind, Site;
+            internal ulong Stream, Sequence, CaptureSequence, OwnerLease, EmitterLease;
+            internal ushort OwnerId;
+            internal uint CreatedMs;
+            internal float X, Y, Z;
+            internal string Guid, Name;
+        }
+
+        internal static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        internal static bool IsDelivery(byte kind) { return kind == Event || kind == Position || kind == End; }
+        private static bool ValidText(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length > StringLimit || value.IndexOf('\0') >= 0) return false;
+            try { return Text.GetByteCount(value) == value.Length * 2; }
+            catch (EncoderFallbackException) { return false; }
+        }
+        internal static bool ValidEvent(Frame f)
+        {
+            return f.CaptureSequence != 0 && f.OwnerLease != 0 && f.EmitterLease != 0
+                && f.Site >= 1 && f.Site <= 4 && ValidText(f.Guid) && ValidText(f.Name)
+                && Finite(f.X) && Finite(f.Y) && Finite(f.Z);
+        }
+        internal static byte[] Encode(Frame f, byte revision)
+        {
+            if (f.Stream == 0 || f.Kind > End || f.Sequence == ulong.MaxValue
+                || (f.Kind == Open && f.Sequence != 0)
+                || (IsDelivery(f.Kind) && (f.Sequence == 0 || !ValidEvent(f)))) return null;
+            byte[] packet = new byte[IsDelivery(f.Kind) ? EventHeaderSize + (f.Guid.Length + f.Name.Length) * 2 : HeaderSize];
+            Put(packet, 0, BitConverter.GetBytes(WireProtocol.Magic));
+            packet[4] = f.Kind == Ack ? AckMessage : Message;
+            packet[7] = revision;
+            packet[8] = f.Kind;
+            Put(packet, 16, BitConverter.GetBytes(f.Stream));
+            Put(packet, 24, BitConverter.GetBytes(f.Sequence));
+            if (!IsDelivery(f.Kind)) return packet;
+            Put(packet, 32, BitConverter.GetBytes(f.CaptureSequence));
+            Put(packet, 40, BitConverter.GetBytes(f.OwnerLease));
+            Put(packet, 48, BitConverter.GetBytes(f.EmitterLease));
+            Put(packet, 56, BitConverter.GetBytes(f.OwnerId));
+            packet[58] = f.Site;
+            Put(packet, 60, BitConverter.GetBytes(f.CreatedMs));
+            Put(packet, 64, BitConverter.GetBytes((ushort)f.Guid.Length));
+            Put(packet, 66, BitConverter.GetBytes((ushort)f.Name.Length));
+            Put(packet, 68, BitConverter.GetBytes(f.X));
+            Put(packet, 72, BitConverter.GetBytes(f.Y));
+            Put(packet, 76, BitConverter.GetBytes(f.Z));
+            Put(packet, EventHeaderSize, Text.GetBytes(f.Guid));
+            Put(packet, EventHeaderSize + f.Guid.Length * 2, Text.GetBytes(f.Name));
+            return packet;
+        }
+        private static void Put(byte[] packet, int offset, byte[] value)
+        { Buffer.BlockCopy(value, 0, packet, offset, value.Length); }
+
+        internal static bool TryRead(byte[] packet, byte revision, out Frame f)
+        {
+            f = default(Frame);
+            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[7] != revision
+                || packet[5] != 0 || packet[6] != 0) return false;
+            for (int i = 9; i < 16; i++) if (packet[i] != 0) return false;
+            f.Kind = packet[8];
+            f.Stream = BitConverter.ToUInt64(packet, 16);
+            f.Sequence = BitConverter.ToUInt64(packet, 24);
+            if (f.Stream == 0 || f.Sequence == ulong.MaxValue || f.Kind > End
+                || packet[4] != (f.Kind == Ack ? AckMessage : Message)) return false;
+            if (!IsDelivery(f.Kind))
+                return packet.Length == HeaderSize && (f.Kind != Open || f.Sequence == 0);
+            if (f.Sequence == 0 || packet.Length < EventHeaderSize || packet[59] != 0) return false;
+            int guidLength = BitConverter.ToUInt16(packet, 64), nameLength = BitConverter.ToUInt16(packet, 66);
+            if (guidLength < 1 || nameLength < 1 || guidLength > StringLimit || nameLength > StringLimit
+                || packet.Length != EventHeaderSize + (guidLength + nameLength) * 2) return false;
+            f.CaptureSequence = BitConverter.ToUInt64(packet, 32);
+            f.OwnerLease = BitConverter.ToUInt64(packet, 40);
+            f.EmitterLease = BitConverter.ToUInt64(packet, 48);
+            f.OwnerId = BitConverter.ToUInt16(packet, 56);
+            f.Site = packet[58];
+            f.CreatedMs = BitConverter.ToUInt32(packet, 60);
+            f.X = BitConverter.ToSingle(packet, 68);
+            f.Y = BitConverter.ToSingle(packet, 72);
+            f.Z = BitConverter.ToSingle(packet, 76);
+            try
+            {
+                f.Guid = Text.GetString(packet, EventHeaderSize, guidLength * 2);
+                f.Name = Text.GetString(packet, EventHeaderSize + guidLength * 2, nameLength * 2);
+            }
+            catch (DecoderFallbackException) { return false; }
+            return ValidEvent(f);
+        }
+        internal static bool Validate(byte[] packet, byte revision)
+        { Frame f; return TryRead(packet, revision, out f); }
+        internal static bool Equal(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+    }
+
+    // ACKs certify bounded receiver storage, never Wwise execution.
+    internal sealed class AuthoredAudioDeliverySender
+    {
+        internal const int Capacity = 64;
+        internal const float RetrySeconds = 0.25f;
+        private sealed class Pending
+        {
+            internal byte[] Packet;
+            internal bool Attempted, Sent;
+            internal float LastAttempt;
+        }
+        private readonly SortedDictionary<ulong, Pending> pending = new SortedDictionary<ulong, Pending>();
+        private readonly Pending open;
+        private ulong nextSequence = 1;
+        private bool opened;
+        internal readonly ulong Stream;
+        internal readonly byte Revision;
+        public int Count { get { return pending.Count; } }
+        internal bool CanEnqueue
+        {
+            get
+            {
+                if (pending.Count >= Capacity || nextSequence == ulong.MaxValue) return false;
+                // Keep every possible retry inside the receiver's retired identity window.
+                foreach (ulong first in pending.Keys) return nextSequence - first < (ulong)Capacity;
+                return true;
+            }
+        }
+        internal ulong NextSequence { get { return nextSequence; } }
+
+        internal AuthoredAudioDeliverySender(ulong stream, byte revision)
+        {
+            if (stream == 0) throw new ArgumentOutOfRangeException("stream");
+            Stream = stream; Revision = revision;
+            open = new Pending { Packet = AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
+                Kind = AuthoredAudioDeliveryWire.Open, Stream = stream }, revision) };
+        }
+        internal bool Enqueue(byte[] packet)
+        {
+            AuthoredAudioDeliveryWire.Frame f;
+            if (!CanEnqueue || !AuthoredAudioDeliveryWire.TryRead(packet, Revision, out f)
+                || !AuthoredAudioDeliveryWire.IsDelivery(f.Kind) || f.Stream != Stream || f.Sequence != nextSequence) return false;
+            pending.Add(nextSequence++, new Pending { Packet = (byte[])packet.Clone() });
+            return true;
+        }
+        internal bool TrySend(float now, out ulong sequence, out byte[] packet)
+        {
+            sequence = 0; packet = null;
+            if (!AuthoredAudioDeliveryWire.Finite(now)) return false;
+            if (!opened)
+            {
+                if (!Due(open, now)) return false;
+                packet = (byte[])open.Packet.Clone();
+                return true;
+            }
+            foreach (KeyValuePair<ulong, Pending> pair in pending)
+                if (Due(pair.Value, now))
+                {
+                    sequence = pair.Key; packet = (byte[])pair.Value.Packet.Clone(); return true;
+                }
+            return false;
+        }
+        private static bool Due(Pending p, float now)
+        { return !p.Attempted || now < p.LastAttempt || now - p.LastAttempt >= RetrySeconds; }
+        internal void Sent(ulong sequence, float now, bool acceptedByTransport)
+        {
+            Pending p;
+            if (sequence == 0) { if (opened) return; p = open; }
+            else if (!pending.TryGetValue(sequence, out p)) return;
+            p.Attempted = true; p.LastAttempt = now;
+            p.Sent |= acceptedByTransport;
+        }
+        internal bool Acknowledge(ulong stream, ulong sequence)
+        {
+            if (stream != Stream) return false;
+            if (sequence == 0)
+            {
+                if (!open.Sent) return false;
+                opened = true; return true;
+            }
+            Pending p;
+            if (!opened || !pending.TryGetValue(sequence, out p) || !p.Sent) return false;
+            pending.Remove(sequence); return true;
+        }
+    }
+
+    internal sealed class AuthoredAudioDeliveryInbox
+    {
+        internal const int Capacity = 1024;
+        private readonly SortedDictionary<ulong, byte[]> packets = new SortedDictionary<ulong, byte[]>();
+        private readonly SortedDictionary<ulong, byte[]> retired = new SortedDictionary<ulong, byte[]>();
+        private ulong stream, nextSequence = 1;
+        public int Count { get { return packets.Count; } }
+        public int RetiredCount { get { return retired.Count; } }
+        internal ulong Stream { get { return stream; } }
+        public bool NeedsBaseline { get; private set; }
+        internal bool Receive(byte[] packet, byte revision, out byte[] ack)
+        {
+            ack = null;
+            AuthoredAudioDeliveryWire.Frame f;
+            if (!AuthoredAudioDeliveryWire.TryRead(packet, revision, out f) || f.Kind == AuthoredAudioDeliveryWire.Ack) return false;
+            if (f.Kind == AuthoredAudioDeliveryWire.Open)
+            {
+                if (f.Stream < stream) return false;
+                if (f.Stream != stream)
+                {
+                    packets.Clear(); retired.Clear(); stream = f.Stream; nextSequence = 1;
+                    NeedsBaseline = true;
+                }
+            }
+            else
+            {
+                if (f.Stream != stream) return false;
+                byte[] existing;
+                if (packets.TryGetValue(f.Sequence, out existing) || retired.TryGetValue(f.Sequence, out existing))
+                {
+                    if (!AuthoredAudioDeliveryWire.Equal(existing, packet)) { NeedsBaseline = true; return false; }
+                }
+                else
+                {
+                    if (f.Sequence != nextSequence || packets.Count >= Capacity) return false;
+                    packets.Add(f.Sequence, (byte[])packet.Clone()); nextSequence++;
+                }
+            }
+            ack = AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
+                Kind = AuthoredAudioDeliveryWire.Ack, Stream = stream, Sequence = f.Sequence }, revision);
+            return true;
+        }
+        internal bool TryPeek(out byte[] packet)
+        {
+            packet = null;
+            foreach (byte[] value in packets.Values) { packet = (byte[])value.Clone(); return true; }
+            return false;
+        }
+        internal bool Retire(ulong expectedStream, ulong sequence)
+        {
+            if (expectedStream != stream) return false;
+            ulong first = 0;
+            foreach (ulong key in packets.Keys) { first = key; break; }
+            if (first == 0 || first != sequence) return false;
+            retired.Add(first, packets[first]);
+            packets.Remove(first);
+            if (retired.Count > AuthoredAudioDeliverySender.Capacity)
+            {
+                ulong oldest = 0;
+                foreach (ulong key in retired.Keys) { oldest = key; break; }
+                retired.Remove(oldest);
+            }
+            return true;
+        }
+        internal void Clear()
+        {
+            packets.Clear(); retired.Clear(); stream = 0; nextSequence = 1; NeedsBaseline = true;
+        }
+    }
+}

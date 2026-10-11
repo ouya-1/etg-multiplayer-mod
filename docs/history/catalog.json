@@ -1,0 +1,2923 @@
+{
+  "schemaVersion": 1,
+  "generated": "2026-10-11T22:25:10.2559770+08:00",
+  "scope": "历史文本原件检索目录；不赋予当前验收状态",
+  "documents": [
+    {
+      "path": "联机代码审查与优化建议_2026-09-24.md",
+      "title": "挺进地牢联机 Mod：代码审查与体验优化建议",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-24",
+      "sha256": "CC718A2FDAC5097215DC9C8E8C06C982649E261D728733B92739B17BF61E048D",
+      "bytes": 32591,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "审查意见_给oh-my-pi_2026-09-25.md",
+      "title": "联机大厅改动审查意见（给 oh my pi，2026-09-25 01:30）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-25",
+      "sha256": "19F28E64215B18F9FF457A0382547473C4A97699F2BFF79CB29E23551893F20A",
+      "bytes": 5376,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "主机卡顿原因分析.md",
+      "title": "主机卡顿原因分析报告",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "86EDB57C15FDE815DC761648C9A0B1E9E3CD5E214748189F8D15A384A4FA2DAB",
+      "bytes": 4118,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/_p57.md",
+      "title": "_p57",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "487B0BFE7FB37CB1B1900F0EEB714299D5363E34F56392DCE39850EF92595A90",
+      "bytes": 2365,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/4p-sync-and-rulings-master-2026-09-19.md",
+      "title": "挺进地牢 4 人联机 — 同步与裁定总文档",
+      "group": "同步审计、候选与发布",
+      "namedDate": "2026-09-19",
+      "sha256": "0349C75B4A31531F5E0A21F78C4D5C7B12E83D16A45D7608E76F3364960CD3C3",
+      "bytes": 212920,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/比较条件与原生存储启动阻断_2026-10-02.md",
+      "title": "比较条件校验与原生存储启动阻断（2026-10-02）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "A568A9B8422690E22BCC9379CE308BA14DF4D5C11ACA13B973F59C6561D02976",
+      "bytes": 9749,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/踩踏机关门同步契约_2026-10-02.md",
+      "title": "踩踏机关门同步契约（部分接入，未实机验收）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "78434AA9E56665949A185938026CC21A1F35DEF765D384B5E7B4271F30800E44",
+      "bytes": 13006,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/参考资料辩证复核_2026-10-01.md",
+      "title": "参考资料辩证复核（2026-10-01）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-01",
+      "sha256": "699690E7EC9C91D2F42C81B7DCEBAAA5265891B01AD0238D66626D92832CEF43",
+      "bytes": 57568,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/参考资料与当前实现对照_2026-10-02.md",
+      "title": "参考资料与当前实现对照（2026-10-02）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "DD981813881B5589E9A60D86A1984341FDF6DA15D152F2F760D318CA4EC6D3D3",
+      "bytes": 6593,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/大厅停滞转储初审_2026-10-04.md",
+      "title": "大厅停滞转储初审",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "70CCC86AABCCE1A075BAE2842C83215FD46FD8D81CA9BA43D410A7B6D24D8488",
+      "bytes": 2129,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/发布说明_v0.9.6-p95.md",
+      "title": "v0.9.6 / 协议 95 测试包",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "FF71804F30E2FDDA7B4A0FAC3FE86E8295B2D1462F98A4EC52084CCFFEE3D1BD",
+      "bytes": 3122,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/翻桌方向与金币恢复批次_2026-10-03.md",
+      "title": "翻桌方向与金币恢复批次",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "7944F5F3EC6464C3A3CA68D2640A01C4FB5273BC1D78B83D0D737A40A9F8AC1D",
+      "bytes": 7992,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/复活快照对象归属_2026-10-02.md",
+      "title": "复活快照对象归属",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "4E6A935CE0FD1ECE7F059160328F2962757300A5A6746FD1703CC08E58499D74",
+      "bytes": 2612,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/副屏测试布局_2026-10-03.md",
+      "title": "副屏测试布局",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "E802315686721323643C0A445AE61AAC9CCF48C9AB7F943D456B409DA26835FE",
+      "bytes": 2226,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/隔离测试安全补强_2026-10-01.md",
+      "title": "隔离测试安全补强（2026-10-01）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-01",
+      "sha256": "C4A93B7F0ADE83EC6FD58AB02A75BE15B99881259397C57AFD99AD4A935D15C4",
+      "bytes": 7569,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/恢复会话与原生夹具证据_2026-10-03.md",
+      "title": "接续证据：事务批次与原生私有夹具",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "33DC7DAA12A262DFA5E2EA22DC88C88FA696164A8643D27864646F140EF9BDF6",
+      "bytes": 26671,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/机关门房间序号屏障_2026-10-02.md",
+      "title": "机关门房间序号屏障",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "25E9F89715FF458DE1B994BEA3DDB393EA5FECBAB81F0CCB0A3AF24C07DBF297",
+      "bytes": 4460,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/机关门客机接触采集复核_2026-10-02.md",
+      "title": "机关门客机接触采集复核（2026-10-02）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "238E870196AF443676360B09F375EFBB7A2A04A0F507F532033430F9D6936685",
+      "bytes": 9957,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/机关门扫掠夹具恢复_2026-10-03.md",
+      "title": "机关门扫掠夹具恢复",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "AAE743E02F5739A3029D94BDC2596353B3FDA306967A0A390761D75E4C6538F4",
+      "bytes": 8461,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/机关门有序撤销_2026-10-02.md",
+      "title": "机关门有序撤销",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "F7480B1E14D8C8B724B6FF3086628B19B691953534EE704B07E6753D81137087",
+      "bytes": 5271,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/接续验收清单_2026-10-01.md",
+      "title": "接续验收清单",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-01",
+      "sha256": "CF381C3B19923242DBE8C4F272CC8547E09AF7920504A81DA6317DEDA7BF4315",
+      "bytes": 82386,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/巨龙后滚动落点失败_2026-10-04.md",
+      "title": "巨龙后滚动落点失败",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "0DE34D7CC961316EFB39DAF8B7B7DE1E6D048C7320FF9683EADCE306AFD03F7E",
+      "bytes": 2492,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/联机参考资料外链核验_2026-09-30.md",
+      "title": "联机参考资料外链核验",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-30",
+      "sha256": "E9C5C7533CDBC3C4D8DC4937B4C357714C13816759BBEB54BACA2714CF396D10",
+      "bytes": 17131,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/联机手感优化评估_2026-09-30.md",
+      "title": "联机手感优化评估",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-30",
+      "sha256": "251DEE262A84A88E6048B44B77BC471252950F4CE56B51D402E5E1874E3EC75F",
+      "bytes": 11847,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/联机延迟证据分析_2026-09-30.md",
+      "title": "联机延迟证据分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-30",
+      "sha256": "56FE5F93327024CBB3ED7C40EE59F94344A446120A3FB0422F32DDAABBAA18ED",
+      "bytes": 6996,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/平台承载回归分析_2026-10-02_060513.md",
+      "title": "平台承载回归与体验边界",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "DF898F7942D0D18BA2D0E57EAA4D0DEA03D8F94FC16593FB3F3808126BA34578",
+      "bytes": 3584,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/平台支撑回归分析_2026-10-02_055259.md",
+      "title": "平台支撑回归与体验边界",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "3FF86E9C19A76FC3326A5CD92ADE8D3783E22D802FA9D8338373E2A007313234",
+      "bytes": 3914,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/破坏重放完成判定_2026-10-02.md",
+      "title": "破坏重放完成判定",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "A6CD4D9AE93208359C28F2D9A50F8D222E33D42EFAEA2B536AEBC8794A3AD61A",
+      "bytes": 2172,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/任务交接_2026-09-30_联机手感优化与四通道验收.md",
+      "title": "EtG Multiplayer 交接：联机手感优化与四通道验收",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-30",
+      "sha256": "1EFEA5D668DEF8CFF88DE59ABBD2CC4A9807C4799334E46B7546392EA5C24282",
+      "bytes": 24948,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/任务交接_2026-09-30_同PC480实测与游戏转发.md",
+      "title": "EtG Multiplayer 任务交接：同 PC 480 实测与真实游戏转发",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-30",
+      "sha256": "9C410D29114033658285E137B412E83F6AE24399D205E911A475D6D1AD8BD611",
+      "bytes": 27157,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/入房调用链与隔离阻断_2026-10-02.md",
+      "title": "入房调用链修复、冻结与隔离阻断（2026-10-02）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "C70D587425FDC6CA4FD0FDC18111119D1BF6802372104BD2B7E92C5088B1DDE3",
+      "bytes": 13838,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/生成调度真实对照_2026-09-30.md",
+      "title": "生成调度真实对照",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-30",
+      "sha256": "0D70B8D946F2FC854D5DB3BFA45A3D834A521EC7862534591AE51D54BC9F8AEB",
+      "bytes": 4431,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_004852.md",
+      "title": "实跑体验分析：2026-10-02 00:48",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "302401E529D4EDEACF1988C5895B5469258217C890E5F15B258893C54E980557",
+      "bytes": 4871,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_010839.md",
+      "title": "实跑体验分析：2026-10-02 01:08",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "2731E90A7F2FFFB72C85496200D3ACEF917BDCAF918C0130918344559C4B1D1C",
+      "bytes": 3931,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_011911_012053.md",
+      "title": "默认复现与单线程诊断体验分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "5352CB801062C0E540B8A616B42F93AE92F737D94B8FA5F77FA3154CDD130C8E",
+      "bytes": 4623,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_012614_015512.md",
+      "title": "强化采样、细分计时与整房间镜头",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "C708836277D5C60DF8534C1DCC867DC786AFEE38E8983E25736FE362839D312F",
+      "bytes": 8470,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_021556.md",
+      "title": "结算页登记优化后的双端体验",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "199AEE699A0C12CE4ED5EFCE196277830CD433DFCD7F52FAEB28D0CD69722FC4",
+      "bytes": 7056,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_022438.md",
+      "title": "五层战斗与结局入口失败分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "7BD48FC50005990C4F7C2801B7F776E5CFE5E12A3D322CB4F3142787AAE52570",
+      "bytes": 7953,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_025833_031316.md",
+      "title": "启动停滞与图形后端诊断",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "43A3AFFB636C9EEEA0C7A58DB9ADC5A7E2D8E1EA9E9A4B8A481C2437F67E6C6D",
+      "bytes": 7344,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_032655.md",
+      "title": "03:26 五层实跑体验与后续候选",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "9F7030314352C604A3DA901FE1D4AC53CBD6B3E503E06EED0A48DBD30E327749",
+      "bytes": 5076,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_035231.md",
+      "title": "035231 五层复测与 041052 隔离启动分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "7D68873383E6314A9B88E5E251416AEABBB84C87F5F1FBFF740FD0157CDB562D",
+      "bytes": 6368,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_042109.md",
+      "title": "042109 五层实跑体验与后续诊断",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "17606F8937B5380E599A4D2B16839C2C20B84CAA5283F2F4F36593F320DD8A02",
+      "bytes": 6073,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_044345.md",
+      "title": "044345 五层失败与 050213 隔离启动体验分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "B07F205FF427E7E71AE0271DF365C165E0E082F355153BCB0D1E5BCC3D086870",
+      "bytes": 8011,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_050939.md",
+      "title": "050939 五层复测与后续夹具检查",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "54694BFC13BA06BA88F29EC20D8F691CF40EA6C1B96FE79B10541DCF51791F12",
+      "bytes": 6183,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_053827.md",
+      "title": "053827 启动停滞体验分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "9C602F9A56765D20C5AD48FFFB1486D41058D21646DE64A62D9721A641A3C0B2",
+      "bytes": 4691,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_060536.md",
+      "title": "060536 五层实跑与体验分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "B5827DAD653068A53988053B977D32E5434972C7EF7A32C5B0754603EB0CE9F0",
+      "bytes": 6862,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_063117.md",
+      "title": "063117 实跑与接收分配回归",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "AB21BC80D4B567B2F45E8492F22DBDA90D797C1B4FCE78C0F96E8FCADFCB7696",
+      "bytes": 5737,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_063659.md",
+      "title": "063659 双端实跑体验分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "144B5725FBC545319728B7D89272F74C34EBA407965027E74AC35879FFAECCB3",
+      "bytes": 6680,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/实跑体验分析_2026-10-02_065753.md",
+      "title": "065753 实跑体验与终局搜索修正",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "1A789CFC602193BEDB1E52917433935606E5B4187178E016975F0FA959F24294",
+      "bytes": 6309,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/输入与远端呈现对照_2026-10-01.md",
+      "title": "输入与远端呈现对照",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-01",
+      "sha256": "7A03C0064F7378FBB3A0743E5FB8EBCE001ABF0008805B246F1919866AE5C3D0",
+      "bytes": 14554,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/吞枪机原生完成与复用保护_2026-10-03.md",
+      "title": "吞枪机原生完成与复用保护",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "2E1B36CEC6872D83AD18136A849D9982F4F64E698A24094B98EB06D03C28543A",
+      "bytes": 6961,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/外部截图终局诊断_2026-10-04.md",
+      "title": "外部截图终局诊断",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "2251E5018136A7E5AACB325079D3EFAFEDB1973908609E5F06DC38E0B0B96069",
+      "bytes": 2795,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/玩家弹幕时间变色证据_2026-10-02.md",
+      "title": "玩家弹幕时间变色证据",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "96126F3F20A1F1D599114D172A644B36A570C97AFB5DD6231D74C6771F008A03",
+      "bytes": 3215,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/玩家弹体渲染复用回归_2026-10-02.md",
+      "title": "玩家弹体渲染容器复用回归",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "81CC6DDBA323B7E4C14D89AF1D3A8210FED8063990E6445ECEC293EB508EBDCB",
+      "bytes": 2886,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/新会话接续_2026-10-03_1900.md",
+      "title": "新会话接续：完整多人 Mod",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "2E276648A2A9B84F57B010BB71DD8564879AA23EA5E734423FB42CABE83FC6A7",
+      "bytes": 16167,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/修正版远端展示ABBA_2026-10-01.md",
+      "title": "修正版远端展示 ABBA",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-01",
+      "sha256": "7A9D89EC2EEACF32A2DE47C4D2D74E009EE895CF2AC02EA6B7E7A694C1615146",
+      "bytes": 6107,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/音乐实机与终局失败_2026-10-04.md",
+      "title": "音乐实机与终局失败",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "C74DDDBE9DC83A7D4CBD12AF48A9F6F0BF710E166AF944946C9BBA524D4C136A",
+      "bytes": 3255,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/预警特效同步审计_2026-10-01.md",
+      "title": "攻击预警特效同步审计（2026-10-01）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-01",
+      "sha256": "65D4B9124B627098A95CB25E8313AC3C9ED77EA3B0B071A021C1C7EC5D3AF364",
+      "bytes": 6409,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/原生存储静态路径增量_2026-10-02.md",
+      "title": "原生存储静态路径增量（2026-10-02）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "29DA9C0E37FDD19F5F3FA8BC56D84B4F95B3C8DEDA242A2444D259AF491C02C8",
+      "bytes": 3697,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/原生存储元数据候选_2026-10-02.md",
+      "title": "原生存储元数据候选",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "793480578BD4C344568ED39B180A5A6E12DE4DCE68A825A3357BE1B664FA36C5",
+      "bytes": 2687,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/圆形浮台候选回归_2026-10-02.md",
+      "title": "圆形浮台候选回归",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "FB940F1F6769736269A288135A66CDA3AC45F816179A344B222D3C419EA66C56",
+      "bytes": 3729,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/真实反馈初审_2026-10-04.md",
+      "title": "2026-10-03 真实联机反馈初审",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "2C304BA0C9A050D0F5D3FB2B9317CB9C6215C459200196594AA407033DA93749",
+      "bytes": 14907,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/真实联机日志分析_20261002.md",
+      "title": "20261002 用户真实联机日志：七项问题与流畅度分析",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261002",
+      "sha256": "E0CF4D0AFC60D639A7CE62ABD3FD64ED47448437A24C3FE55697E003035B72A7",
+      "bytes": 22461,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/真实Steam联机第二轮排查_2026-09-29.md",
+      "title": "2026-09-29 真实 Steam 联机第二轮排查",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-29",
+      "sha256": "A1C26EB4FBE5E011276FC23458747EA6E2A9E4CF2A2BA6FD86F9E389B654D1B1",
+      "bytes": 19849,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/真实Steam联机日志分析与修复_2026-09-29.md",
+      "title": "2026-09-29 真实 Steam 联机日志分析与修复",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-29",
+      "sha256": "210714198D57ED87CEDD5D89CD303DFBE80F0F58EB3FF3CBAA698375FE6A51DD",
+      "bytes": 21669,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/正式存档树审计批次_2026-10-03.md",
+      "title": "正式存档树审计批次（2026-10-03）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "17D9FFA976F0BAA8468719AE5DD66C91C207E9CE6FC5EC4F1BAA34866C6A9843",
+      "bytes": 7418,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/终局第14区域复验_2026-10-04.md",
+      "title": "终局第14区域复验",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "78AD80ADCA3CF335AE56456B902C5C5C66D7FAC2F763CA8A500CC64E35F7C1F7",
+      "bytes": 5459,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/终局第16区域落点失败_2026-10-04.md",
+      "title": "终局第16区域落点失败",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "DCF45BB58F4E6D387890F7995ADF4AD3D76163BB35590EB99A020FAFF81DD418",
+      "bytes": 3093,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/终局碰撞观察与液体字段修正_2026-10-04.md",
+      "title": "终局碰撞观察与液体字段修正",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "00516AA0C2D5CCDB37C7E0E8ABB32CB0EC0247BD47A406331E8CCD2688B3AF2C",
+      "bytes": 10185,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/终局预滚延迟判定_2026-10-04.md",
+      "title": "终局预滚延迟判定",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-04",
+      "sha256": "3F86DE5D2FA56A1EC1FC6DC4676B7B339340B0261DA599A5F97A94245A4D9D6C",
+      "bytes": 3567,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/主屏切换与中止轮审计_2026-10-03.md",
+      "title": "主屏切换与中止轮审计",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "525B8B76AD01600BAB6B17531E2EFE42D419745CC768C5B0AB17971B62FB97B5",
+      "bytes": 3405,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/装备领取确切收据与重试边界_2026-10-03.md",
+      "title": "装备领取确切收据与重试边界",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "25CA5B5F4E6835D7A1A7E80FD54C1F54DB2F5B34C3FCE038816893CC1A2A5018",
+      "bytes": 6716,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/adversarial-review-2026-09-11.md",
+      "title": "四人联机 Mod 对抗式审查",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-11",
+      "sha256": "0DB4302640AF36715C67DD362C7AACC740E24434DB5C8B3447B0ED8E6A9DC22B",
+      "bytes": 56541,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/agent-execution-prompt-2026-09-19.md",
+      "title": "Agent 执行提示词 — 挺进地牢联机 Mod TODO 推进",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "F5444DDF7381C57B75F46FB6C539F6023E6106B35C0F554C8A91030D852E481C",
+      "bytes": 14394,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/agent-execution-prompt-2026-09-21.md",
+      "title": "Agent 执行提示词 — 挺进地牢联机 Mod 收尾推进（2026-09-21 版）",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-21",
+      "sha256": "21B47679D14EB8B90EEAB1D7AEE04E8813B3239F7A7AE0DD51478D01321CCD31",
+      "bytes": 13111,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/assembly-walk-20261007.md",
+      "title": "Assembly Walk And Incremental Candidate Review",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261007",
+      "sha256": "A0B6CA656DD1DF4C948FA4CFAA8106C0430AA7F2EDBECA6FD46B693509BAF951",
+      "bytes": 4362,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/bashellisk-death-20261007.md",
+      "title": "Bashellisk Death Presentation",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "964746B1E5E59B57DE6147ECB9373551C75F2F82603721E1CA62F467FB0567A8",
+      "bytes": 60716,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/batch-review-and-maintenance-20261004.md",
+      "title": "Batch review and build maintenance, 2026-10-04",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "A9E4F460B0270E40C4391C96DA8C972E6DCD007CEE303F64F27E737484E6D2BD",
+      "bytes": 4395,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/BOSS_INTRO_AUDIT_2026-09-26.md",
+      "title": "Boss 入场表现审查",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-26",
+      "sha256": "2086E07BC1A39BCA748263EBF183A75906E5E1BCBFDEA17E2D8AB39D49D41C12",
+      "bytes": 10658,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/boss-bar-membership-20261005.md",
+      "title": "Boss Bar Membership: Candidate Repair",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261005",
+      "sha256": "50F2CF45F6700AB56D423258DF2D2DB35E34490470AE5E34B297578A252EFC3D",
+      "bytes": 4673,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/boss-enemy-visual-parity-matrix-2026-09-23.md",
+      "title": "Boss / 小怪 四端视觉一致性矩阵（自动生成，读数全部来自实跑）",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-23",
+      "sha256": "F1525674D60E342D7F3A111598BC2262D0AF7C1B0999DB714FAFBA84BA504D09",
+      "bytes": 91308,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/boss-wall-replay-20261005.md",
+      "title": "Boss Wall Replay And Combined Live Batch",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261005",
+      "sha256": "9F60DDD30BC6181D027B978286753A9F74B1F3C21A41D61D65E69E2FD8E80F44",
+      "bytes": 3637,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/bossrush-batch-20261006.md",
+      "title": "Boss Rush candidate, 2026-10-06",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261006",
+      "sha256": "EEE840FEDC4A649A91557D4554EAA7CFA3C0D125451E5165AD5D4D24B09A2DED",
+      "bytes": 34244,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/bossrush-victory-input-20261007.md",
+      "title": "Boss Rush Victory Input Candidate",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "54450DDE59E010A7FE4462D1D2D3E24A3EA956AEA24D26CAB0351DB16B3A44A7",
+      "bytes": 1411,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/code-review-and-animation-sync-coverage-2026-09-19.md",
+      "title": "联机 Mod 代码复审 + 动画同步覆盖盘点（2026-09-19）",
+      "group": "同步审计、候选与发布",
+      "namedDate": "2026-09-19",
+      "sha256": "9F876008193B78D6BF1907A2BA09B04353E6AE23FADB8ACD6C2EBB516918D0F0",
+      "bytes": 20874,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/combined-live-20261005.md",
+      "title": "p102至p104 普通游玩批次证据",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "B2FA3CE6523B394AAADE34D01E79C9BFA6FFA8A6072C9608EC344EF3F464DA10",
+      "bytes": 59125,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/continue-after-r1-prompt-2026-09-13.md",
+      "title": "R1 交付后的继续开发提示词",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-13",
+      "sha256": "1370ECCB9527156309507E7EF15B8A1CE89E40E6F17BBA41A8668EFA8F357A19",
+      "bytes": 5327,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/crest-completion-replay-20261005.md",
+      "title": "Crest Door Completion Replay Candidate",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "3C316D049AB60262E2A2A4787EF2D439E8D85FC38F0D2ED4C51607A790AD9123",
+      "bytes": 5434,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/crest-confirmed-offering-20261005.md",
+      "title": "Confirmed Crest Instance Guard",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "27D97713144CA414C768C7C582DEE358F1AEF3F9E5DC0FCB663CBE20D7402324",
+      "bytes": 4222,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/crest-replay-inventory-20261005.md",
+      "title": "Deferred Crest Replay Inventory Guard",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "C5488A9A14D6B785A07A7F6D6230B0AA69E0A60B4B4F33C88A275289F5F0ED78",
+      "bytes": 4554,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/currency-enemy-goop-implementation-plan-2026-09-12.md",
+      "title": "联机 Mod 后续实现与补充审查方案：全队货币、敌人本体、地面粘液及同步可靠性",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-09-12",
+      "sha256": "7515F85513B6BF4A4087D59FF453F8549A53A233A5DD484A55194E7C7F37F08F",
+      "bytes": 107203,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/death-anim-and-charge-shot-gaps-2026-09-19.md",
+      "title": "两个已确认的联机表现缺口（2026-09-19）",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-19",
+      "sha256": "E15BED114AC19FE1366958B5E052786A0D6B7753C5D416D437EC5A959093EF90",
+      "bytes": 6382,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/door-state-preload-20261006.md",
+      "title": "Door State Preload And Replay",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261006",
+      "sha256": "F9EA2CF5A229B866471EDABC3FC2E0AD0907B09471510F25271E14D685078F69",
+      "bytes": 5715,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/DUNGEON_AUTHORITY_FIX_2026-09-27.md",
+      "title": "四人地图生成不同步修复记录",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-27",
+      "sha256": "EB1CA95757BC586572D107B979BE9D87796F5D9EB8826663AD9D403C412D9414",
+      "bytes": 10998,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/enemy-presence-20261005.md",
+      "title": "敌人原生存在状态与普通通关复测",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "2BCEC0C5327109D9D604B9B172E9A1A893F3145611D11E634E2AF7AE3D28AAE8",
+      "bytes": 4002,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/environment-replay-ordering-20261004.md",
+      "title": "环境回放顺序修复与证据边界",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261004",
+      "sha256": "37968D8619F6EE363A0305EE1EF2BE513C9D66A56A6E99DF24F2B1ABFC6C5905",
+      "bytes": 4234,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/etg-boss-detailed-catalog-2026-09-23.md",
+      "title": "Enter the Gungeon Boss 详细资料库",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-23",
+      "sha256": "7CD0B841A3A76765098C022E5D623557539B317EB8ADC01DF56D490C82F5CEFC",
+      "bytes": 45073,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/etg-boss-enemy-wiki-catalog-2026-09-23.md",
+      "title": "Enter the Gungeon Boss / 小怪资料库",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-23",
+      "sha256": "229B0D59EADC37396538C1907F1C559F8D899BD857DD5ED6677D1C64BCFBCA99",
+      "bytes": 21273,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.md",
+      "title": "挺进地牢联机 Mod — 执行 TODO 清单",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "9C3D402C0B91B7BA69A7965D2FD7D2E1AB156609C0C464FAEAE35290F9D0CC7C",
+      "bytes": 963331,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.pre-backfill-20260921.md",
+      "title": "挺进地牢联机 Mod — 执行 TODO 清单",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "A9580EEFF9599D49FBE42FD6652DF0335F43D173EEAD642CEEC224B3F76836BE",
+      "bytes": 611368,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.pre-dedup-20260922-015423.md",
+      "title": "挺进地牢联机 Mod — 执行 TODO 清单",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "898AC1B87629E8DAA138C08C6369E83D04E744C208F6B23F3A3389DCFA2A10B3",
+      "bytes": 785637,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.pre-merge4-015521.md",
+      "title": "挺进地牢联机 Mod — 执行 TODO 清单",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "D6B8032B54980B72540E1C59215D29EFF22B6DE0833C22C4B49E56F686069DA1",
+      "bytes": 765499,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.pre-reorg-015602.md",
+      "title": "挺进地牢联机 Mod — 执行 TODO 清单",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "EA4FA8E071295AACB0DF4D8DF145B321484C3BA5472D563DA5154D581222AFE1",
+      "bytes": 748579,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.RECOVERED.md",
+      "title": "挺进地牢联机 Mod — 执行 TODO 清单",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "C3E8A48D22C98A8D826A9262383CB7FC51ED894F570EF04305B96DCBC10160CA",
+      "bytes": 474524,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.RECOVERY-REPORT.md",
+      "title": "台账恢复报告 `execution-todo-2026-09-19.md`",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "818784B5C126AF38E3B7EA2EE622BB19051E62C8E07B2AF3B3247A14D95C2D1C",
+      "bytes": 17758,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-19.stub-20260921-0320.md",
+      "title": "execution-todo-2026-09-19.stub-20260921-0320",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "84E2D23C770717C9CC1C27BEFDF5F04386A6B58B4562EA48398794569365E7FF",
+      "bytes": 6895,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/execution-todo-2026-09-21.md",
+      "title": "execution-todo-2026-09-21",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-21",
+      "sha256": "47C598FF5336DCC9083D2BF900448D6D80D457CD1924AB381EEA4EC5A41AB7A0",
+      "bytes": 119946,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/explosive-enemy-research-20261004.md",
+      "title": "爆炸怪物同步调查（进行中）",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "2007FD1DF15804DEF96D2CA11FD0FA2294ADB5626B10A9632700E0259F22701A",
+      "bytes": 10338,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/feature-analysis-20260929/挺进地牢联机Mod功能与特色分析.md",
+      "title": "挺进地牢联机 Mod：功能与特色分析",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "",
+      "sha256": "CF491AF42D60A6E7360ADE55153815FB61988C436649184BB7DD06AD1406B6F4",
+      "bytes": 33055,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/feature-completion-2026-09-22.md",
+      "title": "挺进地牢四人联机 Mod — 已完成功能清单（截至 2026-09-22）",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-22",
+      "sha256": "84A0D1BF3627F701FCAD2C97B6C3A8B1FB0FA2AE5E121EEA01B9BA49EAF0FE93",
+      "bytes": 34310,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/fireplace-authority-20261005.md",
+      "title": "壁炉权威状态候选：2026-10-05",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261005",
+      "sha256": "CC4DD639B6EB42FB064D8CAAF9469F168D43725E63291A52A98F8470109E4443",
+      "bytes": 6121,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/floor-loading-closure-20261006.md",
+      "title": "Floor Loading Acceptance and Round 67",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261006",
+      "sha256": "E324E4CB1E01234634C254D1BB26031FB9B1C496712106F9E757E820AFFEF1FA",
+      "bytes": 6369,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/floor-transition-window-20261006.md",
+      "title": "Floor Transition Preload Window",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261006",
+      "sha256": "9A2DAA559D43E08FBA26461825696AD2C2CAD2AFCEB69C48C742B5DB3F2C6981",
+      "bytes": 13716,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/fullrun-coop-water-20261005.md",
+      "title": "普通FullRun协作与固定水桶测试",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261005",
+      "sha256": "B104D9B807E42F15F4B37E9C13FE9D86E022398869D2B3519690F05934C3EFFA",
+      "bytes": 61126,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/fullrun-coverage-report-20261005.md",
+      "title": "FullRun Coverage Report",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261005",
+      "sha256": "D4DED6542CDD7CB225205C039C46F036C20AC7A2F189B73F1852AF405A5E6DBE",
+      "bytes": 4816,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/Gallery命名与撞击特效主复核_2026-10-03.md",
+      "title": "Gallery 命名与撞击特效主复核",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "A3F9BCDA453036DA9325042E87A07F2F0AC1A204AD824B4B1A41735366203E7D",
+      "bytes": 7999,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/GOAL_PROGRESS_2026-09-25.md",
+      "title": "联机 Mod 目标与实时进度",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-25",
+      "sha256": "8F6B3A48ABB004BD6E28E51FDB85D32B41086E4A110CF9BE48EF305CA57BECE0",
+      "bytes": 81824,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-audit-20261006.md",
+      "title": "All-Task Review And Next Batch",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261006",
+      "sha256": "B6D1C230E462C0D6F193599DDB2211B3D64D51557BC01BFE370E830952340D97",
+      "bytes": 15271,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-boss-enemy-visual-parity-2026-09-22.md",
+      "title": "GOAL 提示词：四端「Boss / 小怪」表现一致性修复与全量测试（2026-09-22 交接）",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-22",
+      "sha256": "F332086E230F3E0F724B6CDE551068021165CF44FFEFC899B32211C5BDC78D0F",
+      "bytes": 22067,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-boss-enemy-visual-parity-2026-09-23.md",
+      "title": "goal-boss-enemy-visual-parity-2026-09-23",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-23",
+      "sha256": "2001B8262D37BF4C0B9170EE3BD03B7D7A5A1F23C9A148E88CBED472A33E6181",
+      "bytes": 53685,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-boss-enemy-visual-parity-v3-2026-09-23.md",
+      "title": "Enter the Gungeon 联机 Mod —— Boss/小怪四端视觉一致性 **v3**（判据口径 / 影子残项 / 场景稳定）",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-23",
+      "sha256": "A251E79DCCE8B5D0C555C479C6F484C0720B981DD883ABCD7A63F7EEAE01F48C",
+      "bytes": 48333,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-boss-enemy-visual-parity-v4-2026-09-24.md",
+      "title": "Enter the Gungeon 联机 Mod —— Boss/小怪四端视觉一致性 **v4**（判据运动感知 / 现场四个缺陷 / 收尾）",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-24",
+      "sha256": "BC25A23F9D940E0CE7A0255C81836777C256E60FED1862F89B1484B9154DB783",
+      "bytes": 47551,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-handoff-20261005.md",
+      "title": "新会话Goal提示词",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261005",
+      "sha256": "7D5E2DB9D190E80A7E5C4049A7A33773A5048B8C07645F808999D6EF3E25EA40",
+      "bytes": 3980,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-handoff-20261006-r79.md",
+      "title": "第79轮后跨会话接续",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261006",
+      "sha256": "50AEE0A66B118F898790E1B06CD0010F96A9CE6416C64B448CEEBA311859A7D9",
+      "bytes": 18121,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-handoff-20261006.md",
+      "title": "2026-10-06 新会话接续",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261006",
+      "sha256": "901FB218A50FB32BC78452895540F6233947A16D664C1A82DC9ABB72B9B3899F",
+      "bytes": 11448,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/goal-handoff-20261008-2240.md",
+      "title": "Goal Handoff: 2026-10-08 22:40",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261008",
+      "sha256": "77CAE5A6C3BF5E5BD1BB7066BD8F1F888A7CB92027845BEEEA442203713EFFA1",
+      "bytes": 10635,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/gull-corpse-shadow-20261007.md",
+      "title": "Gull Corpse Shadow Candidate",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "AD5FC539BB2FA2A9F341F0D5EF4ADD9B24E1A0464CD0CA05B4F7E6665752A06D",
+      "bytes": 2484,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/high-priest-darkness-20261007.md",
+      "title": "High Priest Darkness: Native Counterexample",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "A1620B69B9D1F461455E036E18ED84B855FBA42D7F4FE9B9464471FFFBEE36EF",
+      "bytes": 10223,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/HighPriest原生头部与子部件边界_2026-10-02.md",
+      "title": "High Priest 原生头部与子部件边界：OMP交付的主助手复核",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-10-02",
+      "sha256": "82DBE3180C71808C5A284A77D6C8827C132E411C8C4A5A00ED4CA03A159F8C85",
+      "bytes": 11242,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/GOAL_HISTORY_2026-10-02.md",
+      "title": "联机 Mod 接续 Goal",
+      "group": "根目录旧进度原件",
+      "namedDate": "2026-10-02",
+      "sha256": "2B4690560731C152ECAADF8ADBAB04531F5A0F6BAA2FD00518448E7BC3FB07AF",
+      "bytes": 92960,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/GOAL_HISTORY_2026-10-03_1900.md",
+      "title": "多人联机 Mod：目标与接续清单",
+      "group": "根目录旧进度原件",
+      "namedDate": "2026-10-03",
+      "sha256": "333D9BEFAC89A350FFBD8933D45973D15AE5E4DFA117EC009D27B2A53E9B108B",
+      "bytes": 79719,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/GOAL_HISTORY_2026-10-04_before_cleanup.md",
+      "title": "多人联机 Mod：目标与接续清单",
+      "group": "根目录旧进度原件",
+      "namedDate": "2026-10-04",
+      "sha256": "0CE0AB6AEE0CC165E81771FA6405DAE4EEAEA735BEB3318A1EFF5CD45040EDF7",
+      "bytes": 109683,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/GOAL_HISTORY_2026-10-05_before_handoff_cleanup.md",
+      "title": "多人联机 Mod：目标与接续清单",
+      "group": "根目录旧进度原件",
+      "namedDate": "2026-10-05",
+      "sha256": "4C1FB67E2DFE2B83C6D78AA9CB5A7248F91C98DA568321D0A1AD18B94E5754E2",
+      "bytes": 104840,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/GOAL_HISTORY_2026-10-06_before_priority_cleanup.md",
+      "title": "多人联机 Mod：目标与接续清单",
+      "group": "根目录旧进度原件",
+      "namedDate": "2026-10-06",
+      "sha256": "3FE4E9B4B9523339A3B9F93632B0994CE500FEDA9654C578559E59F3F23019E7",
+      "bytes": 124350,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/GOAL.md",
+      "title": "多人联机 Mod：目标与任务总账",
+      "group": "根目录旧进度原件",
+      "namedDate": "",
+      "sha256": "A8013FFBBF6182D71505DCD2521CE9EE3934DAFF8F11D5948CFC45B3304CDF9B",
+      "bytes": 43657,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/PROGRESS.md",
+      "title": "PROGRESS",
+      "group": "根目录旧进度原件",
+      "namedDate": "",
+      "sha256": "9DF99A7C02D4A3322D87E764A7CBB1E3D3853BE6AB383A1C5926BD6C0273BC17",
+      "bytes": 636396,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/PROJECT_STATUS.md",
+      "title": "PROJECT_STATUS",
+      "group": "根目录旧进度原件",
+      "namedDate": "",
+      "sha256": "F71BA8DB5AA2508FC980678CC3FAAFB5E5D8EC9FB56316DB4F01A8EA0B5B879A",
+      "bytes": 827615,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/history/root-status/README.md",
+      "title": "EtG Multiplayer Mod — 魔改工程文档",
+      "group": "根目录旧进度原件",
+      "namedDate": "",
+      "sha256": "CF869A47B4EE046876B57649FD2A3C65202BA4ACF2C325981E3A19B330AB97D6",
+      "bytes": 26638,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/host-explosion-capture-hook-review-20261004.md",
+      "title": "Host explosion VFX capture — hook design review (read-only, 2026-10-04)",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "D55874435BADD8E0B02F8C5F89E97B3CB456606F5D9C28ED7272BEF34A0411CC",
+      "bytes": 15603,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/host-stutter-sync-plan-v2.md",
+      "title": "主机卡顿与敌人、弹幕同步修复方案 v2",
+      "group": "性能、时钟与预算",
+      "namedDate": "",
+      "sha256": "EB1FEF02ACEFFB8A8CAC373B71B49A4B0CD2892D4D7BBE2DD56CF421B0EC1258",
+      "bytes": 31190,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/isaac-coop-lessons-20261008.md",
+      "title": "Isaac Co-op Lessons For The Current Mod",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "3DE07886E861AF56A9D028637C91A709020C19ACBA21611FFF01B04C25EB87DA",
+      "bytes": 4899,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/jammed-visual-retry-20261005.md",
+      "title": "Jammed外观恢复：候选修复",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261005",
+      "sha256": "56D7A7E342986870075DA916AFFB66B21A56DD4AE758377D0157745A3AFBA07F",
+      "bytes": 2361,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/kickable-authority-20261005.md",
+      "title": "水桶踢动权威候选：2026-10-05",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "1E1CA74039A090994363754CCE9BD143DD958592B4CF3A0755B871302ADE9A3C",
+      "bytes": 8472,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/lobby-v1/公开房间大厅设计.md",
+      "title": "Steam 公开房间大厅设计",
+      "group": "大厅、界面与宣传资料",
+      "namedDate": "",
+      "sha256": "DCD7390DEECC5DFF195BD25F113D46314D9E6CCCA0FBC04EE83CADE953921C36",
+      "bytes": 24503,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/lobby-v1/联机大厅功能设计.md",
+      "title": "挺进地牢多人 Mod：联机大厅功能设计",
+      "group": "大厅、界面与宣传资料",
+      "namedDate": "",
+      "sha256": "5620F9BD1C676D48C130EE2F9A803C81941B3A0401F1A71191C64D23D9501ADB",
+      "bytes": 57671,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/lobby-v1/review-tests/evidence/baseline-output.txt",
+      "title": "baseline-output",
+      "group": "大厅、界面与宣传资料",
+      "namedDate": "",
+      "sha256": "0B711DF46191ED22B34321B7AF38F219F6FCA050A7A6A556949594E34E402812",
+      "bytes": 7159,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/lobby-v1/review-tests/evidence/review-output.txt",
+      "title": "review-output",
+      "group": "大厅、界面与宣传资料",
+      "namedDate": "",
+      "sha256": "5D9C7679054AC35B63763075B5FFB815974022225DEEBCAB47D5B6E9D8D77775",
+      "bytes": 590,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/lobby-v1/Steam联机代码审查.md",
+      "title": "Steam 联机代码审查",
+      "group": "网络与 Steam",
+      "namedDate": "",
+      "sha256": "C17577DCF0A2DEDE3CAA7F8CD2AD85450F6B3D6C1898E5D8CF03A2E51AFE4228",
+      "bytes": 17069,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/mainline-route-scope-20261006.md",
+      "title": "Mainline Route Scope",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261006",
+      "sha256": "B8B4BFB04305A7E1C0B9A4C909E1E45128AF5C104F3953ACF845BFDF2F0F2BDA",
+      "bytes": 2121,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/modding-guide-reuse-20261008.md",
+      "title": "ETG Modding Guide Reuse Review",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "5F22362C1BFA95825E8CD23BFA6099F08E8E4F1CDFEC04EE6528A2E4B0B99653",
+      "bytes": 5033,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NAS_Steam480迁移记录_2026-10-02.md",
+      "title": "NAS Steam 480 端点迁移记录（2026-10-02）",
+      "group": "网络与 Steam",
+      "namedDate": "2026-10-02",
+      "sha256": "DE5A0A33BC8CBDF0B40B4DFB3FDD22B91713EFF82FFC2BD516F0CCF24504A0B6",
+      "bytes": 9696,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/native-batch-20261006.md",
+      "title": "10-06全量清单后的普通路线批次",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261006",
+      "sha256": "E07E73D72E4C95748A1D6DA4037A3681D90402E661D85DB6D4B53D3E74719619",
+      "bytes": 17046,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/native-generation-trace-20261005.md",
+      "title": "原生换层阶段诊断",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "02586A2546DF00E86F7817E65AA79E89D3A4075CFFFCDEDE788860BF1CB2B76B",
+      "bytes": 7059,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/next-round-implementation-plan-2026-09-13.md",
+      "title": "四人联机 Mod 下一轮增量开发实施计划",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-13",
+      "sha256": "6BD8A1037C4BC0555EFB3DEE1C37372E1A5144986C1DEA353AC2BD71662CF8F2",
+      "bytes": 659859,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/nonhost-lag-consolidated-2026-09-19.md",
+      "title": "非主机越打越卡：合并根因分析 + 证据复核 + 修复方案（2026-09-19）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-19",
+      "sha256": "45C5D00ACB182609F4AAD556CBE943468618D1B4BF199FEF9235657BF2C2AA66",
+      "bytes": 16103,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/nonhost-lag-raw-archive-2026-09-19.md",
+      "title": "非主机卡顿 —— 真实联机日志归档（V-1）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-19",
+      "sha256": "5D8FD1CE483158F9A435C6889E932E931928AB816EEDEF6DE257250B381AABF8",
+      "bytes": 9871,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/nonhost-progressive-lag-analysis-2026-09-19.md",
+      "title": "非主机随战斗加深越来越卡 — 真实联机日志分析（2026-09-19）",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-19",
+      "sha256": "76254202DD1F00468D99F7782B1130C6DED92DDF29E38A6A605793039BA7EBA4",
+      "bytes": 3123,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/normal-fullrun-abbey-20261005.md",
+      "title": "Ordinary Abbey Route: Offline Verification",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261005",
+      "sha256": "E441064D6A175A4890E3B7EFE110144D06ADAA5E289B8FA1A9F199EB36A3F86A",
+      "bytes": 15312,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/normal-fullrun-boss-egress-20261004.md",
+      "title": "Normal Full-Run Boss Egress",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261004",
+      "sha256": "D0BEED097894A7AD2EA03A158FA3AB48571BD77FE8779DA36EAB8A49833C7C8B",
+      "bytes": 4865,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/normal-fullrun-fireplace-20261005.md",
+      "title": "普通 FullRun 壁炉支线",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261005",
+      "sha256": "C2B7953332FB01B8923AAEEEF77D0CEE38C0ED9C3116AF24674C7E20943AAD7A",
+      "bytes": 84120,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/normal-fullrun-pedestals-20261005.md",
+      "title": "Ordinary FullRun Item Pedestals",
+      "group": "NPC、奖励与事务",
+      "namedDate": "20261005",
+      "sha256": "42330FF887D5A994777965A9E8DCA053FBF2D2F5EAA768720D575870E27EFA40",
+      "bytes": 16009,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC_TARGET_AUDIT_2026-10-06.md",
+      "title": "NPC/LOG 目标专项审计（NPC-01..04、LOG1002-05..07）",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-06",
+      "sha256": "9F9B081A59586BB308582CF99B1E51DD509F491393D8136A1F1A3FF4EE450B75",
+      "bytes": 9495,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC-05_to_08_audit_2026-10-06.md",
+      "title": "NPC-05..NPC-08 Audit (2026-10-06)",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-06",
+      "sha256": "C81BD066D081819F2708E5D03DE7D33695B6B21D633A73511E80D4CD205E3252",
+      "bytes": 12982,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC-09_rescue_breach_meta_trace_2026-10-06.md",
+      "title": "NPC-09 Trace Report — 救援、Breach 服务与个人元进度",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-06",
+      "sha256": "96CA790D300AF0BEE656A1897ACAC8AC003B0BF1EFB60DC2CD37824474D1F037",
+      "bytes": 13113,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC-09-13-audit-report-2026-10-06.md",
+      "title": "GOAL.md NPC-09…NPC-13 审计报告",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-06",
+      "sha256": "259BD4DAFEA8F90CC63C8F4FB295BA0109E83F327B3DDEE7FCC99C94C22DF19D",
+      "bytes": 15201,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC-11_本地商店购买与恢复追踪_2026-10-06.md",
+      "title": "NPC-11 追踪报告：本地商店购买、钥匙支付与恢复一致性",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-06",
+      "sha256": "E8580CF326C9E65B842BFFC3F40ACEDEFBB9ADCE78B4F2F5CD13CB63829B4D5D",
+      "bytes": 15545,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC-12-save-button-trace-2026-10-06.md",
+      "title": "NPC-12 — Save Button 中途保存/离开/继续：实现追踪",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-06",
+      "sha256": "297004380FD35F9D16618A47751F4CB2363B2580D29BE409134F491A1AA62A3F",
+      "bytes": 17218,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC对话进入与回调归属保护_2026-10-03.md",
+      "title": "NPC对话进入与回调归属保护",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "7B66CD8122EC970C25A311D92299BE02D7EE6E8B399B8E646632A5EFE8AAC588",
+      "bytes": 7705,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC贡献持久证据与协程绑定_2026-10-03.md",
+      "title": "NPC贡献持久证据与协程绑定",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "59F80310B78E549ECEB7DED9F2B5BCF6D255D348B5B35264D1256A5D74BAE5CA",
+      "bytes": 7092,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC贡献检查点与续局恢复_2026-10-03.md",
+      "title": "NPC贡献检查点与续局恢复",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "9DA3819E870C44EDB4DAD2BFB4413DE01E193444B92309EFF9760E8EFAFD0663",
+      "bytes": 6359,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC换层前置保护与奖励调用点复核_2026-10-03.md",
+      "title": "NPC换层前置保护与奖励调用点复核",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "FAD200FA2122E6EB3ABA94ABBA4A04B637165D1EFA6A4AB2D95EAE4B5FCF767A",
+      "bytes": 8633,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC奖励来源调用点实现与复核_2026-10-03.md",
+      "title": "NPC 奖励来源调用点实现与复核",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "B5843CD4F5B24FAC300FD6B64E2AAD5343628F65D8F780DF44BB34D963220B65",
+      "bytes": 7732,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC交互首批实现与离线验证_2026-10-03.md",
+      "title": "NPC交互首批实现与离线验证",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "A35515BE59D002011096188A9538963A34979F57CE204A89FE82181E8F702D5C",
+      "bytes": 7674,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC交枪调用方与原生分支保护_2026-10-03.md",
+      "title": "NPC交枪调用方与原生分支保护",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "58889DF249FBDFF19196BF5B13E5CF48B7CDDE5E9372E891DD0DFD3DF72A6785",
+      "bytes": 7941,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC交枪实例保护与恢复边界_2026-10-03.md",
+      "title": "NPC交枪实例保护与恢复边界",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "A6516CB001D0445E4B896BC81994818EB017BCA1CA7E3E6CD58C4D72DC889745",
+      "bytes": 6859,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC联机缺口与Wiki主复核_2026-10-03.md",
+      "title": "NPC 联机缺口与 Wiki 主复核",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "C0B99A3B4F779B4BC856CBE0F6D70520B98A3E6ABEED2CA97953E2B3293F3A2B",
+      "bytes": 12854,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC选项归属与回调提交保护_2026-10-03.md",
+      "title": "NPC选项归属与回调提交保护",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "EF6CC5E0AC83A8D4246B070F6BCDDCF29510E3DF3161AFD1A5AC625AFD707A01",
+      "bytes": 7152,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC原生对话输入与HUD锁归属_2026-10-03.md",
+      "title": "NPC原生对话输入与HUD锁归属",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "5066493F848F60BD4CC575A2F1951F2685C9268AE0BD4EC86C536F99808C7EE8",
+      "bytes": 7225,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC原生奖励返回收据与恢复状态_2026-10-03.md",
+      "title": "NPC原生奖励返回收据与恢复状态",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "5E24A945D51BCEDC98167E3864FFF3327ADF6EDA0407F8A18CAF6F92A705C2EE",
+      "bytes": 6456,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC主机层内证据日志_2026-10-03.md",
+      "title": "NPC主机层内证据日志",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "DDF3C54FAFDA40FB0AFACC89A27E69860FFAB3091421021D22A332A510D1C508",
+      "bytes": 5704,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/NPC主机原生奖励登记与客机暂存_2026-10-03.md",
+      "title": "NPC主机原生奖励登记与客机暂存",
+      "group": "NPC、奖励与事务",
+      "namedDate": "2026-10-03",
+      "sha256": "AF493126C8A547DAF0FFBE0F24FA159A1B0067498849D9FA770D0229785D62DE",
+      "bytes": 7303,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/OMP五项调查主审_2026-10-03.md",
+      "title": "五项 OMP 调查主审",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-03",
+      "sha256": "CF5B08AB2FA11440E17C1CBE13D3BD7E52DD36CE6962E6DA2A482C97FD90B277",
+      "bytes": 10526,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/pedestal-authority-20261005.md",
+      "title": "Item Pedestal：候选实现与验证边界",
+      "group": "NPC、奖励与事务",
+      "namedDate": "20261005",
+      "sha256": "1DADFBED55F9919C236103A223E3631612F829452E0A813CA5655DF9CF219F2B",
+      "bytes": 6613,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/pi-bashellisk-integration-review-20261008.md",
+      "title": "Pi Bashellisk Integration Review - 2026-10-08",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261008",
+      "sha256": "B3ED2DA246DDADBAE2D8694D47989670CD552B485D56F65259EE9152296189D5",
+      "bytes": 26234,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/pi-floor-loading-review-20261005.md",
+      "title": "客机加载调查：主代理复核",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261005",
+      "sha256": "962CBE2DADBD189756ECCD348C58686A65D819921B4A90F0D254EDDEEFE6DC32",
+      "bytes": 2613,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/pi-review-wave-20261008.md",
+      "title": "Pi Review Wave: 2026-10-08",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "EB62F0E1BAAD753980F1D963A775D32505796F59799F35918FC4B8D007D3BCD5",
+      "bytes": 11690,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/probe-clock-handoff-20261005.md",
+      "title": "普通时钟与测试时钟交接",
+      "group": "性能、时钟与预算",
+      "namedDate": "20261005",
+      "sha256": "BCCE6AEA1306735394EF6C7F558B18FB4D824616017A199D010D3B764023F8D9",
+      "bytes": 3104,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/profiler-sampling-validity-20261004.md",
+      "title": "Profiler Sampling Validity",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "25C613F82731773C84D773E36B1F5FC6D30B0BFFB69E8267E25AB3D1EFD87C65",
+      "bytes": 3983,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/progress-v4-2026-09-24.md",
+      "title": "v4 收尾进度记录（2026-09-24，实时更新）",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-24",
+      "sha256": "20310182CD92DA65082BF277582285B5025FD61909A8F6054A9A0D1BA89905A0",
+      "bytes": 10860,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/protocol115-candidate-review-20261008.md",
+      "title": "Protocol 115 Diagnostic Candidate Review",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261008",
+      "sha256": "15DC6E3614F61A56852C53E801C70D72A944C1E44603D44A7A1052A20FC463BE",
+      "bytes": 10254,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/protocol115-native-postrun-20261008.md",
+      "title": "Protocol 115 Native And Pi Follow-up",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261008",
+      "sha256": "43617C4D399EF03B67168D39ECA1475C7D85B6DD9EA7ECCDCDF4EF43358C8D34",
+      "bytes": 9777,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/protocol115-preflight-20261008.md",
+      "title": "Protocol 115 Preflight",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261008",
+      "sha256": "EC62594752357232365A02B96819E4C02E0502B9BE464BF83DF75A4E2F44568D",
+      "bytes": 5912,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r1-delivery-2026-09-13.md",
+      "title": "R1 测试基础交付记录",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-13",
+      "sha256": "D4B2E291C593719CF9D553EBA32FBD685B68E059CC9B2B31D185B736B129E1DD",
+      "bytes": 12857,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r1-runner-safety-2026-09-13.md",
+      "title": "R1 Runner 安全修正与当前证据",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-13",
+      "sha256": "4FBB1802A6A87477735CE175CDC55002097A4A6F4B18B74AD81217BA6E920F96",
+      "bytes": 7173,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r1-test-authoring.md",
+      "title": "R1 测试场地与用例编写规范",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "C0C40900E0FB4A02B95E2FE6F6924C24E35F3890240E88E164472FD7D6438F45",
+      "bytes": 41997,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r1-test-dungeon-design-2026-09-13.md",
+      "title": "R1 测试地图、用例与脚本设计（2026-09-13）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-13",
+      "sha256": "D6C398CBB92E7FCE2CF295B099A7BC06ED13FEF0F8CC76E7CA275D1014434362",
+      "bytes": 23320,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r13-steam-capability-2026-09-19.md",
+      "title": "R13.1 Steam API 能力表（2026-09-19 实测）",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-19",
+      "sha256": "614BA53A7D161830DDE15F19116915D00F2B385A1D40D2541C174E236025C288",
+      "bytes": 12305,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r2-closeout-2026-09-13.md",
+      "title": "R2 交付记录：Session 身份、双水位与可靠事务",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-13",
+      "sha256": "9952B86994A103670761F4F8A5BD00DD2D62892672988F2A82730AEE2F055E52",
+      "bytes": 14713,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r3-closeout-2026-09-14.md",
+      "title": "R3 交付记录：货币累计提交、双层水位、每端 ACK 与 Coin/escrow 恢复",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "CFDA1F33DD5B1A70B995634C2A5AE3F16402CF37BCA2095278625E6EA02EBD6A",
+      "bytes": 24374,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r4-delivery-2026-09-14.md",
+      "title": "R4 交付记录：Goop 权威地形（协议 20 / recovery 3）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "DCB38FB387337CD0612B71959F82E7602F9330C6E4CF55DFC6A6CD2E74ED7494",
+      "bytes": 9946,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-boss-retiring-2026-09-14.md",
+      "title": "R5 第七增量：Boss 死亡演出接入 RetiringVisualLedger（计划 8.5.4，R5-E02 Boss 分支）",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-14",
+      "sha256": "EA801E449C301461888772D0D0F4B1E891203AF91B111565C536DA57F6788321",
+      "bytes": 6871,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-dead-owner-2026-09-14.md",
+      "title": "R5 首增量：死 owner 迟到弹丸（R1 保留 FAIL T03-02 已修复）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "41A5CBB905A781F817D06DCA700A14C94E8833C403C8F6FC85D09D740EA26256",
+      "bytes": 6442,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-descriptor-pending-2026-09-14.md",
+      "title": "R5 第三增量：弹丸模板 descriptor 定向应答 + 有界 pending（计划 8.2.1/8.2.3/8.2.6）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "500ACCD6D50A9DE911CD7E04C4C36466B7B9E772BEC29079CB890A8C59783176",
+      "bytes": 8697,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-e03-ids-2026-09-14.md",
+      "title": "R5 第五增量：ushort 敌人 ID 空间耗尽的显式拒绝（计划 8.6 R5-E03 前半）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "809C6E98924123DBE003976FD0F95D139C7D90C4432DB1C5DA1FBF59303DC5C2",
+      "bytes": 7524,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-e03-soak-2026-09-14.md",
+      "title": "R5-E03 后半：600s 长时程重放 soak（stutter 场景）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "87B63A363CCF67395F90C0B5962D40EF9F3B6286EF3A528B5CA2690415F214B8",
+      "bytes": 4465,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-m02-udp-t04-tiers-2026-09-14.md",
+      "title": "R5 附增量：M02 真实 UDP 定向变体 + T04 分层验证 + T08 缺口定性（计划 8.6）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "6ACE81F688920255B8F68D4D28D727C0EF40CD05B5F752318ACB9DE98AE46D75",
+      "bytes": 5045,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-mesh-twoslot-2026-09-14.md",
+      "title": "R5 第二增量：Mesh 两个在途帧重排（计划 8.4）——定向反例先行 + 四端修复验证",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "5FA42B04AA74AA5673DE2C8F25AAF7610171346684332E984780567A6A22A8CF",
+      "bytes": 8096,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-negotiation-2026-09-14.md",
+      "title": "R5 第四增量：descriptorId 协商表 + capabilities/content manifest + 资源键与 owner 关联索引分离（计划 8.2.1/8.2.4/8.2.6 前半）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "D463543043943F720DA8657EAAC550AA70FC87ABCF788CCCC7A9FB03A92E920B",
+      "bytes": 14271,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-p02-capacity-2026-09-14.md",
+      "title": "R5-P02 实机容量压力（T03-02 `capacity-stress` 阶段）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "794717B6ED75CB2478C573D932F7E3A7F3F84BD23E663663EA5AB997E00D70FA",
+      "bytes": 7301,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r5-retiring-visual-2026-09-14.md",
+      "title": "R5 第六增量：RetiringVisual 生命周期与三个终态延迟指标（计划 8.5.3/8.5.4/8.6，R5-E01/E02）",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-14",
+      "sha256": "F43EB8DC39A90A32F2EBC1BBBF52B821FD67E240CF0A9B5FDE6746A6576F6CB9",
+      "bytes": 9463,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-create-quota-2026-09-14.md",
+      "title": "R6-B：每帧创建配额与有界 deferral（Materialization）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "9C8A068E9342770D89FFEA96CA92F024E494F4C2E2C222F113A880EA2A8D6D17",
+      "bytes": 8176,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p02-flood-2026-09-14.md",
+      "title": "R6-P02：B/D flood 下未受淹客户端的业务服务 + 空白通道结构空洞修复（协议 22 → 23）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "1982DE256BC0A4054C5D831F0BA0EA9F5A50757AAD02FF54C4B0A887D3AEF5C8",
+      "bytes": 11178,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p03-classes-2026-09-14.md",
+      "title": "R6-P03：control/bulk 工作类别（保留份额 + 有最低服务的 bulk）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "145A8F10A23B3C62F764BCC5B52DEBF4DFC795A480CB05306FB4DC9F218F2617",
+      "bytes": 8420,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p04-single-item-2026-09-14.md",
+      "title": "R6-P04：每类单项原生调用超预算——真实耗时留在帧数据里",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "FA21F543364E9CE190551693941D267FC193FEA920DB307A67A7365DB2500352",
+      "bytes": 5836,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p05-fault-trajectory-2026-09-14.md",
+      "title": "R6-P05 交付记录：相同 fault schedule 对比旧/新状态轨迹（2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "F70F435BFFAF0C104DC0AAF0A3FC81680037FB55E7F0259EFDEC94E01D71CF68",
+      "bytes": 13889,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p06-prewarm-cycles-2026-09-14.md",
+      "title": "R6-P06 交付记录：预热后循环生成/清理/恢复（2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "7F42542186D05074C974591009A448F4AD1DA5C3144E7375A5493A9FB6645BC5",
+      "bytes": 7579,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p07-weak-net-2026-09-14.md",
+      "title": "R6-P07 交付记录：80ms/150ms 原失败场景（当前候选上重新取证，2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "44AB338D52677DA68FA5FF165493CA790CDCCF8E5C7A8E10C4D30F672918AABE",
+      "bytes": 5482,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p08-mesh-window-2026-09-14.md",
+      "title": "R6-P08 交付记录：mesh 通道合并/背压（dirty 唯一化 + 每 tick 字节窗口，2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "226464AF2468E9BE0E7A965763C1D06509DF3F5968A9DF49D1FBE62F0F59A724",
+      "bytes": 6820,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p09-calibration-2026-09-14.md",
+      "title": "R6-P09：mesh 发送通道的计量与预算标定（2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "6DC323C1A3C5DD3C4AEDB555CE48CC8BC3723A5647E178BC5ABCF319FEC51EFD",
+      "bytes": 7822,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p10-stream-credit-2026-09-14.md",
+      "title": "R6-P10：per-(class,peer) 流信用与等待升级（2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "979CF704B13E6D45DF1C064ED332BC2FD7DAAED0FD204B26501F4C3DA3DF6796",
+      "bytes": 6003,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p11-bulk-window-2026-09-14.md",
+      "title": "R6-P11：Bulk baseline 的 4MiB 全局窗口与单 transfer 上限（2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "11017B0417BA06EA3A068E00C66198B905FE4BE22560979D1D7506EE86FF0CA3",
+      "bytes": 8322,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p12-baseline-assembly-2026-09-14.md",
+      "title": "R6-P12 交付记录：Goop baseline 组装与安装落地（2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "C3520000F808254F9D57ED27B08F85A0A73A422659ACD5C7413ECE7CC108B627",
+      "bytes": 7095,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p13-reverse-index-2026-09-14.md",
+      "title": "R6-P13 交付记录：反向索引替换热路径全表查找（2026-09-14）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "3AC7D234A731A727B72535DFAF41197BDF536C8425FB8127AB5C92CF822433B2",
+      "bytes": 5862,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-p14-environment-index-2026-09-14.md",
+      "title": "R6-P14 交付记录：环境索引查询缓存 + 对象移动的脏更新（2026-09-14）",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "2026-09-14",
+      "sha256": "4495080DA83C4F986CF1BBDE1A8BDC0A2AD627D39589110D16E47DFDBD0CDF32",
+      "bytes": 4943,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-weak-net-2026-09-14.md",
+      "title": "R6-C：弱网（80/150ms）客户端大帧验证",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-14",
+      "sha256": "8B66BD8B6CC4ACFE9D5B2484C35F649256190538DC3D96A4223BDFBAF66E3CE1",
+      "bytes": 5615,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r6-work-budget-2026-09-14.md",
+      "title": "R6-A：统一工作预算与正确度量（首个 R6 增量）",
+      "group": "性能、时钟与预算",
+      "namedDate": "2026-09-14",
+      "sha256": "0D041AED25EBB6585E2AA301CFDC03A6DA665ADBC6D0840BC333A9CB32F83B86",
+      "bytes": 8421,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r7-load-ladder-2026-09-15.md",
+      "title": "R7 负载阶梯与见证批次（2026-09-15）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-15",
+      "sha256": "315E47117D113BBBBDD5AFEEF006A514CD3561226CF80F9F79DA08DC6067536F",
+      "bytes": 4979,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r8-presentation-2026-09-15.md",
+      "title": "R8 玩家呈现批次（手持武器 / 描述符 / 相位）（2026-09-15）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-15",
+      "sha256": "6BF2D5F0442B62607C5CB19AC4677FA9A4F9677C15862219026156E02236A331",
+      "bytes": 382613,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r80-batch.md",
+      "title": "R80 Candidate Review",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "",
+      "sha256": "261F500049C06206B9293FAC86E3D12356C681CD078D54A2290E01E9838CA38A",
+      "bytes": 6734,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r80-gull-review.md",
+      "title": "R80 Gull Outro Review (2026-10-06)",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "E5948127B19252C003E31A38A12E02FDDBC369AE44F352C33E5F9CDDDE98E26A",
+      "bytes": 12383,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r80-meduzi-egress.md",
+      "title": "R80 Meduzi egress: unresolved cause, stronger observations",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "980E66BEB83896EC4EF10BFE032F2A0D297AD8489AD49C0168F5246071F87C5A",
+      "bytes": 3151,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r80-room-camera.md",
+      "title": "R80 Room Camera Evidence",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "",
+      "sha256": "B1302CB8532B63C9CF0FCA1B883CC3BCD8EA8FDD3FAF30A1348D5BFEA0602BB0",
+      "bytes": 3551,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r81-batch-20261007.md",
+      "title": "R81 candidate review",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261007",
+      "sha256": "94ECB4C5258F8FD61C84AFFD0F6774867266AE1BA9564B772F753ADD7A2C05FB",
+      "bytes": 6502,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r81-companion-admission.md",
+      "title": "R81 Companion Admission",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "023A9DA793B587DFE9CEA8DA5C082AD619E312DB4C83B27EEB3ED2D92EAB1BC0",
+      "bytes": 5221,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r81-native-corpse-capture.md",
+      "title": "R81 Native Corpse Capture",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "F6FD0A84B96EE383C6F76E8B624B1E9AF22A76F9F26164579CFE3F1C40AC7464",
+      "bytes": 3592,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r82-batch-20261007.md",
+      "title": "R82 identity and capture correction",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261007",
+      "sha256": "AC0CFD1FD8D676CD6E3D69705E44CA2F69860D03ECAAED6EAF44F4CAEAB54DFE",
+      "bytes": 4531,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r83-batch-20261007.md",
+      "title": "R83 native diagnostic run",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261007",
+      "sha256": "59B02914F3D91CAB6412BEE6A847C3098A3C2CB5A06077A6A06DB3C7D05C5D32",
+      "bytes": 5278,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r84-batch-20261007.md",
+      "title": "R84 Native Result",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261007",
+      "sha256": "7ECF3B8807AE0F966021903C0DD5E05D9E963F872D1038EC454B87A99679AE1F",
+      "bytes": 4878,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r84-candidate-review-20261007.md",
+      "title": "R84 Candidate Review",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261007",
+      "sha256": "4433798F89250C13F4B976A51FBF40930B1F9533530FA47AEDF1D96BB4223943",
+      "bytes": 3684,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r85-batch-20261007.md",
+      "title": "R85 Native Result",
+      "group": "原生流程、世界与故障回归",
+      "namedDate": "20261007",
+      "sha256": "ABD5AA136C7577F3B53A75A7CC60D00D52EC16ABB2F5836BDE7868F60F1A3169",
+      "bytes": 2827,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r85-candidate-review-20261007.md",
+      "title": "R85 Incremental Candidate Review",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261007",
+      "sha256": "61F3A7A01900340DEC589D1AA3E63634466DF81ADF6DB469DE4232A8D75133C4",
+      "bytes": 2813,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r86-candidate-review-20261007.md",
+      "title": "R86 Candidate Review",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261007",
+      "sha256": "B202A6B24EBD93D6A565BD46E940612B228158290D2B056219F721505F50B9DE",
+      "bytes": 2877,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-bashellisk-worker.md",
+      "title": "R87 Bashellisk Worker — Native Particle Death Effect Represented",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "4267C3870252068C01A47948D8D18DABB54F893A2D81581AE02FA39DB3EE1612",
+      "bytes": 15831,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-boss-parts-worker.md",
+      "title": "R87 Boss-Parts Worker Audit (shared body/children path)",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "BA4791015216392BF384172D0C2586972636970015DB621B226BB84689C5C298",
+      "bytes": 18503,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-boss-visual-batch-20261007.md",
+      "title": "R87 Boss Visual Repair Batch",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "27803DA2C3179666D6727C4BAA939937CF647E8A48DE31F981E888BA504D8873",
+      "bytes": 31610,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-candidate-review-20261007.md",
+      "title": "R87 Candidate Review",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261007",
+      "sha256": "E2B98C0094184CB17918E9AD0C7E90B53372C12CB8B6A13EDA5EA4136DE14723",
+      "bytes": 6776,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-cannonbalrog-visuals-20261007.md",
+      "title": "Cannonbalrog Visual Candidates",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "6DF96640358F6CD982CA08846456882D5052B67A5DD60CED821E1EDB7F56DD1A",
+      "bytes": 30989,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-client-stutter-20261007.md",
+      "title": "R87 Client Combat Stutter",
+      "group": "性能、时钟与预算",
+      "namedDate": "20261007",
+      "sha256": "8FB989BB35622160C72EB684231E1C11668180E2D8EC2457B1E4AB4EE0E6F20E",
+      "bytes": 12966,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-columns-receiver.md",
+      "title": "R87 — TankTreader BreakableColumn：接收端/延迟重放真实集成（receiver 记录）",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "F6AEF19D184E2CF495E094C596334A634E0470BDC92D81C23F9DB2F389BB6C5E",
+      "bytes": 13707,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-columns-worker.md",
+      "title": "R87 — TankTreader BreakableColumn 同步（worker 记录）",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "D94F224C3EDEE0BD41DBD59CFF43D5444D635F199DF51D6D5E06890DBB3FF490",
+      "bytes": 11546,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-dragun-implementation.md",
+      "title": "R87 Dragun intro hand-poof + eye effects — implementation (opcode 0xBB)",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "225A1C6FEEA4BC5D29F665E9FA40CC12C34728923FB8DBCA1942519635F1C61D",
+      "bytes": 11154,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-dragun-verification.md",
+      "title": "R87 Dragun — verification (NOT an implementation)",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "405C1680BC400BAF1409AB91913767AA2CE82A5F2766D99A089ABCBDA89CC836",
+      "bytes": 3879,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-meduzi-muzzle-20261007.md",
+      "title": "Meduzi Rotating-Shot Muzzle Candidate",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "3D4F6076213019BA02D62B5536CB8B1FF5170D629AC58FD5A79B5F1E4549042F",
+      "bytes": 3015,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-mimic-beam.md",
+      "title": "R87 — BossDoorMimic (Door Lord) laser-beam visual lane",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "12EE106A496620388CCFD2FCEC3E8AA1B4DFBC33C58240005BD5108D768F7E18",
+      "bytes": 32588,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-mine-flayer-trails-20261007.md",
+      "title": "Mine Flayer Trail Candidate",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "2140D249F8B1539C4CD7CE78CB2FD7DA41780A4A342FB5FF0AB7A23828021D8E",
+      "bytes": 33018,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-r86-final-capture-review.md",
+      "title": "R87 / R86 final capture review (compact, corrected)",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "E7E6BFD75CB576BB824BBDD5521A61CA1E0A10972792663ACC3A8EA9F8F722B0",
+      "bytes": 8386,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-r86-visual-qualification.md",
+      "title": "R87 / R86 Visual Evidence Qualification (round 3 — conservative, corrected)",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "6900436241388D5D3F853F5FDC5C4C097311B05784A5592C369674EE74295379",
+      "bytes": 25870,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r87-statue-combat-trails.md",
+      "title": "R87 Statue Combat Trails — BossStatueController Red Eye Trails (WORLD-point)",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "",
+      "sha256": "550F9F8CA06FE7AF51793C35C2E38E45D7A28A7637F7E857CEA6A20E74E789A4",
+      "bytes": 17637,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-beam-body-review-20261008.md",
+      "title": "R88 independent read-only review — beam & boss-body lanes",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261008",
+      "sha256": "E58ADCD09073B69FFDA82E3DC1C7AC9D293367E7C979FAFC760C73AA73DD789F",
+      "bytes": 23672,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-candidate-review-20261008.md",
+      "title": "R88 Diagnostic Candidate Review",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261008",
+      "sha256": "2265F33EADE16C32AAD08B8929E1A14E334DC33BB1C5AC89C3E4515FC555A177",
+      "bytes": 5319,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-live-governor-review-20261008.md",
+      "title": "R88 Live Governor And Review Audit",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "2A875EDDE1ADFD81D12CB39B995ADF98E9814A312B8370386B8971186AF1FD1F",
+      "bytes": 7640,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-native-postrun-20261008.md",
+      "title": "R88 Native Postrun",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "9993724B3B993CF6738AAFC5DC584A7A7D2226283C42C4D8C7DA90509F6E4A5D",
+      "bytes": 6391,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-particle-trail-review-20261008.md",
+      "title": "R88 Particle Trail And Cannonbalrog Smoke Source Review",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261008",
+      "sha256": "F18AA9E16829B6A8FB678DA48D3450216EFC7A69A3BF6CDA3A5D22FD2C2B49A4",
+      "bytes": 16910,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-protocol113-review-20261008.md",
+      "title": "R88 Protocol 113 Review Qualifications",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261008",
+      "sha256": "97B1104CEF1CCC2026EDFFB162CB1A24CB28281EA4F89DA56D9034C76AD27A63",
+      "bytes": 9453,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-send-chain-review-20261008.md",
+      "title": "R88 Send-Chain Review — Cannonbalrog Smoke (0xBD) + MineFlayer Trail (0xBC)",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "2E6BD36C234FB203C31B29ED692D290DBE335E551C4BCD26DA6E2A3E9AF76D13",
+      "bytes": 19846,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r88-throne-navigation-20261008.md",
+      "title": "R88 Throne Navigation Candidate",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "7F69548EE4354EACCAC686A5A30F8BBC17E03C7B29BAD92F4F7B96EE3047475D",
+      "bytes": 5541,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r89-bashellisk-resource-diagnostics-20261008.md",
+      "title": "R89 Bashellisk Resource Failure Diagnostics",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261008",
+      "sha256": "48B4400214C5D5DEF32D18370D4AE4700E5D7A447FF746A5F2CF4EC36B6A53B0",
+      "bytes": 4065,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r89-demon-wall-death-20261008.md",
+      "title": "R89 Wallmonger Death Candidate",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261008",
+      "sha256": "5598F34C7595E6A4BFE752C2EA8A86908EE54DD909874D8F0402625E3F9B0BC1",
+      "bytes": 28905,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r89-native-postrun-20261008.md",
+      "title": "R89 Native Postrun",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "16B3CD4A9EC3FE787B8BBFDEF04716F0F534ABCEB948CB4BC8574944AD21B7E3",
+      "bytes": 6969,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r89-victory-input-20261008.md",
+      "title": "R89 Victory Input Ownership",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "F9A4A58FF15B6F3C1541AC3310A5B1804A5ADAD1C70AF6A168036F209CE9193A",
+      "bytes": 5124,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r90-candidate-review-20261008.md",
+      "title": "R90 Diagnostic Candidate Review",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261008",
+      "sha256": "2621B4C1CA0A5EB67FC423598EE36C05580EB8AD9ABCFC08A4FE9939F5A9602E",
+      "bytes": 7376,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/r90-native-postrun-20261008.md",
+      "title": "R90 Native Diagnostic And Postrun Audit",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "B569840B339434B158CDE34C2622F4903F2621F7D2A39B0FDC97F787B0006585",
+      "bytes": 9814,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/REAL_PLAY_FIX_PROGRESS_2026-09-26.md",
+      "title": "联机实测五项问题：当前任务进度",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "2026-09-26",
+      "sha256": "2A56A170991D71E7619A60B79293316FDC7A0865B43608D1A9F164470D75F05C",
+      "bytes": 120409,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/resume-20261004-ending-walk.md",
+      "title": "Ending Walk Continuation, 2026-10-04",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "A6348B67D1BC7E84CA78BDFBF9CFFF0A3B79280AC11726D047FCF453B112806F",
+      "bytes": 9860,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/resume-development-after-audit.txt",
+      "title": "resume-development-after-audit",
+      "group": "同步审计、候选与发布",
+      "namedDate": "",
+      "sha256": "3CF94881662668BECC5F49B9A1DB43CE6C24826A51FDDFF252208FE8160FF6C6",
+      "bytes": 5657,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/resume-prompt-2026-09-12.md",
+      "title": "压缩后继续任务提示词（2026-09-12 01:05 生成）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-12",
+      "sha256": "3784A20FA16CCFD8D091421C1CFCAE6C610210DB184C371066DBA0F8B83E4D08",
+      "bytes": 4397,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/rev65-batch-prep-2026-09-20.md",
+      "title": "Rev 65 批次实施前设计包（2026-09-20）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-20",
+      "sha256": "A4939C72567D3FC8A8B0310EFB7594EB7A6582402395DEEF5A2F83D0A7516CB5",
+      "bytes": 99849,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/room-death-body-receipts-20261007.md",
+      "title": "Room Death Body Receipts",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "07455EA0E3BB9FE49756443E68B536FE371E14E6D48AA2FC37CDFD09722E6F26",
+      "bytes": 2609,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/session-goal-01a105d3.md",
+      "title": "持续目标：01a105d3-942c-7690-8767-a4f6b6094fe0",
+      "group": "早期总览、需求与阶段进度",
+      "namedDate": "",
+      "sha256": "F4840F95FA609E33B08B6D4FA6FB110E4C8E7B280EF110D98DB25CD058CB66CD",
+      "bytes": 6427,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/settlement-damage-20261005.md",
+      "title": "结算伤害候选与证据边界",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "3B5588A922DC23EB43A2CDC98AE2184FCD47AE05A74F2841555EEEC4BA026BA7",
+      "bytes": 13521,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/start-r1-test-dungeon-prompt-2026-09-13.md",
+      "title": "R1-R14 全计划连续开发启动提示词",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-13",
+      "sha256": "0C7F00796DD0BF23260EDD4642E8C25189E6EE898BF8F7162573903EE9FA36B4",
+      "bytes": 8238,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/statue-eye-glow-repair-design-20261004.md",
+      "title": "Four BossStatues intro eye red glow — repair design (read-only review, 2026-10-04)",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "851144CBBA0AABFD5FC29243A8FA9E702BEDAAE0EA4172221D6833FD55B366ED",
+      "bytes": 20096,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/statue-eye-laser-attack-findings-20261004.md",
+      "title": "四柱「眼睛激光攻击」客机不可见 —— 只读定位报告（2026-10-04）",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "BACAD2CBAA54959C6496B166F11B6F9C3206154946930DD3636D441B30C9E6E3",
+      "bytes": 20839,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/statue-eye-main-review-20261004.md",
+      "title": "四柱视觉：主代理审查与实现记录（2026-10-04）",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "EDAB07B2819DB9EA83BA5327906C6F32632C6F9B53392B79312B1F282D6B6E59",
+      "bytes": 3378,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/STEAM_REAL_PLAY_AUDIT_2026-09-26.md",
+      "title": "2026-09-26 真实 Steam 联机问题",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-26",
+      "sha256": "D76776A438745F4ABB18A394286C7FE7271EE8D2CB7E67E972CB9685F20714AF",
+      "bytes": 6758,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/steam-roguelike-multiplayer.md",
+      "title": "Steam 肉鸽联机：低延迟实践、《以撒的结合》与《挺进地牢》4 人 Mod",
+      "group": "网络与 Steam",
+      "namedDate": "",
+      "sha256": "497F62BDE6C529CFC9D04197851674A68BA349261A94437CD556AF436F34A384",
+      "bytes": 64333,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/steam-testing-single-device-2026-09-19.md",
+      "title": "Steam 联机的单设备测试方案（2026-09-19）",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-19",
+      "sha256": "6ACD176A8F40ADCFCA264321A79C47D405244BF65B2E63653E1ACCF8B3961AD8",
+      "bytes": 2897,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/STEAMNET_SOCKETS_2026-09-29.md",
+      "title": "SteamNetworkingSockets 迁移测试包（2026-09-29）",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-29",
+      "sha256": "7700544CBDE796C25FAE6CC1C2CB8FF664CFCE11A490F5D73F6329411BB1F90A",
+      "bytes": 5347,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworking联机优化方案_2026-09-27.md",
+      "title": "挺进地牢联机 Mod：Steam Networking 优化方案",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-27",
+      "sha256": "678280B6CE8A7B8AEDC321119CF4ED4F236B1B5A4E3AA91040CD99388F13DC0F",
+      "bytes": 54402,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets代码修改细则_2026-09-28.md",
+      "title": "SteamNetworkingSockets 代码修改细则",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "B612FF9AE1AE5B570AADCA891547FF7C4A3B7289AABEF22670D1C3B671C98424",
+      "bytes": 51958,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets第二轮复审与修改细则_2026-09-28.md",
+      "title": "SteamNetworkingSockets 第二轮复审与修改细则",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "EFAAB75469276497A979A8BB9A8E4267A59AFB2A9E221E45E36A2A18C4EB05CD",
+      "bytes": 24261,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets第二轮新会话接续提示词_2026-09-28.md",
+      "title": "SteamNetworkingSockets 第二轮新会话接续提示词",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "8FFC5405D589FC06E112714AA3E2436A229CA8321AF8F1C6C96562395AE77E7B",
+      "bytes": 11664,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets第三轮审查_2026-09-28.md",
+      "title": "SteamNetworkingSockets 第三轮审查",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "EF92D4F7B5CA251A03A1D3F3E003FB19E511037782DA07DF03FB254740AB25AD",
+      "bytes": 15442,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets第四轮快速修复记录_2026-09-29.md",
+      "title": "第四轮快速修复记录",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-29",
+      "sha256": "44167630FDC81720F8254CDBF35DBE4F0EBCEC0119FB3323AE05FEE44D523AD9",
+      "bytes": 5436,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets第四轮启动提示词_2026-09-29.md",
+      "title": "第四轮实施启动提示词",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-29",
+      "sha256": "4475BB2CFC56C1A90A2CC1EC7867A2B4A913CEB81A7D04CC8442C75B89321313",
+      "bytes": 6206,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets第四轮审查与后续计划_2026-09-29.md",
+      "title": "SteamNetworkingSockets 第四轮审查与后续计划",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-29",
+      "sha256": "97FC374F24271BC7E1BAEB54688253F16BF9412444C3669AF6B7F8F5BD87AA0B",
+      "bytes": 25527,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets后续任务与验收清单_2026-09-28.md",
+      "title": "SteamNetworkingSockets 后续任务与验收清单",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "7806FBA6DCB92BEED4B88D0CB84866270E0AA45F0786638FB026227715D9B1B9",
+      "bytes": 73694,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets迁移策略审计_2026-09-28.md",
+      "title": "SteamNetworkingSockets 迁移 · P3 opcode 策略审计表（2026-09-28）",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "5CCA97C19002C49A9E8A78B4C5A6F9DE64D33AE4B9B53772B1474E1154ECC997",
+      "bytes": 31836,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets迁移进度_2026-09-27.md",
+      "title": "SteamNetworkingSockets 迁移进度记录",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-27",
+      "sha256": "AB3F852F827AFF1BF13004E195C8EB5CE26E44AA887C3A5ADE5EC833AA3CA906",
+      "bytes": 536528,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets迁移审查建议_2026-09-28.md",
+      "title": "SteamNetworkingSockets 迁移审查与下一步建议",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "964FBB800DC533A2FC04B8BCB0907B6B0DE09E8B4A1141E3AD95BAF1759B5B3A",
+      "bytes": 27946,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets迁移实施方案_2026-09-27.md",
+      "title": "挺进地牢联机 Mod：SteamNetworkingSockets 迁移实施方案",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-27",
+      "sha256": "223124F5FC46B930FE20DDC571C7FA42799C5A60C75DAEAF2DEA2087CD5320CF",
+      "bytes": 82967,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets双账号managed测试准备_2026-09-28.md",
+      "title": "SteamNetworkingSockets 双账号 managed 测试准备",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "D687EE8A7AAD98E8E9CE0DC405D8473B983D6AC655007A97098AC91334507E2C",
+      "bytes": 14267,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets新会话接续提示词_2026-09-28.md",
+      "title": "SteamNetworkingSockets 新会话接续提示词",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "7407AC76A49447D7DC3C0E9263E6DC53C3E9A0A3FB9E72D1ADC13C4496B4B85F",
+      "bytes": 13433,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets虚拟机部署交接_2026-09-28.md",
+      "title": "SteamNetworkingSockets 虚拟机部署进度与交接",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "829F5110DD0B69328A0CD44EA3FFDE5B09A28EE9A21B616CCEA853A7571ACC73",
+      "bytes": 19320,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/SteamNetworkingSockets虚拟机双账号测试方案_2026-09-28.md",
+      "title": "SteamNetworkingSockets 虚拟机双账号测试方案",
+      "group": "网络与 Steam",
+      "namedDate": "2026-09-28",
+      "sha256": "2DA6833A94D52C152F0867C6B451A567FF8D4A5CEA113CEE2D4AB35EE8BAB6B2",
+      "bytes": 8354,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-06-authoritative-combat.md",
+      "title": "Recoverable World and Authoritative Combat",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-06",
+      "sha256": "26F0806C0279C7F42264204536873B513E385CF0FB108963CD0282DB91E37BF7",
+      "bytes": 6369,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-06-cooperative-lifecycle-and-interactions.md",
+      "title": "Cooperative Lifecycle and Shared Interactions",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-06",
+      "sha256": "35D1CCE13A7401650C3957273FD3B516635B8D47A27E4109CAB976BF275A540D",
+      "bytes": 6367,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-06-enemy-attacks-and-vitals.md",
+      "title": "Enemy Attacks and Player Vitals",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-06",
+      "sha256": "DD74F8089146243CF82B443AF1A5E86FAD8583BD4802FD57AFA61F629CA03E9F",
+      "bytes": 5008,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-06-enemy-sync-followup.md",
+      "title": "Enemy Sync Follow-up Implementation Plan",
+      "group": "同步审计、候选与发布",
+      "namedDate": "2026-09-06",
+      "sha256": "857EBDB0460DAA57663FB9C96C84D3E2A837FF26694F08AF55D5A4B6F4A7A394",
+      "bytes": 5587,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-06-four-player-gameplay.md",
+      "title": "Four-Player Gameplay Implementation Plan",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-06",
+      "sha256": "94240FAD6B4F395DF6DFFC7408BAB6CE8B2AC2D08C15794A86EF59A62D87B734",
+      "bytes": 13658,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-07-reliable-equipment-and-lifecycle.md",
+      "title": "Reliable Equipment and Cooperative Lifecycle",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-09-07",
+      "sha256": "AAB6631EE4D0BA8285E9DEAC481AF0390ABB9791A3CAF640AE3A46812885F10F",
+      "bytes": 3582,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/sync-coverage-audit-goal-20261008.txt",
+      "title": "sync-coverage-audit-goal-20261008",
+      "group": "同步审计、候选与发布",
+      "namedDate": "20261008",
+      "sha256": "63B5E9FF59B1CC42AAC5F6D52A0C83E3178202CAA5F501E13E6975C87A5953F7",
+      "bytes": 19052,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/task-closure-20261005.md",
+      "title": "2026-10-05 任务逐项关闭记录",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "75EDBF9531A332999A8B325D43A4621F7845DBE2103AF2D50BCFA810F1A7B8CA",
+      "bytes": 14038,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/test-scripts-guide.md",
+      "title": "测试脚本使用手册",
+      "group": "专题研究与操作参考",
+      "namedDate": "",
+      "sha256": "5131DAC539CBA468DED3AAE98D5385F01CADF30210CAC6675947294A019700FF",
+      "bytes": 81359,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/twin-intro-readiness-20261005.md",
+      "title": "Twin Intro Readiness Candidate",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "A6358F53992896E17B8AA2D538C5B25024DC16EB9D1A339288EAB6861CCABD1B",
+      "bytes": 4468,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/user-log-20261004-2-triage.md",
+      "title": "User log triage: 20261004-2",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "6CFFBB0D7DA6541F3CF670DE70BB0D65F86F30640CB006E80ADC6DDA49D54A5E",
+      "bytes": 5535,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/user-log-20261004-3-old-king-triage.md",
+      "title": "20261004-3 老国王出口调查",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261004",
+      "sha256": "65793F75A1D62796F1F7F2202A6AB4B1C32057E0E37002E064309445B5668C8D",
+      "bytes": 4886,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/user-log-20261005-triage.md",
+      "title": "20261005 / 20261005-2 实机反馈调查",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261005",
+      "sha256": "3520720EEA1968E06A13DA1231A89BC5320883C4FC462E7C671FF53D581CCC21",
+      "bytes": 5823,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/visual-sync-verification-2026-09-19.md",
+      "title": "画面同步核验（截图法）- 2026-09-19",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "2026-09-19",
+      "sha256": "34E34AE4AE1FF173392371CA8F480894A7750CB62C58DFFF7C2156F356C61ECF",
+      "bytes": 4587,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/wall-death-diagnostics-20261007.md",
+      "title": "R83 Wallmonger Investigation",
+      "group": "战斗、Boss 与可见效果",
+      "namedDate": "20261007",
+      "sha256": "39B94A7C75C4C8619D8799E947C777083E57225958769BCAEDE4DA904D67ADC8",
+      "bytes": 4245,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/weak-network-revival-20261006.md",
+      "title": "Weak-Network Revival Receipt",
+      "group": "网络与 Steam",
+      "namedDate": "20261006",
+      "sha256": "BD5C17B1FA6E0FEFD5D27A90E5F52E59A3B758F6081D0F5E240AA7298713C92C",
+      "bytes": 6973,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/Wiki119页素材主审计与视觉缺口_2026-10-02.md",
+      "title": "Wiki 119 页素材：主助手代码对照与视觉缺口审计（2026-10-02）",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "5E9E6FB403DE96100AD025C9765C88EBB71191A4339E39BD689219D8837D83F9",
+      "bytes": 16034,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/WindowsSandbox隔离候选_2026-10-02.md",
+      "title": "Windows Sandbox 隔离候选",
+      "group": "专题研究与操作参考",
+      "namedDate": "2026-10-02",
+      "sha256": "1A37A4E7CB91183AEBC7CFA3FCDE335BB3EDE4199EDB045688F3BF5363F117B6",
+      "bytes": 18380,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    },
+    {
+      "path": "docs/work-governor-reporting-20261008.md",
+      "title": "Work Governor Reporting Candidate",
+      "group": "专题研究与操作参考",
+      "namedDate": "20261008",
+      "sha256": "67F1030645651EE661FF69B0C781E5CDCF8793424300E641788336B530A03DB0",
+      "bytes": 6884,
+      "authority": "历史或专题原件；必须核对绑定版本及后续记录，不作为当前状态入口"
+    }
+  ]
+}

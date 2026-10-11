@@ -1,0 +1,92 @@
+using System;
+
+namespace EtgMultiplayer
+{
+    // Display-only snapshot. The caller must authenticate the floor envelope first.
+    public static class RoomLightingWire
+    {
+        public const byte Message = 0xB8;
+        public const int Size = 52;
+        public const byte Active = 1, Dark = 2, PlayerLight = 4;
+        public const float LeaseSeconds = 2f;
+
+        // Header: magic/type/flags/reserved/revision/sequence/roomX/roomY.
+        // Floats: ambient, player radius, player intensity, point multiplier, RGBA.
+        public static bool Valid(byte[] data, byte revision)
+        {
+            if (data == null || data.Length != Size
+                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+                || data[4] != Message || data[6] != 0 || data[7] != revision
+                || (data[5] & ~7) != 0 || ((data[5] & Dark) != 0 && (data[5] & Active) == 0)
+                || BitConverter.ToUInt32(data, 8) == 0) return false;
+            for (int at = 12; at <= 16; at += 4)
+            {
+                int value = BitConverter.ToInt32(data, at);
+                if (value < 0 || value > 10000) return false;
+            }
+            for (int i = 0; i < 8; i++)
+            {
+                float value = BitConverter.ToSingle(data, 20 + i * 4);
+                float max = i == 1 ? 128f : i == 2 ? 64f : i < 4 ? 8f : 16f;
+                if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f || value > max)
+                    return false;
+            }
+            return true;
+        }
+
+        public static byte[] Encode(byte revision, uint sequence, int roomX, int roomY,
+            byte flags, float[] values)
+        {
+            if (values == null || values.Length != 8) return null;
+            byte[] data = new byte[Size];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            data[4] = Message; data[5] = flags; data[7] = revision;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, data, 8, 4);
+            Array.Copy(BitConverter.GetBytes(roomX), 0, data, 12, 4);
+            Array.Copy(BitConverter.GetBytes(roomY), 0, data, 16, 4);
+            for (int i = 0; i < values.Length; i++)
+                Array.Copy(BitConverter.GetBytes(values[i]), 0, data, 20 + i * 4, 4);
+            return Valid(data, revision) ? data : null;
+        }
+    }
+
+    // Retain the high-water mark after release/expiry so stale darkness cannot revive.
+    // Lifetime is one room in one authenticated world; discard on world/session reset.
+    public sealed class RoomLightingStream
+    {
+        public readonly int RoomX, RoomY;
+        private uint sequence;
+        private float receivedAt;
+        private byte[] frame;
+
+        public RoomLightingStream(int roomX, int roomY)
+        {
+            RoomX = roomX; RoomY = roomY;
+        }
+
+        public bool Accept(byte[] data, byte revision, float now)
+        {
+            if (float.IsNaN(now) || float.IsInfinity(now) || now < 0f
+                || !RoomLightingWire.Valid(data, revision)
+                || BitConverter.ToInt32(data, 12) != RoomX || BitConverter.ToInt32(data, 16) != RoomY)
+                return false;
+            uint incoming = BitConverter.ToUInt32(data, 8);
+            if (sequence != 0 && (unchecked((int)(incoming - sequence)) <= 0 || now < receivedAt))
+                return false;
+            sequence = incoming;
+            receivedAt = now;
+            frame = (byte[])data.Clone();
+            return true;
+        }
+
+        public bool TryGet(float now, out byte[] snapshot)
+        {
+            snapshot = null;
+            if (frame == null || float.IsNaN(now) || float.IsInfinity(now)
+                || now < receivedAt || now - receivedAt >= RoomLightingWire.LeaseSeconds) return false;
+            // A terminal snapshot carries the actual recovered values as well as Active=0.
+            snapshot = (byte[])frame.Clone();
+            return true;
+        }
+    }
+}

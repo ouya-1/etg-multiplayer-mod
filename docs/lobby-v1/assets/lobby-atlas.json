@@ -1,0 +1,982 @@
+{
+  "schema": 1,
+  "atlas": "lobby-atlas.png",
+  "size": [
+    512,
+    256
+  ],
+  "source": "Original deterministic pixel drawings; no input images.",
+  "coordinate_origin": "top-left",
+  "padding_each_side": 2,
+  "filter": "Point",
+  "mipmaps": false,
+  "compression": "None",
+  "recommended_world_ppu": 16,
+  "sprites": [
+    {
+      "name": "gate_0",
+      "size": [
+        96,
+        96
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 125,
+      "rect_top_left": [
+        2,
+        2,
+        96,
+        96
+      ],
+      "rect_unity_bottom_left": [
+        2,
+        158,
+        96,
+        96
+      ]
+    },
+    {
+      "name": "gate_1",
+      "size": [
+        96,
+        96
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 125,
+      "rect_top_left": [
+        102,
+        2,
+        96,
+        96
+      ],
+      "rect_unity_bottom_left": [
+        102,
+        158,
+        96,
+        96
+      ]
+    },
+    {
+      "name": "gate_2",
+      "size": [
+        96,
+        96
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 125,
+      "rect_top_left": [
+        202,
+        2,
+        96,
+        96
+      ],
+      "rect_unity_bottom_left": [
+        202,
+        158,
+        96,
+        96
+      ]
+    },
+    {
+      "name": "gate_3",
+      "size": [
+        96,
+        96
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 125,
+      "rect_top_left": [
+        302,
+        2,
+        96,
+        96
+      ],
+      "rect_unity_bottom_left": [
+        302,
+        158,
+        96,
+        96
+      ]
+    },
+    {
+      "name": "plinth_empty",
+      "size": [
+        48,
+        24
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 0,
+      "rect_top_left": [
+        402,
+        2,
+        48,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        402,
+        230,
+        48,
+        24
+      ]
+    },
+    {
+      "name": "plinth_joined",
+      "size": [
+        48,
+        24
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 0,
+      "rect_top_left": [
+        454,
+        2,
+        48,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        454,
+        230,
+        48,
+        24
+      ]
+    },
+    {
+      "name": "plinth_ready",
+      "size": [
+        48,
+        24
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 0,
+      "rect_top_left": [
+        2,
+        102,
+        48,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        2,
+        130,
+        48,
+        24
+      ]
+    },
+    {
+      "name": "plinth_reconnect",
+      "size": [
+        48,
+        24
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 0,
+      "rect_top_left": [
+        54,
+        102,
+        48,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        54,
+        130,
+        48,
+        24
+      ]
+    },
+    {
+      "name": "lantern_0",
+      "size": [
+        16,
+        32
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 167,
+      "rect_top_left": [
+        106,
+        102,
+        16,
+        32
+      ],
+      "rect_unity_bottom_left": [
+        106,
+        122,
+        16,
+        32
+      ]
+    },
+    {
+      "name": "lantern_1",
+      "size": [
+        16,
+        32
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 167,
+      "rect_top_left": [
+        126,
+        102,
+        16,
+        32
+      ],
+      "rect_unity_bottom_left": [
+        126,
+        122,
+        16,
+        32
+      ]
+    },
+    {
+      "name": "lantern_2",
+      "size": [
+        16,
+        32
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 167,
+      "rect_top_left": [
+        146,
+        102,
+        16,
+        32
+      ],
+      "rect_unity_bottom_left": [
+        146,
+        122,
+        16,
+        32
+      ]
+    },
+    {
+      "name": "lantern_3",
+      "size": [
+        16,
+        32
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 167,
+      "rect_top_left": [
+        166,
+        102,
+        16,
+        32
+      ],
+      "rect_unity_bottom_left": [
+        166,
+        122,
+        16,
+        32
+      ]
+    },
+    {
+      "name": "flag",
+      "size": [
+        32,
+        64
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 0,
+      "rect_top_left": [
+        186,
+        102,
+        32,
+        64
+      ],
+      "rect_unity_bottom_left": [
+        186,
+        90,
+        32,
+        64
+      ]
+    },
+    {
+      "name": "console",
+      "size": [
+        48,
+        48
+      ],
+      "pivot_unity": [
+        0.5,
+        0.0
+      ],
+      "role": "prop",
+      "duration_ms": 0,
+      "rect_top_left": [
+        222,
+        102,
+        48,
+        48
+      ],
+      "rect_unity_bottom_left": [
+        222,
+        106,
+        48,
+        48
+      ]
+    },
+    {
+      "name": "icon_host",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        274,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        274,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_ready",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        294,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        294,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_wait",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        314,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        314,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_ip",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        334,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        334,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_steam",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        354,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        354,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_lock",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        374,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        374,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_copy",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        394,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        394,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_invite",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        414,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        414,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_exit",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        434,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        434,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_signal",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        454,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        454,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_focus",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 0,
+      "rect_top_left": [
+        474,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        474,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_reconnect_0",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 125,
+      "rect_top_left": [
+        494,
+        102,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        494,
+        138,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_reconnect_1",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 125,
+      "rect_top_left": [
+        2,
+        170,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        2,
+        70,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_reconnect_2",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 125,
+      "rect_top_left": [
+        22,
+        170,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        22,
+        70,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "icon_reconnect_3",
+      "size": [
+        16,
+        16
+      ],
+      "pivot_unity": [
+        0.5,
+        0.5
+      ],
+      "role": "ui",
+      "duration_ms": 125,
+      "rect_top_left": [
+        42,
+        170,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        42,
+        70,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "actor_coral_0",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        62,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        62,
+        46,
+        32,
+        40
+      ]
+    },
+    {
+      "name": "actor_coral_1",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        98,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        98,
+        46,
+        32,
+        40
+      ]
+    },
+    {
+      "name": "actor_teal_0",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        134,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        134,
+        46,
+        32,
+        40
+      ]
+    },
+    {
+      "name": "actor_teal_1",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        170,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        170,
+        46,
+        32,
+        40
+      ]
+    },
+    {
+      "name": "actor_ochre_0",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        206,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        206,
+        46,
+        32,
+        40
+      ]
+    },
+    {
+      "name": "actor_ochre_1",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        242,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        242,
+        46,
+        32,
+        40
+      ]
+    },
+    {
+      "name": "actor_silver_0",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        278,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        278,
+        46,
+        32,
+        40
+      ]
+    },
+    {
+      "name": "actor_silver_1",
+      "size": [
+        32,
+        40
+      ],
+      "pivot_unity": [
+        0.5,
+        0.05
+      ],
+      "role": "placeholder",
+      "duration_ms": 500,
+      "rect_top_left": [
+        314,
+        170,
+        32,
+        40
+      ],
+      "rect_unity_bottom_left": [
+        314,
+        46,
+        32,
+        40
+      ]
+    }
+  ],
+  "animations": {
+    "gate_open": {
+      "frames": [
+        "gate_0",
+        "gate_1",
+        "gate_2",
+        "gate_3"
+      ],
+      "loop": false,
+      "fps": 8
+    },
+    "lantern_idle": {
+      "frames": [
+        "lantern_0",
+        "lantern_1",
+        "lantern_2",
+        "lantern_3"
+      ],
+      "loop": true,
+      "fps": 6
+    },
+    "reconnect": {
+      "frames": [
+        "icon_reconnect_0",
+        "icon_reconnect_1",
+        "icon_reconnect_2",
+        "icon_reconnect_3"
+      ],
+      "loop": true,
+      "fps": 8
+    },
+    "actor_idle": {
+      "frames": [
+        "actor_coral_0",
+        "actor_coral_1"
+      ],
+      "loop": true,
+      "fps": 2
+    }
+  }
+}

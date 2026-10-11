@@ -1,0 +1,345 @@
+using System;
+using System.Collections.Generic;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class KickableBinding
+        {
+            public KickableObject item;
+            public MinorBreakable minor;
+            public Dungeon dungeon;
+            public int id;
+        }
+
+        private sealed class KickableSnapshot
+        {
+            public KickableEvent value;
+            public float publishAt, retryAt;
+            public uint applied;
+        }
+
+        private const int KickableCapacity = 256;
+        private static readonly Dictionary<int, KickableBinding> kickableBindings = new Dictionary<int, KickableBinding>();
+        private static readonly List<int> kickablePrune = new List<int>();
+        private readonly Dictionary<int, KickableSnapshot> kickableSnapshots = new Dictionary<int, KickableSnapshot>();
+        private readonly List<KickableSnapshot> kickableSnapshotList = new List<KickableSnapshot>();
+        private float kickableClock;
+        private int kickableCursor;
+        private uint kickableSequence;
+        private KickableObject requestedKickable;
+        private Vector2 requestedKickerPosition;
+
+        private void InstallKickableHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(KickableObject), "Start"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickableStartPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(KickableObject), "Interact"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickableInteractPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(KickableObject), "Kick"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickableKickPrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickableMotionPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(KickableObject), "StopRolling"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickableMotionPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(KickableObject), "GetFlipDirection"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickableDirectionPrefix"));
+        }
+
+        public static void KickableStartPostfix(KickableObject __instance)
+        {
+            GameManager gm = GameManager.Instance;
+            if (__instance == null || gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            MinorBreakable minor = __instance.GetComponent<MinorBreakable>();
+            if (minor == null || __instance.specRigidbody == null || __instance.sprite == null) return;
+            kickablePrune.Clear();
+            foreach (KeyValuePair<int, KickableBinding> pair in kickableBindings)
+                if (pair.Value.item == null || pair.Value.dungeon != gm.Dungeon) kickablePrune.Add(pair.Key);
+            foreach (int key in kickablePrune) kickableBindings.Remove(key);
+            int instance = minor.GetInstanceID();
+            if (kickableBindings.ContainsKey(instance) || kickableBindings.Count >= KickableCapacity) return;
+            // Capture the authored identity before native Kick detaches/moves the object.
+            kickableBindings.Add(instance, new KickableBinding {
+                item = __instance, minor = minor, dungeon = gm.Dungeon,
+                id = ComputeEnvironmentId(EnvironmentMinor, minor)
+            });
+        }
+
+        private static bool KickableInWorld(KickableBinding binding)
+        {
+            GameManager gm = GameManager.Instance;
+            return binding != null && binding.item != null && binding.minor != null && gm != null
+                && binding.dungeon != null && gm.Dungeon == binding.dungeon && binding.dungeon.data != null;
+        }
+
+        private static KickableBinding FindKickable(Component component)
+        {
+            if (component == null) return null;
+            MinorBreakable minor = component as MinorBreakable ?? component.GetComponent<MinorBreakable>();
+            if (minor == null) return null;
+            KickableBinding binding;
+            return kickableBindings.TryGetValue(minor.GetInstanceID(), out binding)
+                && binding.minor == minor && KickableInWorld(binding) ? binding : null;
+        }
+
+        private static KickableBinding FindKickable(int id)
+        {
+            KickableBinding found = null;
+            foreach (KickableBinding binding in kickableBindings.Values)
+            {
+                if (binding.id != id || !KickableInWorld(binding)) continue;
+                if (found != null) return null;
+                found = binding;
+            }
+            return found;
+        }
+
+        private static int KickableEnvironmentId(Component component)
+        {
+            KickableBinding binding = FindKickable(component);
+            return binding == null ? 0 : binding.id;
+        }
+
+        public static bool KickableKickPrefix(KickableObject __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient
+                || __instance == null || __instance.GetComponent<MinorBreakable>() == null;
+        }
+
+        public static void KickableMotionPostfix(KickableObject __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.EnvironmentSceneReady()) return;
+            KickableBinding binding = FindKickable(__instance);
+            if (binding != null) plugin.CaptureKickable(binding, true);
+        }
+
+        public static bool KickableInteractPrefix(KickableObject __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            KickableBinding binding = FindKickable(__instance);
+            if (plugin == null || !plugin.sessionStarted || __instance == null
+                || __instance.GetComponent<MinorBreakable>() == null) return true;
+            if (binding == null) return false;
+            if (!plugin.EnvironmentSceneReady()) return false;
+            if (!plugin.IsClient) return true;
+            GameManager gm = GameManager.Instance;
+            if (gm != null && __0 == gm.PrimaryPlayer && __0 != null && !plugin.localDowned
+                && __0.healthHaver != null && !__0.healthHaver.IsDead && !__0.IsGhost
+                && !__0.IsInputOverridden && !__0.IsFalling && !binding.minor.IsBroken
+                && __instance.GetDistanceToPoint(__0.CenterPosition) < 1f)
+                plugin.SendKickableRequest(binding);
+            return false;
+        }
+
+        public static bool KickableDirectionPrefix(KickableObject __instance, ref int __1, ref IntVector2 __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || plugin.requestedKickable != __instance) return true;
+            __1 = BraveMathCollege.VectorToQuadrant(__instance.specRigidbody.UnitCenter - plugin.requestedKickerPosition);
+            __result = IntVector2.Cardinals[__1];
+            return false;
+        }
+
+        private void SendKickableRequest(KickableBinding binding)
+        {
+            if (!TransportReady || !HasManualPeer) return;
+            foreach (ClientEnvironmentRequest pending in pendingEnvironmentRequests.Values)
+                if (pending.id == binding.id) return;
+            foreach (byte[] pending in pendingEnvironmentSends)
+                if (BitConverter.ToInt32(pending, 8) == binding.id) return;
+            uint txn = ++environmentRequestCounter;
+            if (txn == 0) txn = ++environmentRequestCounter;
+            Vector3 position = binding.item.transform.position;
+            var value = new KickableEvent {
+                Id = binding.id, Sequence = txn, Slot = mySlot, X = position.x, Y = position.y
+            };
+            DispatchEnvironmentRequest(KickableWire.Build(Magic, ProtocolRevision, true, value), binding.id, txn);
+        }
+
+        private byte ApplyKickableRequest(byte[] packet, int slot)
+        {
+            KickableEvent value;
+            Vector2 position;
+            if (IsClient || !hosting || !EnvironmentSceneReady()
+                || !KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out value) || value.Slot != slot
+                || IsCoopDown(slot) || !TryCoopPosition(slot, out position)
+                || !IsFinite(position.x) || !IsFinite(position.y)) return EnvironmentAckUnknown;
+            KickableBinding binding = FindKickable(value.Id);
+            GameManager gm = GameManager.Instance;
+            if (binding == null || !binding.item.enabled || !binding.item.gameObject.activeInHierarchy
+                || binding.minor.IsBroken || gm.PrimaryPlayer == null || gm.PrimaryPlayer.specRigidbody == null
+                || ((Vector3)position).GetAbsoluteRoom() != binding.item.transform.position.GetAbsoluteRoom()
+                || binding.item.GetDistanceToPoint(position) >= 1f
+                || binding.item.specRigidbody.Velocity.sqrMagnitude > 0.01f) return EnvironmentAckUnknown;
+            KickableObject previous = requestedKickable;
+            Vector2 previousPosition = requestedKickerPosition;
+            requestedKickable = binding.item;
+            requestedKickerPosition = position;
+            try
+            {
+                // Native Interact/Kick keeps occupancy, collisions, timer and goop on the host.
+                // Only its direction query uses the validated remote hitbox center.
+                binding.item.Interact(gm.PrimaryPlayer);
+                if (binding.item.specRigidbody.Velocity.sqrMagnitude <= 0.01f) return EnvironmentAckUnknown;
+                CaptureKickable(binding, true);
+                return EnvironmentAckApplied;
+            }
+            catch (Exception e)
+            {
+                EnvironmentLogThrottled("kickable-request", "Kickable native request failed: " + e.Message);
+                return EnvironmentAckUnknown;
+            }
+            finally { requestedKickable = previous; requestedKickerPosition = previousPosition; }
+        }
+
+        private void CaptureKickable(KickableBinding binding, bool force)
+        {
+            Vector3 position = binding.item.transform.position;
+            byte flags = binding.minor.IsBroken ? KickableWire.Broken
+                : binding.item.specRigidbody.Velocity.sqrMagnitude > 0.01f ? KickableWire.Rolling : (byte)0;
+            int sprite = binding.item.sprite.spriteId;
+            KickableSnapshot snapshot;
+            if (!kickableSnapshots.TryGetValue(binding.id, out snapshot))
+            {
+                if (kickableSnapshots.Count >= KickableCapacity) return;
+                snapshot = new KickableSnapshot();
+                kickableSnapshots.Add(binding.id, snapshot);
+                kickableSnapshotList.Add(snapshot);
+                force = true;
+            }
+            if (!force && kickableClock < snapshot.publishAt) return;
+            uint sequence = ++kickableSequence;
+            if (sequence == 0) sequence = ++kickableSequence;
+            snapshot.value = new KickableEvent {
+                Id = binding.id, Sequence = sequence, X = position.x, Y = position.y, Z = position.z,
+                Flags = flags, Sprite = sprite
+            };
+            snapshot.publishAt = kickableClock + (flags == KickableWire.Rolling ? 0.05f : 0.75f);
+            BroadcastWorldPacket(KickableWire.Build(Magic, ProtocolRevision, false, snapshot.value));
+        }
+
+        private void CaptureKickableBreak(Component component)
+        {
+            if (IsClient || !sessionStarted) return;
+            KickableBinding binding = FindKickable(component);
+            if (binding != null && binding.minor.IsBroken) CaptureKickable(binding, true);
+        }
+
+        private void HandleKickableState(byte[] packet)
+        {
+            KickableEvent value;
+            if (!IsClient || !sessionStarted
+                || !KickableWire.TryRead(packet, Magic, ProtocolRevision, false, out value)) return;
+            KickableSnapshot snapshot;
+            if (kickableSnapshots.TryGetValue(value.Id, out snapshot))
+            {
+                if (KickableWire.Supersedes(snapshot.value, value)) snapshot.value = value;
+                return;
+            }
+            if (kickableSnapshots.Count >= KickableCapacity) return;
+            snapshot = new KickableSnapshot { value = value };
+            kickableSnapshots.Add(value.Id, snapshot);
+            kickableSnapshotList.Add(snapshot);
+        }
+
+        private static void PositionKickable(KickableBinding binding, Vector3 position)
+        {
+            binding.item.specRigidbody.Velocity = Vector2.zero;
+            binding.item.transform.position = position;
+            binding.item.specRigidbody.Reinitialize();
+        }
+
+        private void PrepareKickableBreak(Component component, Vector2 position)
+        {
+            KickableBinding binding = FindKickable(component);
+            if (binding == null || binding.minor.IsBroken) return;
+            PositionKickable(binding, new Vector3(position.x, position.y, binding.item.transform.position.z));
+            // FinishBreak may run later from an animation callback. This broken replica
+            // must not generate another gameplay goop circle after the host's goop journal.
+            binding.minor.goopsOnBreak = false;
+        }
+
+        private void ReplayKickable(KickableSnapshot snapshot, KickableBinding binding)
+        {
+            if (binding.minor.IsBroken) { snapshot.applied = snapshot.value.Sequence; return; }
+            KickableEvent value = snapshot.value;
+            if (binding.item.sprite.Collection == null
+                || value.Sprite >= binding.item.sprite.Collection.spriteDefinitions.Length) return;
+            PositionKickable(binding, new Vector3(value.X, value.Y, value.Z));
+            if ((value.Flags & KickableWire.Broken) != 0)
+            {
+                byte[] broken = new byte[EnvironmentPacketSize];
+                Array.Copy(BitConverter.GetBytes(value.Id), 0, broken, 8, 4);
+                Array.Copy(BitConverter.GetBytes(value.X), 0, broken, 16, 4);
+                Array.Copy(BitConverter.GetBytes(value.Y), 0, broken, 20, 4);
+                broken[25] = EnvironmentMinor;
+                if (!TryReplayEnvironmentState(broken)) return;
+            }
+            else
+            {
+                if (binding.item.spriteAnimator != null) binding.item.spriteAnimator.Stop();
+                binding.item.sprite.SetSprite(value.Sprite);
+                if ((value.Flags & KickableWire.Rolling) != 0) binding.item.ForceDeregister();
+                else
+                {
+                    RoomHandler room = binding.item.transform.position.GetAbsoluteRoom();
+                    if (room != null && !room.IsRegistered(binding.item)
+                        && !RoomHandler.unassignedInteractableObjects.Contains(binding.item))
+                        RoomHandler.unassignedInteractableObjects.Add(binding.item);
+                }
+            }
+            snapshot.applied = value.Sequence;
+        }
+
+        private void TickKickables(float dt)
+        {
+            if (!sessionStarted || !EnvironmentSceneReady() || (!IsClient && !hosting)) return;
+            kickableClock += Math.Max(0f, dt);
+            if (!IsClient)
+            {
+                foreach (KickableBinding binding in kickableBindings.Values)
+                    if (KickableInWorld(binding)) CaptureKickable(binding, false);
+                // Broken native objects may have been destroyed already; retain/repeat their final pose.
+                foreach (KickableSnapshot snapshot in kickableSnapshotList)
+                {
+                    if ((snapshot.value.Flags & KickableWire.Broken) == 0 || kickableClock < snapshot.publishAt) continue;
+                    snapshot.publishAt = kickableClock + 0.75f;
+                    BroadcastWorldPacket(KickableWire.Build(Magic, ProtocolRevision, false, snapshot.value));
+                }
+                return;
+            }
+            int remaining = kickableSnapshotList.Count, budget = 16;
+            while (remaining-- > 0 && budget > 0)
+            {
+                if (kickableCursor >= kickableSnapshotList.Count) kickableCursor = 0;
+                KickableSnapshot snapshot = kickableSnapshotList[kickableCursor++];
+                if (snapshot.value.Sequence == snapshot.applied || snapshot.retryAt > kickableClock) continue;
+                budget--;
+                snapshot.retryAt = kickableClock + 0.05f;
+                KickableBinding binding = FindKickable(snapshot.value.Id);
+                if (binding == null) continue;
+                try { ReplayKickable(snapshot, binding); }
+                catch (Exception e)
+                {
+                    EnvironmentLogThrottled("kickable-replay", "Kickable replay failed: " + e.Message);
+                }
+            }
+        }
+
+        private void ClearKickables()
+        {
+            kickableSnapshots.Clear();
+            kickableSnapshotList.Clear();
+            kickableCursor = 0;
+            kickableClock = 0f;
+            kickableSequence = 0;
+            requestedKickable = null;
+            requestedKickerPosition = Vector2.zero;
+        }
+    }
+}

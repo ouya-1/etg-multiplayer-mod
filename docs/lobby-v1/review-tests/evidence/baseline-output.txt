@@ -1,0 +1,94 @@
+﻿R13 Steam lobby state machine contract (fake bridge, no Steam runtime)
+PASS legacy: a lobby result is applied without asking whether Steam exists at all
+PASS unavailable: no Steam runtime means Unavailable, not Idle
+PASS unavailable: the IP entry stays available while the Steam entry reports unavailable
+PASS unavailable: a create request cannot move out of Unavailable
+PASS unavailable: a 'successful' late lobby result is refused
+PASS unavailable: an invite is refused explicitly instead of queueing forever
+PASS create: a lobby request alone does not start the host session
+PASS create: the host session starts only after LobbyCreated succeeds
+PASS create: a lobby that exists but has not started its host session admits nobody
+PASS create: the host enters the handshake only when its own session really started
+PASS create: the lobby is capacity 4 and the host admits at most three clients
+PASS create: a failed LobbyCreated releases the half-built state and returns to Idle
+PASS legacy: a callback that arrives after the user cancelled still revives the old lobby
+PASS cancel: leaving returns to Idle and counts the cancel
+PASS cancel: a late successful callback for the cancelled operation is refused
+PASS cancel: the refused late callback is counted as stale and does not change the phase
+PASS cancel: no host session can start from a stale callback
+PASS join: matching metadata opens the transport and resolves the host from the metadata
+PASS join: a protocol mismatch is refused and releases the half-built state
+PASS join: a recovery revision mismatch is refused
+PASS join: a lobby that reports itself not joinable is refused
+PASS metadata: wallet/checkpoint/secret/path/unknown keys are all rejected (5/5)
+PASS metadata: the well-formed payload round-trips (protocol/recovery/host/joinable)
+PASS join: a lobby with more members than capacity is refused as full
+PASS legacy: any payload that claims an identity is admitted as that peer
+PASS admission: the host admits a client that names a free slot
+PASS admission: an admitted peer cannot move to another slot by claiming it
+PASS admission: the same peer re-announcing the same slot is a duplicate, not a new admit
+PASS admission: a slot already owned by another SteamID cannot be claimed
+PASS admission: the host admits up to three clients
+PASS admission: a fourth client is refused with an explicit reason
+PASS admission: a full lobby names the fullness, not the slot, as the refusal reason
+PASS admission: a claimed slot outside 0..3 is refused
+PASS admission: a sender that is not a SteamID is refused
+PASS admission: a second host is refused on the host side
+PASS admission: a client accepts the host it resolved from validated metadata
+PASS admission: a client refuses a non-host sender that claims a player slot
+PASS admission: before the session exists no business packet is admitted
+PASS legacy: the send path has no ceiling and hands an oversized payload to the transport
+PASS packets: an oversize datagram is refused with an explicit error, never truncated
+PASS packets: a datagram at the ceiling is accepted
+PASS packets: a packet from a sender that was never admitted is refused
+PASS packets: the first version starts from the shared 1200-byte ceiling
+PASS drop: a session failure moves the lobby to Suspended instead of ending the run
+PASS drop: Suspended keeps the admitted participants (durable state is not discarded)
+PASS reconnect: the first attempt backs off 0.5s and leaves Suspended
+PASS reconnect: the second attempt doubles the delay
+PASS reconnect: the budget is bounded and giving up is counted, not retried forever
+PASS reconnect: a giving-up session is not due for another attempt
+PASS reconnect: the next attempt is due only after its own delay elapsed
+PASS reconnect: a reconnected peer re-enters the baseline instead of jumping to Playing
+PASS reconnect: a fresh baseline returns to Playing and clears the attempt count
+PASS owner: a lobby-owner change is recorded for discovery but grants no gameplay authority
+PASS invite: while in another run the invite requires an explicit leave and does not touch it
+PASS invite: a cold-start invite is queued for later
+PASS invite: the queued invite is consumed only once the runtime is ready
+PASS name: control characters and UI-looking brackets are stripped from a Steam name
+PASS name: a display name is clamped to 32 characters
+PASS name: surrounding and repeated spaces are collapsed
+PASS contract: every phase named by plan 16.2 exists and reports its own name (13/13)
+PASS join: the legacy has-four-parts rule misroutes both an IP and a lobby id (counterexample)
+PASS join: an address with a port or plain IPv4 stays on the IP path
+PASS join: a 15..20 digit decimal id is routed to the Steam lobby path
+PASS join: an empty entry is neither an IP nor a lobby id
+PASS join: short digit strings and hostnames are left to the existing IP parser, not guessed
+PASS size: the legacy sender truncates an oversize datagram; the policy refuses it explicitly
+PASS size: a datagram exactly at the 1200B start limit is accepted, an empty one is not judged here
+PASS size: an incoming datagram above the limit is refused with a named error
+PASS size: a negative length is a named error, not a wrap-around
+PASS channel: the four application channels map into the four Steam channels
+PASS channel: a channel outside the contract is refused by name
+PASS mode: every channel defaults to unreliable-no-delay so the application reliability layer stays the only retrier
+PASS mode: switching to reliable is explicit and reversible (the switch is not sticky by accident)
+PASS peer: a host opens P2P to a decimal client id, refuses a second host and a malformed id
+PASS peer: an admitted client is the only kind the host keeps a session for
+PASS peer: a joining client only opens P2P to the host named by the validated metadata
+PASS peer: another client in the lobby cannot pose as the authority over P2P
+PASS cmdline: the raw startup argument the legacy path ignored is parsed as a room id
+PASS cmdline: the +connect_lobby=<id> form is recognised as well
+PASS cmdline: an ordinary command line queues nothing at all
+PASS cmdline: a switch with no value is a named error instead of an empty room id
+PASS cmdline: a malformed argument is refused without echoing the untrusted text back
+PASS cmdline: the switch is matched case-insensitively like every other Unity argument
+PASS cmdline: a cold-start lobby id goes through the same pending-invite queue as a hot invite
+PASS roster: the legacy line keeps control characters and UI-looking brackets; the roster strips them
+PASS roster: a long Steam name is clamped to the row budget instead of pushing the layout
+PASS roster: an empty or blank name gets an explicit placeholder
+PASS roster: a four-slot layout keeps empty places explicit (nobody is shown twice)
+PASS roster: a room that fits reports no overflow
+PASS roster: members beyond capacity are counted as overflow instead of silently dropped
+PASS roster: an empty roster is four empty places, not a null dereference
+
+R13_CONTRACT_FAILURES 0

@@ -1,0 +1,504 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int MaxCheckpointPlayerBytes = 256 * 1024;
+        private static readonly FieldInfo NativeSessionStats = typeof(GameStatsManager).GetField(
+            "m_sessionStats", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo NativeSavedStats = typeof(GameStatsManager).GetField(
+            "m_savedSessionStats", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo NativeSessionSynergies = typeof(GameStatsManager).GetField(
+            "m_sessionSynergies", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private sealed class CheckpointPlayer
+        {
+            public Guid identity;
+            public byte slot;
+            public RecoveryInventory inventory;
+            public PlayerVitals vitals;
+            public GameStats sessionStats, savedStats;
+            public readonly HashSet<int> synergies = new HashSet<int>();
+            public readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
+            public byte[] npcTransactions = new byte[0];
+        }
+
+        private sealed class CheckpointNativeContext
+        {
+            public int mode, shortcut;
+            public bool turbo, rainbow;
+            public string injectedFlow = "";
+            public RunData run;
+            public MidGameStaticShopData shop;
+            public GameStats generationStats;
+            public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
+            // P5-9：神龛的跨层/跨局持久块（`ShrineMeta`，字段集与生命周期见该文件头）。
+            // 它随 checkpoint 的不透明 blob 走 —— `IsCompleteCheckpointPacket` 只判表头与分块，
+            // 所以这里加字段只需要涨 `RecoveryFormat`（`src/EtgMultiplayerRecoveryState.cs:27`），
+            // 不需要动 `Revision`。
+            public ShrineMeta shrine;
+        }
+
+        private sealed class HostCheckpoint
+        {
+            public Guid id, host;
+            public long created;
+            public uint epoch, layout;
+            public int hostSeed;
+            public bool ended;
+            public FloorDescriptor floor;
+            public CheckpointNativeContext native;
+            // R3: the income ledger snapshot at checkpoint time.  A continuation
+            // restores it on a *new* branch, so rolled-back income can never be
+            // re-applied on top of the restored world.
+            public Guid incomeBranch;
+            public ulong incomeCommit;
+            public long incomeCumulative;
+            public byte[] npcTransactions = new byte[0];
+            public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
+            public readonly Dictionary<int, PlayerRunStats> stats = new Dictionary<int, PlayerRunStats>();
+            public readonly Dictionary<int, CoopLife> lives = new Dictionary<int, CoopLife>();
+        }
+
+        private static GameStats CopyNativeStats(GameStats stats)
+        {
+            GameStats copy = new GameStats();
+            if (stats != null) copy.AddStats(stats);
+            return copy;
+        }
+
+        private static void WriteCheckpointStats(BinaryWriter writer, GameStats stats)
+        {
+            RequireRecovery(stats != null, "Missing native session statistics.");
+            List<TrackedStats> values = new List<TrackedStats>();
+            foreach (TrackedStats key in Enum.GetValues(typeof(TrackedStats)))
+                if (stats.GetStatValue(key) != 0f) values.Add(key);
+            writer.Write((ushort)values.Count);
+            foreach (TrackedStats key in values)
+            {
+                float value = stats.GetStatValue(key);
+                RequireRecovery(IsFinite(value) && Mathf.Abs(value) <= 1e12f, "Invalid native statistic.");
+                writer.Write((int)key); writer.Write(value);
+            }
+            List<TrackedMaximums> maxima = new List<TrackedMaximums>();
+            foreach (TrackedMaximums key in Enum.GetValues(typeof(TrackedMaximums)))
+                if (stats.GetMaximumValue(key) != 0f) maxima.Add(key);
+            writer.Write((ushort)maxima.Count);
+            foreach (TrackedMaximums key in maxima)
+            {
+                float value = stats.GetMaximumValue(key);
+                RequireRecovery(IsFinite(value) && Mathf.Abs(value) <= 1e12f, "Invalid native maximum.");
+                writer.Write((int)key); writer.Write(value);
+            }
+            List<CharacterSpecificGungeonFlags> flags = new List<CharacterSpecificGungeonFlags>(stats.m_flags);
+            flags.Sort();
+            RequireRecovery(flags.Count <= 1024, "Too many character flags.");
+            writer.Write((ushort)flags.Count);
+            foreach (CharacterSpecificGungeonFlags flag in flags)
+            {
+                RequireRecovery(flag != CharacterSpecificGungeonFlags.NONE
+                    && Enum.IsDefined(typeof(CharacterSpecificGungeonFlags), flag), "Invalid character flag.");
+                writer.Write((int)flag);
+            }
+        }
+
+        private static GameStats ReadCheckpointStats(BinaryReader reader)
+        {
+            GameStats stats = new GameStats();
+            HashSet<int> seen = new HashSet<int>();
+            int count = reader.ReadUInt16();
+            RequireRecovery(count <= Enum.GetValues(typeof(TrackedStats)).Length, "Too many native statistics.");
+            for (int i = 0; i < count; i++)
+            {
+                int key = reader.ReadInt32();
+                float value = reader.ReadSingle();
+                RequireRecovery(Enum.IsDefined(typeof(TrackedStats), key) && seen.Add(key)
+                    && IsFinite(value) && Mathf.Abs(value) <= 1e12f, "Invalid native statistic.");
+                stats.SetStat((TrackedStats)key, value);
+            }
+            seen.Clear();
+            count = reader.ReadUInt16();
+            RequireRecovery(count <= Enum.GetValues(typeof(TrackedMaximums)).Length, "Too many native maxima.");
+            for (int i = 0; i < count; i++)
+            {
+                int key = reader.ReadInt32();
+                float value = reader.ReadSingle();
+                RequireRecovery(Enum.IsDefined(typeof(TrackedMaximums), key) && seen.Add(key)
+                    && IsFinite(value) && Mathf.Abs(value) <= 1e12f, "Invalid native maximum.");
+                stats.SetMax((TrackedMaximums)key, value);
+            }
+            count = reader.ReadUInt16();
+            RequireRecovery(count <= 1024, "Too many native flags.");
+            for (int i = 0; i < count; i++)
+            {
+                CharacterSpecificGungeonFlags flag = (CharacterSpecificGungeonFlags)reader.ReadInt32();
+                RequireRecovery(flag != CharacterSpecificGungeonFlags.NONE
+                    && Enum.IsDefined(typeof(CharacterSpecificGungeonFlags), flag) && stats.m_flags.Add(flag),
+                    "Invalid or duplicate native flag.");
+            }
+            return stats;
+        }
+
+        private static void WriteCheckpointString(BinaryWriter writer, string value, int maximum)
+        {
+            RequireRecovery(value != null && value.Length <= maximum, "Invalid checkpoint string.");
+            foreach (char c in value)
+                RequireRecovery(c >= 32 && c <= 126, "Checkpoint asset names must be printable ASCII.");
+            byte[] bytes = Encoding.ASCII.GetBytes(value);
+            writer.Write((ushort)bytes.Length); writer.Write(bytes);
+        }
+
+        private static string ReadCheckpointString(BinaryReader reader, int maximum)
+        {
+            int count = reader.ReadUInt16();
+            RequireRecovery(count <= maximum, "Checkpoint string is too long.");
+            byte[] bytes = reader.ReadBytes(count);
+            RequireRecovery(bytes.Length == count, "Truncated checkpoint string.");
+            foreach (byte b in bytes) RequireRecovery(b >= 32 && b <= 126, "Invalid checkpoint asset name.");
+            return Encoding.ASCII.GetString(bytes);
+        }
+
+        private static bool ReadCheckpointBool(BinaryReader reader)
+        {
+            byte value = reader.ReadByte();
+            RequireRecovery(value <= 1, "Invalid checkpoint flag.");
+            return value == 1;
+        }
+
+        private static byte[] ReadCheckpointBytes(BinaryReader reader, int length)
+        {
+            RequireRecovery(length >= 0 && length <= MaxRecoveryBytes
+                && length <= reader.BaseStream.Length - reader.BaseStream.Position, "Invalid checkpoint byte count.");
+            byte[] result = reader.ReadBytes(length);
+            RequireRecovery(result.Length == length, "Truncated checkpoint record.");
+            return result;
+        }
+
+        private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player)
+        {
+            RequireRecovery(player != null && player.identity != Guid.Empty && player.slot <= MaxPeers
+                && player.vitals != null && player.synergies.Count <= 4096, "Invalid checkpoint participant.");
+            byte[] inventory = EncodeRecoveryInventory(player.inventory);
+            ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
+            byte[] vitals = new byte[VitalsRecordSize];
+            WriteVitalsRecord(vitals, 0, player.slot, player.vitals);
+            RequireRecovery(ReadVitalsRecord(vitals, 0) != null, "Invalid checkpoint life counters.");
+            using (MemoryStream stream = new MemoryStream())
+            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write(player.identity.ToByteArray()); writer.Write(player.slot);
+                writer.Write(inventory.Length); writer.Write(inventory); writer.Write(vitals);
+                WriteCheckpointStats(writer, player.sessionStats);
+                WriteCheckpointStats(writer, player.savedStats);
+                List<int> synergies = new List<int>(player.synergies);
+                synergies.Sort();
+                writer.Write((ushort)synergies.Count);
+                foreach (int synergy in synergies)
+                {
+                    RequireRecovery(synergy >= 0 && synergy <= 1000000, "Invalid saved synergy.");
+                    writer.Write(synergy);
+                }
+                WriteNpcContributions(writer, player.npcContributions);
+                NpcTradeCodec.WriteJournal(writer, player.npcTransactions);
+                RequireRecovery(stream.Length <= MaxCheckpointPlayerBytes, "Checkpoint player is too large.");
+                return stream.ToArray();
+            }
+        }
+
+        private static CheckpointPlayer DecodeCheckpointPlayer(byte[] payload)
+        {
+            if (payload == null || payload.Length > MaxCheckpointPlayerBytes) return null;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(payload, false))
+                using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    CheckpointPlayer player = new CheckpointPlayer();
+                    player.identity = new Guid(ReadCheckpointBytes(reader, 16)); player.slot = reader.ReadByte();
+                    player.inventory = DecodeRecoveryInventory(ReadCheckpointBytes(reader, reader.ReadInt32()));
+                    byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
+                    RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
+                    player.vitals = ReadVitalsRecord(vitals, 0);
+                    player.sessionStats = ReadCheckpointStats(reader); player.savedStats = ReadCheckpointStats(reader);
+                    int count = reader.ReadUInt16();
+                    RequireRecovery(count <= 4096, "Too many saved synergies.");
+                    for (int i = 0; i < count; i++)
+                        RequireRecovery(player.synergies.Add(reader.ReadInt32()), "Duplicate saved synergy.");
+                    player.npcContributions.AddRange(ReadNpcContributions(reader));
+                    player.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    RequireRecovery(stream.Position == stream.Length, "Unexpected checkpoint player suffix.");
+                    EncodeCheckpointPlayer(player);
+                    return player;
+                }
+            }
+            catch (InvalidDataException) { return null; }
+            catch (IOException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        private CheckpointPlayer CaptureCheckpointPlayer(bool newRun)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            CheckpointPlayer result = new CheckpointPlayer();
+            result.identity = participantId; result.slot = IsClient ? mySlot : (byte)0;
+            result.inventory = CaptureRecoveryInventory(player);
+            if (!newRun)
+            {
+                result.npcContributions.AddRange(CaptureNpcContributions(result.inventory));
+                result.npcTransactions = CaptureLocalNpcTrades();
+            }
+            PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
+            result.vitals = new PlayerVitals {
+                sequence = Math.Max(1u, newRun ? 1u : localVitals.sequence + 1),
+                health = player.healthHaver.GetCurrentHealth(), maximum = player.healthHaver.GetMaxHealth(),
+                armor = player.healthHaver.Armor, flags = (byte)(!newRun && localDowned ? 1 : 0),
+                damageTaken = newRun ? 0d : localVitals.damageTaken,
+                armorLost = newRun ? 0d : localVitals.armorLost, deaths = newRun ? 0 : localVitals.deaths,
+                hitboxOffset = hitbox.UnitCenter - (Vector2)player.transform.position, hitboxSize = hitbox.UnitDimensions
+            };
+            if (!newRun) localVitals.sequence = result.vitals.sequence;
+            GameStatsManager stats = GameStatsManager.Instance;
+            result.sessionStats = CopyNativeStats((GameStats)NativeSessionStats.GetValue(stats));
+            result.savedStats = CopyNativeStats((GameStats)NativeSavedStats.GetValue(stats));
+            foreach (int synergy in (HashSet<int>)NativeSessionSynergies.GetValue(stats)) result.synergies.Add(synergy);
+            EncodeCheckpointPlayer(result);
+            return result;
+        }
+
+        private static void RestoreCheckpointNativeStats(CheckpointPlayer player)
+        {
+            GameStatsManager stats = GameStatsManager.Instance;
+            // Native AssignMidGameSavedSessionStats adds; a retry must replace, never add twice.
+            NativeSessionStats.SetValue(stats, CopyNativeStats(player.sessionStats));
+            NativeSavedStats.SetValue(stats, CopyNativeStats(player.savedStats));
+            NativeSessionSynergies.SetValue(stats, new HashSet<int>(player.synergies));
+        }
+
+        private static CheckpointNativeContext CaptureCheckpointNativeContext()
+        {
+            GameManager gm = GameManager.Instance;
+            GameStatsManager stats = GameStatsManager.Instance;
+            CheckpointNativeContext context = new CheckpointNativeContext();
+            context.mode = (int)gm.CurrentGameMode; context.shortcut = gm.LastShortcutFloorLoaded;
+            context.turbo = stats.isTurboMode; context.rainbow = stats.rainbowRunToggled;
+            context.injectedFlow = gm.InjectedFlowPath ?? "";
+            context.shop = BaseShopController.GetStaticShopDataForMidGameSave();
+            context.run = new RunData {
+                SpawnAngryToadie = gm.RunData != null && gm.RunData.SpawnAngryToadie,
+                AgdInjectionRunCounts = gm.RunData != null && gm.RunData.AgdInjectionRunCounts != null
+                    ? (int[])gm.RunData.AgdInjectionRunCounts.Clone() : new int[0]
+            };
+            context.generationStats = new GameStats();
+            foreach (TrackedStats key in Enum.GetValues(typeof(TrackedStats)))
+                context.generationStats.SetStat(key, stats.GetPlayerStatValue(key));
+            foreach (GungeonFlags flag in stats.m_flags) context.flags.Add(flag);
+            // P5-9：神龛元状态（Beholster 上交掩码 + 各神龛累计次数 + Cleanse 用过的房间）。
+            // 台账是插件实例字段，而本函数是 static（checkpoint 捕获族的既有形状）⇒ 走 `Instance`。
+            context.shrine = Instance != null ? Instance.ShrineMetaForCheckpoint() : new ShrineMeta();
+            return context;
+        }
+
+        private static void WriteCheckpointNativeContext(BinaryWriter writer, CheckpointNativeContext context)
+        {
+            RequireRecovery(context != null && Enum.IsDefined(typeof(GameManager.GameMode), context.mode)
+                && context.shortcut >= 0 && context.shortcut <= 100 && context.run != null && context.shop != null,
+                "Invalid native run context.");
+            writer.Write(context.mode); writer.Write(context.shortcut);
+            writer.Write(context.turbo); writer.Write(context.rainbow);
+            WriteCheckpointString(writer, context.injectedFlow, 256);
+            writer.Write(context.run.SpawnAngryToadie);
+            int[] counts = context.run.AgdInjectionRunCounts ?? new int[0];
+            RequireRecovery(counts.Length <= 4096, "Too many enemy injection counters.");
+            writer.Write((ushort)counts.Length);
+            foreach (int count in counts)
+            {
+                RequireRecovery(count >= 0 && count <= 1000000, "Invalid enemy injection counter.");
+                writer.Write(count);
+            }
+            RequireRecovery(IsFinite(context.shop.MainShopkeepStealChance) && context.shop.MainShopkeepStealChance >= 0f
+                && context.shop.MainShopkeepStealChance <= 1f && context.shop.MainShopkeepItemsStolen >= 0,
+                "Invalid shop checkpoint.");
+            writer.Write(context.shop.MainShopkeepStealChance); writer.Write(context.shop.MainShopkeepItemsStolen);
+            writer.Write(context.shop.EmptyFutureShops); writer.Write(context.shop.HasDroppedSerJunkan);
+            WriteCheckpointStats(writer, context.generationStats);
+            List<GungeonFlags> flags = new List<GungeonFlags>(context.flags);
+            flags.Sort();
+            RequireRecovery(flags.Count <= 4096, "Too many generation flags.");
+            writer.Write((ushort)flags.Count);
+            foreach (GungeonFlags flag in flags)
+            {
+                RequireRecovery(Enum.IsDefined(typeof(GungeonFlags), flag), "Invalid generation flag.");
+                writer.Write((int)flag);
+            }
+            // P5-9：神龛元状态块（`ShrineMeta.Write` 自带逐字段校验，读侧同序）。
+            ShrineMeta.Write(writer, context.shrine ?? new ShrineMeta());
+        }
+
+        private static CheckpointNativeContext ReadCheckpointNativeContext(BinaryReader reader)
+        {
+            CheckpointNativeContext context = new CheckpointNativeContext();
+            context.mode = reader.ReadInt32(); context.shortcut = reader.ReadInt32();
+            context.turbo = ReadCheckpointBool(reader); context.rainbow = ReadCheckpointBool(reader);
+            context.injectedFlow = ReadCheckpointString(reader, 256);
+            context.run = new RunData();
+            context.run.SpawnAngryToadie = ReadCheckpointBool(reader);
+            int count = reader.ReadUInt16();
+            RequireRecovery(count <= 4096, "Too many enemy injection counters.");
+            context.run.AgdInjectionRunCounts = new int[count];
+            for (int i = 0; i < count; i++) context.run.AgdInjectionRunCounts[i] = reader.ReadInt32();
+            context.shop = new MidGameStaticShopData();
+            context.shop.MainShopkeepStealChance = reader.ReadSingle();
+            context.shop.MainShopkeepItemsStolen = reader.ReadInt32();
+            context.shop.EmptyFutureShops = ReadCheckpointBool(reader);
+            context.shop.HasDroppedSerJunkan = ReadCheckpointBool(reader);
+            context.generationStats = ReadCheckpointStats(reader);
+            count = reader.ReadUInt16();
+            RequireRecovery(count <= 4096, "Too many generation flags.");
+            for (int i = 0; i < count; i++)
+                RequireRecovery(context.flags.Add((GungeonFlags)reader.ReadInt32()), "Duplicate generation flag.");
+            // P5-9：神龛元状态块（与 `WriteCheckpointNativeContext` 同序；格式不符抛异常 ⇒ 明确拒绝，不半解码）。
+            context.shrine = ShrineMeta.Read(reader);
+            return context;
+        }
+
+        private static byte[] EncodeHostCheckpoint(HostCheckpoint checkpoint)
+        {
+            ValidateNpcTradeCheckpoint(checkpoint);
+            RequireRecovery(checkpoint != null && checkpoint.id != Guid.Empty && checkpoint.host != Guid.Empty
+                && checkpoint.epoch != 0 && checkpoint.hostSeed >= 0 && checkpoint.created > 0
+                && checkpoint.created <= DateTime.MaxValue.Ticks && checkpoint.floor != null
+                && checkpoint.floor.epoch == checkpoint.epoch && checkpoint.floor.generation > 0
+                && checkpoint.floor.generation <= ushort.MaxValue && checkpoint.floor.seed >= 0
+                && checkpoint.floor.nextIndex >= 0 && checkpoint.floor.nextIndex <= 100
+                && BossRushRoutes.ValidDestination(checkpoint.floor.bossRushMode,
+                    checkpoint.floor.nextIndex, checkpoint.floor.scene)
+                && checkpoint.players.Count >= 1 && checkpoint.players.Count <= MaxPeers + 1
+                && checkpoint.players.ContainsKey(0) && checkpoint.players[0].identity == checkpoint.host,
+                "Invalid host checkpoint header.");
+            HashSet<Guid> identities = new HashSet<Guid>();
+            using (MemoryStream stream = new MemoryStream())
+            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write(checkpoint.id.ToByteArray()); writer.Write(checkpoint.host.ToByteArray());
+                writer.Write(checkpoint.created); writer.Write(checkpoint.ended);
+                writer.Write(checkpoint.epoch); writer.Write(checkpoint.hostSeed); writer.Write(checkpoint.layout);
+                // R3: the income ledger rides with the same checkpoint, so a
+                // continuation restores wallet vintage and income watermark
+                // together; BeginHostContinuation then opens a new branch.
+                writer.Write(checkpoint.incomeBranch.ToByteArray());
+                writer.Write(checkpoint.incomeCommit); writer.Write(checkpoint.incomeCumulative);
+                writer.Write(checkpoint.floor.generation); writer.Write(checkpoint.floor.seed);
+                writer.Write(checkpoint.floor.nextIndex); WriteCheckpointString(writer, checkpoint.floor.scene, 96);
+                writer.Write(checkpoint.floor.bossRushMode);
+                RequireRecovery(checkpoint.floor.scene.Length > 0, "Missing checkpoint destination.");
+                foreach (char c in checkpoint.floor.scene)
+                    RequireRecovery(char.IsLetterOrDigit(c) || c == '_', "Invalid checkpoint destination.");
+                WriteCheckpointNativeContext(writer, checkpoint.native);
+                writer.Write((byte)checkpoint.players.Count);
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                {
+                    CheckpointPlayer player;
+                    if (!checkpoint.players.TryGetValue(slot, out player)) continue;
+                    RequireRecovery(player.slot == slot && identities.Add(player.identity)
+                        && checkpoint.stats.ContainsKey(slot) && checkpoint.stats[slot] != null
+                        && checkpoint.lives.ContainsKey(slot) && checkpoint.lives[slot] != null,
+                        "Inconsistent checkpoint roster.");
+                    ValidateNpcCheckpoint(player, checkpoint.epoch, checkpoint.floor.generation);
+                    byte[] bytes = EncodeCheckpointPlayer(player);
+                    writer.Write(bytes.Length); writer.Write(bytes);
+                    // 记录宽度跟着 `StatsRecordSize` 走：§11.89 把统计记录从 32 加到 36 之后，
+                    // 这里写死的 `new byte[32]` 会让 `WriteRunStatsRecord` 直接抛
+                    // "Destination array was not long enough"（实测 `r1-20260918-033504-517`：
+                    // lifecycle 场景每次冻结结算都抛，四端 `infra=INVALID`）。
+                    byte[] stats = new byte[StatsRecordSize];
+                    Instance.WriteRunStatsRecord(stats, 0, slot, checkpoint.stats[slot]);
+                    RequireRecovery(ReadRunStatsRecord(stats, 0) != null, "Invalid cooperative statistics.");
+                    writer.Write(stats);
+                    CoopLife life = checkpoint.lives[slot];
+                    RequireRecovery(life.identity == player.identity && life.deaths >= 0 && life.revivedDeaths >= 0
+                        && life.revivedDeaths <= life.deaths && life.reviveFloor >= 0
+                        && life.reviveFloor <= checkpoint.floor.generation, "Invalid cooperative life checkpoint.");
+                    writer.Write(life.deaths); writer.Write(life.revivedDeaths); writer.Write(life.reviveFloor);
+                    writer.Write(life.downed);
+                }
+                NpcTradeCodec.WriteJournal(writer, checkpoint.npcTransactions);
+                RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
+                return stream.ToArray();
+            }
+        }
+
+        private static HostCheckpoint DecodeHostCheckpoint(byte[] payload)
+        {
+            if (payload == null || payload.Length > MaxRecoveryBytes) return null;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(payload, false))
+                using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    HostCheckpoint checkpoint = new HostCheckpoint();
+                    checkpoint.id = new Guid(ReadCheckpointBytes(reader, 16));
+                    checkpoint.host = new Guid(ReadCheckpointBytes(reader, 16));
+                    checkpoint.created = reader.ReadInt64(); checkpoint.ended = ReadCheckpointBool(reader);
+                    checkpoint.epoch = reader.ReadUInt32(); checkpoint.hostSeed = reader.ReadInt32();
+                    checkpoint.layout = reader.ReadUInt32();
+                    checkpoint.incomeBranch = new Guid(ReadCheckpointBytes(reader, 16));
+                    checkpoint.incomeCommit = reader.ReadUInt64();
+                    checkpoint.incomeCumulative = reader.ReadInt64();
+                    RequireRecovery(checkpoint.incomeBranch != Guid.Empty && checkpoint.incomeCumulative >= 0L,
+                        "Invalid checkpoint income ledger.");
+                    checkpoint.floor = new FloorDescriptor {
+                        epoch = checkpoint.epoch, generation = reader.ReadInt32(), seed = reader.ReadInt32(),
+                        nextIndex = reader.ReadInt32(), scene = ReadCheckpointString(reader, 96),
+                        bossRushMode = reader.ReadByte()
+                    };
+                    checkpoint.native = ReadCheckpointNativeContext(reader);
+                    int count = reader.ReadByte();
+                    RequireRecovery(count >= 1 && count <= MaxPeers + 1, "Invalid checkpoint roster size.");
+                    for (int i = 0; i < count; i++)
+                    {
+                        CheckpointPlayer player = DecodeCheckpointPlayer(ReadCheckpointBytes(reader, reader.ReadInt32()));
+                        RequireRecovery(player != null && !checkpoint.players.ContainsKey(player.slot),
+                            "Invalid or duplicate checkpoint player.");
+                        checkpoint.players.Add(player.slot, player);
+                        byte[] stats = ReadCheckpointBytes(reader, StatsRecordSize);
+                        RequireRecovery(stats[0] == player.slot, "Statistics belong to a different slot.");
+                        checkpoint.stats.Add(player.slot, ReadRunStatsRecord(stats, 0));
+                        checkpoint.lives.Add(player.slot, new CoopLife {
+                            identity = player.identity, deaths = reader.ReadInt32(), revivedDeaths = reader.ReadInt32(),
+                            reviveFloor = reader.ReadInt32(), downed = ReadCheckpointBool(reader)
+                        });
+                    }
+                    checkpoint.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    RequireRecovery(stream.Position == stream.Length, "Unexpected host checkpoint suffix.");
+                    EncodeHostCheckpoint(checkpoint);
+                    return checkpoint;
+                }
+            }
+            catch (InvalidDataException) { return null; }
+            catch (IOException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        private static uint CheckpointLayoutHash()
+        {
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            List<string> rooms = new List<string>();
+            foreach (RoomHandler room in data.rooms)
+                rooms.Add(room.area.basePosition.x + "," + room.area.basePosition.y + ","
+                    + room.area.dimensions.x + "," + room.area.dimensions.y + ","
+                    + room.area.PrototypeRoomCategory + "," + room.GetRoomName());
+            rooms.Sort(StringComparer.Ordinal);
+            uint hash = 2166136261;
+            foreach (byte value in Encoding.UTF8.GetBytes(string.Join("|", rooms.ToArray())))
+                hash = unchecked((hash ^ value) * 16777619);
+            return hash == 0 ? 1u : hash;
+        }
+    }
+}

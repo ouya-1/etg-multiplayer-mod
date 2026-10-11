@@ -1,0 +1,580 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int MaxRecoveryBytes = 1024 * 1024;
+        private const uint RecoveryMagic = 0x52475445;
+        // 3: the income watermark became a branch/commit/cumulative triple (R3).
+        // A format-2 journal carried a generation counter under a different
+        // currency model, so it is rejected instead of being mixed with a
+        // protocol-19 wallet; the same holds for every older format.
+        // 4: a checkpoint statistic row is now a whole `StatsRecordSize` (52)
+        // participant record - statistics plus the participant identity that
+        // owns them (plan 14.3.2).  A format-3 file laid its rows out 36 bytes
+        // apart, so reading one with this build would hand a record the wrong
+        // bytes; older formats are rejected rather than reinterpreted.
+        // 5: the same row grew its trailing participation seconds (plan 14.3.7,
+        // `StatsRecordSize` 52 -> 56).  A format-4 file would give the last
+        // field of every row the next row's first bytes; rejected, not read.
+        // 6 (P5-9): the host checkpoint's opaque native context grew a shrine meta block
+        // (`ShrineMeta`: Beholster donation mask + per-shrine use counters + cleansed room hashes).
+        // A format-5 file has no such block, so reading it with this build would decode the
+        // following section at the wrong offset - rejected rather than half-decoded, the same
+        // discipline every earlier bump follows. Disk framing alone cannot protect raw
+        // checkpoint player payloads transferred between peers; their wire revision must match.
+        // 7: checkpoint players carry NPC evidence with the same inventory vintage.
+        // Client 8 also preserves each contribution's immutable origin epoch.
+        // Raw checkpoint payloads travel on the wire, so protocol 92 rejects older peers.
+        // Host 8 / client 9 add native-return reward evidence and equipment; wire revision 93.
+        // Host 9 / client 10 atomically store NPC authorizations and applied claim receipts.
+        // Protocol 94 also changes raw checkpoint-player payloads; no old payload is inferred.
+        // Host 10 stores the native Boss Rush destination mode; client journals are unchanged.
+        private const ushort RecoveryFormat = 10;
+        // Client 11 binds native currency to its applied in-memory income cut.
+        // Older client snapshots may contain credits above their stored watermark.
+        private const ushort ClientJournalFormat = 11;
+        private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
+            "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
+        private bool applyingRecovery;
+        private readonly List<PlayerController> recoveryInventoryQuarantine = new List<PlayerController>();
+
+        private sealed class RecoveryEquipment
+        {
+            public PickupState state;
+            public readonly List<int> mergedGuns = new List<int>();
+        }
+
+        private sealed class RecoveryInventory
+        {
+            public byte character, flags;
+            public int mastery, challenge, keys, currency, blanks, selectedGun = -1, selectedItem = -1;
+            public float health, armor;
+            public readonly List<RecoveryEquipment> guns = new List<RecoveryEquipment>();
+            public readonly List<RecoveryEquipment> passives = new List<RecoveryEquipment>();
+            public readonly List<RecoveryEquipment> actives = new List<RecoveryEquipment>();
+            public readonly List<StatModifier> modifiers = new List<StatModifier>();
+        }
+
+        private static RecoveryEquipment CaptureRecoveryEquipment(PickupObject pickup)
+        {
+            if (pickup == null || pickup.PreventSaveSerialization)
+                throw new InvalidDataException("A temporary item cannot be checkpointed yet.");
+            RecoveryEquipment result = new RecoveryEquipment();
+            result.state = CapturePickupStateCore(pickup, true);
+            Gun gun = pickup as Gun;
+            if (gun != null && gun.DuctTapeMergedGunIDs != null)
+                result.mergedGuns.AddRange(gun.DuctTapeMergedGunIDs);
+            return result;
+        }
+
+        private static RecoveryInventory CaptureRecoveryInventory(PlayerController player)
+        {
+            if (Instance != null) Instance.AssertNpcTradeInventoryCapture();
+            if (player == null || player.inventory == null || player.healthHaver == null)
+                throw new InvalidDataException("The native player is not ready for a checkpoint.");
+            RecoveryInventory result = new RecoveryInventory();
+            result.character = (byte)player.characterIdentity;
+            result.flags = (byte)((player.IsUsingAlternateCostume ? 1 : 0)
+                | (player.CharacterUsesRandomGuns ? 2 : 0) | (player.HasTakenDamageThisRun ? 4 : 0)
+                | (player.HasFiredNonStartingGun ? 8 : 0) | (player.GetComponent<Bloodthirst>() != null ? 16 : 0)
+                | (player.IsTemporaryEeveeForUnlock ? 32 : 0));
+            result.mastery = player.MasteryTokensCollectedThisRun;
+            result.challenge = (int)ChallengeManager.ChallengeModeType;
+            result.health = player.healthHaver.GetCurrentHealth();
+            result.armor = player.healthHaver.Armor;
+            result.keys = player.carriedConsumables.KeyBullets;
+            result.currency = player.carriedConsumables.Currency;
+            result.blanks = player.Blanks;
+            result.selectedGun = player.inventory.AllGuns.IndexOf(player.CurrentGun);
+            result.selectedItem = player.activeItems.IndexOf(player.CurrentItem);
+            foreach (Gun gun in player.inventory.AllGuns) result.guns.Add(CaptureRecoveryEquipment(gun));
+            foreach (PassiveItem item in player.passiveItems) result.passives.Add(CaptureRecoveryEquipment(item));
+            foreach (PlayerItem item in player.activeItems) result.actives.Add(CaptureRecoveryEquipment(item));
+            if (player.ownerlessStatModifiers != null)
+                foreach (StatModifier modifier in player.ownerlessStatModifiers)
+                    if (!modifier.ignoredForSaveData)
+                        result.modifiers.Add(new StatModifier {
+                            statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount });
+            EncodeRecoveryInventory(result);
+            return result;
+        }
+
+        private static void RequireRecovery(bool valid, string message)
+        {
+            if (!valid) throw new InvalidDataException(message);
+        }
+
+        private static void ValidateRecoveryInventory(RecoveryInventory inventory)
+        {
+            RequireRecovery(inventory != null, "Missing recovery inventory.");
+            RequireRecovery(Enum.IsDefined(typeof(PlayableCharacters), (int)inventory.character)
+                && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge) && (inventory.flags & ~63) == 0,
+                "Invalid recovery character.");
+            RequireRecovery(IsFinite(inventory.health) && inventory.health >= 0f && inventory.health <= 1000f
+                && IsFinite(inventory.armor) && inventory.armor >= 0f && inventory.armor <= 1000f,
+                "Invalid recovery health.");
+            RequireRecovery(inventory.mastery >= 0 && inventory.mastery <= 1000
+                && inventory.keys >= 0 && inventory.keys <= 1000000
+                && inventory.currency >= 0 && inventory.currency <= 1000000
+                && inventory.blanks >= 0 && inventory.blanks <= 1000000,
+                "Invalid recovery resources.");
+            RequireRecovery(inventory.guns.Count <= 128 && inventory.passives.Count <= 256
+                && inventory.actives.Count <= 32 && inventory.modifiers.Count <= 256,
+                "Recovery inventory exceeds its bounded capacity.");
+            RequireRecovery(inventory.selectedGun >= -1 && inventory.selectedGun < inventory.guns.Count
+                && inventory.selectedItem >= -1 && inventory.selectedItem < inventory.actives.Count,
+                "Invalid selected recovery equipment.");
+            foreach (StatModifier modifier in inventory.modifiers)
+                RequireRecovery(modifier != null && Enum.IsDefined(typeof(PlayerStats.StatType), modifier.statToBoost)
+                    && Enum.IsDefined(typeof(StatModifier.ModifyMethod), modifier.modifyType)
+                    && IsFinite(modifier.amount) && Mathf.Abs(modifier.amount) <= 1000000f,
+                    "Invalid recovery stat modifier.");
+        }
+
+        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> items, byte kind)
+        {
+            writer.Write((ushort)items.Count);
+            foreach (RecoveryEquipment item in items)
+            {
+                RequireRecovery(item != null && item.state != null && item.state.kind == kind
+                    && item.mergedGuns.Count <= 32 && (kind == 1 || item.mergedGuns.Count == 0),
+                    "Invalid recovery equipment.");
+                byte[] state = EncodePickupState(item.state);
+                writer.Write((ushort)state.Length);
+                writer.Write(state);
+                writer.Write((byte)item.mergedGuns.Count);
+                foreach (int id in item.mergedGuns)
+                {
+                    RequireRecovery(id >= 0 && id <= ushort.MaxValue, "Invalid merged gun id.");
+                    writer.Write((ushort)id);
+                }
+            }
+        }
+
+        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> items, byte kind, int maximum)
+        {
+            int count = reader.ReadUInt16();
+            RequireRecovery(count <= maximum, "Too many recovery items.");
+            for (int i = 0; i < count; i++)
+            {
+                int length = reader.ReadUInt16();
+                RequireRecovery(length >= PickupStateMinimum && length <= MaxPickupStateBytes,
+                    "Invalid recovery item length.");
+                byte[] encoded = reader.ReadBytes(length);
+                RecoveryEquipment item = new RecoveryEquipment();
+                item.state = DecodePickupState(encoded, 0, length);
+                RequireRecovery(item.state != null && item.state.kind == kind, "Malformed recovery item.");
+                int merged = reader.ReadByte();
+                RequireRecovery(merged <= 32 && (kind == 1 || merged == 0), "Malformed merged gun list.");
+                for (int n = 0; n < merged; n++) item.mergedGuns.Add(reader.ReadUInt16());
+                items.Add(item);
+            }
+        }
+
+        private static byte[] EncodeRecoveryInventory(RecoveryInventory inventory)
+        {
+            ValidateRecoveryInventory(inventory);
+            using (MemoryStream stream = new MemoryStream())
+            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write(inventory.character); writer.Write(inventory.flags);
+                writer.Write(inventory.mastery); writer.Write(inventory.challenge);
+                writer.Write(inventory.health); writer.Write(inventory.armor);
+                writer.Write(inventory.keys); writer.Write(inventory.currency); writer.Write(inventory.blanks);
+                writer.Write(inventory.selectedGun); writer.Write(inventory.selectedItem);
+                WriteRecoveryEquipment(writer, inventory.guns, 1);
+                WriteRecoveryEquipment(writer, inventory.passives, 2);
+                WriteRecoveryEquipment(writer, inventory.actives, 3);
+                writer.Write((ushort)inventory.modifiers.Count);
+                foreach (StatModifier modifier in inventory.modifiers)
+                {
+                    writer.Write((int)modifier.statToBoost);
+                    writer.Write((byte)modifier.modifyType);
+                    writer.Write(modifier.amount);
+                }
+                RequireRecovery(stream.Length <= MaxRecoveryBytes, "Recovery inventory is too large.");
+                return stream.ToArray();
+            }
+        }
+
+        private static RecoveryInventory DecodeRecoveryInventory(byte[] encoded)
+        {
+            if (encoded == null || encoded.Length > MaxRecoveryBytes) return null;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(encoded, false))
+                using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    RecoveryInventory result = new RecoveryInventory();
+                    result.character = reader.ReadByte(); result.flags = reader.ReadByte();
+                    result.mastery = reader.ReadInt32(); result.challenge = reader.ReadInt32();
+                    result.health = reader.ReadSingle(); result.armor = reader.ReadSingle();
+                    result.keys = reader.ReadInt32(); result.currency = reader.ReadInt32(); result.blanks = reader.ReadInt32();
+                    result.selectedGun = reader.ReadInt32(); result.selectedItem = reader.ReadInt32();
+                    ReadRecoveryEquipment(reader, result.guns, 1, 128);
+                    ReadRecoveryEquipment(reader, result.passives, 2, 256);
+                    ReadRecoveryEquipment(reader, result.actives, 3, 32);
+                    int modifiers = reader.ReadUInt16();
+                    RequireRecovery(modifiers <= 256, "Too many recovery modifiers.");
+                    for (int i = 0; i < modifiers; i++)
+                        result.modifiers.Add(new StatModifier {
+                            statToBoost = (PlayerStats.StatType)reader.ReadInt32(),
+                            modifyType = (StatModifier.ModifyMethod)reader.ReadByte(), amount = reader.ReadSingle() });
+                    RequireRecovery(stream.Position == stream.Length, "Unexpected recovery inventory suffix.");
+                    ValidateRecoveryInventory(result);
+                    return result;
+                }
+            }
+            catch (InvalidDataException) { return null; }
+            catch (IOException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        private static void ValidateRecoveryAssets(RecoveryInventory inventory)
+        {
+            ValidateRecoveryInventory(inventory);
+            foreach (List<RecoveryEquipment> list in new List<RecoveryEquipment>[] {
+                inventory.guns, inventory.passives, inventory.actives })
+                foreach (RecoveryEquipment item in list)
+                {
+                    PickupObject source = PickupObjectDatabase.GetById(item.state.pickupId);
+                    RequireRecovery(source != null && EquipmentKind(source) == item.state.kind,
+                        "A saved equipment asset is unavailable.");
+                    foreach (int id in item.mergedGuns)
+                        RequireRecovery(PickupObjectDatabase.GetById(id) is Gun, "A saved merged gun is unavailable.");
+                }
+        }
+
+        // F.115/P5-29 (A) 恢复的"创建阶段"：只做纯创建 —— 查 id、Instantiate、写入地面态，
+        // 全程不触碰玩家现有的枪/被动/主动件。调用方只有在**全部**件都创建成功之后才清空装备，
+        // 所以这里抛出的任何失败（查不到 id、kind 不符、类实例化失败）都发生在"摧毁之前"。
+        private PickupObject CreateRecoveryItem(RecoveryEquipment item, PlayerController player)
+        {
+            PickupObject source = PickupObjectDatabase.GetById(item.state.pickupId);
+            RequireRecovery(source != null && EquipmentKind(source) == item.state.kind,
+                "A saved equipment asset is unavailable (id=" + item.state.pickupId + ").");
+            GameObject clone = UnityEngine.Object.Instantiate(source.gameObject, player.CenterPosition, Quaternion.identity);
+            PickupObject pickup = clone != null ? clone.GetComponent<PickupObject>() : null;
+            if (pickup == null || EquipmentKind(pickup) != item.state.kind)
+            {
+                // 单件创建失败也要自己收尾，别把克隆体留在世界里。
+                if (clone != null) UnityEngine.Object.Destroy(clone);
+                throw new InvalidDataException("A saved equipment asset could not be instantiated (id="
+                    + item.state.pickupId + ").");
+            }
+            try
+            {
+                ApplyPickupState(pickup, item.state, false);
+                PlayerItem active = pickup as PlayerItem;
+                if (active != null) active.ForceAsExtant = true;
+                return pickup;
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(clone);
+                throw;
+            }
+        }
+
+        private static bool RecoveryItemMounted(PickupObject pickup, PlayerController player)
+        {
+            if (pickup is PassiveItem) return player.passiveItems.Contains((PassiveItem)pickup);
+            if (pickup is PlayerItem) return player.activeItems.Contains((PlayerItem)pickup);
+            return false;
+        }
+
+        // A partially mounted object is not a completed recovery.
+        private bool MountRecoveryItem(PickupObject prepared, RecoveryEquipment item, PlayerController player)
+        {
+            try
+            {
+                prepared.Pickup(player);
+                RequireRecovery(RecoveryItemMounted(prepared, player), "The native inventory rejected a saved item.");
+                ApplyPickupState(prepared, item.state, true);
+                return true;
+            }
+            catch (Exception error)
+            {
+                bool mounted = RecoveryItemMounted(prepared, player);
+                LogBoth("Recovery: saved " + (item.state.kind == 2 ? "passive" : "active") + " id="
+                    + item.state.pickupId + (mounted ? " mounted only partially" : " skipped")
+                    + " after a mounting failure: " + error.Message);
+                if (!mounted) UnityEngine.Object.Destroy(prepared.gameObject);
+                throw new InvalidDataException("A saved item was not fully restored.", error);
+            }
+        }
+
+        // Native callbacks may have run before an exception; never retry blindly.
+        private Gun MountRecoveryGun(RecoveryEquipment item, PlayerController player)
+        {
+            Gun gun = null;
+            try
+            {
+                Gun source = PickupObjectDatabase.GetById(item.state.pickupId) as Gun;
+                RequireRecovery(source != null, "A saved gun is unavailable (id=" + item.state.pickupId + ").");
+                gun = player.inventory.AddGunToInventory(source, false);
+                RequireRecovery(gun != null, "The native inventory rejected a saved gun.");
+                foreach (int id in item.mergedGuns)
+                    DuctTapeItem.DuctTapeGuns(PickupObjectDatabase.GetById(id) as Gun, gun);
+                ApplyPickupState(gun, item.state, true);
+                gun.MidGameDeserialize(new List<object>(item.state.extra));
+                return gun;
+            }
+            catch (Exception error)
+            {
+                bool mounted = gun != null && player.inventory.AllGuns.Contains(gun);
+                LogBoth("Recovery: saved gun id=" + item.state.pickupId
+                    + (mounted ? " mounted only partially" : " skipped")
+                    + " after a mounting failure: " + error.Message);
+                throw new InvalidDataException("A saved gun was not fully restored.", error);
+            }
+        }
+
+        private void DeserializeRecoveryItem(PickupObject pickup, RecoveryEquipment item)
+        {
+            RequireRecovery(pickup != null, "A saved item is missing before deserialization.");
+            try { pickup.MidGameDeserialize(new List<object>(item.state.extra)); }
+            catch (Exception error)
+            {
+                LogBoth("Recovery: saved " + (item.state.kind == 2 ? "passive" : "active") + " id="
+                    + item.state.pickupId + " failed deserialization: " + error.Message);
+                throw new InvalidDataException("A saved item could not be deserialized.", error);
+            }
+        }
+
+        // F.115/P5-29 (A) 兜底："至少不空手"。所有存档枪都没挂上时，按原生发初始枪的
+        // 同一条路径（`PlayerController.startingGunIds` + `AddGunToInventory`）补一把，
+        // 精度不如存档，但远好过让玩家空手进关。
+        private void RestoreFallbackGun(PlayerController player)
+        {
+            List<int> ids = player.UsingAlternateStartingGuns ? player.startingAlternateGunIds : player.startingGunIds;
+            if (ids == null) return;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                Gun starter = PickupObjectDatabase.GetById(ids[i]) as Gun;
+                if (starter == null) continue;
+                try
+                {
+                    if (player.inventory.AddGunToInventory(starter, true) != null)
+                    {
+                        LogBoth("Recovery: no saved gun could be mounted; granted the starting gun " + ids[i]
+                            + " so the player is not empty-handed.");
+                        return;
+                    }
+                }
+                catch (Exception error)
+                {
+                    LogBoth("Recovery: the starting-gun fallback failed for id=" + ids[i] + ": " + error.Message);
+                }
+            }
+        }
+
+        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory)
+        {
+            RequireRecovery(!applyingRecovery, "Recovery inventory restore is already active.");
+            ValidateRecoveryAssets(inventory);
+            // F.115/P5-29 (B) 角色一致性：这是本方法**第一处**可能失败的地方 —— 在创建/销毁
+            // 任何装备之前就必须是断线前的角色。不匹配时这里直接中止（装备原样留在身上），
+            // 客户端侧的纠正由 SelectRecoveredCharacter 负责（Recovery: 强制回到断线前角色 X）。
+            RequireRecovery(player != null && (byte)player.characterIdentity == inventory.character,
+                "The saved character must be instantiated before restoring inventory: saved="
+                + (PlayableCharacters)inventory.character + " actual="
+                + (player != null ? player.characterIdentity.ToString() : "none") + ".");
+            for (int i = recoveryInventoryQuarantine.Count - 1; i >= 0; i--)
+                if (recoveryInventoryQuarantine[i] == null) recoveryInventoryQuarantine.RemoveAt(i);
+            RequireRecovery(!recoveryInventoryQuarantine.Contains(player) && recoveryInventoryQuarantine.Count < 8,
+                "An uncertain native inventory restore requires a fresh player instance.");
+            bool oldGrant = applyingPickupGrant, oldState = applyingPickupState, oldSpawn = spawningSharedPickup;
+            bool oldNative = MidGameSaveData.IsInitializingPlayerData, oldNotify = EncounterTrackable.SuppressNextNotification;
+            bool oldRecovery = applyingRecovery;
+            Guid inventoryWire = wireSessionId, inventoryRun = runId, inventoryParticipant = participantId;
+            uint inventoryEpoch = sessionEpoch;
+            byte inventorySlot = mySlot;
+            bool inventoryClient = IsClient;
+            int inventoryFloor = IsClient ? myFloor : hostFloorCounter;
+            PickupObject[] createdPassives = new PickupObject[inventory.passives.Count];
+            PickupObject[] createdActives = new PickupObject[inventory.actives.Count];
+            bool completed = false;
+            // Reserve before native creation. Failure keeps the exact actor fenced,
+            // including after a reconnect or floor change; destroyed actors are pruned.
+            recoveryInventoryQuarantine.Add(player);
+            applyingRecovery = applyingPickupGrant = applyingPickupState = spawningSharedPickup = true;
+            MidGameSaveData.IsInitializingPlayerData = EncounterTrackable.SuppressNextNotification = true;
+            try
+            {
+                for (int i = 0; i < inventory.passives.Count; i++)
+                    createdPassives[i] = CreateRecoveryItem(inventory.passives[i], player);
+                for (int i = 0; i < inventory.actives.Count; i++)
+                    createdActives[i] = CreateRecoveryItem(inventory.actives[i], player);
+                if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
+                player.inventory.DestroyAllGuns();
+                player.RemoveAllPassiveItems();
+                player.RemoveAllActiveItems();
+                player.ownerlessStatModifiers = new List<StatModifier>();
+                foreach (StatModifier modifier in inventory.modifiers)
+                    player.ownerlessStatModifiers.Add(new StatModifier {
+                        statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount });
+                player.CharacterUsesRandomGuns = (inventory.flags & 2) != 0;
+                player.IsTemporaryEeveeForUnlock = (inventory.flags & 32) != 0;
+                ChallengeManager.ChallengeModeType = (ChallengeModeType)inventory.challenge;
+                for (int i = 0; i < inventory.passives.Count; i++)
+                    if (!MountRecoveryItem(createdPassives[i], inventory.passives[i], player)) createdPassives[i] = null;
+                for (int i = 0; i < inventory.actives.Count; i++)
+                    if (!MountRecoveryItem(createdActives[i], inventory.actives[i], player)) createdActives[i] = null;
+                Gun[] restoredGuns = new Gun[inventory.guns.Count];
+                for (int i = 0; i < inventory.guns.Count; i++) restoredGuns[i] = MountRecoveryGun(inventory.guns[i], player);
+                for (int i = 0; i < inventory.passives.Count; i++)
+                    DeserializeRecoveryItem(createdPassives[i], inventory.passives[i]);
+                for (int i = 0; i < inventory.actives.Count; i++)
+                    DeserializeRecoveryItem(createdActives[i], inventory.actives[i]);
+                RequireRecovery(player.inventory.AllGuns.Count == inventory.guns.Count
+                    && player.passiveItems.Count == inventory.passives.Count
+                    && player.activeItems.Count == inventory.actives.Count,
+                    "The native inventory does not match the saved counts.");
+                player.stats.RecalculateStats(player, false, false);
+                for (int i = 0; i < inventory.guns.Count; i++)
+                {
+                    Gun gun = restoredGuns[i];
+                    RequireRecovery(gun != null && player.inventory.AllGuns.Contains(gun),
+                        "A restored gun left the native inventory.");
+                    ApplyPickupState(gun, inventory.guns[i].state, true);
+                    gun.HasEverBeenAcquiredByPlayer = (inventory.guns[i].state.flags & 8) != 0;
+                }
+                player.carriedConsumables.KeyBullets = inventory.keys;
+                player.carriedConsumables.Currency = inventory.currency;
+                player.Blanks = inventory.blanks;
+                player.MasteryTokensCollectedThisRun = inventory.mastery;
+                player.HasTakenDamageThisRun = (inventory.flags & 4) != 0;
+                player.HasFiredNonStartingGun = (inventory.flags & 8) != 0;
+                player.healthHaver.ForceSetCurrentHealth(inventory.health);
+                player.healthHaver.Armor = inventory.armor;
+                int selectedGun = inventory.selectedGun >= 0 && inventory.selectedGun < restoredGuns.Length
+                    ? player.inventory.AllGuns.IndexOf(restoredGuns[inventory.selectedGun]) : -1;
+                Gun currentGun = player.inventory.GetTargetGunWithChange(0);
+                if (selectedGun >= 0 && currentGun != null)
+                    player.inventory.ChangeGun(selectedGun - player.inventory.AllGuns.IndexOf(currentGun), false, true);
+                if (RecoverySelectedItem != null) RecoverySelectedItem.SetValue(player, Math.Max(0, inventory.selectedItem));
+                if (player.IsUsingAlternateCostume != ((inventory.flags & 1) != 0))
+                    player.SwapToAlternateCostume();
+                if ((inventory.flags & 16) != 0 && player.GetComponent<Bloodthirst>() == null)
+                    player.gameObject.AddComponent<Bloodthirst>();
+                else if ((inventory.flags & 16) == 0 && player.GetComponent<Bloodthirst>() != null)
+                    UnityEngine.Object.Destroy(player.GetComponent<Bloodthirst>());
+                RequireRecovery(Instance == this && GameManager.HasInstance
+                    && ReferenceEquals(GameManager.Instance.PrimaryPlayer, player)
+                    && wireSessionId == inventoryWire && runId == inventoryRun && participantId == inventoryParticipant
+                    && sessionEpoch == inventoryEpoch && mySlot == inventorySlot && IsClient == inventoryClient
+                    && (IsClient ? myFloor : hostFloorCounter) == inventoryFloor,
+                    "Recovery inventory ownership changed during native restoration.");
+                RequireRecovery(player.inventory.AllGuns.Count == restoredGuns.Length
+                    && player.passiveItems.Count == createdPassives.Length && player.activeItems.Count == createdActives.Length,
+                    "The restored inventory changed during native finalization.");
+                foreach (Gun restored in restoredGuns)
+                    RequireRecovery(restored != null && player.inventory.AllGuns.Contains(restored),
+                        "A restored gun was replaced during native finalization.");
+                foreach (PickupObject restored in createdPassives)
+                    RequireRecovery(RecoveryItemMounted(restored, player),
+                        "A restored passive was replaced during native finalization.");
+                foreach (PickupObject restored in createdActives)
+                    RequireRecovery(RecoveryItemMounted(restored, player),
+                        "A restored active was replaced during native finalization.");
+                completed = true;
+                recoveryInventoryQuarantine.Remove(player);
+            }
+            finally
+            {
+                try
+                {
+                    if (!completed)
+                        foreach (PickupObject[] createdItems in new[] { createdPassives, createdActives })
+                            foreach (PickupObject created in createdItems)
+                                if (created != null && !RecoveryItemMounted(created, player))
+                                    try { UnityEngine.Object.Destroy(created.gameObject); }
+                                    catch (Exception error) { LogBoth("Recovery clone cleanup failed: " + error.Message); }
+                }
+                finally
+                {
+                    applyingRecovery = oldRecovery;
+                    applyingPickupGrant = oldGrant; applyingPickupState = oldState; spawningSharedPickup = oldSpawn;
+                    MidGameSaveData.IsInitializingPlayerData = oldNative;
+                    EncounterTrackable.SuppressNextNotification = oldNotify;
+                }
+            }
+        }
+
+        private static byte[] PackRecoveryFile(byte kind, byte[] payload)
+        {
+            RequireRecovery(payload != null && payload.Length <= MaxRecoveryBytes, "Recovery file is too large.");
+            using (MemoryStream stream = new MemoryStream())
+            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            using (SHA256 digest = SHA256.Create())
+            {
+                writer.Write(RecoveryMagic); writer.Write(kind == RecoveryKindNpcHost ? NpcHostJournalFormat
+                    : kind == 2 ? ClientJournalFormat : RecoveryFormat);
+                writer.Write(kind); writer.Write((byte)0);
+                writer.Write(payload.Length); writer.Write(digest.ComputeHash(payload)); writer.Write(payload);
+                return stream.ToArray();
+            }
+        }
+
+        private static byte[] UnpackRecoveryFile(byte kind, byte[] encoded)
+        {
+            if (encoded == null || encoded.Length < 44 || encoded.Length > MaxRecoveryBytes + 44
+                || BitConverter.ToUInt32(encoded, 0) != RecoveryMagic
+                || BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
+                    : kind == 2 ? ClientJournalFormat : RecoveryFormat)
+                || encoded[6] != kind || encoded[7] != 0 || BitConverter.ToInt32(encoded, 8) != encoded.Length - 44)
+                return null;
+            byte[] payload = new byte[encoded.Length - 44];
+            Array.Copy(encoded, 44, payload, 0, payload.Length);
+            using (SHA256 digest = SHA256.Create())
+            {
+                byte[] actual = digest.ComputeHash(payload);
+                for (int i = 0; i < actual.Length; i++) if (actual[i] != encoded[12 + i]) return null;
+            }
+            return payload;
+        }
+
+        private static void WriteRecoveryFile(string path, byte kind, byte[] payload)
+        {
+            path = Path.GetFullPath(path);
+            string temporary = path + ".tmp";
+            byte[] encoded = PackRecoveryFile(kind, payload);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using (FileStream stream = new FileStream(temporary, FileMode.Create, FileAccess.Write,
+                FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(encoded, 0, encoded.Length);
+                stream.Flush();
+            }
+            if (File.Exists(path)) File.Replace(temporary, path, path + ".bak");
+            else File.Move(temporary, path);
+        }
+
+        private static byte[] ReadRecoveryFile(string path, byte kind)
+        {
+            if (!File.Exists(path)) return null;
+            using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (stream.Length < 44 || stream.Length > MaxRecoveryBytes + 44) return null;
+                byte[] encoded = new byte[(int)stream.Length];
+                int read = 0;
+                while (read < encoded.Length)
+                {
+                    int count = stream.Read(encoded, read, encoded.Length - read);
+                    if (count == 0) return null;
+                    read += count;
+                }
+                return UnpackRecoveryFile(kind, encoded);
+            }
+        }
+    }
+}

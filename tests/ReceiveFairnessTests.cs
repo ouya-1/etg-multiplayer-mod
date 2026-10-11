@@ -1,0 +1,336 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net;
+namespace UnityEngine { public static class Time { public static float realtimeSinceStartup, unscaledTime; } }
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        internal enum TransportKind { Udp, Steam }
+        internal sealed class Clock
+        {
+            internal double seconds;
+            internal long ElapsedTicks { get { return (long)(seconds * Stopwatch.Frequency); } }
+            internal TimeSpan Elapsed { get { return TimeSpan.FromTicks((long)(seconds * TimeSpan.TicksPerSecond)); } }
+        }
+        internal class FixtureTransport
+        {
+            internal readonly Queue<ReceivedPacket> incoming = new Queue<ReceivedPacket>();
+            internal TransportState State = TransportState.Connected;
+            internal ReceiveResult result = ReceiveResult.Packet;
+            internal int calls, rejectRemaining;
+            internal int MaxDatagramBytes = WireProtocol.DatagramBudget;
+            internal Action onReceive;
+            internal virtual ReceiveResult Receive(out ReceivedPacket packet)
+            {
+                calls++;
+                if (onReceive != null) onReceive();
+                packet = null;
+                if (rejectRemaining-- > 0) return ReceiveResult.Rejected;
+                if (result != ReceiveResult.Packet) return result;
+                if (incoming.Count == 0) return ReceiveResult.Empty;
+                packet = incoming.Dequeue();
+                return ReceiveResult.Packet;
+            }
+        }
+        internal sealed class SteamSocketsTransport : FixtureTransport
+        {
+            internal long ReceiveMessagesReceived;
+            internal int StagedCount, StagingCapacity = 32, batchLimit, maxBatchLimit;
+            internal void SetReceiveBatchLimit(int limit) { batchLimit = limit; maxBatchLimit = Math.Max(maxBatchLimit, limit); }
+            internal override ReceiveResult Receive(out ReceivedPacket packet)
+            {
+                if (StagedCount == 0 && incoming.Count != 0)
+                {
+                    StagedCount = Math.Min(batchLimit, incoming.Count);
+                    ReceiveMessagesReceived += StagedCount;
+                }
+                ReceiveResult value = base.Receive(out packet);
+                if (StagedCount > 0 && value != ReceiveResult.Empty) StagedCount--;
+                return value;
+            }
+        }
+        internal sealed class UdpTransport { internal int PendingBytes; internal long DeferredDrains; }
+        internal sealed class Peer { }
+        private bool TransportReady = true;
+        private readonly Clock profileClock = new Clock();
+        private FixtureTransport activeTransport = new FixtureTransport();
+        private SteamSocketsTransport steamSocketsTransport;
+        private UdpTransport udpTransport;
+        private TransportKind activeTransportKind;
+        private object steamLobby = new object();
+        private readonly Queue<byte[]> deferredDatagrams = new Queue<byte[]>();
+        private readonly Queue<PeerHandle> deferredSources = new Queue<PeerHandle>();
+        private readonly Queue<long> deferredReceivedTicks = new Queue<long>();
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private long deferredQueueBytes, deferredDrainedPackets, deferredDrainedBytes;
+        private long pumpUnattributed, steamUnexpectedPeers, pumpHardStop, receiveFatal, receiveRejected;
+        private long packetsIn, goopChunkReadFromSocket, snapReadFromSocket, pumpOverflow, pumpOverflowBytes;
+        private long goopChunkBacklogDrops, goopBaselineBacklogDrops, goopOpBacklogDrops, pumpDeferred, goopChunkPumpDeferred;
+        private long goopChunkHandedToPacket, receivePhys, receiveStaged, receiveStagedFrames, pumpFramesWithLeftover;
+        private long pumpLeftoverPeak, pumpLeftoverEpochPeak, goopChunkPumpLeftover, perfSlowReceiveFrames;
+        private double pendingDatagramQueueDelay, perfWorstHandlerMs;
+        private byte perfWorstHandlerType;
+        private readonly List<string> slowHandlerSamples = new List<string>();
+        private float slowPacketLogAt;
+        private readonly List<byte[]> handled = new List<byte[]>();
+        private readonly List<PeerHandle> handledFrom = new List<PeerHandle>();
+        private readonly List<double> delays = new List<double>();
+        private Action<byte[]> duringHandle;
+        private Action<double> duringProfile;
+        private bool authorized = true;
+        private int dropped, profileItems;
+        private double nativeCost, deferredCost;
+        private static PeerHandle Address(int port) { return new PeerHandle { id = port, endpoint = new IPEndPoint(IPAddress.Loopback, port) }; }
+        private string SteamIdOfPeer(PeerHandle peer) { return authorized ? "123" : ""; }
+        private bool SteamPacketAuthorized(string sender, byte[] bytes) { return authorized; }
+        private static double ProfileSeconds(long ticks) { return (double)ticks / Stopwatch.Frequency; }
+        private static byte InnerMessageType(byte[] bytes) { return InnerTypeOf(bytes); }
+        private void LogBoth(string value) { }
+        private void ProfileKernelPendingBytes(long bytes) { }
+        private void PerfReceiveBytes(int bytes) { }
+        private void ProfileDeferred() { }
+        private void PerfReceive(double ms) { }
+        private void PerfFrameItem(double ms) { profileItems++; }
+        private void ProfileDatagram(byte[] bytes, long start, long received) { if (duringProfile != null) duringProfile(received); }
+        private void NoteUntoleratedDrop(Peer peer, byte type, string reason) { dropped++; }
+        private void HandlePacket(byte[] bytes, PeerHandle from)
+        {
+            handled.Add(bytes); handledFrom.Add(from); delays.Add(pendingDatagramQueueDelay);
+            profileClock.seconds += bytes[7] == 1 ? deferredCost : nativeCost;
+            if (duringHandle != null) duringHandle(bytes);
+        }
+        private static byte[] Packet(byte type, int id, bool old)
+        {
+            byte[] bytes = new byte[16]; bytes[4] = type; bytes[6] = (byte)id; bytes[7] = old ? (byte)1 : (byte)0;
+            return bytes;
+        }
+        private void Backlog(int count, byte type)
+        {
+            for (int i = 0; i < count; i++) Park(Packet(type, i, true), Address(12345), 0);
+        }
+        private void Park(byte[] bytes, PeerHandle peer, long ticks)
+        {
+            deferredDatagrams.Enqueue(bytes); deferredSources.Enqueue(peer); deferredReceivedTicks.Enqueue(ticks);
+            deferredQueueBytes += bytes.Length;
+        }
+        private void Fresh(int count, byte type)
+        {
+            for (int i = 0; i < count; i++) activeTransport.incoming.Enqueue(new ReceivedPacket {
+                buffer = Packet(type, i, false), peer = Address(12346), receivedAt = 0 });
+        }
+        private void Steam()
+        {
+            steamSocketsTransport = new SteamSocketsTransport(); activeTransport = steamSocketsTransport;
+            activeTransportKind = TransportKind.Steam;
+        }
+        private static int failures, checks;
+        private static void Check(bool value) { if (!value) throw new Exception("assertion failed"); }
+        private static void Case(string name, Action body)
+        {
+            checks++;
+            try { body(); Console.WriteLine("PASS " + name); }
+            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + " " + error.GetType().Name + ": " + error.Message); }
+        }
+        public static int Main()
+        {
+            byte[] critical = { 0x0D, 0x02, 0x05, 0x10, 0x4E, 0xBF, 0xC0 };
+            foreach (byte opcode in critical)
+            {
+                byte type = opcode;
+                Case("fresh-critical-not-starved-" + type.ToString("X2"), delegate {
+                    var p = new EtgMultiplayerPlugin(); p.Backlog(1000, 0x22); p.deferredCost = .004;
+                    p.Fresh(1, type); p.PumpReceive();
+                    Check(p.handled.Exists(b => b[4] == type && b[7] == 0)); Check(p.deferredDrainedPackets <= 1);
+                });
+                Case("critical-still-dispatched-past-soft-" + type.ToString("X2"), delegate {
+                    var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.deferredCost = .0021;
+                    p.Fresh(2, type); p.PumpReceive();
+                    Check(p.handled.FindAll(b => b[7] == 0).Count == 2);
+                });
+            }
+            Case("native-expensive-cannot-starve-old-across-frames", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.Fresh(10, 0x10);
+                p.nativeCost = .004; p.deferredCost = .004;
+                p.PumpReceive(); p.PumpReceive();
+                Check(p.handled.Count == 2 && p.handled[0][7] == 0 && p.handled[1][7] == 1);
+            });
+            Case("old-expensive-cannot-starve-new-across-frames", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.Fresh(10, 0x10);
+                p.nativeCost = .004; p.deferredCost = .004;
+                for (int i = 0; i < 6; i++) p.PumpReceive();
+                Check(p.handled.FindAll(b => b[7] == 1).Count == 3 && p.handled.FindAll(b => b[7] == 0).Count == 3);
+            });
+            Case("ordinary-new-packet-keeps-backlog-fifo", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(3, 0x22); p.Fresh(3, 0x22); p.PumpReceive();
+                Check(p.handled.Count == 6);
+                for (int i = 0; i < 6; i++) Check(p.handled[i][7] == (i < 3 ? 1 : 0) && p.handled[i][6] == i % 3);
+                Check(p.deferredQueueBytes == 0);
+            });
+            Case("invalid-native-attempts-share-total-budget", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(1000, 0x22); p.activeTransport.rejectRemaining = 1000;
+                p.PumpReceive(); Check(p.activeTransport.calls > 0 && p.deferredDrainedPackets > 0);
+                Check(p.activeTransport.calls + p.deferredDrainedPackets == MaxDatagramsPerFrame);
+            });
+            Case("unauthorized-deferred-cannot-starve-new-poll", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Steam(); p.authorized = false;
+                p.Backlog(1000, 0x22); p.Fresh(1000, 0x10); p.PumpReceive();
+                Check(p.activeTransport.calls > 0 && p.deferredDrainedPackets > 0 && p.handled.Count == 0);
+                Check(p.activeTransport.calls + p.deferredDrainedPackets == MaxDatagramsPerFrame);
+            });
+            Case("empty-native-still-drains-old-this-frame", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(4, 0x22); p.PumpReceive();
+                Check(p.handled.Count == 4 && p.activeTransport.calls == 1 && p.deferredQueueBytes == 0);
+            });
+            foreach (TransportState state in new[] { TransportState.Closed, TransportState.Failed })
+            {
+                TransportState target = state;
+                Case("terminal-native-state-drains-old-" + target, delegate {
+                    var p = new EtgMultiplayerPlugin(); p.activeTransport.State = target; p.Backlog(3, 0x22); p.PumpReceive();
+                    Check(p.handled.Count == 3 && p.activeTransport.calls == 0);
+                });
+            }
+            Case("fatal-native-stops-whole-pump", delegate {
+                var p = new EtgMultiplayerPlugin(); p.activeTransport.result = ReceiveResult.Fatal;
+                p.Fresh(10, 0x10); p.PumpReceive(); Check(p.receiveFatal == 1 && p.activeTransport.calls == 1);
+            });
+            Case("rejected-native-followed-by-valid", delegate {
+                var p = new EtgMultiplayerPlugin(); p.activeTransport.rejectRemaining = 3; p.Fresh(1, 0x10);
+                p.PumpReceive(); Check(p.receiveRejected == 3 && p.handled.Count == 1);
+            });
+            Case("native-only-200-attempt-cap", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Fresh(1000, 0x10); p.PumpReceive();
+                Check(p.handled.Count == 200 && p.activeTransport.calls == 200 && p.packetsIn == 200);
+            });
+            Case("two-lanes-share-200-attempt-cap", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(1000, 0x22); p.Fresh(1000, 0x10); p.PumpReceive();
+                Check(p.handled.Count == 200 && p.deferredDrainedPackets == 100 && p.activeTransport.calls == 100);
+            });
+            Case("native-batch-budget-and-staging-remain-bounded", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Steam(); p.Backlog(1000, 0x22); p.Fresh(1000, 0x10); p.PumpReceive();
+                Check(p.steamSocketsTransport.ReceiveMessagesReceived <= 200 && p.steamSocketsTransport.maxBatchLimit <= 32);
+                Check(p.receivePhys == p.steamSocketsTransport.ReceiveMessagesReceived && p.receiveStaged == 28);
+                Check(p.packetsIn == 100 && p.deferredDrainedPackets == 100);
+            });
+            Case("old-received-time-survives-fair-dispatch", delegate {
+                var p = new EtgMultiplayerPlugin(); p.profileClock.seconds = 50; p.Backlog(1, 0x22); p.Fresh(1, 0x10);
+                p.PumpReceive(); Check(p.handled[0][7] == 0 && p.handled[1][7] == 1 && p.delays[1] >= 50);
+            });
+            Case("native-received-time-survives-deferral", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Steam(); p.profileClock.seconds = 50; p.Backlog(1, 0x22);
+                p.Fresh(1, 0x22); p.PumpReceive(); Check(p.handled.Count == 2 && p.delays[1] >= 50);
+            });
+            Case("steam-authorization-rechecked-after-other-lane", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Steam(); p.Backlog(3, 0x22); p.Fresh(1, 0x10);
+                p.duringHandle = delegate { p.authorized = false; }; p.PumpReceive();
+                Check(p.handled.Count == 1 && p.handled[0][7] == 0 && p.steamUnexpectedPeers == 3);
+            });
+            Case("departed-peer-purge-keeps-survivor-fifo-and-bytes", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(5, 0x22);
+                p.Park(Packet(0x22, 99, true), Address(9999), 0);
+                p.DropDeferredPacketsFrom(Address(12345)); p.PumpReceive();
+                Check(p.handled.Count == 1 && p.handled[0][6] == 99 && p.handledFrom[0].Equals(Address(9999)) && p.deferredQueueBytes == 0);
+            });
+            Case("queue-overflow-reports-loss-intolerant", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Fresh(1, 0x0E);
+                p.activeTransport.onReceive = delegate { p.Backlog(DeferredQueueCapacity, 0x22); };
+                p.PumpReceive(); Check(p.pumpOverflow == 1 && p.dropped == 1 && p.deferredDatagrams.Count == DeferredQueueCapacity);
+            });
+            Case("queue-overflow-loss-tolerant-does-not-escalate", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Fresh(1, 0x22);
+                p.activeTransport.onReceive = delegate { p.Backlog(DeferredQueueCapacity, 0x22); };
+                p.PumpReceive(); Check(p.pumpOverflow == 1 && p.dropped == 0);
+            });
+            Case("queue-byte-cap-remains-enforced", delegate {
+                var p = new EtgMultiplayerPlugin();
+                p.activeTransport.onReceive = delegate { p.Park(new byte[DeferredQueueByteCapacity], Address(12345), 0); };
+                p.Fresh(1, 0x22); p.PumpReceive(); Check(p.pumpOverflow == 1 && p.deferredQueueBytes == DeferredQueueByteCapacity);
+            });
+            Case("null-transport-drains-old", delegate {
+                var p = new EtgMultiplayerPlugin(); p.activeTransport = null; p.Backlog(3, 0x22);
+                p.PumpReceive(); Check(p.handled.Count == 3);
+            });
+            Case("not-ready-does-no-work", delegate {
+                var p = new EtgMultiplayerPlugin(); p.TransportReady = false; p.Backlog(3, 0x22); p.Fresh(3, 0x10);
+                p.PumpReceive(); Check(p.handled.Count == 0 && p.activeTransport.calls == 0);
+            });
+            Case("unknown-opcode-not-promoted-to-control", delegate { Check(!IsBudgetExemptDatagram(Packet(0xFF, 0, false))); });
+            Case("world-wrapped-control-uses-inner-policy", delegate {
+                byte[] packet = new byte[WorldEnvelopeSize + 16]; packet[4] = MsgWorldEnvelope; packet[WorldEnvelopeSize + 4] = 0x0D;
+                Check(IsBudgetExemptDatagram(packet));
+            });
+            AdmissionCases();
+            Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+
+        private static void AdmissionCases()
+        {
+            foreach (byte opcode in new byte[] { 0x0E, 0x22, 0x0D })
+            {
+                byte type = opcode;
+                Case("full-count-reserves-before-read-" + type.ToString("X2"), delegate {
+                    var p = new EtgMultiplayerPlugin(); p.Backlog(DeferredQueueCapacity, 0x22);
+                    p.deferredCost = .004; p.Fresh(1, type); p.PumpReceive();
+                    Check(p.activeTransport.calls == 0 && p.activeTransport.incoming.Count == 1);
+                    Check(p.deferredDrainedPackets == 1 && p.pumpOverflow == 0 && p.dropped == 0);
+                    p.deferredCost = 0;
+                    for (int i = 0; i < 8; i++) p.PumpReceive();
+                    Check(p.handled.Count == DeferredQueueCapacity + 1 && p.deferredQueueBytes == 0);
+                    Check(p.packetsIn == 1 && p.pumpOverflow == 0 && p.dropped == 0);
+                });
+            }
+            Case("full-count-steam-does-not-consume-native-batch", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Steam(); p.Backlog(DeferredQueueCapacity, 0x22);
+                p.deferredCost = .004; p.Fresh(100, 0x0E); p.PumpReceive();
+                Check(p.steamSocketsTransport.calls == 0 && p.receivePhys == 0
+                    && p.steamSocketsTransport.ReceiveMessagesReceived == 0 && p.receiveStaged == 0);
+                Check(p.activeTransport.incoming.Count == 100 && p.deferredDrainedPackets == 1);
+            });
+            foreach (int maximum in new[] { 1200, 65535 })
+            {
+                int bound = maximum;
+                Case("reserve-whole-adapter-maximum-" + bound, delegate {
+                    var p = new EtgMultiplayerPlugin(); p.activeTransport.MaxDatagramBytes = bound;
+                    byte[] old = new byte[(int)DeferredQueueByteCapacity - bound + 1];
+                    old[4] = 0x22; old[7] = 1; p.Park(old, Address(12345), 0); p.deferredCost = .004;
+                    p.Fresh(1, 0x0E); p.PumpReceive();
+                    Check(p.activeTransport.calls == 0 && p.handled.Count == 1 && p.deferredQueueBytes == 0);
+                    p.PumpReceive(); Check(p.packetsIn == 1 && p.handled.Count == 2 && p.pumpOverflow == 0);
+                });
+                Case("exact-byte-reservation-allows-read-" + bound, delegate {
+                    var p = new EtgMultiplayerPlugin(); p.activeTransport.MaxDatagramBytes = bound;
+                    byte[] old = new byte[(int)DeferredQueueByteCapacity - bound];
+                    old[4] = 0x22; old[7] = 1; p.Park(old, Address(12345), 0); p.deferredCost = .004;
+                    p.Fresh(1, 0x0E); p.PumpReceive();
+                    Check(p.activeTransport.calls == 1 && p.packetsIn == 1 && p.pumpOverflow == 0);
+                    Check(p.deferredDatagrams.Count == 1 && p.deferredQueueBytes == 16);
+                });
+            }
+            foreach (int maximum in new[] { 0, -1, int.MaxValue })
+            {
+                int bound = maximum;
+                Case("invalid-adapter-maximum-cannot-read-" + bound, delegate {
+                    var p = new EtgMultiplayerPlugin(); p.activeTransport.MaxDatagramBytes = bound;
+                    p.Backlog(2, 0x22); p.Fresh(1, 0x0E); p.PumpReceive();
+                    Check(p.handled.Count == 2 && p.activeTransport.calls == 0 && p.activeTransport.incoming.Count == 1);
+                    p.activeTransport.MaxDatagramBytes = WireProtocol.DatagramBudget; p.PumpReceive();
+                    Check(p.handled.Count == 3 && p.packetsIn == 1);
+                });
+            }
+            Case("pressure-work-shares-200-attempt-budget", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(DeferredQueueCapacity, 0x22); p.Fresh(1000, 0x0E);
+                p.PumpReceive(); Check(p.activeTransport.calls + p.deferredDrainedPackets == MaxDatagramsPerFrame);
+                Check(p.pumpOverflow == 0 && p.dropped == 0 && p.deferredDatagrams.Count <= DeferredQueueCapacity);
+            });
+            Case("pressure-does-not-renew-arrival-time", delegate {
+                var p = new EtgMultiplayerPlugin(); p.profileClock.seconds = 60;
+                p.Backlog(DeferredQueueCapacity, 0x22); p.deferredCost = .004; p.Fresh(1, 0x0D);
+                p.PumpReceive(); Check(p.activeTransport.calls == 0 && p.delays.Count == 1 && p.delays[0] >= 60);
+                p.PumpReceive(); Check(p.handled.Count >= 2 && p.handled[1][7] == 0
+                    && p.handled[1][4] == 0x0D && p.pumpOverflow == 0);
+            });
+        }
+    }
+}

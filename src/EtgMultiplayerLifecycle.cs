@@ -1,0 +1,1279 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgCoopLife = 0x60;
+        private const byte MsgRescuePulse = 0x61;
+        // R10.1 (plan 13.2): the record carries the phase machine's own state - a per-slot monotone
+        // lifeRevision, the phase, the reason of the last transition, the frozen downing anchor, the
+        // episode clock and the presentation profile - so another end presents a downed teammate
+        // from the authority's own state instead of inferring it.  The old 36-byte record had no
+        // room for any of it; protocol 42 -> 43.
+        private const int CoopLifeRecordSize = 56;
+        private const float RescueDuration = 3f;
+        private const float RescueRadius = 2.5f;
+        private const float RescuePulseTimeout = 0.5f;
+        // The owner's own end runs the last leg of the machine locally: the commit is the gameplay
+        // event, the recovery is the window the presentation and the native controls come back in.
+        private const float RecoverySeconds = 0.75f;
+        private const string CoopDownInput = "etgm-down";
+        private const string CoopResultsInput = "etgm-results";
+
+        // Alive -> Downed -> Reviving -> (Cancelled | ReviveCommitted) -> Recovering -> Alive.
+        // Cancelled is sticky while the player is still down: it means "downed, rescue interrupted",
+        // presents exactly like Downed, and carries the reason the channel died.
+        private const byte LifePhaseAlive = 0;
+        private const byte LifePhaseDowned = 1;
+        private const byte LifePhaseReviving = 2;
+        private const byte LifePhaseCancelled = 3;
+        private const byte LifePhaseReviveCommitted = 4;
+        private const byte LifePhaseRecovering = 5;
+
+        private const byte LifeReasonNone = 0;
+        private const byte LifeReasonLethal = 1;      // Downed: a lethal native hit
+        private const byte LifeReasonProgress = 2;    // Reviving: a rescuer's channel advanced
+        private const byte LifeReasonRescuerMoved = 3;
+        private const byte LifeReasonRescuerDamaged = 4;
+        private const byte LifeReasonRescuerLost = 5; // pulse lost, rescuer downed or out of range
+        private const byte LifeReasonCommitted = 6;   // ReviveCommitted: the rescue completed
+        private const byte LifeReasonRecovered = 7;   // Alive: the recovery window ended
+        private const byte LifeReasonFloorLoad = 8;   // Alive: a floor load carried the player
+
+        private const byte LifeProfileNone = 0;
+        private const byte LifeProfileDowned = 1;      // grey body, hidden gun, downed pose
+        private const byte LifeProfileReviving = 2;    // the same, plus the rescue progress bar
+        private const byte LifeProfileRecovering = 3;  // body back, controls returning
+
+        private sealed class CoopLife
+        {
+            public Guid identity;
+            public int deaths;
+            public int revivedDeaths;
+            public int reviveFloor;
+            public bool downed;
+            public int rescuer = -1;
+            public float progress;
+            // R10.1: the phase machine's own per-slot state.
+            public byte phase = LifePhaseAlive;
+            public byte reason = LifeReasonNone;
+            public byte profile = LifeProfileNone;
+            public uint lifeRevision;
+            public Vector2 anchor;
+            public bool committedPublished;  // the commit went out on the wire at least once
+            public float episodeStart;    // unscaled time this downing began (local clock)
+            public float episodeTicks;    // seconds since that downing, published as phaseTicks
+            public float recoveryStart;
+        }
+
+        private sealed class RescueChannel
+        {
+            public int target;
+            public int death;
+            public Vector2 anchor;
+            public double damageAtStart;
+            public float lastPulse;
+            public float progress;
+        }
+
+        private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
+        private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
+        private readonly Dictionary<int, uint> rescueSequences = new Dictionary<int, uint>();
+        private uint coopLifeRevision;
+        private uint receivedCoopLifeRevision;
+        private bool hasCoopLifeRevision;
+        private uint localRescueSequence;
+        private int localRescueTarget = -1;
+        private float rescueSendTimer;
+        private float coopLifeSendTimer;
+        private bool localDowned;
+        // R10.1: this end's own leg of the machine (Downed -> Recovering -> Alive) and the counters
+        // the fixture reads.  The camera feedback counter is deliberately local: it counts what
+        // *this* process applied to its own camera, never what the record asked for.
+        private byte localLifePhase = LifePhaseAlive;
+        private float localRecoveryStart;
+        private long coopReviveCameraFeedback;
+        // 实机反馈（用户 2026-09-20）：ESC 菜单里被救起时的重试计数（有界打点用）。
+        private long coopReviveRetries;
+        private long coopLifeStaleSlots;
+        private PlayerController coopProtectedPlayer;
+        private bool coopSavedPreventDamage;
+        private bool coopSavedCollisions;
+        private Color coopSavedColor;
+        private int coopProtectedPlayerId;
+
+        private bool coopInteractionHookInstalled;
+
+        private void InstallLifecycleHooks(Harmony harmony)
+        {
+            BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            MethodInfo death = typeof(PlayerController).GetMethod("Die", all, null,
+                new Type[] { typeof(Vector2) }, null);
+            if (death == null) throw new MissingMethodException("PlayerController.Die(Vector2)");
+            harmony.Patch(death, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
+                .GetMethod("CoopPlayerDeathPrefix")));
+            harmony.Patch(typeof(GameManager).GetMethod("DoGameOver", all),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopGameOverPrefix")));
+            harmony.Patch(typeof(GameManager).GetMethod("QuickRestart", all),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopQuickRestartPrefix")));
+            MethodInfo victory = AccessTools.Method(typeof(AmmonomiconController), "OpenAmmonomicon",
+                new Type[] { typeof(bool), typeof(bool) });
+            if (victory == null) throw new MissingMethodException("AmmonomiconController.OpenAmmonomicon(bool,bool)");
+            harmony.Patch(victory, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
+                .GetMethod("CoopVictoryPagePrefix")));
+            MethodInfo bossSanity = AccessTools.Method(typeof(HealthHaver), "BossHealthSanityCheck",
+                new Type[] { typeof(float) });
+            if (bossSanity == null) throw new MissingMethodException("HealthHaver.BossHealthSanityCheck(float)");
+            harmony.Patch(bossSanity, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
+                .GetMethod("CoopBossHealthSanityPostfix")));
+            coopInteractionHookInstalled = false;
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandlePlayerInput"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopInteractionInputTranspiler"));
+            coopInteractionHookInstalled = true;
+            LogBoth("Cooperative downing, rescue, victory settlement and native restart hooks applied.");
+        }
+
+        public static void CoopBossHealthSanityPostfix(HealthHaver __instance, ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__result || plugin == null || __instance == null
+                || !__instance.IsBoss || __instance.aiActor == null) return;
+            Dungeonator.RoomHandler room = __instance.aiActor.GetAbsoluteParentRoom();
+            if (plugin.CoopBossHasLivingSurvivor(room)) __result = true;
+        }
+
+        private bool CoopBossHasLivingSurvivor(Dungeonator.RoomHandler room)
+        {
+            EtgMultiplayerPlugin plugin = this;
+            if (plugin.IsClient || !plugin.hosting || !plugin.LocalVitalsReady()
+                || plugin.settlementPending || plugin.settlementFinalized || !plugin.localDowned
+                || !GameManager.Instance.PrimaryPlayer.healthHaver.IsDead || room == null) return false;
+            // Native single-player checks cannot see a living LAN teammate after the host goes down.
+            foreach (Peer connected in plugin.peers.Values)
+            {
+                int slot = connected.assignedSlot;
+                Peer remote;
+                PlayerVitals vitals;
+                CoopLife life;
+                if (slot <= 0 || slot > MaxPeers || connected.lastRx >= PeerTimeout || connected.recoveryRequired
+                    || connected.participantId == Guid.Empty
+                    || plugin.ParticipantForSlot(slot) != connected.participantId
+                    || !plugin.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                    || remote.assignedSlot != slot || remote.participantId != connected.participantId
+                    || !plugin.IsRemoteTargetEligible(slot, remote)
+                    || !plugin.playerVitals.TryGetValue(slot, out vitals)
+                    || !(Time.unscaledTime - vitals.lastPacket >= 0f && Time.unscaledTime - vitals.lastPacket <= 1.5f)
+                    || !plugin.coopLives.TryGetValue(slot, out life) || life.identity != connected.participantId
+                    || life.downed || LifeIsDown(life.phase) || life.deaths > life.revivedDeaths
+                    || plugin.ResolveRemoteRoom(remote) != room) continue;
+                return true;
+            }
+            return false;
+        }
+
+        public static bool CoopPlayerDeathPrefix(PlayerController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.LocalVitalsReady() || GameManager.Instance.PrimaryPlayer != __instance)
+                return true;
+            // **全灭放行**：四个连上的槽位全都倒着的时候，合作倒地已经没法继续了（没有人能来救），
+            // 这一刻不再拦截，交还给游戏自己那条全灭流程 —— 原版结算页就是在那条流程里出现的
+            // （`DoGameOver` → `AmmonomiconDeathPageController`）。日常只要有一个人站着，
+            // 这条分支就不成立，倒地救援玩法与原来完全一样。
+            // 用户 2026-09-18 定：结算页跟着游戏自己的死亡流程出现，我们不抢它的生命周期——
+            // 那时候它出现、那段时间我们接管显示，仅此而已。
+            int fallingSlot = plugin.IsClient ? plugin.mySlot : 0;
+            bool wiped = plugin.CoopTeamWiped(fallingSlot);
+            // 诊断：这一下死亡判定时队伍算不算全灭、四个槽位各自什么状态。
+            plugin.coopDeathVerdict = "wiped=" + (wiped ? 1 : 0) + " slots=" + plugin.CoopSlotSummary();
+            if (wiped)
+            {
+                plugin.coopWipeReleases++;
+                // 用户 2026-09-18（方案一）：**全灭时由我们主动要走游戏自己的结算流程**。
+                // 原来这里只 `return true` 等游戏自己调 `DoGameOver`，但那条路已经被本
+                // 插件自己切断了：倒地走的是 `ApplyLocalDowning`（血量归零 + `PreventAllDamage`
+                // + `death_coop`），玩家**从未真正死亡**，而 `DoGameOver` 在全库只有一个调用点
+                // `PlayerController.cs:5102`，只在玩家真正死亡的分支里跑。实测
+                // `r1-20260918-182535-198`：四端都 `wiped=1`，A 端日志里 `DoGameOver` 出现 0 次，
+                // 原生结算页因此永远不出现（`dsum=unbound seen=0/0`）。
+                // `DoGameOver` 自己就是 `OpenAmmonomicon(isDeath: true)`，且 `OpenAmmonomicon`
+                // 带 `m_isOpen/m_isOpening` 幂等保护，所以这里直接调它就是走原生那条路。
+                // 2026-09-26 实测（pid76724/103324）：这里原来 `return true` 放行原生死亡，结果
+                // ① 主机本端这一位从未被记成倒地 ⇒ `RosterAllDead()` 恒假 ⇒ `BeginSettlement` 从未执行
+                //    （09-23 以来所有全灭日志 `Settlement begin` 均为 0），客户端结算永远 pending=False，卡死；
+                // ② 原生 `DoGameOver` 照样打开了原版结算页（主机 `DSPAGE found`），与"只用多人结算页"冲突。
+                // 现在：先按倒地记账，再进多人结算，并拦下原生死亡。
+                plugin.DownLocalPlayer(__instance);
+                plugin.RequestNativeGameOver(__instance);
+                return false;
+            }
+            // HealthHaver has already run OnPreDeath and checked extra lives.
+            plugin.DownLocalPlayer(__instance);
+            return false;
+        }
+
+        public static bool CoopVictoryPagePrefix(bool isDeath, bool isVictory)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !isDeath || !isVictory) return true;
+            plugin.RequestVictorySettlement();
+            return false;
+        }
+
+        public static bool CoopGameOverPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            GameManager gm = GameManager.Instance;
+            // 走到 `DoGameOver` 说明游戏自己已经判定"这一局结束了"：这一刻放行，
+            // 让原生把结算页开起来。传 -1 是因为这里没有"正在倒下的那一位"，
+            // 判据要按"所有人都倒着"来算（与玩家死亡那条入口的区别就在这里）。
+            if (plugin.CoopTeamWiped(-1))
+            {
+                plugin.coopWipeReleases++;
+                plugin.RequestNativeGameOver(gm == null ? null : gm.PrimaryPlayer);
+                // 全灭画面只由多人结算页负责：不再放行原版 DoGameOver（它会打开原版结算页）。
+                return false;
+            }
+            if (gm != null && gm.PrimaryPlayer != null && gm.PrimaryPlayer.healthHaver.IsDead)
+            {
+                plugin.DownLocalPlayer(gm.PrimaryPlayer);
+                // 死亡链上的那一次已经放行过全灭时**不要解暂停**：`RequestNativeGameOver`
+                // 刚用 `PauseRaw(true)` 把这一局交给游戏自己的流程，而全灭那一刻"正要倒下的
+                // 那一位"还没被标记倒地，所以上面用 -1 的判定会误判成"还有人站着"、落进这条
+                // 倒地分支——原来这一行会把刚设好的暂停解掉（实测 `20260919-035112-254`：
+                // `Settlement begin … reason=1` 之后紧跟 `Player DOWN slot=0`，夹具读到
+                // `IsPaused=False`，`wipe-A a team wipe really hands over…` 判 FAIL）。
+                // 倒地照记（共享倒地是这一下的真实结果），暂停留着。
+                if (gm.IsPaused && !plugin.gameOverRequested) gm.ForceUnpause();
+            }
+            return false;
+        }
+
+        public static bool CoopQuickRestartPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.coordinatedRestart) return true;
+            if (!plugin.IsClient) plugin.RestartToFoyer();
+            return false;
+        }
+
+        private CoopLife GetCoopLife(int slot)
+        {
+            CoopLife life;
+            if (!coopLives.TryGetValue(slot, out life))
+            {
+                life = new CoopLife();
+                coopLives[slot] = life;
+            }
+            if (!IsClient) life.identity = ParticipantForSlot(slot);
+            return life;
+        }
+
+        // R10.1: the one writer of every phase transition.  It stamps the per-slot revision, the
+        // reason and the presentation profile in the same place, so no caller can move a slot's
+        // phase without a revision the receivers can order by, and `downed` can never disagree with
+        // the phase it is derived from.
+        private static void SetLifePhase(CoopLife life, byte phase, byte reason)
+        {
+            if (life == null) return;
+            life.phase = phase;
+            life.reason = reason;
+            life.profile = phase == LifePhaseDowned || phase == LifePhaseCancelled ? LifeProfileDowned
+                : phase == LifePhaseReviving ? LifeProfileReviving
+                : phase == LifePhaseReviveCommitted || phase == LifePhaseRecovering ? LifeProfileRecovering
+                : LifeProfileNone;
+            life.downed = LifeIsDown(phase);
+            life.lifeRevision++;
+            if (phase == LifePhaseRecovering) life.recoveryStart = Time.unscaledTime;
+            if (phase == LifePhaseAlive) life.episodeStart = 0f;
+        }
+
+        private static bool LifeIsDown(byte phase)
+        {
+            return phase == LifePhaseDowned || phase == LifePhaseReviving || phase == LifePhaseCancelled;
+        }
+
+        private bool CoopSlotConnected(int slot)
+        {
+            if (slot == (IsClient ? mySlot : 0))
+                return GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null;
+            if (!IsClient)
+            {
+                foreach (Peer peer in peers.Values)
+                    if (peer.assignedSlot == slot && peer.lastRx < PeerTimeout && !peer.recoveryRequired) return true;
+                return false;
+            }
+            Peer remote;
+            return remotePlayers.TryGetValue(slot, out remote) && remote.lastRx < PeerTimeout;
+        }
+
+        private bool TryCoopPosition(int slot, out Vector2 position)
+        {
+            position = Vector2.zero;
+            if (!CoopSlotConnected(slot)) return false;
+            if (slot == (IsClient ? mySlot : 0))
+            {
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                if (player.specRigidbody == null) return false;
+                position = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+                return true;
+            }
+            Peer remote;
+            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || remote.floor != (IsClient ? myFloor : hostFloorCounter)
+                || Time.unscaledTime - remote.lastPacketTime > 1.5f) return false;
+            position = remote.netPos;
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(slot, out vitals)) position += vitals.hitboxOffset;
+            return true;
+        }
+
+        // 队伍是不是**全灭**了。判据是"除了正要倒下的这一位，别人都已经倒着"——
+        // 也就是**这一位倒下之后**就没人站着。
+        //
+        // 不能用"所有人都已经倒着"：这个判定发生在 `CoopPlayerDeathPrefix` 里，此刻自己
+        // 还没有被标记倒地（`ApplyLocalDowning` 正要执行），拿"包括自己"的条件去判会永远为假
+        // ——实测 `20260918-151307-671`：三个客户端都 `down`、主机自己 `alive`，
+        // 于是 `wiped=0`，全灭放行这条分支一次都没走到。
+        private bool CoopTeamWiped(int fallingSlot)
+        {
+            int connected = 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (!CoopSlotConnected(slot)) continue;
+                connected++;
+                if (slot == fallingSlot) continue;   // -1 = 没有例外，所有人都要算
+                if (!IsCoopDown(slot)) return false;
+            }
+            return connected > 0;
+        }
+
+        private long coopWipeReleases;
+        private string coopDeathVerdict = "none";
+        // 按状态放行的那一条路走了几次（边沿那条在 `CoopPlayerDeathPrefix` 里）。
+        // 分开计数是为了让证据说得出"这一局是靠哪条判据结束的"：进场即全灭那种现场
+        // 边沿判据必然为 0，只能是这一条。
+        private long coopWipeStateReleases;
+        // 按状态放行那一刻的四槽位摘要（`CoopSlotSummary` 读的是实时状态，放行之后状态马上会被
+        // 改动，留一份当时的样子给证据）。
+        private string coopWipeVerdictSnapshot = "none";
+
+        // 方案一：全灭时主动进入游戏自己的结算流程。四个端各自都会走到"自己这一下是全灭"，
+        // 所以必须自己防重复——`OpenAmmonomicon` 内部虽然幂等，但每帧重调 `DoGameOver`
+        // 会反复 `PauseRaw(preventUnpausing: true)`。`gameOverRequested` 一局只放行一次，
+        // 由 `ResetCoopSession` 复位。
+        private bool gameOverRequested;
+        private bool victorySettlementRequested;
+        private bool suppressWipeDeathAnimation;
+        private long gameOverRequests, gameOverRequestFailures;
+
+        // 真正去要原生结算页。用 `GameManager.DoGameOver` 而不是自己开 `AmmonomiconController`：
+        // 那是游戏自己的入口，`OpenAmmonomicon(isDeath: true, isVictory: false)` 那一步由它负责，
+        // 我们不复制它的内部顺序。任何异常都必须吞掉并记数——这条路径挂在玩家的死亡链上，
+        // 让异常冒出去会把游戏自己的死亡流程打断。
+        private void RequestVictorySettlement()
+        {
+            if (victorySettlementRequested || settlementPending || settlementFinalized) return;
+            victorySettlementRequested = true;
+            nativeDeathPageOwnsSettlement = false;
+            settlementPanelRetired = false;
+            settlementVisible = true;
+            panelOpen = false;
+            deathSummaryOpenReport = "custom-victory";
+            CaptureSettlementPortraits();
+            CaptureRuntimeWeaponIcons();
+            try
+            {
+                FreezeLocalRunControls();
+                GameManager gm = GameManager.Instance;
+                if (gm != null) gm.PauseRaw(true);
+                if (!IsClient) BeginSettlement(2);
+                else
+                {
+                    // 客户端先抑制原生胜利页，等待主机广播同一份通关结算表；期间仍发送
+                    // final-stats-ready，避免主机因为某个端先进入胜利页而冻结不完整。
+                    settlementPending = true;
+                    LogBoth("Victory page intercepted on client; waiting for host settlement.");
+                }
+                LogBoth("Normal victory entered custom multiplayer settlement.");
+            }
+            catch (Exception e)
+            {
+                LogBoth("Custom victory settlement setup failed: " + e.GetType().Name + " " + e.Message);
+            }
+        }
+
+        private void RequestNativeGameOver(PlayerController player)
+        {
+            if (gameOverRequested) return;
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return;
+            gameOverRequested = true;
+            gameOverRequests++;
+            // 全灭后的正式画面只由本插件的多人结算页负责。不要调用 GameManager.DoGameOver：
+            // 原版入口会打开 AmmonomiconDeathPageController，并把死亡动画/瞄准中的射击演出
+            // 带到结算画面上。这里仅冻结战场，让结算协议继续用 unscaled tick 收尾。
+            nativeDeathPageOwnsSettlement = false;
+            settlementPanelRetired = false;
+            settlementVisible = true;
+            panelOpen = false;
+            deathSummaryOpenReport = "custom";
+            // 在隐藏角色与冻结战场之前缓存各端当前真实 sprite，供四张结算卡的立绘使用。
+            CaptureSettlementPortraits();
+            CaptureRuntimeWeaponIcons();
+            SuppressTeamWipePresentation();
+            try
+            {
+                FreezeLocalRunControls();
+                gm.PauseRaw(true);
+                LogBoth("Team wipe entered custom multiplayer settlement; native death page and death presentation suppressed.");
+            }
+            catch (Exception e)
+            {
+                gameOverRequestFailures++;
+                LogBoth("Custom settlement freeze failed: " + e.GetType().Name + " " + e.Message);
+            }
+        }
+
+        private void SuppressTeamWipePresentation()
+        {
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                PlayerController player = gm == null ? null : gm.PrimaryPlayer;
+                if (player == null) return;
+                if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
+                player.ToggleGunRenderers(false, CoopResultsInput);
+                player.ToggleHandRenderers(false, CoopResultsInput);
+                if (player.spriteAnimator != null) player.spriteAnimator.Stop();
+                if (player.specRigidbody != null) player.specRigidbody.Velocity = Vector2.zero;
+                if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(true, CoopResultsInput);
+            }
+            catch (Exception) { }
+        }
+
+        // 四个槽位各自的"连上了/倒着"状态，一行读完（诊断与证据共用同一份事实）。
+        private string CoopSlotSummary()
+        {
+            System.Text.StringBuilder text = new System.Text.StringBuilder();
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (text.Length > 0) text.Append(',');
+                text.Append(slot).Append(':').Append(CoopSlotConnected(slot) ? "up" : "-")
+                    .Append(IsCoopDown(slot) ? "down" : "alive");
+            }
+            return text.ToString();
+        }
+
+        private bool IsCoopDown(int slot)
+        {
+            if (slot == (IsClient ? mySlot : 0) && localDowned) return true;
+            CoopLife life;
+            if (coopLives.TryGetValue(slot, out life) && life.deaths > 0) return life.downed;
+            PlayerVitals vitals;
+            return playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 1) != 0;
+        }
+
+        private void ProtectCoopPlayer(PlayerController player)
+        {
+            if (coopProtectedPlayer == player) return;
+            coopProtectedPlayer = player;
+            coopProtectedPlayerId = player.GetInstanceID();
+            coopSavedPreventDamage = player.healthHaver.PreventAllDamage;
+            coopSavedCollisions = player.specRigidbody.CollideWithOthers;
+            coopSavedColor = player.sprite != null ? player.sprite.color : Color.white;
+        }
+
+        private void DownLocalPlayer(PlayerController player)
+        {
+            ApplyLocalDowning(player, true);
+        }
+
+        private void ApplyLocalDowning(PlayerController player, bool recordDeath)
+        {
+            if (localDowned || settlementFinalized || player == null || !player.healthHaver.IsDead) return;
+            ProtectCoopPlayer(player);
+            localDowned = true;
+            if (recordDeath) localVitals.deaths++;
+            localVitals.sequence++;
+            vitalsSendTimer = 0f;
+            if (recordDeath) player.DeathsThisRun++;
+            ApplyCoopDowningNative(player, null);
+            if (!IsClient) ObserveCoopVitals(0, localVitals.deaths, true);
+            localLifePhase = LifePhaseDowned;
+            LogBoth("Player DOWN slot=" + mySlot + " death=" + localVitals.deaths + " phase=Downed"
+                + " profile=Downed inventory retained.");
+        }
+
+        private static void ValidateCoopNative(Action validate)
+        {
+            if (validate != null) validate();
+        }
+
+        private void ApplyCoopDowningNative(PlayerController player, Action validate)
+        {
+            player.SetInputOverride(CoopDownInput);
+            ValidateCoopNative(validate);
+            player.ForceStopDodgeRoll();
+            ValidateCoopNative(validate);
+            if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
+            ValidateCoopNative(validate);
+            player.ToggleGunRenderers(false, CoopDownInput);
+            ValidateCoopNative(validate);
+            player.ToggleHandRenderers(false, CoopDownInput);
+            ValidateCoopNative(validate);
+            player.healthHaver.PreventAllDamage = true;
+            ValidateCoopNative(validate);
+            player.specRigidbody.Velocity = Vector2.zero;
+            ValidateCoopNative(validate);
+            player.specRigidbody.CollideWithOthers = false;
+            ValidateCoopNative(validate);
+            if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(true, CoopDownInput);
+            ValidateCoopNative(validate);
+            if (player.sprite != null) player.sprite.color = new Color(0.65f, 0.65f, 0.65f, 1f);
+            ValidateCoopNative(validate);
+            if (!suppressWipeDeathAnimation && player.spriteAnimator != null)
+            {
+                bool hasClip = player.spriteAnimator.GetClipByName("death_coop") != null;
+                ValidateCoopNative(validate);
+                if (hasClip) player.spriteAnimator.Play("death_coop");
+                ValidateCoopNative(validate);
+            }
+        }
+
+        private void ObserveCoopVitals(int slot, int deaths, bool down)
+        {
+            if (IsClient || settlementFinalized) return;
+            CoopLife life = GetCoopLife(slot);
+            if (deaths < life.deaths) return;
+            if (deaths > life.deaths)
+            {
+                life.deaths = deaths;
+                life.downed = down;
+                life.rescuer = -1;
+                life.progress = 0f;
+                if (!down) life.revivedDeaths = deaths;
+                // R10.1: a new death ordinal outranks whatever the previous one left behind - the
+                // episode restarts from a fresh anchor and a fresh revision, so an in-flight rescue
+                // of the older ordinal cannot ride into the new one (its channel's death no longer
+                // matches, which is enforced where the channel is validated).
+                Vector2 where;
+                if (TryCoopPosition(slot, out where)) life.anchor = where;
+                life.episodeStart = Time.unscaledTime;
+                SetLifePhase(life, down ? LifePhaseDowned : LifePhaseAlive,
+                    down ? LifeReasonLethal : LifeReasonNone);
+                coopLifeSendTimer = 0f;
+            }
+            else if (down && deaths > life.revivedDeaths && !life.downed)
+            {
+                life.downed = true;
+                Vector2 where;
+                if (TryCoopPosition(slot, out where)) life.anchor = where;
+                life.episodeStart = Time.unscaledTime;
+                SetLifePhase(life, LifePhaseDowned, LifeReasonLethal);
+                coopLifeSendTimer = 0f;
+            }
+            else if (!down && life.phase == LifePhaseReviveCommitted && life.committedPublished)
+            {
+                // The owner's report that it is no longer downed does not close the episode by
+                // itself: on a localhost link it can arrive in the same milliseconds as the commit,
+                // which would publish Alive without any end ever seeing the recovery window.  The
+                // commit and the recovery are therefore each a published phase, and the *next*
+                // report closes the episode.
+                SetLifePhase(life, LifePhaseRecovering, LifeReasonCommitted);
+                coopLifeSendTimer = 0f;
+            }
+            else if (!down && LifeIsDown(life.phase))
+            {
+                // A player that is up again cannot stay in a downed phase: this covers the recovery
+                // paths that do not go through a rescue commit (a native revival, a floor load that
+                // carried the body).  It cannot steal a rescue's episode, because CommitCoopRevival
+                // moves the phase out of the downed set before the owner reports anything.
+                SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);
+                coopLifeSendTimer = 0f;
+            }
+            // The end of the recovery window is *not* driven by another report from the owner: a
+            // client's vitals sequence only advances when something changes, so the "no longer
+            // downed" report that opened Recovering is the last one there is.  The window is this
+            // mod's own duration (the owner runs the same one), so the authority closes it on its
+            // own clock - see TickCoopLifecycle.
+        }
+
+        private void RestoreCoopPlayer(bool heal)
+        {
+            PlayerController player = coopProtectedPlayer;
+            // 实机反馈（用户 2026-09-20）：倒地时按 ESC 开菜单，再被队友救起 ⇒ 进度条走完却**不复活**、
+            // 而且以后再也救不起来。根因是这里一旦 `coopProtectedPlayer` 丢了引用（菜单/场景切换都可能丢），
+            // 整个恢复块被跳过、但末尾照样把 `localDowned` 置 false ⇒ 调制解调器以为人活了，
+            // 原生却仍是倒地态，且 `revivedDeaths` 已提交 ⇒ 之后再也无法救。
+            if (player == null && GameManager.HasInstance) player = GameManager.Instance.PrimaryPlayer;
+            if (player != null)
+            {
+                // A replacement PrimaryPlayer must not inherit another object's snapshot.
+                bool ownsSnapshot = player.GetInstanceID() == coopProtectedPlayerId;
+                RestoreCoopPlayerNative(player, heal, ownsSnapshot, coopSavedPreventDamage,
+                    coopSavedCollisions, coopSavedColor, null);
+            }
+            if (player == null) return;   // 没有任何可恢复的对象 ⇒ 保持"仍倒地"，让上层重试而不是假装成功
+            coopProtectedPlayer = null;
+            coopProtectedPlayerId = 0;
+            localDowned = false;
+            localVitals.sequence++;
+            vitalsSendTimer = 0f;
+        }
+
+        private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
+            bool savedPreventDamage, bool savedCollisions, Color savedColor, Action validate)
+        {
+            if (heal)
+            {
+                HealthHaver health = player.healthHaver;
+                if (player.ForceZeroHealthState || health.GetMaxHealth() <= 0f)
+                    health.Armor = Mathf.Max(2f, health.Armor);
+                else health.ForceSetCurrentHealth(Mathf.Min(1f, health.GetMaxHealth()));
+                ValidateCoopNative(validate);
+                health.IsVulnerable = true;
+                ValidateCoopNative(validate);
+            }
+            if (ownsSnapshot) player.healthHaver.PreventAllDamage = savedPreventDamage;
+            ValidateCoopNative(validate);
+            player.ClearInputOverride(CoopDownInput);
+            ValidateCoopNative(validate);
+            player.ClearInputOverride(CoopResultsInput);
+            ValidateCoopNative(validate);
+            // Native lethal damage sets NoInput before the downing prefix runs.
+            if (heal) player.CurrentInputState = PlayerInputState.AllInput;
+            ValidateCoopNative(validate);
+            player.ToggleGunRenderers(true, CoopDownInput);
+            ValidateCoopNative(validate);
+            player.ToggleHandRenderers(true, CoopDownInput);
+            ValidateCoopNative(validate);
+            if (ownsSnapshot) player.specRigidbody.CollideWithOthers = savedCollisions;
+            ValidateCoopNative(validate);
+            player.specRigidbody.Velocity = Vector2.zero;
+            ValidateCoopNative(validate);
+            player.specRigidbody.Reinitialize();
+            ValidateCoopNative(validate);
+            if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(false, CoopDownInput);
+            ValidateCoopNative(validate);
+            if (ownsSnapshot && player.sprite != null) player.sprite.color = savedColor;
+            ValidateCoopNative(validate);
+            if (player.spriteAnimator != null) player.spriteAnimator.Stop();
+            ValidateCoopNative(validate);
+            if (heal) player.healthHaver.TriggerInvulnerabilityPeriod(2f);
+            ValidateCoopNative(validate);
+        }
+
+        private void ApplyLocalCoopRevival()
+        {
+            if (!localDowned || settlementFinalized || !LocalVitalsReady()) return;
+            CoopLife life;
+            // The commit receipt survives phase advancement and packet reordering. Only the
+            // locally downed identity's exact death and floor may consume it.
+            if (!coopLives.TryGetValue(mySlot, out life) || life.identity != participantId
+                || life.downed || (life.phase != LifePhaseReviveCommitted
+                    && life.phase != LifePhaseRecovering && life.phase != LifePhaseAlive)
+                || localVitals.deaths <= 0 || life.deaths != localVitals.deaths
+                || life.revivedDeaths != localVitals.deaths
+                || life.reviveFloor != (IsClient ? myFloor : hostFloorCounter)) return;
+            bool wasDowned = localDowned;
+            RestoreCoopPlayer(true);
+            if (localDowned)
+            {
+                // Keep the local downed state until native restoration succeeds; a newer
+                // authoritative phase must not discard this retry.
+                if (coopReviveRetries++ % 30 == 0)
+                    LogBoth("Player REVIVE-PENDING slot=" + mySlot + " death=" + localVitals.deaths
+                        + " paused=" + GameManager.Instance.IsPaused + " retries=" + coopReviveRetries);
+                return;
+            }
+            localLifePhase = LifePhaseRecovering;
+            localRecoveryStart = Time.unscaledTime;
+            coopReviveCameraFeedback++;
+            BeginRevivalTraversalTrace();
+            LogBoth("Player REVIVED slot=" + mySlot + " death=" + localVitals.deaths
+                + " phase=Recovering receiptPhase=" + life.phase + " receiptRevision=" + life.lifeRevision
+                + " receiptFloor=" + life.reviveFloor + " cameraFeedback=" + coopReviveCameraFeedback
+                + (wasDowned ? "" : " (already up)"));
+        }
+
+        // R10.1: (visualEnd, invulnerableEnd) - the recovery window closes when this end's own
+        // presentation window has elapsed *and* the native invulnerability the native revival path
+        // grants has expired.  Both are native quantities of this process; the record does not carry
+        // a camera or a clock instruction for it.
+        private void UpdateLocalRecovery()
+        {
+            if (localLifePhase != LifePhaseRecovering) return;
+            PlayerController player = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+            bool visualDone = Time.unscaledTime - localRecoveryStart >= RecoverySeconds;
+            bool invulnerableDone = player == null || player.healthHaver == null
+                || (player.healthHaver.IsVulnerable
+                    && (player.spriteAnimator == null || !player.spriteAnimator.QueryInvulnerabilityFrame()));
+            if (!visualDone || !invulnerableDone) return;
+            localLifePhase = LifePhaseAlive;
+            LogBoth("Player RECOVERED slot=" + mySlot + " death=" + localVitals.deaths + " phase=Alive");
+        }
+
+        private static bool RescueInRange(Vector2 rescuer, Vector2 target, float radius)
+        {
+            return IsFinite(rescuer.x) && IsFinite(rescuer.y) && IsFinite(target.x) && IsFinite(target.y)
+                && IsFinite(radius) && radius > 0f && (rescuer - target).sqrMagnitude <= radius * radius;
+        }
+
+        private bool RescueActionHeld(PlayerController player)
+        {
+            BraveInput input = BraveInput.GetInstanceForPlayer(player.PlayerIDX);
+            return input != null && input.ActiveActions != null && input.ActiveActions.InteractAction.IsPressed;
+        }
+
+        private int FindLocalRescueTarget(PlayerController player)
+        {
+            if (!LocalVitalsReady() || player != GameManager.Instance.PrimaryPlayer
+                || localDowned || settlementPending || settlementFinalized || GameManager.Instance.IsPaused
+                || panelOpen || settlementVisible || player.CurrentInputState != PlayerInputState.AllInput
+                || player.IsInputOverridden || player.IsDodgeRolling || !RescueActionHeld(player)) return -1;
+            int target = -1;
+            float best = RescueRadius * RescueRadius;
+            Vector2 here = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+            foreach (KeyValuePair<int, CoopLife> pair in coopLives)
+            {
+                Vector2 there;
+                if (pair.Key == mySlot || !pair.Value.downed || pair.Value.identity == Guid.Empty
+                    || pair.Value.identity != ParticipantForSlot(pair.Key)
+                    || !TryCoopPosition(pair.Key, out there) || there.GetAbsoluteRoom() != player.CurrentRoom
+                    || !RescueInRange(here, there, RescueRadius)) continue;
+                float distance = (there - here).sqrMagnitude;
+                if (distance <= best) { best = distance; target = pair.Key; }
+            }
+            return target;
+        }
+
+        public static bool CoopInteractionPressed(InControl.PlayerAction action, PlayerController player)
+        {
+            // Do not consume the held action: the rescue pulse still needs to read it.
+            return action.WasPressed && (Instance == null || Instance.FindLocalRescueTarget(player) < 0);
+        }
+
+        public static IEnumerable<CodeInstruction> CoopInteractionInputTranspiler(
+            IEnumerable<CodeInstruction> original)
+        {
+            FieldInfo interact = AccessTools.Field(typeof(GungeonActions), "InteractAction");
+            // IL names the declaring type, not the derived action's reflected member.
+            MethodInfo pressed = AccessTools.DeclaredPropertyGetter(typeof(InControl.OneAxisInputControl), "WasPressed");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CoopInteractionPressed");
+            List<CodeInstruction> result = new List<CodeInstruction>();
+            CodeInstruction previous = null;
+            int changed = 0;
+            foreach (CodeInstruction instruction in original)
+            {
+                CodeInstruction copy = new CodeInstruction(instruction);
+                if (previous != null && previous.opcode == OpCodes.Ldfld
+                    && Equals(previous.operand, interact) && copy.Calls(pressed))
+                {
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(copy.labels);
+                    copy.labels.Clear();
+                    for (int b = copy.blocks.Count - 1; b >= 0; b--)
+                        if (copy.blocks[b].blockType != ExceptionBlockType.EndExceptionBlock)
+                        {
+                            load.blocks.Insert(0, copy.blocks[b]);
+                            copy.blocks.RemoveAt(b);
+                        }
+                    result.Add(load);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    changed++;
+                }
+                result.Add(copy);
+                previous = instruction;
+            }
+            if (changed != 2) throw new InvalidOperationException("Cooperative interaction input call sites changed");
+            return result;
+        }
+
+        private void TickLocalRescueInput(float dt)
+        {
+            rescueSendTimer -= dt;
+            if (rescueSendTimer > 0f || !LocalVitalsReady()) return;
+            rescueSendTimer = 0.1f;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            int target = FindLocalRescueTarget(player);
+            if (target < 0 && localRescueTarget < 0) return;
+            localRescueTarget = target;
+            int death = target >= 0 ? GetCoopLife(target).deaths : 0;
+            byte[] pulse = BuildPacket(MsgRescuePulse, mySlot, Vector3.zero);
+            Array.Copy(BitConverter.GetBytes(++localRescueSequence), 0, pulse, 8, 4);
+            pulse[12] = target >= 0 ? (byte)target : (byte)255;
+            Array.Copy(BitConverter.GetBytes(death), 0, pulse, 16, 4);
+            if (IsClient) SendWorldPacket(pulse, manualPeer);
+            else AcceptRescuePulse(0, pulse);
+        }
+
+        private void AcceptRescuePulse(int rescuer, byte[] packet)
+        {
+            if (settlementPending || settlementFinalized || CheckpointLocalBlocked || rescuer < 0 || rescuer > MaxPeers) return;
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            uint previous;
+            if (sequence == 0 || (rescueSequences.TryGetValue(rescuer, out previous)
+                && unchecked((int)(sequence - previous)) <= 0)) return;
+            rescueSequences[rescuer] = sequence;
+            int target = packet[12];
+            int death = BitConverter.ToInt32(packet, 16);
+            if (target == 255) { CancelRescueChannel(rescuer, LifeReasonRescuerLost); return; }
+            CoopLife life;
+            Vector2 here, there;
+            if (target > MaxPeers || target == rescuer || IsCoopDown(rescuer)
+                || !coopLives.TryGetValue(target, out life) || !life.downed || death != life.deaths
+                || !TryCoopPosition(rescuer, out here) || !TryCoopPosition(target, out there)
+                || !RescueInRange(here, there, RescueRadius))
+            { CancelRescueChannel(rescuer, LifeReasonRescuerLost); return; }
+            RescueChannel channel;
+            if (!rescueChannels.TryGetValue(rescuer, out channel) || channel.target != target || channel.death != death)
+            {
+                channel = new RescueChannel();
+                channel.target = target;
+                channel.death = death;
+                channel.anchor = here;
+                channel.damageAtStart = GetRunStats(rescuer).damageTaken;
+                rescueChannels[rescuer] = channel;
+            }
+            channel.lastPulse = Time.unscaledTime;
+        }
+
+        // R10.1: a channel dies in two places - the host's own validity check and an explicit
+        // withdrawal on the pulse path - and both have to publish the *phase*, not just drop the
+        // channel, or an interrupted rescue is indistinguishable from one that never started.
+        private void CancelRescueChannel(int rescuer, byte reason)
+        {
+            RescueChannel channel;
+            if (rescueChannels.TryGetValue(rescuer, out channel) && channel.progress > 0f)
+            {
+                CoopLife target = GetCoopLife(channel.target);
+                if (target.downed && LifeIsDown(target.phase) && target.deaths == channel.death)
+                {
+                    SetLifePhase(target, LifePhaseCancelled, reason);
+                    coopLifeSendTimer = 0f;
+                    LogBoth("Rescue CANCELLED target=" + channel.target + " death=" + channel.death
+                        + " rescuer=" + rescuer + " reason=" + reason);
+                }
+            }
+            rescueChannels.Remove(rescuer);
+        }
+
+        // **按状态判的全灭放行**（用户 2026-09-18："四人全部倒地时，应该结束游戏"）。
+        //
+        // `CoopPlayerDeathPrefix` 里那条放行是**边沿**触发：只在"这一位正在倒下的那一刻"判一次，
+        // 而那一刻被判的那位自己还没进 `ApplyLocalDowning`（判据要排除它），别人又还没同步到。
+        // 四端几乎同一帧倒下时（一次爆炸带走全队就是这种），每个端看到的都是"除我以外都站着"，
+        // 于是四端全部 `wiped=0`、一次都不放行，游戏就停在四个倒地的身体上——
+        // 实测 `20260918-203156-356`（进场即四端同时死亡）：A 端
+        // `FAIL the mod releases the four-player wipe ... (wiped=0 slots=0:upalive,1:upalive,2:upalive,3:upalive releases=0)`，
+        // 四端 `seen=0 report=unbound`，原生结算页一次都没出现。
+        //
+        // 所以这里再按**状态**判一次：四个连上的槽位都倒着就算全灭，谁先看到谁放行
+        // （`gameOverRequested` 保证一个端只放行一次，四个端各自放行自己的那一本结算页）。
+        // 要求状态**连续保持** `WipeHoldSeconds` 才放行：单帧的复制抖动不该把一局结束掉。
+        private const float WipeHoldSeconds = 0.5f;
+        private float wipeHoldSeconds;
+
+        private void TickTeamWipeRelease(float dt)
+        {
+            if (!sessionStarted || gameOverRequested)
+            {
+                wipeHoldSeconds = 0f;
+                return;
+            }
+            GameManager gm = GameManager.Instance;
+            // 前厅与读盘期间不判：这时候的倒地还没进世界，楼层装载自己会把队伍扶起来
+            // （`PrepareCoopFloorLoad`）。
+            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel)
+            {
+                wipeHoldSeconds = 0f;
+                return;
+            }
+            if (!CoopTeamWiped(-1))
+            {
+                wipeHoldSeconds = 0f;
+                return;
+            }
+            wipeHoldSeconds += dt;
+            if (wipeHoldSeconds < WipeHoldSeconds) return;
+            wipeHoldSeconds = 0f;
+            coopWipeReleases++;
+            coopWipeStateReleases++;
+            coopWipeVerdictSnapshot = CoopSlotSummary();
+            LogBoth("Team wipe observed by state for " + WipeHoldSeconds + "s: slots="
+                + coopWipeVerdictSnapshot + " -> custom multiplayer settlement (release #"
+                + coopWipeStateReleases + ")");
+            RequestNativeGameOver(gm.PrimaryPlayer);
+        }
+
+        private void TickHostRescues(float dt)
+        {
+            foreach (CoopLife life in coopLives.Values) { life.progress = 0f; life.rescuer = -1; }
+            foreach (KeyValuePair<int, RescueChannel> pair in new List<KeyValuePair<int, RescueChannel>>(rescueChannels))
+            {
+                RescueChannel channel = pair.Value;
+                CoopLife target = GetCoopLife(channel.target);
+                Vector2 here;
+                Vector2 there = Vector2.zero;
+                bool placed = TryCoopPosition(pair.Key, out here) && TryCoopPosition(channel.target, out there);
+                bool valid = !settlementPending && !settlementFinalized && !GameManager.Instance.IsPaused
+                    && target.downed && channel.death == target.deaths && !IsCoopDown(pair.Key)
+                    && Time.unscaledTime - channel.lastPulse <= RescuePulseTimeout
+                    && placed && RescueInRange(here, there, RescueRadius)
+                    && (here - channel.anchor).sqrMagnitude <= 0.25f * 0.25f
+                    && GetRunStats(pair.Key).damageTaken == channel.damageAtStart;
+                if (!valid)
+                {
+                    // R10.1: an interrupted rescue is a real transition, not a silent reset.  The
+                    // ends are told why the channel died (moved / damaged / lost), and the phase
+                    // becomes Cancelled while the player is still down, so a cancelled rescue can be
+                    // told apart from one that never started.
+                    bool lost = !placed || IsCoopDown(pair.Key)
+                        || Time.unscaledTime - channel.lastPulse > RescuePulseTimeout;
+                    byte reason = lost ? LifeReasonRescuerLost
+                        : GetRunStats(pair.Key).damageTaken != channel.damageAtStart
+                            ? LifeReasonRescuerDamaged : LifeReasonRescuerMoved;
+                    CancelRescueChannel(pair.Key, reason);
+                    continue;
+                }
+                channel.progress += Mathf.Min(Mathf.Max(0f, dt), 0.1f);
+                if (channel.progress >= RescueDuration)
+                {
+                    CommitCoopRevival(channel.target, channel.death, pair.Key, hostFloorCounter);
+                    rescueChannels.Remove(pair.Key);
+                }
+                else
+                {
+                    // Several rescuers may hold a channel on the same target; the progress is the
+                    // best of them, never their sum, so two rescuers cannot stack into a fast rescue.
+                    if (channel.progress > target.progress)
+                    {
+                        target.progress = channel.progress;
+                        target.rescuer = pair.Key;
+                    }
+                    if (target.phase != LifePhaseReviving && LifeIsDown(target.phase))
+                    {
+                        SetLifePhase(target, LifePhaseReviving, LifeReasonProgress);
+                        coopLifeSendTimer = 0f;
+                    }
+                }
+            }
+        }
+
+        private bool CommitCoopRevival(int slot, int death, int rescuer, int floor)
+        {
+            CoopLife life = GetCoopLife(slot);
+            if (!life.downed || life.deaths != death || life.revivedDeaths >= death
+                || settlementPending || settlementFinalized) return false;
+            life.downed = false;
+            life.revivedDeaths = death;
+            life.reviveFloor = floor;
+            life.progress = 0f;
+            life.rescuer = -1;
+            SetLifePhase(life, LifePhaseReviveCommitted, LifeReasonCommitted);
+            life.committedPublished = false;
+            if (rescuer >= 0)
+            {
+                PlayerRunStats reviveRecord = GetRunStats(rescuer);
+                reviveRecord.revives++;
+                reviveRecord.revision++;
+                statsRevision++;
+                statsTimer = 0f;
+            }
+            if (slot == 0) ApplyLocalCoopRevival();
+            BroadcastCoopLife();
+            LogBoth("Rescue committed target=" + slot + " death=" + death + " rescuer=" + rescuer);
+            return true;
+        }
+
+        private byte[] BuildCoopLifePacket()
+        {
+            byte[] packet = new byte[16 + 4 * CoopLifeRecordSize];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgCoopLife;
+            packet[6] = 4;
+            packet[7] = settlementFinalized ? (byte)2 : settlementPending ? (byte)1 : (byte)0;
+            Array.Copy(BitConverter.GetBytes(++coopLifeRevision), 0, packet, 8, 4);
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                CoopLife life = GetCoopLife(slot);
+                if (life.phase == LifePhaseReviveCommitted)
+                {
+                    // This packet is the commit going out; the next one may show Recovering.
+                    life.committedPublished = true;
+                }
+                else if (life.phase == LifePhaseRecovering && !life.committedPublished)
+                {
+                    // A floor load can carry a player before the commit packet was ever sent; do not
+                    // invent a Recovering phase the ends never saw the commit of.
+                    SetLifePhase(life, LifePhaseReviveCommitted, LifeReasonCommitted);
+                }
+                life.episodeTicks = life.phase == LifePhaseAlive || life.episodeStart <= 0f
+                    ? 0f : Mathf.Max(0f, Time.unscaledTime - life.episodeStart);
+                int offset = 16 + slot * CoopLifeRecordSize;
+                packet[offset] = (byte)slot;
+                packet[offset + 1] = life.phase;
+                packet[offset + 2] = life.rescuer < 0 ? (byte)255 : (byte)life.rescuer;
+                packet[offset + 3] = life.reason;
+                Array.Copy(BitConverter.GetBytes(life.deaths), 0, packet, offset + 4, 4);
+                Array.Copy(BitConverter.GetBytes(life.revivedDeaths), 0, packet, offset + 8, 4);
+                Array.Copy(BitConverter.GetBytes(life.episodeTicks), 0, packet, offset + 12, 4);
+                Array.Copy(life.identity.ToByteArray(), 0, packet, offset + 16, 16);
+                Array.Copy(BitConverter.GetBytes(life.lifeRevision), 0, packet, offset + 32, 4);
+                Array.Copy(BitConverter.GetBytes(life.reviveFloor), 0, packet, offset + 36, 4);
+                Array.Copy(BitConverter.GetBytes(life.anchor.x), 0, packet, offset + 40, 4);
+                Array.Copy(BitConverter.GetBytes(life.anchor.y), 0, packet, offset + 44, 4);
+                packet[offset + 48] = life.profile;
+                packet[offset + 49] = life.downed ? (byte)1 : (byte)0;
+                packet[offset + 50] = life.phase == LifePhaseAlive ? (byte)0 : (byte)1;
+                packet[offset + 51] = 0;
+                Array.Copy(BitConverter.GetBytes(life.progress), 0, packet, offset + 52, 4);
+            }
+            return packet;
+        }
+
+        private void BroadcastCoopLife()
+        {
+            if (hosting && !IsClient && sessionStarted) BroadcastRunPacket(BuildCoopLifePacket());
+        }
+
+        private void HandleCoopLife(byte[] packet)
+        {
+            uint revision = BitConverter.ToUInt32(packet, 8);
+            if (hasCoopLifeRevision && unchecked((int)(revision - receivedCoopLifeRevision)) <= 0) return;
+            if (packet[7] > 2) return;
+            Dictionary<int, CoopLife> incoming = new Dictionary<int, CoopLife>();
+            for (int i = 0; i < packet[6]; i++)
+            {
+                int offset = 16 + i * CoopLifeRecordSize;
+                int slot = packet[offset];
+                CoopLife life = new CoopLife();
+                life.phase = packet[offset + 1];
+                life.rescuer = packet[offset + 2] == 255 ? -1 : packet[offset + 2];
+                life.reason = packet[offset + 3];
+                life.deaths = BitConverter.ToInt32(packet, offset + 4);
+                life.revivedDeaths = BitConverter.ToInt32(packet, offset + 8);
+                life.episodeTicks = BitConverter.ToSingle(packet, offset + 12);
+                life.identity = ReadParticipantId(packet, offset + 16);
+                life.lifeRevision = BitConverter.ToUInt32(packet, offset + 32);
+                life.reviveFloor = BitConverter.ToInt32(packet, offset + 36);
+                life.anchor = new Vector2(BitConverter.ToSingle(packet, offset + 40),
+                    BitConverter.ToSingle(packet, offset + 44));
+                life.profile = packet[offset + 48];
+                life.downed = packet[offset + 49] == 1;
+                life.progress = BitConverter.ToSingle(packet, offset + 52);
+                if (slot > MaxPeers || incoming.ContainsKey(slot) || life.phase > LifePhaseRecovering
+                    || life.rescuer > MaxPeers || life.deaths < 0 || life.deaths > 1000000
+                    || life.revivedDeaths < 0 || life.revivedDeaths > life.deaths
+                    || !IsFinite(life.progress) || life.progress < 0f || life.progress > RescueDuration
+                    || !IsFinite(life.episodeTicks) || life.episodeTicks < 0f || life.episodeTicks > 86400f
+                    || !IsFinite(life.anchor.x) || !IsFinite(life.anchor.y)
+                    || life.anchor.sqrMagnitude > 10000000f
+                    || life.profile > LifeProfileRecovering || life.reason > LifeReasonFloorLoad
+                    || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] != 0
+                    || life.reviveFloor < 0 || life.reviveFloor > ushort.MaxValue
+                    || LifeIsDown(life.phase) != life.downed
+                    || (life.downed && life.deaths <= life.revivedDeaths)) return;
+                // A record that left the host before a newer phase of the same slot cannot undo that
+                // newer phase, however the datagrams were reordered on the way here.
+                CoopLife current;
+                if (coopLives.TryGetValue(slot, out current) && current.lifeRevision != 0u
+                    && unchecked((int)(life.lifeRevision - current.lifeRevision)) < 0)
+                {
+                    coopLifeStaleSlots++;
+                    continue;
+                }
+                life.episodeStart = life.phase == LifePhaseAlive || life.episodeTicks <= 0f
+                    ? 0f : Time.unscaledTime - life.episodeTicks;
+                incoming[slot] = life;
+            }
+            receivedCoopLifeRevision = revision;
+            hasCoopLifeRevision = true;
+            foreach (KeyValuePair<int, CoopLife> pair in incoming) coopLives[pair.Key] = pair.Value;
+            if (packet[7] != 0 && !settlementFinalized && !settlementPending)
+            {
+                settlementPending = true;
+                settlementVisible = true;
+                panelOpen = false;
+            }
+            ApplyLocalCoopRevival();
+        }
+
+        // R14 finding C 的诊断：`settlementVisible` 的每一次翻转都留时间线。夹具在结算末段
+        // 对它有两句方向相反的断言（"最终结果之后不显示"与"自绘结算可见"），只看某一帧的
+        // 采样分不出是谁在翻、往哪翻，所以把翻转本身记下来。
+        private bool settlementVisibleTrace;
+        private void TraceSettlementVisible()
+        {
+            if (settlementVisibleTrace == settlementVisible) return;
+            bool wasVisible = settlementVisibleTrace;
+            settlementVisibleTrace = settlementVisible;
+            GameManager traced = GameManager.HasInstance ? GameManager.Instance : null;
+            LogBoth("settlement visible " + (settlementVisible ? "on" : "off")
+                + " paused=" + (traced != null && traced.IsPaused)
+                + " finalized=" + settlementFinalized + " pending=" + settlementPending
+                + " retired=" + settlementPanelRetired + " frame=" + Time.frameCount);
+            if (wasVisible && !settlementVisible)
+            {
+                // 往哪翻已经知道，还差"谁翻的"：关掉这一下必须带调用栈。
+                string[] frames = Environment.StackTrace.Split('\n');
+                System.Text.StringBuilder stack = new System.Text.StringBuilder();
+                for (int i = 0; i < frames.Length && i < 10; i++) stack.Append(frames[i].Trim()).Append(" | ");
+                LogBoth("settlement hide stack: " + stack);
+            }
+        }
+
+        private void TickCoopLifecycle(float dt)
+        {
+            if (!sessionStarted) return;
+            TraceSettlementVisible();
+            if (localDowned && coopProtectedPlayer != null)
+            {
+                coopProtectedPlayer.specRigidbody.Velocity = Vector2.zero;
+                coopProtectedPlayer.healthHaver.PreventAllDamage = true;
+            }
+            ApplyLocalCoopRevival();
+            UpdateLocalRecovery();
+            TickRevivalTraversalTrace();
+            TickLocalRescueInput(dt);
+            TickTeamWipeRelease(dt);
+            GameManager gm = GameManager.Instance;
+            if (IsClient || !hosting || gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
+            foreach (CoopLife life in coopLives.Values)
+            {
+                if (life.phase == LifePhaseReviveCommitted && life.committedPublished)
+                {
+                    SetLifePhase(life, LifePhaseRecovering, LifeReasonCommitted);
+                    coopLifeSendTimer = 0f;
+                }
+                else if (life.phase == LifePhaseRecovering
+                    && Time.unscaledTime - life.recoveryStart >= RecoverySeconds)
+                {
+                    // (visualEnd, invulnerableEnd): the owner's own end runs the same window on the
+                    // same constant and reports the native invulnerability state as it runs; the
+                    // authority closes the published phase once that window has really elapsed.
+                    SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);
+                    coopLifeSendTimer = 0f;
+                }
+            }
+            TickHostRescues(dt);
+            coopLifeSendTimer -= dt;
+            if (coopLifeSendTimer <= 0f)
+            {
+                coopLifeSendTimer = 0.1f;
+                BroadcastCoopLife();
+            }
+        }
+
+        private void PrepareCoopFloorLoad(int floor)
+        {
+            ClearRevivalTraversalTrace();
+            if (!IsClient)
+                foreach (KeyValuePair<int, CoopLife> pair in new List<KeyValuePair<int, CoopLife>>(coopLives))
+                    if (pair.Value.downed) CommitCoopRevival(pair.Key, pair.Value.deaths, -1, floor);
+            if (localDowned) RestoreCoopPlayer(true);
+            // R10.1: a floor load carries the player; the episode ends in Alive, with the reason the
+            // record carries so a receiving end can tell it apart from a completed rescue.
+            if (localLifePhase != LifePhaseAlive)
+            {
+                localLifePhase = LifePhaseAlive;
+                CoopLife mine;
+                if (!IsClient && coopLives.TryGetValue(mySlot, out mine)
+                    && mine.identity == participantId && mine.phase != LifePhaseAlive)
+                    SetLifePhase(mine, LifePhaseAlive, LifeReasonFloorLoad);
+            }
+            rescueChannels.Clear();
+            localRescueTarget = -1;
+        }
+
+        private void ResetCoopSession()
+        {
+            ClearRevivalTraversalTrace();
+            if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);
+            coopProtectedPlayerId = 0;
+            localDowned = false;
+            localLifePhase = LifePhaseAlive;
+            localRecoveryStart = 0f;
+            coopLives.Clear();
+            // 新一局重新允许申请原生结算页，否则第二局全灭时就再也开不出页面了。
+            gameOverRequested = false;
+            victorySettlementRequested = false;
+            suppressWipeDeathAnimation = false;
+            wipeHoldSeconds = 0f;
+            rescueChannels.Clear();
+            rescueSequences.Clear();
+            coopLifeRevision = receivedCoopLifeRevision = localRescueSequence = 0;
+            hasCoopLifeRevision = false;
+            localRescueTarget = -1;
+            rescueSendTimer = coopLifeSendTimer = 0f;
+            ResetSettlement();
+        }
+
+        private static void CoopHudRects(Vector2 screen, Rect pixels, float scale,
+            out Rect label, out Rect progress, out Rect hint)
+        {
+            // Clamp the whole stack once so edge clamping cannot collapse separate rows.
+            float width = Mathf.Min(220f * scale, pixels.width);
+            float top = Screen.height - pixels.yMax;
+            float x = Mathf.Clamp(screen.x - width * .5f, pixels.x, pixels.xMax - width);
+            float y = Mathf.Clamp(screen.y - 78f * scale, top,
+                Mathf.Max(top, Screen.height - pixels.yMin - 58f * scale));
+            label = new Rect(x, y, width, 22f * scale);
+            progress = new Rect(x, y + 24f * scale, width, 4f * scale);
+            hint = new Rect(x, y + 32f * scale, width, 26f * scale);
+        }
+
+        private void DrawCoopLife()
+        {
+            GameManager gm = GameManager.Instance;
+            if (!sessionStarted || gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.MainCameraController == null) return;
+            float scale = HudScale();
+            foreach (KeyValuePair<int, CoopLife> pair in coopLives)
+            {
+                Vector2 position;
+                if (!pair.Value.downed || !TryCoopPosition(pair.Key, out position)) continue;
+                Camera camera = gm.MainCameraController.Camera;
+                Vector2 screen;
+                if (!WorldToHud(camera, position, out screen)) continue;
+                Rect pixels = camera.pixelRect;
+                if (screen.x < pixels.x || screen.x > pixels.xMax
+                    || screen.y < Screen.height - pixels.yMax || screen.y > Screen.height - pixels.yMin)
+                    continue;
+                Rect label, progress, hint;
+                CoopHudRects(screen, pixels, scale, out label, out progress, out hint);
+                UiSkin.DrawTip(label, FitHudLabel(DisplayName(pair.Key)) + " 倒地",
+                    Mathf.Max(12, Mathf.RoundToInt(12f * scale)));
+                Color before = GUI.color;
+                GUI.color = new Color(0.12f, 0.12f, 0.12f);
+                GUI.DrawTexture(progress, Texture2D.whiteTexture);
+                GUI.color = new Color(0.25f, 0.8f, 0.4f);
+                progress.width *= Mathf.Clamp01(pair.Value.progress / RescueDuration);
+                GUI.DrawTexture(progress, Texture2D.whiteTexture);
+                GUI.color = before;
+            }
+            // R10.1: the recovery feedback is local by construction - it is drawn by the process whose
+            // own player is recovering, it has no wire field, and no other end applies it.
+            if (localLifePhase == LifePhaseRecovering)
+            {
+                float left = Mathf.Clamp01(1f - (Time.unscaledTime - localRecoveryStart) / RecoverySeconds);
+                Color before = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.25f * left);
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, 6f * scale), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(0f, Screen.height - 6f * scale, Screen.width, 6f * scale), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(0f, 0f, 6f * scale, Screen.height), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(Screen.width - 6f * scale, 0f, 6f * scale, Screen.height), Texture2D.whiteTexture);
+                GUI.color = before;
+            }
+        }
+    }
+}

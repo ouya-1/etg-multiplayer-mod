@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private bool teamEntryCommitted;
+        private bool clientTeamEntryGranted;
+        private float teamLeaveConfirmUntil;
+        private bool teamRoomJoined;
+        private int teamOwnSlot;
+
+        private bool TeamRoomOpen()
+        {
+            return Foyer.DoMainMenu && !sessionStarted
+                && (SteamHasLobby || hosting || (IsClient && (mySlot > 0 || teamRoomJoined)));
+        }
+
+        private LobbyBoardEntry[] TeamRoomEntries()
+        {
+            if (SteamHasLobby) return SteamLobbyBoardEntries();
+            LobbyBoardEntry[] entries = new LobbyBoardEntry[4];
+            byte members = hosting && !IsClient ? ConnectedLobbyMembers() : lobbyMembers;
+            int own = IsClient ? (mySlot > 0 ? mySlot : teamOwnSlot) : 0;
+            for (int i = 0; i < 4; i++)
+            {
+                string name;
+                if (!lobbyNames.TryGetValue(i, out name) || string.IsNullOrEmpty(name))
+                    name = i == own ? localPlayerName : i == 0 ? "房主" : "队员 " + (i + 1);
+                entries[i] = new LobbyBoardEntry {
+                    Present = (members & (1 << i)) != 0 || i == own, Name = name,
+                    Self = i == own, Host = i == 0, Reconnecting = (lobbyHoldMask & (1 << i)) != 0
+                        || (i == 0 && TeamHostDisconnected())
+                };
+            }
+            return entries;
+        }
+
+        private void TickTeamRoom()
+        {
+            if (!TeamRoomOpen()) return;
+            if (IsClient)
+            {
+                if (mySlot > 0) teamOwnSlot = mySlot;
+                if (TeamHostDisconnected())
+                {
+                    if (lobbyHostLostAt < 0f) lobbyHostLostAt = Time.unscaledTime;
+                    if (Time.unscaledTime - lobbyHostLostAt >= LobbyReconnectHoldSeconds)
+                    {
+                        CloseTeamRoom(MenuText("Host connection lost; left the team.",
+                            "房主连接中断，重连超时，已离开队伍。"), true);
+                        return;
+                    }
+                }
+                else lobbyHostLostAt = -1f;
+            }
+            if (hosting && !IsClient)
+            {
+                UpdateLobbyHolds();
+                if (lobbyEpoch == 0)
+                {
+                    lobbyEpoch = unchecked((uint)Environment.TickCount);
+                    if (lobbyEpoch == 0 || lobbyEpoch == lobbyRetiredEpoch) lobbyEpoch++;
+                    if (lobbyEpoch == 0) lobbyEpoch = 1;
+                    lobbyRevision = 1;
+                }
+                byte members = ConnectedLobbyMembers();
+                if (lobbyMembers != members)
+                {
+                    lobbyMembers = members;
+                    ResetLobbyReadiness();
+                }
+                if (Time.unscaledTime >= lobbyBroadcastAt) SendLobbyState();
+            }
+            else if (Time.unscaledTime >= lobbyNameAt)
+            {
+                SendOwnLobbyName();
+                lobbyNameAt = Time.unscaledTime + 1f;
+            }
+        }
+
+        private void ShowTeamRoom()
+        {
+            if (networkMainMenu == null)
+                networkMainMenu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+            if (networkMainMenu == null) return;
+            teamRoomJoined = true;
+            teamOwnSlot = IsClient ? mySlot : 0;
+            if (networkMenu == null) CreateNativeNetworkMenu(networkMainMenu);
+            SetNativeMenuButtonsVisible(false);
+            networkMenu.IsVisible = true;
+            if (!dfGUIManager.ModalStackContainsControl(networkMenu)) dfGUIManager.PushModal(networkMenu);
+            SetNetworkMenuView(NetworkMenuView.Steam);
+        }
+
+        private bool TeamHostDisconnected()
+        {
+            return IsClient && (mySlot == 0 || link != LinkState.Connected
+                || (activeTransportKind == TransportKind.Steam && (steamLobby == null
+                    || !SteamHasLobby || steamLobby.Phase == SteamLobbyPhase.Suspended
+                    || steamLobby.Phase == SteamLobbyPhase.Reconnecting)));
+        }
+
+        private string TeamRoomNoticeText()
+        {
+            if (TeamHostDisconnected())
+            {
+                int remaining = Mathf.CeilToInt(Mathf.Max(0, LobbyReconnectHoldSeconds
+                    - (lobbyHostLostAt < 0 ? 0 : Time.unscaledTime - lobbyHostLostAt)));
+                return MenuText("Host connection lost. Reconnecting: ", "房主连接中断，正在重连：")
+                    + remaining + "s";
+            }
+            if (SteamHasLobby && !string.IsNullOrEmpty(steamError)) return steamError;
+            return Time.unscaledTime < steamNoticeUntil ? steamNotice : "";
+        }
+
+        private bool StartTeamCharacterSelection()
+        {
+            if (!hosting || IsClient || !TeamRoomOpen() || teamEntryCommitted
+                || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
+                || !LobbyAdmissionsClear()) return false;
+            if (networkMainMenu == null)
+                networkMainMenu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+            if (networkMainMenu == null) return false;
+            // The menu-to-character-select permission is independent of the later
+            // dungeon StartCommit. Repeated slot assignments repair a lost grant.
+            teamEntryCommitted = true;
+            foyerLobbyCollapsed = true;
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                if (pair.Value.assignedSlot > 0 && pair.Value.contentVerified)
+                    SendTo(BuildSlotAssignment(pair.Value), pair.Key);
+            peerAnnounceTimer = 0;
+            EnterFoyerFromNetworkMenu();
+            return true;
+        }
+
+        private void LeaveTeamRoom()
+        {
+            if (!TeamRoomOpen()) return;
+            if (Time.unscaledTime > teamLeaveConfirmUntil)
+            {
+                teamLeaveConfirmUntil = Time.unscaledTime + 3;
+                return;
+            }
+            CloseTeamRoom("", true);
+        }
+
+        private void CloseTeamRoom(string message, bool notifyPeers)
+        {
+            byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
+            if (notifyPeers && hosting && !IsClient)
+            {
+                foreach (KeyValuePair<PeerHandle, Peer> peer in peers)
+                    if (peer.Value.assignedSlot > 0)
+                        for (int i = 0; i < NativeLeaveSendCount; i++) SendTo(leave, peer.Key);
+            }
+            else if (notifyPeers && HasManualPeer)
+                for (int i = 0; i < NativeLeaveSendCount; i++) SendTo(leave, manualPeer);
+            ReleaseRecoveryProtection();
+            SteamSessionTeardown("team-leave");
+            ResetLocalSessionState();
+            steamJoining = false;
+            steamJoinLobbyTarget = "";
+            steamNotice = "";
+            steamNoticeUntil = 0f;
+            linkError = message;
+            SetNetworkMenuView(NetworkMenuView.Choose);
+            networkMenuStatus.Text = message;
+        }
+    }
+}

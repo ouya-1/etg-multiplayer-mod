@@ -1,0 +1,845 @@
+﻿param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$Round2, [switch]$Combat,
+    [switch]$Response, [switch]$FullRun, [switch]$WaterFixture, [switch]$CombatResponse, [switch]$IsolationOnly, [switch]$UserAuthorizedLive, [switch]$SaveProtectionWaived, [switch]$PickupHotfix, [switch]$RecoveryCompletion, [switch]$RecoveryRestart,
+    [ValidateSet('None','HealthCallback','InventoryAfterDestroy','InputRelease','Persistence')][string]$RecoveryFault = 'None',
+    [switch]$HostContinuationFault, [switch]$HostRestart, [switch]$HostRestartWorldMutation,
+    [ValidateRange(2,4)][int]$RoleCount = 2, [ValidateRange(1,2147483647)][int]$Seed = 892748981,
+    [ValidateRange(2,5)][int]$FloorCount = 2,
+    [ValidateSet('Mainline','Abbey','BossRush')][string]$FullRunRoute = 'Mainline',
+    [switch]$BossRushSkipPayment,
+    [switch]$FreshHost, [string]$HostSaveDirectory, [string]$ClientSaveDirectory, [switch]$PrimaryDisplay,
+    [switch]$DifferentCharacters, [switch]$GenerationTrace, [switch]$PerfCounters, [string]$RelayRoot,
+    [ValidateSet('Direct','Delay80','Weak80')][string]$NetworkProfile = 'Direct',
+    [ValidateRange(1,2147483647)][int]$NetworkSeed = 892748981,
+    [ValidateSet('bounded','legacy')][string]$GenerationScheduler = 'bounded',
+    [ValidateSet('source','arrival')][string]$RemotePoseClock = 'source',
+    [ValidateSet('default','single')][string]$GraphicsThreading = 'default',
+    [ValidateSet('native','glcore')][string]$GraphicsBackend = 'native',
+    [ValidateSet('native','room')][string]$CameraView = 'room',
+    [ValidateSet('probe','product')][string]$ClockSource = 'probe',
+    [ValidateSet('unity','desktop','window')][string]$ScreenshotCapture = 'unity',
+    [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
+    [string]$ProductPath)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+if ($UserAuthorizedLive -and -not $LaunchGame) { throw 'UserAuthorizedLive requires LaunchGame.' }
+if ($UserAuthorizedLive -and $IsolationOnly) { throw 'User-authorized gameplay is not an isolation acceptance run.' }
+if ($SaveProtectionWaived -and $IsolationOnly) { throw 'Save protection waiver is not an isolation acceptance run.' }
+if ($SaveProtectionWaived -and $LaunchGame -and -not $UserAuthorizedLive) {
+    throw 'Save protection waiver requires authorized live testing.'
+}
+if ($PickupHotfix -and ($FullRun -or $Combat -or $Round2 -or $Response -or $IsolationOnly -or $RoleCount -ne 2)) { throw 'PickupHotfix is a separate controlled-setup two-peer regression, not FullRun acceptance.' }
+if ($RecoveryCompletion -and ($PickupHotfix -or $FullRun -or $Combat -or $Round2 -or $Response -or $IsolationOnly -or $RoleCount -ne 2 -or $RelayRoot)) {
+    throw 'RecoveryCompletion is a separate controlled same-player two-peer regression, not process-restart or FullRun acceptance.'
+}
+if ($RecoveryRestart -and ($RecoveryCompletion -or $PickupHotfix -or $FullRun -or $Combat -or $Round2 -or
+    $Response -or $IsolationOnly -or $RoleCount -ne 2 -or $RelayRoot -or $ScreenshotCapture -ne 'unity')) {
+    throw 'RecoveryRestart requires a separate direct two-peer Unity-capture run.'
+}
+if ($RecoveryFault -ne 'None' -and ($RecoveryRestart -or $RecoveryCompletion -or $PickupHotfix -or $FullRun -or
+    $Combat -or $Round2 -or $Response -or $Tables -or $PreplacedTables -or $IsolationOnly -or
+    $RoleCount -ne 2 -or $RelayRoot -or $ScreenshotCapture -ne 'unity')) {
+    throw 'RecoveryFault requires a separate direct two-peer Unity-capture native failure run.'
+}
+if ($HostContinuationFault -and ($RecoveryFault -ne 'None' -or $RecoveryRestart -or $RecoveryCompletion -or
+    $PickupHotfix -or $FullRun -or $Combat -or $Round2 -or $Response -or $Tables -or $PreplacedTables -or
+    $IsolationOnly -or $RoleCount -ne 2 -or $RelayRoot -or $ScreenshotCapture -ne 'unity')) {
+    throw 'HostContinuationFault requires a separate direct two-peer Unity-capture native checkpoint failure run.'
+}
+if ($HostRestart -and ($HostContinuationFault -or $RecoveryFault -ne 'None' -or $RecoveryRestart -or
+    $RecoveryCompletion -or $PickupHotfix -or $FullRun -or $Combat -or $Round2 -or $Response -or $Tables -or
+    $PreplacedTables -or $IsolationOnly -or $RoleCount -ne 2 -or $RelayRoot -or $ScreenshotCapture -ne 'unity' -or
+    $FloorCount -ne 3)) { throw 'HostRestart requires a separate direct two-peer three-floor Unity-capture run.' }
+if ($HostRestartWorldMutation -and -not $HostRestart) { throw 'HostRestartWorldMutation requires HostRestart.' }
+if ($CombatResponse -and -not $FullRun) { throw 'CombatResponse requires the enhanced FullRun mode.' }
+if ($WaterFixture) { throw 'WaterFixture is retired after user acceptance; omit this switch.' }
+if ($NetworkProfile -ne 'Direct' -and (-not $FullRun -or $RelayRoot -or $IsolationOnly)) {
+    throw 'NetworkProfile impairment requires FullRun loopback UDP without RelayRoot or IsolationOnly.'
+}
+if ($FullRunRoute -ne 'Mainline' -and -not $FullRun) { throw 'FullRunRoute requires FullRun.' }
+if ($BossRushSkipPayment -and (-not $FullRun -or $FullRunRoute -ne 'BossRush')) { throw 'BossRushSkipPayment requires FullRun BossRush diagnostic mode.' }
+if ($IsolationOnly -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or $FullRun -or $RelayRoot)) {
+    throw 'IsolationOnly must not start gameplay or a relay session.'
+}
+if ($Combat -and ($Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 2)) { throw 'Combat is a distinct two-floor native gameplay mode.' }
+if ($Response -and $Combat) { throw 'Response observation is distinct from combat mode.' }
+if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 5)) {
+    throw 'FullRun is a distinct enhanced five-floor native gameplay mode.'
+}
+if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing EtG detected; nothing stopped or launched.' }
+$project = Split-Path -Parent $PSScriptRoot
+$game = Split-Path -Parent $project
+$exe = (Resolve-Path -LiteralPath (Join-Path $game 'EtG.exe')).Path
+$run = Join-Path $project ('build\real-play-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
+$backup = Join-Path $run 'real-save-backup'
+$product = if ($ProductPath) { (Resolve-Path -LiteralPath $ProductPath).Path }
+    else { Join-Path $project 'build\EtgMultiplayerMod.dll' }
+if (-not (Test-Path -LiteralPath $product -PathType Leaf)) { throw 'Candidate product DLL is missing.' }
+$installedHash = (Get-FileHash -LiteralPath (Join-Path $game 'BepInEx\plugins\EtgMultiplayerMod.dll')).Hash
+if ($RelayRoot) {
+    $RelayRoot = (Resolve-Path -LiteralPath $RelayRoot).Path
+    $allowedRelay = [IO.Path]::GetFullPath((Join-Path $project 'build\next-round')) + [IO.Path]::DirectorySeparatorChar
+    if ($RoleCount -ne 2 -or -not $RelayRoot.StartsWith($allowedRelay, [StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath (Join-Path $RelayRoot 'relay-owned.json')) -or
+        -not (Test-Path -LiteralPath (Join-Path $RelayRoot 'A\ready')) -or -not (Test-Path -LiteralPath (Join-Path $RelayRoot 'B\ready'))) {
+        throw 'Relay mode requires two verified Steam helpers in the owned evidence directory.'
+    }
+}
+$owners = @()
+$restartInterrupted = $false
+$restartLaunched = $false
+$hostRestartInterrupted = $false
+$hostRestartLaunched = $false
+$networkLinks = [ordered]@{}
+$networkPorts = [ordered]@{}
+$networkCleanup = $null
+$networkPlan = $null
+$roles = @('A','B','C','D')[0..($RoleCount - 1)]
+$failure = ''
+$fixtureHash = ''
+$faultCheckCompleted = $false
+$faultCheckError = ''
+$started = Get-Date
+$mutex = New-Object Threading.Mutex($false, 'Local\EtgmGenerationProbe')
+$locked = $false
+$saves = @()
+$saveBaselineTaken = $false
+$formalFilesBefore = @()
+$explicitSaveInputs = @()
+if ($HostSaveDirectory) {
+    $HostSaveDirectory = (Resolve-Path -LiteralPath $HostSaveDirectory).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $HostSaveDirectory 'SlotA.save'))) {
+        throw 'HostSaveDirectory must contain SlotA.save.'
+    }
+}
+if ($ClientSaveDirectory) {
+    $ClientSaveDirectory = (Resolve-Path -LiteralPath $ClientSaveDirectory).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $ClientSaveDirectory 'SlotA.save') -PathType Leaf)) {
+        throw 'ClientSaveDirectory must contain SlotA.save.'
+    }
+}
+. (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
+. (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
+. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
+. (Join-Path $PSScriptRoot 'ProbeNetworkFaults.ps1')
+. (Join-Path $PSScriptRoot 'ProbeRecoveryRestart.ps1')
+. (Join-Path $PSScriptRoot 'ProbeRecoveryFault.ps1')
+. (Join-Path $PSScriptRoot 'ProbeHostContinuationFault.ps1')
+. (Join-Path $PSScriptRoot 'ProbeHostRestart.ps1')
+. (Join-Path $PSScriptRoot 'ProbeHostRestartWorld.ps1')
+$windowGrid = Get-ProbeWindowGrid -RoleCount $RoleCount -PrimaryDisplay:$PrimaryDisplay
+function Assert-ProbeHealth {
+    Assert-ProbeNetworkHealth -Links $networkLinks
+    foreach ($owner in $owners) {
+        $p = $owner.Process
+        $p.Refresh()
+        if ($owner.Interrupted) {
+            if ((-not $RecoveryRestart -and -not $HostRestart) -or -not $p.HasExited -or $p.ExitCode -ne -1) {
+                throw "RESTART_INTERRUPTION_NOT_VERIFIED $($owner.Role)"
+            }
+            continue
+        }
+        if ($owner.Capture -and $owner.Capture.HasExited -and
+            ($owner.Capture.ExitCode -ne 0 -or -not $p.HasExited)) {
+            throw (Get-ProbeCaptureFailure -Role $owner.Role -ErrorPath (Join-Path $owner.Runtime 'capture.stderr.txt'))
+        }
+        $done = Join-Path $owner.Runtime 'done.txt'
+        if ($p.HasExited) {
+            if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $done) -or
+                [IO.File]::ReadAllText($done).Trim() -ne 'PASS real play') {
+                throw "EARLY_EXIT_OR_INCOMPLETE $($owner.Role) exit=$($p.ExitCode)"
+            }
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $done) -and (Test-Path -LiteralPath $owner.SelectedPath)) {
+            $bounds = Get-ProbeWindowEvidence -Process $p -Index ([Array]::IndexOf($roles, $owner.Role)) -Grid $windowGrid
+            $bounds | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $owner.Runtime 'window-layout.json') -Encoding UTF8
+            if ($null -eq $bounds -or -not $bounds.fits) { throw "WINDOW_OUTSIDE_TEST_CELL $($owner.Role)" }
+        }
+        if (-not $p.Responding) {
+            if ($null -eq $owner.HangAt) { $owner.HangAt = Get-Date }
+            if (((Get-Date) - $owner.HangAt).TotalSeconds -ge 15) { throw "UNRESPONSIVE $($owner.Role)" }
+        } else { $owner.HangAt = $null }
+        if ((Test-Path -LiteralPath $done) -and [IO.File]::ReadAllText($done).StartsWith('FAIL')) {
+            throw "PROBE_FAILED $($owner.Role): $([IO.File]::ReadAllText($done))"
+        }
+        $heartbeat = Join-Path $owner.Runtime 'frame-heartbeat.txt'
+        if (Test-Path -LiteralPath $heartbeat) {
+            if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -ge 20) {
+                throw "FRAME_HEARTBEAT_STALLED $($owner.Role)"
+            }
+        } elseif (((Get-Date) - $owner.Start).TotalSeconds -ge 30) {
+            throw "STARTUP_NO_FRAME_HEARTBEAT $($owner.Role)"
+        }
+    }
+}
+function Update-ProbeRecoveryRestart {
+    if (-not $RecoveryRestart) { return }
+    if (-not $script:restartInterrupted -and (Test-Path -LiteralPath (Join-Path $run 'B\recovery-restart-kill-ready.ok'))) {
+        Assert-ProbeHealth
+        $old = @($script:owners | Where-Object Role -CEQ 'B')
+        if ($old.Count -ne 1 -or $old[0].Process.HasExited) { throw 'RESTART_ORIGINAL_OWNER_MISSING' }
+        $old = $old[0]
+        $before = Get-Content -LiteralPath (Join-Path $old.Runtime 'recovery-restart-before.json') -Raw | ConvertFrom-Json
+        $identityAt = [Array]::IndexOf($old.Arguments, '-etgm-client-id')
+        $identity = [guid]$old.Arguments[$identityAt + 1]
+        $journal = [IO.Path]::GetFullPath((Join-Path $run ('recovery\B\client-' + $identity.ToString('N') + '.bin')))
+        if ($before.status -cne 'READY' -or $before.role -cne 'B' -or $before.pid -ne $old.Pid -or
+            $before.participant -cne $identity.ToString('N') -or $before.slot -ne 1 -or $before.floor -ne 1 -or
+            $before.epoch -le 0 -or $before.journalPath -ine $journal) {
+            throw 'RESTART_INTERRUPTION_SOURCE_INVALID'
+        }
+        [ordered]@{status='OWNED_TERMINATION_REQUESTED'; pid=$old.Pid; start=$old.Start.ToString('o');
+            executable=$exe; journalPath=$journal} | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $run 'recovery-interruption-intent.json') -Encoding utf8NoBOM
+        $stop = Stop-ProbeOwnedProcess -Process $old.Process -StartedAt $old.Start -Executable $exe -WaitMilliseconds 10000
+        $old.Process.Refresh()
+        if ($stop -or -not $old.Process.HasExited -or $old.Process.ExitCode -ne -1) {
+            throw "RESTART_OWNED_TERMINATION_FAILED $stop"
+        }
+        $frozen = Join-Path $run 'recovery-interruption-journal.bin'
+        Copy-Item -LiteralPath $journal -Destination $frozen
+        $hash = (Get-FileHash -LiteralPath $journal).Hash
+        if ((Get-FileHash -LiteralPath $frozen).Hash -cne $hash) { throw 'RESTART_JOURNAL_FREEZE_MISMATCH' }
+        [ordered]@{status='OWNED_PROCESS_TERMINATED'; pid=$old.Pid; start=$old.Start.ToString('o');
+            executable=$exe; exitCode=$old.Process.ExitCode; journalPath=$journal; journalSha256=$hash;
+            frozenJournal=$frozen; stoppedAt=(Get-Date).ToString('o')} | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $run 'recovery-interruption.json') -Encoding utf8NoBOM
+        $old.Interrupted = $true
+        $script:restartInterrupted = $true
+        Write-Output "INTERRUPTED B PID=$($old.Pid) verified owned termination; durable journal retained"
+    }
+    if ($script:restartInterrupted -and -not $script:restartLaunched -and
+        (Test-Path -LiteralPath (Join-Path $run 'A\recovery-restart-offline.ok'))) {
+        Assert-ProbeHealth
+        if (Get-Process EtG -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin @($script:owners | ForEach-Object Pid) }) {
+            throw 'Unowned game appeared; restart cancelled.'
+        }
+        $socket = [Net.Sockets.UdpClient]::new()
+        try { $socket.Client.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Any, 18181)) }
+        finally { $socket.Dispose() }
+        $old = @($script:owners | Where-Object Interrupted)[0]
+        $runtime = Join-Path $run 'B-restarted'
+        $arguments = @(Get-ProbeRecoveryRestartArguments -Original $old.Arguments -Runtime $runtime)
+        $process = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        $owner = [pscustomobject]@{Role='B'; Process=$process; Start=$null; Pid=0; Runtime=$runtime; HangAt=$null;
+            Capture=$null; CaptureStart=$null; CapturePath=$captureTool; Arguments=$arguments; Interrupted=$false;
+            SelectedPath=(Join-Path $run 'B-restarted-selected.ok')}
+        $script:owners += $owner
+        $owner.Pid = $process.Id
+        $owner.Start = $process.StartTime
+        if ($owner.Start -isnot [datetime] -or $owner.Start -eq [datetime]::MinValue) { throw 'RESTART_LAUNCH_IDENTITY_MISSING' }
+        [ordered]@{pid=$owner.Pid; start=$owner.Start.ToString('o'); executable=$exe; arguments=$arguments;
+            productHash=(Get-FileHash -LiteralPath $product).Hash; fixtureHash=$fixtureHash} |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'launch.json') -Encoding utf8NoBOM
+        $script:restartLaunched = $true
+        Write-Output "RESTARTED B PID=$($owner.Pid) new endpoint; native menu reconnect required"
+    }
+}
+function Assert-ProbeRecoveryCompletionEvidence {
+    param($Evidence, [string]$Role)
+    if ($Role -cnotin @('A','B') -or $Evidence.status -cne 'PASS' -or $Evidence.role -cne $Role -or
+        $Evidence.scope -cne 'controlled-same-player-journal-not-process-restart' -or
+        $Evidence.inventoryObservation -cne 'GunInventory.DestroyAllGuns-inside-client-journal-restore' -or
+        $Evidence.nativeUnityExecution -isnot [bool] -or -not $Evidence.nativeUnityExecution -or
+        $Evidence.controlledSetup -isnot [bool] -or -not $Evidence.controlledSetup -or
+        $Evidence.samePlayer -isnot [bool] -or -not $Evidence.samePlayer -or
+        $Evidence.cycles -ne 2 -or $Evidence.error -or @($Evidence.nonces).Count -ne 2) {
+        throw "RECOVERY_COMPLETION_EVIDENCE_INVALID $Role"
+    }
+    $seen = [Collections.Generic.HashSet[guid]]::new()
+    foreach ($value in $Evidence.nonces) {
+        $nonce = [guid]::Empty
+        if ($value -isnot [string] -or -not [guid]::TryParseExact($value, 'N', [ref]$nonce) -or
+            $nonce -eq [guid]::Empty -or -not $seen.Add($nonce)) {
+            throw "RECOVERY_COMPLETION_NONCE_INVALID $Role"
+        }
+    }
+    if ($Role -ceq 'B') {
+        if ($Evidence.inventoryRestores -ne 2 -or $Evidence.journalRestores -ne 2 -or
+            $Evidence.healthCallbacks -lt 2 -or $Evidence.reentries -ne $Evidence.healthCallbacks -or
+            $Evidence.oldAckChecks -ne 1) {
+            throw "RECOVERY_COMPLETION_CLIENT_INCOMPLETE $Role"
+        }
+    } elseif ($Evidence.inventoryRestores -ne 0 -or $Evidence.journalRestores -ne 0 -or
+        $Evidence.healthCallbacks -ne 0 -or $Evidence.reentries -ne 0 -or $Evidence.oldAckChecks -ne 0) {
+        throw "RECOVERY_COMPLETION_HOST_INVALID $Role"
+    }
+}
+try {
+    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (-not $locked) { throw 'Another controlled probe is active.' }
+    $null = New-Item -ItemType Directory -Path $run
+    if (-not $SaveProtectionWaived) {
+        $null = New-Item -ItemType Directory -Path $backup
+        $saves = @(Get-ProbeSaveSnapshot -Directory $formal)
+        $saveBaselineTaken = $true
+        Copy-ProbeFullSaveBackup -Directory $formal -Before $saves -Destination $backup
+        $saves | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'save-before.json') -Encoding UTF8
+    }
+    # Root Slot inputs seed gameplay independently of the optional save audit.
+    $saveInputs = @(Get-ChildItem -LiteralPath $formal -Filter 'Slot*' -File -Force | Get-FileHash)
+    $formalFilesBefore = @(@('EtG.exe','steam_appid.txt','doorstop_config.ini','BepInEx/plugins/EtgMultiplayerMod.dll','BepInEx/config/com.local.etg.multiplayer.cfg') |
+        ForEach-Object { Get-FileHash -LiteralPath (Join-Path $game $_) })
+    $formalFilesBefore | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'formal-files-before.json') -Encoding UTF8
+    $managed = Join-Path $game 'EtG_Data\Managed'
+    $refs = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll','PlayMaker.dll',
+        'UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll',
+        'UnityEngine.ScreenCaptureModule.dll','UnityEngine.JSONSerializeModule.dll',
+        'UnityEngine.IMGUIModule.dll','UnityEngine.TextRenderingModule.dll') | ForEach-Object { "-r:$managed\$_" }
+    $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll")
+    $inputs = Join-Path $run 'inputs'
+    $null = New-Item -ItemType Directory -Path $inputs
+    $sourceHashes = [ordered]@{}
+    # One frozen product supplies compilation, every deployment, launch receipts and the final hash.
+    # A concurrent later build must never change this run's evidence identity.
+    Copy-Item -LiteralPath $product -Destination $inputs
+    $product = Join-Path $inputs 'EtgMultiplayerMod.dll'
+    $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
+    $refs += "-r:$product"
+    foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
+        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
+        $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
+    }
+    foreach ($name in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) {
+        Copy-Item -LiteralPath (Join-Path $project $name) -Destination $inputs
+        $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
+    }
+    foreach ($relative in @('tests/ProbeNetworkFaults.ps1','tests/R1FaultEngine.cs','tools/R1UdpFaultProxy.cs')) {
+        $name = Split-Path -Leaf $relative
+        Copy-Item -LiteralPath (Join-Path $project $relative) -Destination $inputs
+        $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
+    }
+    . (Join-Path $inputs 'ProbeNetworkFaults.ps1')
+    if ($NetworkProfile -ne 'Direct') {
+        if ('R1FaultPlan' -as [type]) { throw 'Fault proxy types already loaded; use a fresh PowerShell 7 process.' }
+        Add-Type -Path (Join-Path $inputs 'R1FaultEngine.cs'),(Join-Path $inputs 'R1UdpFaultProxy.cs')
+        $networkPlan = Get-ProbeNetworkFaultPlan -Profile $NetworkProfile
+    }
+    [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; plan=$networkPlan;
+        transport=$(if ($RelayRoot) {'steam-relay'} else {'loopback-udp'}); launchRequested=[bool]$LaunchGame } |
+        ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $inputs 'network-plan.json') -Encoding utf8NoBOM
+    $sourceHashes['network-plan.json'] = (Get-FileHash -LiteralPath (Join-Path $inputs 'network-plan.json')).Hash
+    $sourceHashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-hashes.json') -Encoding UTF8
+    . (Join-Path $inputs 'GoalAudit.ps1')
+    $auditTasks = [regex]::Matches([IO.File]::ReadAllText((Join-Path $inputs 'GOAL.md')),
+        '(?m)^- \[([ xX])\] \*\*((?:LOG\d{4}|SAFE|WORLD|VIS|NPC|PERF|NET|END|FINAL)-\d{2})')
+    $audit = Get-GoalAudit -Json ([IO.File]::ReadAllText((Join-Path $inputs 'goal-audit.json'))) `
+        -TaskIds @($auditTasks | ForEach-Object { $_.Groups[2].Value }) `
+        -ClosedTaskIds @($auditTasks | Where-Object { $_.Groups[1].Value -ne ' ' } | ForEach-Object { $_.Groups[2].Value })
+    if ($FullRun -and $audit.reviewedProductHash -cne $sourceHashes['EtgMultiplayerMod.dll']) {
+        throw 'Goal audit product changed; review the 83-row audit before launching a new batch.'
+    }
+    $guardText = [IO.File]::ReadAllText((Join-Path $inputs 'TestDesktopGuard.cs'))
+    $guardText = $guardText.Substring(0, $guardText.IndexOf('public sealed partial class FourPlayerScenario'))
+    $guard = Join-Path $run 'TestDesktopGuard.cs'
+    [IO.File]::WriteAllText($guard, $guardText)
+    $dumpTool = Join-Path $run 'ProbeFailureDump.exe'
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -langversion:5 `
+        -target:exe "-out:$dumpTool" -r:System.Runtime.Serialization.dll (Join-Path $inputs 'ProbeFailureDump.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Failure diagnostic compile failed.' }
+    $captureTool = Join-Path $run 'ProbeDesktopCapture.exe'
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -langversion:5 `
+        -target:exe "-out:$captureTool" -r:System.Runtime.Serialization.dll -r:System.Drawing.dll (Join-Path $inputs 'ProbeDesktopCapture.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Desktop capture compile failed.' }
+    if ($ScreenshotCapture -eq 'window') {
+        & (Join-Path $inputs 'build_probe_window_capture.ps1') -Source (Join-Path $inputs 'ProbeWindowCapture.cpp') -OutputDirectory $run
+    }
+    $isolationPatcher = Join-Path $run 'ProbeEarlyIsolation.dll'
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -noconfig -nostdlib+ -codepage:65001 `
+        -langversion:5 -target:library "-out:$isolationPatcher" "-r:$managed\mscorlib.dll" "-r:$managed\System.dll" `
+        "-r:$managed\System.Core.dll" "-r:$game\BepInEx\core\Mono.Cecil.dll" `
+        (Join-Path $inputs 'ProbeSaveIsolationPatcher.cs') (Join-Path $inputs 'ProbePlatformIsolationPatcher.cs') `
+        (Join-Path $inputs 'ProbePlatformPolicy.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Early isolation compile failed.' }
+    $fixture = Join-Path $run 'RealPlayProbe.dll' 
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -noconfig -nostdlib+ -codepage:65001 `
+        -langversion:5 -target:library "-out:$fixture" (Join-Path $inputs 'RealPlayProbe.cs') `
+        (Join-Path $inputs 'ProbeIsolationEvidence.cs') (Join-Path $inputs 'DungeonGenerationTrace.cs') `
+        (Join-Path $inputs 'ProbePlatformIsolation.cs') (Join-Path $inputs 'ProbePlatformPolicy.cs') `
+        (Join-Path $inputs 'RealPlayRound2.cs') `
+        (Join-Path $inputs 'RealPlayCombat.cs') `
+        (Join-Path $inputs 'RealPlayPickupHotfix.cs') `
+        (Join-Path $inputs 'RealPlayRecoveryCompletion.cs') `
+        (Join-Path $inputs 'RealPlayRecoveryRestart.cs') `
+        (Join-Path $inputs 'RealPlayRecoveryFault.cs') `
+        (Join-Path $inputs 'RealPlayHostContinuationFault.cs') `
+        (Join-Path $inputs 'RealPlayHostRestart.cs') `
+        (Join-Path $inputs 'RealPlayHostRestartWorld.cs') `
+        (Join-Path $inputs 'RealPlayFullRun.cs') `
+        (Join-Path $inputs 'RealPlayBossRush.cs') `
+        (Join-Path $inputs 'RealPlayFullRunCoop.cs') `
+        (Join-Path $inputs 'RealPlayWaterFixture.cs') `
+        (Join-Path $inputs 'RealPlayObstacleTrace.cs') `
+        (Join-Path $inputs 'RealPlayDeathTrace.cs') `
+        (Join-Path $inputs 'RealPlayResponse.cs') `
+        (Join-Path $inputs 'RealPlayCombatResponse.cs') `
+        (Join-Path $inputs 'RealPlayCapture.cs') `
+        (Join-Path $inputs 'RealPlayProjectileVisuals.cs') `
+        (Join-Path $inputs 'RealPlayEnemyVisuals.cs') `
+        (Join-Path $inputs 'RealPlayExplosionTrace.cs') `
+        (Join-Path $inputs 'RealPlayStatueVfxTrace.cs') `
+        (Join-Path $inputs 'RealPlayClock.cs') `
+        (Join-Path $inputs 'RealPlayMusicTrace.cs') `
+        (Join-Path $inputs 'RealPlayRoomCamera.cs') `
+        (Join-Path $inputs 'RealPlaySteamRelay.cs') `
+        (Join-Path $inputs 'RealPlayRound2Environment.cs') `
+        (Join-Path $inputs 'DungeonAuthorityCodecChecks.cs') $guard @refs
+    if ($LASTEXITCODE -ne 0) { throw 'Probe compile failed.' }
+    $fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash
+    $runtimeNames = @($roles)
+    if ($RecoveryRestart) { $runtimeNames += 'B-restarted' }
+    if ($HostRestart) { $runtimeNames += 'A-restarted' }
+    foreach ($runtimeName in $runtimeNames) {
+        $role = if ($runtimeName -ceq 'B-restarted') { 'B' } elseif ($runtimeName -ceq 'A-restarted') { 'A' } else { $runtimeName }
+        $runtime = Join-Path $run $runtimeName
+        $bep = Join-Path $runtime 'BepInEx'
+        $null = New-Item -ItemType Directory -Path "$bep\plugins","$bep\patchers","$bep\config","$runtime\save"
+        Copy-Item -LiteralPath "$game\BepInEx\core" -Destination "$bep\core" -Recurse
+        Copy-Item -LiteralPath $product,$fixture -Destination "$bep\plugins"
+        if ((Get-FileHash -LiteralPath "$bep\plugins\EtgMultiplayerMod.dll").Hash -ne $sourceHashes['EtgMultiplayerMod.dll']) {
+            throw "Deployed product differs from frozen input: $role"
+        }
+        if ((Get-FileHash -LiteralPath "$bep\plugins\RealPlayProbe.dll").Hash -ne $fixtureHash) {
+            throw "Deployed fixture differs from frozen input: $role"
+        }
+        Copy-Item -LiteralPath $isolationPatcher -Destination "$bep\patchers"
+        $bounded = ($GenerationScheduler -eq 'bounded').ToString().ToLowerInvariant()
+        $arrival = ($RemotePoseClock -eq 'arrival').ToString().ToLowerInvariant()
+        [IO.File]::WriteAllText("$bep\config\com.local.etg.multiplayer.cfg",
+            "[Network]`r`nBoundedGenerationBroadcast = $bounded`r`nRemotePlayerArrivalExtrapolation = $arrival`r`n")
+        $participantSaveDirectory = if ($role -eq 'A') { $HostSaveDirectory } else { $ClientSaveDirectory }
+        foreach ($s in $saveInputs) {
+            # Reverse progression ownership without changing display/options settings.
+            $useProgression = -not $participantSaveDirectory -and $(if ($FreshHost) { $role -ne 'A' } else { $role -eq 'A' })
+            if ($useProgression -or [IO.Path]::GetExtension($s.Path) -eq '.options') {
+                Copy-Item -LiteralPath $s.Path -Destination "$runtime\save"
+            }
+        }
+        if ($participantSaveDirectory) {
+            $saveSnapshot = Join-Path $run "save-inputs\$runtimeName"
+            $null = New-Item -ItemType Directory -Path $saveSnapshot
+            foreach ($source in Get-ChildItem -LiteralPath $participantSaveDirectory -Filter 'Slot*.save' -File) {
+                $hash = (Get-FileHash -LiteralPath $source.FullName).Hash
+                $snapshot = Join-Path $saveSnapshot $source.Name
+                $destination = Join-Path "$runtime\save" $source.Name
+                Copy-Item -LiteralPath $source.FullName -Destination $snapshot
+                Copy-Item -LiteralPath $snapshot -Destination $destination -Force
+                foreach ($path in @($source.FullName, $snapshot, $destination)) {
+                    if ((Get-FileHash -LiteralPath $path).Hash -cne $hash) { throw "Save input drift: $role $path" }
+                }
+                $explicitSaveInputs += [ordered]@{role=$role; source=$source.FullName;
+                    snapshot=$snapshot; destination=$destination; sha256=$hash}
+            }
+        }
+        [IO.File]::WriteAllText("$runtime\generation-probe-owned.txt", $run)
+    }
+    $explicitSaveInputs | ConvertTo-Json -Depth 4 |
+        Set-Content -LiteralPath (Join-Path $run 'explicit-save-inputs.json') -Encoding utf8
+    Write-Output "RUN $run"
+    Assert-ProbeLaunchMode -LaunchRequested ([bool]$LaunchGame) -UserAuthorizedLive ([bool]$UserAuthorizedLive) -SaveProtectionWaived ([bool]$SaveProtectionWaived)
+    if ($UserAuthorizedLive) {
+        [ordered]@{mode='USER_AUTHORIZED_LIVE'; nativeIsolationVerified=$false;
+            backup=$(if ($SaveProtectionWaived) {$null} else {$backup});
+            authorization='Explicit live-test invocation'; recordedAt=(Get-Date).ToString('o');
+            saveProtectionWaived=[bool]$SaveProtectionWaived;
+            formalTreeAuditRetained=(-not $SaveProtectionWaived); windowGrid=$windowGrid} |
+            ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'live-authorization.json') -Encoding UTF8
+    }
+    if (-not $LaunchGame) { Write-Output 'COMPILE-ONLY NOT-LAUNCHED'; return }
+    $probePorts = @(18177..(18176 + $RoleCount))
+    if ($RecoveryRestart) { $probePorts += 18181 }
+    foreach ($port in $probePorts) {
+        $socket = New-Object Net.Sockets.UdpClient
+        try { $socket.Client.Bind((New-Object Net.IPEndPoint([Net.IPAddress]::Any,$port))) }
+        finally { $socket.Dispose() }
+    }
+    if ($networkPlan) {
+        foreach ($role in $roles | Where-Object { $_ -ne 'A' }) {
+            $clientPort = 18177 + [Array]::IndexOf($roles, $role)
+            $link = [R1UdpFaultProxy]::new($role, 0, 0, 18177, $clientPort, $networkPlan,
+                $NetworkSeed, (Join-Path $run 'network'))
+            $networkLinks[$role] = $link
+            $networkPorts[$role] = [ordered]@{ front=$link.ListenPort; back=$link.HostFacingPort;
+                host=18177; client=$clientPort }
+            $link.Arm('FullRun', $true)
+        }
+        $networkPorts | ConvertTo-Json -Depth 4 |
+            Set-Content -LiteralPath (Join-Path $run 'network-ports.json') -Encoding utf8NoBOM
+    }
+    foreach ($role in $roles) {
+        if ((Get-Process EtG -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin @($owners | ForEach-Object { $_.Process.Id }) })) {
+            throw 'Unowned game appeared; launch cancelled.'
+        }
+        $runtime = Join-Path $run $role
+        $bep = Join-Path $runtime 'BepInEx'
+        $slot = [Array]::IndexOf($roles, $role)
+        $cell = Get-ProbeWindowCell -Index $slot -Grid $windowGrid
+        $port = 18177 + $slot
+        $argsList = @('--doorstop-enable','true','--doorstop-target',"`"$bep\core\BepInEx.Preloader.dll`"",
+             '-windowed','-screen-width',$windowGrid.clientWidth.ToString(),'-screen-height',$windowGrid.clientHeight.ToString(),'-screen-fullscreen','0',
+            '-etgm-window',("{0}x{1}" -f $windowGrid.clientWidth,$windowGrid.clientHeight),
+            '-etgm-pos',("{0},{1}" -f $cell.x,$cell.y),
+            '-etgm-listen',"$port",'-etgm-tag',$role,'-etgm-real-root',"`"$run`"",
+            '-etgm-real-roles',($roles -join ','),
+            '-etgm-real-floors',$FloorCount.ToString(),
+            '-etgm-real-seed',$Seed.ToString(),
+            '-etgm-client-id',('00000000-0000-0000-0000-{0:d12}' -f ($slot + 1)),
+            '-logFile',"`"$runtime\player.log`"")
+        $argsList += @('-etgm-graphics-threading',$GraphicsThreading)
+        $argsList += @('-etgm-graphics-backend',$GraphicsBackend)
+        $argsList += @('-etgm-camera-view',$CameraView)
+        $argsList += @('-etgm-clock-source',$ClockSource)
+        $argsList += @('-etgm-screenshot-capture',$ScreenshotCapture)
+        if ($PerfCounters) { $argsList += '-etgm-perf' }
+        if ($GraphicsThreading -eq 'single') { $argsList += '-force-gfx-st' }
+        if ($GraphicsBackend -eq 'glcore') { $argsList += '-force-glcore' }
+        if ($IsolationOnly) { $argsList += @('-etgm-isolation-only','true') }
+        elseif ($role -eq 'A') { $argsList += '-etgm-autohost' }
+        else { $argsList += @('-etgm-connect', $(if ($RelayRoot) { '127.0.0.1:19178' }
+            elseif ($networkLinks.Contains($role)) { '127.0.0.1:' + $networkPorts[$role].front }
+            else { '127.0.0.1:18177' })) }
+        if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
+        if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
+        if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
+        if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
+        if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }
+        if ($RecoveryCompletion) { $argsList += @('-etgm-recovery-completion','true') }
+        if ($RecoveryFault -ne 'None') {
+            $argsList += @('-etgm-recovery-fault',$RecoveryFault,'-etgm-recovery-dir',('"' + (Join-Path $run "recovery\$role") + '"'))
+        }
+        if ($HostContinuationFault) {
+            $argsList += @('-etgm-host-continuation-fault','true','-etgm-recovery-dir',('"' + (Join-Path $run "recovery\$role") + '"'))
+        }
+        if ($HostRestart) {
+            $argsList += @('-etgm-host-restart','true','-etgm-recovery-dir',('"' + (Join-Path $run "recovery\$role") + '"'))
+        }
+        if ($HostRestartWorldMutation) { $argsList += @('-etgm-host-restart-world-mutation','true') }
+        if ($RecoveryRestart) {
+            $argsList += @('-etgm-recovery-restart','true','-etgm-recovery-dir',('"' + (Join-Path $run "recovery\$role") + '"'))
+        }
+        if ($Response) { $argsList += @('-etgm-real-response','true') }
+        if ($CombatResponse) { $argsList += @('-etgm-combat-response','true') }
+        if ($Round2) { $argsList += @('-etgm-real-round2','true') }
+        if ($Tables) { $argsList += @('-etgm-real-tables','true') }
+        if ($PreplacedTables) { $argsList += @('-etgm-real-tables','true','-etgm-real-preplaced','true') }
+        if ($DifferentCharacters) {
+            $argsList += @('-etgm-real-character',@('PlayerGuide','PlayerConvict','PlayerRogue','PlayerMarine')[$slot])
+        }
+        if ($GenerationTrace) { $argsList += @('-etgm-gen-trace','true') }
+        $process = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsList -WindowStyle Hidden -PassThru
+        $owner = [pscustomobject]@{ Role=$role; Process=$process; Start=$null; Pid=0; Runtime=$runtime; HangAt=$null;
+            Capture=$null; CaptureStart=$null; CapturePath=$captureTool; Arguments=$argsList; Interrupted=$false;
+            SelectedPath=(Join-Path $run "$role-selected.ok") }
+        $owners += $owner
+        # Register the returned process before any metadata getter can fail.
+        $owner.Pid = $process.Id
+        $owner.Start = $process.StartTime
+        if ($owner.Start -isnot [datetime] -or $owner.Start -eq [datetime]::MinValue) { throw "GAME_LAUNCH_IDENTITY_MISSING $role" }
+        [ordered]@{pid=$owner.Pid; start=$owner.Start.ToString('o'); executable=$exe; arguments=$argsList;
+            productHash=(Get-FileHash -LiteralPath $product).Hash; fixtureHash=$fixtureHash} |
+            ConvertTo-Json | Set-Content -LiteralPath "$runtime\launch.json" -Encoding UTF8
+        if ($ScreenshotCapture -ne 'unity') {
+            $owner.Capture = Start-Process -FilePath $captureTool -ArgumentList "`"$runtime`" --watch" -WindowStyle Hidden `
+                -RedirectStandardOutput (Join-Path $runtime 'capture.stdout.txt') `
+                -RedirectStandardError (Join-Path $runtime 'capture.stderr.txt') -PassThru
+            $owner.CaptureStart = $owner.Capture.StartTime
+            if ($owner.CaptureStart -isnot [datetime] -or $owner.CaptureStart -eq [datetime]::MinValue) { throw "CAPTURE_LAUNCH_IDENTITY_MISSING $role" }
+            [ordered]@{pid=$owner.Capture.Id; start=$owner.CaptureStart.ToString('o'); executable=$owner.CapturePath;
+                runtime=$runtime; gamePid=$process.Id} |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'capture-launch.json') -Encoding UTF8
+        }
+        Write-Output "OWNED $role PID=$($process.Id)"
+        $selected = Join-Path $run "$role-selected.ok"
+        $startupDeadline = (Get-Date).AddSeconds(60)
+        while (-not (Test-Path -LiteralPath $selected)) {
+            Assert-ProbeHealth
+            if ((Get-Date) -ge $startupDeadline) { throw "STARTUP_SELECTION_TIMEOUT $role" }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while (@($owners | Where-Object { -not $_.Process.HasExited }).Count) {
+        Update-ProbeRecoveryRestart
+        Update-ProbeHostRestart
+        Assert-ProbeHealth
+        if ((Get-Date) -gt $deadline) { throw 'TIMEOUT' }
+        Start-Sleep -Milliseconds 250
+    }
+    Assert-ProbeNetworkHealth -Links $networkLinks
+    foreach ($owner in $owners) {
+        if ($owner.Process.ExitCode -ne $(if ($owner.Interrupted) { -1 } else { 0 })) { throw "EXIT_CODE $($owner.Role): $($owner.Process.ExitCode)" }
+        if ($owner.Capture -and (-not $owner.Capture.WaitForExit(2000) -or $owner.Capture.ExitCode -ne 0)) {
+            throw "DESKTOP_CAPTURE_EXIT_FAILED $($owner.Role)"
+        }
+        $done = Join-Path $owner.Runtime 'done.txt'
+        if (-not $owner.Interrupted -and (-not (Test-Path -LiteralPath $done) -or [IO.File]::ReadAllText($done).Trim() -ne 'PASS real play')) {
+            throw "INCOMPLETE $($owner.Role)"
+        }
+        if ($RecoveryCompletion) {
+            $receipt = Get-Content -LiteralPath (Join-Path $owner.Runtime 'recovery-completion.json') -Raw | ConvertFrom-Json
+            Assert-ProbeRecoveryCompletionEvidence -Evidence $receipt -Role $owner.Role
+        }
+        if ($RecoveryFault -ne 'None') {
+            $receipt = Get-Content -LiteralPath (Join-Path $owner.Runtime 'recovery-fault.json') -Raw | ConvertFrom-Json
+            Assert-ProbeRecoveryFaultEvidence -Evidence $receipt -Role $owner.Role -Fault $RecoveryFault
+            if ($receipt.pid -ne $owner.Pid) { throw "RECOVERY_FAULT_PROCESS_MISMATCH $($owner.Role)" }
+        }
+        if ($HostContinuationFault) {
+            $receipt = Get-Content -LiteralPath (Join-Path $owner.Runtime 'host-continuation-fault.json') -Raw | ConvertFrom-Json
+            Assert-ProbeHostContinuationFaultEvidence -Evidence $receipt -Role $owner.Role
+            if ($receipt.pid -ne $owner.Pid) { throw "HOST_CONTINUATION_FAULT_PROCESS_MISMATCH $($owner.Role)" }
+        }
+        $windowEvidence = Join-Path $owner.Runtime 'window-layout.json'
+        if ($ScreenshotCapture -ne 'unity') {
+            $requests = @(Get-ChildItem -LiteralPath (Join-Path $owner.Runtime 'capture-requests') -Filter '*.json' -File)
+            if (-not $requests.Count) { throw "DESKTOP_CAPTURE_EVIDENCE_MISSING $($owner.Role)" }
+            foreach ($request in $requests) {
+                if (-not (Test-Path -LiteralPath (Join-Path $owner.Runtime "captures\$($request.Name)"))) {
+                    throw "DESKTOP_CAPTURE_INCOMPLETE $($owner.Role)"
+                }
+            }
+        }
+        $graphics = Get-Content -LiteralPath (Join-Path $owner.Runtime 'graphics-runtime.json') -Raw | ConvertFrom-Json
+        $expectedDevice = if ($GraphicsBackend -eq 'glcore') { 'OpenGLCore' } else { 'Direct3D11' }
+        if ($graphics.requested -ne $GraphicsThreading -or $graphics.backendRequested -ne $GraphicsBackend -or
+            $graphics.multithreaded -isnot [bool] -or
+            ($GraphicsBackend -ne 'native' -and $graphics.deviceType -ne $expectedDevice) -or
+            ($GraphicsThreading -eq 'single' -and ($graphics.multithreaded -or $graphics.deviceType -ne $expectedDevice))) {
+            throw "GRAPHICS_MODE_NOT_VERIFIED $($owner.Role)"
+        }
+        if (-not (Test-Path -LiteralPath $windowEvidence) -or
+            -not ((Get-Content -LiteralPath $windowEvidence -Raw | ConvertFrom-Json).fits)) {
+            throw "WINDOW_EVIDENCE_MISSING $($owner.Role)"
+        }
+        $logs = [IO.File]::ReadAllText((Join-Path $owner.Runtime 'player.log'))
+        $bepLog = Join-Path $owner.Runtime 'BepInEx\LogOutput.log'
+        if (Test-Path -LiteralPath $bepLog) { $logs += [IO.File]::ReadAllText($bepLog) }
+        if ($logs -match '(?im)^\s*(?:\[[^\r\n]*\]\s*)*(?:[\w.+`]+Exception(?:\s*:|\s*$)|Crash!!!|Fatal error)') {
+            throw "RUNTIME_EXCEPTION $($owner.Role)"
+        }
+        if (-not $SaveProtectionWaived) {
+            $isolation = Get-ProbeIsolationFailure -Evidence ([IO.File]::ReadAllText((Join-Path $owner.Runtime 'isolation.tsv'))) `
+                -Runtime $owner.Runtime -Executable $exe -ProcessId $owner.Process.Id
+            if ($isolation) { throw $isolation }
+            $platformReceipt = @(Get-Content -LiteralPath (Join-Path $owner.Runtime 'platform-preloader.txt'))
+            $platform = @(Import-Csv -LiteralPath (Join-Path $owner.Runtime 'platform-isolation.tsv') -Delimiter "`t")
+            if ($platformReceipt.Count -ne 39 -or $platform.Count -ne 3 -or
+                $platform[0].type -ne 'selfChecks' -or $platform[0].blockedCalls -ne '39' -or
+                $platform[1].type -ne 'Steamworks.SteamUserStats' -or [long]$platform[1].blockedCalls -lt 11 -or
+                $platform[2].type -ne 'Steamworks.SteamRemoteStorage' -or [long]$platform[2].blockedCalls -lt 28) {
+                throw "PLATFORM_ISOLATION_MISSING $($owner.Role)"
+            }
+        }
+    }
+    if ($RecoveryRestart) {
+        if (-not $restartInterrupted -or -not $restartLaunched -or $owners.Count -ne 3) { throw 'RESTART_LIFECYCLE_INCOMPLETE' }
+        $interruption = Get-Content -LiteralPath (Join-Path $run 'recovery-interruption.json') -Raw | ConvertFrom-Json
+        if ((Get-FileHash -LiteralPath (Join-Path $run 'recovery-interruption-journal.bin')).Hash -cne $interruption.journalSha256) {
+            throw 'RESTART_FROZEN_JOURNAL_CHANGED'
+        }
+        $clientRestartEvidence = Get-Content -LiteralPath (Join-Path $run 'B-restarted\recovery-restart.json') -Raw | ConvertFrom-Json
+        $restartedOwner = @($owners | Where-Object { $_.Role -ceq 'B' -and -not $_.Interrupted })
+        if ($restartedOwner.Count -ne 1 -or $clientRestartEvidence.newPid -ne $restartedOwner[0].Pid) {
+            throw 'RESTART_RECEIPT_PROCESS_MISMATCH'
+        }
+        Assert-ProbeRecoveryRestartEvidence `
+            -HostEvidence (Get-Content -LiteralPath (Join-Path $run 'A\recovery-restart.json') -Raw | ConvertFrom-Json) `
+            -ClientEvidence $clientRestartEvidence `
+            -Before (Get-Content -LiteralPath (Join-Path $run 'B\recovery-restart-before.json') -Raw | ConvertFrom-Json) `
+            -Interruption $interruption
+    }
+    if ($HostContinuationFault) {
+        $hostFault = Get-Content -LiteralPath (Join-Path $run 'A\host-continuation-fault.json') -Raw | ConvertFrom-Json
+        $clientFault = Get-Content -LiteralPath (Join-Path $run 'B\host-continuation-fault.json') -Raw | ConvertFrom-Json
+        Assert-ProbeHostContinuationFaultPair -HostEvidence $hostFault -ClientEvidence $clientFault
+        $actual = (Get-FileHash -LiteralPath (Join-Path $run 'A\host-continuation-fault-checkpoint.bin')).Hash
+        if ($actual -cne $hostFault.checkpointSha256) { throw 'HOST_CONTINUATION_FAULT_CHECKPOINT_MISMATCH' }
+    }
+    if ($HostRestart) {
+        if (-not $hostRestartInterrupted -or -not $hostRestartLaunched -or $owners.Count -ne 3) {
+            throw 'HOST_RESTART_LIFECYCLE_INCOMPLETE'
+        }
+        $hostEvidence = Get-Content -LiteralPath (Join-Path $run 'A-restarted\host-restart.json') -Raw | ConvertFrom-Json
+        $clientEvidence = Get-Content -LiteralPath (Join-Path $run 'B\host-restart.json') -Raw | ConvertFrom-Json
+        $interruption = Get-Content -LiteralPath (Join-Path $run 'host-interruption.json') -Raw | ConvertFrom-Json
+        $replacement = @($owners | Where-Object { $_.Role -ceq 'A' -and -not $_.Interrupted })
+        $clientOwner = @($owners | Where-Object Role -CEQ 'B')
+        if ($replacement.Count -ne 1 -or $clientOwner.Count -ne 1 -or $hostEvidence.pid -ne $replacement[0].Pid -or
+            $clientEvidence.pid -ne $clientOwner[0].Pid -or
+            (Get-FileHash -LiteralPath (Join-Path $run 'host-interruption-checkpoint.bin')).Hash -cne $interruption.checkpointSha256) {
+            throw 'HOST_RESTART_OWNED_RECEIPT_MISMATCH'
+        }
+        Assert-ProbeHostRestartEvidence -HostEvidence $hostEvidence -ClientEvidence $clientEvidence `
+            -HostBefore (Get-Content -LiteralPath (Join-Path $run 'A\host-restart-before.json') -Raw | ConvertFrom-Json) `
+            -ClientBefore (Get-Content -LiteralPath (Join-Path $run 'B\host-restart-before.json') -Raw | ConvertFrom-Json) `
+            -Offline (Get-Content -LiteralPath (Join-Path $run 'B\host-restart-offline.json') -Raw | ConvertFrom-Json) `
+            -Interruption $interruption
+        if ($HostRestartWorldMutation) {
+            Assert-ProbeHostRestartWorld -Run $run -HostEvidence $hostEvidence -ClientEvidence $clientEvidence
+        }
+    }
+    if ($RecoveryFault -ne 'None') {
+        $hostFault = Get-Content -LiteralPath (Join-Path $run 'A\recovery-fault.json') -Raw | ConvertFrom-Json
+        $clientFault = Get-Content -LiteralPath (Join-Path $run 'B\recovery-fault.json') -Raw | ConvertFrom-Json
+        Assert-ProbeRecoveryFaultPair -HostEvidence $hostFault -ClientEvidence $clientFault -Fault $RecoveryFault
+        foreach ($when in @('before','after')) {
+            if ($when -ceq 'after' -and $RecoveryFault -cne 'Persistence') { continue }
+            $actual = (Get-FileHash -LiteralPath (Join-Path $run "B\recovery-fault-durable-$when.bin")).Hash
+            if ($actual -cne $clientFault.("durable" + $when + "Sha256")) { throw 'RECOVERY_FAULT_DURABLE_MISMATCH' }
+        }
+    }
+} catch {
+    $failure = $_.Exception.Message
+    Write-Output "REJECTED $failure"
+    if ($failure -match '^(FRAME_HEARTBEAT_STALLED|UNRESPONSIVE|STARTUP_NO_FRAME_HEARTBEAT|TIMEOUT)\b') {
+        foreach ($owner in $owners) {
+            $diagnostic = $null; $diagnosticStart = $null
+            try {
+                if ($owner.Process.HasExited) { continue }
+                $diagnostic = Start-Process -FilePath $dumpTool -ArgumentList "`"$($owner.Runtime)`"" -WindowStyle Hidden `
+                    -RedirectStandardOutput (Join-Path $owner.Runtime 'stall-dump.stdout.txt') `
+                    -RedirectStandardError (Join-Path $owner.Runtime 'stall-dump.stderr.txt') -PassThru
+                $diagnosticStart = $diagnostic.StartTime
+                [ordered]@{pid=$diagnostic.Id; start=$(if ($diagnosticStart -is [datetime]) {$diagnosticStart.ToString('o')} else {$null});
+                    executable=$dumpTool; runtime=$owner.Runtime; gamePid=$owner.Pid} |
+                    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $owner.Runtime 'diagnostic-launch.json') -Encoding UTF8
+                if (-not $diagnostic.WaitForExit(5000)) { Write-Output "DIAGNOSTIC_TIMEOUT $($owner.Role)" }
+                else { Write-Output "DIAGNOSTIC_EXIT $($owner.Role) $($diagnostic.ExitCode)" }
+            } catch {
+                $failure += ' DIAGNOSTIC_FAILED'
+                Write-Output "DIAGNOSTIC_FAILED $($owner.Role): $($_.Exception.Message)"
+            } finally {
+                if ($null -ne $diagnostic) {
+                    $cleanup = Complete-ProbeOwnedProcess -Process $diagnostic -StartedAt $diagnosticStart -Executable $dumpTool -Kind DIAGNOSTIC
+                    foreach ($issue in $cleanup.failures) { $failure += ' ' + $issue }
+                }
+            }
+        }
+    }
+} finally {
+    try {
+        $networkCleanup = Stop-ProbeNetworkLinks -Links $networkLinks
+        foreach ($issue in $networkCleanup.failures) { $failure += ' ' + $issue }
+    } catch { $failure += ' NETWORK_PROXY_FINALIZATION_FAILED: ' + $_.Exception.Message }
+    $safetyState = [pscustomobject]@{ faultCheckCompleted=$false; faultCheckError=''; saveAudit=$null }
+    $safety = Invoke-ProbeRunSafetyFinalization -Owners $owners -Executable $exe -Mutex $mutex -Locked $locked -FaultAudit {
+        if (-not $owners.Count) { return }
+        Start-Sleep -Seconds 2
+        try {
+            $events = @(Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started;Id=1000,1001,1002} -ErrorAction Stop)
+            foreach ($event in $events) {
+                foreach ($owner in $owners) {
+                    if (Test-ProbeApplicationFault -EventXml ([xml]$event.ToXml()) -ProcessId $owner.Pid -Executable $exe -StartedAt $owner.Start) {
+                        'WINDOWS_APPLICATION_FAULT'
+                        [IO.File]::WriteAllText((Join-Path $run "fault-$($event.RecordId).xml"), $event.ToXml())
+                    }
+                }
+            }
+            $safetyState.faultCheckCompleted = $true
+        } catch {
+            if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { $safetyState.faultCheckCompleted = $true }
+            else {
+                'FAULT_CHECK_FAILED'
+                $safetyState.faultCheckError = $_.FullyQualifiedErrorId + ': ' + $_.Exception.Message
+            }
+        }
+    } -SaveAudit {
+        if ($SaveProtectionWaived -or -not $saveBaselineTaken) { return }
+        if (Get-Process EtG -ErrorAction SilentlyContinue) { 'SAVE_AUDIT_GAME_RUNNING' }
+        $safetyState.saveAudit = Get-ProbeSaveAudit -Directory $formal -Before $saves
+        $safetyState.saveAudit | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'save-after-audit.json') -Encoding UTF8
+        $safetyState.saveAudit.failures
+    } -FileAudit {
+        $rows = [Collections.Generic.List[object]]::new()
+        foreach ($entry in $formalFilesBefore) {
+            $after = ''
+            try { $after = (Get-FileHash -LiteralPath $entry.Path).Hash }
+            catch { 'FORMAL_FILE_AUDIT_FAILED: ' + $entry.Path }
+            $same = $after -ceq $entry.Hash
+            $rows.Add([pscustomobject]@{ path=$entry.Path; before=$entry.Hash; after=$after; unchanged=$same })
+            if (-not $same) { 'FORMAL_FILE_CHANGED: ' + $entry.Path }
+        }
+        if ((Get-FileHash -LiteralPath (Join-Path $game 'BepInEx/plugins/EtgMultiplayerMod.dll')).Hash -cne $installedHash) {
+            'INSTALLED_PLUGIN_CHANGED'
+        }
+        if (Test-Path -LiteralPath $run) {
+            @($rows) | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'formal-files-after.json') -Encoding UTF8
+        }
+    }
+    foreach ($issue in $safety.failures) { $failure += ' ' + $issue }
+    $faultCheckCompleted = $safetyState.faultCheckCompleted
+    $faultCheckError = $safetyState.faultCheckError
+    # All cleanup, audits and mutex release have already run, even when writing
+    # the following evidence or invoking the analyzer fails.
+    try {
+        if (Test-Path -LiteralPath $run) {
+            $safety | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'process-finalization.json') -Encoding UTF8
+            [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; ports=$networkPorts;
+                cleanup=$networkCleanup; scope=$(if ($networkPlan) {'datagram'} else {'none'}) } |
+                ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'network-result.json') -Encoding utf8NoBOM
+            [ordered]@{status=$(if ($failure) {'FAIL'} elseif ($owners.Count) {'PASS'} else {'COMPILE_ONLY'});
+                failure=$failure; launched=$owners.Count; installedHash=$installedHash; freshClient=(-not $FreshHost -and -not $ClientSaveDirectory);
+                freshHost=([bool]$FreshHost -and -not $HostSaveDirectory); seed=$Seed; roles=$roles; hostSaveDirectory=$HostSaveDirectory;
+                clientSaveDirectory=$ClientSaveDirectory;
+                generationScheduler=$GenerationScheduler;
+                networkProfile=$NetworkProfile; networkSeed=$NetworkSeed;
+                remotePoseClock=$RemotePoseClock;
+                graphicsThreading=$GraphicsThreading;
+                graphicsBackend=$GraphicsBackend;
+                cameraView=$CameraView;
+                clockSource=$ClockSource;
+                perfCounters=[bool]$PerfCounters;
+                screenshotCapture=$ScreenshotCapture;
+                isolationOnly=[bool]$IsolationOnly; platformIsolationVersion=1;
+                saveChangesAllowed=[bool]$SaveProtectionWaived;
+                nativeIsolationVerified=$false;
+                isolationValidationSkipped=[bool]$SaveProtectionWaived;
+                goalAuditRequired=$true;
+                roleRuntimes=$(if ($RecoveryRestart -and $restartLaunched) { @{A='A'; B='B-restarted'} }
+                    elseif ($HostRestart -and $hostRestartLaunched) { @{A='A-restarted'; B='B'} } else { $null });
+                recoveryRestart=[bool]$RecoveryRestart; deliberateInterruptions=@($owners | Where-Object Interrupted).Count;
+                recoveryFault=$RecoveryFault;
+                hostContinuationFault=[bool]$HostContinuationFault;
+                hostRestart=[bool]$HostRestart;
+                hostRestartWorldMutation=[bool]$HostRestartWorldMutation;
+                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
+                productHash=(Get-FileHash -LiteralPath $product).Hash;
+                fixtureHash=$fixtureHash;
+                faultCheckCompleted=$faultCheckCompleted; faultCheckError=$faultCheckError; windowGrid=$windowGrid} |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding UTF8
+            try {
+                $analysis = Join-Path $run 'inputs/analyze_probe_experience.ps1'
+                if (-not (Test-Path -LiteralPath $analysis)) { throw 'Frozen experience analyzer missing' }
+                & $analysis -Run $run
+            } catch {
+                $failure += ' EXPERIENCE_ANALYSIS_FAILED'
+                [IO.File]::WriteAllText((Join-Path $run 'experience-analysis-error.txt'), $_.Exception.ToString())
+                $receipt = Get-Content -LiteralPath (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
+                $receipt.status = 'FAIL'; $receipt.failure = $failure
+                $receipt | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding UTF8
+            }
+            if ($FullRun) {
+                try {
+                    $coverage = Join-Path $run 'inputs/analyze_fullrun_coverage.ps1'
+                    if (-not (Test-Path -LiteralPath $coverage)) { throw 'Frozen FullRun coverage analyzer missing' }
+                    & $coverage -Run $run
+                } catch {
+                    $failure += ' FULLRUN_COVERAGE_ANALYSIS_FAILED'
+                    [IO.File]::WriteAllText((Join-Path $run 'fullrun-coverage-error.txt'), $_.Exception.ToString())
+                    $receipt = Get-Content -LiteralPath (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
+                    $receipt.status = 'FAIL'; $receipt.failure = $failure
+                    $receipt | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding UTF8
+                }
+            }
+        }
+    } catch {
+        $failure += ' RESULT_RECEIPT_FAILED'
+        Write-Output "RESULT_RECEIPT_FAILED $($_.Exception.Message)"
+    }
+}
+if ($failure) { throw "Real play probe rejected: $failure. Evidence: $run" }

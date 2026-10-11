@@ -1,0 +1,1316 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgProjectileSnapshot = 0x30;
+        private const byte MsgProjectileRemove = 0x31;
+        private const int ProjectileRecordSize = 48;
+        private const float ProjectileSnapshotInterval = 0.05f;
+        // ------------------------------------------------------------------
+        // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
+        // ------------------------------------------------------------------
+        // 缺陷：`CartTurretController`/`SimpleTurretController` 都从**无主** `AIBulletBank` 开火
+        // （`decompiled/CartTurretController.cs:111-117`、`decompiled/SimpleTurretController.cs:93-97`），
+        // 而 `CreateProjectileFromBank`（`decompiled/AIBulletBank.cs:319-463`）只在
+        // `base.gameActor` 非空时 `SetOwnerSafe(base.gameActor, ...)` ⇒ 这类弹丸 `Owner == null`，
+        // 于是本 mod 的两条捕获链都不认它：bank postfix 见 `aiActor == null` 直接返回
+        // （`src/EtgMultiplayerProjectiles.cs` 的 `EnemyBankProjectileCreated`），活体重扫
+        // （`CaptureEnemyProjectile`）要求 `projectile.Owner as AIActor` 非空 ⇒ 四端各自开火、
+        // 各端只打得到本端玩家（夹具侧旁证：危险弹体计数 4/4/5）。
+        //
+        // 修法（**零新增消息、Revision 不动**）：复用既有 `0x30/0x31` + 既有 template 描述符，
+        // 用一个 owner 家族把这类弹丸区分出来：
+        //   * `owner = TrapOwnerFamily`（`0xFFFF`）——全 16 位 id 空间里唯一"只差一次分配即耗尽"的值
+        //     （`EntityIdAllocator.Capacity = 65536`，`src/EtgMultiplayerEntityIds.cs:15`），
+        //     客户端解析时**先走敌人那条路、失败才走陷阱索引**，所以真有敌人拿到 65535 也不会被误判；
+        //   * `template`/`module`/`variant` 三个位段拼成 **32 位内容指纹**，指代"哪一颗 prefab"
+        //     （两端从同一份 prefab 资源算哈希 ⇒ 同值；不占用新的包体字节，也不动 `Revision`）。
+        private const int TrapOwnerFamily = 0xFFFF;
+        // 客户端解析陷阱弹丸的内容指纹索引（本场景里 `aiActor == null && gameActor == null` 的 bank）。
+        private const int TrapBulletTemplateCapacity = 64;
+        private const float TrapBulletIndexCooldownSeconds = 1f;
+        // 主机最近一次"打出了可用的陷阱弹丸"之后，本端才抑制自己的本地开火（fail-open）：
+        // 主机没在打（例如主机那位玩家没进这间房、炮塔没激活）⇒ 本端照旧自己开火，行为与修复前一致。
+        // 取值 0.8s 的来历：主机炮塔的开火节拍是 `TimeBetweenShots = 0.2s`
+        // （`decompiled/CartTurretController.cs:9`、`decompiled/SimpleTurretController.cs:9`），
+        // 0.8s = **4 发 = 3 个间隔**，即连丢/连迟 3 发都还开着窗；又远大于快照节奏
+        // `ProjectileSnapshotInterval = 0.05s`（本文件）与客户端副本的逐帧刷新。
+        // 上一版取 5s（= 25 发），主机一停火本端要哑 5s —— 那 5s 就是"炮口有火花、没有弹"的窗口。
+        private const float TrapAuthorityWindowSeconds = 0.8f;
+        private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
+        private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
+        private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks = new Dictionary<AIShooter, Action<Projectile>>();
+        private readonly HashSet<string> unknownProjectileTemplates = new HashSet<string>();
+        // Reused by the per-tick sync pass instead of allocating every cycle.
+        private readonly List<uint> scratchRemovedProjectiles = new List<uint>();
+        private readonly List<NetworkProjectile> scratchLiveProjectiles = new List<NetworkProjectile>();
+        private uint nextProjectileId;
+        private uint projectileSequence;
+        private float projectileSendTimer;
+        private long projectileSnapshotsReceived;
+        // 陷阱/建筑类炮塔弹丸：本端内容指纹索引 + 权威/抑制/重放读数。
+        private readonly Dictionary<uint, Projectile> trapBulletTemplates = new Dictionary<uint, Projectile>();
+        private float trapBulletIndexNextScanAt;
+        private float trapAuthoritySeenAt;
+        private long trapBulletIndexScans, trapBulletIndexEntries, trapBulletIndexMisses;
+        private long hostTrapShots, clientTrapSuppressed, clientTrapAuthorityActives, clientTrapReplicas;
+        // 逐发 fail-open：窗口开着但本端解析不出这一发 ⇒ 不抑制（宁可多一发，不要炮塔空转）。
+        private long clientTrapSuppressSkipped;
+        private float trapAuthorityLogAt;
+        private readonly Dictionary<string, float> trapAuthorityLogLast = new Dictionary<string, float>();
+        private long trapAuthorityLogSuppressed;
+
+        private sealed class NetworkProjectile
+        {
+            public uint id;
+            public Projectile projectile;
+            public int owner;
+            public byte kind;
+            public ushort template;
+            public byte module;
+            public byte variant;
+            public byte flags;
+            public Vector3 position;
+            public Vector2 velocity;
+            public float damage;
+            public CoreDamageTypes damageTypes;
+            public ushort spriteId;
+            public float angle;
+            public Vector2 scale = Vector2.one;
+            public uint sequence;
+            public float lastPacket;
+            // Review P1-06/P2-10: dangerous-projectile creation and terminal
+            // latency are measured per replica, not inferred from a queue.
+            public float receivedAt;
+            public float createdAt;
+        }
+
+        private void InstallProjectileHooks(Harmony harmony)
+        {
+            harmony.Patch(typeof(AIBulletBank).GetMethod("CreateProjectileFromBank", new Type[] {
+                typeof(Vector2), typeof(float), typeof(string), typeof(string), typeof(bool), typeof(bool), typeof(bool) }),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBankProjectileCreated")));
+            harmony.Patch(typeof(Projectile).GetMethod("Update"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileUpdate")));
+            harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
+            harmony.Patch(typeof(Projectile).GetMethod("OnDespawned"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
+            // 矿车炮塔的朝向复述（0 协议）：挂在原生 `Update` **之后**，只改最终朝向，不碰计时/开火。
+            MethodInfo turretUpdate = AccessTools.Method(typeof(CartTurretController), "Update");
+            if (turretUpdate != null)
+                harmony.Patch(turretUpdate, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("CartTurretUpdatePostfix")));
+            LogBoth("Enemy projectile capture and replica hooks applied"
+                + (turretUpdate != null ? "" : " [CartTurretController.Update missing]") + ".");
+        }
+
+        public static void EnemyBankProjectileCreated(AIBulletBank __instance, string bulletName, GameObject __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __result == null || __instance == null) return;
+            // P5-19②（用户裁定 2026-09-22）："LotJ 镰刀弹幕纳入敌人弹丸通道"。`SuperReaperController`
+            // 不登记进 `enemyStates`，它的 bank 走**无主**形态那条路（炮塔同款的登记/抑制/指纹索引），
+            // 所以在两个分支之前统一短路：`IsLotJBank` 按父子链判、不依赖 `aiActor`/`gameActor` 的
+            // 取值 ⇒ prefab 带不带 AIActor（`LOTJ-PROBE: aiactor=0/1` 的两种实机形态）都由这一处覆盖。
+            if (plugin.IsLotJBank(__instance))
+            {
+                plugin.HandleTrapBankProjectile(__instance, bulletName, __result, true);
+                return;
+            }
+            if (IsStatueRootBank(__instance))
+            {
+                plugin.HandleTrapBankProjectile(__instance, bulletName, __result, false);
+                return;
+            }
+            if (__instance.aiActor == null)
+            {
+                plugin.HandleTrapBankProjectile(__instance, bulletName, __result, false);
+                return;
+            }
+            if (plugin.IsClient || !plugin.hosting) return;
+            int owner;
+            if (!plugin.TryFindEnemyActor(__instance.aiActor, out owner)) return;
+            int index = __instance.Bullets.IndexOf(__instance.GetBullet(bulletName));
+            if (index < 0 || index > ushort.MaxValue) return;
+            plugin.RegisterHostProjectile(__result.GetComponent<Projectile>(), owner, 0, (ushort)index, 0, 0);
+        }
+
+        // Only the controller's own serialized root bank owns the opening rings/cross.
+        // A child statue's bank must retain its ordinary enemy identity and template index.
+        private static bool IsStatueRootBank(AIBulletBank bank)
+        {
+            if (bank == null) return false;
+            BossStatuesController root = bank.GetComponent<BossStatuesController>();
+            return root != null && root.bulletBank == bank;
+        }
+
+        // 无主 bank（陷阱/建筑类炮塔）的那一支：主机登记并广播，客户端按上面的 fail-open 规则
+        // 抑制本端那一份。两条路都不引入新消息，也不改 `Revision`。
+        // `lotjBank=true` ⇒ 调用方（`EnemyBankProjectileCreated` 的短路）已用 `IsLotJBank` 判过
+        // 身份：入口两道门（`gameActor` / 炮塔父子链）对 LotJ 不适用——它们筛的是"炮塔形态"，
+        // 而 LotJ 的 prefab 形态（带不带 AIActor）不该由它们决定；登记、抑制、指纹索引、
+        // fail-open 双条件全部与炮塔同一套（同通道 = 裁定原文"纳入敌人弹丸通道"）。
+        // 计数（`hostTrapShots`/`clientTrapSuppressed`/`clientTrapReplicas`）**合并**记账：
+        // `[env-vis trap]` 的关系式（客户端 `replicaTotal` 对主机 `hostShots`、`suppress` 需有对应
+        // replay）对 LotJ 弹同构成立（同一条登记/重放链），因此不拆列、不加消息、不动 Revision；
+        // 读数解释：`hostTrapShots` 含 LotJ 弹，日志文本带 `bank.name` 可逐条分辨。
+        private void HandleTrapBankProjectile(AIBulletBank bank, string bulletName, GameObject created, bool lotjBank)
+        {
+            if (!sessionStarted) return;
+            bool statueRoot = IsStatueRootBank(bank);
+            // Shared counters include turret, LotJ and exact Kill Pillars root shots;
+            // per-shot bounded logs retain the source category. No new owner/wire layout.
+            string what = lotjBank ? "LotJ bullet" : statueRoot ? "Kill Pillars root bullet" : "Trap turret shot";
+            if (!lotjBank && !statueRoot)
+            {
+                // 只认**陷阱/建筑类炮塔**（本票的范围）：`CartTurretController` 与 `SimpleTurretController`。
+                // bank 与炮塔同物件或在子物件上（`decompiled/SimpleTurretController.cs:34-38` 走
+                // `GetComponentInChildren<AIBulletBank>()`），所以按父子链找。
+                // `SpawnManager.SpawnBulletScript` 造的那种 bank 有 `gameActor`（`decompiled/SpawnManager.cs:367`），
+                // 既不属于这里、也不会被误判成无主（下面那一行直接排除）。
+                if (bank.gameActor != null) return;
+                if (bank.GetComponentInParent<CartTurretController>() == null
+                    && bank.GetComponentInParent<SimpleTurretController>() == null) return;
+            }
+            if (IsClient)
+            {
+                // fail-open 两个条件（**缺一不可**，判定见下面的纯函数 `TrapSuppressionAllowed`）：
+                //   ① 主机在打这批弹丸（最近 `TrapAuthorityWindowSeconds` 内成功重放过一发）；
+                //   ② 本端索引**能解析这一发**的 prefab —— 解析不出来就说明"主机那一份在客户端也不会
+                //      出现"（同一条解析路径），此时抑制只会让那台炮长期空转（炮口有火花、没有弹）。
+                //      上一版只判 ①，就有了这个洞：`[env-vis trap] misses>0` 与 `suppress>0` 同时成立。
+                bool authorityOpen = Time.unscaledTime - trapAuthoritySeenAt <= TrapAuthorityWindowSeconds;
+                AIBulletBank.Entry localEntry = bank.GetBullet(bulletName);
+                GameObject localPrefab = localEntry != null ? localEntry.BulletObject : null;
+                uint localHash = localPrefab != null ? TrapBulletResourceHash(localPrefab) : 0u;
+                bool resolvable = localHash != 0u && LookupTrapBulletPrefab(localHash) != null;
+                // 索引没命中时给它一次（限频的）重建机会再判，避免"房间刚加载、索引还没建"被当成解析不了。
+                if (!resolvable && localHash != 0u && EnsureTrapBulletIndex())
+                    resolvable = LookupTrapBulletPrefab(localHash) != null;
+                if (!TrapSuppressionAllowed(authorityOpen, resolvable))
+                {
+                    if (authorityOpen) clientTrapSuppressSkipped++;
+                    return;
+                }
+                clientTrapSuppressed++;
+                clientTrapAuthorityActives++;
+                // 直接销毁刚生成的那一份：`CreateProjectileFromBank` 里已经放过的枪口火花与音效
+                // （`decompiled/AIBulletBank.cs:353-395`）留着，被拿掉的只有"实体"本身 —— 这正是
+                // 权威端与旁观端的差别所在。先关掉刚体（同一帧内不可能再参与碰撞），再 `Destroy`；
+                // 后者到帧末才生效，所以调用者（`FireBullet`）之后那两行对这个仍活着的对象照常可用。
+                Projectile local = created.GetComponent<Projectile>();
+                if (local != null && local.specRigidbody != null) local.specRigidbody.enabled = false;
+                UnityEngine.Object.Destroy(created);
+                TrapAuthorityLog("client-suppress", what + " suppressed on this end (" + bank.name
+                    + "): the host owns this bullet, suppress=" + clientTrapSuppressed
+                    + " replicaTotal=" + clientTrapReplicas + " skip=" + clientTrapSuppressSkipped
+                    + " hash=" + localHash);
+                return;
+            }
+            if (!hosting) return;
+            // 主机：登记 + 广播（这一份就是四端唯一的那一份实体）。
+            AIBulletBank.Entry entry = bank.GetBullet(bulletName);
+            GameObject prefab = entry != null ? entry.BulletObject : null;
+            if (prefab == null) return;
+            uint hash = TrapBulletResourceHash(prefab);
+            if (hash == 0u) return;
+            hostTrapShots++;
+            TrapAuthorityLog("host-shot", what + " authored by the host (" + bank.name
+                + "): hash=" + hash + " shots=" + hostTrapShots);
+            RegisterHostProjectile(created.GetComponent<Projectile>(), TrapOwnerFamily, 0,
+                (ushort)hash, (byte)(hash >> 16), (byte)(hash >> 24));
+        }
+
+        // P5-19②（用户裁定 2026-09-22）："LotJ 镰刀弹幕纳入敌人弹丸通道"的入口判定。
+        // `SuperReaperController` 的 bank 按父子链判（同件或子件），**不看** `aiActor`/`gameActor`
+        // ——那两个值由 prefab 形态决定，两种实机形态（`LOTJ-PROBE: aiactor=0/1`）都由这一处统一
+        // 覆盖；单例为 null 时返回 false = 维持现状（该发弹不登记，不比今天差）。
+        private bool IsLotJBank(AIBulletBank bank)
+        {
+            SuperReaperController reaper = SuperReaperController.Instance;
+            if (bank == null || reaper == null) return false;
+            return bank.gameObject == reaper.gameObject || bank.transform.IsChildOf(reaper.transform);
+        }
+
+        // 抑制决策（**纯函数，可离线判**）：只有"主机在打（窗口内）"**且**"本端索引能解析这一发"
+        // 同时成立才允许销毁本端那一份。`(true, false) => false` 就是"上一版那个洞"的反例：
+        // 离线层直接断言这一条，就能在不起游戏的情况下把"抑制未解析弹丸"判出来
+        // （`internal`：与 `PerfResetAppliedWindow` 同一套夹具入口约定）。
+        internal static bool TrapSuppressionAllowed(bool authorityWindowOpen, bool locallyResolvable)
+        {
+            return authorityWindowOpen && locallyResolvable;
+        }
+
+        // ------------------------------------------------------------------
+        // 陷阱弹丸的内容指纹与客户端索引
+        // ------------------------------------------------------------------
+        // 指纹只吃**资源本身**的字段（prefab 名 + 精灵集合名 + 精灵 id），四端从同一份 prefab 算
+        // ⇒ 同值。用自写的 FNV-1a（与 `MineCartKey`/`EnvironmentId` 同一形状）而不是
+        // `string.GetHashCode()`：后者在不同运行时之间不保证稳定。
+        private static uint TrapBulletResourceHash(GameObject prefab)
+        {
+            if (prefab == null) return 0u;
+            unchecked
+            {
+                uint hash = 2166136261u;
+                string name = prefab.name;
+                if (string.IsNullOrEmpty(name)) return 0u;
+                for (int i = 0; i < name.Length; i++) hash = (hash ^ name[i]) * 16777619u;
+                Projectile projectile = prefab.GetComponent<Projectile>();
+                if (projectile != null && projectile.sprite != null)
+                {
+                    tk2dSpriteCollectionData collection = projectile.sprite.Collection;
+                    if (collection != null && !string.IsNullOrEmpty(collection.name))
+                    {
+                        hash = (hash ^ 0x5Bu) * 16777619u;
+                        for (int i = 0; i < collection.name.Length; i++)
+                            hash = (hash ^ collection.name[i]) * 16777619u;
+                    }
+                    hash = (hash ^ (uint)projectile.sprite.spriteId) * 16777619u;
+                }
+                return hash == 0u ? 1u : hash;
+            }
+        }
+
+        private static bool IsTrapOwner(int owner)
+        {
+            return owner == TrapOwnerFamily;
+        }
+
+        // 线上那 32 位由 `template`/`module`/`variant` 三个位段拼回（kind 0 的这三个字段在陷阱记录里
+        // 由本文件独占，敌人记录里的 `module`/`variant` 恒为 0，两者靠 owner 家族区分）。
+        private static uint TrapBulletHash(NetworkProjectile state)
+        {
+            return (uint)state.template | ((uint)state.module << 16) | ((uint)state.variant << 24);
+        }
+
+        private Projectile LookupTrapBulletPrefab(NetworkProjectile state)
+        {
+            return LookupTrapBulletPrefab(TrapBulletHash(state));
+        }
+
+        private Projectile LookupTrapBulletPrefab(uint hash)
+        {
+            Projectile prefab;
+            if (hash == 0u || !trapBulletTemplates.TryGetValue(hash, out prefab)) return null;
+            return prefab != null ? prefab : null;
+        }
+
+        // 索引来源：本端**已加载场景**里那些 `aiActor == null && gameActor == null` 的 bank
+        // （= 陷阱/建筑类炮塔的 bank），外加精确四柱根 bank（不含单柱有主 bank），
+        // **外加 LotJ 的 bank**（P5-19②：它可能带 AIActor，
+        // `LOTJ-PROBE: aiactor=0/1` 两种实机形态都由 `IsLotJBank` 统一放行——主机那份 LotJ 弹的
+        // 解析真源就是它的 `Bullets`；其余有主 bank 维持原过滤，如 `SpawnManager.SpawnBulletScript`
+        // 的 `gameActor` bank）。与 `EnvironmentScanAllowed()` 共用每帧扫描预算，
+        // 一次 `FindObjectsOfType` 之后 1s 内不再重扫（与 `MineCartIndexSeconds` 同一取舍）。
+        // 返回 true 表示这一拍真的重扫过（调用方据此决定要不要再查一次）。
+        private bool EnsureTrapBulletIndex()
+        {
+            if (Time.unscaledTime < trapBulletIndexNextScanAt) return false;
+            if (!EnvironmentScanAllowed()) return false;
+            trapBulletIndexNextScanAt = Time.unscaledTime + TrapBulletIndexCooldownSeconds;
+            trapBulletIndexScans++;
+            trapBulletTemplates.Clear();
+            foreach (AIBulletBank bank in UnityEngine.Object.FindObjectsOfType<AIBulletBank>())
+            {
+                if (bank == null || bank.Bullets == null) continue;
+                if (!IsLotJBank(bank) && !IsStatueRootBank(bank)
+                    && (bank.aiActor != null || bank.gameActor != null)) continue;
+                for (int i = 0; i < bank.Bullets.Count; i++)
+                {
+                    GameObject bullet = bank.Bullets[i].BulletObject;
+                    if (bullet == null) continue;
+                    uint hash = TrapBulletResourceHash(bullet);
+                    if (hash == 0u || trapBulletTemplates.ContainsKey(hash)) continue;
+                    Projectile prefab = bullet.GetComponent<Projectile>();
+                    if (prefab == null) continue;
+                    if (trapBulletTemplates.Count >= TrapBulletTemplateCapacity) break;
+                    trapBulletTemplates[hash] = prefab;
+                }
+            }
+            trapBulletIndexEntries = trapBulletTemplates.Count;
+            return true;
+        }
+
+        // 与 `MineCartLog` 同一套有界日志：每条通道 1s 最多一行，其余只计数。
+        private void TrapAuthorityLog(string channel, string message)
+        {
+            float last;
+            if (trapAuthorityLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
+            {
+                trapAuthorityLogSuppressed++;
+                return;
+            }
+            trapAuthorityLogLast[channel] = Time.unscaledTime;
+            LogBoth("[env-vis trap] " + message
+                + (trapAuthorityLogSuppressed > 0 ? " (+" + trapAuthorityLogSuppressed + " suppressed)" : ""));
+            trapAuthorityLogSuppressed = 0;
+        }
+
+        // 每 ~2s 一行汇总：主机开火数 / 本端抑制数 / 本端重放数 / 索引规模与命中率。
+        // 判据（下一跑，修复后三条必须都不出现）：
+        //   ① `misses>0` 与 `suppress>0` 同时成立 ⇒ 有"只销毁不重放"的洞（判红）；
+        //   ② 任一 2s 窗口 `Δ(suppress) > Δ(replica)`（两列都是累计量）⇒ 同上（判红）；
+        //   ③ `authority=1` 连续 ≥3 个窗口而 `replica` 零增长 ⇒ 炮塔空转（判红）。
+        // `skip=` 是逐发 fail-open 的次数（窗口开着但本端解析不出这一发 ⇒ 不抑制）：它是**允许**
+        // 出现的（宁可多一发），但它与 `misses>0` 一起说明"主机那份在客户端看不见"，要单独记账。
+        private void LogTrapAuthority()
+        {
+            if (!sessionStarted) return;
+            if (Time.unscaledTime - trapAuthorityLogAt < 2f) return;
+            if (hostTrapShots == 0 && clientTrapSuppressed == 0 && clientTrapReplicas == 0
+                && clientTrapSuppressSkipped == 0 && trapBulletIndexScans == 0) return;
+            trapAuthorityLogAt = Time.unscaledTime;
+            int replicas = 0;
+            foreach (KeyValuePair<uint, NetworkProjectile> entry in remoteProjectiles)
+                if (IsTrapOwner(entry.Value.owner)) replicas++;
+            LogBoth("[env-vis trap] tag=" + EnvVisTag() + " role=" + (IsClient ? "client" : "host")
+                + " hostShots=" + hostTrapShots + " suppress=" + clientTrapSuppressed
+                + " replicaTotal=" + clientTrapReplicas + " skip=" + clientTrapSuppressSkipped
+                + " replicas=" + replicas + " index=" + trapBulletIndexEntries
+                + " scans=" + trapBulletIndexScans + " misses=" + trapBulletIndexMisses
+                + " authority=" + (Time.unscaledTime - trapAuthoritySeenAt <= TrapAuthorityWindowSeconds ? 1 : 0));
+        }
+
+        // ------------------------------------------------------------------
+        // 矿车炮塔的朝向复述（0 协议）：四端都朝**主机那一位玩家**（slot 0）
+        // ------------------------------------------------------------------
+        // 原生 `CartTurretController.AcquireTarget` 用
+        // `GameManager.Instance.GetActivePlayerClosestToPoint(...)`
+        // （`decompiled/CartTurretController.cs:105-109`）取目标，而这个查询只看得见**本进程的真实玩家**
+        // （每进程只有一位真人，其余是只留贴图的 ghost）⇒ 四端各朝各的玩家，四个窗口里枪口指四个方向。
+        // 主机是弹丸的唯一权威（见上），主机的目标永远是它自己那一位 = slot 0，所以"两端一致"的
+        // 确定性来源就是**slot 0 的位置**：主机用本端玩家、客户端用姿态流里 slot 0 的样本
+        // （`TryRiderPosition`，与矿车契约同一个位置口径）。
+        // 复述点 = 原生 `Update` 之后（postfix）：原生自己那一次 `FaceTarget` 保留（它决定开火方向，
+        // 也是主机那一端的真值），本段只把最终朝向改到共享目标上；角度没变就一个字节都不写。
+        // 单方向炮塔（`SimpleTurretController`，固定 `ShootDirection`，`decompiled/SimpleTurretController.cs:9,91-96`）
+        // 本来四端方向就相同 ⇒ 不需要复述，本段只处理矿车炮塔。
+        private const float TrapTurretAimStepDegrees = 0.5f;
+        private readonly Dictionary<int, float> cartTurretAimLogAt = new Dictionary<int, float>();
+        private long cartTurretAimWrites;
+        // A-2（第 22 轮裁定）：`m_active` 是 `CartTurretController` 的私有闩，客户端复述时用反射写它。
+        private static FieldInfo cartTurretActiveField;
+        private static FieldInfo cartTurretAwakeField;
+
+        public static void CartTurretUpdatePostfix(CartTurretController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.RestateCartTurretActive(__instance);
+            plugin.RestateCartTurretAim(__instance);
+        }
+
+        // A-2（第 22 轮裁定）：`CartTurretController.m_active` 是**每端一次性闩** —— 原生只在房间
+        // `Entered`（且 `HasActiveEnemies(RoomClear)` 为真）时置真、在 `OnEnemiesCleared` 时置假
+        // （`decompiled/CartTurretController.cs:17,29,36-51`），各端按**自己的**进房时刻落地 ⇒ 跨端
+        // `active=` 可能漂。零协议做法：客户端每帧把闩复述成**共享条件**（房间与敌情本身是同步的），
+        // 并在 false→true 时一并联上 `m_awakeTimer = AwakeTimer`，保住原生"激活后 3 秒才开火"的语义。
+        // **主机侧不动**（它是权威，它的闩就是原生行为）。
+        // 残差（如实记）：若主机的闩与共享条件不一致（例如进房时无敌人、之后才刷怪），四端 `active=`
+        // 仍可能不一致 —— 那需要新协议字段，超出 A 的范围。
+        private void RestateCartTurretActive(CartTurretController turret)
+        {
+            if (!IsClient || turret == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            Dungeonator.RoomHandler room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(turret.transform.position.IntXY());
+            if (room == null) return;
+            if (cartTurretActiveField == null)
+                cartTurretActiveField = AccessTools.Field(typeof(CartTurretController), "m_active");
+            if (cartTurretActiveField == null) return;
+            bool active = room.HasActiveEnemies(Dungeonator.RoomHandler.ActiveEnemyType.RoomClear);
+            object current = cartTurretActiveField.GetValue(turret);
+            if (current is bool && (bool)current == active) return;
+            cartTurretActiveField.SetValue(turret, active);
+            if (!active) return;
+            if (cartTurretAwakeField == null)
+                cartTurretAwakeField = AccessTools.Field(typeof(CartTurretController), "m_awakeTimer");
+            if (cartTurretAwakeField != null) cartTurretAwakeField.SetValue(turret, turret.AwakeTimer);
+        }
+
+        private void RestateCartTurretAim(CartTurretController turret)
+        {
+            if (turret == null || turret.Inactive) return;   // 原生没激活时不朝向（与原生同一道门）
+            if (IsCoopDown(0)) return;                       // 目标倒下时原生也不再朝向（`IsDead` 那条）
+            Vector2 target;
+            if (!TryRiderPosition(0, out target)) return;
+            // A-1（第 22 轮裁定）：远端槽位从姿态流拿到的位置是**脚底**（`TryGetLocalPlayerPosition`
+            // 尾部就是 `pc.transform.position`；中心 = netPos + vitals.hitboxOffset，见
+            // `EtgMultiplayerLifecycle.cs:277` / `EtgMultiplayerRooms.cs:267`），而原生炮塔瞄的是
+            // `m_targetPlayer.CenterPosition`（`decompiled/CartTurretController.cs:59,94-96`）⇒ 不补这一下，
+            // 客户端会比主机差一个 hitboxOffset.y（实测 `at=` 四端逐字相同、`aim` 123.8 vs 129.3）。
+            // 不动 `TryRiderPosition` 本身：矿车座位锚点要的就是脚底。
+            if (LocalCartSlot != 0)
+            {
+                PlayerVitals vitals;
+                if (playerVitals.TryGetValue(0, out vitals)) target += vitals.hitboxOffset;
+            }
+            Vector2 here = turret.transform.position;
+            float angle = BraveMathCollege.Atan2Degrees(target - here);
+            if (float.IsNaN(angle) || float.IsInfinity(angle)) return;
+            float current = turret.transform.eulerAngles.z;
+            if (Mathf.Abs(Mathf.DeltaAngle(current, angle)) < TrapTurretAimStepDegrees)
+            {
+                LogCartTurretAim(turret, angle, false);
+                return;
+            }
+            turret.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+            cartTurretAimWrites++;
+            LogCartTurretAim(turret, angle, true);
+        }
+
+        // 判据（下一跑，能红）：四端 `[env-vis turret] ... active=1 aim=<度>` 必须同值
+        // （量化到 0.1°；四端的位置样本有亚像素差，取了 0.5° 的死区）。`writes=` 是累计改写数。
+        private void LogCartTurretAim(CartTurretController turret, float angle, bool wrote)
+        {
+            if (turret == null) return;
+            int id = turret.GetInstanceID();
+            float last;
+            if (cartTurretAimLogAt.TryGetValue(id, out last) && Time.unscaledTime - last < 2f) return;
+            if (cartTurretAimLogAt.Count > 64) cartTurretAimLogAt.Clear();
+            cartTurretAimLogAt[id] = Time.unscaledTime;
+            Vector2 at = turret.transform.position;
+            LogBoth("[env-vis turret] tag=" + EnvVisTag() + " name=" + turret.name
+                + " at=" + at.x.ToString("0.0") + "," + at.y.ToString("0.0")
+                + " active=" + (turret.Inactive ? 0 : 1)
+                + " aim=" + angle.ToString("0.0")
+                + " wrote=" + (wrote ? 1 : 0)
+                + " aimSlot=0 writes=" + cartTurretAimWrites
+                + " fires=" + hostTrapShots + " suppress=" + clientTrapSuppressed
+                + " replicaTotal=" + clientTrapReplicas + " skip=" + clientTrapSuppressSkipped);
+        }
+
+        public static bool NetworkProjectileUpdate(Projectile __instance)
+        {
+            return Instance == null || !Instance.remoteProjectileIds.ContainsKey(__instance);
+        }
+
+        public static void NetworkProjectileReused(Projectile __instance)
+        {
+            if (Instance == null) return;
+            Instance.ForgetLocalPlayerShot(__instance);
+            Instance.ForgetReusedPlayerMeshes(__instance);
+            uint id;
+            if (Instance.hostProjectileIds.TryGetValue(__instance, out id)) Instance.RemoveHostProjectile(id);
+        }
+
+        private bool TryFindEnemyActor(AIActor actor, out int id)
+        {
+            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+                if (entry.Value.actor == actor && (!sessionStarted || entry.Value.floor == hostFloorCounter))
+                { id = entry.Key; return true; }
+            id = -1;
+            return false;
+        }
+
+        private void ObserveEnemyShooter(AIActor actor)
+        {
+            AIShooter shooter = actor != null ? actor.aiShooter : null;
+            if (shooter == null || projectileShooterHooks.ContainsKey(shooter)) return;
+            Action<Projectile> observer = delegate(Projectile projectile) { CaptureEnemyProjectile(projectile); };
+            shooter.PostProcessProjectile += observer;
+            projectileShooterHooks[shooter] = observer;
+        }
+
+        private void CaptureEnemyProjectile(Projectile projectile)
+        {
+            if (projectile == null || hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile)
+                || projectile.GetComponent<BeamController>() != null) return;
+            AIActor actor = projectile.Owner as AIActor;
+            int owner;
+            if (actor == null || !TryFindEnemyActor(actor, out owner) || actor.CompanionOwner != null) return;
+            AIBulletBank bank = actor.bulletBank;
+            if (bank != null)
+            {
+                for (int pass = 0; pass < 2; pass++)
+                    for (int i = 0; i < bank.Bullets.Count; i++)
+                    {
+                        GameObject bullet = bank.Bullets[i].BulletObject;
+                        if (bullet != null && ProjectileMatches(bullet.GetComponent<Projectile>(), projectile, pass == 0))
+                        { RegisterHostProjectile(projectile, owner, 0, (ushort)i, 0, 0); return; }
+                    }
+            }
+            Gun gun = actor.aiShooter != null ? actor.aiShooter.CurrentGun : null;
+            if (gun != null)
+            {
+                List<ProjectileModule> modules = gun.Volley != null ? gun.Volley.projectiles : new List<ProjectileModule> { gun.DefaultModule };
+                for (int m = 0; m < modules.Count && m < 256; m++)
+                {
+                    ProjectileModule module = modules[m];
+                    for (int i = 0; i < module.projectiles.Count && i < 256; i++)
+                        if (ProjectileMatches(module.projectiles[i], projectile, false))
+                        { RegisterHostProjectile(projectile, owner, 1, (ushort)gun.PickupObjectId, (byte)m, (byte)i); return; }
+                    if (module.chargeProjectiles != null)
+                        for (int i = 0; i < module.chargeProjectiles.Count && i < 256; i++)
+                            if (ProjectileMatches(module.chargeProjectiles[i].Projectile, projectile, false))
+                            { RegisterHostProjectile(projectile, owner, 2, (ushort)gun.PickupObjectId, (byte)m, (byte)i); return; }
+                }
+            }
+            string key = actor.EnemyGuid + ":" + projectile.name;
+            if (unknownProjectileTemplates.Count < 20 && unknownProjectileTemplates.Add(key))
+                LogBoth("Projectile template unresolved: " + key);
+        }
+
+        private static bool ProjectileMatches(Projectile prefab, Projectile live, bool nameOnly)
+        {
+            if (prefab == null || live == null) return false;
+            if (live.name == prefab.name || live.name == prefab.name + "(Clone)") return true;
+            // PrefabPool.nameInstance appends (totalCount + 1).ToString("#000").
+            // Match that suffix before the sprite fallback, which fails after an animated bullet advances.
+            string cloneName = prefab.name + "(Clone)";
+            if (live.name != null && live.name.Length >= cloneName.Length + 3
+                && live.name.StartsWith(cloneName, StringComparison.Ordinal))
+            {
+                bool digits = true, positive = false;
+                for (int i = cloneName.Length; i < live.name.Length; i++)
+                {
+                    char digit = live.name[i];
+                    if (digit < '0' || digit > '9') { digits = false; break; }
+                    if (digit != '0') positive = true;
+                }
+                if (digits && positive) return true;
+            }
+            return !nameOnly && prefab.sprite != null && live.sprite != null
+                && prefab.sprite.Collection == live.sprite.Collection && prefab.sprite.spriteId == live.sprite.spriteId;
+        }
+
+        private void RegisterHostProjectile(Projectile projectile, int owner, byte kind, ushort template, byte module, byte variant)
+        {
+            if (projectile == null || hostProjectileIds.ContainsKey(projectile)) return;
+            NetworkProjectile state = new NetworkProjectile();
+            state.id = ++nextProjectileId;
+            if (state.id == 0) state.id = ++nextProjectileId;
+            state.projectile = projectile;
+            state.owner = owner;
+            state.kind = kind;
+            state.template = template;
+            state.module = module;
+            state.variant = variant;
+            hostProjectiles[state.id] = state;
+            hostProjectileIds[projectile] = state.id;
+            WatchProjectile(projectile);
+            ReadHostProjectile(state);
+            BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1);
+        }
+
+        private void WatchProjectile(Projectile projectile)
+        {
+            if (watchedProjectiles.Add(projectile)) projectile.OnDestruction += OnNetworkProjectileDestroyed;
+        }
+
+        private void OnNetworkProjectileDestroyed(Projectile projectile)
+        {
+            ForgetLocalPlayerShot(projectile);
+            uint id;
+            if (remoteProjectileIds.TryGetValue(projectile, out id))
+            {
+                if (localProjectileContacts.Remove(id)) QueueProjectileContact(id);
+                removedProjectileIds.Add(id);
+                RetireMineFlayerTrail(id);
+                remoteProjectileIds.Remove(projectile);
+                remoteProjectiles.Remove(id);
+            }
+            else if (hostProjectileIds.TryGetValue(projectile, out id)) RemoveHostProjectile(id);
+        }
+
+        private void RemoveHostProjectile(uint id)
+        {
+            NetworkProjectile state;
+            if (!hostProjectiles.TryGetValue(id, out state)) return;
+            RemoveMineFlayerTrailCapture(id);
+            if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
+            hostProjectiles.Remove(id);
+            byte[] packet = new byte[12];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgProjectileRemove;
+            packet[6] = 1;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            BroadcastWorldPacket(packet);
+        }
+
+        private void ReadHostProjectile(NetworkProjectile state)
+        {
+            Projectile projectile = state.projectile;
+            state.position = projectile.transform.position;
+            state.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            state.damage = projectile.baseData.damage;
+            state.damageTypes = projectile.damageTypes;
+            state.angle = projectile.transform.eulerAngles.z;
+            state.flags = (byte)((projectile.IsBlackBullet ? 1 : 0) | (projectile.collidesWithPlayer ? 2 : 0));
+            if (projectile.sprite != null)
+            {
+                state.spriteId = (ushort)Mathf.Clamp(projectile.sprite.spriteId, 0, ushort.MaxValue);
+                state.scale = projectile.sprite.scale;
+                if (projectile.sprite.FlipX) state.flags |= 4;
+                if (projectile.sprite.FlipY) state.flags |= 8;
+            }
+        }
+
+        private void TickProjectileSync(float dt)
+        {
+            LogTrapAuthority();
+            if (hosting && !IsClient)
+            {
+                projectileSendTimer -= dt;
+                if (projectileSendTimer > 0f) return;
+                projectileSendTimer = ProjectileSnapshotInterval;
+                foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
+                    if (projectile != null && projectile.gameObject.activeInHierarchy) CaptureEnemyProjectile(projectile);
+                scratchRemovedProjectiles.Clear();
+                List<uint> removed = scratchRemovedProjectiles;
+                scratchLiveProjectiles.Clear();
+                List<NetworkProjectile> live = scratchLiveProjectiles;
+                foreach (KeyValuePair<uint, NetworkProjectile> entry in hostProjectiles)
+                {
+                    Projectile projectile = entry.Value.projectile;
+                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.specRigidbody == null
+                        || !projectile.specRigidbody.enabled) { removed.Add(entry.Key); continue; }
+                    ReadHostProjectile(entry.Value);
+                    live.Add(entry.Value);
+                }
+                foreach (uint id in removed) RemoveHostProjectile(id);
+                for (int start = 0; start < live.Count; start += 24)
+                    BroadcastProjectileChunk(live, start, Math.Min(24, live.Count - start));
+            }
+            else if (IsClient)
+            {
+                if (!CanCreateEnemyDummies()) return;
+                List<uint> queued = new List<uint>(pendingProjectiles.Keys);
+                for (int i = 0; i < queued.Count && i < 24; i++)
+                {
+                    NetworkProjectile state = pendingProjectiles[queued[i]];
+                    if (Time.unscaledTime - state.lastPacket > 0.75f) { pendingProjectiles.Remove(state.id); continue; }
+                    // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
+                    // the life of a spawn whose template never arrived.  The
+                    // window is measured from the first sighting and ends with
+                    // an explicit record, so no invisible dangerous bullet can
+                    // stay pending forever.
+                    bool templateResolved = ResolveProjectilePrefab(state, null) != null;
+                    PendingProjectilePolicy.Decision decision = PendingProjectilePolicy.Decide(templateResolved,
+                        Time.unscaledTime - state.receivedAt, pendingProjectiles.Count);
+                    if (decision == PendingProjectilePolicy.Decision.DropTemplateMissing)
+                    {
+                        pendingProjectiles.Remove(state.id);
+                        pendingProjectileTemplateDrops++;
+                        // 陷阱家族的 owner 不是敌人 id：它没有"实体 guid 描述符"可要，
+                        // 别把它塞进 `missingEnemyIds` 让权威端去查一个不存在的敌人。
+                        if (!IsTrapOwner(state.owner)) missingEnemyIds.Add(state.owner);
+                        else trapBulletIndexMisses++;
+                        continue;
+                    }
+                    if (decision == PendingProjectilePolicy.Decision.DropOverflow)
+                    {
+                        pendingProjectiles.Remove(state.id);
+                        pendingProjectileOverflowDrops++;
+                        continue;
+                    }
+                    if (!templateResolved) { pendingProjectileTemplateRetries++; continue; }
+                    // R6 (plan 9.3 Materialization): the frame's projectile quota is
+                    // consumed at the single materialization point (CreateRemoteProjectile),
+                    // so every path into a replica - the pending drain and the direct
+                    // snapshot path - is bounded by the same counter.  A refusal leaves the
+                    // state pending with its original receivedAt.
+                    if (CreateRemoteProjectile(state)) pendingProjectiles.Remove(state.id);
+                }
+                List<uint> expired = new List<uint>();
+                foreach (KeyValuePair<uint, NetworkProjectile> entry in remoteProjectiles)
+                {
+                    NetworkProjectile state = entry.Value;
+                    if (state.projectile == null || Time.unscaledTime - state.lastPacket > 0.75f)
+                    { expired.Add(entry.Key); continue; }
+                    Projectile projectile = state.projectile;
+                    float elapsed = Mathf.Clamp(Time.unscaledTime - state.lastPacket, 0f, 0.75f);
+                    Vector2 predicted = (Vector2)state.position + state.velocity * elapsed;
+                    Vector2 error = predicted - (Vector2)projectile.transform.position;
+                    if (error.sqrMagnitude > 16f)
+                    {
+                        projectile.transform.position = new Vector3(predicted.x, predicted.y, state.position.z);
+                        projectile.specRigidbody.Reinitialize();
+                        error = Vector2.zero;
+                    }
+                    // Packet gaps must not turn position correction into a new bullet speed.
+                    Vector2 correction = Vector2.ClampMagnitude(error * 12f, state.velocity.magnitude * 0.1f);
+                    projectile.specRigidbody.Velocity = state.velocity + correction;
+                    ApplyProjectileVisual(state);
+                }
+                foreach (uint id in expired) DestroyRemoteProjectile(id, false);
+            }
+        }
+
+        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count)
+        {
+            byte[] packet = new byte[12 + count * ProjectileRecordSize];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgProjectileSnapshot;
+            packet[6] = (byte)count;
+            Array.Copy(BitConverter.GetBytes(++projectileSequence), 0, packet, 8, 4);
+            for (int i = 0; i < count; i++)
+            {
+                NetworkProjectile state = states[start + i];
+                int offset = 12 + i * ProjectileRecordSize;
+                Array.Copy(BitConverter.GetBytes(state.id), 0, packet, offset, 4);
+                Array.Copy(BitConverter.GetBytes((ushort)state.owner), 0, packet, offset + 4, 2);
+                packet[offset + 6] = state.kind;
+                packet[offset + 7] = state.flags;
+                Array.Copy(BitConverter.GetBytes(state.template), 0, packet, offset + 8, 2);
+                packet[offset + 10] = state.module;
+                packet[offset + 11] = state.variant;
+                Array.Copy(BitConverter.GetBytes(state.position.x), 0, packet, offset + 12, 4);
+                Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, offset + 16, 4);
+                Array.Copy(BitConverter.GetBytes(state.velocity.x), 0, packet, offset + 20, 4);
+                Array.Copy(BitConverter.GetBytes(state.velocity.y), 0, packet, offset + 24, 4);
+                Array.Copy(BitConverter.GetBytes(state.damage), 0, packet, offset + 28, 4);
+                Array.Copy(BitConverter.GetBytes((int)state.damageTypes), 0, packet, offset + 32, 4);
+                Array.Copy(BitConverter.GetBytes(state.spriteId), 0, packet, offset + 36, 2);
+                Array.Copy(BitConverter.GetBytes((ushort)(Mathf.Repeat(state.angle, 360f) * 65535f / 360f)), 0, packet, offset + 38, 2);
+                Array.Copy(BitConverter.GetBytes(state.scale.x), 0, packet, offset + 40, 4);
+                Array.Copy(BitConverter.GetBytes(state.scale.y), 0, packet, offset + 44, 4);
+            }
+            BroadcastWorldPacket(packet);
+        }
+
+        // Sequence comparison for one entity, correct across uint wrap-around:
+        // the signed difference of the two unsigned values is positive exactly
+        // when `incoming` is logically newer than `previous`.
+        private static bool IsProjectileSampleNewer(uint incoming, uint previous)
+        {
+            return unchecked((int)(incoming - previous)) > 0;
+        }
+
+        private void HandleProjectileSnapshot(byte[] packet)
+        {
+            ProfileEntityRecords(packet[6]);
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            projectileSnapshotsReceived++;
+            for (int i = 0; i < packet[6]; i++)
+            {
+                int offset = 12 + i * ProjectileRecordSize;
+                uint id = BitConverter.ToUInt32(packet, offset);
+                if (removedProjectileIds.Contains(id)) continue;
+                // Decode and validate from the packet before touching any state
+                // object, so an existing sample can be updated in place instead
+                // of allocating a replacement every 50ms for every bullet.
+                ushort owner = BitConverter.ToUInt16(packet, offset + 4);
+                byte kind = packet[offset + 6];
+                byte flags = packet[offset + 7];
+                ushort template = BitConverter.ToUInt16(packet, offset + 8);
+                byte module = packet[offset + 10];
+                byte variant = packet[offset + 11];
+                Vector3 position = new Vector3(BitConverter.ToSingle(packet, offset + 12),
+                    BitConverter.ToSingle(packet, offset + 16), -1f);
+                Vector2 velocity = new Vector2(BitConverter.ToSingle(packet, offset + 20),
+                    BitConverter.ToSingle(packet, offset + 24));
+                float damage = BitConverter.ToSingle(packet, offset + 28);
+                CoreDamageTypes damageTypes = (CoreDamageTypes)BitConverter.ToInt32(packet, offset + 32);
+                ushort spriteId = BitConverter.ToUInt16(packet, offset + 36);
+                float angle = BitConverter.ToUInt16(packet, offset + 38) * 360f / 65535f;
+                Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
+                    BitConverter.ToSingle(packet, offset + 44));
+                if (id == 0 || kind > 2 || (flags & ~15) != 0 || damage < 0f
+                    || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
+                    || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
+                    || !IsFinite(scale.y)) continue;
+                NetworkProjectile previous;
+                bool existed = remoteProjectiles.TryGetValue(id, out previous) || pendingProjectiles.TryGetValue(id, out previous);
+                if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
+                NetworkProjectile state = existed ? previous : new NetworkProjectile();
+                if (!existed) state.receivedAt = Time.unscaledTime;
+                state.id = id;
+                state.owner = owner;
+                state.kind = kind;
+                state.flags = flags;
+                state.template = template;
+                state.module = module;
+                state.variant = variant;
+                state.position = position;
+                state.velocity = velocity;
+                state.damage = damage;
+                state.damageTypes = damageTypes;
+                state.spriteId = spriteId;
+                state.angle = angle;
+                state.scale = scale;
+                state.sequence = sequence;
+                state.lastPacket = SampleArrivalTime();
+                if (state.projectile == null)
+                {
+                    pendingProjectiles[id] = state;
+                    if (CanCreateEnemyDummies() && CreateRemoteProjectile(state)) pendingProjectiles.Remove(id);
+                }
+                else remoteProjectiles[id] = state;
+            }
+        }
+
+        // Plan 6.4/R5 (8.2.4): a bullet that arrives after its owner died must
+        // still resolve its template, and the cache must name the *resource*
+        // rather than the owner.  The key is the content (enemy guid + bullet
+        // index, or gun id + tuple) with field equality; the owner id lives in a
+        // separate association index, so two identical owners share one entry and
+        // an eviction can never drop a template another live owner still needs.
+        private readonly Dictionary<ProjectileResourceKey, Projectile> enemyBulletTemplates =
+            new Dictionary<ProjectileResourceKey, Projectile>();
+        private const int EnemyBulletTemplateCapacity = ProjectileTemplateCachePolicy.ResourceCapacity;
+        private long deadOwnerBulletSpawns;
+        private long enemyBulletTemplateEvictions, enemyBulletTemplatePinned;
+        // Resource-keyed telemetry, derived from the authoritative live/pending
+        // maps (never a separately maintained count that can drift or go negative).
+        private long enemyBulletTemplateResources, enemyBulletTemplateLiveRefs, enemyBulletTemplatePendingRefs;
+        private long ownerResourceIndexSize;
+        private readonly Dictionary<int, ProjectileResourceKey> ownerResourceKeys =
+            new Dictionary<int, ProjectileResourceKey>();
+        private const int OwnerResourceIndexCapacity = 2048;
+        // F1: creations that failed after the object existed.  The object is
+        // destroyed, so a retry can succeed without leaving an unregistered,
+        // unstoppable half-created bullet behind.
+        private long projectileCreationFailures;
+        // R5 (plan 8.2.3/8.2.6): the bounded pending path for a spawn whose
+        // template descriptor has not arrived yet.
+        private long pendingProjectileTemplateRetries, pendingProjectileTemplateDrops, pendingProjectileOverflowDrops;
+
+        // The guid that names a kind-0 resource: the live/terminal state first,
+        // then the owner association index (cheap repeat lookups).
+        private string ResourceGuidFor(int ownerId)
+        {
+            EnemyState state;
+            if (enemyStates.TryGetValue(ownerId, out state) && !string.IsNullOrEmpty(state.guid)) return state.guid;
+            string terminal = DeadEnemyGuid(ownerId);
+            if (!string.IsNullOrEmpty(terminal)) return terminal;
+            return null;
+        }
+
+        private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
+        {
+            string guid = null;
+            if (state.kind == 0) guid = ResourceGuidFor(state.owner);
+            ProjectileResourceKey candidate = new ProjectileResourceKey(guid, state.template, state.kind,
+                state.module, state.variant);
+            ProjectileResourceKey indexed;
+            if (ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(candidate))
+            {
+                key = indexed;
+                return true;
+            }
+            if (state.kind == 0 && string.IsNullOrEmpty(guid)) { key = candidate; return false; }
+            if (ownerResourceKeys.Count >= OwnerResourceIndexCapacity && !ownerResourceKeys.ContainsKey(state.owner))
+            {
+                // Bounded: the association index is an optimisation, never the
+                // identity.  Dropping the oldest alias cannot change resolution.
+                List<int> drop = new List<int>();
+                foreach (int owner in ownerResourceKeys.Keys)
+                {
+                    drop.Add(owner);
+                    if (drop.Count >= 64) break;
+                }
+                foreach (int owner in drop) ownerResourceKeys.Remove(owner);
+            }
+            ownerResourceKeys[state.owner] = candidate;
+            ownerResourceIndexSize = ownerResourceKeys.Count;
+            key = candidate;
+            return true;
+        }
+
+        private static ProjectileTemplateKey LegacyTemplateKey(NetworkProjectile state)
+        {
+            return new ProjectileTemplateKey(state.owner, state.template, state.kind, state.module, state.variant);
+        }
+
+        private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)
+        {
+            ProjectileResourceKey cacheKey;
+            bool named = ResolveResourceKey(state, out cacheKey);
+            Projectile cached;
+            if (named && enemyBulletTemplates.TryGetValue(cacheKey, out cached) && cached != null) return cached;
+            // 陷阱/建筑类炮塔的弹丸（owner 家族 + 32 位内容指纹）。放在敌人那一路**之后**：
+            // 万一真有敌人拿到 `0xFFFF` 这个 id，它自己的 bank 解析先跑，只有解析不出来才落到这里。
+            if (IsTrapOwner(state.owner))
+            {
+                Projectile trapPrefab = LookupTrapBulletPrefab(state);
+                if (trapPrefab == null && EnsureTrapBulletIndex()) trapPrefab = LookupTrapBulletPrefab(state);
+                if (trapPrefab == null) trapBulletIndexMisses++;
+                return trapPrefab;
+            }
+            if (state.kind == 0)
+            {
+                // The owner's live actor is the fast path; when it is gone the same
+                // bullet bank is reachable from the enemy *prefab* the guid names, so a
+                // late projectile resolves its real template without reviving the owner
+                // or running any AI (plan 8.2 step 3).
+                AIActor bankSource = owner != null && owner.actor != null ? owner.actor : ResolveEnemyTemplate(state.owner);
+                if (bankSource == null) return null;
+                AIBulletBank bank = bankSource.bulletBank;
+                if (bank == null || state.template >= bank.Bullets.Count) return null;
+                GameObject prefab = bank.Bullets[state.template].BulletObject;
+                if (prefab != null) return prefab.GetComponent<Projectile>();
+                Gun gun = bankSource.aiShooter != null ? bankSource.aiShooter.EquippedGun : null;
+                return gun != null ? gun.DefaultModule.projectiles[0] : null;
+            }
+            Gun source = PickupObjectDatabase.GetById(state.template) as Gun;
+            if (source == null) return null;
+            ProjectileModule module = source.Volley != null
+                ? state.module < source.Volley.projectiles.Count ? source.Volley.projectiles[state.module] : null
+                : source.DefaultModule;
+            if (module == null) return null;
+            if (state.kind == 1) return state.variant < module.projectiles.Count ? module.projectiles[state.variant] : null;
+            if (state.kind == 2 && module.chargeProjectiles != null && state.variant < module.chargeProjectiles.Count)
+                return module.chargeProjectiles[state.variant].Projectile;
+            return null;
+        }
+
+        // The enemy prefab named by the guid, loaded from the database without
+        // instantiating it: used only as a template source for a dead owner's bullets.
+        private readonly Dictionary<string, AIActor> enemyTemplateCache = new Dictionary<string, AIActor>();
+
+        private AIActor ResolveEnemyTemplate(int ownerId)
+        {
+            string guid = null;
+            EnemyState state;
+            if (enemyStates.TryGetValue(ownerId, out state) && !string.IsNullOrEmpty(state.guid)) guid = state.guid;
+            if (guid == null) guid = DeadEnemyGuid(ownerId);
+            if (guid == null) return null;
+            AIActor cached;
+            if (enemyTemplateCache.TryGetValue(guid, out cached)) return cached;
+            AIActor prefab = null;
+            try { prefab = ResolveEnemyResourcePrefab(guid); } catch { }
+            if (prefab == null) return null;
+            enemyTemplateCache[guid] = prefab;
+            return prefab;
+        }
+
+        private bool CreateRemoteProjectile(NetworkProjectile state)
+        {
+            if (removedProjectileIds.Contains(state.id)) return true;
+            if (remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
+            // R6 (plan 9.3 Materialization / 9.4 step 5): one replica per granted slot.
+            // The measured burst showed the direct snapshot path could create twelve
+            // replicas in one frame while the pending drain stayed inside the quota, so
+            // the counter lives here, where every path meets.
+            if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile))
+            {
+                workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
+                return false;
+            }
+            // Alive-set convergence (plan V-6 / user ruling #7) does not change this path,
+            // and must not: the bullet's own snapshot carries everything that decides
+            // whether it can hit a player - damage, damageTypes and the collidesWithPlayer
+            // flag are written from `state` further down, independently of the owner - so
+            // an enemy bullet still damages the local player with its owner's replica
+            // absent, out of scope, or already removed.
+            //
+            // What convergence changes is how often the owner is missing at all.  The trim
+            // stops poses for an out-of-scope enemy, and the client side of that
+            // (EnemyReplicaParked) deliberately keeps such a replica - and its guid - alive
+            // instead of expiring it, so ResourceGuidFor keeps naming the template.  The
+            // owner-absent branches below are therefore reached for the same reasons they
+            // always were (a genuinely removed owner, or an owner this client never
+            // replicated), not because a live enemy went quiet.  missingEnemyIds.Add stays
+            // the recovery of last resort: it asks the authority for the definition only
+            // when neither the live state, the terminal descriptor nor the resource cache
+            // can name a template.
+            EnemyState owner;
+            bool liveOwner = enemyStates.TryGetValue(state.owner, out owner) && owner.actor != null;
+            Projectile prefab = null;
+            if (liveOwner) prefab = ResolveProjectilePrefab(state, owner);
+            if (prefab == null)
+            {
+                // No live actor: resolve from the owner's guid descriptor (a removed
+                // owner keeps its terminal slot), then from the template cache.  The
+                // first late bullet of a dead owner is exactly the case the old code
+                // lost, because the cache could only be filled by a *successful*
+                // earlier create (R1 preserved FAIL T03-02).
+                prefab = ResolveProjectilePrefab(state, null);
+            }
+            if (prefab == null)
+            {
+                ProjectileResourceKey key;
+                if (!ResolveResourceKey(state, out key) || !enemyBulletTemplates.TryGetValue(key, out prefab)
+                    || prefab == null)
+                {
+                    // 陷阱家族的 owner 不是敌人 id（见 `TrapOwnerFamily`）：没有实体描述符可要。
+                    if (IsTrapOwner(state.owner)) trapBulletIndexMisses++;
+                    else missingEnemyIds.Add(state.owner);
+                    return false;
+                }
+                deadOwnerBulletSpawns++;
+            }
+            else if (!liveOwner)
+            {
+                deadOwnerBulletSpawns++;
+            }
+            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, Time.realtimeSinceStartup * 1000.0);
+            GameObject go = SpawnManager.SpawnProjectile(prefab.gameObject, state.position,
+                Quaternion.Euler(0f, 0f, state.angle), true);
+            Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
+            if (projectile == null)
+            {
+                if (go != null) UnityEngine.Object.Destroy(go);
+                return false;
+            }
+            RememberBulletTemplate(state, prefab);
+            // Register before the native initialisation runs: if it throws, the
+            // object is still findable and gets destroyed instead of lingering
+            // as an unregistered bullet (F1).
+            state.createdAt = Time.unscaledTime;
+            state.projectile = projectile;
+            remoteProjectiles[state.id] = state;
+            remoteProjectileIds[projectile] = state.id;
+            if (IsTrapOwner(state.owner))
+            {
+                // 本端真的拿到了主机那份陷阱弹丸（可解析 + 已生成）⇒ 打开 fail-open 的抑制窗口：
+                // 从现在起本端不再自己开火，只重放主机这一份。
+                trapAuthoritySeenAt = Time.unscaledTime;
+                clientTrapReplicas++;
+            }
+            try
+            {
+                if (state.receivedAt > 0f) PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
+                PerfRemoteProjectileSpawn();
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+                // F1: a dead owner provides neither an actor nor a rigidbody.
+                // The old code still read owner.actor.specRigidbody here and
+                // threw after the object already existed.  Owner-independent
+                // initialisation keeps the network damage, collision flags and
+                // the removal path authoritative; only the owner links are
+                // absent, exactly like a natively ownerless projectile.
+                if (liveOwner)
+                {
+                    projectile.Owner = owner.actor;
+                    projectile.Shooter = owner.actor.specRigidbody;
+                }
+                else
+                {
+                    projectile.Owner = null;
+                    projectile.Shooter = null;
+                }
+                projectile.baseData.damage = state.damage;
+                projectile.damageTypes = state.damageTypes;
+                projectile.baseData.range = 10000f;
+                projectile.baseData.speed = state.velocity.magnitude;
+                projectile.collidesWithPlayer = (state.flags & 2) != 0;
+                projectile.collidesWithEnemies = false;
+                projectile.collidesWithProjectiles = false;
+                WatchProjectile(projectile);
+                projectile.Start();
+                foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
+                    if (!(behavior is Projectile) && !(behavior is SpeculativeRigidbody) && !(behavior is tk2dBaseSprite))
+                        behavior.enabled = false;
+                projectile.UpdateCollisionMask();
+                projectile.specRigidbody.enabled = true;
+                projectile.specRigidbody.CollideWithTileMap = false;
+                projectile.specRigidbody.AddCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(
+                    CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox));
+                projectile.specRigidbody.Velocity = state.velocity;
+                projectile.specRigidbody.Reinitialize();
+                ApplyProjectileVisual(state);
+                return true;
+            }
+            catch (Exception e)
+            {
+                projectileCreationFailures++;
+                LogBoth("Remote projectile " + state.id + " initialisation failed; destroying the half-created object: "
+                    + e.GetType().Name + " " + e.Message);
+                DestroyRemoteProjectile(state.id, false);
+                return false;
+            }
+        }
+
+        private void ApplyProjectileVisual(NetworkProjectile state)
+        {
+            Projectile projectile = state.projectile;
+            if (projectile == null) return;
+            projectile.baseData.damage = state.damage;
+            projectile.damageTypes = state.damageTypes;
+            bool collidesWithPlayer = (state.flags & 2) != 0;
+            if (projectile.collidesWithPlayer != collidesWithPlayer)
+            {
+                projectile.collidesWithPlayer = collidesWithPlayer;
+                projectile.UpdateCollisionMask();
+            }
+            if (projectile.sprite == null || projectile.sprite.Collection == null) return;
+            projectile.transform.rotation = Quaternion.Euler(0f, 0f, state.angle);
+            if (state.spriteId < projectile.sprite.Collection.spriteDefinitions.Length
+                && projectile.sprite.spriteId != state.spriteId) projectile.sprite.spriteId = state.spriteId;
+            projectile.sprite.scale = new Vector3(state.scale.x, state.scale.y, 1f);
+            projectile.sprite.FlipX = (state.flags & 4) != 0;
+            projectile.sprite.FlipY = (state.flags & 8) != 0;
+            if ((state.flags & 1) != 0) projectile.BecomeBlackBullet();
+            else if (projectile.IsBlackBullet) projectile.ReturnFromBlackBullet();
+        }
+
+        private void HandleProjectileRemove(byte[] packet)
+        {
+            for (int i = 0; i < packet[6]; i++) DestroyRemoteProjectile(BitConverter.ToUInt32(packet, 8 + i * 4), true);
+        }
+
+        private void DestroyRemoteProjectile(uint id, bool tombstone)
+        {
+            if (tombstone) removedProjectileIds.Add(id);
+            RetireMineFlayerTrail(id);
+            pendingProjectiles.Remove(id);
+            NetworkProjectile state;
+            if (!remoteProjectiles.TryGetValue(id, out state)) return;
+            if (state.createdAt > 0f) PerfDangerTerminal((Time.unscaledTime - state.createdAt) * 1000.0);
+            if (!ReferenceEquals(state.projectile, null)) remoteProjectileIds.Remove(state.projectile);
+            if (state.projectile != null) UnityEngine.Object.Destroy(state.projectile.gameObject);
+            remoteProjectiles.Remove(id);
+        }
+
+        private readonly Dictionary<ProjectileResourceKey, float> enemyBulletTemplateUse =
+            new Dictionary<ProjectileResourceKey, float>();
+
+        private void RememberBulletTemplate(NetworkProjectile state, Projectile prefab)
+        {
+            if (prefab == null) return;
+            ProjectileResourceKey key;
+            if (!ResolveResourceKey(state, out key)) return;
+            if (enemyBulletTemplates.Count >= EnemyBulletTemplateCapacity
+                && !enemyBulletTemplates.ContainsKey(key))
+            {
+                // Bounded, but never by deleting half the table (plan 8.2 step 5):
+                // templates a live or pending projectile still needs are pinned, and
+                // only the least recently used unpinned entry is evicted.  Pinning is
+                // derived from the authoritative live/pending maps (R5 8.2.5), so the
+                // reference counts can never drift or go negative.
+                int liveRefs, pendingRefs;
+                HashSet<ProjectileResourceKey> pinned = ReferencedResourceKeys(out liveRefs, out pendingRefs);
+                Enumerable_cachedKeys.Clear();
+                Enumerable_cachedUse.Clear();
+                Enumerable_cachedRefs.Clear();
+                foreach (KeyValuePair<ProjectileResourceKey, Projectile> entry in enemyBulletTemplates)
+                {
+                    float used;
+                    if (!enemyBulletTemplateUse.TryGetValue(entry.Key, out used)) used = -1f;
+                    Enumerable_cachedKeys.Add(entry.Key);
+                    Enumerable_cachedUse.Add(used);
+                    Enumerable_cachedRefs.Add(pinned.Contains(entry.Key) ? 1 : 0);
+                }
+                int victim = ProjectileTemplateCachePolicy.SelectVictim(Enumerable_cachedKeys.ToArray(),
+                    Enumerable_cachedUse.ToArray(), Enumerable_cachedRefs.ToArray());
+                if (victim >= 0)
+                {
+                    ProjectileResourceKey evicted = Enumerable_cachedKeys[victim];
+                    enemyBulletTemplates.Remove(evicted);
+                    enemyBulletTemplateUse.Remove(evicted);
+                    enemyBulletTemplateEvictions++;
+                }
+                else
+                {
+                    // Everything is still referenced: report backpressure instead of
+                    // silently handing a generic bullet to a pending create.
+                    enemyBulletTemplatePinned++;
+                }
+            }
+            enemyBulletTemplates[key] = prefab;
+            enemyBulletTemplateUse[key] = Time.unscaledTime;
+            ProjectileResourceKey indexed;
+            if (ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(key))
+                ownerResourceKeys[state.owner] = key;
+            // Telemetry is *not* refreshed here: at this point the state is not yet
+            // in remoteProjectiles and the caller has not removed it from
+            // pendingProjectiles, so a refresh would publish a half-registered
+            // view (measured live as liveRefs=2/pendingRefs=1 with three live
+            // bullets) and never converge because nothing later recomputed it.
+            // The per-tick refresh after TickProjectileSync sees the settled maps.
+        }
+
+        // Derived from the authoritative maps: distinct cached resources, the live
+        // and pending references that pin them, and how many owners share them.
+        private void RefreshResourceTelemetry()
+        {
+            int liveRefs, pendingRefs;
+            ReferencedResourceKeys(out liveRefs, out pendingRefs);
+            enemyBulletTemplateResources = enemyBulletTemplates.Count;
+            enemyBulletTemplateLiveRefs = liveRefs;
+            enemyBulletTemplatePendingRefs = pendingRefs;
+            ownerResourceIndexSize = ownerResourceKeys.Count;
+        }
+
+        private readonly HashSet<ProjectileResourceKey> scratchReferencedResources =
+            new HashSet<ProjectileResourceKey>();
+        private readonly List<ProjectileResourceKey> Enumerable_cachedKeys =
+            new List<ProjectileResourceKey>();
+        private readonly List<float> Enumerable_cachedUse = new List<float>();
+        private readonly List<int> Enumerable_cachedRefs = new List<int>();
+
+        // R5 (8.2.5): pinning comes from the maps that own the objects, keyed by
+        // resource, so two identical owners pin the same entry once.
+        private HashSet<ProjectileResourceKey> ReferencedResourceKeys(out int liveRefs, out int pendingRefs)
+        {
+            scratchReferencedResources.Clear();
+            liveRefs = 0;
+            pendingRefs = 0;
+            foreach (KeyValuePair<uint, NetworkProjectile> entry in remoteProjectiles)
+            {
+                ProjectileResourceKey key;
+                if (!ResolveResourceKey(entry.Value, out key) || !enemyBulletTemplates.ContainsKey(key)) continue;
+                scratchReferencedResources.Add(key);
+                liveRefs++;
+            }
+            foreach (KeyValuePair<uint, NetworkProjectile> entry in pendingProjectiles)
+            {
+                ProjectileResourceKey key;
+                if (!ResolveResourceKey(entry.Value, out key) || !enemyBulletTemplates.ContainsKey(key)) continue;
+                scratchReferencedResources.Add(key);
+                pendingRefs++;
+            }
+            return scratchReferencedResources;
+        }
+
+        private void ClearProjectileState()
+        {
+            ClearMineFlayerTrailCaptures();
+            ClearMineFlayerTrailStreams();
+            ClearMineFlayerTrailSender();
+            ClearPlayerShotState();
+            pendingProjectileContacts.Clear();
+            localProjectileContacts.Clear();
+            foreach (Projectile projectile in watchedProjectiles)
+                if (projectile != null) projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+            watchedProjectiles.Clear();
+            foreach (KeyValuePair<AIShooter, Action<Projectile>> entry in projectileShooterHooks)
+                if (entry.Key != null) entry.Key.PostProcessProjectile -= entry.Value;
+            projectileShooterHooks.Clear();
+            foreach (NetworkProjectile state in remoteProjectiles.Values)
+                if (state.projectile != null) UnityEngine.Object.Destroy(state.projectile.gameObject);
+            remoteProjectiles.Clear();
+            remoteProjectileIds.Clear();
+            hostProjectiles.Clear();
+            hostProjectileIds.Clear();
+            pendingProjectiles.Clear();
+            removedProjectileIds.Clear();
+            enemyBulletTemplates.Clear();
+            enemyBulletTemplateUse.Clear();
+            // R5 (plan 8.2.1): the descriptor catalog is floor scoped.  Clearing it
+            // makes the fingerprint change, so peers re-request instead of resolving
+            // ids from a table that belongs to the previous floor.
+            descriptorCatalog.Clear();
+            ClearCatalogSendCursors();
+            descriptorCatalogFingerprint = 0u;
+            catalogAssembly = null;
+            ownerResourceKeys.Clear();
+            ownerResourceIndexSize = 0;
+            trapBulletTemplates.Clear();
+            trapBulletIndexEntries = 0;
+            trapBulletIndexNextScanAt = 0f;
+            trapAuthoritySeenAt = 0f;
+            trapAuthorityLogLast.Clear();
+            trapAuthorityLogSuppressed = 0;
+            cartTurretAimLogAt.Clear();
+            enemyBulletTemplateResources = 0;
+            enemyBulletTemplateLiveRefs = 0;
+            enemyBulletTemplatePendingRefs = 0;
+            projectileSendTimer = 0f;
+        }
+    }
+}

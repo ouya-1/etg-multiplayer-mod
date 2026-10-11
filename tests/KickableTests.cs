@@ -1,0 +1,391 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float a, float b) { x = a; y = b; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public float sqrMagnitude { get { return x*x + y*y; } }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
+        public static explicit operator Vector3(Vector2 v) { return new Vector3(v.x,v.y,0); }
+        public static explicit operator Vector2(Vector3 v) { return new Vector2(v.x,v.y); }
+    }
+    public struct Vector3
+    {
+        public float x,y,z;
+        public Vector3(float a,float b,float c) { x=a;y=b;z=c; }
+    }
+    public class GameObject { public bool activeInHierarchy=true; }
+    public class Transform { public Vector3 position; }
+    public class Component
+    {
+        private static int next;
+        private int instance=++next;
+        public Transform transform=new Transform();
+        public GameObject gameObject=new GameObject();
+        public MinorBreakable minor;
+        public int GetInstanceID() { return instance; }
+        public T GetComponent<T>() where T:class { return minor as T; }
+    }
+    public static class Time { public static float unscaledTime; }
+}
+namespace Dungeonator
+{
+    public class Dungeon { public DungeonData data=new DungeonData(); }
+    public class DungeonData { }
+    public class RoomHandler
+    {
+        public static List<KickableObject> unassignedInteractableObjects=new List<KickableObject>();
+        public HashSet<KickableObject> registered=new HashSet<KickableObject>();
+        public bool IsRegistered(KickableObject item) { return registered.Contains(item); }
+    }
+}
+namespace HarmonyLib
+{
+    public static class AccessTools
+    {
+        public static MethodInfo Method(Type type,string name)
+        { return type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static); }
+    }
+    public class HarmonyMethod { public HarmonyMethod(Type type,string name) { } }
+    public class Harmony
+    {
+        public void Patch(MethodInfo method,HarmonyMethod prefix=null,HarmonyMethod postfix=null)
+        { if(method==null) throw new Exception("missing native boundary"); }
+    }
+}
+public struct IntVector2
+{
+    public int x,y;
+    public IntVector2(int a,int b) { x=a;y=b; }
+    public static readonly IntVector2[] Cardinals={new IntVector2(0,1),new IntVector2(1,0),new IntVector2(0,-1),new IntVector2(-1,0)};
+}
+public static class BraveMathCollege
+{
+    public static int Calls;
+    public static int VectorToQuadrant(Vector2 v)
+    { Calls++; return Math.Abs(v.x)>Math.Abs(v.y)?(v.x>0?1:3):(v.y>0?0:2); }
+}
+public class SpeculativeRigidbody
+{
+    public Vector2 Velocity,UnitCenter;
+    public int Reinitializations;
+    public void Reinitialize() { Reinitializations++; }
+}
+public class SpriteCollection { public object[] spriteDefinitions=new object[100]; }
+public class Sprite
+{
+    public int spriteId=3;
+    public SpriteCollection Collection=new SpriteCollection();
+    public void SetSprite(int id) { spriteId=id; }
+}
+public class Animator { public int Stops; public void Stop() { Stops++; } }
+public class MinorBreakable:Component
+{
+    public bool IsBroken,goopsOnBreak=true,canSpawnFairy=true,FailBreak;
+    public int BreakCalls;
+    public Vector3 BrokenAt;
+    public void Break() { BreakCalls++; if(FailBreak)return; IsBroken=true;BrokenAt=transform.position; }
+}
+public class HealthHaver { public bool IsDead; }
+public class PlayerController
+{
+    public HealthHaver healthHaver=new HealthHaver();
+    public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
+    public Vector2 CenterPosition;
+    public bool IsGhost,IsInputOverridden,IsFalling;
+}
+public class GameManager
+{
+    public static GameManager Instance;
+    public Dungeon Dungeon=new Dungeon();
+    public PlayerController PrimaryPlayer=new PlayerController();
+}
+public static class NativeRoomLookup
+{
+    public static RoomHandler Room=new RoomHandler(),Other=new RoomHandler();
+    public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return position.x>100?Other:Room; }
+}
+public class KickableObject:Component
+{
+    public bool enabled=true,ThrowKick;
+    public int Kicks,Deregistrations,LastQuadrant;
+    public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
+    public Sprite sprite=new Sprite();
+    public Animator spriteAnimator=new Animator();
+    public KickableObject() { minor=new MinorBreakable();minor.transform=transform; }
+    public float GetDistanceToPoint(Vector2 p) { return (float)Math.Sqrt((p.x-transform.position.x)*(p.x-transform.position.x)+(p.y-transform.position.y)*(p.y-transform.position.y)); }
+    public void ForceDeregister() { Deregistrations++;NativeRoomLookup.Room.registered.Remove(this);RoomHandler.unassignedInteractableObjects.Remove(this); }
+    public void Start() { }
+    public void StopRolling() { specRigidbody.Velocity=Vector2.zero; }
+    public void Interact(PlayerController p)
+    {
+        if(!EtgMultiplayer.EtgMultiplayerPlugin.KickableInteractPrefix(this,p))return;
+        ForceDeregister();Kick(p.specRigidbody);
+    }
+    public void Kick(SpeculativeRigidbody kicker)
+    {
+        if(!EtgMultiplayer.EtgMultiplayerPlugin.KickableKickPrefix(this))return;
+        Kicks++; if(ThrowKick)throw new Exception("native kick failed");
+        int quadrant;
+        IntVector2 direction=GetFlipDirection(kicker,out quadrant);
+        LastQuadrant=quadrant;specRigidbody.Velocity=new Vector2(direction.x*3,direction.y*3);
+        EtgMultiplayer.EtgMultiplayerPlugin.KickableMotionPostfix(this);
+    }
+    public IntVector2 GetFlipDirection(SpeculativeRigidbody kicker,out int quadrant)
+    {
+        quadrant=0;IntVector2 direction=new IntVector2();
+        if(!EtgMultiplayer.EtgMultiplayerPlugin.KickableDirectionPrefix(this,ref quadrant,ref direction))return direction;
+        quadrant=BraveMathCollege.VectorToQuadrant(specRigidbody.UnitCenter-kicker.UnitCenter);
+        return IntVector2.Cardinals[quadrant];
+    }
+}
+namespace EtgMultiplayer
+{
+    public struct FireplaceEvent { public int Slot; }
+    public static class FireplaceWire
+    {
+        public const byte EnvironmentKind=9;
+        public static bool TryRead(byte[] p,uint m,byte r,bool request,out FireplaceEvent value)
+        { value=new FireplaceEvent();return false; }
+    }
+    public partial class EtgMultiplayerPlugin
+    {
+        public static EtgMultiplayerPlugin Instance;
+        private const uint Magic=0x4D475445;
+        private const byte ProtocolRevision=/*REVISION*/99,EnvironmentMinor=1,EnvironmentTableSpawn=4,EnvironmentTrap=6;
+        private const byte EnvironmentDamaged=4,EnvironmentFlipRequest=7,EnvironmentTrapRequest=6;
+        private const byte EnvironmentAckApplied=1,EnvironmentAckUnknown=3,EnvironmentAckBusy=4;
+        private const int EnvironmentPacketSize=40,EnvironmentFlipDirectionOffset=26;
+        private bool IsClient,sessionStarted=true,hosting=true,localDowned,ready=true,TransportReady=true,HasManualPeer=true;
+        private bool remoteFresh=true,remoteDown,replayingEnvironment,replayingTrap;
+        private int mySlot=1,hostFloorCounter=1,genericApplies;
+        private uint environmentRequestCounter,sessionEpoch=1;
+        private Vector2 remotePosition;
+        private sealed class ClientEnvironmentRequest { public int id;public byte[] packet; }
+        private readonly Dictionary<uint,ClientEnvironmentRequest> pendingEnvironmentRequests=new Dictionary<uint,ClientEnvironmentRequest>();
+        private readonly List<byte[]> pendingEnvironmentSends=new List<byte[]>(),broadcasts=new List<byte[]>();
+        private readonly List<byte> acknowledgements=new List<byte>();
+        private readonly System.Diagnostics.Stopwatch profileClock=System.Diagnostics.Stopwatch.StartNew();
+        private struct PeerHandle { }
+        private sealed class Peer
+        {
+            public int assignedSlot=1,environmentInFlight;
+            public uint connectionGeneration=1;
+            public PeerHandle handle;
+            public TransactionLedger environmentLedger=new TransactionLedger();
+        }
+        // QUEUE_SOURCE
+        // MINOR_REPLAY_SOURCE
+        private byte ApplyFireplaceRequest(byte[] packet,int slot,bool waitForPosition = false) { throw new Exception("wrong fireplace dispatcher"); }
+        private bool EnvironmentRequestAnswersWithoutWork(int id,byte kind) { throw new Exception("kickable entered generic fast path"); }
+        private void ReplyEnvironmentTerminalState(int id,uint txn,PeerHandle source) { throw new Exception("wrong terminal dispatcher"); }
+        private void SendEnvironmentAck(PeerHandle source,byte status,uint txn,int id,float applied) { acknowledgements.Add(status); }
+        private void ApplyEnvironmentRequest(byte[] packet,int slot,uint txn,PeerHandle source) { genericApplies++; }
+        private static bool IsEnvironmentDirection(byte value) { return value%2==0&&value<=6; }
+        private static double ProfileSeconds(long ticks) { return 0; }
+        private void PerfDeferredWork(double ms,string name) { }
+        private void PerfBusinessApplied(float start,string name) { }
+        private bool EnvironmentSceneReady() { return ready; }
+        private bool IsCoopDown(int slot) { return remoteDown; }
+        private bool TryCoopPosition(int slot,out Vector2 p) { p=remotePosition;return remoteFresh; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value)&&!float.IsInfinity(value); }
+        private static int ComputeEnvironmentId(byte kind,Component item) { return 123+(int)item.transform.position.x*100; }
+        private void BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); }
+        private void EnvironmentLogThrottled(string key,string message) { }
+        private void DispatchEnvironmentRequest(byte[] packet,int id,uint txn)
+        { pendingEnvironmentRequests.Add(txn,new ClientEnvironmentRequest { id=id,packet=packet }); }
+        private bool TryReplayEnvironmentState(byte[] packet)
+        {
+            KickableBinding binding=FindKickable(BitConverter.ToInt32(packet,8));
+            if(binding==null)return false;
+            MinorBreakable minor=binding.minor;
+            Vector2 position=new Vector2(BitConverter.ToSingle(packet,16),BitConverter.ToSingle(packet,20));
+            return ReplayMinorForTest(minor,position);
+        }
+        private static int checks;
+        private static void Check(bool value,string label) { checks++;if(!value)throw new Exception("FAIL: "+label); }
+        private static EtgMultiplayerPlugin Setup(bool client,out KickableObject item)
+        {
+            kickableBindings.Clear();RoomHandler.unassignedInteractableObjects.Clear();
+            Instance=new EtgMultiplayerPlugin { IsClient=client,remotePosition=new Vector2(-0.5f,0) };
+            GameManager.Instance=new GameManager();NativeRoomLookup.Room=new RoomHandler();
+            item=new KickableObject();NativeRoomLookup.Room.registered.Add(item);
+            KickableStartPostfix(item);
+            return Instance;
+        }
+        private static byte[] Request(uint sequence)
+        { return KickableWire.Build(Magic,ProtocolRevision,true,new KickableEvent { Id=123,Sequence=sequence,Slot=1 }); }
+        private static byte[] State(uint sequence,float x,byte flags)
+        { return KickableWire.Build(Magic,ProtocolRevision,false,new KickableEvent { Id=123,Sequence=sequence,X=x,Y=2,Z=7,Flags=flags,Sprite=4 }); }
+        private static void WireTests()
+        {
+            KickableEvent value;
+            Check(KickableWire.TryRead(State(1,5,1),Magic,ProtocolRevision,false,out value)&&value.Z==7&&value.Sprite==4,"state wire round trip");
+            Check(KickableWire.TryRead(Request(1),Magic,ProtocolRevision,true,out value)&&value.Slot==1,"request wire round trip");
+            foreach(int offset in new int[]{0,4,5,6,7,24,25,26,27,36,37,38,39})
+            { byte[] packet=State(1,5,1);packet[offset]=255;Check(!KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value),"invalid state field "+offset); }
+            foreach(int offset in new int[]{16,20,28})
+            { byte[] packet=State(1,5,1);Array.Copy(BitConverter.GetBytes(float.NaN),0,packet,offset,4);Check(!KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value),"nonfinite state "+offset); }
+            Check(!KickableWire.TryRead(null,Magic,ProtocolRevision,false,out value),"null rejected");
+            Check(!KickableWire.TryRead(new byte[39],Magic,ProtocolRevision,false,out value),"short rejected");
+            Check(!KickableWire.TryRead(State(0,5,0),Magic,ProtocolRevision,false,out value),"zero sequence rejected");
+            var previous=new KickableEvent { Id=123,Sequence=uint.MaxValue,Flags=0 };
+            var next=new KickableEvent { Id=123,Sequence=1,Flags=2 };
+            Check(KickableWire.Supersedes(previous,next),"serial wrap advances");
+            previous=next;next.Sequence=2;next.Flags=0;
+            Check(!KickableWire.Supersedes(previous,next),"broken cannot become alive");
+            next.Flags=2;next.Sequence=1;
+            Check(!KickableWire.Supersedes(previous,next),"duplicate not newer");
+        }
+        private static void RuntimeTests()
+        {
+            KickableObject item;
+            var p=Setup(true,out item);
+            item.Interact(GameManager.Instance.PrimaryPlayer);item.Kick(GameManager.Instance.PrimaryPlayer.specRigidbody);
+            Check(item.Kicks==0&&item.Deregistrations==0,"client never runs native kick");
+            Check(p.pendingEnvironmentRequests.Count==1,"client queues request");
+            item.Interact(GameManager.Instance.PrimaryPlayer);
+            Check(p.pendingEnvironmentRequests.Count==1,"pending kick deduplicated");
+            kickableBindings.Clear();
+            item.Interact(GameManager.Instance.PrimaryPlayer);item.Kick(GameManager.Instance.PrimaryPlayer.specRigidbody);
+            Check(item.Kicks==0&&p.pendingEnvironmentRequests.Count==1,"native initialization gap never enables client physics");
+            KickableStartPostfix(item);
+            item.transform.position=new Vector3(8,0,0);
+            Check(KickableEnvironmentId(item.minor)==123,"authored identity survives movement");
+            p.ClearKickables();
+            Check(KickableEnvironmentId(item.minor)==123,"network reset preserves native identity");
+            GameManager.Instance.Dungeon=new Dungeon();
+            Check(KickableEnvironmentId(item.minor)==0,"old world binding rejected");
+            p=Setup(false,out item);
+            GameManager.Instance.PrimaryPlayer.specRigidbody.UnitCenter=new Vector2(0,10);
+            Check(p.ApplyKickableRequest(Request(1),1)==EnvironmentAckApplied&&item.LastQuadrant==1,"remote direction uses native quadrant with remote center");
+            Check(GameManager.Instance.PrimaryPlayer.specRigidbody.UnitCenter.y==10,"request never moves host player");
+            Check(p.requestedKickable==null,"success releases direction scope");
+            Check(p.ApplyKickableRequest(Request(2),1)==EnvironmentAckUnknown&&item.Kicks==1,"moving object not kicked twice");
+            item.StopRolling();p.remotePosition=new Vector2(-1,0);
+            Check(p.ApplyKickableRequest(Request(3),1)==EnvironmentAckUnknown,"strict range boundary");
+            p.remotePosition=new Vector2(101,0);
+            Check(p.ApplyKickableRequest(Request(4),1)==EnvironmentAckUnknown,"different native room rejected");
+            p.remotePosition=new Vector2(-0.5f,0);p.remoteFresh=false;
+            Check(p.ApplyKickableRequest(Request(5),1)==EnvironmentAckUnknown,"stale peer pose rejected");
+            p.remoteFresh=true;p.remoteDown=true;
+            Check(p.ApplyKickableRequest(Request(6),1)==EnvironmentAckUnknown,"downed peer rejected");
+            p.remoteDown=false;item.ThrowKick=true;
+            Check(p.ApplyKickableRequest(Request(7),1)==EnvironmentAckUnknown&&p.requestedKickable==null,"failure releases direction scope");
+            p=Setup(true,out item);
+            p.HandleKickableState(State(1,5,1));p.TickKickables(0.1f);
+            Check(item.transform.position.x==5&&item.transform.position.z==7&&item.specRigidbody.Velocity.sqrMagnitude==0,"authoritative pose without client physics");
+            Check(item.Kicks==0&&item.sprite.spriteId==4&&item.spriteAnimator.Stops==1,"sprite pose without native kick");
+            Check(item.Deregistrations==1,"moving replica not interactable");
+            p.HandleKickableState(State(2,6,0));p.TickKickables(0.1f);
+            Check(RoomHandler.unassignedInteractableObjects.Contains(item),"native stopped interactable membership restored");
+            int reinitializations=item.specRigidbody.Reinitializations;
+            p.HandleKickableState(State(1,3,1));p.TickKickables(0.1f);
+            Check(item.transform.position.x==6&&item.specRigidbody.Reinitializations==reinitializations,"old pose cannot overwrite newer stop");
+            p.HandleKickableState(State(3,9,2));p.TickKickables(0.1f);
+            Check(item.minor.IsBroken&&item.minor.BrokenAt.x==9,"break occurs at authoritative final position");
+            Check(!item.minor.goopsOnBreak&&item.minor.canSpawnFairy,"delayed break cannot produce duplicate gameplay goop");
+            p.HandleKickableState(State(4,2,0));p.TickKickables(0.1f);
+            Check(item.transform.position.x==9&&item.minor.BreakCalls==1,"late alive cannot resurrect broken replica");
+            p.HandleKickableState(State(5,9,2));p.TickKickables(0.1f);
+            Check(item.minor.BreakCalls==1,"repeated terminal does not break twice");
+            p=Setup(true,out item);
+            Check(p.ReplayMinorForTest(item.minor,new Vector2(31,2))&&item.minor.BrokenAt.x==31,
+                "generic break arriving first uses authoritative final position");
+            p.HandleKickableState(State(1,4,1));p.TickKickables(0.1f);
+            Check(item.transform.position.x==31&&item.minor.BreakCalls==1,
+                "late rolling snapshot cannot move generic broken replica");
+            p=Setup(true,out item);item.minor.FailBreak=true;
+            p.HandleKickableState(State(1,9,2));p.TickKickables(0.1f);
+            Check(!item.minor.IsBroken&&item.minor.goopsOnBreak&&p.kickableSnapshots[123].applied==0,"failed native break remains retryable without field corruption");
+            item.minor.FailBreak=false;p.TickKickables(0.1f);
+            Check(item.minor.IsBroken,"native break retry succeeds");
+            p=Setup(true,out item);kickableBindings.Clear();
+            p.HandleKickableState(State(1,9,2));p.TickKickables(10f);
+            Check(p.kickableSnapshots.Count==1&&p.kickableSnapshots[123].applied==0,"missing binding retained");
+            KickableStartPostfix(item);p.TickKickables(0.1f);
+            Check(item.minor.IsBroken,"late native start replays terminal");
+            p=Setup(false,out item);item.minor.IsBroken=true;
+            p.CaptureKickableBreak(item.minor);int sent=p.broadcasts.Count;kickableBindings.Clear();
+            p.TickKickables(1f);
+            Check(p.broadcasts.Count==sent+1,"destroyed native object terminal retained");
+            p.ClearKickables();p.TickKickables(1f);
+            Check(p.kickableSnapshots.Count==0&&p.broadcasts.Count==sent+1,"floor reset clears terminal replay");
+            p=Setup(true,out item);
+            for(int i=0;i<KickableCapacity+1;i++)
+            {
+                byte[] packet=State((uint)i+1,4,0);
+                Array.Copy(BitConverter.GetBytes(i+1),0,packet,8,4);
+                p.HandleKickableState(packet);
+            }
+            Check(p.kickableSnapshots.Count==KickableCapacity,"snapshot capacity bounded");
+            byte[] newer=State(500,9,2);Array.Copy(BitConverter.GetBytes(1),0,newer,8,4);
+            p.HandleKickableState(newer);
+            Check(p.kickableSnapshots[1].value.Sequence==500,"full capacity permits existing identity update");
+            p=Setup(true,out item);
+            KickableObject duplicate=new KickableObject();KickableStartPostfix(duplicate);
+            p.HandleKickableState(State(1,4,1));p.TickKickables(1f);
+            Check(item.transform.position.x==0&&duplicate.transform.position.x==0,"ambiguous authored identity not replayed");
+            p=Setup(true,out item);
+            var many=new List<KickableObject> { item };
+            for(int i=1;i<17;i++)
+            {
+                var nextItem=new KickableObject();
+                nextItem.transform.position=new Vector3(i,0,0);
+                KickableStartPostfix(nextItem);many.Add(nextItem);
+            }
+            for(int i=0;i<17;i++)
+            {
+                byte[] packet=State(1,50+i,1);
+                Array.Copy(BitConverter.GetBytes(123+i*100),0,packet,8,4);
+                p.HandleKickableState(packet);
+            }
+            p.TickKickables(0.1f);
+            int moved=0;
+            foreach(var nextItem in many)if(nextItem.specRigidbody.Reinitializations>0)moved++;
+            Check(moved==16,"client replay obeys sixteen-operation frame budget");
+            p.TickKickables(0.1f);moved=0;
+            foreach(var nextItem in many)if(nextItem.specRigidbody.Reinitializations>0)moved++;
+            Check(moved==17,"budget-deferred snapshot replays on next tick");
+        }
+        private static void QueueTests()
+        {
+            KickableObject item;
+            var p=Setup(false,out item);var peer=new Peer();
+            p.HandleEnvironmentRequest(Request(1),peer);p.HandleEnvironmentRequest(Request(1),peer);
+            Check(item.Kicks==0&&p.pendingHostEnvironmentCount==1&&p.acknowledgements[0]==EnvironmentAckBusy,"pending duplicate not acknowledged as executed");
+            p.TickHostEnvironmentRequests();
+            Check(item.Kicks==1&&p.genericApplies==0&&peer.environmentInFlight==0,"queue uses native kick dispatcher");
+            p.HandleEnvironmentRequest(Request(1),peer);
+            Check(p.acknowledgements[p.acknowledgements.Count-1]==EnvironmentAckApplied&&item.Kicks==1,"completed duplicate returns committed result");
+            foreach(string stale in new[]{"epoch","floor","generation"})
+            {
+                p=Setup(false,out item);peer=new Peer();p.HandleEnvironmentRequest(Request(1),peer);
+                if(stale=="epoch")p.sessionEpoch++;else if(stale=="floor")p.hostFloorCounter++;else peer.connectionGeneration++;
+                p.TickHostEnvironmentRequests();
+                Check(item.Kicks==0&&peer.environmentInFlight==0&&p.acknowledgements[0]==EnvironmentAckUnknown,"queued identity rejected "+stale);
+                p.HandleEnvironmentRequest(Request(1),peer);
+                Check(p.acknowledgements[1]==EnvironmentAckUnknown,"stale duplicate remains terminal");
+            }
+            p=Setup(false,out item);peer=new Peer();byte[] wrong=Request(1);wrong[6]=2;
+            p.HandleEnvironmentRequest(wrong,peer);
+            Check(p.pendingHostEnvironmentCount==0,"transport slot spoof rejected");
+            p.pendingHostEnvironmentCount=PendingHostRequestCapacity;p.HandleEnvironmentRequest(Request(1),peer);
+            Check(peer.environmentLedger.IsNew(1)&&p.acknowledgements[0]==EnvironmentAckBusy,"full queue leaves transaction retryable");
+            p.pendingHostEnvironmentCount=0;p.HandleEnvironmentRequest(Request(1),peer);p.TickHostEnvironmentRequests();
+            Check(item.Kicks==1,"capacity retry executes");
+        }
+        public static int Main()
+        {
+            try { WireTests();RuntimeTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
+            catch(Exception e) { Console.WriteLine(e.Message);return 1; }
+        }
+    }
+}

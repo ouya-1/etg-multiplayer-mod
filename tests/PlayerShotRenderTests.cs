@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 operator *(Vector2 v, float n) { return new Vector2(v.x * n, v.y * n); }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static explicit operator Vector3(Vector2 v) { return new Vector3(v.x, v.y, 0); }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x+b.x, a.y+b.y, a.z+b.z); }
+        public static Vector3 Lerp(Vector3 a, Vector3 b, float t)
+        { t = Math.Max(0, Math.Min(1, t)); return new Vector3(a.x+(b.x-a.x)*t, a.y+(b.y-a.y)*t, a.z+(b.z-a.z)*t); }
+    }
+    public struct Quaternion
+    {
+        public float angle;
+        public static Quaternion Euler(float x, float y, float z) { return new Quaternion { angle = z }; }
+    }
+    public struct Color32 { public byte r, g, b, a; }
+    public class Transform { public Vector3 position; public Quaternion rotation; }
+    public class GameObject { public bool destroyed; }
+    public static class Object { public static void Destroy(GameObject o) { o.destroyed = true; } }
+    public class Collider
+    {
+        private bool value = true;
+        public Action onDisabled;
+        public bool enabled
+        {
+            get { return value; }
+            set { this.value = value; if (!value && onDisabled != null) onDisabled(); }
+        }
+    }
+    public class Renderer { public bool enabled; }
+    public class Collection { public int[] spriteDefinitions = new int[4]; }
+    public class tk2dBaseSprite { }
+    public class tk2dSprite : tk2dBaseSprite
+    {
+        public GameObject gameObject = new GameObject();
+        public Transform transform = new Transform();
+        public Collection Collection = new Collection();
+        public Renderer renderer = new Renderer();
+        public Vector3 scale;
+        public bool FlipX, FlipY, IsPerpendicular;
+        public float HeightOffGround;
+        public Color32 color;
+        public int spriteId, updates, gets;
+        public Action onSet;
+        public readonly List<Collider> components = new List<Collider>();
+        public void SetSprite(int id) { spriteId = id; if (onSet != null) onSet(); }
+        public void UpdateZDepth() { updates++; }
+        public void GetComponents<T>(List<T> output) where T : class
+        {
+            gets++;
+            // Match Unity's list overload: replace previous contents.
+            output.Clear();
+            foreach (Collider c in components) output.Add(c as T);
+        }
+    }
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Min(float a, float b) { return Math.Min(a, b); }
+        public static float Exp(float x) { return (float)Math.Exp(x); }
+    }
+}
+public class Projectile { public tk2dBaseSprite sprite; }
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class NetworkProjectile
+        {
+            public uint id;
+            public int owner;
+            public ushort spriteId;
+            public byte flags;
+            public Vector3 position;
+            public Vector2 velocity, scale;
+            public float lastPacket, angle;
+        }
+        private sealed class PlayerShot
+        {
+            public NetworkProjectile frame;
+            public PlayerShotOwnerLease ownerLease;
+            public tk2dSprite visual;
+            public float height;
+            public Color32 color;
+            public bool countedMissing;
+        }
+        private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
+        private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
+        private long teammateShotsCreated;
+        private int missing;
+        private Projectile prefab = new Projectile { sprite = new tk2dBaseSprite() };
+        private Action onResolve;
+        private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame)
+        { if (onResolve != null) onResolve(); return prefab; }
+        private static tk2dBaseSprite PlayerShotSprite(Projectile p) { return p.sprite; }
+        private static tk2dSprite CreateRocketSprite(tk2dBaseSprite s, string name) { return new tk2dSprite(); }
+        private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason) { missing++; }
+        private static int checks, failures;
+        private static void Check(bool result, string name)
+        { checks++; if (!result) failures++; Console.WriteLine((result ? "PASS " : "FAIL ") + name); }
+        private PlayerShot Add(ulong key, bool visual)
+        {
+            PlayerShot shot = new PlayerShot
+            {
+                frame = new NetworkProjectile
+                {
+                    id=(uint)key, owner=1, lastPacket=10, position=new Vector3(2,3,4),
+                    velocity=new Vector2(5,6), scale=new Vector2(2,-3), angle=72, spriteId=2, flags=15
+                },
+                ownerLease=FixtureLease(), height=1.5f, color=new Color32 { r=12, g=34, b=56, a=78 },
+                visual=visual ? new tk2dSprite() : null
+            };
+            if (visual) shot.visual.components.Add(new Collider());
+            teammateShots.Add(key, shot);
+            return shot;
+        }
+        private bool ScratchReleased()
+        { return !teammateShotScratchInUse && scratchTeammateShotSnapshot.Count == 0 && scratchTeammateShotColliders.Count == 0; }
+        private static void RenderChecks()
+        {
+            Time.unscaledTime=10.25f;
+            EtgMultiplayerPlugin p=new EtgMultiplayerPlugin();
+            PlayerShot shot=p.Add(1,true);
+            p.TickTeammateShots(.025f);
+            float blend=1-Mathf.Exp(-1);
+            Check(Math.Abs(shot.visual.transform.position.x-2.5f*blend)<.00001f
+                && Math.Abs(shot.visual.transform.position.y-3.6f*blend)<.00001f,
+                "unchanged capped extrapolation and smoothing");
+            Check(shot.visual.transform.rotation.angle==72 && shot.visual.spriteId==2
+                && shot.visual.scale.x==2 && shot.visual.scale.y==-3 && shot.visual.FlipX && shot.visual.FlipY
+                && shot.visual.IsPerpendicular && shot.visual.HeightOffGround==1.5f
+                && shot.visual.color.a==78 && shot.visual.renderer.enabled && shot.visual.updates==1,
+                "all visual fields retained");
+            Check(!shot.visual.components[0].enabled && p.ScratchReleased(), "colliders disabled and scratch released");
+            Collider added=new Collider();
+            shot.visual.onSet=delegate { if (shot.visual.components.Count==1) shot.visual.components.Add(added); };
+            p.TickTeammateShots(0);
+            Check(!added.enabled && shot.visual.gets==2, "new SetSprite collider disabled in same pass");
+            shot.frame.spriteId=9; shot.frame.flags=0;
+            p.TickTeammateShots(0);
+            Check(shot.visual.spriteId==2 && !shot.visual.FlipX && !shot.visual.FlipY
+                && !shot.visual.IsPerpendicular && !shot.visual.renderer.enabled, "out of range sprite and cleared flags retained");
+            GameObject expiredVisual=shot.visual.gameObject;
+            Time.unscaledTime=10.75f;
+            p.TickTeammateShots(0);
+            Check(p.teammateShots.Count==1, "ttl boundary remains inclusive");
+            Time.unscaledTime=10.7501f;
+            p.TickTeammateShots(0);
+            Check(p.teammateShots.Count==0 && shot.visual==null && expiredVisual.destroyed && p.teammateShotsEnded==1
+                && p.ScratchReleased(), "expired shot destroyed once");
+            Time.unscaledTime=10;
+            p=new EtgMultiplayerPlugin();
+            shot=p.Add(1,false); p.prefab=null;
+            p.TickTeammateShots(0); p.TickTeammateShots(0);
+            Check(p.missing==1 && shot.visual==null && p.ScratchReleased(), "missing prefab logged once without retained references");
+            p.prefab=new Projectile();
+            shot.countedMissing=false;
+            p.TickTeammateShots(0); p.TickTeammateShots(0);
+            Check(p.missing==2 && shot.visual==null, "missing sprite logged once");
+            p.prefab.sprite=new tk2dBaseSprite();
+            p.TickTeammateShots(0); p.TickTeammateShots(0);
+            Check(p.teammateShotsCreated==1 && shot.visual!=null && shot.visual.updates==2
+                && shot.visual.transform.position.x==2, "late resource creates and initializes only once");
+        }
+        private static void ReentryChecks()
+        {
+            Time.unscaledTime=10;
+            EtgMultiplayerPlugin p=new EtgMultiplayerPlugin();
+            PlayerShot first=p.Add(1,true), second=p.Add(2,true);
+            first.visual.onSet=delegate { first.visual.onSet=null; p.TickTeammateShots(0); };
+            bool completed=true;
+            try { p.TickTeammateShots(0); } catch (InvalidOperationException) { completed=false; }
+            Check(completed && first.visual.updates==2 && second.visual.updates==2 && p.ScratchReleased(),
+                "nested render retains outer snapshot");
+            p=new EtgMultiplayerPlugin(); first=p.Add(1,true); second=p.Add(2,true);
+            EtgMultiplayerPlugin current=p;
+            Collider collider=first.visual.components[0];
+            collider.onDisabled=delegate { collider.onDisabled=null; current.TickTeammateShots(0); };
+            completed=true;
+            try { p.TickTeammateShots(0); } catch (InvalidOperationException) { completed=false; }
+            Check(completed && first.visual.updates==2 && second.visual.updates==2 && p.ScratchReleased(),
+                "nested collider callback retains outer enumeration");
+            p=new EtgMultiplayerPlugin(); first=p.Add(1,true); second=p.Add(2,true);
+            current=p;
+            first.visual.onSet=delegate { first.visual.onSet=null; current.teammateShots.Clear(); current.Add(3,true); };
+            p.TickTeammateShots(0);
+            Check(first.visual.updates==0 && second.visual.updates==0 && p.teammateShots[3].visual.updates==0
+                && p.ScratchReleased(), "dictionary replacement prevents detached snapshot updates");
+            p=new EtgMultiplayerPlugin(); first=p.Add(1,true);
+            Exception original=new InvalidOperationException("sprite failure");
+            first.visual.onSet=delegate { throw original; };
+            Exception observed=null;
+            try { p.TickTeammateShots(0); } catch(Exception ex) { observed=ex; }
+            Check(System.Object.ReferenceEquals(original,observed) && p.ScratchReleased(),
+                "render exception preserved and scratch released");
+            first.visual.onSet=null;
+            p.TickTeammateShots(0);
+            Check(first.visual.updates==1 && p.ScratchReleased(), "next pass recovers without duplicate stale entries");
+            p=new EtgMultiplayerPlugin(); first=p.Add(1,false);
+            p.onResolve=delegate { throw original; };
+            observed=null;
+            try { p.TickTeammateShots(0); } catch(Exception ex) { observed=ex; }
+            Check(System.Object.ReferenceEquals(original,observed) && p.ScratchReleased(),
+                "resource exception preserved and scratch released");
+            p=new EtgMultiplayerPlugin(); first=p.Add(1,true); second=p.Add(2,true);
+            current=p;
+            bool nestedFailed=false, outerLeaseRetained=false;
+            first.visual.onSet=delegate
+            {
+                first.visual.onSet=null;
+                second.visual.onSet=delegate { throw original; };
+                try { current.TickTeammateShots(0); } catch(Exception ex)
+                { nestedFailed=System.Object.ReferenceEquals(ex,original); }
+                second.visual.onSet=null;
+                outerLeaseRetained=current.teammateShotScratchInUse;
+            };
+            completed=true;
+            try { p.TickTeammateShots(0); } catch (InvalidOperationException) { completed=false; }
+            Check(completed && nestedFailed && outerLeaseRetained && first.visual.updates==2
+                && second.visual.updates==1 && p.ScratchReleased(),
+                "nested exception cannot release outer scratch lease");
+        }
+        private static void AllocationChecks()
+        {
+            Time.unscaledTime=10;
+            EtgMultiplayerPlugin p=new EtgMultiplayerPlugin();
+            for(ulong i=1;i<=20;i++) p.Add(i,true);
+            for(int i=0;i<50;i++) p.TickTeammateShots(.016f);
+            var method=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
+            if(method==null) throw new InvalidOperationException("allocation counter unavailable");
+            Func<long> allocated=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),method);
+            allocated();
+            long before=allocated();
+            for(int i=0;i<2000;i++) p.TickTeammateShots(.016f);
+            long bytes=allocated()-before;
+            Console.WriteLine("ALLOCATION warmedFrames=2000 renderedShots=40000 bytes="+bytes);
+            Check(bytes==0 && p.ScratchReleased(), "warmed rendering has no managed container allocations");
+        }
+        public static int Main()
+        {
+            RenderChecks(); ReentryChecks(); AllocationChecks();
+            Console.WriteLine("PLAYER-SHOT-RENDER checks="+checks+" failures="+failures);
+            return failures==0 ? 0 : 1;
+        }
+    }
+}

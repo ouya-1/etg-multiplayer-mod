@@ -1,0 +1,54 @@
+using System;
+using EtgMultiplayer;
+
+internal static class TeamEntryWireTests
+{
+    private static int checks;
+
+    private static void Check(bool condition, string label)
+    {
+        checks++;
+        if (!condition) throw new Exception(label);
+    }
+
+    public static void Main()
+    {
+        byte revision = WireProtocol.Revision;
+        byte[] assignment = new byte[TeamEntryWire.AssignmentSize];
+        assignment[4] = 3;
+        assignment[5] = 1;
+        assignment[7] = revision;
+        Check(TeamEntryWire.Valid(assignment, revision), "waiting assignment is valid");
+        assignment[44] = 1;
+        Check(TeamEntryWire.Valid(assignment, revision), "host entry grant is valid");
+        assignment[44] = 2;
+        Check(!TeamEntryWire.Valid(assignment, revision), "unknown grant is rejected");
+        assignment[44] = 0;
+        Check(!TeamEntryWire.Valid(null, revision), "null is rejected");
+        for (int length = 0; length <= 49; length++)
+            if (length != TeamEntryWire.AssignmentSize)
+                Check(!TeamEntryWire.Valid(new byte[length], revision), "wrong size " + length);
+        for (int i = 45; i < 48; i++)
+        {
+            assignment[i] = 1;
+            Check(!TeamEntryWire.Valid(assignment, revision), "reserved byte " + i);
+            assignment[i] = 0;
+        }
+        assignment[7]--;
+        Check(!TeamEntryWire.Valid(assignment, revision), "old revision cannot bypass waiting");
+        assignment[7] = revision;
+        assignment[5] = 0;
+        Check(!TeamEntryWire.Valid(assignment, revision), "host slot cannot be assigned");
+        assignment[5] = 4;
+        Check(!TeamEntryWire.Valid(assignment, revision), "out of range slot");
+        assignment[5] = 3;
+        assignment[6] = 2;
+        Check(TeamEntryWire.Valid(assignment, revision), "recovery assignment remains supported");
+        assignment[6] = 3;
+        Check(!TeamEntryWire.Valid(assignment, revision), "unknown recovery mode");
+        assignment[6] = 0;
+        assignment[4] = 9;
+        Check(!TeamEntryWire.Valid(assignment, revision), "wrong message");
+        Console.WriteLine("TEAM_ENTRY_WIRE PASS checks=" + checks);
+    }
+}

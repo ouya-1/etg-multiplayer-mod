@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "authority": "Host gameplay authority; client presentation only except explicitly bound, idempotent participant debit. Native reference files are read-only.",
+  "completion": "All eight first-pass product paths, offline regressions, real API build, incremental audit, immutable evidence and protection. No native acceptance claim.",
+  "rollback": "Do not install a candidate if a product-path invariant fails. Preserve existing files and previous evidence; no automatic revert or deployment.",
+  "faults": ["reorder", "loss", "conflicting-duplicate", "wrap", "expiry", "budget-saturation", "pool-reuse", "owner-disappearance", "floor-change", "recovery"],
+  "groups": [
+    {
+      "id": "authority-events",
+      "variants": ["Mimic active awaken fire callback", "audio/VFX allowlist", "BulletScript and FSM exception"],
+      "chain": "resource clip -> active animator subscriber -> host callback/capture -> explicit event/state channel -> client controlled presentation -> end",
+      "breakpoint": "Body SetSprite is not event replay; native callback side effects need classification before extension.",
+      "validation": "Execute product capture/replay gates with active clip, stale owner and disallowed callback; retain native subscriber/resource evidence."
+    },
+    {
+      "id": "recovery-namespace",
+      "variants": ["stable host ticks", "client initial install", "namespace transition", "reentrant provider", "terminal disposal"],
+      "chain": "session/run/branch/floor -> TickRecoveryBarrier -> staging/install/publish -> handshake/income/live-coins providers -> gameplay gate -> cancellation",
+      "breakpoint": "Default-namespace comparison remints baselines; inspect full transition and provider invalidation semantics.",
+      "validation": "Actual RecoveryReadiness plus Tick/provider adapter tests; pre-fix failures for duplicate/reentry/disposal, post-fix stable identity and fail-closed behavior."
+    },
+    {
+      "id": "clock-and-budget",
+      "variants": ["enemy snapshots", "active player envelope", "same-frame batches", "shared receive queue"],
+      "chain": "sample -> send -> transport arrival -> queue/dequeue -> apply/history -> display",
+      "breakpoint": "Enemy apply clock differs from arrival freshness; preserve minimum spacing and independently mapped player renderTime.",
+      "validation": "Bounded probes and product history/queue regressions under backlog, channel competition, expiry and wrap; no native causality claim."
+    },
+    {
+      "id": "goop-authority",
+      "variants": ["harmful", "harmless", "same-name different definitions", "missing catalog", "runtime definition"],
+      "chain": "definition identity -> native create/transform/end capture -> journal -> op wire -> dedupe/recovery -> presentation -> global effect guard",
+      "breakpoint": "Publication and postfix cannot prohibit native damage/status side effects.",
+      "validation": "Execute identity/journal/replay and actual authority guards, including expired and recovered operations."
+    },
+    {
+      "id": "transaction-result",
+      "variants": ["gun muncher", "witch", "unadapted service exception", "personal reward vs world drop"],
+      "chain": "service identity -> participant binding -> reservation -> authorized native debit -> immutable result -> reward -> recovery",
+      "breakpoint": "Nominated participant debit is gameplay execution requiring once-only proof, not cosmetic replay.",
+      "validation": "Execute admission/network/payment/result paths with duplicates, conflicting tickets, lost replies and reconnect; do not generalize to all FSMs."
+    },
+    {
+      "id": "lease-aware-visual",
+      "variants": ["MimicBeam generations", "Bashellisk unused/used null slots", "DemonWall geometry/resource mapping", "Meduzi muzzle", "Cannonbalrog eyes/smoke", "MineFlayer trail", "Statue battle eyes"],
+      "chain": "real resource/instance -> generation/lease -> capture -> codec/catalog -> detached/material/mesh/particle/trail presentation -> terminal cleanup",
+      "breakpoint": "Existing geometry and multi-generation fixes require protection, not blind rewrites; independent auxiliary effects need independent tests.",
+      "validation": "Real product samplers/catalogs/apply paths, full shadow-part-resolution mutation including original failure; pool reuse and owner loss."
+    },
+    {
+      "id": "floor-readiness",
+      "variants": ["ordinary", "custom", "past", "late join", "recovery while loading"],
+      "chain": "host prerequisites/destination -> descriptor -> scene/index/epoch/floor -> native load -> layout readiness -> peer ready",
+      "breakpoint": "Client local save/prerequisites must not silently select host route; stale or partial readiness must fail.",
+      "validation": "Execute destination and ready gates with route variants and stale/duplicate/lost descriptors; native loading remains separately authorized."
+    },
+    {
+      "id": "owned-presentation",
+      "variants": ["local owner", "remote body", "weapon footer", "passive/active items", "synergy", "companion", "projectile"],
+      "chain": "input owner -> pose/weapon capture -> origin binding/envelope -> mapped display -> removal/lifecycle; side-effect authority classified separately",
+      "breakpoint": "Pose correctness cannot establish item, synergy, companion or projectile authority.",
+      "validation": "Execute binding/pose/footer/removal policies and independent side-effect guards across reconnect, floor change and owner disappearance."
+    }
+  ]
+}

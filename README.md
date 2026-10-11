@@ -1,0 +1,59 @@
+# 挺进地牢四人联机 Mod
+
+这是已经持续开发数周的联机 Mod，不是从 V1 才开始的项目。当前接管基线为
+**v0.9.6 / protocol 131 / V47**，已部署并打包；整体“全部玩家可见机制与效果同步”
+目标仍未完成。V1-V47 是最近一轮增量修复与验收记录。
+
+## 从这里开始
+
+| 需要了解的内容 | 入口 |
+| --- | --- |
+| 整体进度、已有功能、证据强度和剩余风险 | [当前项目状态](docs/current/PROJECT_STATUS.md) |
+| 后续完整目标与接续规则 | [下一轮 Goal 提示词](docs/current/NEXT_GOAL.md) |
+| 提交、推送、Issue 和发布流程 | [Gitea 协作规则](docs/current/GITEA_WORKFLOW.md) |
+| 全部文档怎么找、哪些属于历史 | [文档导航](docs/README.md) |
+| 数周开发历史与分主题文档 | [历史进度目录](docs/history/INDEX.md) |
+| 本次整理、归档和上传的核验结果 | [迁移记录](docs/current/MIGRATION_REPORT.md) |
+| 原有测试入口与参数 | [测试脚本使用手册](docs/test-scripts-guide.md) |
+
+Gitea 私有仓库：<http://192.168.5.4:51873/admin/etg-multiplayer-mod>
+
+## 项目边界
+
+- 已有四人会话、IP/Steam 联机、大厅与原生前厅、独立探索、战斗与奖励、
+  环境交互、倒地救援、重连与主机楼层检查点、HUD 与结算等实现。
+- “有代码”“离线通过”“同机多进程通过”“真实 Steam 反馈”和
+  “真实异地四人连续通关”是不同证据，不能互相替代。
+- 旧清单的 59/59、旧 83 项中的 16 项接受、V47 的断言数与八组未关闭状态，
+  不是同一个分母，不能换算为整个项目的完成率。
+- 源码、工具、历史文档和轻量台账入 Git。游戏文件、存档、个人配置、密钥、
+  SDK 私有文件和大型实跑/审计原始数据不入 Git；发行包通过 Release 管理。
+
+## 本地构建与同步
+
+仓库须位于合法游戏安装目录下的 `multiplayer_mod`。构建依赖游戏/BepInEx 的
+本地程序集和 C# 5 编译环境；Steam 原生桥另需匹配的 SDK 165 与 MSVC。
+Git 克隆不包含这些第三方文件。
+
+使用 PowerShell 7，禁用 profile。只编译、不部署和启动游戏：
+
+```powershell
+New-Item -ItemType Directory -Path build -Force | Out-Null
+.\build_and_run.ps1 -BuildOnly
+```
+
+完成一个小任务后，核对差异，更新对应 Issue，再提交明确审核过的路径：
+
+```powershell
+.\tools\sync_gitea.ps1 -Message "修复说明，refs #对应编号" -Paths @(
+    "src/实际修改的文件.cs",
+    "tests/对应测试",
+    "docs/current/PROJECT_STATUS.md"
+)
+```
+
+这里没有后台自动上传器。只有同步命令成功且远端提交号核对一致，才能记录为
+“已同步”。NAS 不可用时明确记录待推送提交，不得声称已上传。
+
+旧根目录进度文件已改成导航入口，`GOAL.md` 保留门禁依赖的 83 项历史清单；原始内容在
+[完整归档及哈希清单](docs/history/root-status/archive-manifest.json) 中保留。

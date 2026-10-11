@@ -1,0 +1,640 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte DeathFlagsStreamedBoss = 0x02;
+
+        private sealed class BossChildView
+        {
+            public string path;
+            public uint key;
+            public tk2dBaseSprite source;
+            public tk2dSprite sprite;
+            public tk2dSprite[] outlines;
+            public tk2dSprite outlineOwner;
+            public tk2dBaseSprite[] replicaOutlineChildren;
+            public Material material;
+        }
+
+        private sealed class BossChildren
+        {
+            public AIActor actor;
+            public byte[] packet;
+            public readonly Dictionary<uint, BossChildView> parts = new Dictionary<uint, BossChildView>();
+            public readonly Dictionary<uint, tk2dSpriteCollectionData> collections =
+                new Dictionary<uint, tk2dSpriteCollectionData>();
+            public readonly Dictionary<uint, Texture> crackTextures = new Dictionary<uint, Texture>();
+            public bool valid = true;
+        }
+
+        private sealed class BossChildrenFrame
+        {
+            public byte[] packet;
+            public uint sequence;
+            public float receivedAt;
+            public readonly BossChildrenWire.Assembler assembler = new BossChildrenWire.Assembler();
+        }
+
+        private sealed class BossChildrenRetirement
+        {
+            public AIActor actor;
+            public BossPresentationLifetime lifetime;
+            public int token;
+            public IntVector2 room;
+            public bool viewEnded;
+        }
+
+        private readonly Dictionary<int, BossChildren> bossChildren = new Dictionary<int, BossChildren>();
+        private readonly Dictionary<int, BossChildrenFrame> bossChildrenFrames = new Dictionary<int, BossChildrenFrame>();
+        private readonly Dictionary<int, BossChildrenRetirement> bossChildrenRetirements =
+            new Dictionary<int, BossChildrenRetirement>();
+        private readonly List<int> bossChildrenExpired = new List<int>();
+        private uint bossChildrenSequence;
+        private int bossChildrenRejectedLogs;
+
+        private static bool HasMirroredBossChildren(AIActor actor)
+        {
+            return actor != null && (actor.GetComponent<BulletKingIntroDoer>() != null
+                || actor.EnemyGuid == "5729c8b5ffa7415bb3d01205663a33ef"
+                || actor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833"
+                || actor.EnemyGuid == "566ecca5f3b04945ac6ce1f26dedbf4f"
+                || actor.EnemyGuid == "5e0af7f7d9de4755a68d2fd3bbc15df4"
+                || actor.GetComponent<BossDoorMimicIntroDoer>() != null
+                || actor.GetComponent<DraGunIntroDoer>() != null
+                || actor.GetComponent<HighPriestIntroDoer>() != null
+                || actor.GetComponent<TankTreaderController>() != null
+                || actor.GetComponent<BossStatueController>() != null);
+        }
+
+        private static bool HasStreamedBossDeath(AIActor actor)
+        {
+            return actor != null && actor.GetComponent<DraGunDeathController>() != null
+                && actor.GetComponent<DragunCracktonMap>() != null;
+        }
+
+        private bool TryRetainStreamedBossTerminal(int id, AIActor actor, byte flags)
+        {
+            if ((flags & DeathFlagsStreamedBoss) == 0 || !RetainBossChildrenForDeath(id, actor, true)) return false;
+            BeginBossDeathView(id, actor);
+            return true;
+        }
+
+        private bool RetainBossChildrenForDeath(int id, AIActor actor, bool replica)
+        {
+            if (!HasStreamedBossDeath(actor)) return false;
+            if (bossChildrenRetirements.ContainsKey(id)) return true;
+            if (bossChildrenRetirements.Count >= 32 || !GetBossChildren(id, actor).valid) return false;
+            int token = replica ? actor.gameObject.GetInstanceID() : 0;
+            if (replica)
+            {
+                if (!retiringVisuals.Begin(token, Time.unscaledTime)) return false;
+                foreach (SpeculativeRigidbody body in actor.GetComponentsInChildren<SpeculativeRigidbody>(true))
+                {
+                    body.Velocity = Vector2.zero;
+                    body.CollideWithOthers = false;
+                    body.CollideWithTileMap = false;
+                    body.enabled = false;
+                }
+            }
+            BossChildrenRetirement retirement = new BossChildrenRetirement { actor = actor, token = token,
+                room = actor.ParentRoom != null ? actor.ParentRoom.area.basePosition : new IntVector2(),
+                lifetime = new BossPresentationLifetime(replica, Time.unscaledTime) };
+            bossChildrenRetirements.Add(id, retirement);
+            BossChildrenFrame frame;
+            // The unreliable end frame can overtake the reliable gameplay terminal.
+            if (replica && bossChildrenFrames.TryGetValue(id, out frame)
+                && frame.packet != null && frame.packet[6] == 0)
+                retirement.lifetime.AcceptFrame(Time.unscaledTime, false);
+            LogBoth("boss children death retained id=" + id + " replica=" + replica);
+            return true;
+        }
+
+        private bool TryGetBossChildrenActor(int id, out AIActor actor)
+        {
+            actor = null;
+            BossChildrenRetirement retirement;
+            if (bossChildrenRetirements.TryGetValue(id, out retirement))
+            {
+                if (!retirement.lifetime.Finished(Time.unscaledTime)) actor = retirement.actor;
+                return actor != null;
+            }
+            EnemyState state;
+            if (!IsEnemyTombstoned(id) && enemyStates.TryGetValue(id, out state)) actor = state.actor;
+            return actor != null;
+        }
+
+        private static string BossChildPath(Transform child, Transform root)
+        {
+            string path = "";
+            while (child != null && child != root)
+            {
+                int ordinal = 0;
+                if (child.parent != null)
+                    for (int i = 0; i < child.GetSiblingIndex(); i++)
+                        if (child.parent.GetChild(i).name == child.name) ordinal++;
+                path = child.name + "[" + ordinal + "]/" + path;
+                child = child.parent;
+            }
+            return path;
+        }
+
+        // The High Priest carries an authored amulet child that runs its own animator
+        // ("vfx_amulet_*") independently of the root body, exactly like the head. Native
+        // exposes head as a serialized field but the amulet only as an authored child, so
+        // resolve it by identity (direct child named "amulet" on the boss collection) and
+        // never guess. Host capture (real-play-20261007-161135-942) shows it live
+        // (uncloak/idle/attack frames) while the replica is frozen on one frame.
+        private static tk2dBaseSprite FindHighPriestAmulet(AIActor actor)
+        {
+            if (actor == null || actor.GetComponent<HighPriestIntroDoer>() == null) return null;
+            tk2dBaseSprite result = null;
+            foreach (tk2dBaseSprite source in actor.GetComponentsInChildren<tk2dBaseSprite>(true))
+            {
+                if (source == null || source == actor.sprite || source.IsOutlineSprite
+                    || source.transform.parent != actor.transform || source.transform.name != "amulet"
+                    || source.Collection == null || source.Collection.name != "Boss_High_Priest_Collection") continue;
+                if (result != null && result != source) return null;
+                result = source;
+            }
+            return result;
+        }
+
+        private static List<tk2dBaseSprite> BossChildSources(AIActor actor)
+        {
+            if (actor.EnemyGuid == "5e0af7f7d9de4755a68d2fd3bbc15df4")
+            {
+                // Only the two authored eyes. Transient eye effects and smoke have
+                // independent lifetimes and must not enter this cached child map.
+                tk2dBaseSprite left = null, right = null;
+                foreach (tk2dBaseSprite eye in actor.GetComponentsInChildren<tk2dBaseSprite>(true))
+                {
+                    if (eye == null || eye == actor.sprite || eye.IsOutlineSprite
+                        || eye.transform.parent != actor.transform || eye.Collection == null
+                        || eye.Collection.name != "Boss_Giant_Powderskull_Collection") continue;
+                    if (eye.transform.name == "left eye")
+                    {
+                        if (left != null && left != eye) return new List<tk2dBaseSprite>();
+                        left = eye;
+                    }
+                    else if (eye.transform.name == "right eye")
+                    {
+                        if (right != null && right != eye) return new List<tk2dBaseSprite>();
+                        right = eye;
+                    }
+                }
+                return left != null && right != null
+                    ? new List<tk2dBaseSprite> { left, right } : new List<tk2dBaseSprite>();
+            }
+            if (actor.EnemyGuid == "566ecca5f3b04945ac6ce1f26dedbf4f")
+            {
+                tk2dBaseSprite ring = FindMineFlayerCountdown(actor);
+                return ring == null ? new List<tk2dBaseSprite>() : new List<tk2dBaseSprite> { ring };
+            }
+            HighPriestIntroDoer priest = actor.GetComponent<HighPriestIntroDoer>();
+            if (priest != null)
+            {
+                // The authored head runs separately from the root body animator, and the
+                // authored amulet runs a third animator. Mirror both by identity; shadow,
+                // outline and any other descendant stay on their existing paths.
+                List<tk2dBaseSprite> priestSources = new List<tk2dBaseSprite>();
+                if (priest.head != null && priest.head.sprite != null) priestSources.Add(priest.head.sprite);
+                tk2dBaseSprite amulet = FindHighPriestAmulet(actor);
+                if (amulet != null && !priestSources.Contains(amulet)) priestSources.Add(amulet);
+                return priestSources;
+            }
+            if (actor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
+            {
+                // Only the authored underwater image. Ordinary shadow, guns and
+                // arbitrary descendants remain on their existing presentation paths.
+                tk2dBaseSprite crawl = FindMeduziCrawl(actor);
+                return crawl == null ? new List<tk2dBaseSprite>() : new List<tk2dBaseSprite> { crawl };
+            }
+            List<tk2dBaseSprite> sources = new List<tk2dBaseSprite>(
+                actor.GetComponentsInChildren<tk2dBaseSprite>(true));
+            BossStatueController statue = actor.GetComponent<BossStatueController>();
+            if (statue != null)
+            {
+                // Native intro eye objects are dynamic retained pool instances, now
+                // owned by 0xB6. Exclude exact instances even if this map is first built
+                // mid-intro; otherwise host-only children break identity/count parity.
+                BossStatuesIntroDoer intro = statue.GetComponentInParent<BossStatuesIntroDoer>();
+                if (intro != null && intro.eyeVfx != null)
+                {
+                    HashSet<tk2dBaseSprite> eyes = new HashSet<tk2dBaseSprite>();
+                    intro.eyeVfx.ForEach(delegate(GameObject go) {
+                        if (go != null) foreach (tk2dBaseSprite eye in go.GetComponentsInChildren<tk2dBaseSprite>(true)) eyes.Add(eye);
+                    });
+                    sources.RemoveAll(delegate(tk2dBaseSprite source) { return eyes.Contains(source); });
+                }
+                // Native Start reparents these two exact serialized references to SpawnManager.VFX.
+                // Mirror Start is disabled. Follow identity, not either endpoint's current hierarchy.
+                tk2dSpriteAnimator[] effects = { statue.landVfx, statue.attackVfx };
+                foreach (tk2dSpriteAnimator effect in effects)
+                    if (effect != null && effect.sprite != null && !sources.Contains(effect.sprite))
+                        sources.Add(effect.sprite);
+            }
+            return sources;
+        }
+
+        private static string BossChildSourcePath(tk2dBaseSprite source, AIActor actor)
+        {
+            if (actor.EnemyGuid == "5e0af7f7d9de4755a68d2fd3bbc15df4"
+                && source.transform.parent == actor.transform && source.Collection != null
+                && source.Collection.name == "Boss_Giant_Powderskull_Collection")
+            {
+                if (source.transform.name == "left eye") return "$etgm-cannonbalrog/left-eye/";
+                if (source.transform.name == "right eye") return "$etgm-cannonbalrog/right-eye/";
+            }
+            if (actor.EnemyGuid == "566ecca5f3b04945ac6ce1f26dedbf4f" && source == FindMineFlayerCountdown(actor))
+                return "$etgm-mine-flayer/countdown/";
+            HighPriestIntroDoer priest = actor.GetComponent<HighPriestIntroDoer>();
+            if (priest != null)
+            {
+                if (priest.head != null && source == priest.head.sprite) return "$etgm-high-priest/head/";
+                if (source == FindHighPriestAmulet(actor)) return "$etgm-high-priest/amulet/";
+            }
+            if (actor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833" && source == FindMeduziCrawl(actor))
+                return "$etgm-meduzi/crawl/";
+            BossStatueController statue = actor.GetComponent<BossStatueController>();
+            if (statue != null)
+            {
+                if (statue.landVfx != null && source == statue.landVfx.sprite) return "$etgm-statue/land-vfx/";
+                if (statue.attackVfx != null && source == statue.attackVfx.sprite) return "$etgm-statue/attack-vfx/";
+            }
+            return BossChildPath(source.transform, actor.transform);
+        }
+
+        private static void AddBossChildCollection(BossChildren children, tk2dSpriteCollectionData collection)
+        {
+            if (collection == null) return;
+            uint key = BossChildrenWire.Key(collection.name);
+            tk2dSpriteCollectionData prior;
+            if (children.collections.TryGetValue(key, out prior) && prior.name != collection.name)
+                children.valid = false;
+            else children.collections[key] = collection;
+        }
+
+        private BossChildren GetBossChildren(int id, AIActor actor)
+        {
+            BossChildren children;
+            if (bossChildren.TryGetValue(id, out children) && children.actor == actor) return children;
+            DropBossChildren(id, false);
+            children = new BossChildren { actor = actor };
+            bossChildren[id] = children;
+            DragunCracktonMap crackMap = actor.GetComponent<DragunCracktonMap>();
+            if (crackMap != null && crackMap.crackSprites != null)
+                foreach (Texture texture in crackMap.crackSprites) AddBossCrackTexture(children, texture);
+            foreach (tk2dBaseSprite source in BossChildSources(actor))
+            {
+                // Dragun's body uses the same crack material as its transition/death dummies.
+                if (source == null || (source == actor.sprite && crackMap == null) || source.IsOutlineSprite
+                    || source.Collection == null || source.renderer == null
+                    || (actor.ShadowObject != null && source.gameObject == actor.ShadowObject)) continue;
+                string path = BossChildSourcePath(source, actor);
+                // A component ordinal disambiguates multiple sprites on one transform.
+                tk2dBaseSprite[] siblings = source.GetComponents<tk2dBaseSprite>();
+                int ordinal = Array.IndexOf(siblings, source);
+                uint key = BossChildrenWire.Key(path + "#" + ordinal);
+                if (children.parts.ContainsKey(key)) { children.valid = false; continue; }
+                children.parts.Add(key, new BossChildView { path = path, key = key, source = source,
+                    outlines = SpriteOutlineManager.GetOutlineSprites(source) });
+                AddBossChildCollection(children, source.Collection);
+                Material material = source.renderer.sharedMaterial;
+                if (material != null && material.HasProperty("_CracksTex"))
+                    AddBossCrackTexture(children, material.GetTexture("_CracksTex"));
+                tk2dSpriteAnimator animator = source.GetComponent<tk2dSpriteAnimator>();
+                if (animator != null && animator.Library != null && animator.Library.clips != null)
+                    foreach (tk2dSpriteAnimationClip clip in animator.Library.clips)
+                        if (clip != null && clip.frames != null)
+                            foreach (tk2dSpriteAnimationFrame frame in clip.frames)
+                                if (frame != null) AddBossChildCollection(children, frame.spriteCollection);
+            }
+            if (children.parts.Count > BossChildrenWire.MaxParts) children.valid = false;
+            LogBoth("boss children mapped id=" + id + " guid=" + actor.EnemyGuid
+                + " count=" + children.parts.Count + " valid=" + children.valid);
+            return children;
+        }
+
+        private static void AddBossCrackTexture(BossChildren children, Texture texture)
+        {
+            if (texture == null) return;
+            uint key = BossChildrenWire.Key(texture.name);
+            Texture previous;
+            if (key == 0 || (children.crackTextures.TryGetValue(key, out previous) && previous != texture))
+                children.valid = false;
+            else children.crackTextures[key] = texture;
+        }
+
+        private static void WriteBossChildMaterial(tk2dBaseSprite sprite, byte[] packet, int at)
+        {
+            Material material = sprite.renderer.sharedMaterial;
+            if (material == null || !material.HasProperty("_CharAmount") || !material.HasProperty("_CrackAmount")
+                || !material.HasProperty("_CracksTex") || !material.HasProperty("_CrackBaseColor")) return;
+            packet[at + 11] = BossChildrenWire.CrackMaterial;
+            Texture texture = material.GetTexture("_CracksTex");
+            uint textureKey = texture != null ? BossChildrenWire.Key(texture.name) : 0u;
+            Array.Copy(BitConverter.GetBytes(textureKey), 0, packet, at + 44, 4);
+            Array.Copy(BitConverter.GetBytes(material.GetFloat("_CharAmount")), 0, packet, at + 48, 4);
+            Array.Copy(BitConverter.GetBytes(material.GetFloat("_CrackAmount")), 0, packet, at + 52, 4);
+            Color color = material.GetColor("_CrackBaseColor");
+            float[] values = { color.r, color.g, color.b, color.a };
+            for (int n = 0; n < values.Length; n++)
+                Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 56 + n * 4, 4);
+        }
+
+        private static bool ResolveBossChildMaterial(BossChildren children, BossChildView part,
+            byte[] packet, int at, out Texture texture)
+        {
+            texture = null;
+            if ((packet[at + 11] & BossChildrenWire.CrackMaterial) == 0) return true;
+            Material material = part.source != null && part.source.renderer != null
+                ? part.source.renderer.sharedMaterial : null;
+            if (material == null || !material.HasProperty("_CharAmount") || !material.HasProperty("_CrackAmount")
+                || !material.HasProperty("_CracksTex") || !material.HasProperty("_CrackBaseColor")) return false;
+            uint key = BitConverter.ToUInt32(packet, at + 44);
+            return key == 0 || children.crackTextures.TryGetValue(key, out texture);
+        }
+
+        private static void ApplyBossChildMaterial(BossChildView part, Texture texture, byte[] packet, int at)
+        {
+            if ((packet[at + 11] & BossChildrenWire.CrackMaterial) == 0) return;
+            if (part.material == null)
+            {
+                // Own the material: neither a prefab nor another replica may inherit these values.
+                part.material = new Material(part.source.renderer.sharedMaterial);
+                part.sprite.usesOverrideMaterial = true;
+                part.sprite.renderer.sharedMaterial = part.material;
+                part.sprite.GenerateUV2 = true;
+                part.sprite.ForceBuild();
+            }
+            part.material.SetTexture("_CracksTex", texture);
+            part.material.SetFloat("_CharAmount", BitConverter.ToSingle(packet, at + 48));
+            part.material.SetFloat("_CrackAmount", BitConverter.ToSingle(packet, at + 52));
+            part.material.SetColor("_CrackBaseColor", new Color(BitConverter.ToSingle(packet, at + 56),
+                BitConverter.ToSingle(packet, at + 60), BitConverter.ToSingle(packet, at + 64),
+                BitConverter.ToSingle(packet, at + 68)));
+        }
+
+        private void BroadcastBossChildren()
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+            {
+                AIActor actor = entry.Value.actor;
+                if (!HasMirroredBossChildren(actor) || bossChildrenRetirements.ContainsKey(entry.Key)) continue;
+                BroadcastBossChildrenFrame(entry.Key, actor, false);
+            }
+            foreach (KeyValuePair<int, BossChildrenRetirement> entry in bossChildrenRetirements)
+            {
+                entry.Value.lifetime.ObserveSource(Time.unscaledTime, entry.Value.actor != null);
+                if (!entry.Value.lifetime.Finished(Time.unscaledTime))
+                {
+                    BroadcastBossChildrenFrame(entry.Key, entry.Value.actor, entry.Value.lifetime.Ended);
+                    BroadcastBossDeathView(entry.Key, entry.Value);
+                }
+            }
+            PruneBossChildren();
+        }
+
+        private void BroadcastBossChildrenFrame(int id, AIActor actor, bool ended)
+        {
+                BossChildren children;
+                if (ended)
+                {
+                    if (!bossChildren.TryGetValue(id, out children)) return;
+                }
+                else children = GetBossChildren(id, actor);
+                if (!children.valid) return;
+                int count = ended ? 0 : children.parts.Count;
+                byte[] packet = new byte[BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize];
+                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                packet[4] = BossChildrenWire.MsgBossChildren; packet[6] = (byte)count; packet[7] = ProtocolRevision;
+                if (++bossChildrenSequence == 0) bossChildrenSequence++;
+                Array.Copy(BitConverter.GetBytes(bossChildrenSequence), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
+                int at = BossChildrenWire.HeaderSize;
+                if (!ended)
+                foreach (BossChildView part in children.parts.Values)
+                {
+                    Array.Copy(BitConverter.GetBytes(part.key), 0, packet, at, 4);
+                    tk2dBaseSprite sprite = part.source;
+                    if (sprite != null && sprite.Collection != null && sprite.renderer != null)
+                    {
+                        Array.Copy(BitConverter.GetBytes(BossChildrenWire.Key(sprite.Collection.name)), 0, packet, at + 4, 4);
+                        Array.Copy(BitConverter.GetBytes((ushort)sprite.spriteId), 0, packet, at + 8, 2);
+                        packet[at + 10] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
+                            | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
+                        Vector3 offset = sprite.transform.position - actor.transform.position;
+                        Vector3 scale = sprite.transform.lossyScale;
+                        float[] values = { offset.x, offset.y, offset.z, sprite.transform.eulerAngles.z,
+                            scale.x, scale.y, sprite.HeightOffGround };
+                        for (int n = 0; n < values.Length; n++)
+                            Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 12 + n * 4, 4);
+                        Color32 color = sprite.color;
+                        packet[at + 40] = color.r; packet[at + 41] = color.g;
+                        packet[at + 42] = color.b; packet[at + 43] = color.a;
+                        WriteBossChildMaterial(sprite, packet, at);
+                    }
+                    at += BossChildrenWire.RecordSize;
+                }
+                byte[][] chunks = BossChildrenWire.Split(packet);
+                bool valid = true;
+                foreach (byte[] chunk in chunks)
+                    if (!BossChildrenWire.Valid(chunk, ProtocolRevision)) valid = false;
+                if (valid)
+                {
+                    children.packet = packet;
+                    foreach (byte[] chunk in chunks) BroadcastWorldPacket(chunk);
+                }
+        }
+
+        private void HandleBossChildren(byte[] packet)
+        {
+            if (!IsClient || !BossChildrenWire.Valid(packet, ProtocolRevision)) return;
+            int id = BitConverter.ToUInt16(packet, 12);
+            BossChildrenRetirement retirement;
+            bool retiring = bossChildrenRetirements.TryGetValue(id, out retirement);
+            if (retiring && retirement.lifetime.Finished(Time.unscaledTime)) return;
+            if (IsEnemyTombstoned(id) && !retiring) return;
+            BossChildrenFrame frame;
+            if (!bossChildrenFrames.TryGetValue(id, out frame))
+            {
+                if (bossChildrenFrames.Count >= 32) return;
+                bossChildrenFrames[id] = frame = new BossChildrenFrame();
+            }
+            byte[] complete = frame.assembler.Accept(packet, ProtocolRevision);
+            if (complete == null)
+            {
+                if (frame.packet == null && frame.receivedAt == 0f) frame.receivedAt = Time.unscaledTime;
+                return;
+            }
+            if (retiring && !retirement.lifetime.AcceptFrame(Time.unscaledTime, complete[6] != 0)) return;
+            frame.packet = complete; frame.sequence = BitConverter.ToUInt32(complete, 8);
+            frame.receivedAt = Time.unscaledTime;
+        }
+
+        private static void SetBossChildOutlineVisibility(BossChildView part, bool shown)
+        {
+            // Only this view creates these children; rebuild the cache on view replacement.
+            if (part.outlineOwner != part.sprite)
+            {
+                part.replicaOutlineChildren = part.sprite.GetComponentsInChildren<tk2dBaseSprite>(true);
+                part.outlineOwner = part.sprite;
+            }
+            foreach (tk2dBaseSprite child in part.replicaOutlineChildren)
+                if (child != null && child.IsOutlineSprite) child.renderer.enabled = shown;
+        }
+
+        private void TickBossChildren()
+        {
+            if (!IsClient) return;
+            foreach (KeyValuePair<int, BossChildrenFrame> entry in bossChildrenFrames)
+            {
+                AIActor actor;
+                if (entry.Value.packet == null || !TryGetBossChildrenActor(entry.Key, out actor)
+                    || !HasMirroredBossChildren(actor)) continue;
+                BossChildren children = GetBossChildren(entry.Key, actor);
+                byte[] packet = entry.Value.packet;
+                if (!children.valid) continue;
+                bool valid = packet[6] == children.parts.Count;
+                // Resolve the entire pose before changing renderers: no partial frames on a bad map.
+                for (int i = 0; valid && i < packet[6]; i++)
+                {
+                    int at = BossChildrenWire.HeaderSize + i * BossChildrenWire.RecordSize;
+                    tk2dSpriteCollectionData collection;
+                    valid = children.parts.ContainsKey(BitConverter.ToUInt32(packet, at));
+                    if ((packet[at + 10] & 1) != 0)
+                        valid = valid && children.collections.TryGetValue(BitConverter.ToUInt32(packet, at + 4), out collection)
+                            && BitConverter.ToUInt16(packet, at + 8) < collection.spriteDefinitions.Length;
+                    Texture texture;
+                    if (valid) valid = ResolveBossChildMaterial(children, children.parts[BitConverter.ToUInt32(packet, at)],
+                        packet, at, out texture);
+                }
+                if (!valid)
+                {
+                    if (bossChildrenRejectedLogs++ < 8) LogBoth("boss children rejected map id=" + entry.Key);
+                    continue;
+                }
+                for (int i = 0; i < packet[6]; i++)
+                {
+                    int at = BossChildrenWire.HeaderSize + i * BossChildrenWire.RecordSize;
+                    BossChildView part = children.parts[BitConverter.ToUInt32(packet, at)];
+                    bool shown = (packet[at + 10] & 1) != 0 && actor.gameObject.activeInHierarchy;
+                    // Flatten visibility onto pure sprites. Never activate a native dummy's parents,
+                    // run an animator, or alter a child transform used by gameplay hitboxes.
+                    if (part.source != null) part.source.renderer.enabled = false;
+                    if (part.outlines != null)
+                        foreach (tk2dSprite outline in part.outlines)
+                            if (outline != null) outline.renderer.enabled = false;
+                    if (shown && part.sprite == null && part.source != null)
+                    {
+                        part.sprite = CreateRocketSprite(part.source, "EtgmBossChild_" + entry.Key + "_" + part.key);
+                        part.sprite.ignoresTiltworldDepth = (part.path == "$etgm-meduzi/crawl/"
+                            || part.path == "$etgm-mine-flayer/countdown/"
+                            || part.path == "$etgm-cannonbalrog/left-eye/"
+                            || part.path == "$etgm-cannonbalrog/right-eye/")
+                            ? part.source.ignoresTiltworldDepth : true;
+                        if (part.outlines != null && part.outlines.Length > 0 && part.outlines[0] != null)
+                            SpriteOutlineManager.AddOutlineToSprite(part.sprite, part.outlines[0].color,
+                                part.outlines[0].transform.localPosition.z);
+                    }
+                    tk2dSprite sprite = part.sprite;
+                    if (sprite == null) continue;
+                    sprite.renderer.enabled = shown;
+                    SetBossChildOutlineVisibility(part, shown);
+                    if (!shown) continue;
+                    Texture crackTexture;
+                    ResolveBossChildMaterial(children, part, packet, at, out crackTexture);
+                    ApplyBossChildMaterial(part, crackTexture, packet, at);
+                    sprite.SetSprite(children.collections[BitConverter.ToUInt32(packet, at + 4)],
+                        BitConverter.ToUInt16(packet, at + 8));
+                    ApplyMeduziCrawlMaterial(part);
+                    Vector3 position = actor.transform.position + new Vector3(
+                        BitConverter.ToSingle(packet, at + 12), BitConverter.ToSingle(packet, at + 16),
+                        BitConverter.ToSingle(packet, at + 20));
+                    sprite.transform.position = position;
+                    sprite.transform.rotation = Quaternion.Euler(0f, 0f, BitConverter.ToSingle(packet, at + 24));
+                    sprite.transform.localScale = new Vector3(BitConverter.ToSingle(packet, at + 28),
+                        BitConverter.ToSingle(packet, at + 32), 1f);
+                    sprite.HeightOffGround = BitConverter.ToSingle(packet, at + 36);
+                    sprite.FlipX = (packet[at + 10] & 2) != 0;
+                    sprite.FlipY = (packet[at + 10] & 4) != 0;
+                    sprite.IsPerpendicular = (packet[at + 10] & 8) != 0;
+                    sprite.color = new Color32(packet[at + 40], packet[at + 41], packet[at + 42], packet[at + 43]);
+                    // The source can be attached to a perpendicular parent. Recalculating depth as
+                    // a standalone sprite puts the king behind his throne. Keep its sampled Z and
+                    // propagate that exact depth to the outline using tk2d's attachment path.
+                    sprite.UpdateZDepthAttached(position.z + sprite.HeightOffGround,
+                        position.y, sprite.IsPerpendicular);
+                }
+                children.packet = packet;
+            }
+            PruneBossChildren();
+        }
+
+        private void PruneBossChildren()
+        {
+            bossChildrenExpired.Clear();
+            foreach (KeyValuePair<int, BossChildrenRetirement> entry in bossChildrenRetirements)
+            {
+                entry.Value.lifetime.ObserveSource(Time.unscaledTime, entry.Value.actor != null);
+                if (entry.Value.lifetime.Finished(Time.unscaledTime)) bossChildrenExpired.Add(entry.Key);
+            }
+            foreach (int id in bossChildrenExpired) DropBossChildren(id, true);
+            bossChildrenExpired.Clear();
+            foreach (KeyValuePair<int, BossChildren> entry in bossChildren)
+            {
+                if (bossChildrenRetirements.ContainsKey(entry.Key)) continue;
+                AIActor actor;
+                if (!TryGetBossChildrenActor(entry.Key, out actor) || actor != entry.Value.actor)
+                    bossChildrenExpired.Add(entry.Key);
+            }
+            foreach (int id in bossChildrenExpired) DropBossChildren(id, true);
+            bossChildrenExpired.Clear();
+            foreach (KeyValuePair<int, BossChildrenFrame> entry in bossChildrenFrames)
+            {
+                if (bossChildrenRetirements.ContainsKey(entry.Key)) continue;
+                if (IsEnemyTombstoned(entry.Key) || (!enemyStates.ContainsKey(entry.Key)
+                    && Time.unscaledTime - entry.Value.receivedAt > 10f)) bossChildrenExpired.Add(entry.Key);
+            }
+            foreach (int id in bossChildrenExpired) DropBossChildren(id, true);
+        }
+
+        private void DropBossChildren(int id, bool dropFrame)
+        {
+            BossChildrenRetirement retirement;
+            if (bossChildrenRetirements.TryGetValue(id, out retirement))
+            {
+                bossChildrenRetirements.Remove(id);
+                if (retirement.lifetime.IsReplica)
+                {
+                    if (retirement.actor != null) UnityEngine.Object.Destroy(retirement.actor.gameObject);
+                    retiringVisuals.Dispose(retirement.token, retirement.lifetime.Ended
+                        ? RetiringVisualReason.ClipDone : RetiringVisualReason.Timeout, Time.unscaledTime);
+                }
+                LogBoth("boss children death released id=" + id + " ended=" + retirement.lifetime.Ended);
+            }
+            BossChildren children;
+            if (bossChildren.TryGetValue(id, out children))
+                foreach (BossChildView part in children.parts.Values)
+                {
+                    if (part.sprite != null) UnityEngine.Object.Destroy(part.sprite.gameObject);
+                    if (part.material != null) UnityEngine.Object.Destroy(part.material);
+                }
+            bossChildren.Remove(id);
+            if (dropFrame) bossChildrenFrames.Remove(id);
+        }
+
+        private void ClearBossChildren()
+        {
+            foreach (int id in new List<int>(bossChildren.Keys)) DropBossChildren(id, true);
+            foreach (int id in new List<int>(bossChildrenRetirements.Keys)) DropBossChildren(id, true);
+            bossChildrenFrames.Clear();
+            bossChildrenSequence = 0;
+        }
+    }
+}

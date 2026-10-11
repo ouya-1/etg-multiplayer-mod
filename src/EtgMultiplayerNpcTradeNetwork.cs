@@ -1,0 +1,357 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgNpcTradeRequest = 0xB3;
+        private const byte MsgNpcTradeReply = 0xB4;
+        private readonly NpcTradeInbox npcTradeInbox = new NpcTradeInbox();
+        private sealed class NpcTradeNativeNotReadyException : Exception
+        {
+            public NpcTradeNativeNotReadyException() : base("NPC native service or pose is not yet ready.") { }
+        }
+
+        private sealed class NpcTradeOutbound
+        {
+            public PeerHandle destination;
+            public Guid operation, payment;
+            public byte type;
+            public NpcTradeCommand command;
+            public List<byte[]> packets;
+            public int index, bytes;
+        }
+        private readonly List<NpcTradeOutbound> npcTradeOutgoing = new List<NpcTradeOutbound>();
+        private readonly Dictionary<string, float> npcTradeNextSend = new Dictionary<string, float>();
+
+        private bool QueueNpcTradeMessage(NpcTrade trade, NpcTradeCommand command, Guid payment, PeerHandle destination, byte type)
+        {
+            int buffered = 0;
+            foreach (NpcTradeOutbound pending in npcTradeOutgoing)
+            {
+                buffered += pending.bytes;
+                if (pending.destination.Equals(destination) && pending.type == type && pending.operation == trade.id
+                    && pending.command == command && pending.payment == payment) return false;
+            }
+            if (npcTradeOutgoing.Count >= 64) return false;
+            byte[] payload = NpcTradeWire.Payload(trade, payment);
+            if (buffered + payload.Length > 2 * NpcTradeCodec.MaxBytes) return false;
+            npcTradeOutgoing.Add(new NpcTradeOutbound { destination = destination, type = type, operation = trade.id,
+                payment = payment, command = command, packets = NpcTradeWire.Encode(type, command, payload), bytes = payload.Length });
+            return true;
+        }
+
+        private bool QueueNpcTradeRequest(NpcTrade trade, NpcTradeCommand command, Guid payment)
+        {
+            if (!IsClient) return false;
+            string key = trade.id.ToString("N") + ":" + (byte)command + ":" + payment.ToString("N");
+            float next;
+            if (npcTradeNextSend.TryGetValue(key, out next) && Time.unscaledTime < next) return false;
+            if (!QueueNpcTradeMessage(trade, command, payment, manualPeer, MsgNpcTradeRequest)) return false;
+            npcTradeNextSend[key] = Time.unscaledTime + 1f;
+            return true;
+        }
+
+        private void TickNpcTradeNetwork()
+        {
+            int budget = 4;
+            while (budget-- > 0 && npcTradeOutgoing.Count > 0)
+            {
+                NpcTradeOutbound next = npcTradeOutgoing[0];
+                // Every fragment is in the existing authenticated run envelope and the
+                // reliable BULK lane. It never bypasses transport policy or packet budgets.
+                SendRunPacket(next.packets[next.index], next.destination);
+                if (++next.index == next.packets.Count) npcTradeOutgoing.RemoveAt(0);
+            }
+        }
+
+        private bool NpcRemoteInReach(int slot, Vector2 target, float maximum, out Peer remote)
+        {
+            remote = null;
+            if (slot == 0)
+            {
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                return CanUseLocalNpc(player) && ((Vector2)player.CenterPosition - target).sqrMagnitude <= maximum * maximum;
+            }
+            PlayerVitals vitals;
+            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos || remote.floor != hostFloorCounter
+                || Time.unscaledTime < remote.lastPacketTime || Time.unscaledTime - remote.lastPacketTime > 1.5f
+                || !playerVitals.TryGetValue(slot, out vitals) || (vitals.flags & 1) != 0) return false;
+            return ((Vector2)remote.netPos + vitals.hitboxOffset - target).sqrMagnitude <= maximum * maximum;
+        }
+
+        private bool ValidateNpcReservationNative(NpcTrade request, NpcTradePayment ticket, int slot)
+        {
+            Component service = ResolveNpcService(request);
+            if (service == null) return false;
+            TalkDoerLite talk = service.GetComponent<TalkDoerLite>();
+            if (talk == null && service is WitchCauldronController)
+            {
+                TalkDoerLite[] candidates = service.GetComponentsInChildren<TalkDoerLite>();
+                if (candidates.Length != 1) return false;
+                talk = candidates[0];
+            }
+            if (talk == null) return false;
+            RecoveryEquipment equipment = DecodeNpcTradeEquipment(ticket.equipment);
+            Peer remote;
+            float radius = talk.GetOverrideMaxDistance();
+            if (radius < 0f) radius = 3f;
+            if (!IsFinite(radius) || radius <= 0f || !NpcRemoteInReach(slot, service.transform.position, float.MaxValue, out remote)) return false;
+            // Peer poses advertise transform position; native interaction uses the
+            // hitbox center on both ends. NpcRemoteInReach already checked this vitals entry.
+            Vector2 point = slot == 0 ? GameManager.Instance.PrimaryPlayer.CenterPosition
+                : (Vector2)remote.netPos + playerVitals[slot].hitboxOffset;
+            // Do not run GetDistanceToPoint's BestActivePlayer/IsInteractable test for a
+            // remote participant (or for the local payer already INSIDE the conversation).
+            // Those are host-local flags. The native interaction geometry is shared.
+            if (!IsFinite(point.x) || !IsFinite(point.y) || !talk.gameObject.activeSelf
+                || !(NpcServiceDistance(talk, point) <= radius)) return false;
+            if (slot != 0) return remote.remoteGunId == equipment.state.pickupId;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            return ReferenceEquals(talk.TalkingPlayer, player) && ticket.inventoryIndex < player.inventory.AllGuns.Count
+                && ReferenceEquals(player.inventory.AllGuns[ticket.inventoryIndex], player.CurrentGun)
+                && NpcTradeCodec.Same(ticket.equipment, EncodeNpcTradeEquipment(CaptureRecoveryEquipment(player.CurrentGun)));
+        }
+
+        private static float NpcServiceDistance(TalkDoerLite talk, Vector2 point)
+        {
+            if (talk.usesOverrideInteractionRegion)
+                return BraveMathCollege.DistToRectangle(point, (Vector2)talk.transform.position + talk.overrideRegionOffset * 0.0625f,
+                    talk.overrideRegionDimensions * 0.0625f);
+            if (talk.specRigidbody != null && talk.specRigidbody.PrimaryPixelCollider != null)
+                return BraveMathCollege.DistToRectangle(point, talk.specRigidbody.PrimaryPixelCollider.UnitBottomLeft,
+                    talk.specRigidbody.PrimaryPixelCollider.UnitDimensions);
+            if (talk.sprite == null) return float.PositiveInfinity;
+            Bounds bounds = talk.sprite.GetBounds(); bounds.center += talk.sprite.transform.position;
+            return BraveMathCollege.DistToRectangle(point, bounds.min, bounds.size);
+        }
+
+        private static bool SameNpcRequestPayments(NpcTrade current, NpcTrade request, bool allowOneNew)
+        {
+            if (!NpcTradeCodec.SameIdentity(current, request)) return false;
+            foreach (NpcTradePayment payment in current.payments)
+            {
+                NpcTradePayment supplied = request.Payment(payment.id);
+                if (supplied == null && !payment.authorized && payment.local == NpcTradeLocalPayment.Cancelled) continue;
+                if (supplied == null || supplied.inventoryIndex != payment.inventoryIndex
+                    || !NpcTradeCodec.Same(supplied.equipment, payment.equipment)) return false;
+            }
+            int added = 0;
+            foreach (NpcTradePayment payment in request.payments)
+                if (current.Payment(payment.id) == null
+                    && (payment.authorized || payment.local != NpcTradeLocalPayment.Cancelled)) added++;
+            return added <= (allowOneNew ? 1 : 0);
+        }
+
+        private NpcTrade ProcessNpcTradeCommand(NpcTrade request, NpcTradeCommand command, Guid payment,
+            Guid participant, int slot)
+        {
+            if (!EnsureNpcHostTransactions() || participant == Guid.Empty || request.host != participantId
+                || request.participant != participant || request.branch != CurrentBranchId()
+                || request.epoch != sessionEpoch || request.floor > hostFloorCounter) return null;
+            NpcTradeCodec.Validate(new List<NpcTrade> { request });
+            NpcTrade current = NpcTradeCodec.Find(npcTrades, request.id);
+            if (current != null && !SameNpcRequestPayments(current, request, command == NpcTradeCommand.Reserve)) return null;
+            if (command == NpcTradeCommand.Query) return current == null ? null : NpcTradeCodec.Copy(current);
+            if (command == NpcTradeCommand.Result && current != null && current.result != null)
+            {
+                // The result is already durable. A lost reply must not depend on the
+                // one-shot service still existing, the original floor, or mutable host
+                // inventory. This is a read-only replay, not permission to roll again.
+                return request.proposedResult != null && NpcTradeCodec.Same(current.result, request.proposedResult)
+                    && current.rewardX == request.rewardX && current.rewardY == request.rewardY
+                    ? NpcTradeCodec.Copy(current) : null;
+            }
+            if (npcTradeHostInventoryMismatch) return null;
+            List<NpcTrade> next = NpcTradeCodec.Copy(npcTrades);
+            NpcTrade target = NpcTradeCodec.Find(next, request.id);
+            if (command == NpcTradeCommand.Reserve)
+            {
+                NpcTradePayment ticket = request.Payment(payment);
+                if (ticket == null || ticket.stage != NpcTradePaymentStage.Reserved
+                    || ticket.local != NpcTradeLocalPayment.Waiting || request.floor != hostFloorCounter
+                    || request.result != null || request.proposedResult != null || request.claim != NpcTradeClaim.None) return null;
+                if (target != null && target.Payment(payment) != null) return NpcTradeCodec.Copy(current);
+                if (target != null && !NpcTradeCodec.CanAppendPayment(target)) return null;
+                foreach (NpcTrade other in npcTrades)
+                    if (other.id != request.id && other.service == request.service && other.floor == request.floor
+                        && other.branch == request.branch && NpcTradeCodec.HoldsService(other)) return null;
+                // Bulk authority and realtime pose packets are separate lanes. A stale pose
+                // is not a permanent refusal and must not strand a legitimate request nonce.
+                if (!ValidateNpcReservationNative(request, ticket, slot)) throw new NpcTradeNativeNotReadyException();
+                if (target == null)
+                {
+                    if (request.payments.Count != 1) return null;
+                    target = NpcTradeCodec.Copy(request); target.Payment(payment).authorized = true; next.Add(target);
+                }
+                else
+                {
+                    target.payments.Add(new NpcTradePayment { id = ticket.id, inventoryIndex = ticket.inventoryIndex,
+                        equipment = (byte[])ticket.equipment.Clone(), stage = NpcTradePaymentStage.Reserved,
+                        local = NpcTradeLocalPayment.Waiting, authorized = true });
+                }
+            }
+            else
+            {
+                NpcTradePayment cancellation = request.Payment(payment);
+                if (command == NpcTradeCommand.Payment && cancellation != null && !cancellation.authorized
+                    && cancellation.local == NpcTradeLocalPayment.Cancelled)
+                {
+                    if (target == null)
+                    {
+                        if (request.payments.Count != 1 || !HarmlessUnreservedNpcTrade(request)) return null;
+                        target = NpcTradeCodec.Copy(request); target.Payment(payment).stage = NpcTradePaymentStage.Cancelled;
+                        next.Add(target);
+                    }
+                    else if (target.Payment(payment) == null)
+                        target.payments.Add(new NpcTradePayment { id = cancellation.id,
+                            inventoryIndex = cancellation.inventoryIndex, equipment = (byte[])cancellation.equipment.Clone(),
+                            stage = NpcTradePaymentStage.Cancelled, local = NpcTradeLocalPayment.Cancelled });
+                }
+                if (target == null) return null;
+                if (command == NpcTradeCommand.Payment)
+                {
+                    NpcTradePayment supplied = request.Payment(payment);
+                    if (supplied == null) return null;
+                    NpcTradePaymentStage stage = supplied.local == NpcTradeLocalPayment.Paid ? NpcTradePaymentStage.Paid
+                        : supplied.local == NpcTradeLocalPayment.Cancelled ? NpcTradePaymentStage.Cancelled
+                        : supplied.local == NpcTradeLocalPayment.Uncertain ? NpcTradePaymentStage.Uncertain : 0;
+                    if (stage == 0) return null;
+                    if (target.result == null) NpcTradeCodec.MarkPayment(target, payment, stage);
+                    else if (target.Payment(payment) == null || target.Payment(payment).stage != stage) return null;
+                }
+                else if (command == NpcTradeCommand.Result)
+                {
+                    if (request.proposedResult == null || request.floor != hostFloorCounter || ResolveNpcService(request) == null) return null;
+                    RecoveryEquipment result = DecodeNpcTradeEquipment(request.proposedResult);
+                    if (!(PickupObjectDatabase.GetById(result.state.pickupId) is Gun)
+                        || (new Vector2(request.rewardX - request.x, request.rewardY - request.y)).sqrMagnitude > 144f) return null;
+                    int id = target.pickupId > 0 ? target.pickupId : nextPickupNetId;
+                    if (id <= 0 || id == int.MaxValue) return null;
+                    NpcTradeCodec.CommitResult(target, id, request.proposedResult, request.rewardX, request.rewardY);
+                }
+                else if (command == NpcTradeCommand.Claim)
+                {
+                    if (target.result == null || request.pickupId != target.pickupId
+                        || !NpcTradeCodec.Same(request.result, target.result)) return null;
+                    if (target.claim == NpcTradeClaim.None)
+                    {
+                        Peer remote;
+                        if (target.floor != hostFloorCounter || !NpcRemoteInReach(slot,
+                            new Vector2(target.rewardX, target.rewardY), 3f, out remote)) return null;
+                    }
+                    NpcTradeCodec.CommitClaim(target, participant);
+                }
+                else if (command == NpcTradeCommand.Ack)
+                {
+                    if (request.localClaim != NpcTradeLocalClaim.Applied || request.pickupId != target.pickupId
+                        || !NpcTradeCodec.Same(request.result, target.result)) return null;
+                    NpcTradeCodec.Acknowledge(target, participant);
+                }
+                else return null;
+            }
+            NpcTradeCodec.Validate(next); // Capacity refusal is known before any host journal write.
+            if (!CommitNpcHostTransactions(next)) return null;
+            if (target.pickupId > 0) nextPickupNetId = Math.Max(nextPickupNetId, checked(target.pickupId + 1));
+            return NpcTradeCodec.Copy(NpcTradeCodec.Find(npcTrades, target.id));
+        }
+
+        private void HandleNpcTradeRequest(byte[] packet, PeerHandle source)
+        {
+            Peer connection;
+            if (!hosting || IsClient || !sessionStarted || !peers.TryGetValue(source, out connection)
+                || connection.assignedSlot <= 0 || connection.participantId == Guid.Empty
+                || currentEnvelopeBinding == 0 || currentEnvelopeBinding != connection.originBinding
+                || connection.recoveryRequired || !recoveryReadiness.GameplayAllowed) return;
+            NpcTrade request = null;
+            Guid payment = Guid.Empty;
+            NpcTradeCommand command = 0;
+            try
+            {
+                byte[] payload = npcTradeInbox.Accept(connection.participantId, currentEnvelopeBinding, packet,
+                    Time.unscaledTime, out command);
+                if (payload == null) return;
+                request = NpcTradeWire.ReadPayload(payload, out payment);
+                NpcTrade reply = ProcessNpcTradeCommand(request, command, payment, connection.participantId, connection.assignedSlot);
+                // A denial never says that an unknown native debit was refunded.
+                QueueNpcTradeMessage(reply ?? request, reply == null ? NpcTradeCommand.Rejected : command,
+                    payment, source, MsgNpcTradeReply);
+            }
+            catch (Exception error)
+            {
+                bool deferred = error is NpcTradeNativeNotReadyException;
+                if (!deferred) ReportNpcInteractionError(error);
+                // Malformed undecodable data has no trustworthy reply identity. Well-formed
+                // commands which fail a state/capacity precondition get an explicit response.
+                if (request != null)
+                {
+                    bool capacity = error is System.IO.InvalidDataException
+                        && (error.Message == "NPC trade: journal capacity" || error.Message == "NPC trade: payment capacity"
+                            || error.Message == "NPC trade: trade capacity");
+                    QueueNpcTradeMessage(request, deferred ? NpcTradeCommand.Deferred
+                        : capacity ? NpcTradeCommand.CapacityRefused : NpcTradeCommand.Rejected,
+                        payment, source, MsgNpcTradeReply);
+                }
+            }
+        }
+
+        private void HandleNpcTradeReply(byte[] packet)
+        {
+            if (!IsClient || !sessionStarted) return;
+            try
+            {
+                NpcTradeCommand command;
+                Guid host = ParticipantForSlot(0);
+                byte[] payload = npcTradeInbox.Accept(host, currentEnvelopeBinding, packet, Time.unscaledTime, out command);
+                if (payload == null) return;
+                Guid payment; NpcTrade reply = NpcTradeWire.ReadPayload(payload, out payment);
+                if (reply.host != host || reply.participant != participantId || reply.branch != NpcAuthorityBranch()
+                    || reply.epoch != sessionEpoch || reply.floor > myFloor) return;
+                NpcTrade local = NpcTradeCodec.Find(npcTrades, reply.id);
+                if (local == null || !NpcTradeCodec.SameIdentity(local, reply)
+                    || (payment != Guid.Empty && (local.Payment(payment) == null
+                        || (reply.Payment(payment) == null && (command != NpcTradeCommand.Query || local.Payment(payment).authorized))))) return;
+                // No grant/cancel decision was committed. Keep the same waiting nonce and
+                // action; its original context/deadline still controls the eventual resume.
+                if (command == NpcTradeCommand.Deferred) return;
+                if (command == NpcTradeCommand.Rejected || command == NpcTradeCommand.CapacityRefused)
+                {
+                    foreach (NpcTradeAction pending in npcTradeActions.Values)
+                        if (pending.operation == reply.id && pending.payment == payment && !pending.nativeDebitEntered)
+                            CancelNpcTradeAction(pending);
+                    NpcTradePayment refused = local.Payment(payment);
+                    if (command == NpcTradeCommand.CapacityRefused && refused != null && !refused.authorized
+                        && refused.local == NpcTradeLocalPayment.Cancelled)
+                    {
+                        // Capacity is monotone within this branch (no journal eviction). The
+                        // host cannot accept a delayed reserve for this unentered nonce later.
+                        refused.stage = NpcTradePaymentStage.Cancelled; npcTradeGeneration++;
+                    }
+                    return;
+                }
+                if (!SameNpcRequestPayments(reply, local, true)) return;
+                NpcTrade merged = NpcTradeCodec.Copy(reply);
+                if (local.proposedResult != null)
+                {
+                    if (reply.result != null && (!NpcTradeCodec.Same(reply.result, local.proposedResult)
+                        || reply.rewardX != local.rewardX || reply.rewardY != local.rewardY)) return;
+                    merged.proposedResult = (byte[])local.proposedResult.Clone();
+                    merged.rewardX = local.rewardX; merged.rewardY = local.rewardY;
+                }
+                MergeNpcTradeLocalEvidence(merged, local);
+                NpcTradeCodec.ValidateSuccessor(new List<NpcTrade> { local }, new List<NpcTrade> { merged });
+                List<NpcTrade> next = NpcTradeCodec.Copy(npcTrades);
+                next.RemoveAll(delegate(NpcTrade value) { return value.id == merged.id; }); next.Add(merged);
+                npcTrades = next; npcTradeGeneration++;
+                foreach (NpcTradeAction pending in npcTradeActions.Values)
+                    if (pending.operation == reply.id && pending.payment == payment && !pending.nativeStarted
+                        && !pending.rejected && (command == NpcTradeCommand.Reserve || command == NpcTradeCommand.Query))
+                        SetNpcTradeAdmission(pending, merged);
+                PersistLocalNpcTrades();
+            }
+            catch (Exception error) { ReportNpcInteractionError(error); }
+        }
+    }
+}

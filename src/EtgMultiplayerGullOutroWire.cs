@@ -1,0 +1,131 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    // 0 = corpse, 1 = native shadow, 2..101 = the native sequence's 100 crows.
+    public static class GullOutroWire
+    {
+        public const byte Message = 0xB7;
+        public const int HeaderSize = 16, RecordSize = 48, PerPacket = 23, MaxParts = 102;
+        public const float SampleInterval = 0.05f;
+
+        public sealed class Part
+        {
+            public byte Id, Flags, R, G, B, A;
+            public ushort Sprite;
+            public uint Collection;
+            public float X, Y, Z, Angle, ScaleX, ScaleY, SpriteScaleX, SpriteScaleY, Height;
+        }
+        public sealed class Frame
+        {
+            public ushort Enemy;
+            public uint Sequence;
+            public Part[] Parts;
+        }
+        private static bool Finite(float value)
+        { return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= 10000f; }
+
+        public static byte[][] Encode(Frame frame, byte revision)
+        {
+            if (frame == null || frame.Sequence == 0
+                || frame.Parts == null || frame.Parts.Length > MaxParts) return null;
+            int chunks = Math.Max(1, (frame.Parts.Length + PerPacket - 1) / PerPacket);
+            byte[][] result = new byte[chunks][];
+            HashSet<byte> ids = new HashSet<byte>();
+            for (int c = 0; c < chunks; c++)
+            {
+                int count = Math.Min(PerPacket, frame.Parts.Length - c * PerPacket);
+                byte[] packet = new byte[HeaderSize + count * RecordSize];
+                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+                packet[4] = Message; packet[5] = (byte)frame.Parts.Length;
+                packet[6] = (byte)count; packet[7] = revision;
+                Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, packet, 12, 2);
+                packet[14] = (byte)c; packet[15] = (byte)chunks;
+                for (int i = 0; i < count; i++)
+                {
+                    Part p = frame.Parts[c * PerPacket + i];
+                    if (p == null || !ids.Add(p.Id)) return null;
+                    int at = HeaderSize + i * RecordSize;
+                    packet[at] = p.Id; packet[at + 1] = p.Flags;
+                    Array.Copy(BitConverter.GetBytes(p.Sprite), 0, packet, at + 2, 2);
+                    Array.Copy(BitConverter.GetBytes(p.Collection), 0, packet, at + 4, 4);
+                    float[] values = { p.X, p.Y, p.Z, p.Angle, p.ScaleX, p.ScaleY,
+                        p.SpriteScaleX, p.SpriteScaleY, p.Height };
+                    for (int n = 0; n < values.Length; n++)
+                        Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 8 + n * 4, 4);
+                    packet[at + 44] = p.R; packet[at + 45] = p.G;
+                    packet[at + 46] = p.B; packet[at + 47] = p.A;
+                }
+                if (!Valid(packet, revision)) return null;
+                result[c] = packet;
+            }
+            return result;
+        }
+        public static bool Valid(byte[] packet, byte revision)
+        {
+            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message
+                || packet[5] > MaxParts || packet[6] > PerPacket || packet[7] != revision
+                || packet.Length != HeaderSize + packet[6] * RecordSize
+                || BitConverter.ToUInt32(packet, 8) == 0
+                || packet[15] != Math.Max(1, (packet[5] + PerPacket - 1) / PerPacket)
+                || packet[14] >= packet[15]
+                || packet[6] != Math.Min(PerPacket, packet[5] - packet[14] * PerPacket)) return false;
+            HashSet<byte> ids = new HashSet<byte>();
+            for (int i = 0; i < packet[6]; i++)
+            {
+                int at = HeaderSize + i * RecordSize;
+                if (packet[at] >= MaxParts || !ids.Add(packet[at]) || (packet[at + 1] & ~31) != 0
+                    || BitConverter.ToUInt32(packet, at + 4) == 0) return false;
+                for (int n = 8; n <= 40; n += 4)
+                    if (!Finite(BitConverter.ToSingle(packet, at + n))) return false;
+            }
+            return true;
+        }
+        public sealed class Assembler
+        {
+            private uint sequence, applied;
+            private ushort enemy;
+            private int total;
+            private byte[][] chunks;
+            public Frame Accept(byte[] packet, byte revision)
+            {
+                if (!Valid(packet, revision)) return null;
+                uint incoming = BitConverter.ToUInt32(packet, 8);
+                ushort owner = BitConverter.ToUInt16(packet, 12);
+                if (chunks != null && enemy != owner) return null;
+                if (!BossChildrenWire.IsNewer(incoming, applied)) return null;
+                if (incoming != sequence)
+                {
+                    if (!BossChildrenWire.IsNewer(incoming, sequence)) return null;
+                    enemy = owner; sequence = incoming; total = packet[5];
+                    chunks = new byte[packet[15]][];
+                }
+                if (total != packet[5] || chunks.Length != packet[15] || chunks[packet[14]] != null) return null;
+                chunks[packet[14]] = (byte[])packet.Clone();
+                foreach (byte[] chunk in chunks) if (chunk == null) return null;
+                Part[] parts = new Part[total];
+                HashSet<byte> ids = new HashSet<byte>();
+                int index = 0;
+                foreach (byte[] chunk in chunks)
+                    for (int i = 0; i < chunk[6]; i++)
+                    {
+                        int at = HeaderSize + i * RecordSize;
+                        if (!ids.Add(chunk[at])) return null;
+                        parts[index++] = new Part { Id = chunk[at], Flags = chunk[at + 1],
+                            Sprite = BitConverter.ToUInt16(chunk, at + 2), Collection = BitConverter.ToUInt32(chunk, at + 4),
+                            X = BitConverter.ToSingle(chunk, at + 8), Y = BitConverter.ToSingle(chunk, at + 12),
+                            Z = BitConverter.ToSingle(chunk, at + 16), Angle = BitConverter.ToSingle(chunk, at + 20),
+                            ScaleX = BitConverter.ToSingle(chunk, at + 24), ScaleY = BitConverter.ToSingle(chunk, at + 28),
+                            SpriteScaleX = BitConverter.ToSingle(chunk, at + 32), SpriteScaleY = BitConverter.ToSingle(chunk, at + 36),
+                            Height = BitConverter.ToSingle(chunk, at + 40), R = chunk[at + 44], G = chunk[at + 45],
+                            B = chunk[at + 46], A = chunk[at + 47] };
+                    }
+                applied = incoming;
+                return new Frame { Enemy = enemy, Sequence = incoming, Parts = parts };
+            }
+        }
+    }
+}

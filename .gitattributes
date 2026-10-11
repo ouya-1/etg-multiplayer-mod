@@ -1,0 +1,2 @@
+# Preserve the bytes and mixed historical encodings used by frozen manifests.
+* -text

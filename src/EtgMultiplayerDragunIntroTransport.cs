@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // Freshness hides a stalled view but retains ordering. Only a newer complete
+        // frame can resume it. Terminal/world/actor/room departure closes the owner
+        // until reset; an arbitrary timer must not truncate a live boss's effects.
+        private sealed class DragunIntroStream
+        {
+            public DragunIntroWire.Assembler Assembler;
+            public DragunIntroWire.Frame Frame;
+            public float FreshUntil;
+            public bool Closed;
+            public DragunIntroVisual View;
+            public Dungeonator.RoomHandler Room;
+            public Dungeonator.Dungeon World;
+            public AIActor Actor;
+            public uint LastDrawnSequence;
+        }
+
+        private const int DragunIntroMaxStreams = 32;
+        private const float DragunIntroFreshSeconds = 0.35f;
+
+        private readonly Dictionary<int, DragunIntroStream> dragunIntroStreams = new Dictionary<int, DragunIntroStream>();
+        private int dragunIntroStreamsDropped;
+
+        // Host: publish one assembled frame. The frame is already built by the
+        // capture sampler from authored identities; this method only transports it.
+        private void PublishDragunIntroFrame(int id, DragunIntroWire.Frame frame)
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            if (frame == null) return;
+            byte[][] packets = DragunIntroWire.Encode(frame, ProtocolRevision);
+            if (packets == null || packets.Length == 0) return;
+            for (int i = 0; i < packets.Length; i++)
+                BroadcastWorldPacket(packets[i]);
+        }
+
+        // Client: accept an assembled chunk.
+        private void HandleDragunIntro(byte[] data)
+        {
+            if (!IsClient || !sessionStarted) return;
+            if (data == null || !DragunIntroWire.Valid(data, ProtocolRevision)) return;
+            GameManager gameManager = GameManager.Instance;
+            if (gameManager == null || gameManager.IsLoadingLevel || gameManager.Dungeon == null) return;
+            int id = BitConverter.ToUInt16(data, 12);
+            if (IsEnemyTombstoned(id)) return;
+            DragunIntroStream stream;
+            if (!dragunIntroStreams.TryGetValue(id, out stream))
+            {
+                if (dragunIntroStreams.Count >= DragunIntroMaxStreams)
+                {
+                    dragunIntroStreamsDropped++;
+                    return;
+                }
+                stream = new DragunIntroStream
+                {
+                    Assembler = new DragunIntroWire.Assembler((ushort)id),
+                    World = gameManager.Dungeon,
+                };
+                dragunIntroStreams[id] = stream;
+            }
+            // A closed owner is a retained tombstone: late chunks never revive it.
+            if (stream.Closed) return;
+            DragunIntroWire.Frame frame = stream.Assembler.Accept(data, ProtocolRevision);
+            if (frame == null) return;
+            stream.Frame = frame;
+            stream.FreshUntil = Time.unscaledTime + DragunIntroFreshSeconds;
+            if (frame.Ended)
+            {
+                stream.Closed = true;
+                DisposeDragunIntroView(stream);
+            }
+        }
+
+        private void TickDragunIntroStreams()
+        {
+            if (!IsClient) return;
+            if (dragunIntroStreams.Count == 0) return;
+            GameManager gameManager = GameManager.Instance;
+            foreach (KeyValuePair<int, DragunIntroStream> entry in dragunIntroStreams)
+            {
+                DragunIntroStream stream = entry.Value;
+                if (stream.Closed) continue;
+                EnemyState state;
+                bool leave = false;
+                if (gameManager == null || gameManager.IsLoadingLevel || gameManager.Dungeon == null) leave = true;
+                else if (stream.World != null && !object.ReferenceEquals(gameManager.Dungeon, stream.World)) leave = true;
+                else if (stream.Room != null && gameManager.PrimaryPlayer != null
+                    && !object.ReferenceEquals(gameManager.PrimaryPlayer.CurrentRoom, stream.Room)) leave = true;
+                else if (IsEnemyTombstoned(entry.Key)) leave = true;
+                else if (stream.Actor != null && (!enemyStates.TryGetValue(entry.Key, out state)
+                    || state.actor != stream.Actor)) leave = true;
+                if (leave)
+                {
+                    // Retain the owner as a closed tombstone until world reset so a
+                    // late chunk cannot resurrect it.
+                    stream.Closed = true;
+                    DisposeDragunIntroView(stream);
+                    continue;
+                }
+                if (stream.Frame == null || stream.Frame.Ended) continue;
+                if (Time.unscaledTime > stream.FreshUntil)
+                {
+                    DisposeDragunIntroView(stream);
+                    continue;
+                }
+                TryApplyDragunIntroFrame(entry.Key, stream);
+            }
+        }
+
+        private static void DisposeDragunIntroView(DragunIntroStream stream)
+        {
+            if (stream.View != null)
+            {
+                stream.View.Dispose();
+                stream.View = null;
+            }
+        }
+
+        private bool TryApplyDragunIntroFrame(int id, DragunIntroStream stream)
+        {
+            if (stream.Closed || stream.Frame == null || stream.Frame.Ended
+                || Time.unscaledTime > stream.FreshUntil || IsEnemyTombstoned(id)) return false;
+            if (stream.LastDrawnSequence == stream.Frame.Sequence) return false;
+            AIActor actor;
+            if (!TryGetBossChildrenActor(id, out actor) || actor == null) return false;
+            if (actor.GetComponent<DraGunIntroDoer>() == null && actor.GetComponent<DraGunController>() == null) return false;
+            GameManager gameManager = GameManager.Instance;
+            if (gameManager == null || gameManager.PrimaryPlayer == null) return false;
+            EnemyState state;
+            if (!enemyStates.TryGetValue(id, out state) || state.actor != actor
+                || !DragunIntroReplicaInRoom(state, gameManager.PrimaryPlayer.CurrentRoom)) return false;
+            // Reject actor replacement: the lane binds to one actor instance.
+            if (stream.Actor == null) stream.Actor = actor;
+            else if (!object.ReferenceEquals(stream.Actor, actor))
+            {
+                stream.Closed = true;
+                DisposeDragunIntroView(stream);
+                return false;
+            }
+            if (stream.World == null) stream.World = gameManager.Dungeon;
+            if (stream.Room == null) stream.Room = gameManager.PrimaryPlayer.CurrentRoom;
+            if (stream.View == null)
+            {
+                AIActor prefab = ResolveEnemyResourcePrefab(actor.EnemyGuid) as AIActor;
+                if (prefab == null) return false;
+                DragunIntroResources resources;
+                try { resources = new DragunIntroResources(prefab); }
+                catch (InvalidOperationException) { return false; }
+                stream.View = new DragunIntroVisual(stream.Frame.Enemy, resources);
+            }
+            try
+            {
+                stream.View.Apply(stream.Frame);
+            }
+            catch (InvalidOperationException)
+            {
+                stream.Closed = true;
+                DisposeDragunIntroView(stream);
+                return false;
+            }
+            stream.LastDrawnSequence = stream.Frame.Sequence;
+            return true;
+        }
+
+        private static bool DragunIntroReplicaInRoom(EnemyState state, Dungeonator.RoomHandler room)
+        {
+            GameManager gm = GameManager.Instance;
+            if (room == null || gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            IntVector2 cell = new IntVector2(Mathf.FloorToInt(state.net.x), Mathf.FloorToInt(state.net.y));
+            return gm.Dungeon.data.CheckInBoundsAndValid(cell)
+                && gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell) == room;
+        }
+
+        // World reset only: drop the retained closed-owner/order history.
+        private void ClearDragunIntroStreams()
+        {
+            if (dragunIntroStreams.Count == 0) { dragunIntroStreamsDropped = 0; return; }
+            foreach (KeyValuePair<int, DragunIntroStream> entry in dragunIntroStreams)
+                DisposeDragunIntroView(entry.Value);
+            dragunIntroStreams.Clear();
+            dragunIntroStreamsDropped = 0;
+        }
+    }
+}

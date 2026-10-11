@@ -1,0 +1,502 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public class Object
+    {
+        public bool destroyQueued;
+        public static void Destroy(Object value) { if (value != null) value.destroyQueued = true; }
+    }
+    public class Component : Object
+    {
+        public GameObject gameObject;
+        public Transform transform { get { return gameObject.transform; } }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+    }
+    public class GameObject : Object
+    {
+        public static readonly List<GameObject> Created = new List<GameObject>();
+        public readonly Transform transform = new Transform();
+        public string name;
+        public bool activeInHierarchy = true;
+        private readonly Dictionary<Type, Component> components = new Dictionary<Type, Component>();
+        public GameObject(string name) { this.name = name; Created.Add(this); }
+        public T AddComponent<T>() where T : Component, new()
+        { var value = new T { gameObject = this }; components.Add(typeof(T), value); return value; }
+        public T GetComponent<T>() where T : class
+        { foreach (var item in components.Values) if (item is T) return item as T; return null; }
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
+        { var result = new List<T>(); foreach (var item in components.Values) if (item is T) result.Add(item as T); return result.ToArray(); }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : class { return GetComponent<T>(); }
+    }
+    public class Transform
+    {
+        public Vector3 position; public Transform parent; public Quaternion localRotation;
+        public bool IsChildOf(Transform other)
+        { for (Transform t = this; t != null; t = t.parent) if (t == other) return true; return false; }
+    }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+    }
+    public struct Quaternion { public float z; public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; } }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public static Color white { get { return new Color(1, 1, 1, 1); } }
+        public static bool operator ==(Color x, Color y) { return x.r == y.r && x.g == y.g && x.b == y.b && x.a == y.a; }
+        public static bool operator !=(Color x, Color y) { return !(x == y); }
+        public override bool Equals(object other) { return other is Color && this == (Color)other; }
+        public override int GetHashCode() { return r.GetHashCode() ^ g.GetHashCode() ^ b.GetHashCode() ^ a.GetHashCode(); }
+    }
+    public sealed class Renderer { public bool enabled = true; public Material material = new Material(); }
+    public sealed class Material
+    {
+        public Color flat = new Color(0, 0, 0, 0);
+        public bool HasProperty(string key) { return key == "_FlatColor"; }
+        public Color GetColor(string key) { return flat; }
+    }
+    public class BoxCollider2D : Component { }
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Abs(float value) { return Math.Abs(value); }
+        public static int Clamp(int value, int min, int max) { return Math.Min(max, Math.Max(min, value)); }
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
+        public const float Rad2Deg = 57.29578f;
+        public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
+    }
+    public static class Resources
+    {
+        public static readonly List<Object> Catalog = new List<Object>();
+        public static int Reads;
+        public static Object[] FindObjectsOfTypeAll(Type type) { Reads++; return Catalog.ToArray(); }
+    }
+}
+public class tk2dSpriteDefinition
+{
+    public enum PhysicsEngine { Physics3D, Physics2D }
+    public enum ColliderType { None, Box, Mesh }
+    public PhysicsEngine physicsEngine;
+    public ColliderType colliderType;
+}
+public class tk2dSpriteCollectionData : UnityEngine.Object
+{
+    public string spriteCollectionName;
+    public tk2dSpriteDefinition[] spriteDefinitions;
+}
+public class tk2dBaseSprite : Component
+{
+    public static bool ThrowSet, ThrowDepth;
+    public static int SetCalls, CollisionBuilds;
+    public tk2dSpriteCollectionData Collection;
+    public int spriteId;
+    public bool FlipY;
+    public Color color = Color.white;
+    public readonly Renderer renderer = new Renderer();
+    public void SetSprite(tk2dSpriteCollectionData data, int id)
+    {
+        SetCalls++;
+        if (ThrowSet) throw new InvalidOperationException("sprite-build-injected");
+        if (data == null || data.spriteDefinitions == null || id < 0 || id >= data.spriteDefinitions.Length
+            || data.spriteDefinitions[id] == null) throw new InvalidOperationException("sprite-definition-invalid");
+        Collection = data; spriteId = id;
+        if (data.spriteDefinitions[id].physicsEngine == tk2dSpriteDefinition.PhysicsEngine.Physics2D
+            && data.spriteDefinitions[id].colliderType == tk2dSpriteDefinition.ColliderType.Box)
+        { CollisionBuilds++; if (GetComponent<BoxCollider2D>() == null) gameObject.AddComponent<BoxCollider2D>(); }
+    }
+    public void UpdateZDepth() { if (ThrowDepth) throw new InvalidOperationException("depth-update-injected"); }
+}
+public class tk2dSprite : tk2dBaseSprite { }
+public class tk2dSpriteAnimator : Component { public tk2dSpriteAnimation Library; }
+public class tk2dSpriteAnimation { public object[] clips; }
+public class Gun : UnityEngine.Object
+{
+    public tk2dBaseSprite sprite;
+    public int DefaultSpriteID;
+    public bool PreventOutlines;
+    public int PickupObjectId;
+    public readonly Transform transform = new Transform();
+    public Transform barrelOffset;
+    public bool IsFiring, IsReloading, IsCharging, IsPreppedForThrow, DidTransformGunThisFrame;
+    public object CurrentOwner;
+    public ProjectileVolleyData Volley;
+    public ProjectileModule DefaultModule;
+    public tk2dBaseSprite GetSprite() { return sprite; }
+}
+public class Projectile : Component { }
+public class ProjectileModule
+{
+    public Projectile projectile;
+    public Projectile GetCurrentProjectile() { return projectile; }
+}
+public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+public class PlayerController : Component
+{
+    public Gun CurrentGun;
+    public Vector3 CenterPosition;
+    public Vector2 unadjustedAimPoint;
+    public bool IsDodgeRolling;
+    public int characterIdentity;
+    public tk2dBaseSprite sprite;
+    public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
+}
+public class GameManager
+{
+    public static GameManager Instance;
+    public PlayerController PrimaryPlayer;
+    public bool IsLoadingLevel;
+}
+public static class PickupObjectDatabase
+{
+    public static readonly Dictionary<int, Gun> Guns = new Dictionary<int, Gun>();
+    public static int Reads;
+    public static object GetById(int id) { Reads++; Gun gun; return Guns.TryGetValue(id, out gun) ? gun : null; }
+}
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte ProtocolRevision = /* REVISION */121, MsgWeaponDescriptorRequest = 0x15;
+        private const int PacketSize = 24, Magic = 0x47544d50;
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
+        private readonly List<string> logs = new List<string>();
+        private int sends;
+        private readonly List<byte[]> outbound = new List<byte[]>();
+        private const int MaxPeers = 4;
+        private const byte MsgWeaponDescriptor = 0x18;
+        private const float PeerTimeout = 10;
+        private bool sessionStarted = true, IsClient, hosting = true, HasManualPeer;
+        private int myFloor = 1, hostFloorCounter = 1;
+        private Guid wireSessionId = Guid.NewGuid();
+        private uint sessionEpoch = 1, localOriginBinding = 55;
+        private byte mySlot;
+        private PeerHandle manualPeer;
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly List<byte[]> relays = new List<byte[]>();
+        private struct PeerHandle : IEquatable<PeerHandle>
+        {
+            public int id;
+            public bool IsValid { get { return id != 0; } }
+            public bool Equals(PeerHandle other) { return id == other.id; }
+            public override bool Equals(object other) { return other is PeerHandle && Equals((PeerHandle)other); }
+            public override int GetHashCode() { return id; }
+        }
+        private void SendWorldPacket(byte[] data, PeerHandle target) { relays.Add(data); }
+        private sealed class Peer
+        {
+            public int assignedSlot = 1;
+            public uint originBinding = 77;
+            public float lastRx;
+            public bool hasPoseSeq = true, hasPos = true, hasIdentity = true, remoteBodyHidden, remoteStealthed;
+            public uint poseSeq = 1;
+            public int floor = 1;
+            public float lastPacketTime = 10;
+            public PeerHandle handle = new PeerHandle { id = 1 };
+            public ushort remoteGunId, remoteGunSprite, remoteGunAngle, remoteOperationId;
+            public byte remoteGunState, remotePhase, remoteOperationFlags;
+            public Vector2 remoteGunOffset;
+            public Color remoteOverrideColor, remoteFlatColor;
+            public bool hasRemoteOverrideColor, hasRemoteFlatColor, remoteGunGated;
+            public float lastDescriptorRequestAt = -1000;
+        }
+        private void LogBoth(string text) { logs.Add(text); }
+        private bool BroadcastWorldPacket(byte[] data) { sends++; outbound.Add((byte[])data.Clone()); return true; }
+        private static tk2dSpriteCollectionData Atlas(string name)
+        {
+            var data = new tk2dSpriteCollectionData { spriteCollectionName = name,
+                spriteDefinitions = new[] { new tk2dSpriteDefinition(), new tk2dSpriteDefinition(),
+                    new tk2dSpriteDefinition(), new tk2dSpriteDefinition() } };
+            Resources.Catalog.Add(data); return data;
+        }
+        private static void Register(ushort id, tk2dSpriteCollectionData atlas)
+        {
+            var sprite = new GameObject("native-prefab").AddComponent<tk2dSprite>();
+            sprite.SetSprite(atlas, 0); PickupObjectDatabase.Guns[id] = new Gun { sprite = sprite, PickupObjectId = id };
+        }
+        private static byte[] Footer(ushort gun, ushort frame, byte phase = 0, byte state = 0)
+        {
+            var data = new byte[WeaponFooterOffset + WeaponFooterSize];
+            data[WeaponFooterOffset] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(gun), 0, data, WeaponFooterOffset + 1, 2);
+            Array.Copy(BitConverter.GetBytes(frame), 0, data, WeaponFooterOffset + 3, 2);
+            WriteQuantised(data, WeaponFooterOffset + 8, 1.5f);
+            WriteQuantised(data, WeaponFooterOffset + 10, -.5f);
+            data[WeaponPhaseOffset] = phase; data[WeaponFooterOffset + 7] = state;
+            data[OverrideColorOffset] = 51; data[OverrideColorOffset + 3] = 153;
+            data[FlatColorOffset] = 255; data[FlatColorOffset + 3] = 178;
+            return data;
+        }
+        private static byte[] Descriptor(ushort gun, tk2dSpriteCollectionData atlas, ushort revision = 1, ushort baseFrame = 0)
+        {
+            var data = new byte[WeaponDescriptorSize];
+            BitConverter.GetBytes(Magic).CopyTo(data, 0);
+            data[4] = MsgWeaponDescriptor; data[5] = 1;
+            data[6] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(revision), 0, data, 8, 2);
+            Array.Copy(BitConverter.GetBytes(gun), 0, data, 10, 2);
+            Array.Copy(BitConverter.GetBytes(baseFrame), 0, data, 12, 2);
+            Array.Copy(BitConverter.GetBytes(CollectionHash(atlas)), 0, data, 14, 2);
+            WriteQuantised(data, 18, .75f);
+            BitConverter.GetBytes((uint)(Time.unscaledTime * 1000)).CopyTo(data, 28);
+            BitConverter.GetBytes(1).CopyTo(data, 32);
+            BitConverter.GetBytes(77u).CopyTo(data, 36);
+            return data;
+        }
+        private sealed class Rig
+        {
+            public readonly EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+            public readonly Peer peer = new Peer();
+            public readonly GameObject ghost = new GameObject("body");
+            public readonly tk2dSpriteCollectionData atlas = Atlas("gun-atlas");
+            public Rig(bool descriptor = true)
+            {
+                Register(10, atlas); ghost.transform.position = new Vector3(20, 30, 1);
+                p.remotePlayers[1] = peer; p.ghosts[1] = ghost;
+                p.IngestWeaponFooter(peer, Footer(10, 2));
+                if (descriptor) p.IngestWeaponDescriptor(peer, Descriptor(10, atlas));
+            }
+            public void Draw() { p.UpdateRemoteGunVisual(peer, ghost); }
+            public tk2dBaseSprite Sprite { get { return p.remoteGunVisuals[1].sprite; } }
+            public bool Present { get { RemoteGunVisual v; return p.remoteGunVisuals.TryGetValue(1, out v) && v.go != null; } }
+        }
+        private static int checks, failures;
+        private static void Case(string name, Func<bool> run)
+        {
+            Resources.Catalog.Clear(); Resources.Reads = 0; GameObject.Created.Clear();
+            PickupObjectDatabase.Guns.Clear(); PickupObjectDatabase.Reads = 0;
+            tk2dBaseSprite.ThrowSet = false; tk2dBaseSprite.ThrowDepth = false;
+            tk2dBaseSprite.SetCalls = 0; tk2dBaseSprite.CollisionBuilds = 0;
+            Time.unscaledTime = 10;
+            GameManager.Instance = null;
+            bool passed;
+            try { passed = run(); }
+            catch (Exception e) { Console.WriteLine("CASE_ERROR " + name + " " + e); passed = false; }
+            checks++; if (!passed) failures++;
+            Console.WriteLine((passed ? "PASS " : "FAIL ") + name);
+        }
+        private static bool Near(float a, float b) { return Math.Abs(a - b) < .001f; }
+        private static void WeaponLifetimeCases()
+        {
+            Action<Rig>[] retire = {
+                r => r.p.remotePlayers[1] = new Peer(),
+                r => r.peer.originBinding++,
+                r => r.p.sessionEpoch++,
+                r => r.p.wireSessionId = Guid.NewGuid(),
+                r => r.p.hostFloorCounter++,
+                r => r.p.sessionStarted = false,
+                r => r.p.ghosts[1] = new GameObject("replacement-body")
+            };
+            for (int i = 0; i < retire.Length; i++)
+            {
+                var change = retire[i];
+                Case("prune retires weapon namespace or body lease " + i, delegate {
+                    var r = new Rig(); r.Draw(); var old = r.Sprite;
+                    change(r); r.p.PruneRemoteGunVisuals();
+                    return !r.Present && old.gameObject.destroyQueued && !old.renderer.enabled;
+                });
+            }
+            Case("body replacement draws fresh weapon and hides deferred old one", delegate {
+                var r = new Rig(); r.Draw(); var old = r.Sprite;
+                var body = new GameObject("replacement-body");
+                r.p.ghosts[1] = body; r.p.UpdateRemoteGunVisual(r.peer, body);
+                return r.Present && r.Sprite != old && old.gameObject.destroyQueued && !old.renderer.enabled;
+            });
+            Case("new owner descriptor cannot inherit old weapon object", delegate {
+                var r = new Rig(); r.Draw(); var old = r.Sprite;
+                var peer = new Peer();
+                r.p.remotePlayers[1] = peer;
+                r.p.IngestWeaponFooter(peer, Footer(10, 2));
+                r.p.IngestWeaponDescriptor(peer, Descriptor(10, r.atlas));
+                r.p.UpdateRemoteGunVisual(peer, r.ghost);
+                return r.Present && r.Sprite != old && old.gameObject.destroyQueued && !old.renderer.enabled;
+            });
+            Case("transient body hiding preserves the same weapon lease", delegate {
+                var r = new Rig(); r.Draw(); var old = r.Sprite;
+                r.ghost.activeInHierarchy = false;
+                r.p.PruneRemoteGunVisuals();
+                return r.Present && r.Sprite == old && !old.gameObject.destroyQueued;
+            });
+            Case("stable prune does not recreate a current weapon", delegate {
+                var r = new Rig(); r.Draw(); var old = r.Sprite;
+                for (int i = 0; i < 1000; i++) { r.p.PruneRemoteGunVisuals(); r.Draw(); }
+                return r.Sprite == old && r.p.remoteGunVisualsCreated == 1;
+            });
+        }
+        public static int Main()
+        {
+            Case("first footer frame is visible immediately", delegate { var r = new Rig(); r.Draw(); return r.Sprite.spriteId == 2; });
+            Case("unchanged footer does not rebuild or allocate", delegate {
+                var r = new Rig(); r.Draw(); var go = r.Sprite.gameObject; int calls = tk2dBaseSprite.SetCalls;
+                for (int i = 0; i < 1000; i++) r.Draw();
+                return r.Sprite.gameObject == go && tk2dBaseSprite.SetCalls == calls && r.p.remoteGunVisualsCreated == 1;
+            });
+            Case("changed footer frame cache converges once", delegate {
+                var r = new Rig(); r.Draw(); r.p.IngestWeaponFooter(r.peer, Footer(10, 3)); r.Draw();
+                int calls = tk2dBaseSprite.SetCalls; r.Draw();
+                return r.Sprite.spriteId == 3 && r.p.remoteGunVisuals[1].spriteId == 3 && calls == tk2dBaseSprite.SetCalls;
+            });
+            Case("pose-root sampled hand placement", delegate {
+                var r = new Rig(); r.Draw(); return Near(r.Sprite.transform.position.x, 21.5f)
+                    && Near(r.Sprite.transform.position.y, 29.5f);
+            });
+            Case("two independent sampled body colors retained", delegate {
+                var r = new Rig(); return r.peer.hasRemoteOverrideColor && r.peer.hasRemoteFlatColor
+                    && Near(r.peer.remoteOverrideColor.r, .2f) && Near(r.peer.remoteFlatColor.a, 178f / 255);
+            });
+            Case("missing descriptor gates with bounded request retry", delegate {
+                var r = new Rig(false); for (int i = 0; i < 1000; i++) r.Draw();
+                return !r.Present && r.p.sends == 1 && r.peer.remoteGunGated;
+            });
+            Case("lost descriptor later arrival draws current frame", delegate {
+                var r = new Rig(false); r.Draw(); r.p.IngestWeaponDescriptor(r.peer, Descriptor(10, r.atlas));
+                r.Draw(); return r.Present && r.Sprite.spriteId == 2;
+            });
+            Case("throw phase removes held gun", delegate {
+                var r = new Rig(); r.Draw(); r.p.IngestWeaponFooter(r.peer, Footer(10, 2, PhaseThrownOut));
+                r.Draw(); return !r.Present;
+            });
+            Case("empty hand removes held gun", delegate {
+                var r = new Rig(); r.Draw(); r.p.IngestWeaponFooter(r.peer, Footer(NoRemoteGun, 0));
+                r.Draw(); return !r.Present;
+            });
+            Case("removal hides before deferred native destruction", delegate {
+                var r = new Rig(); r.Draw(); var s = r.Sprite;
+                r.p.IngestWeaponFooter(r.peer, Footer(NoRemoteGun, 0)); r.Draw();
+                return s.gameObject.destroyQueued && !s.renderer.enabled;
+            });
+            Case("owner disappearance sweep removes", delegate {
+                var r = new Rig(); r.Draw(); r.p.ghosts.Clear(); r.p.PruneRemoteGunVisuals(); return !r.Present;
+            });
+            Case("floor recovery disposal is idempotent", delegate {
+                var r = new Rig(); r.Draw(); r.p.DisposeAllRemoteGunVisuals("floor");
+                r.p.DisposeAllRemoteGunVisuals("recovery"); return !r.Present && r.p.remoteGunVisualsDisposed == 1;
+            });
+            Case("incompatible footer hides old gun", delegate {
+                var r = new Rig(); r.Draw(); var data = Footer(10, 2); data[WeaponFooterOffset]--;
+                r.p.IngestWeaponFooter(r.peer, data); r.Draw(); return !r.Present && r.p.remoteGunFooterMisses == 1;
+            });
+            Case("truncated footer hides old gun", delegate {
+                var r = new Rig(); r.Draw(); r.p.IngestWeaponFooter(r.peer, new byte[WeaponFooterOffset]);
+                r.Draw(); return !r.Present;
+            });
+            Case("new gun id replaces old instance", delegate {
+                var r = new Rig(); r.Draw(); var old = r.Sprite.gameObject; Register(11, r.atlas);
+                r.p.IngestWeaponDescriptor(r.peer, Descriptor(11, r.atlas, 2));
+                r.p.IngestWeaponFooter(r.peer, Footer(11, 3)); r.Draw();
+                return r.Sprite.gameObject != old && old.destroyQueued && r.Sprite.spriteId == 3;
+            });
+            Case("native constructor failure leaves no orphan", delegate {
+                var r = new Rig(); tk2dBaseSprite.ThrowSet = true; r.Draw();
+                foreach (var go in GameObject.Created)
+                    if (go.name.StartsWith("EtgmRemoteGun_") && !go.destroyQueued) return false;
+                return !r.Present && r.p.logs.Count != 0;
+            });
+            Case("constructor failure retries after resource recovery", delegate {
+                var r = new Rig(); tk2dBaseSprite.ThrowSet = true; r.Draw();
+                tk2dBaseSprite.ThrowSet = false; r.Draw(); return r.Present && r.Sprite.spriteId == 2;
+            });
+            Case("sprite update failure hides stale view and retries", delegate {
+                var r = new Rig(); r.Draw(); r.p.IngestWeaponFooter(r.peer, Footer(10, 3));
+                tk2dBaseSprite.ThrowSet = true; r.Draw(); bool hidden = !r.Sprite.renderer.enabled;
+                tk2dBaseSprite.ThrowSet = false; r.Draw();
+                return hidden && r.Sprite.renderer.enabled && r.Sprite.spriteId == 3 && r.p.logs.Count != 0;
+            });
+            Case("collision-enabled requested sprite never constructs collider", delegate {
+                var r = new Rig(); r.atlas.spriteDefinitions[2].physicsEngine = tk2dSpriteDefinition.PhysicsEngine.Physics2D;
+                r.atlas.spriteDefinitions[2].colliderType = tk2dSpriteDefinition.ColliderType.Box;
+                r.Draw(); return !r.Present && tk2dBaseSprite.CollisionBuilds == 0;
+            });
+            Case("collision-enabled template frame does not affect safe requested frame", delegate {
+                var r = new Rig(); r.atlas.spriteDefinitions[0].physicsEngine = tk2dSpriteDefinition.PhysicsEngine.Physics2D;
+                r.atlas.spriteDefinitions[0].colliderType = tk2dSpriteDefinition.ColliderType.Box;
+                r.Draw(); return r.Present && r.Sprite.spriteId == 2 && tk2dBaseSprite.CollisionBuilds == 0;
+            });
+            Case("invalid requested frame hides instead of substituting idle", delegate {
+                var r = new Rig(); r.p.IngestWeaponFooter(r.peer, Footer(10, 99)); r.Draw(); return !r.Present;
+            });
+            Case("vertical mirror hysteresis preserved", delegate {
+                return MirrorGun(false, 110) && MirrorGun(true, 90) && !MirrorGun(true, 70) && !MirrorGun(false, 90);
+            });
+            Case("unknown gun with negotiated native atlas can draw", delegate {
+                var r = new Rig(); r.p.IngestWeaponDescriptor(r.peer, Descriptor(999, r.atlas, 2, 1));
+                r.p.IngestWeaponFooter(r.peer, Footer(999, 3)); r.Draw(); return r.Present && r.Sprite.spriteId == 3;
+            });
+            Case("unavailable atlas retains prior descriptor", delegate {
+                var r = new Rig(); var data = Descriptor(999, r.atlas, 2);
+                data[14] ^= 127; r.p.IngestWeaponDescriptor(r.peer, data);
+                return r.p.DescriptorFor(1).gunId == 10 && r.p.descriptorRefused == 1;
+            });
+            Case("missing pickup catalog can recover later", delegate {
+                var r = new Rig(); r.p.ResolveGunVisual(33);
+                Register(33, r.atlas); Time.unscaledTime += 2;
+                r.p.IngestWeaponDescriptor(r.peer, Descriptor(33, r.atlas, 2));
+                r.p.IngestWeaponFooter(r.peer, Footer(33, 3)); r.Draw();
+                var resolved = r.p.ResolveGunVisual(33);
+                return r.Present && r.Sprite.spriteId == 3 && resolved != null && resolved.collection == r.atlas;
+            });
+            Case("late loaded atlas recovers unresolved hash", delegate {
+                var r = new Rig(); var late = new tk2dSpriteCollectionData { spriteCollectionName = "late-atlas",
+                    spriteDefinitions = r.atlas.spriteDefinitions };
+                var data = Descriptor(999, late, 2);
+                r.p.IngestWeaponDescriptor(r.peer, data);
+                Resources.Catalog.Add(late); Time.unscaledTime += 2;
+                r.p.IngestWeaponDescriptor(r.peer, data); r.p.IngestWeaponFooter(r.peer, Footer(999, 3)); r.Draw();
+                return r.Present && r.Sprite.Collection == late;
+            });
+            Case("same-id native template replacement refreshes exact collection", delegate {
+                var r = new Rig(); r.Draw(); var replacement = Atlas("replacement");
+                Register(10, replacement); r.p.IngestWeaponDescriptor(r.peer, Descriptor(10, replacement, 2));
+                r.Draw(); return r.Present && r.Sprite.Collection == replacement && r.Sprite.spriteId == 2;
+            });
+            Case("in-place native template atlas replacement refreshes", delegate {
+                var r = new Rig(); r.Draw(); var replacement = Atlas("replacement");
+                PickupObjectDatabase.Guns[10].sprite.Collection = replacement;
+                r.p.IngestWeaponDescriptor(r.peer, Descriptor(10, replacement, 2));
+                r.Draw(); return r.Present && r.Sprite.Collection == replacement;
+            });
+            Case("ambiguous negotiated atlas hash does not choose first", delegate {
+                var r = new Rig(); Atlas("gun-atlas");
+                r.p.IngestWeaponDescriptor(r.peer, Descriptor(999, r.atlas, 2));
+                r.p.IngestWeaponFooter(r.peer, Footer(999, 3)); r.Draw();
+                return !r.Present && r.p.DescriptorFor(1).gunId == 10;
+            });
+            Case("missing atlas lookup is rate bounded", delegate {
+                var r = new Rig(); var absent = new tk2dSpriteCollectionData {
+                    spriteCollectionName = "absent", spriteDefinitions = r.atlas.spriteDefinitions };
+                var data = Descriptor(999, absent, 2);
+                for (int i = 0; i < 1000; i++) r.p.IngestWeaponDescriptor(r.peer, data);
+                return Resources.Reads <= 1;
+            });
+            Case("unresolved pickup ids do not fill permanent cache", delegate {
+                var r = new Rig();
+                for (ushort i = 100; i < 2000; i++) r.p.ResolveGunVisual(i);
+                return r.p.gunVisualResources.Count <= 128;
+            });
+            Case("positive pickup cache has bounded retained resources", delegate {
+                var r = new Rig();
+                for (ushort i = 100; i < 400; i++) { Register(i, r.atlas); r.p.ResolveGunVisual(i); }
+                return r.p.gunVisualResources.Count <= 128;
+            });
+            WeaponDescriptorCases();
+            WeaponLifetimeCases();
+            WeaponPresentationTickCases();
+            Console.WriteLine("WEAPON checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}

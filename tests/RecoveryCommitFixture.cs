@@ -1,0 +1,67 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    public struct PeerHandle : IEquatable<PeerHandle>
+    {
+        public int value;
+        public bool Equals(PeerHandle other) { return value == other.value; }
+        public override bool Equals(object other) { return other is PeerHandle && Equals((PeerHandle)other); }
+        public override int GetHashCode() { return value; }
+        public static implicit operator PeerHandle(int value) { return new PeerHandle { value = value }; }
+        public static implicit operator int(PeerHandle value) { return value.value; }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class Peer
+        {
+            public PeerHandle handle;
+            public int assignedSlot;
+            public uint originBinding, connectionGeneration;
+            public Guid participantId;
+        }
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private int npcHostJournalGeneration, npcTradeGeneration;
+
+        private void AdmitRecoveryFixtureHost()
+        {
+            manualPeer = 19;
+            peers[manualPeer] = new Peer { handle = manualPeer, assignedSlot = 0, connectionGeneration = 7 };
+            remotePlayers[0] = new Peer { handle = manualPeer, assignedSlot = 0,
+                connectionGeneration = 3, originBinding = 10, participantId = fixtureHost };
+        }
+
+        private bool RemoteIdentityAdmitted(int slot, uint binding, Peer player)
+        {
+            Peer identity;
+            return remotePlayers.TryGetValue(slot, out identity) && ReferenceEquals(identity, player)
+                && identity.originBinding == binding && binding != 0 && identity.participantId == fixtureHost;
+        }
+
+#if RECOVERY_COMMIT
+        // NPC codecs and identity admission are explicit boundaries of this fixture.
+        private sealed class PreparedNpcTradeRestore { }
+        private static List<NpcContribution> PrepareNpcContributionRecords(List<NpcContribution> records)
+        {
+            if (records.Count != 0) throw new NotSupportedException();
+#if RECOVERY_POST_INVENTORY
+            EquipmentNative.Step("npc-contributions");
+#endif
+            return new List<NpcContribution>();
+        }
+        private static PreparedNpcTradeRestore PrepareLocalNpcTrades(byte[] bytes)
+        {
+            if (bytes.Length != 0) throw new NotSupportedException();
+#if RECOVERY_POST_INVENTORY
+            EquipmentNative.Step("npc-trades");
+#endif
+            return new PreparedNpcTradeRestore();
+        }
+        private void InstallNpcContributionRecords(List<NpcContribution> records) { npcHostJournalGeneration++; }
+        private void InstallLocalNpcTrades(PreparedNpcTradeRestore records) { npcTradeGeneration++; }
+#endif
+    }
+}

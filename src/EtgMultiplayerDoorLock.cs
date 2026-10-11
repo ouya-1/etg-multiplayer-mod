@@ -1,0 +1,1090 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // 门锁上行 + 广播（用户裁定 2026-09-20：「带钥匙的门**任一人解锁即对全队开启**」）。
+    //
+    // 挂钩对象（两条原生路径）：
+    //   * `DungeonDoorController`（带链条的钥匙门）：`Interact(PlayerController)` `decompiled/DungeonDoorController.cs:1322-1341`、
+    //     `Unlock()` `:1290-1309`、`BreakLock()` `:1313-1319`；状态字段 `isLocked` `:114` / `lockIsBusted` `:116`；
+    //   * `InteractableLock`（lock-a-doora / 迷你奖励房，NORMAL 模式）：`Interact(PlayerController)` `decompiled/InteractableLock.cs:174-250`、
+    //     `ForceUnlock()` `:156-172`、`BreakLock()` `:144-152`；状态字段 `IsLocked` `:20` / `IsBusted` `:46`。
+    //
+    // 四条判据（决定"拦还是放"）：
+    //   1) 只有**客户端**拦：主机本来就是权威，它的解锁由 `Interact/Unlock/ForceUnlock/BreakLock` 的后置钩子直接广播；
+    //   2) 只在"这次交互真的会解锁"时拦（`isLocked` 且未 busted 且交互者手上有钥匙/无限钥匙）——
+    //      没钥匙的交互原生只播"笑/吐"动画，拦它等于把反馈也吞掉；
+    //   3) 只有本端玩家（`PrimaryPlayer`）的交互才拦：远端玩家不在本进程里，原生也不会走到这里；
+    //   4) 回放期（`applyingDoorState`）一律放行，避免"应用权威状态 ⇒ 后置钩子又广播一遍"的自激。
+    //
+    // 钥匙扣减规则（用户裁定的原话："开门者扣自己的钥匙、其余端只开不扣"）：
+    //   * `want = WantKey` 的请求（本端按交互键、手上有钥匙）：主机应用 `UNLOCKED` 且 `unlockedBy = 请求者槽位`；
+    //     请求者**收到状态包时**自己扣 1 把（`InfiniteKeys` 不扣），其余端只跑解锁动画；
+    //   * `want = WantUnlocked`（本端已用别的途径开过：撬锁工具成功 `LockpicksItem.cs:110`、`Shelleton Key`
+    //     等）：无人扣钥匙；主机只把门打开；
+    //   * `want = WantBusted`（本端把锁撬坏：`LockpicksItem.cs:115` / `:98`）：无人扣钥匙，主机置"锁已坏"，
+    //     四端都播 busted 动画（`DungeonDoorController.cs:490-495` 自己按 `isLocked && lockIsBusted` 播，
+    //     `InteractableLock.BreakLock` 自己播 `BustedAnimName`）；
+    //   * 主机自己开门：走原生（本来就扣自己的），后置钩子广播 `unlockedBy = 0`。
+    //
+    // 反方向（用户裁定："若某端本地已开、而权威认为未开，以权威为准"）：
+    //   * 主机在每个换层点做一次**权威快照**（把本层每一把锁的状态广播一遍，含 `LOCKED`）；
+    //   * 客户端收到 `LOCKED` 时若本地是开的 ⇒ 本地改回锁着（`isLocked = true` / `IsLocked = true`，
+    //     并清掉 busted 位），留一行 `DOOR: relock` 诊断；
+    //   * 快照同时解决"迟到加入/重连"的收敛（客户端镜像不是从零开始）。
+    public partial class EtgMultiplayerPlugin
+    {
+        // 请求者与门的距离上限。门是格子物件（`GetDistanceToPoint` 把距离除以 3），交互半径比矿车大，
+        // 取 6 个单位（= 环境事务里陷阱那条 64 的平方阈值），足够覆盖"站在门口"的姿态流抖动。
+        private const float DoorLockInteractRange = 6f;
+        // 与 `ClientEnvironmentRequest` 同一套重发节奏：0.35s 起步、退避到 1.6s、5s 放弃。
+        private const float DoorLockRetryInterval = 0.35f;
+        private const float DoorLockTotalTimeout = 5f;
+        // 主机每帧应用的门锁请求数（原生 `Unlock()` 会带动画与 `unregister`，与 `HostEnvironmentRequestsPerFrame`
+        // 同一个"不做无界工作"的取舍；门锁的真正并发量远小于环境物件）。
+        private const int DoorLockAppliesPerFrame = 2;
+        private const int DoorLockQueueLimit = 64;
+        private const int DoorLockIndexLimit = 64;
+
+        // 客户端：未确认的请求（丢了就重发，直到权威状态或超时）。
+        private sealed class PendingDoorLockRequest
+        {
+            public uint txn;
+            public int id;
+            public byte doorClass;
+            public byte lockMode;
+            public byte want;
+            public Vector2 position;
+            public float firstSentAt;
+            public float nextRetryAt;
+            public int attempts;
+        }
+
+        private readonly List<PendingDoorLockRequest> pendingDoorRequests = new List<PendingDoorLockRequest>();
+        private readonly Dictionary<uint, PendingDoorLockRequest> pendingDoorRequestsByTxn =
+            new Dictionary<uint, PendingDoorLockRequest>();
+        // 本层每个门 id 的**权威状态**镜像（客户端）/权威账（主机）：state + unlockedBy + revision。
+        private readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
+        private readonly Dictionary<int, byte> doorUnlockerById = new Dictionary<int, byte>();
+        private readonly Dictionary<int, byte> doorRevisionById = new Dictionary<int, byte>();
+        // Admission advances the mirror revision; native application can wait for this world's objects.
+        private sealed class PendingDoorLockState
+        {
+            public int id, floor;
+            public uint txn, epoch;
+            public byte doorClass, lockMode, state, unlockedBy, revision;
+            public Vector2 position;
+            public float nextAttemptAt;
+        }
+
+        private readonly Dictionary<int, PendingDoorLockState> pendingDoorStates =
+            new Dictionary<int, PendingDoorLockState>();
+        private readonly List<int> doorStateOrder = new List<int>();
+        // id -> 本端对象（缓存；每次使用前重算 id 复核，池化/换层后自动失效）。
+        private readonly Dictionary<int, object> doorObjectById = new Dictionary<int, object>();
+        private readonly List<int> doorObjectOrder = new List<int>();
+        // 主机：已应用的请求（事务去重用的 `connection.environmentLedger` 之外，这里只排队）。
+        private sealed class PendingDoorLockApply
+        {
+            public uint txn;
+            public int id;
+            public byte doorClass;
+            public byte lockMode;
+            public byte want;
+            public int slot;
+            public Vector2 position;
+            public PeerHandle source;
+            public uint epoch;
+            public int floor;
+            public float receivedAt;
+        }
+
+        private readonly List<PendingDoorLockApply> pendingDoorApplies = new List<PendingDoorLockApply>();
+        private int doorApplyCursor;
+        private bool applyingDoorState;
+        private float doorSnapshotAt;
+        private int doorSnapshotFloor = -1;
+        private int doorSnapshotIndex;
+        private readonly List<object> doorSnapshotTargets = new List<object>();
+
+        // 诊断计数 + 节流日志。
+        private long doorLockRequests, doorLockRequestRetries, doorLockRequestExpired, doorLockRejects;
+        private long doorLockUnlocksApplied, doorLockBustedApplied, doorLockRelocks, doorLockStatesSent;
+        private long doorLockStatesReceived, doorLockStateDuplicates, doorLockSnapshots, doorLockLookupMisses;
+        private long doorLockDuplicates, doorLockKeysCharged, doorLockFallbacks, doorLockQueueDrops;
+        private readonly Dictionary<string, float> doorLockLogLast = new Dictionary<string, float>();
+        private long doorLockLogSuppressed;
+
+        // 功能开关（默认开；关掉时两个前置钩子一律放行 = 裁定前的"各付各的"行为）。
+        private static bool doorLockSyncEnabled = true;
+
+        private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
+
+        private void InstallDoorLockHooks(Harmony harmony)
+        {
+            InstallPressureDoorBindingHooks(harmony);
+            InstallPressureDoorStateHooks(harmony);
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            int applied = 0;
+            MethodInfo doorInteract = AccessTools.Method(typeof(DungeonDoorController), "Interact",
+                new Type[] { typeof(PlayerController) });
+            if (doorInteract != null)
+            {
+                harmony.Patch(doorInteract, prefix: new HarmonyMethod(hooks.GetMethod("DoorLockInteractPrefix")));
+                applied++;
+            }
+            MethodInfo doorUnlock = AccessTools.Method(typeof(DungeonDoorController), "Unlock", Type.EmptyTypes);
+            if (doorUnlock != null)
+            {
+                harmony.Patch(doorUnlock, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
+                applied++;
+            }
+            MethodInfo doorBreak = AccessTools.Method(typeof(DungeonDoorController), "BreakLock", Type.EmptyTypes);
+            if (doorBreak != null)
+            {
+                harmony.Patch(doorBreak, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
+                applied++;
+            }
+            MethodInfo lockInteract = AccessTools.Method(typeof(InteractableLock), "Interact",
+                new Type[] { typeof(PlayerController) });
+            if (lockInteract != null)
+            {
+                harmony.Patch(lockInteract,
+                    prefix: new HarmonyMethod(hooks.GetMethod("NativeLockInteractPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("NativeLockInteractPostfix")));
+                applied++;
+            }
+            MethodInfo lockForce = AccessTools.Method(typeof(InteractableLock), "ForceUnlock", Type.EmptyTypes);
+            if (lockForce != null)
+            {
+                harmony.Patch(lockForce, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockUnlockedPostfix")));
+                applied++;
+            }
+            MethodInfo lockBreak = AccessTools.Method(typeof(InteractableLock), "BreakLock", Type.EmptyTypes);
+            if (lockBreak != null)
+            {
+                harmony.Patch(lockBreak, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockBustedPostfix")));
+                applied++;
+            }
+            LogBoth("Door lock hooks applied (" + applied + "/6): one key opens the door for the whole party,"
+                + " the opener pays it.");
+        }
+
+        // ------------------------------------------------------------------
+        // 前置钩子：客户端不本地解锁，改成上行请求
+        // ------------------------------------------------------------------
+        // 两个类上各有一个 `Interact(PlayerController)`（`DungeonDoorController` 与 `InteractableLock`），
+        // 它们共同的基类是 `BraveBehaviour`，两处复用此前缀的客户端分流。
+        // 门被封印（`IsSealed`，Boss 门/单向门）与"锁已坏"都不属于本次裁定的范围：
+        // 前者由 `EtgMultiplayerBossAssembly` 接管，后者本来就是终态。
+        public static bool DoorLockInteractPrefix(BraveBehaviour __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || __0 == null) return true;
+            Component component = __instance as Component;
+            if (component == null) return true;
+            byte doorClass;
+            byte lockMode;
+            DungeonDoorController door = __instance as DungeonDoorController;
+            if (door != null)
+            {
+                if (door.IsSealed || door.lockIsBusted || !door.isLocked) return true;
+                doorClass = DoorLockWire.ClassDoorController;
+                lockMode = DoorLockWire.LockModeNormal;
+            }
+            else
+            {
+                InteractableLock interactableLock = __instance as InteractableLock;
+                if (interactableLock == null) return true;
+                if (interactableLock.Suppress || interactableLock.IsBusted || !interactableLock.IsLocked) return true;
+                // 只有 NORMAL（钥匙门）走本裁定；Rat 奖励门/监狱门/ Rat 巢穴门消耗的是**独有的个人道具**
+                // （`decompiled/InteractableLock.cs:185-215`），语义不同，保持各端各付。
+                if (interactableLock.lockMode != InteractableLock.InteractableLockMode.NORMAL) return true;
+                doorClass = DoorLockWire.ClassInteractableLock;
+                lockMode = DoorLockWire.LockModeNormal;
+            }
+            if (!DoorLockInterceptAllowed(plugin, __0)) return true;
+            return plugin.TryInterceptDoorInteract(doorClass, lockMode, component.transform.position, __0);
+        }
+
+        public static bool NativeLockInteractPrefix(InteractableLock __instance, PlayerController __0,
+            out bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            __state = plugin != null && plugin.sessionStarted && !plugin.IsClient
+                && !plugin.applyingDoorState && doorLockSyncEnabled
+                && __instance != null && __instance.IsLocked && !__instance.IsBusted && !__instance.Suppress
+                && __instance.lockMode == InteractableLock.InteractableLockMode.NORMAL
+                && __0 != null && gm != null && __0 == gm.PrimaryPlayer;
+            return DoorLockInteractPrefix(__instance, __0);
+        }
+
+        public static void NativeLockInteractPostfix(InteractableLock __instance, bool __state)
+        {
+            // Native Interact spends the key and clears IsLocked without calling ForceUnlock.
+            if (!__state || __instance == null || __instance.IsLocked || __instance.IsBusted) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient) return;
+            DoorLockUnlockedPostfix(__instance);
+        }
+
+        // 前缀共用的门禁：只有"会话中 + 客户端 + 非回放 + 本端玩家 + 手上有钥匙"才拦。
+        private static bool DoorLockInterceptAllowed(EtgMultiplayerPlugin plugin, PlayerController interactor)
+        {
+            if (plugin == null || !plugin.sessionStarted || plugin.applyingDoorState) return false;
+            if (!doorLockSyncEnabled) return false;
+            if (!plugin.IsClient) return false;   // 主机自己就是权威：它的解锁由后置钩子直接广播
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || interactor != gm.PrimaryPlayer) return false;
+            if (interactor.carriedConsumables == null) return false;
+            // 没钥匙的交互原生只播"笑/吐"动画（`DungeonDoorController.cs:1323-1332`、
+            // `InteractableLock.cs:191-194`）：那条路径不解锁，拦它只会把反馈吞掉。
+            if (interactor.carriedConsumables.KeyBullets <= 0 && !interactor.carriedConsumables.InfiniteKeys)
+                return false;
+            return true;
+        }
+
+        // 返回 true = 放行原生（不该拦），false = 拦掉（本次交互已经转成上行请求）。
+        private bool TryInterceptDoorInteract(byte doorClass, byte lockMode, Vector2 position,
+            PlayerController interactor)
+        {
+            int id = DoorIdFor(doorClass, lockMode, position);
+            if (id <= 0) return true;
+            // 权威那边已经开着（比如别人刚开、状态包还在路上）⇒ 不再发请求，也不本地解锁：
+            // 状态包会把本地这扇门打开。这一条同时挡住"同一扇门被两个人同时按"的第二份请求。
+            byte known;
+            if (doorStateById.TryGetValue(id, out known) && known != DoorLockWire.StateLocked)
+            {
+                doorLockStateDuplicates++;
+                return false;
+            }
+            SendDoorLockRequest(doorClass, lockMode, DoorLockWire.WantKey, id, position);
+            return false;
+        }
+
+        public static void DoorLockUnlockedPostfix(BraveBehaviour __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.applyingDoorState) return;
+            if (!doorLockSyncEnabled || __instance == null) return;
+            plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateUnlocked);
+        }
+
+        public static void DoorLockBustedPostfix(BraveBehaviour __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.applyingDoorState) return;
+            if (!doorLockSyncEnabled || __instance == null) return;
+            plugin.PublishLocalDoorChange(__instance, DoorLockWire.StateBusted);
+        }
+
+        // 本端刚解锁/撬坏一扇门（主机自己开的，或客户端用撬锁工具开的）。
+        // 主机：直接广播权威状态；客户端：上行一条"我这边已经是这个状态"的请求。
+        private void PublishLocalDoorChange(object target, byte state)
+        {
+            byte doorClass;
+            byte lockMode;
+            Vector2 position;
+            if (!DescribeDoor(target, out doorClass, out lockMode, out position)) return;
+            int id = DoorIdFor(doorClass, lockMode, position);
+            if (id <= 0) return;
+            if (state == DoorLockWire.StateBusted) doorLockBustedApplied++;
+            else doorLockUnlocksApplied++;
+            if (IsClient)
+            {
+                // 本端已经落地了这次变化（原生刚跑完），所以只请求同步；`unlockedBy` 由主机定。
+                SendDoorLockRequest(doorClass, lockMode,
+                    state == DoorLockWire.StateBusted ? DoorLockWire.WantBusted : DoorLockWire.WantUnlocked, id, position);
+                return;
+            }
+            byte unlockedBy = state == DoorLockWire.StateUnlocked ? (byte)LocalDoorSlot : DoorLockWire.NoUnlocker;
+            PublishDoorState(doorClass, lockMode, state, id, position, unlockedBy, 0u, 0);
+        }
+
+        private bool DescribeDoor(object target, out byte doorClass, out byte lockMode, out Vector2 position)
+        {
+            doorClass = 0;
+            lockMode = 0;
+            position = Vector2.zero;
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null)
+            {
+                doorClass = DoorLockWire.ClassDoorController;
+                position = door.transform.position;
+                return true;
+            }
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null)
+            {
+                doorClass = DoorLockWire.ClassInteractableLock;
+                lockMode = (byte)interactableLock.lockMode;
+                position = interactableLock.transform.position;
+                return true;
+            }
+            return false;
+        }
+
+        // 门 id：四端一致（层生成数据相同），用类别 + 锁模式 + 房间基准格 + 位置*2 混入。
+        private int DoorIdFor(byte doorClass, byte lockMode, Vector2 position)
+        {
+            RoomHandler room = position.GetAbsoluteRoom();
+            IntVector2 origin = room != null ? room.area.basePosition : IntVector2.Zero;
+            return DoorLockWire.ComputeDoorId(doorClass, lockMode, origin.x, origin.y,
+                Mathf.RoundToInt(position.x * 2f), Mathf.RoundToInt(position.y * 2f));
+        }
+
+        // ------------------------------------------------------------------
+        // 客户端：请求 / 重发 / 兜底
+        // ------------------------------------------------------------------
+        private void SendDoorLockRequest(byte doorClass, byte lockMode, byte want, int id, Vector2 position)
+        {
+            if (!IsClient || !HasManualPeer || id <= 0) return;
+            // 事务号与 0x7D 共用同一命名空间（`environmentRequestCounter`），因此主机的
+            // `connection.environmentLedger` 可以原样用来做重包去重，不需要第二本台账。
+            uint txn = ++environmentRequestCounter;
+            if (txn == 0u) txn = ++environmentRequestCounter;
+            // 同一扇门已经有一条未确认的"按交互键"请求时，不重复取号：重发走同一条。
+            for (int i = 0; i < pendingDoorRequests.Count; i++)
+            {
+                PendingDoorLockRequest existing = pendingDoorRequests[i];
+                if (existing.id != id || existing.want != want) continue;
+                float now0 = Time.unscaledTime;
+                if (now0 - existing.firstSentAt < DoorLockTotalTimeout)
+                {
+                    existing.nextRetryAt = now0 + DoorLockRetryInterval;
+                    doorLockRequestRetries++;
+                    SendWorldPacket(BuildDoorRequest(existing.txn, existing.id, existing.doorClass, existing.lockMode,
+                        existing.want, existing.position), manualPeer);
+                    return;
+                }
+            }
+            PendingDoorLockRequest pending = new PendingDoorLockRequest();
+            pending.txn = txn;
+            pending.id = id;
+            pending.doorClass = doorClass;
+            pending.lockMode = lockMode;
+            pending.want = want;
+            pending.position = position;
+            pending.firstSentAt = Time.unscaledTime;
+            pending.nextRetryAt = pending.firstSentAt + DoorLockRetryInterval;
+            pending.attempts = 1;
+            pendingDoorRequests.Add(pending);
+            pendingDoorRequestsByTxn[txn] = pending;
+            doorLockRequests++;
+            SendWorldPacket(BuildDoorRequest(txn, id, doorClass, lockMode, want, position), manualPeer);
+            DoorLog("request", "DOOR: request sent key=" + id + " want=" + want + " class=" + doorClass
+                + " txn=" + txn + " at " + position);
+        }
+
+        private byte[] BuildDoorRequest(uint txn, int id, byte doorClass, byte lockMode, byte want, Vector2 position)
+        {
+            byte[] packet = DoorLockWire.BuildRequest(txn, mySlot, doorClass, id, position.x, position.y, lockMode);
+            packet[DoorLockWire.WantOffset] = want;
+            return packet;
+        }
+
+        private void TickDoorLockRequests()
+        {
+            if (pendingDoorRequests.Count == 0) return;
+            float now = Time.unscaledTime;
+            for (int i = pendingDoorRequests.Count - 1; i >= 0; i--)
+            {
+                PendingDoorLockRequest pending = pendingDoorRequests[i];
+                if (pendingDoorStates.ContainsKey(pending.id)) continue;
+                if (now - pending.firstSentAt >= DoorLockTotalTimeout)
+                {
+                    pendingDoorRequests.RemoveAt(i);
+                    pendingDoorRequestsByTxn.Remove(pending.txn);
+                    doorLockRequestExpired++;
+                    // 超时兜底（最坏情况防护）：主机一直没回答就把这次交互**退回原生语义** ——
+                    // 本端扣自己一把钥匙并本地解锁（= 裁定前的行为），而不是让玩家被一扇开不了的门卡住。
+                    // 权威后来若仍说"锁着"，`HandleDoorLockState(LOCKED)` 会把它改回去（以权威为准）。
+                    if (pending.want == DoorLockWire.WantKey)
+                    {
+                        doorLockFallbacks++;
+                        DoorLog("expired", "DOOR: request expired key=" + pending.id + " txn=" + pending.txn
+                            + " -> falling back to the local unlock (opener pays)");
+                        ApplyLocalDoorFallback(pending);
+                    }
+                    else
+                    {
+                        DoorLog("expired", "DOOR: state request expired key=" + pending.id + " want="
+                            + pending.want + " txn=" + pending.txn);
+                    }
+                    continue;
+                }
+                if (now < pending.nextRetryAt) continue;
+                float backoff = Mathf.Min(1.6f, DoorLockRetryInterval * Mathf.Pow(1.6f, pending.attempts - 1));
+                pending.nextRetryAt = now + backoff;
+                pending.attempts++;
+                doorLockRequestRetries++;
+                SendWorldPacket(BuildDoorRequest(pending.txn, pending.id, pending.doorClass, pending.lockMode,
+                    pending.want, pending.position), manualPeer);
+            }
+        }
+
+        private void ApplyLocalDoorFallback(PendingDoorLockRequest pending)
+        {
+            object target;
+            if (!TryResolveDoorObject(pending.doorClass, pending.lockMode, pending.id, pending.position, out target))
+                return;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (player == null || player.carriedConsumables == null) return;
+            applyingDoorState = true;
+            try
+            {
+                if (!player.carriedConsumables.InfiniteKeys && player.carriedConsumables.KeyBullets > 0)
+                {
+                    player.carriedConsumables.KeyBullets = player.carriedConsumables.KeyBullets - 1;
+                    doorLockKeysCharged++;
+                }
+                DungeonDoorController door = target as DungeonDoorController;
+                if (door != null) door.Unlock();
+                InteractableLock interactableLock = target as InteractableLock;
+                if (interactableLock != null) interactableLock.ForceUnlock();
+            }
+            catch (Exception error) { LogBoth("Door lock fallback failed: " + error.Message); }
+            finally { applyingDoorState = false; }
+        }
+
+        // ------------------------------------------------------------------
+        // 主机：请求入口 + 每帧应用
+        // ------------------------------------------------------------------
+        private void HandleDoorLockRequest(byte[] packet, Peer connection)
+        {
+            if (IsClient || !hosting || connection == null) return;
+            int slot = connection.assignedSlot;
+            if (slot <= 0 || slot > MaxPeers) return;
+            uint txn;
+            byte slotClaim, doorClass, lockMode;
+            int id;
+            float x, y;
+            if (!DoorLockWire.ReadRequest(packet, out txn, out slotClaim, out doorClass, out id, out x, out y,
+                out lockMode)) return;
+            byte want = packet[DoorLockWire.WantOffset];
+            if (want > DoorLockWire.WantBusted) return;
+            doorLockRequests++;
+            Vector2 position = new Vector2(x, y);
+            // 与 0x7D 共用一本每连接台账：重发的请求只被回答一次，绝不重复解锁。
+            // 台账窗口只有 64 条，一条**晚到的重发**可能已经被它忘掉（`IsNew` 为假、`StatusOf` 未知）：
+            // 那一支**照常应用**而不是丢包 —— 门的解锁是幂等的（`Unlock()` 自己判 `!isLocked` 就返回，
+            // `BreakLock()` 判 `lockIsBusted`），再应用一次只是把权威状态重播一遍，比"静默丢掉、
+            // 让请求者超时退回本地语义"安全得多。
+            TransactionLedger ledger = connection.environmentLedger;
+            if (ledger != null && !ledger.IsNew(txn))
+            {
+                byte known = ledger.StatusOf(txn);
+                if (known != TransactionLedger.Unknown)
+                {
+                    doorLockDuplicates++;
+                    // 重发的请求：把**当前**权威状态再回一条给这个请求者（那正是它的重发在等的东西）。
+                    SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn);
+                    return;
+                }
+            }
+            if (ledger != null) ledger.Admit(txn, TransactionLedger.Accepted);
+            if (pendingDoorApplies.Count >= DoorLockQueueLimit)
+            {
+                doorLockQueueDrops++;
+                SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn);
+                return;
+            }
+            PendingDoorLockApply pending = new PendingDoorLockApply();
+            pending.txn = txn;
+            pending.id = id;
+            pending.doorClass = doorClass;
+            pending.lockMode = lockMode;
+            pending.want = want;
+            pending.slot = slot;
+            pending.position = position;
+            pending.source = connection.handle;
+            pending.epoch = sessionEpoch;
+            pending.floor = hostFloorCounter;
+            pending.receivedAt = Time.unscaledTime;
+            pendingDoorApplies.Add(pending);
+        }
+
+        private void TickDoorLockApplies()
+        {
+            for (int budget = 0; budget < DoorLockAppliesPerFrame; budget++)
+            {
+                if (pendingDoorApplies.Count == 0) return;
+                if (doorApplyCursor >= pendingDoorApplies.Count) doorApplyCursor = 0;
+                PendingDoorLockApply pending = pendingDoorApplies[doorApplyCursor];
+                pendingDoorApplies.RemoveAt(doorApplyCursor);
+                if (doorApplyCursor >= pendingDoorApplies.Count) doorApplyCursor = 0;
+                ApplyDoorLockRequest(pending);
+            }
+        }
+
+        private void ApplyDoorLockRequest(PendingDoorLockApply pending)
+        {
+            // 换层/重连隔离：排队期间换了层或换了会话世代 ⇒ 丢弃（门的实例已经换了一批）。
+            if (pending.epoch != sessionEpoch || pending.floor != hostFloorCounter)
+            {
+                doorLockRejects++;
+                return;
+            }
+            object target;
+            if (!TryResolveDoorObject(pending.doorClass, pending.lockMode, pending.id, pending.position, out target))
+            {
+                doorLockLookupMisses++;
+                SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, pending.position,
+                    pending.txn);
+                return;
+            }
+            // 请求者必须真的在门旁（与翻桌请求同一口径：主机没有远端玩家的碰撞体，只能查距离）。
+            Vector2 requester;
+            if (!TryCoopPosition(pending.slot, out requester))
+            {
+                doorLockRejects++;
+                DoorLog("range", "DOOR: request refused, requester slot=" + pending.slot + " has no position key="
+                    + pending.id);
+                SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, pending.position,
+                    pending.txn);
+                return;
+            }
+            Vector2 centre = DoorCentre(target, pending.position);
+            if ((requester - centre).sqrMagnitude > DoorLockInteractRange * DoorLockInteractRange)
+            {
+                doorLockRejects++;
+                DoorLog("range", "DOOR: request refused, requester out of range key=" + pending.id + " slot="
+                    + pending.slot + " d2=" + (requester - centre).sqrMagnitude);
+                SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, pending.position,
+                    pending.txn);
+                return;
+            }
+            bool locked = DoorIsLocked(target);
+            if (pending.want == DoorLockWire.WantBusted)
+            {
+                if (!DoorIsBusted(target))
+                {
+                    applyingDoorState = true;
+                    try { BreakDoorLock(target); }
+                    catch (Exception error) { LogBoth("Door lock bust apply failed: " + error.Message); }
+                    finally { applyingDoorState = false; }
+                    doorLockBustedApplied++;
+                }
+                PublishDoorState(pending.doorClass, pending.lockMode, DoorLockWire.StateBusted, pending.id, centre,
+                    DoorLockWire.NoUnlocker, pending.txn, pending.slot);
+                return;
+            }
+            // WantKey / WantUnlocked：都要把门打开。已经开着时只回状态（**不扣任何人的钥匙** ——
+            // "其余端只开不扣"同样适用于"请求者来晚了"这一种：门已经被别人开了）。
+            if (!locked && !DoorIsBusted(target))
+            {
+                doorLockStateDuplicates++;
+                SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, centre, pending.txn);
+                return;
+            }
+            applyingDoorState = true;
+            try { UnlockDoor(target); }
+            catch (Exception error) { LogBoth("Door lock apply failed: " + error.Message); }
+            finally { applyingDoorState = false; }
+            doorLockUnlocksApplied++;
+            byte unlockedBy = pending.want == DoorLockWire.WantKey ? (byte)pending.slot : DoorLockWire.NoUnlocker;
+            PublishDoorState(pending.doorClass, pending.lockMode, DoorLockWire.StateUnlocked, pending.id, centre,
+                unlockedBy, pending.txn, pending.slot);
+        }
+
+        // ------------------------------------------------------------------
+        // 权威状态的落地（主机广播 / 客户端应用）
+        // ------------------------------------------------------------------
+        private void PublishDoorState(byte doorClass, byte lockMode, byte state, int id, Vector2 position,
+            byte unlockedBy, uint txn, int actorSlot)
+        {
+            byte revision;
+            if (doorRevisionById.TryGetValue(id, out revision)) revision = (byte)(revision + 1);
+            else revision = 1;
+            if (revision == 0) revision = 1;
+            doorRevisionById[id] = revision;
+            doorStateById[id] = state;
+            doorUnlockerById[id] = unlockedBy;
+            byte[] packet = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y, unlockedBy,
+                lockMode, revision);
+            int ends = 1 + (peers != null ? peers.Count : 0);
+            doorLockStatesSent++;
+            LogBoth(DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
+                "txn=" + txn + " by=" + actorSlot + " rev=" + revision + " pos=" + position));
+            BroadcastWorldPacket(packet);
+        }
+
+        private void SendDoorStateTo(PeerHandle target, byte doorClass, byte lockMode, int id, Vector2 position,
+            uint txn)
+        {
+            byte state, unlockedBy, revision;
+            if (!doorStateById.TryGetValue(id, out state)) state = DoorLockWire.StateLocked;
+            if (!doorUnlockerById.TryGetValue(id, out unlockedBy)) unlockedBy = DoorLockWire.NoUnlocker;
+            if (!doorRevisionById.TryGetValue(id, out revision)) revision = 1;
+            if (revision == 0) revision = 1;
+            byte[] packet = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y, unlockedBy,
+                lockMode, revision);
+            doorLockStatesSent++;
+            LogBoth(DoorLockWire.Describe(id, state, unlockedBy, 2, doorClass, lockMode,
+                "txn=" + txn + " direct=1 rev=" + revision));
+            SendWorldPacket(packet, target);
+        }
+
+        private void HandleDoorLockState(byte[] packet)
+        {
+            if (!IsClient || !sessionStarted || !doorLockSyncEnabled) return;
+            byte doorClass, state, unlockedBy, lockMode, revision;
+            int id;
+            uint txn;
+            float x, y;
+            if (!DoorLockWire.ReadState(packet, out doorClass, out state, out id, out txn, out x, out y,
+                out unlockedBy, out lockMode, out revision)) return;
+            byte known;
+            bool seen = doorRevisionById.TryGetValue(id, out known);
+            if (seen && !DoorLockWire.IsNewerRevision(revision, known)) return;   // 陈旧/重复的状态包
+            bool queued = pendingDoorStates.ContainsKey(id);
+            if (!queued && pendingDoorStates.Count >= DoorLockQueueLimit)
+            {
+                doorLockQueueDrops++;
+                return;
+            }
+            doorRevisionById[id] = revision;
+            doorStateById[id] = state;
+            doorUnlockerById[id] = unlockedBy;
+            doorLockStatesReceived++;
+            PendingDoorLockState pending = new PendingDoorLockState();
+            pending.id = id;
+            pending.txn = txn;
+            pending.doorClass = doorClass;
+            pending.lockMode = lockMode;
+            pending.state = state;
+            pending.unlockedBy = unlockedBy;
+            pending.revision = revision;
+            pending.position = new Vector2(x, y);
+            pending.epoch = sessionEpoch;
+            pending.floor = myFloor;
+            pendingDoorStates[id] = pending;
+            if (!queued) doorStateOrder.Add(id);
+            if (TryApplyDoorState(pending))
+            {
+                pendingDoorStates.Remove(id);
+                doorStateOrder.Remove(id);
+            }
+        }
+
+        private bool DoorLockSceneReady()
+        {
+            if (generationAssemblyOpen || currentFloorDescriptor == null || IsHostOrClientLoading()
+                || Dungeon.IsGenerating) return false;
+            if (currentFloorDescriptor.epoch != sessionEpoch
+                || currentFloorDescriptor.generation != (IsClient ? myFloor : hostFloorCounter)) return false;
+            if (IsClient && (pendingStartSeen || followLoadTimer >= 0f
+                || clientLoadingFloor != null || lastFollowedFloor != myFloor)) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsFoyer || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            PlayerController player = gm.PrimaryPlayer;
+            GameLevelDefinition definition = gm.GetLastLoadedLevelDefinition();
+            // Input locks after loading (downed, dialogue) do not invalidate this world's door objects.
+            return definition != null && definition.dungeonSceneName == currentFloorDescriptor.scene
+                && player != null && player.specRigidbody != null && player.CurrentRoom != null
+                && gm.Dungeon.data.rooms.Contains(player.CurrentRoom);
+        }
+
+        private bool TryApplyDoorState(PendingDoorLockState pending)
+        {
+            if (pending.epoch != sessionEpoch || pending.floor != myFloor) return true;
+            if (!DoorLockSceneReady()) return false;
+            int id = pending.id;
+            uint txn = pending.txn;
+            byte doorClass = pending.doorClass, lockMode = pending.lockMode;
+            byte state = pending.state, unlockedBy = pending.unlockedBy, revision = pending.revision;
+            Vector2 position = pending.position;
+            int ends = 1;
+            object target;
+            pending.nextAttemptAt = Time.unscaledTime + DoorLockRetryInterval;
+            if (!TryResolveDoorObject(doorClass, lockMode, id, position, out target))
+            {
+                doorLockLookupMisses++;
+                DoorLog("state-unresolved", DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
+                    "txn=" + txn + " unresolved=1 epoch=" + pending.epoch + " floor=" + pending.floor
+                    + " rev=" + revision + " pending=" + pendingDoorStates.Count));
+                return false;
+            }
+            bool paid = false;
+            // 钥匙扣减：只有"这次解锁由本端发起、且本端是按交互键发起的"那一条请求会付款。
+            if (state == DoorLockWire.StateUnlocked && unlockedBy == (byte)LocalDoorSlot)
+            {
+                PendingDoorLockRequest request = TakePendingDoorRequest(id);
+                if (request != null && request.want == DoorLockWire.WantKey) paid = ChargeDoorKey(target);
+            }
+            else
+            {
+                // 权威状态已到 ⇒ 这条门的未确认请求都作废（别人的解锁也是对本次交互的权威回答）。
+                TakePendingDoorRequest(id);
+            }
+            applyingDoorState = true;
+            try
+            {
+                if (state == DoorLockWire.StateUnlocked)
+                {
+                    if (DoorIsLocked(target)) UnlockDoor(target);
+                }
+                else if (state == DoorLockWire.StateBusted)
+                {
+                    if (!DoorIsBusted(target)) BreakDoorLock(target);
+                }
+                else
+                {
+                    // 反方向：权威说"锁着"，本端却开着（例如本端先前自己用过钥匙、或本地兜底开过）
+                    // ⇒ **以权威为准**，改回锁着。
+                    if (!DoorIsLocked(target) || DoorIsBusted(target))
+                    {
+                        RelockDoor(target);
+                        doorLockRelocks++;
+                        DoorLog("relock", "DOOR: relock by authority key=" + id + " class=" + doorClass
+                            + " rev=" + revision);
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                DoorLog("state-failed", "Door state apply failed: " + error.Message);
+                return false;
+            }
+            finally { applyingDoorState = false; }
+            LogBoth(DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
+                "txn=" + txn + " charged=" + (paid ? 1 : 0) + " rev=" + revision + " pos=" + position
+                + " epoch=" + pending.epoch + " floor=" + pending.floor));
+            return true;
+        }
+
+        private void DrainDoorStates()
+        {
+            int budget = Math.Min(DoorLockAppliesPerFrame, doorStateOrder.Count);
+            while (budget-- > 0 && doorStateOrder.Count > 0)
+            {
+                int id = doorStateOrder[0];
+                doorStateOrder.RemoveAt(0);
+                PendingDoorLockState pending;
+                if (!pendingDoorStates.TryGetValue(id, out pending)) continue;
+                if (Time.unscaledTime >= pending.nextAttemptAt && TryApplyDoorState(pending))
+                    pendingDoorStates.Remove(id);
+                else doorStateOrder.Add(id);
+            }
+        }
+
+        private void ClearDoorLockState()
+        {
+            pendingDoorRequests.Clear();
+            pendingDoorRequestsByTxn.Clear();
+            pendingDoorApplies.Clear();
+            pendingDoorStates.Clear();
+            doorStateOrder.Clear();
+            doorStateById.Clear();
+            doorUnlockerById.Clear();
+            doorRevisionById.Clear();
+            doorObjectById.Clear();
+            doorObjectOrder.Clear();
+            doorSnapshotTargets.Clear();
+            doorApplyCursor = doorSnapshotIndex = 0;
+            doorSnapshotAt = 0f;
+            doorSnapshotFloor = -1;
+            applyingDoorState = false;
+            doorLockLogLast.Clear();
+            doorLockLogSuppressed = 0;
+        }
+
+        private PendingDoorLockRequest TakePendingDoorRequest(int id)
+        {
+            for (int i = pendingDoorRequests.Count - 1; i >= 0; i--)
+            {
+                if (pendingDoorRequests[i].id != id) continue;
+                PendingDoorLockRequest pending = pendingDoorRequests[i];
+                pendingDoorRequests.RemoveAt(i);
+                pendingDoorRequestsByTxn.Remove(pending.txn);
+                return pending;
+            }
+            return null;
+        }
+
+        private bool ChargeDoorKey(object target)
+        {
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (player == null || player.carriedConsumables == null) return false;
+            if (player.carriedConsumables.InfiniteKeys) return false;
+            if (player.carriedConsumables.KeyBullets <= 0) return false;
+            player.carriedConsumables.KeyBullets = player.carriedConsumables.KeyBullets - 1;
+            doorLockKeysCharged++;
+            // 原生 `InteractableLock` 扣完会刷一次 HUD（`decompiled/InteractableLock.cs:178`），
+            // 门自己那一路不刷（`DungeonDoorController.cs:1335-1338`）—— 这里按同一个口径分流。
+            if (target is InteractableLock && GameUIRoot.Instance != null)
+            {
+                try { GameUIRoot.Instance.UpdatePlayerConsumables(player.carriedConsumables); }
+                catch (Exception) { }
+            }
+            return true;
+        }
+
+        // ------------------------------------------------------------------
+        // 权威快照（换层 + 迟到加入的收敛）
+        // ------------------------------------------------------------------
+        private void TickDoorSnapshots(float now)
+        {
+            if (IsClient) return;
+            if (doorSnapshotFloor != hostFloorCounter)
+            {
+                doorSnapshotFloor = hostFloorCounter;
+                doorSnapshotAt = now + 1f;   // 等原生层加载完（与 `LaunchChestSpawns` 的 `yield return null` 同口径）
+                doorSnapshotIndex = 0;
+                doorSnapshotTargets.Clear();
+            }
+            if (doorSnapshotAt <= 0f || now < doorSnapshotAt) return;
+            if (doorSnapshotTargets.Count == 0 && doorSnapshotIndex == 0)
+            {
+                if (Dungeon.IsGenerating) { doorSnapshotAt = now + 0.25f; return; }
+                CollectDoorSnapshotTargets();
+                if (doorSnapshotTargets.Count == 0) { doorSnapshotAt = 0f; return; }
+            }
+            // 每帧只发 2 条：一层的锁数量是个位数，但这里仍然不做无界工作。
+            int sent = 0;
+            while (sent < 2 && doorSnapshotIndex < doorSnapshotTargets.Count)
+            {
+                object target = doorSnapshotTargets[doorSnapshotIndex++];
+                if (IsDoorObjectLive(target)) PublishSnapshotFor(target);
+                sent++;
+            }
+            if (doorSnapshotIndex >= doorSnapshotTargets.Count)
+            {
+                doorSnapshotTargets.Clear();
+                doorSnapshotAt = 0f;
+                doorSnapshotIndex = 0;
+            }
+        }
+
+        private void CollectDoorSnapshotTargets()
+        {
+            try
+            {
+                // 只收"有锁可言"的门：普通门（`isLocked == false` 且未 busted）没有需要收敛的状态，
+                // 快照若把它们也算上，客户端会收到一堆无意义的 `UNLOCKED`（并且每层都要为十几扇门记账）。
+                DungeonDoorController[] doors = UnityEngine.Object.FindObjectsOfType<DungeonDoorController>();
+                for (int i = 0; i < doors.Length; i++)
+                {
+                    DungeonDoorController door = doors[i];
+                    if (door == null) continue;
+                    if (!door.isLocked && !door.lockIsBusted) continue;
+                    doorSnapshotTargets.Add(door);
+                }
+                List<InteractableLock> locks = StaticReferenceManager.AllLocks;
+                if (locks != null)
+                {
+                    for (int i = 0; i < locks.Count; i++)
+                    {
+                        InteractableLock candidate = locks[i];
+                        if (candidate == null) continue;
+                        if (candidate.lockMode != InteractableLock.InteractableLockMode.NORMAL) continue;
+                        doorSnapshotTargets.Add(candidate);
+                    }
+                }
+            }
+            catch (Exception error) { LogBoth("Door snapshot collect failed: " + error.Message); }
+        }
+
+        private void PublishSnapshotFor(object target)
+        {
+            byte doorClass, lockMode;
+            Vector2 position;
+            if (!DescribeDoor(target, out doorClass, out lockMode, out position)) return;
+            int id = DoorIdFor(doorClass, lockMode, position);
+            if (id <= 0) return;
+            byte state = DoorIsBusted(target) ? DoorLockWire.StateBusted
+                : (DoorIsLocked(target) ? DoorLockWire.StateLocked : DoorLockWire.StateUnlocked);
+            byte unlockedBy = state == DoorLockWire.StateUnlocked
+                ? (doorUnlockerById.ContainsKey(id) ? doorUnlockerById[id] : DoorLockWire.NoUnlocker)
+                : DoorLockWire.NoUnlocker;
+            // 快照不做"变化才发"的优化：它的用途正是把**未变**的状态也说清（反方向收敛）。
+            PublishDoorState(doorClass, lockMode, state, id, position, unlockedBy, 0u, LocalDoorSlot);
+            doorLockSnapshots++;
+        }
+
+        // ------------------------------------------------------------------
+        // 对象解析（两边共用）
+        // ------------------------------------------------------------------
+        private bool TryResolveDoorObject(byte doorClass, byte lockMode, int id, Vector2 position, out object target)
+        {
+            target = null;
+            if (!DoorLockSceneReady()) return false;
+            object cached;
+            if (doorObjectById.TryGetValue(id, out cached))
+            {
+                if (IsCachedDoorValid(cached, doorClass, id)) { target = cached; return true; }
+                doorObjectById.Remove(id);
+                doorObjectOrder.Remove(id);
+            }
+            if (doorClass == DoorLockWire.ClassDoorController)
+            {
+                DungeonDoorController[] doors = UnityEngine.Object.FindObjectsOfType<DungeonDoorController>();
+                for (int i = 0; i < doors.Length; i++)
+                {
+                    DungeonDoorController door = doors[i];
+                    if (door == null) continue;
+                    if (((Vector2)door.transform.position - position).sqrMagnitude > 64f) continue;
+                    if (DoorIdFor(doorClass, lockMode, door.transform.position) != id) continue;
+                    CacheDoorObject(id, door);
+                    target = door;
+                    return true;
+                }
+                return false;
+            }
+            List<InteractableLock> locks = StaticReferenceManager.AllLocks;
+            if (locks == null) return false;
+            for (int i = 0; i < locks.Count; i++)
+            {
+                InteractableLock candidate = locks[i];
+                if (candidate == null) continue;
+                if (candidate.lockMode != (InteractableLock.InteractableLockMode)lockMode) continue;
+                if (((Vector2)candidate.transform.position - position).sqrMagnitude > 64f) continue;
+                if (DoorIdFor(doorClass, lockMode, candidate.transform.position) != id) continue;
+                CacheDoorObject(id, candidate);
+                target = candidate;
+                return true;
+            }
+            return false;
+        }
+
+        private void CacheDoorObject(int id, object target)
+        {
+            while (doorObjectOrder.Count >= DoorLockIndexLimit && doorObjectOrder.Count > 0)
+            {
+                int oldest = doorObjectOrder[0];
+                doorObjectOrder.RemoveAt(0);
+                doorObjectById.Remove(oldest);
+            }
+            doorObjectById[id] = target;
+            doorObjectOrder.Remove(id);
+            doorObjectOrder.Add(id);
+        }
+
+        private bool IsCachedDoorValid(object cached, byte doorClass, int id)
+        {
+            byte cachedClass, lockMode;
+            Vector2 position;
+            if (!DescribeDoor(cached, out cachedClass, out lockMode, out position)) return false;
+            if (cachedClass != doorClass) return false;
+            return DoorIdFor(cachedClass, lockMode, position) == id;
+        }
+
+        private static bool IsDoorObjectLive(object target)
+        {
+            UnityEngine.Object unityObject = target as UnityEngine.Object;
+            return unityObject != null;
+        }
+
+        private static Vector2 DoorCentre(object target, Vector2 fallback)
+        {
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null) return door.transform.position;
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null) return interactableLock.transform.position;
+            return fallback;
+        }
+
+        private static bool DoorIsLocked(object target)
+        {
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null) return door.isLocked;
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null) return interactableLock.IsLocked;
+            return false;
+        }
+
+        private static bool DoorIsBusted(object target)
+        {
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null) return door.lockIsBusted;
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null) return interactableLock.IsBusted;
+            return false;
+        }
+
+        private static void UnlockDoor(object target)
+        {
+            // 走原生解锁（带动画 + `RoomHandler.unassignedInteractableObjects.Remove`），
+            // 而不是自己改字段：四端看到的动画/交互表才与原生一致。
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null) { door.Unlock(); return; }
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null) interactableLock.ForceUnlock();
+        }
+
+        private static void BreakDoorLock(object target)
+        {
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null) { door.BreakLock(); return; }
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null) interactableLock.BreakLock();
+        }
+
+        private static void RelockDoor(object target)
+        {
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null)
+            {
+                door.lockIsBusted = false;
+                door.isLocked = true;
+                return;
+            }
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null)
+            {
+                interactableLock.IsBusted = false;
+                interactableLock.IsLocked = true;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 每帧
+        // ------------------------------------------------------------------
+        private void TickDoorLock(float dt)
+        {
+            if (!sessionStarted || !doorLockSyncEnabled || !DoorLockSceneReady()) return;
+            if (IsClient)
+            {
+                DrainDoorStates();
+                TickDoorLockRequests();
+            }
+            else
+            {
+                TickDoorLockApplies();
+                TickDoorSnapshots(Time.unscaledTime);
+            }
+        }
+
+        private void DoorLog(string channel, string message)
+        {
+            float last;
+            if (doorLockLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
+            {
+                doorLockLogSuppressed++;
+                return;
+            }
+            doorLockLogLast[channel] = Time.unscaledTime;
+            LogBoth(message + (doorLockLogSuppressed > 0 ? " (+" + doorLockLogSuppressed + " suppressed)" : ""));
+            doorLockLogSuppressed = 0;
+        }
+
+        // 诊断行（夹具抓 `DOOR:` 前缀）：门锁链路的现场读数。
+        private string DoorLockDiagnostics()
+        {
+            return "doorLock requests=" + doorLockRequests + " retries=" + doorLockRequestRetries
+                + " expired=" + doorLockRequestExpired + " rejects=" + doorLockRejects
+                + " unlocks=" + doorLockUnlocksApplied + " busted=" + doorLockBustedApplied
+                + " relocks=" + doorLockRelocks + " statesSent=" + doorLockStatesSent
+                + " statesRecv=" + doorLockStatesReceived + " dup=" + doorLockStateDuplicates
+                + " snapshots=" + doorLockSnapshots + " lookupMiss=" + doorLockLookupMisses
+                + " keysCharged=" + doorLockKeysCharged + " fallbacks=" + doorLockFallbacks
+                + " queueDrops=" + doorLockQueueDrops + " pendingStates=" + pendingDoorStates.Count;
+        }
+    }
+}

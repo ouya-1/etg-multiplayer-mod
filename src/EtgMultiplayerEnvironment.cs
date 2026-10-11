@@ -1,0 +1,3594 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgTableFlip = 0x7C;
+        private const byte MsgEnvironmentState = 0x7D;
+        private const int TableFlipPacketSize = 32;
+        private const int EnvironmentPacketSize = 40;
+        private const byte EnvironmentMinor = 1;
+        private const byte EnvironmentMajor = 2;
+        private const byte EnvironmentObject = 3;
+        private const byte EnvironmentTableSpawn = 4;
+        private const byte EnvironmentChest = 5;
+        // P5-23：场景陷阱（`TrapController` 家族）作为**第 6 类**环境对象参与事务。
+        // 触发是"纯状态变化"（尖刺/活板门/火焰陷阱对本端玩家造成伤害属于各端本地结算），
+        // 所以只需要把"这一台陷阱已被触发"广播到四端，让四端看到同一个动画状态。
+        private const byte EnvironmentTrap = 6;
+        private const byte EnvironmentAlive = 0;
+        private const byte EnvironmentBroken = 1;
+        private const byte EnvironmentSpawned = 2;
+        private const byte EnvironmentOpened = 3;
+        private const byte EnvironmentDamaged = 4;
+        private const byte EnvironmentTriggered = 5;
+        // Client -> host only (R9.9b): "my own trigger flipped this table, decide it authoritatively".
+        // The status space is part of the environment packet's meaning, which is why this slice carries
+        // its own protocol revision: an older host would ignore the status and the client's flip would
+        // be dropped again, which is exactly the failure this transaction removes.
+        private const byte EnvironmentFlipRequest = 5;
+        private const byte EnvironmentTrapRequest = 6;
+        // The direction the requester's own trigger resolved.  The damage field is unused by this
+        // request and byte 26 was reserved, so no existing meaning moves.
+        private const int EnvironmentFlipDirectionOffset = 26;
+        // R87: TankTreader `BreakableColumn` is environment kind 12. Kinds 8..11
+        // belong to pressure doors, fireplaces, kickables and crest doors. Local entry is
+        // OnPreRigidbodyCollision (Default->Damaged->Destroyed); the native
+        // Destroyed branch runs Exploder.Explode (the damage authority) which must
+        // never be replayed on a client. Kind 12 exceeds the warm/index bitmask
+        // range, so columns resolve via a dedicated FindObjectsOfType scan (like
+        // FindTrap). The cracked intermediate state uses its own status, below.
+        private const byte EnvironmentColumn = 12;
+        // Host->client-only status for the "cracked but standing" state; it exceeds
+        // EnvironmentTriggered, so HandleEnvironmentState explicitly admits
+        // (kind==Column && status==ColumnCracked).
+        private const byte EnvironmentColumnCracked = 6;
+        // Diagnostics: cracked-after-broken column packets the regression gate
+        // refused. Non-zero only on a broken/reordered host.
+        private long environmentColumnRegressions;
+
+        private sealed class EnvironmentState
+        {
+            public int id;
+            public byte kind;
+            public uint revision;
+            public Vector2 position;
+            public float hitPoints;
+            public bool destroyed;
+            public byte lastStatus;
+            public float lastPublished;
+            public bool terminalTrigger;
+        }
+
+        private readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();
+        private readonly Dictionary<int, byte> tableDirections = new Dictionary<int, byte>();
+        private readonly Dictionary<int, Vector2> tableFlipPositions = new Dictionary<int, Vector2>();
+        private readonly Dictionary<int, byte> tablePushAuthors = new Dictionary<int, byte>();
+        private readonly Dictionary<int, uint> tablePendingPushRevisions = new Dictionary<int, uint>();
+        private readonly Dictionary<int, float> tableFlipSentAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
+        private readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, byte[]> pendingTableFlips = new Dictionary<int, byte[]>();
+        // Client-side pending requests are keyed by transaction, not by object:
+        // two legitimate attacks on the same object are two transactions, and
+        // the host's precise ACK names the one it answered.
+        private sealed class ClientEnvironmentRequest
+        {
+            public byte[] packet;
+            public int id;
+            public uint txn;
+            public float firstSentAt;
+            public float nextRetryAt;
+            public int attempts;
+        }
+        private readonly Dictionary<uint, ClientEnvironmentRequest> pendingEnvironmentRequests =
+            new Dictionary<uint, ClientEnvironmentRequest>();
+        private uint environmentRequestCounter;
+        // The request deadline is anchored to the first send and never moves:
+        // retries get their own schedule so a host that never answers still
+        // fails after the total timeout instead of being retried forever.
+        private const float EnvironmentRequestRetryInterval = 0.35f;
+        // Client-side send pacing.  A room full of breakables can break a dozen
+        // objects in one frame; sending them all at once puts a burst into the
+        // host's admission queue that no per-frame native scheduler can drain
+        // inside the plan's queue bound (7.1: a message must not sit 200ms just
+        // because the queue is not full).  The client therefore spreads its
+        // own requests with a small token bucket; the host still sees every
+        // transaction, just not all in one frame.
+        private const float EnvironmentSendRatePerSecond = 20f;
+        // The pacer's burst is deliberately no larger than a couple of frames
+        // of the host's drain budget: a bigger burst would only build a queue
+        // the host cannot drain inside the plan's queue bound.
+        private const float EnvironmentSendBurst = 4f;
+        private float environmentSendTokens = EnvironmentSendBurst;
+        private float environmentSendTokenAt;
+        private readonly List<byte[]> pendingEnvironmentSends = new List<byte[]>();
+        private const int PendingEnvironmentSendsCapacity = 256;
+        private long environmentSendsPaced;
+        private const float EnvironmentRequestTotalTimeout = 5f;
+        private long environmentRequestRetries;
+        private long environmentRequestExpired;
+        private long environmentRequestAcks;
+        private long environmentRequestUnknown;
+        // P2-2: how many times a floor change reset the client transaction counter and the
+        // per-connection ledgers together.  Non-zero after a floor transition proves the two
+        // halves of the transaction namespace shared their lifecycle.
+        private long environmentRequestCounterResets;
+        private long environmentTerminalReplies;
+        private long tablePushReports;
+        private long environmentUnknownReplies;
+        // 第 26 轮（裁定 #15 选项 C）：主机**本帧解析不出**该 id 时回 Busy 的次数（与真·Unknown 分开记）。
+        private long environmentResolveBusyReplies;
+        // 第 26 轮：`AnswersWithoutWork` 因负缓存（`environmentIndexMissingUntil`）命中的次数。
+        private long environmentNoWorkMissingCache;
+
+        // Live environment objects keyed by their stable id.  A lookup first
+        // consults this index; only a miss runs one scene scan, which also
+        // refreshes the index for every object of the same kind.  Destroyed or
+        // pool-reused entries are detected by re-deriving the id before use.
+        private readonly Dictionary<int, Component> environmentIndex = new Dictionary<int, Component>();
+        private readonly Dictionary<int, float> environmentIndexMissingUntil = new Dictionary<int, float>();
+        private const float EnvironmentMissingCacheSeconds = 0.5f;
+        private const int EnvironmentIndexCapacity = 4096;
+        private const int EnvironmentMissingCacheCapacity = 512;
+        // R6-P14: the query-cache side of the environment index.  `environmentIdIndexSeeded`
+        // counts entries the single per-kind scene walk put into the id index,
+        // `environmentListWalkItems` counts the EnvironmentId computations the linear search
+        // still performs (each of which does a room lookup), and the invalidation/table-move
+        // counters are the dirty updates for objects whose pose changed under our own hands.
+        private long environmentIdIndexSeeded;
+        private long environmentListWalkItems;
+        private long environmentIndexInvalidated;
+        private long environmentTableReindexes;
+        private readonly Dictionary<int, int> environmentTableIdByInstance = new Dictionary<int, int>();
+        // 冻结的"作者位置"身份（本次修复的核心，仿表的 `environmentTableIdByInstance` 先例）。
+        // `EnvironmentId` 的哈希把**调用时刻的坐标**盖进去 ⇒ 一口被 destabilize 的锅漂移后重算出的 id
+        // 就变了：索引条目被判 stale、线性查必然失配、只剩半径 3f 的兜底。这里把 id 冻结在**列表重建**
+        // 那一刻（那时对象还在作者位置上），之后一律读冻结值 ⇒ 请求端与主机端读到同一个数，与漂移无关。
+        // 表 / 宝箱 / 陷阱**不参与**：表有自己的冻结与移动重索引（`ReindexTableAfterMove`），
+        // 宝箱与陷阱不会漂移。
+        private sealed class FrozenEnvironmentId
+        {
+            public byte kind;
+            public int id;
+        }
+
+        private readonly Dictionary<int, FrozenEnvironmentId> environmentFrozenIdByInstance =
+            new Dictionary<int, FrozenEnvironmentId>();
+        private readonly HashSet<int> environmentFrozenIdLiveScratch = new HashSet<int>();
+        private readonly List<int> environmentFrozenIdKeyScratch = new List<int>();
+        private readonly HashSet<int> environmentMissLoggedIds = new HashSet<int>();
+        private const int EnvironmentFrozenIdCapacity = 8192;
+        private const int EnvironmentMissLogCap = 8;
+        // 第 27 轮诊断（只读、有界）：miss 现场的"实例 → 冻结 id @ 位置"逐条点名。存在的唯一理由是把
+        // F.168 ⑯/⑲ 的两个悬案从推断变成证据 —— ①请求 id 与主机同一具实例的冻结 id 是否分叉；
+        // ②`ENV-IDS` 里的重复 id 是"同一具登记两次"（旧键未清）还是"两具撞哈希"。两者都只能看逐实例读数。
+        // 复用缓冲，稳态零分配；调用点已被 `environmentMissLoggedIds` 按 id 限流（每层 ≤8 条）。
+        private readonly HashSet<int> environmentIdDetailSeen = new HashSet<int>();
+        private readonly List<int> environmentIdDetailDupes = new List<int>();
+        private const int EnvironmentIdDetailNearCap = 6;
+        private const float EnvironmentIdDetailNearSq = 64f;
+        private long environmentIdDetailDumps;
+        // 解析失败的现场（`FindEnvironmentObject` 每次调用开头重置、miss 时读）：只为那行一次性诊断存在，
+        // 都是 int/bool 存储，不分配。
+        private int environmentResolveListLive;
+        private int environmentResolveNearestX1000 = -1;
+        private bool environmentResolveIndexStale;
+        private long environmentFrozenIdHits;
+        private long environmentFrozenIdPruned;
+        private long environmentFrozenIdOverflows;
+        private long environmentResolveMisses;
+        // Keep legacy diagnostic fields stable; protocol 77 never rekeys a table.
+        private const long tableReKeys = 0;
+        // Missing identities are retried within a bounded episode, never rebound by proximity.
+        private readonly Dictionary<int, int> pendingTableFlipAttempts = new Dictionary<int, int>();
+        private readonly Dictionary<int, float> pendingTableFlipFirstAt = new Dictionary<int, float>();
+        private const int EnvironmentTableFlipMaxAttempts = 8;
+        private const long tableFlipsReKeyed = 0;
+        private long tableFlipsGaveUp;
+        private int environmentTableFlipsGiveUpLogged;
+        private const byte EnvironmentSourceState = 0;
+        private const byte EnvironmentSourceReporter = 1;
+        private const byte EnvironmentSourceDrain = 2;
+        private const byte EnvironmentSourceHostPush = 3;
+        private const byte EnvironmentSourceHostRequest = 4;
+        private byte environmentResolveSource;
+        // R4 诊断：每层一次的 ENV-IDS 转储（按 kind 排序的冻结 id 列表，供四端日志差集点名差额物体）。
+        private const int EnvironmentIdsDumpPerKindCap = 64;
+        private bool environmentIdsDumped;
+        private byte environmentKindsRebuiltMask;
+        private readonly List<int> environmentIdsDumpScratch = new List<int>();
+        // C-1（第 22 轮裁定）：每层一次的 `ENV-PROBE`（本层可破坏装饰的 `name+type`），用来判定
+        // "可破坏柱"落在哪一类原生组件上。有界：每类最多 32 个去重名字，超限打 `<截断> n=<总数>`。
+        private const int EnvironmentProbePerKindCap = 32;
+        private bool environmentProbeDumped;
+        private readonly List<string> environmentProbeNameScratch = new List<string>();
+        private readonly List<string> environmentProbeEntryScratch = new List<string>();
+        // R5（第 22 轮裁定"做②"）：每层开局的"三类各重建一次"热身状态机。
+        // 目的只有一个：让 ENV-IDS 在**四端**都出现（夹具靠四端列表做真差集点名差额物体）。
+        // 代价 = 每层每端最多 3 次场景扫描、各一次；受既有扫描预算节流，被挡就下一 tick 再来。
+        private bool environmentIdsWarmPending = true;
+        private float environmentIdsWarmDeadline;
+        private const float EnvironmentIdsWarmDeadlineSeconds = 15f;
+        private long environmentIdsDumpSkips;
+        // R3（第 20 轮裁定）：同一个 id 的排队重放尝试次数与首次尝试时刻 ⇒ "8 次 / 2 秒"的热循环上限。
+        private readonly Dictionary<int, int> pendingEnvironmentReplayAttempts = new Dictionary<int, int>();
+        private readonly Dictionary<int, float> pendingEnvironmentReplayFirstAt = new Dictionary<int, float>();
+        private const int EnvironmentReplayMaxAttempts = 8;
+        private const float EnvironmentTerminalReplayRetrySeconds = 5f;
+        private const float EnvironmentReplayAttemptWindowSeconds = 2f;
+        private long environmentReplaysGaveUp;
+        private int environmentReplaysGiveUpLogged;
+        private const int EnvironmentReplayGiveUpLogCap = 8;
+        // 诊断修正（第 20 轮）：miss 时"这个 id 曾有过负缓存条目、但已过期"（= 重试间隔超过 0.5s 窗口）。
+        private bool environmentResolveCacheExpired;
+        private long environmentIndexHits;
+        private long environmentIndexScans;
+        private long environmentIndexMisses;
+        private long environmentIndexStale;
+        private readonly Dictionary<string, float> environmentLogLast = new Dictionary<string, float>();
+        private long environmentLogSuppressed;
+
+        // Per-floor cached object lists.  FindObjectsOfType walks the whole
+        // scene graph (~4.6ms per call measured on a live floor), so lookups
+        // read these instead and only rebuild on a miss, rate limited.
+        private readonly List<MinorBreakable> minorList = new List<MinorBreakable>();
+        private readonly List<MajorBreakable> majorList = new List<MajorBreakable>();
+        private readonly List<BreakableObject> breakableList = new List<BreakableObject>();
+        private readonly List<FlippableCover> tableList = new List<FlippableCover>();
+        private const float EnvironmentIndexRebuildSeconds = 1f;
+        // Per-kind warm-up and cooldown: a miss for pots must never pay for a
+        // scene walk over tables, majors and breakables as well.  Measured at
+        // ~4.6ms per FindObjectsOfType on a live floor, so the four-in-one
+        // rebuild used to cost ~20ms in a single frame.
+        private readonly bool[] environmentKindWarm = new bool[8];
+        private readonly float[] environmentKindNextRebuildAt = new float[8];
+        private long environmentIndexRebuilds;
+        // A scene walk is ~4.6ms, and entering a room delivers that room's whole
+        // environment snapshot at once: replaying every state in one frame cost
+        // 127ms on a client (STALL-OURS phases: world=127.3ms).  The work is now
+        // bounded per frame; anything over budget stays pending and is retried on
+        // the next frame, which is the plan's fair-budget rule.
+        private const int EnvironmentScansPerFrame = 2;
+        private const int EnvironmentStatesPerTick = 8;
+        // Environment replay itself is the expensive part: a single
+        // MsgEnvironmentState datagram costs 5-6ms because it runs a native
+        // Break()/flip with VFX and debris (measured: SLOW PACKET inner=0x7D
+        // len=52 ms=5.40-5.97).  Replays are therefore allowed one per frame on
+        // the receive path and the rest wait in the bounded pending set, which
+        // is drained under the same allowance on later frames.
+        private const int EnvironmentReplaysPerFrame = 1;
+        private const int EnvironmentReplayDrainPerFrame = 2;
+        // The host applies a client's damage request through the same native
+        // break path (5-8ms with VFX and debris: RECV-SLOW samples of
+        // 5.09-8.37ms@0x7D).  Running that inside the receive pump pushed the
+        // host's receive p99 to 5.5-5.75ms against the plan's 4ms bar, so the
+        // pump now only validates and queues; the tick applies one per frame.
+        // One admitted host-side request.  It carries the isolation identity it
+        // was received with (session epoch, floor, connection generation) so the
+        // per-frame application can re-check it after a floor change or a
+        // reconnect (review P1-02/P1-05).
+        private sealed class PendingEnvironmentRequest
+        {
+            public byte[] packet;
+            public int slot;
+            public uint txn;
+            public int floor;
+            public uint epoch;
+            public uint connectionGeneration;
+            public float receivedAt;
+            public PeerHandle source;
+        }
+        // Per-connection queues drained in a rotating order: a client that
+        // floods requests cannot push another client's work behind its own
+        // backlog (plan 7.1/7.2; review P2-12).
+        private sealed class HostEnvironmentQueue
+        {
+            public Peer connection;
+            public readonly Queue<PendingEnvironmentRequest> requests = new Queue<PendingEnvironmentRequest>();
+        }
+        private readonly List<HostEnvironmentQueue> pendingHostEnvironmentRequests =
+            new List<HostEnvironmentQueue>();
+        private int pendingHostEnvironmentCount;
+        private int pendingHostEnvironmentCursor;
+        // Plan 7.1 capacity for pending reliable events: 256 per connection
+        // (the previous 16/64 was far below the plan's own initial value and
+        // overflowed on a normal room-entry burst).
+        private const int PendingHostRequestCapacity = 1024;
+        private const int PendingHostRequestPerConnection = 256;
+        // Native applies per frame on the host (see TickHostEnvironmentRequests).
+        private const int HostEnvironmentRequestsPerFrame = 3;
+        private long environmentRequestsDeferred;
+        private long environmentRequestDuplicates;
+        private long environmentAcksSent;
+        private long environmentQueueRejects;
+        // Requests answered in the pump from the terminal-state ledger instead
+        // of occupying a deferred-apply slot (plan 7.2: reliable queues must not
+        // overflow on a normal or 2x tier).
+        private long environmentTerminalAtAdmission;
+        private long environmentRequestsApplied;
+        private long environmentRequestsStale;
+        private long environmentFlipRequests;
+        private long environmentFlipRejects;
+        private long environmentFlipsApplied;
+        private const byte MsgEnvironmentAck = 0x85;
+        private const byte EnvironmentAckApplied = 1;
+        private const byte EnvironmentAckTerminal = 2;
+        private const byte EnvironmentAckUnknown = 3;
+        private const byte EnvironmentAckBusy = 4;
+        private int environmentScansThisFrame;
+        private long environmentScanBudgetHits;
+        private int environmentReplaysThisFrame;
+        private long environmentReplaysDeferred;
+        private readonly Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, float> pendingEnvironmentReplayAt = new Dictionary<int, float>();
+        // Admission-time isolation identity for parked replays.
+        private readonly Dictionary<int, uint> pendingEnvironmentReplayEpoch = new Dictionary<int, uint>();
+        private readonly Dictionary<int, int> pendingEnvironmentReplayFloor = new Dictionary<int, int>();
+        private readonly Dictionary<int, float> pendingEnvironmentReplayDeferredAt = new Dictionary<int, float>();
+        private long environmentReplaysStale;
+        // A parked replay whose object cannot be resolved yet is retried on a
+        // slow cadence: retrying it every frame turned one unresolvable pot into
+        // ~120 lookups and ~120 log lines per second on that client.
+        private const float EnvironmentReplayRetrySeconds = 0.25f;
+        private long environmentReplaysPendingMax;
+
+        // Drains queued host-side request applications, up to two per frame,
+        // rotating between connections (least-recently-served first) so one
+        // flooding client cannot monopolise the queue.  Two per frame is the
+        // same budget the blank queue uses: a legitimate burst (an explosive
+        // barrel's chain breaking several props at once) must not leave its
+        // last request older than the plan's queue bound (7.1: a message may
+        // not sit 200ms just because the queue is not full), and a request
+        // whose object is already terminal never reaches this queue at all.
+        private void TickHostEnvironmentRequests()
+        {
+            int attempts = Math.Min(HostEnvironmentRequestsPerFrame, pendingHostEnvironmentCount);
+            for (int budget = 0; budget < attempts; budget++)
+            {
+                if (pendingHostEnvironmentCount == 0) return;
+                HostEnvironmentQueue queue = null;
+                int scanned = 0;
+                int total = pendingHostEnvironmentRequests.Count;
+                while (scanned <= total && queue == null)
+                {
+                    if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
+                        pendingHostEnvironmentCursor = 0;
+                    if (pendingHostEnvironmentRequests.Count == 0) break;
+                    HostEnvironmentQueue candidate = pendingHostEnvironmentRequests[pendingHostEnvironmentCursor];
+                    if (candidate.requests.Count > 0) { queue = candidate; break; }
+                    pendingHostEnvironmentRequests.RemoveAt(pendingHostEnvironmentCursor);
+                    if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
+                        pendingHostEnvironmentCursor = 0;
+                    scanned++;
+                }
+                if (queue == null) return;
+                PendingEnvironmentRequest request = queue.requests.Dequeue();
+                pendingHostEnvironmentCount--;
+                pendingHostEnvironmentCursor++;
+                if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
+                    pendingHostEnvironmentCursor = 0;
+                // Isolation re-check at apply time: a request admitted before a floor
+                // change, a reconnect or a new session must not run against the new
+                // world.
+                if (request.epoch != sessionEpoch || request.floor != hostFloorCounter
+                    || (request.connectionGeneration != 0
+                        && (queue.connection == null
+                            || queue.connection.connectionGeneration != request.connectionGeneration)))
+                {
+                    environmentRequestsStale++;
+                    if (queue.connection != null && queue.connection.environmentInFlight > 0)
+                        queue.connection.environmentInFlight--;
+                    if ((request.packet[25] == FireplaceWire.EnvironmentKind
+                        || request.packet[25] == KickableWire.EnvironmentKind) && queue.connection != null)
+                        queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
+                    SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
+                        BitConverter.ToInt32(request.packet, 8), 0f);
+                    continue;
+                }
+                if (queue.connection != null && queue.connection.environmentInFlight > 0)
+                    queue.connection.environmentInFlight--;
+                long deferredStart = profileClock.ElapsedTicks;
+                if (request.packet[25] == FireplaceWire.EnvironmentKind)
+                {
+                    byte answer = ApplyFireplaceRequest(request.packet, request.slot,
+                        Time.unscaledTime - request.receivedAt < FireplacePositionWaitSeconds);
+                    if (answer == EnvironmentAckBusy)
+                    {
+                        queue.requests.Enqueue(request);
+                        pendingHostEnvironmentCount++;
+                        queue.connection.environmentInFlight++;
+                        continue;
+                    }
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn,
+                        BitConverter.ToInt32(request.packet, 8), 0f);
+                }
+                else if (request.packet[25] == KickableWire.EnvironmentKind)
+                {
+                    byte answer = ApplyKickableRequest(request.packet, request.slot);
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn,
+                        BitConverter.ToInt32(request.packet, 8), 0f);
+                }
+                else ApplyEnvironmentRequest(request.packet, request.slot, request.txn, request.source);
+                // The native Break()/damage is 5-8ms and runs here, not in the pump:
+                // it belongs to the receive-path budget the gate reads.
+                PerfDeferredWork(ProfileSeconds(profileClock.ElapsedTicks - deferredStart) * 1000.0,
+                    "env-request");
+                PerfBusinessApplied(request.receivedAt, "env-request");
+            }
+        }
+
+        private void ResetEnvironmentScanBudget()
+        {
+            environmentScansThisFrame = 0;
+            environmentReplaysThisFrame = 0;
+        }
+
+        // One replay inline while the allowance lasts; beyond that the request is
+        // parked by id (so repeats overwrite instead of queueing) and drained
+        // later.  The pending set is bounded and never holds more than one entry
+        // per object.
+        private bool EnvironmentReplayAllowed()
+        {
+            if (!EnvironmentSceneReady()) return false;
+            if (environmentReplaysThisFrame >= EnvironmentReplaysPerFrame) return false;
+            environmentReplaysThisFrame++;
+            return true;
+        }
+
+        private void DeferEnvironmentReplay(int id, byte[] packet)
+        {
+            if (!pendingEnvironmentReplays.ContainsKey(id) && pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;
+            if (!pendingEnvironmentReplays.ContainsKey(id)) environmentReplaysDeferred++;
+            pendingEnvironmentReplays[id] = (byte[])packet.Clone();
+            pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentReplayRetrySeconds;
+            pendingEnvironmentReplayDeferredAt[id] = Time.unscaledTime;
+            // R3：记这一次尝试。首次排队开始一个"重放 episode"，随后的重排继续累加。
+            int replayAttempts;
+            if (pendingEnvironmentReplayAttempts.TryGetValue(id, out replayAttempts))
+                pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;
+            else
+            {
+                pendingEnvironmentReplayAttempts[id] = 1;
+                pendingEnvironmentReplayFirstAt[id] = Time.unscaledTime;
+            }
+            // Isolation identity at admission: the drain re-checks it before
+            // replaying, so a packet parked before a floor change or a new
+            // session can never be applied to the next world (review P1-02).
+            pendingEnvironmentReplayEpoch[id] = sessionEpoch;
+            pendingEnvironmentReplayFloor[id] = myFloor;
+            if (pendingEnvironmentReplays.Count > environmentReplaysPendingMax)
+                environmentReplaysPendingMax = pendingEnvironmentReplays.Count;
+        }
+
+        // R3（第 20 轮裁定）：热循环上限。同一 id 在 2 秒窗口内已尝试满 8 次仍解不出 ⇒ 不再以
+        // 0.25s 的周期无限重排（第 20 轮那类"永远解不出"的状态曾把客户端的 ms 抬到 300+/档，
+        // 而 `walk` 纹丝不动）。口径是"只掐热循环"：慢速重试（首尝试距今 > 2s）不受限。
+        private bool EnvironmentReplayEpisodeExhausted(int id)
+        {
+            int attempts;
+            float first;
+            if (!pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)) return false;
+            if (!pendingEnvironmentReplayFirstAt.TryGetValue(id, out first)) return false;
+            if (attempts < EnvironmentReplayMaxAttempts) return false;
+            return Time.unscaledTime - first <= EnvironmentReplayAttemptWindowSeconds;
+        }
+
+        private void EnvironmentReplayEpisodeClear(int id)
+        {
+            pendingEnvironmentReplayAttempts.Remove(id);
+            pendingEnvironmentReplayFirstAt.Remove(id);
+        }
+
+        private void ClearPendingEnvironmentReplay(int id)
+        {
+            pendingEnvironmentReplays.Remove(id);
+            pendingEnvironmentReplayAt.Remove(id);
+            pendingEnvironmentReplayDeferredAt.Remove(id);
+            pendingEnvironmentReplayEpoch.Remove(id);
+            pendingEnvironmentReplayFloor.Remove(id);
+            EnvironmentReplayEpisodeClear(id);
+        }
+
+        // Drains parked replays a couple per frame, ahead of the slow 0.75s
+        // environment tick, so a room-entry burst is spread over frames instead
+        // of landing in one.
+        private void DrainEnvironmentReplays(int budget)
+        {
+            if (pendingEnvironmentReplays.Count == 0) return;
+            while (budget > 0 && pendingEnvironmentReplays.Count > 0)
+            {
+                int id = 0;
+                bool ready = false;
+                foreach (int key in pendingEnvironmentReplays.Keys)
+                {
+                    float due;
+                    if (pendingEnvironmentReplayAt.TryGetValue(key, out due) && Time.unscaledTime < due) continue;
+                    id = key;
+                    ready = true;
+                    break;
+                }
+                if (!ready) return;
+                byte[] packet = pendingEnvironmentReplays[id];
+                pendingEnvironmentReplays.Remove(id);
+                pendingEnvironmentReplayAt.Remove(id);
+                uint pendingEpoch;
+                int pendingFloor;
+                pendingEnvironmentReplayEpoch.TryGetValue(id, out pendingEpoch);
+                pendingEnvironmentReplayFloor.TryGetValue(id, out pendingFloor);
+                pendingEnvironmentReplayEpoch.Remove(id);
+                pendingEnvironmentReplayFloor.Remove(id);
+                budget--;
+                // Isolation re-check: a replay parked before the floor changed
+                // must be dropped, not applied to the new floor's objects.
+                if (pendingEpoch != sessionEpoch || pendingFloor != myFloor)
+                {
+                    environmentReplaysStale++;
+                    EnvironmentReplayEpisodeClear(id);
+                    continue;
+                }
+                long replayStart = profileClock.ElapsedTicks;
+                byte status = packet[24], kind = packet[25];
+                bool done;
+                if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
+                    done = TrySpawnFoldingTable(new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
+                else if (status == EnvironmentOpened && kind == EnvironmentChest)
+                    done = TryReplayChestOpen(new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
+                else if (status == EnvironmentAlive && kind == EnvironmentMajor)
+                    done = TryReplayMajorHitPoints(id, new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)),
+                        BitConverter.ToSingle(packet, 28));
+                else if (status == EnvironmentAlive) done = true;
+                else done = TryReplayEnvironmentState(packet);
+                // Still not resolvable: park it again unless it is a plain
+                // "alive" state, which needs no replay at all.
+                if (!done && status != EnvironmentAlive)
+                {
+                    int attempts;
+                    if (IsColumnTerminalStatus(kind, status)
+                        && pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
+                        && attempts >= EnvironmentReplayMaxAttempts)
+                    {
+                        // Host snapshots repeat the same revision, so dropping an unresolved
+                        // break here would make it permanently invisible to the deduplicator.
+                        DeferEnvironmentReplay(id, packet);
+                        pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
+                    }
+                    else if (EnvironmentReplayEpisodeExhausted(id))
+                    {
+                        // R3：掐掉热循环（计数 + 首批 8 条一行日志，之后只计数）。
+                        EnvironmentReplayEpisodeClear(id);
+                        environmentReplaysGaveUp++;
+                        if (environmentReplaysGiveUpLogged < EnvironmentReplayGiveUpLogCap)
+                        {
+                            environmentReplaysGiveUpLogged++;
+                            LogBoth("ENV-REPLAY-GIVEUP id=" + id + " kind=" + kind + " status=" + status
+                                + " attempts=" + EnvironmentReplayMaxAttempts);
+                        }
+                    }
+                    else DeferEnvironmentReplay(id, packet);
+                }
+                else EnvironmentReplayEpisodeClear(id);
+                PerfDeferredWork(ProfileSeconds(profileClock.ElapsedTicks - replayStart) * 1000.0,
+                    "env-replay");
+            }
+        }
+
+        private bool EnvironmentScanAllowed()
+        {
+            if (environmentScansThisFrame >= EnvironmentScansPerFrame)
+            {
+                environmentScanBudgetHits++;
+                return false;
+            }
+            environmentScansThisFrame++;
+            return true;
+        }
+
+        private void EnvironmentLogThrottled(string channel, string message)
+        {
+            float last;
+            if (environmentLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
+            {
+                environmentLogSuppressed++;
+                return;
+            }
+            environmentLogLast[channel] = Time.unscaledTime;
+            LogBoth(message + (environmentLogSuppressed > 0 ? " (+" + environmentLogSuppressed + " suppressed)" : ""));
+            environmentLogSuppressed = 0;
+        }
+        private bool replayingTableFlip;
+        private bool replayingTrap;
+        private bool replayingEnvironment;
+        // B-1（第 22 轮裁定）：PathingTrap 读数（现状"零同步零读数"先量化；2s 节流）。
+        private float pathingTrapVisAt;
+        // D（第 22 轮裁定）：悬挂物触发事件同步 —— 主机发布计数 / 客户端重放计数 + 反射入口。
+        private long hangingTriggerPublishes;
+        private long hangingTriggerReplays;
+        private static MethodInfo hangingFallInteracted;
+        private static readonly FieldInfo NativeHangingHasFallen = AccessTools.Field(typeof(HangingObjectController), "m_hasFallen");
+        private float environmentSnapshotTimer;
+
+        // B-1（第 22 轮裁定）：`PathingTrapController` 读数 —— 本端每 2s 一行（口径同 `[env-vis trap]`，
+        // 有界）。判据面：四端 `param`/`index`/`pos` 是否一致；若一致就不必做 B-2 的相位复述。
+        // `decompiled/PathingTrapController.cs:78,87,212-260`：它自己由 `PathMover` 沿路径推进，
+        // 朝向/动画由 `specRigidbody.Velocity` 决定；`PathMover` 的公开面见 `decompiled/PathMover.cs:8,46,69,137,209,217`。
+        private void LogPathingTrapVis()
+        {
+            if (!sessionStarted) return;
+            if (Time.unscaledTime - pathingTrapVisAt < 2f) return;
+            pathingTrapVisAt = Time.unscaledTime;
+            foreach (PathingTrapController trap in UnityEngine.Object.FindObjectsOfType<PathingTrapController>())
+            {
+                if (trap == null) continue;
+                PathMover mover = trap.GetComponent<PathMover>();
+                if (mover == null) continue;
+                Vector2 position = trap.transform.position;
+                Vector2 velocity = trap.specRigidbody != null ? trap.specRigidbody.Velocity : Vector2.zero;
+                LogBoth("[env-vis pathing] tag=" + EnvVisTag() + " id=" + EnvironmentId(EnvironmentTrap, trap)
+                    + " param=" + mover.GetParametrizedPathPosition().ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                    + " index=" + mover.CurrentIndex
+                    + " pos=" + position.x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + "," + position.y.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " paused=" + (mover.Paused ? 1 : 0)
+                    + " vel=" + velocity.magnitude.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                    + " nodes=" + (mover.Path != null && mover.Path.nodes != null ? mover.Path.nodes.Count : 0));
+            }
+        }
+
+        private void InstallEnvironmentHooks(Harmony harmony)
+        {
+            InstallFireplaceHooks(harmony);
+            InstallKickableHooks(harmony);
+            InstallCrestStateHooks(harmony);
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            MethodInfo flipDirection = AccessTools.Method(typeof(FlippableCover), "Flip",
+                new Type[] { typeof(DungeonData.Direction) });
+            if (flipDirection != null)
+                harmony.Patch(flipDirection,
+                    prefix: new HarmonyMethod(hooks.GetMethod("TableFlipPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("TableFlipPostfix")));
+
+            // D-2（第 22 轮裁定）：悬挂物（吊灯/塌方）的两条**纯本地**入口各挂一个 postfix ——
+            //   `Trigger(int)`：`triggerObjectPrefab == null` 时落到 `TriggerFallBroken`（远端玩家踩触发区走这条）；
+            //   `Interact(PlayerController)`：落到 `TriggerFallInteracted`（玩家按交互键走这条）。
+            // 两条都只管"主机登记 + 发布"，客户端由 `HandleEnvironmentState` 重放（CallFallInteracted）。
+            MethodInfo hangingTrigger = AccessTools.Method(typeof(HangingObjectController), "Trigger", new Type[] { typeof(int) });
+            if (hangingTrigger != null)
+                harmony.Patch(hangingTrigger, postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectTriggerPostfix")));
+            MethodInfo hangingInteract = AccessTools.Method(typeof(HangingObjectController), "Interact", new Type[] { typeof(PlayerController) });
+            if (hangingInteract != null)
+                harmony.Patch(hangingInteract, postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectInteractPostfix")));
+            // Breakable callbacks bypass Trigger/Interact; observe the actual native fall too.
+            if (NativeHangingHasFallen == null) LogBoth("Hanging fall state field missing: publication disabled.");
+            foreach (string name in new string[] { "TriggerFallBroken", "TriggerFallInteracted" })
+            {
+                try
+                {
+                    MethodInfo fall = AccessTools.Method(typeof(HangingObjectController), name);
+                    if (fall == null) { LogBoth("Hanging fall hook target missing: " + name); continue; }
+                    harmony.Patch(fall, postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectInteractPostfix")));
+                }
+                catch (Exception error) { LogBoth("Hanging fall hook failed: " + name + ": " + error.Message); }
+            }
+
+            MethodInfo trapTrigger = AccessTools.Method(typeof(BasicTrapController), "Trigger", Type.EmptyTypes);
+            if (trapTrigger != null)
+                harmony.Patch(trapTrigger,
+                    prefix: new HarmonyMethod(hooks.GetMethod("TrapTriggerPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("TrapTriggerPostfix")));
+
+            MethodInfo minorContact = AccessTools.Method(typeof(MinorBreakable), "OnPreCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
+                    typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+            if (minorContact != null)
+                harmony.Patch(minorContact, prefix: new HarmonyMethod(hooks.GetMethod("MinorProjectileCollisionPrefix")));
+            MethodInfo minorBreak = AccessTools.Method(typeof(MinorBreakable), "Break", Type.EmptyTypes);
+            if (minorBreak != null)
+                harmony.Patch(minorBreak, prefix: new HarmonyMethod(hooks.GetMethod("MinorBreakPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("MinorBreakPostfix")));
+            MethodInfo minorBreakDirection = AccessTools.Method(typeof(MinorBreakable), "Break",
+                new Type[] { typeof(Vector2) });
+            if (minorBreakDirection != null)
+                harmony.Patch(minorBreakDirection, prefix: new HarmonyMethod(hooks.GetMethod("MinorBreakPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("MinorBreakPostfix")));
+            MethodInfo majorBreak = AccessTools.Method(typeof(MajorBreakable), "Break",
+                new Type[] { typeof(Vector2) });
+            if (majorBreak != null)
+                harmony.Patch(majorBreak, prefix: new HarmonyMethod(hooks.GetMethod("MajorBreakPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("MajorBreakPostfix")));
+            MethodInfo majorDamage = AccessTools.Method(typeof(MajorBreakable), "ApplyDamage",
+                new Type[] { typeof(float), typeof(Vector2), typeof(bool), typeof(bool), typeof(bool) });
+            if (majorDamage != null)
+                harmony.Patch(majorDamage, prefix: new HarmonyMethod(hooks.GetMethod("MajorDamagePrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("MajorDamagePostfix")));
+            MethodInfo objectBreak = AccessTools.Method(typeof(BreakableObject), "Break",
+                Type.EmptyTypes);
+            if (objectBreak != null)
+                harmony.Patch(objectBreak, prefix: new HarmonyMethod(hooks.GetMethod("BreakableObjectPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("BreakableObjectPostfix")));
+            MethodInfo foldingEffect = AccessTools.Method(typeof(FoldingTableItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (foldingEffect != null)
+                harmony.Patch(foldingEffect,
+                    prefix: new HarmonyMethod(hooks.GetMethod("FoldingTablePrePrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("FoldingTablePostfix")));
+            MethodInfo tableFlocking = AccessTools.Method(typeof(TableFlipItem), "HandleTableFlocking");
+            if (tableFlocking != null)
+                harmony.Patch(tableFlocking, prefix: new HarmonyMethod(hooks.GetMethod("TableFlockingPrefix")));
+            MethodInfo chestOpen = AccessTools.Method(typeof(Chest), "Open",
+                new Type[] { typeof(PlayerController) });
+            if (chestOpen != null)
+                harmony.Patch(chestOpen, prefix: new HarmonyMethod(hooks.GetMethod("ChestOpenPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("ChestOpenPostfix")));
+            // R87：TankTreader 石柱。原生 `OnPreRigidbodyCollision` 是唯一入口，且是**纯本地**
+            // 状态机（Default/Damaged/Destroyed，Destroyed 时 `Exploder.Explode` 造成伤害）。
+            // 主机 postfix 读 `m_state` 发布权威态；客户端 prefix 在远程 TankTreader 弹跳物命中时
+            // 抑制本地原生转移（返回 false），由重放应用主机态 —— 绝不本地触发 Exploder。
+            MethodInfo column = AccessTools.Method(typeof(BreakableColumn), "OnPreRigidbodyCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
+                    typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+            if (column != null)
+                harmony.Patch(column,
+                    prefix: new HarmonyMethod(hooks.GetMethod("BreakableColumnCollisionPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("BreakableColumnCollisionPostfix")));
+            else LogBoth("Column hook target missing: BreakableColumn.OnPreRigidbodyCollision");
+            LogBoth("Environment hooks applied: breakables, tables and chests are host-authoritative.");
+        }
+
+        // Clients never run their own table-chain RNG: every chained flip is
+        // decided on the host and arrives as its own flip event.
+        public static bool TableFlockingPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        // R9.9b: a client still never decides the table's state in its own world, but the flip its own
+        // trigger resolved is submitted as a transaction instead of being dropped.  Silently returning
+        // false (the old behaviour) meant a client's roll, Table Tech chain or native call left the
+        // table upright in *every* world - measured on the previous candidates as the dedicated
+        // room-object case reporting `flipped=False potBroken=True` on all four ends, i.e. the break
+        // half of the same contract worked and the flip half never happened at all.
+        public static bool TableFlipPrefix(FlippableCover __instance, DungeonData.Direction flipDirection)
+        {
+            // Freeze the network identity before native flip/push changes the pose.
+            TableId(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTableFlip) return true;
+            if (!plugin.IsClient) return true;
+            if (__instance == null || __instance.IsFlipped) return true;
+            plugin.SendEnvironmentFlipRequest(__instance, (byte)flipDirection);
+            return false;
+        }
+
+        // P5-23：陷阱触发的**铰链**。设计取舍与桌子翻转不同，必须写清原因：
+        //  * 本端**保留**原生触发（返回 true）—— 陷阱对本端玩家的伤害是**本地结算**的
+        //    （玩家受伤走 `MsgVitalsReport` 那条链），若像翻桌那样 `return false`，
+        //    踩到尖刺的玩家将**永远不会受伤**；
+        //  * 客户端**同时**发一条上行，让主机把"这台陷阱已触发"广播出去，其它端据此回放；
+        //  * 回放侧自带幂等：原生 `Trigger()` 只在 `m_state == State.Ready` 时生效
+        //    （`decompiled/BasicTrapController.cs:243`），所以"本端已触发 + 收到广播"不会二次触发。
+        public static bool TrapTriggerPrefix(BasicTrapController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap) return true;
+            if (!plugin.IsClient) return true;
+            if (__instance == null) return true;
+            plugin.SendEnvironmentTrapRequest(__instance);
+            return true;
+        }
+
+        public static void TrapTriggerPostfix(BasicTrapController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap) return;
+            if (__instance == null) return;
+            plugin.PublishTrapTriggered(__instance);
+        }
+
+        // 本次修复的入口：**冻结身份优先**。`EnvironmentId` 的哈希把**调用时刻的坐标**盖进去，所以一口
+        // 被 destabilize 的锅漂移之后重算出来的 id 就变了 ——
+        //   · 索引里那条被 `IsLiveEnvironmentTarget` 判 stale 剔除（`:1799-1804`）；
+        //   · 列表线性查的 `EnvironmentId(item) == id` 必然失配（重算的是**新位置**的哈希）；
+        //   · 只剩"同类型最近活体、半径 3f"的兜底（`:1969-1977`），而主机端 3 单位内可能没有活体
+        //     —— 第 18 轮 `ENV-RESOLVE` A 端 `found=0` / `nearestUnits=none` 就是这个形状。
+        // 这里改成读**首次登记时冻结**的 id（见 `FreezeEnvironmentId`：列表重建那一次登记，对象那时
+        // 还在作者位置上），于是请求端与主机端用的是同一个**作者位置**算出来的数，与漂移无关。
+        private static int EnvironmentId(byte kind, Component component)
+        {
+            if (component == null || component.transform == null) return 0;
+            if (kind == EnvironmentMinor)
+            {
+                int kickable = KickableEnvironmentId(component);
+                if (kickable > 0) return kickable;
+            }
+            if (kind == EnvironmentTableSpawn) return TableId(component as FlippableCover);
+            if (kind == EnvironmentMinor || kind == EnvironmentMajor || kind == EnvironmentObject)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null)
+                {
+                    int frozen = plugin.FrozenEnvironmentIdOf(kind, component);
+                    if (frozen > 0) return frozen;
+                }
+            }
+            return ComputeEnvironmentId(kind, component);
+        }
+
+        // 冻结 id 的读取：命中就返回冻结值（并计数），未命中返回 0（调用方退回现算）。
+        private int FrozenEnvironmentIdOf(byte kind, Component component)
+        {
+            if (component == null || component.transform == null) return 0;
+            FrozenEnvironmentId frozen;
+            if (environmentFrozenIdByInstance.TryGetValue(component.GetInstanceID(), out frozen)
+                && frozen != null && frozen.kind == kind && frozen.id > 0)
+            {
+                environmentFrozenIdHits++;
+                return frozen.id;
+            }
+            return 0;
+        }
+
+        // 冻结（**只在列表重建时**调用）：已登记的不覆盖 —— 那才是"冻结"的意义。
+        private void FreezeEnvironmentId(byte kind, Component component)
+        {
+            if (component == null || component.transform == null) return;
+            int instance = component.GetInstanceID();
+            if (environmentFrozenIdByInstance.ContainsKey(instance)) return;
+            if (environmentFrozenIdByInstance.Count >= EnvironmentFrozenIdCapacity)
+            {
+                // 有界：溢出就整体丢弃（下一次重建会重新冻结），并把这件事计数出来。
+                environmentFrozenIdByInstance.Clear();
+                environmentFrozenIdOverflows++;
+            }
+            FrozenEnvironmentId frozen = new FrozenEnvironmentId();
+            frozen.kind = kind;
+            frozen.id = ComputeEnvironmentId(kind, component);
+            environmentFrozenIdByInstance[instance] = frozen;
+        }
+
+        // 重建时清掉"这一层已经不存在"的冻结项：用重建后的活体集合做差集，不去碰已销毁的引用。
+        private void PruneFrozenEnvironmentIds(byte kind)
+        {
+            environmentFrozenIdKeyScratch.Clear();
+            foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentFrozenIdByInstance)
+                if (pair.Value != null && pair.Value.kind == kind
+                    && !environmentFrozenIdLiveScratch.Contains(pair.Key))
+                    environmentFrozenIdKeyScratch.Add(pair.Key);
+            for (int i = 0; i < environmentFrozenIdKeyScratch.Count; i++)
+            {
+                environmentFrozenIdByInstance.Remove(environmentFrozenIdKeyScratch[i]);
+                environmentFrozenIdPruned++;
+            }
+        }
+
+        // 原来的"按当前姿态现算"：保持原样，作为冻结未命中的回退与冻结时的取值来源。
+        private static int ComputeEnvironmentId(byte kind, Component component)
+        {
+            if (component == null || component.transform == null) return 0;
+            RoomHandler room = component.transform.position.GetAbsoluteRoom();
+            IntVector2 origin = room != null ? room.area.basePosition : IntVector2.Zero;
+            // Small props can share a half-cell (two tabletop candles did). Preserve
+            // sprite-pixel placement for breakables; table/chest/trap IDs stay unchanged.
+            float precision = kind >= EnvironmentMinor && kind <= EnvironmentObject ? 16f : 2f;
+            int x = Mathf.RoundToInt(component.transform.position.x * precision);
+            int y = Mathf.RoundToInt(component.transform.position.y * precision);
+            unchecked
+            {
+                uint hash = 2166136261u;
+                hash = (hash ^ kind) * 16777619u;
+                hash = (hash ^ (uint)origin.x) * 16777619u;
+                hash = (hash ^ (uint)origin.y) * 16777619u;
+                hash = (hash ^ (uint)x) * 16777619u;
+                hash = (hash ^ (uint)y) * 16777619u;
+                return (int)(hash & 0x7fffffff);
+            }
+        }
+
+        private static int TableId(FlippableCover cover)
+        {
+            if (cover == null) return 0;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return ComputeEnvironmentId(EnvironmentTableSpawn, cover);
+            int instance = cover.GetInstanceID();
+            int id;
+            if (plugin.environmentTableIdByInstance.TryGetValue(instance, out id)) return id;
+            id = ComputeEnvironmentId(EnvironmentTableSpawn, cover);
+            if (id > 0) plugin.environmentTableIdByInstance[instance] = id;
+            return id;
+        }
+
+        private static bool IsEnvironmentDirection(byte direction)
+        {
+            return direction == (byte)DungeonData.Direction.NORTH
+                || direction == (byte)DungeonData.Direction.EAST
+                || direction == (byte)DungeonData.Direction.SOUTH
+                || direction == (byte)DungeonData.Direction.WEST;
+        }
+
+        private static Vector2 TableWorldPosition(FlippableCover cover)
+        {
+            return cover.specRigidbody != null ? (Vector2)cover.specRigidbody.transform.position
+                : (Vector2)cover.transform.position;
+        }
+
+        private static bool TablePushInReach(FlippableCover cover, Vector2 bodyPosition, Vector2 playerPosition)
+        {
+            if (cover == null || cover.specRigidbody == null) return false;
+            // Authored tables can have a distant body origin. Test the collision
+            // bounds at the reported pose, not the origin or the old host pose.
+            Vector2 minimum = cover.specRigidbody.UnitBottomLeft + bodyPosition - TableWorldPosition(cover);
+            Vector2 maximum = minimum + cover.specRigidbody.UnitDimensions;
+            float dx = Math.Max(minimum.x - playerPosition.x, Math.Max(0f, playerPosition.x - maximum.x));
+            float dy = Math.Max(minimum.y - playerPosition.y, Math.Max(0f, playerPosition.y - maximum.y));
+            return dx * dx + dy * dy <= 16f;
+        }
+
+        private static void MoveTableToWorldPosition(FlippableCover cover, Vector2 position)
+        {
+            // Native pushes move the child rigidbody while FlippableCover's root stays put.
+            // Translate the hierarchy by the body delta, preserving local sprite/shadow offsets.
+            Vector2 delta = position - TableWorldPosition(cover);
+            Vector3 root = cover.transform.position;
+            cover.transform.position = new Vector3(root.x + delta.x, root.y + delta.y, root.z);
+            cover.specRigidbody.Reinitialize();
+            cover.specRigidbody.Velocity = Vector2.zero;
+        }
+
+        public static void TableFlipPostfix(FlippableCover __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.replayingTableFlip || plugin.IsClient ||
+                !plugin.sessionStarted || __instance == null) return;
+            plugin.PublishTableFlip(__instance);
+        }
+
+        private void PublishTableFlip(FlippableCover cover, byte pushingSlot = 0)
+        {
+            if (cover == null || !cover.IsFlipped) return;
+            int id = TableId(cover);
+            if (id <= 0 || !IsEnvironmentDirection((byte)cover.DirectionFlipped)) return;
+            byte direction = (byte)cover.DirectionFlipped;
+            uint previous;
+            uint revision = tableRevisions.TryGetValue(id, out previous) ? previous + 1u : 1u;
+            if (revision == 0) revision = 1;
+            tableRevisions[id] = revision;
+            tableDirections[id] = direction;
+            Vector2 position = TableWorldPosition(cover);
+            tableFlipPositions[id] = position;
+            tablePushAuthors[id] = pushingSlot;
+            tableFlipSentAt[id] = Time.unscaledTime;
+            byte[] packet = new byte[TableFlipPacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgTableFlip;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            packet[24] = direction;
+            packet[25] = cover.IsFlipped ? (byte)1 : (byte)0;
+            packet[26] = pushingSlot;
+            BroadcastWorldPacket(packet);
+            // R6-P14: the pose just changed, so the table's index entry is dirty.
+            ReindexTableAfterMove(cover);
+        }
+
+        private void HandleTableFlip(byte[] packet)
+        {
+            if (!IsClient || packet.Length != TableFlipPacketSize || packet[7] != ProtocolRevision) return;
+            int id = BitConverter.ToInt32(packet, 8);
+            uint revision = BitConverter.ToUInt32(packet, 12);
+            byte direction = packet[24];
+            if (id <= 0 || revision == 0 || packet[25] != 1 || packet[26] > MaxPeers
+                || !IsEnvironmentDirection(direction)) return;
+            uint previous;
+            if (tableRevisions.TryGetValue(id, out previous)
+                && (unchecked((int)(revision - previous)) < 0
+                    || (revision == previous && !pendingTableFlips.ContainsKey(id)))) return;
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+            FlippableCover target = FindTable(id, position, EnvironmentSourceState);
+            uint pendingRevision;
+            // An echo acknowledges our earlier body position, not a teleport back into
+            // the pushing player (native overlap would disable further collisions).
+            bool ownPushAck = packet[26] == mySlot && mySlot != 0 && target != null
+                && target.IsFlipped && (byte)target.DirectionFlipped == direction
+                && tablePendingPushRevisions.TryGetValue(id, out pendingRevision)
+                && pendingRevision == previous && revision == (previous == uint.MaxValue ? 1u : previous + 1u)
+                && (TableWorldPosition(target) - position).sqrMagnitude < 4f;
+            tablePendingPushRevisions.Remove(id);
+            tableRevisions[id] = revision;
+            tableDirections[id] = direction;
+            // Remember the authoritative pose: the client-side push reporter
+            // compares against it, and without this entry that reporter bailed
+            // out immediately (the map was only ever written on the host).
+            tableFlipPositions[id] = position;
+            if (target == null || (!ownPushAck && !TryApplyTableFlip(target, position, direction)))
+            {
+                pendingTableFlips[id] = (byte[])packet.Clone();
+                EnvironmentTableFlipEpisodeStart(id);
+                EnvironmentLogThrottled("table-deferred", "Table flip deferred: missing or unapplied table id=" + id + " pos=" + position);
+                return;
+            }
+            pendingTableFlips.Remove(id);
+            EnvironmentTableFlipEpisodeClear(id);
+        }
+
+        private bool TryApplyTableFlip(FlippableCover target, Vector2 position, byte direction)
+        {
+            try
+            {
+                replayingTableFlip = true;
+                if (!target.IsFlipped)
+                {
+                    MarkRemoteTableFlip();
+                    target.ForceSetFlipper(GameManager.Instance.PrimaryPlayer);
+                    target.Flip((DungeonData.Direction)direction);
+                }
+                if (!target.IsFlipped || (byte)target.DirectionFlipped != direction
+                    || target.specRigidbody == null) return false;
+                // The first received packet may already describe a pushed table
+                // if the original flip was lost. Apply its pose after either path.
+                target.specRigidbody.CanBePushed = true;
+                MoveTableToWorldPosition(target, position);
+                ReindexTableAfterMove(target);
+                return true;
+            }
+            catch (Exception e)
+            {
+                EnvironmentLogThrottled("table-replay-failed", "Table flip replay failed: " + e.Message);
+                return false;
+            }
+            finally { replayingTableFlip = false; }
+        }
+
+        private FlippableCover FindTable(int id, Vector2 position, byte source)
+        {
+            // Same identity rules as the generic lookup (id first, nearest
+            // same-id as tie-breaker), but shared with the environment index.
+            return FindEnvironmentObject(id, EnvironmentTableSpawn, position, source) as FlippableCover;
+        }
+
+        public static bool MinorProjectileCollisionPrefix(MinorBreakable __instance, SpeculativeRigidbody otherRigidbody)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            Projectile projectile = otherRigidbody == null ? null : otherRigidbody.projectile;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || __instance == null
+                || projectile == null || !plugin.remoteProjectileIds.ContainsKey(projectile)) return true;
+            // Replicas retain local player hits, but only the host's bullet may
+            // destroy scenery. Skip this contact before native Break sends a request.
+            PhysicsEngine.SkipCollision = true;
+            return false;
+        }
+
+        public static bool MinorBreakPrefix(MinorBreakable __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
+            if (!plugin.EnvironmentSceneReady()) return false;
+            // A client never destroys locally: it asks the host, whose native
+            // break then publishes the authoritative destroyed state.
+            plugin.SendEnvironmentRequest(__instance, EnvironmentMinor, 100000f);
+            return false;
+        }
+
+        public static bool MajorBreakPrefix(MajorBreakable __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
+            if (!plugin.EnvironmentSceneReady()) return false;
+            plugin.SendEnvironmentRequest(__instance, EnvironmentMajor, 100000f);
+            return false;
+        }
+
+        public static void MinorBreakPostfix(MinorBreakable __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            plugin.PublishBreakable(__instance, EnvironmentMinor, true, 0f);
+            plugin.CaptureKickableBreak(__instance);
+        }
+
+        public static void MajorBreakPostfix(MajorBreakable __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f);
+        }
+
+        public static bool MajorDamagePrefix(MajorBreakable __instance, float __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
+            // Client-side bullet/explosion damage on a major breakable becomes
+            // a host request; the host applies it natively and broadcasts the
+            // resulting HP stage back to everyone.
+            plugin.SendEnvironmentRequest(__instance, EnvironmentMajor, __0);
+            return false;
+        }
+
+        public static void BreakableObjectPostfix(BreakableObject __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            plugin.PublishBreakable(__instance, EnvironmentObject, true, 0f);
+        }
+
+        // Host side: validate a client's environment damage/break/chest request
+        // inside the receive pump and queue it.  The native work (a Break() with
+        // VFX and debris, measured 5-8ms) runs in ApplyEnvironmentRequest from
+        // the per-frame tick, so it cannot inflate the receive budget.
+        private void HandleEnvironmentRequest(byte[] packet, Peer connection)
+        {
+            if (IsClient || !hosting || connection == null || connection.assignedSlot <= 0) return;
+            if (packet == null || packet.Length != EnvironmentPacketSize) return;
+            bool fireplace = packet[25] == FireplaceWire.EnvironmentKind;
+            bool kickable = packet[25] == KickableWire.EnvironmentKind;
+            FireplaceEvent fireplaceValue;
+            if (fireplace && (!FireplaceWire.TryRead(packet, Magic, ProtocolRevision, true, out fireplaceValue)
+                || fireplaceValue.Slot != connection.assignedSlot)) return;
+            KickableEvent kickableValue;
+            if (kickable && (!KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out kickableValue)
+                || kickableValue.Slot != connection.assignedSlot)) return;
+            byte status = packet[24];
+            if (packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision
+                || (status != EnvironmentDamaged && status != EnvironmentFlipRequest
+                    && status != EnvironmentTrapRequest)) return;
+            int id = BitConverter.ToInt32(packet, 8);
+            byte kind = packet[25];
+            float damage = BitConverter.ToSingle(packet, 28);
+            uint txn = BitConverter.ToUInt32(packet, 12);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (id <= 0 || kind < EnvironmentMinor || (!fireplace && !kickable && kind > EnvironmentTrap) || txn == 0
+                || !IsFinite(position.x) || !IsFinite(position.y)) return;
+            if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable) return;
+            if (status == EnvironmentFlipRequest)
+            {
+                // A flip names its object kind and the direction its own trigger resolved; anything else
+                // in this status is not a flip and is refused rather than half-applied.
+                if (kind != EnvironmentTableSpawn
+                    || !IsEnvironmentDirection(packet[EnvironmentFlipDirectionOffset])) return;
+            }
+            // Trap/flip actions carry no damage. Only damage requests require a positive amount.
+            else if (status == EnvironmentDamaged
+                && (float.IsNaN(damage) || float.IsInfinity(damage) || damage <= 0f)) return;
+            // Transaction de-duplication: the retry loop is allowed to re-send
+            // the same request until it is answered, and a duplicated datagram
+            // must not damage the object twice.  The ledger answers duplicates
+            // without re-applying, and a queue-full rejection is answered
+            // "busy" *without* registering the transaction, so the client's
+            // retry can still be admitted later (review P1-05 / plan 7.2).
+            TransactionLedger ledger = connection.environmentLedger;
+            if (!ledger.IsNew(txn))
+            {
+                byte known = ledger.StatusOf(txn);
+                if (known != TransactionLedger.Unknown)
+                {
+                    environmentRequestDuplicates++;
+                    SendEnvironmentAck(source: connection.handle, status: known, txn: txn, id: id, applied: 0f);
+                }
+                else
+                {
+                    environmentRequestsStale++;
+                    SendEnvironmentAck(source: connection.handle, status: EnvironmentAckUnknown, txn: txn, id: id, applied: 0f);
+                }
+                return;
+            }
+            // Cheap admission-time classification, before a queue slot is taken.
+            // The queued path exists for the *native* work (Break(), measured
+            // 5-8ms); a request the apply path would answer with a terminal ACK
+            // (the object is already broken here, the id is already known
+            // terminal, or a recent lookup proved it missing) is answered right
+            // away in the pump.  Without this, the echoes of a break that the
+            // host already applied-filled the queue and made a normal tier
+            // overflow its reliable capacity (plan 7.2) while honest requests
+            // waited a frame each behind dead work.  No native call runs here:
+            // every branch is a dictionary lookup or a flag test.
+            if (!fireplace && !kickable && EnvironmentRequestAnswersWithoutWork(id, kind))
+            {
+                environmentTerminalAtAdmission++;
+                ReplyEnvironmentTerminalState(id, txn, connection.handle);
+                return;
+            }
+            if (pendingHostEnvironmentCount >= PendingHostRequestCapacity
+                || connection.environmentInFlight >= PendingHostRequestPerConnection)
+            {
+                environmentQueueRejects++;
+                SendEnvironmentAck(source: connection.handle, status: EnvironmentAckBusy, txn: txn, id: id, applied: 0f);
+                return;
+            }
+            environmentRequestsDeferred++;
+            connection.environmentInFlight++;
+            ledger.Admit(txn, fireplace || kickable ? EnvironmentAckBusy : EnvironmentAckApplied);
+            PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
+            pending.packet = packet;
+            pending.slot = connection.assignedSlot;
+            pending.txn = txn;
+            pending.floor = hostFloorCounter;
+            pending.epoch = sessionEpoch;
+            pending.connectionGeneration = connection.connectionGeneration;
+            pending.receivedAt = Time.unscaledTime;
+            pending.source = connection.handle;
+            HostEnvironmentQueue queue = HostEnvironmentQueueFor(connection);
+            queue.requests.Enqueue(pending);
+            pendingHostEnvironmentCount++;
+        }
+
+        // Drops a departing connection's queued environment requests.
+        private void DiscardHostEnvironmentQueue(Peer connection)
+        {
+            for (int i = pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
+            {
+                if (pendingHostEnvironmentRequests[i].connection != connection) continue;
+                pendingHostEnvironmentCount -= pendingHostEnvironmentRequests[i].requests.Count;
+                if (pendingHostEnvironmentCount < 0) pendingHostEnvironmentCount = 0;
+                pendingHostEnvironmentRequests.RemoveAt(i);
+                if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
+                    pendingHostEnvironmentCursor = 0;
+            }
+        }
+
+        private HostEnvironmentQueue HostEnvironmentQueueFor(Peer connection)
+        {
+            for (int i = 0; i < pendingHostEnvironmentRequests.Count; i++)
+                if (pendingHostEnvironmentRequests[i].connection == connection)
+                    return pendingHostEnvironmentRequests[i];
+            HostEnvironmentQueue queue = new HostEnvironmentQueue();
+            queue.connection = connection;
+            pendingHostEnvironmentRequests.Add(queue);
+            return queue;
+        }
+
+        // Precise per-transaction answer.  The old client cleared a pending
+        // request when *any* authoritative state arrived within 3 units, so a
+        // neighbouring object's update could confirm a request the host never
+        // accepted; the ACK names the transaction it answers.
+        private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied)
+        {
+            if (source.IsValid == false) return;
+            byte[] packet = new byte[EnvironmentPacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgEnvironmentAck;
+            packet[6] = status;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(applied), 0, packet, 16, 4);
+            SendWorldPacket(packet, source);
+            environmentAcksSent++;
+        }
+
+        // The authoritative half of a client's table flip.  The host resolves the table in its own world,
+        // checks that the reporting player really is at it (the same 4-unit bound the push report uses,
+        // and the only bound available: the host has no collider for a remote body and cannot re-derive a
+        // roll from a roll vector it never receives), and then runs the game's own `Flip` - whose postfix
+        // publishes the authoritative flip to every peer through the contract that already carries table
+        // state.  No direction is invented: the requester's own trigger resolved it, and a requester that
+        // is not at the table it names is refused instead of being trusted.
+        private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source)
+        {
+            byte direction = packet[EnvironmentFlipDirectionOffset];
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            FlippableCover table = FindTable(id, position, EnvironmentSourceHostRequest);
+            if (table == null)
+            {
+                // The object is not (or no longer) in this world: answer with the terminal state so the
+                // requester's retry loop stops instead of timing out.
+                ReplyEnvironmentTerminalState(id, txn, source);
+                return;
+            }
+            Peer remote;
+            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || ((Vector2)remote.netPos - (Vector2)table.transform.position).sqrMagnitude > 16f)
+            {
+                environmentFlipRejects++;
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return;
+            }
+            if (table.IsFlipped)
+            {
+                // Already flipped here (a duplicate, or the authority decided it first): the requester is
+                // answered, never flipped twice.
+                SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                return;
+            }
+            try
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                table.ForceSetFlipper(gm != null ? gm.PrimaryPlayer : null);
+                table.Flip((DungeonData.Direction)direction);
+                environmentFlipsApplied++;
+                LogBoth("Environment flip request applied: id=" + id + " slot=" + slot + " direction="
+                    + direction + " at " + table.transform.position);
+            }
+            catch (Exception error) { LogBoth("Environment flip request failed: " + error.Message); }
+            SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+        }
+
+        // Host side: a client stepped on (or shot, or rolled through) a trap.  The trap's own
+        // *damage* stays local to whichever end it happens on; what the authority owns here is the
+        // shared visual state, so every end shows the same trap at the same moment.
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position)
+        {
+            BasicTrapController trap = FindTrap(id, position);
+            if (trap == null)
+            {
+                // Not in this world (wrong room, or already gone): answer terminally so the
+                // requester's retry loop stops instead of timing out.
+                ReplyEnvironmentTerminalState(id, txn, source);
+                return;
+            }
+            Peer remote;
+            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || ((Vector2)remote.netPos - (Vector2)trap.transform.position).sqrMagnitude > 64f)
+            {
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return;
+            }
+            try
+            {
+                // The native Ready guard makes a duplicate harmless, so no extra dedup is needed.
+                trap.Trigger();
+                LogBoth("Environment trap request applied: id=" + id + " slot=" + slot
+                    + " at " + trap.transform.position);
+            }
+            catch (Exception error) { LogBoth("Environment trap request failed: " + error.Message); }
+            SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+        }
+
+        private void PublishTrapTriggered(BasicTrapController trap)
+        {
+            if (trap == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, trap);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = trap.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = trap.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " triggered revision="
+                + state.revision + " pos=" + state.position);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        // D（第 22 轮裁定）：悬挂物触发事件的**主机发布**。id 口径与别的环境对象一致（kind=6 + 位置哈希，
+        // 悬挂物不移动 => id 稳定，不需要进冻结表）；`index` 走已预留的 `packet[26]`（`PublishEnvironmentState`
+        // :1999 本来就会在 `direction != 0` 时写它）=> **零升版、不动字节布局**。
+        // 说明（如实记）：原生 `Trigger(int index)` 自己**并不使用** index（`decompiled/HangingObjectController.cs:118-124`
+        // 只判断 `triggerObjectPrefab`），所以这个字节在这里是"照接口带上、重放端不依赖它"。
+        public static void HangingObjectTriggerPostfix(HangingObjectController __instance, int __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.PublishHangingTriggered(__instance, (byte)Mathf.Clamp(__0, 0, 255));
+        }
+
+        public static void HangingObjectInteractPostfix(HangingObjectController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.PublishHangingTriggered(__instance, 0);
+        }
+
+        private void PublishHangingTriggered(HangingObjectController hanging, byte index)
+        {
+            if (hanging == null || !sessionStarted || IsClient) return;
+            if (NativeHangingHasFallen == null || !(bool)NativeHangingHasFallen.GetValue(hanging)) return;
+            int id = EnvironmentId(EnvironmentTrap, hanging);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = hanging.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = hanging.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            hangingTriggerPublishes++;
+            EnvironmentLogThrottled("hanging-trigger", "Environment publish id=" + id + " kind=" + EnvironmentTrap
+                + " triggered(hanging) revision=" + state.revision + " index=" + index);
+            PublishEnvironmentState(state, EnvironmentTriggered, index);
+        }
+
+        // D-3：客户端重放。原生 `TriggerFallInteracted()`（`decompiled/HangingObjectController.cs:384-404`）
+        // 是两条路的公共落点（销毁触发物 + `Fall()`），且天然被 `m_hasFallen` 守成幂等 ⇒ 重放端只调它一个。
+        private void CallHangingFall(HangingObjectController hanging)
+        {
+            if (hanging == null) return;
+            if (hangingFallInteracted == null)
+                hangingFallInteracted = AccessTools.Method(typeof(HangingObjectController), "TriggerFallInteracted");
+            if (hangingFallInteracted == null) return;
+            hangingFallInteracted.Invoke(hanging, null);
+            hangingTriggerReplays++;
+        }
+
+        private static HangingObjectController FindHanging(int id, Vector2 position)
+        {
+            foreach (HangingObjectController hanging in UnityEngine.Object.FindObjectsOfType<HangingObjectController>())
+            {
+                if (hanging == null) continue;
+                if (((Vector2)hanging.transform.position - position).sqrMagnitude > 64f) continue;
+                if (EnvironmentId(EnvironmentTrap, hanging) == id) return hanging;
+            }
+            return null;
+        }
+
+        private static BasicTrapController FindTrap(int id, Vector2 position)
+        {
+            foreach (BasicTrapController trap in UnityEngine.Object.FindObjectsOfType<BasicTrapController>())
+            {
+                if (trap == null) continue;
+                if (((Vector2)trap.transform.position - position).sqrMagnitude > 64f) continue;
+                if (EnvironmentId(EnvironmentTrap, trap) == id) return trap;
+            }
+            return null;
+        }
+
+        // Host side: apply a client's environment damage/break/chest request
+        // through the native path.  The postfix hooks then publish the new
+        // authoritative HP or destroyed state to everyone, and the transaction
+        // ACK tells the requesting client exactly which request was answered.
+        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source)
+        {
+            int id = BitConverter.ToInt32(packet, 8);
+            byte kind = packet[25];
+            float damage = BitConverter.ToSingle(packet, 28);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            // Chained effects (an explosive barrel's blast damaging enemies)
+            // arrive as unattributed native damage shortly after the request;
+            // credit them to the player whose request caused the chain.
+            environmentActorSlot = slot;
+            environmentActorExpiresAt = Time.unscaledTime + 4f;
+            if (packet[24] == EnvironmentFlipRequest)
+            {
+                ApplyEnvironmentFlipRequest(packet, id, slot, txn, source);
+                return;
+            }
+            if (packet[24] == EnvironmentTrapRequest)
+            {
+                ApplyEnvironmentTrapRequest(id, slot, txn, source, position);
+                return;
+            }
+            if (kind == EnvironmentChest)
+            {
+                OpenChestForClient(position);
+                SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                environmentRequestsApplied++;
+                return;
+            }
+            Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceHostRequest);
+            if (target == null)
+            {
+                // The client keeps retrying until it hears an authoritative
+                // answer or the 5s deadline expires.  An already-terminal
+                // object must therefore answer immediately with its terminal
+                // state instead of leaving the requester to time out.
+                ReplyEnvironmentTerminalState(id, txn, source);
+                return;
+            }
+            float applied = 0f;
+            try
+            {
+                if (kind == EnvironmentMajor)
+                {
+                    MajorBreakable major = (MajorBreakable)target;
+                    if (major.IsDestroyed)
+                    {
+                        SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
+                        return;
+                    }
+                    float before = major.HitPoints;
+                    major.ApplyDamage(Mathf.Min(damage, 100000f), Vector2.zero, false, false, true);
+                    applied = Mathf.Max(0f, before - major.HitPoints);
+                }
+                else if (kind == EnvironmentMinor)
+                {
+                    MinorBreakable minor = (MinorBreakable)target;
+                    if (minor.IsBroken)
+                    {
+                        SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
+                        return;
+                    }
+                    minor.Break();
+                    applied = 1f;
+                }
+                else if (kind == EnvironmentObject)
+                {
+                    AccessTools.Method(typeof(BreakableObject), "Break").Invoke(target, null);
+                    applied = 1f;
+                }
+            }
+            catch (Exception e) { LogBoth("Environment request failed: " + e.Message); }
+            environmentRequestsApplied++;
+            SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, applied);
+        }
+
+        // True when the apply path would answer this request without any native
+        // work: an indexed object already in its terminal state, an id whose
+        // floor ledger already says destroyed, or an id a recent lookup proved
+        // missing.  Everything else (a live object, an id never looked up, a
+        // chest, a table spawn) keeps the queued apply path.  All branches are
+        // dictionary lookups or flag tests, so this is safe inside the pump.
+        private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind)
+        {
+            if (kind == EnvironmentChest || kind == EnvironmentTableSpawn) return false;
+            Component indexed;
+            if (environmentIndex.TryGetValue(id, out indexed))
+            {
+                MinorBreakable minor = indexed as MinorBreakable;
+                if (minor != null) return minor.IsBroken;
+                MajorBreakable major = indexed as MajorBreakable;
+                if (major != null) return major.IsDestroyed;
+                return false;
+            }
+            EnvironmentState state;
+            if (environmentStates.TryGetValue(id, out state) && state.destroyed) return true;
+            float missingUntil;
+            if (environmentIndexMissingUntil.TryGetValue(id, out missingUntil)
+                && Time.unscaledTime < missingUntil) { environmentNoWorkMissingCache++; return true; }
+            return false;
+        }
+
+        // Host side: the requested object is not present locally.  If the
+        // floor ledger says it reached a terminal state, replay that state so
+        // the client's pending request is acknowledged and cleared at once,
+        // instead of the client retrying until the 5s deadline.  An id that
+        // was never registered here gets a precise "unknown" ACK: the client
+        // can then fail the request visibly instead of retrying blindly.
+        private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
+        {
+            EnvironmentState state;
+            if (environmentStates.TryGetValue(id, out state) && !state.destroyed)
+            {
+                if (state.lastStatus == EnvironmentOpened)
+                {
+                    PublishEnvironmentState(state, EnvironmentOpened);
+                    SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
+                    return;
+                }
+                environmentUnknownReplies++;
+                EnvironmentLogThrottled("unknown-reply", "Environment request for a non-terminal missing id=" + id);
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return;
+            }
+            if (state != null)
+            {
+                environmentTerminalReplies++;
+                PublishEnvironmentState(state, EnvironmentBroken);
+                SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
+                return;
+            }
+            // 第 26 轮：**索引显示这具对象在本机已碎/已销毁，但终态台账里没有它** —— 这正是
+            // `EnvironmentRequestAnswersWithoutWork` 判"无需干活"的那条分支（indexed && IsBroken）。
+            // 旧行为落到下面那个 `state == null` 分支回 **Unknown**，请求方 `HandleEnvironmentAck`
+            // 收到 Unknown 会立刻停掉重试（`:1735`）⇒ **本端这具永不收敛**（environment 档稳定红的根因，
+            // 实测 A 端 `Environment request for an unregistered id=561098486`）。这里补上终态：
+            // 用索引里那具对象的当前状态建一条台账并 `PublishEnvironmentState(Broken)` —— 结论与
+            // "台账里已有 destroyed 记录"完全一致（Terminal + 广播），请求方据此按既有重放路径把本端
+            // 那具也碎掉。**不减任何断言、不放松任何门**：只是把"已知已碎"这件事如实告知请求方。
+            Component indexedBroken;
+            if (environmentIndex.TryGetValue(id, out indexedBroken) && EnvironmentIndexedTerminal(indexedBroken))
+            {
+                EnvironmentState synthesized = new EnvironmentState();
+                synthesized.id = id;
+                synthesized.kind = indexedBroken is MajorBreakable ? EnvironmentMajor : EnvironmentMinor;
+                synthesized.position = indexedBroken != null ? (Vector2)indexedBroken.transform.position : Vector2.zero;
+                synthesized.destroyed = true;
+                synthesized.lastStatus = EnvironmentBroken;
+                synthesized.revision = 1;
+                environmentStates[id] = synthesized;
+                environmentTerminalReplies++;
+                EnvironmentLogThrottled("synthesized-terminal", "Environment synthesized terminal id=" + id
+                    + " kind=" + synthesized.kind + " txn=" + txn + " revision=" + synthesized.revision);
+                PublishEnvironmentState(synthesized, EnvironmentBroken);
+                SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
+                return;
+            }
+            // 第 26 轮（裁定 #15 的**保守选项 C**，不改任何权威解析语义、不改协议）：
+            // 走到这里 = 主机**当前这一帧**既没有终态台账、也没在索引里找到这具对象
+            // （`FindEnvironmentObject` 落空，实测 `ENV-MISS ... listLive=238 nearest=none`）。
+            // 旧行为回 **Unknown** ⇒ 请求方 `HandleEnvironmentAck` **立刻停掉重试**（`:1735`），
+            // 于是"主机晚一帧才把该 id 编进列表"这种**瞬态**也会被当成永久失败 ⇒ 本端永不收敛。
+            // 选项 C：改回 **Busy** ⇒ 请求方按既有重试语义在 5s 截止前继续重发（`:1760` 起），
+            // 给主机侧列表重建/索引补齐一个窗口；截止前仍解析不出来才按原路径过期失败（终态后果相同）。
+            // **这不是放松门**：不猜"哪一具"是对的（那是选项 A/B 的判定，仍需用户裁定），
+            // 只是不把"暂时找不到"当成"永久不存在"。诊断计数器 `environmentResolveBusyReplies`
+            // 与既有 `environmentUnknownReplies` 分开记，便于对比重试是否真救回。
+            environmentResolveBusyReplies++;
+            EnvironmentLogThrottled("resolve-busy", "Environment request for an id not resolvable this frame=" + id);
+            SendEnvironmentAck(source, EnvironmentAckBusy, txn, id, 0f);
+        }
+
+        // 第 26 轮：与 `EnvironmentRequestAnswersWithoutWork` 的 (a) 分支同义 —— 索引里这具对象在本机已是终态
+        // （Minor 已碎 / Major 已销毁）。用于把"索引已知终态但无台账"的请求补成真实的 Terminal+广播。
+        private static bool EnvironmentIndexedTerminal(Component indexed)
+        {
+            if (indexed == null) return false;
+            MinorBreakable minor = indexed as MinorBreakable;
+            if (minor != null) return minor.IsBroken;
+            MajorBreakable major = indexed as MajorBreakable;
+            if (major != null) return major.IsDestroyed;
+            return false;
+        }
+
+        private void OpenChestForClient(Vector2 position)
+        {
+            Chest chest = null;
+            float distance = 2.5f;
+            foreach (Chest candidate in UnityEngine.Object.FindObjectsOfType<Chest>())
+            {
+                if (candidate == null || candidate.pickedUp) continue;
+                float d = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                if (d <= distance * distance) { chest = candidate; distance = Mathf.Sqrt(d); }
+            }
+            if (chest == null) return;
+            GameManager gm = GameManager.Instance;
+            PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
+            if (opener == null) return;
+            try
+            {
+                if (chest.IsLocked && !chest.IsLockBroken)
+                    AccessTools.Method(typeof(Chest), "Unlock").Invoke(chest, null);
+                AccessTools.Method(typeof(Chest), "Open").Invoke(chest, new object[] { opener });
+                LogBoth("Chest opened for remote participant at " + position);
+            }
+            catch (Exception e) { LogBoth("Chest request failed: " + e.Message); }
+        }
+
+        public static bool ChestOpenPrefix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
+                || plugin.replayingEnvironment || __instance == null) return true;
+            // A glitch chest loads a secret level; that transition belongs to
+            // the host's coordinated floor loading, never to a client.
+            if (AccessTools.Field(typeof(Chest), "m_isGlitchChest") != null
+                && (bool)AccessTools.Field(typeof(Chest), "m_isGlitchChest").GetValue(__instance))
+            {
+                plugin.LogBoth("Client suppressed a glitch chest transition.");
+                return false;
+            }
+            plugin.SendEnvironmentRequest(__instance, EnvironmentChest, 1f);
+            return false;
+        }
+
+        public static void ChestOpenPostfix(Chest __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted
+                || __instance == null || !__instance.IsOpen) return;
+            int id = EnvironmentId(EnvironmentChest, __instance);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!plugin.environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentChest,
+                    position = __instance.transform.position };
+                plugin.environmentStates[id] = state;
+            }
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            plugin.PublishEnvironmentState(state, EnvironmentOpened);
+        }
+
+        private bool TryReplayChestOpen(Vector2 position)
+        {
+            Chest chest = null;
+            float distance = 2.5f;
+            foreach (Chest candidate in UnityEngine.Object.FindObjectsOfType<Chest>())
+            {
+                if (candidate == null) continue;
+                float d = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                if (d <= distance * distance) { chest = candidate; distance = Mathf.Sqrt(d); }
+            }
+            if (chest == null) return false;
+            if (chest.pickedUp && chest.IsOpen) return true;
+            // Visual-only replay.  The authoritative loot arrives through the
+            // host's personal-reward path; running the native Open here would
+            // roll the client's own DetermineContents, duplicate (destroyed)
+            // ground loot and diverge on gamble-chest results and mimic
+            // transformations, all of which the host already decides.
+            try
+            {
+                chest.pickedUp = true;
+                chest.IsOpen = true;
+                RoomHandler room = chest.transform.position.GetAbsoluteRoom();
+                if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
+                MajorBreakable major = chest.GetComponent<MajorBreakable>();
+                if (major != null) major.usesTemporaryZeroHitPointsState = false;
+                string anim = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest);
+                if (string.IsNullOrEmpty(anim)) anim = chest.openAnimName;
+                if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
+                    chest.spriteAnimator.Play(anim);
+                AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
+                return chest.IsOpen;
+            }
+            catch (Exception e) { LogBoth("Chest replay failed: " + e.Message); return false; }
+        }
+
+        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hitPoints)
+        {
+            Component target = FindEnvironmentObject(id, EnvironmentMajor, position, EnvironmentSourceState);
+            if (target == null) return false;
+            MajorBreakable major = (MajorBreakable)target;
+            if (major.IsDestroyed) return true;
+            float delta = major.HitPoints - hitPoints;
+            if (delta <= 0f) return true;
+            try
+            {
+                replayingEnvironment = true;
+                major.ApplyDamage(delta, Vector2.zero, false, false, true);
+                return true;
+            }
+            catch (Exception e) { LogBoth("Major HP replay failed: " + e.Message); return false; }
+            finally { replayingEnvironment = false; }
+        }
+
+        public static bool BreakableObjectPrefix(BreakableObject __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
+            plugin.SendEnvironmentRequest(__instance, EnvironmentObject, 100000f);
+            return false;
+        }
+
+        // Client -> host request.  Damage carries the requested amount; the
+        // break styles send an unbreakable amount so the host's native path
+        // destroys the object in one step.
+        private void SendEnvironmentRequest(Component component, byte kind, float damage)
+        {
+            if (component == null || !TransportReady || !HasManualPeer) return;
+            int id = EnvironmentId(kind, component);
+            if (id <= 0) return;
+            Vector2 position = component.transform.position;
+            if (!IsFinite(position.x) || !IsFinite(position.y)
+                || float.IsNaN(damage) || float.IsInfinity(damage)) return;
+            uint txn = ++environmentRequestCounter;
+            if (txn == 0) txn = ++environmentRequestCounter;
+            byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn);
+            DispatchEnvironmentRequest(packet, id, txn);
+        }
+
+        // The flip transaction: the same packet shape, the same retry/ACK machinery and the same
+        // pacing as the damage/break requests, so a lost datagram is retried until the host answers for
+        // this transaction or the deadline expires - a flip the client's own world decided is a real
+        // action and cannot be fire-and-forget.
+        private void SendEnvironmentTrapRequest(BasicTrapController trap)
+        {
+            if (trap == null || !TransportReady || !HasManualPeer) return;
+            int id = EnvironmentId(EnvironmentTrap, trap);
+            if (id <= 0) return;
+            Vector2 position = trap.transform.position;
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+            uint txn = ++environmentRequestCounter;
+            if (txn == 0) txn = ++environmentRequestCounter;
+            byte[] packet = BuildEnvironmentTrapRequestPacket(id, position, txn);
+            DispatchEnvironmentRequest(packet, id, txn);
+        }
+
+        private byte[] BuildEnvironmentTrapRequestPacket(int id, Vector2 position, uint txn)
+        {
+            byte[] packet = new byte[EnvironmentPacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgEnvironmentState;
+            packet[5] = mySlot;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            packet[24] = EnvironmentTrapRequest;
+            packet[25] = EnvironmentTrap;
+            return packet;
+        }
+
+        private void SendEnvironmentFlipRequest(FlippableCover cover, byte direction)
+        {
+            if (cover == null || cover.IsFlipped || !TransportReady || !HasManualPeer) return;
+            if (!IsEnvironmentDirection(direction)) return;
+            int id = TableId(cover);
+            if (id <= 0) return;
+            Vector2 position = cover.transform.position;
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+            uint txn = ++environmentRequestCounter;
+            if (txn == 0) txn = ++environmentRequestCounter;
+            byte[] packet = BuildEnvironmentFlipRequestPacket(id, direction, position, txn);
+            environmentFlipRequests++;
+            DispatchEnvironmentRequest(packet, id, txn);
+        }
+
+        private byte[] BuildEnvironmentFlipRequestPacket(int id, byte direction, Vector2 position, uint txn)
+        {
+            byte[] packet = new byte[EnvironmentPacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgEnvironmentState;
+            packet[5] = mySlot;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            packet[24] = EnvironmentFlipRequest;
+            packet[25] = EnvironmentTableSpawn;
+            packet[EnvironmentFlipDirectionOffset] = direction;
+            return packet;
+        }
+
+        // One place owns the pacing and the registration, so the two request kinds cannot drift apart.
+        private bool IsTerminalEnvironmentRequest(byte[] packet)
+        {
+            if (packet == null || packet.Length != EnvironmentPacketSize
+                || packet[24] != EnvironmentDamaged) return false;
+            byte kind = packet[25];
+            EnvironmentState state;
+            return kind >= EnvironmentMinor && kind <= EnvironmentObject
+                && environmentStates.TryGetValue(BitConverter.ToInt32(packet, 8), out state)
+                && state.kind == kind && state.destroyed && state.revision != 0;
+        }
+
+        private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
+        {
+            if (IsTerminalEnvironmentRequest(packet))
+            {
+                EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dispatch id="
+                    + id + " txn=" + txn);
+                return;
+            }
+            float now = Time.unscaledTime;
+            RefillEnvironmentSendTokens(now);
+            if (environmentSendTokens >= 1f)
+            {
+                environmentSendTokens -= 1f;
+                SendWorldPacket(packet, manualPeer);
+                RegisterEnvironmentRequest(packet, id, txn, now);
+            }
+            else if (pendingEnvironmentSends.Count < PendingEnvironmentSendsCapacity)
+            {
+                // Spread over the next few frames instead of overflowing the
+                // host's admission queue in one burst.
+                pendingEnvironmentSends.Add(packet);
+                environmentSendsPaced++;
+            }
+        }
+
+        private void RefillEnvironmentSendTokens(float now)
+        {
+            if (environmentSendTokenAt <= 0f) environmentSendTokenAt = now;
+            float elapsed = Mathf.Max(0f, now - environmentSendTokenAt);
+            environmentSendTokenAt = now;
+            environmentSendTokens = Mathf.Min(EnvironmentSendBurst,
+                environmentSendTokens + elapsed * EnvironmentSendRatePerSecond);
+        }
+
+        // Fire-and-forget loses actions under packet loss; retry until the
+        // host's precise ACK for this transaction arrives (or the request
+        // expires).  Keyed by transaction, so a second attack on the same
+        // object is its own transaction instead of overwriting the first.  The
+        // deadline starts when the request is really sent, not when it was
+        // queued behind the pacer.
+        private void RegisterEnvironmentRequest(byte[] packet, int id, uint txn, float now)
+        {
+            ClientEnvironmentRequest pending = new ClientEnvironmentRequest();
+            pending.packet = packet;
+            pending.id = id;
+            pending.txn = txn;
+            pending.firstSentAt = now;
+            pending.nextRetryAt = now + EnvironmentRequestRetryInterval;
+            pending.attempts = 1;
+            pendingEnvironmentRequests[txn] = pending;
+        }
+
+        private void TickEnvironmentSends()
+        {
+            if (!IsClient || pendingEnvironmentSends.Count == 0) return;
+            float now = Time.unscaledTime;
+            RefillEnvironmentSendTokens(now);
+            while (environmentSendTokens >= 1f && pendingEnvironmentSends.Count > 0)
+            {
+                byte[] packet = pendingEnvironmentSends[0];
+                pendingEnvironmentSends.RemoveAt(0);
+                if (IsTerminalEnvironmentRequest(packet))
+                {
+                    EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="
+                        + BitConverter.ToInt32(packet, 8) + " txn=" + BitConverter.ToUInt32(packet, 12));
+                    continue;
+                }
+                environmentSendTokens -= 1f;
+                SendWorldPacket(packet, manualPeer);
+                RegisterEnvironmentRequest(packet, BitConverter.ToInt32(packet, 8),
+                    BitConverter.ToUInt32(packet, 12), now);
+            }
+        }
+
+        private byte[] BuildEnvironmentRequestPacket(int id, byte kind, float damage, Vector2 position, uint txn)
+        {
+            byte[] packet = new byte[EnvironmentPacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgEnvironmentState;
+            packet[5] = mySlot;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            packet[24] = EnvironmentDamaged;
+            packet[25] = kind;
+            Array.Copy(BitConverter.GetBytes(damage), 0, packet, 28, 4);
+            return packet;
+        }
+
+        // Test entry: registers a pending environment request exactly as
+        // SendEnvironmentRequest does, without needing a live component.
+        private void QueueEnvironmentRequestForTest(int id, byte kind, float damage, Vector2 position)
+        {
+            QueueEnvironmentRequestForTest(id, kind, damage, position, 0u);
+        }
+
+        // P2-3 遗留①（跨层事务反例）：夹具必须能**显式指定事务号**，才能在
+        // "旧层被 Admit → 换层 → 新层重发**同一个** txn" 里复用同一号，验证新层的请求
+        // 仍然**真执行**（而不是被上一层的终态台账当成重复/过期答案吞掉）。
+        // `txn == 0` 保留原有语义（自增取号）。
+        private void QueueEnvironmentRequestForTest(int id, byte kind, float damage, Vector2 position, uint txn)
+        {
+            if (txn == 0u)
+            {
+                txn = ++environmentRequestCounter;
+                if (txn == 0u) txn = ++environmentRequestCounter;
+            }
+            else if (txn > environmentRequestCounter)
+            {
+                // 显式号必须成为新水位，否则下一次自增会与它撞车。
+                environmentRequestCounter = txn;
+            }
+            byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn);
+            ClientEnvironmentRequest pending = new ClientEnvironmentRequest();
+            pending.packet = packet;
+            pending.id = id;
+            pending.txn = txn;
+            pending.firstSentAt = Time.unscaledTime;
+            pending.nextRetryAt = Time.unscaledTime + EnvironmentRequestRetryInterval;
+            pending.attempts = 1;
+            pendingEnvironmentRequests[txn] = pending;
+        }
+
+        // Host answer for one transaction.  Only the ACK for the transaction we
+        // sent clears it; a state update for the same object also clears any
+        // pending request for that object (an authoritative state is a stronger
+        // answer than the ACK), but a *neighbouring* object's state never does.
+        private void HandleEnvironmentAck(byte[] packet)
+        {
+            if (!IsClient || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            uint txn = BitConverter.ToUInt32(packet, 8);
+            byte status = packet[6];
+            if (status > EnvironmentAckBusy) return;
+            ClientEnvironmentRequest pending;
+            if (status == EnvironmentAckBusy)
+            {
+                // Not admitted by the host: keep retrying until the deadline.
+                return;
+            }
+            if (!pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
+            pendingEnvironmentRequests.Remove(txn);
+            if (status == EnvironmentAckApplied || status == EnvironmentAckTerminal)
+            {
+                environmentRequestAcks++;
+                return;
+            }
+            // Unknown: the host does not know the object and has no terminal
+            // record.  Fail the request now instead of retrying to the deadline.
+            environmentRequestUnknown++;
+            EnvironmentLogThrottled("unknown", "Environment request for unknown id=" + pending.id
+                + " was rejected by the host (txn=" + txn + ")");
+        }
+
+        private void ClearPendingEnvironmentRequestsForObject(int id)
+        {
+            List<uint> answered = null;
+            foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
+                if (request.Value.id == id)
+                {
+                    if (answered == null) answered = new List<uint>();
+                    answered.Add(request.Key);
+                }
+            int clearedQueued = 0;
+            for (int i = pendingEnvironmentSends.Count - 1; i >= 0; i--)
+            {
+                byte[] packet = pendingEnvironmentSends[i];
+                if (BitConverter.ToInt32(packet, 8) == id && IsTerminalEnvironmentRequest(packet))
+                {
+                    pendingEnvironmentSends.RemoveAt(i);
+                    clearedQueued++;
+                }
+            }
+            if (answered != null)
+                for (int i = 0; i < answered.Count; i++) pendingEnvironmentRequests.Remove(answered[i]);
+            if (clearedQueued > 0)
+                EnvironmentLogThrottled("terminal-queue-cleared", "Environment terminal clear id=" + id
+                    + " queued=" + clearedQueued + " sent=" + (answered == null ? 0 : answered.Count));
+        }
+
+        // Pure decision seam for the retry loop, so the "a retry never extends
+        // the deadline" rule is testable without waiting on the wall clock.
+        //   0 = keep waiting, 1 = resend now, 2 = give up (failure).
+        private const int EnvironmentRequestWait = 0;
+        private const int EnvironmentRequestResend = 1;
+        private const int EnvironmentRequestExpire = 2;
+
+        private static int ClassifyEnvironmentRequest(float now, float firstSentAt, float nextRetryAt)
+        {
+            if (now - firstSentAt >= EnvironmentRequestTotalTimeout) return EnvironmentRequestExpire;
+            return now >= nextRetryAt ? EnvironmentRequestResend : EnvironmentRequestWait;
+        }
+
+        // Client -> host: "my player pushed this flipped table here".  The
+        // packet reuses the table-flip format with [6]=1 marking a push
+        // report, so no protocol version change is needed.
+        private const float TablePushReportInterval = 0.1f;
+        private const float TablePushDistanceSq = 0.04f;
+        private float tablePushReportTimer;
+        private float hostTablePushTimer;
+        private readonly List<KeyValuePair<int, Vector2>> tablePushScratch =
+            new List<KeyValuePair<int, Vector2>>();
+
+        // R4c（第 22 轮裁定）：翻桌包的"热循环"上限（与 R3 同口径 8 次 / 2 秒）。包按旧 id 落库、
+        // 解析又永远落空时，排空循环每慢 tick 白撞一次 —— 这里给出放弃上限与计数。
+        private void EnvironmentTableFlipEpisodeStart(int id)
+        {
+            if (pendingTableFlipAttempts.ContainsKey(id)) return;
+            pendingTableFlipAttempts[id] = 1;
+            pendingTableFlipFirstAt[id] = Time.unscaledTime;
+        }
+
+        private bool EnvironmentTableFlipEpisodeExhausted(int id)
+        {
+            int attempts;
+            float first;
+            if (!pendingTableFlipAttempts.TryGetValue(id, out attempts)) return false;
+            if (!pendingTableFlipFirstAt.TryGetValue(id, out first)) return false;
+            if (attempts < EnvironmentTableFlipMaxAttempts) return false;
+            return Time.unscaledTime - first <= EnvironmentReplayAttemptWindowSeconds;
+        }
+
+        private void EnvironmentTableFlipEpisodeClear(int id)
+        {
+            pendingTableFlipAttempts.Remove(id);
+            pendingTableFlipFirstAt.Remove(id);
+        }
+
+        private static string EnvironmentSourceName(byte source)
+        {
+            if (source == EnvironmentSourceReporter) return "reporter";
+            if (source == EnvironmentSourceDrain) return "drain";
+            if (source == EnvironmentSourceHostPush) return "hostpush";
+            if (source == EnvironmentSourceHostRequest) return "hostreq";
+            return "state";
+        }
+
+        // R5（第 22 轮裁定）：每层开局主动把三类各重建/冻结一次 —— 复用 `EnvironmentIndexRebuild`
+        // （它内部就是"一次 FindObjectsOfType + 冻结 id + 播种索引"，且自带 `EnvironmentScanAllowed()`
+        // 预算闸），`cooldown = 0f` 让本层三类各只做一次不会被冷却挡住；每 tick 只做一类，摊到多帧。
+        // 三类的掩码在重建末尾置位（`EnvironmentIndexRebuild` 里），齐了就会在那一处打 ENV-IDS；
+        // 若到 `EnvironmentIdsWarmDeadlineSeconds` 还没齐（预算一直被占）⇒ 带 `skipped=budget` 照打一次。
+        private void WarmEnvironmentKindsForIdsDump()
+        {
+            if (environmentIdsDumped || !environmentIdsWarmPending) return;
+            float now = Time.unscaledTime;
+            if (environmentIdsWarmDeadline <= 0f)
+            {
+                environmentIdsWarmDeadline = now + EnvironmentIdsWarmDeadlineSeconds;
+                return;
+            }
+            if (now >= environmentIdsWarmDeadline)
+            {
+                environmentIdsDumped = true;
+                environmentIdsWarmPending = false;
+                environmentIdsDumpSkips++;
+                DumpEnvironmentIds(true);
+                return;
+            }
+            for (byte kind = EnvironmentMinor; kind <= EnvironmentObject; kind++)
+            {
+                if ((environmentKindsRebuiltMask & (byte)(1 << kind)) != 0) continue;
+                bool budgetBlocked;
+                if (EnvironmentIndexRebuild(kind, 0f, out budgetBlocked) || budgetBlocked)
+                    return;   // 本 tick 只做一类；被预算挡下也一样，下一 tick 继续
+            }
+            // 三类都已在掩码里（ENV-IDS 已在重建内部打过）。
+            environmentIdsWarmPending = false;
+        }
+
+        // R4 诊断（第 22 轮）：本层三类（锅/大件/可破坏物）都重建过之后，打**一次**有界 ENV-IDS 转储：
+        // 按 kind 排序的冻结 id 列表（每类上限 `EnvironmentIdsDumpPerKindCap`），供四份日志直接差集点名
+        // "哪一件物体只在某一端存在"。上限被触发时打印 `<截断> n=<总数>`，不会悄悄吃掉日志预算。
+        // C-1（第 22 轮裁定）：每层一次、**有界**的 `ENV-PROBE` —— 把本层三类可破坏物的
+        // `name(type)` 去重后打出来（每类 ≤32，超限 `<截断> n=`），用于判定"可破坏柱"是否本来就是
+        // `MajorBreakable`/`BreakableObject`（若是 ⇒ 零产品改动，复用既有 kind=2/3 契约）。
+        // 只遍历 ENV-IDS 同一时刻已经建好的列表，**不新增场景扫描**；掩码没齐（预算跳过）时照实写明。
+        private void ProbeEnvironmentDestructibles()
+        {
+            if (environmentProbeDumped) return;
+            environmentProbeDumped = true;
+            StringBuilder sb = new StringBuilder();
+            sb.Append("ENV-PROBE floor=").Append(myFloor);
+            if ((environmentKindsRebuiltMask & 0x0e) != 0x0e)
+            {
+                sb.Append(" skipped=budget");
+                LogBoth(sb.ToString());
+                return;
+            }
+            AppendEnvironmentProbeKind(sb, "minor", EnvironmentProbeKind.Minor);
+            AppendEnvironmentProbeKind(sb, "major", EnvironmentProbeKind.Major);
+            AppendEnvironmentProbeKind(sb, "object", EnvironmentProbeKind.Object);
+            AppendEnvironmentProbeColumns(sb);
+            LogBoth(sb.ToString());
+        }
+
+        private enum EnvironmentProbeKind { Minor, Major, Object }
+
+        // C-1：`BreakableColumn`（可破坏柱）的读数段。它的"已损坏/已摧毁"是私有 `m_state`，
+        // 外部读不到 ⇒ 取**原生就存在的可观测等价物**：`sprite.spriteId`（原版就是换 sprite）
+        // 加身份 `name` + `PlacedPosition`（房间内稳定、可跨端逐字比对）。
+        // 有界：每层一次、≤`EnvironmentProbePerKindCap` 条去重（超限 `<截断> n=`），
+        // 是本层唯一一次独立场景扫描（ENV-IDS 那三条列表读不到这个类）。
+        private void AppendEnvironmentProbeColumns(StringBuilder sb)
+        {
+            environmentProbeEntryScratch.Clear();
+            BreakableColumn[] columns = null;
+            try { columns = FindObjectsOfType<BreakableColumn>(); }
+            catch { columns = null; }
+            int total = 0;
+            if (columns != null)
+            {
+                for (int i = 0; i < columns.Length; i++)
+                {
+                    BreakableColumn column = columns[i];
+                    if (column == null) continue;
+                    total++;
+                    IntVector2 placed = column.PlacedPosition;
+                    string spriteId = "?";
+                    tk2dBaseSprite sprite = column.sprite;
+                    if (sprite != null) spriteId = sprite.spriteId.ToString();
+                    string entry = column.name + "@" + placed.x + "," + placed.y + ":" + spriteId;
+                    if (environmentProbeEntryScratch.Contains(entry)) continue;
+                    if (environmentProbeEntryScratch.Count < EnvironmentProbePerKindCap)
+                        environmentProbeEntryScratch.Add(entry);
+                }
+            }
+            sb.Append(" col=").Append(total).Append(" [");
+            for (int i = 0; i < environmentProbeEntryScratch.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(environmentProbeEntryScratch[i]);
+            }
+            if (environmentProbeEntryScratch.Count >= EnvironmentProbePerKindCap)
+                sb.Append("...<截断> n=").Append(total);
+            sb.Append(']');
+        }
+
+        private void AppendEnvironmentProbeKind(StringBuilder sb, string label, EnvironmentProbeKind kind)
+        {
+            environmentProbeNameScratch.Clear();
+            int total = 0;
+            int count = kind == EnvironmentProbeKind.Minor ? minorList.Count
+                : kind == EnvironmentProbeKind.Major ? majorList.Count : breakableList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                string name = null;
+                string type = null;
+                Component component = null;
+                if (kind == EnvironmentProbeKind.Minor)
+                {
+                    MinorBreakable item = minorList[i];
+                    component = item;
+                    if (item != null) { name = item.name; type = "MinorBreakable"; }
+                }
+                else if (kind == EnvironmentProbeKind.Major)
+                {
+                    MajorBreakable item = majorList[i];
+                    component = item;
+                    if (item != null) { name = item.name; type = "MajorBreakable"; }
+                }
+                else
+                {
+                    BreakableObject item = breakableList[i];
+                    component = item;
+                    if (item != null) { name = item.name; type = item.GetType().Name; }
+                }
+                if (component == null) continue;
+                total++;
+                string entry = name + "(" + type + ")";
+                if (environmentProbeNameScratch.Contains(entry)) continue;
+                if (environmentProbeNameScratch.Count < EnvironmentProbePerKindCap)
+                    environmentProbeNameScratch.Add(entry);
+            }
+            sb.Append(' ').Append(label).Append('=').Append(total).Append(" [");
+            for (int i = 0; i < environmentProbeNameScratch.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(environmentProbeNameScratch[i]);
+            }
+            if (environmentProbeNameScratch.Count >= EnvironmentProbePerKindCap)
+                sb.Append("...<截断> n=").Append(total);
+            sb.Append(']');
+        }
+
+        private void DumpEnvironmentIds(bool budgetSkipped)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("ENV-IDS floor=").Append(myFloor);
+            for (byte kind = EnvironmentMinor; kind <= EnvironmentObject; kind++)
+            {
+                environmentIdsDumpScratch.Clear();
+                foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentFrozenIdByInstance)
+                    if (pair.Value != null && pair.Value.kind == kind && pair.Value.id > 0)
+                        environmentIdsDumpScratch.Add(pair.Value.id);
+                environmentIdsDumpScratch.Sort();
+                int total = environmentIdsDumpScratch.Count;
+                int shown = total <= EnvironmentIdsDumpPerKindCap ? total : EnvironmentIdsDumpPerKindCap;
+                sb.Append(" k").Append(kind).Append('=').Append(total).Append(" [");
+                for (int i = 0; i < shown; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(environmentIdsDumpScratch[i]);
+                }
+                if (shown < total) sb.Append("...<截断> n=").Append(total);
+                sb.Append(']');
+            }
+            // 预算一直不够（战斗中的查找把扫描额度占满）时，某些 kind 根本没重建过 —— 那种情况
+            // 必须写明白：`skipped=budget` 表示 k1/k2/k3 里至少有一类是"没扫到"而不是"本层没有"。
+            if (budgetSkipped) sb.Append(" skipped=budget");
+            LogBoth(sb.ToString());
+            // C-1：同一时刻（三类都重建过 / 或预算跳过）打一次 ENV-PROBE。
+            ProbeEnvironmentDestructibles();
+        }
+
+        private void TickHostTablePush(float dt)
+        {
+            hostTablePushTimer -= dt;
+            if (hostTablePushTimer > 0f) return;
+            hostTablePushTimer = TablePushReportInterval;
+            tablePushScratch.Clear();
+            tablePushScratch.AddRange(tableFlipPositions);
+            foreach (KeyValuePair<int, Vector2> flip in tablePushScratch)
+            {
+                FlippableCover table = FindTable(flip.Key, flip.Value, EnvironmentSourceDrain);
+                if (table == null || !table.IsFlipped) continue;
+                if ((TableWorldPosition(table) - flip.Value).sqrMagnitude > TablePushDistanceSq)
+                    PublishTableFlip(table);
+            }
+        }
+
+        private void TickClientTablePush(float dt)
+        {
+            tablePushReportTimer -= dt;
+            if (tablePushReportTimer > 0f) return;
+            tablePushReportTimer = TablePushReportInterval;
+            if (tableFlipPositions.Count == 0 || !HasManualPeer) return;
+            GameManager gm = GameManager.Instance;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player == null || player.healthHaver == null || player.healthHaver.IsDead) return;
+            Vector2 playerPosition = player.CenterPosition;
+            tablePushScratch.Clear();
+            tablePushScratch.AddRange(tableFlipPositions);
+            foreach (KeyValuePair<int, Vector2> flip in tablePushScratch)
+            {
+                byte direction;
+                uint revision;
+                if (!tableDirections.TryGetValue(flip.Key, out direction)
+                    || !tableRevisions.TryGetValue(flip.Key, out revision)) continue;
+                FlippableCover table = FindTable(flip.Key, flip.Value, EnvironmentSourceReporter);
+                if (table == null || !table.IsFlipped || table.specRigidbody == null) continue;
+                Vector2 now = TableWorldPosition(table);
+                if (((Vector2)now - flip.Value).sqrMagnitude <= TablePushDistanceSq) continue;
+                // Only a player standing at the table can move it, which also
+                // filters physics jitter and remote-caused drift.
+                if (!TablePushInReach(table, now, playerPosition)) continue;
+                // Keep the last host pose until an authoritative reply arrives.
+                // Advancing it on send makes one dropped report lose the push forever.
+                SendTablePushReport(flip.Key, direction, revision, now);
+            }
+        }
+
+        private void SendTablePushReport(int id, byte direction, uint revision, Vector2 position)
+        {
+            if (!HasManualPeer) return;
+            byte[] packet = new byte[TableFlipPacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgTableFlip;
+            packet[6] = 1;  // push report, not an authoritative flip
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
+            packet[24] = direction;
+            packet[25] = 1;
+            tablePendingPushRevisions[id] = revision;
+            SendWorldPacket(packet, manualPeer);
+        }
+
+        // Test entry: reports a pushed pose exactly as the drift reporter does,
+        // so the client->host->everyone path can be exercised without relying
+        // on native push physics inside a scripted run.
+        public void ReportTablePushForTest(int id, Vector2 position)
+        {
+            if (!sessionStarted || !IsClient || id <= 0) return;
+            byte direction;
+            uint revision;
+            if (!tableDirections.TryGetValue(id, out direction)
+                || !tableRevisions.TryGetValue(id, out revision)) return;
+            SendTablePushReport(id, direction, revision, position);
+        }
+
+        // Host: apply a teammate's reported push to the authoritative table
+        // and rebroadcast it, so every process converges on one pose.
+        private void HandleClientTablePush(byte[] packet, Peer connection)
+        {
+            if (packet.Length != TableFlipPacketSize || packet[6] != 1
+                || packet[7] != ProtocolRevision) return;
+            int id = BitConverter.ToInt32(packet, 8);
+            uint reportedRevision = BitConverter.ToUInt32(packet, 12);
+            byte direction = packet[24];
+            if (id <= 0 || reportedRevision == 0 || packet[25] != 1 || !IsEnvironmentDirection(direction)) return;
+            uint currentRevision;
+            if (!tableRevisions.TryGetValue(id, out currentRevision) || reportedRevision != currentRevision) return;
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+            FlippableCover table = FindTable(id, position, EnvironmentSourceHostPush);
+            if (table == null || !table.IsFlipped || table.specRigidbody == null) return;
+            if ((byte)table.DirectionFlipped != direction) return;
+            // The reporting player has to be at the table they claim to push.
+            Peer remote;
+            if (connection == null || !remotePlayers.TryGetValue(connection.assignedSlot, out remote)
+                || !remote.hasPos || !TablePushInReach(table, position, remote.netPos)) return;
+            Vector3 previousPosition = table.transform.position;
+            try
+            {
+                replayingTableFlip = true;
+                MoveTableToWorldPosition(table, position);
+            }
+            catch (Exception e)
+            {
+                // Do not let the movement scanner publish a half-applied pose.
+                table.transform.position = previousPosition;
+                EnvironmentLogThrottled("table-push-apply", "Table push apply failed: " + e.Message);
+                return;
+            }
+            finally { replayingTableFlip = false; }
+            tablePushReports++;
+            PublishTableFlip(table, (byte)connection.assignedSlot);
+            EnvironmentLogThrottled("table-push-report", "Pushed table id=" + id + " accepted from slot "
+                + connection.assignedSlot + " at " + position);
+        }
+
+        private void TickEnvironmentRequests()
+        {
+            if (!IsClient) return;
+            TickEnvironmentSends();
+            List<uint> expired = null;
+            float now = Time.unscaledTime;
+            foreach (KeyValuePair<uint, ClientEnvironmentRequest> entry in pendingEnvironmentRequests)
+            {
+                ClientEnvironmentRequest request = entry.Value;
+                int action = ClassifyEnvironmentRequest(now, request.firstSentAt, request.nextRetryAt);
+                if (action == EnvironmentRequestExpire)
+                {
+                    if (expired == null) expired = new List<uint>();
+                    expired.Add(entry.Key);
+                    continue;
+                }
+                if (action != EnvironmentRequestResend) continue;
+                request.attempts++;
+                // Retry backoff (plan 8.1 keeps the ~0.35s initial pace and the
+                // 5s deadline; only nextRetryAt moves): a request the host has
+                // not admitted yet must not keep re-filling the admission queue
+                // every 0.35s - that storm is what turned one busy answer into
+                // a thousand rejected datagrams.
+                float backoff = Mathf.Min(1.6f,
+                    EnvironmentRequestRetryInterval * Mathf.Pow(1.6f, request.attempts - 1));
+                request.nextRetryAt = now + backoff;
+                environmentRequestRetries++;
+                ProfileRetry();
+                SendWorldPacket(request.packet, manualPeer);
+            }
+            if (expired == null) return;
+            for (int i = 0; i < expired.Count; i++)
+            {
+                ClientEnvironmentRequest request = pendingEnvironmentRequests[expired[i]];
+                pendingEnvironmentRequests.Remove(expired[i]);
+                // A request that ran out of time is a failure, not a success:
+                // count it and report it without pretending the host answered.
+                environmentRequestExpired++;
+                EnvironmentLogThrottled("expired", "Environment request expired without a host response, id="
+                    + request.id + " txn=" + request.txn + " attempts=" + request.attempts);
+            }
+        }
+
+        public static void MajorDamagePostfix(MajorBreakable __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null || __instance.IsDestroyed) return;
+            plugin.PublishBreakable(__instance, EnvironmentMajor, false, __instance.HitPoints);
+        }
+
+        private void PublishBreakable(Component component, byte kind, bool destroyed, float hitPoints)
+        {
+            if (component == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(kind, component);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = kind, position = component.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = kind;
+            state.position = component.transform.position;
+            state.hitPoints = hitPoints;
+            state.destroyed |= destroyed;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            // One line per authoritative publication: the audit needs the
+            // host's own view of what it published, not only what the clients
+            // logged receiving.
+            LogBoth("Environment publish id=" + id + " kind=" + kind + " destroyed=" + destroyed
+                + " revision=" + state.revision + " pos=" + state.position);
+            PublishEnvironmentState(state, state.destroyed ? EnvironmentBroken : EnvironmentAlive);
+        }
+
+        // `direction` 只被悬挂物（吊灯/塌方）用来携带 `Trigger(int index)` 的 index：
+        // 状态包里的 `packet[26]` 在此之前一直是空闲字节（请求包用同一偏移携带翻桌方向）。
+        private void PublishEnvironmentState(EnvironmentState state, byte status, byte direction = 0)
+        {
+            byte[] packet = new byte[EnvironmentPacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgEnvironmentState;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(state.id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(state.revision), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(state.position.x), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
+            packet[24] = status;
+            packet[25] = state.kind;
+            Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
+            if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
+            BroadcastWorldPacket(packet);
+            state.lastStatus = status;
+            state.lastPublished = Time.unscaledTime;
+        }
+
+        private void HandleEnvironmentState(byte[] packet)
+        {
+            if (!IsClient || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            if (packet[25] == CrestDoorWire.EnvironmentKind)
+            {
+                HandleCrestDoorState(packet);
+                return;
+            }
+            if (packet[25] == KickableWire.EnvironmentKind)
+            {
+                HandleKickableState(packet);
+                return;
+            }
+            if (packet[25] == FireplaceWire.EnvironmentKind)
+            {
+                HandleFireplaceState(packet);
+                return;
+            }
+            if (packet[25] == PressureDoorWire.EnvironmentKind)
+            {
+                HandlePressureDoorState(packet);
+                return;
+            }
+            int id = BitConverter.ToInt32(packet, 8);
+            uint revision = BitConverter.ToUInt32(packet, 12);
+            byte status = packet[24], kind = packet[25];
+            // Damaged is a client->host request direction only; clients only
+            // ever receive alive/broken/spawned/opened broadcasts.  R87 adds one
+            // more host->client status for the column's cracked intermediate
+            // stage, which is why that one (kind,status) pair is carved out of
+            // the "status > EnvironmentTriggered" ceiling.  A column admits ONLY
+            // its two authoritative statuses (cracked / broken); any other
+            // status for that kind is rejected here and again at replay.
+            if (id <= 0 || revision == 0
+                || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked))
+                || kind < EnvironmentMinor || kind > EnvironmentColumn
+                || (kind == EnvironmentColumn && status != EnvironmentColumnCracked && status != EnvironmentBroken)
+                || (kind == EnvironmentDragunBridge && status != EnvironmentTriggered)) return;
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            float hitPoints = BitConverter.ToSingle(packet, 28);
+            if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
+            EnvironmentState old;
+            if (environmentStates.TryGetValue(id, out old))
+            {
+                if (old.kind != kind) return;
+                // R87 column regression gate: a column's destroyed ledger entry is
+                // the irreversible terminal. A *newer* cracked revision after a
+                // broken one is a broken host/reorder artifact and must not
+                // regress the client back to the cracked visual (the destruction
+                // still owns collision/passable/debris). Columns share the
+                // EnvironmentBroken ledger, so this is the only place the
+                // cracked-after-broken ordering can be tightened without a
+                // per-kind revision space.
+                if (kind == EnvironmentColumn && old.destroyed && status == EnvironmentColumnCracked)
+                {
+                    environmentColumnRegressions++;
+                    return;
+                }
+                if (unchecked((int)(revision - old.revision)) <= 0)
+                {
+                    // ͬ版本的可信不可逆终态仍能结束遗留事务，但不得二次重放原生 Break。
+                    if (revision == old.revision && old.destroyed && status == EnvironmentBroken
+                        && kind >= EnvironmentMinor && kind <= EnvironmentObject)
+                        ClearPendingEnvironmentRequestsForObject(id);
+                    return;
+                }
+            }
+            LogBoth("Environment state id=" + id + " kind=" + kind + " status=" + status + " revision=" + revision + " pos=" + position);
+            EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
+                position = position, hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
+                terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger };
+            // A newer accepted revision owns replay, even when it applies immediately.
+            // Retaining the older packet would let the deferred drain undo this state.
+            ClearPendingEnvironmentReplay(id);
+            environmentStates[id] = state;
+            if (kind == EnvironmentDragunBridge)
+            {
+                TryReplayDragunBridge(state);
+                return;
+            }
+            // An authoritative state for *this object* answers any outstanding
+            // request for that object.  A neighbouring object's update must
+            // never confirm a request the host did not accept (review P1-05).
+            ClearPendingEnvironmentRequestsForObject(id);
+            if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
+            if (!EnvironmentReplayAllowed())
+            {
+                DeferEnvironmentReplay(id, packet);
+                return;
+            }
+            if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
+            {
+                if (!TrySpawnFoldingTable(position)) DeferEnvironmentReplay(id, packet);
+                else pendingEnvironmentStates.Remove(id);
+                return;
+            }
+            if (status == EnvironmentOpened && kind == EnvironmentChest)
+            {
+                if (!TryReplayChestOpen(position)) DeferEnvironmentReplay(id, packet);
+                else pendingEnvironmentStates.Remove(id);
+                return;
+            }
+            if (status == EnvironmentTriggered && kind == EnvironmentTrap)
+            {
+                // D-3（第 22 轮裁定）：`packet[26]` 是触发 payload（悬挂物的 `IEventTriggerable.Trigger(int)`
+                // 的 index；`BasicTrapController` 无 index 重载 => 保持无参 `Trigger()`，现状不变）。
+                byte triggerIndex = packet[EnvironmentFlipDirectionOffset];
+                BasicTrapController trap = FindTrap(id, position);
+                if (trap != null)
+                {
+                    replayingTrap = true;
+                    try { trap.Trigger(); }
+                    finally { replayingTrap = false; }
+                    pendingEnvironmentStates.Remove(id);
+                    return;
+                }
+                HangingObjectController hanging = FindHanging(id, position);
+                if (hanging == null) { DeferEnvironmentReplay(id, packet); return; }
+                CallHangingFall(hanging);
+                EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id + " hanging fall index=" + triggerIndex);
+                pendingEnvironmentStates.Remove(id);
+                return;
+            }
+            if (status == EnvironmentAlive && kind == EnvironmentMajor)
+            {
+                if (!TryReplayMajorHitPoints(id, position, hitPoints)) DeferEnvironmentReplay(id, packet);
+                else pendingEnvironmentStates.Remove(id);
+                return;
+            }
+            if (!TryReplayEnvironmentState(packet)) DeferEnvironmentReplay(id, packet);
+        }
+
+        private bool TryReplayEnvironmentState(byte[] packet)
+        {
+            int id = BitConverter.ToInt32(packet, 8);
+            byte kind = packet[25];
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (kind == EnvironmentTrap)
+            {
+                BasicTrapController trap = FindTrap(id, position);
+                if (trap == null) return false;
+                try
+                {
+                    replayingTrap = true;
+                    trap.Trigger();
+                    return true;
+                }
+                finally { replayingTrap = false; }
+            }
+            if (kind == EnvironmentColumn)
+            {
+                // Columns use a dedicated find (not the generic index); replay
+                // applies only visual/collision/passable/debris, never the native
+                // Destroyed branch's Exploder.Explode (the damage authority).
+                byte columnStatus = packet[24];
+                BreakableColumn column = FindColumn(id, position);
+                if (column == null) return false;
+                return ReplayColumnState(column, columnStatus);
+            }
+            Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceState);
+            EnvironmentLogThrottled("env-target", "Environment target id=" + id + " kind=" + kind + " found=" + (target != null));
+            if (target == null) return false;
+            try
+            {
+                replayingEnvironment = true;
+                if (kind == EnvironmentMinor)
+                {
+                    MinorBreakable minor = (MinorBreakable)target;
+                    bool goop = minor.goopsOnBreak;
+                    PrepareKickableBreak(minor, position);
+                    // The host's fairy (if any) arrives through enemy sync; a
+                    // local replay must not roll its own pot-fairy spawn.
+                    bool fairy = minor.canSpawnFairy;
+                    minor.canSpawnFairy = false;
+                    try { minor.Break(); }
+                    finally
+                    {
+                        minor.canSpawnFairy = fairy;
+                        if (!minor.IsBroken) minor.goopsOnBreak = goop;
+                    }
+                    return minor.IsBroken;
+                }
+                else if (kind == EnvironmentMajor)
+                {
+                    MajorBreakable major = (MajorBreakable)target;
+                    major.Break(position - (Vector2)target.transform.position);
+                    return major.IsDestroyed;
+                }
+                else if (kind == EnvironmentObject)
+                    AccessTools.Method(typeof(BreakableObject), "Break").Invoke(target, null);
+                return true;
+            }
+            catch (Exception e) { LogBoth("Environment replay failed: " + e.Message); return false; }
+            finally { replayingEnvironment = false; }
+        }
+
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)
+        {
+            if (id <= 0 || !EnvironmentSceneReady()) return null;
+            ProfileLookup();
+            // 诊断（第 22 轮）：本次查找是谁发起的（ENV-MISS 里打 src=…），用于把"同一个 id 反复 miss"
+            // 直接定位到调用者，而不用再靠排除法。
+            environmentResolveSource = source;
+            // 这一次查找的现场（给 `LogEnvironmentResolveMiss` 读）：列表里有多少活体、最近的活体多远、
+            // 索引里那个 id 是否曾因"活体不符"被剔除。都是标量写入，不分配。
+            environmentResolveListLive = 0;
+            environmentResolveNearestX1000 = -1;
+            environmentResolveIndexStale = false;
+            environmentResolveCacheExpired = false;
+            // A recent miss is cached briefly so a retry storm cannot rescan
+            // the whole scene for an object that no longer exists.  The entry
+            // expires so an object created later is still discoverable.  Table
+            // flips skip it: a table can legitimately appear right after a
+            // floor load and must be matched on the next retry, not 0.5s later.
+            if (kind != EnvironmentTableSpawn)
+            {
+                float missingUntil;
+                if (environmentIndexMissingUntil.TryGetValue(id, out missingUntil))
+                {
+                    if (Time.unscaledTime < missingUntil) { environmentIndexMisses++; return null; }
+                    environmentResolveCacheExpired = true;
+                    environmentIndexMissingUntil.Remove(id);
+                }
+            }
+
+            Component indexed;
+            if (environmentIndex.TryGetValue(id, out indexed))
+            {
+                if (IsLiveEnvironmentTarget(indexed, id, kind)) { environmentIndexHits++; return indexed; }
+                environmentIndex.Remove(id);
+                environmentIndexStale++;
+                environmentResolveIndexStale = true;   // 诊断：这个 id 曾进过索引、但被判"活体不符"
+            }
+
+            // The cached per-floor lists first: this is the path every request
+            // actually takes, and it must not walk the scene graph.
+            Component found = SearchEnvironmentLists(id, kind, position);
+            if (found != null)
+            {
+                IndexEnvironmentObject(id, found);
+                environmentIndexHits++;
+                return found;
+            }
+
+            // Miss: the object may have been created after the list was built
+            // (or this is the first lookup of the floor).  Rebuilding walks the
+            // scene graph once per kind, so it is rate limited rather than run
+            // per request - a request storm for a vanished object used to cost
+            // a full scene scan each time.
+            bool budgetBlocked;
+            if (EnvironmentIndexRebuild(kind, EnvironmentIndexRebuildSeconds, out budgetBlocked))
+            {
+                found = SearchEnvironmentLists(id, kind, position);
+                if (found != null)
+                {
+                    IndexEnvironmentObject(id, found);
+                    environmentIndexHits++;
+                    return found;
+                }
+            }
+            if (budgetBlocked)
+            {
+                // Out of frame budget, not a miss: leave the request pending so
+                // the next frame can still resolve it, and do not poison the
+                // negative cache with an answer we never looked for.
+                environmentIndexMisses++;
+                return null;
+            }
+
+            if (kind != EnvironmentTableSpawn)
+            {
+                if (environmentIndexMissingUntil.Count >= EnvironmentMissingCacheCapacity)
+                    environmentIndexMissingUntil.Clear();
+                environmentIndexMissingUntil[id] = Time.unscaledTime + EnvironmentMissingCacheSeconds;
+            }
+            environmentIndexMisses++;
+            LogEnvironmentResolveMiss(id, kind, position);
+            return null;
+        }
+
+        // One scene walk for the kind that actually missed, kept for the whole
+        // floor.  Unity object references go null when the object is destroyed,
+        // so entries are pruned on use instead of needing destroy
+        // notifications.
+        private bool EnvironmentIndexRebuild(byte kind, float cooldown)
+        {
+            bool budgetBlocked;
+            return EnvironmentIndexRebuild(kind, cooldown, out budgetBlocked);
+        }
+
+        private bool EnvironmentIndexRebuild(byte kind, float cooldown, out bool budgetBlocked)
+        {
+            budgetBlocked = false;
+            if (!EnvironmentScanAllowed())
+            {
+                budgetBlocked = true;
+                return false;
+            }
+            if (kind >= environmentKindWarm.Length) return false;
+            float now = Time.unscaledTime;
+            if (now < environmentKindNextRebuildAt[kind]) return false;
+            environmentKindNextRebuildAt[kind] = now + cooldown;
+            environmentKindWarm[kind] = true;
+            environmentIndexRebuilds++;
+            environmentIndexScans++;
+            if (kind == EnvironmentMinor)
+            {
+                CollectEnvironmentSceneObjects(minorList);
+                environmentFrozenIdLiveScratch.Clear();
+                foreach (MinorBreakable item in minorList)
+                    if (item != null)
+                    {
+                        environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
+                        FreezeEnvironmentId(EnvironmentMinor, item);
+                    }
+                PruneFrozenEnvironmentIds(EnvironmentMinor);
+            }
+            else if (kind == EnvironmentMajor)
+            {
+                CollectEnvironmentSceneObjects(majorList);
+                environmentFrozenIdLiveScratch.Clear();
+                foreach (MajorBreakable item in majorList)
+                    if (item != null)
+                    {
+                        environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
+                        FreezeEnvironmentId(EnvironmentMajor, item);
+                    }
+                PruneFrozenEnvironmentIds(EnvironmentMajor);
+            }
+            else if (kind == EnvironmentObject)
+            {
+                CollectEnvironmentSceneObjects(breakableList);
+                environmentFrozenIdLiveScratch.Clear();
+                foreach (BreakableObject item in breakableList)
+                    if (item != null)
+                    {
+                        environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
+                        FreezeEnvironmentId(EnvironmentObject, item);
+                    }
+                PruneFrozenEnvironmentIds(EnvironmentObject);
+            }
+            else if (kind == EnvironmentTableSpawn)
+            {
+                CollectEnvironmentSceneObjects(tableList);
+            }
+            // R6-P14 (plan 9.4 step 6 "index updates by dirty marks, not full walks"):
+            // the same single scene walk that fills the list also seeds the id -> object
+            // index, so the first lookup of any object of this kind is a dictionary hit
+            // instead of a linear walk that recomputes EnvironmentId - and therefore a
+            // room lookup - for every element.  Measured list-walk items are reported next
+            // to the seeded entries, so the saving is a number, not a claim.
+            // R4 诊断：本层该 kind 的冻结表刚建齐 —— 三类都重建过之后打一次 ENV-IDS（每层一次）。
+            environmentKindsRebuiltMask |= (byte)(1 << kind);
+            if (!environmentIdsDumped && (environmentKindsRebuiltMask & 0x0e) == 0x0e)
+            {
+                environmentIdsDumped = true;
+                environmentIdsWarmPending = false;
+                DumpEnvironmentIds(false);
+            }
+            SeedEnvironmentKindIndex(kind);
+            return true;
+        }
+
+        private static void CollectEnvironmentSceneObjects<T>(List<T> target) where T : Component
+        {
+            target.Clear();
+            HashSet<T> seen = new HashSet<T>();
+            GameManager gm = GameManager.Instance;
+            if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null)
+                foreach (RoomHandler room in gm.Dungeon.data.rooms)
+                    if (room.hierarchyParent != null)
+                        foreach (T item in room.hierarchyParent.GetComponentsInChildren<T>(true))
+                            if (item != null && seen.Add(item)) target.Add(item);
+            foreach (T item in UnityEngine.Object.FindObjectsOfType<T>())
+                if (item != null && seen.Add(item)) target.Add(item);
+        }
+
+        private void FreezeGeneratedEnvironmentIdentities()
+        {
+            // Native Break may move a prop before its postfix publishes. Register the
+            // completed scene, including inactive rooms, before gameplay can do that.
+            CollectEnvironmentSceneObjects(minorList);
+            CollectEnvironmentSceneObjects(majorList);
+            CollectEnvironmentSceneObjects(breakableList);
+            CollectEnvironmentSceneObjects(tableList);
+            foreach (MinorBreakable item in minorList) FreezeEnvironmentId(EnvironmentMinor, item);
+            foreach (MajorBreakable item in majorList) FreezeEnvironmentId(EnvironmentMajor, item);
+            foreach (BreakableObject item in breakableList) FreezeEnvironmentId(EnvironmentObject, item);
+            foreach (FlippableCover item in tableList) TableId(item);
+            environmentIndexMissingUntil.Clear();
+            for (byte kind = EnvironmentMinor; kind <= EnvironmentTableSpawn; kind++) SeedEnvironmentKindIndex(kind);
+            LogBoth("DUNGEON-OBJECTS registered minor=" + minorList.Count + " major=" + majorList.Count
+                + " breakable=" + breakableList.Count + " tables=" + tableList.Count);
+        }
+
+        private void SeedEnvironmentKindIndex(byte kind)
+        {
+            int seeded = 0;
+            if (kind == EnvironmentMinor)
+            {
+                for (int i = 0; i < minorList.Count; i++)
+                {
+                    MinorBreakable item = minorList[i];
+                    if (item == null) continue;
+                    if (IndexEnvironmentObject(EnvironmentId(kind, item), item)) seeded++;
+                }
+            }
+            else if (kind == EnvironmentMajor)
+            {
+                for (int i = 0; i < majorList.Count; i++)
+                {
+                    MajorBreakable item = majorList[i];
+                    if (item == null) continue;
+                    if (IndexEnvironmentObject(EnvironmentId(kind, item), item)) seeded++;
+                }
+            }
+            else if (kind == EnvironmentObject)
+            {
+                for (int i = 0; i < breakableList.Count; i++)
+                {
+                    BreakableObject item = breakableList[i];
+                    if (item == null) continue;
+                    if (IndexEnvironmentObject(EnvironmentId(kind, item), item)) seeded++;
+                }
+            }
+            else if (kind == EnvironmentTableSpawn)
+            {
+                for (int i = 0; i < tableList.Count; i++)
+                {
+                    FlippableCover item = tableList[i];
+                    if (item == null) continue;
+                    if (IndexEnvironmentObject(TableId(item), item))
+                    {
+                        environmentTableIdByInstance[item.GetInstanceID()] = TableId(item);
+                        seeded++;
+                    }
+                }
+            }
+            environmentIdIndexSeeded += seeded;
+        }
+
+        // 解析失败**为什么**失败：每个 id 只记一行、全局最多 `EnvironmentMissLogCap` 行。
+        // 第 18 轮的 `ENV-RESOLVE` 只说明"这一端没解析出来"，这行把原因钉死：
+        //   ledgerDestroyed=1 ⇒ 这个 id 在本端台账里已经终态（对象早被销毁，请求是陈旧的）；
+        //   indexStale=1     ⇒ 索引里曾有过它、但 `IsLiveEnvironmentTarget` 判活体不符（漂移的典型形状）；
+        //   missingCache=1   ⇒ 命中"最近 miss"的负缓存（0.5 秒内不重扫）；
+        //   listLive=0       ⇒ 同类活体一个都没有；nearest=none ⇒ 3 单位内没有活体。
+        private void LogEnvironmentResolveMiss(int id, byte kind, Vector2 position)
+        {
+            environmentResolveMisses++;
+            if (environmentMissLoggedIds.Count >= EnvironmentMissLogCap || environmentMissLoggedIds.Contains(id)) return;
+            environmentMissLoggedIds.Add(id);
+            EnvironmentState state;
+            bool ledgerDestroyed = environmentStates.TryGetValue(id, out state) && state != null && state.destroyed;
+            // 诊断修正（第 20 轮）：旧字段读的是"尾部分支刚写进缓存"，恒为 1、没有信息量；
+            // 真正要报的是"这条 id 曾有过负缓存条目、但已经过期"（= 重试间隔超过 0.5s 的缓存窗口）。
+            bool cacheExpired = environmentResolveCacheExpired;
+            float nearest = environmentResolveNearestX1000 < 0 ? -1f : environmentResolveNearestX1000 / 1000f;
+            LogBoth("ENV-MISS id=" + id + " kind=" + kind + " src=" + EnvironmentSourceName(environmentResolveSource)
+                + " ledgerDestroyed=" + (ledgerDestroyed ? 1 : 0)
+                + " indexStale=" + (environmentResolveIndexStale ? 1 : 0)
+                + " cacheExpired=" + (cacheExpired ? 1 : 0)
+                + " listLive=" + environmentResolveListLive + " nearest="
+                + (nearest < 0f ? "none" : nearest.ToString("0.###")));
+            DumpEnvironmentIdDetail(id, kind, position);
+        }
+
+        // 第 27 轮诊断（只读、有界）：把 miss 现场逐实例点名 —— 本端这一层、这个 kind 的活体里
+        // **离 miss 位置 8 单位内**的最多 6 具，逐条打 `实例 id:冻结 id@x,y`，并给出总数/重复 id 数/
+        // 冻结表条数/"同一具被登记两次"的判据（liveFrozen 与 frozen 的差）。
+        // 为什么必须这样（F.168 ⑯/⑲ 只能靠它定案）：
+        //   ① 请求带的 id 与主机同一具实例的冻结 id 是否**分叉** ⇒ 看最近活体各自的 id 即可判定
+        //      （若最近那具的位置就是请求位置、而它的 id ≠ missId，分叉成立且两个值都在手上）；
+        //   ② `ENV-IDS` 里的**重复 id** 是"同一具登记两次"（旧键未清）还是"两具撞哈希" ⇒ 看 `dups` 与
+        //      `live`/`frozen` 三个数即可区分。
+        // 上限：调用点已按 id 限流（`environmentMissLoggedIds`，每层 ≤8 条），且本函数不分配新集合。
+        private void DumpEnvironmentIdDetail(int missId, byte kind, Vector2 position)
+        {
+            environmentIdDetailDumps++;
+            environmentIdDetailSeen.Clear();
+            environmentIdDetailDupes.Clear();
+            int live = 0, liveFrozen = 0, frozenForKind = 0, sameId = 0, near = 0;
+            foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentFrozenIdByInstance)
+                if (pair.Value != null && pair.Value.kind == kind && pair.Value.id > 0) frozenForKind++;
+            StringBuilder sb = new StringBuilder(160);
+            if (kind == EnvironmentMinor)
+            {
+                for (int i = 0; i < minorList.Count; i++)
+                    NoteEnvironmentIdDetail(minorList[i], missId, kind, position, sb,
+                        ref live, ref liveFrozen, ref sameId, ref near);
+            }
+            else if (kind == EnvironmentMajor)
+            {
+                for (int i = 0; i < majorList.Count; i++)
+                    NoteEnvironmentIdDetail(majorList[i], missId, kind, position, sb,
+                        ref live, ref liveFrozen, ref sameId, ref near);
+            }
+            else if (kind == EnvironmentObject)
+            {
+                for (int i = 0; i < breakableList.Count; i++)
+                    NoteEnvironmentIdDetail(breakableList[i], missId, kind, position, sb,
+                        ref live, ref liveFrozen, ref sameId, ref near);
+            }
+            else if (kind == EnvironmentTableSpawn)
+            {
+                for (int i = 0; i < tableList.Count; i++)
+                    NoteEnvironmentIdDetail(tableList[i], missId, kind, position, sb,
+                        ref live, ref liveFrozen, ref sameId, ref near);
+            }
+            LogBoth("ENV-IDS-DETAIL floor=" + myFloor + " kind=" + kind + " missId=" + missId
+                + " missAt=(" + position.x.ToString("0.#") + "," + position.y.ToString("0.#") + ")"
+                + " live=" + live + " frozen=" + frozenForKind + " liveFrozen=" + liveFrozen
+                + " sameId=" + sameId + " dups=" + environmentIdDetailDupes.Count
+                + " near8=[" + sb.ToString() + "]");
+        }
+
+        // 逐实例取数（`DumpEnvironmentIdDetail` 的循环体；`ref` 累计，不分配）。
+        // 冻结值**直接查表**而不调 `FrozenEnvironmentIdOf`：后者会累加 `environmentFrozenIdHits`，
+        // 诊断不该改产品的计数器读数。
+        private void NoteEnvironmentIdDetail(Component item, int missId, byte kind, Vector2 position,
+            StringBuilder sb, ref int live, ref int liveFrozen, ref int sameId, ref int near)
+        {
+            if (item == null || item.transform == null) return;
+            live++;
+            FrozenEnvironmentId frozen;
+            if (environmentFrozenIdByInstance.TryGetValue(item.GetInstanceID(), out frozen)
+                && frozen != null && frozen.kind == kind && frozen.id > 0) liveFrozen++;
+            int id = EnvironmentId(kind, item);
+            if (id == missId) sameId++;
+            if (!environmentIdDetailSeen.Add(id) && !environmentIdDetailDupes.Contains(id))
+                environmentIdDetailDupes.Add(id);
+            Vector3 p = item.transform.position;
+            if (((Vector2)p - position).sqrMagnitude > EnvironmentIdDetailNearSq) return;
+            if (near >= EnvironmentIdDetailNearCap) return;
+            near++;
+            sb.Append(' ').Append(item.GetInstanceID()).Append(':').Append(id)
+              .Append('@').Append(p.x.ToString("0.#")).Append(',').Append(p.y.ToString("0.#"));
+        }
+
+        private Component SearchEnvironmentLists(int id, byte kind, Vector2 position)
+        {
+            if (kind >= environmentKindWarm.Length || !environmentKindWarm[kind]) return null;
+            if (kind == EnvironmentMinor)
+            {
+                // Frozen IDs survive native drift. A missing prop must never
+                // resolve to its neighbor; distance is diagnostic only.
+                float distance = 3f;
+                for (int i = 0; i < minorList.Count; i++)
+                {
+                    MinorBreakable item = minorList[i];
+                    if (item == null) { minorList.RemoveAt(i--); continue; }
+                    environmentListWalkItems++;
+                    if (EnvironmentId(kind, item) == id) return item;
+                    if (!item.enabled || item.IsBroken) continue;
+                    environmentResolveListLive++;
+                    float d = ((Vector2)item.transform.position - position).sqrMagnitude;
+                    if (d <= distance * distance)
+                    {
+                        distance = Mathf.Sqrt(d);
+                        environmentResolveNearestX1000 = (int)(distance * 1000f);
+                    }
+                }
+                return null;
+            }
+            if (kind == EnvironmentMajor)
+            {
+                for (int i = 0; i < majorList.Count; i++)
+                {
+                    MajorBreakable item = majorList[i];
+                    if (item == null) { majorList.RemoveAt(i--); continue; }
+                    environmentListWalkItems++;
+                    environmentResolveListLive++;
+                    if (EnvironmentId(kind, item) == id) return item;
+                }
+                return null;
+            }
+            if (kind == EnvironmentObject)
+            {
+                for (int i = 0; i < breakableList.Count; i++)
+                {
+                    BreakableObject item = breakableList[i];
+                    if (item == null) { breakableList.RemoveAt(i--); continue; }
+                    environmentListWalkItems++;
+                    environmentResolveListLive++;
+                    if (EnvironmentId(kind, item) == id) return item;
+                }
+                return null;
+            }
+            if (kind == EnvironmentTableSpawn)
+            {
+                // Pushed tables drift arbitrarily far from the last published
+                // pose, so the id match does the identity work and position is
+                // only a tie-breaker between same-id candidates.
+                FlippableCover nearest = null;
+                FlippableCover anyMatch = null;
+                float distance = float.MaxValue;
+                for (int i = 0; i < tableList.Count; i++)
+                {
+                    FlippableCover cover = tableList[i];
+                    if (cover == null) { tableList.RemoveAt(i--); continue; }
+                    // 诊断修正（第 20 轮）：桌分支此前不给 `listLive` 计数 ⇒ ENV-MISS 里桌类恒报 0。
+                    // （`environmentListWalkItems` 在桌分支依旧不计：那是既有读数口径，不改。）
+                    environmentResolveListLive++;
+                    if (TableId(cover) != id) continue;
+                    if (anyMatch == null) anyMatch = cover;
+                    float d = ((Vector2)cover.transform.position - position).sqrMagnitude;
+                    if (d <= distance) { distance = d; nearest = cover; }
+                }
+                if (nearest != null && distance <= 1.5f * 1.5f) return nearest;
+                return anyMatch;
+            }
+            return null;
+        }
+
+        private static bool IsLiveEnvironmentTarget(Component target, int id, byte kind)
+        {
+            if (target == null) return false;
+            MinorBreakable minor = target as MinorBreakable;
+            if (minor != null) return kind == EnvironmentMinor && EnvironmentId(EnvironmentMinor, minor) == id;
+            MajorBreakable major = target as MajorBreakable;
+            if (major != null) return kind == EnvironmentMajor && EnvironmentId(EnvironmentMajor, major) == id;
+            BreakableObject obj = target as BreakableObject;
+            if (obj != null) return kind == EnvironmentObject && EnvironmentId(EnvironmentObject, obj) == id;
+            FlippableCover cover = target as FlippableCover;
+            if (cover != null) return kind == EnvironmentTableSpawn && TableId(cover) == id;
+            BasicTrapController trap = target as BasicTrapController;
+            if (trap != null) return kind == EnvironmentTrap && EnvironmentId(EnvironmentTrap, trap) == id;
+            // D-1（第 22 轮裁定）：悬挂物（吊灯/塌方）也归 kind=6，必须能被身份判定认出来，
+            // 否则它的触发状态在索引/负缓存里都会被判"活体不符"。
+            HangingObjectController hanging = target as HangingObjectController;
+            if (hanging != null) return kind == EnvironmentTrap && EnvironmentId(EnvironmentTrap, hanging) == id;
+            return false;
+        }
+
+        private bool IndexEnvironmentObject(int id, Component component)
+        {
+            if (id <= 0 || component == null) return false;
+            if (environmentIndex.Count >= EnvironmentIndexCapacity) environmentIndex.Clear();
+            environmentIndex[id] = component;
+            return true;
+        }
+
+        // R6-P14: a table that our own flip moved gets a dirty index update - the id is a
+        // function of the pose, so the pre-move entry is dead the moment the body moves.
+        // Before this, the stale entry was only discovered on the next lookup of the old id
+        // (counted as environmentIndexStale) and the new id waited for a scene rebuild.
+        private string DescribeEnvironmentIndex()
+        {
+            return "hit" + environmentIndexHits + "/ms" + environmentIndexMisses + "/st" + environmentIndexStale
+                + ":rb" + environmentIndexRebuilds + "/sc" + environmentIndexScans
+                + ":seed" + environmentIdIndexSeeded + ":walk" + environmentListWalkItems
+                + ":inv" + environmentIndexInvalidated + ":tre" + environmentTableReindexes
+                + ":live" + environmentIndex.Count
+                // 身份锚定的读数：`fz` = 本层冻结了几个对象、`fzHit` = 有多少次命中冻结值、
+                // `fzP` = 重建时清掉多少、`fzOv` = 容量溢出次数（应为 0）、`rmiss` = 解析 miss 次数。
+                + ":fz" + environmentFrozenIdByInstance.Count + "/" + environmentFrozenIdHits
+                + ":fzP" + environmentFrozenIdPruned + ":fzOv" + environmentFrozenIdOverflows
+                + ":rmiss" + environmentResolveMisses
+                // 第 20 轮新增：`trk` = 推桌上报器迁移过的键数（R1 生效的直接证据）、
+                // `rgive` = 排队重放被掐掉的热循环次数（R3）。
+                + ":trk" + tableReKeys + ":rgive" + environmentReplaysGaveUp
+                // 第 22 轮：`tfr` = 排空循环里被改写 id 后成功处理的翻桌包数（R4b 生效的直接证据）、
+                // `tfg` = 翻桌包被放弃的条数（R4c）。
+                + ":tfr" + tableFlipsReKeyed + ":tfg" + tableFlipsGaveUp
+                // 第 22 轮：`idsSkip` = 因为扫描预算一直不够而"带 skipped=budget 照打"的层数。
+                + ":idsSkip" + environmentIdsDumpSkips
+                // 第 26 轮：**环境请求（client→host）链路**的定向读数 —— 用于定位"客户端打碎物件在某端不收敛"
+                // （environment 档稳定红）。`rsnd`=重发次数、`rept`=过期次数、`rack`=收到 ACK 次数、
+                // `runk`=host 回 Unknown、`radm`=host 受理并应用（含去重）、`rdup`=重复请求数、`rackS`=host 发出 ACK 数。
+                + ":r" + environmentRequestRetries + ":rept" + environmentRequestExpired
+                + ":rq" + environmentRequestsApplied + ":rdup" + environmentRequestDuplicates
+                + ":radm" + environmentRequestsDeferred + ":runk" + environmentRequestUnknown
+                + ":rack" + environmentRequestAcks + ":rackS" + environmentAcksSent
+                // 第 26 轮追加：把 Unknown 的**两个来源**分开 —— `runkN`=受理期"查不到/已终态"直接回 Unknown
+                // （`ReplyEnvironmentTerminalState` 的非终态分支，`environmentUnknownReplies`）、
+                // `rstale`=隔离重检（epoch/floor/generation 不匹配）、`rnoWork`=受理期"无需干活"命中次数。
+                + ":runkN" + environmentUnknownReplies + ":rnwBusy" + environmentResolveBusyReplies + ":idd" + environmentIdDetailDumps + ":rstale" + environmentRequestsStale
+                + ":rnoWork" + environmentTerminalAtAdmission
+                // 第 26 轮：`rnwMiss` = `AnswersWithoutWork` 因**负缓存**命中的次数（对象其实还在、只是漂移）
+                // —— 若这数 >0 且 Unknown 与之吻合，即坐实"漂移物体被毒化"这条根因。
+                + ":rnwMiss" + environmentNoWorkMissingCache;
+        }
+
+        private void ReindexTableAfterMove(FlippableCover cover)
+        {
+            if (cover == null) return;
+            int id = TableId(cover);
+            // Movement does not invalidate identity. Refresh only the lookup entry.
+            if (id > 0 && IndexEnvironmentObject(id, cover)) environmentTableReindexes++;
+        }
+
+        private bool TrySpawnFoldingTable(Vector2 position)
+        {
+            FlippableCover existing = FindNearestTable(position);
+            if (existing != null) return true;
+            // Hard cap on network-replica tables only: a mispublished or
+            // replayed spawn must never stack tables on one player.  Native
+            // floor tables are counted by their distinct marker name and are
+            // never limited.
+            if (!EnvironmentScanAllowed()) return false;
+            int replicaTables = 0;
+            foreach (FlippableCover tableCover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
+                if (tableCover != null && tableCover.name.StartsWith("EtgmReplicaTable")) replicaTables++;
+            if (replicaTables >= 4)
+            {
+                LogBoth("Environment table spawn capped at " + replicaTables + " replica tables.");
+                return true;
+            }
+            FoldingTableItem item = UnityEngine.Object.FindObjectOfType<FoldingTableItem>();
+            if (item == null && PickupObjectDatabase.HasInstance)
+                foreach (PickupObject obj in PickupObjectDatabase.Instance.Objects)
+                    if (obj is FoldingTableItem) { item = obj as FoldingTableItem; break; }
+            if (item == null || item.TableToSpawn == null)
+            {
+                LogBoth("Environment table spawn deferred: FoldingTableItem asset unavailable.");
+                return false;
+            }
+            GameObject go = UnityEngine.Object.Instantiate(item.TableToSpawn.gameObject, position, Quaternion.identity);
+            // Mark this as a network replica: the cap below must only ever
+            // limit replicas we spawned, never the floor's own native tables
+            // (whose names are asset-defined and would not match anyway).
+            go.name = "EtgmReplicaTable";
+            FlippableCover cover = go.GetComponent<FlippableCover>();
+            if (cover == null) return false;
+            RoomHandler room = null;
+            try
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                    room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(position.ToIntVector2(VectorConversions.Floor));
+            }
+            catch { }
+            if (room == null) { UnityEngine.Object.Destroy(go); LogBoth("Environment table spawn deferred: room unavailable at " + position); return false; }
+            try
+            {
+                room.RegisterInteractable(cover);
+                cover.ConfigureOnPlacement(room);
+                SpeculativeRigidbody body = go.GetComponentInChildren<SpeculativeRigidbody>();
+                if (body != null) body.Initialize();
+                if (cover.sprite == null || cover.spriteAnimator == null)
+                {
+                    MethodInfo start = AccessTools.Method(typeof(FlippableCover), "Start");
+                    if (start != null) start.Invoke(cover, null);
+                }
+            }
+            catch { return false; }
+            return cover.sprite != null && cover.spriteAnimator != null;
+        }
+
+        // The authoritative creation of a *room object* that an active item asked for (R9.9, profile 9).
+        // It is the same object the item's own `DoEffect` creates and it is made with the same calls the
+        // item makes (instantiate the item's own prefab at the resolved cell, register it as the room's
+        // interactable, configure it on placement, initialize its body, register the overlapping
+        // ghost-collision exceptions), and it is then published through the *existing* environment
+        // contract: the same ledger entry, the same kind and the same stable id the flip and break paths
+        // already use.  That is the point of the profile - the created object is a first-class member of
+        // the contract from the moment it exists, not a special case with its own channel.
+        private FlippableCover SpawnFoldingTableAuthoritative(Vector2 cell)
+        {
+            FoldingTableItem asset = null;
+            if (PickupObjectDatabase.HasInstance)
+                foreach (PickupObject obj in PickupObjectDatabase.Instance.Objects)
+                {
+                    FoldingTableItem candidate = obj as FoldingTableItem;
+                    if (candidate == null || candidate.TableToSpawn == null) continue;
+                    asset = candidate;
+                    break;
+                }
+            if (asset == null)
+            {
+                LogBoth("Authoritative room object failed: no folding-table asset in this build");
+                return null;
+            }
+            GameObject go;
+            try { go = UnityEngine.Object.Instantiate(asset.TableToSpawn.gameObject, cell, Quaternion.identity); }
+            catch (Exception error)
+            {
+                LogBoth("Authoritative room object instantiate failed: " + error.Message);
+                return null;
+            }
+            FlippableCover cover = go.GetComponent<FlippableCover>();
+            if (cover == null)
+            {
+                UnityEngine.Object.Destroy(go);
+                LogBoth("Authoritative room object failed: the item's own prefab is not a folding table");
+                return null;
+            }
+            RoomHandler room = null;
+            try
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                    room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell.ToIntVector2(VectorConversions.Floor));
+            }
+            catch { }
+            if (room == null)
+            {
+                UnityEngine.Object.Destroy(go);
+                LogBoth("Authoritative room object failed: no room at " + cell);
+                return null;
+            }
+            try
+            {
+                room.RegisterInteractable(cover);
+                cover.ConfigureOnPlacement(room);
+                SpeculativeRigidbody body = go.GetComponentInChildren<SpeculativeRigidbody>();
+                if (body != null)
+                {
+                    body.Initialize();
+                    PhysicsEngine engine = PhysicsEngine.Instance;
+                    if (engine != null) engine.RegisterOverlappingGhostCollisionExceptions(body);
+                }
+            }
+            catch (Exception error)
+            {
+                UnityEngine.Object.Destroy(go);
+                LogBoth("Authoritative room object setup failed: " + error.Message);
+                return null;
+            }
+            EnvironmentState state = new EnvironmentState();
+            state.id = TableId(cover);
+            state.kind = EnvironmentTableSpawn;
+            state.revision = 1;
+            state.position = cover.transform.position;
+            environmentStates[state.id] = state;
+            PublishEnvironmentState(state, EnvironmentSpawned);
+            ReindexTableAfterMove(cover);
+            LogBoth("Authoritative room object created id=" + state.id + " at " + state.position
+                + " room=" + (room.area != null && room.area.PrototypeRoomName != null
+                    ? room.area.PrototypeRoomName : "unknown"));
+            return cover;
+        }
+
+        private FlippableCover FindNearestTable(Vector2 position)
+        {
+            if (!EnvironmentScanAllowed()) return null;
+            FlippableCover nearest = null;
+            float distance = 1.5f;
+            foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
+            {
+                float d = ((Vector2)cover.transform.position - position).sqrMagnitude;
+                if (d <= distance * distance) { nearest = cover; distance = Mathf.Sqrt(d); }
+            }
+            return nearest;
+        }
+
+        public void PublishExistingTableForTest(FlippableCover cover)
+        {
+            if (cover == null || IsClient || !sessionStarted) return;
+            EnvironmentState state = new EnvironmentState { id = EnvironmentId(EnvironmentTableSpawn, cover),
+                kind = EnvironmentTableSpawn, revision = 1, position = cover.transform.position };
+            environmentStates[state.id] = state;
+            PublishEnvironmentState(state, EnvironmentSpawned);
+        }
+
+        // The old postfix picked the table nearest the player within 3
+        // units - usually one the floor already shipped.  Clients then
+        // spawned a duplicate next to it whenever their native copy had
+        // drifted out of the 1.5-unit match radius (the stray silver
+        // tables).  Publish only tables DoEffect actually created, by
+        // diffing the table set before and after the native call.
+        private static readonly System.Collections.Generic.HashSet<FlippableCover> tablesBeforeFoldingEffect =
+            new System.Collections.Generic.HashSet<FlippableCover>();
+
+        public static void FoldingTablePrePrefix()
+        {
+            tablesBeforeFoldingEffect.Clear();
+            foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
+                if (cover != null) tablesBeforeFoldingEffect.Add(cover);
+        }
+
+        public static void FoldingTablePostfix(FoldingTableItem __instance, PlayerController user)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted) return;
+            foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
+            {
+                if (cover == null || tablesBeforeFoldingEffect.Contains(cover)) continue;
+                EnvironmentState state = new EnvironmentState { id = EnvironmentId(EnvironmentTableSpawn, cover),
+                    kind = EnvironmentTableSpawn, revision = 1, position = cover.transform.position };
+                plugin.environmentStates[state.id] = state;
+                plugin.PublishEnvironmentState(state, EnvironmentSpawned);
+                plugin.LogBoth("Folding table spawned published at " + cover.transform.position);
+            }
+            tablesBeforeFoldingEffect.Clear();
+        }
+
+        private bool EnvironmentSceneReady()
+        {
+            return !generationAssemblyOpen && currentFloorDescriptor != null
+                && !IsHostOrClientLoading() && NativeFloorReady(currentFloorDescriptor);
+        }
+
+        private void TickEnvironment(float dt)
+        {
+            if (!sessionStarted || !EnvironmentSceneReady()) return;
+            TickPressureDoorTerminals(dt);
+            TickFireplaces(dt);
+            TickKickables(dt);
+            TickCrestDoorStates(dt);
+            // Pushing a flipped table must feel continuous, so its report runs
+            // on its own fast cadence instead of the 0.75s environment tick.
+            if (IsClient) TickClientTablePush(dt);
+            else TickHostTablePush(dt);
+            DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
+            TickHostEnvironmentRequests();
+            environmentSnapshotTimer -= dt;
+            if (environmentSnapshotTimer > 0f) return;
+            environmentSnapshotTimer = 0.75f;
+            // R5：每层开局的身份转储热身（四端都要有 ENV-IDS 列表，见 `WarmEnvironmentKindsForIdsDump`）。
+            WarmEnvironmentKindsForIdsDump();
+            // B-1：PathingTrap 读数（2s 节流）。
+            LogPathingTrapVis();
+            if (IsClient)
+            {
+                TickClientDragunBridge();
+                // Flipped replica tables stay pushable so a teammate can push
+                // them too; the pose they produce is reported to the host (see
+                // TickClientTablePush) which stays authoritative, so the two
+                // bodies converge instead of fighting.
+                foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions)
+                {
+                    FlippableCover pushed = FindTable(flip.Key, flip.Value, EnvironmentSourceDrain);
+                    if (pushed != null && pushed.IsFlipped && pushed.specRigidbody != null
+                        && !pushed.specRigidbody.CanBePushed)
+                        pushed.specRigidbody.CanBePushed = true;
+                }
+                // Bounded per tick: a room's whole snapshot arrives at once and
+                // replaying all of it in one frame is what produced the 127ms
+                // client frame.  Leftovers stay pending for the next tick.
+                int processed = 0;
+                foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingEnvironmentStates))
+                {
+                    if (processed >= EnvironmentStatesPerTick) break;
+                    processed++;
+                    int id = pending.Key;
+                    Vector2 position = new Vector2(BitConverter.ToSingle(pending.Value, 16), BitConverter.ToSingle(pending.Value, 20));
+                    if (TrySpawnFoldingTable(position)) pendingEnvironmentStates.Remove(id);
+                }
+                foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingTableFlips))
+                {
+                    if (processed >= EnvironmentStatesPerTick) break;
+                    processed++;
+                    int id = pending.Key;
+                    Vector2 position = new Vector2(BitConverter.ToSingle(pending.Value, 16), BitConverter.ToSingle(pending.Value, 20));
+                    FlippableCover target = FindTable(id, position, EnvironmentSourceDrain);
+                    int flips;
+                    pendingTableFlipAttempts.TryGetValue(id, out flips);
+                    pendingTableFlipAttempts[id] = flips + 1;
+                    if (target != null) HandleTableFlip(pending.Value);
+                    if (pendingTableFlips.ContainsKey(id))
+                    {
+                        // A missing stable identity is not the nearest surviving table.
+                        // Bound retries without transferring its state to another object.
+                        if (EnvironmentTableFlipEpisodeExhausted(id))
+                        {
+                            pendingTableFlips.Remove(id);
+                            EnvironmentTableFlipEpisodeClear(id);
+                            tableFlipsGaveUp++;
+                            if (environmentTableFlipsGiveUpLogged < EnvironmentReplayGiveUpLogCap)
+                            {
+                                environmentTableFlipsGiveUpLogged++;
+                                LogBoth("ENV-FLIP-GIVEUP id=" + id + " pos=" + position.ToString("0.0"));
+                            }
+                        }
+                        continue;
+                    }
+                }
+                foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingEnvironmentStates))
+                {
+                    if (processed >= EnvironmentStatesPerTick) break;
+                    processed++;
+                    if (pending.Value[24] == EnvironmentBroken && TryReplayEnvironmentState(pending.Value))
+                        pendingEnvironmentStates.Remove(pending.Key);
+                }
+                TickEnvironmentRequests();
+                return;
+            }
+            // Flipped tables stay pushable (native CanBePushed physics).
+            // A player pushing one moves it only locally: republish the new
+            // authoritative pose with a bumped revision until convergence.
+            int hostProcessed = 0;
+            foreach (KeyValuePair<int, Vector2> flip in new List<KeyValuePair<int, Vector2>>(tableFlipPositions))
+            {
+                if (hostProcessed++ >= EnvironmentStatesPerTick) break;
+                FlippableCover pushed = FindTable(flip.Key, flip.Value, EnvironmentSourceDrain);
+                if (pushed == null || !pushed.IsFlipped) continue;
+                Vector2 now = TableWorldPosition(pushed);
+                if (((Vector2)now - flip.Value).sqrMagnitude > 0.03f)
+                {
+                    tableFlipPositions[flip.Key] = now;
+                    uint bumped = tableRevisions[flip.Key] + 1u;
+                    if (bumped == 0) bumped = 1;
+                    tableRevisions[flip.Key] = bumped;
+                    tablePushAuthors[flip.Key] = 0;
+                    tableFlipSentAt[flip.Key] = -99f;  // resend immediately
+                    LogBoth("Pushed table id=" + flip.Key + " moved to " + now.ToString("0.0"));
+                }
+            }
+            // Flips are lossy-UDP critical state, exactly like destroyed
+            // objects: republish until every client has converged.
+            foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions)
+            {
+                float sent;
+                if (!tableFlipSentAt.TryGetValue(flip.Key, out sent)
+                    || Time.unscaledTime - sent <= 0.75f) continue;
+                uint revision;
+                byte direction;
+                if (!tableRevisions.TryGetValue(flip.Key, out revision)
+                    || !tableDirections.TryGetValue(flip.Key, out direction)) continue;
+                tableFlipSentAt[flip.Key] = Time.unscaledTime;
+                byte[] packet = new byte[TableFlipPacketSize];
+                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                packet[4] = MsgTableFlip;
+                packet[7] = ProtocolRevision;
+                Array.Copy(BitConverter.GetBytes(flip.Key), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
+                Array.Copy(BitConverter.GetBytes(flip.Value.x), 0, packet, 16, 4);
+                Array.Copy(BitConverter.GetBytes(flip.Value.y), 0, packet, 20, 4);
+                packet[24] = direction;
+                packet[25] = 1;
+                byte pushingSlot;
+                if (tablePushAuthors.TryGetValue(flip.Key, out pushingSlot)) packet[26] = pushingSlot;
+                BroadcastWorldPacket(packet);
+            }
+            // Terminal states are lossy-UDP critical, exactly like flips: a
+            // single lost datagram would otherwise leave a pot unbroken or a
+            // chest closed on one client forever, so republish until every
+            // client has converged (receivers dedupe by revision).
+            foreach (EnvironmentState state in environmentStates.Values)
+                if ((state.destroyed || state.lastStatus == EnvironmentOpened
+                        || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered))
+                    && Time.unscaledTime - state.lastPublished > 0.75f)
+                    PublishEnvironmentState(state, state.lastStatus);
+        }
+
+        private void ClearEnvironmentState()
+        {
+            ClearDoorLockState();
+            ClearPressureDoorTerminals();
+            ClearFireplaces();
+            ClearKickables();
+            ClearCrestDoorStates();
+            tablePushScratch.Clear();
+            tablePushReportTimer = hostTablePushTimer = 0f;
+            tableRevisions.Clear();
+            tableDirections.Clear();
+            tableFlipPositions.Clear();
+            tablePushAuthors.Clear();
+            tablePendingPushRevisions.Clear();
+            tableFlipSentAt.Clear();
+            ClearColumnState();
+            pendingEnvironmentRequests.Clear();
+            // Review P1-02: the deferred host queue and the queued client
+            // replays are part of the world generation too; a request admitted
+            // before a floor change must not be applied to the next floor.
+            pendingHostEnvironmentRequests.Clear();
+            pendingHostEnvironmentCount = 0;
+            pendingHostEnvironmentCursor = 0;
+            // P2-1 (H1): the per-connection dedup ledger must share the queue's lifecycle.
+            // Clearing the pending queue but not the ledger left every txn already Admitted
+            // on the old floor "known" forever, so a fresh request that reused the txn number
+            // after a floor change was answered `Applied` without the host ever executing the
+            // break ("fresh ACK for a break the host never made").  Peers survive floor
+            // changes, so their ledgers have to be cleared here.
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+                if (kv.Value != null && kv.Value.environmentLedger != null) kv.Value.environmentLedger.Clear();
+            // P2-2 (H2): the client transaction counter is the other half of the same
+            // lifecycle - it must not keep counting across a floor boundary that resets the
+            // ledger, or the ledger and the counter stay permanently out of step.
+            environmentRequestCounter = 0;
+            // P2-3 (M12): a client's queued sends belong to the floor that produced them;
+            // replaying them onto the next floor would break terrain the host rebuilt.
+            pendingEnvironmentSends.Clear();
+            environmentRequestCounterResets++;
+            pendingEnvironmentReplays.Clear();
+            pendingEnvironmentReplayAt.Clear();
+            pendingEnvironmentReplayEpoch.Clear();
+            pendingEnvironmentReplayFloor.Clear();
+            pendingEnvironmentReplayDeferredAt.Clear();
+            pendingEnvironmentReplayAttempts.Clear();
+            pendingEnvironmentReplayFirstAt.Clear();
+            pendingTableFlipAttempts.Clear();
+            pendingTableFlipFirstAt.Clear();
+            environmentIdsDumped = false;
+            environmentKindsRebuiltMask = 0;
+            environmentIdsDumpScratch.Clear();
+            // R5：新的一层重新热身（截止时间在第一次调用时按当前时刻起算）。
+            environmentIdsWarmPending = true;
+            environmentIdsWarmDeadline = 0f;
+            environmentProbeDumped = false;
+            environmentIndex.Clear();
+            environmentTableIdByInstance.Clear();
+            // 冻结 id 属于"这一层那些对象"：换层后实例全换，冻结表必须跟着换（否则新对象会继承旧 id）。
+            environmentFrozenIdByInstance.Clear();
+            environmentMissLoggedIds.Clear();
+            environmentIndexMissingUntil.Clear();
+            minorList.Clear();
+            majorList.Clear();
+            breakableList.Clear();
+            tableList.Clear();
+            for (int i = 0; i < environmentKindWarm.Length; i++)
+            {
+                environmentKindWarm[i] = false;
+                environmentKindNextRebuildAt[i] = 0f;
+            }
+            environmentStates.Clear();
+            pendingEnvironmentStates.Clear();
+            pendingTableFlips.Clear();
+            replayingTableFlip = false;
+            replayingEnvironment = false;
+            environmentSnapshotTimer = 0f;
+        }
+    }
+}

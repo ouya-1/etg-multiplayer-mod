@@ -1,0 +1,783 @@
+// The original two-floor mode has no character enhancements. FullRun is a separate,
+// explicitly enhanced test mode; neither mode clears rooms or loads floors directly.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private bool combatActive, combatHolding;
+    private readonly List<Vector2> combatPath = new List<Vector2>();
+    private int combatPathAt, combatShots, combatHits, combatEnemyShots, combatDeaths, combatRolls;
+    private int combatFloors, combatBossRooms, combatClears, combatTransitions;
+    private float combatMoveLogAt, combatProgressAt, combatAvoidUntil, combatCollisionLogAt;
+    private Vector2 combatProgressPosition, combatAvoidGoal;
+    private int combatAvoidances, combatReloads;
+    private bool combatWasReloading;
+    private float combatRepathAt, combatFireAt, combatReleaseAt, combatRollAt, combatLogAt;
+    private Vector2 combatLastPosition;
+    private double combatMoved;
+    private readonly HashSet<int> combatSeen = new HashSet<int>();
+    private readonly HashSet<int> combatBossSeen = new HashSet<int>();
+    private readonly HashSet<int> combatDeathObserved = new HashSet<int>();
+    private readonly Dictionary<SpeculativeRigidbody, PixelCollider> combatObstacles = new Dictionary<SpeculativeRigidbody, PixelCollider>();
+    private IntVector2 combatPathStart;
+    private int combatLiveCaptures;
+    private float combatCaptureAt;
+    private float combatStateLogAt;
+    private PlayerController combatPlayer;
+    private StreamWriter combatTrace;
+    private bool CombatMode { get { return Arg("-etgm-real-combat") == "true"; } }
+    private bool NativeCombatMode { get { return CombatMode || FullRunMode; } }
+
+    private void InstallCombatProbe()
+    {
+        if (!NativeCombatMode) return;
+        combatTrace = new StreamWriter(Path.Combine(output, "combat.tsv"));
+        combatTrace.AutoFlush = true;
+        combatTrace.WriteLine("seconds\tfloor\tphase\troom\tx\ty\thp\tenemies\tshots\thits\tenemyShots\tdeaths\tmoved");
+        Harmony hooks = new Harmony("com.local.etg.realplay.combat");
+        hooks.Patch(AccessTools.Method(typeof(PlayerController), "Update"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "SuspendFullRunInput"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "ConsumeCombatPulse"));
+        hooks.Patch(AccessTools.Method(typeof(Projectile), "Start"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveCombatEnemyShot"));
+        if (FullRunMode)
+        {
+            foreach (Type[] args in new Type[][] { Type.EmptyTypes, new Type[] { typeof(Vector2) } })
+                hooks.Patch(AccessTools.Method(typeof(MinorBreakable), "Break", args),
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunBarrelBreak"));
+            hooks.Patch(AccessTools.Method(typeof(MinorBreakable), "OnPreCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider), typeof(SpeculativeRigidbody), typeof(PixelCollider) }),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunBarrelContact"));
+            hooks.Patch(AccessTools.Method(typeof(KickableObject), "Kick"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunBarrelKick"));
+            hooks.Patch(AccessTools.Method(typeof(KickableObject), "StopRolling"),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunBarrelStopBefore"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunBarrelStopAfter"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "ApplyKickableRequest"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunKickResult"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "ReadShareKey"),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ReadFullRunShareInput"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "TickPickupSharingInput"),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunShareTick"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "RequestPickupSharing"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunShareRequest"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "SendPickupShare"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunShareSend"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "HandlePickupShare"),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunShareReceive"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "HandlePickupShareResult"),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunShareResult"));
+            hooks.Patch(AccessTools.Method(typeof(AmmonomiconController), "OpenAmmonomicon", new Type[] { typeof(bool), typeof(bool) }),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunVictory"));
+            hooks.Patch(AccessTools.PropertySetter(typeof(SpeculativeRigidbody), "Position"),
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunPositionWrite"));
+            foreach (string method in new string[] { "RollPitMovementRestrictor", "CameraBoundsMovementRestrictor" })
+                hooks.Patch(AccessTools.Method(typeof(PlayerController), method),
+                    prefix: new HarmonyMethod(typeof(RealPlayProbe), "BeforeFullRunRestriction"),
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "AfterFullRunRestriction"));
+            hooks.Patch(AccessTools.Method(typeof(KnockbackDoer), "ApplyKnockback",
+                new Type[] { typeof(Vector2), typeof(float), typeof(float), typeof(bool) }),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunKnockback"));
+            hooks.Patch(AccessTools.Method(typeof(KnockbackDoer), "ApplyKnockback",
+                new Type[] { typeof(Vector2), typeof(float), typeof(AnimationCurve), typeof(float), typeof(bool) }),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunKnockback"));
+        }
+    }
+    public static void ConsumeCombatPulse(PlayerController __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.combatActive || __instance != p.combatPlayer) return;
+        __instance.forceFireDown = false; __instance.forceFireUp = false;
+    }
+    public static void ObserveCombatEnemyShot(Projectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.combatActive || __instance == null) return;
+        AIActor owner = __instance.Owner as AIActor;
+        if (owner != null && owner.CompanionOwner == null && owner.GetComponent<CompanionController>() == null)
+            p.combatEnemyShots++;
+    }
+    private void ObserveCombatCollision(CollisionData collision)
+    {
+        if (FullRunMode) ObserveFullRunObstacle(collision);
+        SpeculativeRigidbody other = collision.OtherRigidbody;
+        PixelCollider collider = collision.OtherPixelCollider;
+        if (!FullRunMode && other != null && collider != null && !collision.IsTriggerCollision && other.aiActor == null
+            && other.GetComponent<PlayerController>() == null && other.GetComponentInParent<DungeonDoorController>() == null
+            && (!FullRunMode || other.GetComponent<Projectile>() == null)
+            && !combatObstacles.ContainsKey(other))
+        {
+            combatObstacles.Add(other, collider);
+            combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0;
+            Log("COMBAT-OBSTACLE body=" + other.gameObject.name + " bounds=" + collider.UnitBottomLeft + "->" + collider.UnitTopRight);
+        }
+        if (Time.realtimeSinceStartup < combatCollisionLogAt) return;
+        combatCollisionLogAt = Time.realtimeSinceStartup + 2f;
+        Log("COMBAT-COLLISION body=" + (other == null ? "none" : other.gameObject.name)
+            + " type=" + collision.collisionType
+            + " tile=" + (collision.collisionType == CollisionData.CollisionType.TileMap
+                ? collision.TilePosition.ToString() : "n/a")
+            + " layer=" + (collision.collisionType == CollisionData.CollisionType.TileMap
+                ? collision.TileLayerName : "n/a")
+            + " contact=" + collision.Contact + " normal=" + collision.Normal
+            + " movePixels=" + collision.NewPixelsToMove
+            + " overlap=" + collision.Overlap + " inverse=" + collision.IsInverse);
+        if (collision.collisionType == CollisionData.CollisionType.MovementRestriction
+            && collision.MyRigidbody != null && collision.MyRigidbody.MovementRestrictor != null)
+        {
+            Delegate[] restrictions = collision.MyRigidbody.MovementRestrictor.GetInvocationList();
+            for (int i = 0; i < Math.Min(restrictions.Length, 8); i++)
+                Log("COMBAT-RESTRICTION callback=" + restrictions[i].Method.DeclaringType
+                    + "." + restrictions[i].Method.Name + " index=" + i + " total=" + restrictions.Length);
+        }
+    }
+    private void ObserveCombatPlayerShot(Projectile shot, float chance)
+    {
+        if (!combatActive || shot == null) return;
+        combatShots++;
+        shot.OnHitEnemy += delegate(Projectile projectile, SpeculativeRigidbody body, bool killed) {
+            if (body != null && body.aiActor != null) combatHits++;
+            if (FullRunMode && body != null && body.aiActor != null && body.aiActor.healthHaver != null
+                && body.aiActor.healthHaver.IsBoss && !killed && !body.aiActor.healthHaver.IsDead)
+                fullRunCoopBossHits++;
+        };
+    }
+    private void CombatTrigger(bool held)
+    {
+        if (held && FullRunMode && HoldFullRunCoopFire()) held = false;
+        if (held && FullRunMode && HoldFireForStatueObservation()) held = false;
+        if (combatPlayer == null || held == combatHolding) return;
+        combatHolding = held;
+        combatPlayer.forceFire = held; combatPlayer.forceFireDown = held; combatPlayer.forceFireUp = !held;
+    }
+    private void ReleaseCombatInput()
+    {
+        combatActive = false;
+        if (combatPlayer == null) return;
+        combatPlayer.forceFire = combatPlayer.forceFireDown = combatPlayer.forceFireUp = false;
+        combatPlayer.forceAimPoint = null;
+        combatPlayer.usingForcedInput = false; combatPlayer.forcedInput = Vector2.zero;
+        combatPlayer.PostProcessProjectile -= ObserveCombatPlayerShot;
+        if (combatPlayer.specRigidbody != null) combatPlayer.specRigidbody.OnCollision -= ObserveCombatCollision;
+        combatHolding = false;
+    }
+    private List<AIActor> CombatEnemies(RoomHandler room)
+    {
+        List<AIActor> result = new List<AIActor>();
+        foreach (DictionaryEntry pair in Field<IDictionary>("enemyStates"))
+        {
+            AIActor actor = Member<AIActor>(pair.Value, "actor");
+            if (actor == null || !actor.gameObject.activeInHierarchy
+                || actor.healthHaver == null || actor.healthHaver.IsDead || actor.IsGone
+                || actor.CompanionOwner != null || actor.GetComponent<CompanionController>() != null) continue;
+            if (actor.ParentRoom != room && GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                actor.CenterPosition.ToIntVector2(VectorConversions.Floor)) != room) continue;
+            result.Add(actor);
+            combatSeen.Add(actor.GetInstanceID());
+            if (actor.healthHaver.IsBoss) combatBossSeen.Add(actor.GetInstanceID());
+            if (role == "A" && combatDeathObserved.Add(actor.GetInstanceID()))
+                actor.healthHaver.OnPreDeath += delegate(Vector2 direction) { combatDeaths++; };
+        }
+        return result;
+    }
+    private void ObserveCombatState(string phase, int targetable)
+    {
+        float now = Time.realtimeSinceStartup;
+        if (now < combatStateLogAt) return;
+        combatStateLogAt = now + 5f;
+        PlayerController player = combatPlayer;
+        GameManager gm = GameManager.Instance;
+        if (player == null || gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+        DungeonData data = gm.Dungeon.data;
+        RoomHandler room = player.CurrentRoom;
+        Gun gun = player.CurrentGun;
+        IDictionary states = Field<IDictionary>("enemyStates");
+        Log("COMBAT-STATE phase=" + phase + " floor=" + Field<int>(role == "A" ? "hostFloorCounter" : "myFloor")
+            + " room=" + (room == null ? "none" : room.GetRoomName())
+            + " sealed=" + (room != null && room.IsSealed) + " targetable=" + targetable
+            + " tracked=" + (states == null ? -1 : states.Count)
+            + " gun=" + (gun == null ? -1 : gun.PickupObjectId)
+            + " style=" + (gun == null || gun.DefaultModule == null ? "none" : gun.DefaultModule.shootStyle.ToString())
+            + " ammo=" + (gun == null ? -1 : gun.CurrentAmmo)
+            + " infinite=" + (gun != null && gun.InfiniteAmmo) + " reload=" + (gun != null && gun.IsReloading)
+            + " inputOverride=" + player.IsInputOverridden);
+        if (states == null || room == null) return;
+        // Include actors the targeting filter rejects; omissions are reported, never treated as absence.
+        int written = 0, omitted = 0, nullActors = 0, otherRooms = 0;
+        foreach (DictionaryEntry pair in states)
+        {
+            AIActor actor = Member<AIActor>(pair.Value, "actor");
+            if (actor == null) { nullActors++; continue; }
+            RoomHandler physical = data.GetAbsoluteRoomFromPosition(actor.CenterPosition.ToIntVector2(VectorConversions.Floor));
+            bool inRoom = actor.ParentRoom == room || physical == room;
+            if (!inRoom) { otherRooms++; if (!FullRunBossRush) continue; }
+            if (written >= 32) { omitted++; continue; }
+            written++;
+            HealthHaver health = actor.healthHaver;
+            Log("COMBAT-ACTOR key=" + pair.Key + " wire=" + Member<ushort>(pair.Value, "wireId")
+                + " guid=" + Member<string>(pair.Value, "guid")
+                + " stateFloor=" + Member<int>(pair.Value, "floor")
+                + " instance=" + actor.GetInstanceID() + " position=" + actor.CenterPosition
+                + " name=" + actor.name + " inRoom=" + inRoom
+                + " transform=" + actor.transform.position
+                + " transformRoom=" + CombatActorRoomName(data, actor.transform.position)
+                + " bodyCenter=" + (actor.specRigidbody == null ? "none" : actor.specRigidbody.UnitCenter.ToString())
+                + " parentRoom=" + (actor.ParentRoom == null ? "none" : actor.ParentRoom.GetRoomName())
+                + " physicalRoom=" + (physical == null ? "none" : physical.GetRoomName())
+                + " health=" + (health == null ? "none" : health.GetCurrentHealth().ToString("R", CultureInfo.InvariantCulture))
+                + " dead=" + (health != null && health.IsDead) + " gone=" + actor.IsGone
+                + " companion=" + (actor.CompanionOwner != null || actor.GetComponent<CompanionController>() != null)
+                + " active=" + actor.gameObject.activeInHierarchy
+                + " activeSelf=" + actor.gameObject.activeSelf + " enabled=" + actor.enabled
+                + " body=" + (actor.specRigidbody != null)
+                + " nativeHittable=" + (actor.specRigidbody != null && actor.specRigidbody.enabled
+                    && actor.specRigidbody.CollideWithOthers && !actor.IsGone)
+                + " nativeVisible=" + (actor.sprite != null && actor.sprite.renderer != null
+                    && actor.sprite.renderer.enabled && actor.sprite.gameObject.activeInHierarchy)
+                + " hittable=" + Member<bool>(pair.Value, "hittable")
+                + " visible=" + Member<bool>(pair.Value, "visible")
+                + " poses=" + Member<long>(pair.Value, "poses"));
+        }
+        Log("COMBAT-STATE-END written=" + written + " omitted=" + omitted
+            + " nullActors=" + nullActors + " otherRooms=" + otherRooms);
+    }
+    private static string CombatActorRoomName(DungeonData data, Vector2 point)
+    {
+        RoomHandler room = data.GetAbsoluteRoomFromPosition(point.ToIntVector2(VectorConversions.Floor));
+        return room == null ? "none" : room.GetRoomName();
+    }
+    private bool CombatCellAllowed(IntVector2 cell)
+    {
+        if (cell == combatPathStart) return true;
+        if (FullRunMode) return FullRunCellAllowed(cell);
+        Vector2 centre = cell.ToVector2() + new Vector2(0.5f, 0.5f);
+        foreach (KeyValuePair<SpeculativeRigidbody, PixelCollider> obstacle in combatObstacles)
+        {
+            if (obstacle.Key == null || !obstacle.Key.enabled || !obstacle.Key.CollideWithOthers) continue;
+            PixelCollider collider = obstacle.Value;
+            if (FullRunMode && (!collider.Enabled || collider.IsTrigger || !obstacle.Key.gameObject.activeInHierarchy
+                || obstacle.Key.GetComponent<Projectile>() != null)) continue;
+            if (centre.x > collider.UnitLeft - 0.6f && centre.x < collider.UnitRight + 0.6f
+                && centre.y > collider.UnitBottom - 0.6f && centre.y < collider.UnitTop + 0.6f)
+            {
+                if (!FullRunMode) return false;
+                // Inflation may already contain the player's start. Permit only an escape
+                // toward its boundary; native collision still prevents entering the body.
+                Vector2 start = combatPathStart.ToVector2() + new Vector2(0.5f, 0.5f);
+                float startDepth = Math.Min(Math.Min(start.x - collider.UnitLeft + 0.6f, collider.UnitRight + 0.6f - start.x),
+                    Math.Min(start.y - collider.UnitBottom + 0.6f, collider.UnitTop + 0.6f - start.y));
+                float depth = Math.Min(Math.Min(centre.x - collider.UnitLeft + 0.6f, collider.UnitRight + 0.6f - centre.x),
+                    Math.Min(centre.y - collider.UnitBottom + 0.6f, collider.UnitTop + 0.6f - centre.y));
+                if (startDepth <= 0f || depth >= startDepth - 0.01f) return false;
+            }
+        }
+        return true;
+    }
+    private bool CombatClearLine(Vector2 from, Vector2 to)
+    {
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        int steps = Math.Max(1, Mathf.CeilToInt(Vector2.Distance(from, to) * 3f));
+        for (int i = 1; i <= steps; i++)
+        {
+            IntVector2 cell = Vector2.Lerp(from, to, (float)i / steps).ToIntVector2(VectorConversions.Floor);
+            if (!data.CheckInBoundsAndValid(cell.x, cell.y)) return false;
+            CellData item = data[cell.x, cell.y];
+            bool floor = FullRunMode ? FullRunWalkable(data, cell.x, cell.y) : item.type == CellType.FLOOR;
+            if (!floor || !CombatCellAllowed(cell)) return false;
+        }
+        return true;
+    }
+    private Vector2 CombatRoomGoal(RoomHandler room, Vector2 desired)
+    {
+        if (FullRunMode) return FullRunRoomGoal(room, desired);
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        Vector2 best = room.area.UnitCenter;
+        float distance = float.MaxValue;
+        for (int x = room.area.basePosition.x + 2; x < room.area.basePosition.x + room.area.dimensions.x - 2; x++)
+            for (int y = room.area.basePosition.y + 2; y < room.area.basePosition.y + room.area.dimensions.y - 2; y++)
+            {
+                if (!data.CheckInBoundsAndValid(x, y) || data[x, y].type != CellType.FLOOR
+                    || data.isTopWall(x, y) || data[x, y].isOccupied || !CombatCellAllowed(new IntVector2(x, y))) continue;
+                Vector2 point = new Vector2(x + 0.5f, y + 0.5f);
+                if ((point - desired).sqrMagnitude < distance)
+                { distance = (point - desired).sqrMagnitude; best = point; }
+            }
+        return best;
+    }
+    private Vector2 CombatTargetGoal(RoomHandler room, Vector2 here, Vector2 aim,
+        Vector2 away, ref Vector2 tangent, out bool approach)
+    {
+        float distance = Vector2.Distance(here, aim);
+        approach = FullRunMode && (!CombatClearLine(here, aim) || distance > 10f);
+        Vector2 closest = approach ? CombatRoomGoal(room, aim) : here;
+        // A boss can stand beyond walkable ground. Once in range, do not park
+        // at the clipped endpoint indefinitely or suppress every native roll.
+        if (approach && distance <= 10f && !CombatClearLine(closest, aim)) approach = false;
+        Vector2 goal = approach ? closest
+            : CombatRoomGoal(room, here + tangent * 3f + away * (distance < 6f ? 3f : 0f));
+        if (FullRunMode && !approach && Vector2.Distance(here, goal) < 0.7f)
+        {
+            tangent = -tangent;
+            goal = CombatRoomGoal(room, here + tangent * 3f);
+        }
+        return goal;
+    }
+    private static int CombatAdvancePath(List<Vector2> path, int index, Vector2 here,
+        Vector2 goal, float finalTolerance)
+    {
+        while (index < path.Count)
+        {
+            // Cell waypoints stay coarse; only the actual final point needs precise arrival.
+            float tolerance = index == path.Count - 1 && path[index] == goal ? finalTolerance : .55f;
+            if (Vector2.Distance(here, path[index]) >= tolerance) break;
+            index++;
+        }
+        return index;
+    }
+    private void CombatMoveTo(Vector2 goal, float finalTolerance = .55f)
+    {
+        PlayerController player = combatPlayer;
+        Vector2 here = player.CenterPosition;
+        float now = Time.realtimeSinceStartup;
+        combatPathStart = here.ToIntVector2(VectorConversions.Floor);
+        if (Vector2.Distance(here, combatProgressPosition) > 0.15f)
+        { combatProgressPosition = here; combatProgressAt = now; }
+        if (now < combatAvoidUntil && Vector2.Distance(here, combatAvoidGoal) > 0.2f)
+        {
+            player.usingForcedInput = true;
+            player.forcedInput = (combatAvoidGoal - here).normalized;
+            return;
+        }
+        if (now - combatProgressAt > 0.65f && Vector2.Distance(here, goal) > 0.7f && !player.IsInputOverridden)
+        {
+            Vector2 forward = (goal - here).normalized;
+            Vector2 side = new Vector2(forward.y, -forward.x) * (combatAvoidances % 2 == 0 ? 1f : -1f);
+            for (int attempt = 0; attempt < 2; attempt++, side = -side)
+                if (CombatClearLine(here, here + side * 1.4f))
+                {
+                    combatAvoidGoal = here + side * 1.4f;
+                    combatAvoidUntil = now + 0.5f; combatProgressAt = now; combatAvoidances++;
+                    combatPath.Clear(); combatPathAt = 0;
+                    Log("COMBAT-AVOID here=" + here + " sidestep=" + combatAvoidGoal);
+                    if (combatAvoidances <= 8)
+                    {
+                        if (FullRunMode) Log("FULLRUN obstacle capture begin");
+                        CaptureProbeScreenshot(Path.Combine(output, "combat-obstacle-" + combatAvoidances + ".png"));
+                        if (FullRunMode) Log("FULLRUN obstacle capture requested");
+                    }
+                    player.usingForcedInput = true; player.forcedInput = side;
+                    return;
+                }
+        }
+        // Empty/exhausted paths also respect the retry interval. Obstacle changes
+        // explicitly invalidate combatRepathAt instead of retrying every frame.
+        if (Time.realtimeSinceStartup >= combatRepathAt)
+        {
+            combatRepathAt = Time.realtimeSinceStartup + 1f;
+            combatPath.Clear(); combatPathAt = 0;
+            Pathfinding.Path path = null;
+            long pathTick = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool tracePath = FullRunMode && now >= combatMoveLogAt;
+            if (tracePath) Log("FULLRUN path begin from=" + here + " to=" + goal);
+            if (Pathfinding.Pathfinder.HasInstance)
+            {
+                if (FullRunMode) path = FullRunFindPath(here, goal, false);
+                else
+                Pathfinding.Pathfinder.Instance.GetPath(
+                    here.ToIntVector2(VectorConversions.Floor), goal.ToIntVector2(VectorConversions.Floor), out path,
+                    new IntVector2(1, 1), CellTypes.FLOOR, CombatCellAllowed, null, false);
+                if (FullRunMode && (path == null || !path.WillReachFinalGoal))
+                {
+                    Pathfinding.Path alternate = FullRunFindPath(here, goal, true);
+                    if (tracePath) Log("FULLRUN occupied-cell route complete="
+                        + (alternate != null && alternate.WillReachFinalGoal));
+                    // Occupancy is a placement/navigation flag, not permission to bypass native collision.
+                    if (alternate != null && alternate.WillReachFinalGoal) path = alternate;
+                }
+            }
+            if (path != null)
+                foreach (IntVector2 cell in path.Positions)
+                    combatPath.Add(Pathfinding.Pathfinder.GetClearanceOffset(cell, path.Clearance));
+            if (tracePath) Log("FULLRUN path returned cells=" + combatPath.Count
+                + " complete=" + (path != null && path.WillReachFinalGoal) + " ms="
+                + (1000d * (System.Diagnostics.Stopwatch.GetTimestamp() - pathTick) / System.Diagnostics.Stopwatch.Frequency)
+                    .ToString("F3", CultureInfo.InvariantCulture));
+            // The cell-centre route alone can finish >0.6 units from the requested entrance point.
+            // Walk the last sub-cell leg too, rather than replanning the same completed tile forever.
+            if (combatPath.Count > 0 && CombatClearLine(combatPath[combatPath.Count - 1], goal)) combatPath.Add(goal);
+            if (combatPath.Count == 0 && CombatClearLine(here, goal)) combatPath.Add(goal);
+            if (tracePath) Log("FULLRUN path ready");
+        }
+        combatPathAt = CombatAdvancePath(combatPath, combatPathAt, here, goal, finalTolerance);
+        player.usingForcedInput = true;
+        player.forcedInput = combatPathAt < combatPath.Count ? (combatPath[combatPathAt] - here).normalized : Vector2.zero;
+        if (Time.realtimeSinceStartup >= combatMoveLogAt)
+        {
+            combatMoveLogAt = Time.realtimeSinceStartup + 2f;
+            Log("COMBAT-MOVE here=" + here + " goal=" + goal + " path=" + combatPathAt + "/" + combatPath.Count
+                + " next=" + (combatPathAt < combatPath.Count ? combatPath[combatPathAt].ToString() : "none")
+                + " forced=" + player.forcedInput + " override=" + player.IsInputOverridden);
+        }
+    }
+    private string CombatProtectionContext(PlayerController player)
+    {
+        try
+        {
+            return "downed=" + Field<bool>("localDowned")
+                + " recoveryOwner=" + (Field<PlayerController>("recoveryProtectedPlayer") == player)
+                + " recoverySaved=" + Field<bool>("recoverySavedPreventDamage")
+                + " hostCheckpoint=" + (Field<object>("hostCheckpointBarrier") != null)
+                + " clientCheckpoint=" + (Field<object>("clientCheckpointBarrier") != null)
+                + " hostContinuation=" + Field<bool>("hostContinuationPending")
+                + " clientHostResume=" + Field<bool>("clientHostResumeRequired")
+                + " settlementPending=" + Field<bool>("settlementPending")
+                + " settlementFinalized=" + Field<bool>("settlementFinalized")
+                + " victoryRequested=" + Field<bool>("victorySettlementRequested")
+                + " overridden=" + player.IsInputOverridden;
+        }
+        catch (Exception error)
+        {
+            return "protectionContextUnavailable=" + error.GetType().Name + ":" + error.Message;
+        }
+    }
+    private void CombatTick(string phase, Vector2 goal)
+    {
+        PlayerController player = combatPlayer;
+        if (player.healthHaver.IsDead || Field<bool>("localDowned")) throw new InvalidOperationException("Combat bot downed; survival not passed");
+        if (player.healthHaver.PreventAllDamage)
+            throw new InvalidOperationException("Combat requires native damage enabled; " + CombatProtectionContext(player));
+        Vector2 here = player.CenterPosition;
+        float travelled = Vector2.Distance(here, combatLastPosition);
+        if (travelled < 3f) combatMoved += travelled;
+        combatLastPosition = here;
+        bool reloading = player.CurrentGun != null && player.CurrentGun.IsReloading;
+        if (reloading && !combatWasReloading) combatReloads++;
+        combatWasReloading = reloading;
+        List<AIActor> enemies = CombatEnemies(player.CurrentRoom);
+        ObserveCombatState(phase, enemies.Count);
+        bool nativeControlsInput = FullRunMode && player.IsInputOverridden;
+        if (nativeControlsInput) SuspendFullRunInput(player);
+        if (FullRunMode) ObserveFullRunControl(player, enemies.Count);
+        AIActor target = null;
+        foreach (AIActor enemy in enemies)
+            if (enemy.specRigidbody != null && (target == null || Vector2.Distance(here, enemy.CenterPosition)
+                < Vector2.Distance(here, target.CenterPosition))) target = enemy;
+        float barrelClearance = 0f;
+        bool barrelThreat = FullRunMode && FullRunBarrelThreats(enemies, out barrelClearance);
+        if (FullRunMode) barrelClearance = FullRunBarrelStandClearance(barrelClearance);
+        if (target != null && !nativeControlsInput)
+        {
+            Vector2 aim = FullRunMode ? FullRunAimPoint(target, here) : target.specRigidbody.UnitCenter;
+            if (FullRunMode) ObserveFullRunAim(target, aim);
+            player.forceAimPoint = aim;
+            player.ForceIdleFacePoint(aim - here, false);
+            if (player.CurrentGun != null) player.CurrentGun.HandleAimRotation(aim);
+            float now = Time.realtimeSinceStartup;
+            if (combatShots > 0 && now >= combatCaptureAt && combatLiveCaptures < 24)
+            {
+                combatCaptureAt = now + 8f; combatLiveCaptures++;
+                CaptureProbeScreenshot(Path.Combine(output, "combat-live-" + combatLiveCaptures + ".png"));
+            }
+            bool barrelShotClear = !barrelThreat && (!FullRunMode || FullRunBarrelInputClear(here, aim - here, 100f, true));
+            if (combatHolding && (now >= combatReleaseAt || !barrelShotClear)) CombatTrigger(false);
+            if (barrelShotClear && !combatHolding && now >= combatFireAt && !player.IsDodgeRolling && !player.IsInputOverridden)
+            {
+                CombatTrigger(true); combatReleaseAt = now + 0.10f;
+                combatFireAt = now + Math.Max(0.20f, player.CurrentGun.DefaultModule.cooldownTime + 0.06f);
+            }
+            Vector2 away = (here - aim).normalized;
+            if (away.sqrMagnitude < 0.1f) away = Vector2.down;
+            Vector2 tangent = new Vector2(-away.y, away.x) * (role == "A" ? 1f : -1f);
+            bool approach;
+            goal = CombatTargetGoal(player.CurrentRoom, here, aim, away, ref tangent, out approach);
+            if (FullRunMode && barrelClearance > 0f)
+            {
+                Vector2 retreat = FullRunBarrelFightGoal(player.CurrentRoom, goal, barrelClearance);
+                approach |= Vector2.Distance(retreat, goal) > .2f;
+                goal = retreat;
+                if (now >= fullRunBarrelCombatLogAt)
+                {
+                    fullRunBarrelCombatLogAt = now + 2f;
+                    Log("FULLRUN BARREL-COMBAT holdFire=" + barrelThreat + " clearance=" + barrelClearance
+                        + " here=" + here + " goal=" + goal);
+                }
+            }
+            float rollDistance = FullRunMode ? player.rollStats.GetModifiedDistance(player) : 3.5f;
+            if (barrelClearance <= 0f && !approach && now >= combatRollAt && !player.IsDodgeRolling && CombatClearLine(here, here + tangent * rollDistance)
+                && (!FullRunMode || FullRunBarrelInputClear(here, tangent, rollDistance, false)))
+            {
+                combatRollAt = now + 2.8f;
+                if (FullRunMode) player.usingForcedInput = false;
+                if (player.ForceStartDodgeRoll(tangent)) combatRolls++;
+            }
+        }
+        else
+        {
+            CombatTrigger(false);
+            if (!nativeControlsInput && FullRunMode && barrelClearance > 0f)
+                goal = FullRunBarrelFightGoal(player.CurrentRoom, goal, barrelClearance);
+        }
+        if (!player.IsInputOverridden && !player.IsDodgeRolling) CombatMoveTo(goal);
+        if (FullRunMode) FireFullRunThroneObstacle(phase, enemies.Count);
+        if (Time.realtimeSinceStartup >= combatLogAt)
+        {
+            combatLogAt = Time.realtimeSinceStartup + 0.5f;
+            combatTrace.WriteLine(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture) + "\t"
+                + Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") + "\t" + phase + "\t"
+                + GameManager.Instance.Dungeon.data.rooms.IndexOf(player.CurrentRoom) + "\t"
+                + here.x.ToString("F2", CultureInfo.InvariantCulture) + "\t" + here.y.ToString("F2", CultureInfo.InvariantCulture)
+                + "\t" + player.healthHaver.GetCurrentHealth() + "\t" + enemies.Count + "\t" + combatShots
+                + "\t" + combatHits + "\t" + combatEnemyShots + "\t" + combatDeaths + "\t" + combatMoved.ToString("F2", CultureInfo.InvariantCulture));
+        }
+    }
+    private List<RoomHandler> CombatRoute(RoomHandler start, RoomHandler target, bool revealedSecrets = false)
+    {
+        Queue<RoomHandler> queue = new Queue<RoomHandler>();
+        Dictionary<RoomHandler, RoomHandler> previous = new Dictionary<RoomHandler, RoomHandler>();
+        queue.Enqueue(start); previous[start] = null;
+        while (queue.Count > 0 && !previous.ContainsKey(target))
+        {
+            RoomHandler room = queue.Dequeue();
+            foreach (RoomHandler next in room.connectedRooms)
+                if (next != null && (!next.IsSecretRoom || (revealedSecrets && next.secretRoomManager != null
+                    && next.secretRoomManager.IsOpen)) && !previous.ContainsKey(next))
+                { previous[next] = room; queue.Enqueue(next); }
+        }
+        Check(previous.ContainsKey(target), "COMBAT native room graph reaches target");
+        List<RoomHandler> route = new List<RoomHandler>();
+        for (RoomHandler room = target; room != start; room = previous[room]) route.Add(room);
+        route.Reverse(); return route;
+    }
+    private IEnumerator WalkCombatRoom(RoomHandler room, int floor, int step)
+    {
+        combatPath.Clear(); combatPathAt = 0;
+        combatProgressAt = Time.realtimeSinceStartup; combatAvoidUntil = 0f;
+        int seenBefore = combatSeen.Count, bossesBefore = combatBossSeen.Count;
+        bool clearedBossRevisit = FullRunMode && fullRunClearedBossRooms.Contains(room);
+        float until = Time.realtimeSinceStartup + 75f;
+        Vector2 goal = CombatRoomGoal(room, room.area.UnitCenter);
+        Log("COMBAT-ROOM floor=" + floor + " step=" + step + " name=" + room.GetRoomName() + " category=" + room.area.PrototypeRoomCategory);
+        if (FullRunMode)
+        {
+            yield return SelectFullRunWalkGoal(room, until);
+            goal = fullRunWalkGoal;
+        }
+        Vector2 walkGoal = goal;
+        while (combatPlayer.CurrentRoom != room || Vector2.Distance(combatPlayer.CenterPosition, goal) > 3f)
+        {
+            if (Time.realtimeSinceStartup > until) throw new TimeoutException("Combat native room walk " + room.GetRoomName());
+            Vector2 nextGoal = FullRunMode ? FullRunBossWalkGoal(room, goal) : goal;
+            if (Vector2.Distance(nextGoal, walkGoal) > .01f)
+            {
+                combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+                combatAvoidUntil = 0f; combatProgressAt = Time.realtimeSinceStartup;
+            }
+            walkGoal = nextGoal;
+            CombatTick("walk", walkGoal); yield return null;
+            if (combatPlayer.CurrentRoom == room && CombatEnemies(room).Count > 0) break;
+        }
+        bool sawEnemy = CombatEnemies(room).Count > 0;
+        float clearSince = -1f, fightUntil = Time.realtimeSinceStartup + 180f;
+        while (true)
+        {
+            if (FullRunMode && !clearedBossRevisit && FullRunCoopRoomPending(room)
+                && !combatPlayer.IsInputOverridden && !GameManager.IsBossIntro && CombatEnemies(room).Count > 0)
+            {
+                yield return RunFullRunCoopRoom(room, floor);
+                fightUntil = Time.realtimeSinceStartup + 180f;
+            }
+            if (CombatResponseMode && floor <= 2 && !combatResponseFloors.Contains(floor)
+                && room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
+                && !combatPlayer.IsInputOverridden && !GameManager.IsBossIntro && CombatEnemies(room).Count > 0
+                && CombatResponseProjectileCount() > 0)
+                yield return RunCombatResponse(floor);
+            // Native host victory or an accepted client victory receipt owns input here.
+            if (FullRunRushVictoryOwnsInput(room))
+            {
+                combatPlayer.forceFire = combatPlayer.forceFireDown = combatPlayer.forceFireUp = false;
+                combatPlayer.forceAimPoint = null;
+                combatPlayer.usingForcedInput = false; combatPlayer.forcedInput = Vector2.zero;
+                combatHolding = false;
+            }
+            else CombatTick("fight", goal);
+            int enemies = CombatEnemies(room).Count;
+            sawEnemy |= enemies > 0;
+            bool clear = enemies == 0 && !room.IsSealed;
+            if (FullRunMode) clear = FullRunRoomClear(enemies, room.IsSealed,
+                room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS,
+                FullRunBossObserved(combatBossSeen.Count > bossesBefore, clearedBossRevisit, sawEnemy),
+                combatPlayer.IsInputOverridden, GameManager.IsBossIntro);
+            if (FullRunRushTerminal(room))
+                clear = enemies == 0 && FullRunBossObserved(combatBossSeen.Count > bossesBefore, clearedBossRevisit, sawEnemy);
+            if (clear)
+            {
+                if (clearSince < 0f) clearSince = Time.realtimeSinceStartup;
+                if (Time.realtimeSinceStartup - clearSince >= 2f) break;
+            }
+            else clearSince = -1f;
+            if (Time.realtimeSinceStartup > fightUntil) throw new TimeoutException("Combat room did not clear " + room.GetRoomName());
+            yield return null;
+        }
+        CombatTrigger(false); combatPlayer.forcedInput = Vector2.zero;
+        if (sawEnemy || combatSeen.Count > seenBefore) combatClears++;
+        if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
+        {
+            if (CombatResponseMode && floor <= 2)
+                Check(combatResponseFloors.Contains(floor), "COMBAT-RESPONSE live boss load observed before clear");
+            Check(FullRunBossObserved(combatBossSeen.Count > bossesBefore, clearedBossRevisit, sawEnemy),
+                "COMBAT live native boss observed before first clear");
+            if (!clearedBossRevisit) combatBossRooms++;
+            if (FullRunMode) fullRunClearedBossRooms.Add(room);
+        }
+        Check((!room.IsSealed || FullRunRushTerminal(room)) && CombatEnemies(room).Count == 0,
+            "COMBAT native room clear flag observed floor=" + floor + " step=" + step);
+        yield return new WaitForEndOfFrame();
+        CaptureProbeScreenshot(Path.Combine(output, "combat-f" + floor + "-room" + step + ".png"));
+        yield return Barrier("combat-f" + floor + "-room" + step);
+    }
+    private IEnumerator RunCombatFloor(int floor, int floorCount)
+    {
+        combatPlayer = GameManager.Instance.PrimaryPlayer;
+        if (FullRunMode) EnsureFullRunBindings(combatPlayer, "floor-" + floor);
+        Check(!combatPlayer.healthHaver.PreventAllDamage, "COMBAT no invulnerability");
+        combatPlayer.PostProcessProjectile += ObserveCombatPlayerShot;
+        combatPlayer.specRigidbody.OnCollision += ObserveCombatCollision;
+        combatActive = true; combatLastPosition = combatPlayer.CenterPosition;
+        combatObstacles.Clear();
+        combatRollAt = Time.realtimeSinceStartup + 2f;
+        try
+        {
+            if (FullRunBossRush)
+            {
+                yield return RunFullRunBossRushFloor(floor, floorCount);
+                yield break;
+            }
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            RoomHandler boss = null;
+            foreach (RoomHandler room in data.rooms)
+                if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
+                    && room.area.PrototypeRoomBossSubcategory == PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS) { boss = room; break; }
+            Check(boss != null, "COMBAT naturally generated floor boss room exists");
+            if (FullRunMode && fullRunStage.scene == "tt_cathedral")
+                Check(boss.GetRoomName() == "OldBulletKing_Room_01", "FULLRUN native Old King encounter selected");
+            if (FullRunMode && floor == 1 && roles.Length == 2)
+                yield return RunFullRunArrivalSharing();
+            if (FullRunMode && FullRunRouteName == "Abbey" && floor == 1)
+                yield return RunFullRunFireplace(floor);
+            List<RoomHandler> route = CombatRoute(combatPlayer.CurrentRoom, boss);
+            int step = FullRunMode ? fullRunBranchSteps : 0;
+            foreach (RoomHandler room in route) yield return WalkCombatRoom(room, floor, ++step);
+            Check(combatShots > 0 && combatHits > 0 && combatMoved > 5, "COMBAT actual movement, gun projectiles and contacts");
+            if (role == "A") Check(combatDeaths > 0 && combatEnemyShots > 0, "COMBAT real enemy attacks and native deaths");
+            combatFloors++;
+            if (FullRunMode)
+            {
+                yield return RunFullRunPedestals(boss, floor);
+                yield return SelectFullRunTestGun();
+            }
+            if (FullRunMode && floor == floorCount)
+                yield return RunFullRunEnding(boss);
+            if (floor < floorCount)
+            {
+                bool secretDeparture = FullRunMode && fullRunStage.departure != "elevator";
+                if (secretDeparture)
+                {
+                    if (fullRunStage.departure == "sewer") yield return DepartFullRunSewer(boss, floor, step);
+                    else if (fullRunStage.departure == "abbey") yield return DepartFullRunAbbey(boss, floor, step);
+                    else throw new InvalidOperationException("Unknown native departure " + fullRunStage.departure);
+                }
+                else
+                {
+                if (FullRunMode && FullRunRouteName == "Abbey" && fullRunStage.scene == "tt_sewer")
+                {
+                    // Record actual boss egress before collecting the damage-sensitive crest.
+                    List<RoomHandler> exitRoute = CombatRoute(boss, data.Exit);
+                    Check(exitRoute.Count > 0, "FULLRUN sewer boss has a native exit route");
+                    yield return WalkFullRunBossExitRoute(boss, new List<RoomHandler> { exitRoute[0] }, floor, step);
+                    fullRunBranchSteps = step + 1;
+                    yield return CollectFullRunCrest(floor);
+                    yield return WalkFullRunBranch(data.Exit, floor, false);
+                }
+                else
+                {
+                if (FullRunMode)
+                    yield return WalkFullRunBossExitRoute(boss, CombatRoute(boss, data.Exit), floor, step);
+                else
+                    foreach (RoomHandler room in CombatRoute(boss, data.Exit)) yield return WalkCombatRoom(room, floor, ++step);
+                }
+                ElevatorDepartureController elevator = null;
+                foreach (ElevatorDepartureController candidate in UnityEngine.Object.FindObjectsOfType<ElevatorDepartureController>())
+                    if (candidate.spawnTransform != null) { elevator = candidate; break; }
+                Check(elevator != null, "COMBAT native departure elevator exists");
+                if (FullRunMode) yield return FullRunBoardElevator(elevator, floor);
+                else
+                {
+                Vector2 boarding = (Vector2)elevator.spawnTransform.position + Vector2.right * (role == "A" ? -0.3f : 0.3f);
+                float until = Time.realtimeSinceStartup + 35f;
+                while (Vector2.Distance(combatPlayer.CenterPosition, boarding) > 0.5f)
+                {
+                    if (Time.realtimeSinceStartup > until) throw new TimeoutException("Combat elevator boarding on foot");
+                    CombatTick("board-elevator", boarding); yield return null;
+                }
+                combatPlayer.usingForcedInput = false; combatPlayer.forcedInput = Vector2.zero;
+                }
+                }
+                yield return Wait("COMBAT native departure actually changes floor", delegate {
+                    return Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") > floor;
+                }, 90f);
+                combatTransitions++;
+            }
+        }
+        finally { ReleaseCombatInput(); }
+    }
+    private string RecordCombatEvidence(string result)
+    {
+        if (!NativeCombatMode) return result;
+        ReleaseCombatInput();
+        if (combatTrace != null) { combatTrace.Dispose(); combatTrace = null; }
+        int expectedFloors = FullRunMode ? FullRunStages(FullRunRouteName).Length : 2;
+        bool routePassed = !FullRunMode || FinishFullRunStages();
+        bool bossExitsPassed = !FullRunMode || (FullRunBossRush
+            ? FinishFullRunBossRush() : FinishFullRunBossExits(expectedFloors));
+        bool fireplaceComplete = false;
+        bool fireplacePassed = !FullRunMode || FullRunRouteName != "Abbey" || FinishFullRunFireplace(out fireplaceComplete);
+        bool pedestalComplete = false;
+        bool pedestalPassed = !FullRunMode || FinishFullRunPedestals(out pedestalComplete);
+        bool coopComplete = false;
+        bool coopPassed = !FullRunMode || FinishFullRunCoop(out coopComplete);
+        bool pass = result == "PASS real play" && combatFloors == expectedFloors
+            && (FullRunBossRush ? bossExitsPassed : combatBossRooms == expectedFloors)
+            && combatTransitions == expectedFloors - 1 && combatShots > 0 && combatHits > 0 && combatMoved > 5
+            && bossExitsPassed && fireplacePassed && routePassed && pedestalPassed && coopPassed
+            && (!FullRunMode || ((FullRunBossRush ? fullRunRushSettlement : fullRunVictory && fullRunEndingEntered)
+                && fullRunEnhancements == 1 && fullRunGunVerified));
+        File.WriteAllText(Path.Combine(output, "combat-result.json"), "{\"passed\":" + (pass ? "true" : "false")
+            + ",\"floors\":" + combatFloors + ",\"bossRooms\":" + combatBossRooms + ",\"nativeTransitions\":" + combatTransitions
+            + ",\"clearedCombatRooms\":" + combatClears + ",\"shots\":" + combatShots + ",\"contacts\":" + combatHits
+            + ",\"reloads\":" + combatReloads + ",\"avoidances\":" + combatAvoidances
+            + ",\"enemyShots\":" + combatEnemyShots + ",\"nativeDeaths\":" + combatDeaths + ",\"rolls\":" + combatRolls
+            + ",\"moved\":" + combatMoved.ToString("F2", CultureInfo.InvariantCulture) + ",\"godMode\":false,\"fixtureWarps\":0,\"directFloorLoads\":0"
+            + ",\"fullRun\":" + (FullRunMode ? "true" : "false") + ",\"nativeVictory\":" + (fullRunNativeVictory ? "true" : "false")
+            + ",\"nativeBossEgressPassed\":" + (FullRunMode && bossExitsPassed ? "true" : "false")
+            + ",\"fireplaceRouteComplete\":" + (FullRunMode && fireplaceComplete ? "true" : "false")
+            + ",\"pedestalCoverageComplete\":" + (FullRunMode && pedestalComplete ? "true" : "false")
+            + ",\"coopCoverageComplete\":" + (FullRunMode && coopComplete ? "true" : "false")
+            + ",\"route\":\"" + (FullRunMode ? FullRunRouteName : "Combat") + "\""
+            + ",\"routeStagesPassed\":" + (FullRunMode && routePassed ? "true" : "false")
+            + ",\"chestSettlementVictory\":" + (fullRunVictory ? "true" : "false")
+            + ",\"bossRushSettlementVictory\":" + (fullRunRushSettlement ? "true" : "false")
+            + ",\"bossRushCoveragePassed\":" + (FullRunBossRush && bossExitsPassed ? "true" : "false")
+            + ",\"endingEntered\":" + (fullRunEndingEntered ? "true" : "false")
+            + ",\"enhancementApplications\":" + fullRunEnhancements + ",\"testGunId\":" + fullRunGunId
+            + ",\"nativeGunVerified\":" + (fullRunGunVerified ? "true" : "false") + "}");
+        RestoreFullRunBindings();
+        return pass ? result : "FAIL combat progression incomplete; " + result;
+    }
+}

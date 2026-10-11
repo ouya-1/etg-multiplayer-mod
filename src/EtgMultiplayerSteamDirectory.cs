@@ -1,0 +1,488 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using Steamworks;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public enum SteamRoomVisibility { Unselected, Public, Friends }
+
+    public static class SteamRoomText
+    {
+        public static string Clean(string value, int maxBytes)
+        {
+            StringBuilder result = new StringBuilder();
+            int bytes = 0;
+            foreach (char c in value ?? "")
+            {
+                if (char.IsControl(c) || char.IsSurrogate(c) || c == '<' || c == '>' || c == '[' || c == ']') continue;
+                int size = Encoding.UTF8.GetByteCount(new char[] { c });
+                if (bytes + size > maxBytes) break;
+                result.Append(c); bytes += size;
+            }
+            return result.ToString().Trim();
+        }
+    }
+
+    public sealed class SteamRoomListing
+    {
+        public string Id, Name, Host, Phase, Visibility, Mode;
+        public int Members, Capacity, Proto;
+        public bool Compatible, Joinable;
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const string DiscoveryMod = "etg-multiplayer";
+        private string steamRoomName = "";
+        private SteamRoomVisibility steamRoomVisibility;
+        private readonly List<SteamRoomListing> directoryRooms = new List<SteamRoomListing>();
+        private CallResult<LobbyMatchList_t> directoryQuery;
+        private Callback<LobbyDataUpdate_t> directoryDataUpdate;
+        private readonly HashSet<ulong> directoryPending = new HashSet<ulong>();
+        private readonly List<SteamRoomListing> directoryIncoming = new List<SteamRoomListing>();
+        private bool directoryVisible, directoryBusy, directoryFriends, directoryOnlyJoinable = true;
+        private bool directoryOnlyCompatible = true, directoryNearby;
+        private int directoryGeneration;
+        private float directoryDeadline, directoryRefreshAt, directoryNextClick;
+        private string directoryError = "", directoryJoinTarget = "";
+        private float directoryJoinDeadline;
+        private float directoryCompletedAt = -1f;
+        private string directoryCompletedClock = "";
+        private int directoryFailureCount;
+        private uint directoryRevision;
+        private bool directoryStale;
+        private readonly SteamParticipantBindings steamParticipantBindings = new SteamParticipantBindings();
+        private bool steamRoomPublicationPending;
+        private float steamRoomPublicationAt;
+
+        private bool IsActualSteamMember(string id)
+        {
+            return IsActualSteamMember(steamLobbyId, id);
+        }
+
+        private static bool IsActualSteamMember(CSteamID lobby, string id)
+        {
+            if (lobby.m_SteamID == 0 || string.IsNullOrEmpty(id)) return false;
+            try
+            {
+                int count = SteamMatchmaking.GetNumLobbyMembers(lobby);
+                if (count < 1 || count > SteamLobbySession.Capacity) return false;
+                for (int i = 0; i < count; i++)
+                    if (SteamMatchmaking.GetLobbyMemberByIndex(lobby, i).m_SteamID.ToString(CultureInfo.InvariantCulture) == id)
+                        return true;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private bool IsExpectedSteamMember(string id)
+        {
+            if (steamLobby == null || lobbyRemovedSteamIds.Contains(id) || !IsActualSteamMember(id)) return false;
+            bool host = id == steamLobby.HostSteamId;
+            bool retained = steamParticipantBindings.Contains(id);
+            if (SteamIsHostSide() && (sessionStarted || lobbyReturning || lobbyStage != 0) && !retained)
+                return false;
+            if (SteamIsHostSide() && steamRoomVisibility == SteamRoomVisibility.Friends
+                && !retained && steamLobby.SlotOf(id) < 0)
+            {
+                ulong value;
+                if (!ulong.TryParse(id, out value) || SteamFriends.GetFriendRelationship(new CSteamID(value))
+                    != EFriendRelationship.k_EFriendRelationshipFriend) return false;
+            }
+            if (SteamIsHostSide())
+            {
+                List<string> members = new List<string>();
+                int count = SteamMatchmaking.GetNumLobbyMembers(steamLobbyId);
+                for (int i = 0; i < count && i < 4; i++)
+                    members.Add(SteamMatchmaking.GetLobbyMemberByIndex(steamLobbyId, i).m_SteamID.ToString(CultureInfo.InvariantCulture));
+                steamLobby.SetLobbyMembers(members);
+            }
+            return steamLobby.ExpectedPeer(id, host);
+        }
+
+        private bool BindSteamParticipant(PeerHandle handle, Guid identity, int slot)
+        {
+            if (activeTransportKind != TransportKind.Steam) return true;
+            string sender = SteamIdOfPeer(handle);
+            if (!IsExpectedSteamMember(sender)) return false;
+            int previous = steamParticipantBindings.Count;
+            bool accepted = steamParticipantBindings.TryBind(steamLobby, sender, identity, slot);
+            if (accepted && previous != steamParticipantBindings.Count) PublishSteamRecoveryMembers();
+            return accepted;
+        }
+
+        private bool IsSteamControlPeer(string id)
+        {
+            // Removed members may only finish the removal handshake, never rejoin the roster.
+            return IsExpectedSteamMember(id) || (SteamIsHostSide()
+                && lobbyRemovedSteamIds.Contains(id) && IsActualSteamMember(id));
+        }
+
+        private bool SteamPacketAuthorized(string id, byte[] packet)
+        {
+            if (!lobbyRemovedSteamIds.Contains(id)) return IsExpectedSteamMember(id);
+            return IsSteamControlPeer(id) && IsCompletePacket(packet)
+                && (packet[4] == MsgHello || (packet[4] == MsgLobbyKick && packet[6] == 1));
+        }
+
+        private void ReleaseSteamParticipant(Guid identity)
+        {
+            string sender = steamParticipantBindings.Release(steamLobby, identity);
+            if (sender.Length > 0) PublishSteamRecoveryMembers();
+            if (sender.Length > 0 && !SteamRemovalPending(sender))
+                ForgetSteamPeerRecord(sender);
+        }
+
+        private void PublishSteamRecoveryMembers()
+        {
+            if (!SteamHasLobby || !SteamIsHostSide()) return;
+            steamRoomPublicationPending = true;
+            steamRoomPublicationAt = 0f;
+            TickSteamRoomPublication();
+        }
+
+        private void TickSteamRoomPublication()
+        {
+            if (!steamRoomPublicationPending || Time.unscaledTime < steamRoomPublicationAt
+                || !SteamHasLobby || !SteamIsHostSide()) return;
+            // Retry the current gameplay phase, not a failed transition that may
+            // have been cancelled while the SDK was unavailable.
+            string phase = sessionStarted ? "in_run" : lobbyReturning ? "returning"
+                : lobbyStage != 0 ? "starting" : "lobby";
+            SetSteamRoomJoinable(phase == "lobby", phase);
+        }
+
+        private void ReleaseStaleSteamLobby(ulong value)
+        {
+            if (value == 0 || value == steamLobbyId.m_SteamID) return;
+            if (steamLobby != null && steamLobby.CurrentLobbyId == value.ToString(CultureInfo.InvariantCulture)) return;
+            try { SteamMatchmaking.LeaveLobby(new CSteamID(value)); }
+            catch (Exception e) { LogBoth("Stale lobby cleanup: " + e.Message); }
+        }
+
+        private bool PublishSteamDiscovery(string phase)
+        {
+            if (steamLobbyId.m_SteamID == 0) return false;
+            string[,] fields = {
+                { "etgm_mod", DiscoveryMod }, { "etgm_discovery", "1" },
+                { "etgm_proto", WireProtocol.Revision.ToString(CultureInfo.InvariantCulture) },
+                { "etgm_name", SteamRoomText.Clean(steamRoomName, 64) },
+                { "etgm_phase", phase }, { "etgm_mode", "standard" },
+                { SteamRejoinRules.MetadataKey, steamParticipantBindings.RecoveryMembers },
+                { "etgm_visibility", steamRoomVisibility == SteamRoomVisibility.Public ? "public" : "friends" }
+            };
+            for (int i = 0; i < fields.GetLength(0); i++)
+                if (!SteamMatchmaking.SetLobbyData(steamLobbyId, fields[i, 0], fields[i, 1])) return false;
+            return true;
+        }
+
+        private bool SetSteamRoomJoinable(bool joinable, string phase)
+        {
+            if (!SteamHasLobby || !SteamIsHostSide()) return true;
+            bool published = TrySetSteamRoomJoinable(joinable, phase);
+            steamRoomPublicationPending = !published;
+            steamRoomPublicationAt = Time.unscaledTime + 1f;
+            return published;
+        }
+
+        private bool TrySetSteamRoomJoinable(bool joinable, string phase)
+        {
+            try
+            {
+                if (!SteamMatchmaking.SetLobbyJoinable(steamLobbyId, false)) return false;
+                SteamLobbyMetadata meta;
+                string error;
+                if (!SteamLobbyMetadata.TryParse(SteamMatchmaking.GetLobbyData(steamLobbyId, SteamLobbyMetadata.Key),
+                    out meta, out error)) return false;
+                meta.Joinable = joinable;
+                return SteamMatchmaking.SetLobbyData(steamLobbyId, SteamLobbyMetadata.Key, meta.Serialize())
+                    && PublishSteamDiscovery(phase)
+                    && (!SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count)
+                        || SteamMatchmaking.SetLobbyJoinable(steamLobbyId, true));
+            }
+            catch (Exception e) { steamError = e.Message; return false; }
+        }
+
+        private bool ChangeSteamVisibility(SteamRoomVisibility next)
+        {
+            // 设计 §4.2：仅房主、仅 LobbyReady 阶段、未开局且不在出发倒计时中可改。
+            if (!SteamIsHostSide() || sessionStarted || next == SteamRoomVisibility.Unselected
+                || !SteamVisibilityChangeAvailable()
+                || lobbyStage != 0 || lobbyReturning) return false;
+            SteamRoomVisibility old = steamRoomVisibility;
+            steamError = "";
+            try
+            {
+                if (!SteamMatchmaking.SetLobbyJoinable(steamLobbyId, false)) return false;
+                ELobbyType type = next == SteamRoomVisibility.Public ? ELobbyType.k_ELobbyTypePublic : ELobbyType.k_ELobbyTypeFriendsOnly;
+                if (!SteamMatchmaking.SetLobbyType(steamLobbyId, type))
+                { SetSteamRoomJoinable(true, "lobby"); return false; }
+                steamRoomVisibility = next;
+                if (SetSteamRoomJoinable(true, "lobby"))
+                {
+                    SetSteamNotice(next == SteamRoomVisibility.Public
+                        ? MenuText("Room is now public.", "房间已设为公开。")
+                        : MenuText("Room is now friends only. Teammates already in stay.",
+                            "房间已设为仅好友可见；已准入的队友保留。"), 4f);
+                    return true;
+                }
+                // Keep the confirmed SDK type, even when metadata publication fails.
+                steamError = MenuText("Visibility changed, but publication failed. Room is closed to new joins.",
+                    "可见性已更改，但发布失败，已暂停新成员加入。");
+                return false;
+            }
+            catch (Exception e) { steamError = e.Message; return false; }
+        }
+
+        private bool SteamVisibilityChangeAvailable()
+        {
+            return SteamIsHostSide() && !sessionStarted && !lobbyReturning && lobbyStage == 0
+                && !teamEntryCommitted && Foyer.DoMainMenu && steamLobby != null
+                && (steamLobby.Phase == SteamLobbyPhase.LobbyReady
+                    || steamLobby.Phase == SteamLobbyPhase.SessionHandshake);
+        }
+
+        private bool ValidateSteamRoomAuthority(CSteamID lobby, string text, out bool recovering)
+        {
+            recovering = false;
+            SteamLobbyMetadata meta;
+            string error;
+            if (!SteamLobbyMetadata.TryParse(text, out meta, out error)) return false;
+            uint content = LocalContentFingerprint();
+            if (content == 0 || !meta.MatchesCapabilities(WireProtocol.Revision, RecoveryFormat,
+                content.ToString("X8"), ActiveSteamTransportCapability)) return false;
+            string owner = SteamMatchmaking.GetLobbyOwner(lobby).m_SteamID.ToString(CultureInfo.InvariantCulture);
+            string visibility = SteamMatchmaking.GetLobbyData(lobby, "etgm_visibility");
+            string phase = SteamMatchmaking.GetLobbyData(lobby, "etgm_phase");
+            string members = SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey);
+            if (owner != meta.HostSteamId || owner == OwnSteamId() || !IsActualSteamMember(lobby, owner)
+                || SteamMatchmaking.GetLobbyData(lobby, "etgm_mod") != DiscoveryMod
+                || SteamMatchmaking.GetLobbyData(lobby, "etgm_discovery") != "1"
+                || !SteamRejoinRules.CanJoin(meta.Joinable, phase, members, OwnSteamId())) return false;
+            recovering = SteamRejoinRules.IsRecoveryPhase(phase)
+                && SteamRejoinRules.Contains(members, OwnSteamId());
+            if (visibility == "public") return true;
+            ulong host;
+            return visibility == "friends" && (recovering || (ulong.TryParse(owner, out host)
+                && SteamFriends.GetFriendRelationship(new CSteamID(host)) == EFriendRelationship.k_EFriendRelationshipFriend));
+        }
+
+        private void EnsureDirectoryCallback()
+        {
+            if (directoryDataUpdate == null) directoryDataUpdate = Callback<LobbyDataUpdate_t>.Create(OnDirectoryData);
+        }
+
+        private SteamRoomListing ReadDirectoryRoom(ulong id)
+        {
+            CSteamID lobby = new CSteamID(id);
+            if (SteamMatchmaking.GetLobbyData(lobby, "etgm_mod") != DiscoveryMod
+                || SteamMatchmaking.GetLobbyData(lobby, "etgm_discovery") != "1") return null;
+            string phase = SteamMatchmaking.GetLobbyData(lobby, "etgm_phase");
+            string visibility = SteamMatchmaking.GetLobbyData(lobby, "etgm_visibility");
+            if (phase == "publishing" || phase == "closing" || (!directoryFriends && visibility != "public")) return null;
+            SteamLobbyMetadata meta;
+            string error;
+            if (!SteamLobbyMetadata.TryParse(SteamMatchmaking.GetLobbyData(lobby, SteamLobbyMetadata.Key), out meta, out error)) return null;
+            ulong advertisedHost;
+            if (!ulong.TryParse(meta.HostSteamId, NumberStyles.None, CultureInfo.InvariantCulture,
+                out advertisedHost) || advertisedHost == 0) return null;
+            CSteamID owner = SteamMatchmaking.GetLobbyOwner(lobby);
+            if (owner.m_SteamID != 0
+                && owner.m_SteamID.ToString(CultureInfo.InvariantCulture) != meta.HostSteamId) return null;
+            // Steam may not expose the owner before joining. This is display data only;
+            // ValidateSteamRoomAuthority still requires the actual owner after LobbyEnter.
+            if (owner.m_SteamID == 0) owner = new CSteamID(advertisedHost);
+            int count = SteamMatchmaking.GetNumLobbyMembers(lobby), cap = SteamMatchmaking.GetLobbyMemberLimit(lobby);
+            if (count < 1 || cap != 4 || count > cap) return null;
+            uint content = LocalContentFingerprint();
+            bool compatible = content != 0 && meta.MatchesCapabilities(WireProtocol.Revision, RecoveryFormat,
+                content.ToString("X8"), ActiveSteamTransportCapability);
+            int proto;
+            if (!int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "etgm_proto"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out proto)) proto = 0;
+            return new SteamRoomListing {
+                Id = id.ToString(CultureInfo.InvariantCulture),
+                Name = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_name"), 64),
+                Host = SteamRoomText.Clean(SteamFriends.GetFriendPersonaName(owner), 48),
+                Members = count, Capacity = cap, Phase = phase, Visibility = visibility, Proto = proto,
+                Mode = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_mode"), 16),
+                Compatible = compatible,
+                Joinable = compatible && SteamRejoinRules.CanJoin(meta.Joinable, phase,
+                    SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), OwnSteamId())
+                    && (count < cap || IsActualSteamMember(lobby, OwnSteamId()))
+            };
+        }
+
+        private void RequestSteamDirectory(bool force)
+        {
+            InstallSteamBridge();
+            if (directoryJoinTarget.Length > 0 || (!force && directoryBusy)
+                || (!force && Time.unscaledTime < directoryNextClick)) return;
+            if (force && directoryBusy)
+            {
+                directoryGeneration++;
+                directoryPending.Clear();
+                directoryBusy = false;
+                if (directoryQuery != null) directoryQuery.Cancel();
+                directoryQuery = null;
+            }
+            if (steamLobby == null || !steamLobby.SteamEntryAvailable)
+            { directoryError = SteamAvailabilityDetail(); return; }
+            EnsureDirectoryCallback();
+            directoryNextClick = Time.unscaledTime + 2f;
+            directoryRefreshAt = Time.unscaledTime + 15f;
+            directoryDeadline = Time.unscaledTime + 10f;
+            directoryBusy = true; directoryError = ""; directoryIncoming.Clear(); directoryPending.Clear();
+            int generation = ++directoryGeneration;
+            try
+            {
+                if (directoryFriends)
+                {
+                    int count = Math.Min(SteamFriends.GetFriendCount(EFriendFlags.k_EFriendFlagImmediate), 500);
+                    for (int i = 0; i < count && directoryPending.Count < 50; i++)
+                    {
+                        FriendGameInfo_t game;
+                        CSteamID friend = SteamFriends.GetFriendByIndex(i, EFriendFlags.k_EFriendFlagImmediate);
+                        if (!SteamFriends.GetFriendGamePlayed(friend, out game)
+                            || game.m_gameID.AppID() != SteamUtils.GetAppID() || game.m_steamIDLobby.m_SteamID == 0) continue;
+                        if (directoryPending.Add(game.m_steamIDLobby.m_SteamID)
+                            && !SteamMatchmaking.RequestLobbyData(game.m_steamIDLobby))
+                            directoryPending.Remove(game.m_steamIDLobby.m_SteamID);
+                    }
+                    if (directoryPending.Count == 0) CompleteDirectory();
+                    return;
+                }
+                SteamMatchmaking.AddRequestLobbyListStringFilter("etgm_mod", DiscoveryMod, ELobbyComparison.k_ELobbyComparisonEqual);
+                SteamMatchmaking.AddRequestLobbyListStringFilter("etgm_discovery", "1", ELobbyComparison.k_ELobbyComparisonEqual);
+                if (directoryOnlyCompatible)
+                    SteamMatchmaking.AddRequestLobbyListStringFilter("etgm_proto", WireProtocol.Revision.ToString(),
+                        ELobbyComparison.k_ELobbyComparisonEqual);
+                // A full lobby can still contain this account after its game
+                // process restarts. Apply the account-aware join filter locally.
+                SteamMatchmaking.AddRequestLobbyListFilterSlotsAvailable(0);
+                SteamMatchmaking.AddRequestLobbyListDistanceFilter(directoryNearby ? ELobbyDistanceFilter.k_ELobbyDistanceFilterClose
+                    : ELobbyDistanceFilter.k_ELobbyDistanceFilterWorldwide);
+                SteamMatchmaking.AddRequestLobbyListResultCountFilter(50);
+                if (directoryQuery != null) directoryQuery.Cancel();
+                directoryQuery = CallResult<LobbyMatchList_t>.Create(delegate(LobbyMatchList_t data, bool io)
+                {
+                    if (generation != directoryGeneration || !directoryBusy) return;
+                    try
+                    {
+                        if (io) { FailDirectory("Steam 查询失败，请重试。"); return; }
+                        for (int i = 0; i < data.m_nLobbiesMatching && i < 50; i++)
+                        {
+                            SteamRoomListing room = ReadDirectoryRoom(SteamMatchmaking.GetLobbyByIndex(i).m_SteamID);
+                            if (room != null) directoryIncoming.Add(room);
+                        }
+                        CompleteDirectory();
+                    }
+                    catch (Exception e) { FailDirectory("读取房间失败：" + e.GetType().Name); }
+                });
+                directoryQuery.Set(SteamMatchmaking.RequestLobbyList());
+            }
+            catch (Exception e) { FailDirectory("Steam 查询失败：" + e.GetType().Name); }
+        }
+
+        private void CompleteDirectory()
+        {
+            directoryRooms.Clear();
+            // 排序（设计 §5.2）：可加入优先 → 兼容优先 → 人数多优先 → lobby ID 稳定序。
+            directoryIncoming.Sort(delegate(SteamRoomListing a, SteamRoomListing b)
+            {
+                int n = b.Joinable.CompareTo(a.Joinable);
+                if (n == 0) n = b.Compatible.CompareTo(a.Compatible);
+                if (n == 0) n = b.Members.CompareTo(a.Members);
+                return n != 0 ? n : string.CompareOrdinal(a.Id, b.Id);
+            });
+            directoryRooms.AddRange(directoryIncoming);
+            directoryBusy = false; directoryError = "";
+            directoryCompletedAt = Time.unscaledTime;
+            directoryCompletedClock = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            directoryStale = false;
+            directoryFailureCount = 0;
+            directoryRevision++;
+        }
+
+        private void FailDirectory(string reason)
+        {
+            directoryBusy = false; directoryError = reason;
+            directoryStale = directoryRooms.Count > 0;
+            directoryFailureCount++;
+            // 有限退避（设计 §5.1）：失败后 2/4/8/16/30 秒，成功一次即清零；手动刷新仍受同一冷却约束。
+            float backoff = Mathf.Min(30f, 2f * (float)Math.Pow(2, Math.Min(directoryFailureCount, 4)));
+            directoryNextClick = Time.unscaledTime + backoff;
+            directoryPending.Clear(); directoryGeneration++;
+        }
+
+        private void OnDirectoryData(LobbyDataUpdate_t data)
+        {
+            try
+            {
+                string id = data.m_ulSteamIDLobby.ToString(CultureInfo.InvariantCulture);
+                if (id == directoryJoinTarget)
+                {
+                    directoryJoinTarget = "";
+                    if (data.m_bSuccess == 0) { directoryError = "房间已关闭或无法访问。"; return; }
+                    SteamRoomListing room = ReadDirectoryRoom(data.m_ulSteamIDLobby);
+                    if (room == null || !room.Joinable) { directoryError = "房间已满、未保留你的席位或版本不兼容。"; return; }
+                    if (!BeginSteamJoinLobby(id)) { directoryError = steamError; return; }
+                    steamJoining = true; steamJoinLobbyTarget = id;
+                    connectionFromBrowser = true;
+                    networkConnectStarted = Time.unscaledTime; networkConnectedAt = -1f;
+                    SetNetworkMenuView(NetworkMenuView.Connecting);
+                    return;
+                }
+                if (!directoryBusy || !directoryPending.Remove(data.m_ulSteamIDLobby)) return;
+                if (data.m_bSuccess != 0)
+                {
+                    SteamRoomListing room = ReadDirectoryRoom(data.m_ulSteamIDLobby);
+                    if (room != null) directoryIncoming.Add(room);
+                }
+                if (directoryPending.Count == 0) CompleteDirectory();
+            }
+            catch (Exception e) { FailDirectory("读取房间失败：" + e.GetType().Name); }
+        }
+
+        private void JoinDirectoryRoom(string id)
+        {
+            ulong value;
+            if (directoryJoinTarget.Length > 0 || !ulong.TryParse(id, out value)) return;
+            EnsureDirectoryCallback();
+            directoryJoinTarget = id; directoryJoinDeadline = Time.unscaledTime + 10f;
+            if (!SteamMatchmaking.RequestLobbyData(new CSteamID(value)))
+            { directoryJoinTarget = ""; directoryError = "无法验证房间，请刷新后重试。"; }
+        }
+
+        private void TickSteamDirectory()
+        {
+            if (directoryBusy && Time.unscaledTime >= directoryDeadline) FailDirectory("Steam 查询超时，保留上次结果。");
+            if (directoryJoinTarget.Length > 0 && Time.unscaledTime >= directoryJoinDeadline)
+            { directoryJoinTarget = ""; directoryError = "验证房间超时，请重试。"; }
+            if (directoryVisible && !directoryBusy && directoryJoinTarget.Length == 0
+                && Time.unscaledTime >= directoryRefreshAt)
+                RequestSteamDirectory(false);
+        }
+
+        private void CancelSteamDirectory()
+        {
+            directoryVisible = directoryBusy = false;
+            directoryGeneration++; directoryPending.Clear(); directoryJoinTarget = "";
+            if (directoryQuery != null) directoryQuery.Cancel();
+            directoryQuery = null;
+            if (directoryDataUpdate != null) directoryDataUpdate.Unregister();
+            directoryDataUpdate = null;
+        }
+
+        private void ClearSteamParticipantBindings()
+        {
+            steamParticipantBindings.Clear();
+            steamRoomPublicationPending = false;
+            steamRoomPublicationAt = 0f;
+        }
+    }
+}

@@ -1,0 +1,35 @@
+using System;
+using System.Collections;
+using UnityEngine;
+
+public sealed partial class FourPlayerScenario
+{
+    // Register __CASE_ID__ in TestCaseCatalog and TestCaseActions, and this
+    // source in r1-fixture-sources.txt. Keep it draft until all TODOs are done.
+    private IEnumerator Prepare__METHOD__()
+    {
+        // The framework has already positioned this role in the declared room.
+        // Resolve exact anchors/assets here. OwnCaseObject(obj) registers
+        // fixture instances; caseRestores.Add(...) registers reversible edits.
+        // Global preparedBaseline is captured AFTER this method completes.
+        yield break;
+    }
+
+    private IEnumerator Execute__METHOD__()
+    {
+        // All four immutable baselines are ready and the gameplay fault plan
+        // is armed here. Use native actions, never write expected state.
+        // For multiple events: lock an event-specific baseline/key on EVERY
+        // role, call CoordinatedStage, then let only the declared source act.
+        Check(false, "__CASE_ID__: action/observation contract is not implemented");
+        yield break;
+    }
+
+    private IEnumerator Observe__METHOD__()
+    {
+        // Use CheckProduct/WaitForProduct with native state or a keyed witness.
+        // Keep unavailable assets/oracle exceptions as infrastructure INVALID.
+        // Never satisfy an assertion with counters, setup teleport or a shadow.
+        yield break;
+    }
+}

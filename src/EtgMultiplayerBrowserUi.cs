@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private NetworkAddressTextbox browserSearch;
+        private dfButton browserJoin, browserPrevious, browserNext, browserJoinable, browserCompatible, browserDistance;
+        private dfLabel browserDetails;
+        private dfTextureSprite[] browserIcons;
+        private dfTextureSprite browserSearchIcon, browserStateIcon;
+        private readonly List<SteamRoomListing> browserFiltered = new List<SteamRoomListing>();
+        private string browserSelectedId = "";
+        private int browserPage;
+        private const int BrowserRowsPerPage = 5;
+        private dfLabel[] browserColumnTitles;
+        private dfLabel[,] browserCells;
+        private dfLabel browserDetailTitle, browserPageLabel, browserEmptyLabel;
+        private dfTextureSprite browserSelection;
+        private dfTextureSprite[] browserRowLines;
+        // 设计 §5.2：房名搜索是本地 300 ms 防抖搜索；过滤/排序只在输入落定或目录结果变化时重算，
+        // 不在每帧重建整张表。
+        private string browserSearchTerm = "";
+        private string browserSearchApplied = "";
+        private float browserSearchDueAt = -1f;
+        private bool browserFilterDirty = true;
+        private uint browserFilterRevision = uint.MaxValue;
+
+        private void EnsureBrowserControls()
+        {
+            if (networkMenu == null || browserSearch != null) return;
+            browserSearch = networkMenu.AddControl<NetworkAddressTextbox>();
+            browserSearch.name = "EtgmBrowserSearch";
+            browserSearch.Font = networkMainMenu.NewGameButton.Font;
+            browserSearch.Atlas = networkAddressInput.Atlas;
+            browserSearch.BackgroundSprite = browserSearch.SelectionSprite = "input-fill";
+            browserSearch.TextScale = networkMainMenu.NewGameButton.TextScale * 0.65f;
+            browserSearch.TextColor = Color.white;
+            browserSearch.Color = new Color32(35, 35, 35, 255);
+            browserSearch.Padding = new RectOffset(40, 12, 6, 4);
+            browserSearch.Pivot = dfPivotPoint.TopLeft;
+            browserSearch.Size = new Vector2(networkMenu.Width, 34f);
+            browserSearch.MaxLength = 48;
+            browserSearch.Text = "";
+            browserSearch.SelectOnFocus = true;
+            browserSearch.CanFocus = browserSearch.IsInteractive = true;
+            browserSearch.IsVisible = false;
+            browserSearchIcon = networkMenu.AddControl<dfTextureSprite>();
+            browserSearchIcon.name = "EtgmBrowserSearchIcon";
+            browserSearchIcon.Texture = LobbySprite("browser_search", true);
+            browserSearchIcon.IsInteractive = false;
+            browserSearchIcon.Size = new Vector2(16f, 16f);
+            browserStateIcon = networkMenu.AddControl<dfTextureSprite>();
+            browserStateIcon.name = "EtgmBrowserStateIcon";
+            browserStateIcon.IsInteractive = false;
+            browserStateIcon.Size = new Vector2(24f, 24f);
+            browserJoinable = CreateNetworkMenuButton("EtgmBrowserJoinable", 0f, delegate
+            {
+                directoryOnlyJoinable = !directoryOnlyJoinable;
+                browserPage = 0;
+                browserFilterDirty = true;
+                RequestSteamDirectory(true);
+            });
+            browserCompatible = CreateNetworkMenuButton("EtgmBrowserCompatible", 0f, delegate
+            {
+                directoryOnlyCompatible = !directoryOnlyCompatible;
+                browserPage = 0;
+                browserFilterDirty = true;
+                RequestSteamDirectory(true);
+            });
+            browserDistance = CreateNetworkMenuButton("EtgmBrowserDistance", 0f, delegate
+            {
+                directoryNearby = !directoryNearby;
+                browserPage = 0;
+                browserFilterDirty = true;
+                RequestSteamDirectory(true);
+            });
+            browserPrevious = CreateNetworkMenuButton("EtgmBrowserPrevious", 0f,
+                delegate { if (browserPage > 0) browserPage--; });
+            browserNext = CreateNetworkMenuButton("EtgmBrowserNext", 0f,
+                delegate { if ((browserPage + 1) * BrowserRowsPerPage < browserFiltered.Count) browserPage++; });
+            browserJoin = CreateNetworkMenuButton("EtgmBrowserJoin", 0f,
+                delegate
+                {
+                    SteamRoomListing selected = SelectedBrowserRoom();
+                    if (selected != null && selected.Joinable) JoinDirectoryRoom(selected.Id);
+                });
+            browserDetails = CreateNetworkMenuLabel("EtgmBrowserDetails", 352f, 40f);
+            browserDetails.ProcessMarkup = false;
+            browserIcons = new dfTextureSprite[networkSteamRoomRows.Length];
+            for (int i = 0; i < browserIcons.Length; i++)
+            {
+                browserIcons[i] = networkMenu.AddControl<dfTextureSprite>();
+                browserIcons[i].name = "EtgmBrowserRoomIcon" + i;
+                browserIcons[i].IsInteractive = false;
+                browserIcons[i].CanFocus = false;
+                browserIcons[i].Size = new Vector2(16f, 16f);
+                browserIcons[i].IsVisible = false;
+                networkSteamRoomRows[i].Padding = new RectOffset(30, 8, 0, 0);
+            }
+            browserColumnTitles = new dfLabel[5];
+            string[] headings = { "房间", "人数", "模式", "版本", "状态" };
+            for (int i = 0; i < headings.Length; i++)
+            {
+                browserColumnTitles[i] = CreateNetworkMenuLabel("EtgmBrowserColumn" + i, 0, 24);
+                browserColumnTitles[i].Text = headings[i];
+            }
+            browserCells = new dfLabel[BrowserRowsPerPage, 6];
+            for (int row = 0; row < BrowserRowsPerPage; row++)
+                for (int col = 0; col < 6; col++)
+                    browserCells[row, col] = CreateNetworkMenuLabel("EtgmBrowserCell" + row + "_" + col, 0, 24);
+            browserDetailTitle = CreateNetworkMenuLabel("EtgmBrowserDetailTitle", 0, 32);
+            browserDetailTitle.Text = "房间详情";
+            browserPageLabel = CreateNetworkMenuLabel("EtgmBrowserPage", 0, 24);
+            browserEmptyLabel = CreateNetworkMenuLabel("EtgmBrowserEmpty", 0, 60);
+            browserEmptyLabel.TextAlignment = TextAlignment.Center;
+            browserSelection = LobbyImage(networkMenu, "EtgmDecorSelection", Texture2D.whiteTexture, LobbyGreen);
+            browserRowLines = new dfTextureSprite[BrowserRowsPerPage];
+            for (int i = 0; i < BrowserRowsPerPage; i++)
+                browserRowLines[i] = LobbyImage(networkMenu, "EtgmDecorRowLine" + i, Texture2D.whiteTexture,
+                    new Color32(58, 75, 63, 255));
+            SetBrowserControlsVisible(false);
+        }
+
+        private void SetBrowserControlsVisible(bool visible)
+        {
+            foreach (dfControl control in new dfControl[] { browserSearch, browserJoinable, browserCompatible,
+                browserDistance, browserPrevious, browserNext, browserJoin, browserDetails,
+                browserSearchIcon, browserStateIcon })
+                if (control != null) control.IsVisible = visible;
+            if (browserColumnTitles != null)
+                foreach (dfLabel label in browserColumnTitles) label.IsVisible = visible;
+            if (browserCells != null)
+                foreach (dfLabel label in browserCells) label.IsVisible = visible;
+            foreach (dfControl c in new dfControl[] { browserDetailTitle, browserPageLabel, browserEmptyLabel, browserSelection })
+                if (c != null) c.IsVisible = visible;
+            if (browserRowLines != null)
+                foreach (dfTextureSprite line in browserRowLines) line.IsVisible = visible;
+            if (!visible && browserIcons != null)
+                foreach (dfTextureSprite icon in browserIcons) icon.IsVisible = false;
+        }
+
+        private SteamRoomListing SelectedBrowserRoom()
+        {
+            foreach (SteamRoomListing room in browserFiltered)
+                if (room.Id == browserSelectedId) return room;
+            return null;
+        }
+
+        private void LayoutBrowser()
+        {
+            if (networkMenuView != NetworkMenuView.SteamBrowser || browserSearch == null) return;
+            Vector2 screen = networkMenu.GUIManager == null
+                ? new Vector2(PanelDesignWidth, PanelDesignHeight) : networkMenu.GUIManager.GetScreenSize();
+            float s = PanelLayoutScale(screen);
+            float width = screen.x / s, height = screen.y / s, listWidth = width - 406;
+            LobbyPlace(networkSteamStatus, 36, 220, width - 72, 28, s);
+            LobbyLabelStyle(networkSteamStatus, 14);
+            networkSteamStatus.Color = LobbyMuted;
+            LobbyPlace(browserSearch, 36, 168, width - 830, 44, s);
+            browserSearch.TextScale = 18f / Mathf.Max(1, browserSearch.Font.FontSize);
+            LobbyPlace(browserSearchIcon, 48, 178, 24, 24, s);
+            LobbyPlace(browserJoinable, width - 770, 168, 158, 44, s);
+            LobbyPlace(browserCompatible, width - 602, 168, 166, 44, s);
+            LobbyPlace(browserDistance, width - 422, 168, 218, 44, s);
+            LobbyPlace(networkSteamBrowseButton, width - 188, 168, 152, 44, s);
+            float[] fractions = { 0.05f, 0.48f, 0.60f, 0.73f, 0.86f };
+            for (int col = 0; col < 5; col++)
+            {
+                LobbyPlace(browserColumnTitles[col], 36 + listWidth * fractions[col], 256,
+                    col == 0 ? listWidth * 0.4f : listWidth * 0.13f, 26, s);
+                LobbyLabelStyle(browserColumnTitles[col], 14);
+                browserColumnTitles[col].Color = LobbyMuted;
+            }
+            for (int i = 0; i < networkSteamRoomRows.Length; i++)
+            {
+                float y = 290 + 64 * i;
+                LobbyPlace(networkSteamRoomRows[i], 36, y, listWidth, 62, s);
+                LobbyPlace(browserRowLines[i], 36, y + 63, listWidth, 1, s);
+                LobbyPlace(browserIcons[i], 46, y + 20, 20, 20, s);
+                for (int col = 0; col < 6; col++)
+                {
+                    float x = 36 + listWidth * fractions[col < 2 ? 0 : col - 1];
+                    LobbyPlace(browserCells[i, col], x, y + (col == 0 ? 6 : col == 1 ? 34 : 20),
+                        col < 2 ? listWidth * 0.41f : listWidth * 0.13f - 4, col == 1 ? 22 : 28, s);
+                    LobbyLabelStyle(browserCells[i, col], col == 0 ? 20 : col == 1 ? 13 : 16);
+                }
+            }
+            LobbyPlace(browserStateIcon, 36 + listWidth / 2 - 48, 358, 96, 96, s);
+            LobbyPlace(browserEmptyLabel, 76, 470, listWidth - 80, 66, s);
+            LobbyLabelStyle(browserEmptyLabel, 20);
+            LobbyPlace(menuDivider, width - 350, 252, 1, height - 338, s);
+            LobbyPlace(browserDetailTitle, width - 324, 268, 288, 32, s);
+            LobbyLabelStyle(browserDetailTitle, 22);
+            LobbyPlace(menuGate, width - 244, 310, 128, 128, s);
+            LobbyPlace(browserDetails, width - 324, 456, 288, height - 550, s);
+            LobbyLabelStyle(browserDetails, 18);
+            browserDetails.WordWrap = true;
+            LobbyPlace(browserPageLabel, 36, height - 106, 520, 22, s);
+            LobbyLabelStyle(browserPageLabel, 13);
+            LobbyPlace(browserPrevious, width - 470, height - 112, 48, 26, s);
+            LobbyPlace(browserNext, width - 414, height - 112, 48, 26, s);
+            LobbyPlace(browserJoin, width - 324, height - 66, 288, 48, s);
+            LobbyPlace(networkSteamCreateButton, width - 366, 22, 220, 44, s);
+        }
+
+        private bool BrowserFilterDue()
+        {
+            if (browserFilterDirty || browserFilterRevision != directoryRevision) return true;
+            return browserSearchApplied != browserSearchTerm
+                && browserSearchDueAt >= 0f && Time.unscaledTime >= browserSearchDueAt;
+        }
+
+        // 设计 §5.2：搜索是本地 300 ms 防抖搜索，过滤/排序结果只在输入落定或目录结果更新后重算。
+        private void RefreshBrowserFilter()
+        {
+            string term = SteamRoomText.Clean(browserSearch == null ? "" : browserSearch.Text, 48);
+            if (term != browserSearchTerm)
+            {
+                browserSearchTerm = term;
+                browserSearchDueAt = Time.unscaledTime + 0.3f;
+            }
+            if (!BrowserFilterDue()) return;
+            browserFiltered.Clear();
+            foreach (SteamRoomListing room in directoryRooms)
+                if ((term.Length == 0 || room.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
+                    && (!directoryOnlyJoinable || room.Joinable)
+                    && (!directoryOnlyCompatible || room.Compatible))
+                    browserFiltered.Add(room);
+            browserSearchApplied = term;
+            browserSearchDueAt = -1f;
+            browserFilterDirty = false;
+            browserFilterRevision = directoryRevision;
+            browserPage = Mathf.Clamp(browserPage, 0,
+                Math.Max(0, (browserFiltered.Count - 1) / BrowserRowsPerPage));
+        }
+
+        private static string BrowserModeText(SteamRoomListing room)
+        {
+            if (room == null || string.IsNullOrEmpty(room.Mode)) return "";
+            return room.Mode == "standard"
+                ? MenuText("STD", "标准")
+                : SteamRoster.FitDisplayWidth(room.Mode, 8);
+        }
+
+        private string BrowserRefreshNote()
+        {
+            if (directoryCompletedAt < 0f || directoryCompletedClock.Length == 0) return "";
+            return MenuText("  refreshed ", "  上次刷新 ") + directoryCompletedClock
+                + (directoryStale ? MenuText(" (may be out of date)", "（可能已过期）") : "");
+        }
+
+        private void UpdateBrowser()
+        {
+            if (browserSearch == null) return;
+            LayoutBrowser();
+            RefreshBrowserFilter();
+            browserJoinable.Text = "仅可加入";
+            browserCompatible.Text = "仅兼容版本";
+            browserDistance.Text = directoryNearby ? "范围：附近" : "范围：全球";
+            networkSteamPublicButton.Text = "公开房间";
+            networkSteamFriendsButton.Text = "好友房间";
+            browserSelection.IsVisible = false;
+            for (int i = 0; i < networkSteamRoomRows.Length; i++)
+            {
+                int index = browserPage * BrowserRowsPerPage + i;
+                dfButton row = networkSteamRoomRows[i];
+                bool visible = i < BrowserRowsPerPage && index < browserFiltered.Count;
+                row.IsVisible = visible;
+                browserIcons[i].IsVisible = visible;
+                browserRowLines[i].IsVisible = visible;
+                for (int col = 0; col < 6; col++) browserCells[i, col].IsVisible = visible;
+                if (!visible) continue;
+                SteamRoomListing room = browserFiltered[index];
+                row.IsEnabled = true; // Disabled rooms can still be inspected.
+                string mode = BrowserModeText(room);
+                row.Text = "";
+                row.NormalBackgroundColor = room.Id == browserSelectedId
+                    ? new Color32(48, 72, 54, 255) : new Color32(29, 42, 34, 255);
+                browserCells[i, 0].Text = FitLobbyLabel(browserCells[i, 0], room.Name);
+                browserCells[i, 1].Text = FitLobbyLabel(browserCells[i, 1], "房主 · " + room.Host);
+                browserCells[i, 1].Color = LobbyMuted;
+                browserCells[i, 2].Text = room.Members + " / " + room.Capacity;
+                browserCells[i, 3].Text = mode;
+                browserCells[i, 4].Text = room.Compatible ? "一致" : "不兼容";
+                browserCells[i, 5].Text = room.Joinable ? "等待中" : room.Members >= room.Capacity ? "已满员" : "不可加入";
+                browserCells[i, 4].Color = room.Compatible ? LobbyGreen : LobbyCoral;
+                browserCells[i, 5].Color = room.Joinable ? LobbyGreen : LobbyMuted;
+                if (room.Id == browserSelectedId)
+                {
+                    browserSelection.IsVisible = true;
+                    browserSelection.RelativePosition = row.RelativePosition;
+                    browserSelection.Size = new Vector2(3 * PanelLayoutScale(networkMenu.Size), row.Height);
+                }
+                Texture2D icon = LobbySprite(room.Joinable
+                    ? directoryFriends ? "browser_friends" : "browser_public"
+                    : room.Compatible ? "browser_full" : "browser_version", true);
+                browserIcons[i].Texture = icon != null ? icon : Texture2D.whiteTexture;
+                browserIcons[i].Color = icon != null ? Color.white
+                    : new Color(78f / 255f, 92f / 255f, 86f / 255f, 1f);
+            }
+            SteamRoomListing selected = SelectedBrowserRoom();
+            int busyFrame = directoryBusy ? (((int)(Time.unscaledTime * 8f)) & 3) : 0;
+            Texture2D state = LobbySprite(selected != null
+                ? (selected.Joinable ? "browser_join" : "browser_full")
+                : directoryBusy ? "browser_busy_" + busyFrame
+                : !string.IsNullOrEmpty(directoryError) ? "browser_stamp_error" : "browser_stamp_empty", true);
+            browserStateIcon.Texture = state != null ? state : Texture2D.whiteTexture;
+            browserStateIcon.Color = state != null ? Color.white : new Color(0.6f, 0.7f, 0.65f, 1f);
+            browserStateIcon.IsVisible = browserFiltered.Count == 0;
+            browserEmptyLabel.IsVisible = browserFiltered.Count == 0;
+            browserEmptyLabel.Text = directoryBusy ? "正在查询房间..."
+                : !string.IsNullOrEmpty(directoryError) ? "房间查询失败" : "暂无符合条件的房间";
+            browserDetails.Text = selected == null ? "未选择房间"
+                : FitLobbyLabel(browserDetails, selected.Name) + "\n\n"
+                    + "房主  " + SteamRoster.FitDisplayWidth(selected.Host, 18) + "\n"
+                    + "人数  " + selected.Members + " / " + selected.Capacity + "\n"
+                    + "模式  " + BrowserModeText(selected) + "\n"
+                    + "协议  p" + selected.Proto + " / p" + WireProtocol.Revision;
+            bool validating = directoryJoinTarget.Length > 0;
+            browserJoin.IsEnabled = selected != null && selected.Joinable && !directoryBusy && !validating;
+            browserJoin.Text = validating ? "验证房间..." : MenuText("JOIN SELECTED", "加入房间");
+            browserPrevious.Text = "<";
+            browserNext.Text = ">";
+            browserPrevious.IsEnabled = browserPage > 0;
+            browserNext.IsEnabled = (browserPage + 1) * BrowserRowsPerPage < browserFiltered.Count;
+            browserPageLabel.Text = browserFiltered.Count == 0 ? "0 / 0"
+                : (browserPage * BrowserRowsPerPage + 1) + " - "
+                    + Math.Min((browserPage + 1) * BrowserRowsPerPage, browserFiltered.Count)
+                    + " / " + browserFiltered.Count;
+            string note = BrowserRefreshNote();
+            networkSteamStatus.Text = (directoryBusy ? MenuText("SEARCHING ROOMS...", "正在查询房间…")
+                : !string.IsNullOrEmpty(directoryError) ? directoryError
+                : browserFiltered.Count == 0 ? MenuText("NO ROOMS MATCH.", "没有符合条件的房间。")
+                : browserFiltered.Count + MenuText(" RESULTS IN THIS SEARCH", " 条本次查询结果")) + note;
+            LobbyButtonIcon(browserJoinable, directoryOnlyJoinable ? "browser_check_on" : "browser_check_off", true, false);
+            LobbyButtonIcon(browserCompatible, directoryOnlyCompatible ? "browser_check_on" : "browser_check_off", true, false);
+            LobbyButtonIcon(networkSteamBrowseButton, "browser_refresh", true, false);
+            LobbyButtonIcon(browserJoin, "browser_join", true, false);
+            LobbyButtonIcon(networkSteamCreateButton, "browser_create", true, false);
+            LobbyButtonIcon(menuRoomIdButton, "browser_join", true, false);
+            LobbyQuietButton(browserJoinable);
+            LobbyQuietButton(browserCompatible);
+            LobbyQuietButton(networkSteamBrowseButton);
+        }
+
+        private void SelectBrowserRow(int visibleIndex)
+        {
+            int index = browserPage * BrowserRowsPerPage + visibleIndex;
+            if (index >= 0 && index < browserFiltered.Count) browserSelectedId = browserFiltered[index].Id;
+        }
+
+        private void ClearBrowserPresentation()
+        {
+            browserColumnTitles = null;
+            browserCells = null;
+            browserDetailTitle = browserPageLabel = browserEmptyLabel = null;
+            browserSelection = null;
+            browserRowLines = null;
+        }
+    }
+}

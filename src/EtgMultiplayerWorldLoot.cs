@@ -1,0 +1,1062 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private readonly HashSet<RoomHandler> bossRewardRooms = new HashSet<RoomHandler>();
+        private readonly HashSet<int> convertedBossPedestals = new HashSet<int>();
+        private readonly Dictionary<string, Dictionary<int, int>> personalRewardRolls = new Dictionary<string, Dictionary<int, int>>();
+        private long personalBossLootCreated;
+        private long personalWorldLootCreated;
+
+        // P2-5 (H4): a world-loot authoring template, kept so a participant that registers
+        // AFTER the loot was authored still gets its own personal copy.  Before this only the
+        // slots known at authoring time got a copy, so a late joiner's native drop was private
+        // but had no netPickupsById entry - invisible to and unshareable by the team.
+        private sealed class PersonalLootTemplate
+        {
+            public PickupState state;
+            public PickupObject original;   // slot 0's live host pickup (never a late-join case)
+            public string token;
+            public Vector2 position;
+            public bool bossReward;
+            public int floor;
+            public RewardPedestal pedestal;
+            public byte pedestalVariant;
+            public float pedestalPlacementRetryAt;
+            public readonly HashSet<int> materializedSlots = new HashSet<int>();
+        }
+
+        private readonly List<PersonalLootTemplate> personalLootTemplates = new List<PersonalLootTemplate>();
+        private const int PersonalLootTemplateCapacity = 256;
+        private long personalLootBackfilled;
+        private long personalLootTemplateDrops;
+
+        // Per-player independent reward rolls.  Deterministic per (session,
+        // reward token, slot) so a re-publish or recovery replay never re-rolls;
+        // only the host ever calls this because clients receive their own
+        // owner-scoped definition through the existing pickup protocol.
+        private PickupState RollPersonalRewardState(PickupState original, int slot, string token)
+        {
+            if (original == null || slot <= 0 || slot > MaxPeers) return original;
+            // World consumables (hearts, keys, ammo, currency) are exact-copy
+            // shares; only equipment kinds get an independent per-player draw.
+            if (original.kind == 4) return original;
+            // 老板房的 **Master Round**（`Dungeon.BossMasteryTokenItemId`）不走个人重掷：
+            // 原生 `RoomHandler.HandleBossClearReward`（`decompiled/Dungeonator/RoomHandler.cs:1431-1436`）
+            // **只生成一个**共享基座、把 Master Round 作为其内容，而无伤判定是**房间级共享**的
+            // `PlayerHasTakenDamageInThisRoom`（同文件 :1376）。按 `D23`/`D5`，条件满足时**每人各自结算
+            // 自己那份** Master Round；若把它当作普通装备重掷，槽位 1..3 会拿到"同类别的另一个物品"，
+            // 等于把 Master Round 悄悄判给主机。
+            if (GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && original.pickupId == GameManager.Instance.Dungeon.BossMasteryTokenItemId) return original;
+            Dictionary<int, int> rolled;
+            if (!personalRewardRolls.TryGetValue(token, out rolled))
+            {
+                rolled = new Dictionary<int, int>();
+                personalRewardRolls[token] = rolled;
+            }
+            int pickupId;
+            if (!rolled.TryGetValue(slot, out pickupId))
+            {
+                pickupId = RollRewardPickupId(original, slot, token, rolled);
+                rolled[slot] = pickupId;
+            }
+            if (pickupId == original.pickupId) return original;
+            PickupObject template = PickupObjectDatabase.GetById(pickupId);
+            if (template == null || EquipmentKind(template) != original.kind) return original;
+            try
+            {
+                PickupState fresh = CapturePickupState(template);
+                return fresh != null ? fresh : original;
+            }
+            catch (Exception e)
+            {
+                LogBoth("Personal reward roll fell back to the original: " + e.Message);
+                return original;
+            }
+        }
+
+        // Test entry: returns the rolled pickup id for a reward token without
+        // exposing the private state type; replaying must return the same id.
+        public int RollPersonalRewardIdForTest(int templateId, byte kind, int slot, string token)
+        {
+            PickupState original = new PickupState { pickupId = templateId, kind = kind };
+            return RollPersonalRewardState(original, slot, token).pickupId;
+        }
+
+        private static bool RolledForAnySlot(Dictionary<int, int> rolled, int pickupId)
+        {
+            foreach (int value in rolled.Values)
+                if (value == pickupId) return true;
+            return false;
+        }
+
+        private int RollRewardPickupId(PickupState original, int slot, string token, Dictionary<int, int> rolled)
+        {
+            PickupObject source = PickupObjectDatabase.GetById(original.pickupId);
+            if (source == null || !PickupObjectDatabase.HasInstance) return original.pickupId;
+            PickupObject.ItemQuality baseQuality = source.quality;
+            int qualityValue = Mathf.Clamp((int)baseQuality, (int)PickupObject.ItemQuality.COMMON,
+                (int)PickupObject.ItemQuality.S);
+            unchecked
+            {
+                uint seed = sessionEpoch * 31u + (uint)slot * 7919u + (uint)Math.Abs(token.GetHashCode());
+                System.Random random = new System.Random((int)(seed & 0x7fffffff));
+                // Independent quality draw around the source tier: mostly the
+                // same tier, sometimes one step down or up.
+                double qualityRoll = random.NextDouble();
+                if (qualityRoll < 0.25f && qualityValue > (int)PickupObject.ItemQuality.COMMON) qualityValue--;
+                else if (qualityRoll >= 0.85f && qualityValue < (int)PickupObject.ItemQuality.S) qualityValue++;
+                List<int> pool = new List<int>();
+                List<int> freshPool = new List<int>();
+                foreach (PickupObject candidate in PickupObjectDatabase.Instance.Objects)
+                {
+                    if (candidate == null || candidate.PickupObjectId < 0
+                        || candidate.PickupObjectId > ushort.MaxValue) continue;
+                    if (EquipmentKind(candidate) != original.kind) continue;
+                    if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
+                        || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
+                    EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();
+                    if (trackable != null && !trackable.PrerequisitesMet()) continue;
+                    if ((int)candidate.quality != qualityValue) continue;
+                    pool.Add(candidate.PickupObjectId);
+                    if (!RolledForAnySlot(rolled, candidate.PickupObjectId)) freshPool.Add(candidate.PickupObjectId);
+                }
+                // Moderate dedup: prefer an item no other slot received this
+                // round, but allow repeats when the tier pool is exhausted.
+                List<int> selection = freshPool.Count > 0 ? freshPool : pool;
+                if (selection.Count == 0) return original.pickupId;
+                return selection[random.Next(selection.Count)];
+            }
+        }
+
+        // 安装期自证：每步一行，写文件而不是日志（安装期 LogBoth 不安全）。第一次调用时截断。
+        private static int worldLootInstallLines;
+        private static string WorldLootInstallFile()
+        {
+            try
+            {
+                return System.IO.Path.Combine(System.IO.Path.GetDirectoryName(
+                    UnityEngine.Application.dataPath), "etgm-worldloot-install.tsv");
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static void InstallTrace(string line)
+        {
+            string file = WorldLootInstallFile();
+            if (file == null || worldLootInstallLines > 200) return;
+            worldLootInstallLines++;
+            try { System.IO.File.AppendAllText(file, line + System.Environment.NewLine); }
+            catch (Exception) { }
+        }
+
+        // 每个钩子单独包：装不上就记下来继续装后面的，不让整块安装静默中断（"金币钩子一个都没命中"
+        // 这种症状正是整块中断的形状）。目标与钩子都在 try 内按名字解析——参数求值发生在 try 之外时，
+        // 解析失败会连一行 ERR 都留不下（v1 实测就是这样）。
+        private static void InstallPatch(Harmony harmony, string what, MethodInfo target,
+            string prefixName, string postfixName)
+        {
+            try
+            {
+                if (target == null)
+                {
+                    InstallTrace("ERR " + what + ": target method not found");
+                    return;
+                }
+                const BindingFlags any = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                HarmonyMethod prefix = null, postfix = null;
+                if (prefixName != null)
+                {
+                    MethodInfo m = typeof(EtgMultiplayerPlugin).GetMethod(prefixName, any);
+                    if (m == null) { InstallTrace("ERR " + what + ": prefix " + prefixName + " missing"); return; }
+                    prefix = new HarmonyMethod(m);
+                }
+                if (postfixName != null)
+                {
+                    MethodInfo m = typeof(EtgMultiplayerPlugin).GetMethod(postfixName, any);
+                    if (m == null) { InstallTrace("ERR " + what + ": postfix " + postfixName + " missing"); return; }
+                    postfix = new HarmonyMethod(m);
+                }
+                harmony.Patch(target, prefix: prefix, postfix: postfix);
+                InstallTrace("OK " + what);
+            }
+            catch (Exception e)
+            {
+                InstallTrace("ERR " + what + ": " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        private static void InstallPatch(Harmony harmony, string what, Type owner, string targetName,
+            string prefixName, string postfixName)
+        {
+            MethodInfo target = null;
+            try
+            {
+                target = owner != null && targetName != null ? AccessTools.Method(owner, targetName) : null;
+            }
+            catch (Exception e) { InstallTrace("ERR " + what + ": target resolve " + e.GetType().Name); return; }
+            InstallPatch(harmony, what, target, prefixName, postfixName);
+        }
+
+        private void InstallWorldLootHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            worldLootInstallLines = -1;
+            InstallTrace("---- install begin pid=" + System.Diagnostics.Process.GetCurrentProcess().Id);
+            InstallPatch(harmony, "SpawnItem", typeof(LootEngine), "SpawnItem",
+                null, "WorldLootSpawnPostfix");
+            // Enemy shell drops do NOT go through SpawnItem: they come from
+            // LootEngine.SpawnCurrency, whose coins are built by
+            // SpawnManager.SpawnDebris and returned as void.  Snapshot-diffing
+            // the live pickup set around the call cannot work here because the
+            // 3-argument SpawnCurrency overload calls the 7-argument one, so
+            // the inner call clears the outer snapshot and the outer postfix
+            // then mistakes every nearby pickup for a fresh drop.  Instead the
+            // SpawnCurrency entry points only raise a depth flag, and the
+            // SpawnDebris postfix reports the exact objects they created.
+            int currencyHooks = 0;
+            foreach (MethodInfo method in typeof(LootEngine).GetMethods(
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance))
+            {
+                if (method.Name != "SpawnCurrency" && method.Name != "SpawnCurrencyManual") continue;
+                ParameterInfo[] parameters = method.GetParameters();
+                if (parameters.Length == 0 || parameters[0].ParameterType != typeof(Vector2)) continue;
+                InstallPatch(harmony, "SpawnCurrency/" + parameters.Length + "/" + currencyHooks,
+                    method, "CurrencySpawnPrefix", "CurrencySpawnPostfix");
+                currencyHooks++;
+            }
+            MethodInfo spawnDebris = AccessTools.Method(typeof(SpawnManager), "SpawnDebris",
+                new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) });
+            InstallPatch(harmony, "SpawnDebris", spawnDebris,
+                null, "CurrencyDebrisPostfix");
+            // C1: ordinary enemy death rewards build their coins directly in
+            // AIActor.HandleLootPinata -> SpawnManager.SpawnDebris without ever
+            // entering LootEngine.SpawnCurrency, so the depth flag above missed
+            // the most common source.  The source context (a re-entrant depth)
+            // also covers boss coins and any other direct SpawnDebris path.
+            // R10.3 (13.5 带掉落行, 真反例): 一次击杀掉出来的三枚币在权威端场上，而产品的金币钩子**一个都没
+            // 命中**（`coins=` 计数为 0），三个接收端一件都看不到——说明这些币的生成路径既不是
+            // `SpawnCurrency`/`HandleLootPinata`，也不经过 `SpawnManager.SpawnDebris`（Boss / 终点死亡
+            // 控制器可以自己实例化）。观察点因此前移到"币真的出现在世界里"的那一刻：`CurrencyPickup.Start`。
+            // `ObserveWorldCoin` 自带按 instance id / 已宣告 token 的去重与端侧分流（权威端登记、
+            // 客户端宣告），所以多一条观察入口不会重复入账。
+            // 池化/复用的币不会重跑 `Start`（本轮实测：三枚活的、已落地的币 `Start` 钩子一次都没触发，
+            // 而它们确实在世界上）。所以观察入口挂在**每一次入世**都会发生的地方：
+            //   * `DebrisObject.Trigger`：任何一次"把东西扔进世界"都会调用它（含池化对象复用）；
+            //   * `CurrencyPickup.OnEnable`：对象被激活时（池化取出的另一条路径）。
+            // `ObserveWorldCoin` 按 instance id 去重，多入口不会重复入账。
+            int debrisTriggerHooks = 0;
+            foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(DebrisObject)))
+            {
+                if (method.Name != "Trigger") continue;
+                InstallPatch(harmony, "DebrisObject.Trigger/" + method.GetParameters().Length,
+                    method, null, "DebrisTriggerPostfix");
+                debrisTriggerHooks++;
+            }
+            // 本版没有 `CurrencyPickup.OnEnable`（AccessTools 会报一次"未找到"），所以激活入口不挂；
+            // 入世入口是 `CurrencyPickup.Start`（新对象）与 `DebrisObject.Trigger`（每次扔进世界）。
+            LogBoth("Coin entry hooks: debrisTrigger=" + debrisTriggerHooks);
+            MethodInfo coinStart = AccessTools.Method(typeof(CurrencyPickup), "Start");
+            if (coinStart != null)
+            {
+                InstallPatch(harmony, "CurrencyPickup.Start", coinStart,
+                    null, "CoinStartPostfix");
+            }
+            else LogBoth("WorldLoot: CurrencyPickup.Start not found; coins outside the debris path stay unobserved");
+            MethodInfo pinata = AccessTools.Method(typeof(AIActor), "HandleLootPinata");
+            if (pinata != null)
+            {
+                harmony.Patch(pinata,
+                    prefix: new HarmonyMethod(hooks.GetMethod("DeathRewardPrefix")),
+                    transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("DeathRewardFinalizer")));
+            }
+            harmony.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
+                transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")));
+            // C2: networked team coins never take the native credit path; the
+            // touch becomes a claim and the grant credits every wallet.
+            MethodInfo currencyPickup = AccessTools.Method(typeof(CurrencyPickup), "Pickup");
+            if (currencyPickup != null)
+                InstallPatch(harmony, "CurrencyPickup.Pickup(prefix+postfix)", currencyPickup,
+                    "CurrencyPickupPrefix", "CurrencyPickupPostfix");
+            InstallTrace("---- install end lines=" + worldLootInstallLines);
+            LogBoth("Currency drop hooks applied: " + currencyHooks + " LootEngine entry points, debris="
+                + (spawnDebris != null) + ", pinata=" + (pinata != null) + ", pickupPrefix="
+                + (currencyPickup != null) + ".");
+            harmony.Patch(AccessTools.Method(typeof(RoomHandler), "HandleBossClearReward"),
+                prefix: new HarmonyMethod(hooks.GetMethod("BossRewardPrefix")),
+                transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")));
+            harmony.Patch(typeof(RoomHandler).GetMethod("HandleRoomClearReward"),
+                prefix: new HarmonyMethod(hooks.GetMethod("ClientWorldRewardGuard")));
+            harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),
+                postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
+            InstallPedestalHooks(harmony);
+            harmony.Patch(typeof(RewardPedestal).GetMethod("MaybeBecomeMimic"),
+                prefix: new HarmonyMethod(hooks.GetMethod("ConvertedPedestalMimicGuard")));
+            // P4-4（D34）：Mimic 判定改用四人 Curse 的**均值**（主机权威，客户端照旧只做视觉重放）。
+            // 原版 `SharedDungeonSettings.RandomShouldBecomeMimic`/`RandomShouldBecomePedestalMimic`
+            // 读的是 `PlayerStats.GetTotalCurse()`，在本 mod 拓扑下就是**主机自己**的 Curse；前缀用
+            // 四人均值重掷，前提不满足/overrideChance 分支/非主机时原样交回原版。
+            MethodInfo chestMimic = AccessTools.Method(typeof(SharedDungeonSettings), "RandomShouldBecomeMimic");
+            if (chestMimic != null)
+                harmony.Patch(chestMimic,
+                    prefix: new HarmonyMethod(hooks.GetMethod("MimicChanceAverageCursePrefix")));
+            MethodInfo pedestalMimic = AccessTools.Method(typeof(SharedDungeonSettings), "RandomShouldBecomePedestalMimic");
+            if (pedestalMimic != null)
+                harmony.Patch(pedestalMimic,
+                    prefix: new HarmonyMethod(hooks.GetMethod("PedestalMimicChanceAverageCursePrefix")));
+            // These native callers set consumed flags or Destroy after Pickup.
+            // Arbitration must therefore happen before entering the caller.
+            harmony.Patch(AccessTools.Method(typeof(HealthPickup), "PrePickupLogic"),
+                prefix: new HarmonyMethod(hooks.GetMethod("WorldConsumableCollisionPrefix")));
+            foreach (Type type in new Type[] { typeof(KeyBulletPickup), typeof(CurrencyPickup) })
+                harmony.Patch(AccessTools.Method(type, "OnPreCollision"),
+                    prefix: new HarmonyMethod(hooks.GetMethod("WorldConsumableCollisionPrefix")));
+            harmony.Patch(typeof(HealthPickup).GetMethod("Interact"),
+                prefix: new HarmonyMethod(hooks.GetMethod("WorldHeartStoragePrefix")));
+        }
+
+        public static bool ClientWorldRewardGuard()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        public static bool BossRewardPrefix(RoomHandler __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return false;
+            plugin.bossRewardRooms.Add(__instance);
+            return true;
+        }
+
+        public static PlayerController CoopBossRewardPlayer(GameManager manager, AIActor actor)
+        {
+            if (actor == null || actor.healthHaver == null || !actor.healthHaver.IsBoss)
+                return manager.BestActivePlayer;
+            return CoopBossRoomRewardPlayer(manager, actor.GetAbsoluteParentRoom());
+        }
+
+        public static PlayerController CoopBossRoomRewardPlayer(GameManager manager, RoomHandler room)
+        {
+            PlayerController native = manager.BestActivePlayer;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (native != null || manager != GameManager.Instance || plugin == null
+                || !plugin.CoopBossHasLivingSurvivor(room)) return native;
+            // Reward metadata still belongs to the host's native run. This does not revive it.
+            return manager.PrimaryPlayer;
+        }
+
+        public static IEnumerable<CodeInstruction> CoopBossRewardPlayerTranspiler(
+            IEnumerable<CodeInstruction> original, MethodBase __originalMethod)
+        {
+            bool actor = __originalMethod.DeclaringType == typeof(AIActor);
+            int expected = actor && __originalMethod.Name == "HandleLootPinata" ? 3
+                : actor && __originalMethod.Name == "HandleRewards" ? 1
+                : __originalMethod.DeclaringType == typeof(RoomHandler) && __originalMethod.Name == "HandleBossClearReward" ? 1 : 0;
+            if (expected == 0) throw new InvalidOperationException("Unsupported cooperative boss reward caller");
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(GameManager), "BestActivePlayer");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin),
+                actor ? "CoopBossRewardPlayer" : "CoopBossRoomRewardPlayer");
+            List<CodeInstruction> result = new List<CodeInstruction>();
+            int changed = 0;
+            foreach (CodeInstruction instruction in original)
+            {
+                CodeInstruction copy = new CodeInstruction(instruction);
+                if (copy.Calls(getter))
+                {
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(copy.labels);
+                    copy.labels.Clear();
+                    for (int b = copy.blocks.Count - 1; b >= 0; b--)
+                        if (copy.blocks[b].blockType != ExceptionBlockType.EndExceptionBlock)
+                        {
+                            load.blocks.Insert(0, copy.blocks[b]);
+                            copy.blocks.RemoveAt(b);
+                        }
+                    result.Add(load);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    changed++;
+                }
+                result.Add(copy);
+            }
+            if (changed != expected) throw new InvalidOperationException("Cooperative boss reward player call sites changed");
+            return result;
+        }
+
+        // Non-zero while a LootEngine currency spawner is running.  Counted
+        // rather than flagged because the 3-argument SpawnCurrency overload
+        // nests the 7-argument one.
+        private static int currencySpawnDepth;
+        // 金币来源归因（R10.3 带掉落行）：带深度的（死亡奖励 / SpawnCurrency 系列）与**深度之外**
+        // 被观察到的各多少。后者正是"控制器自己造币"那类路径，出问题时靠这两个数定位。
+        private long coinsObservedInDepth, coinsObservedOutsideDepth;
+        // 币"入世"入口的归因：Start / Trigger 各命中多少；`coinEntryErrors` 是兜底捕到的异常数。
+        public long coinEntriesByStart, coinEntriesByTrigger;
+        public long coinEntryErrors;
+
+        // 关卡装载期间不做任何入世观察（与 `ObserveWorldCoin` 内的守卫同一意图，但在更外层，
+        // 避免走到发包路径）。
+        public bool IsLoadingLevelForCoins()
+        {
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                return gm == null || gm.IsFoyer || gm.IsLoadingLevel;
+            }
+            catch (Exception) { return true; }
+        }
+
+        // C1: non-zero while AIActor.HandleLootPinata builds death-reward
+        // coins.  The finalizer rethrows the original exception, so the depth
+        // cannot swallow native failures and cannot leak on a throw.
+        private static int deathRewardDepth;
+
+        public static void DeathRewardPrefix()
+        {
+            deathRewardDepth++;
+        }
+
+        public static Exception DeathRewardFinalizer(Exception __exception)
+        {
+            if (deathRewardDepth > 0) deathRewardDepth--;
+            return __exception;
+        }
+
+        // 通用 loot 入口（`LootEngine.SpawnItem`）产出的币：这条路径不走 `SpawnCurrency`，
+        // 也不带死亡深度，装备过滤还会把 `CurrencyPickup` 当成 kind 4 的消耗品丢掉（
+        // docs/r3-closeout-2026-09-14.md 第 8 行）。所以在这里、在装备过滤之前把币交给
+        // `ObserveCurrencyNow`：权威端登记，客户端走宣告（本端自造的币由主机定价）。
+        // 接收端的复制品走 `SpawnManager.SpawnDebris`（`CreateCoinReplica`），不经过这里，
+        // 所以不会把自己的复制品再宣告一遍。
+        public static void WorldLootSpawnPostfix(DebrisObject __result)
+        {
+            try
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.sessionStarted || plugin.spawningSharedPickup) return;
+                if (__result == null) return;
+                PickupObject pickup = __result.GetComponent<PickupObject>();
+                if (pickup == null || !(pickup is CurrencyPickup)) return;
+                if (plugin.IsLoadingLevelForCoins()) return;
+                plugin.ObserveCurrencyNow(pickup);
+            }
+            catch (Exception e)
+            {
+                EtgMultiplayerPlugin plugin2 = Instance;
+                if (plugin2 != null && plugin2.coinEntryErrors < 4)
+                {
+                    plugin2.coinEntryErrors++;
+                    plugin2.LogBoth("spawn-item coin entry failed: " + e.Message);
+                }
+            }
+        }
+
+        // 币"入世"的统一点：来源只作为归因计数，去重与端侧分流都在 `ObserveWorldCoin` 里。
+        private static void NoteCoinEntry(CurrencyPickup coin, int source)
+        {
+            // 同 `CurrencyDebrisPostfix`：热路径补丁只记归因计数，观察整体兜底，绝不外抛。
+            try
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || coin == null) return;
+                if (source == 0) plugin.coinEntriesByStart++;
+                else plugin.coinEntriesByTrigger++;
+                if (!plugin.sessionStarted || plugin.spawningSharedPickup) return;
+                if (plugin.IsLoadingLevelForCoins()) return;
+                if (plugin.IsClient && currencySpawnDepth <= 0 && deathRewardDepth <= 0) return;
+                plugin.NoteCoinSource(currencySpawnDepth, deathRewardDepth);
+                plugin.ObserveWorldCoin(coin);
+            }
+            catch (Exception e)
+            {
+                EtgMultiplayerPlugin plugin2 = Instance;
+                if (plugin2 != null && plugin2.coinEntryErrors < 4)
+                {
+                    plugin2.coinEntryErrors++;
+                    plugin2.LogBoth("coin entry (" + source + ") failed: " + e.Message);
+                }
+            }
+        }
+
+        public static void DebrisTriggerPostfix(DebrisObject __instance)
+        {
+            if (__instance == null) return;
+            CurrencyPickup coin = __instance.GetComponent<CurrencyPickup>();
+            if (coin != null) NoteCoinEntry(coin, 2);
+        }
+
+        // 任何路径生成的币都会在 `CurrencyPickup.Start` 被看到（见安装处的注释）；局外货币
+        // 一样进世界共享路径，只有收入账本把它排除（`WorldCoin.isMeta`）。
+        public static void CoinStartPostfix(CurrencyPickup __instance)
+        {
+            if (__instance == null) return;
+            NoteCoinEntry(__instance, 0);
+        }
+
+        // 由 `CurrencyDebrisPostfix`/`CoinStartPostfix` 调用：把这一枚币的来源深度记成归因读数（不改变行为）。
+        public void NoteCoinSource(int spawnDepth, int rewardDepth)
+        {
+            if (spawnDepth > 0 || rewardDepth > 0) coinsObservedInDepth++;
+            else coinsObservedOutsideDepth++;
+        }
+
+        public static void CurrencySpawnPrefix()
+        {
+            currencySpawnDepth++;
+        }
+
+        public static void CurrencySpawnPostfix()
+        {
+            if (currencySpawnDepth > 0) currencySpawnDepth--;
+        }
+
+        // Every coin from SpawnCurrency/SpawnCurrencyManual and every ordinary
+        // enemy death reward (HandleLootPinata) is built here, and the coin
+        // prefab already carries its CurrencyPickup, so this is the exact set
+        // to share - no scene scan and no position heuristic.  Meta currency
+        // (Hegemony credits) is not run income and stays native.
+        public static void CurrencyDebrisPostfix(GameObject __result)
+        {
+            if (__result == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (!plugin.sessionStarted || plugin.spawningSharedPickup) return;
+            // R10.3（13.5 带掉落行）：这条 postfix 挂在原生热路径上，**每个**碎屑生成都会经过它，
+            // 包括关卡生成期的 `SurfaceDecorator.Decorate`。那段时间里 `LogBoth`/观察路径会踩到还没建好的
+            // 状态（本轮实测：在一次房间装饰里抛 NullReferenceException，异常传回原生生成代码，房间
+            // 生成被破坏，四端随后在早期阶段超时）。所以：装载期直接返回，观察整体兜底，绝不外抛。
+            if (plugin.IsLoadingLevelForCoins()) return;
+            CurrencyPickup coin = __result.GetComponent<CurrencyPickup>();
+            if (coin == null) return;
+            // 客户端维持原来那条门槛：客户端本地造出来的币走"宣告→采纳"，放开它会在早期把连接从 3 掉到 1。
+            // 权威端任何路径都观察——这正是本行要修的那个真反例（Boss 死亡控制器自造的币原先没人登记）。
+            if (plugin.IsClient && currencySpawnDepth <= 0 && deathRewardDepth <= 0) return;
+            try
+            {
+                plugin.NoteCoinSource(currencySpawnDepth, deathRewardDepth);
+                plugin.ObserveWorldCoin(coin);
+            }
+            catch (Exception e)
+            {
+                if (plugin.coinEntryErrors < 4)
+                {
+                    plugin.coinEntryErrors++;
+                    plugin.LogBoth("coin debris postfix failed: " + e.Message);
+                }
+            }
+        }
+
+        // ---- 权威端地面掉落对账（R10.3 / 计划 13.5「带掉落」行）-----------------
+        // 真反例（运行 `20260917-012212-537` 等）：一次击杀掉出来的地面掉落（金币 297，还有另一件 67）
+        // 只存在于权威端，三个接收端一件都没有——而它的铸造路径 **不在任何已知钩子里**：夹具在
+        // `SpawnManager.SpawnDebris` 上打的同一个补丁有时命中、有时完全不命中（Boss 死亡控制器可以直接
+        // 实例化自己的奖励）。与其继续追每一条原生铸币路径，正确做法是让"权威端必须共享场上的地面掉落"
+        // 成为一条**兜底义务**：每秒一次，凡是**可见、已落地**、而产品还没登记过的地面拾取物，一律按
+        // 既有入口登记（金币走 `ObserveWorldCoin`，装备/消耗品走 `ObserveLocalDrop`）。
+        // 所有入口都按 instance id 去重，所以这条路只是兜底，不会与已观察过的对象重复入账。
+        private float groundLootSweepTimer;
+        private long groundLootSweeps, groundLootSweepAdopted, groundLootSweepErrors;
+        // 诊断用（夹具设置路径）：把对账循环里**每一件的第一个失败条件**写文件。夹具与产品对同一批
+        // 地面拾取物的判定互相矛盾（夹具逐条通过、对账全跳过），所以需要逐条记录判定的分叉点。
+        // 只写文件、不打日志：热路径/加载期里 `LogBoth`→`ProfileLog` 会抛空引用（§11.57 第 1 节）。
+        public static string groundLootTracePath;
+        private static long groundLootTraceLines;
+        // 兜底落盘路径：夹具设的路径若没生效，这里照样能拿到证据（游戏根目录）。
+        private static string SweepTraceFile()
+        {
+            if (!string.IsNullOrEmpty(groundLootTracePath)) return groundLootTracePath;
+            try
+            {
+                return System.IO.Path.Combine(
+                    System.IO.Path.GetDirectoryName(UnityEngine.Application.dataPath), "etgm-sweep-trace.tsv");
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static void SweepTrace(string line)
+        {
+            string path = SweepTraceFile();
+            if (path == null || groundLootTraceLines >= 600) return;
+            if (groundLootTraceLines == 0)
+            {
+                // 通道自证：产品这一侧看到的落盘路径与夹具设的静态字段值（首行只写一次）。
+                try
+                {
+                    System.IO.File.AppendAllText(path, "channel path=" + path + " field="
+                        + (groundLootTracePath == null ? "null" : groundLootTracePath)
+                        + System.Environment.NewLine);
+                }
+                catch (Exception) { }
+            }
+            groundLootTraceLines++;
+            try { System.IO.File.AppendAllText(path, line + System.Environment.NewLine); }
+            catch (Exception) { }
+        }
+        // 这一轮对账到底迭代到了多少件（区分"扫不到对象"与"全被过滤"）。
+        private static long groundLootTracePickups;
+        // 实例字段（夹具用 FieldOr 读实例字段，静态字段读不到）。
+        private long metaCoinsAdopted;
+
+        private void TickGroundLootSweep()
+        {
+            if (!sessionStarted || spawningSharedPickup || IsClient) return;
+            // P2-5: fill in personal copies for participants that registered after the loot
+            // was authored.  Runs before the early timer return so it is not gated on the
+            // 1Hz sweep cadence.
+            BackfillPersonalLootForLateJoins();
+            if (groundLootSweepTimer > 0f)
+            {
+                groundLootSweepTimer -= Time.unscaledDeltaTime;
+                return;
+            }
+            groundLootSweepTimer = 1f;
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
+            groundLootSweeps++;
+            try
+            {
+                int swept = 0;
+                foreach (PickupObject pickup in UnityEngine.Object.FindObjectsOfType<PickupObject>())
+                {
+                    string verdict = null;
+                    groundLootTracePickups++;
+                    swept++;
+                    if (pickup == null || pickup.gameObject == null) continue;
+                    if (!pickup.gameObject.activeInHierarchy) verdict = "inactive";
+                    else if (pickup.sprite == null) verdict = "no-sprite";
+                    else if (!pickup.sprite.enabled) verdict = "sprite-off";
+                    DebrisObject debris = null;
+                    if (verdict == null)
+                    {
+                        debris = pickup.GetComponent<DebrisObject>();
+                        if (debris == null) verdict = "no-debris";
+                        else if (!debris.HasBeenTriggered) verdict = "not-triggered";
+                    }
+                    int instance = pickup.GetInstanceID();
+                    if (verdict == null
+                        && (coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
+                            || pendingLocalDrops.ContainsKey(instance) || ContainsAnnouncedCoin(instance)))
+                        verdict = "already-known";
+                    CurrencyPickup coin = pickup as CurrencyPickup;
+                    if (verdict == null && coin == null && EquipmentKind(pickup) == 0) verdict = "not-equipment";
+                    if (verdict == null)
+                    {
+                        if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
+                        if (coin != null) ObserveWorldCoin(coin);
+                        else ObserveLocalDrop(pickup, debris);
+                        groundLootSweepAdopted++;
+                        verdict = "adopted";
+                    }
+                    // 归因（只在夹具给了路径、且没超行数上限时写）：无论结果都记一条。
+                    SweepTrace("pickup id=" + pickup.PickupObjectId + " name=" + pickup.name
+                        + " coin=" + (coin != null ? 1 : 0) + " verdict=" + verdict
+                        + " active=" + (pickup.gameObject.activeInHierarchy ? 1 : 0)
+                        + " sprite=" + (pickup.sprite != null && pickup.sprite.enabled ? 1 : 0)
+                        + " debris=" + (debris != null ? (debris.HasBeenTriggered ? 2 : 1) : 0)
+                        + " pos=" + pickup.transform.position);
+                }
+                SweepTrace("sweep found=" + swept + " adopted=" + groundLootSweepAdopted
+                    + " sweeps=" + groundLootSweeps);
+            }
+            catch (Exception e)
+            {
+                if (groundLootSweepErrors < 2)
+                {
+                    groundLootSweepErrors++;
+                    LogBoth("ground loot sweep failed: " + e.Message);
+                }
+                SweepTrace("sweep threw: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        private bool IsPersonalBossDrop(PickupObject pickup, PickupState state)
+        {
+            return (state.flags & 1) == 0 && bossRewardRooms.Contains(pickup.transform.position.GetAbsoluteRoom());
+        }
+
+        private void RegisterPersonalWorldLoot(PickupObject original, PickupState state, bool bossReward)
+        {
+            if (original == null || netPickupsByObject.ContainsKey(original.GetInstanceID())) return;
+            Vector2 position = original.transform.position;
+            string token = (bossReward ? "boss:" : "world:") + (int)(position.x * 2f) + ":" + (int)(position.y * 2f)
+                + ":" + state.kind + ":" + state.pickupId;
+            if (state.kind == 4)
+                LogBoth("Personal world loot id=" + state.pickupId + " value=" + state.ammo + " at " + position
+                    + " authored for slots: " + ParticipantSlots());
+            // P2-5: remember the template so a later-registering participant can still be given
+            // its personal copy (the host is the only author of personal copies).
+            PersonalLootTemplate template = new PersonalLootTemplate();
+            template.state = state;
+            template.original = original;
+            template.token = token;
+            template.position = position;
+            template.bossReward = bossReward;
+            template.floor = hostFloorCounter;
+            personalLootTemplates.Add(template);
+            while (personalLootTemplates.Count > PersonalLootTemplateCapacity)
+            {
+                personalLootTemplates.RemoveAt(0);
+                personalLootTemplateDrops++;
+            }
+            for (int slot = 0; slot <= MaxPeers; slot++)
+                MaterializePersonalLoot(template, slot);
+        }
+
+        // P2-5: materialize (or reuse) the per-slot personal copy a template describes.
+        // Idempotent per (template, slot): a slot already given its copy is skipped, so the
+        // late-join backfill can run repeatedly.
+        private void MaterializePersonalLoot(PersonalLootTemplate template, int slot)
+        {
+            if (template == null || slot < 0 || slot > MaxPeers) return;
+            if (!template.materializedSlots.Add(slot)) return;
+            Guid owner = ParticipantForSlot(slot);
+            if (owner == Guid.Empty)
+            {
+                // Not registered yet: leave the slot unmarked so a later backfill can fill it.
+                template.materializedSlots.Remove(slot);
+                return;
+            }
+            PickupState state = template.state;
+            if (template.pedestalVariant != 0)
+            {
+                Vector2 position = template.position;
+                if (slot != 0 && Time.unscaledTime < template.pedestalPlacementRetryAt)
+                {
+                    template.materializedSlots.Remove(slot);
+                    return;
+                }
+                if (slot != 0 && !TryPersonalPedestalPosition(template, out position))
+                {
+                    template.materializedSlots.Remove(slot);
+                    if (template.pedestalPlacementRetryAt == 0f)
+                        LogBoth("PEDESTAL-PLACEMENT-WAIT slot=" + slot + " origin=" + template.position);
+                    template.pedestalPlacementRetryAt = Time.unscaledTime + 1f;
+                    return;
+                }
+                PickupState personal = slot == 0 ? state : RollPersonalRewardState(state, slot, template.token);
+                byte[] encoded = EncodePickupState(personal);
+                personal = DecodePickupState(encoded, 0, encoded.Length);
+                NetPickup copy = CreatePedestalPickup(nextPickupNetId++, personal, position, owner,
+                    template.pedestalVariant, slot == 0 ? template.pedestal : null);
+                if (copy == null) { template.materializedSlots.Remove(slot); return; }
+                PublishPickupDefinition(copy);
+            }
+            else if (slot == 0)
+            {
+                // Slot 0 is the host itself: its copy is the live host pickup.  A late join is
+                // never slot 0, so the original can be gone by the time a backfill runs - guard.
+                if (template.original != null) RegisterOwnedHostPickup(state.pickupId, template.original, owner);
+            }
+            else
+            {
+                PickupState personal = RollPersonalRewardState(state, slot, template.token);
+                int id = nextPickupNetId++;
+                NetPickup copy = CreateOwnedSharedPickup(id, personal, template.position, owner);
+                if (copy == null) throw new InvalidOperationException("Could not instantiate a personal reward.");
+                if (personal.pickupId != state.pickupId)
+                    LogBoth("Personal world reward rolled slot=" + slot + " from=" + state.pickupId
+                        + " to=" + personal.pickupId);
+                PublishPickupDefinition(copy);
+            }
+            if (template.bossReward) personalBossLootCreated++;
+            else personalWorldLootCreated++;
+        }
+
+        // P2-5 (H4): when a participant registers after the world loot was authored, give it
+        // the personal copies it missed.  Runs on the host tick; cheap because a template with
+        // no un-materialized registered slot is a no-op.
+        private void BackfillPersonalLootForLateJoins()
+        {
+            if (IsClient || !sessionStarted || personalLootTemplates.Count == 0) return;
+            for (int t = 0; t < personalLootTemplates.Count; t++)
+            {
+                PersonalLootTemplate template = personalLootTemplates[t];
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                {
+                    if (template.materializedSlots.Contains(slot)) continue;
+                    if (ParticipantForSlot(slot) == Guid.Empty) continue;
+                    MaterializePersonalLoot(template, slot);
+                    personalLootBackfilled++;
+                }
+            }
+        }
+
+        public static void BossPedestalContentsPostfix(RewardPedestal __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || __instance == null
+                || __instance.contents == null || __instance.pickedUp) return;
+            RoomHandler room = __instance.GetAbsoluteParentRoom();
+            // V-3b（D23/D5）：**无伤清场的 Master Round 基座**也必须走个人化分发 ——
+            // 线上实测：它不带 `IsBossRewardPedestal`（原生只给主基座设了这个标志，
+            // `decompiled/Dungeonator/RoomHandler.cs:1496` 与 :1499 是两次独立 spawn），
+            // 于是四人看到的是同一个共享基座 ⇒ 只有主机自己的 run 记录能到 1，其余三人 `masteries=0`。
+            bool masteryPedestal = __instance.contents != null && GameManager.HasInstance
+                && GameManager.Instance.Dungeon != null
+                && __instance.contents.PickupObjectId == GameManager.Instance.Dungeon.BossMasteryTokenItemId;
+            if (!__instance.IsBossRewardPedestal && !masteryPedestal && !plugin.bossRewardRooms.Contains(room)) return;
+            if (plugin.configuringPedestalView || plugin.convertedBossPedestals.Contains(__instance.GetInstanceID())) return;
+            PickupState state = CapturePickupState(__instance.contents);
+            if (state == null) return;
+            byte variant = plugin.PedestalVariant(__instance);
+            if (variant == 0)
+            {
+                plugin.LogBoth("PEDESTAL-WAIT unknown native prefab " + __instance.name);
+                return;
+            }
+            plugin.convertedBossPedestals.Add(__instance.GetInstanceID());
+            Vector2 position = __instance.transform.position;
+            // The pedestal's native item selection already ran for the host.
+            // Every remote identity receives its own independently rolled
+            // reward with a deterministic per-(session, reward, slot) draw.
+            string token = "pedestal:" + (int)(position.x * 2f) + ":" + (int)(position.y * 2f)
+                + ":" + state.kind + ":" + state.pickupId;
+            PersonalLootTemplate template = new PersonalLootTemplate { state = state, token = token,
+                position = position, bossReward = true, floor = plugin.hostFloorCounter,
+                pedestal = __instance, pedestalVariant = variant };
+            plugin.personalLootTemplates.Add(template);
+            while (plugin.personalLootTemplates.Count > PersonalLootTemplateCapacity)
+            {
+                plugin.personalLootTemplates.RemoveAt(0);
+                plugin.personalLootTemplateDrops++;
+            }
+            for (int slot = 0; slot <= MaxPeers; slot++) plugin.MaterializePersonalLoot(template, slot);
+            plugin.LogBoth("Boss pedestal distributed id=" + state.pickupId + " at " + position);
+        }
+
+        public static bool ConvertedPedestalMimicGuard(RewardPedestal __instance)
+        {
+            return Instance == null || __instance == null
+                || !Instance.convertedBossPedestals.Contains(__instance.GetInstanceID());
+        }
+
+        // ---- P4-4（D19 + D34）Mimic 判定：四人 Curse 均值，判定四人一致 ----
+        // 原版 `SharedDungeonSettings.RandomShouldBecomeMimic`（宝箱）与
+        // `RandomShouldBecomePedestalMimic`（基座）结构完全相同，只是字段集不同：
+        //   1) 逐个检查 prerequisites，任一不满足 -> false
+        //   2) overrideChance >= 0 -> 用它当概率（**与 Curse 无关**，交回原版）
+        //   3) 否则 chance = MimicChance + MimicChancePerCurseLevel * PlayerStats.GetTotalCurse()
+        //      （D34：这里的 GetTotalCurse() 在本 mod 拓扑下就是**主机自己**的 Curse，必须换成四人均值）
+        //   4) 持有 MimicToothNecklace -> chance += 10
+        //   5) return Random.value <= chance
+        // 判定只在主机发生（客户端走 `EtgMultiplayerEnvironment` 的视觉重放，见那里的注释），
+        // 所以"四人一致"由主机单点决策保证；前缀只替换第 3 步的 Curse 输入。
+        private static long mimicRolls, mimicRollsAveraged, mimicDecisionsChest, mimicDecisionsPedestal;
+
+        private static string DescribeMimicAuthority()
+        {
+            return mimicRolls + "/avg" + mimicRollsAveraged + ":c" + mimicDecisionsChest
+                + ":p" + mimicDecisionsPedestal;
+        }
+
+        // 返回 true 表示"本次判定用均值接管了"，此时 __result 已写好、调用方必须跳过原版。
+        private static bool TryRollMimicWithAverageCurse(bool pedestal, float overrideChance,
+            List<DungeonPrerequisite> prerequisites, float baseChance, float perCurseChance,
+            out bool result)
+        {
+            result = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient) return false;
+            if (overrideChance >= 0f) return false;      // 原版这条分支不读 Curse
+            if (prerequisites == null || baseChance <= 0f) return false;
+            if (!plugin.sessionStarted) return false;
+            for (int i = 0; i < prerequisites.Count; i++)
+            {
+                DungeonPrerequisite prerequisite = prerequisites[i];
+                if (prerequisite == null) continue;
+                if (!prerequisite.CheckConditionsFulfilled())
+                {
+                    // 前提不满足是**确定性的 false**，与 Curse 无关，原版也一样：直接接管。
+                    result = false;
+                    mimicRolls++;
+                    return true;
+                }
+            }
+            int average = plugin.AverageCurse();
+            int local = 0;
+            try { local = PlayerStats.GetTotalCurse(); } catch (Exception) { }
+            float chance = baseChance + perCurseChance * average;
+            if (PassiveItem.IsFlagSetAtAll(typeof(MimicToothNecklaceItem))) chance += 10f;
+            mimicRolls++;
+            if (average != local) mimicRollsAveraged++;
+            result = UnityEngine.Random.value <= chance;
+            // 掷骰很稀疏（每箱/每基座一次），逐次记一行才有实证：`D34` 的均值是否真的参与了判定。
+            plugin.LogBoth("Mimic roll " + (pedestal ? "pedestal" : "chest") + " avgCurse=" + average
+                + " localCurse=" + local + " chance=" + chance.ToString("0.###") + " -> " + result);
+            if (pedestal) mimicDecisionsPedestal++;
+            else mimicDecisionsChest++;
+            return true;
+        }
+
+        public static bool MimicChanceAverageCursePrefix(SharedDungeonSettings __instance,
+            float overrideChance, ref bool __result)
+        {
+            if (__instance == null) return true;
+            bool result;
+            if (!TryRollMimicWithAverageCurse(false, overrideChance, __instance.MimicPrerequisites,
+                __instance.MimicChance, __instance.MimicChancePerCurseLevel, out result))
+                return true;
+            __result = result;
+            return false;
+        }
+
+        public static bool PedestalMimicChanceAverageCursePrefix(SharedDungeonSettings __instance,
+            float overrideChance, ref bool __result)
+        {
+            if (__instance == null) return true;
+            bool result;
+            if (!TryRollMimicWithAverageCurse(true, overrideChance, __instance.PedestalMimicPrerequisites,
+                __instance.PedestalMimicChance, __instance.PedestalMimicChancePerCurseLevel, out result))
+                return true;
+            __result = result;
+            return false;
+        }
+
+        private bool IsNetworkGroundPickup(PickupObject pickup)
+        {
+            return pickup != null && (netPickupsByObject.ContainsKey(pickup.GetInstanceID())
+                || pendingLocalDrops.ContainsKey(pickup.GetInstanceID()) || retiredPickupObjects.Contains(pickup.GetInstanceID()));
+        }
+
+        public static bool WorldConsumableCollisionPrefix(PickupObject __instance, SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.applyingPickupGrant
+                || !plugin.IsNetworkGroundPickup(__instance)) return true;
+            PlayerController player = __0 != null ? __0.GetComponent<PlayerController>() : null;
+            if (player != null) EquipmentPickupPrefix(__instance, player);
+            return false;
+        }
+
+        public static bool WorldHeartStoragePrefix(HealthPickup __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsNetworkGroundPickup(__instance)) return true;
+            // P5-11（分配器权威）：满血 + 本层有分配器 + 这一枚心可存（`armorAmount <= 0`）⇒ 走**主机事务**：
+            // 原生存入被拦下（否则它只改本端静态，四端各存一份且地面心留在世界里），
+            // 改成带上 `pickupNetId` 上行，主机加表后复用既有的权威移除广播（无受让人）。
+            // 门禁逐条对应 `decompiled/HealthPickup.cs:283`：`!m_pickedUp && DispenserOnFloor
+            // && armorAmount <= 0 && GetCurrentHealthPercentage() >= 1f`。
+            if (plugin.HeartStorageDepositApplies(__instance, __0))
+            {
+                plugin.RequestHeartDeposit(__instance, __0);
+                return false;
+            }
+            // Shared hearts stay in the world until a recipient needs them.
+            // The native dispenser is local-only and would bypass ownership.
+            EquipmentPickupPrefix(__instance, __0);
+            return false;
+        }
+
+        // P4-7（D21）：散弹（SPREAD_AMMO）被**任意一名队友**拾取后，**其余每名队友**的所有枪 +20% 弹药。
+        // 原版合作模式只照顾"另一名玩家"（`decompiled/AmmoPickup.cs:128-141`），且该分支要求
+        // `CurrentGameType == COOP_2_PLAYER` —— 本 mod 全程单机拓扑，因此原版分支**从不执行**；
+        // 这里按 `D21` 把它推广为"全部队友"，数值严格镜像原版那一支：
+        //   `FloorToInt(gun.AdjustedMaxAmmo * SpreadAmmoOtherGunsPercent)`，**不排除当前枪**（原版也没排除），
+        //   结束后 `CurrentGun.ForceImmediateReload()`。
+        // 触发时机：同一条 `MsgPickupRemove` 权威广播（host 单点提交，netId 去重 ⇒ 四人同拾**不会叠加**）。
+        // 距离：不加限制（`D4b`：队友可能在不同房间/层，弹药是抽象资源）。
+        private long spreadAmmoTeammateApplies;
+        private long spreadAmmoGunsRefilled;
+
+        private void ApplySpreadAmmoToTeammate(PickupState state, int winnerSlot)
+        {
+            // kind 4 = 世界消耗品；uses = `AmmoPickupMode`（0 ONE_CLIP / 1 FULL_AMMO / 2 SPREAD_AMMO，
+            // 见 `EtgMultiplayerPickupState.cs:65`）。
+            if (state == null || state.kind != 4 || state.uses != 2) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player == null || player.inventory == null) return;
+            // 原版只挡 ghost（`if (!otherPlayer.IsGhost)`）；保持一致，不额外挡倒地/死亡——
+            // 弹药是数据层资源，死亡玩家的枪照样应当被补满（复活后即生效）。
+            if (player.IsGhost) return;
+            float percent = 0.2f;   // 与 `AmmoPickup.SpreadAmmoOtherGunsPercent` 的缺省一致
+            try
+            {
+                AmmoPickup source = PickupObjectDatabase.GetById(state.pickupId) as AmmoPickup;
+                if (source != null) percent = source.SpreadAmmoOtherGunsPercent;
+            }
+            catch (Exception) { }
+            int guns = 0;
+            for (int i = 0; i < player.inventory.AllGuns.Count; i++)
+            {
+                Gun gun = player.inventory.AllGuns[i];
+                if (gun == null) continue;
+                gun.GainAmmo(Mathf.FloorToInt((float)gun.AdjustedMaxAmmo * percent));
+                guns++;
+            }
+            if (player.CurrentGun != null) player.CurrentGun.ForceImmediateReload();
+            spreadAmmoTeammateApplies++;
+            spreadAmmoGunsRefilled += guns;
+            LogBoth("Spread ammo teammate bonus applied winnerSlot=" + winnerSlot
+                + " guns=" + guns + " percent=" + percent.ToString("0.###"));
+        }
+
+        private static bool CanCollectWorldConsumable(PickupObject pickup, PlayerController player)
+        {
+            if (player == null || player.IsGhost || player.healthHaver == null || player.healthHaver.IsDead) return false;
+            HealthPickup health = pickup as HealthPickup;
+            if (health != null)
+                return player.HealthAndArmorSwapped ? health.healAmount > 0f
+                    || player.healthHaver.GetCurrentHealth() < player.healthHaver.GetMaxHealth()
+                    : health.armorAmount > 0 || player.healthHaver.GetCurrentHealth() < player.healthHaver.GetMaxHealth();
+            AmmoPickup ammo = pickup as AmmoPickup;
+            if (ammo != null)
+                return player.CurrentGun != null && player.CurrentGun.CanGainAmmo && !player.CurrentGun.InfiniteAmmo
+                    && player.CurrentGun.ammo < player.CurrentGun.AdjustedMaxAmmo;
+            return true;
+        }
+
+        private bool TryAcquireWorldConsumable(PickupState state, PickupObject pickup, PlayerController player)
+        {
+            bool created = pickup == null;
+            if (created)
+            {
+                PickupObject source = PickupObjectDatabase.GetById(state.pickupId);
+                if (source == null || EquipmentKind(source) != 4 || !CanCollectWorldConsumable(source, player)) return false;
+                pickup = UnityEngine.Object.Instantiate(source.gameObject, player.CenterPosition, Quaternion.identity)
+                    .GetComponent<PickupObject>();
+                ApplyPickupState(pickup, state, false);
+            }
+            if (!CanCollectWorldConsumable(pickup, player))
+            {
+                if (created) DestroyGroundPickup(pickup);
+                return false;
+            }
+            bool previous = applyingPickupGrant;
+            applyingPickupGrant = true;
+            try
+            {
+                pickup.gameObject.SetActive(true);
+                SilencerItem blank = pickup as SilencerItem;
+                if (blank != null) blank.ForceAsExtant = true;
+                pickup.Pickup(player);
+                AmmoPickup ammo = pickup as AmmoPickup;
+                return ammo == null || ammo.pickedUp;
+            }
+            finally { applyingPickupGrant = previous; }
+        }
+
+        private void ClearWorldLootState()
+        {
+            bossRewardRooms.Clear();
+            convertedBossPedestals.Clear();
+            personalRewardRolls.Clear();
+            // P2-5: the templates describe loot authored on the floor that just ended; a new
+            // floor authors its own.
+            personalLootTemplates.Clear();
+        }
+    }
+}

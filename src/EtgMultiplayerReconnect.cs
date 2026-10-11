@@ -1,0 +1,798 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using BepInEx;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgRecoveryHandshake = 0x0D;
+        // 124 字节的定长包：头 32 + 命中序号 32、投掷序号 36、vitals 核心记录 40..95、
+        // 救援序号 96、子弹序号 100、外观序号 104。**vitals 区只放核心 56 字节**
+        // （见 `VitalsCoreSize` 的注释：协议 64 把完整记录加长到 104 字节时，
+        // 这里没有跟着长大，主机回包直接抛 `IndexOutOfRangeException`）。
+        // Protocol 131 appends a per-attempt nonce after the three tail counters.
+        private const int RecoveryHandshakeNonceOffset = 108;
+        private const int RecoveryHandshakeSize = RecoveryHandshakeNonceOffset + 16;
+        private const string RecoveryInput = "etgm-reconnect";
+        private readonly Guid connectionProcessId = Guid.NewGuid();
+        private bool recoveryRuntimeEnabled = true;
+        private string recoveryDirectory, clientRecoveryPath, recoveryError = "";
+        private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
+        private byte[] lastClientJournalBytes;
+        private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;
+        private bool clientRecoveryInventoryPrepared;
+        private sealed class ClientInventoryPreparation
+        {
+            public PlayerController player;
+            public object inventory, consumables;
+            public ClientRecoveryJournal journal;
+            public Guid wire, run, participant, host;
+            public uint epoch;
+            public byte slot;
+            public int floor;
+            public byte[] bytes;
+            public bool completed;
+        }
+        private ClientInventoryPreparation clientInventoryPreparation;
+        private uint clientRecoveryCompletedEpoch;
+        private float clientRecoveryTimer, recoveryHandshakeTimer;
+        private string recoveryHandshakeRejectReason = "";
+        private float recoveryHandshakeRejectTimer;
+        private PlayerController recoveryProtectedPlayer;
+        private bool recoverySavedPreventDamage;
+        private long clientRecoveryWrites, clientRecoveryRestores;
+        // F4: escrow entries removed by the quarantine sweep.
+        private long recoveryInvalidEscrow;
+        private ClientRecoveryHandshake clientRecoveryHandshake;
+
+        private sealed class ClientRecoveryHandshake
+        {
+            public Guid nonce, wire, run, participant, host, transportParticipant, transfer, checkpointId;
+            public uint epoch, binding, transportBinding, transportGeneration, identityBinding, identityGeneration;
+            public uint checkpointEpoch, checkpointLayout;
+            public byte slot;
+            public int floor;
+            public bool hostResume;
+            public PeerHandle connection;
+            public Peer transport, identity;
+            public GameManager manager;
+            public PlayerController player;
+            public object inventory, consumables, health, dungeon, data, descriptor;
+            public ClientRecoveryJournal journal;
+            public HostCheckpoint checkpoint;
+        }
+
+        private bool RecoveryHandshakeOwnerReady()
+        {
+            if (Instance != this || !recoveryRuntimeEnabled || !IsClient || !sessionStarted
+                || clientJournalRestoreActive || mySlot == 0 || wireSessionId == Guid.Empty
+                || participantId == Guid.Empty || localOriginBinding == 0
+                || sessionEpoch == 0 || !GameManager.HasInstance || currentFloorDescriptor == null
+                || clientLoadingFloor != null || lastFollowedFloor != myFloor) return false;
+            GameManager manager = GameManager.Instance;
+            PlayerController player = manager.PrimaryPlayer;
+            if (manager.IsFoyer || manager.IsLoadingLevel || manager.Dungeon == null
+                || manager.Dungeon.data == null || player == null || player.inventory == null
+                || player.carriedConsumables == null || player.healthHaver == null) return false;
+            CoopLife life;
+            if (!coopLives.TryGetValue(mySlot, out life) || life == null || life.identity != participantId)
+                return false;
+            return clientHostResumeRequired
+                ? !clientRecoveryRequired && clientHostResumeApplied && clientHostResumePrepared
+                    && clientHostCheckpoint != null && clientHostCheckpoint.id != Guid.Empty
+                : clientRecoveryRequired && clientRecoveryApplied && pendingClientJournal != null
+                    && ClientJournalRestoreCommitted(pendingClientJournal);
+        }
+
+        private bool ClientRecoveryHandshakeCurrent(ClientRecoveryHandshake pending)
+        {
+            if (pending == null || !RecoveryHandshakeOwnerReady()
+                || !ReferenceEquals(GameManager.Instance, pending.manager) || pending.player == null
+                || !ReferenceEquals(GameManager.Instance.PrimaryPlayer, pending.player)
+                || !ReferenceEquals(pending.player.inventory, pending.inventory)
+                || !ReferenceEquals(pending.player.carriedConsumables, pending.consumables)
+                || !ReferenceEquals(pending.player.healthHaver, pending.health)
+                || !ReferenceEquals(GameManager.Instance.Dungeon, pending.dungeon)
+                || !ReferenceEquals(GameManager.Instance.Dungeon.data, pending.data)
+                || !ReferenceEquals(currentFloorDescriptor, pending.descriptor)
+                || wireSessionId != pending.wire || runId != pending.run || participantId != pending.participant
+                || sessionEpoch != pending.epoch || localOriginBinding != pending.binding
+                || mySlot != pending.slot || myFloor != pending.floor || ParticipantForSlot(0) != pending.host
+                || !manualPeer.Equals(pending.connection) || clientHostResumeRequired != pending.hostResume
+                || !ReferenceEquals(pendingClientJournal, pending.journal)
+                || !ReferenceEquals(clientHostCheckpoint, pending.checkpoint)
+                || clientHostTransfer != pending.transfer) return false;
+            if (pending.checkpoint != null && (pending.checkpoint.id != pending.checkpointId
+                || pending.checkpoint.epoch != pending.checkpointEpoch
+                || pending.checkpoint.layout != pending.checkpointLayout)) return false;
+            Peer current;
+            return peers.TryGetValue(pending.connection, out current) && ReferenceEquals(current, pending.transport)
+                && current != null && current.handle.Equals(pending.connection) && current.assignedSlot == 0
+                && !current.transportRecoveryPending && current.connectionGeneration == pending.transportGeneration
+                && current.originBinding == pending.transportBinding && current.participantId == pending.transportParticipant
+                && remotePlayers.TryGetValue(0, out current) && ReferenceEquals(current, pending.identity)
+                && current != null && current.handle.Equals(pending.connection) && current.assignedSlot == 0
+                && current.connectionGeneration == pending.identityGeneration
+                && current.originBinding == pending.identityBinding && current.participantId == pending.host
+                && RemoteIdentityAdmitted(0, pending.identityBinding, current);
+        }
+
+        private void SendClientRecoveryHandshake()
+        {
+            if (clientRecoveryCompletionActive) return;
+            if (!RecoveryHandshakeOwnerReady())
+            {
+                clientRecoveryHandshake = null;
+                return;
+            }
+            if (!ClientRecoveryHandshakeCurrent(clientRecoveryHandshake))
+            {
+                clientRecoveryHandshake = null;
+                Peer transport, identity;
+                if (!peers.TryGetValue(manualPeer, out transport) || transport == null
+                    || !remotePlayers.TryGetValue(0, out identity) || identity == null) return;
+                GameManager manager = GameManager.Instance;
+                PlayerController player = manager.PrimaryPlayer;
+                ClientRecoveryHandshake pending = new ClientRecoveryHandshake {
+                    nonce = Guid.NewGuid(), wire = wireSessionId, run = runId, participant = participantId,
+                    host = ParticipantForSlot(0), epoch = sessionEpoch, binding = localOriginBinding,
+                    slot = mySlot, floor = myFloor, connection = manualPeer, transport = transport, identity = identity,
+                    transportParticipant = transport.participantId, transportBinding = transport.originBinding,
+                    transportGeneration = transport.connectionGeneration, identityBinding = identity.originBinding,
+                    identityGeneration = identity.connectionGeneration, manager = manager, player = player,
+                    inventory = player.inventory, consumables = player.carriedConsumables, health = player.healthHaver,
+                    dungeon = manager.Dungeon, data = manager.Dungeon.data, descriptor = currentFloorDescriptor,
+                    hostResume = clientHostResumeRequired, journal = pendingClientJournal,
+                    checkpoint = clientHostCheckpoint, transfer = clientHostTransfer,
+                    checkpointId = clientHostCheckpoint == null ? Guid.Empty : clientHostCheckpoint.id,
+                    checkpointEpoch = clientHostCheckpoint == null ? 0u : clientHostCheckpoint.epoch,
+                    checkpointLayout = clientHostCheckpoint == null ? 0u : clientHostCheckpoint.layout };
+                if (pending.host == Guid.Empty || !ClientRecoveryHandshakeCurrent(pending)) return;
+                clientRecoveryHandshake = pending;
+            }
+            byte[] packet = BuildRecoveryHandshake(1, mySlot, sessionEpoch, myFloor, connectionProcessId);
+            Array.Copy(clientRecoveryHandshake.nonce.ToByteArray(), 0, packet, RecoveryHandshakeNonceOffset, 16);
+            SendTo(packet, manualPeer);
+        }
+
+        private bool ClientRecoveryHandshakeMatches(byte[] packet, PeerHandle source)
+        {
+            return source.Equals(manualPeer) && ClientRecoveryHandshakeCurrent(clientRecoveryHandshake)
+                && ReadParticipantId(packet, RecoveryHandshakeNonceOffset) == clientRecoveryHandshake.nonce;
+        }
+
+        private bool ClientRecoveryBlocked
+        {
+            get { return recoveryRuntimeEnabled && IsClient && sessionStarted
+                && (clientRecoveryRequired || clientHostResumeRequired || mySlot == 0 || sinceLastRx > 2f); }
+        }
+
+        private void InitializeRecovery()
+        {
+            // 定长包布局自检（§11.91 的教训在这一条链上又犯了一次）：握手的 vitals 区必须装得下
+            // 核心记录，且核心记录的末尾不能压到握手自己的尾部字段（救援/子弹/外观序号从 96 起）。
+            // 改坏了下一次开局就在日志里点名，而不是等到某一次恢复握手才抛异常。
+            if (RecoveryHandshakeVitalsOffset + VitalsCoreSize > RecoveryHandshakeTailOffset
+                || RecoveryHandshakeTailOffset + 12 > RecoveryHandshakeNonceOffset
+                || RecoveryHandshakeNonceOffset + 16 != RecoveryHandshakeSize)
+                SetRecoveryError("Recovery handshake layout does not fit: size=" + RecoveryHandshakeSize
+                    + " vitals=" + RecoveryHandshakeVitalsOffset + "+" + VitalsCoreSize
+                    + " tail=" + RecoveryHandshakeTailOffset);
+            recoveryDirectory = Path.Combine(Paths.ConfigPath, "EtgMultiplayerRecovery");
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+                if (args[i] == "-etgm-recovery-dir") recoveryDirectory = args[i + 1];
+            recoveryDirectory = Path.GetFullPath(recoveryDirectory);
+            clientRecoveryPath = Path.Combine(recoveryDirectory, "client-" + participantId.ToString("N") + ".bin");
+            try
+            {
+                byte[] payload = ReadRecoveryFile(clientRecoveryPath, 2);
+                if (payload != null)
+                {
+                    ClientRecoveryJournal journal = DecodeClientJournal(payload);
+                    if (journal != null && journal.identity == participantId && !journal.ended)
+                        availableClientJournal = journal;
+                    else if (journal == null) SetRecoveryError("Recovery journal is damaged or incompatible.");
+                }
+                if (File.Exists(clientRecoveryPath) && payload == null)
+                    SetRecoveryError("Recovery file is damaged or incompatible.");
+            }
+            catch (Exception error) { SetRecoveryError("Cannot read recovery file: " + error.Message); }
+            InitializeHostCheckpoint();
+            if (HasManualPeer) PrepareClientRecovery(manualPeer);
+        }
+
+        private void SetRecoveryError(string error)
+        {
+            if (recoveryError != error) LogBoth("Recovery: " + error);
+            recoveryError = error;
+        }
+
+        private void PrepareClientRecovery(PeerHandle target)
+        {
+            ResetClientHostContinuation();
+            ReleaseRecoveryProtection();
+            pendingClientJournal = null;
+            clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
+            ClearClientInventoryPreparation();
+            clientRecoveryCompletedEpoch = 0;
+            lastClientJournalBytes = null;
+            // R13.3：恢复存档记的是**连接身份文本**（UDP 是 ip:port，Steam 是 steam:<id>），
+            // 所以匹配走 transport-neutral 的比较，而不是把文本解析回 IP。
+            if (availableClientJournal != null && !availableClientJournal.ended
+                && ConnectionMatches(target, availableClientJournal.address))
+                pendingClientJournal = availableClientJournal;
+        }
+
+        private long recoveryCeaseSkipped, recoveryCeaseFailures;
+
+        private void ProtectForRecovery()
+        {
+            if (!GameManager.HasInstance) return;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player == null || player.healthHaver == null || player.specRigidbody == null) return;
+            if (recoveryProtectedPlayer != player)
+            {
+                ReleaseRecoveryProtection();
+                recoveryProtectedPlayer = player;
+                recoverySavedPreventDamage = player.healthHaver.PreventAllDamage;
+            }
+            player.SetInputOverride(RecoveryInput);
+            player.healthHaver.PreventAllDamage = true;
+            player.specRigidbody.Velocity = Vector2.zero;
+            // A gun that is prepped for a throw has no owner any more, and the native CeaseAttack
+            // dereferences the owner on its throw branch: calling it there throws a
+            // NullReferenceException once per frame (a T02-08 run produced a 63 MB log and left the
+            // instance unable to shut down).  The protection only needs firing to stop, so a
+            // prepped/ownerless gun is skipped and counted, and any other failure is contained to
+            // one line instead of one per frame.
+            Gun current = player.CurrentGun;
+            if (current == null) return;
+            if (current.IsPreppedForThrow || current.CurrentOwner == null)
+            {
+                recoveryCeaseSkipped++;
+                return;
+            }
+            try
+            {
+                current.CeaseAttack(false);
+            }
+            catch (Exception error)
+            {
+                recoveryCeaseFailures++;
+                if (recoveryCeaseFailures == 1)
+                    LogBoth("recovery cease-attack failed once and is now counted: " + error.Message);
+            }
+        }
+
+        private void ReleaseRecoveryProtection()
+        {
+            PlayerController player = recoveryProtectedPlayer;
+            recoveryProtectedPlayer = null;
+            if (player == null) return;
+            player.ClearInputOverride(RecoveryInput);
+            if (player.healthHaver != null)
+            {
+                bool protect = recoverySavedPreventDamage || (localDowned && coopProtectedPlayer == player);
+                if (!protect && DebugModeEnabled && DebugGodModeSelected)
+                {
+                    protect = true;
+                    godModePlayers.Add(player);
+                }
+                player.healthHaver.PreventAllDamage = protect;
+            }
+        }
+
+        private static bool NativePlayerInputReady(PlayerController player)
+        {
+            bool ownLock = Instance != null && Instance.recoveryProtectedPlayer == player;
+            bool lobbyLock = Instance != null && Instance.lobbyLoadLockedPlayer == player;
+            // Inspect native readiness without our own lock, without advancing a frame or releasing other locks.
+            if (ownLock) player.ClearInputOverride(RecoveryInput);
+            if (lobbyLock) player.ClearInputOverride(LobbyLoadInput);
+            try
+            {
+                PlayerInputState input = player.CurrentInputState;
+                return input == PlayerInputState.AllInput || (input == PlayerInputState.FoyerInputOnly
+                    && GameManager.HasInstance && GameManager.Instance.IsFoyer);
+            }
+            finally
+            {
+                if (lobbyLock) player.SetInputOverride(LobbyLoadInput);
+                if (ownLock) player.SetInputOverride(RecoveryInput);
+            }
+        }
+
+        private void ResetClientRecoveryForEpoch(uint epoch)
+        {
+            if ((sessionStarted && epoch != sessionEpoch)
+                || (pendingClientJournal != null && pendingClientJournal.epoch != epoch))
+            {
+                ResetNpcContributions();
+                clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
+                ClearClientInventoryPreparation();
+                pendingClientJournal = null;
+                clientRecoveryCompletedEpoch = 0;
+                ResetClientHostContinuation();
+                ReleaseRecoveryProtection();
+            }
+        }
+
+        // F4: a journal with one invalid escrow entry (the old client currency
+        // drop used kind=4 with the owned bit unset) fails validation as a
+        // whole, so every later save - and every equipment operation that
+        // persists first - kept failing.  Quarantine removes the invalid
+        // entries and returns the hidden escrow objects to the world, so the
+        // save path recovers instead of staying blocked for the session.
+        private bool QuarantineInvalidEscrows()
+        {
+            List<int> invalid = null;
+            foreach (KeyValuePair<int, PendingDrop> pair in pendingDrops)
+            {
+                PickupState state = pair.Value != null ? pair.Value.state : null;
+                // The escrow journal accepts owned equipment (kind 1-3 with the
+                // picked-up bit); anything else poisons the whole journal.
+                if (state == null || state.kind > 3 || (state.flags & 1) == 0)
+                {
+                    if (invalid == null) invalid = new List<int>();
+                    invalid.Add(pair.Key);
+                }
+            }
+            if (invalid == null) return false;
+            foreach (int id in invalid)
+            {
+                PendingDrop pending;
+                if (!pendingDrops.TryGetValue(id, out pending)) continue;
+                pendingDrops.Remove(id);
+                recoveryInvalidEscrow++;
+                if (pending.escrow != null && pending.escrow.pickup != null)
+                {
+                    // The object returns to the visible world instead of being
+                    // lost inside an escrow no host accepts.
+                    pending.escrow.pickup.gameObject.SetActive(true);
+                }
+                LogBoth("Quarantined invalid escrow drop " + id
+                    + " kind=" + (pending.state != null ? (int)pending.state.kind : -1)
+                    + " (recoveryInvalidEscrow=" + recoveryInvalidEscrow + ")");
+            }
+            return true;
+        }
+
+        private bool PersistClientRecovery()
+        {
+            if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || currentFloorDescriptor == null) return true;
+            if (applyingRecovery || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
+                || !GameManager.HasInstance || !CanCreateEnemyDummies() || clientLoadingFloor != null
+                || lastFollowedFloor != myFloor || GameManager.Instance.PrimaryPlayer == null
+                || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty) return false;
+            try
+            {
+                ClientRecoveryJournal journal = CaptureClientJournal();
+                byte[] payload = EncodeClientJournal(journal);
+                bool same = lastClientJournalBytes != null && lastClientJournalBytes.Length == payload.Length;
+                if (same)
+                    for (int i = 0; i < payload.Length; i++)
+                        if (payload[i] != lastClientJournalBytes[i]) { same = false; break; }
+                if (!same)
+                {
+                    WriteRecoveryFile(clientRecoveryPath, 2, payload);
+                    clientRecoveryWrites++;
+                    lastClientJournalBytes = payload;
+                }
+                availableClientJournal = journal.ended ? null : journal;
+                clientRecoveryTimer = 0.5f;
+                recoveryError = "";
+                return true;
+            }
+            catch (Exception error)
+            {
+                if (QuarantineInvalidEscrows())
+                {
+                    try
+                    {
+                        ClientRecoveryJournal journal = CaptureClientJournal();
+                        byte[] payload = EncodeClientJournal(journal);
+                        WriteRecoveryFile(clientRecoveryPath, 2, payload);
+                        clientRecoveryWrites++;
+                        lastClientJournalBytes = payload;
+                        availableClientJournal = journal.ended ? null : journal;
+                        clientRecoveryTimer = 0.5f;
+                        recoveryError = "";
+                        LogBoth("Recovery save recovered after quarantining invalid escrows.");
+                        return true;
+                    }
+                    catch (Exception retryError) { error = retryError; }
+                }
+                SetRecoveryError("Cannot save client state: " + error.Message);
+                return false;
+            }
+        }
+
+        // F.115/P5-29 (B) "该选哪个角色"的判定单独抽出来：存档角色 ⇒ 大厅里那面可选的旗标。
+        // 判据与大厅自己的一致：同一角色 + 原版皮（不是替换外观那面）+ 本机可选中；
+        // `CanBeSelected()` 只挡 Eevee/枪手，所以再补一条 `PrerequisitesFulfilled()`
+        // ——`Foyer.SetUpCharacterCallbacks()` 会**销毁**本机没解锁的旗标，
+        // 不补这一条就会在"旗标还没被清掉"的更早一帧把没解锁的角色当成可用。
+        private static FoyerCharacterSelectFlag RecoveredCharacterFlag(
+            List<FoyerCharacterSelectFlag> flags, RecoveryInventory inventory)
+        {
+            string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)inventory.character);
+            foreach (FoyerCharacterSelectFlag flag in flags)
+                if (flag.CharacterPrefabPath == path && !flag.IsAlternateCostume
+                    && flag.CanBeSelected() && flag.PrerequisitesFulfilled()) return flag;
+            return null;
+        }
+
+        private void SelectRecoveredCharacter()
+        {
+            if (pendingClientJournal == null || recoverySelectingCharacter || Foyer.DoMainMenu
+                || Foyer.Instance == null || GameManager.Instance.PrimaryPlayer != null) return;
+            List<FoyerCharacterSelectFlag> flags = new List<FoyerCharacterSelectFlag>(
+                UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>());
+            // 一面旗标都找不到 = 大厅还没把选人界面摆出来。这一帧既不该选人，也不该报
+            // "角色不可用"（那是把"还没准备好"误判成"本机没有这个角色"），等下一帧再看。
+            if (flags.Count == 0) return;
+            FoyerCharacterSelectFlag saved = RecoveredCharacterFlag(flags, pendingClientJournal.inventory);
+            if (saved == null)
+            {
+                // 存档角色在本机确实不可用：这里给可读错误（装备的"摧毁前中止"由
+                // ApplyRecoveryInventory 顶部的角色一致性断言保证 —— 它在那之前没有任何改动）。
+                SetRecoveryError("Recovery: saved character "
+                    + (PlayableCharacters)pendingClientJournal.inventory.character
+                    + " is not available in this installation.");
+                return;
+            }
+            FoyerCharacterSelectFlag selected = Foyer.Instance.CurrentSelectedCharacterFlag;
+            if (selected == saved) return;
+            recoverySelectingCharacter = true;
+            // 大厅里已经选过（玩家手动点了别的角色）但与存档不符：强制纠正回断线前的角色，
+            // 与主机权威保持一致；否则进关时 ApplyRecoveryInventory 会因为角色不符整包中止。
+            if (selected != null)
+                LogBoth("Recovery: 强制回到断线前角色 " + (PlayableCharacters)pendingClientJournal.inventory.character);
+            Foyer.Instance.StartCoroutine(Foyer.Instance.OnSelectedCharacter(0f, saved));
+        }
+
+        private void ClearClientInventoryPreparation()
+        {
+            clientRecoveryInventoryPrepared = false;
+            clientInventoryPreparation = null;
+        }
+
+        private bool ClientInventoryPreparationMatches(ClientInventoryPreparation prepared,
+            ClientRecoveryJournal journal, PlayerController player)
+        {
+            if (prepared == null || Instance != this || !IsClient || !sessionStarted
+                || player == null || !GameManager.HasInstance
+                || !ReferenceEquals(GameManager.Instance.PrimaryPlayer, player)
+                || !ReferenceEquals(prepared.player, player)
+                || !ReferenceEquals(prepared.inventory, player.inventory)
+                || !ReferenceEquals(prepared.consumables, player.carriedConsumables)
+                || !ReferenceEquals(prepared.journal, journal)
+                || !ReferenceEquals(pendingClientJournal, journal)
+                || prepared.wire != wireSessionId || prepared.run != runId
+                || prepared.participant != participantId || prepared.host != ParticipantForSlot(0)
+                || prepared.epoch != sessionEpoch || prepared.slot != mySlot || prepared.floor != myFloor)
+                return false;
+            byte[] bytes = EncodeClientJournal(journal);
+            if (bytes.Length != prepared.bytes.Length) return false;
+            for (int i = 0; i < bytes.Length; i++)
+                if (bytes[i] != prepared.bytes[i]) return false;
+            return true;
+        }
+
+        private void RequireClientInventoryPreparation(ClientRecoveryJournal journal, PlayerController player)
+        {
+            RequireRecovery(clientRecoveryInventoryPrepared && clientInventoryPreparation != null
+                && clientInventoryPreparation.completed
+                && ClientInventoryPreparationMatches(clientInventoryPreparation, journal, player),
+                "Prepared recovery inventory no longer belongs to this player, floor or snapshot.");
+        }
+
+        private bool PrepareRecoveryForFloorLoad()
+        {
+            if (!recoveryRuntimeEnabled || !clientRecoveryRequired || clientRecoveryApplied) return true;
+            ClientRecoveryJournal journal = pendingClientJournal;
+            if (clientRecoveryInventoryPrepared || clientInventoryPreparation != null)
+            {
+                try
+                {
+                    RequireClientInventoryPreparation(journal,
+                        GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null);
+                    return true;
+                }
+                catch (Exception error) { SetRecoveryError("Client pre-load restore failed: " + error.Message); return false; }
+            }
+            if (journal == null || journal.epoch != sessionEpoch || journal.identity != participantId
+                || journal.slot != mySlot || journal.host != ParticipantForSlot(0) || journal.floor > myFloor)
+                return false;
+            if (journal.floor == myFloor) return true;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player == null || !NativePlayerInputReady(player)) return false;
+            try
+            {
+                ValidateClientRecoveryAssets(journal);
+                var prepared = new ClientInventoryPreparation {
+                    player = player, inventory = player.inventory, consumables = player.carriedConsumables,
+                    journal = journal, wire = wireSessionId, run = runId, participant = participantId,
+                    host = ParticipantForSlot(0), epoch = sessionEpoch, slot = mySlot, floor = myFloor,
+                    bytes = EncodeClientJournal(journal) };
+                // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
+                ApplyRecoveryInventory(player, journal.inventory);
+                // Keep a consumed attempt even if a native callback invalidated its source.
+                clientInventoryPreparation = prepared;
+                RequireRecovery(ClientInventoryPreparationMatches(prepared, journal, player),
+                    "Recovery preparation changed during native inventory restoration.");
+                prepared.completed = true;
+                clientRecoveryInventoryPrepared = true;
+                LogBoth("Client recovery inventory prepared before native floor transition: "
+                    + journal.floor + " -> " + myFloor);
+                return true;
+            }
+            catch (Exception error) { SetRecoveryError("Client pre-load restore failed: " + error.Message); return false; }
+        }
+
+        private void TickClientRecovery(float dt)
+        {
+            if (clientJournalRestoreActive || clientRecoveryCompletionActive) return;
+            TickNpcHostJournal(dt);
+            if (!recoveryRuntimeEnabled) return;
+            if (!IsClient || !sessionStarted)
+            {
+                if (CheckpointLocalBlocked) ProtectForRecovery();
+                else ReleaseRecoveryProtection();
+                return;
+            }
+            if (ClientRecoveryBlocked || CheckpointLocalBlocked) ProtectForRecovery();
+            else ReleaseRecoveryProtection();
+            if (clientHostResumeRequired) return;
+            if (clientRecoveryRequired)
+            {
+                if (currentFloorDescriptor == null || mySlot == 0) return;
+                if (pendingClientJournal == null || pendingClientJournal.epoch != sessionEpoch
+                    || pendingClientJournal.identity != participantId || pendingClientJournal.slot != mySlot)
+                {
+                    SetRecoveryError("This run requires a matching client recovery file.");
+                    return;
+                }
+                SelectRecoveredCharacter();
+                Guid hostIdentity = ParticipantForSlot(0);
+                if (hostIdentity == Guid.Empty) return;
+                if (pendingClientJournal.host != hostIdentity)
+                {
+                    SetRecoveryError("The recovery file belongs to a different host.");
+                    return;
+                }
+                if (pendingClientJournal.floor > myFloor)
+                {
+                    SetRecoveryError("The host has not reached the saved recovery floor.");
+                    return;
+                }
+                bool worldReady = clientLoadingFloor == null && lastFollowedFloor == myFloor
+                    && NativeFloorReady(currentFloorDescriptor);
+                if (!clientRecoveryApplied && worldReady)
+                {
+                    try
+                    {
+                        RestoreClientJournal(pendingClientJournal);
+                        RequireRecovery(ClientJournalRestoreCommitted(pendingClientJournal),
+                            "Client recovery completion no longer belongs to this owner.");
+                        clientRecoveryApplied = true;
+                        clientRecoveryRestores++;
+                        recoveryHandshakeTimer = 0f;
+                    }
+                    catch (Exception error) { SetRecoveryError("Client restore failed: " + error.Message); return; }
+                }
+                CoopLife life;
+                if (!clientRecoveryApplied || !worldReady
+                    || !coopLives.TryGetValue(mySlot, out life) || life.identity != participantId) return;
+                if (!ClientJournalRestoreCommitted(pendingClientJournal))
+                {
+                    clientRecoveryApplied = false;
+                    SetRecoveryError("Client recovery receipt no longer belongs to this owner.");
+                    return;
+                }
+                recoveryHandshakeTimer -= dt;
+                if (recoveryHandshakeTimer <= 0f)
+                {
+                    recoveryHandshakeTimer = 0.3f;
+                    SendClientRecoveryHandshake();
+                }
+                return;
+            }
+            if (pendingClientJournal != null && pendingClientJournal.epoch != sessionEpoch)
+                pendingClientJournal = null;
+            clientRecoveryTimer -= dt;
+            if (clientRecoveryTimer <= 0f)
+            {
+                clientRecoveryTimer = 0.5f;
+                PersistClientRecovery();
+            }
+        }
+
+        private static byte[] BuildRecoveryHandshake(byte kind, byte slot, uint epoch, int floor, Guid process)
+        {
+            byte[] packet = new byte[RecoveryHandshakeSize];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgRecoveryHandshake; packet[5] = slot; packet[6] = kind; packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(epoch), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(floor), 0, packet, 12, 4);
+            Array.Copy(process.ToByteArray(), 0, packet, 16, 16);
+            if (kind == 1)
+                Array.Copy(Guid.NewGuid().ToByteArray(), 0, packet, RecoveryHandshakeNonceOffset, 16);
+            return packet;
+        }
+
+        private void HandleRecoveryHandshake(byte[] packet, PeerHandle source)
+        {
+            if (packet == null || packet.Length != RecoveryHandshakeSize || !source.IsValid
+                || BitConverter.ToUInt32(packet, 0) != Magic || packet[4] != MsgRecoveryHandshake
+                || packet[7] != ProtocolRevision || !sessionStarted
+                || BitConverter.ToUInt32(packet, 8) != sessionEpoch
+                || BitConverter.ToInt32(packet, 12) != (IsClient ? myFloor : hostFloorCounter)
+                || ReadParticipantId(packet, RecoveryHandshakeNonceOffset) == Guid.Empty) return;
+            Guid process = ReadParticipantId(packet, 16);
+            if (IsClient)
+            {
+                if (packet[6] != 2 || process != connectionProcessId || packet[5] != mySlot
+                    || !(clientRecoveryRequired && clientRecoveryApplied
+                        || clientHostResumeRequired && clientHostResumeApplied)
+                    || !ClientRecoveryHandshakeMatches(packet, source)) return;
+                CompleteClientRecoveryHandshake(packet, source);
+                return;
+            }
+            Peer peer;
+            bool found = peers.TryGetValue(source, out peer) && peer != null;
+            if (packet[6] != 1 || !hosting || hostFloorLoading || hostContinuationPending || !found
+                || peer.processIdentity != process || process == Guid.Empty || peer.assignedSlot <= 0
+                || packet[5] != peer.assignedSlot || peer.transportRecoveryPending)
+            {
+                // 主机为什么没认这条握手，必须能从日志读出来：幸存客户端在主机续局后卡住时，
+                // 光看客户端一侧分不清"包没到"和"到了被状态挡下"。
+                recoveryHandshakeRejectReason = packet[6] != 1 ? "kind" : !hosting ? "not-hosting"
+                    : hostFloorLoading ? "host-floor-loading" : hostContinuationPending ? "continuation-pending"
+                    : !found ? "unknown-peer" : peer.processIdentity != process ? "process-mismatch"
+                    : process == Guid.Empty ? "empty-process" : peer.assignedSlot <= 0 ? "slot-zero"
+                    : packet[5] != peer.assignedSlot ? "slot-mismatch" : "transport-recovery";
+                recoveryHandshakeRejectTimer -= Time.unscaledDeltaTime;
+                if (recoveryHandshakeRejectTimer <= 0f)
+                {
+                    recoveryHandshakeRejectTimer = 2f;
+                    LogBoth("HOST-RESUME-DIAG handshake refused reason=" + recoveryHandshakeRejectReason
+                        + " from=" + source + " identity=" + process.ToString("N"));
+                }
+                return;
+            }
+            if (peer.recoveryRequired)
+            {
+                peer.recoveryRequired = false;
+                foreach (PickupOutcome outcome in pickupOutcomes.Values) outcome.acknowledged.Remove(peer.participantId);
+            }
+            // E7 fix (2026-09-19): replay what this peer missed while `BroadcastPacket` was skipping
+            // it (stale `lastRx`).  W-1 起死亡半边由水位补发天然覆盖（peer 重连 ⇒ ACK 水位清零 ⇒
+            // 环内 15s 全量重推），本调用现在只补播移除包。
+            ReplayRecentDeathDescriptors();
+            bool wasResuming = peer.hostResumeRequired;
+            peer.loadedFloor = hostFloorCounter;
+            peer.hostResumeRequired = false;
+            peer.hostResumeSender = null;
+            peer.lastRx = 0f;
+            byte[] ack = BuildRecoveryHandshake(2, (byte)peer.assignedSlot, sessionEpoch, hostFloorCounter, process);
+            Array.Copy(packet, RecoveryHandshakeNonceOffset, ack, RecoveryHandshakeNonceOffset, 16);
+            HitHistory history;
+            if (hitHistories.TryGetValue(peer, out history) && history.hasHighest)
+                Array.Copy(BitConverter.GetBytes(history.highest), 0, ack, 32, 4);
+            Array.Copy(BitConverter.GetBytes(Math.Max(1, peer.lastDropOperation + 1)), 0, ack, 36, 4);
+            uint rescue;
+            if (rescueSequences.TryGetValue(peer.assignedSlot, out rescue))
+                Array.Copy(BitConverter.GetBytes(rescue), 0, ack, 96, 4);
+            Array.Copy(BitConverter.GetBytes(peer.highestPlayerShotId), 0, ack, 100, 4);
+            Array.Copy(BitConverter.GetBytes(peer.highestPlayerMeshId), 0, ack, 104, 4);
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(peer.assignedSlot, out vitals))
+                WriteVitalsCoreRecord(ack, RecoveryHandshakeVitalsOffset, peer.assignedSlot, vitals);
+            SendTo(ack, source);
+            if (wasResuming)
+                LogBoth("Host acknowledged recovery handshake: slot=" + peer.assignedSlot
+                    + " to=" + source + " vitals=" + (vitals != null) + " bytes=" + ack.Length);
+        }
+
+        private bool ReconnectCurrentClient(PeerHandle target)
+        {
+            if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || !manualPeer.Equals(target)) return false;
+            PersistClientRecovery();
+            ResetCurrentClientForReconnect();
+            return true;
+        }
+
+        // R05（细则 §6.2）：恢复重置的公共尾部。两个入口（同句柄重连、Sockets 换绑到新句柄）必须走
+        // **同一份**代码——否则"换绑后哪些状态被清、哪些被保留"会在两条路径上悄悄分叉。
+        private void ResetCurrentClientForReconnect()
+        {
+            clientRecoveryHandshake = null;
+            peers.Clear();
+            foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
+            mySlot = 0;
+            hasRosterRevision = false;
+            sinceLastRx = PeerTimeout;
+            helloTimer = 0f;
+            link = LinkState.Connecting;
+            linkError = "";
+            // P2-9 (H8): the reconnect opens a new transaction generation.  Drop every
+            // reliable-stream namespace this process still tracks so the delivery sequence
+            // space cannot straddle the old and new generations - the receiver's prefix and
+            // any in-flight business ids restart together with the connection instead of
+            // leaving a mismatch that only a fresh baseline could break ("要恢复必须先恢复").
+            int droppedStreams = blankStreams.DropAll();
+            // P2-9 取证：`DropAll()` 的效果原本**在日志里看不见**（诊断串只在 `Describe()` 里、没有调用点），
+            // 所以"重连后序列空间被重置"没有跑批证据。这里把结果打一行，之后任何 reconnect/lifecycle 跑批
+            // 都能直接 grep：`dropped>=1` 且 `namespaces=0`（旧代际命名空间已清空）。纯观测，不改变行为。
+            Log.LogInfo("reliable streams dropped on reconnect: dropped=" + droppedStreams
+                + " " + blankStreams.Describe());
+            ProtectForRecovery();
+        }
+
+        // R05（细则 §6.2）：Sockets 专用换绑。调用方（`CompleteSteamClientBinding` 的 recovering
+        // 分支）已经核验事件对端就是稳定 host；这里再用传输层读数核验一次，然后复用恢复重置。
+        // **禁止**改调 `PrepareClientRecovery()`/`ClearPeerState()`：二者会清掉超出本连接范围的会话
+        // 状态（participantId、connectionProcessId、session/floor identity、有效 journal），而重连必须
+        // 保住它们；只有 `admissionAttemptId` 因新连接重新分配（`SetManualPeer` 负责）。
+        private bool RebindSteamClientForReconnect(PeerHandle target, ulong host)
+        {
+            if (!IsClient || !HasManualPeer || !target.IsValid
+                || activeTransportKind != TransportKind.Steam
+                || SelectedSteamBackendKind() != SteamBackendKind.Sockets
+                || steamSocketsBoundHost == 0UL || steamSocketsBoundHost != host
+                || steamSocketsTransport == null
+                || !steamSocketsTransport.IsPeerConnected(target))
+                return false;
+
+            ulong actualHost;
+            if (!steamSocketsTransport.TryGetSteamId(target, out actualHost)
+                || actualHost != host) return false;
+
+            PeerHandle old = manualPeer;
+            // 恢复日志写盘失败时保留现有有效 journal，不清成"首次加入"。
+            if (sessionStarted && recoveryRuntimeEnabled) PersistClientRecovery();
+            SetManualPeer(target);
+            steamSocketsBoundPeer = target;
+            DropDeferredPacketsFrom(old);
+
+            if (sessionStarted && recoveryRuntimeEnabled)
+            {
+                ResetCurrentClientForReconnect();
+            }
+            else
+            {
+                peers.Clear();
+                mySlot = 0;
+                hasRosterRevision = false;
+                sinceLastRx = PeerTimeout;
+                helloTimer = 0f;
+                link = LinkState.Connecting;
+                linkError = "";
+            }
+            return true;
+        }
+
+        private void DrawRecoveryNotice()
+        {
+            if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted
+                || (!ClientRecoveryBlocked && string.IsNullOrEmpty(recoveryError))) return;
+            string message = !string.IsNullOrEmpty(recoveryError) ? recoveryError
+                : clientHostResumeRequired ? MenuText("RESTORING HOST CHECKPOINT", "\u6b63\u5728\u6062\u590d\u4e3b\u673a\u68c0\u67e5\u70b9")
+                : clientRecoveryRequired ? MenuText("RESTORING PLAYER STATE", "\u6b63\u5728\u6062\u590d\u89d2\u8272")
+                : MenuText("RECONNECTING TO HOST", "\u6b63\u5728\u91cd\u8fde\u4e3b\u673a");
+            // P5-27：本横幅与主机检查点横幅靠固定数值分层，两者必须乘**同一系数**：
+            // 本条 top=32×s、高 62×s（底 94×s），检查点 top=100×s + 高 44×s，间隙恒为 6×s ≥ 6px，高分辨率下不会重叠。
+            float scale = HudScale();
+            float width = Mathf.Min(520f * scale, Screen.width - 32f * scale);
+            float top = 32f * scale;
+            UiSkin.DrawBanner(UiSkin.BannerRect(Screen.width * 0.5f, top, width, 62f * scale), message,
+                Mathf.Max(16, Mathf.RoundToInt(16f * scale)));
+        }
+    }
+}

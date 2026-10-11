@@ -1,0 +1,1074 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Net;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgRoster = 0x07;
+        private const byte MsgReject = 0x08;
+        // Reason byte [6]: 1 = session full, 2 = content manifest mismatch
+        // (R5 plan 8.2.6, checked before any slot assignment).
+        private const byte RejectReasonContentManifest = 2;
+        // 4：协议版本不符。设计 §8 要求"版本/必要内容不符 → 分配席位前拒绝"，
+        // 拒绝必须是明确回执，不能让对端只看到连接超时。
+        private const byte RejectReasonProtocol = 4;
+        // 设计 §5.3：服务端只接受已知角色 ID（客户端换角范围与 FoyerCharacterSelectFlag 过滤一致）。
+        private const byte MaxLobbyCharacterIdentity = 10;
+        public long characterIdentityRejects;
+        private long contentManifestRejectsReceived;
+        // R12（计划 14.3.2）：会话满而拒掉一个**新**参与者的次数。座位是留给原来那个人的
+        // （离局保留），所以"另一个人想坐这张椅子"得到的答案是拒绝，而不是接手他的统计；
+        // 这条计数就是这个答案的可读证据。
+        private long sessionFullRejections;
+        private const float PeerTimeout = 8f;
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private int requestedListenPort;
+        private float peerAnnounceTimer;
+        private float identityAnnounceTimer;
+        private uint rosterRevision = 1;
+        private uint lastRosterRevision;
+        private uint lastRosterEpoch;
+        private bool hasRosterRevision;
+        private uint sessionEpoch;
+        private bool followingHostLoad;
+
+        private static bool IsPlayerPacket(byte type)
+        {
+            return type == MsgPlayerState || type == MsgHeartbeat || type == MsgIdentity;
+        }
+
+        private void HandlePacket(byte[] data, PeerHandle from)
+        {
+            // Plan 6.3: a datagram that sat in our own backlog must not be
+            // mistaken for a fresh network sample.  The pump records the wait
+            // for the datagram it is about to hand over; handlers read it via
+            // SampleArrivalTime().  Anything handled outside the pump (tests,
+            // direct calls) sees zero.
+            currentDatagramQueueDelay = pendingDatagramQueueDelay;
+            pendingDatagramQueueDelay = 0.0;
+            Peer recoveryPeer;
+            if (peers.TryGetValue(from, out recoveryPeer) && recoveryPeer != null
+                && recoveryPeer.transportRecoveryPending) return;
+            if (!IsCompletePacket(data) || from.IsValid == false)
+            {
+                ProfileInvalidPacket(data != null && data.Length > 4 ? InnerMessageType(data) : (byte)0);
+                return;
+            }
+            byte type = data[4];
+            // V-1②：通过完整性闸门的每一条数据报都算"本端为这条连接解出的"——这正是对端心跳
+            // 自报的累计发送数的对照物。只更新**已存在**的连接记录（未握手的端点在会话意义上还不是
+            // 一条连接，也不给它建记录：裸扫描不该在名册里留下垃圾）。
+            {
+                Peer datagramPeer;
+                if (peers.TryGetValue(from, out datagramPeer) && datagramPeer != null)
+                    // 第 16 轮：同一步记下类型/通道/时刻（"最后一条来自对端的是什么"）。
+                    NotePeerDatagramDecoded(datagramPeer, type, (byte)ChannelIdOf(data));
+            }
+            // 规格 B②（第 24 轮）：本端已按原生"保存并退出"离开本局 ⇒ 在延迟清理完成之前**不再处理
+            // 任何会话内消息**。不清脆的后果是：主机此刻若正在换层，`MsgFloorDescriptor` 会让已经
+            // 离开的一端走 `PrepareCoopFloorLoad`/`followLoadTimer`，把正在原生回 Breach 的一端
+            // **拉回**一局它已经离开的会话（Floors.cs 的 `newSession` 分支不会挡，因为它的
+            // `sessionStarted` 到清理时才复位）。收包在这里收口，计数只为可观测。
+            if (localSessionLeftNatively)
+            {
+                nativeLeaveIgnoredPackets++;
+                return;
+            }
+            if (IsClient)
+            {
+                if (!manualPeer.Equals(from))
+                {
+                    // R6-P12: uncounted until now, and the baseline traffic is exactly
+                    // where it bites - a datagram that arrives from an endpoint other
+                    // than the configured peer (a direct host path next to the proxy
+                    // path, say) vanishes here with no trace.
+                    srcMismatch++;
+                    if (InnerTypeOf(data) == MsgGoopChunk) srcMismatchChunk++;
+                    return;
+                }
+                if (type == MsgIdentity)
+                {
+                    HandleIdentityAnnouncement(data, from);
+                    return;
+                }
+                if (type == MsgRoster && BitConverter.ToUInt32(data, 12) != (sessionStarted ? sessionEpoch : 0u))
+                    return;
+                Peer connection;
+                if (!peers.TryGetValue(from, out connection))
+                {
+                    connection = new Peer();
+                    connection.handle = from;
+                    peers[from] = connection;
+                }
+                connection.lastRx = 0f;
+                sinceLastRx = 0f;
+                if (type == MsgLeaveSession)
+                {
+                    HandleRemoteLeave();
+                    return;
+                }
+                if (type == MsgRestartFoyer)
+                {
+                    HandleRestartFoyerPacket(data, from);
+                    return;
+                }
+                if (type == MsgWorldEnvelope)
+                {
+                    HandleWorldEnvelope(data, from);
+                    return;
+                }
+                if (IsWorldPayload(type) && sessionStarted && sessionEpoch != 0)
+                {
+                    // R6-P12: this drop is silent and IsWorldPayload includes every
+                    // goop type, so an *unwrapped* baseline datagram that arrives
+                    // after the session started vanishes here with no counter.  It is
+                    // counted now, per family, because the baseline transfer was
+                    // measured losing ~3/4 of its delivered datagrams somewhere
+                    // before the dispatcher.
+                    unwrappedWorldDrops++;
+                    if (type == MsgGoopChunk) unwrappedGoopChunkDrops++;
+                    else if (type == MsgGoopBaselineBegin) unwrappedGoopBeginDrops++;
+                    else if (type == MsgGoopBaselineEnd) unwrappedGoopEndDrops++;
+                    return;
+                }
+                if (type == MsgReject)
+                {
+                    byte reason = data[6];
+                    if (reason == RejectReasonRemoved) { AcceptLobbyRemoval(data); return; }
+                    mySlot = 0;
+                    link = LinkState.Connecting;
+                    if (reason == RejectReasonContentManifest)
+                    {
+                        contentManifestRejectsReceived++;
+                        linkError = "Content manifest mismatch (0x"
+                            + LocalContentFingerprint().ToString("X8") + ").";
+                    }
+                    else if (reason == RejectReasonProtocol) linkError = "Host protocol version differs; update every end.";
+                    else linkError = reason == 3 ? "The party is busy; try again after the return." : "Session full (4/4).";
+                    return;
+                }
+                link = LinkState.Connected;
+                linkError = "";
+                if (type == MsgCheckpoint)
+                {
+                    HandleCheckpointPacket(data, from);
+                    return;
+                }
+                if (type == MsgRecoveryHandshake)
+                {
+                    HandleRecoveryHandshake(data, from);
+                    return;
+                }
+                if (type == MsgSlotAssign)
+                {
+                    if (data[5] == 0 || data[5] > MaxPeers) return;
+                    Guid assignedIdentity = ReadParticipantId(data, 8);
+                    if (assignedIdentity != Guid.Empty && assignedIdentity != participantId) return;
+                    if (data.Length >= PacketSize + 20)
+                    {
+                        // protocol 18: the host names the wire session and the
+                        // origin binding this client owns.  Either changing is a
+                        // real incarnation change, not a cosmetic refresh.
+                        Guid announcedSession = ReadParticipantId(data, 24);
+                        uint announcedBinding = BitConverter.ToUInt32(data, 40);
+                        bool sessionChanged = AcceptWireSession(announcedSession);
+                        if (sessionChanged) clientTeamEntryGranted = false;
+                        bool bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
+                        if (bindingChanged)
+                        {
+                            // The binding belongs to this client's connection.
+                            // A new one means the host treated this as a new
+                            // incarnation, so the client's own send namespace
+                            // (and its pose namespace for us) starts clean.
+                            localOriginBinding = announcedBinding;
+                            RotateLocalIncarnation("host-binding");
+                            blankTransactionCounter = 0;
+                        }
+                        if (sessionChanged || bindingChanged)
+                        {
+                            ResetRemotePoseState(sessionChanged ? "wire-session" : "slot-assignment");
+                            BeginRecoveryBarrier(sessionChanged ? "wire-session" : "slot-assignment", 1);
+                        }
+                    }
+                    if (data[6] == 2 && (!sessionStarted || clientHostResumeCompletedEpoch != sessionEpoch))
+                    {
+                        clientHostResumeRequired = true;
+                        clientRecoveryRequired = false;
+                        pendingClientJournal = null;
+                    }
+                    if (data[6] == 1 && !clientHostResumeRequired
+                        && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
+                        clientRecoveryRequired = true;
+                    if (mySlot != data[5])
+                    {
+                        mySlot = data[5];
+                        lastSentIdentity = 255;
+                        RemoveRemotePlayer(mySlot);
+                        LogBoth("Host assigned us slot " + mySlot);
+                    }
+                    clientTeamEntryGranted |= data[44] == 1;
+                    return;
+                }
+                if (type == MsgRoster)
+                {
+                    ApplyRoster(data);
+                    return;
+                }
+                if (type == MsgLobbyState)
+                {
+                    AcceptLobbyState(data);
+                    return;
+                }
+                if (type == MsgLobbyGameplayBegin)
+                {
+                    AcceptLobbyGameplayBegin(data);
+                    return;
+                }
+                if (type == MsgLobbyKick)
+                {
+                    AcceptLobbyKick(data);
+                    return;
+                }
+                if (IsPlayerPacket(type))
+                {
+                    ApplyRemotePlayerPacket(data, data[5], from);
+                    return;
+                }
+                HandleWorldPacket(data, from);
+                return;
+            }
+
+            if (HandleRemovedPeerPacket(data, from)) return;
+            if (activeTransportKind == TransportKind.Steam
+                && !SteamPacketAuthorized(SteamIdOfPeer(from), data)) return;
+            if (type == MsgIdentity)
+            {
+                HandleIdentityAnnouncement(data, from);
+                return;
+            }
+            if (type == MsgHello)
+            {
+                HandleParticipantHello(data, from);
+                return;
+            }
+            if (type == MsgLobbyReady) { AcceptLobbyReady(data, from); return; }
+            if (type == MsgLobbyAck) { AcceptLobbyAck(data, from); return; }
+            if (type == MsgLobbyName) { AcceptLobbyName(data, from); return; }
+            if (type == MsgLobbyFoyerReady) { AcceptFoyerReady(data, from); return; }
+            if (type == MsgRecoveryHandshake)
+            {
+                HandleRecoveryHandshake(data, from);
+                return;
+            }
+            if (type == MsgCheckpoint)
+            {
+                HandleCheckpointPacket(data, from);
+                return;
+            }
+            if (type == MsgWorldEnvelope)
+            {
+                HandleWorldEnvelope(data, from);
+                return;
+            }
+            if (type == MsgFloorReady)
+            {
+                HandleFloorReady(data, from);
+                return;
+            }
+            if (type == MsgEnemyRequest && (!sessionStarted || sessionEpoch == 0))
+            {
+                HandleClientWorldPacket(data, from);
+                return;
+            }
+            // 规格 B：客户端显式离开（暂停菜单 LEAVE、或原生"保存并退出"）。必须排在玩家包分支之前，
+            // 因为离开的客户端接下来**不再发心跳**，主机不能等它超时才认。
+            if (type == MsgLeaveSession)
+            {
+                HandlePeerLeaveRequest(from);
+                return;
+            }
+            if (!IsPlayerPacket(type)) return;
+            Peer peer;
+            bool created = false;
+            if (!peers.TryGetValue(from, out peer))
+            {
+                if (sessionStarted) return;
+                if (peers.Count >= MaxPeers)
+                {
+                    if (hosting) { sessionFullRejections++; SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), from); }
+                    return;
+                }
+                peer = new Peer();
+                peer.handle = from;
+                peers[from] = peer;
+                created = true;
+                LogBoth("Player pinged us: " + from + (hosting ? " (session OPEN)" : " (session NOT open)"));
+            }
+            peer.lastRx = 0f;
+            sinceLastRx = 0f;
+            if (peer.recoveryRequired) return;
+            if (!hosting) return;
+            if (peer.assignedSlot == 0)
+            {
+                if (!peer.contentVerified)
+                {
+                    // R5 (plan 8.2.6): the join-time content gate cannot be
+                    // bypassed by pinging before the handshake completes.
+                    contentManifestRejections++;
+                    peers.Remove(from);
+                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), from);
+                    return;
+                }
+                peer.assignedSlot = NextFreeSlot();
+                if (peer.assignedSlot == 0)
+                {
+                    peers.Remove(from);
+                    sessionFullRejections++;
+                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), from);
+                    return;
+                }
+                rosterRevision++;
+                created = true;
+                LogBoth("Session OPEN - assigned slot " + peer.assignedSlot + " to " + from);
+            }
+            if (created || data[5] != peer.assignedSlot)
+                SendTo(BuildSlotAssignment(peer), from);
+            ApplyRemotePlayerPacket(data, peer.assignedSlot, from);
+            RelayPlayerPacket(data, peer.assignedSlot, from);
+            if (created) BroadcastRoster();
+            link = LinkState.Connected;
+            linkError = "";
+        }
+
+        // Spatial state belongs to one floor; the source sequence/clock belongs
+        // to the session and origin binding and must survive a floor transition.
+        private void ResetRemotePoseSpatialState(Peer player)
+        {
+            player.history.Clear();
+            player.hasPos = false;
+            ResetRemoteRoomState(player);
+            player.velocity = Vector2.zero;
+            player.prevNetPos = player.netPos = player.lastPos = Vector3.zero;
+            player.lastPacketTime = player.lastPoseRenderTime = player.poseUpdatedAt = -99f;
+            player.hasPoseSourceTick = false;
+        }
+
+        // F3/R2: a new session epoch can come from a NEW host process (host
+        // resume, coordinated restart into a fresh session).  That process's
+        // pose sequence restarted from zero, so the whole per-slot pose state
+        // must reset with it - the sequence AND the render history, the velocity
+        // and the position validity.  Clearing only the sequence (the frozen
+        // behaviour) left the old namespace's spatial state behind, which is
+        // exactly the P1-05 double-watermark defect.
+        // Floor changes within one session do NOT reset it: the sender's counter
+        // is monotonic across floors by design.
+        private void ResetRemotePoseState(string reason)
+        {
+            WireSessionKey session = new WireSessionKey(wireSessionId, sessionEpoch);
+            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+            {
+                Peer player = kv.Value;
+                player.poseGate.Watermark.Reset(reason, WireProtocol.OriginKey(player.originBinding), session);
+                ResetRemotePoseSpatialState(player);
+            }
+            poseNamespaceResets++;
+        }
+
+        // A released namespace accepts nothing: the watermark is unbound, so a
+        // late pose from the replaced connection is refused at the gate.
+        private void ReleasePeerPoseNamespace(Peer peer)
+        {
+            if (peer == null) return;
+            peer.poseGate.Watermark.Reset("connection-released", Guid.Empty,
+                new WireSessionKey(wireSessionId, sessionEpoch));
+            ResetRemotePoseSpatialState(peer);
+        }
+
+        // The namespace is (wire session, origin binding).  A peer whose binding
+        // is (re)assigned starts a clean pose namespace: sequence, source clock,
+        // render history and position validity move together.
+        private void EnsurePoseNamespace(Peer player, uint binding)
+        {
+            Guid originKey = WireProtocol.OriginKey(binding);
+            WireSessionKey session = new WireSessionKey(wireSessionId, sessionEpoch);
+            if (player.poseGate.Watermark.Resets > 0UL
+                && player.poseGate.Watermark.Incarnation.Equals(originKey)
+                && player.poseGate.Watermark.Session.Equals(session)) return;
+            player.poseGate.Watermark.Reset(player.poseGate.Watermark.Resets > 0UL ? "rebind" : "bind",
+                originKey, session);
+            ResetRemotePoseSpatialState(player);
+            poseNamespaceResets++;
+        }
+
+        // Stable hash of the pose-relevant payload fields, used to tell a real
+        // same-sequence revision from an exact duplicate.
+        private static uint PayloadHash(float x, float y, float z, byte flags, byte clip, byte frame, byte sprX)
+        {
+            uint hash = 2166136261u;
+            hash = (hash ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(x), 0)) * 16777619u;
+            hash = (hash ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(y), 0)) * 16777619u;
+            hash = (hash ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(z), 0)) * 16777619u;
+            hash = (hash ^ flags) * 16777619u;
+            hash = (hash ^ clip) * 16777619u;
+            hash = (hash ^ frame) * 16777619u;
+            hash = (hash ^ sprX) * 16777619u;
+            return hash == 0u ? 1u : hash;
+        }
+
+        private static uint PosePayloadHash(byte[] data)
+        {
+            uint hash = PayloadHash(BitConverter.ToSingle(data, 8), BitConverter.ToSingle(data, 12),
+                BitConverter.ToSingle(data, 16), data[6], data[7], data[20], data[21]);
+            for (int i = RoomFootprintWire.Offset; i < data.Length; i++)
+                hash = unchecked((hash ^ data[i]) * 16777619u);
+            return hash == 0u ? 1u : hash;
+        }
+
+        // R2 entry point for a pose that arrived inside the 36-byte identity
+        // envelope.  A bare pose is not accepted any more: without the envelope
+        // there is no wire session and no origin binding to attribute it to.
+        private void ApplyEnvelopedRemotePose(byte[] inner, PeerHandle source, WireEnvelope envelope)
+        {
+            if (!IsCompletePacket(inner) || inner[4] != MsgPlayerState)
+            {
+                envelopeRejects++;
+                return;
+            }
+            envelopedPosePacketsIn++;
+            int slot = inner[5];
+            if (slot < 0 || slot > MaxPeers) return;
+            if (IsClient)
+            {
+                // On a client every pose - direct from the host or relayed on
+                // behalf of another slot - must arrive from the host endpoint.
+                if (!source.Equals(manualPeer)) { envelopeOriginRejects++; return; }
+                if (mySlot > 0 && slot == mySlot) return;
+                Peer player;
+                if (!remotePlayers.TryGetValue(slot, out player)
+                    || !RemoteIdentityAdmitted(slot, envelope.OriginBindingId, player))
+                {
+                    envelopeOriginRejects++;
+                    return;
+                }
+                ApplyRemotePose(inner, player, source, envelope.OriginBindingId);
+                return;
+            }
+            Peer connection;
+            if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0
+                || !connection.contentVerified || connection.recoveryRequired || connection.transportRecoveryPending)
+            {
+                envelopeOriginRejects++;
+                return;
+            }
+            // The binding must be the one this connection was granted.  A late
+            // datagram from a replaced connection carries a binding that was
+            // released with it, so it cannot be applied to the new peer.
+            if (connection.originBinding == 0u || envelope.OriginBindingId != connection.originBinding)
+            {
+                envelopeOriginRejects++;
+                return;
+            }
+            Peer remote;
+            if (!remotePlayers.TryGetValue(connection.assignedSlot, out remote)
+                || !RemoteIdentityAdmitted(connection.assignedSlot, connection.originBinding, remote))
+            {
+                envelopeOriginRejects++;
+                return;
+            }
+            remote.handle = source;
+            remote.originBinding = connection.originBinding;
+            ApplyRemotePose(inner, remote, source, connection.originBinding);
+            RelayRemotePose(inner, connection.assignedSlot, source, connection.originBinding,
+                BitConverter.ToUInt16(inner, 22));
+        }
+
+        private void ApplyRemotePose(byte[] data, Peer player, PeerHandle origin, uint binding)
+        {
+            RoomFootprint footprint;
+            if (!RoomFootprintWire.TryRead(data, out footprint)) return;
+            for (int offset = 8; offset <= 16; offset += 4)
+            {
+                float value = BitConverter.ToSingle(data, offset);
+                if (float.IsNaN(value) || float.IsInfinity(value)) return;
+            }
+            EnsurePoseNamespace(player, binding);
+            Vector3 position = new Vector3(BitConverter.ToSingle(data, 8),
+                BitConverter.ToSingle(data, 12), BitConverter.ToSingle(data, 16));
+            uint poseSeq = BitConverter.ToUInt32(data, 24);
+            bool hasSourceTick = data.Length >= PacketSize + 8;
+            uint sourceTick = hasSourceTick ? BitConverter.ToUInt32(data, 28) : 0u;
+            uint payloadHash = PosePayloadHash(data);
+            float arrivalTime = SampleArrivalTime();
+            float renderTime;
+            PoseAcceptResult accepted = player.poseGate.Ingest(
+                new WireSessionKey(wireSessionId, sessionEpoch),
+                WireProtocol.OriginKey(binding), binding, binding,
+                poseSeq, sourceTick, hasSourceTick, payloadHash,
+                BitConverter.ToUInt16(data, 22), arrivalTime, out renderTime);
+            if (!accepted.Accepted)
+            {
+                if (accepted.Reject == PoseReject.StaleSequence) stalePlayerStateRejects++;
+                else if (accepted.Reject == PoseReject.DuplicateSample) duplicatePlayerSamples++;
+                else if (accepted.Reject == PoseReject.SessionMismatch) poseSessionRejects++;
+                else poseOriginRejects++;
+                return;
+            }
+            if (accepted.Discontinuity) ResetRemotePoseSpatialState(player);
+            // R8.2: the weapon footer rides this sample; it is ingested here so the ghost drive
+            // sees the gun state that belongs to the pose it just accepted.
+            IngestWeaponFooter(player, data);
+            player.roomFootprint = footprint;
+            player.handle = origin;
+            player.lastRx = 0f;
+            player.hasPoseSourceTick = hasSourceTick;
+            player.poseSourceTick = sourceTick;
+            if (accepted.SameSampleRevision)
+            {
+                // Same source sample, changed content: keep the original render
+                // time so the real segment spacing survives.
+                player.history.Add(position.x, position.y, renderTime, poseSeq);
+                player.prevNetPos = player.hasPos ? player.netPos : position;
+                player.netPos = player.lastPos = position;
+                player.flipX = (data[6] & FlagFlipX) != 0;
+                // R8.4: body/stealth flags belong to this revised source sample.
+                player.remoteBodyHidden = (data[6] & FlagBodyHidden) != 0;
+                player.remoteStealthed = (data[6] & FlagStealthed) != 0;
+                player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
+                player.clipIndex = data[7];
+                player.clipFrame = data[20];
+                player.sprLocalX = (data[21] - 128) / 8f;
+                player.floor = BitConverter.ToUInt16(data, 22);
+                return;
+            }
+            float interval = renderTime - player.lastPoseRenderTime;
+            Vector2 delta = (Vector2)(position - player.netPos);
+            player.velocity = player.hasPos && interval > 0.005f && interval < 0.5f && delta.sqrMagnitude < 16f
+                ? Vector2.ClampMagnitude(delta / interval, 25f) : Vector2.zero;
+            player.prevNetPos = player.hasPos ? player.netPos : position;
+            player.netPos = player.lastPos = position;
+            // F2: the sample enters the history under its source sequence and its
+            // source-derived render time, so several source samples applied in
+            // one local frame keep their real cadence.
+            player.history.Add(position.x, position.y, renderTime, poseSeq);
+            player.lastPacketTime = arrivalTime;
+            player.lastPoseRenderTime = renderTime;
+            player.hasPos = true;
+            player.poseUpdatedAt = arrivalTime;
+            player.flipX = (data[6] & FlagFlipX) != 0;
+            // R8.4: the shooter's own body/stealth state, carried on the pose it belongs to.
+            player.remoteBodyHidden = (data[6] & FlagBodyHidden) != 0;
+            player.remoteStealthed = (data[6] & FlagStealthed) != 0;
+            player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
+            player.clipIndex = data[7];
+            player.clipFrame = data[20];
+            player.sprLocalX = (data[21] - 128) / 8f;
+            player.floor = BitConverter.ToUInt16(data, 22);
+            positionPacketsIn++;
+        }
+
+        // The relay preserves the ORIGINAL origin binding (the receiver needs it
+        // to attribute the pose) while the transport sender is the current host -
+        // both facts are checked by the receiving client.
+        private void RelayRemotePose(byte[] inner, int assignedSlot, PeerHandle origin, uint binding, ushort floor)
+        {
+            // Relaying is identity work, not run work: the lobby relays poses
+            // before the run starts, exactly like a peer's own pose.
+            if (wireSessionId == Guid.Empty) return;
+            byte[] forwarded = (byte[])inner.Clone();
+            forwarded[5] = (byte)assignedSlot;
+            byte[] packet = WrapPoseForOrigin(forwarded, floor, binding);
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+                if (connection.Value.assignedSlot > 0 && connection.Value.lastRx < PeerTimeout
+                    && !connection.Key.Equals(origin))
+                    SendTo(packet, connection.Key);
+        }
+
+        private void ApplyRemotePlayerPacket(byte[] data, int slot, PeerHandle origin)
+        {
+            if (data[4] == MsgIdentity) { HandleIdentityAnnouncement(data, origin); return; }
+            if (slot < 0 || slot > MaxPeers || (IsClient ? mySlot > 0 && slot == mySlot : slot == 0)) return;            if (data[4] == MsgPlayerState)
+            {
+                for (int offset = 8; offset <= 16; offset += 4)
+                {
+                    float value = BitConverter.ToSingle(data, offset);
+                    if (float.IsNaN(value) || float.IsInfinity(value)) return;
+                }
+            }
+            Peer player;
+            if (!remotePlayers.TryGetValue(slot, out player))
+            {
+                player = new Peer();
+                player.assignedSlot = slot;
+                player.claimedSlot = (byte)slot;
+                remotePlayers[slot] = player;
+            }
+            player.handle = origin;
+            player.lastRx = 0f;
+            if (data[4] == MsgHeartbeat)
+            {
+                // Ping replies also arrive while poses are streaming. A heartbeat
+                // neither invalidates the last pose nor refreshes its sample time;
+                // assembly and presentation use their existing pose-age limits.
+                // V-1②：尾部（若在）是对端自报的累计发送数。**旧格式的 24 字节心跳照收**——尾部不在
+                // 就读不到新数字，已记录的值保持不变（绝不被读成 0 覆盖掉），这正是 N1 的静默容忍。
+                if (HasHeartbeatDatagramCount(data))
+                {
+                    Peer connection;
+                    // 计数器挂在**连接记录**上（"这一条连接解出了多少"是连接的事实），找不到记录时
+                    // 退回该槽位自己的记录，绝不新建。
+                    if (!peers.TryGetValue(origin, out connection) || connection == null) connection = player;
+                    NotePeerDatagramsSent(connection, BitConverter.ToUInt32(data, PacketSize), sessionEpoch);
+                    // 用户需求（2026-09-21）：ping 尾（若在）——本端发送时刻 + 对端时刻回显。
+                    if (HasHeartbeatPing(data))
+                    {
+                        NoteHeartbeatPing(connection,
+                            BitConverter.ToUInt32(data, PacketSize + HeartbeatDatagramCountSize),
+                            BitConverter.ToUInt32(data, PacketSize + HeartbeatDatagramCountSize + 4),
+                            NowStampMs());
+                        // 立刻把回显送回去（限速 150ms、只对新时刻），否则显示值里会混进一个心跳周期。
+                        PromptHeartbeatReply(origin, connection);
+                        // 用户需求（2026-09-22）：Host 权威 Ping 表（低频，每 5s 一次）—— 读进来后
+                        // 四端显示同一份数据（客户端不自己算别人的延迟）。
+                        if (data.Length >= PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize
+                            + HeartbeatPingTableSize)
+                            NotePingReport(data,
+                                PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize);
+                        // 用户需求（2026-09-21）：左侧队伍列表要**逐行**显示延迟，所以把这条连接的
+                        // RTT 镜像到该槽位自己的记录上（列表是按槽位遍历的）。
+                        player.rttMs = connection.rttMs;
+                    }
+                }
+                return;
+            }
+            if (data[4] == MsgPlayerState)
+            {
+                // R2: a pose must arrive inside the identity envelope.  A bare
+                // pose carries no wire session and no origin, so accepting it
+                // would reopen the namespace bypass this batch closes.
+                barePoseRejects++;
+                return;
+            }
+            Vector3 position = new Vector3(BitConverter.ToSingle(data, 8),
+                BitConverter.ToSingle(data, 12), BitConverter.ToSingle(data, 16));
+            // F3: a player state packet carries a monotonic per-connection
+            // sequence in [24..27].  Reject an older or equal one before any
+            // state changes: receiving later does not mean sampling later, and
+            // a delayed or duplicated datagram must not roll the pose, the
+            // animation frame or the render history back.  The watermark is
+            // per slot (fresh Peer = fresh baseline), so a slot reused by a
+            // new connection starts clean, and heartbeats never touch it.
+            uint poseSeq = data.Length >= PacketSize + 4 ? BitConverter.ToUInt32(data, 24) : 0u;
+            if (player.hasPoseSeq
+                && !PositionSampleHistory.IsSeqNewer(poseSeq, player.poseSeq))
+            {
+                stalePlayerStateRejects++;
+                return;
+            }
+            float interval = Time.unscaledTime - player.lastPacketTime;
+            Vector2 delta = (Vector2)(position - player.netPos);
+            player.velocity = player.hasPos && interval > 0.005f && interval < 0.5f && delta.sqrMagnitude < 16f
+                ? Vector2.ClampMagnitude(delta / interval, 25f) : Vector2.zero;
+            player.prevNetPos = player.hasPos ? player.netPos : position;
+            player.netPos = player.lastPos = position;
+            // F2: the sample enters the history under its source sequence, so
+            // several source samples applied in the same local frame keep
+            // their source cadence instead of collapsing onto one timestamp.
+            player.history.Add(position.x, position.y, Time.unscaledTime, poseSeq);
+            player.poseSeq = poseSeq;
+            player.hasPoseSeq = true;
+            player.lastPacketTime = SampleArrivalTime();
+            player.hasPos = true;
+            player.poseUpdatedAt = Time.unscaledTime;
+            player.flipX = (data[6] & FlagFlipX) != 0;
+            // R8.4: the shooter's own body/stealth state, carried on the pose it belongs to.
+            player.remoteBodyHidden = (data[6] & FlagBodyHidden) != 0;
+            player.remoteStealthed = (data[6] & FlagStealthed) != 0;
+            player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
+            player.clipIndex = data[7];
+            player.clipFrame = data[20];
+            player.sprLocalX = (data[21] - 128) / 8f;
+            player.floor = BitConverter.ToUInt16(data, 22);
+            positionPacketsIn++;
+        }
+
+        private void RelayPlayerPacket(byte[] packet, int assignedSlot, PeerHandle origin)
+        {
+            byte[] forwarded = (byte[])packet.Clone();
+            forwarded[5] = (byte)assignedSlot;
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+                if (connection.Value.assignedSlot > 0 && connection.Value.lastRx < PeerTimeout
+                    && !connection.Key.Equals(origin))
+                    SendTo(forwarded, connection.Key);
+        }
+
+        private void BroadcastRoster()
+        {
+            if (!hosting || IsClient) return;
+            byte mask = 1;
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+                if (connection.Value.assignedSlot > 0 && connection.Value.lastRx < PeerTimeout)
+                    mask |= (byte)(1 << connection.Value.assignedSlot);
+            if (!EnsureIdentityAnnouncementNamespace()) return;
+            byte[] packet = new byte[PacketSize + 16];
+            Array.Copy(BuildPacket(MsgRoster, 0, Vector3.zero, mask), packet, PacketSize);
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(rosterRevision), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(sessionStarted ? sessionEpoch : 0u), 0, packet, 12, 4);
+            Array.Copy(wireSessionId.ToByteArray(), 0, packet, 24, 16);
+            BroadcastPacket(packet);
+        }
+
+        private void ApplyRoster(byte[] packet)
+        {
+            if (!IsClient || !IsCompletePacket(packet) || packet[4] != MsgRoster
+                || ReadParticipantId(packet, 24) != wireSessionId
+                || BitConverter.ToUInt32(packet, 12) != (sessionStarted ? sessionEpoch : 0u)
+                || !EnsureIdentityAnnouncementNamespace()) return;
+            uint epoch = BitConverter.ToUInt32(packet, 12);
+            uint revision = BitConverter.ToUInt32(packet, 8);
+            if (hasRosterRevision && lastRosterEpoch == epoch
+                && (unchecked((int)(revision - lastRosterRevision)) < 0
+                    || (revision == lastRosterRevision && packet[6] != identityRosterMask))) return;
+            Peer rosterSource;
+            if (!peers.TryGetValue(manualPeer, out rosterSource) || rosterSource == null) return;
+            Guid wire = wireSessionId;
+            PeerHandle host = manualPeer;
+            byte localSlot = mySlot;
+            uint localBinding = localOriginBinding;
+            object lease = new object();
+            identityRosterLease = lease;
+            hasRosterRevision = true;
+            lastRosterEpoch = epoch;
+            lastRosterRevision = revision;
+            int mask = packet[6];
+            identityRosterMask = packet[6];
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                Peer currentSource;
+                if (!IsClient || wireSessionId != wire || !manualPeer.Equals(host)
+                    || mySlot != localSlot || localOriginBinding != localBinding
+                    || (sessionStarted ? sessionEpoch : 0u) != epoch
+                    || !object.ReferenceEquals(identityRosterLease, lease)
+                    || !peers.TryGetValue(host, out currentSource)
+                    || !object.ReferenceEquals(currentSource, rosterSource)) return;
+                if (slot == mySlot && mySlot > 0) continue;
+                if ((mask & (1 << slot)) == 0) RemoveRemotePlayer(slot);
+                else if (!remotePlayers.ContainsKey(slot))
+                {
+                    Peer player = new Peer();
+                    player.handle = manualPeer;
+                    player.assignedSlot = slot;
+                    player.claimedSlot = (byte)slot;
+                    remotePlayers[slot] = player;
+                }
+            }
+        }
+
+        // Every per-connection structure is dropped together.  Hit queues are
+        // drained for this peer, deferred host environment requests, blank
+        // transactions and queued blank replays owned by it are discarded,
+        // and its ledgers are cleared so a reconnect starts a fresh
+        // generation.
+        private void DiscardConnectionWork(Peer connection)
+        {
+            if (connection == null) return;
+            // A retained participant is not a receipt from its next connection.
+            connection.loadedFloor = 0;
+            connection.layoutFloor = 0;
+            connection.layoutHash = 0;
+            connection.layoutJudgedFloor = 0;
+            connection.genAuthoritySend = null;
+            connection.transportRecoveryPending = false;
+            pendingTransportRecovery.Remove(connection.handle);
+            if (baselineTransfers != null) baselineTransfers.AbandonPeer(connection.handle);
+            if (IsClient || hosting) DiscardHostHitQueue(connection);
+            DiscardHostEnvironmentQueue(connection);
+            DiscardHostBlankQueue(connection);
+            connection.blankLedger.Clear();
+            connection.environmentLedger.Clear();
+            connection.environmentInFlight = 0;
+            // R2: the connection's transaction namespaces die with it, so a late
+            // datagram from the replaced connection cannot resolve its origin
+            // binding and is refused instead of being applied to the new peer.
+            if (connection.originBinding != 0u)
+            {
+                blankStreams.DropWhere(wireSessionId, WireProtocol.OriginKey(connection.originBinding),
+                    0, TransactionDomains.Blank);
+            }
+            // W-1：该槽位的死亡流水位与补发节流随连接一起作废 —— 重连后从 0 重新报，
+            // 主机因此会把环内缺口重新推给它（Death 域是广播域，不按连接 DropWhere）。
+            ForgetDeathAckForSlot(connection.assignedSlot);
+            ReleasePeerOrigin(connection);
+            ReleasePeerPoseNamespace(connection);
+        }
+
+        private void RemoveRemotePlayer(int slot)
+        {
+            Peer removed;
+            remotePlayers.TryGetValue(slot, out removed);
+            remotePlayers.Remove(slot);
+            RetireRemoteIdentity(slot, removed);
+            GameObject ghost;
+            ghosts.TryGetValue(slot, out ghost);
+            ghosts.Remove(slot);
+            ghostIdentity.Remove(slot);
+            RemoveRemoteTarget(slot);
+            RetirePlayerShotPeer(removed);
+            if (ghost != null) UnityEngine.Object.Destroy(ghost);
+        }
+
+        private void ClearPeerState()
+        {
+            ClearGoopBaselineSender();
+            pendingTransportRecovery.Clear();
+            ClearLobbyRemovals();
+            ResetFoyerRestartSession();
+            ResetFoyerLobby();
+            lobbyRemovedIdentities.Clear();
+            lobbyRemovedSteamIds.Clear();
+            ClearRemoteTargets();
+            peers.Clear();
+            participants.Clear();
+            pendingEnemyHits.Clear();
+            hitHistories.Clear();
+            remotePlayers.Clear();
+            ClearGhosts();
+            mySlot = 0;
+            lastSentIdentity = 255;
+            hasRosterRevision = false;
+            rosterRevision++;
+            peerAnnounceTimer = 0f;
+        }
+
+        // 一条连接的死亡清理（超时、显式离开共用这一份）：每连接的队列/账本必须随连接一起消失，
+        // 旧事务号绝不能压住新请求，排队的工作也绝不能在对端走后被应用（Review P1-02/P1-03）。
+        // 这是四端实跑验证过的那条路径——主机侧收 `MsgLeaveSession` 复用它，不新造第二套。
+        private void DropConnection(PeerHandle handle, Peer old, string reason)
+        {
+            if (!sessionStarted && hosting && !IsClient) ResetLobbyReadiness();
+            if (!sessionStarted && hosting && !IsClient && old.assignedSlot > 0)
+                lobbyFoyerMask &= (byte)~(1 << old.assignedSlot);
+            if (!sessionStarted || old.participantId == Guid.Empty) hitHistories.Remove(old);
+            DiscardConnectionWork(old);
+            if (IsClient)
+            {
+                ClearPlayerShotState();
+                remotePlayers.Clear();
+                ClearGhosts();
+                mySlot = 0;
+                pendingEnemyHits.Clear();
+                hasRosterRevision = false;
+                link = LinkState.Connecting;
+                linkError = "Host timed out; reconnecting.";
+            }
+            else
+            {
+                RemoveRemotePlayer(old.assignedSlot);
+                lobbyNames.Remove(old.assignedSlot);
+                if (!sessionStarted && old.participantId != Guid.Empty) participants.Remove(old.participantId);
+                rosterRevision++;
+            }
+            // 第 16 轮（会话丢失定性，纯读数）：超时这条路径必须先把现场固定下来再清理——
+            // 清理会把 `peers` 里的记录摘掉，之后任何"它最后发来的是什么/我们还在不在发"都无从查起。
+            if (reason == "expired") DumpLinkLedger(old, reason);
+            LogBoth("Connection " + reason + ": " + handle + " slot=" + old.assignedSlot);
+        }
+
+        // 主机侧：客户端**显式**离开（暂停菜单的 LEAVE MULTIPLAYER，或规格 B 的原生"保存并退出"）。
+        // 走的就是 8s 超时那条清理路径；名册的下一次广播由 `TickPeerMaintenance` 的 0.5s 拍子负责，
+        // 所以其余客户端看到"少了一个人"的时刻与超时那条路完全一致。
+        private void HandlePeerLeaveRequest(PeerHandle from)
+        {
+            Peer connection;
+            if (!peers.TryGetValue(from, out connection) || connection == null)
+            {
+                peerLeaveRequests++;
+                return;
+            }
+            peers.Remove(from);
+            LogBoth("Peer left the session explicitly: " + from);
+            DropConnection(from, connection, "left");
+            // Q1 裁定（第 24 轮）：显式离开 = 离开会话 ⇒ 名单/座位与按槽位的权威读数一并释放。
+            // 超时（"expired"）那条路**不**走这里：断线仍按 P5-29 保留座位与原身份坐等重连。
+            ReleaseDepartedSeat(connection, "explicit-leave");
+        }
+
+        private void TickPeerMaintenance(float dt)
+        {
+            TickLobbyRemovals();
+            // A long main-thread stall (level streaming, shader compile)
+            // shows up as one huge unscaledDeltaTime frame. Blaming the
+            // peers for time we spent frozen kills healthy sessions: their
+            // packets were queued and were just pumped this very frame, so
+            // only count time during which we were actually able to receive.
+            if (dt > 1f) dt = 1f;
+            List<PeerHandle> expired = new List<PeerHandle>();
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+            {
+                connection.Value.lastRx += dt;
+                if (connection.Value.lastRx >= PeerTimeout) expired.Add(connection.Key);
+            }
+            foreach (KeyValuePair<int, Peer> player in remotePlayers) player.Value.lastRx += dt;
+            for (int i = 0; i < expired.Count; i++)
+            {
+                Peer old = peers[expired[i]];
+                peers.Remove(expired[i]);
+                // 设计 §8：大厅阶段掉线保留席位 30 秒（原身份可重连回原席位）；开局后走原清理。
+                if (TryHoldLobbySeat(expired[i], old)) continue;
+                DropConnection(expired[i], old, "expired");
+            }
+            peerAnnounceTimer -= dt;
+            if (!hosting || IsClient || peerAnnounceTimer > 0f) return;
+            peerAnnounceTimer = 0.5f;
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+            {
+                if (connection.Value.assignedSlot == 0)
+                {
+                    connection.Value.assignedSlot = NextFreeSlot();
+                    if (connection.Value.assignedSlot > 0) rosterRevision++;
+                }
+                if (connection.Value.assignedSlot > 0)
+                    SendTo(BuildSlotAssignment(connection.Value), connection.Key);
+            }
+            BroadcastRoster();
+            if (lastSentIdentity != 255)
+                BroadcastPacket(BuildIdentityPacket(0, lastSentIdentity, participantId));
+            foreach (KeyValuePair<int, Peer> player in remotePlayers)
+                if (player.Value.hasIdentity)
+                    BroadcastPacket(BuildIdentityPacket(player.Key, player.Value.charIdentity, player.Value.participantId));
+            BroadcastSessionState();
+        }
+
+        private void BroadcastSessionState()
+        {
+            if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0) return;
+            FloorDescriptor floor = currentFloorDescriptor;
+            if (floor == null) return;
+            foreach (Peer peer in peers.Values)
+            {
+                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
+                byte[] packet = BuildFloorDescriptor(floor);
+                packet[25] = peer.hostResumeRequired ? (byte)1 : (byte)0;
+                SendTo(packet, peer.handle);
+            }
+        }
+
+        private void AcceptSessionControl(byte[] packet)
+        {
+            int seed = BitConverter.ToInt32(packet, 8);
+            int floor = packet[4] == MsgSessionStart ? 1 : BitConverter.ToInt32(packet, 12);
+            uint epoch = BitConverter.ToUInt32(packet, 16);
+            if (floor < 1 || floor > ushort.MaxValue) return;
+            if (epoch == 0) epoch = (uint)((seed - floor * SeedFloorStride) & int.MaxValue);
+            bool newSession = !sessionStarted || epoch != sessionEpoch;
+            if (sessionStarted && newSession && unchecked((int)(epoch - sessionEpoch)) < 0) return;
+            if (newSession)
+            {
+                ResetClientRecoveryForEpoch(epoch);
+                ResetRemotePoseState("session-epoch");
+                ResetCombatSession();
+                sessionEpoch = epoch;
+                sessionStarted = true;
+                myFloor = 0;
+                lastFollowedFloor = 0;
+                followLoadTimer = -1f;
+                pendingStartSeen = false;
+                ClearEnemies();
+                // R3: a client never invents its own income branch.  It drops any
+                // local income state and asks the host for the baseline, which
+                // carries the branch, the commit and the live coins together.
+                ResetIncomeState();
+                RequestIncomeBaseline("session-start");
+            }
+            if (floor < myFloor || (!newSession && floor == myFloor && floor <= lastFollowedFloor)) return;
+            if (!newSession && floor > myFloor)
+            {
+                ClearEnemies();
+                BeginBlankFloorNamespace(myFloor, floor);
+            }
+            sessionSeedCache = seed;
+            myFloor = floor;
+            InvalidateRemoteFloorPosition();
+            GameManager gm = GameManager.Instance;
+            if (gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
+            {
+                lastFollowedFloor = floor;
+                InitializeSeed(seed);
+                followLoadTimer = 1.5f;
+                pendingStartSeen = false;
+                LogBoth("Session " + epoch + " following floor " + floor + " (seed " + seed + ")");
+            }
+            else
+            {
+                pendingStartSeen = true;
+                LogBoth("Session " + epoch + " waiting for player before floor " + floor);
+            }
+        }
+
+        // ---------- 规格 B②（Q1/Q2 裁定，第 24 轮）：主机侧的「显式离开」= 离开会话 ----------
+        // 第 24 轮新增的三个有界读数（R2：能数就不靠日志行）：
+        //   `peerSeatsReleased`  主机侧已释放的座位数（每次显式离开 +1；超时不算）；
+        //   `nativeLeaveSendsBlocked`  本端离开后 `SendTo` 挡下的发送次数（证明"一切上行静默"）；
+        //   `nativeLeaveIgnoredPackets`  本端离开后丢掉的入站包数（证明不再被会话内消息驱动）。
+        private long peerSeatsReleased;
+        private long nativeLeaveSendsBlocked;
+        private long nativeLeaveIgnoredPackets;
+
+        // 离开者从 `peers` 被摘掉还不够：`participants` 是**名单/座位**，而 `DropConnection` 只在
+        // 会话尚未开始时才删它（会话已开始就"离局保留"，那是 P5-29 断线重连的语义）。于是三件事一起坏：
+        //   ① `TryBeginHostCheckpoint` 遍历**全部** participants，任一条目不在 `peers` 里就直接失败
+        //      （"Checkpoint skipped: a previous participant is offline or recovering."）⇒ 一人主动
+        //      离局后，本局此后**每一次换层都不再产生主机检查点**，P5-29 的主机续局/幸存端恢复失去依据；
+        //   ② `ParticipantSlotReserved` 让座位永远留给一个不会再回来的人 ⇒ 新身份永远坐不上这张椅子
+        //      （`Hello refused: every seat is held for its participant`）；
+        //   ③ 同一玩家的下一次加入会因 `restarted` 判定被当成**断线恢复**（拉回离局前的装备/血量日志），
+        //      而同一进程回来又走"新加入"——同一个动作两套语义。
+        // 释放的边界：
+        //   · 身份级的战绩**不丢**：`runStats[slot]` 保留（`departed` 由 `Combat.GetRunStats` 自动置位），
+        //     座位被新主人接手时由既有逻辑按身份归档进 `participantHistory`（Combat.cs 的槽位易主分支）；
+        //   · 只清**按槽位**存的权威侧读数——不清的话，同一座位新主人的上行会被旧主人的序号吃掉
+        //     （`AcceptPlayerVitals` 拒 `sequence <= previous`），结算的"最终状态回执"也会张冠李戴；
+        //   · 结算完整性随之不再把该座位算作"缺端"（`SettlementIntegrityNow` 的判据是"有主人却连不上"，
+        //     名单里已经没有人 ⇒ 自然不标），该参与者的行仍以 `departed` 留在结果表里（Q2）。
+        // 为什么清这些表是安全的（逐个核过默认读行为，Main 要求的"先给证据再删"）：
+        //   `coopLives`  缺失 ⇒ `GetCoopLife` 建默认（存活、deaths=0），且主机每 0.1s 的
+        //                `BuildCoopLifePacket` 会对 0..MaxPeers 逐个 `GetCoopLife` 重新填上；
+        //                `RosterAllDead` 先按 `CoopSlotConnected` 跳过离线段，不会因缺条目卡住全灭判定；
+        //   `playerVitals` 缺失 ⇒ `AcceptPlayerVitals` 的 `previous == null` 分支直接接受新记录；
+        //   `rescueSequences` 缺失 ⇒ `TryGetValue` 失败用默认 0，恢复回执里的救援序号取 0；
+        //   `finalReadyVitals` 只在结算里对 `peers` 里的**活连接**读，缺条目不影响别人；
+        //   `curseBySlot` 缺失 ⇒ 下一次上报必然算"变了"（`NotePlayerCurse` 的幂等判据），更保守；
+        //   `statsSlotOwners` 缺失 ⇒ 只用于"座位易主"识别，缺失等于首次登记；
+        //   `hitHistories` 按 `Peer` 对象存：条目摘掉后 `SettlementPendingBacklog` 不再把
+        //                一个已经走掉的人"未落地的事务"算进结算积压。
+        private void ReleaseDepartedSeat(Peer seat, string reason)
+        {
+            if (seat == null) return;
+            int slot = seat.assignedSlot;
+            Guid identity = seat.participantId;
+            ReleaseSteamParticipant(identity);
+            if (identity != Guid.Empty) participants.Remove(identity);
+            if (slot > 0)
+            {
+                statsSlotOwners.Remove(slot);
+                statsLastSentRevision.Remove(identity);
+                playerVitals.Remove(slot);
+                curseBySlot.Remove(slot);
+                coopLives.Remove(slot);
+                rescueSequences.Remove(slot);
+                finalReadyVitals.Remove(slot);
+            }
+            hitHistories.Remove(seat);
+            if (identity != Guid.Empty)
+                foreach (PickupOutcome outcome in pickupOutcomes.Values)
+                    outcome.acknowledged.Remove(identity);
+            peerSeatsReleased++;
+            LogBoth("Departed seat released (" + reason + "): identity=" + identity.ToString("N")
+                + " slot=" + slot + " participants=" + participants.Count
+                + " peers=" + peers.Count);
+        }
+    }
+}

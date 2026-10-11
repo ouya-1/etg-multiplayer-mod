@@ -1,0 +1,160 @@
+using System;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private FoyerGungeonDoor foyerPartyDoor;
+        private float foyerGateScanTimer;
+        private long foyerGateStarts;
+
+        private void InstallFoyerGateHooks(Harmony harmony)
+        {
+            InstallFoyerBossRushHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(FoyerGungeonDoor), "OnTriggered"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FoyerPartyDoorPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(FoyerCharacterSelectFlag), "ToggleOverheadElementVisibility"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FoyerCharacterHintPrefix")));
+            LogBoth("Foyer front door waits for the full online party before starting the shared run.");
+        }
+
+        public static void FoyerCharacterHintPrefix(ref bool value)
+        {
+            if (Instance != null && Instance.FoyerLobbyInputHeld()) value = false;
+        }
+
+        private static bool IsMainFoyerDoor(FoyerGungeonDoor door)
+        {
+            return door != null && !door.LoadsCustomLevel && !door.LoadsCharacterSelect
+                && !door.ReturnToFoyerFromTutorial && !door.southernDoor;
+        }
+
+        public static bool FoyerPartyDoorPrefix(FoyerGungeonDoor __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            GameManager gm = GameManager.Instance;
+            if (plugin == null || gm == null || (!plugin.hosting && !plugin.IsClient)
+                || (!gm.IsFoyer && !gm.IsLoadingLevel) || !IsMainFoyerDoor(__instance)) return true;
+            plugin.foyerPartyDoor = __instance;
+            // Native OnTriggered sets NoInput and schedules a local-only load.
+            // The roster gate owns this transition on both host and clients.
+            return false;
+        }
+
+        private static Vector2 FoyerAssemblyPoint(FoyerGungeonDoor door)
+        {
+            return (door.specRigidbody != null ? door.specRigidbody.UnitCenter
+                : (Vector2)door.transform.position) + Vector2.down * 1.5f;
+        }
+
+        private void ObserveFoyerSlot(int slot, out Vector2 point, out bool connected)
+        {
+            point = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
+            GameManager gm = GameManager.Instance;
+            if (slot == mySlot)
+            {
+                connected = (hosting && !IsClient) || (IsClient && mySlot > 0);
+                if (connected && gm != null && gm.PrimaryPlayer != null && !gm.PrimaryPlayer.IsGhost
+                    && gm.PrimaryPlayer.healthHaver != null && !gm.PrimaryPlayer.healthHaver.IsDead)
+                    point = gm.PrimaryPlayer.transform.position;
+                return;
+            }
+            Peer peer;
+            connected = remotePlayers.TryGetValue(slot, out peer);
+            if (connected && peer.hasPos && peer.hasIdentity && peer.floor == 0
+                && Time.unscaledTime - peer.lastPacketTime <= 1.5f) point = peer.netPos;
+        }
+
+        private bool EvaluateFoyerGate(FoyerGungeonDoor door, out int present, out int required)
+        {
+            present = required = 0;
+            if (!IsMainFoyerDoor(door)) return false;
+            Vector2 center = FoyerAssemblyPoint(door);
+            Vector2[] positions = new Vector2[MaxPeers + 1];
+            bool[] connected = new bool[MaxPeers + 1];
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                ObserveFoyerSlot(slot, out positions[slot], out connected[slot]);
+                if (!connected[slot]) continue;
+                required++;
+                if ((positions[slot] - center).sqrMagnitude <= ExitGateRadius * ExitGateRadius) present++;
+            }
+            return ExitGateSatisfied(center, positions, connected, ExitGateRadius);
+        }
+
+        private void TickFoyerGate(float dt)
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || !gm.IsFoyer || gm.IsLoadingLevel || gm.PrimaryPlayer == null
+                || (!hosting && !IsClient)) return;
+            foyerGateScanTimer -= dt;
+            if (foyerPartyDoor == null && foyerGateScanTimer <= 0f)
+            {
+                foyerGateScanTimer = 0.5f;
+                foreach (FoyerGungeonDoor door in UnityEngine.Object.FindObjectsOfType<FoyerGungeonDoor>())
+                    if (IsMainFoyerDoor(door)) { foyerPartyDoor = door; break; }
+            }
+            if (!hosting || IsClient || sessionStarted || lobbyStage != 0 || gm.IsPaused) return;
+            if (UseFoyerRushAssembly())
+            {
+                if (CountLobbyMembers(lobbyMembers) >= 2 && FoyerRushAssemblyMask() == lobbyMembers)
+                    RequestLobbyStart();
+                return;
+            }
+            int present, required;
+            if (EvaluateFoyerGate(foyerPartyDoor, out present, out required)
+                && required >= 2 && LobbyAdmissionsClear() && LobbyCharactersKnown()
+                && (lobbyFoyerMask & lobbyMembers) == lobbyMembers && LobbyExclusiveWorkClear())
+                RequestLobbyStart();
+        }
+
+        private byte FoyerAssemblyMask()
+        {
+            if (UseFoyerRushAssembly()) return FoyerRushAssemblyMask();
+            if (!IsMainFoyerDoor(foyerPartyDoor)) return 0;
+            byte mask = 0;
+            Vector2 center = FoyerAssemblyPoint(foyerPartyDoor);
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                Vector2 point;
+                bool connected;
+                ObserveFoyerSlot(slot, out point, out connected);
+                if (connected && (point - center).sqrMagnitude <= ExitGateRadius * ExitGateRadius)
+                    mask |= (byte)(1 << slot);
+            }
+            return (byte)(mask & lobbyMembers & lobbyFoyerMask & ~lobbyHoldMask);
+        }
+
+        private void DrawAssemblyHint(Vector2 point, string text)
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.MainCameraController == null || gm.PrimaryPlayer == null
+                || gm.IsLoadingLevel || GameManager.IsBossIntro
+                || ((Vector2)gm.PrimaryPlayer.transform.position - point).sqrMagnitude > 144f) return;
+            Vector3 screen = gm.MainCameraController.Camera.WorldToScreenPoint(point);
+            if (screen.z < 0f || screen.x < 0f || screen.x > Screen.width || screen.y < 0f || screen.y > Screen.height) return;
+            // P5-27：大厅集合提示框随 HudScale() 缩放（框 240x24、边距 8/16/32、偏移 -50、字号 12）。
+            float scale = HudScale();
+            float width = Mathf.Min(240f * scale, Screen.width - 16f * scale);
+            float left = Mathf.Clamp(screen.x - width * 0.5f, 8f * scale, Screen.width - width - 8f * scale);
+            UiSkin.DrawTip(new Rect(left,
+                Mathf.Clamp(Screen.height - screen.y - 50f * scale, 8f * scale, Screen.height - 32f * scale),
+                width, 24f * scale), text, Mathf.Max(12, Mathf.RoundToInt(12f * scale)));
+        }
+
+        private void DrawFoyerGateHint()
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || !gm.IsFoyer || gm.IsPaused || sessionStarted
+                || (!hosting && !IsClient)) return;
+            bool rush = UseFoyerRushAssembly() && foyerRushFloor != null;
+            if (!rush && foyerPartyDoor == null) return;
+            int members = CountLobbyMembers(lobbyMembers);
+            if (members > 0) DrawAssemblyHint(rush ? foyerRushFloor.UnitCenter : FoyerAssemblyPoint(foyerPartyDoor),
+                lobbyStage == 2 ? "\u51fa\u53d1 " + lobbySeconds
+                : "\u7b49\u5f85\u5168\u5458\u96c6\u5408 " + CountLobbyMembers(lobbyReady) + "/" + members);
+        }
+    }
+}

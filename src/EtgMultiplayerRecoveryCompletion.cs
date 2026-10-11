@@ -1,0 +1,377 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int ClientRecoveryCompletionCapacity = 8;
+        private readonly Dictionary<PlayerController, ClientRecoveryCompletion> clientRecoveryCompletions =
+            new Dictionary<PlayerController, ClientRecoveryCompletion>();
+        private bool clientRecoveryCompletionActive;
+
+        private sealed class ClientRecoveryCompletion
+        {
+            public ClientRecoveryHandshake handshake;
+            public Guid nonce;
+            public PlayerController player, recoveryOwner, coopOwner;
+            public HealthHaver health;
+            public UnityEngine.Object body, gun, secondGun, knockback, sprite, animator, firstHand, secondHand;
+            public ClientJournalRestore journalReceipt;
+            public ClientInventoryPreparation preparation;
+            public PlayerVitals vitals, before, after;
+            public CoopLife life, lifeBefore;
+            public uint hit, rescue, shot, mesh, completedEpoch, hostCompletedEpoch;
+            public uint nextHit, nextRescue, nextShot, nextMesh;
+            public int drop, nextDrop, deaths, coopOwnerId, playerId;
+            public bool prepared, downed, recoveryDamage, coopDamage, coopCollisions;
+            public bool debug, godMode, godMember, suppressAnimation, forceZero, started, completed, failed;
+            public bool nextDowned, nextCoopDamage, nextCoopCollisions, restoredAlive;
+            public Color coopColor, nextCoopColor;
+            public byte phase;
+            public float recoveryStart, sendTimer, nativeHealth, nativeArmor, nativeMaximum, completedAt;
+            public bool nativeDamage;
+        }
+
+        private static CoopLife CopyRecoveryLife(CoopLife source)
+        {
+            return new CoopLife {
+                identity = source.identity, deaths = source.deaths, revivedDeaths = source.revivedDeaths,
+                reviveFloor = source.reviveFloor, downed = source.downed, rescuer = source.rescuer,
+                progress = source.progress, phase = source.phase, reason = source.reason, profile = source.profile,
+                lifeRevision = source.lifeRevision, anchor = source.anchor,
+                committedPublished = source.committedPublished, episodeStart = source.episodeStart,
+                episodeTicks = source.episodeTicks, recoveryStart = source.recoveryStart };
+        }
+
+        private static bool RecoveryLifeSame(CoopLife left, CoopLife right)
+        {
+            return left != null && right != null && left.identity == right.identity
+                && left.deaths == right.deaths && left.revivedDeaths == right.revivedDeaths
+                && left.reviveFloor == right.reviveFloor && left.downed == right.downed
+                && left.rescuer == right.rescuer && left.progress.Equals(right.progress)
+                && left.phase == right.phase && left.reason == right.reason && left.profile == right.profile
+                && left.lifeRevision == right.lifeRevision && left.anchor.Equals(right.anchor)
+                && left.committedPublished == right.committedPublished
+                && left.episodeStart.Equals(right.episodeStart) && left.episodeTicks.Equals(right.episodeTicks)
+                && left.recoveryStart.Equals(right.recoveryStart);
+        }
+
+        private static bool RecoveryCompletionObjectCurrent(UnityEngine.Object value, UnityEngine.Object expected)
+        {
+            return ReferenceEquals(value, expected) && (ReferenceEquals(expected, null) || expected != null);
+        }
+
+        private ClientRecoveryCompletion CaptureClientRecoveryCompletion(byte[] packet)
+        {
+            ClientRecoveryHandshake handshake = clientRecoveryHandshake;
+            RequireRecovery(ClientRecoveryHandshakeCurrent(handshake), "Recovery acknowledgement owner is unavailable.");
+            PlayerController player = handshake.player;
+            CoopLife life = null;
+            RequireRecovery(localVitals != null && coopLives.TryGetValue(mySlot, out life) && life != null
+                && life.identity == participantId && player.specRigidbody != null
+                && ReferenceEquals(recoveryProtectedPlayer, player) && player.healthHaver.PreventAllDamage
+                && !settlementPending && !settlementFinalized,
+                "Recovery acknowledgement has no protected native owner.");
+            ClientJournalRestore receipt = null;
+            if (!handshake.hostResume)
+                RequireRecovery(clientJournalRestores.TryGetValue(player, out receipt) && receipt.completed
+                    && !receipt.failed && ReferenceEquals(receipt.journal, handshake.journal),
+                    "Recovery acknowledgement has no exact committed journal.");
+            PlayerVitals authoritative = ReadVitalsCoreRecord(packet, RecoveryHandshakeVitalsOffset);
+            if (authoritative == null)
+            {
+                for (int i = RecoveryHandshakeVitalsOffset; i < RecoveryHandshakeTailOffset; i++)
+                    RequireRecovery(packet[i] == 0, "Recovery acknowledgement has malformed vitals.");
+            }
+            else RequireRecovery(packet[RecoveryHandshakeVitalsOffset] == mySlot,
+                "Recovery acknowledgement vitals belong to another slot.");
+            int nextDrop = BitConverter.ToInt32(packet, 36);
+            RequireRecovery(nextDrop > 0, "Recovery acknowledgement has an invalid drop counter.");
+            HealthHaver health = player.healthHaver;
+            ClientRecoveryCompletion completion = new ClientRecoveryCompletion {
+                handshake = handshake, nonce = handshake.nonce, player = player, health = health,
+                body = player.specRigidbody, gun = player.CurrentGun, secondGun = player.CurrentSecondaryGun,
+                knockback = player.knockbackDoer, sprite = player.sprite, animator = player.spriteAnimator,
+                firstHand = player.primaryHand, secondHand = player.secondaryHand,
+                recoveryOwner = recoveryProtectedPlayer, recoveryDamage = recoverySavedPreventDamage,
+                coopOwner = coopProtectedPlayer, coopOwnerId = coopProtectedPlayerId, playerId = player.GetInstanceID(),
+                coopDamage = coopSavedPreventDamage, coopCollisions = coopSavedCollisions, coopColor = coopSavedColor,
+                preparation = clientInventoryPreparation, prepared = clientRecoveryInventoryPrepared,
+                journalReceipt = receipt, vitals = localVitals, before = CopyRecoveryVitals(localVitals),
+                after = CopyRecoveryVitals(localVitals), life = life, lifeBefore = CopyRecoveryLife(life),
+                hit = nextHitSequence, drop = nextDropId, rescue = localRescueSequence,
+                shot = nextPlayerShotId, mesh = nextPlayerMeshId, deaths = player.DeathsThisRun,
+                nextHit = Math.Max(nextHitSequence, BitConverter.ToUInt32(packet, 32)),
+                nextDrop = Math.Max(nextDropId, nextDrop),
+                nextRescue = Math.Max(localRescueSequence, BitConverter.ToUInt32(packet, 96)),
+                nextShot = Math.Max(nextPlayerShotId, BitConverter.ToUInt32(packet, 100)),
+                nextMesh = Math.Max(nextPlayerMeshId, BitConverter.ToUInt32(packet, 104)),
+                completedEpoch = clientRecoveryCompletedEpoch, hostCompletedEpoch = clientHostResumeCompletedEpoch,
+                downed = localDowned, phase = localLifePhase, recoveryStart = localRecoveryStart,
+                sendTimer = vitalsSendTimer, debug = DebugModeEnabled, godMode = DebugGodModeSelected,
+                godMember = godModePlayers.Contains(player), suppressAnimation = suppressWipeDeathAnimation,
+                forceZero = player.ForceZeroHealthState, nativeHealth = health.GetCurrentHealth(),
+                nativeArmor = health.Armor, nativeMaximum = health.GetMaxHealth(),
+                nativeDamage = health.PreventAllDamage };
+            if (authoritative != null)
+            {
+                if (unchecked((int)(authoritative.sequence - completion.after.sequence)) > 0)
+                    completion.after.sequence = authoritative.sequence;
+                completion.after.damageTaken = Math.Max(completion.after.damageTaken, authoritative.damageTaken);
+                completion.after.armorLost = Math.Max(completion.after.armorLost, authoritative.armorLost);
+                completion.after.deaths = Math.Max(completion.after.deaths, authoritative.deaths);
+            }
+            completion.after.sequence++;
+            if (completion.after.sequence == 0) completion.after.sequence = 1;
+            return completion;
+        }
+
+        private void RequireClientRecoveryCompletion(ClientRecoveryCompletion completion)
+        {
+            RequireRecovery(completion != null && !completion.failed && !completion.completed
+                && ReferenceEquals(clientRecoveryHandshake, completion.handshake)
+                && completion.handshake.nonce == completion.nonce
+                && ClientRecoveryHandshakeCurrent(completion.handshake),
+                "Recovery acknowledgement changed during native completion.");
+            PlayerController player = completion.player;
+            RequireRecovery(player != null && completion.health != null
+                && RecoveryCompletionObjectCurrent(player.specRigidbody, completion.body)
+                && RecoveryCompletionObjectCurrent(player.CurrentGun, completion.gun)
+                && RecoveryCompletionObjectCurrent(player.CurrentSecondaryGun, completion.secondGun)
+                && RecoveryCompletionObjectCurrent(player.knockbackDoer, completion.knockback)
+                && RecoveryCompletionObjectCurrent(player.sprite, completion.sprite)
+                && RecoveryCompletionObjectCurrent(player.spriteAnimator, completion.animator)
+                && RecoveryCompletionObjectCurrent(player.primaryHand, completion.firstHand)
+                && RecoveryCompletionObjectCurrent(player.secondaryHand, completion.secondHand)
+                && player.ForceZeroHealthState == completion.forceZero && player.DeathsThisRun == completion.deaths
+                && completion.health.GetCurrentHealth().Equals(completion.nativeHealth)
+                && completion.health.Armor.Equals(completion.nativeArmor)
+                && completion.health.GetMaxHealth().Equals(completion.nativeMaximum)
+                && completion.health.PreventAllDamage == completion.nativeDamage,
+                "Recovery native state changed during completion.");
+            CoopLife life;
+            RequireRecovery(coopLives.TryGetValue(mySlot, out life) && ReferenceEquals(life, completion.life)
+                && RecoveryLifeSame(life, completion.lifeBefore)
+                && ReferenceEquals(localVitals, completion.vitals) && RecoveryVitalsSame(localVitals, completion.before)
+                && nextHitSequence == completion.hit && nextDropId == completion.drop
+                && localRescueSequence == completion.rescue && nextPlayerShotId == completion.shot
+                && nextPlayerMeshId == completion.mesh && clientRecoveryCompletedEpoch == completion.completedEpoch
+                && clientHostResumeCompletedEpoch == completion.hostCompletedEpoch
+                && ReferenceEquals(clientInventoryPreparation, completion.preparation)
+                && clientRecoveryInventoryPrepared == completion.prepared
+                && ReferenceEquals(recoveryProtectedPlayer, completion.recoveryOwner)
+                && recoverySavedPreventDamage == completion.recoveryDamage
+                && ReferenceEquals(coopProtectedPlayer, completion.coopOwner)
+                && coopProtectedPlayerId == completion.coopOwnerId && coopSavedPreventDamage == completion.coopDamage
+                && coopSavedCollisions == completion.coopCollisions && coopSavedColor.Equals(completion.coopColor)
+                && localDowned == completion.downed && localLifePhase == completion.phase
+                && localRecoveryStart.Equals(completion.recoveryStart) && vitalsSendTimer.Equals(completion.sendTimer)
+                && DebugModeEnabled == completion.debug && DebugGodModeSelected == completion.godMode
+                && godModePlayers.Contains(player) == completion.godMember
+                && suppressWipeDeathAnimation == completion.suppressAnimation
+                && !settlementPending && !settlementFinalized,
+                "Recovery managed state changed during completion.");
+            if (completion.journalReceipt != null)
+            {
+                ClientJournalRestore receipt;
+                RequireRecovery(clientJournalRestores.TryGetValue(player, out receipt)
+                    && ReferenceEquals(receipt, completion.journalReceipt) && receipt.completed && !receipt.failed
+                    && ReferenceEquals(receipt.journal, completion.handshake.journal),
+                    "Recovery journal receipt changed during completion.");
+            }
+        }
+
+        private void SetClientRecoveryHealth(ClientRecoveryCompletion completion, float value)
+        {
+            RequireClientRecoveryCompletion(completion);
+            completion.nativeHealth = Mathf.Min(value, completion.nativeMaximum);
+            completion.health.ForceSetCurrentHealth(value);
+            RequireClientRecoveryCompletion(completion);
+        }
+
+        private void SetClientRecoveryArmor(ClientRecoveryCompletion completion, float value)
+        {
+            RequireClientRecoveryCompletion(completion);
+            float restoreHealth = completion.nativeHealth;
+            bool reviveForArmor = value > 0f && !completion.forceZero && completion.health.IsDead;
+            if (reviveForArmor)
+            {
+                RequireRecovery(completion.nativeMaximum > 0f, "Recovery armor has no native health capacity.");
+                // Native Armor ignores a dead non-robot player; retain recovery protection throughout.
+                SetClientRecoveryHealth(completion, Mathf.Min(1f, completion.nativeMaximum));
+            }
+            completion.nativeArmor = value;
+            completion.health.Armor = value;
+            RequireClientRecoveryCompletion(completion);
+            if (reviveForArmor) SetClientRecoveryHealth(completion, restoreHealth);
+        }
+
+        private void ApplyClientRecoveryCompletion(ClientRecoveryCompletion completion, PlayerVitals authoritative)
+        {
+            PlayerController player = completion.player;
+            Action validate = delegate { RequireClientRecoveryCompletion(completion); };
+            if (authoritative != null
+                && unchecked((int)(authoritative.sequence - completion.before.sequence)) > 0)
+            {
+                SetClientRecoveryHealth(completion, authoritative.health);
+                SetClientRecoveryArmor(completion, authoritative.armor);
+            }
+            CoopLife life = completion.lifeBefore;
+            bool hostDown = life.downed && life.deaths > life.revivedDeaths;
+            if (hostDown)
+            {
+                SetClientRecoveryHealth(completion, 0f);
+                SetClientRecoveryArmor(completion, 0f);
+            }
+            bool ownsSnapshot = ReferenceEquals(completion.coopOwner, player)
+                && completion.coopOwnerId == completion.playerId;
+            bool heal = completion.health.IsDead && !hostDown && !life.downed
+                && life.revivedDeaths >= completion.after.deaths;
+            completion.nextDowned = completion.health.IsDead && !heal;
+            completion.nextCoopDamage = ownsSnapshot ? completion.coopDamage : completion.recoveryDamage;
+            completion.nextCoopCollisions = ownsSnapshot ? completion.coopCollisions : player.specRigidbody.CollideWithOthers;
+            completion.nextCoopColor = ownsSnapshot ? completion.coopColor
+                : player.sprite != null ? player.sprite.color : Color.white;
+            if (completion.nextDowned)
+            {
+                if (!completion.downed || !ownsSnapshot) ApplyCoopDowningNative(player, validate);
+            }
+            else if (heal || completion.downed || ownsSnapshot)
+            {
+                // Health writes use the completion lease; the shared helper restores presentation.
+                if (heal)
+                {
+                    if (completion.forceZero || completion.nativeMaximum <= 0f)
+                        SetClientRecoveryArmor(completion, Mathf.Max(2f, completion.nativeArmor));
+                    else SetClientRecoveryHealth(completion, Mathf.Min(1f, completion.nativeMaximum));
+                    completion.health.IsVulnerable = true;
+                    validate();
+                }
+                if (ownsSnapshot) completion.nativeDamage = completion.coopDamage;
+                RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.coopDamage,
+                    completion.coopCollisions, completion.coopColor, validate);
+                player.CurrentInputState = PlayerInputState.AllInput;
+                validate();
+                if (heal)
+                {
+                    completion.health.TriggerInvulnerabilityPeriod(2f);
+                    validate();
+                }
+                completion.restoredAlive = true;
+            }
+            validate();
+            player.ClearInputOverride(RecoveryInput);
+            validate();
+            completion.nativeDamage = completion.nextDowned
+                || (ownsSnapshot ? completion.coopDamage : completion.recoveryDamage)
+                || (completion.debug && completion.godMode);
+            completion.health.PreventAllDamage = completion.nativeDamage;
+            validate();
+            completion.after.health = completion.nativeHealth;
+            completion.after.maximum = completion.nativeMaximum;
+            completion.after.armor = completion.nativeArmor;
+            completion.after.flags = (byte)((completion.after.flags & ~1) | (completion.nextDowned ? 1 : 0));
+            completion.completedAt = Time.unscaledTime;
+            validate();
+        }
+
+        private void PublishClientRecoveryCompletion(ClientRecoveryCompletion completion)
+        {
+            RequireClientRecoveryCompletion(completion);
+            nextHitSequence = completion.nextHit; nextDropId = completion.nextDrop;
+            localRescueSequence = completion.nextRescue; nextPlayerShotId = completion.nextShot;
+            nextPlayerMeshId = completion.nextMesh;
+            localVitals.sequence = completion.after.sequence; localVitals.flags = completion.after.flags;
+            localVitals.health = completion.after.health; localVitals.maximum = completion.after.maximum;
+            localVitals.armor = completion.after.armor; localVitals.damageTaken = completion.after.damageTaken;
+            localVitals.armorLost = completion.after.armorLost; localVitals.deaths = completion.after.deaths;
+            completion.player.DeathsThisRun = completion.after.deaths;
+            localDowned = completion.nextDowned;
+            if (completion.nextDowned)
+            {
+                coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
+                coopSavedPreventDamage = completion.nextCoopDamage;
+                coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;
+                localLifePhase = LifePhaseDowned;
+            }
+            else
+            {
+                coopProtectedPlayer = null; coopProtectedPlayerId = 0;
+                if (completion.restoredAlive)
+                {
+                    localLifePhase = LifePhaseRecovering;
+                    localRecoveryStart = completion.completedAt;
+                }
+            }
+            recoveryProtectedPlayer = null;
+            if (completion.debug && completion.godMode) godModePlayers.Add(completion.player);
+            if (completion.journalReceipt != null) clientJournalRestores.Remove(completion.player);
+            ClearClientInventoryPreparation();
+            clientRecoveryRequired = false;
+            if (completion.handshake.hostResume)
+            {
+                clientHostResumeRequired = false;
+                clientHostResumeCompletedEpoch = sessionEpoch;
+                clientHostCheckpoint = null;
+            }
+            clientRecoveryCompletedEpoch = sessionEpoch;
+            pendingClientJournal = null;
+            clientRecoveryHandshake = null;
+            vitalsSendTimer = 0f;
+            completion.completed = true;
+            clientRecoveryCompletions.Remove(completion.player);
+        }
+
+        private void CompleteClientRecoveryHandshake(byte[] packet, PeerHandle source)
+        {
+            if (clientRecoveryCompletionActive || !ClientRecoveryHandshakeMatches(packet, source)) return;
+            clientRecoveryCompletionActive = true;
+            ClientRecoveryCompletion completion = null;
+            try
+            {
+                byte[] frozen = (byte[])packet.Clone();
+                PlayerController player = clientRecoveryHandshake.player;
+                RequireRecovery(!clientRecoveryCompletions.ContainsKey(player),
+                    "This native recovery completion cannot be replayed.");
+                List<PlayerController> retired = new List<PlayerController>();
+                foreach (PlayerController owner in clientRecoveryCompletions.Keys)
+                    if (owner == null) retired.Add(owner);
+                foreach (PlayerController owner in retired) clientRecoveryCompletions.Remove(owner);
+                RequireRecovery(clientRecoveryCompletions.Count < ClientRecoveryCompletionCapacity,
+                    "Recovery completion capacity exhausted.");
+                completion = CaptureClientRecoveryCompletion(frozen);
+                RequireClientRecoveryCompletion(completion);
+                clientRecoveryCompletions.Add(player, completion);
+                completion.started = true;
+                ApplyClientRecoveryCompletion(completion, ReadVitalsCoreRecord(frozen, RecoveryHandshakeVitalsOffset));
+                PublishClientRecoveryCompletion(completion);
+            }
+            catch (Exception error)
+            {
+                string failure = error.Message;
+                if (completion != null && completion.started && !completion.completed)
+                {
+                    try
+                    {
+                        // A native failure can follow input release; only the still-current lease may be protected.
+                        RequireClientRecoveryCompletion(completion);
+                        completion.player.SetInputOverride(RecoveryInput);
+                        RequireClientRecoveryCompletion(completion);
+                        completion.health.PreventAllDamage = true;
+                    }
+                    catch (Exception protectionError) { failure += "; recovery protection: " + protectionError.Message; }
+                    finally { completion.failed = true; }
+                }
+                SetRecoveryError("Recovery acknowledgement remains blocked: " + failure);
+            }
+            finally { clientRecoveryCompletionActive = false; }
+            if (completion != null && completion.completed)
+            {
+                PersistClientRecovery();
+                LogBoth("Client recovery acknowledged; original slot " + mySlot + " is playable.");
+            }
+        }
+    }
+}

@@ -1,0 +1,210 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class ExplosionSend
+        {
+            public EnemyExplosionWire.Frame frame;
+            public float next, expires;
+        }
+        private sealed class ExplosionView
+        {
+            public GameObject go;
+            public GameObject[] owned;
+            public int roomX, roomY;
+            public float expires;
+        }
+        private readonly List<ExplosionSend> explosionSends = new List<ExplosionSend>();
+        private readonly Dictionary<uint, ExplosionView> explosionViews = new Dictionary<uint, ExplosionView>();
+        private readonly EnemyExplosionWire.Replay explosionReplay = new EnemyExplosionWire.Replay();
+        private float explosionPulseAt, explosionDiagAt;
+        private long explosionReceived, explosionRendered, explosionExpired, explosionResourceMissing, explosionSendOverflow;
+
+        private void QueueEnemyExplosionVisual(EnemyExplosionWire.Frame frame)
+        {
+            if (IsClient || !hosting || !sessionStarted || !EnemyExplosionWire.ValidFrame(frame)) return;
+            if (explosionSends.Count >= 256) { explosionSendOverflow++; return; }
+            BroadcastWorldPacket(EnemyExplosionWire.Encode(frame, ProtocolRevision));
+            explosionSends.Add(new ExplosionSend { frame = frame, next = Time.unscaledTime + 0.10f,
+                expires = Time.unscaledTime + 0.75f });
+        }
+        private void TickEnemyExplosionVisuals()
+        {
+            float now = Time.unscaledTime;
+            if (!IsClient && hosting && sessionStarted && CanCreateEnemyDummies())
+            {
+                for (int i = explosionSends.Count - 1; i >= 0; i--)
+                {
+                    ExplosionSend send = explosionSends[i];
+                    if (now > send.expires) { explosionSends.RemoveAt(i); continue; }
+                    if (now < send.next) continue;
+                    send.next = now + 0.20f;
+                    send.frame.SentMs = unchecked((uint)Environment.TickCount);
+                    BroadcastWorldPacket(EnemyExplosionWire.Encode(send.frame, ProtocolRevision));
+                }
+                if (now >= explosionPulseAt)
+                {
+                    explosionPulseAt = now + 0.2f;
+                    uint tick = unchecked((uint)Environment.TickCount);
+                    BroadcastWorldPacket(EnemyExplosionWire.Encode(new EnemyExplosionWire.Frame {
+                        Kind = EnemyExplosionWire.Pulse, CreatedMs = tick, SentMs = tick }, ProtocolRevision));
+                }
+            }
+            if (now >= explosionDiagAt && (explosionObserved != 0 || explosionReceived != 0))
+            {
+                explosionDiagAt = now + 10f;
+                LogBoth("Native explosion sync observed=" + explosionObserved + " warnings=" + explosionWarningsObserved
+                    + " rx=" + explosionReceived + " rendered=" + explosionRendered + " expired=" + explosionExpired
+                    + " resourceMissing=" + explosionResourceMissing + " observerErrors=" + explosionObservationErrors
+                    + " overflow=" + explosionSendOverflow + " views=" + explosionViews.Count);
+            }
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            Dungeonator.RoomHandler room = player == null ? null : player.CurrentRoom;
+            foreach (uint id in new List<uint>(explosionViews.Keys))
+            {
+                ExplosionView view = explosionViews[id];
+                if (!IsClient || !sessionStarted || !CanCreateEnemyDummies() || view.go == null || now >= view.expires
+                    || room == null || room.area.basePosition.x != view.roomX || room.area.basePosition.y != view.roomY)
+                    DestroyExplosionView(id);
+            }
+        }
+        private void HandleEnemyExplosionVisual(byte[] packet)
+        {
+            if (!IsClient) return;
+            EnemyExplosionWire.Frame frame;
+            uint age;
+            if (!EnemyExplosionWire.TryRead(packet, ProtocolRevision, out frame)
+                || !explosionReplay.Accept(frame, unchecked((uint)Environment.TickCount), out age)) return;
+            explosionReceived++;
+            if (frame.Kind == EnemyExplosionWire.End) { DestroyExplosionView(frame.Target); return; }
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            Dungeonator.RoomHandler room = player == null ? null : player.CurrentRoom;
+            // Consumption happens BEFORE the visibility gate. Returning to this room
+            // must not resurrect an old warning through a redundant packet.
+            if (!sessionStarted || !CanCreateEnemyDummies() || room == null
+                || room.area.basePosition.x != frame.RoomX || room.area.basePosition.y != frame.RoomY)
+            { explosionExpired++; return; }
+            try { PresentNativeExplosionVisual(frame, age * 0.001f); }
+            catch (Exception error)
+            {
+                explosionResourceMissing++;
+                if (explosionResourceMissing <= 8) LogBoth("native explosion visual failed: " + error);
+            }
+        }
+        private static bool ExplosionVisualPrefabSafe(GameObject prefab, int depth)
+        {
+            if (prefab == null || depth > 3) return false;
+            // Fail closed BEFORE Instantiate/Awake. A resource change must not quietly
+            // introduce an Exploder, actor, projectile or autonomous gameplay script.
+            foreach (MonoBehaviour behaviour in prefab.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (behaviour == null) return false;
+                if (behaviour is tk2dBaseSprite || behaviour is tk2dSpriteAnimator
+                    || behaviour is tk2dSpriteAnimation || behaviour is tk2dSpriteCollectionData) continue;
+                ExplosionDebrisLauncher debris = behaviour as ExplosionDebrisLauncher;
+                if (debris != null)
+                {
+                    if (debris.LaunchOnActorDeath || debris.LaunchOnActorPreDeath || debris.LaunchOnAnimationEvent) return false;
+                    if (debris.debrisSources != null)
+                        foreach (DebrisObject source in debris.debrisSources)
+                            if (source != null && !ExplosionVisualPrefabSafe(source.gameObject, depth + 1)) return false;
+                    continue;
+                }
+                DebrisObject fragment = behaviour as DebrisObject;
+                if (fragment != null)
+                {
+                    if (fragment.collisionStopsBullets || (fragment.optionalBounceVFX != null
+                        && !ExplosionVisualPrefabSafe(fragment.optionalBounceVFX, depth + 1))) return false;
+                    continue;
+                }
+                string type = behaviour.GetType().Name;
+                if (type != "SpriteAnimatorKiller" && type != "ParticleKiller"
+                    && type != "TimedObjectKiller" && type != "ExplosionRadiusDefiner" && type != "EmissionSettings"
+                    && type != "TileSpriteClipper" && type != "DecalObject" && type != "ObjectHeightController") return false;
+            }
+            return prefab.GetComponentInChildren<SpeculativeRigidbody>(true) == null;
+        }
+        private void PresentNativeExplosionVisual(EnemyExplosionWire.Frame frame, float age)
+        {
+            AIActor prefabActor = EnemyDatabase.GetOrLoadByGuid(frame.Enemy.ToString("N"));
+            if (prefabActor == null) throw new InvalidOperationException("missing enemy " + frame.Enemy);
+            ExplodeOnDeath[] sources = prefabActor.GetComponentsInChildren<ExplodeOnDeath>(true);
+            if (frame.Component >= sources.Length) throw new InvalidOperationException("missing explosion component " + frame.Enemy);
+            ExplodeOnDeath source = sources[frame.Component];
+            ExplosionData data = frame.Kind == EnemyExplosionWire.ChainBlast ? source.LinearChainExplosionData : source.explosionData;
+            if (frame.DefaultEffect) data = GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData;
+            GameObject prefab = frame.Kind == EnemyExplosionWire.Warning ? source.ChainTargetSprite : data == null ? null : data.effect;
+            if (!ExplosionVisualPrefabSafe(prefab, 0))
+            {
+                List<string> types = new List<string>();
+                if (prefab != null) foreach (MonoBehaviour b in prefab.GetComponentsInChildren<MonoBehaviour>(true))
+                    types.Add(b == null ? "missing-script" : b.GetType().Name);
+                throw new InvalidOperationException("unreviewed explosion resource " + frame.Enemy + " kind=" + frame.Kind
+                    + " prefab=" + (prefab == null ? "null" : prefab.name) + " components=" + string.Join(",", types.ToArray()));
+            }
+            // Instantiate under an inactive owned root: capture ALL child ownership
+            // before ParticleKiller.Awake can deparent particles into SpawnManager.VFX.
+            // This also avoids touching the native pool. Audited components below only
+            // animate/clip/position visual geometry; no Exploder or gameplay behaviour.
+            GameObject staging = new GameObject("EtgmExplosion_" + frame.Sequence);
+            staging.SetActive(false);
+            ExplosionView view = new ExplosionView { go = staging, roomX = frame.RoomX,
+                roomY = frame.RoomY, expires = Time.unscaledTime + 6f };
+            explosionViews[frame.Sequence] = view;
+            GameObject go = UnityEngine.Object.Instantiate(prefab, new Vector3(frame.X, frame.Y, frame.Z),
+                Quaternion.Euler(0, 0, frame.Angle), staging.transform);
+            if (go == null) throw new InvalidOperationException("explosion VFX spawn returned null");
+            Transform[] children = go.GetComponentsInChildren<Transform>(true);
+            view.owned = new GameObject[children.Length];
+            for (int i = 0; i < children.Length; i++) view.owned[i] = children[i].gameObject;
+            go.transform.localScale = new Vector3(frame.ScaleX, frame.ScaleY, frame.ScaleZ);
+            foreach (Collider collider in go.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
+            foreach (Collider2D collider in go.GetComponentsInChildren<Collider2D>(true)) collider.enabled = false;
+            staging.SetActive(true);
+            tk2dBaseSprite sprite = go.GetComponentInChildren<tk2dBaseSprite>();
+            if (sprite != null) { sprite.HeightOffGround = frame.Height; sprite.UpdateZDepth(); }
+            tk2dSpriteAnimator animator = go.GetComponentInChildren<tk2dSpriteAnimator>();
+            if (animator != null && animator.DefaultClip != null)
+            {
+                float fps = frame.Fps > 0 ? frame.Fps : animator.DefaultClip.fps;
+                animator.Play(animator.DefaultClip, age, fps, true);
+                float remaining = animator.DefaultClip.frames.Length / Mathf.Max(0.01f, fps) - age;
+                if (frame.Kind == EnemyExplosionWire.Warning)
+                    view.expires = Time.unscaledTime + Mathf.Clamp(remaining + 0.15f, 0.05f, 6f);
+            }
+            if (frame.Kind != EnemyExplosionWire.Warning)
+            {
+                Vector2 normal = new Vector2(frame.NormalX, frame.NormalY);
+                foreach (ExplosionDebrisLauncher launcher in go.GetComponentsInChildren<ExplosionDebrisLauncher>())
+                    if (normal == Vector2.zero) launcher.Launch(); else launcher.Launch(normal);
+                Transform scorch = go.transform.Find("scorch");
+                if (scorch != null) scorch.gameObject.SetLayerRecursively(LayerMask.NameToLayer("BG_Critical"));
+            }
+            explosionRendered++;
+        }
+        private void DestroyExplosionView(uint id)
+        {
+            ExplosionView view;
+            if (!explosionViews.TryGetValue(id, out view)) return;
+            explosionViews.Remove(id);
+            if (view.owned != null)
+                foreach (GameObject child in view.owned)
+                    if (child != null) { child.SetActive(false); UnityEngine.Object.Destroy(child); }
+            if (view.go == null) return;
+            view.go.SetActive(false);
+            UnityEngine.Object.Destroy(view.go);
+        }
+        private void ClearEnemyExplosionVisuals()
+        {
+            explosionGeneration++;
+            foreach (uint id in new List<uint>(explosionViews.Keys)) DestroyExplosionView(id);
+            explosionReplay.Clear(); explosionSends.Clear(); nativeExplosionWarnings.Clear();
+            // Keep event identity monotonic even across asymmetric recovery clears.
+            explosionPulseAt = 0;
+        }
+    }
+}

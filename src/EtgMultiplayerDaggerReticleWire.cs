@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    // A complete set of world-anchored sliced sprites, inside the existing
+    // authenticated session/floor envelope. Missing lines end in the same frame.
+    public static class DaggerReticleWire
+    {
+        public const byte Message = 0xB1;
+        public const byte Rat = 1, Knife = 2;
+        public const int HeaderSize = 16, RecordSize = 52, MaxLines = 20, MaxOwners = 128;
+        public const float SampleInterval = 0.05f, StaleAfter = 0.35f, EndReplayFor = 0.75f;
+        public sealed class Line
+        {
+            public uint Id, Collection;
+            public ushort Sprite;
+            public byte Kind, Flags;
+            public float X, Y, Z, Angle, ScaleX = 1f, ScaleY = 1f, Height, Length, Width = 5f;
+            public byte R = 255, G = 255, B = 255, A = 255;
+        }
+        public sealed class Frame
+        {
+            public ushort Enemy;
+            public uint Sequence;
+            public Line[] Lines = new Line[0];
+        }
+        private static bool Finite(float value, float limit)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= limit;
+        }
+        public static bool ValidFrame(Frame frame)
+        {
+            if (frame == null || frame.Sequence == 0 || frame.Lines == null || frame.Lines.Length > MaxLines) return false;
+            HashSet<uint> ids = new HashSet<uint>();
+            foreach (Line line in frame.Lines)
+                if (line == null || line.Id == 0 || !ids.Add(line.Id) || line.Collection == 0
+                    || (line.Kind != Rat && line.Kind != Knife) || (line.Flags & ~7) != 0
+                    || !Finite(line.X, 10000f) || !Finite(line.Y, 10000f) || !Finite(line.Z, 10000f)
+                    || !Finite(line.Angle, 360f) || !Finite(line.ScaleX, 16f) || !Finite(line.ScaleY, 16f)
+                    || !Finite(line.Height, 128f) || !Finite(line.Length, 2048f) || line.Length < 0
+                    || !Finite(line.Width, 16f) || line.Width <= 0) return false;
+            return true;
+        }
+        public static byte[] Encode(Frame frame, byte revision)
+        {
+            if (!ValidFrame(frame)) return null;
+            byte[] data = new byte[HeaderSize + frame.Lines.Length * RecordSize];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            data[4] = Message; data[6] = (byte)frame.Lines.Length; data[7] = revision;
+            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, data, 8, 4);
+            Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, data, 12, 2);
+            for (int i = 0; i < frame.Lines.Length; i++)
+            {
+                Line line = frame.Lines[i];
+                int at = HeaderSize + i * RecordSize;
+                Array.Copy(BitConverter.GetBytes(line.Id), 0, data, at, 4);
+                Array.Copy(BitConverter.GetBytes(line.Collection), 0, data, at + 4, 4);
+                Array.Copy(BitConverter.GetBytes(line.Sprite), 0, data, at + 8, 2);
+                data[at + 10] = line.Kind; data[at + 11] = line.Flags;
+                float[] values = { line.X, line.Y, line.Z, line.Angle, line.ScaleX,
+                    line.ScaleY, line.Height, line.Length, line.Width };
+                for (int n = 0; n < values.Length; n++)
+                    Array.Copy(BitConverter.GetBytes(values[n]), 0, data, at + 12 + n * 4, 4);
+                data[at + 48] = line.R; data[at + 49] = line.G; data[at + 50] = line.B; data[at + 51] = line.A;
+            }
+            return data;
+        }
+        public static bool TryRead(byte[] data, byte revision, out Frame frame)
+        {
+            frame = null;
+            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+                || data[4] != Message || data[5] != 0 || data[7] != revision || data[14] != 0 || data[15] != 0
+                || data[6] > MaxLines || data.Length != HeaderSize + data[6] * RecordSize) return false;
+            Frame value = new Frame { Enemy = BitConverter.ToUInt16(data, 12),
+                Sequence = BitConverter.ToUInt32(data, 8), Lines = new Line[data[6]] };
+            for (int i = 0; i < value.Lines.Length; i++)
+            {
+                int at = HeaderSize + i * RecordSize;
+                value.Lines[i] = new Line { Id = BitConverter.ToUInt32(data, at),
+                    Collection = BitConverter.ToUInt32(data, at + 4), Sprite = BitConverter.ToUInt16(data, at + 8),
+                    Kind = data[at + 10], Flags = data[at + 11],
+                    X = BitConverter.ToSingle(data, at + 12), Y = BitConverter.ToSingle(data, at + 16),
+                    Z = BitConverter.ToSingle(data, at + 20), Angle = BitConverter.ToSingle(data, at + 24),
+                    ScaleX = BitConverter.ToSingle(data, at + 28), ScaleY = BitConverter.ToSingle(data, at + 32),
+                    Height = BitConverter.ToSingle(data, at + 36), Length = BitConverter.ToSingle(data, at + 40),
+                    Width = BitConverter.ToSingle(data, at + 44),
+                    R = data[at + 48], G = data[at + 49], B = data[at + 50], A = data[at + 51] };
+            }
+            if (!ValidFrame(value)) return false;
+            frame = value; return true;
+        }
+        public static bool Valid(byte[] data, byte revision)
+        {
+            Frame ignored; return TryRead(data, revision, out ignored);
+        }
+        public sealed class Replay
+        {
+            public sealed class Entry { public Frame Frame; public float At; }
+            private readonly Dictionary<ushort, Entry> frames = new Dictionary<ushort, Entry>();
+            public IEnumerable<KeyValuePair<ushort, Entry>> Entries { get { return frames; } }
+            public bool Accept(Frame frame, float now, bool tombstoned)
+            {
+                if (!ValidFrame(frame) || tombstoned || !Finite(now, float.MaxValue)) return false;
+                Entry prior;
+                if (frames.TryGetValue(frame.Enemy, out prior))
+                {
+                    if (unchecked((int)(frame.Sequence - prior.Frame.Sequence)) <= 0) return false;
+                }
+                else if (frames.Count >= MaxOwners) return false;
+                frames[frame.Enemy] = new Entry { Frame = frame, At = now }; return true;
+            }
+            public void Remove(ushort enemy) { frames.Remove(enemy); }
+            public void Clear() { frames.Clear(); }
+        }
+        public static bool Fresh(float at, float now)
+        {
+            return Finite(at, float.MaxValue) && Finite(now, float.MaxValue)
+                && now >= at && now - at <= StaleAfter;
+        }
+    }
+}

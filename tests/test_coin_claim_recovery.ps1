@@ -1,0 +1,73 @@
+param([switch]$Mutations)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+$project = Split-Path -Parent $PSScriptRoot
+$run = Join-Path $project ('build\coin-claim-recovery-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$null = New-Item -ItemType Directory -Path $run
+$source = Join-Path $project 'src\EtgMultiplayerCurrency.cs'
+$income = Join-Path $project 'src\EtgMultiplayerIncome.cs'
+$dependencies = @($income, (Join-Path $project 'src\EtgMultiplayerProtocol.cs'),
+    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs'))
+$fixture = Join-Path $PSScriptRoot 'CoinClaimRecoveryTests.cs'
+$body = [IO.File]::ReadAllText($source)
+$pieces = [Collections.Generic.List[string]]::new()
+$pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+foreach ($name in @('WorldCoin','NextCoinClaimId','BeginLocalCoinClaim','ResetCoinPickupLatch',
+    'ShouldLogCoinClaim','ReleaseRejectedCoinClaim','HandleCoinClaim','HandleCoinResult',
+    'BuildCoinClaim','BuildCoinResult','GrantTeamIncome','RecordAndSendClaimAnswer','FinishCoin')) {
+    $found = [regex]::Matches($body, '(?ms)^        private [^\r\n]*\b' + $name + '(?:\([^\r\n]*\))?\r?\n        \{.*?^        \}')
+    if ($found.Count -ne 1) { throw "Method/type extraction mismatch: $name" }
+    $pieces.Add($found[0].Value)
+}
+$retry = [regex]::Matches($body, '(?ms)^            if \(IsClient && clientClaims.Count > 0\)\r?\n            \{.*?^            \}')
+if ($retry.Count -ne 1) { throw 'Claim retry block extraction mismatch' }
+$pieces.Add('private void TickClaimBlock(float now) { ' + $retry[0].Value + ' }')
+foreach ($name in @('CoinPhaseGrounded','CoinPhaseCollected','CoinClaimRetrySeconds','CoinRejectedTouchRetrySeconds',
+    'CoinClaimPacketSize','CoinResultPacketSize','CoinClaimMaxDistanceSq','CoinClaimPoseFreshSeconds',
+    'CoinClaimAttemptBudget','CoinClaimSlowRetrySeconds','MsgCoinClaim','MsgCoinResult')) {
+    $found = [regex]::Matches($body, '(?m)^        private const [^\r\n]*\b' + $name + ' = [^\r\n]*;')
+    if ($found.Count -ne 1) { throw "Constant extraction mismatch: $name" }
+    $pieces.Add($found[0].Value)
+}
+$pieces.Add('private const int Magic = 123; private const byte ProtocolRevision = 91; } }')
+$text = $pieces -join "`r`n"
+$extracted = Join-Path $run 'CoinProductMethods.cs'
+[IO.File]::WriteAllText($extracted, $text)
+$compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$exe = Join-Path $run 'CoinClaimRecoveryTests.exe'
+& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted @dependencies $fixture 2>&1 |
+    Tee-Object -FilePath (Join-Path $run 'compile.log')
+if ($LASTEXITCODE -ne 0) { throw "Coin recovery test compilation failed: $run" }
+& $exe | Tee-Object -FilePath (Join-Path $run 'result.log')
+if ($LASTEXITCODE -ne 0) { throw "Coin recovery regression failed: $run" }
+$mutants = @()
+if ($Mutations) {
+    $cases = @(
+        @('no-entity-release', 'if (txn.State == CoinClaimTransaction.Rejected) ReleaseRejectedCoinClaim(txn);', ''),
+        @('no-native-latch-release', 'ResetCoinPickupLatch(coin.pickup);', ''),
+        @('no-cooldown', 'if (Time.unscaledTime < coin.claimRetryAt)', 'if (false)'),
+        @('no-pending-owner', 'if (pending.CoinId == txn.CoinId) return;', ''),
+        @('unbounded-logging', 'if (coinClaimLogBurst >= 8 && now < coinClaimLogNextAt) return false;', ''),
+        @('no-namespace-check', 'CoinClaimIdNamespace.SlotOf(claimId) != connection.assignedSlot', 'false'),
+        @('retry-at-coin', 'BuildCoinClaim(txn.CoinId, txn.ClaimId, claimer.CenterPosition)', 'BuildCoinClaim(txn.CoinId, txn.ClaimId, worldCoins[txn.CoinId].position)'),
+        @('no-duplicate-retirement', 'if (known)', 'if (false)')
+    )
+    foreach ($case in $cases) {
+        if (-not $text.Contains($case[1])) { throw "Mutation target absent: $($case[0])" }
+        $mutated = Join-Path $run ($case[0] + '.cs')
+        [IO.File]::WriteAllText($mutated, $text.Replace($case[1], $case[2]))
+        $mutantExe = Join-Path $run ($case[0] + '.exe')
+        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated @dependencies $fixture *> (Join-Path $run ($case[0] + '-compile.log'))
+        if ($LASTEXITCODE -ne 0) { throw "Mutant must compile: $($case[0])" }
+        & $mutantExe *> (Join-Path $run ($case[0] + '-result.log'))
+        if ($LASTEXITCODE -eq 0) { throw "Surviving mutation: $($case[0])" }
+        $mutants += $case[0]
+    }
+}
+[ordered]@{
+    passed = $true
+    scope = 'Actual extracted product handlers and income domain; stub native entities, transport and wallet application; no Unity/Harmony runtime.'
+    rejectedMutants = $mutants
+    inputs = @((@($source,$fixture,$PSCommandPath,$extracted) + $dependencies) | ForEach-Object { Get-FileHash -LiteralPath $_ })
+} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
+Write-Output "COIN_RECOVERY_EVIDENCE $run"

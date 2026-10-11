@@ -1,0 +1,272 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Text;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class RecoveryDrop
+        {
+            public int operation;
+            public byte[] packet;
+            public bool rejected;
+        }
+
+        private sealed class ClientRecoveryJournal
+        {
+            public Guid identity, host;
+            public byte slot;
+            public bool ended;
+            public uint epoch, hitSequence;
+            public int floor, nextDrop;
+            public string address;
+            public Vector2 position;
+            public RecoveryInventory inventory;
+            public PlayerVitals vitals;
+            // R3: the income branch, commit and cumulative are part of the same
+            // atomic snapshot as the wallet, so a restored client can never
+            // re-apply income its wallet already contains.  A format-2 journal
+            // carried a generation counter instead; the two models are not
+            // convertible, so a v2 file is refused rather than mixed.
+            public Guid incomeBranch;
+            public ulong incomeCommit;
+            public long incomeCumulative;
+            public readonly HashSet<int> grants = new HashSet<int>();
+            public readonly List<RecoveryDrop> drops = new List<RecoveryDrop>();
+            public readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
+            public byte[] npcTransactions = new byte[0];
+        }
+
+        private static void ValidateClientJournal(ClientRecoveryJournal journal)
+        {
+            RequireRecovery(journal != null && journal.identity != Guid.Empty && journal.host != Guid.Empty
+                && journal.identity != journal.host && journal.slot > 0 && journal.slot <= MaxPeers
+                && journal.epoch != 0 && journal.floor > 0 && journal.floor <= ushort.MaxValue
+                && journal.nextDrop > 0 && journal.nextDrop < int.MaxValue
+                && IsFinite(journal.position.x) && IsFinite(journal.position.y)
+                && journal.position.sqrMagnitude < 1e10f, "Invalid client recovery identity or world.");
+            IPEndPoint endpoint;
+            // R13.3：对端身份可以是 IP:port，也可以是 Steam 对端文本（steam:<id>）。
+            // 两条形状都合法，其余一律拒绝。
+            RequireRecovery(journal.address != null && journal.address.Length <= 64
+                && (ParseConnectTarget(journal.address, 7777, out endpoint)
+                    || SteamJoinTargets.IsSteamPeerAddress(journal.address)),
+                "Invalid recovery host address.");
+            RequireRecovery(journal.grants.Count <= 100000 && journal.drops.Count <= 256 && journal.vitals != null,
+                "Invalid recovery operation ledger.");
+            RequireRecovery(journal.incomeBranch != Guid.Empty && journal.incomeCumulative >= 0L,
+                "Invalid recovery income watermark.");
+            ValidateNpcContributionJournal(journal);
+            NpcTradeCodec.ValidateOwner(journal.npcTransactions, journal.identity, journal.epoch, journal.floor);
+            byte[] vitals = new byte[VitalsRecordSize];
+            WriteVitalsRecord(vitals, 0, journal.slot, journal.vitals);
+            RequireRecovery(ReadVitalsRecord(vitals, 0) != null, "Invalid recovery life counters.");
+            HashSet<int> operations = new HashSet<int>();
+            foreach (int id in journal.grants) RequireRecovery(id > 0, "Invalid completed pickup id.");
+            foreach (RecoveryDrop drop in journal.drops)
+            {
+                RequireRecovery(drop.operation > 0 && drop.operation < journal.nextDrop && operations.Add(drop.operation)
+                    && drop.packet != null && drop.packet.Length <= 1200 && IsCompletePacket(drop.packet)
+                    // The stored datagram is a real wire packet, so its inner
+                    // field offsets follow the envelope revision in use.  They
+                    // used to be the protocol 17 literals (16/20/36); deriving
+                    // them from WorldEnvelopeSize keeps one source of truth.
+                    && drop.packet[4] == MsgWorldEnvelope
+                    && drop.packet[WorldEnvelopeSize + 4] == MsgPickupDrop
+                    && BitConverter.ToUInt32(drop.packet, 8) == journal.epoch
+                    && BitConverter.ToUInt16(drop.packet, 6) == 0
+                    && BitConverter.ToInt32(drop.packet, WorldEnvelopeSize + 8) == drop.operation
+                    && ReadParticipantId(drop.packet, WorldEnvelopeSize + 24) == journal.identity,
+                    "Invalid pending recovery drop.");
+                byte[] inner = new byte[drop.packet.Length - WorldEnvelopeSize];
+                Array.Copy(drop.packet, WorldEnvelopeSize, inner, 0, inner.Length);
+                int id;
+                Vector2 position;
+                PickupState state = ReadPickupMessage(inner, out id, out position);
+                RequireRecovery(state != null && state.kind <= 3 && (state.flags & 1) != 0
+                    && BitConverter.ToUInt16(inner, 5) > 0 && BitConverter.ToUInt16(inner, 5) <= journal.floor,
+                    "Invalid recovery escrow state.");
+            }
+        }
+
+        private static byte[] EncodeClientJournal(ClientRecoveryJournal journal)
+        {
+            ValidateClientJournal(journal);
+            byte[] inventory = EncodeRecoveryInventory(journal.inventory);
+            byte[] address = Encoding.ASCII.GetBytes(journal.address);
+            using (MemoryStream stream = new MemoryStream())
+            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write(journal.identity.ToByteArray()); writer.Write(journal.host.ToByteArray());
+                writer.Write(journal.slot); writer.Write(journal.ended);
+                writer.Write(journal.epoch); writer.Write(journal.floor);
+                writer.Write(journal.position.x); writer.Write(journal.position.y);
+                writer.Write(journal.hitSequence); writer.Write(journal.nextDrop);
+                writer.Write(journal.incomeBranch.ToByteArray());
+                writer.Write(journal.incomeCommit); writer.Write(journal.incomeCumulative);
+                writer.Write((byte)address.Length); writer.Write(address);
+                writer.Write(inventory.Length); writer.Write(inventory);
+                byte[] vitals = new byte[VitalsRecordSize];
+                WriteVitalsRecord(vitals, 0, journal.slot, journal.vitals);
+                writer.Write(vitals);
+                writer.Write(journal.grants.Count);
+                List<int> grants = new List<int>(journal.grants);
+                grants.Sort();
+                foreach (int id in grants) writer.Write(id);
+                writer.Write((ushort)journal.drops.Count);
+                foreach (RecoveryDrop drop in journal.drops)
+                {
+                    writer.Write(drop.operation); writer.Write(drop.rejected);
+                    writer.Write((ushort)drop.packet.Length); writer.Write(drop.packet);
+                }
+                WriteNpcContributions(writer, journal.npcContributions);
+                NpcTradeCodec.WriteJournal(writer, journal.npcTransactions);
+                RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
+                return stream.ToArray();
+            }
+        }
+
+        private static ClientRecoveryJournal DecodeClientJournal(byte[] payload)
+        {
+            if (payload == null || payload.Length > MaxRecoveryBytes) return null;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(payload, false))
+                using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    ClientRecoveryJournal journal = new ClientRecoveryJournal();
+                    journal.identity = new Guid(reader.ReadBytes(16)); journal.host = new Guid(reader.ReadBytes(16));
+                    journal.slot = reader.ReadByte();
+                    byte ended = reader.ReadByte();
+                    RequireRecovery(ended <= 1, "Invalid ended flag.");
+                    journal.ended = ended == 1;
+                    journal.epoch = reader.ReadUInt32(); journal.floor = reader.ReadInt32();
+                    journal.position = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                    journal.hitSequence = reader.ReadUInt32(); journal.nextDrop = reader.ReadInt32();
+                    journal.incomeBranch = new Guid(reader.ReadBytes(16));
+                    journal.incomeCommit = reader.ReadUInt64(); journal.incomeCumulative = reader.ReadInt64();
+                    RequireRecovery(journal.incomeBranch != Guid.Empty && journal.incomeCumulative >= 0L,
+                        "Invalid recovery income watermark.");
+                    int size = reader.ReadByte();
+                    RequireRecovery(size > 0 && size <= 64, "Invalid recovery address length.");
+                    journal.address = Encoding.ASCII.GetString(reader.ReadBytes(size));
+                    size = reader.ReadInt32();
+                    RequireRecovery(size > 0 && size <= MaxRecoveryBytes && size <= stream.Length - stream.Position,
+                        "Invalid recovery inventory length.");
+                    journal.inventory = DecodeRecoveryInventory(reader.ReadBytes(size));
+                    RequireRecovery(journal.inventory != null, "Invalid recovery inventory payload.");
+                    byte[] vitals = reader.ReadBytes(VitalsRecordSize);
+                    RequireRecovery(vitals.Length == VitalsRecordSize, "Truncated recovery life counters.");
+                    journal.vitals = ReadVitalsRecord(vitals, 0);
+                    int count = reader.ReadInt32();
+                    RequireRecovery(count >= 0 && count <= 100000 && count <= (stream.Length - stream.Position) / 4,
+                        "Invalid recovery grant count.");
+                    for (int i = 0; i < count; i++)
+                        RequireRecovery(journal.grants.Add(reader.ReadInt32()), "Duplicate recovery grant id.");
+                    count = reader.ReadUInt16();
+                    RequireRecovery(count <= 256, "Too many pending recovery drops.");
+                    for (int i = 0; i < count; i++)
+                    {
+                        RecoveryDrop drop = new RecoveryDrop();
+                        drop.operation = reader.ReadInt32();
+                        byte rejected = reader.ReadByte();
+                        RequireRecovery(rejected <= 1, "Invalid recovery rejection flag.");
+                        drop.rejected = rejected == 1;
+                        size = reader.ReadUInt16();
+                        RequireRecovery(size >= WorldEnvelopeSize + PickupSpawnLength && size <= 1200,
+                            "Invalid recovery drop size.");
+                        drop.packet = reader.ReadBytes(size);
+                        journal.drops.Add(drop);
+                    }
+                    journal.npcContributions.AddRange(ReadNpcContributions(reader));
+                    journal.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
+                    ValidateClientJournal(journal);
+                    return journal;
+                }
+            }
+            catch (InvalidDataException) { return null; }
+            catch (IOException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        private ClientRecoveryJournal CaptureClientJournal()
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            RequireRecovery(player != null && player.carriedConsumables != null,
+                "Native wallet is not ready to save.");
+            var consumables = player.carriedConsumables;
+            int currency = consumables.Currency;
+            WalletApplication wallet = LocalWallet();
+            Guid branch = wallet.BranchId, wire = wireSessionId, run = runId;
+            ulong commit = wallet.InMemoryAppliedCommit;
+            long cumulative = wallet.InMemoryAppliedEarned;
+            uint revision = wallet.WalletRevision;
+            ClientRecoveryJournal journal = new ClientRecoveryJournal();
+            journal.identity = participantId; journal.host = ParticipantForSlot(0); journal.slot = mySlot;
+            journal.epoch = sessionEpoch; journal.floor = myFloor; journal.address = ConnectionText(manualPeer);
+            journal.position = player.transform.position;
+            journal.inventory = CaptureRecoveryInventory(player);
+            journal.npcContributions.AddRange(CaptureNpcContributions(journal.inventory));
+            journal.npcTransactions = CaptureLocalNpcTrades();
+            journal.ended = settlementFinalized;
+            journal.hitSequence = nextHitSequence; journal.nextDrop = nextDropId;
+            // The balance already contains in-memory credits, including credits
+            // whose separate income-file write is still pending or has failed.
+            journal.incomeBranch = branch;
+            journal.incomeCommit = commit;
+            journal.incomeCumulative = cumulative;
+            byte[] record = new byte[VitalsRecordSize];
+            WriteVitalsRecord(record, 0, mySlot, localVitals);
+            Array.Copy(BitConverter.GetBytes(Math.Max(1u, localVitals.sequence)), 0, record, 4, 4);
+            journal.vitals = ReadVitalsRecord(record, 0);
+            RequireRecovery(journal.vitals != null, "Native life counters are not ready to save.");
+            journal.vitals.health = player.healthHaver.GetCurrentHealth();
+            journal.vitals.maximum = player.healthHaver.GetMaxHealth();
+            journal.vitals.armor = player.healthHaver.Armor;
+            journal.vitals.flags = (byte)(localDowned || player.healthHaver.IsDead ? 1 : 0);
+            foreach (int id in completedPickupGrants) journal.grants.Add(id);
+            foreach (KeyValuePair<int, PendingDrop> pair in pendingDrops)
+                journal.drops.Add(new RecoveryDrop {
+                    operation = pair.Key, packet = (byte[])pair.Value.packet.Clone(), rejected = pair.Value.rejected });
+            // Native inventory serialization can call back into the plugin.
+            // Reject a mixed vintage; the periodic writer can retry a fresh cut.
+            RequireRecovery(ReferenceEquals(Instance, this) && IsClient && sessionStarted
+                && GameManager.Instance != null && ReferenceEquals(GameManager.Instance.PrimaryPlayer, player)
+                && ReferenceEquals(player.carriedConsumables, consumables)
+                && ReferenceEquals(LocalWallet(), wallet)
+                && wireSessionId == wire && runId == run
+                && participantId == journal.identity && ParticipantForSlot(0) == journal.host
+                && mySlot == journal.slot && sessionEpoch == journal.epoch && myFloor == journal.floor
+                && wallet.BranchId == branch && wallet.WalletRevision == revision
+                && wallet.InMemoryAppliedCommit == commit && wallet.InMemoryAppliedEarned == cumulative
+                && journal.inventory.currency == currency && consumables.Currency == currency,
+                "Recovery wallet changed during snapshot capture.");
+            return journal;
+        }
+
+        private static void ValidateClientRecoveryAssets(ClientRecoveryJournal journal)
+        {
+            ValidateRecoveryAssets(journal.inventory);
+            foreach (RecoveryDrop drop in journal.drops)
+            {
+                byte[] inner = new byte[drop.packet.Length - WorldEnvelopeSize];
+                Array.Copy(drop.packet, WorldEnvelopeSize, inner, 0, inner.Length);
+                int id;
+                Vector2 position;
+                PickupState state = ReadPickupMessage(inner, out id, out position);
+                PickupObject source = state != null ? PickupObjectDatabase.GetById(state.pickupId) : null;
+                RequireRecovery(source != null && EquipmentKind(source) == state.kind, "Missing recovery escrow asset.");
+            }
+        }
+
+        private void RestoreClientJournal(ClientRecoveryJournal journal)
+        {
+            RestoreClientJournalTransaction(journal);
+        }
+    }
+}

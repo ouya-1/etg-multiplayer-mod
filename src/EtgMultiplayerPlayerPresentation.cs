@@ -1,0 +1,382 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using UnityEngine;
+
+// R8.4 (plan 11.5): the one writer for a remote teammate's presentation.
+//
+// Before this file, a ghost's body renderer was whatever the instantiated prefab happened to have,
+// its gun was enabled by the gun drive and its outline did not exist: three separate places, none
+// of which knew about the others.  Here every reason that can hide or flash a remote body is turned
+// into one decision per frame, and that decision is applied to the body, the gun and the outline in
+// the same place.  The reasons are the plan's: the link (a peer whose samples stopped), the body
+// resource, the shooter's own game hiding its body (teleport, spawn, any native reason - the
+// receiver mirrors what the shooter is actually drawing), the co-op life state (downed, host
+// authoritative and revision-gated), stealth (ability visibility) and readiness.
+//
+// Two policies are spelled out because the plan asks for them to be defined rather than implied:
+//   * Downed does not hide the body.  A downed teammate stays visible (the rescue markers already
+//     exist); the state is recorded so a later, stale "visible" can never clear it.
+//   * Stealth does not hide the body either: the game's SetIsStealthed only affects AI targeting
+//     and plays a VFX, it does not disable a renderer.  Forcing a friendly invisible player visible
+//     would be a gameplay change; hiding them would show less than the shooter's own screen.  The
+//     state is recorded and reported instead.
+// Hurt flash is a tint window driven by the *vitals* channel's real damage counter - a start and an
+// end derived from a monotonic sequence, not a per-frame renderer bool and not a private field.
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // Reason bits.  Every one of them can only be set through SetPresentationReason, which
+        // carries the revision of the channel it came from.
+        private const int PresLink = 1 << 0;           // no live, current-floor sample for this peer
+        private const int PresBodyResource = 1 << 1;   // no drawable body for this peer
+        private const int PresShooterHidden = 1 << 2;  // the shooter's own game is hiding its body
+        private const int PresDowned = 1 << 3;         // co-op life: downed (informational, see above)
+        private const int PresStealth = 1 << 4;        // ability visibility (informational)
+        private const int PresReady = 1 << 5;          // this process has not started / is loading
+        private const int PresReasonCount = 6;
+        // Only three reasons actually hide a remote body.  Readiness is recorded but does not:
+        // the lobby is exactly where teammates must stay visible, and "no local player" or "wrong
+        // floor" is already handled by the ghost lifecycle (the body is gone, not hidden).  Making
+        // readiness a hide reason put every pre-session frame into the hidden count, which is the
+        // opposite of what the plan's Ready input is for.
+        private const int PresHiddenMask = PresLink | PresBodyResource | PresShooterHidden;
+
+        private sealed class RemotePresentation
+        {
+            public int reasons;
+            public readonly uint[] reasonRevision = new uint[PresReasonCount];
+            public bool visible = true;
+            public float flashUntil;
+            public long flashes;
+            public long applied;
+        }
+
+        private readonly Dictionary<int, RemotePresentation> remotePresentations =
+            new Dictionary<int, RemotePresentation>();
+        private readonly List<int> scratchPresentationSlots = new List<int>();
+        // 隐藏迟滞（见 `TickPresentation`）：键 = `Peer.assignedSlot`，值 = 该端"开始满足隐藏条件"的时刻。
+        private readonly Dictionary<int, float> hideSince = new Dictionary<int, float>();
+        private float hideSinceAt;
+        private const float HideGraceSeconds = 0.35f;
+        private long presentationStaleIgnored, presentationHiddenFrames, presentationStealthFrames,
+            presentationDownedFrames, presentationFlashes, presentationTicks, presentationFlips;
+        // R10.1: what this end actually applied for a downed peer - the grey frames and the times it
+        // really turned a remote gun's renderer off.  Counters of applied presentation, never of
+        // intent, so the fixture can compare them with the native colours it reads itself.
+        private long presentationDownedGreyFrames, presentationDownedGunHidden;
+        // Which reason was holding a body hidden, so a large hidden-frame count can be attributed
+        // instead of guessed at.
+        private readonly long[] presentationHiddenByReason = new long[PresReasonCount];
+        // Set by the outline builder and cleared by the frame's timing call, so a frame in which a
+        // material/shader was built is excluded from the warm samples.
+        private bool outlineCreatedThisFrame;
+        // Warm-path allocation evidence: the managed heap is sampled around this frame's own work
+        // every sixteenth frame and the delta accumulated.  A process-wide before/after over a
+        // window cannot attribute anything (the fixture's own polling and Unity allocate far more),
+        // while this measures the tick that is being claimed to be allocation-free.
+        private long presentationAllocDeltaBytes, presentationAllocSamples;
+        private float flashSeconds = 0.25f;
+
+        private RemotePresentation PresentationFor(int slot)
+        {
+            RemotePresentation state;
+            if (remotePresentations.TryGetValue(slot, out state)) return state;
+            state = new RemotePresentation();
+            remotePresentations[slot] = state;
+            return state;
+        }
+
+        // A channel publishes a reason with the revision it belongs to (pose sequence, co-op life
+        // revision, ...).  A datagram that arrives late therefore cannot clear a newer state: the
+        // plan's "迟到 Visible 不能覆盖更新的 Downed/AbilityHidden" is this comparison, and the
+        // ignored attempts are counted so the check can prove the path was taken.
+        private void SetPresentationReason(RemotePresentation state, int reason, bool on, uint revision)
+        {
+            if (state == null) return;
+            int index = ReasonIndex(reason);
+            if (revision != 0u && state.reasonRevision[index] != 0u
+                && unchecked((int)(revision - state.reasonRevision[index])) < 0)
+            {
+                presentationStaleIgnored++;
+                return;
+            }
+            if (revision != 0u) state.reasonRevision[index] = revision;
+            if (on) state.reasons |= reason;
+            else state.reasons &= ~reason;
+        }
+
+        private static int ReasonIndex(int reason)
+        {
+            switch (reason)
+            {
+                case PresLink: return 0;
+                case PresBodyResource: return 1;
+                case PresShooterHidden: return 2;
+                case PresDowned: return 3;
+                case PresStealth: return 4;
+                default: return 5;
+            }
+        }
+
+        // Called once per frame from the ghost drive, after the ghosts themselves were updated.
+        // Returns the number of bodies whose visibility was written this frame.
+        private int TickPresentation(float dt)
+        {
+            long start = Stopwatch.GetTimestamp();
+            bool sampleAlloc = (presentationTicks & 15) == 0;
+            long heapBefore = sampleAlloc ? GC.GetTotalMemory(false) : 0L;
+            int applied = 0;
+            presentationTicks++;
+            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+            {
+                Peer peer = kv.Value;
+                GameObject ghost;
+                if (!ghosts.TryGetValue(kv.Key, out ghost) || ghost == null) continue;
+                RemotePresentation state = PresentationFor(peer.assignedSlot);
+                uint poseRevision = peer.hasPoseSeq ? peer.poseSeq : 0u;
+                // 与 `TickGhosts` 同一份口径（含层号迟滞）：层号不一致在宽限内**不隐藏**，避免
+                // "队友一直闪烁"（用户 2026-09-23 现场报，读数 `hiddenBy[link…]` 占绝对多数）。
+                bool sameFloorNow = peer.floor == (IsClient ? myFloor : hostFloorCounter);
+                float mismatchNow = PeerFloorMismatchSeconds(peer, sameFloorNow);
+                bool alive = peer.hasPos && peer.hasIdentity
+                    && Time.unscaledTime - peer.lastPacketTime < 3f
+                    && (sameFloorNow || mismatchNow < GhostFloorMismatchGraceSeconds);
+                SetPresentationReason(state, PresLink, !alive, poseRevision);
+                SetPresentationReason(state, PresBodyResource, BodySpriteFor(kv.Key, ghost) == null, 0u);
+                SetPresentationReason(state, PresShooterHidden, peer.remoteBodyHidden, poseRevision);
+                SetPresentationReason(state, PresStealth, peer.remoteStealthed, poseRevision);
+                // Readiness is a real input here: an unloaded level must not be presented as a peer
+                // that vanished, and a loaded one must not be presented from a stale reason set.
+                bool levelReady = false;
+                try
+                {
+                    GameManager gm = GameManager.Instance;
+                    levelReady = gm != null && !gm.IsLoadingLevel;
+                }
+                catch (Exception) { }
+                SetPresentationReason(state, PresReady, !(sessionStarted && levelReady), 0u);
+                CoopLife life;
+                bool lifeDown = false;
+                if (coopLives.TryGetValue(peer.assignedSlot, out life))
+                {
+                    // R10.1 (plan 13.2): the authority's phase decides how this end presents the
+                    // peer.  Downed (and the sticky Cancelled) means grey body and no gun on *this*
+                    // end too; Recovering means the body is back.  Stale "visible" still cannot
+                    // clear it: the reason is stamped with the life revision it came from.
+                    lifeDown = life.downed;
+                    SetPresentationReason(state, PresDowned, lifeDown, receivedCoopLifeRevision);
+                    if (lifeDown) presentationDownedFrames++;
+                }
+                if (peer.remoteStealthed) presentationStealthFrames++;
+
+                // 用户 2026-09-23 三次现场反馈"角色/队友一直闪烁"：实测 `ghostFlips` ≈ **17 次/秒**
+                // （与姿态包速率同阶）⇒ 隐藏判据在**逐包抖动**，不是"某一次状态变化"。
+                // 这里给"隐藏"统一加**迟滞**：任何隐藏理由要**连续** `HideGraceSeconds` 成立才真的藏，
+                // 任一理由一恢复立刻显示。效果：
+                //   · 真隐藏（队友在别的层 / 长时间没包）⇒ 0.35s 后照常藏，语义不变；
+                //   · 逐包抖动 ⇒ 只在持续超过 0.35s 时才藏 ⇒ 高频闪烁消失。
+                bool hideWanted = (state.reasons & PresHiddenMask) != 0;
+                if (hideWanted)
+                {
+                    if (!hideSince.TryGetValue(peer.assignedSlot, out hideSinceAt))
+                        hideSince[peer.assignedSlot] = Time.unscaledTime;
+                }
+                else hideSince.Remove(peer.assignedSlot);
+                float hiddenFor = 0f;
+                if (hideSince.TryGetValue(peer.assignedSlot, out hideSinceAt))
+                    hiddenFor = Time.unscaledTime - hideSinceAt;
+                bool visible = !hideWanted || hiddenFor < HideGraceSeconds;
+                if (!visible)
+                {
+                    int hiddenBits = state.reasons & PresHiddenMask;
+                    for (int i = 0; i < PresReasonCount; i++)
+                        if ((hiddenBits & (1 << i)) != 0) presentationHiddenByReason[i]++;
+                }
+                bool changed = visible != state.visible;
+                // The flash window: started by a real damage-count increase on the vitals channel
+                // and ended by its own deadline, so the receiver never needs a renderer bool.
+                PlayerVitals vitals;
+                if (playerVitals.TryGetValue(peer.assignedSlot, out vitals) && vitals != null)
+                {
+                    double seen;
+                    if (lastFlashDamage.TryGetValue(peer.assignedSlot, out seen))
+                    {
+                        if (vitals.damageTaken > seen + 0.001d)
+                        {
+                            state.flashUntil = Time.unscaledTime + flashSeconds;
+                            state.flashes++;
+                            presentationFlashes++;
+                        }
+                    }
+                    lastFlashDamage[peer.assignedSlot] = vitals.damageTaken;
+                }
+                bool flash = Time.unscaledTime < state.flashUntil;
+                bool wasVisible = state.visible;
+                ApplyPresentation(kv.Key, ghost, peer, state, visible, flash, lifeDown, changed);
+                // 用户 2026-09-23 现场报"队友一直闪烁"：**把闪烁变成可测量的量** —— 每帧统计
+                // "可见性真的翻转了"的次数（不是隐藏帧数，因为一段连续隐藏只算一次翻转）。
+                if (visible != wasVisible) presentationFlips++;
+                state.visible = visible;
+                state.applied++;
+                applied++;
+                if (!visible) presentationHiddenFrames++;
+            }
+            // A frame counts as warm unless an outline was created in it; the cold ones are
+            // measured and reported separately.
+            RecordOutlineCpu((float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency),
+                !outlineCreatedThisFrame);
+            outlineCreatedThisFrame = false;
+            // P5-25②：他人视图的 meter 表现（燃烧的火星/火苗、愤怒的黑烟）。放在轮廓 CPU 记账
+            // **之后**：这一段是状态表现，不该被算进 outline 的温路径样本。
+            TickMeterPresentation(dt);
+            if (sampleAlloc)
+            {
+                presentationAllocDeltaBytes += GC.GetTotalMemory(false) - heapBefore;
+                presentationAllocSamples++;
+            }
+            return applied;
+        }
+
+        private readonly Dictionary<int, double> lastFlashDamage = new Dictionary<int, double>();
+
+        // The single place a remote body, its gun and its outline are made visible or invisible.
+        private void ApplyPresentation(int key, GameObject ghost, Peer peer, RemotePresentation state,
+            bool visible, bool flash, bool downed, bool changed)
+        {
+            try
+            {
+                tk2dBaseSprite body = BodySpriteFor(key, ghost);
+                if (body != null)
+                {
+                    Renderer renderer = body.renderer;
+                    if (renderer != null && renderer.enabled != visible) renderer.enabled = visible;
+                    // R10.1 (plan 13.2): a downed teammate is presented downed on every end, in the
+                    // same terms the owner's own process uses - the same 0.65 grey the native downing
+                    // path paints, over the hurt flash, because the phase is the state and the flash
+                    // is a moment.  This is this mod's own ghost sprite tint; the shared collection
+                    // material is never touched.
+                    Color tint = downed ? new Color(0.65f, 0.65f, 0.65f, 1f)
+                        : flash ? new Color(1f, 0.55f, 0.55f, 1f) : Color.white;
+                    if (body.color != tint) body.color = tint;
+                    if (downed && visible) presentationDownedGreyFrames++;
+                }
+                SetRemoteOutlineVisible(peer.assignedSlot, visible);
+                if (SetRemoteGunVisible(peer, ghost, visible && !downed) && downed)
+                    presentationDownedGunHidden++;
+            }
+            catch (Exception) { }
+        }
+
+        // The body sprite and its animator, resolved once per ghost.  GetComponentsInChildren
+        // allocates an array, and doing it per frame inside the presentation tick is exactly how
+        // "the warm path allocates nothing" stops being true - the tick-scoped measurement below
+        // caught 344B/frame before this cache existed.
+        private sealed class GhostBody
+        {
+            public GameObject ghost;
+            public tk2dBaseSprite sprite;
+            public tk2dSpriteAnimator animator;
+        }
+
+        private readonly Dictionary<int, GhostBody> ghostBodies = new Dictionary<int, GhostBody>();
+
+        private GhostBody GhostBodyFor(int key, GameObject ghost)
+        {
+            GhostBody cached;
+            if (ghostBodies.TryGetValue(key, out cached) && cached.ghost == ghost) return cached;
+            GhostBody body = new GhostBody();
+            body.ghost = ghost;
+            body.sprite = FindBodySprite(ghost);
+            body.animator = FindBodyAnimator(ghost);
+            ghostBodies[key] = body;
+            return body;
+        }
+
+        private static tk2dSpriteAnimator FindBodyAnimator(GameObject ghost)
+        {
+            if (ghost == null) return null;
+            tk2dSpriteAnimator[] animators = ghost.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+            for (int i = 0; i < animators.Length; i++)
+                if (animators[i].gameObject.name == "PlayerSprite") return animators[i];
+            int best = 0;
+            tk2dSpriteAnimator bestAnimator = null;
+            for (int i = 0; i < animators.Length; i++)
+            {
+                int n = (animators[i].Library != null && animators[i].Library.clips != null)
+                    ? animators[i].Library.clips.Length : 0;
+                if (n > best) { best = n; bestAnimator = animators[i]; }
+            }
+            return bestAnimator;
+        }
+
+        private static tk2dBaseSprite FindBodySprite(GameObject ghost)
+        {
+            tk2dSpriteAnimator animator = FindBodyAnimator(ghost);
+            if (animator != null)
+            {
+                tk2dBaseSprite sprite = animator.GetComponent<tk2dBaseSprite>();
+                if (sprite != null) return sprite;
+            }
+            return ghost != null ? ghost.GetComponentInChildren<tk2dBaseSprite>(true) : null;
+        }
+
+        private tk2dBaseSprite BodySpriteFor(int key, GameObject ghost)
+        {
+            if (ghost == null) return null;
+            return GhostBodyFor(key, ghost).sprite;
+        }
+
+        // The gun drive owns *which* gun is drawn; this is only the visibility half of it, so the
+        // two never disagree about a hidden body holding a visible gun.  Returns true when this call
+        // really changed a renderer, which is what the downed-presentation counter reports.
+        private bool SetRemoteGunVisible(Peer peer, GameObject ghost, bool visible)
+        {
+            RemoteGunVisual visual;
+            if (peer == null || !remoteGunVisuals.TryGetValue(peer.assignedSlot, out visual)
+                || visual.sprite == null) return false;
+            visible = visible && visual.go != null && visual.drawReady
+                && object.ReferenceEquals(visual.body, ghost)
+                && WeaponDescriptorOriginCurrent(peer, visual.origin);
+            Renderer renderer = visual.sprite.renderer;
+            if (renderer == null || renderer.enabled == visible) return false;
+            renderer.enabled = visible;
+            return true;
+        }
+
+        private void ReleasePresentation(int slot)
+        {
+            if (slot < 0) return;
+            remotePresentations.Remove(slot);
+            lastFlashDamage.Remove(slot);
+            hideSince.Remove(slot);
+            ReleaseRemoteOutline(slot, "peer-gone", true);
+        }
+
+        private string DescribePresentation()
+        {
+            int visible = 0, stateCount = 0;
+            foreach (KeyValuePair<int, RemotePresentation> kv in remotePresentations)
+            {
+                stateCount++;
+                if (kv.Value.visible) visible++;
+            }
+            return "pres=vis" + visible + "/" + stateCount + ":hiddenFrames" + presentationHiddenFrames
+                + ":hiddenBy[link" + presentationHiddenByReason[0] + " body" + presentationHiddenByReason[1]
+                + " shooter" + presentationHiddenByReason[2] + " ready" + presentationHiddenByReason[5] + "]"
+                + ":stealthFrames" + presentationStealthFrames + ":downedFrames" + presentationDownedFrames
+                + ":downedGrey" + presentationDownedGreyFrames + ":downedGunHidden" + presentationDownedGunHidden
+                + ":flash" + presentationFlashes + ":flips" + presentationFlips
+                + ":nudges" + ghostFrameNudges + ":wouldRestart" + ghostFrameWouldRestart + ":stale" + presentationStaleIgnored
+                + ":ticks" + presentationTicks + ":alloc" + presentationAllocDeltaBytes
+                + "/" + presentationAllocSamples
+                // R10.3（协议 46）：远端两个颜色通道的落地情况（应用次数/材质缺属性/值变化次数）。
+                + " bodyOverride=" + remoteOverrideColorApplied + "/" + remoteOverrideColorMissing
+                + "/" + remoteOverrideColorChanges
+                + " bodyFlat=" + remoteFlatColorApplied + "/" + remoteFlatColorMissing
+                + "/" + remoteFlatColorChanges + " " + DescribeOutlines();
+        }
+    }
+}

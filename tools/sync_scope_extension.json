@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "source": "same-goal user amendment, 2026-10-09",
+  "objective": "All player-visible mechanisms and effects. The original eight mechanisms remain a milestone in the same implementation matrix.",
+  "terminalStates": ["implemented-and-item-verified", "excluded-with-user-confirmation", "blocked-awaiting-authorization-with-complete-probe-plan"],
+  "rules": {
+    "defaultSynchronization": true,
+    "localIndependent": "Only network-independent items, each justified, submitted as one complete list for user confirmation; no automatic exclusion.",
+    "itemVerification": "Actual product-path executable regression per item, high-risk variant and explicit exception. No name grouping, neighboring-family inference or representative-only closure.",
+    "confirmedDefects": "Preserve before-failure and after-success; no known offline-fixable gap may remain at completion.",
+    "priority": ["visible-effect-correctness", "state-consistency", "secondary-presentation"],
+    "phaseZero": "Countable, source-backed per-item initial states and chunk index; reconcile native/source/resource/scanner omissions before calling denominator complete.",
+    "scopeGrowth": "Report size estimate and batches before continuing; never reduce scope automatically.",
+    "singleLedger": "Extend the existing versioned implementation matrix; no new Goal or competing task ledger.",
+    "pi": "Confirmed 402 stops allocations/retries. Next permitted local refresh is 19:00, then re-evaluate availability."
+  },
+  "nativeAuthorization": {
+    "isolatedCopyDeployment": true,
+    "twoEndExecution": true,
+    "conditions": ["separate saves and configuration", "freeze source/build/protocol before each run", "record rollback point", "rollback on failure", "do not touch production saves or installed plugin", "retain raw evidence"],
+    "stoppedResearch": "Not resumed or authorized by this amendment. Do not use old stopped terminals/experiments.",
+    "currentExecution": "not-started; isolation proof and preflight pending"
+  },
+  "faults": ["reorder", "loss", "conflicting-duplicate", "wrap", "expiry", "saturation", "pool-reuse", "owner-disappearance", "floor-change", "recovery"],
+  "eightGroupRemainder": "Retained in sync_implementation_progress.json and expanded into individually tracked closeout entries by the matrix generator."
+}

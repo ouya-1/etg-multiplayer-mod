@@ -1,0 +1,470 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using Pathfinding;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgPlayerViewport = 0x7B;
+        private const int PlayerViewportSize = 44;
+        private uint localViewportSequence;
+        private float viewportSendTimer;
+        private long playerViewportAccepted, remoteEnemyViewportScopes;
+        private static readonly FieldInfo NativeBehaviorActor = AccessTools.Field(typeof(BasicAttackBehavior), "m_aiActor");
+
+        private sealed class PlayerViewport
+        {
+            public Rect bounds;
+            public Guid process;
+            public uint epoch, sequence;
+            public int floor;
+            public float receivedAt;
+        }
+
+        private sealed class EnemyViewportScope
+        {
+            public Rect bounds;
+            public SpeculativeRigidbody target;
+            public RoomHandler destination;
+        }
+
+        [ThreadStatic]
+        private static EnemyViewportScope enemyViewportScope;
+
+        private static byte[] BuildPlayerViewport(byte slot, Guid process, uint sequence, Rect bounds)
+        {
+            byte[] packet = new byte[PlayerViewportSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgPlayerViewport; packet[5] = slot; packet[7] = ProtocolRevision;
+            Array.Copy(process.ToByteArray(), 0, packet, 8, 16);
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 24, 4);
+            float[] coordinates = new float[] { bounds.xMin, bounds.yMin, bounds.xMax, bounds.yMax };
+            for (int i = 0; i < coordinates.Length; i++)
+                Array.Copy(BitConverter.GetBytes(coordinates[i]), 0, packet, 28 + 4 * i, 4);
+            return packet;
+        }
+
+        private static bool IsCompletePlayerViewport(byte[] packet)
+        {
+            if (packet.Length != PlayerViewportSize || packet[5] == 0 || packet[5] > MaxPeers
+                || packet[6] != 0 || packet[7] != ProtocolRevision || ReadParticipantId(packet, 8) == Guid.Empty)
+                return false;
+            float[] coordinates = new float[4];
+            for (int i = 0; i < coordinates.Length; i++)
+            {
+                float value = BitConverter.ToSingle(packet, 28 + 4 * i);
+                if (float.IsNaN(value) || float.IsInfinity(value) || Math.Abs(value) > 1000000f) return false;
+                coordinates[i] = value;
+            }
+            float width = coordinates[2] - coordinates[0], height = coordinates[3] - coordinates[1];
+            return width >= 1f && width <= 256f && height >= 1f && height <= 256f;
+        }
+
+        private void TickPlayerViewport(float dt)
+        {
+            viewportSendTimer -= dt;
+            // The viewport is advisory camera state: the host uses it to decide
+            // which rooms a remote player can see, and it stays meaningful while
+            // a floor is loading.  Coupling it to LocalVitalsReady() (settled
+            // floor, no pending load, player with a hitbox and a room) made
+            // clients report nothing for whole stages - the exploration fixture
+            // saw 225 packets in one run and 0 in another - so the gate is now
+            // only "is there a gameplay camera in a live session".
+            GameManager gm = GameManager.Instance;
+            if (viewportSendTimer > 0f || !IsClient || mySlot <= 0 || !sessionStarted
+                || gm == null || gm.IsFoyer || Camera.main == null || gm.MainCameraController == null) return;
+            viewportSendTimer = 0.1f;
+            Vector2 lower = BraveUtility.ViewportToWorldpoint(Vector2.zero, ViewportType.Gameplay);
+            Vector2 upper = BraveUtility.ViewportToWorldpoint(Vector2.one, ViewportType.Gameplay);
+            byte[] packet = BuildPlayerViewport(mySlot, connectionProcessId, ++localViewportSequence,
+                Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y));
+            if (IsCompletePlayerViewport(packet)) SendWorldPacket(packet, manualPeer);
+        }
+
+        private void HandlePlayerViewport(byte[] packet, Peer peer)
+        {
+            if (!IsCompletePlayerViewport(packet))
+            {
+                ViewportRejected("malformed", peer, packet);
+                return;
+            }
+            if (peer.recoveryRequired || peer.hostResumeRequired)
+            {
+                ViewportRejected(peer.recoveryRequired ? "recovery-pending" : "host-resume-pending", peer, packet);
+                return;
+            }
+            if (packet[5] != peer.assignedSlot)
+            {
+                ViewportRejected("slot packet=" + packet[5] + " peer=" + peer.assignedSlot, peer, packet);
+                return;
+            }
+            if (ReadParticipantId(packet, 8) != peer.processIdentity)
+            {
+                ViewportRejected("process-identity mismatch", peer, packet);
+                return;
+            }
+            uint sequence = BitConverter.ToUInt32(packet, 24);
+            PlayerViewport previous = peer.viewport;
+            if (previous != null && previous.process == peer.processIdentity && previous.epoch == sessionEpoch
+                && previous.floor == hostFloorCounter && unchecked((int)(sequence - previous.sequence)) <= 0) return;
+            peer.viewport = new PlayerViewport {
+                bounds = Rect.MinMaxRect(BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32),
+                    BitConverter.ToSingle(packet, 36), BitConverter.ToSingle(packet, 40)),
+                sequence = sequence, process = peer.processIdentity, epoch = sessionEpoch,
+                floor = hostFloorCounter, receivedAt = Time.unscaledTime
+            };
+            playerViewportAccepted++;
+        }
+
+        // A rejected viewport report used to be invisible, which made a broken
+        // camera-report chain indistinguishable from clients never reporting.
+        // Rate-limited so a mismatch storm cannot flood the log.
+        private readonly Dictionary<string, float> viewportRejectLogAt = new Dictionary<string, float>();
+
+        private void ViewportRejected(string reason, Peer peer, byte[] packet)
+        {
+            string channel = "viewport:" + reason;
+            float last;
+            if (viewportRejectLogAt.TryGetValue(channel, out last) && Time.unscaledTime - last < 5f) return;
+            viewportRejectLogAt[channel] = Time.unscaledTime;
+            LogBoth("Player viewport rejected (" + reason + "): slot=" + (packet != null && packet.Length > 5 ? packet[5] : 255)
+                + " peerSlot=" + (peer != null ? peer.assignedSlot : -1)
+                + " peerProcess=" + (peer != null ? peer.processIdentity.ToString() : "-"));
+        }
+
+        // Gate diagnostics for reports dropped before the handler runs, so a
+        // broken camera-report chain always names its stage instead of failing
+        // silently.  Only viewport reports are traced.
+        private readonly Dictionary<string, float> viewportGateLogAt = new Dictionary<string, float>();
+
+        private void ViewportGateRejected(string stage, string detail)
+        {
+            string channel = "viewport-gate:" + stage;
+            float last;
+            if (viewportGateLogAt.TryGetValue(channel, out last) && Time.unscaledTime - last < 5f) return;
+            viewportGateLogAt[channel] = Time.unscaledTime;
+            LogBoth("Player viewport dropped at " + stage + " (" + detail + ")");
+        }
+
+        private bool TryRemoteViewport(SpeculativeRigidbody target, out Rect bounds)
+        {
+            bounds = new Rect();
+            if (target == null) return false;
+            foreach (KeyValuePair<int, SpeculativeRigidbody> pair in remoteTargetBodies)
+            {
+                if (pair.Value != target) continue;
+                foreach (Peer peer in peers.Values)
+                {
+                    if (peer.assignedSlot != pair.Key || peer.lastRx >= PeerTimeout
+                        || peer.recoveryRequired || peer.hostResumeRequired) continue;
+                    PlayerViewport view = peer.viewport;
+                    if (view == null || view.process != peer.processIdentity || view.epoch != sessionEpoch
+                        || view.floor != hostFloorCounter || Time.unscaledTime - view.receivedAt > 1.5f) continue;
+                    Rect nearView = view.bounds;
+                    nearView.xMin -= 2f; nearView.yMin -= 2f; nearView.xMax += 2f; nearView.yMax += 2f;
+                    if (!nearView.Contains(target.UnitCenter)) continue;
+                    bounds = view.bounds;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // ---- alive-set convergence (plan V-6 / user ruling #7, 2026-09-20) --------
+        // The snapshot set used to be "every tracked enemy on the authority's floor"
+        // (Mod.cs:2578), so a visited-but-empty room kept streaming 10 Hz poses for
+        // bodies no player could see.  It is now the union of
+        //     (1) enemies in an awake room, and
+        //     (2) enemies inside some player's gameplay viewport,
+        // which is a strict subset of the cross-floor set.  Nothing else changes:
+        // placement, poses, terminals and removals still flow for every enemy in it.
+        //
+        // The boundary cases the caller cannot express on its own live here:
+        //   * a floor load or a generation pass never filters (the `loading` term);
+        //   * `!sessionStarted` keeps publishing every tracked enemy (the caller's
+        //     short circuit, kept exactly as it was);
+        //   * an enemy whose floor is not the authority's is never published (the
+        //     caller's floor gate, kept exactly as it was);
+        //   * anything this predicate cannot resolve answers "send" (fail-open).
+        private bool ShouldSyncEnemy(EnemyState state)
+        {
+            if (!sessionStarted) return true;
+            if (state == null || state.floor != hostFloorCounter) return false;
+            return PublishedEnemyScope(state.actor);
+        }
+
+        // Gathers the Unity inputs for EnemyScopeConvergence.ShouldSend.  Every failure
+        // to read an input is reported as "unresolved", never as a boolean false, so the
+        // table's fail-open direction is the only place that decides.
+        private bool PublishedEnemyScope(AIActor actor)
+        {
+            GameManager gm = GameManager.Instance;
+            bool loading = gm == null || gm.IsLoadingLevel || Dungeonator.Dungeon.IsGenerating;
+            bool haveTable = gm != null && gm.Dungeon != null && gm.Dungeon.data != null;
+            float x = 0f, y = 0f;
+            bool pointResolved = false;
+            if (actor != null && actor.gameObject != null)
+            {
+                try
+                {
+                    SpeculativeRigidbody body = actor.specRigidbody;
+                    Vector2 point = body != null ? body.UnitCenter : (Vector2)actor.transform.position;
+                    x = point.x; y = point.y;
+                    pointResolved = true;
+                }
+                catch (Exception) { }
+            }
+            bool roomResolved = false, roomAwake = false, roomVisible = false;
+            if (haveTable && pointResolved)
+                ResolveScopeRoom(x, y, out roomResolved, out roomAwake, out roomVisible);
+            bool inViewport = pointResolved && InAnyPlayerViewport(x, y);
+            return EnemyScopeConvergence.ShouldSend(loading, enemyScopeRosterObserved, pointResolved,
+                inViewport, roomResolved, roomAwake, roomVisible);
+        }
+
+        // Awake = the authority's own roster (occupied rooms and their neighbours - the
+        // same set KeepOccupiedRoomActive pins active) or a room the game's camera is
+        // showing right now.
+        //
+        // The native half is `visibility == CURRENT`, NOT `room.hierarchyParent.gameObject
+        // .activeSelf`: nothing in this build ever toggles a Room_ object
+        // (RoomHandler.SetRoomActive only touches m_roomMotionHandler, and no caller
+        // SetActive()s hierarchyParent), so that field reads true for every room and would
+        // have silently disabled the whole trim.  `visibility` is the live signal:
+        // OnBecameVisible sets CURRENT and OnBecameInvisible clears it, and
+        // KeepOccupiedRoomVisible already refuses that clear for a room a remote player
+        // occupies - so this term is exactly "shown on some screen right now".
+        private void ResolveScopeRoom(float x, float y, out bool resolved, out bool awake, out bool visible)
+        {
+            resolved = false; awake = false; visible = false;
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            try
+            {
+                IntVector2 cell = new Vector2(x, y).ToIntVector2(VectorConversions.Floor);
+                if (!gm.Dungeon.data.CheckInBoundsAndValid(cell)) return;
+                RoomHandler room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+                if (room == null) return;
+                resolved = true;
+                awake = awakeNetworkRooms.Contains(room);
+                visible = room.visibility == RoomHandler.VisibilityStatus.CURRENT;
+            }
+            catch (Exception) { }   // unresolved: the table answers "send"
+        }
+
+        // Every remote participant's last accepted 0x7B camera rectangle (the same
+        // freshness gates TryRemoteViewport applies) plus the authority's own gameplay
+        // camera.  The host is a player like any other: its own screen is part of the
+        // union, so an enemy only the host can see is still published.
+        private readonly ScopeRect[] enemyScopeViewports = new ScopeRect[MaxPeers + 1];
+
+        private bool InAnyPlayerViewport(float x, float y)
+        {
+            int count = 0;
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                Peer peer = pair.Value;
+                if (peer == null || peer.lastRx >= PeerTimeout || peer.recoveryRequired
+                    || peer.hostResumeRequired) continue;
+                PlayerViewport view = peer.viewport;
+                if (view == null || view.process != peer.processIdentity || view.epoch != sessionEpoch
+                    || view.floor != hostFloorCounter || Time.unscaledTime - view.receivedAt > 1.5f) continue;
+                if (count >= enemyScopeViewports.Length) break;
+                Rect bounds = view.bounds;
+                enemyScopeViewports[count++] = new ScopeRect(bounds.xMin, bounds.yMin, bounds.xMax, bounds.yMax);
+            }
+            if (count < enemyScopeViewports.Length)
+            {
+                Rect local;
+                if (LocalGameplayViewport(out local))
+                    enemyScopeViewports[count++] = new ScopeRect(local.xMin, local.yMin, local.xMax, local.yMax);
+            }
+            return EnemyScopeConvergence.AnyViewportContains(enemyScopeViewports, count, x, y);
+        }
+
+        // This process's own gameplay camera.  On the authority it is part of the published
+        // union; on a client it is what decides whether a stale replica is parked.  It is
+        // deliberately narrower than the viewport a client reports: with no local player in
+        // a live run (menu, foyer, a load in progress) this term contributes nothing, because
+        // the awake-room term already covers the local player's room and the trim must not
+        // depend on the menu camera being somewhere sensible.
+        private bool LocalGameplayViewport(out Rect bounds)
+        {
+            bounds = new Rect();
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm == null || gm.IsFoyer || gm.PrimaryPlayer == null
+                    || gm.MainCameraController == null || Camera.main == null) return false;
+                Vector2 lower = BraveUtility.ViewportToWorldpoint(Vector2.zero, ViewportType.Gameplay);
+                Vector2 upper = BraveUtility.ViewportToWorldpoint(Vector2.one, ViewportType.Gameplay);
+                bounds = Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y);
+                return bounds.width >= 1f && bounds.height >= 1f;
+            }
+            catch (Exception) { return false; }
+        }
+
+        // ---- replica scope parking (connected surface ①) --------------------------
+        // With the set converged, an enemy no player can see stops receiving poses, and
+        // the client's two silence-based reactions used to fight each other over it:
+        // TickEnemyRecovery asked for it every 0.25s (the host answers a request for a
+        // live enemy with a definition, which refreshed nothing, so the same id was asked
+        // again immediately) and after 3s TickEnemyGhosts destroyed the replica, which the
+        // next pose then had to rebuild.  A replica whose last pose has gone stale while it
+        // is outside this client's own gameplay viewport is parked instead: frozen, never
+        // reclaimed and never destroyed.  Any pose that does arrive refreshes its clocks and
+        // un-parks it, and walking the local player back up to it re-arms the ordinary
+        // revalidation (one request, then the host's answer decides).
+        //
+        // Parking also keeps the replica's guid alive, which is what lets a late bullet
+        // from an out-of-scope owner resolve its template without reviving the owner
+        // (EtgMultiplayerProjectiles.CreateRemoteProjectile).
+        private const float EnemyReplicaStaleSeconds = 1.2f;   // the stale-reclaim window
+        private const float EnemyReplicaParkRadius = 26f;      // used only if the camera is unreadable
+
+        private bool EnemyReplicaParked(EnemyState state)
+        {
+            if (!IsClient || state == null) return false;
+            if (Time.unscaledTime - state.lastPoseAt <= EnemyReplicaStaleSeconds) return false;
+            AIActor actor = state.actor;
+            if (actor == null || actor.gameObject == null) return false;
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.PrimaryPlayer == null) return false;
+            Vector2 point;
+            try
+            {
+                point = actor.specRigidbody != null
+                    ? actor.specRigidbody.UnitCenter : (Vector2)actor.transform.position;
+            }
+            catch (Exception) { return false; }
+            // The local screen is the honest test: an enemy this client can see may well be
+            // mid-packet-loss, so it keeps the ordinary reclaim and the ordinary destroy.
+            Rect local;
+            if (LocalGameplayViewport(out local))
+            {
+                ScopeRect screen = new ScopeRect(local.xMin, local.yMin, local.xMax, local.yMax);
+                return !screen.Contains(point.x, point.y, EnemyScopeConvergence.ViewportPad);
+            }
+            // No readable gameplay camera (foyer, transitional frame): fall back to a fixed
+            // radius, still well outside a normal gameplay screen.
+            Vector2 playerPoint;
+            try
+            {
+                playerPoint = gm.PrimaryPlayer.specRigidbody != null
+                    ? gm.PrimaryPlayer.specRigidbody.UnitCenter : (Vector2)gm.PrimaryPlayer.transform.position;
+            }
+            catch (Exception) { return false; }
+            return (point - playerPoint).sqrMagnitude > EnemyReplicaParkRadius * EnemyReplicaParkRadius;
+        }
+
+        private void InstallEnemyViewportHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            foreach (Type behavior in new Type[] { typeof(TeleportBehavior), typeof(SpectreTeleportBehavior),
+                typeof(ShelletonRespawnController) })
+                harmony.Patch(AccessTools.Method(behavior,
+                    behavior == typeof(ShelletonRespawnController) ? "Reposition" : "DoTeleport"),
+                    prefix: new HarmonyMethod(hooks.GetMethod("EnemyViewportPrefix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("EnemyViewportFinalizer")));
+            harmony.Patch(AccessTools.Method(typeof(BraveUtility), "ViewportToWorldpoint"),
+                prefix: new HarmonyMethod(hooks.GetMethod("EnemyViewportQueryPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(RoomHandler), "GetRandomAvailableCell", new Type[] {
+                typeof(IntVector2?), typeof(CellTypes?), typeof(bool), typeof(CellValidator) }),
+                prefix: new HarmonyMethod(hooks.GetMethod("EnemyTeleportRoomPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(TeleportBehavior), "IsReady"),
+                prefix: new HarmonyMethod(hooks.GetMethod("RemoteTeleportReadyPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(ShelletonRespawnController), "Reposition"),
+                transpiler: new HarmonyMethod(hooks.GetMethod("EnemyTeleportBodyTranspiler")));
+            LogBoth("Remote gameplay viewport and scoped native enemy teleport hooks installed.");
+        }
+
+        public static void EnemyViewportPrefix(object __instance, ref object __state)
+        {
+            __state = enemyViewportScope;
+            enemyViewportScope = null;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !GameManager.HasInstance || !plugin.LocalVitalsReady()) return;
+            ShelletonRespawnController respawn = __instance as ShelletonRespawnController;
+            AIActor actor = respawn != null ? respawn.aiActor : (AIActor)NativeBehaviorActor.GetValue(__instance);
+            if (actor == null) return;
+            plugin.UpdateNetworkEnemyTarget(actor);
+            Rect bounds;
+            SpeculativeRigidbody target = actor.TargetRigidbody;
+            if (!plugin.TryRemoteViewport(target, out bounds)) return;
+            EnemyViewportScope scope = new EnemyViewportScope { bounds = bounds, target = target };
+            TeleportBehavior teleport = __instance as TeleportBehavior;
+            if (teleport != null && teleport.AllowCrossRoomTeleportation)
+                scope.destination = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    target.UnitCenter.ToIntVector2(VectorConversions.Floor));
+            enemyViewportScope = scope;
+            plugin.remoteEnemyViewportScopes++;
+        }
+
+        public static Exception EnemyViewportFinalizer(Exception __exception, object __state)
+        {
+            enemyViewportScope = (EnemyViewportScope)__state;
+            return __exception;
+        }
+
+        public static bool EnemyViewportQueryPrefix(Vector2 __0, ViewportType __1, ref Vector3 __result)
+        {
+            EnemyViewportScope scope = enemyViewportScope;
+            if (scope == null || __1 != ViewportType.Gameplay) return true;
+            __result = new Vector3(scope.bounds.xMin + __0.x * scope.bounds.width,
+                scope.bounds.yMin + __0.y * scope.bounds.height, 0f);
+            return false;
+        }
+
+        public static bool EnemyTeleportRoomPrefix(RoomHandler __instance, IntVector2? __0, CellTypes? __1,
+            bool __2, CellValidator __3, ref IntVector2? __result)
+        {
+            EnemyViewportScope scope = enemyViewportScope;
+            if (scope == null || scope.destination == null || scope.destination == __instance) return true;
+            __result = scope.destination.GetRandomAvailableCell(__0, __1, __2, __3);
+            return false;
+        }
+
+        public static bool RemoteTeleportReadyPrefix(TeleportBehavior __instance, ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !GameManager.HasInstance || !plugin.LocalVitalsReady()
+                || !__instance.OnlyTeleportIfPlayerUnreachable) return true;
+            AIActor actor = (AIActor)NativeBehaviorActor.GetValue(__instance);
+            if (actor == null || !plugin.IsRemoteTargetBody(actor.TargetRigidbody) || actor.Path == null
+                || !actor.Path.WillReachFinalGoal || actor.GetAbsoluteParentRoom()
+                    != GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                        actor.TargetRigidbody.UnitCenter.ToIntVector2(VectorConversions.Floor))) return true;
+            __result = false;
+            return false;
+        }
+
+        public static IEnumerable<CodeInstruction> EnemyTeleportBodyTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(BraveBehaviour), "specRigidbody");
+            MethodInfo substitute = typeof(EtgMultiplayerPlugin).GetMethod("EnemyTeleportPlayerBody");
+            List<CodeInstruction> instructions = new List<CodeInstruction>(original);
+            int count = 0;
+            foreach (CodeInstruction instruction in instructions)
+                if (Equals(instruction.operand, getter))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = substitute;
+                    count++;
+                }
+            if (count < 2) throw new InvalidOperationException("Unexpected Shelleton player-bounds IL.");
+            return instructions;
+        }
+
+        public static SpeculativeRigidbody EnemyTeleportPlayerBody(BraveBehaviour owner)
+        {
+            EnemyViewportScope scope = enemyViewportScope;
+            return scope != null && owner is PlayerController ? scope.target : owner.specRigidbody;
+        }
+    }
+}

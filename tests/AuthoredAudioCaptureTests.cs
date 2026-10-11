@@ -1,0 +1,618 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+
+namespace UnityEngine
+{
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+    }
+    public class Object
+    {
+        public bool destroyed;
+        public static void Destroy(Object value) { if (!ReferenceEquals(value, null)) value.destroyed = true; }
+        public static bool operator ==(Object a, Object b)
+        {
+            bool an = ReferenceEquals(a, null) || a.destroyed;
+            bool bn = ReferenceEquals(b, null) || b.destroyed;
+            return an || bn ? an == bn : ReferenceEquals(a, b);
+        }
+        public static bool operator !=(Object a, Object b) { return !(a == b); }
+        public override bool Equals(object other) { return ReferenceEquals(this, other); }
+        public override int GetHashCode() { return base.GetHashCode(); }
+    }
+    public class Component : Object
+    {
+        private GameObject owner;
+        public GameObject gameObject
+        {
+            get { if (owner == null) owner = new GameObject(); return owner; }
+            set { owner = value; }
+        }
+        public Transform transform { get { return gameObject.transform; } }
+        public T GetComponent<T>() where T : MonoBehaviour { return gameObject.GetComponent<T>(); }
+    }
+    public class Transform : Component
+    {
+        public Transform parent;
+        public Vector3 position;
+    }
+    public class MonoBehaviour : Component
+    {
+        public bool enabled = true;
+        public bool isActiveAndEnabled { get { return enabled && gameObject != null && gameObject.active; } }
+    }
+    public class GameObject : Object
+    {
+        public readonly Transform transform;
+        public string name;
+        public GameObject() { transform = new Transform { gameObject = this }; }
+        public GameObject(string value) : this() { name = value; }
+        public bool active = true, failAttachment;
+        public bool activeInHierarchy { get { return active; } }
+        private readonly List<MonoBehaviour> components = new List<MonoBehaviour>();
+        public T GetComponent<T>() where T : MonoBehaviour
+        {
+            foreach (MonoBehaviour component in components)
+                if (component != null && component is T) return (T)component;
+            return null;
+        }
+        public T AddComponent<T>() where T : MonoBehaviour, new()
+        {
+            if (failAttachment) throw new InvalidOperationException("fixture attachment failure");
+            T component = new T { gameObject = this };
+            components.Add(component);
+            if (active) Signal(component, "OnEnable");
+            return component;
+        }
+        private static void Signal(MonoBehaviour component, string message)
+        {
+            MethodInfo method = component.GetType().GetMethod(message, BindingFlags.Instance | BindingFlags.NonPublic);
+            if (method != null) method.Invoke(component, null);
+        }
+        public void FixtureSignal(string message)
+        {
+            foreach (MonoBehaviour component in components)
+                if (component != null) Signal(component, message);
+        }
+        public void FixtureEnable(bool value)
+        {
+            active = value;
+            FixtureSignal(value ? "OnEnable" : "OnDisable");
+        }
+        public void FixtureDisableComponents()
+        {
+            foreach (MonoBehaviour component in components)
+                if (component != null) { component.enabled = false; Signal(component, "OnDisable"); }
+        }
+        public void FixtureDestroyComponents()
+        {
+            foreach (MonoBehaviour component in components)
+                if (component != null) { Signal(component, "OnDestroy"); component.destroyed = true; }
+        }
+        public int FixtureComponentCount
+        {
+            get { int count = 0; foreach (MonoBehaviour c in components) if (c != null) count++; return count; }
+        }
+    }
+}
+public class tk2dSpriteAnimationFrame { public string eventInfo = "tag"; }
+public class tk2dSpriteAnimationClip
+{
+    public tk2dSpriteAnimationFrame[] frames = { new tk2dSpriteAnimationFrame() };
+    public tk2dSpriteAnimationFrame GetFrame(int index) { return frames[index]; }
+}
+public class tk2dSpriteAnimator : UnityEngine.Component
+{
+    public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> AnimationEventTriggered;
+    public tk2dSpriteAnimationClip CurrentClip;
+    public AIActor aiActor;
+    public string audio = "arbitrary_event";
+    public UnityEngine.GameObject emitter = new UnityEngine.GameObject();
+    public int callbacks;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ProcessEvents(int start, int last, int direction)
+    {
+        callbacks++;
+        AkSoundEngine.PostEvent(audio, emitter);
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void WarpClipToLocalTime(tk2dSpriteAnimationClip clip, float time, bool skipEvents)
+    {
+        if (!skipEvents) { callbacks++; AkSoundEngine.PostEvent(audio, emitter); }
+    }
+}
+public class AIActor : UnityEngine.Component
+{
+    public object CompanionOwner;
+    public string audio = "tag_audio";
+    public UnityEngine.GameObject emitter = new UnityEngine.GameObject();
+    public int callbacks;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void HandleAnimationEvent(tk2dSpriteAnimator animator, tk2dSpriteAnimationClip clip, int frameNo)
+    {
+        callbacks++;
+        AkSoundEngine.PostEvent(audio, emitter);
+    }
+}
+public static partial class AkSoundEngine
+{
+    public static int calls;
+    public static uint result = 42;
+    public static Action during;
+    public static string lastName;
+    public static UnityEngine.GameObject lastEmitter;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static uint PostEvent(string name, UnityEngine.GameObject emitter)
+    {
+        calls++; lastName = name; lastEmitter = emitter;
+        if (during != null) during();
+        return result;
+    }
+}
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        public static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted = true, IsClient, hosting = true;
+        private uint sessionEpoch = 7;
+        private int hostFloorCounter = 2;
+        private Guid wireSessionId = Guid.NewGuid();
+        public int enableCalls;
+        public Action duringEnable;
+        internal void OnEnemyEnabled(AIActor actor) { enableCalls++; if (duringEnable != null) duringEnable(); }
+        private sealed class EnemyState
+        {
+            public AIActor actor;
+            public int floor;
+            public string guid;
+            public object authoredAudioLease = new object();
+        }
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        public void FixtureEnemy(int id, AIActor actor, int floor)
+        {
+            enemyStates[id] = new EnemyState { actor = actor, floor = floor, guid = "resource_" + id };
+        }
+        public void FixtureRemoveEnemy(int id) { enemyStates.Remove(id); }
+    }
+}
+public static partial class AudioCaptureTests
+{
+    private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly Type Plugin = typeof(EtgMultiplayer.EtgMultiplayerPlugin);
+    private static int checks, failures;
+    private static FieldInfo Field(string name) { return Plugin.GetField(name, Private); }
+    private static FieldInfo RequiredField(string name)
+    {
+        FieldInfo field = Field(name);
+        if (field == null) throw new MissingMemberException(name);
+        return field;
+    }
+    private static void Set(object target, string name, object value) { RequiredField(name).SetValue(target, value); }
+    private static object Get(object target, string name) { return RequiredField(name).GetValue(target); }
+    private static object Invoke(object target, string name, params object[] values)
+    {
+        MethodInfo method = Plugin.GetMethod(name, Private);
+        if (method == null) throw new MissingMemberException(name);
+        try { return method.Invoke(target, values); }
+        catch (TargetInvocationException e) { throw e.InnerException; }
+    }
+    private static EtgMultiplayer.EtgMultiplayerPlugin New()
+    {
+        var p = new EtgMultiplayer.EtgMultiplayerPlugin();
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = p;
+        if (Field("authoredAudioCaptureReady") != null) Set(p, "authoredAudioCaptureReady", true);
+        AkSoundEngine.calls = 0; AkSoundEngine.during = null; AkSoundEngine.result = 42;
+        return p;
+    }
+    private static Array Copy(object p) { return (Array)Invoke(p, "CopyAuthoredAudioObservations"); }
+    private static object Value(Array a, int index, string name)
+    {
+        object record = a.GetValue(index);
+        return record.GetType().GetField(name).GetValue(record);
+    }
+    private static MethodInfo Site(int site)
+    {
+        return site == 1 ? typeof(tk2dSpriteAnimator).GetMethod("ProcessEvents", Private) :
+            site == 2 ? typeof(tk2dSpriteAnimator).GetMethod("WarpClipToLocalTime", Private) :
+            site == 3 ? typeof(AIActor).GetMethod("HandleAnimationEvent", Private) :
+            typeof(AudioAnimatorListener).GetMethod("HandleAnimationEvent", Private);
+    }
+    private static void Play(object source, int site)
+    {
+        try { Site(site).Invoke(source, site == 1 ? new object[] { 0, 1, 1 } :
+            site == 2 ? new object[] { new tk2dSpriteAnimationClip(), 0f, false } :
+            new object[] { new tk2dSpriteAnimator(), new tk2dSpriteAnimationClip(), 0 }); }
+        catch (TargetInvocationException e) { throw e.InnerException; }
+    }
+    private static uint Post(string name, UnityEngine.GameObject emitter, UnityEngine.Object source, int site)
+    {
+        MethodInfo method = Plugin.GetMethod("PostAuthoredAudio", BindingFlags.Public | BindingFlags.Static);
+        if (method == null) return AkSoundEngine.PostEvent(name, emitter);
+        try { return (uint)method.Invoke(null, new object[] { name, emitter, source, site }); }
+        catch (TargetInvocationException e) { throw e.InnerException; }
+    }
+    private static void Require(bool value) { if (!value) throw new Exception("assertion failed"); }
+    private static void Test(string name, Action work)
+    {
+        checks++;
+        try { work(); Console.WriteLine("PASS " + name); }
+        catch (Exception e) { failures++; Console.WriteLine("FAIL " + name + " " + e.GetType().Name + ": " + e.Message); }
+    }
+    private static List<CodeInstruction> Transform(List<CodeInstruction> body, MethodInfo site)
+    {
+        MethodInfo method = Plugin.GetMethod("AuthoredAudioSiteTranspiler");
+        if (method == null) throw new MissingMemberException("AuthoredAudioSiteTranspiler");
+        try { return new List<CodeInstruction>((IEnumerable<CodeInstruction>)method.Invoke(null, new object[] { body, site })); }
+        catch (TargetInvocationException e) { throw e.InnerException; }
+    }
+    private static CodeInstruction NativeCall()
+    {
+        return new CodeInstruction(OpCodes.Call, typeof(AkSoundEngine).GetMethod("PostEvent"));
+    }
+    private static void Reject(Action action)
+    {
+        try { action(); } catch (InvalidOperationException) { return; }
+        throw new Exception("expected strict rejection");
+    }
+    public static int Main()
+    {
+        var initial = New();
+        MethodInfo install = Plugin.GetMethod("InstallAuthoredAudioCaptureHooks", Private);
+        if (install != null)
+        {
+            try { Invoke(initial, "InstallAuthoredAudioCaptureHooks", new Harmony("etgm.audio-capture.tests")); }
+            catch (Exception e) { Console.WriteLine("HOOK_ERROR " + e); return 2; }
+        }
+        Test("control-unrelated-native-post-is-not-captured", delegate {
+            var p = New(); AkSoundEngine.PostEvent("outside_authored_sites", new UnityEngine.GameObject());
+            Require(AkSoundEngine.calls == 1);
+            if (Field("authoredAudioObservationCount") != null) Require((int)Get(p, "authoredAudioObservationCount") == 0);
+        });
+        Test("control-native-return-with-no-plugin", delegate {
+            New(); EtgMultiplayer.EtgMultiplayerPlugin.Instance = null; AkSoundEngine.result = uint.MaxValue;
+            Require(Post("outside", new UnityEngine.GameObject(), new tk2dSpriteAnimator(), 1) == uint.MaxValue);
+            Require(AkSoundEngine.calls == 1);
+        });
+        Test("control-native-client-callback-remains-once", delegate {
+            var p = New(); Set(p, "IsClient", true); var owner = new tk2dSpriteAnimator();
+            Play(owner, 1); Require(owner.callbacks == 1 && AkSoundEngine.calls == 1);
+        });
+        Test("control-native-failure-preserves-exception-object", delegate {
+            New(); var failure = new Exception("native control");
+            AkSoundEngine.during = delegate { throw failure; };
+            try { Post("failed", new UnityEngine.GameObject(), new tk2dSpriteAnimator(), 1); throw new Exception("missing failure"); }
+            catch (Exception e) { Require(ReferenceEquals(e, failure) && AkSoundEngine.calls == 1); }
+        });
+        for (int site = 1; site <= 3; site++)
+        {
+            int n = site;
+            Test("actual-hook-site-" + n, delegate {
+                var p = New();
+                object source = n == 3 ? (object)new AIActor() : new tk2dSpriteAnimator();
+                Play(source, n);
+                Require(AkSoundEngine.calls == 1);
+                Require((int)source.GetType().GetField("callbacks").GetValue(source) == 1);
+                Array a = Copy(p);
+                Require(a.Length == 1 && (byte)Value(a, 0, "site") == n);
+                Require(ReferenceEquals(Value(a, 0, "source"), source));
+                Require(ReferenceEquals(Value(a, 0, "emitter"), AkSoundEngine.lastEmitter));
+                Require((uint)Value(a, 0, "playingId") == 42 && (uint)Value(a, 0, "epoch") == 7);
+            });
+        }
+        Test("native-return-and-custom-emitter", delegate {
+            var p = New(); var owner = new tk2dSpriteAnimator(); var emitter = new UnityEngine.GameObject();
+            Require(Post("exact_case", emitter, owner, 1) == 42);
+            Require(AkSoundEngine.calls == 1 && AkSoundEngine.lastName == "exact_case" && ReferenceEquals(AkSoundEngine.lastEmitter, emitter));
+            Require(ReferenceEquals(Value(Copy(p), 0, "emitter"), emitter));
+        });
+        Test("zero-playing-id-is-observed-not-classified", delegate {
+            var p = New(); AkSoundEngine.result = 0; Play(new tk2dSpriteAnimator(), 1);
+            Require((uint)Value(Copy(p), 0, "playingId") == 0 && AkSoundEngine.calls == 1);
+        });
+        Test("native-exception-not-swallowed-or-replayed", delegate {
+            var p = New(); var failure = new InvalidOperationException("native failure");
+            AkSoundEngine.during = delegate { throw failure; };
+            try { Play(new tk2dSpriteAnimator(), 1); throw new Exception("did not throw"); }
+            catch (InvalidOperationException e) { Require(ReferenceEquals(e, failure)); }
+            Require(AkSoundEngine.calls == 1 && Copy(p).Length == 0);
+        });
+        Test("skip-events-native-exception", delegate {
+            var p = New(); var a = new tk2dSpriteAnimator();
+            Site(2).Invoke(a, new object[] { new tk2dSpriteAnimationClip(), 0f, true });
+            Require(a.callbacks == 0 && AkSoundEngine.calls == 0 && Copy(p).Length == 0);
+        });
+        foreach (string gate in new[] { "client", "inactive", "unready", "epoch", "floor", "wire", "no-plugin", "not-host" })
+        {
+            string g = gate;
+            Test("native-preserved-" + g, delegate {
+                var p = New();
+                if (g == "client") Set(p, "IsClient", true);
+                if (g == "not-host") Set(p, "hosting", false);
+                if (g == "inactive") Set(p, "sessionStarted", false);
+                if (g == "unready" && Field("authoredAudioCaptureReady") != null) Set(p, "authoredAudioCaptureReady", false);
+                if (g == "epoch") Set(p, "sessionEpoch", 0u);
+                if (g == "floor") Set(p, "hostFloorCounter", 0);
+                if (g == "wire") Set(p, "wireSessionId", Guid.Empty);
+                if (g == "no-plugin") EtgMultiplayer.EtgMultiplayerPlugin.Instance = null;
+                Require(Post("event", new UnityEngine.GameObject(), new tk2dSpriteAnimator(), 1) == 42 && AkSoundEngine.calls == 1);
+                Require(Copy(p).Length == 0);
+            });
+        }
+        foreach (string fault in new[] { "floor", "epoch", "wire", "clear", "plugin", "client", "inactive", "host" })
+        {
+            string f = fault;
+            Test("reentrant-origin-invalidated-" + f, delegate {
+                var p = New();
+                AkSoundEngine.during = delegate {
+                    if (f == "floor") Set(p, "hostFloorCounter", 3);
+                    if (f == "epoch") Set(p, "sessionEpoch", 8u);
+                    if (f == "wire") Set(p, "wireSessionId", Guid.NewGuid());
+                    if (f == "clear") Invoke(p, "ClearAuthoredAudioCapture");
+                    if (f == "plugin") EtgMultiplayer.EtgMultiplayerPlugin.Instance = new EtgMultiplayer.EtgMultiplayerPlugin();
+                    if (f == "client") Set(p, "IsClient", true);
+                    if (f == "host") Set(p, "hosting", false);
+                    if (f == "inactive") Set(p, "sessionStarted", false);
+                };
+                Play(new tk2dSpriteAnimator(), 1);
+                Require(AkSoundEngine.calls == 1 && (long)Get(p, "authoredAudioRefused") == 1);
+                Require(Copy(p).Length == 0);
+            });
+        }
+        Test("bounded-ring-keeps-latest-not-reliable-outbox", delegate {
+            var p = New(); var owner = new tk2dSpriteAnimator();
+            for (int i = 0; i < 300; i++) Play(owner, 1);
+            Array a = Copy(p);
+            Require(AkSoundEngine.calls == 300 && a.Length == 256 && (ulong)Value(a, 0, "sequence") == 45);
+            Require((ulong)Value(a, 255, "sequence") == 300 && (long)Get(p, "authoredAudioReplaced") == 44);
+        });
+        Test("playing-id-wrap-and-duplicate-not-event-identity", delegate {
+            var p = New(); var owner = new tk2dSpriteAnimator();
+            AkSoundEngine.result = uint.MaxValue; Play(owner, 1);
+            AkSoundEngine.result = 1; Play(owner, 1); Play(owner, 1);
+            Array a = Copy(p); Require(a.Length == 3 && (ulong)Value(a, 2, "sequence") == 3);
+            Require((uint)Value(a, 0, "playingId") == uint.MaxValue && (uint)Value(a, 2, "playingId") == 1);
+        });
+        Test("sequence-exhaustion-refuses-no-wrap-native-continues", delegate {
+            var p = New(); Play(new tk2dSpriteAnimator(), 1);
+            Set(p, "authoredAudioSequence", ulong.MaxValue); Play(new tk2dSpriteAnimator(), 1);
+            Require(AkSoundEngine.calls == 2 && Copy(p).Length == 1 && (long)Get(p, "authoredAudioRefused") == 1);
+        });
+        foreach (string invalid in new[] { "name", "empty", "emitter", "source", "type", "site" })
+        {
+            string bad = invalid;
+            Test("invalid-metadata-preserves-native-" + bad, delegate {
+                var p = New();
+                string name = bad == "name" ? new string('x', 257) : bad == "empty" ? "" : "e";
+                Post(name, bad == "emitter" ? null : new UnityEngine.GameObject(),
+                    bad == "source" ? null : bad == "type" ? (UnityEngine.Object)new AIActor() : new tk2dSpriteAnimator(),
+                    bad == "site" ? 0 : 1);
+                Require(AkSoundEngine.calls == 1 && Copy(p).Length == 0 && (long)Get(p, "authoredAudioRefused") == 1);
+            });
+        }
+        Test("copy-isolation", delegate {
+            var p = New(); Play(new tk2dSpriteAnimator(), 1); Array a = Copy(p);
+            a.SetValue(Activator.CreateInstance(a.GetType().GetElementType()), 0);
+            Require((ulong)Value(Copy(p), 0, "sequence") == 1);
+        });
+        Test("clear-releases-owner-references-and-reuse-gets-new-sequence", delegate {
+            var p = New(); var owner = new tk2dSpriteAnimator(); Play(owner, 1);
+            Array storage = (Array)Get(p, "authoredAudioObservations"); Invoke(p, "ClearAuthoredAudioCapture");
+            Require(Value(storage, 0, "source") == null && Value(storage, 0, "emitter") == null);
+            Play(owner, 1); Require((ulong)Value(Copy(p), 0, "sequence") == 2);
+        });
+        Test("changed-namespace-without-new-event-invalidates-snapshot", delegate {
+            var p = New(); Play(new tk2dSpriteAnimator(), 1); Set(p, "hostFloorCounter", 3);
+            Require(Copy(p).Length == 0);
+        });
+        Test("diagnostics-bounded-no-per-event-log", delegate {
+            var p = New(); Play(new tk2dSpriteAnimator(), 1);
+            string text = (string)Invoke(p, "AuthoredAudioCaptureDiagnostics");
+            Require(text.Length < 160 && text.Contains("ready/1/1/0/0") && !text.Contains("arbitrary_event"));
+        });
+        Test("transpiler-rejects-zero-calls", delegate { Reject(delegate { Transform(new List<CodeInstruction>(), Site(1)); }); });
+        Test("transpiler-rejects-multiple-calls", delegate {
+            Reject(delegate { Transform(new List<CodeInstruction> { NativeCall(), NativeCall() }, Site(1)); });
+        });
+        Test("transpiler-rejects-unknown-owner-method", delegate {
+            Reject(delegate { Transform(new List<CodeInstruction> { NativeCall() }, typeof(AudioCaptureTests).GetMethod("Main")); });
+        });
+        Test("transpiler-preserves-labels-blocks-and-original-input", delegate {
+            CodeInstruction call = NativeCall();
+            var dm = new DynamicMethod("labels", typeof(void), Type.EmptyTypes);
+            Label label = dm.GetILGenerator().DefineLabel(); call.labels.Add(label);
+            call.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock));
+            call.blocks.Add(new ExceptionBlock(ExceptionBlockType.EndExceptionBlock));
+            var changed = Transform(new List<CodeInstruction> { call }, Site(2));
+            Require(changed.Count == 3 && changed[0].opcode == OpCodes.Ldarg_0 && (int)changed[1].operand == 2);
+            Require(changed[0].labels.Count == 1 && changed[0].labels[0].Equals(label) && changed[2].labels.Count == 0);
+            Require(changed[0].blocks[0].blockType == ExceptionBlockType.BeginExceptionBlock);
+            Require(changed[2].blocks[0].blockType == ExceptionBlockType.EndExceptionBlock);
+            Require(call.labels.Count == 1 && call.blocks.Count == 2 && Equals(call.operand, typeof(AkSoundEngine).GetMethod("PostEvent")));
+        });
+        for (int site = 1; site <= 3; site++)
+        {
+            int s = site;
+            Test("enemy-owner-bound-at-native-site-" + s, delegate {
+                var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
+                UnityEngine.Object source = s == 3 ? (UnityEngine.Object)actor : new tk2dSpriteAnimator { aiActor = actor };
+                Play(source, s);
+                Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+                Require(AkSoundEngine.calls == 1 && bound.Length == 1);
+                object owner = Value(bound, 0, "owner");
+                Require((int)owner.GetType().GetField("id").GetValue(owner) == 17);
+                Require(ReferenceEquals(owner.GetType().GetField("actor").GetValue(owner), actor));
+                Require(ReferenceEquals(Value(bound, 0, "source"), source));
+            });
+        }
+        foreach (string fault in new[] { "roster-replace", "roster-remove", "actor-replace", "enable", "floor", "source-owner", "companion" })
+        {
+            string f = fault;
+            Test("enemy-owner-reentrant-revocation-" + f, delegate {
+                var p = New(); var actor = new AIActor(); var source = new tk2dSpriteAnimator { aiActor = actor };
+                p.FixtureEnemy(17, actor, 2);
+                AkSoundEngine.during = delegate {
+                    if (f == "roster-replace") p.FixtureEnemy(17, actor, 2);
+                    if (f == "roster-remove") p.FixtureRemoveEnemy(17);
+                    if (f == "actor-replace") p.FixtureEnemy(17, new AIActor(), 2);
+                    if (f == "enable") EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(actor);
+                    if (f == "floor") p.FixtureEnemy(17, actor, 3);
+                    if (f == "source-owner") source.aiActor = new AIActor();
+                    if (f == "companion") actor.CompanionOwner = new object();
+                };
+                Play(source, 1);
+                Require(AkSoundEngine.calls == 1);
+                Require((long)Get(p, "authoredAudioRefused") == 1 && Copy(p).Length == 0);
+            });
+            Test("enemy-owner-retained-record-revocation-" + f, delegate {
+                var p = New(); var actor = new AIActor(); var source = new tk2dSpriteAnimator { aiActor = actor };
+                p.FixtureEnemy(17, actor, 2); Play(source, 1);
+                if (f == "roster-replace") p.FixtureEnemy(17, actor, 2);
+                if (f == "roster-remove") p.FixtureRemoveEnemy(17);
+                if (f == "actor-replace") p.FixtureEnemy(17, new AIActor(), 2);
+                if (f == "enable") EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(actor);
+                if (f == "floor") p.FixtureEnemy(17, actor, 3);
+                if (f == "source-owner") source.aiActor = new AIActor();
+                if (f == "companion") actor.CompanionOwner = new object();
+                Require(((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+                Require(Copy(p).Length == 1); // Diagnostic history is not a playback queue.
+            });
+        }
+        foreach (string kind in new[] { "unregistered", "ambiguous", "wrong-floor", "companion", "non-enemy" })
+        {
+            string k = kind;
+            Test("unmapped-owner-remains-observed-not-excluded-" + k, delegate {
+                var p = New(); var actor = new AIActor(); var source = new tk2dSpriteAnimator { aiActor = actor };
+                if (k != "unregistered") p.FixtureEnemy(17, actor, k == "wrong-floor" ? 3 : 2);
+                if (k == "ambiguous") p.FixtureEnemy(18, actor, 2);
+                if (k == "companion") actor.CompanionOwner = new object();
+                if (k == "non-enemy") source.aiActor = null;
+                Play(source, 1);
+                Require(AkSoundEngine.calls == 1 && Copy(p).Length == 1);
+                Require(((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+            });
+        }
+        Test("enemy-owner-pooled-reenable-new-lease-same-actor-and-playing-id", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
+            Play(actor, 3); EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(actor); Play(actor, 3);
+            Array a = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(a.Length == 1 && (ulong)Value(a, 0, "sequence") == 2);
+            Require((uint)Value(a, 0, "playingId") == 42 && Copy(p).Length == 2);
+        });
+        Test("enemy-owner-custom-emitter-is-not-replaced-with-actor-root", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
+            var custom = new UnityEngine.GameObject();
+            Post("no_name_inference", custom, actor, 3);
+            Array a = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(a.Length == 1 && ReferenceEquals(Value(a, 0, "emitter"), custom));
+        });
+        Test("enemy-owner-renewal-does-not-revoke-other-owner", delegate {
+            var p = New(); var a = new AIActor(); var b = new AIActor();
+            p.FixtureEnemy(17, a, 2); p.FixtureEnemy(18, b, 2);
+            Play(a, 3); Play(b, 3); EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(a);
+            Array kept = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(kept.Length == 1 && ReferenceEquals(Value(kept, 0, "source"), b));
+        });
+        Test("control-enemy-enable-with-no-plugin", delegate {
+            New(); EtgMultiplayer.EtgMultiplayerPlugin.Instance = null;
+            EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(new AIActor());
+        });
+        Test("enemy-enable-lease-revoked-before-native-admission-throws", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2); Play(actor, 3);
+            var error = new Exception("native admission");
+            p.duringEnable = delegate { throw error; };
+            try { EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(actor); throw new Exception("missing exception"); }
+            catch (Exception e) { Require(ReferenceEquals(e, error)); }
+            Require(p.enableCalls == 1 && ((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+        });
+        Test("enemy-enable-admission-audio-gets-new-lease", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2); Play(actor, 3);
+            p.duringEnable = delegate { Play(actor, 3); };
+            EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(actor);
+            Array a = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(p.enableCalls == 1 && a.Length == 1 && (ulong)Value(a, 0, "sequence") == 2);
+        });
+        Test("enemy-owner-budget-saturation-does-not-revive-revoked-records", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
+            for (int i = 0; i < 300; i++) Play(actor, 3);
+            EtgMultiplayer.EtgMultiplayerPlugin.EnemyEnableHook(actor);
+            Require(((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+            Play(actor, 3); Array a = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(a.Length == 1 && (ulong)Value(a, 0, "sequence") == 301 && Copy(p).Length == 256);
+        });
+        Test("enemy-owner-clear-and-recovery-do-not-republish-old-history", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2); Play(actor, 3);
+            Invoke(p, "ClearAuthoredAudioCapture");
+            Require(((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+            Play(actor, 3); Array a = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(a.Length == 1 && (ulong)Value(a, 0, "sequence") == 2);
+        });
+        Test("enemy-owner-not-inferred-after-native-late-registration", delegate {
+            var p = New(); var actor = new AIActor();
+            AkSoundEngine.during = delegate { p.FixtureEnemy(17, actor, 2); };
+            Play(actor, 3);
+            Require(Copy(p).Length == 1 && ((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+        });
+        Test("enemy-owner-conflicting-roster-added-during-native-call", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
+            AkSoundEngine.during = delegate { p.FixtureEnemy(18, actor, 2); };
+            Play(actor, 3);
+            Require(AkSoundEngine.calls == 1 && Copy(p).Length == 0 && (long)Get(p, "authoredAudioRefused") == 1);
+        });
+        foreach (string part in new[] { "actor", "source", "emitter" })
+        {
+            string key = part;
+            Test("enemy-owner-unity-destroyed-during-native-" + key, delegate {
+                var p = New(); var actor = new AIActor(); var source = new tk2dSpriteAnimator { aiActor = actor };
+                p.FixtureEnemy(17, actor, 2);
+                AkSoundEngine.during = delegate {
+                    if (key == "actor") actor.destroyed = true;
+                    if (key == "source") source.destroyed = true;
+                    if (key == "emitter") source.emitter.destroyed = true;
+                };
+                Play(source, 1);
+                Require(AkSoundEngine.calls == 1 && Copy(p).Length == 0 && (long)Get(p, "authoredAudioRefused") == 1);
+            });
+            Test("enemy-owner-unity-destroyed-retained-" + key, delegate {
+                var p = New(); var actor = new AIActor(); var source = new tk2dSpriteAnimator { aiActor = actor };
+                p.FixtureEnemy(17, actor, 2); Play(source, 1);
+                if (key == "actor") actor.destroyed = true;
+                if (key == "source") source.destroyed = true;
+                if (key == "emitter") source.emitter.destroyed = true;
+                Require(((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+            });
+        }
+        foreach (string change in new[] { "instance", "host" })
+        {
+            string changed = change;
+            Test("retained-observations-revoked-after-" + changed, delegate {
+                var p = New(); Play(new tk2dSpriteAnimator(), 1);
+                if (changed == "instance") EtgMultiplayer.EtgMultiplayerPlugin.Instance = new EtgMultiplayer.EtgMultiplayerPlugin();
+                else Set(p, "hosting", false);
+                Require(Copy(p).Length == 0);
+            });
+        }
+        RunEmitterCases();
+        RunQuarantineAudioCases();
+        RunListenerCases();
+        RunOrderCases();
+#if AUTHORED_AUDIO_JOURNAL
+        RunJournalCases();
+#endif
+#if AUTHORED_AUDIO_TRANSPORT
+        RunTransportCases();
+#endif
+#if AUTHORED_AUDIO_PLAYBACK
+        RunPlaybackCases();
+        RunLifecycleCases();
+#endif
+        Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
+        return failures == 0 ? 0 : 1;
+    }
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RestoreSources></RestoreSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="DispatchResolution.cs" />
+    <Compile Include="SignatureVerifier.cs" />
+    <Reference Include="Mono.Cecil"><HintPath>$(CecilPath)</HintPath></Reference>
+  </ItemGroup>
+  <Target Name="RequireCecil" BeforeTargets="ResolveReferences" Condition="!Exists('$(CecilPath)')">
+    <Error Text="Supply the existing Mono.Cecil.dll with -p:CecilPath=absolute-path; no package installation is needed." />
+  </Target>
+</Project>

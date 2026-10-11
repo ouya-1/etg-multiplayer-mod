@@ -1,0 +1,1002 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace EtgMultiplayer
+{
+    // R4 (plan 7.1-7.4): the goop wire contract in one Unity-free place, so the
+    // product and the offline counterexample suite validate exactly the same
+    // bytes.  Three defects of the pre-R4 code are repaired here, each with a
+    // real counterexample in tests/R4LegacyGoopReference.cs:
+    //   1. the generic "data.Length < 8" floor rejected the legitimate 6-byte
+    //      MsgGoopRequest before its own case could run, so no client request
+    //      ever reached the host and the G2-lite journal rebuild never ran;
+    //   2. the Ops length contract was self-contradictory (it required both
+    //      count == 0 and count > 0), so every real non-empty Ops datagram was
+    //      rejected;
+    //   3. one datagram carried a single definition key taken from
+    //      ops[start], so a frame that mixed definitions was mislabelled.  Each
+    //      op now carries its own definition index and the order is preserved.
+    public static class GoopWire
+    {
+        public const byte MsgGoopOps = 0x48;            // host -> clients (floor)
+        public const byte MsgGoopRequest = 0x49;        // client -> host (floor)
+        public const byte MsgGoopDefinitions = 0x4C;    // host -> clients (floor)
+        public const byte MsgGoopBaselineBegin = 0x4D;  // host -> clients (floor)
+        public const byte MsgGoopChunk = 0x4E;          // host -> clients (floor)
+        public const byte MsgGoopBaselineEnd = 0x4F;    // host -> clients (floor)
+        public const byte MsgGoopBaselineApplied = 0x86; // client -> host (floor)
+
+        public const byte OpCircle = 0;
+        public const byte OpRing = 1;
+        public const byte OpLine = 2;
+        public const byte OpRect = 3;
+        public const byte OpRemoveCircle = 4;
+        // R4: the transformation entries are their own primitives.  A real run
+        // showed creation propagating correctly while cells stayed un-ignited on
+        // every client, because ignite/freeze/electrify never entered the five
+        // capture primitives (plan 7.3: confirm their real entry points).
+        public const byte OpIgniteCircle = 5;
+        public const byte OpFreezeCircle = 6;
+        public const byte OpElectrifyCircle = 7;
+        public const byte OpIgniteLine = 8;
+        public const byte OpFreezeLine = 9;
+        public const byte OpElectrifyLine = 10;
+        public const byte OpKindMax = OpElectrifyLine;
+
+        // Ops header: magic(4) type(1) revision(1) sequence(4) count(1) flags(1)
+        //             hostTick(4)
+        public const int OpsHeaderSize = 16;
+        public const int OpsCountOffset = 10;
+        public const int OpsFlagsOffset = 11;
+        // Op record: opId(8) tick(4) remainingTicks(4) defIndex(2) cause(4)
+        //            kind(1) ax(4) ay(4) bx(4) by(4) cx(4)
+        public const int OpRecordSize = 44;
+        public const int MaxOpsPerMessage = 14;
+
+        // Request: magic(4) type(1) revision(1) floor(2) cut(4) want(1) reserved(1)
+        public const int RequestSize = 14;
+
+        // Definitions: magic(4) type(1) revision(1) count(2) then entries of
+        // index(2) nameHash(4) contentHash(8) nameLen(1) name(nameLen)
+        public const int DefinitionsHeaderSize = 8;
+        public const int DefinitionEntryFixed = 15;
+        public const int MaxDefinitions = 64;
+        public const int MaxDefinitionName = 64;
+
+        // BaselineBegin: magic(4) type(1) revision(1) baselineId(4) hostTick(4)
+        //                chunkCount(2) definitionHash(8) totalDecodedCells(4)
+        public const int BaselineBeginSize = 36;
+
+        // Chunk: magic(4) type(1) revision(1) baselineId(4) partIndex(2)
+        //        partCount(2) chunkX(4) chunkY(4) revision(4) roomId(4)
+        //        cellCount(2) payloadLength(2) payload(payloadLength) hash(4)
+        public const int ChunkHeaderSize = 34;
+        public const int ChunkHashSize = 4;
+
+        // BaselineEnd: magic(4) type(1) revision(1) baselineId(4) aggregateHash(4)
+        public const int BaselineEndSize = 14;
+        // BaselineApplied: magic(4) type(1) revision(1) baselineId(4) floor(2)
+        //                  cells(4) aggregateHash(4)
+        public const int BaselineAppliedSize = 20;
+
+        public const int CellRecordSize = 19;
+        public const int MaxChunkParts = 64;
+        public const int MaxDecodedCellsPerChunk = 4096;
+        // Timers travel as ticks of 1/50 s: the native goop timers are seconds,
+        // and 50 Hz keeps half a frame of precision at 60 fps without sending
+        // floats whose value would depend on the sender's frame time.
+        public const int TicksPerSecond = 50;
+        // The native grid is GOOP_GRID_SIZE = 0.25, so one 16x16 cell chunk is
+        // 4x4 world units (plan 7.4; this is NOT the native mesh CHUNK_SIZE=5).
+        public const int ChunkCells = 16;
+        public const uint EternalRemainingTicks = 0xFFFFFFFFu;
+        // 0 means "the terrain this op would create is already gone on the host",
+        // which is how an expired replay is refused instead of re-created.
+        public const uint MissingRemainingTicks = 0u;
+        public const uint BaselineNoId = 0u;
+
+        public const byte OpsFlagReplay = 1;
+        public const byte RequestWantReplay = 1;
+        public const byte RequestWantBaseline = 2;
+        // A client whose table is empty (lost at floor start, or it loaded the
+        // floor after the host sent it) cannot resolve a single op, so the repair
+        // must be able to ask for the negotiated table itself.
+        public const byte RequestWantDefinitions = 4;
+
+
+        // ---- primitives ----------------------------------------------------
+
+        public static bool HasMagic(byte[] data)
+        {
+            return data != null && data.Length >= 4
+                && data[0] == 69 && data[1] == 84 && data[2] == 71 && data[3] == 77;
+        }
+
+        public static void WriteMagic(byte[] target)
+        {
+            target[0] = 69; target[1] = 84; target[2] = 71; target[3] = 77;
+        }
+
+        public static uint Fnv1a(byte[] bytes, int offset, int length)
+        {
+            uint hash = 2166136261u;
+            for (int i = 0; i < length; i++)
+            {
+                hash ^= bytes[offset + i];
+                hash *= 16777619u;
+            }
+            return hash == 0u ? 1u : hash;
+        }
+
+        public static uint StableStringHash(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return 1u;
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
+            return Fnv1a(bytes, 0, bytes.Length);
+        }
+
+        // A definition's identity is (asset name hash, content fingerprint): a
+        // truncated name alone can never be the whole identity (plan 7.3).
+        public static ulong DefinitionId(string name, ulong contentFingerprint)
+        {
+            return ((ulong)StableStringHash(name) << 32) ^ (contentFingerprint & 0xFFFFFFFFu);
+        }
+
+        // Geometry families: a circle-like op carries its radius in bx, a
+        // line-like op in cx (with p1 in a and p2 in b).  Keeping this in one
+        // place is what lets a client decode an op by kind without a second
+        // table drifting out of sync.
+        public static bool IsCircleKind(byte kind)
+        {
+            return kind == OpCircle || kind == OpRemoveCircle || kind == OpIgniteCircle
+                || kind == OpFreezeCircle || kind == OpElectrifyCircle;
+        }
+
+        public static bool IsLineKind(byte kind)
+        {
+            return kind == OpLine || kind == OpIgniteLine || kind == OpFreezeLine
+                || kind == OpElectrifyLine;
+        }
+
+        public static bool RadiusInRange(float radius)
+        {
+            return !float.IsNaN(radius) && !float.IsInfinity(radius) && radius > 0f && radius <= 64f;
+        }
+
+        public static bool PointInRange(float x, float y)
+        {
+            return !float.IsNaN(x) && !float.IsInfinity(x) && !float.IsNaN(y) && !float.IsInfinity(y)
+                && Math.Abs(x) <= 4096f && Math.Abs(y) <= 4096f;
+        }
+
+        public static bool RectInRange(float minX, float minY, float maxX, float maxY)
+        {
+            if (!PointInRange(minX, minY) || !PointInRange(maxX, maxY)) return false;
+            // A rectangle is a real area, not a line or an inverted box.
+            return maxX > minX && maxY > minY;
+        }
+
+        // ---- shape gate ----------------------------------------------------
+        // What IsCompletePacket needs: the datagram is well formed for its type.
+        // Identity (baseline id, aggregate hash, definition table) is decided by
+        // the handler, which owns the state to compare against.
+        public static bool ValidateShape(byte[] data, byte revision)
+        {
+            if (data == null || data.Length < 5) return false;
+            GoopWireError error;
+            switch (data[4])
+            {
+                case MsgGoopOps:
+                    return ValidateOps(data, revision, out error);
+                case MsgGoopRequest:
+                    return ValidateRequest(data, revision, out error);
+                case MsgGoopDefinitions:
+                    {
+                        List<GoopDefinitionWire> table;
+                        return ValidateDefinitions(data, revision, out table, out error);
+                    }
+                case MsgGoopBaselineBegin:
+                    {
+                        uint id, tick;
+                        int chunks;
+                        return ValidateBaselineBegin(data, revision, out id, out tick, out chunks, out error);
+                    }
+                case MsgGoopChunk:
+                    {
+                        GoopChunkWire chunk;
+                        List<GoopCellRecord> cells;
+                        return ValidateChunk(data, revision, ReadUInt32(data, 6), 0, out chunk, out cells, out error);
+                    }
+                case MsgGoopBaselineEnd:
+                    return ValidateBaselineEnd(data, revision, ReadUInt32(data, 6), ReadUInt32(data, 10), out error);
+                case MsgGoopBaselineApplied:
+                    {
+                        uint id, hash;
+                        ushort floor;
+                        int cells;
+                        return ValidateBaselineApplied(data, revision, out id, out floor, out cells, out hash, out error);
+                    }
+            }
+            return false;
+        }
+
+        // ---- cell records --------------------------------------------------
+
+        public static void EncodeCell(GoopCellRecord cell, byte[] target, int offset)
+        {
+            target[offset] = cell.definitionIndex;
+            target[offset + 1] = cell.stateFlags;
+            target[offset + 2] = cell.strength;
+            WriteUInt16(target, offset + 3, cell.remainingLife);
+            WriteUInt16(target, offset + 5, cell.fireTimer);
+            WriteUInt16(target, offset + 7, cell.electrifiedTime);
+            WriteUInt16(target, offset + 9, cell.freezeTimer);
+            WriteInt32(target, offset + 11, cell.sourceId);
+            WriteUInt32(target, offset + 15, cell.frameGooped);
+        }
+
+        public static GoopCellRecord DecodeCell(byte[] source, int offset)
+        {
+            GoopCellRecord cell = new GoopCellRecord();
+            cell.definitionIndex = source[offset];
+            cell.stateFlags = source[offset + 1];
+            cell.strength = source[offset + 2];
+            cell.remainingLife = ReadUInt16(source, offset + 3);
+            cell.fireTimer = ReadUInt16(source, offset + 5);
+            cell.electrifiedTime = ReadUInt16(source, offset + 7);
+            cell.freezeTimer = ReadUInt16(source, offset + 9);
+            cell.sourceId = ReadInt32(source, offset + 11);
+            cell.frameGooped = ReadUInt32(source, offset + 15);
+            return cell;
+        }
+
+        // Run-length encoding over whole cell records: [count u8][record].  A run
+        // holds 1..255 identical records and count 0 is invalid, so a corrupt
+        // stream can never decode into an unbounded number of cells.
+        public static byte[] EncodeCellRun(GoopCellRecord cell, int count)
+        {
+            if (count <= 0 || count > 255) throw new ArgumentOutOfRangeException("count");
+            byte[] run = new byte[1 + CellRecordSize];
+            run[0] = (byte)count;
+            EncodeCell(cell, run, 1);
+            return run;
+        }
+
+        public static bool TryDecodeCells(byte[] source, int offset, int length, out List<GoopCellRecord> cells,
+            out GoopWireError error)
+        {
+            cells = new List<GoopCellRecord>();
+            error = GoopWireError.None;
+            if (source == null || offset < 0 || length < 0 || offset + length > source.Length)
+            {
+                error = GoopWireError.TooShort;
+                return false;
+            }
+            int at = offset, end = offset + length;
+            while (at < end)
+            {
+                if (at + 1 + CellRecordSize > end)
+                {
+                    error = GoopWireError.BadRle;
+                    return false;
+                }
+                int count = source[at];
+                if (count == 0)
+                {
+                    error = GoopWireError.BadRle;
+                    return false;
+                }
+                GoopCellRecord cell = DecodeCell(source, at + 1);
+                if (cell.stateFlags != (byte)(cell.stateFlags & GoopCellFlags.Known))
+                {
+                    error = GoopWireError.BadCellState;
+                    return false;
+                }
+                if (cells.Count + count > MaxDecodedCellsPerChunk)
+                {
+                    error = GoopWireError.DecodedCapExceeded;
+                    return false;
+                }
+                for (int i = 0; i < count; i++) cells.Add(cell);
+                at += 1 + CellRecordSize;
+            }
+            return true;
+        }
+
+        public static uint HashCells(List<GoopCellRecord> cells)
+        {
+            byte[] buffer = new byte[cells.Count * CellRecordSize];
+            for (int i = 0; i < cells.Count; i++) EncodeCell(cells[i], buffer, i * CellRecordSize);
+            return Fnv1a(buffer, 0, buffer.Length);
+        }
+
+        // ---- live ops ------------------------------------------------------
+
+        public static byte[] BuildOps(List<GoopOpWire> ops, uint sequence, uint hostTick, bool replay, byte revision)
+        {
+            if (ops == null || ops.Count == 0 || ops.Count > MaxOpsPerMessage)
+                throw new ArgumentOutOfRangeException("ops");
+            byte[] packet = new byte[OpsHeaderSize + ops.Count * OpRecordSize];
+            WriteMagic(packet);
+            packet[4] = MsgGoopOps;
+            packet[5] = revision;
+            WriteUInt32(packet, 6, sequence);
+            packet[OpsCountOffset] = (byte)ops.Count;
+            packet[OpsFlagsOffset] = replay ? OpsFlagReplay : (byte)0;
+            WriteUInt32(packet, 12, hostTick);
+            int at = OpsHeaderSize;
+            for (int i = 0; i < ops.Count; i++)
+            {
+                GoopOpWire op = ops[i];
+                WriteUInt64(packet, at, op.opId);
+                WriteUInt32(packet, at + 8, op.tick);
+                WriteUInt32(packet, at + 12, op.remainingTicks);
+                WriteUInt16(packet, at + 16, op.definitionIndex);
+                WriteUInt32(packet, at + 18, op.sourceCauseId);
+                packet[at + 22] = op.kind;
+                WriteSingle(packet, at + 23, op.ax);
+                WriteSingle(packet, at + 27, op.ay);
+                WriteSingle(packet, at + 31, op.bx);
+                WriteSingle(packet, at + 35, op.by);
+                WriteSingle(packet, at + 39, op.cx);
+                at += OpRecordSize;
+            }
+            return packet;
+        }
+
+        public static bool ValidateOps(byte[] data, byte expectedRevision, out GoopWireError error)
+        {
+            return ValidateOps(data, expectedRevision, null, out error);
+        }
+
+        // A settle band: op ids the host can no longer replay (its journal evicted them) whose
+        // terrain the snapshot sent in the same answer does carry.  The records keep the ordinary op
+        // layout and carry the missing-remaining-ticks sentinel, which the receiver answers with
+        // SettleGoopOp - exactly the answer an expired journal replay already produces - so the
+        // receiver's covered prefix can move past ids no replay could ever deliver.  Built as a
+        // replay datagram: only the replay flag opens the sentinel to the validator.  The definition
+        // index is 0 because the sentinel settles before any definition is resolved, and the radius
+        // field is a valid circle radius so the record passes the shape checks on both sides.
+        public static byte[] BuildSettleMarkers(ulong firstId, int count, uint sequence, uint hostTick,
+            byte revision)
+        {
+            if (count <= 0 || count > MaxOpsPerMessage)
+                throw new ArgumentOutOfRangeException("count");
+            byte[] packet = new byte[OpsHeaderSize + count * OpRecordSize];
+            WriteMagic(packet);
+            packet[4] = MsgGoopOps;
+            packet[5] = revision;
+            WriteUInt32(packet, 6, sequence);
+            packet[OpsCountOffset] = (byte)count;
+            packet[OpsFlagsOffset] = OpsFlagReplay;
+            WriteUInt32(packet, 12, hostTick);
+            int at = OpsHeaderSize;
+            for (int i = 0; i < count; i++)
+            {
+                WriteUInt64(packet, at, firstId + (ulong)i);
+                WriteUInt32(packet, at + 8, hostTick);
+                WriteUInt32(packet, at + 12, MissingRemainingTicks);
+                WriteUInt16(packet, at + 16, 0);
+                WriteUInt32(packet, at + 18, 0u);
+                packet[at + 22] = OpCircle;
+                WriteSingle(packet, at + 23, 0f);
+                WriteSingle(packet, at + 27, 0f);
+                WriteSingle(packet, at + 31, 1f);
+                WriteSingle(packet, at + 35, 0f);
+                WriteSingle(packet, at + 39, 0f);
+                at += OpRecordSize;
+            }
+            return packet;
+        }
+
+        // definitionCount > 0 also checks every op's definition index: an op may
+        // not point outside the negotiated table (plan 7.3, R4-G06).
+        public static bool ValidateOps(byte[] data, byte expectedRevision, int? definitionCount,
+            out GoopWireError error)
+        {
+            error = GoopWireError.None;
+            if (data == null || data.Length < OpsHeaderSize) { error = GoopWireError.TooShort; return false; }
+            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
+            if (data[4] != MsgGoopOps) { error = GoopWireError.BadType; return false; }
+            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            int count = data[OpsCountOffset];
+            if (count == 0) { error = GoopWireError.ZeroCount; return false; }
+            if (count > MaxOpsPerMessage) { error = GoopWireError.TooManyOps; return false; }
+            if (data.Length != OpsHeaderSize + count * OpRecordSize)
+            {
+                error = GoopWireError.TrailingBytes;
+                return false;
+            }
+            if (data[OpsFlagsOffset] != 0 && data[OpsFlagsOffset] != OpsFlagReplay)
+            {
+                error = GoopWireError.ReservedNotZero;
+                return false;
+            }
+            for (int i = 0, at = OpsHeaderSize; i < count; i++, at += OpRecordSize)
+            {
+                byte kind = data[at + 22];
+                if (kind > OpKindMax) { error = GoopWireError.BadOpKind; return false; }
+                if (definitionCount.HasValue && ReadUInt16(data, at + 16) >= definitionCount.Value)
+                {
+                    error = GoopWireError.UnknownDefinition;
+                    return false;
+                }
+                // A *live* op must carry a real remainder, but a *replayed* record is allowed to
+                // carry the missing-remaining-ticks sentinel: that is how a settled id travels
+                // (the host has no terrain left for it, or the journal has evicted it and the
+                // snapshot in the same answer carries its cells).  Rejecting it made the whole
+                // datagram invalid - and the receiver's own sentinel branch in ApplyGoopOp
+                // unreachable - so a single settled id inside a replay discarded up to 14 ops.
+                if (ReadUInt32(data, at + 12) == 0u && data[OpsFlagsOffset] != OpsFlagReplay)
+                { error = GoopWireError.ZeroRemainingTicks; return false; }
+                for (int f = 0; f < 5; f++)
+                {
+                    float value = ReadSingle(data, at + 23 + f * 4);
+                    if (float.IsNaN(value) || float.IsInfinity(value)) { error = GoopWireError.NonFinite; return false; }
+                }
+                if (IsCircleKind(kind))
+                {
+                    if (!RadiusInRange(ReadSingle(data, at + 31))) { error = GoopWireError.RadiusOutOfRange; return false; }
+                }
+                else if (kind == OpRing)
+                {
+                    float minRadius = ReadSingle(data, at + 31);
+                    float maxRadius = ReadSingle(data, at + 35);
+                    if (!RadiusInRange(minRadius) || !RadiusInRange(maxRadius) || maxRadius < minRadius)
+                    {
+                        error = GoopWireError.RadiusOutOfRange;
+                        return false;
+                    }
+                }
+                else if (IsLineKind(kind))
+                {
+                    if (!RadiusInRange(ReadSingle(data, at + 39))) { error = GoopWireError.RadiusOutOfRange; return false; }
+                    if (!PointInRange(ReadSingle(data, at + 23), ReadSingle(data, at + 27))
+                        || !PointInRange(ReadSingle(data, at + 31), ReadSingle(data, at + 35)))
+                    {
+                        error = GoopWireError.AreaOutOfRange;
+                        return false;
+                    }
+                }
+                else if (kind == OpRect)
+                {
+                    if (!RectInRange(ReadSingle(data, at + 23), ReadSingle(data, at + 27),
+                            ReadSingle(data, at + 31), ReadSingle(data, at + 35)))
+                    {
+                        error = GoopWireError.AreaOutOfRange;
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        public static bool TryReadOps(byte[] data, byte expectedRevision, int? definitionCount,
+            out uint sequence, out List<GoopOpWire> ops, out GoopWireError error)
+        {
+            sequence = 0u;
+            ops = new List<GoopOpWire>();
+            if (!ValidateOps(data, expectedRevision, definitionCount, out error)) return false;
+            sequence = ReadUInt32(data, 6);
+            int count = data[OpsCountOffset];
+            for (int i = 0, at = OpsHeaderSize; i < count; i++, at += OpRecordSize)
+            {
+                GoopOpWire op = new GoopOpWire();
+                op.opId = ReadUInt64(data, at);
+                op.tick = ReadUInt32(data, at + 8);
+                op.remainingTicks = ReadUInt32(data, at + 12);
+                op.definitionIndex = ReadUInt16(data, at + 16);
+                op.sourceCauseId = ReadUInt32(data, at + 18);
+                op.kind = data[at + 22];
+                op.ax = ReadSingle(data, at + 23);
+                op.ay = ReadSingle(data, at + 27);
+                op.bx = ReadSingle(data, at + 31);
+                op.by = ReadSingle(data, at + 35);
+                op.cx = ReadSingle(data, at + 39);
+                ops.Add(op);
+            }
+            return true;
+        }
+
+        // ---- request -------------------------------------------------------
+
+        public static byte[] BuildBaselineApplied(uint baselineId, ushort floor, int cells, uint aggregateHash,
+            byte revision)
+        {
+            byte[] packet = new byte[BaselineAppliedSize];
+            WriteMagic(packet);
+            packet[4] = MsgGoopBaselineApplied;
+            packet[5] = revision;
+            WriteUInt32(packet, 6, baselineId);
+            WriteUInt16(packet, 10, floor);
+            WriteInt32(packet, 12, cells);
+            WriteUInt32(packet, 16, aggregateHash);
+            return packet;
+        }
+
+        public static bool ValidateBaselineApplied(byte[] data, byte expectedRevision, out uint baselineId,
+            out ushort floor, out int cells, out uint aggregateHash, out GoopWireError error)
+        {
+            baselineId = 0; floor = 0; cells = 0; aggregateHash = 0;
+            error = GoopWireError.None;
+            if (data == null || data.Length != BaselineAppliedSize) { error = GoopWireError.TooShort; return false; }
+            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
+            if (data[4] != MsgGoopBaselineApplied) { error = GoopWireError.BadType; return false; }
+            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            baselineId = ReadUInt32(data, 6);
+            floor = ReadUInt16(data, 10);
+            cells = ReadInt32(data, 12);
+            aggregateHash = ReadUInt32(data, 16);
+            if (baselineId == 0 || floor == 0 || cells < 0) { error = GoopWireError.BadRequest; return false; }
+            return true;
+        }
+
+        public static byte[] BuildRequest(ushort floor, uint cut, byte want, byte revision)
+        {
+            byte[] packet = new byte[RequestSize];
+            WriteMagic(packet);
+            packet[4] = MsgGoopRequest;
+            packet[5] = revision;
+            WriteUInt16(packet, 6, floor);
+            WriteUInt32(packet, 8, cut);
+            packet[12] = want;
+            packet[13] = 0;
+            return packet;
+        }
+
+        public static bool ValidateRequest(byte[] data, byte expectedRevision, out GoopWireError error)
+        {
+            error = GoopWireError.None;
+            if (data == null || data.Length != RequestSize) { error = GoopWireError.BadRequest; return false; }
+            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
+            if (data[4] != MsgGoopRequest) { error = GoopWireError.BadType; return false; }
+            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            if (ReadUInt16(data, 6) == 0) { error = GoopWireError.BadRequest; return false; }
+            if (data[13] != 0) { error = GoopWireError.ReservedNotZero; return false; }
+            byte want = data[12];
+            if (want == 0
+                || (want & ~(RequestWantReplay | RequestWantBaseline | RequestWantDefinitions)) != 0)
+            {
+                error = GoopWireError.BadRequest;
+                return false;
+            }
+            return true;
+        }
+
+        public static bool TryReadRequest(byte[] data, byte expectedRevision, out ushort floor, out uint cut,
+            out byte want, out GoopWireError error)
+        {
+            floor = 0; cut = 0u; want = 0;
+            if (!ValidateRequest(data, expectedRevision, out error)) return false;
+            floor = ReadUInt16(data, 6);
+            cut = ReadUInt32(data, 8);
+            want = data[12];
+            return true;
+        }
+
+        // ---- definition table ----------------------------------------------
+
+        public static byte[] BuildDefinitions(List<GoopDefinitionWire> definitions, byte revision)
+        {
+            if (definitions == null || definitions.Count == 0 || definitions.Count > MaxDefinitions)
+                throw new ArgumentOutOfRangeException("definitions");
+            int size = DefinitionsHeaderSize;
+            for (int i = 0; i < definitions.Count; i++)
+                size += DefinitionEntryFixed + definitions[i].nameBytes.Length;
+            byte[] packet = new byte[size];
+            WriteMagic(packet);
+            packet[4] = MsgGoopDefinitions;
+            packet[5] = revision;
+            WriteUInt16(packet, 6, (ushort)definitions.Count);
+            int at = DefinitionsHeaderSize;
+            for (int i = 0; i < definitions.Count; i++)
+            {
+                GoopDefinitionWire definition = definitions[i];
+                WriteUInt16(packet, at, definition.index);
+                WriteUInt32(packet, at + 2, definition.nameHash);
+                WriteUInt64(packet, at + 6, definition.contentHash);
+                packet[at + 14] = (byte)definition.nameBytes.Length;
+                Array.Copy(definition.nameBytes, 0, packet, at + 15, definition.nameBytes.Length);
+                at += DefinitionEntryFixed + definition.nameBytes.Length;
+            }
+            return packet;
+        }
+
+        public static bool ValidateDefinitions(byte[] data, byte expectedRevision,
+            out List<GoopDefinitionWire> definitions, out GoopWireError error)
+        {
+            definitions = new List<GoopDefinitionWire>();
+            error = GoopWireError.None;
+            if (data == null || data.Length < DefinitionsHeaderSize) { error = GoopWireError.TooShort; return false; }
+            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
+            if (data[4] != MsgGoopDefinitions) { error = GoopWireError.BadType; return false; }
+            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            int count = ReadUInt16(data, 6);
+            if (count == 0 || count > MaxDefinitions) { error = GoopWireError.BadDefinitionCount; return false; }
+            int at = DefinitionsHeaderSize;
+            HashSet<ushort> indices = new HashSet<ushort>();
+            HashSet<KeyValuePair<string, ulong>> identities = new HashSet<KeyValuePair<string, ulong>>();
+            for (int i = 0; i < count; i++)
+            {
+                if (at + DefinitionEntryFixed > data.Length) { error = GoopWireError.TooShort; return false; }
+                GoopDefinitionWire definition = new GoopDefinitionWire();
+                definition.index = ReadUInt16(data, at);
+                definition.nameHash = ReadUInt32(data, at + 2);
+                definition.contentHash = ReadUInt64(data, at + 6);
+                int nameLength = data[at + 14];
+                if (nameLength == 0 || nameLength > MaxDefinitionName)
+                {
+                    error = GoopWireError.BadDefinitionName;
+                    return false;
+                }
+                if (at + DefinitionEntryFixed + nameLength > data.Length)
+                {
+                    error = GoopWireError.TooShort;
+                    return false;
+                }
+                definition.nameBytes = new byte[nameLength];
+                Array.Copy(data, at + 15, definition.nameBytes, 0, nameLength);
+                definition.name = Encoding.UTF8.GetString(definition.nameBytes);
+                if (StableStringHash(definition.name) != definition.nameHash)
+                {
+                    error = GoopWireError.BadDefinitionName;
+                    return false;
+                }
+                if (!indices.Add(definition.index)
+                    || !identities.Add(new KeyValuePair<string, ulong>(definition.name, definition.contentHash)))
+                {
+                    error = GoopWireError.BadDefinitionIndex;
+                    return false;
+                }
+                definitions.Add(definition);
+                at += DefinitionEntryFixed + nameLength;
+            }
+            if (at != data.Length) { error = GoopWireError.TrailingBytes; return false; }
+            return true;
+        }
+
+        // ---- cell baseline -------------------------------------------------
+
+        public static byte[] BuildBaselineBegin(uint baselineId, uint hostTick, int chunkCount,
+            ulong definitionHash, int totalDecodedCells, byte revision, ulong opCut = 0)
+        {
+            byte[] packet = new byte[BaselineBeginSize];
+            WriteMagic(packet);
+            packet[4] = MsgGoopBaselineBegin;
+            packet[5] = revision;
+            WriteUInt32(packet, 6, baselineId);
+            WriteUInt32(packet, 10, hostTick);
+            WriteUInt16(packet, 14, (ushort)chunkCount);
+            WriteUInt64(packet, 16, definitionHash);
+            WriteUInt32(packet, 24, (uint)totalDecodedCells);
+            WriteUInt64(packet, 28, opCut);
+            return packet;
+        }
+
+        public static bool ValidateBaselineBegin(byte[] data, byte expectedRevision,
+            out uint baselineId, out uint hostTick, out int chunkCount, out GoopWireError error)
+        {
+            baselineId = 0u; hostTick = 0u; chunkCount = 0;
+            error = GoopWireError.None;
+            if (data == null || data.Length != BaselineBeginSize) { error = GoopWireError.TooShort; return false; }
+            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
+            if (data[4] != MsgGoopBaselineBegin) { error = GoopWireError.BadType; return false; }
+            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            baselineId = ReadUInt32(data, 6);
+            hostTick = ReadUInt32(data, 10);
+            chunkCount = ReadUInt16(data, 14);
+            uint decoded = ReadUInt32(data, 24);
+            if (ReadUInt64(data, 28) == ulong.MaxValue) { error = GoopWireError.BadBaselineId; return false; }
+            if (baselineId == BaselineNoId || chunkCount > 4096)
+            {
+                error = GoopWireError.BadBaselineId;
+                return false;
+            }
+            if ((chunkCount == 0) != (decoded == 0) || decoded > (uint)(MaxDecodedCellsPerChunk * 64))
+            {
+                error = GoopWireError.DecodedCapExceeded;
+                return false;
+            }
+            return true;
+        }
+
+        public static byte[] BuildChunk(uint baselineId, ushort partIndex, ushort partCount,
+            int chunkX, int chunkY, uint revision, int roomId, int cellCount, byte[] payload, byte protocolRevision)
+        {
+            byte[] packet = new byte[ChunkHeaderSize + payload.Length + ChunkHashSize];
+            WriteMagic(packet);
+            packet[4] = MsgGoopChunk;
+            packet[5] = protocolRevision;
+            WriteUInt32(packet, 6, baselineId);
+            WriteUInt16(packet, 10, partIndex);
+            WriteUInt16(packet, 12, partCount);
+            WriteInt32(packet, 14, chunkX);
+            WriteInt32(packet, 18, chunkY);
+            WriteUInt32(packet, 22, revision);
+            WriteInt32(packet, 26, roomId);
+            WriteUInt16(packet, 30, (ushort)cellCount);
+            WriteUInt16(packet, 32, (ushort)payload.Length);
+            Array.Copy(payload, 0, packet, ChunkHeaderSize, payload.Length);
+            WriteUInt32(packet, ChunkHeaderSize + payload.Length, Fnv1a(payload, 0, payload.Length));
+            return packet;
+        }
+
+        public static bool ValidateChunk(byte[] data, byte expectedRevision, uint expectedBaselineId,
+            int definitionCount, out GoopChunkWire chunk, out List<GoopCellRecord> cells,
+            out GoopWireError error)
+        {
+            chunk = new GoopChunkWire();
+            cells = new List<GoopCellRecord>();
+            error = GoopWireError.None;
+            if (data == null || data.Length < ChunkHeaderSize + ChunkHashSize)
+            {
+                error = GoopWireError.TooShort;
+                return false;
+            }
+            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
+            if (data[4] != MsgGoopChunk) { error = GoopWireError.BadType; return false; }
+            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            chunk.baselineId = ReadUInt32(data, 6);
+            if (chunk.baselineId != expectedBaselineId)
+            {
+                error = GoopWireError.StaleBaseline;
+                return false;
+            }
+            chunk.partIndex = ReadUInt16(data, 10);
+            chunk.partCount = ReadUInt16(data, 12);
+            if (chunk.partCount == 0 || chunk.partCount > MaxChunkParts
+                || chunk.partIndex >= chunk.partCount)
+            {
+                error = GoopWireError.BadChunkPart;
+                return false;
+            }
+            chunk.chunkX = ReadInt32(data, 14);
+            chunk.chunkY = ReadInt32(data, 18);
+            chunk.revision = ReadUInt32(data, 22);
+            chunk.roomId = ReadInt32(data, 26);
+            chunk.cellCount = ReadUInt16(data, 30);
+            int payloadLength = ReadUInt16(data, 32);
+            if (chunk.cellCount == 0 || chunk.cellCount > MaxDecodedCellsPerChunk)
+            {
+                error = GoopWireError.DecodedCapExceeded;
+                return false;
+            }
+            if (data.Length != ChunkHeaderSize + payloadLength + ChunkHashSize)
+            {
+                error = GoopWireError.TrailingBytes;
+                return false;
+            }
+            uint stored = ReadUInt32(data, ChunkHeaderSize + payloadLength);
+            if (Fnv1a(data, ChunkHeaderSize, payloadLength) != stored)
+            {
+                error = GoopWireError.HashMismatch;
+                return false;
+            }
+            if (!TryDecodeCells(data, ChunkHeaderSize, payloadLength, out cells, out error)) return false;
+            if (cells.Count != chunk.cellCount)
+            {
+                error = GoopWireError.CellCountMismatch;
+                return false;
+            }
+            if (definitionCount > 0)
+                for (int i = 0; i < cells.Count; i++)
+                    if (cells[i].definitionIndex >= definitionCount)
+                    {
+                        error = GoopWireError.UnknownDefinition;
+                        return false;
+                    }
+            return true;
+        }
+
+        // The end marker's aggregate is what a receiver compares its own computed
+        // aggregate against; the validator also takes it as an expectation when the
+        // caller already knows it.
+        public static uint ReadBaselineEndAggregate(byte[] data)
+        {
+            return data != null && data.Length == BaselineEndSize ? ReadUInt32(data, 10) : 0u;
+        }
+
+        public static byte[] BuildBaselineEnd(uint baselineId, uint aggregateHash, byte revision)
+        {
+            byte[] packet = new byte[BaselineEndSize];
+            WriteMagic(packet);
+            packet[4] = MsgGoopBaselineEnd;
+            packet[5] = revision;
+            WriteUInt32(packet, 6, baselineId);
+            WriteUInt32(packet, 10, aggregateHash);
+            return packet;
+        }
+
+        public static bool ValidateBaselineEnd(byte[] data, byte expectedRevision, uint expectedBaselineId,
+            uint expectedAggregate, out GoopWireError error)
+        {
+            error = GoopWireError.None;
+            if (data == null || data.Length != BaselineEndSize) { error = GoopWireError.TooShort; return false; }
+            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
+            if (data[4] != MsgGoopBaselineEnd) { error = GoopWireError.BadType; return false; }
+            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            if (ReadUInt32(data, 6) != expectedBaselineId) { error = GoopWireError.StaleBaseline; return false; }
+            if (ReadUInt32(data, 10) != expectedAggregate) { error = GoopWireError.HashMismatch; return false; }
+            return true;
+        }
+
+        // The aggregate is order-independent by construction: chunks are folded
+        // in ascending (chunkX, chunkY, partIndex) order so a reordered arrival
+        // cannot change it.
+        public static uint AggregateChunkHash(List<GoopChunkHash> parts)
+        {
+            byte[] buffer = new byte[parts.Count * 20];
+            for (int i = 0; i < parts.Count; i++)
+            {
+                WriteInt32(buffer, i * 20, parts[i].chunkX);
+                WriteInt32(buffer, i * 20 + 4, parts[i].chunkY);
+                WriteUInt16(buffer, i * 20 + 8, parts[i].partIndex);
+                WriteUInt16(buffer, i * 20 + 10, parts[i].partCount);
+                WriteUInt32(buffer, i * 20 + 12, parts[i].revision);
+                WriteUInt32(buffer, i * 20 + 16, parts[i].payloadHash);
+            }
+            return Fnv1a(buffer, 0, buffer.Length);
+        }
+
+        // ---- byte helpers --------------------------------------------------
+
+        public static void WriteUInt16(byte[] target, int offset, ushort value)
+        {
+            target[offset] = (byte)(value & 0xFF);
+            target[offset + 1] = (byte)((value >> 8) & 0xFF);
+        }
+
+        public static ushort ReadUInt16(byte[] source, int offset)
+        {
+            return (ushort)(source[offset] | (source[offset + 1] << 8));
+        }
+
+        public static void WriteUInt32(byte[] target, int offset, uint value)
+        {
+            target[offset] = (byte)(value & 0xFF);
+            target[offset + 1] = (byte)((value >> 8) & 0xFF);
+            target[offset + 2] = (byte)((value >> 16) & 0xFF);
+            target[offset + 3] = (byte)((value >> 24) & 0xFF);
+        }
+
+        public static uint ReadUInt32(byte[] source, int offset)
+        {
+            return (uint)(source[offset] | (source[offset + 1] << 8)
+                | (source[offset + 2] << 16) | (source[offset + 3] << 24));
+        }
+
+        public static void WriteUInt64(byte[] target, int offset, ulong value)
+        {
+            WriteUInt32(target, offset, (uint)(value & 0xFFFFFFFFu));
+            WriteUInt32(target, offset + 4, (uint)(value >> 32));
+        }
+
+        public static ulong ReadUInt64(byte[] source, int offset)
+        {
+            return ReadUInt32(source, offset) | ((ulong)ReadUInt32(source, offset + 4) << 32);
+        }
+
+        public static void WriteInt32(byte[] target, int offset, int value)
+        {
+            WriteUInt32(target, offset, (uint)value);
+        }
+
+        public static int ReadInt32(byte[] source, int offset)
+        {
+            return (int)ReadUInt32(source, offset);
+        }
+
+        public static void WriteSingle(byte[] target, int offset, float value)
+        {
+            byte[] bytes = BitConverter.GetBytes(value);
+            Array.Copy(bytes, 0, target, offset, 4);
+        }
+
+        public static float ReadSingle(byte[] source, int offset)
+        {
+            return BitConverter.ToSingle(source, offset);
+        }
+    }
+
+    public struct GoopOpWire
+    {
+        public ulong opId;
+        public uint tick;
+        public uint remainingTicks;
+        public ushort definitionIndex;
+        public uint sourceCauseId;
+        public byte kind;
+        public float ax, ay, bx, by, cx;
+
+        public bool Eternal { get { return remainingTicks == GoopWire.EternalRemainingTicks; } }
+    }
+
+    public struct GoopCellRecord
+    {
+        public byte definitionIndex;
+        public byte stateFlags;
+        public byte strength;
+        public ushort remainingLife;
+        public ushort fireTimer;
+        public ushort electrifiedTime;
+        public ushort freezeTimer;
+        public int sourceId;
+        public uint frameGooped;
+    }
+
+    public struct GoopChunkWire
+    {
+        public uint baselineId;
+        public ushort partIndex, partCount;
+        public int chunkX, chunkY;
+        public uint revision;
+        public int roomId;
+        public int cellCount;
+    }
+
+    public struct GoopChunkHash
+    {
+        public int chunkX, chunkY;
+        public ushort partIndex, partCount;
+        public uint revision;
+        public uint payloadHash;
+    }
+
+    public static class GoopCellFlags
+    {
+        public const byte OnFire = 1;
+        public const byte Electrified = 2;
+        public const byte Frozen = 4;
+        public const byte Eternal = 8;
+        public const byte SelfIgnites = 16;
+        public const byte HasFireIntro = 32;
+        public const byte LifespanOverridden = 64;
+        // A chunk carries its whole 16x16 grid in raster order, so an unoccupied slot
+        // needs a marker instead of an absence: a cell with this flag is skipped by
+        // the installer and still advances the raster position.
+        public const byte EmptySlot = 128;
+        public const byte Known = OnFire | Electrified | Frozen | Eternal | SelfIgnites | HasFireIntro
+            | LifespanOverridden | EmptySlot;
+    }
+
+    public sealed class GoopDefinitionWire
+    {
+        public ushort index;
+        public uint nameHash;
+        public ulong contentHash;
+        public string name;
+        public byte[] nameBytes;
+    }
+
+    public enum GoopWireError : byte
+    {
+        None = 0,
+        TooShort,
+        BadMagic,
+        BadRevision,
+        BadType,
+        ZeroCount,
+        TooManyOps,
+        TrailingBytes,
+        ReservedNotZero,
+        BadOpKind,
+        NonFinite,
+        RadiusOutOfRange,
+        AreaOutOfRange,
+        BadRequest,
+        BadDefinitionCount,
+        BadDefinitionIndex,
+        BadDefinitionName,
+        BadCellState,
+        BadRle,
+        DecodedCapExceeded,
+        CellCountMismatch,
+        BadBaselineId,
+        BadChunkPart,
+        HashMismatch,
+        UnknownDefinition,
+        StaleBaseline,
+        ZeroRemainingTicks
+    }
+}

@@ -1,0 +1,469 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Security.Cryptography;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgCheckpoint = 0x0E;
+        private const byte CheckpointPrepare = 1, CheckpointQuiet = 2, CheckpointCapture = 3,
+            CheckpointUpload = 4, CheckpointReceipt = 5, CheckpointRelease = 6,
+            CheckpointRestore = 7, CheckpointCancel = 8;
+        private const int CheckpointHeaderSize = 104, CheckpointChunkBytes = 896;
+        // P4（方案 §10.5）：检查点在 Sockets 通道上是 `Bulk/Reliable`，单连接内丢包由 SDK 重传，
+        // 所以「整趟重发」只保留在第一趟、非 Sockets 后端、连接不健康，或距上趟完成超过
+        // `CheckpointRetryPolicy.RepeatPassIntervalSeconds`（兜住丢回执）时。这两个读数进 dump，
+        // 用来证明抑制真的发生而不是纸面规则。
+        private long checkpointSenderPasses, checkpointSenderPassSuppressed;
+
+        private sealed class CheckpointReceiver
+        {
+            public byte[] bytes, digest;
+            public bool[] chunks;
+            public int received;
+        }
+
+        private sealed class CheckpointSender
+        {
+            public byte[] bytes, digest;
+            public int cursor;
+            public float nextSend;
+            // P4（方案 §10.5）：`passes` = 已把整份数据完整交给传输层的趟数（游标折回 0 算一趟），
+            // `passCompletedAt` = 最近一趟完成的时刻，供 `CheckpointRetryPolicy` 判断该不该重复。
+            public int passes;
+            // -1f = 还没完成过任何一趟。0f 是合法时刻（`Time.unscaledTime` 从 0 起），不能被当成
+            // "没完成过"，否则在 0 时刻完成的那一趟会让 `CheckpointRetryPolicy` 的安全间隔永远不生效。
+            public float passCompletedAt = -1f;
+
+            public CheckpointSender(byte[] payload)
+            {
+                bytes = payload;
+                using (SHA256 sha = SHA256.Create()) digest = sha.ComputeHash(payload);
+            }
+        }
+
+        private sealed class HostCheckpointBarrier
+        {
+            public Guid id;
+            public FloorDescriptor floor;
+            public bool next, capturing;
+            public string custom;
+            public float started, lastSend, stableSince = -1f;
+            public readonly Dictionary<Guid, Peer> roster = new Dictionary<Guid, Peer>();
+            public readonly HashSet<Guid> quiet = new HashSet<Guid>();
+            public readonly Dictionary<Guid, CheckpointReceiver> receivers = new Dictionary<Guid, CheckpointReceiver>();
+            public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
+        }
+
+        private sealed class ClientCheckpointBarrier
+        {
+            public Guid id, host;
+            public uint epoch;
+            public int floor;
+            public byte slot;
+            public bool capture, acknowledged;
+            public float lastSeen, lastSend;
+            public CheckpointSender sender;
+        }
+
+        private HostCheckpointBarrier hostCheckpointBarrier;
+        private ClientCheckpointBarrier clientCheckpointBarrier;
+        private Guid lastClientCheckpoint;
+        private bool checkpointLoadBypass;
+
+        private bool CheckpointLocalBlocked
+        {
+            get { return recoveryRuntimeEnabled && (hostCheckpointBarrier != null || clientCheckpointBarrier != null
+                || hostContinuationPending || clientHostResumeRequired); }
+        }
+
+        private static bool IsCompleteCheckpointPacket(byte[] packet)
+        {
+            if (packet.Length < CheckpointHeaderSize || packet[7] != ProtocolRevision || packet[6] > MaxPeers
+                || packet[5] < CheckpointPrepare || packet[5] > CheckpointCancel
+                || BitConverter.ToUInt32(packet, 8) == 0 || BitConverter.ToInt32(packet, 12) < 1
+                || BitConverter.ToInt32(packet, 12) > ushort.MaxValue
+                || ReadParticipantId(packet, 16) == Guid.Empty || ReadParticipantId(packet, 32) == Guid.Empty
+                || ReadParticipantId(packet, 48) == Guid.Empty) return false;
+            int size = BitConverter.ToInt32(packet, 64), offset = BitConverter.ToInt32(packet, 68);
+            if (packet[5] != CheckpointUpload && packet[5] != CheckpointRestore)
+                return packet.Length == CheckpointHeaderSize && size == 0 && offset == 0;
+            int maximum = packet[5] == CheckpointUpload ? MaxCheckpointPlayerBytes : MaxRecoveryBytes;
+            return size > 0 && size <= maximum && offset >= 0 && offset < size && offset % CheckpointChunkBytes == 0
+                && packet.Length == CheckpointHeaderSize + Math.Min(CheckpointChunkBytes, size - offset);
+        }
+
+        private static byte[] BuildCheckpointPacket(byte kind, byte slot, uint epoch, int floor,
+            Guid id, Guid host, Guid process, CheckpointSender sender, int offset)
+        {
+            int count = sender != null ? Math.Min(CheckpointChunkBytes, sender.bytes.Length - offset) : 0;
+            byte[] packet = new byte[CheckpointHeaderSize + count];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgCheckpoint; packet[5] = kind; packet[6] = slot; packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(epoch), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(floor), 0, packet, 12, 4);
+            Array.Copy(id.ToByteArray(), 0, packet, 16, 16);
+            Array.Copy(host.ToByteArray(), 0, packet, 32, 16);
+            Array.Copy(process.ToByteArray(), 0, packet, 48, 16);
+            if (sender != null)
+            {
+                Array.Copy(BitConverter.GetBytes(sender.bytes.Length), 0, packet, 64, 4);
+                Array.Copy(BitConverter.GetBytes(offset), 0, packet, 68, 4);
+                Array.Copy(sender.digest, 0, packet, 72, 32);
+                Array.Copy(sender.bytes, offset, packet, CheckpointHeaderSize, count);
+            }
+            return packet;
+        }
+
+        private static bool ReceiveCheckpointChunk(ref CheckpointReceiver receiver, byte[] packet)
+        {
+            if (!IsCompleteCheckpointPacket(packet)
+                || (packet[5] != CheckpointUpload && packet[5] != CheckpointRestore)) return false;
+            int size = BitConverter.ToInt32(packet, 64), offset = BitConverter.ToInt32(packet, 68);
+            if (receiver == null)
+            {
+                receiver = new CheckpointReceiver {
+                    bytes = new byte[size], digest = new byte[32],
+                    chunks = new bool[(size + CheckpointChunkBytes - 1) / CheckpointChunkBytes]
+                };
+                Array.Copy(packet, 72, receiver.digest, 0, 32);
+            }
+            if (receiver.bytes.Length != size) return false;
+            for (int i = 0; i < 32; i++) if (receiver.digest[i] != packet[72 + i]) return false;
+            int index = offset / CheckpointChunkBytes;
+            if (!receiver.chunks[index])
+            {
+                Array.Copy(packet, CheckpointHeaderSize, receiver.bytes, offset, packet.Length - CheckpointHeaderSize);
+                receiver.chunks[index] = true;
+                receiver.received++;
+            }
+            else
+                for (int i = 0; i < packet.Length - CheckpointHeaderSize; i++)
+                    if (receiver.bytes[offset + i] != packet[CheckpointHeaderSize + i]) return false;
+            if (receiver.received != receiver.chunks.Length) return false;
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] digest = sha.ComputeHash(receiver.bytes);
+                for (int i = 0; i < 32; i++)
+                    if (digest[i] != receiver.digest[i])
+                    {
+                        Array.Clear(receiver.chunks, 0, receiver.chunks.Length);
+                        receiver.received = 0;
+                        return false;
+                    }
+            }
+            return true;
+        }
+
+        private void SendCheckpointChunks(CheckpointSender sender, byte kind, byte slot, uint epoch, int floor,
+            Guid id, Guid host, Guid process, PeerHandle endpoint)
+        {
+            if (Time.unscaledTime < sender.nextSend) return;
+            sender.nextSend = Time.unscaledTime + 0.1f;
+            // P4（方案 §10.5）：Sockets 后端的单连接内丢包由 SDK 重传，所以「整份已经完整交出去一趟」
+            // 之后不再按 0.1s 无脑重发整趟（接收端每个重复片都要逐字节复验）。保留重复的三种情形：
+            // 非 Sockets 后端、目标连接正处于回压/挂起、以及距上趟完成超过安全间隔（兜住丢回执）。
+            if (sender.passes > 0 && sender.cursor == 0)
+            {
+                SteamSocketsTransport sockets = activeTransport as SteamSocketsTransport;
+                double sincePass = sender.passCompletedAt < 0f
+                    ? 0.0 : (double)(Time.unscaledTime - sender.passCompletedAt);
+                bool healthy = sockets == null || !sockets.IsPeerCongested(endpoint);
+                if (!CheckpointRetryPolicy.AllowRepeatPass(sockets != null, healthy, sincePass))
+                {
+                    checkpointSenderPassSuppressed++;
+                    return;
+                }
+            }
+            int budget = Math.Min(24, (sender.bytes.Length + CheckpointChunkBytes - 1) / CheckpointChunkBytes);
+            for (int i = 0; i < budget; i++)
+            {
+                // R06（细则 §7.3）：只有真的交出去了才推进游标——`WouldBlock`/`NotConnected`/`Dropped`
+                // 都必须把这一片留在原处下轮重发，否则接收端拿到的是带洞的基线且补不上。
+                // `nextSend` 的 0.1s 节流保持不变：被拒后不在同一帧里忙重试。
+                SendResult chunkResult = TrySendTo(
+                    BuildCheckpointPacket(kind, slot, epoch, floor, id, host, process, sender, sender.cursor), endpoint);
+                if (chunkResult != SendResult.Sent && chunkResult != SendResult.BufferConsumed) break;
+                sender.cursor += CheckpointChunkBytes;
+                if (sender.cursor >= sender.bytes.Length)
+                {
+                    // P4（方案 §10.5）：整份数据都交出去了，这一趟完成——记录时刻并计数，下一次进入
+                    // 本方法时才由 `CheckpointRetryPolicy` 判断要不要立刻重来一趟。
+                    sender.cursor = 0;
+                    sender.passes++;
+                    sender.passCompletedAt = Time.unscaledTime;
+                    checkpointSenderPasses++;
+                }
+            }
+        }
+
+        private bool LocalCheckpointQuiet()
+        {
+            if (!GameManager.HasInstance) return false;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player == null || player.inventory == null || player.specRigidbody == null
+                || player.healthHaver == null || player.IsFalling || pendingLocalDrops.Count > 0
+                || pendingDrops.Count > 0 || pendingEnemyHits.Count > 0 || pendingProjectileContacts.Count > 0) return false;
+            foreach (NetPickup pickup in netPickupsById.Values)
+                if (pickup.pendingClaim || pickup.pendingShare) return false;
+            if (IsClient)
+                foreach (int id in pickupOutcomes.Keys)
+                    if (!completedPickupGrants.Contains(id)) return false;
+            return true;
+        }
+
+        private bool HostCheckpointQuiet(HostCheckpointBarrier barrier)
+        {
+            if (!LocalCheckpointQuiet() || barrier.quiet.Count != barrier.roster.Count) return false;
+            foreach (PickupOutcome outcome in pickupOutcomes.Values)
+                foreach (Guid identity in barrier.roster.Keys)
+                    if (!outcome.acknowledged.Contains(identity)) return false;
+            return true;
+        }
+
+        private bool TryBeginHostCheckpoint(FloorDescriptor floor, bool next, string custom)
+        {
+            if (!recoveryRuntimeEnabled || checkpointLoadBypass || floor == null || floor.restart
+                || hostContinuationPending) return false;
+            // P5-18（E1b）：Past 目的地不发检查点屏障。理由：Past 关卡自己把装备/枪全部剥掉
+            // （`decompiled/Dungeonator/Dungeon.cs:1594-1649` 的 `StripPlayerOnArrival` /
+            // `ForceRegenerationOfCharacters`），抓拍"站在 Forge 那一刻"的库存没有续局意义；屏障还要让
+            // 全队多等一个往返，并会把"在 Past 里断线"塞进 P5-29 的续局领地。只加这一处早退，
+            // 不动下面的 participants 逻辑。
+            if (IsPastScene(custom)) return false;
+            if (hostCheckpointBarrier != null) return true;
+            HostCheckpointBarrier barrier = new HostCheckpointBarrier {
+                id = Guid.NewGuid(), floor = floor, next = next, custom = custom, started = Time.unscaledTime
+            };
+            foreach (Peer peer in participants.Values)
+            {
+                Peer live;
+                if (peer.participantId == Guid.Empty || peer.processIdentity == Guid.Empty || peer.handle.IsValid == false
+                    || !peers.TryGetValue(peer.handle, out live) || live != peer || peer.lastRx >= PeerTimeout
+                    || peer.recoveryRequired || peer.hostResumeRequired)
+                {
+                    SetHostCheckpointError("Checkpoint skipped: a previous participant is offline or recovering.");
+                    return false;
+                }
+                barrier.roster.Add(peer.participantId, peer);
+            }
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && !barrier.roster.ContainsKey(peer.participantId))
+                {
+                    SetHostCheckpointError("Checkpoint skipped: participant identity is not ready.");
+                    return false;
+                }
+            hostCheckpointBarrier = barrier;
+            rescueChannels.Clear();
+            ProtectForRecovery();
+            LogBoth("Checkpoint barrier started: destination=" + floor.scene + " players=" + (barrier.roster.Count + 1));
+            return true;
+        }
+
+        private void HandleCheckpointPacket(byte[] packet, PeerHandle source)
+        {
+            if (!recoveryRuntimeEnabled || !IsCompleteCheckpointPacket(packet)) return;
+            byte kind = packet[5];
+            uint epoch = BitConverter.ToUInt32(packet, 8);
+            int floor = BitConverter.ToInt32(packet, 12);
+            Guid id = ReadParticipantId(packet, 16), host = ReadParticipantId(packet, 32);
+            Guid process = ReadParticipantId(packet, 48);
+            if (IsClient)
+            {
+                if (!manualPeer.Equals(source) || process != connectionProcessId || packet[6] != mySlot
+                    || mySlot == 0 || ParticipantForSlot(0) != host) return;
+                if (kind == CheckpointRestore)
+                {
+                    HandleHostRestoreChunk(packet);
+                    return;
+                }
+                if (kind == CheckpointPrepare)
+                {
+                    if (id == lastClientCheckpoint || clientHostResumeRequired || clientRecoveryRequired
+                        || (sessionStarted ? epoch != sessionEpoch || floor != myFloor + 1 : floor != 1)) return;
+                    if (clientCheckpointBarrier == null)
+                    {
+                        clientCheckpointBarrier = new ClientCheckpointBarrier {
+                            id = id, host = host, epoch = epoch, floor = floor, slot = mySlot, lastSeen = Time.unscaledTime
+                        };
+                        localRescueTarget = -1;
+                        ProtectForRecovery();
+                    }
+                }
+                ClientCheckpointBarrier barrier = clientCheckpointBarrier;
+                if (barrier == null || barrier.id != id || barrier.epoch != epoch || barrier.floor != floor) return;
+                barrier.lastSeen = Time.unscaledTime;
+                if (kind == CheckpointCapture) barrier.capture = true;
+                if (kind == CheckpointReceipt) barrier.acknowledged = true;
+                if (kind == CheckpointRelease || kind == CheckpointCancel) ReleaseClientCheckpoint();
+                return;
+            }
+            Peer peer, expected;
+            HostCheckpointBarrier pending = hostCheckpointBarrier;
+            if (!hosting || pending == null || epoch != sessionEpoch || floor != pending.floor.generation
+                || id != pending.id || host != participantId || !peers.TryGetValue(source, out peer)
+                || !pending.roster.TryGetValue(peer.participantId, out expected) || expected != peer
+                || peer.processIdentity != process || peer.assignedSlot != packet[6]) return;
+            peer.lastRx = 0f;
+            if (kind == CheckpointQuiet)
+            {
+                pending.quiet.Add(peer.participantId);
+                return;
+            }
+            if (kind != CheckpointUpload || !pending.capturing) return;
+            CheckpointReceiver receiver;
+            pending.receivers.TryGetValue(peer.participantId, out receiver);
+            bool complete = ReceiveCheckpointChunk(ref receiver, packet);
+            pending.receivers[peer.participantId] = receiver;
+            if (!complete) return;
+            if (!pending.players.ContainsKey(peer.assignedSlot))
+            {
+                CheckpointPlayer player = DecodeCheckpointPlayer(receiver.bytes);
+                if (!NpcCheckpointMatches(player, peer.participantId, (byte)peer.assignedSlot, epoch, floor)) return;
+                pending.players.Add(player.slot, player);
+                AcceptPlayerVitals(player.slot, player.vitals);
+            }
+            SendTo(BuildCheckpointPacket(CheckpointReceipt, (byte)peer.assignedSlot, epoch, floor, id,
+                participantId, process, null, 0), source);
+        }
+
+        private void ReleaseClientCheckpoint()
+        {
+            if (clientCheckpointBarrier != null) lastClientCheckpoint = clientCheckpointBarrier.id;
+            clientCheckpointBarrier = null;
+            if (!ClientRecoveryBlocked && !CheckpointLocalBlocked) ReleaseRecoveryProtection();
+        }
+
+        private void TickCheckpointBarrier()
+        {
+            ClientCheckpointBarrier client = clientCheckpointBarrier;
+            if (client != null)
+            {
+                if (!IsClient || Time.unscaledTime - client.lastSeen > 25f
+                    || (sessionStarted && sessionEpoch == client.epoch && myFloor >= client.floor))
+                {
+                    ReleaseClientCheckpoint();
+                    return;
+                }
+                ProtectForRecovery();
+                if (client.capture && client.sender == null && LocalCheckpointQuiet())
+                {
+                    try
+                    {
+                        CheckpointPlayer player = CaptureCheckpointPlayer(client.floor == 1);
+                        ValidateNpcCheckpoint(player, client.epoch, client.floor);
+                        client.sender = new CheckpointSender(EncodeCheckpointPlayer(player));
+                    }
+                    catch (Exception error) { SetRecoveryError("Cannot snapshot player: " + error.Message); }
+                }
+                if (client.sender != null && !client.acknowledged)
+                    SendCheckpointChunks(client.sender, CheckpointUpload, client.slot, client.epoch, client.floor,
+                        client.id, client.host, connectionProcessId, manualPeer);
+                if (Time.unscaledTime - client.lastSend >= 0.25f && LocalCheckpointQuiet())
+                {
+                    client.lastSend = Time.unscaledTime;
+                    SendTo(BuildCheckpointPacket(CheckpointQuiet, client.slot, client.epoch, client.floor,
+                        client.id, client.host, connectionProcessId, null, 0), manualPeer);
+                }
+            }
+            HostCheckpointBarrier host = hostCheckpointBarrier;
+            if (host == null) return;
+            if (!hosting || IsClient || !sessionStarted || host.floor.epoch != sessionEpoch)
+            {
+                CancelCheckpointTransactions();
+                return;
+            }
+            ProtectForRecovery();
+            bool connected = true;
+            foreach (Peer peer in host.roster.Values)
+            {
+                Peer live;
+                connected &= peer.handle.IsValid && peers.TryGetValue(peer.handle, out live) && live == peer
+                    && peer.lastRx < PeerTimeout && !peer.recoveryRequired;
+            }
+            if (!connected || Time.unscaledTime - host.started > 20f)
+            {
+                SetHostCheckpointError("Checkpoint skipped: snapshot barrier timed out; the previous checkpoint is intact.");
+                CompleteCheckpointBarrier(false);
+                return;
+            }
+            if (!host.capturing)
+            {
+                if (!HostCheckpointQuiet(host)) host.stableSince = -1f;
+                else if (host.stableSince < 0f) host.stableSince = Time.unscaledTime;
+                else if (Time.unscaledTime - host.stableSince >= 0.35f)
+                {
+                    try
+                    {
+                        CheckpointPlayer player = CaptureCheckpointPlayer(host.floor.generation == 1);
+                        host.players.Add(0, player);
+                        AcceptPlayerVitals(0, player.vitals);
+                        host.capturing = true;
+                    }
+                    catch (Exception error)
+                    {
+                        SetHostCheckpointError("Cannot snapshot host: " + error.Message);
+                        CompleteCheckpointBarrier(false);
+                        return;
+                    }
+                }
+            }
+            if (host.capturing && host.players.Count == host.roster.Count + 1)
+            {
+                CompleteCheckpointBarrier(true);
+                return;
+            }
+            if (Time.unscaledTime - host.lastSend < 0.25f) return;
+            host.lastSend = Time.unscaledTime;
+            foreach (Peer peer in host.roster.Values)
+                SendTo(BuildCheckpointPacket(host.capturing ? CheckpointCapture : CheckpointPrepare,
+                    (byte)peer.assignedSlot, sessionEpoch, host.floor.generation, host.id, participantId,
+                    peer.processIdentity, null, 0), peer.handle);
+        }
+
+        private void CancelCheckpointTransactions()
+        {
+            HostCheckpointBarrier barrier = hostCheckpointBarrier;
+            if (barrier != null)
+                foreach (Peer peer in barrier.roster.Values)
+                    SendTo(BuildCheckpointPacket(CheckpointCancel, (byte)peer.assignedSlot, barrier.floor.epoch,
+                        barrier.floor.generation, barrier.id, participantId, peer.processIdentity, null, 0), peer.handle);
+            hostCheckpointBarrier = null;
+            pendingHostCheckpoint = null;
+            ReleaseClientCheckpoint();
+        }
+
+        private void CompleteCheckpointBarrier(bool captured)
+        {
+            HostCheckpointBarrier barrier = hostCheckpointBarrier;
+            if (barrier == null) return;
+            if (captured)
+            {
+                try { pendingHostCheckpoint = AssembleHostCheckpoint(barrier); }
+                catch (Exception error)
+                {
+                    captured = false;
+                    SetHostCheckpointError("Cannot assemble checkpoint: " + error.Message);
+                }
+            }
+            foreach (Peer peer in barrier.roster.Values)
+                SendTo(BuildCheckpointPacket(captured ? CheckpointRelease : CheckpointCancel,
+                    (byte)peer.assignedSlot, sessionEpoch, barrier.floor.generation, barrier.id,
+                    participantId, peer.processIdentity, null, 0), peer.handle);
+            hostCheckpointBarrier = null;
+            if (!CheckpointLocalBlocked) ReleaseRecoveryProtection();
+            checkpointLoadBypass = true;
+            try
+            {
+                if (barrier.floor.bossRushMode != 0) InvokeNativeFloorDestination(barrier.floor);
+                else if (barrier.next) GameManager.Instance.LoadNextLevel();
+                else GameManager.Instance.LoadCustomLevel(barrier.custom);
+            }
+            catch (Exception error) { SetHostCheckpointError("Native checkpoint transition failed: " + error.Message); }
+            finally { checkpointLoadBypass = false; }
+        }
+    }
+}

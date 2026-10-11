@@ -1,0 +1,155 @@
+using System;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // 计划 14.4 的最后一项：ConsumablesHud hook **只在有效的联机会话里**生效。
+        //
+        // 原生只会在前厅**隐藏**左上角的硬币计数：`GameUIRoot.UpdatePlayerConsumables` 的前厅分支在
+        // 元货币为 0 时把标签和图标藏起来，此后没有任何路径再把它们显出来——于是"存档里没有前厅余额"
+        // 的账号会在整局游戏里看不到钱。本 mod 里每个人有自己的钱包，这一条就直接表现为"客户端看不见
+        // 自己的金币"。
+        //
+        // 这一版的规矩（都是上一版缺的）：
+        //   * 只在**有效联机会话**（前厅之外 + `sessionStarted`）里改可见性；单机、前厅、加载中一概不碰；
+        //   * 进会话前先**记住**原生当时的可见性，退出/不在会话时原样还原，
+        //     不把"进过联机"这件事留在用户的单机界面上；
+        //   * 每一帧只做必要的事：可见性已经对就不再写（`consumablesHudWrites` 只记真正的写），
+        //     不做"每帧覆盖所有 UI"；
+        //   * 只动硬币标签与它的图标；键/特殊钥匙/Blank 面板一概不碰（那是原生布局，我们要的是
+        //     "被藏起来的东西重新看得见"，不是重排 HUD）。
+        private bool consumablesHudCached;
+        private bool consumablesHudCoinLabelVisible = true;
+        private bool consumablesHudCoinSpriteVisible = true;
+        private long consumablesHudWrites;
+        private long consumablesHudRestores;
+        // `acted` = 会话内**真的检查/必要时写**的帧；`idle` = 不在会话里（前厅/单机/未开局）的帧。
+        // 两个计数分开，测试才能说清"前厅那一档一帧都没动过 UI"，而不是把"看过"也算成"动过"。
+        private long consumablesHudActedFrames;
+        private long consumablesHudIdleFrames;
+        private float consumablesHudFoyerSince = -1f;
+        private string consumablesHudLastState = "";
+
+        private void InstallConsumablesHudHooks(Harmony harmony)
+        {
+            MethodInfo update = AccessTools.Method(typeof(GameUIRoot), "UpdatePlayerConsumables");
+            if (update != null)
+                harmony.Patch(update, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ConsumablesHudPostfix")));
+            LogBoth("Coin counter visibility hook applied (per-player wallet display).");
+        }
+
+        // 联机会话里才切：前厅是原生自己的元货币显示，单机根本不是我们的场景。
+        // 判据只看**游戏自己的状态**，不看 `sessionStarted`：那一面旗在"协调重开到前厅"之后
+        // 由别的路径负责清（实测 `20260918-102734-724`：`IsFoyer` 已经是真、玩家也确实回到了
+        // 前厅，插件那一面旗还是开的，于是前厅里照样"在场"）。作用域这件事不该依赖别人的旗。
+        private bool ConsumablesHudShouldShow()
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.Dungeon == null || gm.IsLoadingLevel) return false;
+            if (gm.IsFoyer || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER)
+                return false;
+            PlayerController player = gm.PrimaryPlayer;
+            if (player == null || player.healthHaver == null) return false;
+            return true;
+        }
+
+        // 进入"非联机画面"（前厅/单机菜单）那一刻复位：下一次进地牢重新采样原生可见性。
+        private void TickConsumablesHudScope()
+        {
+            GameManager gm = GameManager.Instance;
+            bool inRun = ConsumablesHudShouldShow();
+            if (inRun) { consumablesHudFoyerSince = -1f; return; }
+            if (gm == null || (!gm.IsFoyer && gm.CurrentLevelOverrideState
+                != GameManager.LevelOverrideState.FOYER)) return;
+            if (consumablesHudFoyerSince < 0f) consumablesHudFoyerSince = Time.unscaledTime;
+            if (Time.unscaledTime - consumablesHudFoyerSince < 0.5f) return;
+            if (consumablesHudCached) ResetConsumablesHudSession();
+        }
+
+        public static void ConsumablesHudPostfix(GameUIRoot __instance, PlayerConsumables playerConsumables)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            // 原生这个方法是**事件驱动**的：`PlayerController` 只在拾取、换钥匙、进出前厅这些时刻
+            // 调它，跑图途中根本不调（实测 `20260918-101201-366`：会话里 `active=0 writes=0`，
+            // 只有退出时那几次还原）。所以作用域这一件事必须由插件自己的每帧钩子驱动；这个 postfix
+            // 只负责"原生真的调过、顺手保持作用域"的那一半。
+            plugin.TickConsumablesHud(__instance);
+        }
+
+        // 每帧（`EtgMultiplayerPlugin.Update` 里调用）：会话内在场就把被原生藏起来的硬币计数显出来，
+        // 会话外/前厅/单机一律还原。每帧只做**必要**的写。
+        private void TickConsumablesHud(GameUIRoot ui)
+        {
+            if (ui == null) return;
+            dfLabel label = ui.p_playerCoinLabel;
+            if (label == null) return;
+            dfSprite sprite = null;
+            try
+            {
+                if (label.Parent != null) sprite = label.Parent.GetComponentInChildren<dfSprite>();
+            }
+            catch (Exception) { }
+            // 进会话之前先记住原生当时的样子（一次就够，之后每帧都用它做还原基准）。
+            if (!consumablesHudCached)
+            {
+                consumablesHudCoinLabelVisible = label.IsVisible;
+                consumablesHudCoinSpriteVisible = sprite == null || sprite.IsVisible;
+                consumablesHudCached = true;
+            }
+            if (ConsumablesHudShouldShow())
+            {
+                // 诊断：作用域一旦判错，第一件要看清的就是"判的时候游戏在哪"——`IsFoyer` 与覆盖态
+                // 分别是什么。只在状态**变化**时打一行，不是每帧。
+                string state = (GameManager.Instance == null ? "no-gm"
+                    : GameManager.Instance.IsFoyer ? "foyer"
+                    : GameManager.Instance.CurrentLevelOverrideState.ToString());
+                if (state != consumablesHudLastState)
+                {
+                    consumablesHudLastState = state;
+                    LogBoth("Consumables HUD scope -> " + state + " (sessionStarted=" + sessionStarted
+                        + " epoch=" + sessionEpoch + " floor=" + myFloor + ")");
+                }
+                consumablesHudActedFrames++;
+                if (!label.IsVisible)
+                {
+                    label.IsVisible = true;
+                    consumablesHudWrites++;
+                }
+                if (sprite != null && !sprite.IsVisible)
+                {
+                    sprite.IsVisible = true;
+                    consumablesHudWrites++;
+                }
+                return;
+            }
+            // 不在会话里：把**我们改过的**东西还回原生状态（用户单机界面上不该留下联机的痕迹）。
+            consumablesHudIdleFrames++;
+            if (consumablesHudCached && label.IsVisible != consumablesHudCoinLabelVisible)
+            {
+                label.IsVisible = consumablesHudCoinLabelVisible;
+                consumablesHudRestores++;
+            }
+            if (consumablesHudCached && sprite != null
+                && sprite.IsVisible != consumablesHudCoinSpriteVisible)
+            {
+                sprite.IsVisible = consumablesHudCoinSpriteVisible;
+                consumablesHudRestores++;
+            }
+        }
+
+        // 会话结束/换局时复位：下一次进联机重新采样原生状态。
+        private void ResetConsumablesHudSession()
+        {
+            consumablesHudCached = false;
+            consumablesHudActedFrames = 0;
+            consumablesHudIdleFrames = 0;
+        }
+    }
+}

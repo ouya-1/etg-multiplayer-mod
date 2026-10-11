@@ -1,0 +1,318 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class ReplicaBodyPart
+        {
+            public tk2dSprite sprite;
+            public SpeculativeRigidbody body;
+            public byte prefab;
+            public bool posePrimed;
+            public Vector2 offset;
+            public float angle;
+        }
+
+        private sealed class ReplicaBodyFrame
+        {
+            public byte[] packet;
+            public uint sequence;
+            public float receivedAt;
+            public AIActor actor;
+            public bool resetPose;
+            public float renderedAt = -1f;
+            public Vector3 renderedHead;
+            public readonly List<ReplicaBodyPart> parts = new List<ReplicaBodyPart>();
+        }
+
+        private readonly Dictionary<int, ReplicaBodyFrame> replicaBodyFrames = new Dictionary<int, ReplicaBodyFrame>();
+        private uint bossPartsSequence;
+        private float bossPartsSendTimer;
+
+        private bool ScheduleReplicaBodyParts(AIActor actor)
+        {
+            // Never run Start/Grow/AI on the client. Body hitboxes share the
+            // head's health, so existing damage authority handles their hits.
+            return actor != null && actor.GetComponent<BashelliskHeadController>() != null;
+        }
+
+        private static SpeculativeRigidbody CreateReplicaBodyHitbox(GameObject template,
+            tk2dSprite sprite, AIActor actor)
+        {
+            SpeculativeRigidbody source = template.GetComponent<SpeculativeRigidbody>();
+            if (source == null || source.PixelColliders == null) return null;
+            List<PixelCollider> colliders = new List<PixelCollider>();
+            foreach (PixelCollider original in source.PixelColliders)
+            {
+                if (original.CollisionLayer != CollisionLayer.EnemyHitBox) continue;
+                colliders.Add(new PixelCollider {
+                    Enabled = original.Enabled,
+                    CollisionLayer = original.CollisionLayer,
+                    IsTrigger = original.IsTrigger,
+                    ColliderGenerationMode = original.ColliderGenerationMode,
+                    BagleUseFirstFrameOnly = original.BagleUseFirstFrameOnly,
+                    SpecifyBagelFrame = original.SpecifyBagelFrame,
+                    BagelColliderNumber = original.BagelColliderNumber,
+                    ManualOffsetX = original.ManualOffsetX, ManualOffsetY = original.ManualOffsetY,
+                    ManualWidth = original.ManualWidth, ManualHeight = original.ManualHeight,
+                    ManualDiameter = original.ManualDiameter,
+                    ManualLeftX = original.ManualLeftX, ManualLeftY = original.ManualLeftY,
+                    ManualRightX = original.ManualRightX, ManualRightY = original.ManualRightY,
+                    Sprite = sprite
+                });
+            }
+            if (colliders.Count == 0) return null;
+            SpeculativeRigidbody body = sprite.gameObject.AddComponent<SpeculativeRigidbody>();
+            body.PixelColliders = colliders;
+            body.TK2DSprite = sprite;
+            body.healthHaver = actor.healthHaver;
+            body.aiActor = actor;
+            body.gameActor = actor;
+            body.CollideWithTileMap = false;
+            body.CollideWithOthers = false;
+            body.CanPush = body.CanBePushed = body.CanCarry = body.CanBeCarried = false;
+            body.UpdateCollidersOnRotation = source.UpdateCollidersOnRotation;
+            body.UpdateCollidersOnScale = source.UpdateCollidersOnScale;
+            return body;
+        }
+
+        private static int BodyPrefabIndex(BashelliskHeadController head, BashelliskSegment segment)
+        {
+            for (int i = 0; i < head.segmentPrefabs.Count; i++)
+                if (segment.name == head.segmentPrefabs[i].name
+                    || segment.name == head.segmentPrefabs[i].name + "(Clone)") return i;
+            for (int i = 0; i < head.segmentPrefabs.Count; i++)
+            {
+                tk2dBaseSprite source = head.segmentPrefabs[i].GetComponent<tk2dBaseSprite>();
+                if (source != null && segment.sprite != null && source.Collection == segment.sprite.Collection) return i;
+            }
+            return -1;
+        }
+
+        private void BroadcastBossParts()
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                AIActor actor = pair.Value.actor;
+                if (actor == null) continue;
+                BashelliskHeadController head = actor.GetComponent<BashelliskHeadController>();
+                if (head == null) continue;
+                List<BashelliskSegment> parts = new List<BashelliskSegment>();
+                foreach (BashelliskSegment segment in head.Body)
+                    if (segment != null && segment != head && segment.sprite != null) parts.Add(segment);
+                if (parts.Count > BossPartsWire.MaxParts) continue;
+                byte[] packet = new byte[BossPartsWire.HeaderSize + parts.Count * BossPartsWire.RecordSize];
+                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                packet[4] = BossPartsWire.MsgBossParts;
+                packet[6] = (byte)parts.Count;
+                packet[7] = ProtocolRevision;
+                if (++bossPartsSequence == 0) bossPartsSequence++;
+                Array.Copy(BitConverter.GetBytes(bossPartsSequence), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes((ushort)pair.Key), 0, packet, 12, 2);
+                bool valid = true;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    BashelliskSegment segment = parts[i];
+                    tk2dBaseSprite sprite = segment.sprite;
+                    int prefab = BodyPrefabIndex(head, segment);
+                    if (prefab < 0 || prefab > 255) { valid = false; break; }
+                    int at = BossPartsWire.HeaderSize + i * BossPartsWire.RecordSize;
+                    packet[at] = (byte)prefab;
+                    packet[at + 1] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
+                        | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
+                    Array.Copy(BitConverter.GetBytes((ushort)sprite.spriteId), 0, packet, at + 2, 2);
+                    Vector2 offset = sprite.transform.position - actor.transform.position;
+                    Vector3 scale = sprite.transform.lossyScale;
+                    float[] values = { offset.x, offset.y, sprite.transform.eulerAngles.z,
+                        scale.x, scale.y, sprite.HeightOffGround };
+                    for (int n = 0; n < values.Length; n++)
+                        Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 4 + n * 4, 4);
+                    Color32 color = sprite.color;
+                    packet[at + 28] = color.r; packet[at + 29] = color.g;
+                    packet[at + 30] = color.b; packet[at + 31] = color.a;
+                }
+                if (valid) BroadcastWorldPacket(packet);
+            }
+        }
+
+        private void HandleBossParts(byte[] packet)
+        {
+            if (!IsClient || !BossPartsWire.Valid(packet, ProtocolRevision)) return;
+            int id = BitConverter.ToUInt16(packet, 12);
+            if (IsEnemyTombstoned(id)) return;
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            ReplicaBodyFrame frame;
+            if (!replicaBodyFrames.TryGetValue(id, out frame))
+            {
+                if (replicaBodyFrames.Count >= 32) return;
+                replicaBodyFrames[id] = frame = new ReplicaBodyFrame();
+            }
+            if (frame.sequence != 0 && unchecked((int)(sequence - frame.sequence)) <= 0) return;
+            if (frame.packet == null || frame.packet[6] != packet[6]
+                || Time.unscaledTime - frame.receivedAt > 0.25f) frame.resetPose = true;
+            frame.sequence = sequence;
+            frame.packet = packet;
+            frame.receivedAt = Time.unscaledTime;
+        }
+
+        private void TickReplicaBodyParts()
+        {
+            if (!IsClient) return;
+            List<int> expired = null;
+            foreach (KeyValuePair<int, ReplicaBodyFrame> pair in replicaBodyFrames)
+            {
+                ReplicaBodyFrame frame = pair.Value;
+                EnemyState state;
+                if (IsEnemyTombstoned(pair.Key) || !enemyStates.TryGetValue(pair.Key, out state) || state.actor == null)
+                {
+                    // A body packet may precede its head definition, but it must
+                    // not leave detached sprites or occupy pending slots forever.
+                    foreach (ReplicaBodyPart part in frame.parts) DestroyBodySprite(part);
+                    frame.parts.Clear();
+                    if (IsEnemyTombstoned(pair.Key) || Time.unscaledTime - frame.receivedAt > 10f)
+                    {
+                        if (expired == null) expired = new List<int>();
+                        expired.Add(pair.Key);
+                    }
+                    continue;
+                }
+                AIActor actor = state.actor;
+                if (!object.ReferenceEquals(frame.actor, null) && !object.ReferenceEquals(frame.actor, actor))
+                {
+                    foreach (ReplicaBodyPart old in frame.parts) DestroyBodySprite(old);
+                    if (expired == null) expired = new List<int>();
+                    expired.Add(pair.Key);
+                    continue;
+                }
+                frame.actor = actor;
+                BashelliskHeadController head = actor.GetComponent<BashelliskHeadController>();
+                if (head == null) continue;
+                byte[] packet = frame.packet;
+                float now = Time.unscaledTime;
+                float elapsed = frame.renderedAt < 0f ? 0f : Mathf.Max(0f, now - frame.renderedAt);
+                bool resetPose = frame.resetPose || frame.renderedAt < 0f || elapsed > 0.25f
+                    || (actor.transform.position - frame.renderedHead).sqrMagnitude > 64f;
+                float blend = 1f - Mathf.Exp(-16f * elapsed);
+                while (frame.parts.Count > packet[6])
+                {
+                    int last = frame.parts.Count - 1;
+                    DestroyBodySprite(frame.parts[last]);
+                    frame.parts.RemoveAt(last);
+                }
+                for (int i = 0; i < packet[6]; i++)
+                {
+                    int at = BossPartsWire.HeaderSize + i * BossPartsWire.RecordSize;
+                    byte prefab = packet[at];
+                    if (prefab >= head.segmentPrefabs.Count) continue;
+                    while (frame.parts.Count <= i) frame.parts.Add(new ReplicaBodyPart());
+                    ReplicaBodyPart part = frame.parts[i];
+                    bool created = part.sprite == null || part.prefab != prefab;
+                    if (created)
+                    {
+                        DestroyBodySprite(part);
+                        tk2dBaseSprite source = head.segmentPrefabs[prefab].GetComponent<tk2dBaseSprite>();
+                        if (source == null) continue;
+                        part.sprite = CreateRocketSprite(source, "EtgmBossPart_" + pair.Key + "_" + i);
+                        part.body = CreateReplicaBodyHitbox(head.segmentPrefabs[prefab].gameObject, part.sprite, actor);
+                        part.prefab = prefab;
+                    }
+                    tk2dSprite sprite = part.sprite;
+                    int spriteId = BitConverter.ToUInt16(packet, at + 2);
+                    if (spriteId < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(spriteId);
+                    ApplyReplicaBodyPose(part, actor.transform.position, packet, at, blend, resetPose);
+                    sprite.FlipX = (packet[at + 1] & 2) != 0;
+                    sprite.FlipY = (packet[at + 1] & 4) != 0;
+                    sprite.IsPerpendicular = (packet[at + 1] & 8) != 0;
+                    sprite.color = new Color32(packet[at + 28], packet[at + 29], packet[at + 30], packet[at + 31]);
+                    sprite.renderer.enabled = (packet[at + 1] & 1) != 0 && actor.gameObject.activeInHierarchy;
+                    sprite.UpdateZDepth();
+                    if (part.body != null)
+                    {
+                        part.body.CollideWithOthers = state.hittable && sprite.renderer.enabled
+                            && actor.healthHaver != null && !actor.healthHaver.IsDead;
+                        part.body.Velocity = Vector2.zero;
+                        part.body.Reinitialize();
+                    }
+                }
+                frame.resetPose = false;
+                frame.renderedAt = now;
+                frame.renderedHead = actor.transform.position;
+            }
+            if (expired != null)
+                foreach (int id in expired) replicaBodyFrames.Remove(id);
+        }
+
+        private static void ApplyReplicaBodyPose(ReplicaBodyPart part, Vector3 headPosition,
+            byte[] packet, int at, float blend, bool reset)
+        {
+            Vector2 offset = new Vector2(BitConverter.ToSingle(packet, at + 4), BitConverter.ToSingle(packet, at + 8));
+            float angle = BitConverter.ToSingle(packet, at + 12);
+            Vector3 scale = new Vector3(BitConverter.ToSingle(packet, at + 16),
+                BitConverter.ToSingle(packet, at + 20), 1f);
+            float height = BitConverter.ToSingle(packet, at + 24);
+            if (!part.posePrimed || reset || (part.offset - offset).sqrMagnitude > 64f)
+            {
+                part.offset = offset;
+                part.angle = angle;
+                part.posePrimed = true;
+            }
+            else
+            {
+                // Filter only the head-relative pose. Filtering world position
+                // would apply the head's presentation lag a second time.
+                part.offset = Vector2.Lerp(part.offset, offset, blend);
+                part.angle = Mathf.LerpAngle(part.angle, angle, blend);
+            }
+            part.sprite.transform.position = headPosition + (Vector3)part.offset;
+            part.sprite.transform.rotation = Quaternion.Euler(0f, 0f, part.angle);
+            part.sprite.transform.localScale = scale;
+            part.sprite.HeightOffGround = height;
+        }
+
+        private static void DestroyBodySprite(ReplicaBodyPart part)
+        {
+            if (part.body != null)
+            {
+                part.body.CollideWithOthers = false;
+                part.body.enabled = false;
+                if (PhysicsEngine.HasInstance) PhysicsEngine.Instance.Deregister(part.body);
+            }
+            if (part.sprite != null) UnityEngine.Object.Destroy(part.sprite.gameObject);
+            part.body = null;
+            part.sprite = null;
+            part.posePrimed = false;
+        }
+
+        private void DropReplicaBodyPartsFor(AIActor actor)
+        {
+            if (actor == null) return;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                if (pair.Value.actor == actor)
+                {
+                    DropReplicaBodyParts(pair.Key);
+                    break;
+                }
+        }
+
+        private void DropReplicaBodyParts(int id)
+        {
+            ReplicaBodyFrame frame;
+            if (replicaBodyFrames.TryGetValue(id, out frame))
+                foreach (ReplicaBodyPart part in frame.parts) DestroyBodySprite(part);
+            replicaBodyFrames.Remove(id);
+        }
+
+        private void DropAllReplicaBodyParts()
+        {
+            foreach (ReplicaBodyFrame frame in replicaBodyFrames.Values)
+                foreach (ReplicaBodyPart part in frame.parts) DestroyBodySprite(part);
+            replicaBodyFrames.Clear();
+            bossPartsSequence = 0;
+            bossPartsSendTimer = 0f;
+        }
+    }
+}

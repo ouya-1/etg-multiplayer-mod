@@ -1,0 +1,394 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+namespace EtgMultiplayer
+{
+    public static class BashelliskDeathWire
+    {
+        public const byte Message = 0xB9;
+        public const int HeaderSize = 20, RecordSize = 80, PerPacket = 14, MaxParts = 255;
+        public const byte End = 1;
+        public const byte KindSprite = 0, KindParticle = 1, KindClippedSprite = 2;
+        // KindParticle reuses the Collection field as a resource key. Authored
+        // particle effects are keyed under this prefix so their key space can never
+        // collide with a tk2d collection name.
+        public const string ParticleKeyPrefix = "particle/";
+        public const int MaterialSize = 160, MaterialValues = 34;
+        public const byte MaterialFormat = 1;
+        public const int MaterialRecordSize = RecordSize + MaterialSize;
+        public const int MaterialPerPacket = (WireProtocol.MaxInnerPayload - HeaderSize) / MaterialRecordSize;
+        public sealed class MaterialState
+        {
+            public ushort MaterialId, Keywords;
+            public byte Kind, Layer;
+            public bool IgnoreTilt;
+            public int SortingLayer, SortingOrder, Queue;
+            // Main/palette scale+offset, atlas vector, ten scalars, three RGBA colors.
+            public readonly float[] Values = new float[MaterialValues];
+        }
+
+        private static bool MaterialHeader(byte kind, byte layer, int order, int queue, ushort keywords)
+        {
+            if (kind > 2 || layer > 31 || order < short.MinValue || order > short.MaxValue
+                || queue < -1 || queue > 5000 || (keywords & ~1023) != 0) return false;
+            int allowed = kind == 0 ? 255 : kind == 1 ? 768 : 0;
+            if ((keywords & ~allowed) != 0) return false;
+            for (int i = 0; i < 10; i += 2)
+                if ((keywords & (3 << i)) == (3 << i)) return false;
+            return true;
+        }
+
+        private static bool MaterialValue(byte kind, int index, float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return false;
+            bool unused = (index >= 4 && index < 8 && kind != 0)
+                || (index >= 8 && index < 12 && kind != 1)
+                || (index >= 12 && index < 22 && index - 12 >= (kind == 0 ? 10 : kind == 1 ? 4 : 2))
+                || (index >= 26 && kind != 0);
+            return !unused || value == 0f;
+        }
+
+        public static bool ValidMaterial(MaterialState state)
+        {
+            if (state == null || !MaterialHeader(state.Kind, state.Layer, state.SortingOrder,
+                state.Queue, state.Keywords)) return false;
+            for (int i = 0; i < MaterialValues; i++)
+                if (!MaterialValue(state.Kind, i, state.Values[i])) return false;
+            return true;
+        }
+
+        private static bool MaterialRange(byte[] data, int offset)
+        { return data != null && offset >= 0 && offset <= data.Length - MaterialSize; }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct MaterialBits { [FieldOffset(0)] public uint U; [FieldOffset(0)] public float F; }
+        private static void Material16(byte[] data, int at, ushort value)
+        { data[at] = (byte)value; data[at + 1] = (byte)(value >> 8); }
+        private static ushort Material16(byte[] data, int at)
+        { return (ushort)(data[at] | data[at + 1] << 8); }
+        private static void Material32(byte[] data, int at, uint value)
+        {
+            data[at] = (byte)value; data[at + 1] = (byte)(value >> 8);
+            data[at + 2] = (byte)(value >> 16); data[at + 3] = (byte)(value >> 24);
+        }
+        private static uint Material32(byte[] data, int at)
+        { return (uint)data[at] | (uint)data[at + 1] << 8 | (uint)data[at + 2] << 16 | (uint)data[at + 3] << 24; }
+        private static void MaterialFloat(byte[] data, int at, float value)
+        { Material32(data, at, new MaterialBits { F = value }.U); }
+        private static float MaterialFloat(byte[] data, int at)
+        { return new MaterialBits { U = Material32(data, at) }.F; }
+
+        public static bool WriteMaterial(MaterialState state, byte[] data, int offset)
+        {
+            if (!MaterialRange(data, offset) || !ValidMaterial(state)) return false;
+            Material16(data, offset, state.MaterialId);
+            data[offset + 2] = state.Kind; data[offset + 3] = state.Layer;
+            Material32(data, offset + 4, unchecked((uint)state.SortingLayer));
+            Material32(data, offset + 8, unchecked((uint)state.SortingOrder));
+            Material32(data, offset + 12, unchecked((uint)state.Queue));
+            Material16(data, offset + 16, state.Keywords);
+            data[offset + 18] = state.IgnoreTilt ? (byte)1 : (byte)0;
+            Array.Clear(data, offset + 19, 5);
+            for (int i = 0; i < MaterialValues; i++)
+                MaterialFloat(data, offset + 24 + i * 4, state.Values[i]);
+            return true;
+        }
+
+        public static bool ValidMaterial(byte[] data, int offset)
+        {
+            if (!MaterialRange(data, offset)
+                || !MaterialHeader(data[offset + 2], data[offset + 3],
+                    unchecked((int)Material32(data, offset + 8)), unchecked((int)Material32(data, offset + 12)),
+                    Material16(data, offset + 16))
+                || data[offset + 18] > 1) return false;
+            for (int i = 19; i < 24; i++) if (data[offset + i] != 0) return false;
+            for (int i = 0; i < MaterialValues; i++)
+                if (!MaterialValue(data[offset + 2], i, MaterialFloat(data, offset + 24 + i * 4)))
+                    return false;
+            return true;
+        }
+
+        public static bool ReadMaterial(byte[] data, int offset, out MaterialState state)
+        {
+            state = null;
+            if (!ValidMaterial(data, offset)) return false;
+            state = new MaterialState { MaterialId = Material16(data, offset),
+                Kind = data[offset + 2], Layer = data[offset + 3],
+                SortingLayer = unchecked((int)Material32(data, offset + 4)),
+                SortingOrder = unchecked((int)Material32(data, offset + 8)),
+                Queue = unchecked((int)Material32(data, offset + 12)),
+                Keywords = Material16(data, offset + 16), IgnoreTilt = data[offset + 18] != 0 };
+            for (int i = 0; i < MaterialValues; i++)
+                state.Values[i] = MaterialFloat(data, offset + 24 + i * 4);
+            return true;
+        }
+
+        public sealed class Part
+        {
+            // Kind is the part discriminator carried in the record's reserved byte
+            // (previously forced to zero). KindSprite keeps the original sprite
+            // layout: Collection is the tk2d collection key and Sprite the frame.
+            // KindParticle reuses Collection as the exact authored-particle
+            // resource key; the pose floats carry the particle root's world
+            // transform. The final 12 bytes carry its X/Y rotation and Z scale;
+            // sprite parts leave that extension zero.
+            public byte Kind;
+            public ushort Id, Sprite;
+            public byte Flags, R, G, B, A;
+            public uint Collection;
+            public float X, Y, Z, Angle, ScaleX, ScaleY, SpriteScaleX, SpriteScaleY, Height;
+            // KindParticle only: the effect's authoritative host age in seconds and a
+            // deterministic 32-bit seed. A late joiner or a reordered/gapped stream
+            // seats the client effect at this age instead of replaying from t=0, and
+            // repeated snapshots never restart it. The seed is carried as a raw uint
+            // (NOT bit-reinterpreted as float) so every legal seed - including values
+            // whose float bit pattern is NaN/Infinity, e.g. 0x7FC00000, or 0xFFFFFFFF -
+            // survives the wire untouched. Sprite parts leave both at zero; the earlier
+            // +6 indicates a material descriptor only in MaterialFormat packets;
+            // particle records always leave it zero.
+            public float Age;
+            public uint Seed;
+            public float AngleX, AngleY, ScaleZ = 1f;
+            public float ClipLeft, ClipBottom, ClipRight = 1f, ClipTop = 1f;
+            // Null retains exact authored-resource resolution. Runtime sprite
+            // overrides carry their admitted material and rendering state here.
+            public MaterialState Material;
+        }
+        public sealed class Frame
+        {
+            public ushort Enemy;
+            public uint Sequence;
+            public bool Ended;
+            public Part[] Parts;
+        }
+        private static bool Finite(float value)
+        { return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= 10000f; }
+
+        // Complete snapshots replace prior parts only after all chunks arrive.
+        // An empty nonterminal frame is distinct from a final release.
+        public static byte[][] Encode(Frame frame, byte revision)
+        {
+            if (frame == null || frame.Sequence == 0 || frame.Parts == null
+                || frame.Parts.Length > MaxParts || (frame.Ended && frame.Parts.Length != 0)) return null;
+            bool materials = false;
+            foreach (Part part in frame.Parts)
+            {
+                if (part == null) return null;
+                if (part.Material == null) continue;
+                if (part.Kind == KindParticle || !ValidMaterial(part.Material)) return null;
+                materials = true;
+            }
+            int stride = materials ? MaterialRecordSize : RecordSize;
+            int capacity = materials ? MaterialPerPacket : PerPacket;
+            int chunks = Math.Max(1, (frame.Parts.Length + capacity - 1) / capacity);
+            byte[][] result = new byte[chunks][];
+            var ids = new HashSet<ushort>();
+            for (int c = 0; c < chunks; c++)
+            {
+                int count = Math.Min(capacity, frame.Parts.Length - c * capacity);
+                byte[] packet = new byte[HeaderSize + count * stride];
+                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+                packet[4] = Message; packet[5] = frame.Ended ? End : (byte)0;
+                Array.Copy(BitConverter.GetBytes((ushort)frame.Parts.Length), 0, packet, 6, 2);
+                Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, packet, 12, 2);
+                packet[14] = (byte)c; packet[15] = (byte)chunks;
+                Array.Copy(BitConverter.GetBytes((ushort)count), 0, packet, 16, 2);
+                packet[18] = revision;
+                packet[19] = materials ? MaterialFormat : (byte)0;
+                for (int i = 0; i < count; i++)
+                {
+                    Part p = frame.Parts[c * capacity + i];
+                    if (p == null || !ids.Add(p.Id)) return null;
+                    int at = HeaderSize + i * stride;
+                    Array.Copy(BitConverter.GetBytes(p.Id), 0, packet, at, 2);
+                    packet[at + 2] = p.Flags;
+                    packet[at + 3] = p.Kind;
+                    Array.Copy(BitConverter.GetBytes(p.Sprite), 0, packet, at + 4, 2);
+                    Array.Copy(BitConverter.GetBytes(p.Collection), 0, packet, at + 8, 4);
+                    if (p.Material != null)
+                    {
+                        packet[at + 6] = 1;
+                        if (!WriteMaterial(p.Material, packet, at + RecordSize)) return null;
+                    }
+                    // +36/+40 carry SpriteScaleX/SpriteScaleY for sprite parts and the
+                    // particle age/seed for KindParticle parts; the kind byte (+3)
+                    // disambiguates, so the same bytes are never read as both. The
+                    // seed is written raw (uint) so no legal seed is lost to float
+                    // NaN/Infinity bit patterns.
+                    float[] pose = { p.X, p.Y, p.Z, p.Angle, p.ScaleX, p.ScaleY,
+                        p.Kind == KindParticle ? p.Age : p.SpriteScaleX,
+                        p.Kind == KindParticle ? 0f : p.SpriteScaleY, p.Height };
+                    for (int n = 0; n < pose.Length; n++)
+                        Array.Copy(BitConverter.GetBytes(pose[n]), 0, packet, at + 12 + n * 4, 4);
+                    if (p.Kind == KindParticle)
+                        Array.Copy(BitConverter.GetBytes(p.Seed), 0, packet, at + 40, 4);
+                    packet[at + 48] = p.R; packet[at + 49] = p.G;
+                    packet[at + 50] = p.B; packet[at + 51] = p.A;
+                    if (p.Kind == KindParticle)
+                    {
+                        Array.Copy(BitConverter.GetBytes(p.AngleX), 0, packet, at + 52, 4);
+                        Array.Copy(BitConverter.GetBytes(p.AngleY), 0, packet, at + 56, 4);
+                        Array.Copy(BitConverter.GetBytes(p.ScaleZ), 0, packet, at + 60, 4);
+                    }
+                    if (p.Kind == KindClippedSprite)
+                    {
+                        float[] clip = { p.ClipLeft, p.ClipBottom, p.ClipRight, p.ClipTop };
+                        for (int n = 0; n < clip.Length; n++)
+                            Array.Copy(BitConverter.GetBytes(clip[n]), 0, packet, at + 64 + n * 4, 4);
+                    }
+                }
+                if (!Valid(packet, revision)) return null;
+                result[c] = packet;
+            }
+            return result;
+        }
+        public static bool Valid(byte[] packet, byte revision)
+        {
+            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message
+                || (packet[5] & ~End) != 0 || packet[18] != revision || packet[19] > MaterialFormat
+                || BitConverter.ToUInt32(packet, 8) == 0) return false;
+            bool materials = packet[19] == MaterialFormat;
+            int stride = materials ? MaterialRecordSize : RecordSize;
+            int capacity = materials ? MaterialPerPacket : PerPacket;
+            int total = BitConverter.ToUInt16(packet, 6), count = BitConverter.ToUInt16(packet, 16);
+            if (total > MaxParts || count > capacity || ((packet[5] & End) != 0 && total != 0)
+                || (materials && total == 0)
+                || packet.Length != HeaderSize + count * stride
+                || packet[15] != Math.Max(1, (total + capacity - 1) / capacity)
+                || packet[14] >= packet[15]
+                || count != Math.Min(capacity, total - packet[14] * capacity)) return false;
+            var ids = new HashSet<ushort>();
+            for (int i = 0; i < count; i++)
+            {
+                int at = HeaderSize + i * stride;
+                byte kind = packet[at + 3];
+                if (kind != KindSprite && kind != KindParticle && kind != KindClippedSprite) return false;
+                ushort sprite = BitConverter.ToUInt16(packet, at + 4);
+                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
+                    || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
+                    || BitConverter.ToUInt32(packet, at + 8) == 0) return false;
+                if (materials)
+                {
+                    if (packet[at + 6] != 0)
+                    {
+                        if (kind == KindParticle || !ValidMaterial(packet, at + RecordSize)) return false;
+                    }
+                    else
+                        for (int n = RecordSize; n < MaterialRecordSize; n++)
+                            if (packet[at + n] != 0) return false;
+                }
+                // A particle part is a single authored effect root: the sprite frame
+                // channel must stay empty so a particle can never be reinterpreted as,
+                // or silently mixed with, a sprite part. +36 is the particle's
+                // authoritative age (must be finite and non-negative) and +40 is a raw
+                // uint seed that is deliberately NOT float-validated: values like
+                // 0x7FC00000 or 0xFFFFFFFF are legal seeds whose float bit pattern is
+                // NaN, so they must roundtrip untouched. +44 (height) stays zero.
+                if (kind == KindParticle
+                    && (sprite != 0 || !Finite(BitConverter.ToSingle(packet, at + 36))
+                        || BitConverter.ToSingle(packet, at + 36) < 0f
+                        || BitConverter.ToSingle(packet, at + 44) != 0f)) return false;
+                // Only the particle seed is an integer; all common pose fields
+                // retain their finite bounds for both kinds.
+                for (int n = 12; n <= 44; n += 4)
+                    if (!(kind == KindParticle && n == 40)
+                        && !Finite(BitConverter.ToSingle(packet, at + n))) return false;
+                for (int n = 52; n <= 60; n += 4)
+                {
+                    float value = BitConverter.ToSingle(packet, at + n);
+                    if (!Finite(value) || (kind != KindParticle && value != 0f)) return false;
+                }
+                for (int n = 64; n <= 76; n += 4)
+                {
+                    float value = BitConverter.ToSingle(packet, at + n);
+                    if (!Finite(value) || (kind != KindClippedSprite && value != 0f)) return false;
+                }
+                if (kind == KindClippedSprite
+                    && (BitConverter.ToSingle(packet, at + 64) > BitConverter.ToSingle(packet, at + 72)
+                        || BitConverter.ToSingle(packet, at + 68) > BitConverter.ToSingle(packet, at + 76)))
+                    return false;
+            }
+            return true;
+        }
+        public sealed class Assembler
+        {
+            private readonly ushort enemy;
+            private uint sequence, applied;
+            private int total;
+            private byte format;
+            private bool ended, rejected;
+            private byte[][] chunks;
+            public Assembler(ushort enemy) { this.enemy = enemy; }
+            public Frame Accept(byte[] packet, byte revision)
+            {
+                if (ended || !Valid(packet, revision) || BitConverter.ToUInt16(packet, 12) != enemy)
+                    return null;
+                uint incoming = BitConverter.ToUInt32(packet, 8);
+                if (!BossChildrenWire.IsNewer(incoming, applied)) return null;
+                if (incoming != sequence)
+                {
+                    if (!BossChildrenWire.IsNewer(incoming, sequence)) return null;
+                    sequence = incoming; total = BitConverter.ToUInt16(packet, 6); format = packet[19];
+                    rejected = false;
+                    chunks = new byte[packet[15]][];
+                }
+                if (rejected) return null;
+                if (format != packet[19] || total != BitConverter.ToUInt16(packet, 6) || chunks.Length != packet[15])
+                    return RejectPending();
+                byte[] previous = chunks[packet[14]];
+                if (previous != null)
+                {
+                    if (previous.Length != packet.Length) return RejectPending();
+                    for (int i = 0; i < previous.Length; i++)
+                        if (previous[i] != packet[i]) return RejectPending();
+                    return null;
+                }
+                chunks[packet[14]] = (byte[])packet.Clone();
+                foreach (byte[] chunk in chunks) if (chunk == null) return null;
+                var parts = new Part[total];
+                var ids = new HashSet<ushort>();
+                int index = 0;
+                int stride = format == MaterialFormat ? MaterialRecordSize : RecordSize;
+                foreach (byte[] chunk in chunks)
+                    for (int i = 0; i < BitConverter.ToUInt16(chunk, 16); i++)
+                    {
+                        int at = HeaderSize + i * stride;
+                        ushort id = BitConverter.ToUInt16(chunk, at);
+                        if (!ids.Add(id)) return null;
+                        MaterialState material = null;
+                        if (chunk[at + 6] != 0 && !ReadMaterial(chunk, at + RecordSize, out material)) return null;
+                        parts[index++] = new Part { Id = id, Kind = chunk[at + 3], Flags = chunk[at + 2], Material = material,
+                            Sprite = BitConverter.ToUInt16(chunk, at + 4), Collection = BitConverter.ToUInt32(chunk, at + 8),
+                            X = BitConverter.ToSingle(chunk, at + 12), Y = BitConverter.ToSingle(chunk, at + 16),
+                            Z = BitConverter.ToSingle(chunk, at + 20), Angle = BitConverter.ToSingle(chunk, at + 24),
+                            ScaleX = BitConverter.ToSingle(chunk, at + 28), ScaleY = BitConverter.ToSingle(chunk, at + 32),
+                            SpriteScaleX = BitConverter.ToSingle(chunk, at + 36), SpriteScaleY = BitConverter.ToSingle(chunk, at + 40),
+                            Height = BitConverter.ToSingle(chunk, at + 44),
+                            Age = chunk[at + 3] == KindParticle ? BitConverter.ToSingle(chunk, at + 36) : 0f,
+                            Seed = chunk[at + 3] == KindParticle ? BitConverter.ToUInt32(chunk, at + 40) : 0u,
+                            AngleX = BitConverter.ToSingle(chunk, at + 52),
+                            AngleY = BitConverter.ToSingle(chunk, at + 56),
+                            ScaleZ = BitConverter.ToSingle(chunk, at + 60),
+                            ClipLeft = BitConverter.ToSingle(chunk, at + 64),
+                            ClipBottom = BitConverter.ToSingle(chunk, at + 68),
+                            ClipRight = BitConverter.ToSingle(chunk, at + 72),
+                            ClipTop = BitConverter.ToSingle(chunk, at + 76),
+                            R = chunk[at + 48], G = chunk[at + 49], B = chunk[at + 50], A = chunk[at + 51] };
+                    }
+                applied = incoming;
+                ended = (packet[5] & End) != 0;
+                return new Frame { Enemy = enemy, Sequence = incoming, Ended = ended, Parts = parts };
+            }
+            private Frame RejectPending()
+            {
+                // Keep the sequence barrier after discarding contradictory fragments.
+                rejected = true;
+                chunks = null;
+                return null;
+            }
+        }
+    }
+}

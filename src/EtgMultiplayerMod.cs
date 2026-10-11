@@ -1,0 +1,7336 @@
+// EtG Multiplayer Mod v0.7.0
+// Transport: UDP direct connect, host-authoritative C/S model.
+//   - Only the HOST needs a reachable IP (public IP / port forward / DMZ).
+//   - Clients behind NAT send first; host replies keep their NAT mappings alive.
+//   - Multi-session peer table (max 3 clients => 4 players with host).
+//   - Host session flow: clients appear in the panel as they ping; the host
+//     presses [开启主机] to open the session; only then are slots granted.
+//   - Slot assignment: host keeps slot 0; each client gets 1..3 via msg 0x03.
+// Player packets: 24 bytes, magic "ETGM"; world events have variable sizes.
+//   [0..3] magic [4] type [5] slot [6] flags [7] clip [8..19] float x,y,z
+//   [20] frame [21] sprite anchor [22..23] floor (ushort, 0 = foyer)
+// Command line:
+//   -etgm-listen N          bind UDP port N (auto-retries N+1..N+8 if busy)
+//   -etgm-connect ip:port   client mode: send to peer
+//   -etgm-autohost          host session opens automatically on start
+//   -etgm-showui            open the multiplayer panel on start
+//   -etgm-tag NAME          log/UI label (handy when dual-boxing)
+//   -etgm-window WxH        force windowed resolution (beats game options)
+//   -etgm-pos X,Y           move the game window (arrange side-by-side)
+//   -etgm-steam-backend K    Steam backend: p2p (default, ISteamNetworking) or sockets
+// Target runtime: Unity 2017.4 CLR 2.0 legacy profile (.NET 3.5 API).
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Linq;
+using System.Text;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+    public partial class EtgMultiplayerPlugin : BaseUnityPlugin
+    {
+        public const string PluginGuid = "com.local.etg.multiplayer";
+        public const string PluginName = "EtG Multiplayer";
+        public const string PluginVersion = "0.9.6";
+
+        private const uint Magic = 0x4D475445; // "ETGM" LE
+        private const byte MsgPlayerState = 0x01;
+        private const byte MsgHeartbeat = 0x02;
+        private const byte MsgSlotAssign = 0x03;
+        private const byte MsgSessionStart = 0x04; // [8..11] int seed for floor 1
+        private const byte MsgFloorSync = 0x05;    // [8..11] int seed, [12..15] int floor number
+        private const byte MsgIdentity = 0x06;     // [6] PlayableCharacters byte
+        private const byte MsgLeaveSession = 0x7E;  // explicit cooperative leave
+        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 16B/enemy
+        //   记录：id u16 | x i16(1/16) | y i16(1/16) | flags u8 | clip u8 | frame u8 |
+        //   **shadowSprite u8（revision 68 起；255=无影子对象）** | seq u32 | pad u16
+        // Enemy-pose flags byte (one per record, at record offset 6).  Bits 0-2 were the
+        // original three; bits 3-4 are the weapon-visibility pair and ride the same byte,
+        // so this is not a layout change: an older sender never sets them, and an older
+        // receiver must not drop the record (see `EnemySnapDefinedFlags` below).
+        private const byte EnemySnapFlagFlip = 1;
+        private const byte EnemySnapFlagHittable = 2;
+        private const byte EnemySnapFlagVisible = 4;
+        // **Negative** bits: set only while the authority is *not* drawing that weapon part.
+        // Polarity matters: a positive "drawn" bit could not be told apart from an older
+        // sender's silence, so a genuine authority-side hide would be unrepresentable.  With
+        // this polarity the receiver treats a clear bit as "no information" and keeps its
+        // own rule, which is exactly the backward-compatible fallback.
+        private const byte EnemySnapFlagGunHidden = 8;
+        private const byte EnemySnapFlagHandHidden = 16;
+        private const byte EnemySnapFlagGone = 32;
+        private const byte EnemySnapFlagInactive = 64;
+        private const byte EnemySnapDefinedFlags = EnemySnapFlagFlip | EnemySnapFlagHittable
+            | EnemySnapFlagVisible | EnemySnapFlagGunHidden | EnemySnapFlagHandHidden | EnemySnapFlagGone
+            | EnemySnapFlagInactive;
+        private const byte MsgEnemyRemove = 0x11;  // host->client: [6]=count, then 2B/enemy id
+        private const byte MsgRoomSeal = 0x12;     // host->client: [6]=1 sealed / 0 unsealed
+        // [6..7]=id, [8]=guidLen, [9..9+guidLen)=guid, then protocol 48 adds the entity's own
+        // position (three floats) so a replica is born where the authority has the body.
+        private const byte MsgEnemySpawn = 0x13;
+        // R8.3 / plan 11.3: the low-frequency weapon descriptor and the request that asks for one.
+        // The ids are chosen from the free high range: 0x14/0x15 were already taken by the goop and
+        // enemy-terminal families (the compiler caught the collision as a duplicate case label).
+        private const byte MsgWeaponDescriptor = 0x18;
+        private const byte MsgWeaponDescriptorRequest = 0x19;
+        // D27（矿车契约，见 `src/EtgMultiplayerMineCart.cs`）：上/下车请求（上行）与权威乘员表（下行）。
+        // 加法型：旧端不认识这两个类型，`IsCompletePacket`/`IsWorldPayload` 都会把它们丢掉，
+        // 所以协议号不动（`Revision` 保持原值），新旧混跑时矿车契约在新端之间成立、旧端不参与。
+        private const byte MsgMineCartRequest = 0x8C;
+        private const byte MsgMineCartState = 0x8D;
+        private const int PacketSize = 24; // [20] anim frame index, [21] sprX, [22..23] floor
+        // V-1②（`Revision` 不动，同版追加）：心跳 `MsgHeartbeat = 0x02`（`ControlScopedTypes` 成员、
+        // 控制域裸包、双向）的**完整字节表**。尾部字段一律"够长才读"，旧端照收不误：
+        //   偏移     长度  含义
+        //   0..3      4    magic "ETGM"
+        //   4         1    类型 0x02
+        //   5         1    发送方槽位
+        //   6         1    flags（移动/冲刺等位）
+        //   7         1    动画 clip 索引
+        //   8..19    12    float x,y,z（心跳带自身位置，既保活 NAT 也做握手）
+        //   20        1    动画帧索引
+        //   21        1    精灵锚点 sprX
+        //   22..23    2    floor（ushort，0 = 前厅）
+        //   24..27    4    u32 本端**在这一条连接上**累计成功发送的数据报数 ← V-1② 本次新增
+        //   28..31    4    u32 本端发送时刻（ms，本端时钟；ping/pong 用）
+        //   32..35    4    u32 对端时刻回显（把收到的 [28..31] 原样回给对端）
+        //   36        1    Host 权威 ping 表标志（bit0 = 本次带表）
+        //   37..44    8    4 × u16 ping 毫秒（0xFFFF = 该槽位未知）
+        // 判据：`IsCompletePacket` 对心跳判的是 `data.Length >= PacketSize(24)`（**禁止**收紧成
+        // `==`，否则新旧心跳互相拒收、`lastRx` 不刷新 ⇒ 广播跳过该 peer、对端被判离线）。旧端
+        // 只读 [0..23]、从不看尾部；长度 24..27 的**短包按"无该字段"处理并计数**（`heartbeatCountAbsent`），
+        // 绝不因缺尾丢掉整条心跳。
+        private const int HeartbeatDatagramCountSize = 4;
+        // 用户需求（2026-09-21 深夜）：心跳再追加 8 字节做延迟测量（[28..31] 本端发送时刻、
+        // [32..35] 对端时刻回显）。与上面的计数尾同理：读侧只在"够长"时才读，旧端照收不误。
+        private const int HeartbeatPingSize = 8;
+        // 用户需求（2026-09-22）：Ping 采用 **Host 权威**方案 —— B/C/D 各自只测"自己 ↔ 主机"的 RTT，
+        // 主机把四端 Ping 汇总后**低频（约 5s）**搭在心跳尾部广播，四端显示同一份数据。
+        // 块 = 1 字节标志（bit0 = 本次心跳带 Ping 表）+ 4×u16 毫秒（0xFFFF = 该槽位未知）。
+        private const int HeartbeatPingTableSize = 9;
+        private const ushort PingUnknown = 0xFFFF;
+        private const byte PingTableFlag = 1;
+        private const float PingReportInterval = 5f;
+        private const float PingReportStaleSeconds = 15f;
+        // F3: MsgPlayerState adds [24..27] = monotonic pose sequence.
+        // R2/protocol 18: [28..31] = sender source tick (ms, wrap-safe).
+        private const int PlayerStatePacketSize = PacketSize + 8 + WeaponFooterSize + RoomFootprintWire.Size;
+        private uint playerStateSendSeq;
+        private uint playerStateSourceTick;
+        private uint lastPosePayloadHash;
+        // R2 identity/pose diagnostics.  These are counters, not gates: the
+        // gates are the envelope decoder and the per-peer pose watermark.
+        private long wireSessionRejects;
+        private long envelopedPosePacketsOut;
+        private long poseNamespaceResets;
+        private long runStatsDispatchReached, hwpStatsEntered;
+        private long duplicatePlayerSamples;
+        private long poseSessionRejects;
+        private long poseOriginRejects;
+        private long barePoseRejects;
+        private const float EnemySnapInterval = 0.1f; // 10Hz enemy snapshots
+        private const float EnemySnapshotTimeout = 3f;
+        // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
+        // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
+        // payload target: 8 + 74*16 = 1192 bytes before the world envelope.
+        private const int EnemySnapshotRecordSize = 16;
+        // Derived from the wire budget, never hand-typed: 74 records were chosen when the
+        // envelope was smaller, and 74 * 16 + 8 = 1192 had been over MaxInnerPayload (1164)
+        // ever since - EnvelopeCodec.Write threw on every full chunk, which aborted the whole
+        // snapshot broadcast, so a room with enough enemies left every client with frozen
+        // replicas (measured: host built 555 chunks, a client read 68, 509 ArgumentExceptions
+        // on the host, and the party saw an empty room at 2B while 20 enemies rendered fine).
+        private const int EnemySnapshotChunkSize =
+            (WireProtocol.MaxInnerPayload - 8) / EnemySnapshotRecordSize;
+        private const int WindowId = 0x474D;
+        private const int MaxPeers = 3; // + host = 4 players
+        private const int SeedFloorStride = 7919; // derive(floor) = hostSeed + floor*stride
+        private const byte FlagFlipX = 0x01;      // PLAYER_STATE [6] flags bit
+        // R8.4: the two presentation bits the shooter's own game is the only authority on.  The
+        // flags byte already exists, so this is not a layout change; a peer that does not know the
+        // bits ignores them, exactly like any other unknown flag.
+        private const byte FlagBodyHidden = 0x02;  // the shooter's own game is hiding its body
+        private const byte FlagStealthed = 0x04;   // ability visibility (SetIsStealthed)
+        private const byte FlagAltCostume = 0x08;  // the shooter is on its alternate costume
+
+        private enum LinkState { Idle, Listening, Connecting, Connected }
+
+        // 第 16 轮（会话丢失定性，纯读数，不改行为）：每条连接最近 N 条收/发记录。
+        // 只有这几个字节的开销（每条连接 8 × 12B，稳态零分配），换来的是"对端突然收不到东西"这类
+        // 事故在日志里可归因：`Connection expired` 那一刻直接打印最后一条来自对端的消息（类型+通道）
+        // 与最后一条发给它的消息，而不是只留一个倒计时读数。
+        private const int LinkTraceSize = 8;
+        private struct LinkTraceEntry
+        {
+            public float at;        // Time.unscaledTime
+            public byte type;       // 外层消息类型（包头 [4]）
+            public byte channel;    // ChannelIdOf 的映射结果
+            public bool tx;         // true = 本端发往该连接
+        }
+
+        private sealed class Peer
+        {
+            public GenAuthoritySendState genAuthoritySend;
+            // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。
+            // UDP 会话里它带 endpoint；Steam 会话里它带真实 SteamID 的映射，
+            // 业务代码只拿它做键与比较（计划 15.2 第 7 条：地址不是永久身份）。
+            public PeerHandle handle;
+            public Guid participantId;
+            public Guid processIdentity;
+            public Guid admissionAttempt;
+            // R2 identity: the origin binding is the incarnation anchor.  It is
+            // allocated when the connection attaches and released with it, so a
+            // late datagram from a replaced connection cannot resolve.
+            public Guid incarnationId;
+            public uint originBinding;
+            public bool recoveryRequired;
+            public bool hostResumeRequired;
+            public CheckpointSender hostResumeSender;
+            public int lastDropOperation;
+            public uint highestPlayerShotId, highestPlayerMeshId;
+            public PlayerViewport viewport;
+            public byte claimedSlot;     // what the peer sends in its packets
+            public int assignedSlot;     // host view: slot granted to this peer
+            // R5 (plan 8.2.6): a slot is only granted to a peer whose content
+            // manifest was verified by a hello, never to a bare ping.
+            public bool contentVerified;
+            public float lastRx;
+            // 第 16 轮（会话丢失定性，纯读数）：这条连接最近一次**成功发出**的时刻，以及最近
+            // `LinkTraceSize` 条收/发记录。`lastRx` 是倒计时（0=刚收到），`lastTxAt` 是绝对时刻，
+            // 打印时统一换算成"距现在多少 ms"。要区分"我们一直在发、它一条都没到"和"我们根本没在发"，
+            // 这两个读数缺一不可。
+            public float lastTxAt = -1f;
+            public readonly LinkTraceEntry[] trace = new LinkTraceEntry[LinkTraceSize];
+            public int traceWrites;
+            // V-1②（`Revision` 不动，同版追加）：**每连接**的数据报记账。对端在自己心跳的尾部
+            // [24..27] 自报"我到目前为止成功发了多少个数据报"，本端在 `HandlePacket` 里按连接
+            // 累加"我解出了多少个"——两者相减就是线路上真正丢掉的（内核缓冲溢出、网络丢包、
+            // 解析前丢弃都算在内，这正是 Windows 用户态读不到 `SO_RCVBUF` 溢出计数的替代口径）。
+            // 基线按 (sessionEpoch, origin binding) 记：对端重启或换局后它的自报值从新的小数字
+            // 重来，拿旧基线去减会算出负数，所以基线一换两边归零、重新学。
+            public uint peerDatagramsSent;
+            public uint peerDatagramsDecoded;
+            // 用户需求（2026-09-21 深夜）：右上角显示**联机延迟**。心跳尾部追加 8 字节做 ping/pong：
+            //   [28..31] = 本端发送时刻（ms，本端时钟）；[32..35] = 最近一次收到的对端时刻（回显）。
+            // 对端把我的 [28..31] 原样回显在它的 [32..35] 里，于是 `RTT = 本端现在 − 回显值`，**同一条时钟**
+            // 相减，不需要对时；`rttMs < 0` 表示还没测到（显示为 `--`）。
+            public uint lastPeerStamp;
+            public uint lastSentStamp;
+            public float rttMs = -1f;
+            public float nextPromptReplyAt;   // 即时回 ping 的限速时刻（见 PromptHeartbeatReply）
+            // V-1②：这条连接上本端累计**成功发送**的数据报数（心跳尾部报它），
+            // 以及心跳自己的复用缓冲（尾部是每连接的，不能共用别的类型那一份）。
+            public uint datagramsSentTo;
+            public byte[] heartbeatPacket;
+            public uint datagramSentBase;
+            public uint datagramDecodedBase;
+            public bool hasDatagramBaseline;
+            public uint datagramBaselineEpoch;
+            public uint datagramBaselineBinding;
+            // P3 §8.4：这条连接上**不可丢语义**的数据报被本地丢掉的次数（接收 backlog 溢出、
+            // 广播闸门跳过等）。SDK 不会补发 ⇒ 累计到 `UntoleratedDropLimit` 就升级
+            // （见 `NoteUntoleratedDrop`），而不是继续假装健康。只做计数与升级判定。
+            public uint untoleratedDrops;
+            public bool transportRecoveryPending;
+            public Vector3 lastPos;
+            public bool hasPos;
+            public RoomFootprint roomFootprint;
+            public RoomHandler remoteOccupiedRoom;
+            public int remoteOccupiedFloor = -1;
+            // Receiver arrival time, excluding our local receive backlog.
+            // Source-derived render time may legitimately be ahead of this clock.
+            public float poseUpdatedAt = -99f;
+        // 诊断计数：心跳回显没对上"我最近一次发出的时刻"的次数（只增不减，有界）。
+        public int rttEchoMisses;
+            public Vector2 velocity;
+            public byte charIdentity;    // PlayableCharacters of the remote player
+            public bool hasIdentity;
+            public byte clipIndex;       // remote body animation clip index
+            public byte clipFrame;       // remote animation frame within the clip
+            public bool flipX;           // remote sprite flip
+            public float sprLocalX;      // remote sprite anchor-compensation offset
+            public ushort floor;
+            public int loadedFloor;
+            // 2026-09-26 布局屏障：该席位在 MsgFloorReady [16..19] 上报的布局指纹（0 = 未上报/旧端）。
+            public int layoutFloor;
+            public uint layoutHash;
+            public int layoutJudgedFloor;
+            // F3: per-connection pose watermark.  The player state packet
+            // carries a monotonic source sequence; an older or equal one is a
+            // delayed/duplicated datagram and must not roll the pose back.
+            // Heartbeats and identity packets never touch this watermark.
+            public uint poseSeq;
+            public bool hasPoseSeq;
+            // Blank transactions (review action 2): every connection owns its
+            // own ledger, so a reconnect starts a fresh generation and an old
+            // transaction id can never suppress a new request.  The generation
+            // is stamped for diagnostics and for the ledgers' logs.
+            public uint connectionGeneration = ++connectionGenerationCounter;
+            public readonly TransactionLedger blankLedger = new TransactionLedger();
+            // Environment damage requests are reliable transactions as well:
+            // retries must not damage an object twice, and a queue-full
+            // rejection must leave the transaction admissible.
+            public readonly TransactionLedger environmentLedger = new TransactionLedger();
+            // Admitted-but-not-yet-applied environment requests for this
+            // connection (the ledger status stays "accepted" as the dedup
+            // answer, so it cannot double as a counter).
+            public int environmentInFlight;
+            // entity interpolation: render sweeps from the previous packet's
+            // position to the newest one over one send interval
+            public Vector3 prevNetPos;
+            public Vector3 netPos;
+            public float lastPacketTime = -99f; // arrival freshness, never source render time
+            public float lastPoseRenderTime = -99f;
+            public readonly PositionSampleHistory history = new PositionSampleHistory();
+            // R2 dual watermark: sequence + source clock + position validity are
+            // reset together per (WireSession, origin binding).
+            public readonly RemotePoseGate poseGate = new RemotePoseGate();
+            // R8.2: the last weapon footer this peer sent (gun id / visual revision / aim angle /
+            // gun state).  Read by the ghost drive to build the sprite-only gun visual.
+            public ushort remoteGunId = NoRemoteGun;
+            // R8.3: the sprite the shooter's own gun was drawing at this sample.
+            public ushort remoteGunSprite;
+            public ushort remoteGunAngle;
+            public byte remoteGunState;
+            // R8.3: the hand the shooter's own game was drawing at (character-root relative), so
+            // the receiver never has to guess where a teammate's gun sits.
+            public Vector2 remoteGunOffset;
+            // R10.3 (protocol 46): the shooter's own `GameActor.CurrentOverrideColor` at the last
+            // pose sample - the colour its body material carries while an effect is active.
+            public Color remoteOverrideColor = new Color(1f, 1f, 1f, 0f);
+            public bool hasRemoteOverrideColor;
+            public bool remoteOverrideColorShown;
+            public Color remoteOverrideColorShownValue = new Color(1f, 1f, 1f, 0f);
+            // R10.3 (protocol 46): the same sample's *flat* colour (`_FlatColor`) - the channel the
+            // native player writes fire into, and the override stack carries poison/curse/drain.
+            // Both are replicated because either one alone leaves a real status invisible.
+            public Color remoteFlatColor = new Color(0f, 0f, 0f, 0f);
+            public bool hasRemoteFlatColor;
+            public bool remoteFlatColorShown;
+            public Color remoteFlatColorShownValue = new Color(0f, 0f, 0f, 0f);
+            // R8.3 phase/operation state of that peer's held weapon, and the descriptor gate.
+            public byte remotePhase;
+            public ushort remoteOperationId;
+            public byte remoteOperationFlags;
+            public bool remoteGunGated;
+            public float lastDescriptorRequestAt;
+            // P0-1: the last time the host cut and sent a FRESH goop snapshot to this peer
+            // (the "cut is below the journal" answer).  A goop-heavy floor can have a peer
+            // ask every repair attempt; without this the host rotates baseline ids every
+            // 0.1-0.5s (measured "id 658 -> 671+"), each one re-queueing tens of thousands
+            // of cells at the receiver.  One fresh snapshot per window is the answer; the
+            // requester keeps asking otherwise (the want bit is not cleared until applied).
+            public float goopFreshBaselineAt = -1000f;
+            // The first goop op id this peer's next settle band must cover: its reported cut + 1,
+            // recomputed from every request (see HandleGoopRequest).  It is what the host settles in
+            // the op channel when the journal can no longer replay those ids: without it the peer's cut
+            // stays pinned below the journal and every repair costs another full snapshot.
+            public ulong goopBandFirst;
+            public uint poseSourceTick;
+            public bool hasPoseSourceTick;
+            // R8.4: presentation inputs that only the shooter's own game knows (its body renderer
+            // state and its stealth state).  Both ride the existing pose flags byte.
+            public bool remoteBodyHidden;
+            public bool remoteStealthed;
+            public bool remoteAltCostume;
+        }
+
+        private ManualLogSource Log;
+        private StreamWriter fileLog;
+        private string tag = "";
+        private static uint connectionGenerationCounter;
+
+        private ConfigEntry<int> cfgListenPort;
+        private ConfigEntry<int> cfgRemotePort;
+        private ConfigEntry<float> cfgSendRateHz;
+        private ConfigEntry<bool> cfgRemotePlayerArrivalExtrapolation;
+        private ConfigEntry<float> cfgLogInterval;
+        private ConfigEntry<KeyCode> cfgToggleKey;
+        private ConfigEntry<KeyCode> cfgShareKey;
+        private ConfigEntry<KeyCode> cfgPickupCycleKey;
+        // R13.2：开局之后的邀请入口。房间只在主菜单创建，但好友常常是在房主已经进前厅
+        // 之后才被叫来的——所以邀请必须在对局里也能按。
+        private ConfigEntry<KeyCode> cfgInviteKey;
+        private ConfigEntry<bool> cfgDebugMode;
+        // V-1 遗留①：全帧序列采样开关（默认关）。见 `EtgMultiplayerProfiler` 的同名字段注释。
+        private ConfigEntry<bool> cfgProfileFrameSeries;
+        private ConfigEntry<bool> cfgDebugFakeJoin;
+        // P4-1（D17）：夹具无法通过存档打开 Turbo，用这个默认关闭的调试开关强制打开，
+        // 才能在实跑里读到 ×1.3 这个有效倍率（而不是只靠源码推断）。
+        private ConfigEntry<bool> cfgDebugForceTurbo;
+        // 强制 Turbo 生效的次数（调试开关用，证明该路径确实执行）。
+        private long turboForceApplied;
+        private ConfigEntry<bool> cfgGodMode;
+        // P5-7/P5-8 与 P5-11 的 feature gate（默认关；见各自的 Config.Bind 注释）。
+        private ConfigEntry<bool> cfgShrineAuthority;
+        private ConfigEntry<bool> cfgHeartStorageAuthority;
+        // 门锁与 P5-19 宝箱传送器的开关（默认开；见各自的 Config.Bind 注释）。
+        private ConfigEntry<bool> cfgDoorLockSync;
+        private ConfigEntry<bool> cfgChestCarryAuthority;
+        // 规格 B：本端已按"原生保存退出"离开会话（停发表决 + 待办的本地清理）。
+        private bool localSessionLeftNatively;
+        private bool nativeSessionExitTeardownPending;
+        // 第 24 轮（M4）：`MsgLeaveSession` 单发丢一包就退化成 8s 超时兜底；3 连发抵一次丢包。
+        // 只在检测那一帧连发（不引入重发状态机）——突发丢包仍由对端的 `PeerTimeout` 兜底。
+        private const int NativeLeaveSendCount = 3;
+        private bool? debugModeOverride;
+        private float godModeTimer;
+        private Vector2 networkPanelScroll;
+
+        // R12（计划 15.1）：传输边界。IP 实现是 `UdpTransport`；Steam 入口用 `SteamP2PTransport`。
+        private UdpTransport udpTransport;
+        // R13.3（计划 16.3 第 1 条）：一局**只用一个** transport，由开局方式决定；
+        // P2P 失败进有限重连，绝不静默改走 IP。
+        private ITransport activeTransport;
+        private TransportKind activeTransportKind = TransportKind.None;
+
+        internal enum TransportKind { None = 0, Udp = 1, Steam = 2 }
+
+        // 计划 11.1/5.3：Steam 后端只有这一处选。迁移期由命令行**显式**选择
+        // （`-etgm-steam-backend p2p|sockets`），默认 `p2p` = 迁移前的 ISteamNetworking 数据 API；
+        // Sockets 侧落地后保持这个开关，直到 P5 删除 Legacy 后端（计划 11.4）。
+        // **失败后绝不回头用 Legacy**（计划 4.2）：那会让"迁移完成"失去可验证的含义，
+        // 也会让两端房间标签与实际传输不一致。
+        private static SteamBackendKind requestedSteamBackend = SteamBackendKind.LegacyP2P;
+
+        internal static SteamBackendKind SelectedSteamBackendKind()
+        {
+            return requestedSteamBackend;
+        }
+
+        // 传输能力串（metadata 的 `t=`）唯一来源：发布、目录过滤、加入后校验三处都取它。
+        // 它是 Mod 自己的传输契约版本，不是 Steam SDK 的 interface version（计划 11.1）。
+        internal static string ActiveSteamTransportCapability
+        {
+            get { return SteamTransportCapabilities.For(SelectedSteamBackendKind()); }
+        }
+
+        private static string TransportName(TransportKind kind)
+        {
+            // 名字要能区分后端：迁移期两种后端同时在世，日志里只写 "steam-p2p"
+            // 会把 Sockets 会话误读成旧后端（计划 5.3 要求输出具体 backend）。
+            if (kind == TransportKind.Steam)
+            {
+                return SelectedSteamBackendKind() == SteamBackendKind.Sockets ? "steam-sockets" : "steam-p2p";
+            }
+            return kind == TransportKind.Udp ? "udp" : "none";
+        }
+
+        // R13.3（计划 16.3 第 1 条）：一局固定一种 transport。切换只在**开局前**允许，
+        // 而且必须显式——没有"发失败就改走 IP"这种静默降级。
+        private void UseUdpTransport()
+        {
+            if (sessionStarted || hosting || HasManualPeer)
+            {
+                if (activeTransportKind != TransportKind.Udp)
+                    LogBoth("Transport switch to udp refused: a session is already bound to "
+                        + TransportName(activeTransportKind) + ".");
+                return;
+            }
+            if (udpTransport == null) return;
+            activeTransport = udpTransport;
+            activeTransportKind = TransportKind.Udp;
+        }
+
+        private bool UseSteamTransport()
+        {
+            if (activeTransportKind == TransportKind.Steam && activeTransport != null
+                && activeTransport == SelectedSteamTransportInstance()) return true;
+            if (sessionStarted || hosting || HasManualPeer)
+            {
+                LogBoth("Transport switch to steam refused: a session is already bound to "
+                    + TransportName(activeTransportKind) + ".");
+                return false;
+            }
+            InstallSteamTransport();
+            // 计划 5.3：选中的后端实例由 `SelectedSteamTransportInstance()` 唯一决定；Sockets 后端
+            // 在 bridge/context 没装好时返回 null ⇒ 这里显式失败，**不**退回 Legacy（计划 4.2）。
+            ITransport chosen = SelectedSteamTransportInstance();
+            if (chosen == null) return false;
+            activeTransport = chosen;
+            activeTransportKind = TransportKind.Steam;
+            return true;
+        }
+
+        // 传输是否可用。**所有调用点都问这一个**：字段非空与"链路真的能发"是两件事。
+        // R13.3 起它问的是本局选定的 transport，而不是写死的 UDP。
+        private bool TransportReady
+        {
+            get
+            {
+                return activeTransport != null && (activeTransportKind != TransportKind.Udp || !listenFailed)
+                    && activeTransport.State != TransportState.Closed
+                    && activeTransport.State != TransportState.Failed;
+            }
+        }
+        // 客户端目标对端。UDP 会话里带 endpoint（与旧行为逐字一致），Steam 会话里带真实 SteamID 映射。
+        private PeerHandle manualPeer;
+        private bool HasManualPeer;
+
+        // 目标对端的设置只此两处：句柄与"有没有"必须一起改，否则 `IsClient` 与发送目标会脱节。
+        private void SetManualPeer(PeerHandle handle)
+        {
+            if (!HasManualPeer || !manualPeer.Equals(handle)) admissionAttemptId = Guid.NewGuid();
+            manualPeer = handle;
+            HasManualPeer = handle.IsValid;
+        }
+
+        private void ClearManualPeer()
+        {
+            admissionAttemptId = Guid.Empty;
+            manualPeer = default(PeerHandle);
+            HasManualPeer = false;
+        }
+
+        // `-etgm-connect` 的目标：解析发生在 adapter 绑定之前，所以先存 endpoint，
+        // 绑定成功后（`StartListen`）再换成句柄。少了这一步客户端会静默不发包。
+        private IPEndPoint pendingConnectEndpoint;
+
+        private void ApplyPendingConnectTarget()
+        {
+            if (pendingConnectEndpoint == null || udpTransport == null) return;
+            PeerHandle handle = udpTransport.HandleFor(pendingConnectEndpoint);
+            if (!handle.IsValid) return;
+            SetManualPeer(handle);
+            LogBoth("Client target set from the command line: " + ConnectionText(handle) + " (udp).");
+        }
+
+        // 连接身份的可写文本（恢复存档的"同一对端"判据）：UDP 是 ip:port，Steam 是 steam:<id>。
+        // 它不是地址簿——只用来回答"这份恢复存档属于这个对端吗"。
+        internal string ConnectionText(PeerHandle handle)
+        {
+            if (!handle.IsValid) return "";
+            if (activeTransportKind == TransportKind.Steam)
+            {
+                string id = SteamIdOfPeer(handle);
+                if (id.Length > 0) return SteamJoinTargets.PeerPrefix + id;
+            }
+            return handle.endpoint == null ? "" : handle.endpoint.ToString();
+        }
+
+        internal bool ConnectionMatches(PeerHandle handle, string text)
+        {
+            if (!handle.IsValid || string.IsNullOrEmpty(text)) return false;
+            return string.Equals(ConnectionText(handle), text, StringComparison.Ordinal);
+        }
+
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private int boundPort = -1;
+        private LinkState link = LinkState.Idle;
+        private string linkError = "";
+        private bool hosting;               // host: session opened
+        private byte mySlot;                // 0 = host, or unassigned client
+
+        private bool panelOpen;
+        private string ipField = "127.0.0.1";
+        private float sinceLastRx = 999f;
+        private float connectionRetryTimer;
+        private int connectionRetryCount;
+        private float sendAccumulator;
+        private float logAccumulator;
+        private bool listenFailed;
+        private string readyFilePath;
+        private long packetsIn;
+        private long packetsOut;
+        // Reusable per-frame scratch buffers.  Short-lived collections were the
+        // plugin's main contribution to gen0 churn, and every collection is a
+        // stop-the-world pause on this engine.
+        private readonly List<PeerHandle> sendTargets = new List<PeerHandle>();
+        // One buffer per pass (not shared) so a future edit cannot alias two
+        // live lists onto the same storage.
+        private readonly List<int> scratchGoneIds = new List<int>();
+        private readonly List<int> scratchDeadIds = new List<int>();
+        private readonly List<int> scratchRemoveIds = new List<int>();
+        private readonly List<int> scratchBossDeathIds = new List<int>();
+        // R81：主机把"已经变成同伴的存量登记"静默退役的次数（无死亡描述符/掉落/统计）。
+        private long companionReplicaRetired;
+        // R81：客户端收到 0x04 静默退役后收掉复制体的次数。
+        private long companionReplicaRetiredClient;
+        // R81：出生这一拍被创建作用域/同伴判据拒绝登记的次数。
+        private long companionAdmissionSuppressed;
+        // R12（计划 14.4）：这一局里权威端**原生**判定为首领的身体死掉的次数（结算面板的首领数）。
+        private long bossesKilled;
+        private readonly List<EnemyDeathDescriptor> scratchDeaths = new List<EnemyDeathDescriptor>();
+        private readonly List<KeyValuePair<int, EnemyState>> scratchAliveEnemies =
+            new List<KeyValuePair<int, EnemyState>>();
+        private long positionPacketsIn;
+        // F3: player state packets rejected by the per-connection pose
+        // sequence watermark (delayed or duplicated datagrams).
+        private long stalePlayerStateRejects;
+        // 用户现场"队友一直闪烁"的归因（有界计数器，见 `MsgPlayerState` 的采样处）：
+        // 发出过多少条"我的身体被原生藏起来了"的包，其中多少条当时本端处于无敌帧。
+        private long bodyHiddenSamples, bodyHiddenInvulnSamples;
+        private byte lastSentIdentity = 255;
+        private bool loggedPlayerStructure;
+        private bool? lastLocalFlip;
+        private Vector3 lastLocalPos = Vector3.zero;
+        private bool lastLocalValid;
+
+        private bool wantWindow, wantWindowPosition;
+        private int winW = 960, winH = 540, winX = -1, winY = -1;
+        private bool windowPlacedLogged, windowPlaceFailLogged;
+        private const float WindowForceSeconds = 20f;
+
+        // remote player ghosts: one visible stand-in per live peer
+        private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, byte> ghostIdentity = new Dictionary<int, byte>();
+
+        // ----         // ---- enemy sync (v0.6.11): registration via AIActor.OnEnable ----
+        private int nextEnemyId;
+        // E03: how often the host refused to allocate because the ushort id space was
+        // exhausted.  A refusal is an explicit error path (logged), never a wrap.
+        private long enemyIdSpaceExhausted;
+        private float enemySnapTimer;
+        private int unseenSnapWarnings;
+        private bool spawningDummy;
+        private bool currentRoomSealed;
+        private long snapRxCount;
+        // Enemy-snapshot delivery, counted at both ends: how many chunks the host built and
+        // how many the client accepted.  Without both numbers "the client shows no enemies"
+        // cannot be split into "never sent" and "sent but not accepted", and the per-type
+        // PROFILE table only lists its top six types, so its silence proves nothing.
+        private long snapChunksSent, snapInvalidCount;
+        // Records rejected because their flag byte carried a bit this build does not define,
+        // counted apart from `snapInvalidCount` (truncation, missing spawn, non-newer seq):
+        // a mixed-version pair and a corrupt datagram need different explanations, and one
+        // merged number cannot be split after the fact.
+        private long snapUndefinedFlagCount;
+        // The receive side of the same question, split the way the goop-baseline loss was
+        // split: datagrams whose inner type is MsgEnemySnap that were actually read off the
+        // socket, versus snapshots that reached their handler.  Equal numbers mean the wire
+        // delivered them; a gap means the receive path lost them after the read.
+        private long snapReadFromSocket;
+        // A send that throws is a datagram the peer never sees, and the silent catch made
+        // exactly that invisible.  Counted and reported once with its real reason, so
+        // "the host built it" and "the peer received it" can be reconciled.
+        private long sendErrors, sendAttempts;
+        // R14（计划 5.2）：`SendResult` 拆开之后，`NotConnected`/`WouldBlock`/`Dropped` 不再算"发送错误"
+        // ——它们分别表示"这个对端还没有可用的连接""现在塞不进去、该由调用方稍后重试""按设计丢掉（过期/不可靠）"。
+        // 混进 `sendErrors` 就再也分不出"我们连不上对端"和"socket 真的出错了"。
+        private long sendNotConnected, sendWouldBlock, sendDropped;
+        // `InvalidPacket`（通道没有映射 / 尺寸超限 / buffer 参数非法）是**缺陷类**读数，单独记并立即报一条。
+        private long sendInvalidPackets;
+        // 计划 §9.3（P3）：opcode 在策略表里**没有行** = 我们不认识这个包。它和"长度非法"分开记：
+        // 长度非法说明构造错了，没有策略行说明有个 opcode 从没进过审计（或包被写歪到读不出 opcode）。
+        // 稳态必须是 0 —— 一旦非零，就是"我们把一个不认识的东西交给了传输层"。
+        private long sendUnknownOpcodes;
+        // 接收侧同理：`Fatal` = adapter 自己不能继续；`Rejected` = 确实消费掉了一个条目但没交给业务层。
+        private long receiveFatal, receiveRejected;
+        // §8.3：Sockets 的批量读一次可能读走好几条，物理收包按**读出它们的那一帧**记账；
+        // staging 里留到下一帧的条数必须可见，否则"读到了但没处理"会被算成丢包。
+        private long receivePhys, receiveStagedFrames;
+        private int receiveStaged;
+        // "传输层还没起来就被要求发送"的次数（会话未开）。与 socket 发送失败分开记。
+        private long packetsOutDroppedNoTransport;
+        // Builds are not deliveries: BroadcastPacket walks the peer map with a liveness
+        // filter, so a snapshot can be constructed, "sent" by every counter, and still reach
+        // nobody.  These two numbers say which of the two happened.
+        private long broadcastPeerSends, broadcastPeerSkips;
+        private bool broadcastSkipLogged;
+        // P3 §8.4：本地丢掉的**不可丢**数据报总量，与由此升级（断开/重同步）的次数。
+        // 这两条是"有没有静默丢不可恢复事务"的唯一读数来源；稳态允许非零，但必须可见且可归因。
+        private long untoleratedDrops, untoleratedDropEscalations;
+        // 同一条连接累计多少个不可丢数据报被本地丢掉就升级：一次突发溢出通常就是整批
+        // （基线分片/事务），再让这条连接跑下去只会产生更多空洞。
+        private const uint UntoleratedDropLimit = 32;
+        private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery =
+            new Dictionary<PeerHandle, Peer>();
+        // P3 §8.4/§10.2：因目标连接正被 SDK 回压而**暂停加入**的新 Bulk 数量（返回 WouldBlock，
+        // 调用方稍后重试；不丢包，只是不再往慢端继续加 bulk）。
+        private long sendBulkPaused;
+        private long enemyTickLog;
+        private readonly HashSet<string> loggedDummyTypes = new HashSet<string>();
+        // 已流放的本地生成实体（实例 id）：`AIActor.OnEnable` 会重复触发，位移只能叠加一次。
+        private readonly HashSet<int> exiledActors = new HashSet<int>();
+        // 复制体补回原生表现初始化的计数（描边光 / 影子对象），进 diag 读数。
+        private long replicaOutlinesRestored;
+        private long replicaShadowsRestored;
+        // 影子三路各自的有界计数器（2026-09-23 P0）：原生反射成功 / 反射拿不到方法 / 自建兜底成功 /
+        // 兜底也建不出来（`ShadowPrefab` 为空）。三者之和 + 失败数 = 走过影子补建分支的复制体数，
+        // 所以"影子为什么没有"永远能从这四个数里读出来，不必靠日志有没有出现。
+        private long replicaShadowReflectionOk, replicaShadowReflectionMissing;
+        private long replicaShadowFallbackOk, replicaShadowFallbackFailed;
+        // 复制体不建影子、因为 prefab 自己就没有（`HasShadow == false`，例如 `Agonizer`、`DraGun_Knife`）：
+        // 主机也没有 ⇒ 这是**对齐**，不是失败（2026-09-23 全量扫荡后加的门禁，见 `RestoreReplicaNativeVisuals`）。
+        private long replicaShadowSkippedNoHasShadow;
+        // 复制体影子按原生 `AIActor.Start` 的三条收尾（AttachRenderer / HeightOffGround=-0.05 / ShadowParent）对齐的次数。
+        private long replicaShadowHeightMatched;
+        // 复制体影子补了原生 `SetIsFlying(true, "innate flight")` 那 -0.3 世界 Y 位移的次数
+        // （`PathableTiles & CellTypes.PIT` 的 prefab；v3 主线 B 的根因，见 `RestoreReplicaNativeVisuals`）。
+        private long replicaShadowInnateFlight;
+        // 条目是 `AIActorDummy` 的 guid 在复制体侧换成 `realPrefab` 的次数（原生同一处理，见 `HandleEnemySpawn`）。
+        private long replicaDummyPrefabsResolved;
+        // 复制体的 prefab 模板是未激活的、被我们显式激活的次数（见 `HandleEnemySpawn` 的 `replica activated`）。
+        private long replicaBodiesActivated;
+        // 前几只复制体的解析诊断（有界 6 条）：条目 prefab / 是否 dummy / 定义包的 realBody 位 / 包长。
+        private long replicaSpawnDiag;
+        // 描边补建的两条失败路径（原来那只 `catch (Exception) { }` 是**空**的，静默失败 ⇒ 客户端
+        // `comps=…nooutline` 时无从判断"没进分支"还是"进了但建不出来"）。
+        private long replicaOutlineFailures, replicaOutlineExceptions;
+
+        private sealed class EnemyState
+        {
+            public AIActor actor;
+            public object authoredAudioLease = new object();
+            public bool deathObserved;
+            public Guid deathParticipant;
+            public bool roomDeathRecorded;
+            public string guid;
+            // P6-1：动画器缓存（原来每帧每副本两次 GetComponent）。见 `ApplyEnemyBodyFrame`。
+            public tk2dSpriteAnimator animator;
+            // P6-1：上一帧施加过的碰撞态与"是否已初置"。`Reinitialize()` 只在**状态真的变化**时调用。
+            public bool collideWithOthers;
+            public bool collisionPrimed;
+            // R11：这一具在线上用的实体 id（尸体运动跟随按它对齐）。
+            public ushort wireId;
+            public int floor;
+            public Vector3 prev;
+            public Vector3 net;
+            public float createdAt;
+            public float lastPacket = -99f;
+            // P3-2：最后一次**真的应用了姿态**的时间（`lastPacket` 在客户端路径上从不刷新，恒 -99）。
+            public float lastPoseAt;
+            // P3-2：该复制体**收到过多少次姿态**（用于分辨“主机还在发”与“早已停发”）。
+            public long poses;
+            public bool flip;
+            public byte clipIndex;
+            public byte frameIndex;
+            // v3（DoD §7-3）：影子的精灵 id。主机上有些敌人的影子由**行为脚本**播动画
+            // （`AttackMoveBehavior.shadowInAnim/shadowOutAnim`、`GripMasterBehavior`、
+            // `GatlingGullIntroDoer`、`BloodbulonController` …，见 `decompiled/AttackMoveBehavior.cs:231/482`），
+            // 复制体不跑行为 ⇒ 只跟着 prefab 的默认贴片（实测 Bullet Shark：主机 `shadow_east` sid=14、
+            // 客户端恒 4）⇒ 影子形状不一样。线上带 `ShadowObject.spriteId`，接收端照抄。
+            public byte shadowSprite = 255;
+            public bool hittable = true;
+            public bool visible = true;
+            public bool gone;
+            public bool inactive;
+            // Authority-side weapon visibility (enemy-pose flag bits 3-4, negative
+            // polarity: set = the authority is not drawing it).  False means "no
+            // information" as well as "not hidden", which is exactly what the
+            // consumer's clip-based rule already assumed.
+            public bool gunHidden;
+            public bool handHidden;
+            // B1 (plan 6.1): host = the last sequence this entity was published
+            // with; client = the last sequence applied to the replica.  Samples
+            // are compared per entity with uint wrap-around so a reordered or
+            // duplicated datagram cannot roll that entity's pose backwards.
+            public uint sampleSeq;
+            // Plan 6.2/6.3: three timestamped render samples per entity, so
+            // interpolation uses the real sample spacing instead of a fixed
+            // send interval.  F2: enemy snapshots run at 10Hz, so same-frame
+            // backlog drains keep 100ms of source spacing between samples.
+            public readonly PositionSampleHistory history = new PositionSampleHistory(0.1f);
+        }
+
+        // Plain-data copy of one enemy record.  The decode phase fills these
+        // before any state or Unity object is touched, so a truncated or
+        // reordered datagram can never leave a half-applied pose behind.
+        private sealed class EnemySample
+        {
+            public int id;
+            public uint seq;
+            public float x;
+            public float y;
+            public bool flip;
+            public bool hittable;
+            public bool visible;
+            public bool gone;
+            public bool inactive;
+            // Authority-side weapon visibility (bits 3-4 of the pose flag byte).  False is
+            // also what an older sender reports, and the consumer treats false as "no
+            // information" - the same value it would have used before this bit existed.
+            public bool gunHidden;
+            public bool handHidden;
+            public byte clip;
+            public byte frame;
+            // 影子的精灵（`MsgEnemySnap` 记录里原来那个"保留字节"，revision 67→68 起是
+            // `ShadowObject.spriteId`）。255 = 权威端这一刻没有影子对象 ⇒ 接收端不动。
+            public byte shadowSprite = 255;
+        }
+
+        // Grow-only pool: the decode phase runs at 10Hz per entity and must not
+        // allocate per datagram.
+        private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
+
+        // R10.3 (plan 13.4): the deaths the authority's own chain ran this tick, keyed by the actor's
+        // instance id - the id the native call handed us - consumed by the removal sweep in the same tick.
+        // Bounded and cleared with the cap: a stale entry can only waste a lookup.
+        private readonly Dictionary<int, byte> hostDeathAngles = new Dictionary<int, byte>();
+        private readonly Dictionary<int, int> hostDeathCauses = new Dictionary<int, int>();
+        private const int MaxHostDeathRecords = 512;
+        // The receiver's side of the same contract: a descriptor that arrives before its terminal waits
+        // here, and one whose terminal never comes is dropped by the TTL.
+        private readonly Dictionary<int, EnemyDeathDescriptor> pendingDeathDescriptors =
+            new Dictionary<int, EnemyDeathDescriptor>();
+        private const int MaxPendingDeathDescriptors = 256;
+        private const float DeathDescriptorTtl = 5f;
+        private long deathDescriptorsSent, deathDescriptorsReceived, deathDescriptorsDropped;
+        // P3-1: a death descriptor is the authority's own choice of clip/direction/corpse, and it
+        // used to ride one unreliable datagram with no retry - a single loss under a combat burst
+        // degraded the whole death animation to the legacy order ("the animation plays half, plays
+        // wrong, or vanishes").  Each descriptor datagram is therefore re-broadcast a bounded number
+        // of times over a short window (redundancy, not a new protocol): a receiver that already has
+        // it ignores the repeat (the descriptor map is keyed by enemy id), so the repeats only help
+        // a receiver that lost the first copy.
+        private struct PendingDeathResend
+        {
+            public byte[] packet;
+            public float at;
+            public int remaining;
+            // W-1：死亡环条目的流序号（移除包半边不使用，恒 0）——水位补发按 `seq > terminal` 过滤。
+            public uint seq;
+        }
+        // E7 fix (2026-09-19): most recent death descriptors. Broadcasts skip peers whose
+        // `assignedSlot <= 0` or `lastRx >= PeerTimeout` (see BroadcastPacket); the case's own
+        // client-kick/reset stage puts C/D exactly there. Measured under the weak-net profile:
+        // B received the poison descriptor (recvTotal=1 applied=1 causePoison=1) while C/D got none.
+        // A fixed number of timed repeats cannot outlast that window, so on a peer's recovery
+        // handshake completion the recent descriptors are replayed once.
+        private readonly List<PendingDeathResend> recentDeathDescriptors = new List<PendingDeathResend>();
+        private const int RecentDeathDescriptorCapacity = 24;
+        private const float RecentDeathDescriptorSeconds = 15f;
+        // P3-2：**移除播报原先是单发的**（`BroadcastWorldPacket(BuildEnemyRemovalPacket(...))` 只发一次）
+        // ⇒ UDP 丢一次，客户端就永久留一具活的幽灵复制体。实测 `r1-20260920-093407-080`：
+        // 权威端 `enemyStates` 已无该 id（`state=none`）、客户端 `replica=alive` 且墓碑账 `buried=0`。
+        // 照 E7 死亡描述符的做法，给移除也加一条**有界**重发环（每次终结最多 3 个小数据报）。
+        private const int EnemyRemovalResendCount = 6;
+        private const float EnemyRemovalResendInterval = 0.5f;
+        private const float RecentEnemyRemovalSeconds = 10f;
+        private readonly List<PendingDeathResend> pendingEnemyRemovals = new List<PendingDeathResend>();
+        // 最近发过的移除包：对端重连/晚加入时按 E7 的做法补播一次（环内的包都在 TTL 内）。
+        private readonly List<PendingDeathResend> recentEnemyRemovals = new List<PendingDeathResend>();
+        private const int RecentEnemyRemovalCapacity = 24;
+        private long enemyRemovalResendsSent;
+        private int enemyRemovalSweepLogs;
+        private int enemyRemoveArrivals;
+        private int enemyRemovalSendLogs;
+        // diag `:res`。W-1（Revision 65）后语义 = **按水位补发的次数**（P3-1 盲重发已退役）。
+        private long deathDescriptorResendsSent;
+        // E7：因会话闸门未开而被推迟（而非计入已发）的重播次数（W-1 后死亡半边不再产生；移除包保留）。
+        private long deathDescriptorResendDeferred;
+        // E7: count of recovery-driven replays of recent descriptors.
+        private long deathDescriptorRecoveryReplays;
+        // 收到的死亡描述里带毒因位的条数：证明毒死的原因位真的到达了对端，
+        // 而不是只证明收到了一条死亡。
+        private long deathCausePoisonedReceived;
+        // R10.3 (plan 13.5, fire row): how many received descriptors carried the corpse colour the
+        // authority's own corpse path wrote (the burn death tint is the measured counterexample).
+        private long deathCauseTintReceived;
+        // R10.3 (plan 13.4.6): what the authority's own chain said about the corpse, per descriptor.
+        // Counted on both sides: a receiving end counts what arrived (`HandleEnemyDeath`), and the
+        // authority counts what it published - the two together say whether a disagreement is in the
+        // decision or on the wire, which is exactly what a four-end run needs to see.
+        private long deathDescriptorsCorpseNone, deathDescriptorsCorpseVisual;
+        private long deathPolicyCorpseAuthoritative;
+        private long deathPolicyCorpseByRegistry, deathPolicyCorpseByPrefab;
+        // 尸体登记的扫描半径：尸体就落在死亡位置的原地（原生用 `actor.transform.position`），
+        // 半径只用来排除同房里别的旧尸体。
+        private const float CorpseScanRadius = 1.5f;
+        // R10.3 (plan 13.4.1 / 13.5): what the authority's own chain really ran per death, and the status
+        // the victim really carried - the two facts the terminal descriptor now publishes.
+        private long deathVariantNormal, deathVariantFreeze, deathVariantShatter, deathVariantQuickShatter;
+        private long deathVariantDissolve, deathStatusFrozen, deathStatusBurning, deathStatusPoisoned;
+        // R10.3 (plan 13.5, fire row): how many terminals carried the corpse colour the authority's own
+        // corpse path wrote (the burn death tint is the one this row's counterexample is about).
+        private long deathTintCarried;
+        private long deathPublishesErased, deathPublishesCorpse;
+        // R10.3 (plan 13.5, explosion row): the explosion half's own accounting on the authority - how
+        // many terminals carried the flag, and how many armed exploders had no effect to present (the
+        // latter must never be silently claimed as "the explosion was sent").
+        private long deathPublishesExplosion, deathExplosionArmedNoEffect;
+        // Why a body was or was not published as erased: the assembly path's own outcomes, so a run can
+        // tell "the erase hook never fired for this body" from "it fired for a different object".
+        // `deathPolicyNoActor` counts the records the assembly could only honour from the record itself,
+        // because the game's own erase had already destroyed the actor object by then.
+        private long deathPolicyEraseHits, deathPolicyNoActor, deathEraseHookFires;
+        private bool eraseHookLogged;
+        // The bodies whose native removal was `AIActor.EraseFromExistence` (the dissolving path that
+        // registers no corpse), recorded by the entity's own wire id - resolved in the hook, where the
+        // actor is in hand.  Two earlier keyings were wrong and four-end runs showed both: Unity instance
+        // ids are reused (a lingering entry marked a *fresh* body erased), and matching the actor
+        // *reference* in the sweep never hit, because the entry the sweep holds is a different object than
+        // the one the erase call arrives on.  Wire ids are assigned once and never reused.
+        private readonly Dictionary<int, float> erasedEntities = new Dictionary<int, float>();
+        private long deathDescriptorsApplied, deathDescriptorMisses;
+        // Where the descriptor's own inputs came from: a death whose direction the host never saw (the
+        // enemy was already dead when the hooks started, a non-enemy health haver, a floor change between
+        // the kill and the sweep) sends AngleUnknown on purpose, and the receiver counts that path.
+        private long deathAnglesRecorded, deathAnglesMissing;
+        private long deathDescriptorsTombstoned;
+
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
+
+        private bool IsClient
+        {
+            get { return HasManualPeer; }
+        }
+        private static readonly Color[] GhostColors = new Color[]
+        {
+            new Color(0.40f, 0.90f, 1.00f, 0.80f), // slot1 cyan
+            new Color(1.00f, 0.85f, 0.30f, 0.80f), // slot2 yellow
+            new Color(1.00f, 0.45f, 0.70f, 0.80f), // slot3 pink
+        };
+
+        // co-op session: shared seeds make both machines generate identical floors
+        public static EtgMultiplayerPlugin Instance;
+        private int hostSeed;               // session root seed (host-decided)
+        private int hostFloorCounter;       // host: floors entered this session
+        private int myFloor;                // client: last floor number told by host
+        private int sessionSeedCache;       // client: latest seed received from host
+        private int lastFollowedFloor;      // client: highest floor we already followed
+        private bool sessionStarted;        // host pressed [开始联机游戏] / client got SESSION_START
+        private bool pendingStartSeen;      // client: start arrived before we were in the foyer
+        private float startLoadTimer = -1f; // delayed LoadNextLevel (session start, host)
+        private float followLoadTimer = -1f;// delayed LoadNextLevel (client follow)
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        private const uint SWP_NOSIZE = 0x1;
+        private const uint SWP_NOACTIVATE = 0x10;
+        private static readonly IntPtr HWND_BOTTOM = (IntPtr)1;
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")]
+        private static extern int GetWindowTextLength(IntPtr hWnd);
+
+        // Mono's Process.MainWindowHandle stays IntPtr.Zero in this player
+        // build (measured: -etgm-pos never moved a window), so the visible
+        // top-level window owned by this process is located directly.  The
+        // delegate is cached in a field so it cannot be collected while
+        // EnumWindows is running.
+        private EnumWindowsProc windowLookupProc;
+        private IntPtr windowLookupResult;
+        private IntPtr FindOwnWindowHandle()
+        {
+            windowLookupResult = IntPtr.Zero;
+            if (windowLookupProc == null) windowLookupProc = WindowLookup;
+            EnumWindows(windowLookupProc, (IntPtr)(long)Process.GetCurrentProcess().Id);
+            if (windowLookupResult != IntPtr.Zero) return windowLookupResult;
+            return Process.GetCurrentProcess().MainWindowHandle;
+        }
+
+        private bool WindowLookup(IntPtr hWnd, IntPtr lParam)
+        {
+            uint owner;
+            GetWindowThreadProcessId(hWnd, out owner);
+            if (owner != (uint)lParam.ToInt64()) return true;
+            if (!IsWindowVisible(hWnd) || GetWindowTextLength(hWnd) == 0) return true;
+            windowLookupResult = hWnd;
+            return false;
+        }
+
+        private void Awake()
+        {
+            Log = Logger;
+            Instance = this;
+
+            // keep simulating when the window loses focus (mandatory for
+            // dual-boxing and for real sessions where one side alt-tabs)
+            Application.runInBackground = true;
+
+            cfgListenPort = Config.Bind("Network", "ListenPort", 7777,
+                "UDP port to listen on. Forward this port on your public IP to host.");
+            cfgRemotePort = Config.Bind("Network", "RemotePort", 7777,
+                "UDP port of the peer.");
+            cfgSendRateHz = Config.Bind("Network", "SendRateHz", 20f,
+                "Player state packets per second.");
+            cfgRemotePlayerArrivalExtrapolation = Config.Bind("Network", "RemotePlayerArrivalExtrapolation", false,
+                "Experimental: use accepted pose arrival age for remote-player visual extrapolation; source velocity and prediction cap stay unchanged.");
+            cfgLogInterval = Config.Bind("Debug", "LogInterval", 5f,
+                "Seconds between diagnostic log lines.");
+            cfgToggleKey = Config.Bind("UI", "PanelKey", KeyCode.F9,
+                "Key to toggle the multiplayer panel in game.");
+            cfgShareKey = Config.Bind("UI", "ShareKey", KeyCode.F,
+                "Key that publishes a private equipment drop to the party.");
+            cfgPickupCycleKey = Config.Bind("UI", "PickupCycleKey", KeyCode.V,
+                "Key that cycles between nearby ground pickups.");
+            cfgInviteKey = Config.Bind("UI", "InviteKey", KeyCode.F10,
+                "Key that opens the Steam invite dialog for the current Steam room.");
+            cfgDebugFakeJoin = Config.Bind("Debug", "SteamBoardFakeJoin", false,
+                "单设备调试：主菜单 Steam 房间页用 F7/F8 增减假人格子，预览四格大厅填充效果（只改显示，不影响真实联机）。");
+            cfgDebugForceTurbo = Config.Bind("Debug", "ForceTurbo", false,
+                "调试：强制打开 Turbo（写入存档标志 isTurboMode）以便在夹具里实测 D17 的敌人子弹速度倍率；只在显式打开时生效，默认关。");
+            BindLayoutBarrierConfig();
+            cfgDebugMode = Config.Bind("Debug", "Enabled", false,
+                "Enable debug-only controls in the F9 panel.");
+            // V-1 遗留①：逐帧记录帧时长（真实帧序）并在会话离开/卸载时落成 CSV
+            // （`BepInEx/plugins/etgm_logs/frame-series-<pid>-<n>.csv`）。默认关：直方图
+            // 回答不了"绝对 fps"与"停顿后是否回落"，而弱网归档需要这两条。
+            cfgProfileFrameSeries = Config.Bind("Debug", "ProfileFrameSeries", false,
+                "Record a per-frame series (real order) and dump it to etgm_logs/frame-series-*.csv "
+                + "on session leave; needed for absolute fps and post-stall recovery.");
+            FrameSeriesEnabled = cfgProfileFrameSeries.Value;
+            cfgGodMode = Config.Bind("Debug", "GodMode", true,
+                "Debug-only local invulnerability. Ignored when debug mode is disabled.");
+            // P5-7/P5-8/P5-11：两条 feature gate（设计包 §4.6/§5.6 要求"默认关"；关闭时行为与今天逐字节相同）。
+            cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthority", false,
+                "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认关 = 每端各自的原生行为）。");
+            ShrineAuthorityEnabled = cfgShrineAuthority.Value;
+            cfgHeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthority", false,
+                "P5-11：生命分配器的 4 槽存储由主机权威（默认关 = 分配器对网络化地面心无效，即今天的行为）。");
+            HeartStorageAuthorityEnabled = cfgHeartStorageAuthority.Value;
+            // 门锁（本批判定④"任一人解锁即对全队开启"）与 P5-19 宝箱传送器：这两项**默认开**
+            // （它们修的是"四端各自为政"的既有缺陷，关掉就等于退回原样，所以默认打开）。
+            cfgDoorLockSync = Config.Bind("Gameplay", "DoorLockSync", true,
+                "门锁同步：任一人解锁即对全队开启（默认开；关 = 每端各自的原生解锁行为）。");
+            doorLockSyncEnabled = cfgDoorLockSync.Value;
+            cfgChestCarryAuthority = Config.Bind("Gameplay", "ChestCarryAuthority", true,
+                "P5-19：宝箱传送器由主机裁决落点与外观、跨层重放与权威移除（默认开）。");
+            chestCarryAuthorityEnabled = cfgChestCarryAuthority.Value;
+
+            OpenFileLog();
+            ParseArgs();
+            InitializeParticipantIdentity();
+            // Bind the socket before recovery so the port-derived identity
+            // (unique per simultaneously running instance) also scopes the
+            // recovery journal filename; otherwise all instances of one
+            // installation share one recovery file and collide.
+            StartListen();
+            InitializePlayerName();
+            InitializeRecovery();
+
+            // The game auto-pauses when a window loses focus, which makes
+            // multi-instance play impossible. Skipping GameManager.
+            // OnApplicationFocus is safe: its focus flag only feeds the
+            // auto-pause path we are disabling.
+            try
+            {
+                Harmony h = new Harmony(PluginGuid);
+                // patch one by one: a single broken target must not abort the rest
+                h.Patch(typeof(GameManager).GetMethod("OnApplicationFocus", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FocusSkip")));
+                try
+                {
+                    h.Patch(typeof(GameManager).GetMethod("LoadNextLevel", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelHook")),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelPostfix")));
+                }
+                catch (Exception e) { Log.LogError("LoadNextLevel patch failed: " + e.Message); }
+                try
+                {
+                    // client-side: frozen dummies must not count as live enemies,
+                    // otherwise rooms stay locked forever. HasActiveEnemies=false
+                    // keeps doors/seals open on the client (host drives pacing).
+                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("HasActiveEnemies"),
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientHasNoActiveEnemies")));
+                }
+                catch (Exception e) { Log.LogError("HasActiveEnemies patch failed: " + e.Message); }
+                try
+                {
+                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("SealRoom"),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SealRoomPostfix")));
+                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("UnsealRoom"),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("UnsealRoomPostfix")));
+                }
+                catch (Exception e) { Log.LogError("Seal patches failed: " + e.Message); }
+                try
+                {
+                    MethodInfo onEnable = typeof(AIActor).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (onEnable != null)
+                    {
+                        h.Patch(onEnable, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyEnableHook")));
+                        Log.LogInfo("AIActor.OnEnable patched.");
+                    }
+                    else Log.LogError("AIActor.OnEnable not found!");
+                }
+                catch (Exception e) { Log.LogError("OnEnable patch failed: " + e.Message); }
+                try
+                {
+                    // R10.3: the two inputs of the authority's own death decision, read where the game
+                    // itself hands them over - `ApplyDamage` receives them and `Die` receives the direction
+                    // it will select the clip with.  Both stay host-side: a client's local damage never
+                    // decides a death.
+                    MethodInfo dieHook = AccessTools.Method(typeof(HealthHaver), "Die",
+                        new Type[] { typeof(Vector2) });
+                    if (dieHook != null)
+                    {
+                        h.Patch(dieHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDieHook")));
+                        Log.LogInfo("HealthHaver.Die patched.");
+                    }
+                    else Log.LogError("HealthHaver.Die not found!");
+                    MethodInfo damageHook = AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
+                        new Type[] { typeof(float), typeof(Vector2), typeof(string),
+                            typeof(CoreDamageTypes), typeof(DamageCategory), typeof(bool),
+                            typeof(PixelCollider), typeof(bool) });
+                    if (damageHook != null)
+                    {
+                        h.Patch(damageHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDamageHook")));
+                        Log.LogInfo("HealthHaver.ApplyDamage patched for the death cause.");
+                    }
+                    else Log.LogError("HealthHaver.ApplyDamage not found!");
+                    // R10.3 (plan 13.4.6): the one native call that means "this body is deliberately
+                    // erased".  It is what the game itself uses for the dissolve/evaporate path, so the
+                    // corpse policy of the terminal descriptor follows the game's own decision.
+                    MethodInfo eraseHook = AccessTools.Method(typeof(AIActor), "EraseFromExistence",
+                        new Type[] { typeof(bool) });
+                    if (eraseHook != null)
+                    {
+                        h.Patch(eraseHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("EnemyErasePrefix")));
+                        Log.LogInfo("AIActor.EraseFromExistence patched for the corpse policy.");
+                    }
+                    else Log.LogError("AIActor.EraseFromExistence not found!");
+                }
+                catch (Exception e) { LogBoth("Death-descriptor hooks failed: " + e); }
+                try { InstallCombatHooks(h); }
+                catch (Exception e) { LogBoth("Combat hooks failed: " + e); }
+                try { InstallProjectileHooks(h); }
+                catch (Exception e) { LogBoth("Projectile hooks failed: " + e); }
+                try { InstallPlayerShotHooks(h); }
+                catch (Exception e) { LogBoth("Player shot hooks failed: " + e); }
+                try { InstallPlayerMeshHooks(h); }
+                catch (Exception e) { LogBoth("Player mesh hooks failed: " + e); }
+                try { InstallRocketHooks(h); }
+                catch (Exception e) { LogBoth("Rocket hooks failed: " + e); }
+                try { InstallVitalsHooks(h); }
+                catch (Exception e) { LogBoth("Vitals hooks failed: " + e); }
+                try { InstallTargetHooks(h); }
+                catch (Exception e) { LogBoth("Target hooks failed: " + e); }
+                try { InstallNetworkRoomHooks(h); }
+                catch (Exception e) { LogBoth("Room hooks failed: " + e); }
+                // 2026-09-19（用户要求，实机报"同种子但两侧地图不同"）：**停用**房间容量偏置。
+                // 它是本 Mod 里唯一会改动地图生成的代码——通过 `GenericRoomTable.GetCompiledList`
+                // 的 postfix 改 `WeightedRoom.weight`，而该 postfix 只在 `sessionStarted` 为真时施加、
+                // 且在生成过程中惰性生效。实测两侧的下层时间点不同（主机在加载前置真、客户端在
+                // 收到描述符时置真），只要某一侧的生成器在偏置生效之前取了房间表，它就用原版权重
+                // 生成，于是"同种子、同场景、不同布局"（实机证据：两侧 `Elevator_Departure_Castle`
+                // 落点不同，主机 89.5/239.5 对队友 83.5/158.5）。在查清并修好时机之前，恢复成
+                // 原版生成是唯一能保证两端一致的形态。恢复方法：取消下面这行注释即可。
+                // try { InstallRoomCapacityHooks(h); }
+                // catch (Exception e) { LogBoth("Room capacity hooks failed: " + e); }
+                LogBoth("Room capacity bias DISABLED (vanilla room generation: the shared seed must "
+                    + "produce identical layouts on every end).");
+                try { InstallKeyOptionsHooks(h); }
+                catch (Exception e) { LogBoth("Key options hooks failed: " + e); }
+                try { InstallFloorHooks(h); }
+                catch (Exception e) { LogBoth("Floor hooks failed: " + e); }
+                try { InstallCrestConversationHooks(h); }
+                catch (Exception e) { LogBoth("Crest conversation hooks failed: " + e); }
+                try { InstallNpcInteractionHooks(h); }
+                catch (Exception e) { LogBoth("NPC interaction hooks failed: " + e); }
+                try { InstallNpcRewardOriginHooks(h); }
+                catch (Exception e) { LogBoth("NPC reward origin hooks failed: " + e); }
+                try { InstallNpcGunPaymentHooks(h); }
+                catch (Exception e) { LogBoth("NPC gun payment hooks failed: " + e); }
+                try { InstallNpcContributionHooks(h); }
+                catch (Exception e) { LogBoth("NPC contribution hooks failed: " + e); }
+                try { InstallGenerationDiagHooks(h); }
+                catch (Exception e) { LogBoth("Generation diagnostics hooks failed: " + e); }
+                try { InstallGenerationRandomHooks(h); }
+                catch (Exception e) { LogBoth("Generation random hooks failed: " + e); }
+                try { InstallGenerationAuthorityHooks(h); }
+                catch (Exception e) { LogBoth("Generation authority hooks failed: " + e); }
+                try { InstallExitGateHooks(h); }
+                catch (Exception e) { LogBoth("Exit gate hooks failed: " + e); }
+                try { InstallFoyerGateHooks(h); }
+                catch (Exception e) { LogBoth("Foyer gate hooks failed: " + e); }
+                try { InstallEnvironmentHooks(h); }
+                catch (Exception e) { LogBoth("Environment hooks failed: " + e); }
+                try { InstallNativeEnemyObstacleHooks(h); }
+                catch (Exception e) { LogBoth("Native quarantine obstacle hooks failed: " + e); }
+                try { InstallEnemyReplicaLifecycleHooks(h); }
+                catch (Exception e) { LogBoth("Enemy replica lifecycle hooks failed: " + e); }
+                try { InstallCompanionAdmissionHooks(h); }
+                catch (Exception e) { LogBoth("Companion admission hooks failed: " + e); }
+                try { InstallMineCartHooks(h); }
+                catch (Exception e) { LogBoth("Mine cart hooks failed: " + e); }
+                try { InstallGoopHooks(h); }
+                catch (Exception e) { LogBoth("Goop hooks failed: " + e); }
+                try { InstallBlankHooks(h); }
+                catch (Exception e) { LogBoth("Blank hooks failed: " + e); }
+                try { InstallActiveItemHooks(h); }
+                catch (Exception e) { LogBoth("Active-item hooks failed: " + e); }
+                try { InstallConsumablesHudHooks(h); }
+                catch (Exception e) { LogBoth("Coin counter hooks failed: " + e); }
+                try { InstallDeathSummaryHooks(h); }
+                catch (Exception e) { LogBoth("Death summary hooks failed: " + e); }
+                try { InstallEnemyStatusHooks(h); }
+                catch (Exception e) { LogBoth("Enemy status hooks failed: " + e); }
+                try { InstallEnemyLaserHooks(h); }
+                catch (Exception e) { LogBoth("Enemy laser sight hooks failed: " + e); }
+                try { InstallMimicBeamHooks(h); }
+                catch (Exception e) { LogBoth("Mimic beam hooks failed: " + e); }
+                try { InstallDaggerReticleHooks(h); }
+                catch (Exception e) { LogBoth("Dagger reticle hooks failed: " + e); }
+                try { InstallNativeExplosionHooks(h); }
+                catch (Exception e) { LogBoth("Native explosion hooks failed: " + e); }
+                try { InstallBashelliskDeathCapture(h); }
+                catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
+                try { InstallDemonWallDeathCapture(h); }
+                catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
+                try { InstallNativeCorpseHooks(h); }
+                catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
+                try { InstallBeholsterChargeHooks(h); }
+                catch (Exception e) { LogBoth("Beholster charge hooks failed: " + e); }
+                try { InstallMeduziMuzzleHooks(h); }
+                catch (Exception e) { LogBoth("Meduzi muzzle hooks failed: " + e); }
+                try { InstallCannonbalrogEyeHooks(h); }
+                catch (Exception e) { LogBoth("Cannonbalrog eye hooks failed: " + e); }
+                try { InstallAuthoredAudioCaptureHooks(h); }
+                catch (Exception e) { LogBoth("Authored audio capture hooks failed: " + e); }
+                // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
+                try { InstallMagnificenceHooks(h); }
+                catch (Exception e) { LogBoth("Magnificence hooks failed: " + e); }
+                // P5-26：Jammed 判定（主机用四人 Curse 均值掷一次 + 广播；客户端只重放）。
+                try { InstallJammedHooks(h); }
+                catch (Exception e) { LogBoth("Jammed hooks failed: " + e); }
+                // P5-5：Lord of the Jammed（唯一触发点 `Dungeon.SpawnCurseReaper`；主机按四人均值裁决，
+                // 每端各有一只本地原生实体，客户端只按主机裁决生/灭）。
+                try { InstallLordOfTheJammedHooks(h); }
+                catch (Exception e) { LogBoth("Lord of the Jammed hooks failed: " + e); }
+                // 门锁（本批判定④）：`DungeonDoorController`/`InteractableLock` 的解锁入口。
+                try { InstallDoorLockHooks(h); }
+                catch (Exception e) { LogBoth("Door lock hooks failed: " + e); }
+                // P5-19：宝箱传送器（`ChestTeleporterItem.DoEffect` 缓存 + `LaunchChestSpawns` 换层重放）。
+                try { InstallChestCarryHooks(h); }
+                catch (Exception e) { LogBoth("Chest carry hooks failed: " + e); }
+                // P5-19①（Revision 65）：地图点选传送（已访问授权 + 主机房间校验，fail closed）。
+                try { InstallMapTeleportHooks(h); }
+                catch (Exception e) { LogBoth("Map teleport hooks failed: " + e); }
+                // P5-7/P5-8：神龛（`ShrineController` / `AdvancedShrineController` 的交互入口）。
+                try { InstallShrineHooks(h); }
+                catch (Exception e) { LogBoth("Shrine hooks failed: " + e); }
+                // P5-11：生命分配器（`HealthPickup` 的存入与 `HeartDispenser` 的取出/每层清零）。
+                try { InstallHeartStorageHooks(h); }
+                catch (Exception e) { LogBoth("Heart storage hooks failed: " + e); }
+                try { InstallBossAssemblyHooks(h); }
+                catch (Exception e) { LogBoth("Boss assembly hooks failed: " + e); }
+                try { InstallPickupHooks(h); }
+                catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
+                try { InstallLifecycleHooks(h); }
+                catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
+                try { InstallNetworkMenuHooks(h); }
+                catch (Exception e) { LogBoth("Native network menu hooks failed: " + e); }
+                Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
+            }
+            catch (Exception e)
+            {
+                Log.LogError("Harmony patch failed: " + e);
+            }
+
+            LogBoth(PluginName + " v" + PluginVersion + " initialized (" +
+                    (HasManualPeer ? "client -> " + manualPeer : hosting ? "host OPEN" : "host, press panel to open") +
+                    "). Press " + cfgToggleKey.Value + " to toggle the panel.");
+        }
+
+        private void OpenFileLog()
+        {
+            try
+            {
+                string dir = Path.Combine(Paths.PluginPath, "etgm_logs");
+                Directory.CreateDirectory(dir);
+                string name = "etgm_pid" + Process.GetCurrentProcess().Id + ".log";
+                fileLog = new StreamWriter(Path.Combine(dir, name), false, Encoding.UTF8);
+                fileLog.AutoFlush = true;
+                Application.logMessageReceived += CaptureNativeFloorError;
+            }
+            catch (Exception e)
+            {
+                Log.LogWarning("File log unavailable: " + e.Message);
+            }
+        }
+
+        private void LogBoth(string msg)
+        {
+            ProfileLog();
+            Log.LogInfo(msg);
+            if (fileLog != null) fileLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg);
+        }
+
+        private void ParseArgs()
+        {
+            try
+            {
+                string[] args = Environment.GetCommandLineArgs();
+                for (int i = 0; i < args.Length; i++)
+                {
+                    string a = args[i];
+                    if (string.Compare(a, "-etgm-listen", true) == 0 && i + 1 < args.Length)
+                    {
+                        int p;
+                        if (int.TryParse(args[i + 1], out p) && p > 0 && p <= 65535) requestedListenPort = p;
+                    }
+                    else if (string.Compare(a, "-etgm-connect", true) == 0 && i + 1 < args.Length)
+                    {
+                        string[] parts = args[i + 1].Split(':');
+                        int port = cfgRemotePort.Value;
+                        if (parts.Length >= 2) int.TryParse(parts[1], out port);
+                        IPAddress ip;
+                        if (IPAddress.TryParse(parts[0], out ip))
+                        {
+                            // 句柄要等 UDP adapter 绑定之后才能分配（`StartListen` 在 `ParseArgs` 之后），
+                            // 所以这里只记下目标；绑定成功后再由 `ApplyPendingConnectTarget` 变成对端。
+                            pendingConnectEndpoint = new IPEndPoint(ip, port);
+                            ipField = parts[0];
+                            link = LinkState.Connecting;
+                        }
+                    }
+                    else if (string.Compare(a, "-etgm-autohost", true) == 0)
+                    {
+                        hosting = true;
+                    }
+                    else if (string.Compare(a, "-etgm-godmode", true) == 0 && i + 1 < args.Length)
+                    {
+                        bool value;
+                        if (bool.TryParse(args[i + 1], out value)) godModeOverride = value;
+                    }
+                    else if (string.Compare(a, "-etgm-perf", true) == 0)
+                    {
+                        perfReportAlways = true;
+                    }
+                    else if (string.Compare(a, "-etgm-frame-series", true) == 0)
+                    {
+                        // V-1 遗留①：命令行开关优先于配置（与 `-etgm-godmode` 同形），
+                        // 这样四端 runner 不必改写被 stage 的 config 就能拿到全帧序列。
+                        bool seriesValue;
+                        FrameSeriesEnabled = i + 1 < args.Length && bool.TryParse(args[i + 1], out seriesValue)
+                            ? seriesValue : true;
+                    }
+                    else if (string.Compare(a, "-etgm-debug", true) == 0)
+                    {
+                        bool value;
+                        debugModeOverride = i + 1 < args.Length && bool.TryParse(args[i + 1], out value) ? value : true;
+                    }
+                    else if (string.Compare(a, "-etgm-showui", true) == 0)
+                    {
+                        panelOpen = true;
+                    }
+                    else if (string.Compare(a, "-etgm-tag", true) == 0 && i + 1 < args.Length)
+                    {
+                        tag = args[i + 1];
+                    }
+                    else if (string.Compare(a, "-etgm-window", true) == 0 && i + 1 < args.Length)
+                    {
+                        string[] wh = args[i + 1].Split('x');
+                        int w, h;
+                        if (wh.Length == 2 && int.TryParse(wh[0], out w) && int.TryParse(wh[1], out h))
+                        {
+                            winW = w; winH = h; wantWindow = true;
+                        }
+                    }
+                    else if (string.Compare(a, "-etgm-pos", true) == 0 && i + 1 < args.Length)
+                    {
+                        string[] xy = args[i + 1].Split(',');
+                        int x, y;
+                        if (xy.Length == 2 && int.TryParse(xy[0], out x) && int.TryParse(xy[1], out y))
+                        {
+                            winX = x; winY = y; wantWindowPosition = true;
+                        }
+                    }
+                    else if (string.Compare(a, "-etgm-steam-backend", true) == 0 && i + 1 < args.Length)
+                    {
+                        // 计划 11.4：迁移期两种后端同时在世，必须显式选择且两端相同；房间 metadata 的
+                        // `t=`（ActiveSteamTransportCapability）跟着这个选择走，日志里对不上就能看出来。
+                        string backendValue = args[i + 1];
+                        if (string.Compare(backendValue, "sockets", true) == 0
+                            || string.Compare(backendValue, "sns", true) == 0)
+                        {
+                            requestedSteamBackend = SteamBackendKind.Sockets;
+                        }
+                        else if (string.Compare(backendValue, "p2p", true) == 0
+                            || string.Compare(backendValue, "legacy", true) == 0)
+                        {
+                            requestedSteamBackend = SteamBackendKind.LegacyP2P;
+                        }
+                        else
+                        {
+                            Log.LogWarning("-etgm-steam-backend got an unknown value " + backendValue
+                                + "; keeping " + TransportName(TransportKind.Steam) + ".");
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Log.LogWarning("Arg parse failed: " + e.Message);
+            }
+        }
+
+        private void StartListen()
+        {
+            int basePort = requestedListenPort > 0 ? requestedListenPort : cfgListenPort.Value;
+            // An explicit command-line port is a connection contract. Do not
+            // silently move it while clients are still targeting the requested
+            // endpoint; config-only launches retain the bounded fallback range.
+            int attempts = requestedListenPort > 0 ? 1 : 8;
+            SocketError lastError = SocketError.SocketError;
+            // R12（计划 15.2 第 2 条）：bind 循环搬进 `UdpTransport`，这里只消费它的结果。
+            // 端口、auto-avoid 范围、就绪标记、失败语义**一律保持原样**。
+            udpTransport = new UdpTransport();
+            int boundPortLocal = 0;
+            string bindLog = "";
+            if (udpTransport.TryBind(basePort, attempts, out boundPortLocal, out lastError, out bindLog))
+            {
+                receiveBufferBytes = udpTransport.ReceiveBufferBytes;
+                sendBufferBytes = udpTransport.SendBufferBytes;
+                boundPort = boundPortLocal;
+                listenFailed = false;
+                // R13.3：默认传输是 UDP。Steam 房间开局时由 bridge 显式换成 Steam transport
+                // （`UseSteamTransport`），**只有**在会话还没开始时才允许换。
+                if (activeTransportKind != TransportKind.Steam)
+                {
+                    activeTransport = udpTransport;
+                    activeTransportKind = TransportKind.Udp;
+                }
+                ApplyPendingConnectTarget();
+                ApplyPortScopedIdentity();
+                if (link != LinkState.Connecting) link = LinkState.Listening;
+                LogBoth(bindLog);
+                try
+                {
+                    readyFilePath = Path.Combine(Path.Combine(Paths.PluginPath, "etgm_logs"), "udp-ready-"
+                        + Process.GetCurrentProcess().Id + ".txt");
+                    File.WriteAllText(readyFilePath, bindLog + Environment.NewLine + boundPortLocal);
+                }
+                catch (Exception e) { LogBoth("UDP ready marker failed: " + e.Message); }
+                return;
+            }
+            if (!string.IsNullOrEmpty(bindLog)) LogBoth(bindLog);
+            listenFailed = true;
+            link = LinkState.Idle;
+            linkError = "UDP bind failed at " + basePort + " (" + lastError + ")";
+            Log.LogError("UDP listen failed: " + linkError);
+        }
+
+        private void Update()
+        {
+            TickCrestConversation();
+            TickNpcResponses(false);
+            TickNpcConversationLocks(false);
+            TickNpcTransactions();
+            // Instance lazily creates GameManager; only native startup may do that.
+            if (!GameManager.HasInstance) return;
+            // unscaled: keep the transport and ghosts alive even when the game
+            // pauses itself (Time.timeScale = 0)
+            float dt = Time.unscaledDeltaTime;
+            double profileFrameStart = Time.realtimeSinceStartup;
+            // R6 (plan 9.4 step 1): the frame begins once and every phase below
+            // charges the same budget; no Tick re-arms it.
+            workGovernor.BeginFrame(profileFrameStart * 1000.0);
+            // The frame delta IS the stutter signal the release gates talk
+            // about; the plugin's own Update duration is a separate metric.
+            ProfileBeginFrame(dt);
+            ResetEnvironmentScanBudget();
+            ResetHostHitBudget();
+            ProfileBegin();
+            // R12（计划 14.3.3）：会话内的单调 tick。冻结结算要记下"这一次冻结发生在哪一拍"，
+            // 而 `Time.unscaledTime` 会被读表的时刻带着漂；tick 是这一局自己的时间轴。
+            sessionTick++;
+
+            workGovernor.Enter(FrameWorkGovernor.PhaseOther, Time.realtimeSinceStartup * 1000.0);
+            EnforceWindowArrangement();
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            ProfileMark("window");
+            TickKeyConflictNotice();
+            if (nativeRebindTarget < 0 && Input.GetKeyDown(cfgToggleKey.Value))
+            {
+                ToggleNetworkUi();
+            }
+            // R13.2：开局后的 Steam 邀请入口。只在真的有一个 Steam 房间时才有意义；
+            // `SteamInviteFromGame` 在没有房间时会给出明确提示（不静默吞掉按键）。
+            if (nativeRebindTarget < 0 && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))
+            {
+                SteamInviteFromGame();
+            }
+
+            TickGodMode(dt);
+            // 计划 6.6：Steam 连接事件必须**先于**业务收包泵消费。`TransportReady` 不能当作
+            // "要不要处理 Connected 回调"的前置条件——Sockets 后端正是靠这个事件才从
+            // Connecting 走到 Connected，把它放在泵后面就会永远等不到。
+            TickSteamSocketsFlow();
+            ProcessTransportRecovery();
+            workGovernor.Enter(FrameWorkGovernor.PhaseReceive, Time.realtimeSinceStartup * 1000.0);
+            PumpReceive();
+            ProcessTransportRecovery();
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            ProfileMark("net");
+            workGovernor.Enter(FrameWorkGovernor.PhaseControl, Time.realtimeSinceStartup * 1000.0);
+            // 规格 B：原生"保存并退出"的检测与停发（必须排在 `TickSend` 之前），以及它的延迟清理。
+            TickNativeSessionExit();
+            TickNativeSessionExitTeardown();
+            TickPeerMaintenance(dt);
+            TickRecoveryBarrier();
+            TickParticipantHello(dt);
+            TickClientRecovery(dt);
+            TickHostCheckpoints(dt);
+            TickSend(dt);
+            TickSession(dt);
+            // R13（计划 16.2）：Steam lobby/连接的每帧推进——消费状态机的决定、处理排队邀请、
+            // 刷新菜单状态行。没有 `-etgm-steam-*` 时它只在菜单打开时做一次可用性探测。
+            TickSteamBridge(dt);
+            TickGroundLootSweep();
+            TickFoyerLobby(dt);
+            TickFoyerGate(dt);
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            ProfileMark("session");
+            workGovernor.Enter(FrameWorkGovernor.PhaseState, Time.realtimeSinceStartup * 1000.0);
+            TickGhosts(dt);
+            // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
+            TickCompanions(dt);
+            TickEnemySync(dt);
+            TickEnemyStatus(dt);
+            // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
+            TickMagnificence(dt);
+            // P5-26：Jammed 的每帧推进（主机每 0.5s 重播整层 Jam 集合；客户端重放/清理镜像）。
+            TickJammed(dt);
+            // P5-5：LotJ 的每帧推进（主机每 0.5s 心跳 + 补建本地实体；客户端重发上报/补齐镜像）。
+            TickLordOfTheJammed(dt);
+            // R11：尸体运动归权威端（反例 §11.67：A moved=4.20 对客户端 0.00）。
+            TickCorpseSync(dt);
+            ProfileMark("ghosts");
+            ProfileCombatBegin();
+            TickCombat(dt);
+            ProfileCombatMark(CombatProfilePart.Core);
+            // 计划 14.4：HUD 作用域的每帧驱动（原生只在拾取/换钥匙/进出前厅时调那个方法）。
+            TickConsumablesHudScope();
+            if (GameUIRoot.Instance != null) TickConsumablesHud(GameUIRoot.Instance);
+            ProfileCombatMark(CombatProfilePart.ConsumablesHud);
+            // R11（用户 2026-09-18）：结算页上的"队友显示 + 切换"。结算页是按需生成的，
+            // 所以这里按固定间隔找一次；找到就接管那几个 label 的读数。
+            TickDeathSummary(dt);
+            ProfileCombatMark(CombatProfilePart.DeathSummary);
+            TickProjectileSync(dt);
+            // R5 (8.2.4/8.2.5): the resource-key telemetry is derived from the
+            // settled live/pending maps once per tick.  Refreshing it inside the
+            // create path published a half-registered view instead (the state was
+            // not yet live and still pending), which a live run measured and the
+            // R5-P02/T03-02 assertions caught.
+            RefreshResourceTelemetry();
+            ProfileCombatMark(CombatProfilePart.Projectiles);
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, Time.realtimeSinceStartup * 1000.0);
+            TickPlayerShots(dt);
+            TickCatalogRequests(dt);
+            ProfileCombatMark(CombatProfilePart.PlayerShots);
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, Time.realtimeSinceStartup * 1000.0);
+            TickPlayerMeshes(dt);
+            ProfileCombatMark(CombatProfilePart.PlayerMeshes);
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, Time.realtimeSinceStartup * 1000.0);
+            TickRocketSync(dt);
+            ProfileCombatMark(CombatProfilePart.Rockets);
+            TickBossSync(dt);
+            // 顺序契约：`TickBossSync` 的 bit2 分支会对整个 actor 子树 `ToggleOutlineRenderers`
+            // （`EtgMultiplayerBosses.cs:233`），把副本武器栈刚关掉的**描边子节点**又点亮 —— 所以镜像的
+            // 收尾修复必须排在它**之后**（第 21 轮：combat 姿 4 条 divergence 里剩下的 2 条就是这个）。
+            // 见 `EtgMultiplayerEnemyVisuals.cs` 的 `TickReplicaRenderReassert`。
+            TickReplicaRenderReassert();
+            TickBossChildren();
+            TickBossDeathView();
+            TickRoomLighting();
+            TickBashelliskDeathCaptures();
+            TickDemonWallDeathCaptures();
+            TickDemonWallDeathStreams();
+            TickDemonWallDeathSender();
+            TickBashelliskDeathStreams();
+            TickDragunIntroCaptures();
+            TickDragunIntroStreams();
+            TickCannonbalrogSmokeCaptures();
+            TickCannonbalrogSmokeStreams();
+            TickCannonbalrogSmokeSender();
+            TickMineFlayerTrailCaptures();
+            TickMineFlayerTrailStreams();
+            TickMineFlayerTrailSender();
+            ProfileCombatMark(CombatProfilePart.BossPresentation);
+            TickEnemyLaserSights(dt);
+            TickMimicBeams(dt);
+            TickDaggerReticles(dt);
+            TickBeholsterCharge(dt);
+            TickEnemyExplosionVisuals();
+            TickAuthoredAudioTransport();
+            TickStatueEyeGlow();
+            TickGullOutro();
+            ProfileCombatMark(CombatProfilePart.Telegraphs);
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            ProfileMark("combat");
+            workGovernor.Enter(FrameWorkGovernor.PhaseState, Time.realtimeSinceStartup * 1000.0);
+            TickPlayerVitals(dt);
+            TickPlayerViewport(dt);
+            TickCoopLifecycle(dt);
+            TickRemoteTargets(dt);
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            ProfileMark("vitals");
+            TickNetworkRooms(dt);
+            ProfileMark("rooms");
+            TickBossAssemblies(dt);
+            // 用户 2026-09-20「为什么四个冰面不一样」：Gorgun(Meduzi) 房地面水层
+            // （caustics + 倒影四边形）的**本机选项复述**与四端一致性诊断。只对本端当前
+            // boss 房生效，选项已生效且四边形还在时一个字节都不写。见
+            // `src/EtgMultiplayerRoomPresentation.cs`（含逐端读数与判据）。
+            TickRoomPresentation(dt);
+            workGovernor.Enter(FrameWorkGovernor.PhaseIndex, Time.realtimeSinceStartup * 1000.0);
+            TickEnvironment(dt);
+            // P5-7/P5-8：神龛的每帧推进（主机裁决队列/超时重发；客户端重试与镜像收敛）。
+            TickShrines(dt);
+            // P5-11：生命分配器的每帧推进（主机权威表 + 客户端镜像与拒绝回滚）。
+            TickHeartStorage(dt);
+            // D27：矿车契约（乘员表/驾驶权/乘员钉住）与 `TickEnvironment` 同一个 PhaseIndex 槽，
+            // 不新开 Update。它自己的每帧工作量是常数级的（字典查询 + 每辆有人的车一次位姿写入）。
+            TickMineCart(dt);
+            // 门锁（本批判定④）：主机侧请求队列按帧排空 + 权威广播；客户端侧重发与兜底。
+            TickDoorLock(dt);
+            // P5-19：宝箱传送的登记重发与主机侧换层生成计划（与门锁同一 PhaseIndex 槽）。
+            TickChestCarry(dt);
+            // P5-19①（Revision 65）：地图点选传送的在途请求重发与超时放弃。
+            TickMapTeleport(dt);
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, Time.realtimeSinceStartup * 1000.0);
+            TickDeferredBlanks();
+            // R9.2: a suppressed strike whose answer never came is retransmitted here, in the tick,
+            // never from inside the item's own use call.
+            TickActiveItemRequests(dt);
+            // R9.5: the authoritative half of the shield profile - the host's own projectiles stop at a
+            // shielded body while that window is open.
+            TickActiveItemShieldBlock();
+            TickDamageCreditLedger();
+            PruneDeathDescriptors();
+            PruneErasedActors();
+            // R9.8: the summon/spawn-object profile's own bookkeeping - which entities this session
+            // created for which slot are still really there, and which ended (their own controller
+            // destroys them: the turret's timed undeploy, its room-clear hook, or a floor change).
+            TickSummonedEntities();
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            FlushSlowHandlerSamples();
+            workGovernor.Enter(FrameWorkGovernor.PhaseOther, Time.realtimeSinceStartup * 1000.0);
+            TickBlankRelay();
+            TickSpectrePhase(dt);
+            ProfileMark("world");
+            TickPlayerName(dt);
+            TickPauseMenuLabel();
+            TickReopenNetworkMenu();
+            TickFoyerRestart();
+            TickNativeKeyRebind();
+            ProfileMark("ui");
+            TickExitGate(dt);
+            TickSharedPickups(dt);
+            TickCurrency(dt);
+            TickGoop();
+            TickGoopResend();
+            TickGoopRequest();
+            TickGoopRepair();
+            TickGoopBaselineOutbox();
+            // R6-P10: a catalog publish is a bulk transfer that may have been
+            // interrupted by the frame budget; it resumes here.
+            ServiceCatalogBroadcast();
+            TickGoopBaselineInstall();
+            TickPickupSharingInput();
+            TickDropInfoText();      // 掉落物信息卡文案的外置 JSON：1Hz mtime 热更新 + 失败回落
+                                     //（用户需求 2026-09-20 第③项）；实现见 src/EtgMultiplayerDropInfoText.cs
+            TickPickupHighlight();   // 掉落物靠近白描边（用户需求 2026-09-20 第①项）；实现见 src/EtgMultiplayerPickupHighlight.cs
+            TickSettlement(dt);
+            TickFlipMonitor();
+            ProcessTransportRecovery();
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            ProfileMark("tail");
+            // R6 (plan 9.2.1/9.2.2): the frame closes with union, exclusive and
+            // unknown times published next to the frame distribution.
+            workGovernor.EndFrame(Time.realtimeSinceStartup * 1000.0, dt * 1000.0);
+            ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
+            TickLog(dt);
+        }
+
+
+        private bool DebugModeEnabled
+        {
+            get { return debugModeOverride.HasValue ? debugModeOverride.Value : cfgDebugMode.Value; }
+        }
+
+        private bool DebugGodModeSelected
+        {
+            get { return godModeOverride.HasValue ? godModeOverride.Value : cfgGodMode.Value; }
+        }
+
+        private void SetDebugGodMode(bool enabled)
+        {
+            if (!DebugModeEnabled) return;
+            godModeOverride = enabled;
+            cfgGodMode.Value = enabled;
+            godModeTimer = 0f;
+            TickGodMode(0f);
+        }
+
+        private void TickGodMode(float dt)
+        {
+            if (!GameManager.HasInstance) return;
+            godModeTimer -= dt;
+            if (godModeTimer > 0f) return;
+            godModeTimer = 0.5f;
+            bool enabled = DebugModeEnabled && DebugGodModeSelected;
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm == null) return;
+                for (int i = 0; i < gm.AllPlayers.Length; i++)
+                {
+                    PlayerController p = gm.AllPlayers[i];
+                    if (p == null || p.healthHaver == null) continue;
+                    if (enabled && !p.healthHaver.PreventAllDamage)
+                    {
+                        p.healthHaver.PreventAllDamage = true;
+                        godModePlayers.Add(p);
+                        LogBoth("GodMode: player " + i + " is now invulnerable.");
+                    }
+                    else if (!enabled && godModePlayers.Remove(p))
+                    {
+                        bool protectedElsewhere = false;
+                        if (localDowned && p == coopProtectedPlayer)
+                        {
+                            coopSavedPreventDamage = false;
+                            protectedElsewhere = true;
+                        }
+                        if (p == recoveryProtectedPlayer)
+                        {
+                            recoverySavedPreventDamage = false;
+                            protectedElsewhere = true;
+                        }
+                        if (!protectedElsewhere) p.healthHaver.PreventAllDamage = false;
+                        LogBoth("GodMode: released player " + i + " invulnerability.");
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private void TickGodModePlaceholder()
+        {
+        }
+
+        // ---------- enemy sync methods ----------
+
+        // static Harmony hooks (patch targets are static methods)
+        public static bool FocusSkip()
+        {
+            return false; // never auto-pause on focus loss
+        }
+
+        public static bool ClientHasNoActiveEnemies(Dungeonator.RoomHandler __instance,
+            Dungeonator.RoomHandler.ActiveEnemyType __0, ref bool __result)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst == null) return true;
+            if (!inst.IsClient) return true; // host: run original detection
+            NetworkRoom room;
+            __result = inst.networkRooms.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out room)
+                && (__0 == Dungeonator.RoomHandler.ActiveEnemyType.RoomClear ? room.enemies > 0 : (room.flags & 4) != 0);
+            return false;
+        }
+
+        public static void SealRoomPostfix(Dungeonator.RoomHandler __instance)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst != null) inst.PublishNetworkRoom(__instance);
+        }
+
+        public static void UnsealRoomPostfix(Dungeonator.RoomHandler __instance)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst != null) inst.PublishNetworkRoom(__instance);
+        }
+
+        private void HandleRoomSeal(byte[] data)
+        {
+            if (IsClient && currentFloorDescriptor != null
+                && (clientLoadingFloor != null || followLoadTimer >= 0f || pendingStartSeen))
+            {
+                hasPendingRoomSeal = true;
+                pendingRoomSealed = data[6] == 1;
+                return;
+            }
+            bool sealedNow = data[6] == 1;
+            if (currentRoomSealed == sealedNow) return;
+            currentRoomSealed = sealedNow;
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                Dungeonator.RoomHandler room = (gm != null && gm.PrimaryPlayer != null) ? gm.PrimaryPlayer.CurrentRoom : null;
+                if (room != null)
+                {
+                    applyingNetworkRoom = true;
+                    try { if (sealedNow) room.SealRoom(); else room.UnsealRoom(); }
+                    finally { applyingNetworkRoom = false; }
+                }
+                LogBoth("Host " + (sealedNow ? "SEALED" : "UNSEALED") + " the room - following.");
+            }
+            catch (Exception e) { LogBoth("room seal apply failed: " + e.Message); }
+        }
+
+        // F.130 判据（结构信号，不是"某种情况下不会发生"的假设，也不比字符串）：
+        // 原生 GameManager 只有两条"我这次要回 Breach（选人界面／主菜单）"的路径，它们各自在
+        // 调用 LoadNextLevel() 之前把对应标志置位：
+        //   ① LoadCharacterSelect(unloadGameData, doMainMenu)（decompiled/GameManager.cs:1794-1814）
+        //      置 IsReturningToBreach = true（同文件 1801/1808），再 SetNextLevelIndex(0)（1811）
+        //      并调用 LoadNextLevel()（1813）。层末电梯房保存按钮走的就是这条：
+        //      ElevatorDepartureController.cs:252 `DelayedLoadCharacterSelect(delay, true, true)`
+        //      （同一个函数里 250 行就是 `GameManager.DoMidgameSave`）；同一入口还有 CrestDoorController.cs:133、
+        //      HellDragZoneController.cs:138、SecretFloorInteractableController.cs:185、
+        //      暂停菜单的原生退出 PauseMenuController.cs:562。
+        //   ② ReturnToFoyer()（decompiled/GameManager.cs:1377-1401）置
+        //      IsReturningToFoyerWithPlayer = true（1383）后调用 LoadNextLevel()（1400）；
+        //      入口是 ElevatorDepartureController.cs:300-302 的 ReturnToFoyerWithNewInstance 分支
+        //      与 FoyerGungeonDoor.cs:110。
+        // 这两个标志都只在"本次 LoadNextLevel 就是回 Breach"的窗口内为真：
+        //   IsReturningToBreach 只由 LoadCharacterSelect 置位，且只由 IsLoadingLevel=false 清除
+        //   （GameManager.cs:423-436），而回 Breach 的装载必然经过 LoadNextLevelAsync_CR 的
+        //   IsLoadingLevel = false（2102）或 LoadLevelByIndex 的（1939）；
+        //   IsReturningToFoyerWithPlayer 由 Dungeon.PlacePlayerInRoom 在 Breach 里放人时清除
+        //   （decompiled/Dungeonator/Dungeon.cs:1777），即同一次装载内。
+        // 真正的团队换层（ExitController.cs:45、ElevatorDepartureController.cs:333 的下潜分支、
+        // FoyerGungeonDoor.cs:122、Chest.cs:1123 传送、PlayerController.cs:3929 克隆死亡等）走的都是
+        // "正常下一层"索引，这两个标志一次都不会为真 ⇒ 判据不会误伤换层。
+        // 语义：联机中途"保存并退出"目前**没有裁定**，所以这里只保证**不软锁**、让原生流程跑完
+        // （主机照原版落盘 midgame save 并进 Breach；客户端照原版回自己的 Breach 选人界面）；
+        // 会话簿记（sessionStarted／peers／floor 描述符）不做额外处理，等裁定后再定去向。
+        // 只读 GameManager 的两个静态标志：hook 挂在 GameManager 的实例方法上，走到这里时
+        // GameManager 类型必然已初始化（且没有 GameManager 时两个标志本来就是 false），
+        // 因此不需要 HasInstance 守卫；也正因为只读静态标志，这个判据可以离线断言。
+        internal static string NativeBreachReturnSignal()
+        {
+            if (GameManager.IsReturningToBreach) return "IsReturningToBreach";
+            if (GameManager.IsReturningToFoyerWithPlayer) return "IsReturningToFoyerWithPlayer";
+            return null;
+        }
+
+        public static bool LoadNextLevelHook(ref bool __state)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            // F.130：回 Breach 的那次 LoadNextLevel 不是团队换层，绝不能被接管——主机接管会起
+            // 检查点屏障（四端 loading=True 永久卡死），客户端接管会把原生流程整个挡掉。
+            string breachReturn = NativeBreachReturnSignal();
+            if (breachReturn != null)
+            {
+                if (inst != null)
+                    inst.LogBoth("LoadNextLevel passed through: native return to the Breach (" + breachReturn + ").");
+                return true;
+            }
+            if (inst != null && inst.IsClient && inst.sessionStarted && !inst.followingHostLoad) return false;
+            if (inst != null && inst.IsClient && inst.coordinatedRestart && inst.clientLoadingFloor != null)
+                inst.InitializeSeed(inst.clientLoadingFloor.seed);
+            if (inst != null && inst.hosting && !inst.IsClient && inst.sessionStarted && inst.nativeFloorLoadDepth == 0)
+            {
+                if (inst.hostFloorLoading) return false;
+                if (inst.TryBeginHostCheckpoint(inst.DescribeNativeDestination(null, true), true, null)) return false;
+                inst.OnBeforeLoadNextLevel();
+                inst.nativeFloorLoadDepth++;
+                __state = true;
+            }
+            return true;
+        }
+
+        public static void LoadNextLevelPostfix(bool __state)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst != null)
+            {
+                if (__state) inst.nativeFloorLoadDepth = Math.Max(0, inst.nativeFloorLoadDepth - 1);
+                if (__state || inst.followingHostLoad) inst.OnAfterLoadNextLevel();
+            }
+        }
+
+        // the normal exit-from-foyer flow (Foyer.OnDepartedFoyer) clears the
+        // foyer flag and re-arms every player; calling LoadNextLevel directly
+        // skips it, leaving guns force-disabled in the dungeon
+        internal void OnAfterLoadNextLevel()
+        {
+            if (!sessionStarted) return;
+            if (IsClient && !followingHostLoad) return;
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm == null || !gm.IsFoyer) return;
+                gm.IsFoyer = false;
+                for (int i = 0; i < gm.AllPlayers.Length; i++)
+                {
+                    PlayerController p = gm.AllPlayers[i];
+                    if (p == null || p.inventory == null) continue;
+                    p.inventory.ForceNoGun = false;
+                    if (p.CurrentGun != null) p.CurrentGun.gameObject.SetActive(true);
+                    p.ProcessHandAttachment();
+                    p.ClearOverrideShader();
+                    p.AlternateCostumeLibrary = null;
+                }
+                LogBoth("Departed foyer - guns unlocked for " + gm.AllPlayers.Length + " player(s).");
+            }
+            catch (Exception e) { LogBoth("DepartFoyer failed: " + e.Message); }
+        }
+
+        // R10.3 (plan 13.4.6): the erase path is recorded by *object reference* (bounded by the same TTL
+        // sweep as the descriptor cache), so a body that is dissolved carries `CorpseNone` on the wire and
+        // every end honours it instead of guessing from a flag nothing sets - and a reused Unity instance
+        // id can never make a fresh actor look erased.
+        public static void EnemyErasePrefix(AIActor __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            plugin.deathEraseHookFires++;
+            if (plugin.erasedEntities.Count >= 512) return;
+            int wireId = plugin.EnemyIdForActor(__instance);
+            // Say what the hook really saw, once per process: whether the erased actor is the one the
+            // table holds is exactly what a four-end run could not tell from a match count alone.
+            if (!plugin.eraseHookLogged)
+            {
+                plugin.eraseHookLogged = true;
+                string guid = null;
+                try { guid = __instance.EnemyGuid; } catch (Exception) { }
+                plugin.LogBoth("erase hook: actor=" + __instance.name + " guid=" + guid
+                    + " table=" + plugin.enemyStates.Count + " wireId=" + wireId
+                    + " dead=" + (__instance.healthHaver != null && __instance.healthHaver.IsDead));
+            }
+            if (wireId < 0) return;
+            plugin.erasedEntities[wireId] = Time.unscaledTime;
+        }
+
+        // The victim's own status at death, from the game's objects: `GameActor.IsFrozen` is the game's
+        // own flag, and the running effects are read from its own list (the effect classes carry the fire
+        // and poison identities, so no name of this mod's own is involved).
+        // 权威端自己的"这次死亡会留尸体吗"。两个信号分开计数，读数不互相顶替：
+        //   * 注册表命中（`CorpseRegisteredNear`）是**更强**的信号——尸体已经在原生那份玩法读的
+        //     注册表里了；
+        //   * 只命中原生自己的判据（`CorpseObject != null && !StealthDeath`，`AIActor.cs:3039`）
+        //     说明这次死亡会走留尸分支，但描述子装配早于注册（实测：装配发生在死亡后一帧，
+        //     注册更晚），所以这一档也要发 `CorpseAuthoritative`，否则客户端永远收不到真尸体。
+        // 已知的窄化：原生还要求 `!isFalling` 与 `allowCorpse`，前者没有公开访问器、
+        // 后者是这次死亡调用的实参；掉落中死亡会多建一具尸体（罕见路径），夹具用两端对数来发现它。
+        private bool CorpseExpectedNatively(AIActor actor)
+        {
+            try
+            {
+                if (actor == null || actor.CorpseObject == null) return false;
+                if (actor.StealthDeath) return false;
+                if (CorpseRegisteredNear(actor)) deathPolicyCorpseByRegistry++;
+                else deathPolicyCorpseByPrefab++;
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        // 权威端自己的"这次死亡真的留了尸体吗"：读原生注册表里、死亡位置附近、带
+        // `DebrisObject.IsCorpse` 的条目。只读，不做任何写；读不到就回答 false（调用方回退到旧策略）。
+        private bool CorpseRegisteredNear(AIActor actor)
+        {
+            try
+            {
+                if (actor == null) return false;
+                Vector2 at = actor.transform.position;
+                List<GameObject> corpses = StaticReferenceManager.AllCorpses;
+                if (corpses == null) return false;
+                for (int i = 0; i < corpses.Count; i++)
+                {
+                    GameObject go = corpses[i];
+                    if (go == null) continue;
+                    if (((Vector2)go.transform.position - at).sqrMagnitude > CorpseScanRadius * CorpseScanRadius)
+                        continue;
+                    DebrisObject debris = go.GetComponent<DebrisObject>();
+                    if (debris != null && debris.IsCorpse) return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private static byte NativeStatusFlags(AIActor actor)
+        {
+            byte flags = 0;
+            if (actor == null) return flags;
+            try { if (actor.IsFrozen) flags |= EnemyDeathProfiles.StatusFrozen; } catch (Exception) { }
+            try
+            {
+                FieldInfo field = typeof(GameActor).GetField("m_activeEffects",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                System.Collections.IList effects = field != null
+                    ? field.GetValue(actor) as System.Collections.IList : null;
+                if (effects != null)
+                    foreach (object entry in effects)
+                    {
+                        if (entry == null) continue;
+                        // 火按类名（本版确有 `GameActorFireEffect`）。
+                        if (entry.GetType().Name == "GameActorFireEffect")
+                            flags |= EnemyDeathProfiles.StatusBurning;
+                    }
+            }
+            catch (Exception) { }
+            // 毒没有专属的 effect 类可读（本版 Effect 家族只有 Bleed / Charm / Cheese / Fire /
+            // Freeze / Health / MaxHealth / Speed，毒水的 DOT 是 `GameActorHealthEffect`，抗性 None、
+            // 伤害类型 None——两次实测把"按类名"和"按抗性"两个假信号都撤掉了）。可读的真实信号在
+            // **角色身上**：`GameActor.CurrentGoop` 是 `HandleGoopChecks` 每帧按
+            // `IsPositionInGoop(rigidbody.UnitCenter)`（要求格子 `remainingLifespan > fadePeriod`）
+            // 写下的当前所在 goop 定义，而毒这份定义的身份就在它自己的 `damageTypes`
+            // （实测 `Poison Goop` 的 damageTypes = Poison，见 §11.60）。死亡当帧仍站在这样的格子里，
+            // 才是可归属的毒死——按定义身份读，不按名字、不按抗性猜。
+            try
+            {
+                GoopDefinition goop = actor.CurrentGoop;
+                if (goop != null && (goop.damageTypes & CoreDamageTypes.Poison) != 0)
+                    flags |= EnemyDeathProfiles.StatusPoisoned;
+            }
+            catch (Exception) { }
+            return flags;
+        }
+
+        // R10.3（计划 13.5「火死」行）：原生 `AIActor.ForceDeath` 给尸体上色的那条规则
+        // （`decompiled/AIActor.cs:3085-3125`）读的是**死者身上的效果**，而镜像身上没有效果在跑，
+        // 所以"这一死有没有死亡色、是什么色"只能由跑过那条链的这一端读出来送上线路。
+        //   1. 只有当身体材质的 `_OverrideColor` 透明度 > 0 时才走"带色尸体"这条路（否则是素色尸体）；
+        //   2. 颜色先是 `CurrentOverrideColor`；
+        //   3. 死者身上任何带 `AppliesDeathTint` 的效果会用**它自己的** `DeathTintColor` 覆盖它
+        //      （燃烧的死亡色是灰烬色 0.388，不是火红）。
+        private static void NativeDeathTint(AIActor actor, out byte tintFlags, out Color tint)
+        {
+            tintFlags = 0;
+            tint = new Color(1f, 1f, 1f, 0f);
+            if (actor == null) return;
+            try
+            {
+                tk2dBaseSprite sprite = actor.sprite;
+                if (sprite == null || sprite.renderer == null) return;
+                Material shared = sprite.renderer.sharedMaterial;
+                if (shared == null || !shared.HasProperty("_OverrideColor")) return;
+                if (shared.GetColor("_OverrideColor").a <= 0f) return;
+                tint = actor.CurrentOverrideColor;
+                tintFlags = EnemyDeathProfiles.TintDeathTint;
+                FieldInfo field = typeof(GameActor).GetField("m_activeEffects",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                System.Collections.IList effects = field != null
+                    ? field.GetValue(actor) as System.Collections.IList : null;
+                if (effects == null) return;
+                foreach (object entry in effects)
+                {
+                    GameActorEffect effect = entry as GameActorEffect;
+                    if (effect == null || !effect.AppliesDeathTint) continue;
+                    tint = effect.DeathTintColor;
+                }
+            }
+            catch (Exception) { }
+        }
+
+        // The variant the authority's own chain ran for this death, in the game's own terms: the body's
+        // `FreezeOnDeath` controller reports which branch it took, and the animation it selected says
+        // which of the three freeze-family clips is the one playing.
+        private static byte NativeDeathVariant(AIActor actor)
+        {
+            if (actor == null || actor.gameObject == null) return EnemyDeathProfiles.VariantNormal;
+            FreezeOnDeath controller = null;
+            try
+            {
+                FreezeOnDeath[] found = actor.gameObject.GetComponentsInChildren<FreezeOnDeath>(true);
+                if (found != null && found.Length > 0) controller = found[0];
+            }
+            catch (Exception) { }
+            if (controller == null) return EnemyDeathProfiles.VariantNormal;
+            try
+            {
+                if (controller.IsDeathFrozen) return EnemyDeathProfiles.VariantFreeze;
+            }
+            catch (Exception) { }
+            try
+            {
+                if (controller.IsDisintegrating) return EnemyDeathProfiles.VariantShatter;
+            }
+            catch (Exception) { }
+            string playing = null;
+            try
+            {
+                tk2dSpriteAnimator animator = actor.sprite != null
+                    ? actor.sprite.GetComponent<tk2dSpriteAnimator>() : null;
+                if (animator == null) animator = actor.GetComponentInChildren<tk2dSpriteAnimator>();
+                if (animator != null && animator.CurrentClip != null) playing = animator.CurrentClip.name;
+            }
+            catch (Exception) { }
+            if (string.IsNullOrEmpty(playing)) return EnemyDeathProfiles.VariantNormal;
+            if (playing == controller.deathFreezeAnim) return EnemyDeathProfiles.VariantFreeze;
+            if (playing == controller.deathShatterAnim) return EnemyDeathProfiles.VariantShatter;
+            if (playing == controller.deathInstantShatterAnim) return EnemyDeathProfiles.VariantQuickShatter;
+            return EnemyDeathProfiles.VariantNormal;
+        }
+
+        // The entity id this process published for an actor, found through the same table the sweep and
+        // the removal path use, so the erase record and the descriptor meet on one key.
+        private int EnemyIdForActor(AIActor actor)
+        {
+            if (actor == null) return -1;
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+                if (kv.Value != null && ReferenceEquals(kv.Value.actor, actor)) return kv.Key;
+            return -1;
+        }
+
+        private void PruneErasedActors()
+        {
+            if (erasedEntities.Count == 0) return;
+            float now = Time.unscaledTime;
+            List<int> stale = null;
+            foreach (KeyValuePair<int, float> kv in erasedEntities)
+            {
+                if (now - kv.Value <= DeathDescriptorTtl) continue;
+                if (stale == null) stale = new List<int>();
+                stale.Add(kv.Key);
+            }
+            if (stale == null) return;
+            for (int i = 0; i < stale.Count; i++) erasedEntities.Remove(stale[i]);
+        }
+
+        public static void HealthHaverDieHook(HealthHaver __instance, Vector2 finalDamageDirection)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst == null || !inst.hosting) return;
+            inst.RecordDeathDirection(__instance, finalDamageDirection);
+        }
+
+        public static void HealthHaverDamageHook(HealthHaver __instance, CoreDamageTypes damageTypes,
+            DamageCategory damageCategory)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst == null || !inst.hosting) return;
+            inst.RecordDamageCause(__instance, damageTypes, damageCategory);
+        }
+
+        internal void RecordDeathDirection(HealthHaver health, Vector2 direction)
+        {
+            AIActor actor = null;
+            try { actor = health != null ? health.aiActor : null; } catch { }
+            if (actor == null || actor.gameObject == null) return;
+            if (hostDeathAngles.Count >= MaxHostDeathRecords)
+            {
+                hostDeathAngles.Clear();
+                hostDeathCauses.Clear();
+            }
+            // A lethal hit may be applied more than once (a repeat call with health already at zero
+            // returns early in the native method); the last direction that reached `Die` is the one the
+            // clip was selected with, so recording it again is the correct behaviour, not a conflict.
+            hostDeathAngles[actor.gameObject.GetInstanceID()] =
+                EnemyDeathProfiles.QuantiseAngle(direction.ToAngle());
+        }
+
+        internal void RecordDamageCause(HealthHaver health, CoreDamageTypes damageTypes,
+            DamageCategory damageCategory)
+        {
+            AIActor actor = null;
+            try { actor = health != null ? health.aiActor : null; } catch { }
+            if (actor == null || actor.gameObject == null) return;
+            if (hostDeathCauses.Count >= MaxHostDeathRecords) hostDeathCauses.Clear();
+            hostDeathCauses[actor.gameObject.GetInstanceID()] =
+                (int)damageTypes | ((int)damageCategory << 8);
+        }
+
+        public static void EnemyEnableHook(AIActor __instance)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst == null) return;
+            inst.RenewAuthoredAudioEnemyLease(__instance);
+            inst.OnEnemyEnabled(__instance);
+        }
+
+        internal void OnEnemyEnabled(AIActor actor)
+        {
+            if (spawningDummy) return;           // our own dummies activating
+            try
+            {
+                // P5-5：Lord of the Jammed 是本 mod 里唯一"每端本地权威"的实体（原生
+                // `SuperReaperController`）：他按原版跟随**本端**玩家、锁**本端**商店，因此客户端
+                // 不能流放他、主机也不能把他登记进 `enemyStates`（那会给另外三端各造一只复制体）。
+                // 这条分支只在原生 prefab 带 `AIActor` 时才会被走到（实测值见 `LOTJ-PROBE:`）；
+                // 详见 `EtgMultiplayerLordOfTheJammed.cs` 的模块头。
+                if (actor.GetComponent<SuperReaperController>() != null)
+                {
+                    NoteLordOfTheJammedActor(actor);
+                    return;
+                }
+                // Native companion creation assigns ownership after Instantiate's OnEnable.
+                if (DeferCompanionAdmission(actor)) return;
+                if (CompanionAdmission.ActorIsCompanion(actor))
+                {
+                    companionAdmissionSuppressed++;
+                    return;
+                }
+                if (IsClient)
+                {
+                    // local generation is authoritative for NOTHING on the
+                    // client: freeze it, hide it, and move it far away so it
+                    // can never be seen or fought. Real enemies arrive via
+                    // host SPAWN events keyed by id.
+                    //
+                    // 只流放**一次**（实测 2026-09-22：`AIActor.OnEnable` 对同一具身体会走两次，
+                    // 位移叠加成 +1000,+1000；虽然都在屏外，但按位置反查实体的路径会读到一个更离谱的
+                    // 坐标）。按实例 id 记账，换层时随 `ClearEnemies` 清空。
+                    int exiledInstance = actor.gameObject.GetInstanceID();
+                    bool firstExile = exiledActors.Add(exiledInstance);
+                    MonoBehaviour[] comps = actor.GetComponentsInChildren<MonoBehaviour>(true);
+                    for (int i = 0; i < comps.Length; i++)
+                    {
+                        MonoBehaviour mb = comps[i];
+                        if (mb is tk2dBaseSprite || mb is tk2dSpriteAnimator || mb is NativeEnemyQuarantine) continue;
+                        mb.enabled = false;
+                    }
+                    Collider[] cols = actor.GetComponentsInChildren<Collider>(true);
+                    for (int i = 0; i < cols.Length; i++) cols[i].enabled = false;
+                    // Spawn places the actor after OnEnable, so exile alone cannot
+                    // hide it. Guns, hands and outlines have their own renderers.
+                    Renderer[] renderers = actor.GetComponentsInChildren<Renderer>(true);
+                    for (int i = 0; i < renderers.Length; i++) renderers[i].enabled = false;
+                    NativeEnemyQuarantine quarantine = actor.GetComponent<NativeEnemyQuarantine>();
+                    if (quarantine == null) quarantine = actor.gameObject.AddComponent<NativeEnemyQuarantine>();
+                    quarantine.enabled = true;
+                    quarantine.Suppress();
+                    if (firstExile) actor.transform.position += new Vector3(500f, 500f, 0f);
+                    return;
+                }
+
+                string guid = EnemyResourceIdentity(actor);
+                if (string.IsNullOrEmpty(guid)) return;
+                foreach (KeyValuePair<int, EnemyState> existing in enemyStates)
+                    if (existing.Value.actor == actor && existing.Value.floor == hostFloorCounter)
+                    {
+                        BroadcastWorldPacket(BuildEnemyDefinition(existing.Key, existing.Value));
+                        return;
+                    }
+
+                EnemyState st = new EnemyState();
+                st.actor = actor;
+                st.guid = guid;
+                st.floor = hostFloorCounter;
+                st.prev = st.net = actor.transform.position;
+                // F5: the wire id is a ushort.  Refusing to allocate past
+                // 65535 keeps the id space from silently wrapping and reusing
+                // ids the clients still hold exact tombstones for.  The decision
+                // itself lives in the Unity-free allocator (E03) so the boundary
+                // and the no-reuse property are offline-tested.
+                ushort wireId;
+                if (!EntityIdAllocator.TryAllocate(ref nextEnemyId, out wireId))
+                {
+                    enemyIdSpaceExhausted++;
+                    LogBoth("Enemy id space exhausted on floor " + hostFloorCounter
+                        + "; refusing to reuse a buried id for " + guid);
+                    return;
+                }
+                int id = wireId;
+                enemyStates[id] = st;
+                ObserveEnemyShooter(actor);
+                BroadcastWorldPacket(BuildEnemyDefinition(id, st));
+            }
+            catch (Exception e) { LogBoth("OnEnemyEnabled failed: " + e.Message); }
+        }
+
+        private void HandleEnemySpawn(byte[] data)
+        {
+            int id = BitConverter.ToUInt16(data, 6);
+            int guidLen = data[8];
+            if (guidLen == 0 || 9 + guidLen > data.Length) return;
+            string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
+            int positionOffset = 9 + guidLen;
+            bool haveSpawnPosition = data.Length >= positionOffset + 12;
+            Vector3 spawnPosition = Vector3.zero;
+            if (haveSpawnPosition)
+            {
+                spawnPosition = new Vector3(
+                    BitConverter.ToSingle(data, positionOffset),
+                    BitConverter.ToSingle(data, positionOffset + 4),
+                    BitConverter.ToSingle(data, positionOffset + 8));
+            }
+            if (IsEnemyTombstoned(id)) return;
+            EnemyState existing;
+            if (enemyStates.TryGetValue(id, out existing) && existing.actor != null) return;
+            if (!CanCreateEnemyDummies())
+            {
+                pendingEnemySpawns[id] = data;
+                if (!pendingEnemySpawnAt.ContainsKey(id)) pendingEnemySpawnAt[id] = Time.unscaledTime;
+                return;
+            }
+            if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy))
+            {
+                // R6 (plan 9.3 Materialization, 9.4 step 5): this frame's replica
+                // creation quota is spent.  The packet stays queued with its ORIGINAL
+                // arrival time, so the spawn->ready metric reports the real deferral
+                // (the old drain path re-stamped the arrival every frame, which
+                // reset the metric the R5 plan defined).
+                pendingEnemySpawns[id] = data;
+                if (!pendingEnemySpawnAt.ContainsKey(id)) pendingEnemySpawnAt[id] = Time.unscaledTime;
+                workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
+                return;
+            }
+            // The arrival the ready-latency is measured from: a deferred spawn keeps
+            // its original arrival time (the packet was received earlier), an
+            // immediate one arrived now.  Read before the pending map is cleared.
+            float spawnReceivedAt;
+            if (!pendingEnemySpawnAt.TryGetValue(id, out spawnReceivedAt))
+                spawnReceivedAt = Time.unscaledTime;
+            pendingEnemySpawns.Remove(id);
+            pendingEnemySpawnAt.Remove(id);
+
+            AIActor prefab = null;
+            try { prefab = ResolveEnemyResourcePrefab(guid); } catch { }
+            if (prefab == null)
+            {
+                LogBoth("SPAWN: unknown guid '" + guid + "'");
+                return;
+            }
+            // Preserve the dummy/body flag for existing database identities. Native four-pillar
+            // children instead resolve to their own templates through EnemyResourceIdentity.
+            bool hostRealBody = data.Length >= 22 + guidLen && (data[21 + guidLen] & 1) != 0;
+            // 只对"条目是 dummy"这一类打（有界 6 条）——普通条目这里没有可判定性，打出来只会淹日志。
+            if (prefab is AIActorDummy && replicaSpawnDiag < 6)
+            {
+                replicaSpawnDiag++;
+                LogBoth("replica spawn diag id=" + id + " guid=" + guid
+                    + " entry=" + prefab.name + " realBodyFlag=" + (hostRealBody ? 1 : 0)
+                    + " len=" + data.Length + " resolved=" + prefab.name);
+            }
+            if (hostRealBody && prefab is AIActorDummy)
+            {
+                GameObject realPrefabObject = (prefab as AIActorDummy).realPrefab;
+                AIActor realActor = realPrefabObject != null ? realPrefabObject.GetComponent<AIActor>() : null;
+                // 本体的 `AIActor` 可能在**子节点**上（夹具生成同一条路径就是这么兜的：先 `GetComponent`
+                // 再 `GetComponentInChildren`）。少了这一步：`realActor` 为 null ⇒ 换体失败 ⇒ 客户端仍然
+                // 实例化**雕像** ⇒ 雕像没有 `HealthHaver` ⇒ 原生 `GameActor.Awake → RegisterOverrideColor
+                // → OnOverrideColorsChanged` 空引用（`healthHaver.bodySprites`）⇒ 复制体半初始化
+                // （`active=0 / sprite=-`）⇒ 客户端看不到 Boss。实测 `run=20260923-032219-760` B 端栈：
+                // `GameActor.OnOverrideColorsChanged ← GameActor.RegisterOverrideColor ← GameActor.Awake ← AIActor.Awake ← Instantiate`。
+                if (realActor == null && realPrefabObject != null)
+                    realActor = realPrefabObject.GetComponentInChildren<AIActor>(true);
+                if (realActor != null)
+                {
+                    prefab = realActor;
+                    replicaDummyPrefabsResolved++;
+                    if (replicaDummyPrefabsResolved <= 3)
+                        LogBoth("replica dummy resolved guid=" + guid + " -> " + realPrefabObject.name);
+                }
+            }
+
+            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, Time.realtimeSinceStartup * 1000.0);
+            spawningDummy = true;
+            GameObject go = null;
+            try
+            {
+                go = UnityEngine.Object.Instantiate(prefab.gameObject);
+                if (go != null) go.AddComponent<NetworkEnemyReplica>();
+                // prefab 模板本身可能是**未激活**的（实测 Kill Pillars 的条目 `BossStatuesDummy`：
+                // 客户端 `active=0 / sprite=-`，主机 `active=1 / sprite=77` ⇒ 客户端整具不可见，
+                // 用户报的"客户端看不到 Boss"这一族里的一条具体成因）。主机的 AIActor 由原生生成路径
+                // 激活，复制体是裸 `Instantiate` ⇒ 这里补上，只翻 GameObject 的激活位（组件与游戏状态
+                // 一律不碰；可见性仍由 pose 的 `visible` 通道控制渲染器）。
+                // 必须在 `spawningDummy` 窗口内做：激活会触发 `OnEnable` ⇒ 产品的 `OnEnemyEnabled`
+                // 靠这个标志区分"我们自己造的复制体"与"本端本地生成的敌人"（`EtgMultiplayerMod.cs:1910`）。
+                if (go != null && !go.activeSelf)
+                {
+                    go.SetActive(true);
+                    replicaBodiesActivated++;
+                    if (replicaBodiesActivated <= 3)
+                        LogBoth("replica activated id=" + id + " name=" + go.name + " guid=" + guid);
+                }
+            }
+            finally { spawningDummy = false; }
+            ProfileSpawn();
+            PerfEnemyReplicaSpawn();
+            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            if (go == null) return;
+            go.name = "EtgmEnemy_" + id;
+            // P3-2：D 端残留的最后一处分岔 —— 这具复制体是**何时**被创建的（在移除之后创建 ⇒ id 复用/重建）。
+            if (id >= 20 && replicaSpawnLogs < 24)
+            {
+                replicaSpawnLogs++;
+                LogBoth("replica spawn id=" + id + " name=" + go.name + " at=" + Time.unscaledTime.ToString("F1"));
+            }
+            // Born where the authority has it: a terminal that arrives before the first pose still
+            // presents at the right place.  A pose that already arrived wins below - it is newer.
+            if (haveSpawnPosition) go.transform.position = spawnPosition;
+
+            // Keep sprite geometry, but never replay native AI or animation events.
+            MonoBehaviour[] comps = go.GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < comps.Length; i++)
+            {
+                MonoBehaviour mb = comps[i];
+                if (mb is tk2dBaseSprite) continue;
+                // 演出期光效（用户 2026-09-22 报"入场动画开始四个画面就不同步、左上角的 Boss 明显不一样"）：
+                // 原生 `PlayParticleSystemDuringBossIntro` 在 `GameManager.IsBossIntro` 期间**手动推进**
+                // 粒子系统（时间倍率是 0，粒子不会自己走），演出结束再 `Play()`。把它一起关掉 ⇒ 客户端
+                // Boss 复制体上的那套光效永远不模拟 ⇒ 主机 Boss 亮、客户端 Boss 暗（实测量化：
+                // 同一屏幕区域主机 avg=46.1/hot=620，客户端 avg=19.5/hot=0）。
+                // 它只读 `GameManager.IsBossIntro`（客户端演出期同样为 true）⇒ 打开即四端同效。
+                if (mb is PlayParticleSystemDuringBossIntro) continue;
+                // 灯光：`AdditionalBraveLight` 在 `Start()` 里把自己注册进
+                // `Pixelator.Instance.AdditionalBraveLights`（`decompiled/AdditionalBraveLight.cs:81`）——
+                // 关掉它 ⇒ 复制体**不进光照列表** ⇒ 像素光照下就是一具暗剪影（用户 2026-09-22 实测：
+                // "主机 Boss 模型周围有微弱的光芒，但是非主机是没有的"，截图里客户端 Boss 全黑）。
+                if (mb is AdditionalBraveLight) continue;
+                mb.enabled = false;
+            }
+            Collider[] cols = go.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++) cols[i].enabled = false;
+
+            EnemyState st = new EnemyState();
+            st.actor = go.GetComponent<AIActor>();
+            if (st.actor == null) st.actor = go.GetComponentInChildren<AIActor>(true);
+            st.guid = guid;
+            st.floor = myFloor;
+            st.hittable = !sessionStarted;
+            st.prev = st.net = go.transform.position;
+            st.createdAt = Time.unscaledTime;
+            // One real sample at the authoritative spawn point, so interpolation between it and the
+            // first pose ramps from the truth instead of from the prefab origin.
+            if (haveSpawnPosition) st.history.Add(spawnPosition.x, spawnPosition.y, Time.unscaledTime, 0);
+            enemyStates[id] = st;
+            missingEnemyIds.Remove(id);
+            // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
+            // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
+            ApplyPendingEnemyStatus(id, st.actor);
+            PendingEnemyPose pose;
+            if (pendingEnemyPoses.TryGetValue(id, out pose))
+            {
+                st.prev = st.net = pose.position;
+                st.lastPacket = pose.receivedAt;
+                st.flip = pose.flip;
+                st.clipIndex = pose.clip;
+                st.frameIndex = pose.frame;
+                st.shadowSprite = pose.shadowSprite;
+                st.hittable = pose.hittable;
+                st.visible = pose.visible;
+                st.gone = pose.gone;
+                st.inactive = pose.inactive;
+                // The pose already applied carries its sequence, so replays of
+                // that same datagram cannot move the fresh replica backwards.
+                st.sampleSeq = pose.seq;
+                go.transform.position = pose.position;
+                pendingEnemyPoses.Remove(id);
+                ApplyEnemyPresence(st);
+                ApplyEnemyVisibility(st);
+            }
+            else if (IsClient && st.actor != null)
+            {
+                // 2026-09-26 实测：客户端"不会动的小怪贴图"。只有定义、还没收到过任何姿态的复制体
+                // `visible` 默认为 true，停在出生点原样画出来；而主机从不给它发姿态（不在发布范围，
+                // 原生那边可能根本没显示），它就一直静止可见。现在：没有姿态就不显示，
+                // 第一帧姿态到达时由 tick 按主机的 visible 位打开。
+                st.visible = false;
+                ApplyEnemyVisibility(st);
+            }
+            ConfigureEnemyHitCollider(st);
+            RestoreReplicaNativeVisuals(st);
+            // 多部件 Boss（Ammoconda 等）：身体节是运行时由头控制器 `Instantiate` 出来的，复制体不跑
+            // 原生控制器 ⇒ 客户端只剩头。这里排一次"纯视觉补件"（见 `EtgMultiplayerReplicaParts.cs`）。
+            if (IsClient) ScheduleReplicaBodyParts(st.actor);
+            // R5 (plan 8.6): spawnReceived -> renderer/colliderReady.  Measured from
+            // the spawn packet's arrival to this replica being fully usable, so a
+            // long deferred spawn shows up as a long latency instead of hiding.
+            enemySpawnToReadyMs = (Time.unscaledTime - spawnReceivedAt) * 1000f;
+            if (enemySpawnToReadyMs > enemySpawnToReadyMaxMs) enemySpawnToReadyMaxMs = enemySpawnToReadyMs;
+            LogDummyStructure(go, id, guid);
+        }
+
+        // `GenerateDefaultBlobShadow` **只定义在 `GameActor`**（`decompiled/GameActor.cs:1073`，protected，
+        // 签名 `(float heightOffset = 0f)`；`AIActor` 只有调用点 `decompiled/AIActor.cs:989-993`，没有自己的
+        // 重载）。原来的写法 `AccessTools.Method(typeof(AIActor), "GenerateDefaultBlobShadow")` 传了**参数表
+        // = null**：HarmonyX 在 `parameters == null && generics == null` 时会走 `FindIncludingBaseTypes`
+        // 的裸名字查找，这条路径对**带默认参数的单个重载**并不保证命中；一旦拿不到方法，影子分支就只剩那句
+        // "method not found"（这条日志在实机里一次都没出现过 —— 因为当时的候选 profile 指向的是**没有这段
+        // 代码的旧 DLL**，见台账 2026-09-23 的候选 md5 取证）。现在按**声明类型 + 精确参数表**取，
+        // 并保留两条退路（原生反射 → `AIActor` 基类查找），取法本身也进有界计数。
+        private static readonly System.Reflection.MethodInfo GameActorBlobShadowBuilder = ResolveBlobShadowBuilder();
+
+        private static System.Reflection.MethodInfo ResolveBlobShadowBuilder()
+        {
+            try
+            {
+                System.Reflection.MethodInfo method = AccessTools.Method(typeof(GameActor), "GenerateDefaultBlobShadow",
+                    new Type[] { typeof(float) });
+                if (method != null) return method;
+                method = typeof(GameActor).GetMethod("GenerateDefaultBlobShadow",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                    null, new Type[] { typeof(float) }, null);
+                if (method != null) return method;
+                return AccessTools.Method(typeof(AIActor), "GenerateDefaultBlobShadow", new Type[] { typeof(float) });
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// 不依赖反射的兜底：照 `GameActor.GenerateDefaultBlobShadow`（`decompiled/GameActor.cs:1073-1121`）的
+        /// `ShadowPrefab` 分支自己建一块影子。原生那一段做的事逐条复刻：`Instantiate(ShadowPrefab)` →
+        /// `parent = actor.transform` → 按 `specRigidbody.UnitCenter` 摆局部位置 → `DepthLookupManager
+        /// .ProcessRenderer(renderer, BACKGROUND)` → `ShadowHeightOffGround` 写进 `HeightOffGround` →
+        /// 落到 `ShadowObject`。**只建表现**，不碰任何游戏状态（与原生同一处写的东西完全一致）。
+        private static GameObject BuildReplicaBlobShadow(AIActor actor)
+        {
+            if (actor == null || actor.ShadowObject != null || actor.ShadowPrefab == null) return null;
+            GameObject shadow = UnityEngine.Object.Instantiate(actor.ShadowPrefab);
+            shadow.transform.parent = actor.transform;
+            SpeculativeRigidbody body = actor.specRigidbody;
+            if (body != null)
+            {
+                body.Reinitialize();
+                shadow.transform.localPosition = body.UnitCenter.ToVector3ZUp() - actor.transform.position.WithZ(0f);
+            }
+            else shadow.transform.localPosition = Vector3.zero;
+            Renderer shadowRenderer = shadow.GetComponent<Renderer>();
+            if (shadowRenderer != null)
+                DepthLookupManager.ProcessRenderer(shadowRenderer, DepthLookupManager.GungeonSortingLayer.BACKGROUND);
+            tk2dBaseSprite shadowSprite = shadow.GetComponent<tk2dBaseSprite>();
+            if (shadowSprite != null && actor.ShadowHeightOffGround != 0f)
+                shadowSprite.HeightOffGround = actor.ShadowHeightOffGround;
+            actor.ShadowObject = shadow;
+            return shadow;
+        }
+
+        /// 复制体**不跑原生生命周期**（`Instantiate` 之后我们立刻关掉它全部 MonoBehaviour ⇒ `AIActor.Start()`
+        /// 永不执行），所以原生在那里做的**纯表现**初始化要手动补：
+        ///
+        /// * `procedurallyOutlined → SetOutlines(true)`（`decompiled/AIActor.cs:1029-1036`）—— 就是 Boss/
+        ///   精英身上那圈描边光。用户 2026-09-22 实测："主机 Boss 模型周围有微弱的光芒，但是非主机是没有的"。
+        /// * `HasShadow → GenerateDefaultBlobShadow(...)`（`decompiled/AIActor.cs:989-993`，在 `Awake` 里；
+        ///   正常情况下 Instantiate 时已执行，这里只兜底"影子对象缺失"）。
+        private void RestoreReplicaNativeVisuals(EnemyState state)
+        {
+            if (state == null || state.actor == null) return;
+            AIActor actor = state.actor;
+            try
+            {
+                if (actor.procedurallyOutlined && actor.sprite != null
+                    && !SpriteOutlineManager.HasOutline(actor.sprite))
+                {
+                    actor.SetOutlines(true);
+                    if (SpriteOutlineManager.HasOutline(actor.sprite)) replicaOutlinesRestored++;
+                    else if (replicaOutlineFailures++ < 3)
+                        LogBoth("replica outline not created for " + state.guid + " sprite=" + actor.sprite.name);
+                }
+            }
+            catch (Exception e)
+            {
+                replicaOutlineExceptions++;
+                if (replicaOutlineExceptions <= 3)
+                    LogBoth("replica outline failed for " + state.guid + ": " + e.GetType().Name + " " + e.Message);
+            }
+            try
+            {
+                // 只看"有没有影子对象"：原生在 `AIActor.Start()` 里 `if (HasShadow) GenerateDefaultBlobShadow(...)`
+                // （`decompiled/AIActor.cs:989-993`），而复制体的 `Start()` 不会跑 ⇒ 这里必须补。
+                //
+                // 2026-09-23 修正（全量扫荡读数）：**门禁必须是 `HasShadow`**。`HasShadow` 是 prefab 上的
+                // 序列化字段（`decompiled/GameActor.cs:20` `public bool HasShadow = true;`），复制体与主机
+                // 用的是同一份 prefab ⇒ 取值必然相同；主机 `Start()` 不建影子就等价于 `HasShadow == false`
+                // （`AIActor.cs:989` 的 if 就是全部条件）。此前"不拿它当门禁"的写法让**主机根本没有影子对象**
+                // 的实体在客户端凭空多出一块：实测 `Agonizer` 与 `DraGun_Knife`（召唤物）主机
+                // `shadowPresent=0`、三个客户端 `present=1 on=1 sid=10/71`（run `20260923-015213-396` /
+                // `20260923-015521-150`）⇒ 客户端多画一块影子，与主机画面不一致。
+                // 三路有界计数（见字段声明）：反射成功 / 反射缺方法 / 自建兜底成功 / 兜底失败。
+                if (!actor.HasShadow)
+                {
+                    replicaShadowSkippedNoHasShadow++;
+                }
+                else
+                {
+                    if (actor.ShadowObject == null)
+                    {
+                        if (GameActorBlobShadowBuilder != null)
+                        {
+                            GameActorBlobShadowBuilder.Invoke(actor, new object[] { actor.shadowHeightOffset });
+                            if (actor.ShadowObject != null) replicaShadowReflectionOk++;
+                        }
+                        else replicaShadowReflectionMissing++;
+                        if (actor.ShadowObject == null)
+                        {
+                            if (BuildReplicaBlobShadow(actor) != null) replicaShadowFallbackOk++;
+                            else replicaShadowFallbackFailed++;
+                        }
+                    }
+                    // 影子**已经存在**（prefab 的 `Awake` 建好了 —— 大多数复制体走的就是这条）时，上面那段
+                    // 建影子的分支整段跳过 ⇒ 收尾也必须放在这一层，否则高度对齐永远不生效。
+                    if (actor.ShadowObject != null)
+                    {
+                        // 原生 `AIActor.Start` 在同一个 `if (HasShadow)` 块里还有三件事（`decompiled/AIActor.cs:995-1004`），
+                        // 复制体不跑 `Start` ⇒ 必须照抄，否则影子**高度**会停在生成时的原生值、与主机不一致：
+                        //   ① `base.sprite.AttachRenderer(shadowSprite)` —— 影子并进身体的渲染器表（层序/像素化归属）；
+                        //   ② `shadowSprite.HeightOffGround = -0.05f` —— **就是这一条**：主机稳态 -0.05，
+                        //      复制体原来停在 `GenerateDefaultBlobShadow` 写下的 -1.5/-2.0（实测 11 只：
+                        //      `Cactus`/`Mimic`/`Bloodbulon`/`Snake Guy`/`Dead Blow`/`Bullet Shark`/`Great Bullet Shark`/
+                        //      `Jamerlengo`/三种 `Titan`；DoD §7-1 要求"同 sprite/位置/高度"）；
+                        //   ③ `ShadowParent` 存在时把影子挂过去并归零局部位置。
+                        tk2dBaseSprite shadowSprite = actor.ShadowObject.GetComponent<tk2dSprite>();
+                        if (shadowSprite != null)
+                        {
+                            if (actor.sprite != null) actor.sprite.AttachRenderer(shadowSprite);
+                            shadowSprite.HeightOffGround = -0.05f;
+                            if (actor.ShadowParent != null)
+                            {
+                                shadowSprite.transform.parent = actor.ShadowParent;
+                                shadowSprite.transform.localPosition = Vector3.zero;
+                            }
+                            replicaShadowHeightMatched++;
+                            // ④ **先天飞行的影子位移**（v3 主线 B 的根因，`decompiled/AIActor.cs:1019-1022`）：
+                            //    原生 `AIActor.Start` 在同一个 `if (HasShadow)` 块之后还有
+                            //      `if ((PathableTiles & CellTypes.PIT) == CellTypes.PIT) SetIsFlying(true, "innate flight");`
+                            //    而 `GameActor.SetIsFlying`（`decompiled/GameActor.cs:295-308`）在 `adjustShadow` 默认
+                            //    为 true 时把影子**世界** Y 减 0.3（`transform.position + (0,-0.3,0)`）。
+                            //    复制体不跑 `Start` ⇒ 影子停在"没减过 0.3"的位置：实测四端逐列对差里
+                            //    36 只（Dead Blow/Hollowpoint/Bullat 系/Bullet Shark/…）**恒定** `Δy=+0.30`
+                            //    （客户端比主机高 0.3 单位 = 4.8px@1080p），是 v2 之后唯一剩下的影子残项。
+                            //    只搬**表现**那一句（世界 Y -0.3），不碰 `m_isFlying`/`CanBeCarried` 这类游戏状态。
+                            if ((actor.PathableTiles & Dungeonator.CellTypes.PIT) == Dungeonator.CellTypes.PIT)
+                            {
+                                shadowSprite.transform.position =
+                                    shadowSprite.transform.position + new Vector3(0f, -0.3f, 0f);
+                                replicaShadowInnateFlight++;
+                            }
+                        }
+                        replicaShadowsRestored++;
+                        if (replicaShadowsRestored <= 3)
+                            LogBoth("replica blob shadow created for " + state.guid + " (total=" + replicaShadowsRestored
+                                + " reflect=" + replicaShadowReflectionOk + " fallback=" + replicaShadowFallbackOk + ")");
+                    }
+                    else if (replicaShadowFallbackFailed + replicaShadowReflectionMissing <= 3)
+                        LogBoth("replica blob shadow unavailable for " + state.guid
+                            + " (method=" + (GameActorBlobShadowBuilder == null ? "missing" : "found")
+                            + " prefab=" + (actor.ShadowPrefab == null ? "none" : "set") + ")");
+                }
+            }
+            catch (Exception e) { LogBoth("replica blob shadow failed: " + e.Message); }
+        }
+
+        private void ApplyEnemyPresence(EnemyState state)
+        {
+            if (!IsClient || state == null || state.actor == null
+                || state.floor != myFloor || state.lastPacket < -50f) return;
+            GameObject body = state.actor.gameObject;
+            if (body != null && body.activeSelf == state.inactive)
+            {
+                // Keep the id/sequence while dormant; reactivation is still a replica,
+                // not a new local spawn. Native AI components remain disabled.
+                bool previousSpawningDummy = spawningDummy;
+                spawningDummy = true;
+                try { body.SetActive(!state.inactive); }
+                finally { spawningDummy = previousSpawningDummy; }
+                state.collisionPrimed = false;
+            }
+            // Frozen replicas cannot run native wake-up/burrow transitions.
+            // Collision-disabled is not equivalent to gone (for example, invulnerability).
+            state.actor.IsGone = state.gone;
+        }
+
+        private static void ApplyEnemyVisibility(EnemyState state)
+        {
+            tk2dBaseSprite sprite = state.actor.sprite;
+            if (sprite == null || sprite.renderer == null) return;
+            // Native OnEnable can hide unawakened prefabs; replicas do not run the wake-up AI.
+            sprite.enabled = true;
+            sprite.renderer.enabled = state.visible;
+            sprite.UpdateZDepth();
+        }
+
+        private void LogDummyStructure(GameObject go, int id, string guid)
+        {
+            if (loggedDummyTypes.Count >= 4 || !loggedDummyTypes.Add(guid)) return;
+            StringBuilder tree = new StringBuilder("dummy[" + id + "] tree guid=" + guid + ": ");
+            Transform[] nodes = go.GetComponentsInChildren<Transform>(true);
+            int count = Math.Min(nodes.Length, 32);
+            for (int i = 0; i < count; i++)
+            {
+                Transform node = nodes[i];
+                tree.Append(node.name).Append("<-")
+                    .Append(node.parent != null ? node.parent.name : "root");
+                tk2dBaseSprite sprite = node.GetComponent<tk2dBaseSprite>();
+                if (sprite != null)
+                    tree.Append("[sprite=").Append(sprite.spriteId)
+                        .Append(",rendered=").Append(sprite.renderer != null && sprite.renderer.enabled).Append("]");
+                Gun gun = node.GetComponent<Gun>();
+                if (gun != null) tree.Append("[gun=").Append(gun.PickupObjectId).Append("]");
+                tree.Append(" ");
+            }
+            if (nodes.Length > count) tree.Append("...");
+            LogBoth(tree.ToString());
+        }
+
+        // P3-1: bounded redundant re-broadcast of the death descriptor datagrams sent this tick.
+        // The descriptor carries the authority's own clip/direction/corpse choices; a single lost
+        // datagram used to degrade the whole death to the legacy order, which is why the wrong
+        // animation was "more common the harder the fight".  A receiver that already has the
+        // descriptor ignores the repeat (the map is keyed by enemy id).
+        private void DrainDeathDescriptorResends()
+        {
+            // E7: age out the recent-descriptor ring first (independent of the pending queue).
+            float pruneNow = Time.unscaledTime;
+            while (recentDeathDescriptors.Count > 0
+                && pruneNow - recentDeathDescriptors[0].at > RecentDeathDescriptorSeconds)
+                recentDeathDescriptors.RemoveAt(0);
+            // W-1（Revision 65）：P3-1 的 6 次盲重发队列（`deathDescriptorResends`）已整体退役 ——
+            // 死亡描述符改由**水位驱动的定向补发**：环内 seq > 该 peer 已回报 terminal 的包、
+            // 最小 seq 优先（先推进前缀）、per-peer 0.5s 节流、每轮 ≤8 条（见 DeathStream.cs）。
+            // 补发计数沿用 `deathDescriptorResendsSent`（diag 的 `:res` 语义从"盲发次数"变为
+            // "按水位补发次数"，字段名与 diag 行不动）。
+            DrainDeathStreamRedelivery(Time.unscaledTime);
+        }
+
+        // P3-2：移除环的有界重发。与死亡描述符同形：只有**真的发出**才消耗预算。
+        private void DrainEnemyRemovalResends()
+        {
+            float pruneNow = Time.unscaledTime;
+            while (recentEnemyRemovals.Count > 0
+                && pruneNow - recentEnemyRemovals[0].at > RecentEnemyRemovalSeconds)
+                recentEnemyRemovals.RemoveAt(0);
+            if (pendingEnemyRemovals.Count == 0) return;
+            float now = Time.unscaledTime;
+            for (int i = pendingEnemyRemovals.Count - 1; i >= 0; i--)
+            {
+                PendingDeathResend resend = pendingEnemyRemovals[i];
+                if (now < resend.at) continue;
+                if (resend.remaining <= 0 || resend.packet == null)
+                {
+                    pendingEnemyRemovals.RemoveAt(i);
+                    continue;
+                }
+                resend.at = now + EnemyRemovalResendInterval;
+                if (!BroadcastWorldPacket(resend.packet))
+                {
+                    pendingEnemyRemovals[i] = resend;
+                    continue;
+                }
+                enemyRemovalResendsSent++;
+                resend.remaining--;
+                pendingEnemyRemovals[i] = resend;
+            }
+        }
+
+        // E7: queue the recent removals once for a peer that just came back.
+        // W-1 之后**死亡描述符不再需要这里补播**：重连/晚加入的 peer 其水位被清
+        // （`ForgetDeathAckForSlot` / 重连 `blankStreams.DropAll()`），主机的水位补发会把环内
+        // 15s 的全部死亡按缺口重新推给它 —— 比"补播一次"更强（按缺口补，不是盲目重放）。
+        // 这里只剩移除包的 E7 补播（移除包仍走 P3-2 的有界重发族，本批未迁流）。
+        public void ReplayRecentDeathDescriptors()
+        {
+            if (recentEnemyRemovals.Count == 0) return;
+            for (int i = 0; i < recentEnemyRemovals.Count; i++)
+            {
+                PendingDeathResend replayRemoval = new PendingDeathResend();
+                replayRemoval.packet = recentEnemyRemovals[i].packet;
+                replayRemoval.at = Time.unscaledTime;
+                replayRemoval.remaining = 1;
+                pendingEnemyRemovals.Add(replayRemoval);
+            }
+            deathDescriptorRecoveryReplays++;
+        }
+
+        private void ClearDeathDescriptorResends()
+        {
+            pendingEnemyRemovals.Clear();   // P3-2：换层/重置时与死亡环一起清
+            recentEnemyRemovals.Clear();
+            // W-1：死亡可靠流是楼层级 —— Death 域 namespace 整域丢弃、发送序号归 0、消费游标
+            // 归 1、挂起表/水位表清空、recent 环清（见 DeathStream.cs；`ClearEnemies` 的楼层级
+            // 清理路径统一走这里）。
+            ClearDeathStreamState();
+        }
+
+        private void TickEnemySync(float dt)
+        {
+            if (hosting)
+            {
+                // P3-1: re-broadcast queued death descriptors a bounded number of times.
+                DrainDeathDescriptorResends();
+                // P3-2: 移除播报同样有界重发（否则一次丢包 = 客户端永久幽灵）。
+                DrainEnemyRemovalResends();
+                enemySnapTimer -= dt;
+                if (enemySnapTimer <= 0f)
+                {
+                    enemySnapTimer = EnemySnapInterval;
+                    BroadcastEnemySnap();
+                }
+            }
+            else if (IsClient)
+            {
+                // W-1：水位回报（terminal 变化即发 + 5s 兜底）与空洞超时（超时显式越过前缀）。
+                SendDeathAckIfDue();
+                TickDeathStreamGap(dt);
+                TickEnemyRecovery(dt);
+                if (CanCreateEnemyDummies())
+                {
+                    List<int> pending = new List<int>(pendingEnemySpawns.Keys);
+                    for (int i = 0; i < pending.Count && i < 4; i++)
+                    {
+                        // The quota is enforced inside HandleEnemySpawn, which also owns
+                        // removing the queued packet: pre-removing here would either lose
+                        // a deferred spawn or re-stamp its arrival time.
+                        HandleEnemySpawn(pendingEnemySpawns[pending[i]]);
+                    }
+                }
+                GameManager gm = GameManager.Instance;
+                if (gm != null && !gm.IsLoadingLevel && !pendingStartSeen && followLoadTimer < 0f)
+                    TickEnemyGhosts(dt);
+            }
+        }
+
+        private bool CanCreateEnemyDummies()
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsLoadingLevel || Dungeonator.Dungeon.IsGenerating) return false;
+            if (!sessionStarted) return true;
+            if (pendingStartSeen || followLoadTimer >= 0f || gm.IsFoyer || gm.Dungeon == null
+                || gm.Dungeon.data == null || gm.PrimaryPlayer == null) return false;
+            PlayerController player = gm.PrimaryPlayer;
+            return !player.IsFalling && player.CurrentRoom != null
+                && gm.Dungeon.data.rooms.Contains(player.CurrentRoom);
+        }
+
+        private void InitializeSeed(int seed)
+        {
+            try { OpenGenerationDiag(); }
+            catch (Exception e) { LogBoth("GEN-DIAG open failed: " + e.Message); }
+            try { GameManager.Instance.InitializeForRunWithSeed(seed); }
+            catch (Exception e) { LogBoth("Seed init failed: " + e.Message); }
+        }
+
+        private static int DerivedSeed(int baseSeed, int floor)
+        {
+            return (baseSeed + floor * SeedFloorStride) & 0x7FFFFFFF;
+        }
+
+        // R2 recovery barrier (plan 3.3): the stage machine plus the provider
+        // that reports whether this process has really finished installing the
+        // current baseline.  R3+ register their own domains (inventory/income,
+        // goop, effects, life) on the same object.
+        private void BeginRecoveryBarrier(string reason, ushort floor)
+        {
+            WireSessionKey session = new WireSessionKey(wireSessionId, sessionEpoch);
+            if (recoveryReadiness.ProviderCount == 0)
+            {
+                recoveryReadiness.Register(new RecoveryHandshakeProvider(RecoveryBaselineReady));
+                // R3 domains: the income watermark and the live-coin set (with
+                // its cut) are installed by one baseline, and each domain reports
+                // its own install so "Ready" cannot be a player count or a timer.
+                recoveryReadiness.Register(new IncomeDomainProvider(this, "income"));
+                recoveryReadiness.Register(new IncomeDomainProvider(this, "live-coins"));
+            }
+            if (!session.IsValid || floor == 0)
+            {
+                recoveryReadiness.Suspend("waiting-floor");
+                return;
+            }
+            recoveryReadiness.Bind(session, runId == Guid.Empty ? participantId : runId, IncomeBranch(), floor,
+                localOriginBinding);
+            LogBoth("Recovery barrier bound (" + reason + "): " + recoveryReadiness.Describe());
+        }
+
+        private bool RecoveryNamespaceMatches(RecoveryBaseline baseline)
+        {
+            return baseline.IsValid && baseline.RunId == (runId == Guid.Empty ? participantId : runId)
+                && baseline.WireSessionId == wireSessionId && baseline.SessionEpoch == sessionEpoch
+                && baseline.OriginBinding == localOriginBinding && baseline.BranchId == IncomeBranch()
+                && baseline.Floor == (IsClient ? myFloor : hostFloorCounter);
+        }
+
+        private bool RecoveryBaselineReady(RecoveryBaseline baseline)
+        {
+            if (!sessionStarted || !RecoveryNamespaceMatches(baseline)) return false;
+            if (!hosting) return mySlot > 0 && sinceLastRx <= 2f
+                && !clientRecoveryRequired && !clientHostResumeRequired
+                && !pendingStartSeen && followLoadTimer < 0f && clientLoadingFloor == null
+                && ExplicitFloorRecoveryReady();
+            // The host owns the authoritative state: it has no client-side
+            // installation to wait for.  R3+ replace this with the per-domain
+            // reports (inventory/income, world coins) of the receiving peers.
+            return true;
+        }
+
+        private void TickRecoveryBarrier()
+        {
+            if (recoveryReadiness.Stage == RecoveryStage.Disposed) return;
+            WireSessionKey session = new WireSessionKey(wireSessionId, sessionEpoch);
+            int floor = IsClient ? myFloor : hostFloorCounter;
+            if (!sessionStarted || !session.IsValid || floor <= 0 || floor > ushort.MaxValue)
+            {
+                if (!RecoveryStage.IsFailure(recoveryReadiness.Stage))
+                    recoveryReadiness.Suspend("waiting-floor");
+                return;
+            }
+            if (!RecoveryNamespaceMatches(recoveryReadiness.Current)
+                || recoveryReadiness.LastReason == "suspended:waiting-floor")
+                BeginRecoveryBarrier("tick-namespace", (ushort)floor);
+            if (recoveryReadiness.Stage == RecoveryStage.LoadingFloor)
+            {
+                RecoveryBaseline baseline = recoveryReadiness.Current;
+                baseline.InventoryRevision = (uint)incomeLedger.CommitSeq;
+                baseline.ContentHash = (uint)hostSeed;
+                recoveryReadiness.BeginStaging(baseline);
+                if (recoveryReadiness.BeginInstalling())
+                    recoveryReadiness.TryPublish(baseline);
+            }
+            if (recoveryReadiness.Stage == RecoveryStage.CatchingUp) recoveryReadiness.Evaluate();
+        }
+
+        private void StartSession()
+        {
+            EndHostCheckpoint();
+            GameManager gm = GameManager.Instance;
+            int baseSeed = 0;
+            try { if (gm != null) baseSeed = gm.CurrentRunSeed; } catch { }
+            if (baseSeed == 0) baseSeed = Environment.TickCount & 0x7FFFFFFF;
+            if (baseSeed <= 0) baseSeed &= 0x7FFFFFFF;
+
+            hostSeed = baseSeed;
+            uint nextEpoch = unchecked((uint)Environment.TickCount);
+            sessionEpoch = nextEpoch == sessionEpoch ? nextEpoch + 1 : nextEpoch;
+            if (sessionEpoch == 0) sessionEpoch = 1;
+            // R2: a new run is a new branch.  The wire session is ensured (a
+            // host that opened its lobby before the run keeps the session it is
+            // already advertising, so live peers are not invalidated mid-flight;
+            // a new host process mints a new one).
+            EnsureWireSession();
+            runId = Guid.NewGuid();
+            runBranchId = Guid.Empty;
+            BeginRecoveryBarrier("session-start", 1);
+            TickRecoveryBarrier();
+            ResetParticipantRun();
+            ResetCombatSession();
+            ResetFloorDescriptors();
+            lobbyLoadMembers = lobbyMembers;
+            lobbyLoadDeadline = Time.unscaledTime + 120f;
+            lobbyLoadStartedAt = Time.unscaledTime;
+            hostFloorCounter = 0;
+            sessionStarted = true;
+            myFloor = 0;
+            // R3: a new run starts a fresh income branch with all four wallets at
+            // zero.  Only a checkpoint continuation carries a ledger forward, and
+            // it does so as a *new* branch so rolled-back income cannot return.
+            ResetIncomeState();
+            // The host owns the branch: it starts the run's income namespace at
+            // zero.  A client adopts the host's branch from the baseline instead
+            // (see AcceptSessionControl), because a per-process branch would be a
+            // different namespace and every commit would be refused.
+            if (!IsClient) InstallLocalIncomeBaseline(0UL, 0L);
+            if (gm != null) gm.SetNextLevelIndex(1);
+            LogBoth("Session START. hostSeed=" + hostSeed + " - requesting first floor...");
+
+            int seed = DerivedSeed(hostSeed, 1);
+            try
+            {
+                if (gm != null) gm.InitializeForRunWithSeed(seed);
+            }
+            catch (Exception e) { LogBoth("Seed init failed: " + e.Message); }
+            startLoadTimer = foyerRushFrozen ? -1f : 2f;
+        }
+
+        // 2026-09-19（用户实机报"同种子但两侧地图不同"）：每次真正进入一层时，四个端各打一行
+        // 布局指纹。项目里早就有 `CheckpointLayoutHash`（房间基点/尺寸/类别/名字的哈希），
+        // 但它只用于主机续局校验——**从来没有在正常开局时跨端比对过**，所以这个缺陷躲过了
+        // 全部四端回归。这一行让"布局是否一致"变成可 diff 的读数，而不是靠人眼比地图。
+        private int floorFingerprintLogged = -1;
+        private uint floorFingerprintLastHash;
+        private int floorFingerprintLines;
+
+        private void LogFloorFingerprint()
+        {
+            if (!sessionStarted) return;
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null
+                || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null
+                || gm.Dungeon.data.rooms.Count == 0) return;
+            int floor = IsClient ? myFloor : hostFloorCounter;
+            if (floor <= 0) return;
+            uint hash = CheckpointLayoutHash();
+            if (floor != floorFingerprintLogged)
+            {
+                floorFingerprintLogged = floor;
+                floorFingerprintLastHash = hash;
+                floorFingerprintLines = 0;
+            }
+            else if (hash == floorFingerprintLastHash || floorFingerprintLines >= 8) return;
+            floorFingerprintLastHash = hash;
+            floorFingerprintLines++;
+            int index = 0;
+            try
+            {
+                FieldInfo field = AccessTools.Field(typeof(GameManager), "nextLevelIndex");
+                if (field != null) index = (int)field.GetValue(gm);
+            }
+            catch (Exception) { }
+            LogBoth("FLOOR-FINGERPRINT end=" + (IsClient ? "client" : "host") + " floor=" + floor
+                + " scene=" + (currentFloorDescriptor == null ? "?" : currentFloorDescriptor.scene)
+                + " seed=" + (currentFloorDescriptor == null ? 0 : currentFloorDescriptor.seed)
+                + " index=" + index + " foyer=" + (gm.IsFoyer ? 1 : 0)
+                + " loading=" + (IsClient ? (clientLoadingFloor != null ? 1 : 0) : (hostFloorLoading ? 1 : 0))
+                + " rooms=" + gm.Dungeon.data.rooms.Count
+                + " layout=" + hash.ToString("X8"));
+        }
+
+        private void TickSession(float dt)
+        {
+            LogFloorFingerprint();
+            TickGenerationDiag();
+            // 主机权威生成输入：本层快照的循环轮发（丢包靠下一圈补）。
+            TickGenAuthorityBroadcast();
+            // P4-1（D17）调试开关：夹具无法通过存档开 Turbo，显式打开时每帧维持该标志，
+            // 让 ebs= diag 能读到带 Turbo 的有效敌人子弹速度倍率。默认关，无副作用。
+            if (cfgDebugForceTurbo != null && cfgDebugForceTurbo.Value)
+            {
+                try
+                {
+                    GameStatsManager stats = GameStatsManager.Instance;
+                    if (stats != null && !stats.isTurboMode)
+                    {
+                        stats.isTurboMode = true;
+                        turboForceApplied++;
+                    }
+                }
+                catch (Exception) { }
+            }
+            TickExplicitFloor(dt);            if (IsClient && currentFloorDescriptor != null) return;
+            if (startLoadTimer >= 0f)
+            {
+                startLoadTimer = Mathf.Max(0f, startLoadTimer - dt);
+                GameManager gm = GameManager.Instance;
+                if (startLoadTimer <= 0f && gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
+                {
+                    startLoadTimer = -1f;
+                    try { gm.LoadNextLevel(); }
+                    catch (Exception e) { LogBoth("Start load failed: " + e.Message); }
+                }
+            }
+            if (followLoadTimer >= 0f)
+            {
+                followLoadTimer = Mathf.Max(0f, followLoadTimer - dt);
+                GameManager gm = GameManager.Instance;
+                if (followLoadTimer <= 0f && gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
+                {
+                    followLoadTimer = -1f;
+                    followingHostLoad = true;
+                    try { gm.LoadNextLevel(); }
+                    catch (Exception e) { LogBoth("Follow load failed: " + e.Message); }
+                    finally { followingHostLoad = false; }
+                }
+            }
+
+            // client: session start arrived while we were not in the foyer yet
+            if (pendingStartSeen && HasManualPeer && startLoadTimer < 0f && followLoadTimer < 0f)
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
+                {
+                    pendingStartSeen = false;
+                    lastFollowedFloor = myFloor;
+                    LogBoth("Entering foyer detected - joining floor " + myFloor + " (seed " + sessionSeedCache + ")");
+                    InitializeSeed(sessionSeedCache);
+                    followLoadTimer = 1.5f;
+                }
+            }
+        }
+
+        private void InvalidateRemoteFloorPosition()
+        {
+            Peer host;
+            if (IsClient && remotePlayers.TryGetValue(0, out host))
+            {
+                host.hasPos = false;
+                host.lastPacketTime = -99f;
+            }
+        }
+
+        private static Vector3 InterpEntity(Vector3 prev, Vector3 net, float lastPacketTime, float interval)
+        {
+            float sinceLast = Time.unscaledTime - lastPacketTime;
+            float alpha = (sinceLast - interval) / interval;
+            if (alpha <= 0f) return prev;
+            if (alpha < 1f) return Vector3.LerpUnclamped(prev, net, alpha);
+            Vector3 velocity = (net - prev) / interval;
+            float excessSec = Mathf.Min(sinceLast - 2f * interval, 0.25f);
+            return net + velocity * excessSec;
+        }
+
+        // Same contract as InterpEntity, but sampled from the entity's own
+        // history when it has one: the alpha then comes from the real time
+        // between the two newest samples instead of the configured 20Hz/10Hz
+        // interval, which is what the plan requires when a stream jitters or
+        // drops datagrams (sections 6.2/6.3).
+        private static Vector3 InterpEntityHistory(PositionSampleHistory history, Vector3 prev,
+            Vector3 net, float lastPacketTime, float interval)
+        {
+            if (history == null || history.Count < 2)
+                return InterpEntity(prev, net, lastPacketTime, interval);
+            float x, y, vx, vy;
+            if (!history.TrySample(Time.unscaledTime, out x, out y, out vx, out vy))
+                return InterpEntity(prev, net, lastPacketTime, interval);
+            return new Vector3(x, y, net.z);
+        }
+
+        private static Vector3 InterpEnemyHistory(EnemyState state, float interval)
+        {
+            // Cadence compensation spaces velocity samples, not receiver age.
+            // The player's independently mapped render clock stays unchanged.
+            float x, y, vx, vy;
+            if (state.history != null && state.history.Count >= 3
+                && state.history.TrySampleFromAge(Time.unscaledTime - state.lastPacket,
+                    out x, out y, out vx, out vy))
+                return new Vector3(x, y, state.net.z);
+            return InterpEntityHistory(state.history, state.prev, state.net, state.lastPacket, interval);
+        }
+
+        private void TickFlipMonitor()
+        {
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm == null || gm.PrimaryPlayer == null) { lastLocalFlip = null; return; }
+                tk2dBaseSprite ps = gm.PrimaryPlayer.sprite;
+                if (ps == null) return;
+                if (lastLocalFlip == null || lastLocalFlip.Value != ps.FlipX)
+                {
+                    lastLocalFlip = ps.FlipX;
+                    LogBoth("LOCAL flip-> " + ps.FlipX +
+                            " sprLocalPos=" + ps.transform.localPosition.ToString("F3") +
+                            " rootPos=" + gm.PrimaryPlayer.transform.position.ToString("F3"));
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private void BroadcastEnemySnap()
+        {
+            if (udpTransport == null || listenFailed || enemyStates.Count == 0) return;
+
+            scratchRemoveIds.Clear();
+            List<int> removeIds = scratchRemoveIds;
+            scratchAliveEnemies.Clear();
+            List<KeyValuePair<int, EnemyState>> alive = scratchAliveEnemies;
+            scratchBossDeathIds.Clear();
+            List<int> removeBossDeathIds = scratchBossDeathIds;
+            scratchDeaths.Clear();
+            List<EnemyDeathDescriptor> deaths = scratchDeaths;
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            {
+                if (TryRetireCompanionEnemy(kv.Key, kv.Value))
+                {
+                    removeIds.Add(kv.Key);
+                    continue;
+                }
+                AIActor a = kv.Value.actor;
+                if (a == null)
+                {
+                    // The erase path (`AIActor.EraseFromExistence`, the game's own dissolve entry point)
+                    // destroys the body itself, so this sweep usually meets it only as a null actor - and a
+                    // removal with no descriptor is exactly what makes a receiver fall back to building a
+                    // corpse.  The hook's record is the last evidence on this end, so the terminal
+                    // descriptor is assembled here, from that record, as `CorpseNone`.
+                    if (erasedEntities.Remove(kv.Key))
+                    {
+                        deathPolicyEraseHits++;
+                        deathPolicyNoActor++;
+                        deathPublishesErased++;
+                        EnemyDeathDescriptor erasedDeath = new EnemyDeathDescriptor();
+                        erasedDeath.id = kv.Key;
+                        erasedDeath.angle = EnemyDeathProfiles.AngleUnknown;
+                        erasedDeath.cause = 0;
+                        erasedDeath.category = 0;
+                        erasedDeath.flags = 0;
+                        erasedDeath.corpsePolicy = EnemyDeathProfiles.CorpseNone;
+                        erasedDeath.causeFlags = 0;
+                        erasedDeath.variant = EnemyDeathProfiles.VariantDissolve;
+                        deathVariantDissolve++;
+                        deaths.Add(erasedDeath);
+                    }
+                    removeIds.Add(kv.Key);
+                    continue;
+                }
+                bool dead = false;
+                try { dead = (a.healthHaver != null && a.healthHaver.IsDead); } catch { dead = true; }
+                if (dead)
+                {
+                    if (!erasedEntities.ContainsKey(kv.Key)) RetainBossChildrenForDeath(kv.Key, a, false);
+                    removeIds.Add(kv.Key);
+                    if (a == null) deathPolicyNoActor++;
+                    // R12（计划 14.4 的"首领数"）：`HealthHaver.IsBoss` 是原生自己的判据
+                    // （`bossHealthBar != BossBarType.None`），一具身体只会从这里走一次。
+                    bool wasBoss = false;
+                    try { wasBoss = a != null && a.healthHaver != null && a.healthHaver.IsBoss; }
+                    catch { wasBoss = false; }
+                    if (wasBoss) bossesKilled++;
+                    // R11（计划 14.4 的"房间"页签）：这一具身体死在哪个房间，就把那次击杀记在那个
+                    // 房间的账上（首领另记一笔）。权威端在这里已经握着身体与它的 `ParentRoom`。
+                    if (a != null) RecordEnemyRoomDeath(kv.Value, a.healthHaver, wasBoss);
+                    bool manual = HasManualDeathShow(a);
+                    if (manual) removeBossDeathIds.Add(kv.Key);
+                    // The death's own descriptor, assembled here where the wire id and the actor meet: the
+                    // direction and cause were recorded by the two hooks above, on this process, from the
+                    // game's own parameters.
+                    EnemyDeathDescriptor death = new EnemyDeathDescriptor();
+                    death.id = kv.Key;
+                    death.angle = EnemyDeathProfiles.AngleUnknown;
+                    death.cause = 0;
+                    death.category = 0;
+                    death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
+                    int deathInstance = a != null && a.gameObject != null
+                        ? a.gameObject.GetInstanceID() : 0;
+                    if (deathInstance != 0)
+                    {
+                        byte angle;
+                        if (hostDeathAngles.TryGetValue(deathInstance, out angle))
+                        {
+                            death.angle = angle;
+                            deathAnglesRecorded++;
+                        }
+                        else deathAnglesMissing++;
+                        int cause;
+                        if (hostDeathCauses.TryGetValue(deathInstance, out cause))
+                        {
+                            death.cause = (byte)(cause & 0xFF);
+                            death.category = (byte)((cause >> 8) & 0xFF);
+                        }
+                        hostDeathAngles.Remove(deathInstance);
+                        hostDeathCauses.Remove(deathInstance);
+                        // R10.3 (plan 13.4.6): the corpse is a *native* fact of this end's own chain.
+                        // `persistsOnDeath` is not it - no enemy prefab in this build sets that flag
+                        // (measured over all 257 database entries) - while the game really does register
+                        // a kickable corpse for an ordinary removal and none for `EraseFromExistence`.
+                        bool erased = erasedEntities.Remove(kv.Key);
+                        if (erased) deathPolicyEraseHits++;
+                        // R10.3 (plan 13.4.6 / 13.5 "延迟销毁/交互尸体"): the authority decides from its
+                        // own world whether this death really left a corpse *the game registers* -
+                        // `StaticReferenceManager.AllCorpses` is the registry corpse gameplay reads
+                        // (`CorpseExplodeActiveItem` iterates it), and the native corpse path
+                        // (`AIActor.ForceDeath`, decompiled 3065-3078) is the only thing that puts an
+                        // entry there with `DebrisObject.IsCorpse`.  A death that registered one is sent
+                        // as `CorpseAuthoritative` so every receiver builds the same native corpse
+                        // instead of a fading clone that can be neither kicked nor eaten.  A scan that
+                        // cannot answer keeps the previous policy: unknown is never written as the new
+                        // behaviour.
+                        bool corpseLeft = !erased && CorpseExpectedNatively(a);
+                        if (corpseLeft) deathPolicyCorpseAuthoritative++;
+                        // R11：这一具的尸体运动会广播出去，所以在这里把实体 id 与死亡位置记成一条认领，
+                        // 由尸体同步 tick 在自己的注册表里绑到那一具体的对象上（一具只绑一次）。
+                        if (corpseLeft && a != null)
+                            NoteCorpseClaim((ushort)kv.Key, a.transform.position);
+                        death.corpsePolicy = erased ? EnemyDeathProfiles.CorpseNone
+                            : corpseLeft ? EnemyDeathProfiles.CorpseAuthoritative
+                            : EnemyDeathProfiles.CorpseVisualOnly;
+                        // The cause branch's own inputs, read from the game's objects here: the status the
+                        // victim carried (`GameActor.IsFrozen`, its running effects) and the variant its
+                        // own `FreezeOnDeath` controller took.  A receiver that has both can present the
+                        // timeline the authority really ran instead of always the ordinary one.
+                        death.causeFlags = NativeStatusFlags(a);
+                        // 尸体颜色：原生尸体路径给这一具上的色（见 `NativeDeathTint`）。
+                        NativeDeathTint(a, out death.tintFlags, out death.deathTint);
+                        if (death.tintFlags != 0) deathTintCarried++;
+                        if (death.causeFlags != 0)
+                        {
+                            if ((death.causeFlags & EnemyDeathProfiles.StatusFrozen) != 0) deathStatusFrozen++;
+                            if ((death.causeFlags & EnemyDeathProfiles.StatusBurning) != 0) deathStatusBurning++;
+                            if ((death.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathStatusPoisoned++;
+                        }
+                        death.variant = erased ? EnemyDeathProfiles.VariantDissolve : NativeDeathVariant(a);
+                        if (death.variant == EnemyDeathProfiles.VariantFreeze) deathVariantFreeze++;
+                        else if (death.variant == EnemyDeathProfiles.VariantShatter) deathVariantShatter++;
+                        else if (death.variant == EnemyDeathProfiles.VariantQuickShatter)
+                            deathVariantQuickShatter++;
+                        else if (death.variant == EnemyDeathProfiles.VariantDissolve) deathVariantDissolve++;
+                        else deathVariantNormal++;
+                        if (erased) deathPublishesErased++;
+                        else { deathPublishesCorpse++; death.flags |= EnemyDeathProfiles.FlagCorpse; }
+                        // Explosion visuals are emitted only when native Exploder/chain
+                        // actually spawns the effect. Component presence/death type here
+                        // is not evidence: PreDeath, animation and canceled paths differ.
+                    }
+                    deaths.Add(death);
+                }
+                else
+                {
+                    AIActor live = kv.Value != null ? kv.Value.actor : null;
+                    if (kv.Value == null || live == null || live.gameObject == null)
+                    {
+                        // P3-2 根因：Unity 对象被销毁后 C# 引用仍非 null，旧判据把它当“活体”
+                        // ⇒ 主机一直为该 id 发姿态 ⇒ 客户端永远判不出陈旧（幽灵敌人）。
+                        scratchPrunedDeadIds.Add(kv.Key);
+                        continue;
+                    }
+                    if (ShouldSyncEnemy(kv.Value)) alive.Add(kv);
+                }
+            }
+            for (int i = 0; i < scratchPrunedDeadIds.Count; i++)
+            {
+                int prunedId = scratchPrunedDeadIds[i];
+                if (enemyStates.Remove(prunedId)) hostDeadReplicaPruned++;
+                if (!removeIds.Contains(prunedId)) removeIds.Add(prunedId);
+                BuryEnemyId(prunedId);
+            }
+            if (scratchPrunedDeadIds.Count > 0) scratchPrunedDeadIds.Clear();
+            for (int i = 0; i < removeIds.Count; i++)
+            {
+                // R5 (plan 8.2.3): the host captured the guid on the client path
+                // but not on its own removal sweep, so it could not answer a
+                // directed descriptor request for an owner it had removed
+                // itself.  Capture before the state disappears.
+                EnemyState removed;
+                if (enemyStates.TryGetValue(removeIds[i], out removed) && !string.IsNullOrEmpty(removed.guid))
+                    RememberDeadEnemyGuid(removeIds[i], removed.guid);
+                enemyStates.Remove(removeIds[i]);
+            }
+
+            // [6]=count, then 3B/entry: 2B id + 1B flags (bit0 = manual
+            // death-show enemy, the client replays its native death show).
+            // Built by the one shared constructor so this and the ENEMY
+            // request compensation reply can never drift apart again.
+            // The descriptors go out first, in the same tick as the terminals they belong to: a receiver
+            // that has the descriptor when the terminal arrives presents the authority's own death, and one
+            // that does not falls back to the legacy order and counts it.
+            // W-7（2026-09-22，本批同一改动面顺手修）：这里原来按 `/ 9` 估记录数 —— 那是 Rev 45
+            // 之前 9 字节记录时代的遗留；记录自 Rev 54 起是 14 字节 ⇒ 单包容量被高估 56%，
+            // 一波 ≥83 条死亡就会组出超过 `MaxInnerPayload` 的数据报（信封层整包拒 ⇒ 描述符静默丢）。
+            // 按真实记录尺寸 + 包尾 4 字节（W-1 起包尾带流序号）算。
+            int maxDeathRecords = (WireProtocol.MaxInnerPayload - DeathStreamWire.DeathHeaderSize
+                - DeathStreamWire.StreamSeqSize) / EnemyDeathProfiles.WireRecordSize;
+            for (int start = 0; start < deaths.Count; start += maxDeathRecords)
+            {
+                int count = Math.Min(maxDeathRecords, deaths.Count - start);
+                uint deathStreamSeqValue = NextDeathStreamSeq();
+                byte[] deathDatagram = BuildEnemyDeathPacket(deaths, start, count, deathStreamSeqValue);
+                BroadcastWorldPacket(deathDatagram);
+                deathDescriptorsSent += count;
+                // W-1：入 recent 环（带 seq，供按水位定向补发）。P3-1 的 6 次盲重发队列已退役 ——
+                // 送达由"初始广播 + 环内按缺口补发 + 客户端按序消费"共同保证。
+                if (deathDatagram != null)
+                {
+                    PendingDeathResend recent = new PendingDeathResend();
+                    recent.packet = deathDatagram;
+                    recent.at = Time.unscaledTime;
+                    recent.remaining = 1;
+                    recent.seq = deathStreamSeqValue;
+                    recentDeathDescriptors.Add(recent);
+                    if (recentDeathDescriptors.Count > RecentDeathDescriptorCapacity)
+                        recentDeathDescriptors.RemoveAt(0);
+                }
+            }
+            for (int start = 0; start < removeIds.Count; start += 255)
+            {
+                int count = Math.Min(255, removeIds.Count - start);
+                byte[] removalPacket = BuildEnemyRemovalPacket(removeIds, start, count, removeBossDeathIds);
+
+                BroadcastWorldPacket(removalPacket);
+                // P3-2：登记一次有界重发（与死亡描述符同一条环的形状）。
+                PendingDeathResend removalResend = new PendingDeathResend();
+                removalResend.packet = removalPacket;
+                removalResend.at = Time.unscaledTime + EnemyRemovalResendInterval;
+                removalResend.remaining = EnemyRemovalResendCount;
+                pendingEnemyRemovals.Add(removalResend);
+                if (pendingEnemyRemovals.Count > RecentEnemyRemovalCapacity)
+                    pendingEnemyRemovals.RemoveAt(0);
+                PendingDeathResend recentRemoval = new PendingDeathResend();
+                recentRemoval.packet = removalPacket;
+                recentRemoval.at = Time.unscaledTime;
+                recentRemoval.remaining = 0;
+                recentEnemyRemovals.Add(recentRemoval);
+                if (recentEnemyRemovals.Count > RecentEnemyRemovalCapacity)
+                    recentEnemyRemovals.RemoveAt(0);
+            }
+
+            for (int start = 0; start < alive.Count; start += EnemySnapshotChunkSize)
+                BroadcastEnemySnapshotChunk(alive, start, Math.Min(EnemySnapshotChunkSize, alive.Count - start));
+        }
+
+        private void BroadcastEnemySnapshotChunk(List<KeyValuePair<int, EnemyState>> alive, int start, int n)
+        {
+            byte[] pkt = new byte[8 + EnemySnapshotRecordSize * n];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            pkt[4] = MsgEnemySnap;
+            pkt[6] = (byte)n;
+            snapChunksSent++;
+            int off = 8;
+            for (int i = 0; i < n; i++)
+            {
+                EnemyState state = alive[start + i].Value;
+                AIActor a = state.actor;
+                Vector3 p = a.transform.position;
+                bool flip = false;
+                try { flip = a.sprite != null && a.sprite.FlipX; } catch { }
+                // v3（附属 E）：`frameIdx` 默认 **255 = "主机这一刻没有当前 clip"**（哨兵）。
+                // 原来默认 0 把"没有 clip"与"clip 0 第 0 帧"在线上混成同一件事：接收端照单施加
+                // `clip 0 / frame 0`，实测 Kill Pillars 主机 `sprite=AK47 sid=77`、客户端被摆到
+                // `shadow_in` 第 0 帧 `sid=278`（恒定的 `77!=278`，见台账 F.202）。255 在真 clip 里
+                // 取不到（ETG 的 clip 帧数 ≤32），接收端见到 255 直接**不施加**（保持复制体现状）。
+                byte clipIdx = 0, frameIdx = 255;
+                try
+                {
+                    tk2dSpriteAnimator pa = a.GetComponent<tk2dSpriteAnimator>();
+                    if (pa == null) pa = a.GetComponentInChildren<tk2dSpriteAnimator>();
+                    if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
+                    {
+                        int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
+                        if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
+                        frameIdx = (byte)Mathf.Clamp(pa.CurrentFrame, 0, 255);
+                    }
+                }
+                catch { }
+                Array.Copy(BitConverter.GetBytes((ushort)alive[start + i].Key), 0, pkt, off, 2);
+                // 位置的分辨率 = **1/16 单位（原生 1 像素）**，且**四舍五入**（不是截断）。
+                // 旧写法是 `(short)Mathf.Clamp(p.x * 8f, …)` ⇒ 1/8 单位分辨率 + 向零截断：
+                // 实机读数（`run=20260923-004555-059` 的 paritysweep，6 具静止实体 × 四端）
+                // 主机 `posX=159.8125` 而 B/C/D 全是 `159.749985`（= 2557/8 截断成 2556 ⇒ 159.75），
+                // x/y 两轴同向偏 -1/16 ⇒ 客户端把每一具敌人画在主机画面的**左上 1 像素**处。
+                // 判据（goal §7.5）要求 x/y 逐位相同，所以这里把分辨率提到 1/16 并四舍五入：
+                // 可表示范围仍是 ±2000 单位（`±32000 / 16`，远超单层地牢的坐标跨度），
+                // 代价是 `MsgEnemySnap` 的既有字节语义变了 ⇒ 见 `WireProtocol.Revision` 的 65→66。
+                Array.Copy(BitConverter.GetBytes((short)Mathf.Clamp(Mathf.Round(p.x * 16f), -32000f, 32000f)), 0, pkt, off + 2, 2);
+                Array.Copy(BitConverter.GetBytes((short)Mathf.Clamp(Mathf.Round(p.y * 16f), -32000f, 32000f)), 0, pkt, off + 4, 2);
+                bool inactive = !a.gameObject.activeInHierarchy;
+                bool hittable = !inactive && a.specRigidbody != null && a.specRigidbody.enabled
+                    && a.specRigidbody.CollideWithOthers && !a.IsGone;
+                bool visible = a.sprite != null && a.sprite.renderer != null
+                    && a.sprite.renderer.enabled && a.sprite.gameObject.activeInHierarchy;
+                // Bits 3-4: the authority's own gun/hand renderers, sampled from the same
+                // objects the natives drive (`AIShooter.UpdateGunRenderers/UpdateHandRenderers`),
+                // so a behavior override that outlives its animation is carried too.  See the
+                // "bit3" section of EtgMultiplayerEnemyVisuals.cs for the mechanism.
+                bool gunDrawn, handDrawn;
+                SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
+                pkt[off + 6] = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
+                    | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden)
+                    | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0));
+                pkt[off + 7] = clipIdx;
+                pkt[off + 8] = frameIdx;
+                // [off+9] 原来是保留字节，revision 67→68 起是**权威端影子的精灵 id**
+                // （`ShadowObject.spriteId`；255 = 这一刻没有影子对象 ⇒ 接收端不动）。
+                // 为什么必须带：影子动画由**行为脚本**驱动（`AttackMoveBehavior.shadowInAnim/
+                // shadowOutAnim`、`GripMasterBehavior`、`GatlingGullIntroDoer`、`BloodbulonController`），
+                // 复制体不跑这些行为，只跟着 prefab 默认贴片 ⇒ 主机 `shadow_east`(14)、客户端恒 4，
+                // 影子形状不同（实测 Bullet Shark，`run=20260923-192633-621`）。
+                byte shadowSprite = 255;
+                try
+                {
+                    tk2dBaseSprite shadowSpriteObj = a.ShadowObject != null
+                        ? a.ShadowObject.GetComponent<tk2dBaseSprite>() : null;
+                    if (shadowSpriteObj != null) shadowSprite = (byte)Mathf.Clamp(shadowSpriteObj.spriteId, 0, 254);
+                }
+                catch { }
+                pkt[off + 9] = shadowSprite;
+                // The sequence is the sample's identity for the receiver's per-entity ordering rule.
+                state.sampleSeq++;
+                Array.Copy(BitConverter.GetBytes(state.sampleSeq), 0, pkt, off + 10, 4);
+                off += EnemySnapshotRecordSize;
+            }
+            BroadcastWorldPacket(pkt);
+        }
+
+        // Sequence comparison for one entity, correct across uint wrap-around:
+        // the signed difference of the two unsigned values is positive exactly
+        // when `incoming` is logically newer than `previous`.
+        private static bool IsEnemySampleNewer(uint incoming, uint previous)
+        {
+            return unchecked((int)(incoming - previous)) > 0;
+        }
+
+        private EnemySample GetEnemySample(int index)
+        {
+            while (enemySamplePool.Count <= index) enemySamplePool.Add(new EnemySample());
+            return enemySamplePool[index];
+        }
+
+        // B1 (plan 6.1): decode the whole datagram into plain data first, then
+        // apply.  The decode phase touches no state and no Unity object, so a
+        // truncated, reordered or hostile datagram cannot leave a half-applied
+        // pose behind; the apply phase drops any record whose per-entity
+        // sequence is not newer than the last one applied for that entity.
+        private void HandleEnemySnap(byte[] data)
+        {
+            ProfileEntityRecords(data[6]);
+            float arrivalTime = SampleArrivalTime();
+            int n = data[6];
+            int missing = 0;
+            int invalid = 0;
+            int undefinedFlags = 0;
+            int stale = 0;
+            snapRxCount++;
+            if (snapRxCount % 50 == 1)
+                LogBoth("snap rx #" + snapRxCount + ": n=" + n + ", tracked=" + enemyStates.Count +
+                        ", hostAck=" + !listenFailed);
+            int decoded = 0;
+            for (int off = 8; decoded < n && off + EnemySnapshotRecordSize <= data.Length; off += EnemySnapshotRecordSize)
+            {
+                int id = BitConverter.ToUInt16(data, off);
+                byte flags = data[off + 6];
+                // Enemy ids start at 0 (nextEnemyId), so 0 is a live id, not a
+                // sentinel; only the flags this build actually defines may be set.
+                // `EnemySnapDefinedFlags` grew by bits 3-4 (authority-side weapon
+                // visibility), so the mask must accept them while still rejecting a
+                // genuinely undefined bit - counted by its own name below, because a
+                // mixed-version pair and a corrupt datagram need different readings.
+                if ((flags & ~EnemySnapDefinedFlags) != 0) { undefinedFlags++; continue; }
+                EnemySample s = GetEnemySample(decoded);
+                s.id = id;
+                s.seq = BitConverter.ToUInt32(data, off + 10);
+                s.x = BitConverter.ToInt16(data, off + 2) / 16f;
+                s.y = BitConverter.ToInt16(data, off + 4) / 16f;
+                s.flip = (flags & EnemySnapFlagFlip) != 0;
+                s.hittable = (flags & EnemySnapFlagHittable) != 0;
+                s.visible = (flags & EnemySnapFlagVisible) != 0;
+                s.gone = (flags & EnemySnapFlagGone) != 0;
+                s.inactive = (flags & EnemySnapFlagInactive) != 0;
+                s.gunHidden = (flags & EnemySnapFlagGunHidden) != 0;
+                s.handHidden = (flags & EnemySnapFlagHandHidden) != 0;
+                s.clip = data[off + 7];
+                s.frame = data[off + 8];
+                s.shadowSprite = data[off + 9];
+                decoded++;
+            }
+            if (invalid > 0) { ProfileInvalidPacket(MsgEnemySnap); snapInvalidCount += invalid; }
+            if (undefinedFlags > 0) { ProfileInvalidPacket(MsgEnemySnap); snapUndefinedFlagCount += undefinedFlags; }
+            for (int i = 0; i < decoded; i++)
+            {
+                EnemySample s = enemySamplePool[i];
+                if (IsEnemyTombstoned(s.id)) continue;
+                EnemyState st;
+                if (!enemyStates.TryGetValue(s.id, out st) || st.actor == null)
+                {
+                    PendingEnemyPose pose;
+                    bool existed = pendingEnemyPoses.TryGetValue(s.id, out pose);
+                    bool stored = true;
+                    if (!existed && pendingEnemyPoses.Count >= MaxPendingEnemyPoses)
+                    {
+                        // Hard bound (plan 7.1): an id that cannot be held is
+                        // not queued at all, so the cache never exceeds its cap
+                        // between maintenance passes.  The missing ledger below
+                        // still carries the request, so a real entity recovers
+                        // through the definition reply instead of being lost.
+                        enemyPoseRejects++;
+                        stored = false;
+                    }
+                    if (missingEnemyIds.Count >= MaxMissingEnemyIds)
+                    {
+                        missingEnemyIds.Clear();
+                        enemyMissingClears++;
+                    }
+                    if (stored)
+                    {
+                        if (existed)
+                        {
+                            if (!IsEnemySampleNewer(s.seq, pose.seq)) { stale++; continue; }
+                        }
+                        else pose = new PendingEnemyPose();
+                        pose.position = new Vector3(s.x, s.y, s.y);
+                        pose.receivedAt = arrivalTime;
+                        pose.seq = s.seq;
+                        pose.flip = s.flip;
+                        pose.clip = s.clip;
+                        pose.frame = s.frame;
+                        pose.shadowSprite = s.shadowSprite;
+                        pose.hittable = s.hittable;
+                        pose.visible = s.visible;
+                        pose.gone = s.gone;
+                        pose.inactive = s.inactive;
+                        if (existed) ProfileMergedSample();
+                        pendingEnemyPoses[s.id] = pose;
+                    }
+                    if (!pendingEnemySpawns.ContainsKey(s.id))
+                    {
+                        missing++;
+                        missingEnemyIds.Add(s.id);
+                    }
+                    continue;
+                }
+                if (!IsEnemySampleNewer(s.seq, st.sampleSeq)) { stale++; continue; }
+                st.sampleSeq = s.seq;
+                st.lastPoseAt = Time.unscaledTime;
+                st.poses++;
+                // Enemy wire records have no source clock. Use receive spacing,
+                // not the time spent waiting for dispatch; Add retains the
+                // minimum interval for same-frame bursts.
+                st.history.Add(s.x, s.y, arrivalTime, s.seq);
+                if (st.lastPacket < -50f)
+                {
+                    st.prev = new Vector3(s.x, s.y, s.y);
+                    st.net = st.prev;
+                }
+                else
+                {
+                    st.prev = st.net;
+                    st.net = new Vector3(s.x, s.y, s.y);
+                }
+                st.lastPacket = arrivalTime;
+                st.flip = s.flip;
+                st.clipIndex = s.clip;
+                st.frameIndex = s.frame;
+                st.shadowSprite = s.shadowSprite;
+                st.hittable = s.hittable;
+                st.visible = s.visible;
+                st.gone = s.gone;
+                st.inactive = s.inactive;
+                // The authority's weapon visibility for this pose.  The pending-pose
+                // (spawn) path deliberately leaves these false: false *is* the
+                // pre-existing behaviour, so a replica's first frames keep the clip
+                // rule until a live sample carries the bits.
+                st.gunHidden = s.gunHidden;
+                st.handHidden = s.handHidden;
+            }
+            if (stale > 0)
+            {
+                ProfileStaleSample(stale);
+                enemyStaleRejects += stale;
+            }
+            if (missing > 0)
+            {
+                unseenSnapWarnings++;
+                if (unseenSnapWarnings == 1 || unseenSnapWarnings % 50 == 0)
+                    LogBoth("snap: " + missing + "/" + n + " unknown ids, warnings=" + unseenSnapWarnings);
+            }
+        }
+
+        private void HandleEnemyRemove(byte[] data)
+        {
+            float terminalStarted = Time.unscaledTime;
+            int n = data[6];
+            ProfileEntityRecords(n);
+            int off = 8;
+            for (int i = 0; i < n && off + 3 <= data.Length; i++, off += 3)
+            {
+                int id = BitConverter.ToUInt16(data, off);
+                byte flags = data[off + 2];
+                EnemyState st;
+                bool hadState = enemyStates.TryGetValue(id, out st);
+                // The terminal descriptor is captured before anything is removed: a
+                // late projectile for this owner resolves its template from the guid,
+                // never from the (now dead) actor.
+                string spawnGuid = hadState ? st.guid : null;
+                byte[] deferred;
+                if (string.IsNullOrEmpty(spawnGuid) && pendingEnemySpawns.TryGetValue(id, out deferred))
+                    spawnGuid = EnemyGuidFromSpawnPacket(deferred);
+                RememberDeadEnemyGuid(id, spawnGuid);
+                pendingEnemySpawns.Remove(id);
+                pendingEnemySpawnAt.Remove(id);
+                pendingEnemyPoses.Remove(id);
+                if (string.IsNullOrEmpty(spawnGuid) && missingEnemyIds.Contains(id))
+                {
+                    // No resource identity exists for this owner: stop asking
+                    // (plan 8.2.6 - a finite error path, not an endless request
+                    // loop).  The pending projectile still ends with its own
+                    // explicit drop record.
+                    missingOwnerDescriptorDrops++;
+                }
+                missingEnemyIds.Remove(id);
+                BuryEnemyId(id);
+                DropReplicaBodyParts(id);
+                DropEnemyLaser(id);
+                DropMimicBeam(id);
+                DropDaggerReticles(id);
+                DropBeholsterCharge(id);
+                if ((flags & CompanionAdmission.DeathFlagsSilentRetire) != 0)
+                {
+                    SilentRetireCompanionReplica(id, st, hadState);
+                    continue;
+                }
+                bool wallDeath = hadState && TryRetainDemonWallDeath(id, st);
+                if (wallDeath) DropBossChildren(id, true);
+                bool streamedDeath = wallDeath || (hadState && (TryBeginBashelliskDeathView(id, st.actor)
+                    || TryRetainStreamedBossTerminal(id, st.actor, flags)));
+                if (!streamedDeath && !bossChildrenRetirements.ContainsKey(id)) DropBossChildren(id, true);
+                RemoveSpectreView(id);
+                if (hadState)
+                {
+                    // The host already played the authoritative death.  A
+                    // manual-death-show enemy (flagged) replays its native
+                    // staged death sequence; every other replica replays the
+                    // clip the authority's own chain selected - from the
+                    // descriptor that carried its direction and cause - and
+                    // holds the body for that clip's own length.  The state
+                    // goes away immediately so no snapshot ever targets the
+                    // dying body again.
+                    EnemyDeathDescriptor descriptor;
+                    bool haveDescriptor = pendingDeathDescriptors.TryGetValue(id, out descriptor);
+                    pendingDeathDescriptors.Remove(id);
+                    if (!haveDescriptor) deathDescriptorMisses++;
+                    st.wireId = (ushort)id;
+                    if (!streamedDeath && (flags & DeathFlagsBoss) != 0) ReplayBossDeathShow(st);
+                    else if (!streamedDeath && !haveDescriptor)
+                    {
+                        // P3-2 kept: a terminal with no descriptor must never leave a live body.
+                        // Destroying it *here*, though, is what made a descriptor arriving a frame
+                        // later worth nothing: the id is already buried, so `HandleEnemyDeath`
+                        // writes the descriptor off as a tombstone hit and the end loses the corpse.
+                        // The body is therefore held for a short grace with the gameplay terminal
+                        // already applied (state removed, damage credited, id buried): a descriptor
+                        // inside the window presents the death from it, otherwise `ExpireCorpseGraces`
+                        // destroys the body exactly as before.
+                        BeginCorpseGrace(id, st);
+                    }
+                    else if (!streamedDeath) ReplayEnemyDeathVisuals(st, (EnemyDeathDescriptor?)descriptor);
+                    // P3-2：无论走了哪条可视化分支，都登记一次**兜底复核**（3s 后仍在且存活 ⇒ 强制销毁）。
+                    if (!streamedDeath && !HasCorpseGrace(id))
+                        replicaDiscardDeadlines[id] = Time.unscaledTime + 3f;
+                    enemyStates.Remove(id);
+                }
+            }
+            // R5 (plan 8.6): terminalReceived -> collisionOff.  The gameplay kill is
+            // synchronous with the terminal's handling, so this is the whole cost of
+            // the terminal on the receiving frame - the "within two frames" target
+            // is asserted live against this number.
+            terminalToCollisionOffMs = (Time.unscaledTime - terminalStarted) * 1000f;
+            if (terminalToCollisionOffMs > terminalToCollisionOffMaxMs)
+                terminalToCollisionOffMaxMs = terminalToCollisionOffMs;
+        }
+
+        private void SilentRetireCompanionReplica(int id, EnemyState st, bool hadState)
+        {
+            DropBossChildren(id, true);
+            RemoveSpectreView(id);
+            pendingDeathDescriptors.Remove(id);
+            AIActor replica = st != null ? st.actor : null;
+            if (replica != null && replica.gameObject != null)
+            {
+                DropReplicaBodyPartsFor(replica);
+                try
+                {
+                    if (!SpawnManager.Despawn(replica.gameObject))
+                        UnityEngine.Object.Destroy(replica.gameObject);
+                }
+                catch (Exception) { UnityEngine.Object.Destroy(replica.gameObject); }
+            }
+            else
+            {
+                // 没有活体（已销毁/未落地）：仍执行关卡内其余按 id 记账的清理。
+                DropReplicaBodyParts(id);
+            }
+            if (hadState && enemyStates.Remove(id)) companionReplicaRetiredClient++;
+        }
+
+        // The spawn packet's guid field, read without decoding the rest: the deferred
+        // spawn case needs only the identity, and it must not consume the packet.
+        private static string EnemyGuidFromSpawnPacket(byte[] packet)
+        {
+            if (packet == null || packet.Length < 10) return null;
+            int guidLen = packet[8];
+            if (guidLen == 0 || 9 + guidLen > packet.Length) return null;
+            return System.Text.Encoding.ASCII.GetString(packet, 9, guidLen);
+        }
+
+        // One replica's presentation state, read from the live objects (no shadow values).
+        private void MeasureReplicaPresentation(tk2dBaseSprite spr, EnemyState st)
+        {
+            if (spr == null || spr.renderer == null) { replicaNoGeometry++; return; }
+            if (st.visible)
+            {
+                if (spr.renderer.enabled) replicaVisOn++;
+                else replicaRendererOff++;
+                if (spr.Collection == null || spr.Collection.spriteDefinitions == null
+                    || spr.spriteId < 0 || spr.spriteId >= spr.Collection.spriteDefinitions.Length)
+                    replicaNoGeometry++;
+                else if (spr.color.a <= 0.001f) replicaAlphaZero++;
+            }
+            else
+            {
+                replicaVisOff++;
+            }
+        }
+
+        // Printed once per diag line, then zeroed so the numbers describe that window only.
+        private string DescribeReplicaPresentation()
+        {
+            string text = "rep=on" + replicaVisOn + "/off" + replicaVisOff + "/ren" + replicaRendererOff
+                + ":geo" + replicaNoGeometry + ":a0" + replicaAlphaZero;
+            replicaVisOn = replicaVisOff = replicaRendererOff = replicaNoGeometry = replicaAlphaZero = 0;
+            return text;
+        }
+
+        private void TickEnemyGhosts(float dt)
+        {
+            if (enemyStates.Count == 0) { TickReplicaBodyParts(); return; }
+            enemyTickLog++;
+            if (enemyTickLog % 300 == 1)
+                LogBoth("enemy tick: driving " + enemyStates.Count + " frozen enemies");
+            float interval = EnemySnapInterval;
+            float k = 1f - Mathf.Exp(-16f * dt);
+            scratchGoneIds.Clear();
+            List<int> gone = scratchGoneIds;
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            {
+                EnemyState st = kv.Value;
+                if (st.actor == null || st.actor.gameObject == null) { gone.Add(kv.Key); continue; }
+                float lastSeen = st.lastPacket < -50f ? st.createdAt : st.lastPacket;
+                if (Time.unscaledTime - lastSeen >= EnemySnapshotTimeout)
+                {
+                    // 规格 A（用户已裁定采纳）：已收敛出"已唤醒房间 ∪ 任一玩家视口"的活体副本停在原地，
+                    // 不销毁也不回收——它只是不再收姿态；一有姿态回来（lastPoseAt 刷新）就自动解除停放。
+                    if (EnemyReplicaParked(st)) continue;
+                    UnityEngine.Object.Destroy(st.actor.gameObject);
+                    gone.Add(kv.Key);
+                    continue;
+                }
+                if (st.lastPacket < -50f) continue; // no snapshot yet
+                ApplyEnemyPresence(st);
+                Vector3 target = InterpEnemyHistory(st, interval);
+                Vector3 cur = st.actor.transform.position;
+                if ((cur - target).sqrMagnitude > 64f)
+                {
+                    // fell too far behind (floor change, teleport, lag): snap
+                    st.actor.transform.position = target;
+                }
+                else
+                {
+                    st.actor.transform.position = Vector3.Lerp(cur, target, k);
+                }
+                if (st.actor.specRigidbody != null && st.actor.specRigidbody.enabled)
+                {
+                    // P6-1：`Velocity` 每帧归零是廉价的字段写（防止副本自己漂），保留；
+                    // 昂贵的是 `Reinitialize()`（重建碰撞体内部状态），它只在**碰撞态真的变化**或
+                    // 首次施加时调用。原来每帧每副本都调用，86 个副本就是每帧 86 次纯浪费。
+                    //
+                    // v4 F.239（P6-1 的回归，"Boss 不同步"的主因）：`Reinitialize()` 同时也是**唯一**把
+                    // 刚体内部位置 `m_position` 对齐到 transform 的地方（`decompiled/SpeculativeRigidbody.cs:634`）。
+                    // P6-1 之后它只在碰撞态变化时跑 ⇒ 副本的 `m_position` 停在出生点（或上一次碰撞态变化处）：
+                    //   ① **42 个 prefab 的刚体带 `ForceAlwaysUpdate=1`**（几乎全部 Boss/小 Boss，资产实测，
+                    //      台账 F.239 附清单）——物理引擎对它们**每帧**跑移动步并在收尾写
+                    //      `transform.position = m_position`（`decompiled/PhysicsEngine.cs:1263/1706`），
+                    //      于是上面插值写好的位置在 `LateUpdate` 又被拽回旧点：客户端的 Boss **钉在出生点**，
+                    //      夹具读到的恰是 `出生点 + (1−e^(−16·dt))·(主机位置−出生点)`（run `20260924-084334-184`
+                    //      三端按各自帧时逐位吻合）；
+                    //   ② 其余副本的**命中盒**（`PixelCollider.Position` 由 `m_position` 推出）停在旧点 ⇒ 本端子弹
+                    //      打的是看不见的旧位置。
+                    // 修法：副本的位置只归网络插值管 —— 关掉 `ForceAlwaysUpdate`（零速度刚体从此不进移动步、
+                    // 不再回写 transform），并在副本**真的移动过**（≥ 半像素）时照原生 `Reinitialize()` 把刚体
+                    // 对齐到新位置（静止副本零开销，保住 P6-1 的初衷）。
+                    SpeculativeRigidbody body = st.actor.specRigidbody;
+                    body.CollideWithOthers = st.hittable;
+                    body.Velocity = Vector2.zero;
+                    if (body.ForceAlwaysUpdate)
+                    {
+                        body.ForceAlwaysUpdate = false;
+                        replicaForceUpdateCleared++;
+                    }
+                    bool collisionChanged = !st.collisionPrimed || st.collideWithOthers != st.hittable;
+                    Vector2 bodyAt = body.Position.UnitPosition;
+                    Vector3 drawnAt = st.actor.transform.position;
+                    bool bodyStale = Mathf.Abs(drawnAt.x - bodyAt.x) >= ReplicaBodyResyncEpsilon
+                        || Mathf.Abs(drawnAt.y - bodyAt.y) >= ReplicaBodyResyncEpsilon;
+                    if (collisionChanged || bodyStale)
+                    {
+                        st.collisionPrimed = true;
+                        st.collideWithOthers = st.hittable;
+                        body.Reinitialize();
+                        if (collisionChanged) replicaReinitializes++;
+                        else replicaBodyResyncs++;
+                    }
+                }
+                tk2dBaseSprite spr = null;
+                try { spr = st.actor.sprite; } catch { }
+                if (spr != null) spr.FlipX = st.flip;
+                // E2: body animation applied on the frozen sprite (its own
+                // animator stays disabled).  The native animator applies the
+                // frame's collection and sprite id as a pair
+                // (tk2dSpriteAnimator.cs:1128); applying only the id showed a
+                // wrong or blank body whenever the clip crossed collections.
+                ApplyEnemyBodyFrame(kv.Key, st, spr);
+                ApplyEnemyVisibility(st);
+                MeasureReplicaPresentation(spr, st);
+            }
+            // 多部件 Boss 的补件跟随（纯视觉，见 `EtgMultiplayerReplicaParts.cs`）。
+            TickReplicaBodyParts();
+            // P3-2：兜底复核（只跑客户端，且只在还有到期项时遍历，分摊成本）。
+            if (IsClient && replicaDiscardDeadlines.Count > 0)
+            {
+                scratchEnemyIds.Clear();
+                foreach (KeyValuePair<int, float> pair in replicaDiscardDeadlines)
+                    if (Time.unscaledTime >= pair.Value) scratchEnemyIds.Add(pair.Key);
+                for (int i = 0; i < scratchEnemyIds.Count; i++)
+                {
+                    int doomedId = scratchEnemyIds[i];
+                    replicaDiscardDeadlines.Remove(doomedId);
+                    EnemyState doomedState;
+                    if (!enemyStates.TryGetValue(doomedId, out doomedState) || doomedState == null) continue;
+                    AIActor doomedActor = doomedState.actor;
+                    if (doomedActor == null || doomedActor.gameObject == null) continue;
+                    DropReplicaBodyPartsFor(doomedActor);
+                    try
+                    {
+                        if (!SpawnManager.Despawn(doomedActor.gameObject))
+                            UnityEngine.Object.Destroy(doomedActor.gameObject);
+                    }
+                    catch (Exception) { UnityEngine.Object.Destroy(doomedActor.gameObject); }
+                    replicaDiscardFallbacks++;
+                }
+            }
+            // A held body's own deadline (a terminal whose descriptor never arrived inside the
+            // grace) is separate from the 3s fallback above: that one only sees states still in
+            // `enemyStates`, which a terminal no longer is, so it never fires for one.
+            if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
+            for (int i = 0; i < gone.Count; i++)
+            {
+                DropReplicaBodyParts(gone[i]);
+                enemyStates.Remove(gone[i]);
+            }
+        }
+
+        // E2: apply one enemy body frame the way the native animator does, as
+        // a (collection, spriteId) pair, with every resource resolved and
+        // bounds-checked before any assignment.  No native SetFrame/Play is
+        // used here: the replica must show the frame without re-running
+        // animation events (bullets, goop, sounds, drops).  Failures are
+        // counted and reported at a bounded rate instead of being silently
+        // swallowed into a long-lived broken visual.
+        private long enemyBodyFrameInvalid, enemyBodyAnimatorMissing;
+        // Replica presentation counters (why a materialized enemy can still be invisible).
+        // "materialized" and "rendered" are different facts: the fixture's hosts-only
+        // enemies exist on every client as replicas and are driven every tick, yet the
+        // party reports an empty room.  These four numbers separate the cases without
+        // guessing: the host said hidden, the renderer is off, the body has no geometry
+        // (collection), or the sprite was left fully transparent.
+        private int replicaVisOn, replicaVisOff, replicaRendererOff, replicaNoGeometry, replicaAlphaZero;
+        // P6-1：缓存命中/未命中与真正调用 `Reinitialize()` 的次数。改前 `replicaReinitializes` 每帧
+        // 每副本各加一次（86 副本 ⇒ 每秒数千次）；改后只在碰撞态变化/首次施加时加。
+        private long replicaAnimatorLookups, replicaReinitializes;
+        // v4 F.239：因"副本移动过"而对齐刚体的次数 / 清掉 `ForceAlwaysUpdate` 的副本数（有界计数，打在 [diag]）。
+        private long replicaBodyResyncs, replicaForceUpdateCleared;
+        // 半像素：刚体命中盒按像素取整（`Position.PixelPosition`），小于半像素的偏差对命中与绘制都不可见。
+        private const float ReplicaBodyResyncEpsilon = 1f / 32f;
+        private int replicaVisWorst;
+        private float enemyBodyDiagAt;
+        private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
+
+        private void ApplyEnemyBodyFrame(int enemyId, EnemyState st, tk2dBaseSprite spr)
+        {
+            bool invalid = false;
+            do
+            {
+                if (st.actor == null) return;
+                // v3（附属 E）：主机这一刻**没有当前 clip** ⇒ 快照带 `frameIndex = 255` 哨兵。
+                // 这一刻主机自己画的是 prefab 默认贴片，复制体**保持现状**就是最接近的还原；
+                // 拿 `clip 0 第 0 帧` 去猜会把复制体摆到 `shadow_in` 第 0 帧（实测 Kill Pillars
+                // 主机 77 / 客户端 278）。这里**不能**落到下面的 `Mathf.Clamp`（那会取最后一帧）。
+                if (st.frameIndex == 255) return;
+                // P6-1：动画器**缓存**在 state 上。原来每帧对每个副本做一次 `GetComponent` +
+                // 一次 `GetComponentInChildren`（后者会走层级树）——86 个副本就是每帧 ~172 次查找，
+                // 全是无谓功（副本的 Collider 已禁用，动画也是逐帧手工贴的）。
+                // 失效条件写清楚：组件被销毁（Unity 的 `== null` 重载会命中）或 actor 换了人。
+                tk2dSpriteAnimator pa = st.animator;
+                if (pa == null || pa.gameObject != st.actor.gameObject)
+                {
+                    try
+                    {
+                        pa = st.actor.GetComponent<tk2dSpriteAnimator>();
+                        if (pa == null) pa = st.actor.GetComponentInChildren<tk2dSpriteAnimator>();
+                    }
+                    catch (Exception) { return; }
+                    st.animator = pa;
+                    replicaAnimatorLookups++;
+                }
+                if (pa == null || pa.Library == null || pa.Library.clips == null)
+                { invalid = true; break; }
+                if (st.clipIndex >= pa.Library.clips.Length) { invalid = true; break; }
+                tk2dSpriteAnimationClip clip = pa.Library.clips[st.clipIndex];
+                if (clip == null || clip.frames == null || clip.frames.Length == 0)
+                { invalid = true; break; }
+                int frameIndex = Mathf.Clamp(st.frameIndex, 0, clip.frames.Length - 1);
+                tk2dSpriteAnimationFrame frame = clip.frames[frameIndex];
+                if (frame == null) { invalid = true; break; }
+                tk2dSpriteCollectionData collection = frame.spriteCollection != null
+                    ? frame.spriteCollection
+                    : (spr != null ? spr.Collection : null);
+                if (collection == null || collection.spriteDefinitions == null)
+                { invalid = true; break; }
+                if (frame.spriteId < 0 || frame.spriteId >= collection.spriteDefinitions.Length)
+                { invalid = true; break; }
+                if (spr == null) return;
+                if (spr.spriteId == frame.spriteId && spr.Collection == collection) return;
+                spr.SetSprite(collection, frame.spriteId);
+                return;
+            } while (false);
+            if (invalid)
+            {
+                enemyBodyFrameInvalid++;
+                if (Time.unscaledTime - enemyBodyDiagAt > 2f
+                    && st.actor != null
+                    && enemyBodyDiagReported.Add(st.actor.GetInstanceID()))
+                {
+                    enemyBodyDiagAt = Time.unscaledTime;
+                    LogBoth("Enemy body frame invalid: enemyId=" + enemyId + " clip=" + st.clipIndex
+                        + " frame=" + st.frameIndex + " (total=" + enemyBodyFrameInvalid + ")");
+                }
+            }
+        }
+
+        private void ClearEnemies()
+        {
+            ClearAuthoredAudioCapture();
+            ClearAuthoredAudioTransport();
+            exiledActors.Clear();
+            ClearExitState();
+            ClearRemoteTargets();
+            ClearProjectileState();
+            ClearEnemyLaserSights();
+            ClearMimicBeams();
+            ClearDragunIntroCaptures();
+            ClearDragunIntroStreams();
+            ClearCannonbalrogSmokeCaptures();
+            ClearCannonbalrogSmokeStreams();
+            ClearCannonbalrogSmokeSender();
+            ClearDaggerReticles();
+            ClearBeholsterCharge();
+            ClearEnemyExplosionVisuals();
+            ClearBashelliskDeathCaptures();
+            ClearDemonWallDeathCaptures();
+            ClearDemonWallDeathStreams();
+            ClearStatueEyeGlow();
+            ClearRocketState();
+            ClearBossState();
+            ClearBossAssemblies();
+            ClearNetworkRooms();
+            ClearEnvironmentState();
+            ClearMineCartState();
+            ClearSpectreState();
+            ClearPlayerNames();
+            ClearPickupState();
+            ClearBlankTransactions();
+            ClearActiveItemState();
+            HideSettlement();
+            if (IsClient)
+            {
+                foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+                {
+                    if (kv.Value.actor != null)
+                        try { UnityEngine.Object.Destroy(kv.Value.actor.gameObject); } catch { }
+                }
+            }
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates) kv.Value.history.Clear();
+            DropAllReplicaBodyParts();
+            enemyStates.Clear();
+            pendingEnemySpawns.Clear();
+            pendingEnemySpawnAt.Clear();
+            pendingEnemyPoses.Clear();
+            missingEnemyIds.Clear();
+            removedEnemyIds.Clear();
+            replicaDiscardDeadlines.Clear();
+            corpseGraces.Clear();
+            // The evicted-tombstone memory is floor/session scoped as well;
+            // a new floor's ids start over, so keeping the filter would reject
+            // legitimate new spawns.  F5: the exact dead-id ledger is floor
+            // scoped the same way.
+            evictedEnemyTombstones.Clear();
+            exactDeadEnemyIds.Clear();
+            silentRetiredEnemyIds.Clear();
+            companionAdmissionGeneration++;
+            ClearDeathFx();
+            // 尸体同步状态（认领/绑定/跟随者/移除墓碑）也是楼层级：换层或重开之后不许跟着进新楼层。
+            ResetCorpseState("floor or session reset");
+            // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
+            ResetEnemyStatusState();
+            // P5-26：Jammed 的镜像表/判定上下文/重发环也是楼层级（`nextEnemyId` 在同一处归零）。
+            ResetJammedState("floor or session reset");
+            // P5-5：LotJ 的 present/镜像/上报重发环同样是楼层级（原生 `Dungeon.CurseReaperActive`
+            // 也是每个新 `Dungeon` 实例的字段，见 `decompiled/DungeonAutoLoader.cs:7-10`）。
+            ResetLordOfTheJammedState("floor or session reset");
+            enemyRecoveryTimer = 0f;
+            pendingEnemyHits.Clear();
+            nextEnemyId = 0;
+            currentRoomSealed = false;
+            // Coins are floor-scoped world state: leaving a floor, restarting
+            // or leaving the session clears them.  Established income already
+            // lives in the ledger and survives (plan 3.6).
+            ClearWorldCoins();
+            // Goop primitives are floor state as well: the journal, the
+            // watermark and any queued resend die with the floor.
+            ClearGoopState();
+            // P3-1: queued death-descriptor retransmissions name the floor's enemies.
+            ClearDeathDescriptorResends();
+        }
+
+        // 两端层号不一致持续了多久（迟滞用；层号一致时清零）。键 = `Peer.assignedSlot`。
+        private readonly Dictionary<int, float> peerFloorMismatchSince = new Dictionary<int, float>();
+        private readonly List<int> scratchOrphanGhostIds = new List<int>();
+        private const float GhostFloorMismatchGraceSeconds = 0.4f;   // 呈现层"先藏"的宽限
+        private const float GhostDestroyGraceSeconds = 2.5f;         // 真正回收身体的宽限
+
+        private float PeerFloorMismatchSeconds(Peer peer, bool sameFloor)
+        {
+            int slot = peer.assignedSlot;
+            if (sameFloor)
+            {
+                peerFloorMismatchSince.Remove(slot);
+                return 0f;
+            }
+            float since;
+            if (!peerFloorMismatchSince.TryGetValue(slot, out since))
+            {
+                peerFloorMismatchSince[slot] = Time.unscaledTime;
+                return 0f;
+            }
+            return Time.unscaledTime - since;
+        }
+
+        private void TickGhosts(float dt)
+        {
+            bool localInGame = lastLocalValid;
+            if (!localInGame)
+            {
+                ClearGhosts();
+                return;
+            }
+
+            scratchDeadIds.Clear();
+            List<int> dead = scratchDeadIds;
+            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+            {
+                Peer p = kv.Value;
+                // 迟滞（用户 2026-09-23 现场报"队友一直闪烁"，读数 `ghosts=0→3→0→41→0→471→0`）：
+                // 身体"在不在"**不能逐帧硬判** —— 换层时两端层号本来就有一小段不同步（带延迟时更长），
+                // 原来 `alive` 里直接带 `floor ==` 会让身体**反复销毁重建**。现在：层号不一致在
+                // `GhostFloorMismatchGraceSeconds` 内仍按"在"处理（要不要藏交给呈现层），
+                // 连续不一致到 `GhostDestroyGraceSeconds` 才真的回收。
+                bool fresh = p.hasPos && p.hasIdentity && Time.unscaledTime - p.lastPacketTime < 3f;
+                bool sameFloor = p.floor == (IsClient ? myFloor : hostFloorCounter);
+                float mismatch = PeerFloorMismatchSeconds(p, sameFloor);
+                bool alive = fresh && (sameFloor || mismatch < GhostDestroyGraceSeconds);
+                GameObject go;
+                if (alive)
+                {
+                    ghosts.TryGetValue(kv.Key, out go);
+                    // rebuild when the remote player changed character
+                    byte knownId;
+                    ghostIdentity.TryGetValue(kv.Key, out knownId);
+                    if (go != null && knownId != p.charIdentity)
+                    {
+                        // The body is about to be replaced: its outline (and the material this mod
+                        // owns) is released while the body still exists, not after a destroy.
+                        ReleasePresentation(p.assignedSlot);
+                        ghostBodies.Remove(kv.Key);
+                        UnityEngine.Object.Destroy(go);
+                        ghosts.Remove(kv.Key);
+                        go = null;
+                    }
+                    if (go == null)
+                    {
+                        go = MakeGhost(p);
+                        if (go != null)
+                        {
+                            ghosts[kv.Key] = go;
+                            ghostIdentity[kv.Key] = p.charIdentity;
+                            LogBoth("Ghost online for " + kv.Key + " (slot " + p.assignedSlot +
+                                    ", character " + p.charIdentity + ")");
+                        }
+                    }
+                    if (go != null)
+                    {
+                        float interval = 1f / Mathf.Max(cfgSendRateHz.Value, 1f);
+                        Vector3 target = InterpEntityHistory(p.history, p.prevNetPos, p.netPos, p.lastPoseRenderTime, interval);
+                        if (cfgRemotePlayerArrivalExtrapolation.Value && p.poseGate.Watermark.HasPoseSeq && p.history.Count >= 2)
+                        {
+                            float x, y, vx, vy;
+                            if (p.history.TrySampleFromAge(Time.unscaledTime - p.poseUpdatedAt, out x, out y, out vx, out vy))
+                                target = new Vector3(x, y, p.netPos.z);
+                        }
+                        target.z -= 0.5f; // keep the ghost behind the local player
+                        Vector3 cur = go.transform.position;
+                        float k = 1f - Mathf.Exp(-20f * dt); // light jitter filter only
+                        go.transform.position = (cur - target).sqrMagnitude > 64f
+                            ? target : Vector3.Lerp(cur, target, k);
+                        DriveGhostAnimation(p, kv.Key, go);
+                        // R8.4: the outline is created once per body (idempotent - the native
+                        // manager keeps the child in step with SpriteChanged, nothing is added or
+                        // removed per frame), so this is a lookup on the frames after the first.
+                        EnsureRemoteOutline(p.assignedSlot, BodySpriteFor(kv.Key, go));
+                        // R8.2/R8.3: the gun uses the same sample time as the body it belongs to
+                        // (both are driven from this ghost's interpolated pose in the same tick).
+                        UpdateRemoteGunVisual(p, go);
+                    }
+                }
+                else if (ghosts.TryGetValue(kv.Key, out go) && go != null)
+                {
+                    dead.Add(kv.Key);
+                }
+            }
+            // R8.4: one decision per frame for body/gun/outline visibility, taken after the ghosts
+            // and their guns were updated so the three cannot disagree.
+            TickPresentation(dt);
+            // R11（用户要求：队友需要在小地图显示）：原生只给本地玩家画地图标记，这里在同一个
+            // Minimap 下为每个远端队友补一个。放在呈现之后，标记的可见性直接取同一帧的身体结论。
+            TickMinimapMarkers(dt);
+            // 孤儿清理（用户 2026-09-23 现场读数：`ghosts` 字典一度到 **471** 条）：队友从
+            // `remotePlayers` 消失时不一定经过上面的 `dead` 分支，剩下的键原本只会在 `!localInGame`
+            // 时被整体清掉 ⇒ 泄漏。这里每帧只做一次"字典比队友多"的便宜判断，多了才扫。
+            if (ghosts.Count > remotePlayers.Count)
+            {
+                scratchOrphanGhostIds.Clear();
+                foreach (KeyValuePair<int, GameObject> kv in ghosts)
+                    if (!remotePlayers.ContainsKey(kv.Key)) scratchOrphanGhostIds.Add(kv.Key);
+                for (int i = 0; i < scratchOrphanGhostIds.Count; i++) dead.Add(scratchOrphanGhostIds[i]);
+            }
+            for (int i = 0; i < dead.Count; i++)
+            {
+                GameObject go;
+                if (!ghosts.TryGetValue(dead[i], out go)) continue;
+                if (go != null) UnityEngine.Object.Destroy(go);
+                ghosts.Remove(dead[i]);
+                ghostIdentity.Remove(dead[i]);
+                // The outline and the material this mod created for that body go with it.
+                ReleasePresentation(PeerSlotForKey(dead[i]));
+                ghostBodies.Remove(dead[i]);
+                ghostCostumes.Remove(dead[i]);
+                LogBoth("Ghost removed for " + dead[i]);
+            }
+            PruneRemoteGunVisuals();
+        }
+
+        private sealed class GhostCostume
+        {
+            public tk2dSpriteAnimation baseLibrary;
+            public tk2dSpriteAnimation altLibrary;
+            public bool altApplied;
+            public byte character;
+        }
+
+        private readonly Dictionary<int, GhostCostume> ghostCostumes = new Dictionary<int, GhostCostume>();
+        private long costumeSwaps, costumeMissing;
+
+        private int PeerSlotForKey(int key)
+        {
+            Peer peer;
+            return remotePlayers.TryGetValue(key, out peer) ? peer.assignedSlot : -1;
+        }
+
+        private GameObject MakeGhost(Peer p)
+        {
+            try
+            {
+                if (p.charIdentity > 10) return MakeFallbackGhost(p);
+
+                string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)p.charIdentity);
+                GameObject prefab = BraveResources.Load(path) as GameObject;
+                if (prefab == null) return MakeFallbackGhost(p);
+
+                GameObject go = UnityEngine.Object.Instantiate(prefab);
+                go.name = "EtgmGhost_slot" + p.assignedSlot;
+                // R8.6: the character's alternate costume is a different tk2dSpriteAnimation
+                // library (often with its own atlas), authored on the prefab.  The instantiated
+                // ghost has its logic stripped, so the libraries are read off the prefab here and
+                // kept with the body: the receiver then swaps to *its own* copy of that library,
+                // which is why a teammate's costume matches without shipping assets over the wire.
+                try
+                {
+                    PlayerController prefabPlayer = prefab.GetComponent<PlayerController>();
+                    // R11：这个角色自己的小地图图标 prefab（原生 `PlayerController.minimapIconPrefab`），
+                    // 地图标记用它，而不是拿本地玩家的图标顶替。
+                    try { ghostMinimapIcons[p.assignedSlot] = prefabPlayer != null ? prefabPlayer.minimapIconPrefab : null; }
+                    catch (Exception) { }
+                    GhostCostume costume;
+                    if (!ghostCostumes.TryGetValue(p.assignedSlot, out costume))
+                    {
+                        costume = new GhostCostume();
+                        ghostCostumes[p.assignedSlot] = costume;
+                    }
+                    // PlayerController.BaseAnimationLibrary is private; the prefab's *body*
+                    // animator carries the base library, and AlternateCostumeLibrary is public.
+                    // The body animator is the named one (a prefab also has item/held-object
+                    // animators - taking the first one reverted a costume to ItemAnimation).
+                    tk2dSpriteAnimator prefabAnimator = PrefabBodyAnimator(prefab);
+                    costume.baseLibrary = prefabAnimator != null ? prefabAnimator.Library : null;
+                    costume.altLibrary = prefabPlayer != null ? prefabPlayer.AlternateCostumeLibrary : null;
+                    costume.altApplied = false;
+                    costume.character = p.charIdentity;
+                }
+                catch (Exception e) { LogBoth("costume libraries for character " + p.charIdentity + ": " + e.Message); }
+
+                // keep only the body ("PlayerSprite") and a shadow if present:
+                // hands are positioned by destroyed logic (they render as pink
+                // error quads) and CollectedCoin is a prop with a gold icon
+                for (int i = go.transform.childCount - 1; i >= 0; i--)
+                {
+                    Transform c = go.transform.GetChild(i);
+                    if (c.name == "PlayerSprite" || c.name == "shadow" || c.name == "Shadow") continue;
+                    UnityEngine.Object.Destroy(c.gameObject);
+                }
+
+                // strip every remaining logic component; keep the tk2d visual stack
+                MonoBehaviour[] comps = go.GetComponentsInChildren<MonoBehaviour>(true);
+                for (int i = 0; i < comps.Length; i++)
+                {
+                    MonoBehaviour mb = comps[i];
+                    if (mb is tk2dBaseSprite || mb is tk2dSpriteAnimator) continue;
+                    UnityEngine.Object.Destroy(mb);
+                }
+                Collider[] cols = go.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++) UnityEngine.Object.Destroy(cols[i]);
+                Rigidbody[] rbs = go.GetComponentsInChildren<Rigidbody>(true);
+                for (int i = 0; i < rbs.Length; i++) UnityEngine.Object.Destroy(rbs[i]);
+
+                // native look: no tint, the ghost renders with the character's
+                // original colors (slot colors kept in GhostColors for future use)
+
+                Vector3 pos = p.lastPos;
+                pos.z -= 0.5f;
+                go.transform.position = pos;
+                LogBoth("Ghost spawned as '" + path + "' for slot " + p.assignedSlot);
+
+                // one-shot visual tree dump: where are the body sprite/animator?
+                StringBuilder sb = new StringBuilder("Ghost tree [" + path + "]: ");
+                tk2dBaseSprite[] spr = go.GetComponentsInChildren<tk2dBaseSprite>(true);
+                for (int i = 0; i < spr.Length; i++)
+                {
+                    sb.Append("S:").Append(spr[i].gameObject.name);
+                    tk2dSpriteCollectionData col = spr[i].Collection;
+                    sb.Append("(").Append(col != null ? col.name : "?").Append(") ");
+                }
+                tk2dSpriteAnimator[] ans = go.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+                for (int i = 0; i < ans.Length; i++)
+                {
+                    sb.Append("A:").Append(ans[i].gameObject.name);
+                    sb.Append("(clips=").Append(ans[i].Library != null && ans[i].Library.clips != null
+                        ? ans[i].Library.clips.Length : 0).Append(") ");
+                }
+                LogBoth(sb.ToString());
+                return go;
+            }
+            catch (Exception e)
+            {
+                LogBoth("Ghost make failed: " + e.Message);
+                return null;
+            }
+        }
+
+        private GameObject MakeFallbackGhost(Peer p)
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.PrimaryPlayer == null) return null;
+            tk2dBaseSprite src;
+            try { src = gm.PrimaryPlayer.sprite; } catch { src = null; }
+            if (src == null || src.Collection == null) return null;
+
+            GameObject go = new GameObject("EtgmGhost_slot" + p.assignedSlot);
+            go.AddComponent<MeshRenderer>();
+            go.AddComponent<MeshFilter>();
+            tk2dSprite sp = go.AddComponent<tk2dSprite>();
+            sp.Collection = src.Collection;
+            sp.spriteId = src.spriteId;
+            sp.scale = src.scale;
+            // 与描边同一个来源：按槽位取色（槽位 0 以前被夹到槽位 1 的颜色，和 P2 撞色）。
+            Color ghostColor = SlotColor(p.assignedSlot);
+            sp.color = new Color(ghostColor.r, ghostColor.g, ghostColor.b, 0.80f);
+            sp.Build();
+
+            Vector3 pos = p.lastPos;
+            pos.z -= 0.5f;
+            go.transform.position = pos;
+            return go;
+        }
+
+        private void DriveGhostAnimation(Peer p, int key, GameObject go)
+        {
+            try
+            {
+                // one-shot structural comparison: local player vs ghost visual
+                // mount points (sprite local offsets drive turn-around jitter)
+                if (!loggedPlayerStructure)
+                {
+                    loggedPlayerStructure = true;
+                    try
+                    {
+                        GameManager gm = GameManager.Instance;
+                        tk2dBaseSprite ls = gm.PrimaryPlayer.sprite;
+                        tk2dSpriteAnimator la = gm.PrimaryPlayer.spriteAnimator;
+                        if (ls != null)
+                        {
+                            LogBoth("LOCAL sprite: obj='" + ls.gameObject.name + "' parent='" +
+                                    (ls.transform.parent != null ? ls.transform.parent.name : "<root>") +
+                                    "' localPos=" + ls.transform.localPosition.ToString("F3") +
+                                    " scale=" + ls.transform.localScale.ToString("F3"));
+                        }
+                        if (la != null)
+                        {
+                            LogBoth("LOCAL animator: obj='" + la.gameObject.name + "' parent='" +
+                                    (la.transform.parent != null ? la.transform.parent.name : "<root>") + "'");
+                        }
+                        tk2dBaseSprite gs = go.GetComponentInChildren<tk2dBaseSprite>(true);
+                        if (gs != null)
+                        {
+                            LogBoth("GHOST  sprite: obj='" + gs.gameObject.name + "' parent='" +
+                                    (gs.transform.parent != null ? gs.transform.parent.name : "<root>") +
+                                    "' localPos=" + gs.transform.localPosition.ToString("F3") +
+                                    " scale=" + gs.transform.localScale.ToString("F3"));
+                        }
+                    }
+                    catch (Exception e2) { LogBoth("structure log failed: " + e2.Message); }
+                }
+
+                // prefab visual tree: CollectedCoin(props) / PlayerSprite (BODY)
+                // / hands. The body animator is the child named "PlayerSprite";
+                // fall back to the animator with the most clips.
+                // Resolved once per ghost (the cache also keeps the presentation tick free of this
+                // search): scanning the children every frame allocated an array per frame.
+                tk2dSpriteAnimator anim = GhostBodyFor(key, go).animator;
+                if (anim == null || anim.Library == null || anim.Library.clips == null) return;
+                ApplyRemoteCostume(p, anim);
+
+                // replay the exact clip AND phase the remote player is on (same
+                // character asset => identical clip ordering), plus facing flip.
+                // re-sync whenever the clip changes or drift exceeds 2 frames.
+                tk2dSpriteAnimationClip[] clips = anim.Library.clips;
+                bool clipChanged = p.clipIndex < clips.Length && anim.CurrentClip != clips[p.clipIndex];
+                // 用户 2026-09-23 现场（"自从开始 3 非主机不同延迟测试，角色就一直闪烁"）：
+                // 旧代码把"相位漂移 > 2 帧"和"换 clip"一样处理 —— 都 `anim.Play(clip, startTime)`，
+                // 而 `Play` 会**重启整条 clip**。带抖动（12/30/62ms）时收到的 `clipFrame` 来回摆，
+                // 每一摆就重启一次 ⇒ 播放头反复跳 = 肉眼看到的"角色闪烁"（等延迟时漂移稳定，所以不闪）。
+                // 现在：换 clip 才 `Play`（必须重启）；同一条 clip 内的相位漂移只**挪播放头**
+                // （原生 `SetFrame(frame, triggerEvent:false)`），并且**限流**（0.2s 最多一次），
+                // 抖动再快也不会把动画打成频闪。
+                int frameDrift = (!clipChanged && anim.CurrentClip != null)
+                    ? Mathf.Abs(anim.CurrentFrame - (int)p.clipFrame) : 0;
+                // 对照计数：**旧逻辑**（阈值 2 帧、`Play` 重启）会触发多少次 —— 用来量化
+                // "抖动把动画打成频闪"这件事，而不是只给一句结论。
+                if (frameDrift > 2) ghostFrameWouldRestart++;
+                bool drifted = !clipChanged && anim.CurrentClip != null && p.clipIndex < clips.Length
+                               && frameDrift > 3;
+                if (clipChanged)
+                {
+                    tk2dSpriteAnimationClip c = clips[p.clipIndex];
+                    float startTime = (c.fps > 0f && p.clipFrame > 0)
+                        ? Mathf.Min(p.clipFrame / c.fps, (c.frames.Length - 0.01f) / c.fps)
+                        : 0.001f; // non-zero forces the time warp even on frame 0
+                    anim.Play(c, startTime, 0f);
+                }
+                else if (drifted && Time.unscaledTime - ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
+                {
+                    tk2dSpriteAnimationClip c = clips[p.clipIndex];
+                    // 空帧表的 clip 不能 `SetFrame`（`Clamp(x, 0, -1)` 会把 -1 递进去）。
+                    if (c == null || c.frames == null || c.frames.Length == 0) return;
+                    ghostFrameNudgeAt = Time.unscaledTime;
+                    ghostFrameNudges++;
+                    anim.SetFrame(Mathf.Clamp((int)p.clipFrame, 0, c.frames.Length - 1), false);
+                }
+                tk2dBaseSprite bodySpr = anim.GetComponent<tk2dBaseSprite>();
+                if (bodySpr != null)
+                {
+                    // R10.3 (protocol 46): 射手身上那份覆盖色（燃烧等效果的颜色）落到同一具身体的材质上——
+                    // 原生写的就是这个属性（GameActor.RegisterOverrideColor → renderer.material.SetColor），
+                    // 双方都不带效果时它是 (1,1,1,0)，所以两端在**任何状态**下读到的都是同一个值。
+                    ApplyRemoteOverrideColor(p, bodySpr);
+                    // replicate the game's turn-around anchor compensation: the
+                    // remote sprite localPos.x rides along with the flip
+                    Vector3 lp = bodySpr.transform.localPosition;
+                    lp.x = p.sprLocalX;
+                    bodySpr.transform.localPosition = lp;
+                    bodySpr.FlipX = p.flipX;
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private long remoteOverrideColorApplied, remoteOverrideColorMissing, remoteOverrideColorChanges;
+        private long remoteFlatColorApplied, remoteFlatColorMissing, remoteFlatColorChanges;
+        // 幽灵动画相位纠正的**限流**与计数（见 `DriveGhostAnimation`）：抖动下"漂移就重启 clip"
+        // 会把动画打成频闪，改成"只挪播放头 + 0.2s 最多一次"。计数写进 `pres=` 诊断行，用来证明
+        // 修复前后纠正次数的量级变化。
+        private float ghostFrameNudgeAt = -99f;
+        private const float GhostFrameNudgeSeconds = 0.2f;
+        private long ghostFrameNudges, ghostFrameWouldRestart;
+
+        // R10.3 (protocol 46): put the two colours the shooter's own body is carrying onto the body this
+        // process draws for it.  The native player body has `usesOverrideMaterial` set before those
+        // writes (GameActor.OnOverrideColorsChanged / PlayerController.ChangeFlatColorOverride both do
+        // it), so the same flag is set here: without it tk2d re-assigns the collection's shared material
+        // on the next sprite change and the colour is silently lost.
+        private void ApplyRemoteOverrideColor(Peer p, tk2dBaseSprite body)
+        {
+            if (body == null || body.renderer == null) return;
+            try
+            {
+                body.usesOverrideMaterial = true;
+                Material material = body.renderer.material;
+                if (material == null || !material.HasProperty("_OverrideColor"))
+                {
+                    remoteOverrideColorMissing++;
+                }
+                else
+                {
+                    Color want = p.hasRemoteOverrideColor ? p.remoteOverrideColor : new Color(1f, 1f, 1f, 0f);
+                    material.SetColor("_OverrideColor", want);
+                    remoteOverrideColorApplied++;
+                    p.remoteOverrideColorShown = true;
+                    if (p.remoteOverrideColorShownValue != want)
+                    {
+                        p.remoteOverrideColorShownValue = want;
+                        remoteOverrideColorChanges++;
+                    }
+                }
+                if (material == null || !material.HasProperty("_FlatColor"))
+                {
+                    remoteFlatColorMissing++;
+                    return;
+                }
+                Color wantFlat = p.hasRemoteFlatColor ? p.remoteFlatColor : new Color(0f, 0f, 0f, 0f);
+                material.SetColor("_FlatColor", wantFlat);
+                remoteFlatColorApplied++;
+                p.remoteFlatColorShown = true;
+                if (p.remoteFlatColorShownValue != wantFlat)
+                {
+                    p.remoteFlatColorShownValue = wantFlat;
+                    remoteFlatColorChanges++;
+                }
+            }
+            catch (Exception) { remoteOverrideColorMissing++; }
+        }
+
+        // R8.6 "非默认皮肤": swap the ghost's animation library to the character's alternate costume
+        // when the shooter says it is wearing it, and back when it is not.  The library comes from
+        // this process's own prefab, so the atlas is the one this build ships; a character with no
+        // alternate costume is counted instead of silently drawn in the wrong one.
+        private static tk2dSpriteAnimator PrefabBodyAnimator(GameObject prefab)
+        {
+            tk2dSpriteAnimator[] animators = prefab.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+            for (int i = 0; i < animators.Length; i++)
+                if (animators[i].gameObject.name == "PlayerSprite") return animators[i];
+            int best = 0;
+            tk2dSpriteAnimator bestAnimator = null;
+            for (int i = 0; i < animators.Length; i++)
+            {
+                int n = (animators[i].Library != null && animators[i].Library.clips != null)
+                    ? animators[i].Library.clips.Length : 0;
+                if (n > best) { best = n; bestAnimator = animators[i]; }
+            }
+            return bestAnimator;
+        }
+
+        private void ApplyRemoteCostume(Peer p, tk2dSpriteAnimator anim)
+        {
+            GhostCostume costume;
+            if (!ghostCostumes.TryGetValue(p.assignedSlot, out costume)) return;
+            if (costume.altApplied == p.remoteAltCostume) return;
+            tk2dSpriteAnimation target = p.remoteAltCostume ? costume.altLibrary : costume.baseLibrary;
+            if (p.remoteAltCostume && costume.altLibrary == null)
+            {
+                costumeMissing++;
+                return;
+            }
+            if (target == null || anim.Library == target) return;
+            try
+            {
+                anim.Library = target;
+                anim.StopAndResetFrame();
+                if (anim.CurrentClip != null) anim.Play(anim.CurrentClip.name);
+                costume.altApplied = p.remoteAltCostume;
+                costumeSwaps++;
+                // The clip index in the pose belongs to the shooter's current library, so the clip
+                // is re-resolved from the swapped-in library on the next drive (the current clip
+                // is a different object now, which is what forces the resync).
+            }
+            catch (Exception e)
+            {
+                costumeMissing++;
+                LogBoth("costume swap for slot " + p.assignedSlot + " failed: " + e.Message);
+            }
+        }
+
+        private void ClearGhosts()
+        {
+            foreach (KeyValuePair<int, GameObject> kv in ghosts)
+            {
+                // The outline is released while the body it belongs to still exists.
+                ReleasePresentation(PeerSlotForKey(kv.Key));
+                if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
+            }
+            ghosts.Clear();
+            ghostIdentity.Clear();
+            ghostBodies.Clear();
+            ghostCostumes.Clear();
+            DisposeAllRemoteGunVisuals("ghosts cleared");
+            ReleaseMinimapMarkers();
+            remotePresentations.Clear();
+            lastFlashDamage.Clear();
+        }
+
+        private void EnforceWindowArrangement()
+        {
+            if (!wantWindow) return;
+            float t = Time.realtimeSinceStartup;
+            if (t > WindowForceSeconds) return;
+
+            try
+            {
+                if (Screen.fullScreen || Screen.width != winW || Screen.height != winH)
+                {
+                    Screen.SetResolution(winW, winH, false);
+                }
+                if (wantWindowPosition && (Time.frameCount & 15) == 0)
+                {
+                    IntPtr hwnd = FindOwnWindowHandle();
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        // HWND_BOTTOM + SWP_NOACTIVATE: move the window without
+                        // activating it and keep it at the bottom of the Z
+                        // order.  The previous HWND_TOP placement made every
+                        // test instance jump in front of the user's fullscreen
+                        // applications; a test window must never cover them.
+                        SetWindowPos(hwnd, HWND_BOTTOM, winX, winY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                        if (!windowPlacedLogged)
+                        {
+                            windowPlacedLogged = true;
+                            LogBoth("window placed at " + winX + "," + winY + " size " + winW + "x" + winH
+                                + " (kept behind other windows)");
+                        }
+                    }
+                    else if (!windowPlaceFailLogged)
+                    {
+                        windowPlaceFailLogged = true;
+                        Log.LogWarning("window arrangement: no top-level window found for this process");
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        // ---------- transport ----------
+
+        // Per-frame budget for the receive pump.  Datagrams keep queueing in
+        // the 256KB OS buffer while this budget is exhausted; the next frame
+        // continues where this one stopped.  Without the cap, a combat burst
+        // (hundreds of datagrams per second) would monopolize the main
+        // thread - measured as 97% of frame time on a real session's host.
+        private const int MaxDatagramsPerFrame = 200;
+        // Plan 7.1: a 2ms/帧 target for receive+handle, with a 4ms allowance
+        // while critical events are backlogged.  Both are enforced per packet;
+        // the old code only looked at the clock every 16 packets, which let a
+        // handful of expensive handlers run 20ms+ past the budget.
+        private const float ReceiveSoftSeconds = 0.002f;
+        // The plan's gate is on the MEASURED cost of the whole receive path,
+        // and the deadline is only checked between datagrams, so the handler
+        // already in flight when the cap is reached still adds its own time.
+        // The headroom covers that in-flight handler: with the cap at 4ms a
+        // weak-network run measured 4.25ms, at 3.5ms a busy-machine gameplay run
+        // measured 4.50ms, so the cap now leaves a full millisecond.
+        private const float ReceiveHardSeconds = 0.003f;
+        // Bounded backlog for deferred bulk work.  When it is full we stop
+        // reading and let the OS socket buffer hold the rest, instead of
+        // growing our own queue without limit.
+        private const int DeferredQueueCapacity = 1024;
+        // Plan 7.1: the raw receive backlog is bounded by both a datagram count
+        // and a byte budget ("最多 1024 包或 2MiB，先到者生效").  The review
+        // (P2-12) found only the count existed.
+        private const long DeferredQueueByteCapacity = 2 * 1024 * 1024;
+        private long deferredQueueBytes;
+        private long pumpDeferred;
+        private long pumpOverflow;
+        private long pumpHardStop;
+        // P0-2: application-level dropped BYTES (distinct from the kernel pending
+        // reading).  pumpOverflow counts datagrams we chose not to accept; this is
+        // their byte volume, so "pending bytes in the kernel" and "bytes we dropped
+        // ourselves" can never be read as the same number again.
+        private long pumpOverflowBytes;
+        // R13.3：读到了包但无法归属到任何对端（Steam 侧 sender 为空/非法）的次数。
+        // 这类包不许进业务层，但必须留下读数，否则"收到了却不处理"无法从日志分辨。
+        private long pumpUnattributed;
+        // F8: deferred datagrams are physical receives exactly once, when the
+        // socket hands them over.  The drain re-runs the handler but must not
+        // re-count the packet or its bytes, so the traffic statistics stay
+        // equal to what the wire really delivered.
+        private long deferredDrainedPackets;
+        private long deferredDrainedBytes;
+        private float slowPacketLogAt;
+        // Sampled (never logged) inside the pump: the first few datagram
+        // handlers that took over 2ms, so the receive tail can be attributed
+        // by type without paying for a log flush in the hot path.
+        private readonly List<string> slowHandlerSamples = new List<string>();
+        // Plan 6.3: the pump records how long a datagram waited in our own
+        // backlog, and the handlers that anchor interpolation subtract that
+        // wait instead of treating a queued sample as freshly arrived.
+        private double pendingDatagramQueueDelay;
+        private double currentDatagramQueueDelay;
+
+        private float SampleArrivalTime()
+        {
+            return Time.unscaledTime - (float)currentDatagramQueueDelay;
+        }
+        private readonly Queue<byte[]> deferredDatagrams = new Queue<byte[]>();
+        private bool receivePreferDeferred;
+        // Arrival timestamp per deferred datagram, so the queue-delay metric
+        // covers the time a message actually waited in our own backlog.
+        private readonly Queue<long> deferredReceivedTicks = new Queue<long>();
+        private readonly Queue<PeerHandle> deferredSources = new Queue<PeerHandle>();
+
+        // R05（细则 §6.2）：换绑/摘连接时把**属于旧对端**的暂存包一起丢掉。否则重连之后旧连接
+        // 排队的数据会在新连接上被重新处理——来源校验只看 handle，而 handle 会复用。
+        private void DropDeferredPacketsFrom(PeerHandle old)
+        {
+            int count = deferredDatagrams.Count;
+            for (int i = 0; i < count; i++)
+            {
+                byte[] bytes = deferredDatagrams.Dequeue();
+                PeerHandle source = deferredSources.Dequeue();
+                long received = deferredReceivedTicks.Dequeue();
+                if (source.Equals(old))
+                {
+                    deferredQueueBytes -= bytes.Length;
+                    continue;
+                }
+                deferredDatagrams.Enqueue(bytes);
+                deferredSources.Enqueue(source);
+                deferredReceivedTicks.Enqueue(received);
+            }
+            if (deferredQueueBytes < 0) deferredQueueBytes = 0;
+        }
+
+        // Datagrams allowed to jump the receive budget once it is exhausted.
+        // The outer message type is never enough: MsgWorldEnvelope also carries
+        // damage, pickups, ACKs, environment requests and checkpoints, so the
+        // INNER message decides.  Two tiers qualify:
+        //   - replaceable high-frequency state (player/enemy/projectile pose),
+        //     because bullets visibly slow down when their 20Hz state is late;
+        //   - lifecycle birth/terminal events, because a delayed spawn or
+        //     removal leaves a ghost or a permanently stuck entity.
+        // Bulk work (mesh frames, run stats, recovery blocks, environment
+        // requests) stays inside the shared budget.
+        private long goopChunkBacklogDrops;
+        private long goopChunkDispatchSeen;
+        // R6-P12 pump-side attribution for the goop baseline transfer: deferred into
+        // the backlog, dropped on backlog overflow, and datagrams still sitting in
+        // the kernel buffer when the pump stopped.  Those three cover every way a
+        // delivered datagram can fail to reach the dispatcher.
+        private long goopChunkPumpDeferred;
+        // Unwrapped world payloads dropped because the session already started, split
+        // by goop family (R6-P12 diagnosis; see HandlePacket).
+        private long goopChunkReadFromSocket;
+        private long goopChunkHandedToPacket;
+        // R6-P12 source-gate counters (HandlePacket and HandleWorldEnvelope) plus the
+        // envelope floor gate, all split for the baseline chunk type.
+        private long srcMismatch;
+        private long srcMismatchChunk;
+        // 规格 B：收到过多少次"没有连接记录"的显式离开（诊断用，正常恒 0）。
+        private long peerLeaveRequests;
+        private long envSrcMismatch;
+        private long envSrcMismatchChunk;
+        private long envFloorRejectsChunk;
+        private long envChunkToDispatch;
+        private long hwpChunkEntered;
+        // R6-P12: never-reset envelope-gate tallies for the goop baseline transfer
+        // (chunk/begin/end), because the session-scoped counters are cleared exactly
+        // when the interesting refusals happen.
+        private long envChunkEpochRejectsEver;
+        private long envBeginEpochRejectsEver;
+        private long envEndEpochRejectsEver;
+        private long envChunkWireRejectsEver;
+        private long envBeginWireRejectsEver;
+        private long envEndWireRejectsEver;
+        private long envChunkFloorRejectsEver;
+        private long envBeginFloorRejectsEver;
+        private long envEndFloorRejectsEver;
+        private long unwrappedWorldDrops;
+        private long unwrappedGoopChunkDrops;
+        private long unwrappedGoopBeginDrops;
+        private long unwrappedGoopEndDrops;
+        // The OS granted sizes of this socket's buffers (a request can be clamped by
+        // the system), reported so the number the loss model assumes is visible.
+        private int receiveBufferBytes;
+        private int sendBufferBytes;
+        private long goopChunkPumpLeftover;
+        private long pumpFramesWithLeftover;
+        private int pumpLeftoverPeak;
+        // Same measurement as `pumpLeftoverPeak`, scoped to the current goop epoch: a global max cannot
+        // be split per epoch, and `:epl` (see `DescribeGoopCounters`) has to be comparable with `:epg`.
+        private int pumpLeftoverEpochPeak;
+        private long goopBaselineBacklogDrops;
+        // Round 3: goop op-family datagrams dropped by the receive backlog overflow (see
+        // IsBudgetExemptDatagram - the family is exempt now, so this must stay 0 and any non-zero value
+        // is a regression of that fix).  Surfaced in the goop counter string as `:obd`.
+        private long goopOpBacklogDrops;
+
+        // The message type of a datagram, unwrapping the world envelope exactly the
+        // way IsBudgetExemptDatagram does (R6-P12 uses it for per-type pump counters).
+        private static byte InnerTypeOf(byte[] data)
+        {
+            if (data == null || data.Length < 8) return 0;
+            byte type = data[4];
+            if (type == MsgWorldEnvelope)
+            {
+                if (data.Length < WorldEnvelopeSize + 8) return 0;
+                return data[WorldEnvelopeSize + 4];
+            }
+            return type;
+        }
+
+        private static bool IsBudgetExemptDatagram(byte[] data)
+        {
+            if (data == null || data.Length < 8) return false;
+            byte type = data[4];
+            if (type == MsgWorldEnvelope)
+            {
+                if (data.Length < WorldEnvelopeSize + 8) return false;
+                type = data[WorldEnvelopeSize + 4];
+            }
+            TransportOpcodePolicy receivePolicy;
+            if (EtgMultiplayerTransportPolicy.TryGet(type, out receivePolicy)
+                && receivePolicy.Channel == ChannelId.Control) return true;
+            // R6-P12: the goop cell baseline is floor state with an ordered,
+            // bounded transfer contract.  As ordinary deferrable bulk its datagrams
+            // were parked in the bounded backlog and DROPPED on overflow - measured
+            // on T06: the host sent 576 parts, the proxy delivered 512 chunk
+            // datagrams, the receiver accepted 4, and the baseline never installed
+            // (the receiver asked for a replay 31 times, which re-sent the whole
+            // transfer).  Losing a part in the middle cannot be repaired locally, so
+            // the transfer's three message types are delivery-critical; the rate is
+            // bounded at the sender by the baseline class's reserved share, which is
+            // what makes this safe rather than "bulk pushed the frame out".
+            // E7 修复（2026-09-19）：死亡描述符（`MsgEnemyDeath`）此前**不在**豁免清单里，于是它会进有界积压、
+            // 在溢出时被丢 —— 而 `MsgEnemySpawn`/`MsgEnemyRemove` 都是豁免的。实测（弱网 80/20/3，
+            // `r1-20260920-024007-805`）：主机 `sent2:res4`（初发 + 4 次重播都"发出"了，
+            // `rdef0` 说明没有再被会话闸门挡），三个客户端却 `recvTotal=0`（一条都没解析到）、各自 `miss=1`。
+            // 描述符是**低频且交付关键**的保真信息（它就是本注释上面那条 goop 基线的同类问题），
+            // 因此与 spawn/remove 同等对待、纳入豁免。
+            // Round 3 (2026-09-21): the goop *op* channel was still ordinary deferrable bulk, so a
+            // datagram carrying op ids entered the bounded backlog and was DROPPED on overflow
+            // (`pumpOverflow`).  An op is not replaceable state like a pose sample: losing one leaves the
+            // receiver with a hole, and the replay that is supposed to fill it can only answer
+            // "expired" once the terrain has aged out (`src/EtgMultiplayerGoop.cs` ApplyGoopOp's
+            // sentinel branch), so those cells are never laid there.  Measured on the boss floor
+            // (run 20260921-010842-859): host `gp=930` stamps, clients `:ops15543/394` with
+            // `dup11627:exp3505` - 536 stamped ops never applied, `applied` frozen for ~10 s while
+            // `recv` grew by 13k, and the same three clients differing from the host by the same 192
+            // cells.  The op family (ops, the request that drives every repair, and the applied report
+            // that ends a transfer) is small (<= 632 B) and delivery-critical, exactly like
+            // spawn/remove/death above; the baseline's own three types stay exempt for the same reason
+            // they were added in R6-P12.
+            return type == MsgPlayerState || type == MsgEnemySnap || type == MsgProjectileSnapshot
+                // A pre-fire warning cannot wait behind deferrable bulk until after
+                // the shot. Per-sight samples are small and rate-bounded at source.
+                || type == EnemyLaserWire.MsgEnemyLaser
+                || type == DaggerReticleWire.Message
+                || type == BeholsterChargeWire.Message
+                || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
+                || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
+                || type == RoomLightingWire.Message
+                || type == BashelliskDeathWire.Message
+                || type == MimicBeamWire.Message
+                || type == DragunIntroWire.Message
+                || type == MsgEnemySpawn || type == MsgEnemyRemove || type == MsgEnemyDeath
+                || type == MsgProjectileRemove
+                || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
+                || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
+                || type == MsgGoopOps || type == MsgGoopRequest || type == MsgGoopBaselineApplied;
+        }
+
+        // R08（细则 §9.5）：入站授权是**时序**判据——入队时成立不代表排出时仍成立。
+        // 主路径与 deferred 排出共用这一个判据。`SteamIdOfPeer` 走 adapter 的活记录表，
+        // 所以 peer 一离场（记录被 Release）这里就返回空 id，等于"已不连接"。
+        // 返回 false 时把两个既有计数照旧打上：拒收的原因对诊断来说是一样的。
+        private bool SteamInboundStillAuthorized(PeerHandle from, byte[] data)
+        {
+            if (activeTransportKind != TransportKind.Steam) return true;
+            string senderId = SteamIdOfPeer(from);
+            if (senderId.Length == 0 || steamLobby == null
+                || !SteamPacketAuthorized(senderId, data))
+            {
+                pumpUnattributed++;
+                steamUnexpectedPeers++;
+                return false;
+            }
+            return true;
+        }
+
+        // R09（细则 §10.3）：`receivedAt` 是 adapter 用 SDK 时钟对钟后换算出的**本机秒**，
+        // 与 `profileClock`（`ProfileSeconds` 用的那口钟）同源，所以能直接换成 ticks。
+        // 只用于 Sockets 路径：UDP 的 clock 仍是 Unity 实时钟，未经换算不得混用。
+        private long PacketReceivedTicks(ReceivedPacket packet, long fallback)
+        {
+            if (packet == null) return fallback;
+            if (activeTransportKind != TransportKind.Steam || steamSocketsTransport == null)
+                return fallback;
+            double value = packet.receivedAt;
+            if (double.IsNaN(value) || double.IsInfinity(value)) return fallback;
+            double now = profileClock.Elapsed.TotalSeconds;
+            return (long)(Math.Min(value, now) * System.Diagnostics.Stopwatch.Frequency);
+        }
+
+        private void PumpReceive()
+        {
+            if (!TransportReady) return;
+            long pumpStartTicks = profileClock.ElapsedTicks;
+            // §8.3：Sockets adapter 是批量读的——一次 native 调用可能把好几条拷进 staging，
+            // 而本帧只交付其中一部分。物理收包要算在读出它们的那一帧，所以这里按帧快照。
+            SteamSocketsTransport socketsForReceive = activeTransportKind == TransportKind.Steam
+                ? steamSocketsTransport : null;
+            long socketsReadBefore = socketsForReceive == null ? 0L : socketsForReceive.ReceiveMessagesReceived;
+            double start = ProfileSeconds(pumpStartTicks);
+            double softDeadline = start + ReceiveSoftSeconds;
+            double hardDeadline = start + ReceiveHardSeconds;
+            try
+            {
+                // R08（细则 §9.5）：三个互相独立的预算。
+                //   attempts        —— 这一帧"试了几次"（native 读 + deferred 排出），
+                //                      把**所有**路径都关进同一个条数上限；
+                //   nativeRemaining —— 还能从 native 物理读多少条（按 adapter 的消费计数差量扣）；
+                //   processed       —— 交给业务层处理了多少条。
+                // 旧实现只有 processed：被 native 读掉但拒收/坏身份的包不涨 processed，
+                // 一帧就能整批灌进来（审查 R08 的反例）。
+                int processed = 0;
+                int attempts = 0;
+                int nativeRemaining = MaxDatagramsPerFrame;
+                bool nativeUnavailable = false;
+                // Alternate lanes across frames too: one expensive handler must
+                // not permanently prevent either lane from getting a turn.
+                while (processed < MaxDatagramsPerFrame && attempts < MaxDatagramsPerFrame)
+                {
+                    if (profileClock.Elapsed.TotalSeconds > hardDeadline) { pumpHardStop++; break; }
+                    bool nativeReady = !nativeUnavailable && activeTransport != null
+                        && activeTransport.State != TransportState.Closed
+                        && activeTransport.State != TransportState.Failed;
+                    // Receive consumes the packet even if our backlog cannot fit
+                    // it. Reserve one worst-case datagram before asking the adapter.
+                    int nativeMaximum = nativeReady ? activeTransport.MaxDatagramBytes : 0;
+                    bool nativeRoom = nativeMaximum > 0 && nativeMaximum <= DeferredQueueByteCapacity
+                        && deferredDatagrams.Count < DeferredQueueCapacity
+                        && deferredQueueBytes <= DeferredQueueByteCapacity - nativeMaximum;
+                    if (deferredDatagrams.Count > 0 && (receivePreferDeferred || !nativeReady || !nativeRoom))
+                    {
+                        receivePreferDeferred = false;
+                        attempts++;
+                        // R12（计划 15.2 第 4 条）：deferred drain **不算物理收包**——
+                        // 它是把上一帧已经读进来的数据报再处理一遍。物理收包的唯一拥有者是 adapter。
+                        if (udpTransport != null && activeTransportKind == TransportKind.Udp)
+                            udpTransport.DeferredDrains++;
+                        byte[] buffered = deferredDatagrams.Dequeue();
+                        PeerHandle bufferedFrom = deferredSources.Dequeue();
+                        long bufferedReceived = deferredReceivedTicks.Dequeue();
+                        deferredQueueBytes -= buffered.Length;
+                        if (deferredQueueBytes < 0) deferredQueueBytes = 0;
+                        // F8: this datagram was already counted as one physical
+                        // receive (packetsIn/PerfReceiveBytes) when the socket
+                        // handed it over; counting it again here inflated the
+                        // traffic statistics by every deferred packet.  The drain
+                        // is accounted separately.
+                        deferredDrainedPackets++;
+                        deferredDrainedBytes += buffered.Length;
+                        // R08（细则 §9.5）：入队时通过的授权不代表现在仍成立（peer 可能已离场，
+                        // 或 lobby 名册已把它移除）。排出前按**当前**状态重新授权；attempts
+                        // 已经扣过，所以无效 deferred 不能绕过条数上限。
+                        if (!SteamInboundStillAuthorized(bufferedFrom, buffered)) continue;
+                        long bufferedStart = profileClock.ElapsedTicks;
+                        pendingDatagramQueueDelay = ProfileSeconds(bufferedStart - bufferedReceived);
+                        HandlePacket(buffered, bufferedFrom);
+                        double bufferedMs = ProfileSeconds(profileClock.ElapsedTicks - bufferedStart) * 1000.0;
+                        ProfileDatagram(buffered, bufferedStart, bufferedReceived);
+                        if (bufferedMs > perfWorstHandlerMs)
+                        {
+                            perfWorstHandlerMs = bufferedMs;
+                            perfWorstHandlerType = InnerMessageType(buffered);
+                        }
+                        PerfFrameItem(bufferedMs);
+                        if (bufferedMs > 20.0)
+                            LogBoth("SLOW PACKET (deferred) outer=0x"
+                                + (buffered.Length > 4 ? buffered[4].ToString("X2") : "??")
+                                + " inner=0x" + InnerMessageType(buffered).ToString("X2")
+                                + " len=" + buffered.Length + " ms=" + bufferedMs.ToString("0"));
+                        processed++;
+                        continue;
+                    }
+                    if (!nativeReady || !nativeRoom)
+                    {
+                        if (nativeReady) pumpHardStop++;
+                        break;
+                    }
+                    receivePreferDeferred = true;
+                    // R14（计划 5.2）：`PendingBytes` 退出控制流契约后，这里只剩 UDP 专有的
+                    // "内核里还有多少字节可读"这个**诊断**读数（Sockets 侧没有对应概念，用 0 代替）。
+                    if (activeTransportKind == TransportKind.Udp && udpTransport != null)
+                        ProfileKernelPendingBytes(udpTransport.PendingBytes);
+                    double now = profileClock.Elapsed.TotalSeconds;
+                    if (now > hardDeadline)
+                    {
+                        // Budget spent: leave the rest in the OS socket buffer.
+                        // Reading on (even just to defer) would keep spending
+                        // main-thread time we have already decided not to.
+                        pumpHardStop++;
+                        break;
+                    }
+                    bool pastSoft = now > softDeadline;
+                    // R12（计划 15.2 第 2/4 条）：接收走 adapter，**物理收包计数由 adapter 拥有**。
+                    // R13.3：adapter 是**本局选定的那个**（UDP 或 Steam），不是写死的 UDP。
+                    // R14（计划 5.2）：四态显式区分"没包"/"有包"/"读掉了但拒收"/"adapter 不能继续"。
+                    long beforeRead = 0L;
+                    if (socketsForReceive != null && activeTransport == socketsForReceive)
+                    {
+                        // R08（细则 §9.5）：native 读预算用完、且 staging 里也没货时停泵；
+                        // staging 里还有货就继续——那批包已经付过物理读取代价了。
+                        if (nativeRemaining <= 0 && socketsForReceive.StagedCount == 0)
+                        { nativeUnavailable = true; continue; }
+                        // §8.3：把"这一帧还能读多少条（native 预算）"与"staging 还剩几个空位"
+                        // 一起给 adapter，让一次批量读不超过预算、也不把 staging 挤爆。
+                        int free = socketsForReceive.StagingCapacity - socketsForReceive.StagedCount;
+                        socketsForReceive.SetReceiveBatchLimit(nativeRemaining < free ? nativeRemaining : free);
+                        beforeRead = socketsForReceive.ReceiveMessagesReceived;
+                    }
+                    attempts++;
+                    ReceivedPacket received;
+                    ReceiveResult receivedResult = activeTransport.Receive(out received);
+                    if (socketsForReceive != null && activeTransport == socketsForReceive)
+                    {
+                        // 物理收包预算按 adapter 的**消费**计数差量扣减：被流控/校验拒收的槽位
+                        // 也确实花掉了一次 native 读取机会，所以这里只加回 attempts 之外的
+                        // 空间——attempts/processed 都不加回（细则 §9.5）。
+                        long consumed = socketsForReceive.ReceiveMessagesReceived - beforeRead;
+                        nativeRemaining -= (int)Math.Min((long)nativeRemaining, Math.Max(0L, consumed));
+                    }
+                    if (receivedResult == ReceiveResult.Fatal)
+                    {
+                        // adapter 自己已经不可继续（UDP：句柄已关/已 Dispose；Steam：adapter 已 Failed）。
+                        // 这里明确计数后停泵，**不**把"不能继续"静默当成"这一帧没包"。
+                        receiveFatal++;
+                        pumpHardStop++;
+                        break;
+                    }
+                    if (receivedResult == ReceiveResult.Rejected)
+                    {
+                        // 确实消费掉了一个条目（授权拒绝 / 超限读掉 / sender 无法解析），只是没交给业务层。
+                        // 本帧继续排空：不计数成"没有进展"，否则剩下的包要等到下一帧。
+                        receiveRejected++;
+                        continue;
+                    }
+                    if (receivedResult != ReceiveResult.Packet || received == null)
+                    {
+                        // Empty stops this lane, not the remaining buffered work.
+                        nativeUnavailable = true;
+                        continue;
+                    }
+                    // R13.3：来源是 transport-neutral 句柄。UDP 实现里它带 endpoint，
+                    // Steam 实现里它来自 `ReadP2PPacket` 返回的**真实** SteamID。
+                    PeerHandle from = received.peer;
+                    byte[] data = received.buffer;
+                    if (!from.IsValid)
+                    {
+                        // 没有可归属来源的包不许进入业务层：身份不明就不是这个会话的包。
+                        pumpUnattributed++;
+                        continue;
+                    }
+                    // R13.3（计划 16.2 第 6 条）：Steam 会话里 sender 必须来自 lobby 的预期名册。
+                    // 主机不接受名册外的 P2P 会话，客户端只认 host——这条闸门在业务层之前。
+                    // R08（细则 §9.5）：与 deferred 排出共用同一个"现在仍授权吗"判据。
+                    if (!SteamInboundStillAuthorized(from, data)) continue;
+                    // R09（细则 §10.3）：adapter 交出来的是用 SDK 时钟换算过的本机秒
+                    // （与 profileClock 同源），这里一次性转成 ticks——deferred 与立即处理
+                    // 两条路径都用这一个值，不再各自取"现在"。
+                    long receivedTicks = PacketReceivedTicks(received, profileClock.ElapsedTicks);
+                    packetsIn++;
+                    // R6-P12: how many baseline chunk datagrams were actually read from
+                    // the socket, so "delivered by the proxy but never handled" can be
+                    // split into "never read" (wire/buffer) vs "read then lost in the
+                    // receive path" without guessing.
+                    if (InnerTypeOf(data) == MsgGoopChunk) goopChunkReadFromSocket++;
+                    if (InnerTypeOf(data) == MsgEnemySnap) snapReadFromSocket++;
+                    PerfReceiveBytes(data.Length);
+                    if ((pastSoft || deferredDatagrams.Count > 0) && !IsBudgetExemptDatagram(data))
+                    {
+                        // Bulk work must not push replaceable state or lifecycle
+                        // events out of this frame, so it goes to the bounded
+                        // backlog and the critical traffic behind it keeps
+                        // flowing up to the hard allowance.
+                        if (deferredDatagrams.Count >= DeferredQueueCapacity
+                            || deferredQueueBytes + data.Length > DeferredQueueByteCapacity)
+                        {
+                            pumpOverflow++;
+                            pumpOverflowBytes += data.Length;
+                            // R6-P12: a dropped datagram that no later retry can
+                            // reconstruct is counted by type family; the baseline
+                            // belongs to the retry-able family only because it has a
+                            // replay path, and that path must stay visible.
+                            // R6-P12: this must use the UNWRAPPED type - the goop
+                            // baseline rides the world envelope, so a data[4] test
+                            // never saw it (the counter was blind to exactly the
+                            // datagrams it was added for).
+                            if (InnerTypeOf(data) == MsgGoopChunk) goopChunkBacklogDrops++;
+                            if (InnerTypeOf(data) == MsgGoopBaselineBegin) goopBaselineBacklogDrops++;
+                            // Round 3: the op family is now exempt above, so this can only fire for a
+                            // build that predates that change - which is exactly why it is counted:
+                            // "the receiver never applied these ids" had no per-type number before.
+                            byte droppedType = InnerTypeOf(data);
+                            if (droppedType == MsgGoopOps || droppedType == MsgGoopRequest
+                                || droppedType == MsgGoopBaselineApplied) goopOpBacklogDrops++;
+                            // P3 §8.4：溢出丢的是**本地排队**，SDK 不会补发 ⇒ 可丢语义（State 快照/
+                            // 心跳）按设计丢（下一份快照或周期性重发会覆盖），不可丢语义逐连接计数并在
+                            // 超限时升级。`IsBudgetExemptDatagram` 豁免的家庭进不到这里，所以能到这里的
+                            // 不可丢家庭说明 backlog 连它们都挤掉了——正是必须可见的那种事故。
+                            if (!EtgMultiplayerTransportPolicy.IsLossTolerant(droppedType))
+                            {
+                                Peer overflowPeer;
+                                peers.TryGetValue(from, out overflowPeer);
+                                NoteUntoleratedDrop(overflowPeer, droppedType, "receive-backlog-overflow");
+                            }
+                            pumpHardStop++;
+                            break;
+                        }
+                        pumpDeferred++;
+                        if (InnerTypeOf(data) == MsgGoopChunk) goopChunkPumpDeferred++;
+                        ProfileDeferred();
+                        deferredDatagrams.Enqueue(data);
+                        deferredSources.Enqueue(from);
+                        deferredReceivedTicks.Enqueue(receivedTicks);
+                        deferredQueueBytes += data.Length;
+                        // Plan 7.1: the 200-datagram protection counts every
+                        // type together, including datagrams parked in the raw
+                        // backlog (review P2-12).
+                        processed++;
+                        continue;
+                    }
+                    double handleStart = Time.realtimeSinceStartup;
+                    // R09（细则 §10.3）：同帧立即处理**不等于**零排队——这条包可能在本帧的
+                    // 批量读取里和别的包一起被读进来，排在前面的包先被处理掉。
+                    // 以前这里恒写 0，等于把原生批次里的排队时间从延迟统计里删掉。
+                    pendingDatagramQueueDelay = Math.Max(0.0,
+                        ProfileSeconds(profileClock.ElapsedTicks - receivedTicks));
+                    // R6-P12: a chunk datagram that is handed to HandlePacket here but
+                    // never reaches the dispatcher can only be lost inside HandlePacket
+                    // (every gate there is counted), so this number splits the
+                    // "read 512 / dispatched 128" gap definitively.
+                    if (InnerTypeOf(data) == MsgGoopChunk) goopChunkHandedToPacket++;
+                    // R09（细则 §10.3）：处理耗时从"处理开始"算，而 receivedTicks 是这条包真正
+                    // 到达（native 收到）的时刻——两者分开传，ProfileDatagram 才能把
+                    // 原生批次排队也计入 receivedAt→appliedAt。
+                    long handlerStartTicks = profileClock.ElapsedTicks;
+                    HandlePacket(data, from);
+                    double handleMs = (Time.realtimeSinceStartup - handleStart) * 1000.0;
+                    // A single datagram handler can be the whole frame's receive
+                    // cost (a big snapshot or mesh chunk).  It is a measured
+                    // item for the per-frame budget classification, so it has to
+                    // be recorded as one instead of showing up as unexplained
+                    // over-budget work.
+                    PerfFrameItem(handleMs);
+                    ProfileDatagram(data, handlerStartTicks, receivedTicks);
+                    if (handleMs > perfWorstHandlerMs)
+                    {
+                        perfWorstHandlerMs = handleMs;
+                        perfWorstHandlerType = InnerMessageType(data);
+                    }
+                    if (handleMs > 2.0 && slowHandlerSamples.Count < 8)
+                        slowHandlerSamples.Add(handleMs.ToString("0.00") + "@0x"
+                            + InnerMessageType(data).ToString("X2") + " len=" + data.Length);
+                    if (handleMs > 20.0 && Time.unscaledTime - slowPacketLogAt > 1.0f)
+                    {
+                        // Pathological handler only.  A low threshold is a
+                        // debugging tool, not a shipped one: LogBoth flushes a
+                        // file and runs inside the receive pump, so logging at
+                        // 1/s measurably inflates the receive p99 it is meant to
+                        // explain (a 2ms threshold pushed it to ~5ms).
+                        slowPacketLogAt = Time.unscaledTime;
+                        LogBoth("SLOW PACKET outer=0x" + (data.Length > 4 ? data[4].ToString("X2") : "??")
+                            + " inner=0x" + InnerMessageType(data).ToString("X2")
+                            + " len=" + data.Length + " ms=" + handleMs.ToString("0.00"));
+                    }
+                    processed++;
+                }
+            }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
+            if (socketsForReceive != null)
+            {
+                // §8.3：这一帧真正从 native 读出来的条数（含还没交付、留在 staging 的那些）。
+                long readNow = socketsForReceive.ReceiveMessagesReceived - socketsReadBefore;
+                if (readNow > 0) receivePhys += readNow;
+                receiveStaged = socketsForReceive.StagedCount;
+                if (receiveStaged > 0) receiveStagedFrames++;
+            }
+            // R6-P12: datagrams that arrived but were left in the kernel buffer when
+            // the pump stopped are the receive-side loss that is otherwise invisible
+            // (the kernel drops them on overflow without telling anyone).
+            {
+                // R12：可读字节数也走 adapter。`udp.Available` 是唯一还能读到 socket 的地方，
+                // 留着它就等于留了一条绕过边界的路。
+                int left = udpTransport == null ? 0 : udpTransport.PendingBytes;
+                if (left > 0)
+                {
+                    pumpFramesWithLeftover++;
+                    if (left > pumpLeftoverPeak) pumpLeftoverPeak = left;
+                    if (left > pumpLeftoverEpochPeak) pumpLeftoverEpochPeak = left;
+                    goopChunkPumpLeftover += left;
+                }
+            }
+            // Whole receive path for this frame (read + validate + handle):
+            // this is the plan's "主线程收包处理" gate.
+            double frameReceiveMs = ProfileSeconds(profileClock.ElapsedTicks - pumpStartTicks) * 1000.0;
+            PerfReceive(frameReceiveMs);
+            if (frameReceiveMs > 2.5) perfSlowReceiveFrames++;
+        }
+
+        private void HandleWorldPacket(byte[] data, PeerHandle from)
+        {
+            // R6-P12: entry counter for the baseline chunk type - the dispatcher is the
+            // first place the type chain runs, so this separates "never entered" from
+            // "entered and consumed by an earlier branch".
+            if (data[4] == MsgGoopChunk) hwpChunkEntered++;
+            // `MsgRunStats` 的两级计数：进没进 dispatch、进没进它自己的 case。
+            // 客户端 `app=try0` 时这两级一放就能分出是"包没到"还是"到了被前面吃掉"。
+            if (data[4] == MsgRunStats) hwpStatsEntered++;
+            byte type = data[4];
+            if (type == MsgFloorDescriptor)
+            {
+                AcceptFloorDescriptor(data);
+                return;
+            }
+
+            if (type == MsgSessionStart || type == MsgFloorSync)
+            {
+                if (currentFloorDescriptor == null) AcceptSessionControl(data);
+                return;
+            }
+
+            if (type == MsgEnemySnap)
+            {
+                if (IsClient) HandleEnemySnap(data);
+            }
+            else if (type == MsgEnemyRemove)
+            {
+                // P3-2 诊断（有界 40 批）：客户端的移除包**到没到**。发送侧已证明发过 id 24（sweep #17）。
+                if (IsClient && enemyRemoveArrivals < 400)
+                {
+                    enemyRemoveArrivals++;
+                    bool interesting = false;
+                    string arrived = "";
+                    int arrivedCount = data.Length > 6 ? data[6] : 0;
+                    for (int i = 0; i < arrivedCount && i < 12; i++)
+                    {
+                        int at = 8 + 3 * i;
+                        if (at + 2 > data.Length) break;
+                        int arrivedId = BitConverter.ToUInt16(data, at);
+                        // 只记"大 id"（案例后期的夹具敌人；前期敌人的反复重发会把日志淹没）。
+                        // 只记 id>=20 的批：16/17 会被重发环反复重播，把日志上限吃掉（上一轮的测量缺陷）。
+                        if (arrivedId >= 20) interesting = true;
+                        arrived += (i == 0 ? "" : ",") + arrivedId;
+                    }
+                    if (interesting)
+                        LogBoth("enemy removal arrival #" + enemyRemoveArrivals + " ids=" + arrived);
+                }
+                if (IsClient) HandleEnemyRemove(data);
+            }
+            else if (type == MsgEnemyDeath)
+            {
+                // R10.3: the descriptor always precedes the terminal for the same entity in the same tick,
+                // so a receiver that sees this case has the death's own inputs by the time the replica is
+                // retired.  (The first build registered it in the host's client-message chain instead, and
+                // the wire showed the packets delivered while no process ever handled one.)
+                if (IsClient) HandleEnemyDeath(data);
+            }
+            else if (type == MsgRoomSeal)
+            {
+                if (IsClient) HandleRoomSeal(data);
+            }
+            else if (type == MsgEnemySpawn)
+            {
+                if (IsClient) HandleEnemySpawn(data);
+            }
+            else if (type == ProjectileDescriptorWire.MsgEnemyTerminalDefinition)
+            {
+                // Host -> client only (plan 8.2.3): the reply to a directed
+                // template request.  A client never sends it, so the host has no
+                // dispatch case and cannot be made to cache a foreign guid.
+                if (IsClient) HandleEnemyTerminalDefinition(data);
+            }
+            else if (type == ProjectileDescriptorCatalog.MsgTemplateCatalog)
+            {
+                // Host -> client only (plan 8.2.1): the negotiated descriptor
+                // table.  A client installs a complete, fingerprint-verified table
+                // and requests it again when an id or fingerprint is unknown.
+                if (IsClient) HandleTemplateCatalogChunk(data);
+            }
+            else if (type == MsgEnemyHitAck)
+            {
+                pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));
+            }
+            else if (type == MsgRunStats)
+            {
+                runStatsDispatchReached++;
+                HandleRunStats(data);
+            }
+            else if (type == MsgProjectileSnapshot) HandleProjectileSnapshot(data);
+            else if (type == MsgProjectileRemove) HandleProjectileRemove(data);
+            else if (type == MsgProjectileContactAck) pendingProjectileContacts.Remove(BitConverter.ToUInt32(data, 8));
+            else if (type == MsgVitalsSnapshot) HandleVitalsSnapshot(data);
+            else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
+            else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
+            else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
+            else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); }
+            else if (type == MsgGoopChunk)
+            {
+                // R6-P12 localization: a chunk datagram that reached the dispatcher is
+                // counted here, and one that reached the handler is counted there, so
+                // "delivered but neither accepted nor rejected" can be attributed to
+                // the layer that dropped it.
+                goopChunkDispatchSeen++;
+                if (IsClient) HandleGoopChunk(data);
+            }
+            else if (type == MsgGoopBaselineEnd) { if (IsClient) HandleGoopBaselineEnd(data); }
+            else if (type == MsgGoopBaselineApplied) { if (hosting) HandleGoopBaselineApplied(data, from); }
+            else if (type == MsgCoinSpawn) { if (IsClient) HandleCoinSpawn(data); }
+            else if (type == MsgCoinRemove) { if (IsClient) HandleCoinRemove(data); }
+            else if (type == MsgCoinGrant) { if (IsClient) HandleCoinGrant(data); }
+            else if (type == MsgCoinAdopt) { if (IsClient) HandleCoinAdopt(data); }
+            else if (type == MsgCoinLedger) { if (IsClient) HandleCoinLedger(data); }
+            else if (type == MsgCoinResult) { if (IsClient) HandleCoinResult(data); }
+            else if (type == MsgCoinBaseline) { if (IsClient) HandleCoinBaselineChunk(data); }
+            else if (type == MsgPickupRemove) { if (IsClient) HandlePickupRemove(data); }
+            else if (type == MsgPickupDropAck) { if (IsClient) HandlePickupDropAck(data); }
+            else if (type == MsgNpcTradeReply) { if (IsClient) HandleNpcTradeReply(data); }
+            else if (type == MsgPickupReject) { if (IsClient) HandlePickupReject(data); }
+            else if (type == MsgSettlement) { HandleSettlement(data); }
+            else if (type == MsgCoopLife) { if (IsClient) HandleCoopLife(data); }
+            else if (type == MsgBossState) { if (IsClient) HandleBossState(data); }
+            else if (type == BossPartsWire.MsgBossParts) { if (IsClient) HandleBossParts(data); }
+            else if (type == BossChildrenWire.MsgBossChildren) { if (IsClient) HandleBossChildren(data); }
+            else if (type == EnemyLaserWire.MsgEnemyLaser) { if (IsClient) HandleEnemyLaser(data); }
+            else if (type == DaggerReticleWire.Message) { if (IsClient) HandleDaggerReticles(data); }
+            else if (type == StatueEyeWire.Message) { if (IsClient) HandleStatueEye(data); }
+            else if (type == GullOutroWire.Message) { if (IsClient) HandleGullOutro(data); }
+            else if (type == RoomLightingWire.Message) { if (IsClient) HandleRoomLighting(data); }
+            else if (type == BashelliskDeathWire.Message) { if (IsClient) HandleBashelliskDeath(data); }
+            else if (type == MimicBeamWire.Message) { if (IsClient) HandleMimicBeam(data); }
+            else if (type == DragunIntroWire.Message) { if (IsClient) HandleDragunIntro(data); }
+            else if (type == MineFlayerTrailWire.Message) { if (IsClient) HandleMineFlayerTrail(data); }
+            else if (type == CannonbalrogSmokeWire.Message) { if (IsClient) HandleCannonbalrogSmoke(data); }
+            else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); }
+            else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
+            else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
+            else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
+            else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
+            else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
+            else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
+            else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
+            else if (type == MsgTableFlip) { if (IsClient) HandleTableFlip(data); }
+            else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
+            else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
+            else if (type == MsgBlankUsed) { if (IsClient) HandleBlankRelay(data); }
+            // R9.2: the host's answer to a submitted active-item strike, for every peer (the owner
+            // stops retransmitting, everyone plays the item's own effect at the accepted point).
+            else if (type == MsgActiveItemUsed) HandleActiveItemUsed(data);
+            else if (type == MsgDamageCredit) HandleDamageCredit(data);
+            else if (type == MsgBlankAck) HandleBlankAck(data);
+            else if (type == MsgEnvironmentAck) { if (IsClient) HandleEnvironmentAck(data); }
+            else if (type == MsgMineCartState) { if (IsClient) HandleMineCartState(data); }
+            else if (type == MsgSpectrePhase) { if (IsClient) HandleSpectrePhase(data); }
+            else if (type == MsgPlayerName) HandlePlayerNamePacket(data);
+            else if (type == MsgLeaveSession) { if (IsClient) HandleRemoteLeave(); }
+            else if (type == MsgBossAssembly) { if (IsClient) HandleBossAssembly(data); }
+            else if (type == MsgPickupShareResult) { if (IsClient) HandlePickupShareResult(data); }
+            else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); }
+            else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); }
+            else if (type == MsgCorpseState) { if (IsClient) HandleCorpseState(data); }
+            else if (type == MsgCorpseRemove) { if (IsClient) HandleCorpseRemove(data); }
+            else if (type == MsgCorpseKick) { if (hosting) HandleCorpseKick(data); }
+            else if (type == MsgCorpseBlastFx) { if (IsClient) HandleCorpseBlastFx(data); }
+            else if (type == MsgEnemyStatus) { if (IsClient) HandleEnemyStatus(data); }
+            // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
+            else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
+            // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
+            else if (type == MsgJammedAssign) { if (IsClient) HandleJammedAssign(data); }
+            else if (type == MsgJammedState) { if (IsClient) HandleJammedState(data); }
+            // P5-5：主机裁决的"本层有没有 Lord of the Jammed"（客户端据此生成/拆掉**本地**实体；
+            // 触发上报 0x92 走主机侧的路由 `HandleClientWorldPacket`，槽位要取连接的分配结果）。
+            else if (type == MsgLotJState) { if (IsClient) AcceptLordOfTheJammedState(data); }
+            // P5-6：主机下行的每槽位属性镜像（客户端只读，不再自己推断别人的属性）。
+            else if (type == PlayerStatsWire.MsgPlayerStatsSnapshot)
+            {
+                if (IsClient) HandlePlayerStatsSnapshot(data);
+            }
+            // P5-12/P5-13：同伴/Guon 的全量表与显式移除（持有端与主机两向都要处理：
+            // 持有端自己也要收主机的全量表，主机既发也收，客户端只收）。
+            else if (type == CompanionsWire.MsgState) { if (IsClient || hosting) HandleCompanionState(data); }
+            else if (type == CompanionsWire.MsgEnds) { if (IsClient || hosting) HandleCompanionEnds(data); }
+            // 门锁（判定④）：主机权威状态（客户端据此在本地开/关同一扇门）。
+            else if (type == DoorLockWire.MsgDoorLockState) { if (IsClient) HandleDoorLockState(data); }
+            // P5-19：主机对"我缓存了哪几口箱"的回执与权威移除（客户端据此停下重发 / 撤掉本地副本）。
+            else if (type == ChestCarryWire.MsgChestCarryAck) { if (IsClient) HandleChestCarryAck(data); }
+            else if (type == ChestCarryWire.MsgChestCarryRemove) { if (IsClient) HandleChestCarryRemove(data); }
+            // P5-19①（Revision 65）：主机对地图点选传送请求的裁决（放行才执行原生传送）。
+            else if (type == MapTeleportWire.MsgMapTeleportVerdict) { if (IsClient) HandleMapTeleportVerdict(data); }
+            // P5-7：神龛的使用请求（主机 → 全体 的**世界物件结果重放**，复用 0x96 那条 28 字节包）
+            // 与权威状态（0x97，兼作 ACK）。
+            else if (type == ShrineRules.MsgUse) { if (IsClient) HandleShrineUseRelayPacket(data); }
+            else if (type == ShrineRules.MsgState) { if (IsClient) HandleShrineStatePacket(data); }
+            // P5-11：生命分配器的权威表（主机 → 全体；客户端据此镜像进原生静态）。
+            else if (type == EtgMultiplayerHeartStorageWire.MsgStorage)
+            {
+                if (IsClient) HandleHeartStoragePacket(data);
+            }
+            else if (type == MsgPlayerMesh) { if (IsClient) HandlePlayerMesh(data); }
+            else if (type == MsgPlayerMeshEnds) { if (IsClient) HandlePlayerMeshEnds(data); }
+            else if (type == MsgWeaponDescriptor) { if (IsClient) AcceptWeaponDescriptorPacket(data); }
+            else if (type == MsgWeaponDescriptorRequest) { if (IsClient) HandleWeaponDescriptorRequestFromHost(data); }
+
+        }
+
+        private static bool IsCompletePacket(byte[] data)
+        {
+            if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
+            switch (data[4])
+            {
+                case MsgEnemySnap:
+                    return data.Length >= 8 + EnemySnapshotRecordSize * data[6]
+                        && data[6] <= EnemySnapshotChunkSize;
+                case MsgEnemyRemove:
+                    // Exact length: a legacy 2B-per-entry reply must be
+                    // rejected outright instead of being half-decoded.
+                    return CompanionAdmission.IsRemovalPacket(data);
+                case MsgEnemyRequest:
+                    return data.Length >= 8 + 2 * data[6];
+                case MsgEnemyDeath:
+                    // Revision 65（W-1）：判长真源迁到 `DeathStreamWire` —— `8 + 14×count + 4`
+                    // （包尾 streamSeq），仍**精确**匹配：截断的描述符绝不会被半解码成方向、
+                    // 原因、变体或颜色；升版后旧的 `8 + 14×count` 形状一律拒收（方向安全）。
+                    return DeathStreamWire.IsDeathPacket(data);
+                case DeathStreamWire.MsgDeathAck:
+                    // W-1：客户端回报的本层 terminal 水位（12 字节定长，带 revision 校验）。
+                    return DeathStreamWire.IsAck(data, ProtocolRevision);
+                case MsgEnemySpawn:
+                    return data.Length >= 9 && data[8] > 0 && data.Length >= 9 + data[8];
+                case ProjectileDescriptorWire.MsgEnemyTerminalDefinition:
+                    // R5: the descriptor carries its own revision and an exact
+                    // length, so a truncated or foreign descriptor can never be
+                    // half-decoded into the terminal slot.
+                    return ProjectileDescriptorWire.ValidateShape(data, ProtocolRevision);
+                case ProjectileDescriptorCatalog.MsgTemplateCatalogRequest:
+                    {
+                        ushort floor;
+                        uint fingerprint;
+                        ProjectileDescriptorCatalog.CatalogError error;
+                        return ProjectileDescriptorCatalog.ValidateCatalogRequest(data, ProtocolRevision,
+                            out floor, out fingerprint, out error);
+                    }
+                case ProjectileDescriptorCatalog.MsgTemplateCatalog:
+                    {
+                        ushort floor;
+                        int part, parts, total, count;
+                        uint fingerprint;
+                        List<ProjectileDescriptorWire2> entries;
+                        ProjectileDescriptorCatalog.CatalogError error;
+                        return ProjectileDescriptorCatalog.ValidateCatalogChunk(data, ProtocolRevision, out floor,
+                            out part, out parts, out total, out fingerprint, out entries, out error);
+                    }
+                case MsgPlayerState:
+                    // F3: exact length - the pose sequence is part of the
+                    // identity of a valid state packet under protocol 17.
+                    // R8.2: the footer carries the revision, so a packet from a build with a
+                    // different pose layout is refused instead of being misread.
+                    return data.Length == PlayerStatePacketSize && WeaponFooterValid(data)
+                        && RoomFootprintWire.ValidPacket(data);
+                case MsgIdentity:
+                    return IsCompleteIdentityPacket(data);
+                case MsgHeartbeat:
+                // V-1②：心跳判的是 `>= PacketSize` 而不是 `==`（尾部 [24..27] 是本端累计发送数，
+                // 旧格式的 24 字节心跳仍然合法）。**禁止**收紧成 `==`：那会让新旧心跳互相拒收，
+                // `lastRx` 不刷新 ⇒ 广播跳过该 peer，对端被判离线。
+                case MsgSessionStart:
+                case MsgFloorSync:
+                case MsgRoomSeal:
+                case MsgEnemyHitAck:
+                case MsgFloorReady:
+                case MsgProjectileContact:
+                case MsgProjectileContactAck:
+                    return data.Length >= PacketSize;
+                case MsgReject:
+                    return data[6] == RejectReasonRemoved
+                        ? data.Length == 40 && data[7] == ProtocolRevision && data[5] == 0
+                            && ReadParticipantId(data, 24) != Guid.Empty
+                        : data.Length == PacketSize;
+                case MsgSlotAssign:
+                    return TeamEntryWire.Valid(data, ProtocolRevision);
+                case MsgRoster:
+                    return data.Length == PacketSize + 16 && data[5] == 0 && data[7] == ProtocolRevision
+                        && (data[6] & 1) != 0 && (data[6] & 0xF0) == 0
+                        && ReadParticipantId(data, 24) != Guid.Empty;
+                case MsgLobbyReady:
+                case MsgLobbyState:
+                case MsgLobbyAck:
+                case MsgLobbyName:
+                case MsgLobbyFoyerReady:
+                case MsgLobbyGameplayBegin:
+                case MsgLobbyKick:
+                    return FoyerLobbyRules.ValidateShape(data, ProtocolRevision);
+                case MsgVitalsReport:
+                    return data.Length >= 8 + VitalsRecordSize;
+                case MsgVitalsSnapshot:
+                    return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
+                case MsgEnemyHit:
+                    return data.Length >= 32;
+                case MsgRunStats:
+                    // R11（计划 14.3.1）：快照是"变化的记录"集合，一条 36 字节，最多 12 条一包。
+                    return data.Length >= 12 && data[6] <= StatsMaxRecordsPerPacket
+                        && data[7] == ProtocolRevision
+                        && data.Length == 12 + data[6] * StatsRecordSize;
+                case MsgProjectileSnapshot:
+                    return data.Length >= 12 && data[6] <= 24 && data.Length >= 12 + data[6] * ProjectileRecordSize;
+                case MsgProjectileRemove:
+                    return data.Length >= 8 + data[6] * 4;
+                case MsgPlayerShots:
+                    return IsCompletePlayerShotPacket(data, false);
+                case MsgPlayerShotEnds:
+                    return IsCompletePlayerShotPacket(data, true);
+                case MsgPlayerMeshEnds:
+                    return data.Length >= 8 && data[6] > 0 && data[6] <= 240 && data[7] == ProtocolRevision
+                        && data.Length == 8 + data[6] * 4;
+                case MsgPlayerMesh:
+                    return IsCompletePlayerMesh(data);
+                case MsgPlayerViewport:
+                    return IsCompletePlayerViewport(data);
+                case MsgBossState:
+                    return data.Length >= 12 && data[6] <= 12 && data[7] == ProtocolRevision
+                        && data.Length == 12 + data[6] * BossRecordSize;
+                case BossPartsWire.MsgBossParts:
+                    return BossPartsWire.Valid(data, ProtocolRevision);
+                case BossChildrenWire.MsgBossChildren:
+                    return BossChildrenWire.Valid(data, ProtocolRevision);
+                case BossDeathViewWire.MsgBossDeathView:
+                    return BossDeathViewWire.Valid(data, ProtocolRevision);
+                case EnemyLaserWire.MsgEnemyLaser:
+                    return EnemyLaserWire.Valid(data, ProtocolRevision);
+                case DaggerReticleWire.Message:
+                    return DaggerReticleWire.Valid(data, ProtocolRevision);
+                case StatueEyeWire.Message:
+                    return StatueEyeWire.Valid(data, ProtocolRevision);
+                case GullOutroWire.Message:
+                    return GullOutroWire.Valid(data, ProtocolRevision);
+                case RoomLightingWire.Message:
+                    return RoomLightingWire.Valid(data, ProtocolRevision);
+                case BashelliskDeathWire.Message:
+                    return BashelliskDeathWire.Valid(data, ProtocolRevision);
+                case MimicBeamWire.Message:
+                    return MimicBeamWire.Valid(data, ProtocolRevision);
+                case DragunIntroWire.Message:
+                    return DragunIntroWire.Valid(data, ProtocolRevision);
+                case MineFlayerTrailWire.Message:
+                    return MineFlayerTrailWire.Validate(data, ProtocolRevision);
+                case CannonbalrogSmokeWire.Message:
+                    return CannonbalrogSmokeWire.Validate(data, ProtocolRevision);
+                case DemonWallDeathWire.Message:
+                    return DemonWallDeathWire.Validate(data, ProtocolRevision);
+                case EnemyExplosionWire.Message:
+                    return EnemyExplosionWire.Valid(data, ProtocolRevision);
+                case AuthoredAudioDeliveryWire.Message:
+                case AuthoredAudioDeliveryWire.AckMessage:
+                    return AuthoredAudioDeliveryWire.Validate(data, ProtocolRevision);
+                case BeholsterChargeWire.Message:
+                    return BeholsterChargeWire.Valid(data, ProtocolRevision);
+                case MsgRocketState:
+                case MsgRocketEnd:
+                    return IsCompleteRocketPacket(data);
+                case MsgRocketAck:
+                    return data.Length == PacketSize;
+                case MsgRoomState:
+                    return data.Length >= 12 && data[6] <= 128 && data[7] == ProtocolRevision
+                        && data.Length == 12 + data[6] * RoomRecordSize;
+                case MsgCoinSpawn:
+                    return IsCompleteCoinPacket(data, CoinSpawnPacketSize);
+                case MsgCoinClaim:
+                    return IsCompleteCoinPacket(data, CoinClaimPacketSize);
+                case MsgCoinGrant:
+                    return IsCompleteCoinPacket(data, CoinGrantPacketSize);
+                case MsgCoinRemove:
+                    return IsCompleteCoinPacket(data, CoinRemovePacketSize);
+                case MsgCoinGrantAck:
+                    return IsCompleteCoinPacket(data, CoinGrantAckPacketSize);
+                case MsgCoinLedger:
+                    return IsCompleteCoinPacket(data, CoinLedgerPacketSize);
+                case MsgCoinAnnounce:
+                    return IsCompleteCoinPacket(data, CoinAnnouncePacketSize);
+                case MsgCoinAdopt:
+                    return IsCompleteCoinPacket(data, CoinAdoptPacketSize);
+                case MsgCoinResult:
+                    // R3 claim answer: an exact record, never a partial one.
+                    return IsCompleteCoinPacket(data, CoinResultPacketSize);
+                case MsgCoinBaseline:
+                    return CoinBaselineWire.Validate(data);
+                case MsgGoopOps:
+                case MsgGoopRequest:
+                case MsgGoopDefinitions:
+                case MsgGoopBaselineBegin:
+                case MsgGoopChunk:
+                case MsgGoopBaselineEnd:
+                case MsgGoopBaselineApplied:
+                    // R4: one contract, in GoopWire, shared with the offline
+                    // suite.  The pre-R4 case both required the key length to end
+                    // the datagram and required a positive op count, which no
+                    // real packet could satisfy; and the 6-byte request was cut
+                    // off by the generic length floor above.
+                    return GoopWire.ValidateShape(data, ProtocolRevision);
+                case MsgCorpseRemove:
+                    return data.Length >= 8 && data[6] <= 120 && data[7] == ProtocolRevision
+                        && data.Length == 8 + data[6] * 2;
+                case MsgCorpseState:
+                    return data.Length >= 8 && data[6] <= 60 && data[7] == ProtocolRevision
+                        && data.Length == 8 + data[6] * CorpseRecordSize;
+                case MsgCorpseKick:
+                    return data.Length >= 8 && data[6] <= 30 && data[7] == ProtocolRevision
+                        && data.Length == 8 + data[6] * CorpseKickRecordSize;
+                case MsgEnemyStatus:
+                    return data.Length >= 8 && data[6] <= 60 && data[7] == ProtocolRevision
+                        && data.Length == 8 + data[6] * 8;
+                // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
+                case MsgMagnificenceState:
+                    return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
+                        && data[5] != 0;
+                case MsgMagnificencePickup:
+                    return data.Length == MagnificencePickupSize && data[7] == ProtocolRevision
+                        && data[5] != 0;
+                // P5-26：Jam 判定（定长 32）与整层集合（14 + 4×count）——形状校验的真源在
+                // `JammedRules`（同文件、Unity-free），离线夹具断言的正是这两个函数。
+                case MsgJammedAssign:
+                    return JammedRules.IsAssignShape(data, ProtocolRevision);
+                case MsgJammedState:
+                    return JammedRules.IsStateShape(data, ProtocolRevision);
+                // P5-5：LotJ 的状态包（定长 24）与触发上报（定长 16）——形状校验的真源在
+                // `LordOfTheJammedRules`（同批新增的 Unity-free 类），离线夹具断言的正是它们。
+                case MsgLotJState:
+                    return LordOfTheJammedRules.IsStateShape(data, ProtocolRevision);
+                case MsgLotJPulse:
+                    return LordOfTheJammedRules.IsPulseShape(data, ProtocolRevision);
+                // P5-6：两条加法型定长消息（逐槽位上报表 / 主机镜像快照）。形状校验的真源在
+                // `PlayerStatsWire`（Unity-free，离线夹具断言的就是这两个函数）。
+                case PlayerStatsWire.MsgPlayerStats:
+                    return PlayerStatsWire.Validate(data, ProtocolRevision);
+                case PlayerStatsWire.MsgPlayerStatsSnapshot:
+                    return PlayerStatsWire.ValidateSnapshot(data, ProtocolRevision);
+                // P5-19：宝箱传送器的三条加法型消息（上行缓存宣告 / 主机回执 / 主机权威移除）。
+                // 形状校验的真源在 `ChestCarryWire`（Unity-free，离线夹具断言的正是这三个函数）。
+                // 记录尺寸与设计包 §6.2 的偏差（`Chest` 不是 `PickupObject`，落点必须由主机裁决）
+                // 记在 `ChestCarryWire.cs` 的文件头与 `EtgMultiplayerProtocol.cs` 的汇总注释里。
+                case ChestCarryWire.MsgChestCarry:
+                    return ChestCarryWire.ValidateCarry(data);
+                case ChestCarryWire.MsgChestCarryAck:
+                    return ChestCarryWire.ValidateCarryAck(data);
+                case ChestCarryWire.MsgChestCarryRemove:
+                    return ChestCarryWire.ValidateCarryRemove(data);
+                // P5-19①（Revision 65）：地图点选传送的请求与裁决（形状真源在 `MapTeleportWire`）。
+                case MapTeleportWire.MsgMapTeleportRequest:
+                    return MapTeleportWire.IsRequest(data, ProtocolRevision);
+                case MapTeleportWire.MsgMapTeleportVerdict:
+                    return MapTeleportWire.IsVerdict(data, ProtocolRevision);
+                // P5-12/P5-13：同伴与 Guon（run 作用域）。形状校验的真源在 `CompanionsWire`
+                // （Unity-free，离线夹具断言的正是这两个函数）。
+                case CompanionsWire.MsgState:
+                    return CompanionsWire.IsStateShape(data, ProtocolRevision);
+                case CompanionsWire.MsgEnds:
+                    return CompanionsWire.IsEndsShape(data, ProtocolRevision);
+                // 门锁（判定④"任一人解锁即对全队开启"）：请求 32 字节 / 权威状态 32 字节。
+                // 形状校验的真源在 `DoorLockWire`（Unity-free）。
+                case DoorLockWire.MsgDoorLockRequest:
+                    return DoorLockWire.ValidateRequest(data);
+                case DoorLockWire.MsgDoorLockState:
+                    return DoorLockWire.ValidateState(data);
+                // P5-7（路线 B，从而零升版）：神龛使用请求 28 字节 / 权威状态 18 字节（兼作 ACK）。
+                // 形状校验的真源在 `ShrineRules`（Unity-free，离线夹具断言的正是这两个函数）。
+                case ShrineRules.MsgUse:
+                    return ShrineRules.IsUseShape(data, ProtocolRevision);
+                case ShrineRules.MsgState:
+                    return ShrineRules.IsStateShape(data, ProtocolRevision);
+                // P5-11：生命分配器的三条加法型消息（权威全量表 / 存入 / 取出）。形状校验的真源
+                // 在 `EtgMultiplayerHeartStorageWire`（Unity-free，无 revision 参数——它按 `[4]`
+                // 分派三种形状并各自比对 `ProtocolRevision`）。
+                case EtgMultiplayerHeartStorageWire.MsgStorage:
+                case EtgMultiplayerHeartStorageWire.MsgDeposit:
+                case EtgMultiplayerHeartStorageWire.MsgWithdraw:
+                    return EtgMultiplayerHeartStorageWire.IsCompletePacket(data, ProtocolRevision);
+                case MsgCorpseBlastFx:
+                    // 每点 12 字节（位置 + 补射方向 + 协同标志，见 `CorpseBlastFxPointSize`）。
+                    // 这里曾按旧的 4 字节算长度，于是**每一份** 0x8A 都在信封闸门被静默拒掉：
+                    // 实测 `r1-20260918-004943-866`，主机 `fx=2`、三个客户端 `fx=0`
+                    // 且 `presentedBullets=presentedShields=0`，没有任何一端报错。
+                    return data.Length >= CorpseBlastFxHeader && data[6] <= CorpseBlastFxMaxPoints
+                        && data[7] == ProtocolRevision
+                        && data.Length == CorpseBlastFxHeader + data[6] * CorpseBlastFxPointSize;
+                case MsgTableFlip:
+                    return data.Length == 32 && data[7] == ProtocolRevision;
+                case MsgEnvironmentState:
+                    return data.Length == 40 && data[7] == ProtocolRevision;
+                case MsgGenAuthority:
+                    return IsCompleteGenAuthorityPacket(data);
+                case MsgLeaveSession:
+                    return data.Length >= PacketSize;
+                case MsgRestartFoyer:
+                    return data.Length >= PacketSize;
+                case MsgBlankUsed:
+                    // Exact self-contained transaction datagram (review action 2).  Protocol 29
+                    // widened it: the request now carries the initiator's blank capabilities after
+                    // the transaction id, so the size comes from the layout constant instead of a
+                    // literal that would silently drop every request.
+                    return data.Length == BlankDatagramSize && data[7] == ProtocolRevision;
+                case MsgBlankAck:
+                    return data.Length == 16 && data[7] == ProtocolRevision
+                        && data[6] <= 2;
+                case MsgEnvironmentAck:
+                    return data.Length == 40 && data[7] == ProtocolRevision
+                        && data[6] <= EnvironmentAckBusy;
+                case MsgMineCartRequest:
+                    // 上/下车/位姿三种请求共用一份 40 字节包体，只有 [6] 的动作字节不同。
+                    return data.Length == MineCartPacketSize && data[7] == ProtocolRevision
+                        && data[6] >= MineCartOpBoard && data[6] <= MineCartOpPose;
+                case MsgMineCartState:
+                    return data.Length == MineCartPacketSize && data[7] == ProtocolRevision
+                        && data[6] == MineCartKindState
+                        && data[MineCartRiderCountOffset] <= MineCartCapacity
+                        && (data[MineCartDriverOffset] == MineCartNoDriver
+                            || data[MineCartDriverOffset] <= MaxPeers);
+                case MsgSpectrePhase:
+                    return data.Length == PacketSize && data[7] == ProtocolRevision;
+                case MsgPlayerName:
+                    return Instance != null && Instance.IsCompletePlayerNamePacket(data);
+                case MsgBossAssembly:
+                    return data.Length == BossAssemblyPacketSize && data[7] == ProtocolRevision;
+                case MsgBossAssemblyAck:
+                case MsgPickupShare:
+                case MsgPickupShareResult:
+                    return data.Length == PacketSize;
+                case MsgWorldEnvelope:
+                    return IsCompleteWorldEnvelope(data);
+                case MsgFloorDescriptor:
+                    return data.Length >= 28 && data[6] > 0 && data[6] <= 96 && data.Length == 28 + data[6];
+                case MsgPickupSpawn:
+                case MsgPickupDrop:
+                case MsgPickupRemove:
+                    return IsCompletePickupStatePacket(data);
+                case MsgSettlement:
+                    // R11（计划 14.3.3）：[7] 是结束原因，所以协议号在 [13]。
+                    // R12：表头从 20 长到 68（freezeTick/commitCut/membership/settlementId/branch/
+                    // 完整性标志），记录仍然一条一个 `StatsRecordSize`。
+                    return data[6] == 4 && data.Length == SettlementHeaderSize + 4 * SettlementRecordSize
+                        && data[SettlementProtocolOffset] == ProtocolRevision;
+                case MsgCoopLife:
+                    return data[6] == 4 && data.Length == 16 + 4 * CoopLifeRecordSize;
+                case MsgRescuePulse:
+                case MsgFinalStatsReady:
+                    return data.Length == PacketSize;
+                case MsgSettlementAck:
+                    // 版本 + 校验和 + 这一次结算的身份（id/branch/cut）都在这一包里；
+                    // R12 起它比通用包宽（`SettlementAckSize`），所以长度按那个常量判。
+                    return data.Length == SettlementAckSize && data[7] == ProtocolRevision;
+                case MsgNpcTradeRequest:
+                case MsgNpcTradeReply: return NpcTradeWire.Complete(data);
+                // Pickup claims use the ordinary control packet, NOT the NPC
+                // durable trade format. Falling through that validator discarded
+                // every real client claim before host arbitration could run.
+                case MsgPickupClaim:
+                case MsgPickupAck:
+                case MsgPickupDropAck:
+                case MsgPickupReject:
+                case MsgPickupRetract:
+                    return data.Length == PacketSize;
+                case MsgActiveItemUse:
+                case MsgActiveItemUsed:
+                case MsgDamageCredit:
+                    // R9.2: self-contained 24-byte datagrams; without this case the widened
+                    // dispatch would accept them and this gate would still drop every one.
+                    // R9.13: the damage credit is the third of that family - and it measured the same
+                    // trap a second time (delivered to every peer by the proxy, refused here with
+                    // `default: return false`, no peer logging anything).
+                    return data.Length == ActiveItemUseDatagramSize && data[7] == ProtocolRevision;
+                case MsgHello:
+                    // Older layouts reach only the explicit version rejection;
+                    // they can never allocate a slot under this protocol.
+                    return ContentManifest.IsHelloShape(data, ProtocolRevision)
+                        || (data[6] != ProtocolRevision
+                            && (data.Length == 40 || data.Length == 44 || data.Length == ContentManifest.HelloSize));
+                case MsgWeaponDescriptor:
+                    return data.Length == WeaponDescriptorSize && data[6] == ProtocolRevision
+                        && (data[7] == WeaponDescriptorKindGun || data[7] == WeaponDescriptorKindEmpty);
+                case MsgWeaponDescriptorRequest:
+                    return data.Length == 12 && data[6] == ProtocolRevision && data[7] == 1;
+                case MsgRecoveryHandshake:
+                    return data.Length == RecoveryHandshakeSize && data[7] == ProtocolRevision
+                        && (data[6] == 1 || data[6] == 2);
+                case MsgCheckpoint:
+                    return IsCompleteCheckpointPacket(data);
+                default:
+                    return false;
+            }
+        }
+
+        private int CountAssigned()
+        {
+            int n = 0;
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+                if (kv.Value.assignedSlot > 0) n++;
+            return n;
+        }
+
+        private int NextFreeSlot()
+        {
+            for (int s = 1; s <= MaxPeers; s++)
+            {
+                bool used = false;
+                foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+                    if (kv.Value.assignedSlot == s) { used = true; break; }
+                if (!used && !ParticipantSlotReserved(s) && !LobbySeatHeld(s)) return s;
+            }
+            return 0; // session full
+        }
+
+        private void TickSend(float dt)
+        {
+            // 规格 B：本端按原生"保存并退出"离开会话之后**不再发任何东西**（姿态、心跳、身份、包裹）。
+            // 这一条就是"主机永不判超时 ⇒ 出口闸门永久阻塞"的正面修复：心跳停下，主机最迟 8s
+            // 走 `TickPeerMaintenance` 的超时清理（与收到 `MsgLeaveSession` 时同一条路径）。
+            if (localSessionLeftNatively) return;
+            if (udpTransport == null || listenFailed) return;
+
+            sinceLastRx += dt;
+            if (ClientRecoveryBlocked) return;
+            sendAccumulator += dt;
+            identityAnnounceTimer += dt;
+
+            // Host that has not opened the session stays silent (clients keep
+            // seeing "waiting for host to open"). Client always sends.
+            if (!hosting && !HasManualPeer) return;
+
+            float interval = 1f / Mathf.Max(cfgSendRateHz.Value, 1f);
+            // Player pose is replaceable state: after a long frame only the
+            // current pose is sent, never several copies stamped with the same
+            // moment.  The accumulator is clamped so a stall cannot bank a
+            // burst that keeps firing later.
+            if (sendAccumulator >= interval)
+            {
+                sendAccumulator = Mathf.Min(sendAccumulator - interval, interval);
+
+                // Only build the recipient list when a send is actually due,
+                // and reuse the buffer: this ran every frame and allocated.
+                sendTargets.Clear();
+                if (IsClient) sendTargets.Add(manualPeer);
+                else foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+                {
+                    Peer p = kv.Value;
+                    if (p.assignedSlot > 0 && p.lastRx < PeerTimeout) sendTargets.Add(kv.Key);
+                }
+                if (sendTargets.Count == 0) return;
+
+                Vector3 pos = Vector3.zero;
+                byte type;
+                byte flags = 0;
+                byte clipIdx = 0;
+                byte frameIdx = 0;
+                byte ident = 0;
+                byte sprX = 128; // encoded sprite localPos.x (x*8+128)
+                if (TryGetLocalPlayerPosition(out pos))
+                {
+                    type = MsgPlayerState;
+                    try
+                    {
+                        PlayerController pc = GameManager.Instance.PrimaryPlayer;
+                        ident = (byte)pc.characterIdentity;
+                        tk2dBaseSprite ps = pc.sprite;
+                        if (ps != null && ps.FlipX) flags |= FlagFlipX;
+                        // R8.4: the shooter is the only authority on whether its own game is
+                        // drawing its body (teleport, spawn, any native hide) and on its stealth
+                        // state.  Both are read here, at the sample, never inferred by the receiver.
+                        if (ps != null && ps.renderer != null && !ps.renderer.enabled)
+                        {
+                            flags |= FlagBodyHidden;
+                            // 用户 2026-09-23 现场"角色/队友一直闪烁"的**归因**：实测修前
+                            // `hiddenBy[shooter]`≈1079/~2000（约一半时间），即以包速率翻转 ⇒ 不是
+                            // "偶发传送隐藏"而是**高频闪烁**。这里把"藏起来时本端是否处于无敌帧"
+                            // 分开计数（有界计数器）：无敌帧闪烁是原生对**本端玩家**的表现，
+                            // 逐包镜像到队友身上就是相位错开的两份闪烁 = 更难看。
+                            bodyHiddenSamples++;
+                            if (pc.healthHaver != null && !pc.healthHaver.IsVulnerable) bodyHiddenInvulnSamples++;
+                        }
+                        if (pc.IsStealthed) flags |= FlagStealthed;
+                        // R8.6: an alternate costume is a different animation library (and often a
+                        // different atlas), so the receiver cannot infer it from the character id.
+                        if (pc.IsUsingAlternateCostume) flags |= FlagAltCostume;
+                        tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
+                        if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
+                        {
+                            int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
+                            if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
+                        }
+                        frameIdx = (byte)Mathf.Clamp(pa != null ? pa.CurrentFrame : 0, 0, 255);
+                        if (ps != null)
+                        {
+                            // the game compensates the asymmetric sprite anchor on
+                            // turn-around by shifting sprite localPos.x (e.g. +1.375)
+                            sprX = (byte)(int)Mathf.Round(Mathf.Clamp(ps.transform.localPosition.x, -15f, 15f) * 8f + 128f);
+                        }
+                    }
+                    catch { }
+                    lastLocalPos = pos;
+                    lastLocalValid = true;
+                }
+                else
+                {
+                    type = MsgHeartbeat; // lobby/foyer keeps sessions warm
+                    lastLocalValid = false;
+                }
+                byte[] pkt;
+                bool enveloped = false;
+                if (type == MsgPlayerState)
+                {
+                    // F3: the sequence only moves forward for this process; it
+                    // is never reset by a floor change so an in-flight packet
+                    // from the previous floor cannot outrank the current one.
+                    playerStateSendSeq++;
+                    playerStateSourceTick = (uint)(Time.unscaledTime * 1000f);
+                    ushort poseFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
+                    lastPosePayloadHash = PayloadHash(pos.x, pos.y, pos.z, flags, clipIdx, frameIdx, sprX);
+                    byte[] inner = BuildPlayerStatePacket(mySlot, pos, flags, clipIdx, frameIdx, sprX,
+                        poseFloor, playerStateSendSeq, playerStateSourceTick);
+                    // R8.2: the weapon footer is written from the live local gun state at this
+                    // same sample, so the receiver never infers a gun from the body pose.
+                    WriteWeaponFooter(inner);
+                    WriteRoomFootprint(inner);
+                    // R2: a pose no longer travels bare - it carries the wire
+                    // session and the sender's origin binding, so a datagram from
+                    // a replaced connection can be refused by identity.
+                    pkt = WrapPosePacket(inner, poseFloor);
+                    enveloped = true;
+                }
+                else
+                {
+                    // V-1②：心跳不走共用缓冲——它的尾部是**每连接**的累计发送数，
+                    // 所以每条连接各有一份复用缓冲（见 `SendHeartbeatTo`）；其余控制包仍共用 24 字节的 pkt。
+                    if (type == MsgHeartbeat) pkt = null;
+                    else
+                    {
+                        pkt = BuildPacket(type, mySlot, pos, flags, clipIdx,
+                            (ushort)(IsClient ? myFloor : hostFloorCounter));
+                        pkt[20] = frameIdx;
+                        pkt[21] = sprX;
+                    }
+                }
+                if (type == MsgHeartbeat)
+                {
+                    ushort heartbeatFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
+                    // 用户需求（2026-09-22）：Host 权威 Ping 表**每个 5s 窗口对每个对端各发一次**。
+                    // 原实现把窗口判断写在 SendHeartbeatTo 里 ⇒ 只有当帧第一个对端拿得到表，
+                    // 其余对端要等下一个窗口（实测 C 只收到 s2、s1/s3 恒为 `--`）。这里改成
+                    // **按窗口**判定：窗口翻转时填一次表，本帧所有对端共用；帧末清标志。
+                    if (!IsClient && Time.unscaledTime >= nextPingReportAt)
+                    {
+                        nextPingReportAt = Time.unscaledTime + PingReportInterval;
+                        BuildPingTable();
+                        pingTableBroadcastDue = true;
+                    }
+                    for (int i = 0; i < sendTargets.Count; i++)
+                        SendHeartbeatTo(sendTargets[i], mySlot, pos, flags, clipIdx, frameIdx, sprX,
+                            heartbeatFloor);
+                    pingTableBroadcastDue = false;
+                }
+                else
+                {
+                    for (int i = 0; i < sendTargets.Count; i++) SendTo(pkt, sendTargets[i]);
+                }
+                if (enveloped) envelopedPosePacketsOut++;
+
+                // announce our character whenever it changes (ghost rebuild hook)
+                if (type == MsgPlayerState && (ident != lastSentIdentity || identityAnnounceTimer >= 1f))
+                {
+                    identityAnnounceTimer = 0f;
+                    bool changed = ident != lastSentIdentity;
+                    lastSentIdentity = ident;
+                    byte[] idPkt = BuildIdentityPacket(mySlot, ident, participantId);
+                    for (int i = 0; i < sendTargets.Count; i++) SendTo(idPkt, sendTargets[i]);
+                    if (changed) LogBoth("Announced identity " + ident);
+                }
+            }
+        }
+
+        // V-1②：心跳按**每条连接**组包。它不能像别的类型那样在所有目标间共用一份缓冲，
+        // 因为尾部要写的是"这一条连接上我发了多少"；每条连接各持一块 28 字节复用缓冲
+        // （随连接记录一次性建立，稳态零分配）。对端还没登记连接记录时用一份类级兜底缓冲，
+        // 此时自报值只能是 0（没有记录就没有计数）。
+        private byte[] heartbeatFallbackPacket;
+        private void SendHeartbeatTo(PeerHandle to, byte slot, Vector3 pos, byte flags, byte anim,
+            byte frameIdx, byte sprX, ushort floor)
+        {
+            Peer peer;
+            peers.TryGetValue(to, out peer);
+            byte[] pkt = peer != null ? peer.heartbeatPacket : heartbeatFallbackPacket;
+            if (pkt == null)
+            {
+                pkt = new byte[PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize + HeartbeatPingTableSize];
+                if (peer != null) peer.heartbeatPacket = pkt;
+                else heartbeatFallbackPacket = pkt;
+            }
+            uint stamp = NowStampMs();
+            // 回显"我最近一次收到的它的时刻"：对端收到后就能算出**它那一侧**的 RTT；本端自己的 RTT
+            // 由它回显的 [32..35] 给出（见 NoteHeartbeatPing）。
+            uint echo = peer != null ? peer.lastPeerStamp : 0u;
+            if (peer != null) peer.lastSentStamp = stamp;
+            // Host 权威：只有主机填表，且**每个 5s 窗口只发一次**（复用心跳，不新增高频通信）。
+            byte tableFlags = pingTableBroadcastDue ? PingTableFlag : (byte)0;
+            FillHeartbeatPacket(pkt, slot, pos, flags, anim, frameIdx, sprX, floor,
+                peer != null ? peer.datagramsSentTo : 0u, stamp, echo, tableFlags, heartbeatPingTable);
+            SendTo(pkt, to);
+        }
+
+        // 收到一条带 ping 尾的心跳：记下对端时刻（供回显），并用回显值算 RTT。
+        // 只用本端时钟相减；超过 `RttStaleMs` 的回显（隔了几轮才回来的旧值）直接丢弃，
+        // 否则会把一次卡顿读成一个巨大的延迟尖峰。RTT 做指数平滑，右上角显示的是平滑值。
+        private const float RttStaleMs = 5000f;
+        private const float RttSmoothing = 0.3f;
+
+        private void NoteHeartbeatPing(Peer peer, uint stamp, uint echo, uint now)
+        {
+            if (peer == null) return;
+            if (stamp != 0u) peer.lastPeerStamp = stamp;
+            if (echo == 0u || peer.lastSentStamp == 0u || echo != peer.lastSentStamp)
+            {
+                peer.rttEchoMisses++;
+                return;
+            }
+            float sample = now >= echo ? (float)(now - echo) : -1f;
+            if (sample < 0f || sample > RttStaleMs) return;
+            peer.rttMs = peer.rttMs < 0f ? sample : peer.rttMs + (sample - peer.rttMs) * RttSmoothing;
+        }
+
+        // 收到**新的**对端时刻就立刻回一条心跳：否则回显要等对端下一个心跳周期（~0.25s）才回来，
+        // 右上角那个数字会把"心跳周期"也算成延迟（实测本机回环都能读到 36~239ms）。
+        // 限速 150ms 一次，且只对**新时刻**回 —— 否则两边会互相触发成无限 ping-pong。
+        private const float PromptReplyInterval = 0.15f;
+
+        private void PromptHeartbeatReply(PeerHandle to, Peer peer)
+        {
+            if (peer == null) return;
+            float now = Time.unscaledTime;
+            if (now < peer.nextPromptReplyAt) return;
+            peer.nextPromptReplyAt = now + PromptReplyInterval;
+            // The receiver ignores heartbeat coordinates without invalidating or
+            // refreshing the last admitted pose, so this zero pose is not applied.
+            SendHeartbeatTo(to, mySlot, Vector3.zero, 0, 0, 0, 0,
+                (ushort)(IsClient ? myFloor : hostFloorCounter));
+        }
+
+        // 主机侧填表：槽位 0 = 主机自己（没有"到主机"的链路 ⇒ 未知），其余 = 该客户端 ↔ 主机的平滑 RTT。
+        // 已断开的连接不写值 ⇒ 接收端读到 0xFFFF 就会显示 `--`。
+        private void BuildPingTable()
+        {
+            heartbeatPingTable[0] = PingUnknown;
+            for (int index = 1; index < 4; index++) heartbeatPingTable[index] = PingUnknown;
+            foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
+            {
+                Peer connection = entry.Value;
+                if (connection == null || connection.assignedSlot <= 0 || connection.assignedSlot > 3) continue;
+                if (connection.rttMs < 0f) continue;
+                heartbeatPingTable[connection.assignedSlot] =
+                    (ushort)Mathf.Clamp(Mathf.RoundToInt(connection.rttMs), 0, 60000);
+            }
+        }
+
+        // 诊断（有界：跟 HUD-PING 同一行）：心跳回显链的现场 —— 每个连接一行
+        // `slot:rtt/sent/peer/echoMiss`，用来定位"为什么主机侧测不到 RTT"。
+        internal string PingChainProbe()
+        {
+            string text = "chain[";
+            foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
+            {
+                Peer connection = entry.Value;
+                if (connection == null) continue;
+                text += connection.assignedSlot + ":" + Mathf.RoundToInt(connection.rttMs)
+                    + "/" + connection.lastSentStamp + "/" + connection.lastPeerStamp
+                    + "/" + connection.rttEchoMisses + " ";
+            }
+            return text + "]";
+        }
+
+        // 主机侧的显示源：该槽位连接上**本地测到**的平滑 RTT（没有连接/还没测到 ⇒ -1 ⇒ `--`）。
+        internal float LocalPingMs(int slot)
+        {
+            if (slot <= 0 || slot > 3) return -1f;
+            foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
+            {
+                Peer connection = entry.Value;
+                if (connection == null || connection.assignedSlot != slot) continue;
+                return connection.rttMs;
+            }
+            return -1f;
+        }
+
+        // 客户端侧读表：主机广播的权威值。超时（`PingReportStaleSeconds`）即视为未知 ⇒ `--`。
+        internal float ReportedPingMs(int slot)
+        {
+            if (slot < 0 || slot > 3) return -1f;
+            if (reportedPingMs[slot] < 0f) return -1f;
+            if (Time.unscaledTime - reportedPingAt[slot] > PingReportStaleSeconds) return -1f;
+            return reportedPingMs[slot];
+        }
+
+        private void NotePingReport(byte[] data, int offset)
+        {
+            if (data == null || data.Length < offset + HeartbeatPingTableSize) return;
+            if ((data[offset] & PingTableFlag) == 0) return;
+            float now = Time.unscaledTime;
+            for (int index = 0; index < 4; index++)
+            {
+                ushort value = BitConverter.ToUInt16(data, offset + 1 + index * 2);
+                if (value == PingUnknown) { reportedPingMs[index] = -1f; reportedPingAt[index] = now; continue; }
+                reportedPingMs[index] = value;
+                reportedPingAt[index] = now;
+            }
+        }
+
+        // 右上角显示用：所有**已测到**连接里最差的一条（主机看到的是最慢的客户端；客户端通常只有到主机一条）。
+        // 一条都没测到时返回 -1（HUD 显示 `--`）。
+        internal float WorstLatencyMs()
+        {
+            float worst = -1f;
+            foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
+            {
+                Peer peer = entry.Value;
+                if (peer == null || peer.rttMs < 0f) continue;
+                if (peer.rttMs > worst) worst = peer.rttMs;
+            }
+            return worst;
+        }
+
+        // 离会的**本地**清理（不碰 UI、不碰 Steam runtime、不碰原生流程）：暂停菜单退出、
+        // 主机下发 leave（`HandleRemoteLeave`）、以及规格 B 的原生"保存并退出"三条路**共用这一份**——
+        // 清理序列只有一处，不会再漂。调用者各自负责：落盘、通知对端、Steam teardown、linkError 文案、UI 去向。
+        private void ResetLocalSessionState()
+        {
+            CloseCrestConversation(crestConversation);
+            TickNpcResponses(true);
+            TickNpcConversationLocks(true);
+            ResetNpcContributions();
+            ResetNpcGunActions();
+            ResetCoopSession();
+            ResetCombatSession();
+            ResetRoomCapacityState();
+            ClearEnemies();
+            ResetFloorDescriptors();
+            ClearPeerState();
+            ClearManualPeer();
+            hosting = false;
+            sessionStarted = false;
+            sessionEpoch = 0;
+            hostFloorCounter = myFloor = 0;
+            pendingStartSeen = false;
+            followLoadTimer = startLoadTimer = -1f;
+            link = listenFailed ? LinkState.Idle : LinkState.Listening;
+            // 规格 B：离开后本端不再属于任何会话 ⇒ 解除"原生保存退出"的停发表决（新会话可以正常收发）。
+            localSessionLeftNatively = false;
+            nativeSessionExitTeardownPending = false;
+        }
+
+        // 规格 B（用户裁定 2026-09-20）：联机中途"保存并退出"= 离开会话。
+        // 原生把这次装载标成 `IsReturningToBreach`（`GameManager.LoadCharacterSelect` 置位；
+        // 入口含层末电梯房的保存按钮 `DelayedLoadCharacterSelect`、暂停菜单的原生退出、Crest 门等）
+        // 就是那条路 ⇒ 本端从此不属于这一局：给对端发一条 `MsgLeaveSession`（客户端 → 主机；
+        // 主机 → 每个已分配槽位），并置 `localSessionLeftNatively` ⇒ **停止一切发送**（姿态与心跳）。
+        // 为什么"停心跳"才是关键：保存退出的客户端会停在选人界面，而它的心跳仍按 10Hz 发 ⇒
+        // 主机**永远**不判超时（`PeerTimeout` 8s）⇒ 依赖"全员在场"的电梯出口闸门**永久阻塞**。
+        // 停发之后即使那条 leave 包丢了，最迟 8s 主机也会走同一条清理路径（`TickPeerMaintenance`
+        // 的超时分支）——这也正是主机侧收 `MsgLeaveSession` 要复用的那一条路径。
+        // `IsReturningToFoyerWithPlayer`（`ReturnToFoyer`：本局结束回大厅）**不是**离开，按裁定不动
+        // （否则"本局结束即被踢出会话"，还会污染 `P5-29` 的重连判定）。
+        //
+        // 第 24 轮（用户裁定 Q1–Q6）：上面这套"发 leave + 停发"只是**离开的一半**，另一半在主机的
+        // `HandlePeerLeaveRequest`：显式离开必须把该玩家从**名单/座位**移除并清掉按槽位的权威读数
+        // （`ReleaseDepartedSeat`，见 `EtgMultiplayerSession.cs`），否则
+        //   ① 本局此后每次换层的检查点都会因"上一名参与者离线"永久失败、
+        //   ② 座位永远不被释放、③ 同一玩家回来时被判成"断线恢复"而不是"新加入"。
+        // 停发本身也收口到了 `SendTo`（唯一发送出口）：`TickSend` 的闸门只管姿态/心跳那一路，
+        // Hello/检查点/名字/血量各自的 tick 都会绕过它，会让主机认为离开者还活着并把它重新挂回名册。
+        // 因此本方法的顺序是：**先发 leave（3 连发）→ 再置 `localSessionLeftNatively` → 再延迟清理**。
+        internal void TickNativeSessionExit()
+        {
+            if (localSessionLeftNatively) return;
+            if (!GameManager.HasInstance || !GameManager.IsReturningToBreach) return;
+            if (!sessionStarted && !hosting && !HasManualPeer) return;   // 本来就没在会话里
+            nativeSessionExitTeardownPending = true;
+            byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
+            if (IsClient)
+            {
+                // Q7/M4（第 24 轮）：3 连发抵一次丢包；**停发投票在发完之后才置位**，
+                // 因为 `SendTo` 现在是全部上行的唯一收口，先置位会把这条 leave 自己挡掉。
+                int sent = 0;
+                if (HasManualPeer)
+                    for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++)
+                    {
+                        SendTo(leave, manualPeer);
+                        sent++;
+                    }
+                localSessionLeftNatively = true;
+                LogBoth("Native save-and-exit (IsReturningToBreach): told the host we left (sends="
+                    + sent + "); sends stop here.");
+                return;
+            }
+            int told = 0;
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+                if (kv.Value.assignedSlot > 0 && kv.Value.handle.IsValid)
+                {
+                    for (int send = 0; send < NativeLeaveSendCount; send++) SendTo(leave, kv.Key);
+                    told++;
+                }
+            LogBoth("Native save-and-exit (IsReturningToBreach): session ended, MsgLeaveSession to "
+                + told + " peer(s) x" + NativeLeaveSendCount + "; sends stop here.");
+            // 第 24 轮（Q7/M4/M1）：停发投票置位放在两个分支的发送之后——`SendTo` 现在是全部上行的
+            // 唯一收口（下方 `SendTo` 的首个闸门），先置位会把这条 leave 自己挡掉。这是本次唯一的
+            // 行为顺序变化；`TickSend` 的早退闸门（原 `:4741`）保持原样。客户端分支在上面的 `return`
+            // 之前已经置位，这里只补主机分支。
+            localSessionLeftNatively = true;
+        }
+
+        // 规格 B 的**延迟**清理：上面的检测跑在原生装载过程中间，那一刻拆 mod 自己的状态
+        // （敌人/尸体/楼层描述符/checkpoint 屏障）会与原生流程打架，所以只置待办标志，
+        // 等"不在加载中"的时候再执行一次（同样的守卫写法见 `Update` 的菜单分支）。
+        private void TickNativeSessionExitTeardown()
+        {
+            if (!nativeSessionExitTeardownPending) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && (gm.IsLoadingLevel || Dungeonator.Dungeon.IsGenerating)) return;
+            nativeSessionExitTeardownPending = false;
+            LogBoth("Native save-and-exit: releasing multiplayer session state.");
+            DumpFrameSeries();
+            ReleaseRecoveryProtection();
+            SteamSessionTeardown("native-save-exit");
+            ResetLocalSessionState();
+            linkError = "";
+        }
+
+        // R06（细则 §7.2）：返回点表 …… 见下面 `TrySendTo` 的注释。
+        // §9.6（P3）：`void SendTo` → `SendResult SendTo`：结果必须在每个调用点**可得**（调用方可以忽略，
+        // 但需要背压的路径不再被迫绕过包装去直调 `TrySendTo`）。统计**只有一份**，全在 `TrySendTo` 里；
+        // wrapper 不再计 attempts，避免一处发送被记两次。
+        private SendResult SendTo(byte[] pkt, PeerHandle to)
+        {
+            return TrySendTo(pkt, to);
+        }
+
+        // R06（细则 §7.2）：返回点表
+        //   原生"离开"闸门        → NotConnected（保留 nativeLeaveSendsBlocked）
+        //   包为空/短于最小信封    → InvalidPacket（**不再**继续访问 pkt[4]）
+        //   没有 transport/无效 peer → NotConnected（保留 sendErrors/packetsOutDroppedNoTransport）
+        //   Sent/BufferConsumed   → 记账后原样返回
+        //   WouldBlock/NotConnected/InvalidPacket/Dropped → 各自分账后原样返回
+        //   其它                  → 原错误统计后原样返回
+        private SendResult TrySendTo(byte[] pkt, PeerHandle to)
+        {
+            // 规格 B②（第 24 轮，M1 的正确收口）：本端已按原生"保存并退出"离开本局 ⇒ 一切上行立即静默。
+            // 原先只有 `TickSend` 一处闸门，而它是**姿态/心跳**那一路的 tick；Hello（`TickParticipantHello`
+            // 每 0.5s）、检查点分片、名字、血量、救援、收入等各有自己的 tick，全都绕过它 ⇒ 离开端的
+            // Hello 会刷新主机的 `lastRx`（8s 超时兜底失效），而且主机的 `HandleParticipantHello` 会把
+            // 刚被摘掉的连接**重新挂回名册**（离开被自己撤销）。所有上行最终都经这里，闸门放在收口处，
+            // "停发"就不再取决于逐 tick 的守卫。leave 本身在置位**之前**发出（见 `TickNativeSessionExit`）。
+            if (localSessionLeftNatively)
+            {
+                nativeLeaveSendsBlocked++;
+                return SendResult.NotConnected;
+            }
+            sendAttempts++;
+            Peer recoveryPeer;
+            if (peers.TryGetValue(to, out recoveryPeer) && recoveryPeer != null
+                && recoveryPeer.transportRecoveryPending)
+            {
+                sendNotConnected++;
+                return SendResult.NotConnected;
+            }
+            // R06：内层信封至少要有一个 opcode 字节（下面记账与 NotePeerTrace 都读 pkt[4]）；
+            // 以前长度不足的包会一路走到 adapter 才被判无效，这里直接拒绝并留下可见计数。
+            if (pkt == null || pkt.Length < 5)
+            {
+                sendInvalidPackets++;
+                if (sendInvalidPackets == 1 || sendInvalidPackets % 500 == 0)
+                    LogBoth("SEND REJECTED type=<none> len=" + (pkt == null ? 0 : pkt.Length)
+                        + " result=" + SendResult.InvalidPacket + " rejected=" + sendInvalidPackets);
+                return SendResult.InvalidPacket;
+            }
+            // R12（计划 15.2 第 2 条）：发送走 adapter。socket 类型在 gameplay 代码里彻底消失
+            // （`UdpClient`/`SocketError` 只留在 `EtgMultiplayerUdpTransport.cs` 与这里的 bind 结果解析），
+            // 端口/拓扑不变，只是拥有者换了。
+            // R13.3：目标已经是 transport-neutral 句柄——UDP 与 Steam 共用这一条发送路径。
+            if (activeTransport == null || !to.IsValid)
+            {
+                sendErrors++;
+                packetsOutDroppedNoTransport++;
+                return SendResult.NotConnected;
+            }
+            // 计划 §9.3（P3）：发送策略**只**来自统一策略表，不再由通道反推可靠性。没有行 = 我们不认识
+            // 这个 opcode：在发送边界显式拒绝并计数，不猜通道、不静默降级（表里没有的东西不该上线路）。
+            // 通道与投递一起决定 SDK lane 与 send flags，所以"表里没有"必须在**一次**查表里判掉。
+            TransportOpcodePolicy sendRow;
+            if (!EtgMultiplayerTransportPolicy.TryGet(InnerTypeOf(pkt), out sendRow))
+            {
+                sendUnknownOpcodes++;
+                if (sendUnknownOpcodes == 1 || sendUnknownOpcodes % 500 == 0)
+                    LogBoth("SEND REJECTED type=0x" + pkt[4].ToString("X2") + " len=" + pkt.Length
+                        + " result=" + SendResult.InvalidPacket + " unknownOpcodes=" + sendUnknownOpcodes);
+                return SendResult.InvalidPacket;
+            }
+            TransportSendPolicy policy = default(TransportSendPolicy);
+            policy.Channel = sendRow.Channel;
+            policy.Delivery = sendRow.Delivery;
+            // P3 §8.4/§10.2：慢端不能拖住别的 peer，也不能让 Bulk 把不可丢的东西挤掉。目标连接正被
+            // SDK 回压（`LimitExceeded`/`WouldBlock`）时，**新的** Bulk 就地返回 `WouldBlock`：调用方
+            // （检查点游标、基线 outbox、mesh 队列）各自按既有纪律稍后重试、不推进游标，而
+            // Control/State/Event 照常走 —— 只暂停往慢端继续加 bulk，不停链、不丢包。
+            // 这条路径**不**计入"本地丢弃"（没有包被丢掉），只计数，并让调用方看见 WouldBlock。
+            if (policy.Channel == ChannelId.Bulk)
+            {
+                SteamSocketsTransport congestionProbe = activeTransport as SteamSocketsTransport;
+                bool pausedBySdk = congestionProbe != null && congestionProbe.IsPeerCongested(to);
+                // Local admission is enforced by the producer's bounded staging window.
+                // Blocking its drain here would keep the local ledger permanently full.
+                if (pausedBySdk)
+                {
+                    sendBulkPaused++;
+                    if (sendBulkPaused == 1 || sendBulkPaused % 500 == 0)
+                        LogBoth("BULK PAUSED by peer congestion: type=0x" + pkt[4].ToString("X2")
+                            + " len=" + pkt.Length + " paused=" + sendBulkPaused + " peer=" + to.id
+                            + " sdk=1");
+                    return SendResult.WouldBlock;
+                }
+            }
+            SendResult result = activeTransport.TrySend(to, policy, pkt, 0, pkt.Length);
+            if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+            {
+                packetsOut++;
+                // V-1②：**这一条连接上**累计成功发送的数据报数（心跳尾部报的就是它，
+                // 所以这是唯一一处"每连接"的发送计数；`packetsOut` 仍是全局读数）。
+                // 第 16 轮：同一步里记下时刻与类型，`Connection expired` 时才能回答"我们还在发吗"。
+                Peer sentPeer;
+                if (peers.TryGetValue(to, out sentPeer) && sentPeer != null)
+                {
+                    sentPeer.lastTxAt = Time.unscaledTime;
+                    NotePeerTrace(sentPeer, pkt[4], (byte)ChannelIdOf(pkt), true);
+                    if (sentPeer.datagramsSentTo != uint.MaxValue)
+                        sentPeer.datagramsSentTo++;
+                }
+                ProfileSend(pkt.Length);
+                return result;
+            }
+            // R14（计划 5.2）：这几种结果**不是**"发送失败"——
+            //   `NotConnected`：这个对端现在没有可用连接（重试要看上层什么时候把连接建起来）；
+            //   `WouldBlock`：SDK 暂时收不下（调用方稍后重试；adapter 不替我们排队）；
+            //   `Dropped`：按设计丢掉（过期/不可靠数据，不是故障）；
+            //   `InvalidPacket`：包或策略本身不合法（缺陷，要能一眼看见）。
+            // 混进 `sendErrors` 就分不出"连不上"和"socket 出错"，所以各自分账。
+            if (result == SendResult.NotConnected || result == SendResult.WouldBlock
+                || result == SendResult.InvalidPacket || result == SendResult.Dropped)
+            {
+                if (result == SendResult.NotConnected) sendNotConnected++;
+                else if (result == SendResult.WouldBlock) sendWouldBlock++;
+                else if (result == SendResult.InvalidPacket) sendInvalidPackets++;
+                else sendDropped++;
+                if (result == SendResult.InvalidPacket
+                    && (sendInvalidPackets == 1 || sendInvalidPackets % 500 == 0))
+                    LogBoth("SEND REJECTED type=0x" + pkt[4].ToString("X2") + " len=" + pkt.Length
+                        + " result=" + result + " rejected=" + sendInvalidPackets);
+                return result;
+            }
+            sendErrors++;
+            if (sendErrors == 1 || sendErrors % 500 == 0)
+                LogBoth("SEND FAILED type=0x" + pkt[4].ToString("X2") + " len=" + pkt.Length
+                    + " result=" + result + " errors=" + sendErrors);
+            return result;
+        }
+
+        // R14（计划 5.2）：发送策略 = 通道 + 投递语义，adapter 各自翻译。
+        // **这一步不新增语义**：`Delivery` 仍由通道的可靠档决定（与旧 `SendP2PPacket` 的 sendType 一一对应），
+        // 按 opcode 精化的映射表是 P3 的工作（计划 §opcode → delivery 表）。Sockets adapter 会把它翻成
+        // `k_nSteamNetworkingSend_*`；managed 侧**不猜** SDK 常量（计划 4.2）。
+        private TransportSendPolicy TransportPolicyFor(byte[] pkt)
+        {
+            TransportSendPolicy policy = default(TransportSendPolicy);
+            policy.Channel = ChannelIdOf(pkt);
+            policy.Delivery = SteamTransportPolicy.ReliabilityFor(policy.Channel) == SteamReliability.Reliable
+                ? DeliveryKind.Reliable
+                : DeliveryKind.UnreliableNoDelay;
+            return policy;
+        }
+
+        // R12（计划 15.2 第 6 条）：channel 只是把既有 R2/R6 的规则**映射**过去，
+        // adapter 不新建一套 ACK 或 ledger。分类按"这条消息本来就是什么优先级"来：
+        // 控制/恢复走 Control（不可丢），快照与姿态走 State（可丢、按最新），
+        // 事件类（命中/拾取/结算确认）走 Event，批量传输（基线分片）走 Bulk。
+        //
+        // P1.3（计划 §9.3）：规则本体搬到 `EtgMultiplayerTransportPolicy.LiveChannelFor`，这里只留
+        // "拆信封 + 取内层 opcode"这一层薄包装。
+        // P3（§9.3）：线上通道改为**先查策略表**（`TryGet`），未入表的包才落回迁移前的分类 ——
+        // `ChannelIdOf` 只喂诊断（`NotePeerTrace` 的类型/channel 标签与 `NotePeerDatagramDecoded` 的计数），
+        // 发送决策不在这里：`TrySendTo` 对"表里没有"的行是**拒绝**，不会拿兜底通道发出去。
+        private ChannelId ChannelIdOf(byte[] pkt)
+        {
+            // 长度不足的包连内层 opcode 都取不到，按既有行为归 Control（不是新规则）。
+            if (pkt == null || pkt.Length < 5) return ChannelId.Control;
+            byte opcode = InnerTypeOf(pkt);
+            TransportOpcodePolicy row;
+            if (EtgMultiplayerTransportPolicy.TryGet(opcode, out row)) return row.Channel;
+            return EtgMultiplayerTransportPolicy.LiveChannelFor(opcode);
+        }
+
+        // 计划 6.6：主机 Listening 不等于每个 peer 都 Connected。发送前必须查明目标连接状态，
+        // 否则会把包写进一个还没握完手（或已经断开）的连接里。通用后端（UDP）没有 per-peer
+        // 连接状态，按可发处理；Steam 后端读 ISteamPeerTransport。
+        private bool PeerSendable(PeerHandle peer)
+        {
+            Peer record;
+            if (peers.TryGetValue(peer, out record) && record != null
+                && record.transportRecoveryPending) return false;
+            ISteamPeerTransport steamPeer = activeTransport as ISteamPeerTransport;
+            if (steamPeer == null) return true;
+            return steamPeer.IsPeerConnected(peer);
+        }
+
+        // P3 §8.4：本地丢掉的**不可丢**数据报（`IsLossTolerant` 为假）SDK 不会补发，所以每一次
+        // 都在 `untoleratedDrops` 里可见，并按连接累计；到阈值就**终止/重同步**，不静默继续：
+        //   主机侧：复用超时清理那条路（先按大厅窗口保留席位，等它按既有重连/恢复回来），
+        //           而不是调用显式离开的 `HandlePeerLeaveRequest`（那会释放本该保留的席位）。
+        //   客户端侧：把会话标为需要恢复（Suspended），由既有退避重连重新握手并重开基线。
+        // 这里不切 UDP/Legacy（§7.3e），也不在 `Bulk` 暂停时调用（暂停不是丢弃）。
+        private void NoteUntoleratedDrop(Peer peer, byte opcode, string where)
+        {
+            untoleratedDrops++;
+            if (peer == null || peer.transportRecoveryPending) return;
+            if (peer.untoleratedDrops != uint.MaxValue) peer.untoleratedDrops++;
+            long dropped = peer.untoleratedDrops;
+            if (dropped == 1 || dropped % 16 == 0)
+                LogBoth("Local drop of a reliable datagram: where=" + where + " type=0x"
+                    + opcode.ToString("X2") + " peer=" + peer.handle.id + " dropped=" + dropped
+                    + " total=" + untoleratedDrops);
+            if (dropped < UntoleratedDropLimit) return;
+            peer.untoleratedDrops = 0;
+            untoleratedDropEscalations++;
+            LogBoth("Local reliable drops exceeded the limit: where=" + where + " peer="
+                + peer.handle.id + " limit=" + UntoleratedDropLimit
+                + " escalations=" + untoleratedDropEscalations);
+            peer.transportRecoveryPending = true;
+            pendingTransportRecovery[peer.handle] = peer;
+        }
+
+        // Called only between top-level ticks, never while a broadcaster enumerates peers.
+        private void ProcessTransportRecovery()
+        {
+            if (pendingTransportRecovery.Count == 0) return;
+            List<KeyValuePair<PeerHandle, Peer>> pending =
+                new List<KeyValuePair<PeerHandle, Peer>>(pendingTransportRecovery);
+            pendingTransportRecovery.Clear();
+            for (int i = 0; i < pending.Count; i++)
+            {
+                PeerHandle handle = pending[i].Key;
+                Peer old = pending[i].Value;
+                Peer current;
+                if (!peers.TryGetValue(handle, out current) || !ReferenceEquals(current, old)
+                    || !old.handle.Equals(handle)) continue;
+                peers.Remove(handle);
+                DropDeferredPacketsFrom(handle);
+                if (activeTransport != null) activeTransport.Close(handle, DisconnectReason.ProtocolError);
+                if (IsClient)
+                {
+                    DiscardConnectionWork(old);
+                    if (steamLobby != null) steamLobby.NoteSessionFailure("reliable-overflow");
+                    sinceLastRx = PeerTimeout;
+                    link = LinkState.Connecting;
+                    linkError = "";
+                }
+                else if (!TryHoldLobbySeat(handle, old))
+                    DropConnection(handle, old, "reliable-overflow");
+            }
+        }
+
+        private void BroadcastPacket(byte[] pkt)
+        {
+            if (!TransportReady) return;
+            if (IsClient)
+            {
+                if (HasManualPeer && PeerSendable(manualPeer)) SendTo(pkt, manualPeer);
+                return;
+            }
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+            {
+                if (kv.Value.assignedSlot > 0 && kv.Value.lastRx < PeerTimeout && PeerSendable(kv.Key))
+                {
+                    broadcastPeerSends++;
+                    SendTo(pkt, kv.Key);
+                    continue;
+                }
+                broadcastPeerSkips++;
+                // P3 §8.4：这条连接在会话里还算"活着"（有座位、没超时），却是**发送闸门**判它不可发
+                // ⇒ 这一批里给它的不可丢包就地没了。超时/未入座的对端走各自的清退路径（不在这里重复
+                // 计数），所以只对"仍然活着却发不出去"的那种跳过做不可丢语义的计数与升级。
+                if (kv.Value.assignedSlot > 0 && kv.Value.lastRx < PeerTimeout && pkt != null
+                    && pkt.Length >= 8)
+                {
+                    byte skipType = InnerTypeOf(pkt);
+                    if (!EtgMultiplayerTransportPolicy.IsLossTolerant(skipType))
+                        NoteUntoleratedDrop(kv.Value, skipType, "broadcast-gate");
+                }
+                if (!broadcastSkipLogged && pkt[4] == MsgEnemySnap)
+                {
+                    broadcastSkipLogged = true;
+                    LogBoth("BROADCAST SKIPPED 0x10 slot=" + kv.Value.assignedSlot
+                        + " lastRx=" + kv.Value.lastRx.ToString("0.0") + "s peers=" + peers.Count);
+                }
+            }
+        }
+
+        // host-only: every descent derives this floor's seed and syncs clients.
+        // Called by the Harmony prefix on GameManager.LoadNextLevel.
+        internal void OnBeforeLoadNextLevel()
+        {
+            if (!hosting || !sessionStarted) return;
+            FloorDescriptor destination = DescribeNativeDestination(null, true);
+            if (destination != null) BeginHostFloor(destination);
+        }
+
+        internal void OnSessionStartPressed()
+        {
+            RequestLobbyStart();
+        }
+
+        private static byte[] BuildPacket(byte type, byte slot, Vector3 pos, byte identity = 0, byte anim = 0, ushort floor = 0)
+        {
+            byte[] pkt = new byte[PacketSize];
+            WritePacketHeader(pkt, type, slot, pos, identity, anim, floor);
+            return pkt;
+        }
+
+        // The 24-byte control/pose header, written into a caller-owned buffer so a
+        // message that grows a tail (protocol 48's spawn position, V-1②'s heartbeat
+        // count) can allocate its own wire size instead of copying a second buffer.
+        private static void WritePacketHeader(byte[] pkt, byte type, byte slot, Vector3 pos,
+            byte identity, byte anim, ushort floor)
+        {
+            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            pkt[4] = type;
+            pkt[5] = slot;
+            pkt[6] = identity;   // flags on PLAYER_STATE (bit0 = FlipX)
+            pkt[7] = anim;       // anim clip index on PLAYER_STATE
+            Array.Copy(BitConverter.GetBytes(pos.x), 0, pkt, 8, 4);
+            Array.Copy(BitConverter.GetBytes(pos.y), 0, pkt, 12, 4);
+            Array.Copy(BitConverter.GetBytes(pos.z), 0, pkt, 16, 4);
+            pkt[20] = 0;         // anim frame index (PLAYER_STATE sets it after)
+            Array.Copy(BitConverter.GetBytes(floor), 0, pkt, 22, 2);
+        }
+
+        // V-1②（`Revision` 不动，同版追加）：心跳尾部 [24..27] 是本端**这一条连接上累计成功发送**
+        // 的数据报数（u32 小端）——对端拿它减掉自己解出的数量，就是线上丢掉的。
+        // 为什么只有心跳能加尾：`MsgPlayerState` 的长度是**精确**判据（`data.Length ==
+        // PlayerStatePacketSize`，加长会被整包拒掉，位置同步全灭），`MsgIdentity` 的尾部已被
+        // origin binding 用掉（`EtgMultiplayerIdentity.cs:205-207`）。心跳的判据是
+        // `data.Length >= PacketSize`，旧端只读 [0..23]、从不看尾部，所以加尾对旧端既可见又不破
+        // （同 `MsgIdentity` 的尾字段先例）。
+        private static void FillHeartbeatPacket(byte[] pkt, byte slot, Vector3 pos, byte flags, byte anim,
+            byte frameIdx, byte sprX, ushort floor, uint datagramsSent, uint stampMs, uint echoStamp,
+            byte pingTableFlags, ushort[] pingTable)
+        {
+            WritePacketHeader(pkt, MsgHeartbeat, slot, pos, flags, anim, floor);
+            pkt[20] = frameIdx;
+            pkt[21] = sprX;
+            Array.Copy(BitConverter.GetBytes(datagramsSent), 0, pkt, PacketSize, 4);
+            // 延迟测量的两个尾字段：本端发送时刻 + 回显的对端时刻（见 Peer.lastPeerStamp 注释）。
+            Array.Copy(BitConverter.GetBytes(stampMs), 0, pkt, PacketSize + HeartbeatDatagramCountSize, 4);
+            Array.Copy(BitConverter.GetBytes(echoStamp), 0,
+                pkt, PacketSize + HeartbeatDatagramCountSize + 4, 4);
+            // Host 权威 Ping 表（低频）：标志为 0 时读侧一个字节都不碰。
+            int tableOffset = PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize;
+            pkt[tableOffset] = pingTableFlags;
+            for (int index = 0; index < 4; index++)
+                Array.Copy(BitConverter.GetBytes(pingTable[index]), 0, pkt, tableOffset + 1 + index * 2, 2);
+        }
+
+        // 本端时钟（ms）。只用**本端**时钟做 RTT 相减，因此不依赖两端对时；回绕在 ~49 天后，忽略。
+        // Host 权威 Ping 表：主机每 5s 填一次并广播；客户端只读（不自己算别人的延迟）。
+        private readonly ushort[] heartbeatPingTable = new ushort[4] { PingUnknown, PingUnknown, PingUnknown, PingUnknown };
+        private float nextPingReportAt;
+        private bool pingTableBroadcastDue;
+        private readonly float[] reportedPingMs = new float[4] { -1f, -1f, -1f, -1f };
+        private readonly float[] reportedPingAt = new float[4];
+
+        private static uint NowStampMs()
+        {
+            return (uint)(Time.unscaledTime * 1000f);
+        }
+
+        // V-1②：尾部只在"够长"时才读。旧格式（24 字节）的心跳照样收下，但**不碰**已记录的值——
+        // 这正是"不升版加宽"的读侧纪律：`false` 时读侧一个字节都不动。
+        // **短包兼容路径有计数**：每一次"缺计数尾"的心跳都记一笔（`heartbeatCountAbsent`）。没有这个
+        // 读数时，"对端是旧端（永远不报数）"与"这条连接零丢包"在日志上长得一模一样，`lost=0` 会被读成
+        // 后者的假阳性。只增不减的计数器（有界，周期 `[diag]` 行读 `hbNoCount=`）。
+        private long heartbeatCountAbsent;
+        private bool HasHeartbeatDatagramCount(byte[] data)
+        {
+            if (data != null && data.Length >= PacketSize + HeartbeatDatagramCountSize) return true;
+            heartbeatCountAbsent++;
+            return false;
+        }
+
+        // 用户需求（2026-09-21）：ping 尾（[28..35]）只在"够长"时才读 —— 与计数尾同一条纪律，
+        // 旧端/旧格式心跳照收，读侧一个字节都不动。
+        private static bool HasHeartbeatPing(byte[] data)
+        {
+            return data != null && data.Length >= PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize;
+        }
+
+        // V-1②：学对端自报的累计发送数。取**最大值**（乱序/重复的心跳不许让它倒退，与姿态序号同一
+        // 纪律）。基线是**两个计数器的快照**，不是"把解码数清零"——差值按偏移量算：
+        //   lost = (自报 − 自报基线) − (解出 − 解出基线)，钳 0
+        // 这样"对端重启后自报值从 20 重来、而本端已解出 25"只会读成 0，绝不出现负数；基线一换
+        // （对端重启 = origin binding 变，或换局 = sessionEpoch 变）就重新取快照。
+        private void NotePeerDatagramsSent(Peer peer, uint sent, uint epoch)
+        {
+            if (!peer.hasDatagramBaseline || peer.datagramBaselineEpoch != epoch
+                || peer.datagramBaselineBinding != peer.originBinding)
+            {
+                peer.hasDatagramBaseline = true;
+                peer.datagramBaselineEpoch = epoch;
+                peer.datagramBaselineBinding = peer.originBinding;
+                peer.peerDatagramsSent = sent;
+                peer.datagramSentBase = sent;
+                peer.datagramDecodedBase = peer.peerDatagramsDecoded;
+                return;
+            }
+            if (sent > peer.peerDatagramsSent) peer.peerDatagramsSent = sent;
+        }
+
+        // V-1②：本端为这条连接解出的数据报数（`HandlePacket` 通过完整性闸门的每一条）。
+        // 第 16 轮（会话丢失定性）：同一步里记下类型/通道/时刻——"它最后发来的是什么、什么时候"
+        // 从此永远可查，而不是只能看到一个倒计时读数。
+        private static void NotePeerDatagramDecoded(Peer peer, byte type, byte channel)
+        {
+            if (peer.peerDatagramsDecoded != uint.MaxValue) peer.peerDatagramsDecoded++;
+            NotePeerTrace(peer, type, channel, false);
+        }
+
+        // V-1②：诊断读数 = 自报增量 − 解出增量，钳 0。
+        private static uint DatagramLossOf(Peer peer)
+        {
+            uint sent = peer.peerDatagramsSent > peer.datagramSentBase
+                ? peer.peerDatagramsSent - peer.datagramSentBase : 0u;
+            uint decoded = peer.peerDatagramsDecoded > peer.datagramDecodedBase
+                ? peer.peerDatagramsDecoded - peer.datagramDecodedBase : 0u;
+            return sent > decoded ? sent - decoded : 0u;
+        }
+
+        // V-1②：`slot:lost` 逐连接列（`0:` = 还没有槽位的对端，客户端到主机那一条就是它）。
+        // 自带一块复用缓冲：调用点在 `TickLog` 的同一个 `sb` 链上，绝不能借用那一块。
+        private readonly StringBuilder datagramLossText = new StringBuilder(48);
+        private string DescribeDatagramLoss()
+        {
+            if (peers.Count == 0) return "-";
+            datagramLossText.Length = 0;
+            bool first = true;
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+            {
+                if (!kv.Value.hasDatagramBaseline) continue;
+                if (!first) datagramLossText.Append('/');
+                first = false;
+                datagramLossText.Append(kv.Value.assignedSlot).Append(':').Append(DatagramLossOf(kv.Value));
+            }
+            return first ? "-" : datagramLossText.ToString();
+        }
+
+        // F3: PLAYER_STATE carries a monotonic per-connection sequence in
+        // [24..27].  The receiver rejects an older or equal sequence before it
+        // touches position, animation or history, so a delayed or duplicated
+        // datagram can never roll a player back (protocol 17).
+        // R2/protocol 18: [28..31] carries the sender's own millisecond tick, so
+        // the render timeline follows the real sampling interval instead of the
+        // local arrival frame or a fixed 50ms assumption.
+        private static byte[] BuildPlayerStatePacket(byte slot, Vector3 pos, byte flags, byte clipIdx,
+            byte frameIdx, byte sprX, ushort floor, uint seq, uint sourceTick)
+        {
+            // The buffer is the wire size itself: a hand-typed length here is how the pose packet
+            // and its validator drift apart, and the failure lands in the send path as an
+            // IndexOutOfRange from the footer writer instead of as a packet.
+            byte[] pkt = new byte[PlayerStatePacketSize];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            pkt[4] = MsgPlayerState;
+            pkt[5] = slot;
+            pkt[6] = flags;
+            pkt[7] = clipIdx;
+            Array.Copy(BitConverter.GetBytes(pos.x), 0, pkt, 8, 4);
+            Array.Copy(BitConverter.GetBytes(pos.y), 0, pkt, 12, 4);
+            Array.Copy(BitConverter.GetBytes(pos.z), 0, pkt, 16, 4);
+            pkt[20] = frameIdx;
+            pkt[21] = sprX;
+            Array.Copy(BitConverter.GetBytes(floor), 0, pkt, 22, 2);
+            Array.Copy(BitConverter.GetBytes(seq), 0, pkt, 24, 4);
+            Array.Copy(BitConverter.GetBytes(sourceTick), 0, pkt, 28, 4);
+            return pkt;
+        }
+
+        private bool TryGetLocalPlayerPosition(out Vector3 pos)
+        {
+            pos = Vector3.zero;
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm == null || gm.IsLoadingLevel) return false;
+                if (IsClient && (pendingStartSeen || followLoadTimer >= 0f)) return false;
+                PlayerController pc = gm.PrimaryPlayer;
+                if (pc == null || pc.gameObject == null) return false;
+                pos = pc.transform.position;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // ---------- UI ----------
+
+        private void OnGUI()
+        {
+            DrawSystemClock();
+            DrawTeamVitals();
+            DrawDropInfoPanel();   // 左侧掉落物信息卡（用户需求 2026-09-20 第②项）；实现见 src/EtgMultiplayerDropInfoPanel.cs
+            DrawExitGateHint();
+            DrawFoyerGateHint();
+            DrawBossAssemblyHint();
+            DrawPickupSharingHint();
+            DrawCoopLife();
+            DrawRescueHints();
+            DrawNotices();
+            DrawSteamNotice();
+            DrawLobbyLoadNotice();
+            DrawLayoutNotice();
+            DrawSettlement();
+            DrawRecoveryNotice();
+            DrawHostCheckpointNotice();
+            DrawKeyConflictNotice();
+            if (!panelOpen) return;
+            Rect win = new Rect(12, 12, Mathf.Min(420f, Screen.width - 24f), Mathf.Min(500f, Screen.height - 24f));
+            GUI.Window(WindowId, win, DrawPanel, PluginName + " v" + PluginVersion +
+                       (tag.Length > 0 ? " [" + tag + "]" : ""));
+        }
+
+        // Applies a key rebinding and persists it.  Split out of the OnGUI
+        // handler so tests can drive it without synthetic input.
+        private void CommitRebindKey(int target, KeyCode pressed)
+        {
+            if (pressed == KeyCode.None || pressed == KeyCode.Escape) return;
+            if (target == 0) cfgToggleKey.Value = pressed;
+            else if (target == 1) cfgShareKey.Value = pressed;
+            else if (target == 2) cfgInviteKey.Value = pressed;
+            else if (target == 3) cfgPickupCycleKey.Value = pressed;
+            else return;
+            try { Config.Save(); }
+            catch (Exception e) { LogBoth("保存按键设置失败: " + e.Message); }
+            LogBoth("按键已更新: " + MultiplayerKeyLabels[target] + " = " + pressed);
+            RefreshKeyConflicts();
+            ShowKeyConflict(target);
+        }
+
+        private void DrawPanel(int id)
+        {
+            GUILayout.BeginVertical();
+            networkPanelScroll = GUILayout.BeginScrollView(networkPanelScroll,
+                GUILayout.Height(Mathf.Max(120f, Mathf.Min(458f, Screen.height - 66f))));
+            if (DebugModeEnabled)
+            {
+                bool godMode = GUILayout.Toggle(DebugGodModeSelected, "\u89d2\u8272\u65e0\u654c");
+                if (godMode != DebugGodModeSelected) SetDebugGodMode(godMode);
+            }
+
+            // ---- session header ----
+            bool isClient = HasManualPeer;
+            string role = isClient ? "客户端" : "主机";
+            string stateText;
+            switch (link)
+            {
+                case LinkState.Listening:
+                    stateText = hosting ? "会话已开启,等待玩家" : "监听 0.0.0.0:" + boundPort; break;
+                case LinkState.Connecting: stateText = "等待主机开启..."; break;
+                case LinkState.Connected: stateText = "会话进行中"; break;
+                default: stateText = listenFailed ? "端口不可用" : "空闲"; break;
+            }
+            int playerCount = (IsClient ? remotePlayers.Count : CountAssigned()) + 1;
+            GUILayout.Label("角色: " + role + "   槽位: " + mySlot + "   人数: " + playerCount + "/4");
+            GUILayout.Label("状态: " + stateText);
+            // R13.2：房间/邀请的状态与入口也要在面板里看得见——房主进了前厅之后，
+            // 原生菜单已经不在屏幕上了，面板是他确认"房间里现在有谁"的地方。
+            if (SteamHasLobby)
+            {
+                GUILayout.Label("Steam 房间: " + SteamRoomSummary());
+                string roster = SteamRosterText();
+                if (!string.IsNullOrEmpty(roster)) GUILayout.Label(roster);
+                if (GUILayout.Button("邀请 Steam 好友 (" + cfgInviteKey.Value + ")", GUILayout.Height(26)))
+                {
+                    SteamInviteFromGame();
+                }
+            }
+            if (!string.IsNullOrEmpty(linkError)) GUILayout.Label("错误: " + linkError);
+            if ((hosting || IsClient) && !sessionStarted && LocalFoyerReady())
+            {
+                bool ownReady = (lobbyReady & (1 << (IsClient ? mySlot : 0))) != 0;
+                GUI.enabled = !lobbyReadyPending && lobbyEpoch != 0
+                    && (ownReady || LobbyCharactersKnown())
+                    && (!IsClient || mySlot > 0);
+                if (GUILayout.Button(lobbyReadyPending ? "准备确认中..." : ownReady ? "取消准备" : "准备",
+                    GUILayout.Height(26)))
+                    SetOwnLobbyReady(!ownReady);
+                GUI.enabled = true;
+            }
+
+            // ---- host controls ----
+            if (!isClient)
+            {
+                GUILayout.Space(4);
+                if (!hosting)
+                {
+                    GUI.backgroundColor = new Color(0.6f, 1f, 0.6f);
+                    if (GUILayout.Button("开启主机 (等待玩家加入)", GUILayout.Height(30)))
+                    {
+                        hosting = true;
+                        LogBoth("Host session OPENED.");
+                    }
+                    GUI.backgroundColor = Color.white;
+                }
+                else
+                {
+                    GUI.backgroundColor = new Color(1f, 0.75f, 0.55f);
+                    if (GUILayout.Button("停止主机 (踢出所有玩家)", GUILayout.Height(30)))
+                    {
+                        hosting = false;
+                        sessionStarted = false;
+                        ClearPeerState();
+                        ClearEnemies();
+                        LogBoth("Host session STOPPED, peer table cleared.");
+                    }
+                    GUI.backgroundColor = Color.white;
+
+                    GUILayout.Space(4);
+                    if (!sessionStarted)
+                    {
+                        GUI.backgroundColor = new Color(0.55f, 0.85f, 1f);
+                        GUI.enabled = lobbyStage != 0 || FoyerLobbyRules.CanStart(hosting && !IsClient,
+                            sessionStarted, LocalFoyerReady()
+                                && LobbyAdmissionsClear() && LobbyCharactersKnown()
+                                && (lobbyFoyerMask & lobbyMembers) == lobbyMembers && !lobbyReturning,
+                            lobbyStage, lobbyMembers, lobbyReady);
+                        if (GUILayout.Button(lobbyStage != 0 ? "取消出发" : "全员准备后出发", GUILayout.Height(30)))
+                        {
+                            if (lobbyStage != 0) CancelLobbyStart(); else OnSessionStartPressed();
+                        }
+                        GUI.enabled = true;
+                        GUI.backgroundColor = Color.white;
+                        GUILayout.Label("房主与队员均须在前厅准备；出发由房主统一裁决。");
+                    }
+                    else
+                    {
+                        GUILayout.Label("当前楼层: " + (HasManualPeer ? myFloor : hostFloorCounter));
+                    }
+                }
+            }
+
+            // ---- player info list ----
+            GUILayout.Space(6);
+            GUILayout.Label("== 玩家信息 ==");
+            Vector3 lp;
+            string localDesc = TryGetLocalPlayerPosition(out lp)
+                ? "游戏中 (" + lp.x.ToString("F1") + ", " + lp.y.ToString("F1") + ")"
+                : "大厅/主菜单";
+            GUILayout.Label("slot" + mySlot + "  本机 (" + role + ")  " + localDesc);
+
+            if (remotePlayers.Count == 0)
+            {
+                GUILayout.Label(isClient ? "(尚未收到主机数据)" : "(尚无玩家 ping 本机)");
+            }
+            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+            {
+                Peer p = kv.Value;
+                string posText = p.hasPos ? "(" + p.lastPos.x.ToString("F1") + ", " + p.lastPos.y.ToString("F1") + ")" : "大厅";
+                string slotText = "slot" + kv.Key;
+                string fresh = p.lastRx < 3f ? "" : " [丢线" + p.lastRx.ToString("F0") + "s]";
+                GUILayout.Label(slotText + "  " + (IsClient ? "经主机" : p.handle.ToString()) + "  " + posText + fresh);
+            }
+
+            // ---- client connect controls ----
+            if (isClient || true)
+            {
+                GUILayout.Space(6);
+                GUILayout.Label("对方 IP 或 IP:端口 (公网或局域网):");
+                ipField = GUILayout.TextField(ipField, 64);
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("连接") && !listenFailed)
+                {
+                    BeginClientConnection(ipField);
+                }
+                if (GUILayout.Button("清空会话"))
+                {
+                    ClearPeerState();
+                    ClearEnemies();
+                    mySlot = 0;
+                    LogBoth("Peer table cleared.");
+                }
+                if (GUILayout.Button("自测回环") && !listenFailed)
+                {
+                    byte[] probe = BuildPlayerStatePacket(9, new Vector3(111f, 222f, 333f), 0, 0, 0, 128, 0, 1,
+                        (uint)(Time.unscaledTime * 1000f));
+                    // 自测回环是 UDP 专属诊断：它需要 socket 自己的 endpoint，Steam 会话里没有这种地址。
+                    if (udpTransport != null)
+                        SendTo(WrapPosePacket(probe, 1),
+                            udpTransport.HandleFor(new IPEndPoint(IPAddress.Loopback, boundPort)));
+                }
+                GUILayout.EndHorizontal();
+            }
+
+            GUILayout.Space(4);
+            GUILayout.Label("主机需放行 UDP " + boundPort + "(玩家无需公网)。按 " +
+                            cfgToggleKey.Value + " 开关面板。");
+            GUILayout.EndScrollView();
+            GUILayout.EndVertical();
+            GUI.DragWindow();
+        }
+
+        // Accepts "IP" (default port) or "IP:port"; IPv6 literals keep their
+        // colons when the tail is not a valid port.
+        private static bool ParseConnectTarget(string text, int defaultPort, out IPEndPoint target)
+        {
+            target = null;
+            if (string.IsNullOrEmpty(text)) return false;
+            string value = text.Trim();
+            if (value.Length == 0) return false;
+            int port = defaultPort;
+            int colon = value.LastIndexOf(':');
+            if (colon > 0)
+            {
+                string host = value.Substring(0, colon);
+                string tail = value.Substring(colon + 1);
+                int parsed;
+                if (tail.Length > 0 && tail.Length <= 5 && int.TryParse(tail, out parsed)
+                    && parsed > 0 && parsed <= 65535)
+                {
+                    IPAddress probe;
+                    if (IPAddress.TryParse(host, out probe)) { value = host; port = parsed; }
+                }
+            }
+            IPAddress address;
+            if (!IPAddress.TryParse(value, out address)) return false;
+            if (port <= 0 || port > 65535) return false;
+            target = new IPEndPoint(address, port);
+            return true;
+        }
+
+        private void TickLog(float dt)
+        {
+            logAccumulator -= dt;
+            if (logAccumulator > 0f) return;
+            logAccumulator = cfgLogInterval.Value;
+
+            GameManager gm = null;
+            try { gm = GameManager.Instance; } catch { }
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append("[diag] tag=" + (tag.Length > 0 ? tag : "-"));
+            sb.Append(", link=" + link);
+            sb.Append(", listen=" + boundPort);
+            sb.Append(", hosting=" + hosting);
+            sb.Append(", mySlot=" + mySlot);
+            sb.Append(", peers=" + peers.Count);
+            sb.Append(", remotes=" + remotePlayers.Count + ", ghosts=" + ghosts.Count);
+            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+            {
+                Peer p = kv.Value;
+                sb.Append(" [s").Append(kv.Key).Append(" char=").Append(p.charIdentity);
+                if (p.hasPos) sb.Append(" ").Append(p.lastPos.ToString("F1"));
+                sb.Append(" seq=").Append(p.poseGate.Watermark.HasPoseSeq
+                    ? p.poseGate.Watermark.PoseSeq.ToString() : "-");
+                if (p.originBinding != 0u) sb.Append(" ob=").Append(p.originBinding);
+                PlayerVitals vitals;
+                if (playerVitals.TryGetValue(kv.Key, out vitals))
+                    sb.Append(" off=").Append(vitals.hitboxOffset.ToString("F2"));
+                sb.Append("]");
+            }
+            sb.Append(", staleSeq=" + stalePlayerStateRejects);
+            // 现场闪烁归因：`bodyHidden` = 我上报过多少条"身体被藏"的包，`invuln` = 其中处于无敌帧的条数。
+            sb.Append(", bodyHidden=" + bodyHiddenSamples + "/invuln:" + bodyHiddenInvulnSamples);
+            // P3-2 诊断：回收请求 / 无描述符销毁 / 移除到达 三个计数，定位 D 端幽灵的最后一环。
+            { int recent = 0, total = 0; long maxPoses = 0; float now = Time.unscaledTime;
+                foreach (KeyValuePair<int, EnemyState> pe in enemyStates)
+                { if (pe.Value == null) continue; total++; if (now - pe.Value.lastPoseAt < 1f) recent++;
+                  if (pe.Value.poses > maxPoses) maxPoses = pe.Value.poses; }
+                sb.Append(", p32=stale:" + staleReplicaRequests + "/discard:" + enemyReplicasDiscarded
+                + "/rmArr:" + enemyRemoveArrivals + "/rmSend:" + enemyRemovalResendsSent
+                + "/fb:" + replicaDiscardFallbacks + "/rep:" + total + "/recent:" + recent + "/maxPoses:" + maxPoses
+                + "/hostPruned:" + hostDeadReplicaPruned); }
+            sb.Append(", " + DescribeBossRx());
+            sb.Append(", r2=envRej:" + envelopeRejects + "/sess:" + envelopeSessionRejects
+                + "/floor:" + envelopeFloorRejects + "/orig:" + envelopeOriginRejects
+                + "/wire:" + wireSessionRejects + " barePose:" + barePoseRejects
+                // 按家族细分：goop 操作包在会话/楼层门里被丢了几个（`goop=431/431` 这类"自报已应用"
+                // 的读数看不出这一层，而丢掉的 id 一旦被主机 journal 修剪就再也回不来了）。
+                + "/goRs:" + envSessionGoopOpRejects + "/goRf:" + envFloorGoopOpRejects
+                + " dupSample:" + duplicatePlayerSamples + " poseOrig:" + poseOriginRejects
+                + " poseSess:" + poseSessionRejects + " nsReset:" + poseNamespaceResets
+                + " envPoseIn:" + envelopedPosePacketsIn + "/out:" + envelopedPosePacketsOut);
+            sb.Append(", r3=" + DescribeIncomeState());
+            sb.Append(", hh=recv" + hostHitRequestsReceived + ":none" + hostHitNoSuchEnemy
+                + ":floor" + hostHitWrongFloor + ":gone" + hostHitActorGone + ":dead" + hostHitEnemyDead
+                + ":noCol" + hostHitNoCollider + ":unk" + hostHitUnexplained
+                + ":nosess" + pendingEnemyHitsDroppedNoSession);
+            if (hostHitUnexplained > 0) sb.Append(" hhLast[").Append(hostHitUnexplainedLast).Append("]");
+            // P6-2/P3-1: the death-descriptor counters had no periodic output, so the actual
+            // loss rate was invisible (diag only carried dsum=unbound).  They are published
+            // here so "the animation played wrong because the descriptor was lost" can be
+            // told apart from "the descriptor arrived and was applied".
+            sb.Append(" dedx=sent").Append(deathDescriptorsSent)
+                // E7 诊断（只读）：`sent` 只在 `BroadcastWorldPacket` 之后无条件累加，
+                // 因此它**不能**证明包真的出去了；`ns` 是 `WrapWorldPacket` 因会话闸门返回 null 的次数，
+                // `res` 是冗余重播实际发出的次数（F.17 读到 4）。
+                .Append(":ns").Append(worldPacketsDroppedNoSession)
+                .Append(":res").Append(deathDescriptorResendsSent)
+                .Append(":rdef").Append(deathDescriptorResendDeferred)
+                // E7：被会话/纪元门按类型丢掉的死亡描述符数（永久计数，清会话不清零）。
+                .Append(":edr").Append(envDeathEpochRejectsEver)
+                .Append(":app").Append(deathDescriptorsApplied)
+                .Append(":miss").Append(deathDescriptorMisses)
+                .Append(":lgc").Append(deathLegacyPlays)
+                .Append(":dir").Append(deathDirectionalPlays)
+                .Append(":ang").Append(deathAnglePlays)
+                // 第 27 轮续⑭：**无描述符**（死亡包丢了）时按尸体自身朝向解析成功的次数 ——
+                // 这些以前一律落进 `lgc`（固定 22.5° 的 legacy 顺序），修好之后应当出现在这里。
+                .Append(":fbk").Append(deathFacingPlays)
+                .Append(":fbp").Append(deathLastFallbackPath)
+                // P3-1 验收的"三类完整度逐类断言"（方向 / 冻结 / 碎裂）：前两类已有 `dir`/`ang`，
+                // 冻结/碎裂/快速碎裂原先只有内部计数、周期 diag 读不到 ⇒ 补进这一行（只读、不改变行为）。
+                .Append(":frz").Append(deathVariantFreezePlays)
+                .Append(":sht").Append(deathVariantShatterPlays)
+                .Append(":qsh").Append(deathVariantQuickShatterPlays)
+                .Append(":pend").Append(pendingDeathDescriptors.Count)
+                // These three only ever grew before this: "the descriptor arrived late and was
+                // written off against its own tombstone" and "it never arrived" were one number
+                // in a run.  `:grace` is opened/resolved/expired.
+                .Append(":tomb").Append(deathDescriptorsTombstoned)
+                .Append(":ddrop").Append(deathDescriptorsDropped)
+                .Append(":grace").Append(corpseGraceOpened).Append("/").Append(corpseGraceResolved)
+                .Append("/").Append(corpseGraceExpired)
+                .Append(":disc").Append(enemyReplicasDiscarded)
+                .Append(":res").Append(deathDescriptorResendsSent)
+                // W-1：死亡可靠流（消费/挂起/去重/拒收/补发/越过 + ACK 三计数），定长无界风险。
+                .Append(' ').Append(DescribeDeathStream());
+            sb.Append(" glyph[").Append(nativeTextGlyphProbe).Append("]")
+                .Append(" ctext[").Append(cardTextProbe).Append("]")
+                .Append(", card=").Append(cardRefreshDiag)
+                .Append(", wipe=").Append(coopWipeReleases).Append("[").Append(coopDeathVerdict).Append("]")
+                .Append(", dsum=").Append(deathSummaryReport).Append(" open=").Append(deathSummaryOpenReport)
+                .Append(" seen=").Append(deathSummaryPagesSeenMax).Append("/").Append(deathSummaryPagesSeen).Append(" sw=").Append(deathSummarySwitches)
+                .Append(" rb=").Append(deathSummaryRebuilds).Append(" slots=").Append(deathSummarySlots);
+            sb.Append(" rs=pkt").Append(runStatsPacketsReceived).Append(":after")
+                .Append(runStatsPacketsAfterFinal).Append(":hwp").Append(hwpStatsEntered)
+                .Append(":disp").Append(runStatsDispatchReached);
+            sb.Append(" app=try").Append(statsApplyAttempts).Append(":stale").Append(statsApplyStale)
+                .Append(":ok").Append(statsIdentitiesApplied).Append(" last[").Append(statsApplyLast).Append("]");
+            sb.Append(" st=bc").Append(statsBroadcasts).Append(":chg").Append(statsChangedRecordsLast)
+                .Append("/").Append(statsChangedRecordsMax).Append(":sent").Append(statsRecordsSent);
+            sb.Append(" post=calls").Append(damagePostfixCalls).Append(":nost").Append(damagePostfixNoState)
+                .Append(":zero").Append(damagePostfixZeroApplied).Append(" last[").Append(damagePostfixLastSeen).Append("]");
+            sb.Append(" attr[").Append(hostAttributionLast).Append(" tot=")
+                .Append(hostAttributionTotal.ToString("0.##",
+                    System.Globalization.CultureInfo.InvariantCulture)).Append("]");
+            sb.Append(", r3c=" + DescribeIncomeCounters());
+            sb.Append(", g=" + DescribeGoopCounters());
+            sb.Append(", cells=" + DescribeGoopCellDigest());
+            sb.Append(", " + DescribeEnemyStatus());
+            sb.Append(", pkc=" + DescribePickupCounters());
+            sb.Append(", env=" + DescribeEnvironmentIndex());
+            sb.Append(", " + DescribeReplicaPresentation());
+            sb.Append(", " + DescribeRemoteGuns());
+            sb.Append(", " + DescribePresentation());
+            sb.Append(", " + DescribeThrowPath());
+            sb.Append(", costume=swaps" + costumeSwaps + ":miss" + costumeMissing);
+            sb.Append(", snap=tx" + snapChunksSent + ":rx" + snapRxCount + ":inv" + snapInvalidCount
+                + ":unf" + snapUndefinedFlagCount + ":read" + snapReadFromSocket);
+            // Sizes of the long-lived containers, so a 20-minute soak's managed growth can be
+            // attributed to a map (or ruled out) instead of guessed at.  These are sizes, not
+            // cumulative counters - a bounded session shows flat numbers here.
+            sb.Append(", maps=es" + enemyStates.Count + ":pp" + pendingEnemyPoses.Count
+                + ":ps" + pendingEnemySpawns.Count + ":rp" + remoteProjectiles.Count
+                + ":pk" + netPickupsById.Count + ":ts" + teammateShots.Count
+                + ":ms" + missingEnemyIds.Count);
+            sb.Append(", shots=tx" + playerShotFramesSent + "/" + playerShotEndsSent
+                + ":rx" + playerShotSnapshotsReceived + ":obj" + teammateShotsCreated
+                + ":end" + teammateShotsEnded + ":cs" + remoteCasingsSpawned
+                // P3-2: why a local projectile did not enter 0x77 (seen-but-not-ready /
+                // template-unresolved) and how many tiled sprites are now captured.
+                + ":nrdy" + playerShotNotReady + ":unr" + playerShotUnresolved
+                + ":tiled" + playerShotTiledCaptured
+                // The silently-dropped half: `nospr` is a *player* projectile whose body is not
+                // a tk2d sprite at all (no representation in this frame format), `own`/`beam`
+                // are the two deliberate skips, `rxpf`/`rxsv` are descriptions that arrived but
+                // resolve to no prefab / to a prefab with no sprite on the receiving side.
+                + ":nospr" + playerShotNoSprite + ":own" + playerShotForeignOwner
+                + ":beam" + playerShotBeamSkipped + ":rxpf" + playerShotNoPrefab
+                + ":rxsv" + playerShotNoVisual
+                // Frames replayed after a shot ended but before its ending was announced: the
+                // recovery a one-snapshot shot (a charged projectile that dies on contact) needs.
+                + ":rply" + playerShotReplayFramesSent
+                // 第 16 轮：收端三处"能整条丢掉"的闸（此前无计数器 ⇒ "帧没到"与"到了被闸掉"分不开）。
+                // 判据（runId 20260921-053137-276 的 `no-replica`/bee 分诊）：任一值在涨 ⇒ 按该闸修；
+                // `rx` 在涨而三者恒 0 ⇒ 帧根本没到 ⇒ 走发送/路由。
+                + ":frj" + shotFrameRejected + ":latch" + shotEndedLatchDrops + ":cap" + shotCapacityDrops
+                // 第 20 轮：重放队列 16 条上限造成的静默失去重放（对齐射定性）。
+                + ":rcap" + shotReplayCapDrops
+                // 第 22 轮：收端**剩下的三个静默闸**（头部/乱序/描述变更）——`frj/latch/cap` 全 0 也不再
+                // 等于"帧到了"：三者任一在涨就说明帧到了却被闸掉（`:hdr` 还带主机中继的二阶效应）。
+                + ":hdr" + shotHeaderRejected + ":seq" + shotStaleSequenceDrops + ":desc" + shotDescriptionDrops);
+            // P4-1/P4-2 (D17/D36): the effective global enemy-bullet-speed multiplier and the
+            // inputs that decide it.  D17 requires ×1.3 (NOT the ×1.3^4 = ×2.856 the stat
+            // product would give if four players carried the modifier in one process) and D36
+            // requires the coop 0.9 compensation to be absent.  Reading the game's own
+            // effective value (Projectile.EnemyBulletSpeedMultiplier) is what makes this
+            // checkable in a live run instead of inferred from the source.
+            sb.Append(", ebs=").Append(Projectile.EnemyBulletSpeedMultiplier.ToString("0.###"))
+                .Append(":turbo").Append(GameManager.IsTurboMode ? 1 : 0)
+                .Append(":type").Append(gm != null ? (int)gm.CurrentGameType : -1)
+                .Append(":stat").Append(PlayerStats.GetTotalEnemyProjectileSpeedMultiplier().ToString("0.###"))
+                .Append(":coop").Append(gm != null && gm.CurrentGameType == GameManager.GameType.COOP_2_PLAYER
+                    ? gm.COOP_ENEMY_PROJECTILE_SPEED_MULTIPLIER.ToString("0.###") : "1")
+                .Append(":health").Append(gm != null && gm.CurrentGameType == GameManager.GameType.COOP_2_PLAYER
+                    ? gm.COOP_ENEMY_HEALTH_MULTIPLIER.ToString("0.###") : "1")
+                // `sec` proves the stat product has a single factor in this topology: the mod
+                // never leaves a real SecondaryPlayer behind, so GetTotalEnemyProjectileSpeed
+                // Multiplier() cannot become a product of four players' modifiers.
+                // `p1` is this machine's own player's modifier - the one the vanilla
+                // UpdateTurboModeStats writes when Turbo is on.
+                .Append(":sec").Append(gm != null && gm.SecondaryPlayer != null ? 1 : 0)
+                .Append(":p1").Append(gm != null && gm.PrimaryPlayer != null
+                    ? gm.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.EnemyProjectileSpeedMultiplier)
+                        .ToString("0.###") : "-");
+            // P5-1：每槽位的 Curse 与四人均值（`D34` 的 Mimic 输入；`*` = 该槽位当前不在场，
+            // 不计入均值）。放在周期 diag 里，才能从一次实跑里读出"各端 Curse 是否真的分开"。
+            sb.Append(", curse=").Append(DescribeCurseAuthority());
+            sb.Append(", mimic=").Append(DescribeMimicAuthority());
+            // P5-10：Magnificence 的两个分量、降级计数与同步计数（四人共享一个计数器的读数）。
+            sb.Append(", mag=").Append(DescribeMagnificence());
+            // P5-26：Jammed 的掷点/命中/强制/重放读数（四人 Curse 均值只算一次的缓存命中也在里面）。
+            sb.Append(", jam=").Append(DescribeJammed());
+            // P5-5：LotJ 的 present/探针/计数（探针把清单那条 A 级争点的实测答案带出来）。
+            sb.Append(", lotj=").Append(DescribeLordOfTheJammed());
+            // 清单条目：`DescribeShrines()` 此前**零调用点**（四端读不到神龛计数）；`DescribeHeartStorage()`
+            // 只在事件点打印过（`EtgMultiplayerHeartStorage.cs:321/448/481`），周期行同样读不到。
+            // 两者都是定长计数器（`shrine[...]` + 定长 `shrineLedger` / `heart[...]` + 定长槽位表），
+            // 进周期 `[diag]` 行不会产生变长输出。
+            sb.Append(", ").Append(DescribeShrines());
+            sb.Append(", ").Append(DescribeHeartStorage());
+            // P5-19①：地图点选传送的八个只读计数（`maptp=executed/granted/rejected/timeouts/
+            // visitedRefused/staleVerdicts/requestsSent/retries`）—— 定长计数器，与上面两条同理
+            // 进周期行（四端实跑要能从日志读到"已访问拒绝"与"事务放行"的次数）。
+            sb.Append(", ").Append(DescribeMapTeleport());
+            // P4-7（D21）：散弹队友加成的施加次数与补弹枪数（一次权威广播 = 每名非获胜者各 +1）。
+            sb.Append(", spread=").Append(spreadAmmoTeammateApplies).Append('/')
+                .Append(spreadAmmoGunsRefilled);
+            // P5-4：本机观测到的属性重算次数 / 其中提前触发上报的次数（离散事件 -> 立即上报）。
+            sb.Append(", recalc=").Append(statRecalcObserved).Append('/').Append(statRecalcPushes);
+            // P6-1：副本动画器查找次数（改前≈每帧×副本数）与 `Reinitialize()` 次数（改前同上）。
+            sb.Append(", replicas=anim").Append(replicaAnimatorLookups).Append(":reinit").Append(replicaReinitializes)
+                .Append(":resync").Append(replicaBodyResyncs).Append(":fauOff").Append(replicaForceUpdateCleared);
+            sb.Append(", send=try" + sendAttempts + ":err" + sendErrors
+                + ":notConn" + sendNotConnected + ":wouldBlk" + sendWouldBlock
+                + ":badPkt" + sendInvalidPackets + ":drop" + sendDropped
+                + ":unknown" + sendUnknownOpcodes + ":bcast" + broadcastPeerSends + "/skip" + broadcastPeerSkips
+                // P3 §8.4：`untolDrop` = 本地丢掉的**不可丢**数据报（SDK 不补发），`untolEsc` = 由此
+                // 触发的断开/重同步次数，`bulkPaused` = 因目标连接背压而暂停的新 Bulk 数（不是丢弃）。
+                + ":untolDrop" + untoleratedDrops + "/esc" + untoleratedDropEscalations
+                + ":bulkPaused" + sendBulkPaused
+                // P4 §10.5：`ckptPass` = 检查点整趟交出去的次数，`ckptPassSup` = 被"SDK 会自己重传"
+                // 规则抑制掉的重复整趟数（不是丢弃：数据仍在同一传输实体里）。
+                + ":ckptPass" + checkpointSenderPasses + "/sup" + checkpointSenderPassSuppressed);
+            // 第 24 轮（规格 B②，纯读数，一行可 grep）：`seat`=主机侧已释放的座位数（显式离开），
+            // `blk`=本端离开后 `SendTo` 挡下的发送次数（证明"一切上行静默"），
+            // `ign`=本端离开后丢掉的入站包数（证明不再被会话内消息驱动/拉回）。
+            sb.Append(", leave=seat" + peerSeatsReleased + ":blk" + nativeLeaveSendsBlocked
+                + ":ign" + nativeLeaveIgnoredPackets);
+            sb.Append(", scene=" + (gm != null ? (gm.IsLoadingLevel ? "loading" : "ready") : "menu"));
+            sb.Append(", local=" + (gm != null && gm.PrimaryPlayer != null
+                ? "(" + lastLocalPos.x.ToString("F1") + "," + lastLocalPos.y.ToString("F1") + ")"
+                  + " off=" + (gm.PrimaryPlayer.specRigidbody != null
+                      ? (gm.PrimaryPlayer.specRigidbody.GetUnitCenter(ColliderType.HitBox)
+                          - (Vector2)gm.PrimaryPlayer.transform.position).ToString("F2")
+                      : "-")
+                : "absent"));
+            sb.Append(", tp=phys" + (udpTransport == null ? 0 : udpTransport.PhysicalReceives)
+                + ":defer" + (udpTransport == null ? 0 : udpTransport.DeferredDrains)
+                + ":refused" + (udpTransport == null ? 0 : udpTransport.ReceivesRefusedClosed)
+                // 第 16 轮：`WSAECONNRESET` 那条静默分支（会连队列里的数据报一起丢）现在有读数。
+                + ":rset" + (udpTransport == null ? 0 : udpTransport.ReceivesConnectionReset)
+                + ":sent" + (udpTransport == null ? 0 : udpTransport.SendsSent)
+                + ":sfail" + (udpTransport == null ? 0 : udpTransport.SendsFailed)
+                + ":notup" + packetsOutDroppedNoTransport);
+            sb.Append(", rx=" + packetsIn + "(" + positionPacketsIn + " pos), tx=" + packetsOut);
+            // V-1②：逐连接的"对端自报发送数 − 本端解出数"（钳 0）。这是内核/网络/解析前丢弃的
+            // 唯一用户态口径：Windows 读不到 `SO_RCVBUF` 溢出计数，只能让对端自报。
+            sb.Append(", lost=").Append(DescribeDatagramLoss());
+            // V-1②：缺计数尾（旧格式 24..27 字节心跳）的**接收次数**。与 `lost=` 必须并排读：
+            // `lost=0` 且有 `hbNoCount>0` 说明对端根本没在报数（旧端/旧格式），不是"零丢包"。
+            sb.Append(", hbNoCount=").Append(heartbeatCountAbsent);
+            LogBoth(sb.ToString());
+            // 第 16 轮（会话丢失定性）：逐连接的存活读数单独一行。上一行的 `[diag]` 已经太长、
+            // 在消费端会被截断，而"哪条连接最后什么时候收到/发出"必须在一行里完整可见。
+            LogBoth("LINK tag=" + (tag.Length > 0 ? tag : "-") + " link=" + link
+                + " peers=" + peers.Count + " " + DescribePeerLinks());
+        }
+
+        // 第 16 轮（会话丢失定性，纯读数，不改行为）：一条连接的收发台账。环形缓冲，稳态零分配。
+        private static void NotePeerTrace(Peer peer, byte type, byte channel, bool tx)
+        {
+            if (peer == null) return;
+            int slot = peer.traceWrites % LinkTraceSize;
+            peer.trace[slot].at = Time.unscaledTime;
+            peer.trace[slot].type = type;
+            peer.trace[slot].channel = channel;
+            peer.trace[slot].tx = tx;
+            peer.traceWrites++;
+        }
+
+        private static string ChannelLabel(byte channel)
+        {
+            switch ((ChannelId)channel)
+            {
+                case ChannelId.Control: return "control";
+                case ChannelId.State: return "state";
+                case ChannelId.Event: return "event";
+                case ChannelId.Bulk: return "bulk";
+            }
+            return "?";
+        }
+
+        // 一条连接的最近收发记录，按时间顺序（`rx0x02/control@-1234ms`；负号 = 已经过去多久）。
+        private void AppendPeerTrace(StringBuilder sb, Peer peer)
+        {
+            if (peer == null || peer.traceWrites == 0) { sb.Append("-"); return; }
+            int count = peer.traceWrites < LinkTraceSize ? peer.traceWrites : LinkTraceSize;
+            int first = peer.traceWrites - count;
+            float now = Time.unscaledTime;
+            for (int i = 0; i < count; i++)
+            {
+                LinkTraceEntry entry = peer.trace[(first + i) % LinkTraceSize];
+                if (i > 0) sb.Append(',');
+                sb.Append(entry.tx ? "tx" : "rx").Append("0x").Append(entry.type.ToString("X2"))
+                    .Append('/').Append(ChannelLabel(entry.channel))
+                    .Append('@').Append(((entry.at - now) * 1000f).ToString("0")).Append("ms");
+            }
+        }
+
+        // 一个连接的存活读数（两条边都要看得见）：
+        // rxMs = 距最后一次**解出**它的数据报多少 ms（= `lastRx` 倒计时换算），
+        // txMs = 距最后一次**成功发给它**多少 ms，
+        // sent = 本端累计发给它的数据报数，dec = 本端累计从它解出的数据报数，
+        // self = 它自己心跳里自报的累计发送数（V-1②；没有基线时打 `-`）。
+        // "我们一直在发、它一条都没到"（sent 涨、dec 平）与"我们根本没在发"（txMs 一直涨）
+        // 在这几个读数上是两种完全不同的形状。
+        private void AppendPeerLink(StringBuilder sb, PeerHandle handle, Peer peer, float now)
+        {
+            sb.Append("peer=").Append(handle);
+            sb.Append(" slot=").Append(peer.assignedSlot);
+            sb.Append(" rxMs=").Append((peer.lastRx * 1000f).ToString("0"));
+            // 用户需求（2026-09-21）：这条连接测到的 RTT（心跳 ping/pong），`-1` = 还没测到。
+            sb.Append(" rtt=").Append(peer.rttMs < 0f ? "-" : peer.rttMs.ToString("0"));
+            sb.Append(" txMs=").Append(peer.lastTxAt < 0f ? "never"
+                : ((now - peer.lastTxAt) * 1000f).ToString("0"));
+            sb.Append(" sent=").Append(peer.datagramsSentTo);
+            sb.Append(" dec=").Append(peer.peerDatagramsDecoded);
+            sb.Append(" self=").Append(peer.hasDatagramBaseline ? peer.peerDatagramsSent.ToString() : "-");
+        }
+
+        private readonly StringBuilder peerLinkText = new StringBuilder(256);
+        private string DescribePeerLinks()
+        {
+            if (peers.Count == 0) return "-";
+            peerLinkText.Length = 0;
+            float now = Time.unscaledTime;
+            bool first = true;
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+            {
+                if (!first) peerLinkText.Append(" | ");
+                first = false;
+                AppendPeerLink(peerLinkText, kv.Key, kv.Value, now);
+            }
+            return first ? "-" : peerLinkText.ToString();
+        }
+
+        // 第 16 轮：`Connection expired` 那一刻把现场固定下来（**只读**，不改控制流）。
+        // 一条日志要答完三个问题：最后一条来自它的消息是什么/什么时候/哪条通道；本端最后一次发给它
+        // 是什么时候；这段静默里本端 socket 的真实形状（还在不在收、有没有被拒/reset、内核里还剩多少
+        // 字节、有没有源不匹配的包被丢）。第 15 轮 altboss 的线索正是在这一点上断掉的。
+        private void DumpLinkLedger(Peer expiring, string reason)
+        {
+            float now = Time.unscaledTime;
+            StringBuilder sb = new StringBuilder(640);
+            sb.Append("LINK-EXPIRED reason=").Append(reason)
+                .Append(" tag=").Append(tag.Length > 0 ? tag : "-")
+                .Append(" link=").Append(link)
+                .Append(" nowMs=").Append((now * 1000f).ToString("0"))
+                .Append(" frame=").Append(Time.frameCount)
+                .Append(" dtMs=").Append((Time.unscaledDeltaTime * 1000f).ToString("0.0"))
+                .Append(" sinceLastRxMs=").Append((sinceLastRx * 1000f).ToString("0"));
+            if (expiring != null)
+            {
+                sb.Append(' ');
+                AppendPeerLink(sb, expiring.handle, expiring, now);
+            }
+            LogBoth(sb.ToString());
+            sb.Length = 0;
+            sb.Append("LINK-EXPIRED   local phys=").Append(udpTransport == null ? 0 : udpTransport.PhysicalReceives)
+                .Append(" refused=").Append(udpTransport == null ? 0 : udpTransport.ReceivesRefusedClosed)
+                .Append(" rset=").Append(udpTransport == null ? 0 : udpTransport.ReceivesConnectionReset)
+                .Append(" deferred=").Append(udpTransport == null ? 0 : udpTransport.DeferredDrains)
+                .Append(" sendTry=").Append(sendAttempts).Append(" sendErr=").Append(sendErrors)
+                .Append(" sendNotConn=").Append(sendNotConnected).Append(" sendWouldBlk=").Append(sendWouldBlock)
+                .Append(" sendBadPkt=").Append(sendInvalidPackets).Append(" sendDrop=").Append(sendDropped)
+                .Append(" sendUnknown=").Append(sendUnknownOpcodes)
+                // P3 §8.4：`sendBulkPaused` = 因目标连接被 SDK 回压而暂停的新 Bulk（返回 WouldBlock，
+                // 不是丢弃）；`untolDrop` = 本地丢掉的**不可丢**数据报，`untolEsc` = 由此升级的次数。
+                .Append(" sendBulkPaused=").Append(sendBulkPaused)
+                .Append(" untolDrop=").Append(untoleratedDrops).Append(" untolEsc=").Append(untoleratedDropEscalations)
+                // P4 §10.5：检查点整趟数与被抑制的重复整趟数（Sockets + 连接健康时由 SDK 负责重传）。
+                .Append(" ckptPass=").Append(checkpointSenderPasses)
+                .Append(" ckptPassSuppressed=").Append(checkpointSenderPassSuppressed)
+                .Append(" recvFatal=").Append(receiveFatal).Append(" recvRejected=").Append(receiveRejected)
+                // §8.3：批量读的物理收包与 staging 残留分开报，二者相加才是"读进本进程"的总量。
+                .Append(" recvPhys=").Append(receivePhys).Append(" recvStaged=").Append(receiveStaged)
+                .Append(" recvStagedFrames=").Append(receiveStagedFrames)
+                .Append(" broadcastSkip=").Append(broadcastPeerSkips)
+                .Append(" notransport=").Append(packetsOutDroppedNoTransport)
+                // R14：`PendingBytes` 已退出控制流契约，这里只报 UDP 的"内核还剩多少字节"。
+                .Append(" pending=").Append(activeTransportKind == TransportKind.Udp && udpTransport != null
+                    ? udpTransport.PendingBytes : 0)
+                .Append(" srcMismatch=").Append(srcMismatch)
+                // 第 16 轮：这一窗的积压/丢包形状。"先来一大波、然后彻底失聪"与"一直零丢失、
+                // 到某一刻戛然而止"是两种不同的机理，这两个计数就是它们的分界线。
+                .Append(" pumpOverflow=").Append(pumpOverflow)
+                .Append(" pumpHardStop=").Append(pumpHardStop)
+                .Append(" kernelPeak=").Append(profileQueueDepthMax)
+                .Append(" deferredPeak=").Append(pumpLeftoverPeak)
+                .Append(" peers=").Append(peers.Count);
+            LogBoth(sb.ToString());
+            sb.Length = 0;
+            sb.Append("LINK-EXPIRED   trace ");
+            AppendPeerTrace(sb, expiring);
+            LogBoth(sb.ToString());
+            LogBoth("LINK-EXPIRED   ledger " + DescribePeerLinks());
+        }
+
+        private bool applicationQuitting;
+
+        private void OnApplicationQuit()
+        {
+            applicationQuitting = true;
+        }
+
+        private void OnDestroy()
+        {
+            Application.logMessageReceived -= CaptureNativeFloorError;
+            CloseCrestConversation(crestConversation);
+            TickNpcResponses(true);
+            TickNpcConversationLocks(true);
+            ClearGoopBaselineSender();
+            try { SteamSessionTeardown("plugin-destroy"); UninstallSteamBridge(); } catch { }
+            DisposeFoyerLobbyUi();
+            ClearSettlementIconCache();
+            ClearNativeNetworkMenu();
+            ClearGhosts();
+            ClearEnemies();
+            // R12：关闭走 adapter（它负责释放 socket 与句柄映射）。
+            try { if (udpTransport != null) udpTransport.Dispose(); } catch { }
+            udpTransport = null;
+            // V-1 遗留①：卸载前把全帧序列落盘（开关关闭时是空操作）。
+            DumpFrameSeries();
+            if (fileLog != null)
+            {
+                try
+                {
+                    fileLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " transport closed. rx=" +
+                                      packetsIn + ", tx=" + packetsOut);
+                    fileLog.Close();
+                }
+                catch { }
+            }
+            Log.LogInfo("UDP transport closed. rx=" + packetsIn + ", tx=" + packetsOut);
+        }
+    }
+
+}

@@ -1,0 +1,869 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Net;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgPlayerShots = 0x77;
+        private const byte MsgPlayerShotEnds = 0x78;
+        private const int PlayerShotRecordSize = 52;
+        private readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>();
+        private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
+        private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
+        private readonly Dictionary<uint, float> pendingPlayerShotEnds = new Dictionary<uint, float>();
+        private readonly Dictionary<string, NetworkProjectile> playerShotTemplates = new Dictionary<string, NetworkProjectile>();
+        private readonly HashSet<string> unknownPlayerShots = new HashSet<string>();
+        // Ground-drop cosmetics for teammates: the native casing is spawned by
+        // the shooter's own gun, so no other process ever sees it.  Rather than
+        // replicate debris, each process spawns its own casing when it first
+        // sees a teammate shot - the effect is cosmetic, so the local roll is
+        // what the user asked for and costs no extra network traffic.
+        private readonly Dictionary<int, GameObject> remoteCasingPrefabs = new Dictionary<int, GameObject>();
+        // One trigger pull can carry several projectiles (a volley), and each
+        // projectile arrives as its own shot id, so casings are deduped per
+        // slot by a short time and distance window: a volley ejects one casing,
+        // a follow-up shot at a later time still ejects its own.
+        private readonly float[] lastCasingTime = new float[MaxPeers + 1];
+        private readonly Vector2[] lastCasingPosition = new Vector2[MaxPeers + 1];
+        private long remoteCasingsSpawned;
+        // Per-tick reuse: the sync pass ran every 50ms and allocated both a
+        // live list and a full dictionary snapshot.
+        private readonly List<PlayerShot> scratchLiveShots = new List<PlayerShot>();
+        private readonly List<KeyValuePair<Projectile, PlayerShot>> scratchShotSnapshot =
+            new List<KeyValuePair<Projectile, PlayerShot>>();
+        private readonly List<KeyValuePair<uint, float>> scratchShotEnds =
+            new List<KeyValuePair<uint, float>>();
+        private readonly List<uint> scratchShotEndIds = new List<uint>();
+        private readonly List<KeyValuePair<ulong, PlayerShot>> scratchTeammateShotSnapshot =
+            new List<KeyValuePair<ulong, PlayerShot>>();
+        private readonly List<Collider> scratchTeammateShotColliders = new List<Collider>();
+        private bool teammateShotScratchInUse;
+        private uint nextPlayerShotId;
+        private uint playerShotSequence;
+        private float playerShotTimer;
+        private long teammateShotsCreated;
+        private long playerShotSnapshotsReceived;
+        // R7.1 (plan 10.3) witness chain, per mechanism: what the shooter actually put on the
+        // wire (frames and ends), what the receiver made of it (a real local object), and what
+        // finally ended it.  Counted where the work happens, so the chain table is a join of
+        // measurements rather than a restatement of the fixture's intent.
+        private long playerShotFramesSent, playerShotEndsSent, teammateShotsEnded;
+        // 用户要求"弹幕超距"之后的有界读数：有多少发玩家弹幕被解除了射程上限。
+        private static long playerShotRangeUncapped;
+        // P3-2: why a local projectile did not enter 0x77.  `notReady` is the charge-shot
+        // "sprite not built yet" population (the periodic rescan retries it), `unresolved` is
+        // the template-resolution failure, `tiled` counts the tiled sprites that are now
+        // captured instead of being excluded outright.
+        private long playerShotNotReady, playerShotUnresolved, playerShotTiledCaptured;
+        // The rest of the "teammates cannot see this shot" population.  Every one of these
+        // used to be a bare `return`: the projectile was dropped with no counter, no log and
+        // no retry, so a user report like "my teammates never see the BSG" had nothing to
+        // point at.  Split per reason, they say *which* gate lost it.
+        private long playerShotNoSprite, playerShotForeignOwner, playerShotBeamSkipped;
+        private long playerShotNoPrefab, playerShotNoVisual;
+        // 第 16 轮（runId 20260921-053137-276 的 `no-replica`/bee 分诊）：收端还有三处**能整条丢掉**、
+        // 但此前一个计数器都没有的位置 —— 它们让 "帧根本没到" 与 "到了被闸掉" 在读数上无法区分：
+        //   * `shotFrameRejected`：整包被每帧合理性校验打回（`HandlePlayerShots` 里那条复合 `if`）；
+        //   * `shotEndedLatchDrops`：该 (slot,id) 已经收到过结束宣告 ⇒ 之后的帧一律忽略（`endedTeammateShots`）；
+        //   * `shotCapacityDrops`：ghost 表满（1024）时新 id 被拒。
+        // 只加观测，不改任何行为；三个数进 `[diag]` 的 `shots=` 段（`src/EtgMultiplayerMod.cs:5504` 起）。
+        private long shotFrameRejected, shotEndedLatchDrops, shotCapacityDrops;
+        // 第 26 轮：`[shots-end]` 定向读数的有界预算（每端最多 30 条），用于 `SHOT-LIFE-FAIL` 归因。
+        private int shotEndArrivalLogs;
+        // 第 20 轮：`pendingPlayerShotReplays` 的 16 条上限会让"同一 tick 内死亡超过 16 发"的那些**静默**
+        // 失去重放（Beehive 这类齐射正是这个形状）。只加读数，不改上限行为 —— 先让下一跑能定性。
+        private long shotReplayCapDrops;
+        // 第 22 轮：`HandlePlayerShots` 里**剩下的三个静默闸**（此前一律裸 `continue`/`return`，于是
+        // "帧到了但被闸掉"与"帧根本没到"在读数上分不开 —— 这正是 bee 那条 `no-replica` 的盲区）：
+        //   `:hdr` 头部闸（slot/own-slot/sequence==0）——整包拒，**主机拒则连中继都不做**（全端一起看不见）；
+        //   `:seq` 同一发上乱序/重复包被丢；`:desc` 同一 id 的描述变了（理论上不该发生）。
+        private long shotHeaderRejected, shotStaleSequenceDrops, shotDescriptionDrops;
+        // `[shots-make]`/`[shots-make-send]` 的有界对齐日志：**每 60s 窗口最多 60 条**且 1s 节流，
+        // 超限只累计（`shotMakeLogSuppressed`）。用窗口而不是"全程 60 条"，是因为 stage 4 的 bee 在整轮
+        // 靠后，全程 60 条 @1s 会在它开火前就把预算花光（那样这次仪器就白装了）。
+        private const int ShotMakeLogLimit = 60;
+        private const float ShotMakeLogWindow = 60f;
+        private float shotMakeLogWindowAt;
+        private int shotMakeLogsInWindow;
+        private float shotMakeSendLogAt, shotMakeRecvLogAt;
+        private long shotMakeLogSuppressed;
+        // 闩那一行的有界日志（1s 节流 + 每 id 只报一次 + 总量上限），与 `MineCartLog`/`TrapAuthorityLog`
+        // 同一套写法：诊断行永远不能变成洪水。
+        private readonly HashSet<uint> loggedEndedLatchIds = new HashSet<uint>();
+        private float shotDropLogAt;
+        private long shotDropLogSuppressed;
+        private readonly HashSet<string> unknownPlayerShotBodies = new HashSet<string>();
+        private readonly HashSet<string> unknownPlayerShotVisuals = new HashSet<string>();
+        // A shot that only ever produced one snapshot - a charged projectile that detonates on its
+        // first wall or enemy contact, for example - is invisible to every teammate if that single
+        // datagram is lost: 0x77's only recovery is its periodic resend, and that needs the
+        // projectile to still be alive (this run measured `frames=1` for a full-charge BSG release
+        // against `frames=45` for a long-lived missile).  The last known frames are therefore
+        // replayed for a short bounded window after the shot ends, in the same record format (same
+        // id, next sequence).
+        // 第 20 轮修正：**结束包必须等这个窗口走完**才允许出去（`ForgetLocalPlayerShot` 写的是首批
+        // 宣告时间，`TickPlayerShots` 在 `now < value` 时一律不宣告）。此前的实现把那个时间当
+        // "过期即发"，于是宣告比最后一个重放帧还早了约 0.15s，收端的结束闩把这批重放帧全数丢掉
+        // （四端实测 `rply`=77/45/73/238 对 `latch`=280/304/283/147）⇒ 这个窗口等于白开。
+        private const float PlayerShotReplayWindow = 0.2f;
+        private readonly List<PlayerShot> pendingPlayerShotReplays = new List<PlayerShot>();
+        private readonly List<PlayerShot> scratchShotReplays = new List<PlayerShot>();
+        private long playerShotReplayFramesSent;
+
+        private sealed class PlayerShot
+        {
+            public PlayerShotOwnerLease ownerLease;
+            public NetworkProjectile frame;
+            public tk2dSprite visual;
+            public float height;
+            public Color32 color;
+            // 第 26 轮：本端**第一次**见到这一发（首个 0x77 帧到达）的时刻，用于 `[shots-end]` 的存活读数。
+            public float firstSeen;
+            // Set when the shot leaves localPlayerShots: until then its frames are still replayed.
+            public float replayUntil;
+            // Kept with the visual across snapshots, so a missing resource is reported once.
+            public bool countedMissing;
+        }
+
+        private void InstallPlayerShotHooks(Harmony harmony)
+        {
+            foreach (string name in new string[] { "DoPostProcessProjectile", "CustomPostProcessProjectile" })
+                harmony.Patch(AccessTools.Method(typeof(PlayerController), name),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShotCreated")));
+            LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
+        }
+
+        // 用户 2026-09-23 现场要求：**四人联机里角色弹幕要能"超距"**（不能出屏幕就消失）。
+        // 实测（有据）：同步链路本身**没有**相机/距离过滤（`CaptureLocalPlayerShot` 只按 owner/sprite 判），
+        // 消失的是**弹幕自己**——原生 `decompiled/Projectile.cs:1418-1422`
+        // `if (!SkipDistanceElapsedCheck && m_distanceElapsed > baseData.range) DieInAir();`，
+        // 而 `baseData.range` 是武器射程（`decompiled/Gun.cs:4566` 按 `RangeMultiplier` 缩放），
+        // ETG 玩家武器射程本来就只有屏幕尺度。弹幕一死，射出端立刻发结束包、收端复制体销毁
+        // （`[shots-end] livedMs` 7114 条样本：中位数 421ms、p90 1027ms）⇒ 观感就是"刚出屏幕就没了"。
+        // 这里用原生自带的开关 `Projectile.SkipDistanceElapsedCheck`（`Projectile.cs:530`）把它改成
+        // "**只由命中决定寿命**"：打到墙/敌人/机关才消失，不再有射程上限。
+        // 只对**玩家**弹幕生效（本钩子挂在 `PlayerController.DoPostProcessProjectile` 上），敌人弹幕的
+        // AI 射程语义原样不动。代价：玩家弹幕会飞出原射程（房间有墙，实际表现为"能打满整间"）。
+        public static void PlayerShotCreated(Projectile p)
+        {
+            if (Instance != null && Instance.sessionStarted && p != null
+                && p.Owner is PlayerController && !p.SkipDistanceElapsedCheck)
+            {
+                p.SkipDistanceElapsedCheck = true;
+                playerShotRangeUncapped++;
+                if (playerShotRangeUncapped == 1 && Instance != null)
+                    Instance.LogBoth("player projectile range cap disabled (SkipDistanceElapsedCheck) - bullets now end only on contact");
+            }
+            if (Instance != null) Instance.CaptureLocalPlayerShot(p);
+        }
+
+        private static ulong PlayerShotKey(int slot, uint id)
+        {
+            return ((ulong)(uint)slot << 32) | id;
+        }
+
+        private static tk2dBaseSprite PlayerShotSprite(Projectile projectile)
+        {
+            return projectile == null ? null : projectile.sprite != null ? projectile.sprite
+                : projectile.GetComponentInChildren<tk2dBaseSprite>(true);
+        }
+
+        private static NetworkProjectile DescribeGunShot(Gun gun, Projectile projectile, bool allowCollectionMatch)
+        {
+            if (gun == null || gun.PickupObjectId < 0 || gun.PickupObjectId > ushort.MaxValue) return null;
+            List<ProjectileModule> modules = gun.Volley != null ? gun.Volley.projectiles
+                : new List<ProjectileModule> { gun.DefaultModule };
+            tk2dBaseSprite liveSprite = PlayerShotSprite(projectile);
+            if (liveSprite == null) return null;
+            for (int m = 0; m < modules.Count && m < 256; m++)
+            {
+                ProjectileModule module = modules[m];
+                if (module == null) continue;
+                // A charged module *fires* one of its charge projectiles: Gun.cs:4458-4470 picks
+                // `chargeProjectiles[GetChargeProjectile(chargeTime)].Projectile` and
+                // ShootSingleProjectile spawns exactly that prefab.  So for a charged module the
+                // charge list is the list that names the live object, and it is searched first -
+                // a gun whose charge levels share a sprite collection with its uncharged shot
+                // (BSG-style "the same ball, five growth stages") would otherwise be described
+                // as the uncharged prefab and drawn at that prefab's size on every teammate.
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    int kind = module.shootStyle == ProjectileModule.ShootStyle.Charged
+                        ? (pass == 0 ? 2 : 1) : (pass == 0 ? 1 : 2);
+                    int count = kind == 1 ? module.projectiles.Count
+                        : module.chargeProjectiles != null ? module.chargeProjectiles.Count : 0;
+                    for (int v = 0; v < count && v < 256; v++)
+                    {
+                        Projectile source = kind == 1 ? module.projectiles[v] : module.chargeProjectiles[v].Projectile;
+                        tk2dBaseSprite sourceSprite = PlayerShotSprite(source);
+                        if (source == null || sourceSprite == null) continue;
+                        if (!ProjectileMatches(source, projectile, false)
+                            && !PlayerShotFrameMatches(sourceSprite, liveSprite, allowCollectionMatch)) continue;
+                        NetworkProjectile description = new NetworkProjectile();
+                        description.kind = (byte)kind; description.template = (ushort)gun.PickupObjectId;
+                        description.module = (byte)m; description.variant = (byte)v;
+                        // Round-trip the description through the receiver's own resolver before
+                        // it is allowed onto the wire: a description that resolves to nothing is
+                        // the worst case in this channel, because it arrives, counts as received
+                        // and draws nothing on every teammate (silently, forever).
+                        if (ResolvePlayerShotPrefab(description) == null) continue;
+                        return description;
+                    }
+                }
+            }
+            return null;
+        }
+
+        // Frame identity has to be read through the sprite lookup, never through Projectile.sprite:
+        // a prefab asset never runs Projectile.Awake (decompiled/Projectile.cs:646) and that is
+        // where `sprite` is filled, so the collection/spriteId clause inside ProjectileMatches
+        // could not fire for the very prefabs this method compares against - the name clause was
+        // the only one that worked.  A collection-only match stays available to the caller that
+        // asks for it (the database-wide scan), where the frame is free anyway because the
+        // receiver re-applies the live frame id over whatever prefab it resolved.
+        private static bool PlayerShotFrameMatches(tk2dBaseSprite source, tk2dBaseSprite live, bool allowCollectionMatch)
+        {
+            if (source == null || live == null || source.Collection != live.Collection) return false;
+            return source.spriteId == live.spriteId || allowCollectionMatch;
+        }
+
+        // What the receiver will make of a 0x77 description.  It mirrors the kind 1/2 arm of
+        // ResolveProjectilePrefab (the enemy resolver) without the enemy-only branches and its
+        // owner-keyed cache, so sender and receiver agree by construction.
+        private static Projectile ResolvePlayerShotPrefab(NetworkProjectile description)
+        {
+            if (description == null) return null;
+            Gun source = PickupObjectDatabase.GetById(description.template) as Gun;
+            if (source == null) return null;
+            ProjectileModule module = source.Volley != null
+                ? (description.module < source.Volley.projectiles.Count ? source.Volley.projectiles[description.module] : null)
+                : source.DefaultModule;
+            if (module == null) return null;
+            if (description.kind == 1)
+                return description.variant < module.projectiles.Count ? module.projectiles[description.variant] : null;
+            if (description.kind == 2 && module.chargeProjectiles != null
+                && description.variant < module.chargeProjectiles.Count)
+                return module.chargeProjectiles[description.variant].Projectile;
+            return null;
+        }
+
+        private NetworkProjectile DescribePlayerShot(Projectile projectile)
+        {
+            Gun gun = projectile.PossibleSourceGun;
+            if (gun == null) gun = GameManager.Instance.PrimaryPlayer.CurrentGun;
+            string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name
+                + ":" + PlayerShotSprite(projectile).Collection.name;
+            NetworkProjectile description;
+            if (playerShotTemplates.TryGetValue(key, out description)) return description;
+            description = DescribeGunShot(gun, projectile, false);
+            if (description == null)
+                foreach (PickupObject pickup in PickupObjectDatabase.Instance.Objects)
+                {
+                    description = DescribeGunShot(pickup as Gun, projectile, true);
+                    if (description != null) break;
+                }
+            if (description != null) playerShotTemplates[key] = description;
+            else if (unknownPlayerShots.Count < 30 && unknownPlayerShots.Add(key))
+                LogBoth("Teammate projectile asset unresolved: " + key);
+            return description;
+        }
+
+        private void CaptureLocalPlayerShot(Projectile projectile)
+        {
+            PlayerShotProductionContext context;
+            if (!BeginPlayerShotCapture(projectile, out context)) return;
+            try { CapturePlayerShotNative(projectile, context); }
+            catch (Exception error)
+            {
+                PlayerShotProductionEntry entry;
+                PlayerShot shot;
+                if (localPlayerShots.TryGetValue(projectile, out shot)
+                    && playerShotProduction.TryGetValue(PlayerShotKey(context.slot, shot.frame.id), out entry))
+                    RemovePlayerShotProduction(entry);
+                ShotDropLog("production-capture", error.Message);
+            }
+            finally { playerShotCaptureActive = false; }
+        }
+
+        private void CapturePlayerShotNative(Projectile projectile, PlayerShotProductionContext context)
+        {
+            if (!sessionStarted || !LocalVitalsReady() || projectile == null
+                || !PrepareLocalPlayerShotOwner()
+                || !PlayerShotProductionContextCurrent(context)
+                || localPlayerShots.ContainsKey(projectile)) return;
+            // Not this machine's shot (a companion's, an orbital's, another player's): the
+            // original guard folded this in with the rest and left no trace.
+            if (projectile.Owner != GameManager.Instance.PrimaryPlayer) { playerShotForeignOwner++; return; }
+            // Split/secondary shots may bypass the player's post-process callback.
+            projectile.SkipDistanceElapsedCheck = true;
+            // Beams are carried by the mesh channel (0x79/0x7A) on purpose, so they are skipped
+            // here to avoid drawing the same thing twice - counted so "why is my shot missing
+            // from 0x77" is answerable.
+            if (projectile.GetComponent<BeamController>() != null) { playerShotBeamSkipped++; return; }
+            tk2dBaseSprite sprite = PlayerShotSprite(projectile);
+            // A projectile with no tk2d sprite anywhere has no representation in this frame
+            // format (0x77 carries a tk2d collection + frame id), and the mesh channel needs a
+            // quad-pattern mesh, so it cannot be replicated by either channel as it stands.
+            // Counted and named once per gun instead of dropped in silence.
+            if (sprite == null) { NoteUnknownPlayerShotBody(projectile); return; }
+            // P3-2: a charge/continuous projectile whose sprite is not ready yet (the charge
+            // frame instantiates it before its Collection/definition exists) used to fall out
+            // of the whole capture with no record, so the shot was never re-examined and never
+            // entered 0x77.  The periodic rescan does revisit it - this counter makes the
+            // "seen but not yet capturable" population visible instead of silent.
+            if (sprite.Collection == null)
+            {
+                playerShotNotReady++;
+                return;
+            }
+            NetworkProjectile description = DescribePlayerShot(projectile);
+            if (description == null)
+            {
+                playerShotUnresolved++;
+                return;
+            }
+            if (!PlayerShotProductionContextCurrent(context)
+                || projectile.Owner != context.player || !projectile.gameObject.activeInHierarchy) return;
+            // P3-2: tiled sprites (a large share of charge/continuous non-beam projectiles)
+            // used to be excluded outright, so a whole class of charged shots was invisible to
+            // teammates.  The receiver draws the source sprite's frame through its own
+            // tk2dSprite (not a tiled stretch), so the same collection is a valid source.
+            if (sprite is tk2dTiledSprite) playerShotTiledCaptured++;
+            PlayerShot shot = new PlayerShot();
+            shot.ownerLease = localPlayerShotOwner;
+            shot.frame = new NetworkProjectile();
+            if (nextPlayerShotId == uint.MaxValue) { playerShotIdExhausted++; return; }
+            shot.frame.id = ++nextPlayerShotId;
+            shot.frame.projectile = projectile;
+            shot.frame.kind = description.kind; shot.frame.template = description.template;
+            shot.frame.module = description.module; shot.frame.variant = description.variant;
+            if (!RegisterPlayerShotProduction(shot, context)) return;
+            localPlayerShots[projectile] = shot;
+            ReadLocalPlayerShot(shot);
+            if (!PlayerShotLocalFrameValid(shot))
+            {
+                PlayerShotProductionEntry invalid;
+                if (playerShotProduction.TryGetValue(PlayerShotKey(context.slot, shot.frame.id), out invalid))
+                    RemovePlayerShotProduction(invalid);
+                playerShotProductionInvalidFrames++;
+                return;
+            }
+            WatchProjectile(projectile);
+            if (!LocalPlayerShotProductionCurrent(shot, context)) return;
+            // 第 22 轮：与收端 `[shots-make]` 同格式的 id 对齐行（同一个 id 能被端到端追踪）。
+            ShotMakeLog("send", "id=" + shot.frame.id + " tmpl=" + shot.frame.template
+                + " kind=" + shot.frame.kind + " mv=" + shot.frame.module + ":" + shot.frame.variant
+                + " flags=" + shot.frame.flags + " pos=" + shot.frame.position.x.ToString("F1") + ","
+                + shot.frame.position.y.ToString("F1"));
+            SendPlayerShots(new List<PlayerShot> { shot }, 0, 1);
+        }
+
+        // One line per (gun, projectile) that this channel cannot carry, so a run answers
+        // "which weapon was it" with a weapon id instead of with a zero.
+        private void NoteUnknownPlayerShotBody(Projectile projectile)
+        {
+            playerShotNoSprite++;
+            if (unknownPlayerShotBodies.Count >= 30) return;
+            Gun gun = projectile.PossibleSourceGun;
+            string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name;
+            if (!unknownPlayerShotBodies.Add(key)) return;
+            List<string> parts = new List<string>();
+            foreach (Component component in projectile.GetComponents<Component>())
+                if (component != null) parts.Add(component.GetType().Name);
+            LogBoth("Teammate projectile body is not a tk2d sprite: " + key + " comps="
+                + string.Join(",", parts.ToArray()) + " children="
+                + projectile.GetComponentsInChildren<Component>(true).Length);
+        }
+
+        // The receiving half of the same class: a description whose prefab cannot be resolved or
+        // whose prefab has no tk2d sprite draws nothing while the frames keep arriving, which
+        // looks exactly like "the packet was lost" from the outside.
+        private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason)
+        {
+            if (reason == "prefab") playerShotNoPrefab++; else playerShotNoVisual++;
+            if (unknownPlayerShotVisuals.Count >= 30) return;
+            string key = frame.template + ":" + frame.kind + ":" + frame.module + ":" + frame.variant + ":" + reason;
+            if (!unknownPlayerShotVisuals.Add(key)) return;
+            LogBoth("Teammate projectile visual unresolved (" + reason + "): " + key);
+        }
+
+        private static void ReadLocalPlayerShot(PlayerShot shot)
+        {
+            Projectile projectile = shot.frame.projectile;
+            tk2dBaseSprite sprite = PlayerShotSprite(projectile);
+            shot.frame.position = sprite.transform.position;
+            shot.frame.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            shot.frame.spriteId = (ushort)Mathf.Clamp(sprite.spriteId, 0, ushort.MaxValue);
+            shot.frame.angle = sprite.transform.eulerAngles.z;
+            Vector3 scale = sprite.transform.lossyScale;
+            shot.frame.scale = new Vector2(sprite.scale.x * scale.x, sprite.scale.y * scale.y);
+            shot.frame.flags = (byte)((sprite.renderer.enabled ? 1 : 0) | (sprite.FlipX ? 2 : 0)
+                | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
+            shot.height = sprite.HeightOffGround;
+            shot.color = sprite.color;
+        }
+
+        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count)
+        {
+            if (shots == null || start < 0 || count <= 0 || start > shots.Count - count) return null;
+            byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, count, PlayerShotRecordSize);
+            if (packet == null) return null;
+            for (int i = 0; i < count; i++)
+            {
+                PlayerShot shot = shots[start + i];
+                if (shot == null || !ReferenceEquals(shot.ownerLease, localPlayerShotOwner)) return null;
+                NetworkProjectile frame = shot.frame;
+                int o = PlayerShotHeaderSize + i * PlayerShotRecordSize;
+                Array.Copy(BitConverter.GetBytes(frame.id), 0, packet, o, 4);
+                Array.Copy(BitConverter.GetBytes(frame.template), 0, packet, o + 4, 2);
+                packet[o + 6] = frame.module; packet[o + 7] = frame.variant;
+                packet[o + 8] = frame.kind; packet[o + 9] = frame.flags;
+                Array.Copy(BitConverter.GetBytes(frame.spriteId), 0, packet, o + 10, 2);
+                float[] values = new float[] { frame.position.x, frame.position.y, frame.position.z,
+                    frame.velocity.x, frame.velocity.y, frame.angle, frame.scale.x, frame.scale.y, shot.height };
+                for (int n = 0; n < values.Length; n++) Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, o + 12 + n * 4, 4);
+                packet[o + 48] = shot.color.r; packet[o + 49] = shot.color.g;
+                packet[o + 50] = shot.color.b; packet[o + 51] = shot.color.a;
+            }
+            return packet;
+        }
+
+        private void SendPlayerShots(List<PlayerShot> shots, int start, int count)
+        {
+            if (shots == null || start < 0 || count <= 0 || start > shots.Count - count) return;
+            for (int i = start; i < start + count; i++)
+            {
+                PlayerShot shot = shots[i];
+                if (!LocalPlayerShotProductionCurrent(shot, playerShotProductionContext)) continue;
+                // Capture only makes work eligible. The bounded producer owns SDK admission.
+                playerShotTimer = 0f;
+            }
+        }
+
+        // 收端丢弃点的有界日志：每 1s 最多一行（其余只累计到 `shotDropLogSuppressed`），
+        // 与 `MineCartLog`/`TrapAuthorityLog` 同一取舍 —— 诊断行不能变成洪水。
+        private void ShotDropLog(string channel, string message)
+        {
+            if (Time.unscaledTime - shotDropLogAt < 1f)
+            {
+                shotDropLogSuppressed++;
+                return;
+            }
+            shotDropLogAt = Time.unscaledTime;
+            LogBoth("[shots-drop] " + channel + ": " + message
+                + (shotDropLogSuppressed > 0 ? " (+" + shotDropLogSuppressed + " suppressed)" : ""));
+            shotDropLogSuppressed = 0;
+        }
+
+        // 第 22 轮：id 对齐日志的有界写法（窗口 + 节流 + 抑制计数），与 `ShotDropLog` 同一取舍。
+        // 节流按**通道各一条/秒**：stage 里各端会同时打自己的 `send`（本端那一类）和 `recv`（别人的类），
+        // 共用一个 1s 闸会把我们要对齐的那条（如 bee 的 `recv`）让给自己那一发 —— 那样仪器就白装了。
+        // 预算仍是**每端每 60s 窗口 60 条**（含抑制计数 `shotMakeLogSuppressed`）。
+        private void ShotMakeLog(string channel, string message)
+        {
+            bool sending = channel == "send";
+            if (Time.unscaledTime - shotMakeLogWindowAt > ShotMakeLogWindow)
+            {
+                shotMakeLogWindowAt = Time.unscaledTime;
+                shotMakeLogsInWindow = 0;
+            }
+            if (shotMakeLogsInWindow >= ShotMakeLogLimit
+                || Time.unscaledTime - (sending ? shotMakeSendLogAt : shotMakeRecvLogAt) < 1f)
+            {
+                shotMakeLogSuppressed++;
+                return;
+            }
+            if (sending) shotMakeSendLogAt = Time.unscaledTime; else shotMakeRecvLogAt = Time.unscaledTime;
+            shotMakeLogsInWindow++;
+            LogBoth("[shots-make] " + channel + ": " + message
+                + (shotMakeLogSuppressed > 0 ? " (+" + shotMakeLogSuppressed + " suppressed)" : ""));
+            shotMakeLogSuppressed = 0;
+        }
+
+        private bool ValidatePlayerShotFrames(byte[] packet, int slot)
+        {
+            // IsComplete bounds this packet to 20 records before either receive path.
+            // Validate the whole packet before touching any live shot.
+            for (int i = 0; i < packet[6]; i++)
+            {
+                int o = PlayerShotHeaderSize + i * PlayerShotRecordSize;
+                for (int n = 0; n < 9; n++)
+                    if (!IsFinite(BitConverter.ToSingle(packet, o + 12 + n * 4))) return false;
+                uint id = BitConverter.ToUInt32(packet, o);
+                bool duplicate = false;
+                for (int prior = 0; prior < i; prior++)
+                    if (BitConverter.ToUInt32(packet, PlayerShotHeaderSize + prior * PlayerShotRecordSize) == id)
+                    { duplicate = true; break; }
+                byte kind = packet[o + 8], flags = packet[o + 9];
+                Vector3 position = new Vector3(BitConverter.ToSingle(packet, o + 12),
+                    BitConverter.ToSingle(packet, o + 16), BitConverter.ToSingle(packet, o + 20));
+                Vector2 velocity = new Vector2(BitConverter.ToSingle(packet, o + 24), BitConverter.ToSingle(packet, o + 28));
+                Vector2 scale = new Vector2(BitConverter.ToSingle(packet, o + 36), BitConverter.ToSingle(packet, o + 40));
+                float height = BitConverter.ToSingle(packet, o + 44);
+                if (id == 0 || duplicate || kind < 1 || kind > 2 || (flags & ~15) != 0
+                    || position.sqrMagnitude > 1e10f || velocity.sqrMagnitude > 1e10f
+                    || Mathf.Abs(scale.x) > 100f || Mathf.Abs(scale.y) > 100f || Mathf.Abs(height) > 1000f)
+                {
+                    shotFrameRejected++;
+                    ShotDropLog("frame-rejected", "0x77 frame rejected by the sanity check (slot=" + slot
+                        + " kind=" + kind + " flags=" + flags + " scale=" + scale.x + ","
+                        + scale.y + " height=" + height + "): the whole packet is dropped, "
+                        + "rejected=" + shotFrameRejected);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static void ReadPlayerShotFrame(byte[] packet, int o, PlayerShot shot, uint sequence, int slot, float receivedAt)
+        {
+            NetworkProjectile frame = shot.frame;
+            frame.id = BitConverter.ToUInt32(packet, o); frame.template = BitConverter.ToUInt16(packet, o + 4);
+            frame.module = packet[o + 6]; frame.variant = packet[o + 7];
+            frame.kind = packet[o + 8]; frame.flags = packet[o + 9];
+            frame.spriteId = BitConverter.ToUInt16(packet, o + 10);
+            frame.position = new Vector3(BitConverter.ToSingle(packet, o + 12),
+                BitConverter.ToSingle(packet, o + 16), BitConverter.ToSingle(packet, o + 20));
+            frame.velocity = new Vector2(BitConverter.ToSingle(packet, o + 24), BitConverter.ToSingle(packet, o + 28));
+            frame.angle = BitConverter.ToSingle(packet, o + 32);
+            frame.scale = new Vector2(BitConverter.ToSingle(packet, o + 36), BitConverter.ToSingle(packet, o + 40));
+            shot.height = BitConverter.ToSingle(packet, o + 44);
+            shot.color = new Color32(packet[o + 48], packet[o + 49], packet[o + 50], packet[o + 51]);
+            frame.sequence = sequence; frame.lastPacket = receivedAt; frame.owner = slot;
+        }
+
+        private bool HandlePlayerShots(byte[] packet)
+        {
+            if (!IsCompletePlayerShotPacket(packet, false)) { shotHeaderRejected++; return false; }
+            int slot = packet[5];
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0) || sequence == 0)
+            {
+                shotHeaderRejected++;
+                return false;
+            }
+            if (!ValidatePlayerShotFrames(packet, slot)) return false;
+            PlayerShotOwnerLease lease;
+            if (!TryPlayerShotOwner(packet, out lease)) { shotHeaderRejected++; return false; }
+            float receivedAt = Time.unscaledTime;
+            playerShotSnapshotsReceived++;
+            for (int i = 0; i < packet[6]; i++)
+            {
+                if (!PlayerShotOwnerCurrent(lease)) return false;
+                int o = PlayerShotHeaderSize + i * PlayerShotRecordSize;
+                uint id = BitConverter.ToUInt32(packet, o);
+                ulong key = PlayerShotKey(slot, id);
+                if (endedTeammateShots.Contains(key))
+                {
+                    // 这一发的结束宣告已经到过 ⇒ 之后的帧一律忽略。**这是"队友再也看不到这发"的
+                    // 一个候选根因**（0x77 的补发帧与 0x78 的到达顺序），所以计数 + 按 id 报一次。
+                    shotEndedLatchDrops++;
+                    if (loggedEndedLatchIds.Count < 20 && loggedEndedLatchIds.Add(id))
+                        ShotDropLog("ended-latch", "0x77 frame ignored: slot=" + slot + " id=" + id
+                            + " was already announced as ended (latch=" + shotEndedLatchDrops + ")");
+                    continue;
+                }
+                PlayerShot shot;
+                bool existing = teammateShots.TryGetValue(key, out shot);
+                if (existing)
+                {
+                    if (unchecked((int)(sequence - shot.frame.sequence)) <= 0)
+                    {
+                        // 第 22 轮：乱序/重复包在这一发上被丢 —— 此前无计数器。
+                        shotStaleSequenceDrops++;
+                        continue;
+                    }
+                    ushort template = BitConverter.ToUInt16(packet, o + 4);
+                    if (shot.frame.template != template || shot.frame.kind != packet[o + 8]
+                        || shot.frame.module != packet[o + 6] || shot.frame.variant != packet[o + 7])
+                    {
+                        // 第 22 轮：同一个 id 的描述变了（本不该发生：描述在捕获时定死）—— 此前无计数器。
+                        shotDescriptionDrops++;
+                        continue;
+                    }
+                }
+                else if (teammateShots.Count >= 1024)
+                {
+                    shotCapacityDrops++;
+                    ShotDropLog("capacity", "0x77 frame dropped: the teammate ghost table is full (1024), slot="
+                        + slot + " id=" + id + " capacity=" + shotCapacityDrops);
+                    continue;
+                }
+                if (!existing) shot = new PlayerShot { frame = new NetworkProjectile(), ownerLease = lease };
+                ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt);
+                teammateShots[key] = shot;
+                // A brand-new teammate shot id is one trigger pull, which is
+                // exactly when the native gun ejects its casing.
+                if (!existing)
+                {
+                    // 第 22 轮：**本端第一次见到这一发**。`[shots-make]` 与射手端的 `[shots-make-send]` 用同一个
+                    // id/template/kind/module:variant 对齐 ⇒ 下一跑"某类弹丸的副本在收端到底有没有被创建"可以直接
+                    // 对 id 判定，而不再靠 `presented`（它分不开"从未创建"和"创建了但不可见"，见 `tests` 侧读法）。
+                    ShotMakeLog("recv", "slot=" + slot + " id=" + shot.frame.id + " tmpl=" + shot.frame.template
+                        + " kind=" + shot.frame.kind + " mv=" + shot.frame.module + ":" + shot.frame.variant
+                        + " flags=" + shot.frame.flags + " pos=" + shot.frame.position.x.ToString("F1") + ","
+                        + shot.frame.position.y.ToString("F1"));
+                    shot.firstSeen = Time.unscaledTime;   // 第 26 轮：存活读数的起点 = 本端首个 0x77 帧。
+                    SpawnRemoteFireCasing(shot);
+                }
+            }
+            return PlayerShotOwnerCurrent(lease);
+        }
+
+        // Mirrors Gun.SpawnShellCasingAtPosition for a teammate's shot.  The
+        // native casing is only ever created by the shooter's own gun, so no
+        // other process would see it at all; the prefab is taken from the
+        // shooter's weapon so the casing matches, and the trajectory is rolled
+        // locally on each process.  Cosmetic only, so it stays off the wire.
+        private void SpawnRemoteFireCasing(PlayerShot shot)
+        {
+            int slot = shot.frame.owner;
+            if (slot <= 0 || slot > MaxPeers) return;
+            GameObject prefab = RemoteCasingPrefab(shot.frame.template);
+            if (prefab == null) return;
+            Vector3 position = shot.frame.position;
+            bool sameVolley = Time.unscaledTime - lastCasingTime[slot] < 0.04f
+                && ((Vector2)position - lastCasingPosition[slot]).sqrMagnitude < 1.44f;
+            if (sameVolley) return;
+            lastCasingTime[slot] = Time.unscaledTime;
+            lastCasingPosition[slot] = position;
+            GameObject go = SpawnManager.SpawnDebris(prefab, position, Quaternion.Euler(0f, 0f, shot.frame.angle));
+            if (go == null) return;
+            ShellCasing casing = go.GetComponent<ShellCasing>();
+            if (casing != null)
+            {
+                // The native trigger aims the fall at the primary player's
+                // height; the shooter stands somewhere else, so aim at the
+                // reported shot height instead.
+                casing.usesCustomTargetHeight = true;
+                casing.customTargetHeight = position.y;
+                casing.Trigger();
+            }
+            DebrisObject debris = go.GetComponent<DebrisObject>();
+            if (debris == null) return;
+            int side = debris.transform.right.x > 0f ? 1 : -1;
+            Vector3 vector = Vector3.up * (UnityEngine.Random.value * 1.5f + 1f)
+                - 1.5f * Vector3.right * side * (UnityEngine.Random.value + 1.5f);
+            debris.Trigger(new Vector3(vector.x, 0f, vector.y), 0.05f);
+            remoteCasingsSpawned++;
+        }
+
+        private GameObject RemoteCasingPrefab(ushort gunId)
+        {
+            if (gunId == 0) return null;
+            GameObject cached;
+            if (remoteCasingPrefabs.TryGetValue(gunId, out cached)) return cached;
+            Gun gun = PickupObjectDatabase.GetById(gunId) as Gun;
+            GameObject prefab = gun != null ? gun.shellCasing : null;
+            if (remoteCasingPrefabs.Count >= 64) remoteCasingPrefabs.Clear();
+            remoteCasingPrefabs[gunId] = prefab;
+            return prefab;
+        }
+
+        private void RelayPlayerShotPacket(byte[] packet, PeerHandle source, bool ending)
+        {
+            Peer peer;
+            if (!hosting || IsClient || !peers.TryGetValue(source, out peer) || peer.assignedSlot <= 0
+                || peer.recoveryRequired || peer.transportRecoveryPending
+                || !IsCompletePlayerShotPacket(packet, ending)
+                || currentEnvelopeBinding != peer.originBinding
+                || BitConverter.ToUInt32(packet, 16) != peer.originBinding
+                || BitConverter.ToInt32(packet, 12) != hostFloorCounter) return;
+            Guid session = wireSessionId;
+            uint epoch = sessionEpoch, binding = peer.originBinding;
+            int floor = hostFloorCounter;
+            byte[] canonical = (byte[])packet.Clone();
+            canonical[5] = (byte)peer.assignedSlot;
+            PlayerShotProductionTarget sourceIdentity = CapturePlayerShotTarget(peer);
+            PlayerShotOwnerLease incomingOwner;
+            if (!TryPlayerShotOwner(canonical, out incomingOwner)
+                || !PlayerShotTargetIdentityCurrent(sourceIdentity)) return;
+            HashSet<uint> newEnds = null;
+            if (ending)
+            {
+                newEnds = new HashSet<uint>();
+                for (int i = 0; i < canonical[6]; i++)
+                {
+                    uint id = BitConverter.ToUInt32(canonical, PlayerShotHeaderSize + i * 4);
+                    if (!endedTeammateShots.Contains(PlayerShotKey(peer.assignedSlot, id))) newEnds.Add(id);
+                }
+            }
+            if (ending) { if (!HandlePlayerShotEnds(canonical)) return; }
+            else if (!HandlePlayerShots(canonical)) return;
+            Peer current;
+            PlayerShotOwnerLease lease;
+            if (!sessionStarted || session != wireSessionId || epoch != sessionEpoch || floor != hostFloorCounter
+                || !peers.TryGetValue(source, out current) || !ReferenceEquals(peer, current)
+                || peer.originBinding != binding
+                || !PlayerShotTargetIdentityCurrent(sourceIdentity)
+                || !playerShotOwners.TryGetValue(peer.assignedSlot, out lease)
+                || !ReferenceEquals(incomingOwner, lease) || !PlayerShotOwnerCurrent(lease)) return;
+            for (int i = 0; i < canonical[6]; i++)
+                peer.highestPlayerShotId = Math.Max(peer.highestPlayerShotId,
+                    BitConverter.ToUInt32(canonical, PlayerShotHeaderSize + i * (ending ? 4 : PlayerShotRecordSize)));
+            EnqueuePlayerShotRelay(canonical, lease, peer, ending, newEnds);
+        }
+
+        private void ForgetLocalPlayerShot(Projectile projectile)
+        {
+            PlayerShot shot;
+            if (!localPlayerShots.TryGetValue(projectile, out shot)) return;
+            if (!PrepareLocalPlayerShotOwner() || !ReferenceEquals(shot.ownerLease, localPlayerShotOwner)) return;
+            EndPlayerShotProduction(shot);
+            localPlayerShots.Remove(projectile);
+            playerShotTimer = 0f;
+        }
+
+        private bool HandlePlayerShotEnds(byte[] packet)
+        {
+            if (!IsCompletePlayerShotPacket(packet, true)) return false;
+            int slot = packet[5];
+            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
+            PlayerShotOwnerLease lease;
+            if (!TryPlayerShotOwner(packet, out lease)) return false;
+            for (int i = 0; i < packet[6]; i++)
+            {
+                if (!PlayerShotOwnerCurrent(lease)) return false;
+                uint id = BitConverter.ToUInt32(packet, PlayerShotHeaderSize + i * 4);
+                if (id == 0) continue;
+                ulong key = PlayerShotKey(slot, id);
+                // 第 26 轮：`SHOT-LIFE-FAIL`（`charge` 副本在 B 端只活 ~0.3s、host 端却活 ~3.4s）的定向读数。
+                // 结束包到达时，若该 id 的副本**在本端已存在**，打印"从首帧到结束的存活时长 + 结束时
+                // 有没有建出 visual + 累计收到过几帧"——这三点足以在下一跑区分"结束包早到（乱序）"与
+                // "本端压根没拿到重放帧"。有界：每端最多 30 条。
+                PlayerShot ending;
+                if (teammateShots.TryGetValue(key, out ending) && shotEndArrivalLogs < 30)
+                {
+                    shotEndArrivalLogs++;
+                    float lived = ending.firstSeen > 0f ? (Time.unscaledTime - ending.firstSeen) * 1000f : -1f;
+                    LogBoth("[shots-end] slot=" + slot + " id=" + id + " livedMs=" + Mathf.RoundToInt(lived)
+                        + " visual=" + (ending.visual != null ? 1 : 0) + " lastSeq=" + (ending.frame != null ? ending.frame.sequence : 0));
+                }
+                endedTeammateShots.Add(key);
+                DestroyTeammateShot(key);
+            }
+            return PlayerShotOwnerCurrent(lease);
+        }
+
+        private void DestroyTeammateShot(ulong key, PlayerShot expected = null)
+        {
+            PlayerShot shot;
+            if (!teammateShots.TryGetValue(key, out shot)
+                || (expected != null && !ReferenceEquals(expected, shot))) return;
+            teammateShots.Remove(key);
+            teammateShotsEnded++;
+            DestroyPlayerShotVisual(shot);
+        }
+
+        private void TickPlayerShots(float dt)
+        {
+            // 全灭已经交给自绘结算页后，停止继续采集/同步射击表现；否则暂停前最后一枚
+            // 瞄准弹道仍可能在结算页背后播放。
+            if (gameOverRequested || settlementFinalized) return;
+            if (!sessionStarted || !CanCreateEnemyDummies()) return;
+            TickPlayerShotProduction(dt);
+            TickTeammateShots(dt);
+        }
+
+        private void TickTeammateShots(float dt)
+        {
+            // Native callbacks may re-enter rendering; each nested pass keeps its own snapshot.
+            bool ownsScratch = !teammateShotScratchInUse;
+            List<KeyValuePair<ulong, PlayerShot>> snapshot = ownsScratch
+                ? scratchTeammateShotSnapshot : new List<KeyValuePair<ulong, PlayerShot>>();
+            List<Collider> colliders = ownsScratch ? scratchTeammateShotColliders : new List<Collider>();
+            if (ownsScratch) teammateShotScratchInUse = true;
+            try
+            {
+                foreach (KeyValuePair<ulong, PlayerShot> entry in teammateShots) snapshot.Add(entry);
+                foreach (KeyValuePair<ulong, PlayerShot> pair in snapshot)
+                    TickTeammateShot(pair.Key, pair.Value, dt, colliders);
+            }
+            finally
+            {
+                snapshot.Clear();
+                colliders.Clear();
+                if (ownsScratch) teammateShotScratchInUse = false;
+            }
+        }
+
+        private void TickTeammateShot(ulong key, PlayerShot shot, float dt, List<Collider> colliders)
+        {
+            PlayerShot current;
+            if (!teammateShots.TryGetValue(key, out current) || !ReferenceEquals(current, shot)) return;
+            if (!PlayerShotOwnerCurrent(shot.ownerLease))
+            {
+                RetirePlayerShotOwner(shot.frame.owner, shot.ownerLease);
+                DestroyTeammateShot(key, shot);
+                return;
+            }
+            if (Time.unscaledTime - shot.frame.lastPacket > 0.75f) { DestroyTeammateShot(key, shot); return; }
+            if (shot.visual == null)
+            {
+                Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
+                if (!PlayerShotRenderCurrent(key, shot)) return;
+                if (prefab == null)
+                {
+                    if (!shot.countedMissing) { shot.countedMissing = true; NotePlayerShotVisualMissing(shot.frame, "prefab"); }
+                    return;
+                }
+                tk2dBaseSprite sourceSprite = PlayerShotSprite(prefab);
+                if (sourceSprite == null)
+                {
+                    if (!shot.countedMissing) { shot.countedMissing = true; NotePlayerShotVisualMissing(shot.frame, "sprite"); }
+                    return;
+                }
+                tk2dSprite created = CreateRocketSprite(sourceSprite, "EtgmTeammateShot_" + shot.frame.owner + "_" + shot.frame.id);
+                if (!PlayerShotRenderCurrent(key, shot))
+                {
+                    if (created != null) UnityEngine.Object.Destroy(created.gameObject);
+                    return;
+                }
+                shot.visual = created;
+                shot.visual.transform.position = shot.frame.position;
+                teammateShotsCreated++;
+            }
+            tk2dSprite sprite = shot.visual;
+            float age = Mathf.Min(0.1f, Time.unscaledTime - shot.frame.lastPacket);
+            Vector3 goal = shot.frame.position + (Vector3)(shot.frame.velocity * age);
+            sprite.transform.position = Vector3.Lerp(sprite.transform.position, goal, 1f - Mathf.Exp(-40f * dt));
+            sprite.transform.rotation = Quaternion.Euler(0f, 0f, shot.frame.angle);
+            if (shot.frame.spriteId < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(shot.frame.spriteId);
+            if (!PlayerShotRenderCurrent(key, shot)) return;
+            sprite.scale = new Vector3(shot.frame.scale.x, shot.frame.scale.y, 1f);
+            sprite.FlipX = (shot.frame.flags & 2) != 0; sprite.FlipY = (shot.frame.flags & 4) != 0;
+            sprite.IsPerpendicular = (shot.frame.flags & 8) != 0;
+            sprite.HeightOffGround = shot.height; sprite.color = shot.color;
+            sprite.renderer.enabled = (shot.frame.flags & 1) != 0;
+            sprite.UpdateZDepth();
+            colliders.Clear();
+            sprite.GetComponents<Collider>(colliders);
+            foreach (Collider collider in colliders) collider.enabled = false;
+        }
+
+        private void ClearPlayerShotState()
+        {
+            List<PlayerShot> retired = new List<PlayerShot>(teammateShots.Values);
+            playerShotLifetime = new object();
+            ClearPlayerShotProduction();
+            teammateShots.Clear();
+            playerShotOwners.Clear();
+            localPlayerShotOwner = null;
+            localPlayerShots.Clear();
+            pendingPlayerShotReplays.Clear();
+            endedTeammateShots.Clear();
+            pendingPlayerShotEnds.Clear();
+            loggedEndedLatchIds.Clear();
+            shotDropLogSuppressed = 0;
+            shotEndArrivalLogs = 0;   // 第 26 轮：`[shots-end]` 读数预算随会话清理复位。
+            playerShotTimer = 0f;
+            teammateShotsEnded += retired.Count;
+            foreach (PlayerShot shot in retired) DestroyPlayerShotVisual(shot);
+            ClearPlayerMeshState();
+        }
+    }
+}

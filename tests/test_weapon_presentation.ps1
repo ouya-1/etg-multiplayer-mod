@@ -1,0 +1,90 @@
+param([string]$SourceDirectory = '', [string]$Label = 'candidate')
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$project = Split-Path -Parent $PSScriptRoot
+if (!$SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
+$SourceDirectory = (Resolve-Path -LiteralPath $SourceDirectory).Path
+if ($Label -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid label' }
+$run = Join-Path $project ('local\weapon-presentation-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (Test-Path -LiteralPath $run) { throw 'Evidence exists' }
+$inputs = New-Item -ItemType Directory -Path (Join-Path $run 'inputs')
+foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerProtocol.cs')) {
+    Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
+}
+foreach ($name in @('EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerMod.cs')) {
+    $path = Join-Path $SourceDirectory $name
+    if (!(Test-Path -LiteralPath $path)) { $path = Join-Path $project "src/$name" }
+    Copy-Item -LiteralPath $path -Destination $inputs.FullName
+}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WeaponPresentationTests.cs') -Destination $inputs.FullName
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WeaponDescriptorTests.cs') -Destination $inputs.FullName
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WeaponPresentationTickTests.cs') -Destination $inputs.FullName
+Copy-Item -LiteralPath $PSCommandPath -Destination $inputs.FullName
+$members = @{
+    'EtgMultiplayerWeapons.cs' = @(
+        'NoRemoteGun','WeaponFooterSize','WeaponFooterOffset','WeaponPhaseOffset',
+        'OverrideColorOffset','FlatColorOffset','PhaseIdle','PhaseThrowPrep',
+        'WeaponDescriptorSize','WeaponDescriptorKindGun','RemoteWeaponDescriptor','RemoteGunVisual',
+        'GunVisualResource','remoteGunVisuals','gunVisualResources','HandOffsetScale',
+        'remoteGunVisualsCreated','remoteGunOutOfHandFrames','remoteGunSpriteUpdates',
+        'descriptorLastRefusal','descriptorAccepted','descriptorCollectionUnresolved',
+        'gunVisualResourcesByHash','collectionIndex','collectionIndexReady','remoteGunDescriptors',
+        'scratchGunSlots','localEquipmentRevision',
+        'IngestWeaponFooter','WeaponFooterValid','WriteQuantised','ReadQuantised',
+        'IngestWeaponDescriptor','DescriptorFor','RequestWeaponDescriptor','CollectionHash',
+        'AcceptWeaponDescriptorPacket','HandleClientWeaponDescriptor','PeerForSlot',
+        '?remoteWeaponDescriptorHeads','?WeaponDescriptorOriginCurrent','?SameWeaponIdentity','?SameWeaponSample',
+        'BuildWeaponDescriptor','SendWeaponDescriptor','DescriptorResendSeconds','descriptorResendAt',
+        'WriteWeaponFooter','LocalFlatColor','GunContentHash','GunPhase','GunInHand','GunStateFlags','UpdateOperation',
+        'lastLocalGunId','lastLocalGunCollection','localGunSwitches','localOperationId','lastLocalPhase',
+        'gunSwitchedThisSample','localPhaseStartedAt','?lastBuiltWeaponDescriptor',
+        'ResolveGunVisual','ResolveGunVisualByHash','MirrorGun','BrakeAngle180',
+        'UpdateRemoteGunVisual','ApplyRemoteGunSprite','CreateRemoteGunVisual',
+        'DisposeRemoteGunVisual','DisposeAllRemoteGunVisuals','PruneRemoteGunVisuals',
+        '?GunSpriteDrawable','?GunVisualCacheCapacity','?GunAtlasRetrySeconds','?gunAtlasRetryAt','?InvalidateGunVisualResources'
+    )
+    'EtgMultiplayerPlayerPresentation.cs' = @(
+        'PresLink','PresBodyResource','PresShooterHidden','PresDowned','PresStealth','PresReady',
+        'PresReasonCount','PresHiddenMask','RemotePresentation','remotePresentations',
+        'hideSince','hideSinceAt','HideGraceSeconds','presentationStaleIgnored',
+        'presentationDownedGreyFrames','presentationHiddenByReason','outlineCreatedThisFrame',
+        'presentationAllocDeltaBytes','flashSeconds','PresentationFor','SetPresentationReason',
+        'ReasonIndex','TickPresentation','lastFlashDamage','ApplyPresentation',
+        'GhostBody','ghostBodies','GhostBodyFor','FindBodyAnimator','FindBodySprite','BodySpriteFor',
+        'SetRemoteGunVisible','ReleasePresentation'
+    )
+    'EtgMultiplayerMod.cs' = @('PeerFloorMismatchSeconds','peerFloorMismatchSince','GhostFloorMismatchGraceSeconds')
+}
+& (Join-Path $project 'tools\extract_product_members.ps1') -Source $inputs.FullName `
+    -Out (Join-Path $inputs.FullName 'Product.cs') -Members $members -Usings @('System.Diagnostics')
+$protocol = Get-Content -LiteralPath (Join-Path $inputs.FullName 'EtgMultiplayerProtocol.cs') -Raw
+$revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);').Groups[1].Value
+if (!$revision) { throw 'Protocol revision not found' }
+$fixture = Get-Content -LiteralPath (Join-Path $inputs.FullName 'WeaponPresentationTests.cs') -Raw
+[IO.File]::WriteAllText((Join-Path $inputs.FullName 'Fixture.cs'), $fixture.Replace('/* REVISION */121', $revision))
+$compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$exe = Join-Path $run 'WeaponPresentationTests.exe'
+$framework = Split-Path -Parent $compiler
+$compileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',"-out:$exe",
+    "-r:$framework\System.dll","-r:$framework\System.Core.dll",
+    (Join-Path $inputs.FullName 'Product.cs'), (Join-Path $inputs.FullName 'Fixture.cs'),
+    (Join-Path $inputs.FullName 'WeaponDescriptorTests.cs'), (Join-Path $inputs.FullName 'WeaponPresentationTickTests.cs'))
+$output = @(& $compiler @compileArgs 2>&1 | ForEach-Object { "$_" })
+$compileExit = $LASTEXITCODE
+[IO.File]::WriteAllLines((Join-Path $run 'compile.log'), [string[]]$output)
+$testExit = $null
+if ($compileExit -eq 0) {
+    $output = @(& $exe 2>&1 | ForEach-Object { "$_" })
+    $testExit = $LASTEXITCODE
+    [IO.File]::WriteAllLines((Join-Path $run 'run.log'), [string[]]$output)
+}
+$hashes = @(Get-ChildItem -LiteralPath $run -File -Recurse | ForEach-Object {
+    @{path=$_.FullName; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
+})
+@{compileExit=$compileExit;testExit=$testExit;source=$SourceDirectory;protocol=[int]$revision;
+    command=@($compiler)+$compileArgs; runCommand=$exe; hashes=$hashes; nativeUnityExecution=$false;
+    boundaries='Native object/material storage, SetSprite/UpdateZDepth, deferred destruction, database/catalog and packet sends are explicit stand-ins. Actual footer, descriptor, resource lookup, draw, release, TickPresentation/ApplyPresentation, body cache and floor mismatch timer execute. Outline writes and meter ticks are recorded boundaries; active pose admission and full recovery barrier are verified separately.'} |
+    ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
+$output | Write-Output
+Write-Output "WEAPON_OUTPUT $run"
+if ($compileExit -ne 0 -or $testExit -ne 0) { throw 'Weapon presentation regression failed; evidence retained' }

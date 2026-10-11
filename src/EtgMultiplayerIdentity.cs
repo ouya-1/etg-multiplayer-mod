@@ -1,0 +1,555 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Text;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgHello = 0x09;
+        // 15: enemy snapshots carry a per-entity sample sequence (B1, plan 6.1).
+        // A 14 client cannot be mixed into a 15 session: the enemy record grew
+        // from 12 to 16 bytes, so an old decoder would read the sequence bytes
+        // as the next entity's id.
+        // 17: the player state packet grew by a 4-byte monotonic pose sequence
+        // (F3) and the first networked world-coin messages joined (C batch),
+        // so a 16 session cannot decode 17 traffic.
+        // 18 (R2): every gameplay datagram rides the 36-byte identity envelope
+        // (WireSessionId + OriginBindingId + explicit scope), the player pose
+        // adds a 4-byte source tick, and the blank/environment transaction
+        // streams are namespaced by (WireSession, incarnation, floor, domain).
+        // A 17 peer is refused by the handshake instead of being mis-decoded.
+        private const byte ProtocolRevision = WireProtocol.Revision;
+        private Guid participantId;
+        private bool explicitParticipantId;
+        private float helloTimer;
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+
+        // R2 identity state.  A WireSessionId identifies one host process
+        // session; it changes when a new host process takes over (resume or
+        // coordinated restart) and is carried in every envelope, so a pose from
+        // an older host process can never be applied as if it were current.
+        private Guid wireSessionId;
+        private long wireSessionHolders;
+        private readonly OriginBindingTable originBindings = new OriginBindingTable();
+        private Guid localIncarnationId;
+        private uint connectionNonce;
+        // The binding the host granted this client.  Outgoing datagrams must
+        // carry it: the host attributes every gameplay datagram to the binding
+        // its own connection table recorded, not to whatever the packet claims.
+        private uint localOriginBinding;
+        private Guid runId;
+        private readonly RecoveryReadiness recoveryReadiness = new RecoveryReadiness();
+
+        // Deterministic on purpose: both ends derive the same Guid from values
+        // they already share, so the identity is checkable without inventing
+        // another round trip.
+        internal static Guid DeriveGuid(string material)
+        {
+            try
+            {
+                byte[] hash = new System.Security.Cryptography.MD5CryptoServiceProvider()
+                    .ComputeHash(Encoding.UTF8.GetBytes(material));
+                return new Guid(hash);
+            }
+            catch (Exception)
+            {
+                return Guid.Empty;
+            }
+        }
+
+        // The host mints a wire session when it opens one; a client adopts the
+        // one it is told about.  Either way the value only moves forward.
+        private void BeginWireSession()
+        {
+            wireSessionId = DeriveGuid("etgm-wire-session|" + participantId.ToString("N") + "|"
+                + boundPort.ToString() + "|" + (++wireSessionHolders).ToString()
+                + "|" + DateTime.UtcNow.Ticks.ToString());
+            if (wireSessionId == Guid.Empty) wireSessionId = Guid.NewGuid();
+            originBindings.Clear();
+            localIncarnationId = Guid.Empty;
+            connectionNonce = 0;
+            LogBoth("Wire session " + WireSessionKey.ShortId(wireSessionId) + " opened");
+        }
+
+        // The session must exist as soon as this process can send or accept
+        // gameplay traffic - a host that opens its lobby before starting the
+        // run already sends poses, and a bare pose is refused under protocol 18.
+        private void EnsureWireSession()
+        {
+            if (wireSessionId == Guid.Empty) BeginWireSession();
+        }
+
+        // A client accepts the host's wire session; every change of that id is a
+        // real incarnation change and resets the pose namespaces.
+        private bool AcceptWireSession(Guid candidate)
+        {
+            if (candidate == Guid.Empty || candidate.Equals(wireSessionId)) return false;
+            wireSessionId = candidate;
+            originBindings.Clear();
+            localIncarnationId = Guid.Empty;
+            connectionNonce = 0;
+            return true;
+        }
+
+        // The incarnation of this process inside the current wire session.  A
+        // reconnect inside the same process mints a new one: the host must not
+        // treat a re-attached client as the same origin.
+        private Guid EnsureLocalIncarnation()
+        {
+            if (localIncarnationId != Guid.Empty) return localIncarnationId;
+            string material = "etgm-incarnation|" + (IsClient ? "client|" : "host|")
+                + participantId.ToString("N") + "|" + wireSessionId.ToString("N") + "|" + connectionNonce.ToString();
+            localIncarnationId = DeriveGuid(material);
+            if (localIncarnationId == Guid.Empty) localIncarnationId = Guid.NewGuid();
+            return localIncarnationId;
+        }
+
+        // A brand new connection for this client (reconnect, reload) gets a new
+        // incarnation; the host is told through the binding it hands back.
+        private void RotateLocalIncarnation(string reason)
+        {
+            connectionNonce++;
+            localIncarnationId = Guid.Empty;
+            EnsureLocalIncarnation();
+            LogBoth("Local incarnation rotated (" + reason + ") -> "
+                + WireSessionKey.ShortId(localIncarnationId));
+        }
+
+        private uint LocalOriginBinding()
+        {
+            if (IsClient) return localOriginBinding;
+            return originBindings.Bind(participantId, EnsureLocalIncarnation());
+        }
+
+        // The binding the host uses for a client connection, allocated when the
+        // connection is attached and released with it (so a late datagram from
+        // the old connection fails to resolve instead of applying).
+        private uint BindPeerOrigin(Peer peer)
+        {
+            if (peer == null || peer.participantId == Guid.Empty) return 0u;
+            if (peer.originBinding != 0u) return peer.originBinding;
+            if (peer.incarnationId == Guid.Empty) peer.incarnationId = Guid.NewGuid();
+            peer.originBinding = originBindings.Bind(peer.participantId, peer.incarnationId);
+            return peer.originBinding;
+        }
+
+        // Called when a connection is replaced: the old namespace must not be
+        // resolvable any more, so a late datagram from it is refused instead of
+        // being applied to the new peer.
+        private void ReleasePeerOrigin(Peer peer)
+        {
+            if (peer == null || peer.originBinding == 0u) return;
+            originBindings.Release(peer.originBinding);
+            peer.originBinding = 0u;
+            peer.incarnationId = Guid.Empty;
+            RetirePlayerShotPeer(peer);
+        }
+
+        private void InitializeParticipantIdentity()
+        {
+            string requested = null;
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+                if (args[i] == "-etgm-client-id") requested = args[i + 1];
+            if (requested == null)
+                requested = Config.Bind("Network", "ParticipantId", Guid.NewGuid().ToString("N"),
+                    "Stable participant identity. Each installation must use a different value.").Value;
+            else explicitParticipantId = true;
+            try { participantId = new Guid(requested); }
+            catch (FormatException) { participantId = Guid.Empty; }
+            if (participantId == Guid.Empty)
+            {
+                participantId = Guid.NewGuid();
+                LogBoth("Invalid ParticipantId; using a temporary identity for this process.");
+            }
+        }
+
+        // Multiple instances launched from one installation share the config
+        // ParticipantId, which makes the host's self-connection guard reject
+        // every same-machine client after any re-attach. Derive a per-port
+        // identity instead: simultaneously bound ports are unique, and the
+        // auto-avoided port is stable for a fixed launch order, so restarts
+        // usually keep the same identity.
+        private void ApplyPortScopedIdentity()
+        {
+            if (explicitParticipantId || boundPort <= 0 || participantId == Guid.Empty) return;
+            try
+            {
+                string material = participantId.ToString("N") + "|"
+                    + Environment.MachineName + "|" + boundPort;
+                byte[] hash = new System.Security.Cryptography.MD5CryptoServiceProvider()
+                    .ComputeHash(System.Text.Encoding.UTF8.GetBytes(material));
+                participantId = new Guid(hash);
+                LogBoth("Participant identity derived for port " + boundPort
+                    + ": " + participantId.ToString("N"));
+            }
+            catch (Exception e)
+            {
+                LogBoth("Port-scoped identity derivation failed: " + e.Message);
+            }
+        }
+
+        private static Guid ReadParticipantId(byte[] packet, int offset)
+        {
+            byte[] value = new byte[16];
+            Array.Copy(packet, offset, value, 0, value.Length);
+            return new Guid(value);
+        }
+
+        // Identity is control traffic, so it carries its own wire/epoch rather
+        // than relying on a gameplay envelope. Only the host names other slots.
+        private byte[] BuildIdentityPacket(int slot, byte character, Guid identity)
+        {
+            if (slot < 0 || slot > MaxPeers || character > MaxLobbyCharacterIdentity
+                || identity == Guid.Empty || !EnsureIdentityAnnouncementNamespace()) return null;
+            uint binding = 0u;
+            if (IsClient ? slot == mySlot && mySlot > 0 : hosting && slot == 0)
+            {
+                if (identity != participantId) return null;
+                binding = LocalOriginBinding();
+            }
+            else
+            {
+                if (IsClient || !hosting || slot == 0) return null;
+                Peer peer = FindPeerBySlot(slot);
+                if (peer == null || !peer.contentVerified || peer.participantId != identity) return null;
+                binding = peer.originBinding;
+            }
+            if (binding == 0u) return null;
+            byte[] packet = new byte[IdentityAnnouncementSize];
+            Array.Copy(BuildPacket(MsgIdentity, (byte)slot, Vector3.zero, character), packet, PacketSize);
+            packet[7] = ProtocolRevision;
+            Array.Copy(identity.ToByteArray(), 0, packet, 8, 16);
+            Array.Copy(BitConverter.GetBytes(binding), 0, packet, 24, 4);
+            Array.Copy(wireSessionId.ToByteArray(), 0, packet, 28, 16);
+            Array.Copy(BitConverter.GetBytes(sessionStarted ? sessionEpoch : 0u), 0, packet, 44, 4);
+            identityAnnouncementSequence++;
+            if (identityAnnouncementSequence == 0u) identityAnnouncementSequence++;
+            Array.Copy(BitConverter.GetBytes(identityAnnouncementSequence), 0, packet, 48, 4);
+            Array.Copy(BitConverter.GetBytes(IsClient ? lastRosterRevision : rosterRevision), 0, packet, 52, 4);
+            return packet;
+        }
+
+        private void TickParticipantHello(float dt)
+        {
+            if (!IsClient || !TransportReady) return;
+            if (link == LinkState.Connecting && sinceLastRx >= PeerTimeout)
+            {
+                connectionRetryTimer -= dt;
+                if (connectionRetryTimer <= 0f)
+                {
+                    connectionRetryCount++;
+                    connectionRetryTimer = Mathf.Min(8f, 0.5f * (float)Math.Pow(2, Math.Min(connectionRetryCount, 4)));
+                    helloTimer = 0f;
+                    LogBoth("Connection retry " + connectionRetryCount + " to " + manualPeer);
+                }
+            }
+            // 计划 6.6：连接还没握完手（或已断）时不要消耗 hello 间隔。守卫放在
+            // `helloTimer -= dt` **之前**并直接返回，所以被跳过的那一拍连 helloTimer 都不动
+            // （既不减 dt、也不重置成 0.5s）；连接变成可发后下一拍 helloTimer 仍 <= 0，立刻发送。
+            if (!PeerSendable(manualPeer)) return;
+            helloTimer -= dt;
+            if (helloTimer > 0f) return;
+            helloTimer = 0.5f;
+            // R5 (plan 8.2.6 first half): the hello carries the content manifest
+            // fingerprint of this install, so the host can refuse a peer that
+            // cannot resolve the session's content at join time instead of
+            // dropping unknown entities later.
+            uint content = LocalContentFingerprint();
+            // A hello without a real manifest is indistinguishable from a peer
+            // that cannot resolve the session's content, so wait for the databases
+            // instead of sending a claim we cannot back.
+            if (content == 0u)
+            {
+                helloTimer = 0.25f;
+                // Held back, not silently ignored: the deferral is recorded once
+                // per state change and logged with its reason, because a silent
+                // hold looks exactly like a lost datagram in a real run.
+                if (!contentHelloHeld)
+                {
+                    contentHelloHeld = true;
+                    contentManifestHeldBack++;
+                    NoteContentDeferral("client");
+                }
+                return;
+            }
+            if (contentHelloHeld)
+            {
+                contentHelloHeld = false;
+                LogBoth("Hello released: content manifest 0x" + content.ToString("X8"));
+            }
+            byte[] packet = new byte[ContentManifest.HelloSize];
+            Array.Copy(BuildPacket(MsgHello, mySlot, Vector3.zero, ProtocolRevision), packet, PacketSize);
+            Array.Copy(participantId.ToByteArray(), 0, packet, 8, 16);
+            Array.Copy(connectionProcessId.ToByteArray(), 0, packet, 24, 16);
+            Array.Copy(BitConverter.GetBytes(content), 0, packet, ContentManifest.HelloFingerprintOffset, 4);
+            Array.Copy(admissionAttemptId.ToByteArray(), 0, packet, ContentManifest.HelloAttemptOffset, 16);
+            SendTo(packet, manualPeer);
+        }
+
+        // The content this install can serve/resolve: enemy prefabs it can load
+        // and guns it can spawn bullets from.  Computed once; both sides of a
+        // matching install derive the same value because the order is canonical.
+        private bool contentFingerprintReady;
+        private uint contentFingerprint;
+        // Why the manifest is not ready yet (`enemies=N guns=M` plus the load
+        // error, if any): a deferred handshake must be diagnosable from the log.
+        private string contentFingerprintDetail = "not computed";
+        private string contentFingerprintError;
+        private bool contentHelloHeld;
+        private bool contentGateReadyLogged;
+        private float contentDeferralLogTimer;
+        private long contentManifestRejections, contentManifestMatches, contentManifestDeferred;
+        private long contentManifestHeldBack;
+        private long protocolMismatchRejects;
+
+        // A deferred handshake must say why: silently waiting on the content
+        // manifest looks identical to a lost hello on the wire.  Throttled to one
+        // line per two seconds so a peer retrying every 0.25s cannot flood it.
+        private void NoteContentDeferral(string side)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (now - contentDeferralLogTimer < 2f) return;
+            contentDeferralLogTimer = now;
+            LogBoth("Hello deferred (" + side + "): content manifest not ready, "
+                + contentFingerprintDetail);
+        }
+
+        private uint LocalContentFingerprint()
+        {
+            if (contentFingerprintReady) return contentFingerprint;
+            List<string> guids = new List<string>();
+            List<int> guns = new List<int>();
+            try
+            {
+                // Touch the singletons: `HasInstance` is false until something asks
+                // for the database, and a client that never asks would neither send
+                // a hello nor accept one (a real run deadlocked exactly that way).
+                EnemyDatabase enemyDb = EnemyDatabase.Instance;
+                if (enemyDb != null && enemyDb.Entries != null)
+                    foreach (EnemyDatabaseEntry entry in enemyDb.Entries)
+                        if (entry != null && !string.IsNullOrEmpty(entry.myGuid)) guids.Add(entry.myGuid);
+                PickupObjectDatabase pickupDb = PickupObjectDatabase.Instance;
+                if (pickupDb != null && pickupDb.Objects != null)
+                    foreach (PickupObject item in pickupDb.Objects)
+                        if (item is Gun) guns.Add(item.PickupObjectId);
+            }
+            catch (Exception e) { contentFingerprintError = e.Message; }
+            // Not loaded yet: make no claim at all.  Caching an early partial view
+            // would freeze a fingerprint that differs from the peer's - a real run
+            // showed exactly that, every hello refused because the host answered
+            // before the content databases existed.
+            if (guids.Count == 0 || guns.Count == 0)
+            {
+                contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count
+                    + (string.IsNullOrEmpty(contentFingerprintError)
+                        ? "" : " error=" + contentFingerprintError);
+                return 0u;
+            }
+            contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count;
+            contentFingerprint = ContentManifest.Fingerprint(guids, guns);
+            contentFingerprintReady = true;
+            LogBoth("Content manifest ready: 0x" + contentFingerprint.ToString("X8")
+                + " (" + contentFingerprintDetail + ")");
+            return contentFingerprint;
+        }
+
+        private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)
+        {
+            if (IsClient || !hosting) return;
+            if (packet[6] != ProtocolRevision)
+            {
+                // 设计 §8「版本/必要内容不符 → 分配席位前拒绝」：回一条明确的原因，
+                // 而不是让旧协议端只看到连接超时（reject 是独立 opcode，旧端会忽略）。
+                protocolMismatchRejects++;
+                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonProtocol), endpoint);
+                return;
+            }
+            // R5 (plan 8.2.6): the capability/content gate runs before any slot
+            // assignment.  A peer whose content fingerprint differs (or that
+            // cannot report one) is refused with its own reason, never admitted
+            // and then silently starved of entities it cannot resolve.
+            uint localContent = LocalContentFingerprint();
+            if (localContent == 0u)
+            {
+                // The host's own content is not resolvable yet, so it cannot judge
+                // a peer: defer (no slot, no refusal) instead of guessing.
+                contentManifestDeferred++;
+                NoteContentDeferral("host");
+                return;
+            }
+            if (!contentGateReadyLogged)
+            {
+                contentGateReadyLogged = true;
+                LogBoth("Content gate active: local manifest 0x" + localContent.ToString("X8"));
+            }
+            uint peerContent = packet.Length >= ContentManifest.HelloSize
+                ? BitConverter.ToUInt32(packet, ContentManifest.HelloFingerprintOffset) : 0u;
+            if (peerContent != localContent)
+            {
+                contentManifestRejections++;
+                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
+                LogBoth("Hello refused: content manifest mismatch from " + endpoint + " peer=0x"
+                    + peerContent.ToString("X8") + " local=0x" + LocalContentFingerprint().ToString("X8"));
+                return;
+            }
+            contentManifestMatches++;
+            Guid identity = ReadParticipantId(packet, 8);
+            Guid process = ReadParticipantId(packet, 24);
+            Guid attempt = ReadParticipantId(packet, ContentManifest.HelloAttemptOffset);
+            if (identity == Guid.Empty || identity == participantId || process == Guid.Empty
+                || attempt == Guid.Empty) return;
+            if (lobbyRemovedIdentities.Contains(identity) || (activeTransportKind == TransportKind.Steam
+                && lobbyRemovedSteamIds.Contains(SteamIdOfPeer(endpoint))))
+            {
+                QueueLobbyRemoval(identity, attempt, endpoint, 0, true);
+                return;
+            }
+            Peer connected;
+            Peer returning;
+            peers.TryGetValue(endpoint, out connected);
+            participants.TryGetValue(identity, out returning);
+            if ((lobbyStage != 0 || lobbyReturning) && !sessionStarted
+                && (connected == null || connected.assignedSlot == 0)
+                && !(lobbyReturning && returning != null && returning.assignedSlot > 0
+                    && returning.assignedSlot <= MaxPeers))
+            {
+                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
+                return;
+            }
+            bool restarted = returning != null && returning.processIdentity != Guid.Empty && returning.processIdentity != process;
+            if (restarted && returning.handle.IsValid && peers.ContainsKey(returning.handle) && returning.lastRx < PeerTimeout) return;
+            if (connected != null && connected.participantId != Guid.Empty
+                && connected.participantId != identity) return;
+            if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
+            {
+                Peer live;
+                if (peers.TryGetValue(returning.handle, out live) && live.lastRx < PeerTimeout) return;
+            }
+            Peer peer = returning ?? connected ?? new Peer();
+            bool attached = connected != peer;
+            int assignedSlot = peer.assignedSlot;
+            if (assignedSlot == 0)
+            {
+                assignedSlot = NextFreeSlot();
+                if (assignedSlot == 0)
+                {
+                    // R12（计划 14.3.2）：座位被原来那个人占着（离局保留），新身份不接手。
+                    sessionFullRejections++;
+                    LogBoth("Hello refused: every seat is held for its participant (new identity "
+                        + identity.ToString("N") + " on a full run).");
+                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), endpoint);
+                    return;
+                }
+                attached = true;
+            }
+            if (activeTransportKind == TransportKind.Steam
+                && !BindSteamParticipant(endpoint, identity, assignedSlot))
+            {
+                steamUnexpectedPeers++;
+                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
+                LogBoth("Steam hello refused: sender is not bound to the lobby roster.");
+                return;
+            }
+            if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
+                peers.Remove(returning.handle);
+            peer.assignedSlot = assignedSlot;
+            peer.contentVerified = true;
+            // 第 16 轮（会话丢失定性，纯读数）：这条 hello 回应**发往它的来源端点**（下面是
+            // `SendTo(BuildSlotAssignment(peer), endpoint)`），所以"已挂上的连接的来源端点变了"
+            // 会让主机从此把所有下行都发去新端点，而它原来监听的 socket 一条都收不到——
+            // 这正是"对端突然彻底静默、主机却认为一切正常"的一种形状。这个事件极其罕见，值得一行日志。
+            bool endpointMoved = connected == peer && peer.handle.IsValid && !peer.handle.Equals(endpoint);
+            string previousEndpoint = peer.handle.IsValid ? peer.handle.ToString() : "-";
+            peer.handle = endpoint;
+            peer.participantId = identity;
+            peer.processIdentity = process;
+            if (restarted && sessionStarted) peer.recoveryRequired = true;
+            peer.lastRx = 0f;
+            peers[endpoint] = peer;
+            participants[identity] = peer;
+            if (endpointMoved)
+                LogBoth("Participant endpoint moved: " + identity.ToString("N") + " slot=" + peer.assignedSlot
+                    + " from=" + previousEndpoint + " to=" + endpoint);
+            if (attached)
+            {
+                peer.loadedFloor = 0;
+                RemoveRemotePlayer(peer.assignedSlot);
+                rosterRevision++;
+                LogBoth("Participant attached: " + identity.ToString("N") + " slot="
+                    + peer.assignedSlot + " endpoint=" + endpoint);
+                ClearLobbyHoldAndResend(peer.assignedSlot);
+            }
+            peer.admissionAttempt = attempt;
+            SendTo(BuildSlotAssignment(peer), endpoint);
+            if (attached) BroadcastRoster();
+        }
+
+        // protocol 18: the assignment also tells the client which wire session
+        // and origin binding it owns, so its pose datagrams can be attributed
+        // (and refused) by identity instead of by "some packet from that port".
+        private byte[] BuildSlotAssignment(Peer peer)
+        {
+            EnsureWireSession();
+            byte[] packet = new byte[TeamEntryWire.AssignmentSize];
+            Array.Copy(BuildPacket(MsgSlotAssign, (byte)peer.assignedSlot, Vector3.zero,
+                peer.hostResumeRequired ? (byte)2 : peer.recoveryRequired ? (byte)1 : (byte)0),
+                packet, PacketSize);
+            Array.Copy(peer.participantId.ToByteArray(), 0, packet, 8, 16);
+            uint binding = BindPeerOrigin(peer);
+            Array.Copy(wireSessionId.ToByteArray(), 0, packet, 24, 16);
+            Array.Copy(BitConverter.GetBytes(binding), 0, packet, 40, 4);
+            packet[7] = ProtocolRevision;
+            packet[44] = teamEntryCommitted || !Foyer.DoMainMenu ? (byte)1 : (byte)0;
+            return packet;
+        }
+
+        private bool ParticipantSlotReserved(int slot)
+        {
+            if (!sessionStarted) return false;
+            foreach (Peer peer in participants.Values)
+                if (peer.assignedSlot == slot) return true;
+            return false;
+        }
+
+        private Guid ParticipantForSlot(int slot)
+        {
+            if (slot == (IsClient ? mySlot : 0)) return participantId;
+            if (!IsClient)
+                foreach (Peer peer in participants.Values)
+                    if (peer.assignedSlot == slot) return peer.participantId;
+            Peer remote;
+            return remotePlayers.TryGetValue(slot, out remote) ? remote.participantId : Guid.Empty;
+        }
+
+        // Diagnostics only: which slots currently resolve to a real identity.
+        private string ParticipantSlots()
+        {
+            string result = string.Empty;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+                if (ParticipantForSlot(slot) != Guid.Empty) result += (result.Length == 0 ? "" : ",") + slot;
+            return result.Length == 0 ? "none" : result;
+        }
+
+        private void ResetParticipantRun()
+        {
+            if (IsClient) return;
+            continuingHostCheckpoint = null;
+            hostContinuationPending = hostContinuationPrepared = false;
+            participants.Clear();
+            foreach (Peer peer in peers.Values)
+            {
+                peer.loadedFloor = 0;
+                peer.recoveryRequired = false;
+                peer.hostResumeRequired = false;
+                peer.hostResumeSender = null;
+                peer.lastDropOperation = 0;
+                if (peer.assignedSlot > 0 && peer.participantId != Guid.Empty)
+                    participants[peer.participantId] = peer;
+            }
+        }
+    }
+}

@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class DragunIntroCapture
+        {
+            public int id;
+            public int floor;
+            public object generation;
+            public float sendAt;
+            public bool closed;
+            public AIActor actor;
+            public readonly DragunIntroSampler sampler;
+            public readonly DragunIntroResources resources;
+            public DragunIntroWire.Frame frame;
+
+            public DragunIntroCapture(DragunIntroResources resources)
+            {
+                this.resources = resources;
+                this.sampler = new DragunIntroSampler(resources == null ? null : resources.DeclaredParticles);
+            }
+        }
+
+        private object dragunIntroCaptureGeneration = new object();
+        private readonly Dictionary<int, DragunIntroCapture> dragunIntroCaptures =
+            new Dictionary<int, DragunIntroCapture>();
+        private int dragunIntroCaptureErrors;
+
+        private bool DragunCaptureCurrent(DragunIntroCapture capture)
+        {
+            return capture != null && !IsClient && hosting && sessionStarted
+                && capture.floor == hostFloorCounter
+                && object.ReferenceEquals(capture.generation, dragunIntroCaptureGeneration)
+                && !capture.closed && CanCreateEnemyDummies();
+        }
+
+        private void DragunCaptureFailed(Exception error)
+        {
+            if (++dragunIntroCaptureErrors <= 8)
+                try { LogBoth("Dragun intro observation failed: " + error); } catch { }
+        }
+
+        // Host: observe every live Dragun and PublishDragunIntroFrame. A capture is
+        // created lazily the first tick a Dragun is seen and kept only while the
+        // actor stays on the same floor/generation; the lane carries the live
+        // authored subtree (including the runtime-spawned intro poof clones) plus the
+        // declared third-eye particle roots.
+        private void TickDragunIntroCaptures()
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            float now = Time.unscaledTime;
+            foreach (DragunIntroCapture old in dragunIntroCaptures.Values)
+            {
+                EnemyState state;
+                if (old.closed) continue;
+                if (!DragunCaptureCurrent(old)
+                    || !enemyStates.TryGetValue(old.id, out state) || state.actor != old.actor
+                    || state.floor != old.floor || old.actor == null || IsEnemyTombstoned(old.id))
+                {
+                    old.closed = true;
+                    old.frame = old.sampler.Sample((ushort)old.id, null, true);
+                    PublishDragunIntroFrame(old.id, old.frame);
+                }
+            }
+            if (!CanCreateEnemyDummies()) return;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                AIActor actor = pair.Value.actor;
+                if (pair.Key < 0 || pair.Key > ushort.MaxValue || actor == null
+                    || pair.Value.floor != hostFloorCounter || IsEnemyTombstoned(pair.Key)) continue;
+                if (actor.GetComponent<DraGunIntroDoer>() == null && actor.GetComponent<DraGunController>() == null)
+                    continue;
+                DragunIntroCapture capture;
+                if (!dragunIntroCaptures.TryGetValue(pair.Key, out capture))
+                {
+                    if (dragunIntroCaptures.Count >= 32) continue;
+                    DragunIntroResources resources;
+                    try { resources = new DragunIntroResources(actor); }
+                    catch (InvalidOperationException error) { DragunCaptureFailed(error); continue; }
+                    capture = new DragunIntroCapture(resources) {
+                        id = pair.Key, floor = hostFloorCounter,
+                        generation = dragunIntroCaptureGeneration, actor = actor };
+                    dragunIntroCaptures[pair.Key] = capture;
+                }
+                if (!DragunCaptureCurrent(capture) || capture.actor != actor || now < capture.sendAt) continue;
+                capture.sendAt = now + 0.05f;
+                try { SampleDragunIntroCapture(capture); PublishDragunIntroFrame(capture.id, capture.frame); }
+                catch (InvalidOperationException error)
+                {
+                    capture.closed = true;
+                    capture.frame = capture.sampler.Sample((ushort)capture.id, null, true);
+                    PublishDragunIntroFrame(capture.id, capture.frame);
+                    DragunCaptureFailed(error);
+                }
+            }
+        }
+
+        private void SampleDragunIntroCapture(DragunIntroCapture capture)
+        {
+            if (capture.id < 0 || capture.id > ushort.MaxValue)
+                throw new InvalidOperationException("Dragun capture owner out of range");
+            capture.frame = capture.sampler.Sample((ushort)capture.id,
+                capture.resources.LiveRoots(), false);
+        }
+
+        private void ClearDragunIntroCaptures()
+        {
+            ClearDragunIntroStreams();
+            dragunIntroCaptureGeneration = new object();
+            dragunIntroCaptures.Clear();
+            dragunIntroCaptureErrors = 0;
+        }
+    }
+}

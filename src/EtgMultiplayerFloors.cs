@@ -1,0 +1,891 @@
+﻿using System;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgFloorDescriptor = 0x0B;
+        // 我们自己加的那把 `etgm-network-restart` 输入锁是否还挂着（见 `TickExplicitFloor`）。
+        private bool networkRestartInputHeld;
+        private PlayerController networkRestartLockedPlayer;
+        private const byte MsgFloorReady = 0x0C;
+        private const string LobbyLoadInput = "etgm-lobby-load";
+        private byte lobbyLoadMembers, lobbyLoadAcks;
+        private bool lobbyGameplayBeginSeen, lobbyGameplayBegun;
+        private float lobbyLoadDeadline, lobbyBeginBroadcastAt, lobbyLoadStartedAt;
+        private PlayerController lobbyLoadLockedPlayer;
+        private static readonly FieldInfo NativeNextFloor = typeof(GameManager).GetField("nextLevelIndex",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        private FloorDescriptor currentFloorDescriptor;
+        private FloorDescriptor clientLoadingFloor;
+        private const float ClientFloorWaitSeconds = 180f;
+        private FloorDescriptor clientFloorWait;
+        private Guid clientFloorWaitWire;
+        private PeerHandle clientFloorWaitHost;
+        private byte clientFloorWaitSlot;
+        private float clientFloorWaitStartedAt;
+        private bool clientFloorNativeWaitStarted, clientFloorWaitFailed;
+        private float clientNativeLoadStartedAt, clientNativeLoadLogAt;
+        private int clientNativeLoadErrors;
+        private bool hostFloorLoading;
+        private int nativeFloorLoadDepth;
+        private float floorReadySendTimer;
+        private bool hasPendingRoomSeal;
+        private bool pendingRoomSealed;
+        private long nativeDescriptorLoads;
+
+        // P5-18：六个角色 Past 的场景名，取自原生目的地分派表
+        // （`decompiled/ArkController.cs:436-472` 的 switch；`fs_coop` 是邪教徒 Past，:427）。
+        // 刻意**不含** `tt_bullethell`：它同时是"全 Past 通杀后的地狱触发器/Gunslinger Past"目的地
+        // （`decompiled/ArkController.cs:421,434`），但它在 `dungeonFloors` 里有正常的 nextIndex
+        // （与 `tt_forge` 同类），因此不需要下面那两处绕行。
+        private static readonly string[] PastSceneNames = {
+            "fs_convict", "fs_pilot", "fs_guide", "fs_soldier", "fs_robot", "fs_bullet", "fs_coop" };
+
+        private long pastDestinations;       // 主机：作为团队目的地广播出去的 Past 层数
+        private long pastEnterLogged;        // 本端：PAST-ENTER 打印次数（每层一次，有界）
+        private long pastDoorRefusals;       // 客户端：被拒的 Ark 交互次数（P5-18 防软锁）
+        private const int PastDoorRefusalLogLimit = 3;
+
+        internal static bool IsPastScene(string scene)
+        {
+            if (string.IsNullOrEmpty(scene)) return false;
+            for (int i = 0; i < PastSceneNames.Length; i++)
+                if (string.Equals(PastSceneNames[i], scene, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        private sealed class FloorDescriptor
+        {
+            public uint epoch;
+            public int generation;
+            public int seed;
+            public int nextIndex;
+            public string scene;
+            public bool restart;
+            public bool resume;
+            public byte lobbyMembers;
+            public byte bossRushMode;
+        }
+
+        private void InstallFloorHooks(Harmony harmony)
+        {
+            InstallBossRushFloorHooks(harmony);
+            harmony.Patch(typeof(GameManager).GetMethod("LoadCustomLevel"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelHook")),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")));
+            harmony.Patch(typeof(GameManager).GetMethod("DelayedLoadNextLevel"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorGuard")));
+            harmony.Patch(typeof(GameManager).GetMethod("DelayedLoadCustomLevel"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorGuard")));
+            // P5-18（E1d）：Ark 是"决定全队去哪一层"的交互物，与本 mod 里电梯同性质
+            // （`EtgMultiplayerExits.cs:64-70` 对客户端的 `DoDeparture` 也是直接拒绝）。
+            // 客户端必须**在入口处**被拦住：原生在 `LoadCustomLevel` 之前已经跑完时空隧道 credits 与
+            // `Pixelator.FadeToBlack(1f)`（`decompiled/ArkController.cs:410-426`），而客户端的
+            // `LoadCustomLevelHook` 一律 `return false`（本文件 `:109`）⇒ 今天客户端碰 Ark 会永久黑屏软锁。
+            MethodInfo arkInteract = typeof(ArkController).GetMethod("Interact",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (arkInteract != null)
+                harmony.Patch(arkInteract, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
+                    .GetMethod("ArkInteractPrefix", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)));
+            else
+                LogBoth("P5-18 Ark interact hook missing: ArkController.Interact not found");
+            InstallHostCheckpointHooks(harmony);
+            LogBoth("Explicit native floor destination hooks applied.");
+        }
+
+        // 客户端点 Ark：不执行原生流程（那会让它自己黑屏），只记数并说明原因。
+        // 反例说明为什么不是"让原生跑完再纠偏"：`LoadCustomLevel` 被拦在黑洞之后，没有回程。
+        public static bool ArkInteractPrefix(ArkController __instance, PlayerController interactor)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            GameManager gm = GameManager.Instance;
+            if (gm != null && gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
+            {
+                // The host's real chest interaction commits the shared victory; no Clockhair/Past sequence.
+                if (!plugin.IsClient && plugin.hosting && !gm.IsLoadingLevel
+                    && __instance != null && interactor != null && interactor == gm.PrimaryPlayer
+                    && interactor.CurrentRoom != null
+                    && interactor.CurrentRoom.GetNearestInteractable(interactor.CenterPosition, 1f, interactor) == __instance)
+                    plugin.RequestVictorySettlement();
+                return false;
+            }
+            if (!plugin.IsClient) return true;
+            plugin.pastDoorRefusals++;
+            if (plugin.pastDoorRefusals <= PastDoorRefusalLogLimit)
+                plugin.LogBoth("PAST-DOOR refused: the Ark decides the whole party's destination; only the host "
+                    + "may start a Past (slot=" + plugin.mySlot + " refusals=" + plugin.pastDoorRefusals + ")");
+            return false;
+        }
+
+        public static bool ClientDelayedFloorGuard()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.followingHostLoad;
+        }
+
+        public static bool LoadCustomLevelHook(string custom, ref bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return plugin.followingHostLoad;
+            if (!plugin.hosting || plugin.nativeFloorLoadDepth > 0) return true;
+            if (plugin.hostFloorLoading) return false;
+            FloorDescriptor floor = plugin.DescribeNativeDestination(custom, false);
+            if (floor == null) return true;
+            if (plugin.TryBeginHostCheckpoint(floor, false, custom)) return false;
+            plugin.BeginHostFloor(floor);
+            plugin.nativeFloorLoadDepth++;
+            __state = true;
+            return true;
+        }
+
+        public static void LoadCustomLevelPostfix(bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (__state) plugin.nativeFloorLoadDepth = Math.Max(0, plugin.nativeFloorLoadDepth - 1);
+            if (__state || plugin.followingHostLoad) plugin.OnAfterLoadNextLevel();
+        }
+
+        private FloorDescriptor DescribeNativeDestination(string custom, bool next)
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.dungeonFloors == null || gm.dungeonFloors.Count == 0 || NativeNextFloor == null) return null;
+            int index = (int)NativeNextFloor.GetValue(gm);
+            string scene = custom;
+            if (next)
+            {
+                if (!string.IsNullOrEmpty(gm.InjectedLevelName)) scene = gm.InjectedLevelName;
+                else
+                {
+                    if (GameManager.SKIP_FOYER && index == 0) index = 1;
+                    if (index < 0 || index >= gm.dungeonFloors.Count) index = 0;
+                    scene = gm.dungeonFloors[index].dungeonSceneName;
+                }
+            }
+            GameLevelDefinition definition = gm.GetLevelDefinitionFromName(scene);
+            if (definition == null || string.IsNullOrEmpty(definition.dungeonPrefabPath)) return null;
+            int after = index;
+            for (int i = 0; i < gm.dungeonFloors.Count; i++)
+                if (gm.dungeonFloors[i] == definition) { after = i + 1; break; }
+            // P5-18（E1a）：Past 场景只命中 `customFloors`，而原生 `LoadCustomLevel` 的 custom 分支
+            // **不会**改 `nextLevelIndex`（`decompiled/GameManager.cs:1485-1518`），所以 `after` 会原样
+            // 等于"站在 Forge 里时的 nextLevelIndex"（实测 20260920-152548-754：`nativeNext=6`）。
+            // 接收端 `AcceptFloorDescriptor` 拿 `floor.nextIndex > gm.dungeonFloors.Count` 把描述符整个丢掉
+            // （本文件 `:231`）⇒ 这里夹到 Count：今天 6 <= Count **恰好**过，属脆弱巧合（Forge 之后
+            // nextLevelIndex 再涨一格，整个 Past 目的地就会静默消失）。不要因为"现在能过"删掉这一行。
+            // LoadCustomLevel resets this custom route to index zero, unlike other custom floors.
+            if (string.Equals(scene, "tt_tutorial", StringComparison.Ordinal)) after = 0;
+            else if (IsPastScene(scene)) after = Math.Min(after, gm.dungeonFloors.Count);
+            FloorDescriptor floor = new FloorDescriptor();
+            floor.epoch = sessionEpoch;
+            floor.generation = hostFloorCounter + 1;
+            floor.seed = DerivedSeed(hostSeed, floor.generation);
+            floor.nextIndex = after;
+            floor.scene = scene;
+            floor.restart = nextFloorRestartsRun;
+            return floor;
+        }
+
+        private void BeginHostFloor(FloorDescriptor floor)
+        {
+            PrepareCoopFloorLoad(floor.generation);
+            ResetLayoutForHostFloor();
+            nextFloorRestartsRun = false;
+            ClearEnemies();
+            currentFloorDescriptor = floor;
+            if (floor.generation == 1) floor.lobbyMembers = lobbyLoadMembers;
+            hostFloorCounter = floor.generation;
+            hostFloorLoading = true;
+            HoldLobbyLoadInput();
+            InitializeSeed(floor.seed);
+            BroadcastSessionState();
+            LogBoth("World " + floor.generation + " destination=" + floor.scene + " seed=" + floor.seed
+                + " nativeNext=" + floor.nextIndex + " bossRushMode=" + floor.bossRushMode);
+            if (IsPastScene(floor.scene))
+            {
+                // P5-18 判据：`BeginHostFloor` 每层只跑一次 ⇒ 这一行每层恰好一条（有界）。
+                pastDestinations++;
+                PlayerController local = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+                LogBoth("PAST-ENTER scene=" + floor.scene + " gen=" + floor.generation + " star=self char="
+                    + (local == null ? "unknown" : local.characterIdentity.ToString())
+                    + " participants=" + (CountAssigned() + 1) + " following=0 destinations=" + pastDestinations);
+            }
+        }
+
+        private static byte[] BuildFloorDescriptor(FloorDescriptor floor)
+        {
+            byte[] scene = Encoding.ASCII.GetBytes(floor.scene);
+            byte[] packet = new byte[28 + scene.Length];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgFloorDescriptor;
+            packet[6] = (byte)scene.Length;
+            Array.Copy(BitConverter.GetBytes(floor.epoch), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(floor.generation), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(floor.seed), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(floor.nextIndex), 0, packet, 20, 4);
+            packet[24] = floor.restart ? (byte)1 : (byte)0;
+            packet[25] = floor.resume ? (byte)1 : (byte)0;
+            packet[26] = floor.resume ? (byte)0 : floor.lobbyMembers;
+            packet[27] = floor.bossRushMode;
+            Array.Copy(scene, 0, packet, 28, scene.Length);
+            return packet;
+        }
+
+        private void AcceptFloorDescriptor(byte[] packet)
+        {
+            FloorDescriptor floor = new FloorDescriptor();
+            floor.epoch = BitConverter.ToUInt32(packet, 8);
+            floor.generation = BitConverter.ToInt32(packet, 12);
+            floor.seed = BitConverter.ToInt32(packet, 16);
+            floor.nextIndex = BitConverter.ToInt32(packet, 20);
+            floor.scene = Encoding.ASCII.GetString(packet, 28, packet[6]);
+            floor.restart = packet[24] == 1;
+            floor.resume = packet[25] == 1;
+            floor.lobbyMembers = packet[26];
+            floor.bossRushMode = packet[27];
+            if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
+                || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
+                || packet[24] > 1 || packet[25] > 1
+                || !BossRushRoutes.ValidDestination(floor.bossRushMode, floor.nextIndex, floor.scene)
+                || (floor.restart && floor.generation != 1)
+                || (floor.restart && floor.resume)
+                || (floor.lobbyMembers != 0 && (floor.generation != 1 || floor.resume
+                    || (floor.lobbyMembers & 1) == 0 || (floor.lobbyMembers & 0xF0) != 0
+                    || FoyerLobbyRules.Count(floor.lobbyMembers) < 2))) return;
+            for (int i = 0; i < floor.scene.Length; i++)
+            {
+                char c = floor.scene[i];
+                if (!(char.IsLetterOrDigit(c) || c == '_')) return;
+            }
+            GameManager gm = GameManager.Instance;
+            if (gm != null && gm.dungeonFloors != null && gm.dungeonFloors.Count > 0)
+            {
+                if (!FloorDestinationAvailable(floor, gm)) return;
+            }
+            bool newSession = !sessionStarted || floor.epoch != sessionEpoch;
+            bool lobbyFirstLoad = newSession && floor.lobbyMembers != 0;
+            if (sessionStarted && newSession && unchecked((int)(floor.epoch - sessionEpoch)) < 0) return;
+            if (!newSession && currentFloorDescriptor != null && floor.generation <= currentFloorDescriptor.generation)
+                return;
+            if (!newSession && floor.generation < myFloor) return;
+            TraceFloorTransition("superseded", true);
+            // A newer descriptor supersedes the old readiness waiter, not the native coroutine.
+            // Tick still waits for gm.IsLoadingLevel before invoking the new destination.
+            clientLoadingFloor = null;
+            if (!newSession && floor.generation > myFloor) BeginBlankFloorNamespace(myFloor, floor.generation);
+            ReleaseClientCheckpoint();
+            if (newSession)
+            {
+                ResetClientRecoveryForEpoch(floor.epoch);
+                ResetRemotePoseState("floor-descriptor-epoch");
+                ResetCombatSession();
+                ResetFloorDescriptors();
+                sessionEpoch = floor.epoch;
+                sessionStarted = true;
+                myFloor = 0;
+                // Entry checkpoints do not contain the current mutable world. Even the same
+                // destination and seed must pass through native generation and input readiness.
+                lastFollowedFloor = 0;
+            }
+            else if (floor.generation > myFloor) PrepareCoopFloorLoad(floor.generation);
+            if (floor.resume)
+            {
+                clientHostResumeRequired = true;
+                clientRecoveryRequired = false;
+                pendingClientJournal = null;
+            }
+            if (newSession && floor.restart && gm != null && gm.PrimaryPlayer != null)
+            {
+                networkRestartLockedPlayer = gm.PrimaryPlayer;
+                networkRestartLockedPlayer.SetInputOverride("etgm-network-restart");
+                networkRestartInputHeld = true;
+            }
+            ClearEnemies();
+            currentFloorDescriptor = floor;
+            if (lobbyFirstLoad)
+            {
+                lobbyLoadMembers = floor.lobbyMembers;
+                lobbyGameplayBegun = false;
+                lobbyGameplayBeginSeen = false;
+                lobbyLoadDeadline = Time.unscaledTime + 120f;
+                lobbyLoadStartedAt = Time.unscaledTime;
+            }
+            HoldLobbyLoadInput();
+            myFloor = floor.generation;
+            BeginClientFloorWait(floor);
+            sessionSeedCache = floor.seed;
+            followLoadTimer = 1.5f;
+            pendingStartSeen = gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel;
+            floorReadySendTimer = 0f;
+            hasPendingRoomSeal = false;
+            InvalidateRemoteFloorPosition();
+            BeginFloorTransitionTrace(floor);
+            LogBoth("Accepted world " + floor.generation + " destination=" + floor.scene + " seed=" + floor.seed);
+        }
+
+        private static bool NativeFloorDestinationMatches(FloorDescriptor floor, GameManager gm,
+            GameLevelDefinition definition)
+        {
+            if (floor == null || gm == null || definition == null || definition.dungeonSceneName != floor.scene
+                || !FloorDestinationAvailable(floor, gm) || !NativeBossRushFloorMatches(floor, gm, definition)) return false;
+            // Past endings deliberately do not advance/set the client's mainline cursor.
+            // All indexed routes, including Boss Rush and the tutorial reset, must agree.
+            return (floor.bossRushMode == 0 && IsPastScene(floor.scene))
+                || (NativeNextFloor != null && (int)NativeNextFloor.GetValue(gm) == floor.nextIndex);
+        }
+
+        private static bool FloorAlreadyStandsHere(FloorDescriptor floor)
+        {
+            GameManager gm = GameManager.Instance;
+            if (floor == null || gm == null || gm.IsLoadingLevel || gm.IsFoyer || gm.PrimaryPlayer == null
+                || Dungeonator.Dungeon.IsGenerating || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            GameLevelDefinition definition = gm.GetLastLoadedLevelDefinition();
+            PlayerController player = gm.PrimaryPlayer;
+            return NativeFloorDestinationMatches(floor, gm, definition)
+                && player.CurrentRoom != null && gm.Dungeon.data.rooms.Contains(player.CurrentRoom);
+        }
+
+        private static bool NativeFloorReady(FloorDescriptor floor)
+        {
+            GameManager gm = GameManager.Instance;
+            if (floor == null || gm == null || gm.IsLoadingLevel || gm.IsFoyer || gm.PrimaryPlayer == null
+                || Dungeonator.Dungeon.IsGenerating || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            PlayerController player = gm.PrimaryPlayer;
+            GameLevelDefinition definition = gm.GetLastLoadedLevelDefinition();
+            return NativeFloorDestinationMatches(floor, gm, definition)
+                && player.specRigidbody != null && !player.IsFalling && player.CurrentRoom != null
+                && gm.Dungeon.data.rooms.Contains(player.CurrentRoom) && NativePlayerInputReady(player);
+        }
+
+        // Used by the explicit-ready sender and by recovery's handshake provider. A cached
+        // layout hash alone is insufficient after the native player/scene starts changing.
+        private bool ExplicitFloorRecoveryReady()
+        {
+            FloorDescriptor floor = currentFloorDescriptor;
+            return ClientFloorWaitAllowsReady()
+                && floor != null && floor.epoch == sessionEpoch && floor.generation == myFloor
+                && lastFollowedFloor == floor.generation && clientLoadingFloor == null
+                && NativeFloorReady(floor) && LocalLayoutHash() != 0u;
+        }
+
+        private void BeginClientFloorWait(FloorDescriptor floor)
+        {
+            clientFloorWait = floor;
+            clientFloorWaitWire = wireSessionId;
+            clientFloorWaitHost = manualPeer;
+            clientFloorWaitSlot = mySlot;
+            clientFloorWaitStartedAt = Time.realtimeSinceStartup;
+            clientFloorNativeWaitStarted = clientFloorWaitFailed = false;
+        }
+
+        private bool ClientFloorWaitMatches()
+        {
+            return clientFloorWait != null && clientFloorWait == currentFloorDescriptor
+                && clientFloorWait.epoch == sessionEpoch && clientFloorWait.generation == myFloor
+                && clientFloorWaitWire == wireSessionId && clientFloorWaitHost.Equals(manualPeer)
+                && clientFloorWaitSlot == mySlot;
+        }
+
+        private bool ClientFloorWaitExpired()
+        {
+            float elapsed = Time.realtimeSinceStartup - clientFloorWaitStartedAt;
+            return elapsed < 0f || float.IsNaN(elapsed) || float.IsInfinity(elapsed)
+                || elapsed >= ClientFloorWaitSeconds;
+        }
+
+        private bool ClientFloorWaitAllowsReady()
+        {
+            // Recovery can ask before the floor tick. Expiry must not become a late Ready.
+            return !clientFloorWaitFailed && (clientFloorWait == null
+                || (ClientFloorWaitMatches() && !ClientFloorWaitExpired()));
+        }
+
+        private void FailClientFloorWait()
+        {
+            // Latch before calling teardown: even a failed native menu load cannot publish Ready.
+            clientFloorWaitFailed = true;
+            pendingStartSeen = true;
+            followLoadTimer = -1f;
+            linkError = "Timed out waiting for the host's native floor.";
+            TraceFloorTransition(clientFloorNativeWaitStarted ? "native-timeout" : "admission-timeout", true);
+            LogBoth("FLOOR-LOAD-TIMEOUT floor=" + clientFloorWait.generation
+                + " epoch=" + clientFloorWait.epoch + " nativeStarted=" + clientFloorNativeWaitStarted
+                + " (leaving session; readiness remains false)");
+            LeaveMultiplayerToMainMenu();
+        }
+
+        private void ReleaseNetworkRestartInput()
+        {
+            // Release the exact player that acquired our tag, even after native replacement.
+            if (networkRestartLockedPlayer != null)
+                networkRestartLockedPlayer.ClearInputOverride("etgm-network-restart");
+            networkRestartLockedPlayer = null;
+            networkRestartInputHeld = false;
+        }
+
+        private void HoldLobbyLoadInput()
+        {
+            if (lobbyLoadMembers == 0) return;
+            if (lobbyGameplayBegun) return;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (lobbyLoadLockedPlayer == player) return;
+            ReleaseLobbyLoadInput();
+            if (player == null) return;
+            player.SetInputOverride(LobbyLoadInput);
+            lobbyLoadLockedPlayer = player;
+        }
+
+        private void ReleaseLobbyLoadInput()
+        {
+            if (lobbyLoadLockedPlayer != null)
+                lobbyLoadLockedPlayer.ClearInputOverride(LobbyLoadInput);
+            lobbyLoadLockedPlayer = null;
+        }
+
+        private void TickLobbyLoadBarrier()
+        {
+            if (currentFloorDescriptor == null || currentFloorDescriptor.generation != 1
+                || lobbyLoadMembers == 0) return;
+            if (!lobbyGameplayBegun) HoldLobbyLoadInput();
+            if (IsClient)
+            {
+                if (!lobbyGameplayBegun && Time.unscaledTime >= lobbyLoadDeadline)
+                {
+                    LogBoth("LOBBY LOAD_TIMEOUT: host begin not received; leaving session.");
+                    LeaveMultiplayerToMainMenu();
+                    return;
+                }
+                if (lobbyGameplayBeginSeen && !lobbyGameplayBegun
+                    && ExplicitFloorRecoveryReady()
+                    && !clientHostResumeRequired && !clientRecoveryRequired)
+                {
+                    lobbyGameplayBegun = true;
+                    ReleaseLobbyLoadInput();
+                    LogBoth("LOBBY GAMEPLAY_BEGIN client epoch=" + sessionEpoch);
+                }
+                return;
+            }
+            if (!lobbyGameplayBegun)
+            {
+                byte loaded = 1;
+                foreach (Peer peer in peers.Values)
+                    if (peer.assignedSlot > 0 && peer.loadedFloor == 1
+                        && peer.lastRx < PeerTimeout && !peer.recoveryRequired
+                        && PeerLayoutAllowsBegin(peer))
+                        loaded |= (byte)(1 << peer.assignedSlot);
+                if (FoyerLobbyRules.CanBeginGameplay(lobbyLoadMembers, ConnectedLobbyMembers(),
+                    loaded, !hostFloorLoading && NativeFloorReady(currentFloorDescriptor)))
+                {
+                    lobbyGameplayBegun = true;
+                    lobbyLoadAcks |= 1;
+                    ReleaseLobbyLoadInput();
+                    lobbyBeginBroadcastAt = 0f;
+                    LogBoth("LOBBY GAMEPLAY_BEGIN host epoch=" + sessionEpoch);
+                }
+                else if (Time.unscaledTime >= lobbyLoadDeadline)
+                {
+                    if (GameManager.Instance.IsLoadingLevel)
+                    {
+                        LogBoth("LOBBY LOAD_TIMEOUT: native loading stalled; disbanding session.");
+                        LeaveMultiplayerToMainMenu();
+                    }
+                    else
+                    {
+                        LogBoth("LOBBY LOAD_TIMEOUT: returning the whole party to the foyer.");
+                        RestartToFoyer();
+                    }
+                    return;
+                }
+            }
+            if (lobbyGameplayBegun && (lobbyLoadAcks & lobbyLoadMembers) != lobbyLoadMembers
+                && Time.unscaledTime >= lobbyBeginBroadcastAt)
+            {
+                byte[] packet = BuildPacket(MsgLobbyGameplayBegin, 0, Vector3.zero);
+                packet[7] = ProtocolRevision;
+                Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(1), 0, packet, 12, 4);
+                BroadcastPacket(packet);
+                lobbyBeginBroadcastAt = Time.unscaledTime + 0.5f;
+            }
+        }
+
+        private void AcceptLobbyGameplayBegin(byte[] packet)
+        {
+            if (!IsClient || !sessionStarted || currentFloorDescriptor == null
+                || currentFloorDescriptor.generation != 1 || myFloor != 1
+                || BitConverter.ToUInt32(packet, 8) != sessionEpoch) return;
+            lobbyGameplayBeginSeen = true;
+        }
+
+        private void DrawLobbyLoadNotice()
+        {
+            if (!sessionStarted || lobbyLoadMembers == 0 || lobbyGameplayBegun
+                || currentFloorDescriptor == null || currentFloorDescriptor.generation != 1) return;
+            string text;
+            if (IsClient)
+                text = (lastFollowedFloor != 1
+                    ? MenuText("LOADING FIRST FLOOR", "正在加载首层")
+                    : MenuText("WAITING FOR PARTY", "等待全队加载完成"))
+                    + (Time.unscaledTime - lobbyLoadStartedAt > 45f
+                        ? MenuText("  SLOW", "  加载较慢") : "");
+            else
+            {
+                byte loaded = hostFloorLoading ? (byte)0 : (byte)1;
+                foreach (Peer peer in peers.Values)
+                    if (peer.assignedSlot > 0 && peer.loadedFloor == 1)
+                        loaded |= (byte)(1 << peer.assignedSlot);
+                byte present = (byte)(loaded & lobbyLoadMembers);
+                // 设计 §8：45 秒软提醒（不是假进度），并点名还没就绪的成员。
+                string slow = Time.unscaledTime - lobbyLoadStartedAt > 45f
+                    ? MenuText("  SLOW", "  加载较慢") : "";
+                text = MenuText("LOADING PARTY ", "全队加载中 ")
+                    + FoyerLobbyRules.Count(present)
+                    + "/" + FoyerLobbyRules.Count(lobbyLoadMembers)
+                    + LobbyMissingMembers(present) + slow;
+            }
+            UiSkin.DrawBanner(UiSkin.BannerRect(Screen.width * 0.5f,
+                Screen.height * 0.18f, Mathf.Min(460f, Screen.width - 32f), 54f), text, 16);
+        }
+
+        // 同一个判据的**逐项**读数，只用在诊断行里：客户端在主机续局后等 `NativeFloorReady` 时，
+        // "哪一项为假"必须直接读出来（否则只能靠猜，而这条链上的猜测已经在 2026-09-19 浪费过一轮）。
+        private static string NativeFloorReadyBreakdown(FloorDescriptor floor)
+        {
+            GameManager gm = GameManager.Instance;
+            if (floor == null) return "floor=none";
+            if (gm == null) return "gm=none";
+            PlayerController player = gm.PrimaryPlayer;
+            GameLevelDefinition definition = gm.GetLastLoadedLevelDefinition();
+            return "loading=" + gm.IsLoadingLevel + " foyer=" + gm.IsFoyer
+                + " generating=" + Dungeonator.Dungeon.IsGenerating
+                + " timeScale=" + Time.timeScale
+                + " player=" + (player != null)
+                + " dungeon=" + (gm.Dungeon != null && gm.Dungeon.data != null)
+                + " definition=" + (definition == null ? "none" : definition.dungeonSceneName)
+                + " want=" + floor.scene
+                + " nativeNext=" + (NativeNextFloor == null ? "unknown" : Convert.ToString(NativeNextFloor.GetValue(gm)))
+                + " wantNext=" + floor.nextIndex
+                + " destinationReady=" + NativeFloorDestinationMatches(floor, gm, definition)
+                + " bossRushMode=" + floor.bossRushMode
+                + " bossRushFlowReady=" + NativeBossRushFloorMatches(floor, gm, definition)
+                + " rigidbody=" + (player != null && player.specRigidbody != null)
+                + " falling=" + (player != null && player.IsFalling)
+                + " room=" + (player != null && player.CurrentRoom != null
+                    ? player.CurrentRoom.GetRoomName() : "none")
+                + " roomInDungeon=" + (player != null && player.CurrentRoom != null && gm.Dungeon != null
+                    && gm.Dungeon.data != null && gm.Dungeon.data.rooms.Contains(player.CurrentRoom))
+                + " inputReady=" + (player != null && NativePlayerInputReady(player))
+                + " overrides=[" + InputOverrideBreakdown(player) + "]";
+        }
+
+        // 原生 `PlayerController.m_disableInput` 里到底挂着谁的理由。`inputReady=False` 只说明
+        // "有东西压着输入"，压着的是**谁**必须读出来：产品自己的恢复保护、别的玩法钩子、
+        // 还是游戏自己（复活/演出）。只读，不改状态。
+        private static string InputOverrideBreakdown(PlayerController player)
+        {
+            if (player == null) return "no-player";
+            try
+            {
+                FieldInfo disable = typeof(PlayerController).GetField("m_disableInput",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object overridable = disable == null ? null : disable.GetValue(player);
+                if (overridable == null) return "absent";
+                FieldInfo list = overridable.GetType().GetField("m_overrides",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                System.Collections.IEnumerable items = list == null ? null
+                    : list.GetValue(overridable) as System.Collections.IEnumerable;
+                if (items == null) return "none";
+                StringBuilder keys = new StringBuilder();
+                foreach (object item in items)
+                {
+                    if (item == null) continue;
+                    FieldInfo key = item.GetType().GetField("key",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (key == null) continue;
+                    if (keys.Length > 0) keys.Append(',');
+                    keys.Append(Convert.ToString(key.GetValue(item)));
+                }
+                return keys.Length == 0 ? "none" : keys.ToString();
+            }
+            catch (Exception error) { return "error:" + error.GetType().Name; }
+        }
+
+        private void CaptureNativeFloorError(string message, string stackTrace, LogType type)
+        {
+            if (!sessionStarted || !IsClient || clientLoadingFloor == null || fileLog == null
+                || (type != LogType.Exception && type != LogType.Error && type != LogType.Assert)
+                || clientNativeLoadErrors >= 16) return;
+            clientNativeLoadErrors++;
+            // Do not feed Unity's log callback back through the Unity/BepInEx logger.
+            try
+            {
+                fileLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")
+                    + " FLOOR-NATIVE-ERROR floor=" + clientLoadingFloor.generation
+                    + " epoch=" + clientLoadingFloor.epoch + " type=" + type
+                    + " count=" + clientNativeLoadErrors + " " + message);
+                fileLog.WriteLine(stackTrace);
+            }
+            catch (Exception) { }
+        }
+
+        private void TickExplicitFloor(float dt)
+        {
+            if (!sessionStarted || currentFloorDescriptor == null
+                || currentFloorDescriptor.epoch != sessionEpoch
+                || (IsClient && currentFloorDescriptor.generation != myFloor)) return;
+            // `etgm-network-restart` 是**我们自己**加在原生玩家上的输入锁，此前没有任何清除点：
+            // 一旦在一次网络重开局里置上，它就永远压着输入（`NativePlayerInputReady` 只摘它自己那把
+            // `RecoveryInput`，管不到这个 tag），而 `NativeFloorReady` 又要求输入可用——于是重开局
+            // 会以"地板永远不就绪"的形式卡死。判据用 `FloorAlreadyStandsHere`（不含输入项）：
+            // 目标楼层一旦真的就位，这把锁就没有理由继续挂着。
+            if (networkRestartInputHeld && FloorAlreadyStandsHere(currentFloorDescriptor))
+            {
+                ReleaseNetworkRestartInput();
+                LogBoth("Network restart input lock released: the descriptor's floor is in place.");
+            }
+            if (!IsClient)
+            {
+                if (hostFloorLoading && NativeFloorReady(currentFloorDescriptor))
+                {
+                    hostFloorLoading = false;
+                    LogBoth("Host world ready: " + currentFloorDescriptor.generation + " " + currentFloorDescriptor.scene);
+                }
+                TickLayoutBarrier();
+                TickLobbyLoadBarrier();
+                return;
+            }
+            if (clientFloorWaitFailed) return;
+            if (clientFloorWait != null)
+            {
+                if (!ClientFloorWaitMatches()) return;
+                if (ClientFloorWaitExpired()) { FailClientFloorWait(); return; }
+            }
+            TickLobbyLoadBarrier();
+            // The lobby timeout can synchronously reset the entire session.
+            if (!sessionStarted || currentFloorDescriptor == null) return;
+            GameManager gm = GameManager.Instance;
+            if (clientLoadingFloor != null)
+            {
+                if (!NativeFloorReady(clientLoadingFloor))
+                {
+                    TraceFloorTransition("native-wait");
+                    float now = Time.unscaledTime;
+                    if (now >= clientNativeLoadLogAt)
+                    {
+                        clientNativeLoadLogAt = now + 5f;
+                        LogBoth("FLOOR-NATIVE-WAIT floor=" + clientLoadingFloor.generation
+                            + " epoch=" + clientLoadingFloor.epoch
+                            + " waited=" + (now - clientNativeLoadStartedAt).ToString("0.0")
+                            + " assemblyOpen=" + generationAssemblyOpen
+                            + " stages=[" + NativeGenerationTraceSummary() + "]"
+                            + " " + NativeFloorReadyBreakdown(clientLoadingFloor));
+                    }
+                    return;
+                }
+                LogBoth("FLOOR-NATIVE-READY floor=" + clientLoadingFloor.generation
+                    + " epoch=" + clientLoadingFloor.epoch
+                    + " waited=" + (Time.unscaledTime - clientNativeLoadStartedAt).ToString("0.0"));
+                TraceFloorTransition("native-ready");
+                lastFollowedFloor = clientLoadingFloor.generation;
+                clientLoadingFloor = null;
+                // 布局屏障：就在"原生就绪"成立的这一刻固定本层指纹，之后的 MsgFloorReady 都带它。
+                LocalLayoutHash();
+            }
+            if (lastFollowedFloor == currentFloorDescriptor.generation)
+            {
+                followLoadTimer = -1f;
+                // R12-U05：不重载地板不等于不换状态。`PrepareHostContinuationForFloorLoad` 正是
+                // "保留原生玩家、只换检查点状态"那一步（夹具等的 `clientHostResumeRestores` 也只由它
+                // 递增），而它原本挂在**重载路径**上——跳过重载就没人调用它，恢复会永远停在
+                // `prepared=False`。Restore this authorized checkpoint even while native input is locked;
+                // input/layout readiness gates publication below, not checkpoint preparation.
+                if (clientHostResumeRequired && !clientHostResumePrepared
+                    && !PrepareHostContinuationForFloorLoad(false))
+                {
+                    TraceFloorTransition("resume-prepare");
+                    return;
+                }
+                if (!ExplicitFloorRecoveryReady())
+                {
+                    // Never reload an already-followed floor merely because input is locked,
+                    // but never advertise readiness from a stale cached layout hash either.
+                    pendingStartSeen = true;
+                    TraceFloorTransition("readiness-wait");
+                    return;
+                }
+                clientFloorWait = null;
+                pendingStartSeen = false;
+                if (hasPendingRoomSeal)
+                {
+                    hasPendingRoomSeal = false;
+                    HandleRoomSeal(BuildPacket(MsgRoomSeal, 0, Vector3.zero, pendingRoomSealed ? (byte)1 : (byte)0));
+                }
+                floorReadySendTimer -= dt;
+                if (floorReadySendTimer <= 0f)
+                {
+                    floorReadySendTimer = 0.5f;
+                    byte[] ready = BuildPacket(MsgFloorReady, mySlot, Vector3.zero);
+                    ready[6] = lobbyGameplayBegun && myFloor == 1 ? (byte)1 : (byte)0;
+                    Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, ready, 8, 4);
+                    Array.Copy(BitConverter.GetBytes(myFloor), 0, ready, 12, 4);
+                    WriteLayoutHashToFloorReady(ready);
+                    SendTo(ready, manualPeer);
+                    TraceFloorTransition("ready-send-attempt", true);
+                }
+                return;
+            }
+            if (gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel)
+            {
+                pendingStartSeen = true;
+                TraceFloorTransition(gm == null ? "game-missing"
+                    : gm.PrimaryPlayer == null ? "player-missing" : "already-loading");
+                return;
+            }
+            followLoadTimer = Mathf.Max(0f, followLoadTimer - dt);
+            if (followLoadTimer > 0f) { TraceFloorTransition("initial-delay"); return; }
+            GameLevelDefinition destination = gm.GetLevelDefinitionFromName(currentFloorDescriptor.scene);
+            if (destination == null || string.IsNullOrEmpty(destination.dungeonPrefabPath)
+                || !FloorDestinationAvailable(currentFloorDescriptor, gm))
+            {
+                linkError = "Missing or inconsistent native destination: " + currentFloorDescriptor.scene;
+                TraceFloorTransition("destination-missing");
+                return;
+            }
+            // Keep pumping transport while the host generates. A timeout is a failed load,
+            // never permission to generate from this client's unrelated save.
+            if (!ClientGenAuthorityReadyForFloor(currentFloorDescriptor.generation))
+            {
+                TraceFloorTransition("snapshot-wait");
+                if (clientGenAuthorityWaitStartFloor != currentFloorDescriptor.generation)
+                {
+                    clientGenAuthorityWaitStartFloor = currentFloorDescriptor.generation;
+                    clientGenAuthorityWaitStartAt = Time.unscaledTime;
+                    LogBoth("GENAUTH-WAIT floor=" + currentFloorDescriptor.generation);
+                }
+                float waited = Time.unscaledTime - clientGenAuthorityWaitStartAt;
+                if (waited < GenAuthorityWaitSeconds) return; // 本拍不触发，下拍重试
+                LogBoth("GENAUTH-WAIT-TIMEOUT floor=" + currentFloorDescriptor.generation
+                    + " waited=" + waited.ToString("0.0") + "s pending=" + (ClientGenAuthorityPendingForFloor(currentFloorDescriptor.generation) ? 1 : 0)
+                    + " (generation cancelled; returning to foyer)");
+                pendingFoyerRestart = true;
+                TraceFloorTransition("snapshot-timeout", true);
+                return;
+            }
+            if (!PrepareHostContinuationForFloorLoad(true))
+            {
+                TraceFloorTransition("continuation-prepare");
+                return;
+            }
+            if (!PrepareRecoveryForFloorLoad())
+            {
+                TraceFloorTransition("recovery-prepare");
+                return;
+            }
+            InitializeSeed(currentFloorDescriptor.seed);
+            // P5-18（E1c）：Past 目的地不改 `nextLevelIndex`——原生 `LoadCustomLevel` 的 custom 分支自己
+            // 就不改（`decompiled/GameManager.cs:1485-1518`），照常写描述符里的 nextIndex 等于在客户端
+            // 伪造一个"下一层"（Past 结束后走的是结算页，不是下一层）。
+            if (IsPastScene(currentFloorDescriptor.scene))
+            {
+                // P5-18 判据：follow 装载每次一条（`clientLoadingFloor` 已把这条路收敛成一次）。
+                pastEnterLogged++;
+                LogBoth("PAST-ENTER scene=" + currentFloorDescriptor.scene + " gen="
+                    + currentFloorDescriptor.generation + " following=1 enter=" + pastEnterLogged);
+            }
+            else
+            {
+                gm.SetNextLevelIndex(currentFloorDescriptor.nextIndex);
+            }
+            clientLoadingFloor = currentFloorDescriptor;
+            // Admission and native generation have separate budgets. Retries never renew either.
+            if (!clientFloorNativeWaitStarted)
+            {
+                clientFloorNativeWaitStarted = true;
+                clientFloorWaitStartedAt = Time.realtimeSinceStartup;
+            }
+            clientNativeLoadStartedAt = Time.unscaledTime;
+            clientNativeLoadLogAt = clientNativeLoadStartedAt + 5f;
+            clientNativeLoadErrors = 0;
+            followingHostLoad = true;
+            pendingStartSeen = false;
+            try
+            {
+                nativeDescriptorLoads++;
+                TraceFloorTransition("native-invoke");
+                if (currentFloorDescriptor.restart) InvokeNativeCoopRestart(currentFloorDescriptor);
+                else InvokeNativeFloorDestination(currentFloorDescriptor);
+            }
+            catch (Exception error)
+            {
+                clientLoadingFloor = null;
+                followLoadTimer = 1.5f;
+                TraceFloorTransition("native-invoke-failed");
+                LogBoth("Explicit floor load failed: " + error);
+            }
+            finally { followingHostLoad = false; }
+        }
+
+        private void HandleFloorReady(byte[] packet, PeerHandle source)
+        {
+            Peer peer;
+            if (!hosting || IsClient || !sessionStarted || !peers.TryGetValue(source, out peer)
+                || peer.assignedSlot < 1 || peer.assignedSlot > MaxPeers || peer.recoveryRequired
+                || packet[5] != peer.assignedSlot
+                || packet[6] > 1 || BitConverter.ToUInt32(packet, 8) != sessionEpoch
+                || BitConverter.ToInt32(packet, 12) != hostFloorCounter) return;
+            peer.lastRx = 0f;
+            AcceptPeerLayoutHash(peer, packet);
+            // Receipt is not admission: this flag is consumed outside the first-floor lobby.
+            // Preserve mismatch diagnostics/debug opt-in, but a missing hash is never ready.
+            if (peer.layoutHash == 0u || hostFloorLoading || !NativeFloorReady(currentFloorDescriptor)
+                || !PeerLayoutAllowsBegin(peer))
+            {
+                peer.loadedFloor = 0;
+                return;
+            }
+            peer.loadedFloor = hostFloorCounter;
+            if (hostFloorCounter == 1 && lobbyGameplayBegun
+                && (lobbyLoadMembers & (1 << peer.assignedSlot)) != 0)
+            {
+                byte member = (byte)(1 << peer.assignedSlot);
+                if (packet[6] == 1) lobbyLoadAcks |= member;
+                // A restarted client re-enters the barrier, even if this seat acknowledged
+                // Begin in its previous process. Keep retrying until its new report is 1.
+                else lobbyLoadAcks &= (byte)~member;
+            }
+        }
+
+        private void ResetFloorDescriptors()
+        {
+            ClearNativeGenerationTrace();
+            TraceFloorTransition("reset", true);
+            ClearGenAuthority();
+            ReleaseNetworkRestartInput();
+            ReleaseLobbyLoadInput();
+            lobbyLoadMembers = lobbyLoadAcks = 0;
+            lobbyGameplayBegun = lobbyGameplayBeginSeen = false;
+            lobbyLoadDeadline = lobbyBeginBroadcastAt = 0f;
+            CancelCheckpointTransactions();
+            currentFloorDescriptor = null;
+            clientLoadingFloor = null;
+            clientFloorWait = null;
+            clientFloorWaitWire = Guid.Empty;
+            clientFloorWaitHost = default(PeerHandle);
+            clientFloorWaitSlot = 0;
+            clientFloorWaitStartedAt = 0f;
+            clientFloorNativeWaitStarted = clientFloorWaitFailed = false;
+            hostFloorLoading = false;
+            nativeFloorLoadDepth = 0;
+            hasPendingRoomSeal = false;
+            floorReadySendTimer = 0f;
+        }
+    }
+}

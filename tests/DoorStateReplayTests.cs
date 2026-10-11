@@ -1,0 +1,288 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace EtgMultiplayer
+{
+    internal static class WireProtocol
+    {
+        public const uint Magic = 0x4554474d;
+        public const byte Revision = 104;
+    }
+    internal struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+    }
+    internal static class Time { public static float unscaledTime; }
+    internal static class Mathf
+    {
+        public static float Min(float a, float b) { return Math.Min(a, b); }
+        public static float Pow(float a, float b) { return (float)Math.Pow(a, b); }
+    }
+    internal class PeerHandle { }
+    internal class DoorModel { public bool locked = true, busted; }
+    internal class InteractableLock : DoorModel { }
+    internal class Consumables { public int KeyBullets = 5; public bool InfiniteKeys; }
+    internal class PlayerController
+    {
+        public Consumables carriedConsumables = new Consumables();
+        public object specRigidbody = new object(), CurrentRoom = "room";
+        public bool inputReady = true;
+    }
+    internal class GameLevelDefinition { public string dungeonSceneName = "tt_mines"; }
+    internal class FloorDescriptor { public uint epoch = 42; public int generation = 3; public string scene = "tt_mines"; }
+    internal class Dungeon
+    {
+        public static bool IsGenerating;
+        public DungeonData data = new DungeonData();
+    }
+    internal class DungeonData { public List<object> rooms = new List<object> { "room" }; }
+    internal class GameManager
+    {
+        public static bool HasInstance = true;
+        public static GameManager Instance = new GameManager();
+        public PlayerController PrimaryPlayer = new PlayerController();
+        public bool IsFoyer;
+        public Dungeon Dungeon = new Dungeon();
+        public GameLevelDefinition definition = new GameLevelDefinition();
+        public GameLevelDefinition GetLastLoadedLevelDefinition() { return definition; }
+    }
+    internal class GameUIRoot
+    {
+        public static GameUIRoot Instance;
+        public void UpdatePlayerConsumables(Consumables value) { }
+    }
+
+    internal class EtgMultiplayerPlugin
+    {
+        // SOURCE_DECLARATIONS
+        // SOURCE_METHODS
+
+        private bool IsClient = true, sessionStarted = true, sceneReady = true, pendingStartSeen;
+        private byte mySlot = 1;
+        private int myFloor = 3, hostFloorCounter = 3, lastFollowedFloor = 3;
+        private uint sessionEpoch = 42;
+        private float followLoadTimer = -1f;
+        private object clientLoadingFloor;
+        private bool generationAssemblyOpen;
+        private FloorDescriptor currentFloorDescriptor = new FloorDescriptor();
+        private PeerHandle manualPeer;
+        private int lookups, writes, sends, fallbacks, hostTicks, throwWrites;
+        private readonly Dictionary<int, DoorModel> targets = new Dictionary<int, DoorModel>();
+        private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
+        private bool IsHostOrClientLoading() { return !sceneReady; }
+        private bool TryResolveDoorObject(byte kind, byte mode, int id, Vector2 position, out object target)
+        {
+            lookups++;
+            DoorModel found;
+            bool exists = targets.TryGetValue(id, out found);
+            target = found;
+            return exists;
+        }
+        private bool DoorIsLocked(object target) { return ((DoorModel)target).locked; }
+        private bool DoorIsBusted(object target) { return ((DoorModel)target).busted; }
+        private void BeforeWrite()
+        {
+            if (throwWrites > 0) { throwWrites--; throw new InvalidOperationException("native write blocked"); }
+            writes++;
+        }
+        private void UnlockDoor(object target) { BeforeWrite(); ((DoorModel)target).locked = false; }
+        private void BreakDoorLock(object target) { BeforeWrite(); ((DoorModel)target).busted = true; }
+        private void RelockDoor(object target)
+        {
+            BeforeWrite(); ((DoorModel)target).locked = true; ((DoorModel)target).busted = false;
+        }
+        private void LogBoth(string message) { }
+        private void DoorLog(string channel, string message) { }
+        private void TickDoorLockApplies() { hostTicks++; }
+        private void TickDoorSnapshots(float now) { hostTicks++; }
+        private void ApplyLocalDoorFallback(PendingDoorLockRequest pending) { fallbacks++; }
+        private byte[] BuildDoorRequest(uint txn, int id, byte kind, byte mode, byte want, Vector2 pos)
+        { return new byte[0]; }
+        private void SendWorldPacket(byte[] packet, PeerHandle peer) { sends++; }
+        private static int checks;
+        private static void Check(bool value, string message)
+        {
+            checks++;
+            if (!value) throw new InvalidOperationException(message);
+        }
+        private static EtgMultiplayerPlugin Fresh()
+        {
+            Time.unscaledTime = 10f;
+            GameManager.Instance = new GameManager();
+            GameManager.HasInstance = true; Dungeon.IsGenerating = false;
+            doorLockSyncEnabled = true;
+            return new EtgMultiplayerPlugin();
+        }
+        private static byte[] Packet(int id, byte revision, byte state, byte opener)
+        {
+            return DoorLockWire.BuildState(0, state, id, 91, 12, 14, opener, 0, revision);
+        }
+        private void Receive(int id, byte revision, byte state, byte opener)
+        { HandleDoorLockState(Packet(id, revision, state, opener)); }
+        private void Request(int id, byte want)
+        {
+            PendingDoorLockRequest request = new PendingDoorLockRequest();
+            request.id = id; request.txn = 91; request.want = want;
+            request.firstSentAt = Time.unscaledTime;
+            pendingDoorRequests.Add(request); pendingDoorRequestsByTxn[request.txn] = request;
+        }
+        private void Tick() { Time.unscaledTime += 1f; TickDoorLock(1f); }
+        private void Clear()
+        {
+            MethodInfo method = GetType().GetMethod("ClearDoorLockState", BindingFlags.NonPublic | BindingFlags.Instance);
+            Check(method != null, "world clear exists");
+            method.Invoke(this, null);
+        }
+        private int PendingCount()
+        {
+            FieldInfo field = GetType().GetField("pendingDoorStates", BindingFlags.NonPublic | BindingFlags.Instance);
+            Check(field != null, "bounded state queue exists");
+            return ((System.Collections.IDictionary)field.GetValue(this)).Count;
+        }
+        private static void MainTests()
+        {
+            EtgMultiplayerPlugin p = Fresh();
+            p.targets[1] = new DoorModel(); p.sceneReady = false;
+            p.Receive(1, 1, DoorLockWire.StateUnlocked, 0);
+            Check(p.lookups == 0 && p.writes == 0, "preload does not resolve or mutate old scene");
+            p.Tick();
+            Check(p.lookups == 0 && p.hostTicks == 0, "preload tick stays inert");
+            p.sceneReady = true; p.Tick();
+            Check(!p.targets[1].locked && p.writes == 1, "preload state applies when ready");
+
+            p = Fresh(); p.Receive(1, 1, 1, 0);
+            p.targets[1] = new DoorModel(); p.Tick();
+            Check(!p.targets[1].locked, "unresolved state retries without another packet");
+            p.Receive(1, 1, 1, 0); p.Tick();
+            Check(p.writes == 1, "duplicates apply once");
+
+            for (int gate = 0; gate < 4; gate++)
+            {
+                p = Fresh(); p.targets[1] = new DoorModel();
+                if (gate == 0) p.pendingStartSeen = true;
+                if (gate == 1) p.followLoadTimer = 0f;
+                if (gate == 2) p.clientLoadingFloor = new object();
+                if (gate == 3) p.lastFollowedFloor = 2;
+                p.Receive(1, 1, 1, 0); p.Tick();
+                Check(p.lookups == 0, "client floor readiness gate " + gate);
+            }
+            p = Fresh(); p.IsClient = false; p.sceneReady = false; p.Tick();
+            Check(p.hostTicks == 0, "host loading does not snapshot old scene");
+            p.sceneReady = true; p.Tick();
+            Check(p.hostTicks == 2, "ready host retains native queues");
+            for (int gate = 0; gate < 13; gate++)
+            {
+                p = Fresh(); p.targets[1] = new DoorModel();
+                if (gate == 0) p.generationAssemblyOpen = true;
+                if (gate == 1) p.currentFloorDescriptor = null;
+                if (gate == 2) Dungeon.IsGenerating = true;
+                if (gate == 3) p.currentFloorDescriptor.epoch++;
+                if (gate == 4) p.currentFloorDescriptor.generation++;
+                if (gate == 5) GameManager.HasInstance = false;
+                if (gate == 6) GameManager.Instance.IsFoyer = true;
+                if (gate == 7) GameManager.Instance.Dungeon = null;
+                if (gate == 8) GameManager.Instance.Dungeon.data = null;
+                if (gate == 9) GameManager.Instance.PrimaryPlayer = null;
+                if (gate == 10) GameManager.Instance.definition.dungeonSceneName = "tt5";
+                if (gate == 11) GameManager.Instance.PrimaryPlayer.specRigidbody = null;
+                if (gate == 12) GameManager.Instance.Dungeon.data.rooms.Clear();
+                p.Receive(1, 1, 1, 0); p.Tick();
+                Check(p.lookups == 0, "structural scene gate " + gate);
+            }
+            p = Fresh(); p.targets[1] = new DoorModel();
+            GameManager.Instance.PrimaryPlayer.inputReady = false;
+            p.Receive(1, 1, 1, 0);
+            Check(!p.targets[1].locked, "loaded scene replays while input is locked");
+            p.IsClient = false; p.Tick();
+            Check(p.hostTicks == 2, "loaded host services doors while input is locked");
+            p = Fresh(); p.IsClient = false; p.Receive(1, 1, 1, 0);
+            Check(p.doorRevisionById.Count == 0, "host rejects client state lane");
+            p = Fresh(); p.sessionStarted = false; p.Receive(1, 1, 1, 0); p.Tick();
+            Check(p.doorRevisionById.Count == 0 && p.lookups == 0, "inactive session rejects state");
+            p = Fresh(); doorLockSyncEnabled = false; p.Receive(1, 1, 1, 0);
+            Check(p.doorRevisionById.Count == 0, "disabled sync does not admit state");
+            doorLockSyncEnabled = true;
+
+            p = Fresh(); p.sceneReady = false;
+            p.Receive(1, 10, 1, 0); p.Receive(1, 11, 0, 255); p.Receive(1, 10, 1, 0);
+            p.targets[1] = new DoorModel(); p.sceneReady = true; p.Tick();
+            Check(p.targets[1].locked && p.doorRevisionById[1] == 11, "latest state wins before replay");
+            p.Receive(1, 12, 2, 255);
+            Check(p.targets[1].busted, "busted state native replay");
+            p.Receive(1, 13, 0, 255);
+            Check(p.targets[1].locked && !p.targets[1].busted, "authoritative relock retained");
+            p = Fresh(); p.Receive(1, 255, 0, 255); p.Receive(1, 1, 1, 0);
+            p.targets[1] = new DoorModel(); p.Tick();
+            Check(!p.targets[1].locked, "revision wrap retained");
+
+            p = Fresh(); p.Request(1, DoorLockWire.WantKey); p.Receive(1, 1, 1, 1);
+            Time.unscaledTime += 8f; p.Tick();
+            Check(p.fallbacks == 0 && p.sends == 0 && p.pendingDoorRequests.Count == 1,
+                "accepted state suppresses request timeout fallback");
+            p.targets[1] = new InteractableLock(); p.Tick();
+            Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 4,
+                "delayed requester pays exactly one key");
+            p.Receive(1, 2, 1, 1); p.Tick();
+            Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 4 && p.writes == 1,
+                "newer snapshot does not repay");
+            for (int payment = 0; payment < 3; payment++)
+            {
+                p = Fresh(); p.targets[1] = new DoorModel();
+                p.Request(1, payment == 1 ? DoorLockWire.WantUnlocked : DoorLockWire.WantKey);
+                if (payment == 2) GameManager.Instance.PrimaryPlayer.carriedConsumables.InfiniteKeys = true;
+                p.Receive(1, 1, 1, payment == 0 ? (byte)0 : (byte)1);
+                Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5,
+                    "nonpaying state " + payment);
+            }
+            p = Fresh(); p.Request(1, 0); p.targets[1] = new DoorModel(); p.throwWrites = 1;
+            p.Receive(1, 1, 1, 1); p.Tick();
+            Check(!p.targets[1].locked && !p.applyingDoorState, "native exception retries and resets replay flag");
+            Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 4, "retry does not repay");
+
+            for (int identity = 0; identity < 2; identity++)
+            {
+                p = Fresh(); p.Receive(1, 1, 1, 0); p.targets[1] = new DoorModel();
+                if (identity == 0) { p.sessionEpoch++; p.currentFloorDescriptor.epoch++; }
+                else { p.myFloor++; p.lastFollowedFloor++; p.currentFloorDescriptor.generation++; }
+                p.Tick();
+                Check(p.writes == 0 && p.PendingCount() == 0, "stale replay identity " + identity);
+            }
+            p = Fresh(); p.Receive(1, 99, 1, 0); p.Request(1, 0);
+            p.doorObjectById[1] = new DoorModel(); p.doorObjectOrder.Add(1);
+            p.pendingDoorApplies.Add(new PendingDoorLockApply());
+            p.doorSnapshotTargets.Add(new DoorModel()); p.doorSnapshotFloor = 3;
+            p.Clear();
+            Check(p.doorRevisionById.Count == 0 && p.doorStateById.Count == 0 && p.doorUnlockerById.Count == 0,
+                "world clear drops state revisions");
+            Check(p.pendingDoorRequests.Count == 0 && p.pendingDoorRequestsByTxn.Count == 0
+                && p.pendingDoorApplies.Count == 0 && p.PendingCount() == 0, "world clear drops pending work");
+            Check(p.doorObjectById.Count == 0 && p.doorObjectOrder.Count == 0
+                && p.doorSnapshotTargets.Count == 0 && p.doorSnapshotFloor == -1, "world clear drops native references");
+            p.targets[1] = new DoorModel(); p.Receive(1, 1, 1, 0);
+            Check(!p.targets[1].locked, "same id next floor accepts reset revision");
+
+            p = Fresh(); p.sceneReady = false;
+            for (int i = 1; i <= 65; i++) p.Receive(i, 1, 1, 0);
+            Check(p.PendingCount() == 64 && !p.doorRevisionById.ContainsKey(65), "queue cap does not consume rejected revision");
+            p.Receive(1, 2, 0, 255);
+            Check(p.PendingCount() == 64 && p.doorRevisionById[1] == 2, "full queue admits replacement");
+            p = Fresh(); p.sceneReady = false;
+            for (int i = 1; i <= 5; i++) { p.targets[i] = new DoorModel(); p.Receive(i, 1, 1, 0); }
+            p.sceneReady = true; p.Tick();
+            Check(p.writes == 2, "drain native work bounded per frame");
+            p.Tick(); p.Tick();
+            Check(p.writes == 5 && p.PendingCount() == 0, "bounded drain eventually completes");
+            p = Fresh(); byte[] packet = Packet(1, 1, 1, 0); p.sceneReady = false;
+            p.HandleDoorLockState(packet); packet[6] = 0;
+            p.targets[1] = new DoorModel(); p.sceneReady = true; p.Tick();
+            Check(!p.targets[1].locked, "queued state owns decoded payload");
+        }
+        public static int Main()
+        {
+            try { MainTests(); Console.WriteLine("PASS checks=" + checks); return 0; }
+            catch (Exception error) { Console.WriteLine("FAIL: " + error.Message); return 1; }
+        }
+    }
+}

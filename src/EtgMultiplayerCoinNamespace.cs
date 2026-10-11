@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private ulong coinNamespace = 1;
+        private ulong installingCoinNamespace;
+        private bool replacingCoinNamespace;
+
+        private byte[] StampCoinPacket(byte[] payload, ulong generation = 0)
+        {
+            byte[] packet = new byte[payload.Length + 8];
+            Buffer.BlockCopy(payload, 0, packet, 0, payload.Length);
+            Buffer.BlockCopy(BitConverter.GetBytes(generation == 0 ? coinNamespace : generation),
+                0, packet, payload.Length, 8);
+            return packet;
+        }
+
+        private static bool UnpackCoinPacket(ref byte[] packet, out ulong generation)
+        {
+            generation = 0;
+            if (packet == null || packet.Length < 14 || packet[5] != ProtocolRevision) return false;
+            generation = BitConverter.ToUInt64(packet, packet.Length - 8);
+            if (generation == 0) return false;
+            byte[] payload = new byte[packet.Length - 8];
+            Buffer.BlockCopy(packet, 0, payload, 0, payload.Length);
+            packet = payload;
+            return true;
+        }
+
+        private static bool IsCompleteCoinPacket(byte[] packet, int size)
+        {
+            return packet != null && packet.Length == size + 8 && packet[5] == ProtocolRevision
+                && BitConverter.ToUInt64(packet, size) != 0;
+        }
+
+        private bool AcceptCoinPacket(ref byte[] packet, Peer peer = null, bool acknowledgement = false)
+        {
+            ulong generation;
+            if (!UnpackCoinPacket(ref packet, out generation)) return false;
+            // Income acknowledgements remain branch/participant/incarnation scoped.
+            // A receiver on an older coin namespace must still be able to request repair.
+            if (acknowledgement || generation == coinNamespace) return true;
+            if (hosting)
+            {
+                if (peer != null) QueueCoinBaseline(peer);
+                return false;
+            }
+            if (generation < coinNamespace)
+            {
+                if (packet[4] != MsgCoinGrant || packet.Length != CoinGrantPacketSize) return false;
+                WalletApplication wallet = LocalWallet();
+                IncomeCommit commit = new IncomeCommit {
+                    BranchId = EnvelopeCodec.ReadGuid(packet, 6),
+                    CommitSeq = BitConverter.ToUInt64(packet, 22),
+                    CumulativeEarned = BitConverter.ToInt64(packet, 30),
+                    CoinId = BitConverter.ToUInt32(packet, 38),
+                    ContentHash = BitConverter.ToUInt32(packet, 42),
+                    CollectorSlot = packet[48],
+                    SourceEventId = BitConverter.ToUInt64(packet, 49),
+                    Ordinal = BitConverter.ToUInt32(packet, 57),
+                    TerminalRevision = BitConverter.ToUInt32(packet, 61)
+                };
+                if (!commit.IsValid || commit.BranchId != wallet.BranchId) return false;
+                if (commit.CommitSeq <= wallet.InMemoryAppliedCommit
+                    && commit.CumulativeEarned <= wallet.InMemoryAppliedEarned)
+                {
+                    SendIncomeAck(commit.CommitSeq, WalletAckState());
+                    return false;
+                }
+            }
+            HoldCoinGrant();
+            return false;
+        }
+
+        private bool TryRolloverHostCoins()
+        {
+            if (!hosting || !sessionStarted || hostFloorCounter < 1 || hostFloorCounter > ushort.MaxValue
+                || !coinTerminals.RevisionExhausted || coinNamespace == ulong.MaxValue
+                || coinBaselineSequence == ulong.MaxValue || worldCoins.Count > 1024) return false;
+            CoinTerminalLedger replacement = CoinTerminalLedger.CreateNamespace();
+            // Revision one represents retired IDs from the previous namespace.
+            // Live IDs are never recycled and start strictly above this cut.
+            uint revision = 2;
+            HashSet<uint> grounded = new HashSet<uint>();
+            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in coinTerminals.SnapshotRecords())
+            {
+                CoinTerminalLedger.Record record = pair.Value;
+                if (pair.Key == 0 || record.CoinId != pair.Key || record.Revision == 0) return false;
+                if (record.State != CoinTerminalState.Grounded)
+                {
+                    if (record.State != CoinTerminalState.Collected && record.State != CoinTerminalState.Expired)
+                        return false;
+                    continue;
+                }
+                WorldCoin coin;
+                if (!worldCoins.TryGetValue(pair.Key, out coin) || coin == null || coin.coinId != pair.Key
+                    || coin.revision != record.Revision) return false;
+                grounded.Add(pair.Key);
+                if (pendingCoinExpirations.Contains(pair.Key) && coin.phase == CoinPhaseExpired) continue;
+                if (coin.phase != CoinPhaseGrounded || coin.floor != hostFloorCounter
+                    || float.IsNaN(coin.position.x) || float.IsInfinity(coin.position.x)
+                    || float.IsNaN(coin.position.y) || float.IsInfinity(coin.position.y)
+                    || !replacement.MarkGrounded(pair.Key, revision++)) return false;
+            }
+            foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
+                if (!grounded.Contains(pair.Key)) return false;
+            foreach (uint id in pendingCoinExpirations)
+                if (!grounded.Contains(id) || worldCoins[id].phase != CoinPhaseExpired) return false;
+
+            byte[] payload = BuildCoinBaseline(replacement, coinNamespace + 1);
+            if (!CoinBaselineWire.ValidPayload(payload)) return false;
+            CoinBaselineWire.Snapshot snapshot = new CoinBaselineWire.Snapshot(payload,
+                coinBaselineSequence + 1, hostFloorCounter, revision - 1);
+            // The immutable replacement exists before any live authority is changed.
+            coinTerminals.InstallPreparedBaseline(replacement);
+            coinNamespace++;
+            coinBaselineSequence++;
+            foreach (WorldCoin coin in new List<WorldCoin>(worldCoins.Values))
+            {
+                if (pendingCoinExpirations.Contains(coin.coinId))
+                {
+                    RetireCoinView(coin);
+                    worldCoins.Remove(coin.coinId);
+                }
+                else coin.revision = coinTerminals.RevisionOf(coin.coinId);
+            }
+            foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
+            coinFlights.Clear();
+            pendingCoinExpirations.Clear();
+            coinRemoveResends.Clear();
+            coinClaims.Clear();
+            foreach (AnnounceReceipt receipt in announcedByKey.Values)
+            {
+                if (receipt.CoinId == 0) continue;
+                uint current = coinTerminals.RevisionOf(receipt.CoinId);
+                receipt.Revision = current == 0 ? 1u : current;
+            }
+            coinBaselineDeliveries.Clear();
+            for (int slot = 1; slot <= 3; slot++)
+            {
+                Peer peer = FindPeerBySlot(slot);
+                if (peer == null || peer.assignedSlot != slot || !peer.handle.IsValid) continue;
+                coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
+                    peer = peer, incarnation = peer.incarnationId, wire = wireSessionId,
+                    epoch = sessionEpoch, snapshot = snapshot
+                };
+            }
+            return true;
+        }
+    }
+}

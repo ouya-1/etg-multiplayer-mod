@@ -1,0 +1,164 @@
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo NativeVisibilityRenderers =
+            AccessTools.Field(typeof(ObjectVisibilityManager), "m_renderers");
+        private readonly HashSet<RoomHandler> admittedCombatRooms = new HashSet<RoomHandler>();
+        private readonly HashSet<AIActor> deferredRoomEngagement = new HashSet<AIActor>();
+        private readonly List<AIActor> finishedRoomEngagement = new List<AIActor>();
+
+        private void ResetRemoteRoomState(Peer player)
+        {
+            player.roomFootprint = new RoomFootprint();
+            player.remoteOccupiedRoom = null;
+            player.remoteOccupiedFloor = -1;
+            // Keep the prior observation until the observer can emit OnExited
+            // after checking whether another player still occupies that room.
+            activatedPlayerRooms.Remove(player.assignedSlot);
+        }
+
+        private static RoomFootprint SampleRoomFootprint(PlayerController player)
+        {
+            if (player == null || player.specRigidbody == null
+                || player.specRigidbody.PrimaryPixelCollider == null) return new RoomFootprint();
+            PixelCollider collider = player.specRigidbody.PrimaryPixelCollider;
+            IntVector2 min = collider.LowerLeft, max = collider.UpperRight;
+            return new RoomFootprint { Present = true, MinX = min.x, MinY = min.y, MaxX = max.x, MaxY = max.y };
+        }
+
+        private void WriteRoomFootprint(byte[] packet)
+        {
+            GameManager gm = GameManager.Instance;
+            RoomFootprintWire.Write(packet, SampleRoomFootprint(gm == null ? null : gm.PrimaryPlayer));
+        }
+
+        private static CellData FootprintCell(DungeonData data, int x, int y)
+        {
+            return data.GetCellSafe(PhysicsEngine.PixelToUnit(new IntVector2(x, y))
+                .ToIntVector2(VectorConversions.Floor));
+        }
+
+        private static RoomHandler InteriorRoom(CellData cell)
+        {
+            // nearestRoom includes corridors; neither it nor a doorframe is admission.
+            return cell == null || cell.isExitCell || cell.isDoorFrameCell ? null : cell.parentRoom;
+        }
+
+        private RoomHandler ResolveFootprintRoom(RoomFootprint footprint, RoomHandler previous)
+        {
+            GameManager gm = GameManager.Instance;
+            if (!RoomFootprintWire.Valid(footprint) || gm == null || gm.Dungeon == null
+                || gm.Dungeon.data == null) return null;
+            DungeonData data = gm.Dungeon.data;
+            CellData a = FootprintCell(data, footprint.MinX, footprint.MinY);
+            CellData b = FootprintCell(data, footprint.MaxX, footprint.MinY);
+            CellData c = FootprintCell(data, footprint.MinX, footprint.MaxY);
+            CellData d = FootprintCell(data, footprint.MaxX, footprint.MaxY);
+            if (a == null || b == null || c == null || d == null) return null;
+            RoomHandler room = InteriorRoom(a);
+            if (room != null && InteriorRoom(b) == room && InteriorRoom(c) == room && InteriorRoom(d) == room)
+                return room;
+            // Crossing the doorway does not repeatedly exit/re-enter the old room.
+            // This retention is occupancy only; first admission always passes null.
+            if (previous != null && (TouchesRoom(a, previous) || TouchesRoom(b, previous)
+                || TouchesRoom(c, previous) || TouchesRoom(d, previous))) return previous;
+            return null;
+        }
+
+        private static bool TouchesRoom(CellData cell, RoomHandler room)
+        {
+            return cell.parentRoom == room || (cell.isExitCell
+                && (cell.connectedRoom1 == room || cell.connectedRoom2 == room));
+        }
+
+        private bool IsLivingLocalRoomOccupant(PlayerController player)
+        {
+            return !localDowned && player != null && !player.IsGhost
+                && player.healthHaver != null && !player.healthHaver.IsDead;
+        }
+
+        private void SealClientEnteredRoom(RoomHandler room, NetworkRoom state)
+        {
+            GameManager gm = GameManager.Instance;
+            PlayerController local = gm == null ? null : gm.PrimaryPlayer;
+            if (room == null || state == null || state.enemies <= 0 || room.IsSealed
+                || !IsLivingLocalRoomOccupant(local) || local.CurrentRoom != room
+                || BossAssemblyHolding(room)
+                || ResolveFootprintRoom(SampleRoomFootprint(local), null) != room) return;
+            bool wasApplying = applyingNetworkRoom;
+            applyingNetworkRoom = true;
+            try
+            {
+                room.SealRoom();
+                currentRoomSealed = true;
+                LogBoth("Client sealed own room " + room.GetRoomName()
+                    + " from network enemy count " + state.enemies);
+            }
+            finally { applyingNetworkRoom = wasApplying; }
+        }
+
+        private bool CanEngageNetworkRoom(RoomHandler room)
+        {
+            if (room == null || BossAssemblyHolding(room)) return false;
+            if (admittedCombatRooms.Contains(room)) return true;
+            GameManager gm = GameManager.Instance;
+            PlayerController local = gm == null ? null : gm.PrimaryPlayer;
+            if (IsLivingLocalRoomOccupant(local)
+                && ResolveFootprintRoom(SampleRoomFootprint(local), null) == room)
+            {
+                admittedCombatRooms.Add(room);
+                return true;
+            }
+            foreach (KeyValuePair<int, Peer> pair in remotePlayers)
+                if (IsRemoteTargetEligible(pair.Key, pair.Value)
+                    && ResolveFootprintRoom(pair.Value.roomFootprint, null) == room)
+                {
+                    admittedCombatRooms.Add(room);
+                    return true;
+                }
+            return false;
+        }
+
+        public static void NativeRoomVisibilityEngagementGuard(ObjectVisibilityManager __instance,
+            bool simpleEnabled, ref bool allowEngagement)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || plugin.IsClient
+                || !simpleEnabled || !allowEngagement
+                || plugin.CanEngageNetworkRoom(__instance.parentRoom)) return;
+            allowEngagement = false;
+            List<Component> renderers = NativeVisibilityRenderers.GetValue(__instance) as List<Component>;
+            if (renderers == null) return;
+            foreach (Component component in renderers)
+            {
+                AIActor actor = component as AIActor;
+                if (actor != null && actor.healthHaver != null && !actor.healthHaver.IsBoss && !actor.HasBeenEngaged)
+                    plugin.deferredRoomEngagement.Add(actor);
+            }
+        }
+
+        private void ReplayDeferredRoomEngagement()
+        {
+            finishedRoomEngagement.Clear();
+            foreach (AIActor actor in deferredRoomEngagement)
+            {
+                if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead || actor.HasBeenEngaged)
+                    finishedRoomEngagement.Add(actor);
+                else if (actor.enabled && actor.gameObject.activeInHierarchy
+                    && CanEngageNetworkRoom(actor.GetAbsoluteParentRoom()))
+                {
+                    actor.HasBeenEngaged = true;
+                    finishedRoomEngagement.Add(actor);
+                }
+            }
+            foreach (AIActor actor in finishedRoomEngagement) deferredRoomEngagement.Remove(actor);
+        }
+    }
+}

@@ -1,0 +1,140 @@
+param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Run,
+    [Parameter(Mandatory)][string]$Label, [switch]$AllCoinPackets)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$project = Split-Path -Parent $PSScriptRoot
+$out = Join-Path ([IO.Path]::GetFullPath($Run)) "coin-grant-wire-$Label"
+if (Test-Path -LiteralPath $out) { throw 'Evidence already exists' }
+New-Item -ItemType Directory -Path $out | Out-Null
+trap {
+    if ($out -and (Test-Path -LiteralPath $out) -and -not (Test-Path -LiteralPath (Join-Path $out 'result.json'))) {
+        @{passed=$false;error=$_.ToString();nativeUnityExecution=$false} |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+    }
+    throw $_
+}
+function Identity([string]$path) {
+    $file = Get-Item -LiteralPath $path
+    @{path=$file.FullName; size=$file.Length; sha256=(Get-FileHash -LiteralPath $path).Hash}
+}
+$parser = @('Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll') |
+    ForEach-Object { Join-Path $project "tools/sync_audit/bin/Debug/net8.0/$_" }
+foreach ($path in $parser) { Add-Type -Path $path }
+$parser += [System.Collections.Immutable.ImmutableArray].Assembly.Location
+$trees = @{}
+$sources = @()
+$spans = @()
+$names = @('EtgMultiplayerCurrency.cs','EtgMultiplayerMod.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerIdentity.cs')
+$hasNamespace = Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerCoinNamespace.cs')
+if ($hasNamespace) { $names += 'EtgMultiplayerCoinNamespace.cs' }
+foreach ($name in $names) {
+    $path = Join-Path $Source $name
+    Copy-Item -LiteralPath $path -Destination (Join-Path $out $name)
+    $sources += Identity $path
+    $text = [IO.File]::ReadAllText((Join-Path $out $name))
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
+    if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw "Invalid source: $name" }
+    $trees[$name] = $tree.GetRoot()
+}
+function RecordNode($node, [string]$name) {
+    $script:spans += @{source=Identity (Join-Path $out $name); start=$node.SpanStart; length=$node.Span.Length; text=$node.ToString()}
+    return $node.ToString()
+}
+function Field([string]$file, [string]$name) {
+    $nodes = @($trees[$file].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -eq $name }).Count -eq 1 })
+    if ($nodes.Count -ne 1) { throw "Expected one field: $name" }
+    RecordNode $nodes[0] $file
+}
+$method = @($trees['EtgMultiplayerMod.cs'].DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq 'IsCompletePacket' })
+if ($method.Count -ne 1) { throw 'Expected actual IsCompletePacket' }
+$packetNames = if ($AllCoinPackets) {
+    @('Spawn','Claim','Grant','Remove','GrantAck','Ledger','Announce','Adopt','Result')
+} else { @('Grant','Ledger') }
+$sections = foreach ($kind in $packetNames) {
+    $name = "MsgCoin$kind"
+    $section = @($method[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
+        @($_.Labels | Where-Object { $_.Value -and $_.Value.ToString() -eq $name }).Count -eq 1 })
+    if ($section.Count -ne 1 -or $section[0].Labels.Count -ne 1) { throw "Expected one owned switch branch: $name" }
+    RecordNode $section[0] 'EtgMultiplayerMod.cs'
+}
+$fields = foreach ($kind in $packetNames) {
+    Field 'EtgMultiplayerCurrency.cs' "MsgCoin$kind"
+    Field 'EtgMultiplayerCurrency.cs' "Coin${kind}PacketSize"
+}
+$revision = Field 'EtgMultiplayerProtocol.cs' 'Revision'
+$binding = Field 'EtgMultiplayerIdentity.cs' 'ProtocolRevision'
+$namespaceHelper = ''
+if ($hasNamespace) {
+    $helper = @($trees['EtgMultiplayerCoinNamespace.cs'].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -eq 'IsCompleteCoinPacket' })
+    if ($helper.Count -ne 1) { throw 'Expected actual IsCompleteCoinPacket' }
+    $namespaceHelper = RecordNode $helper[0] 'EtgMultiplayerCoinNamespace.cs'
+}
+$types = ($packetNames | ForEach-Object { "MsgCoin$_" }) -join ','
+$sizes = ($packetNames | ForEach-Object { "Coin${_}PacketSize" }) -join ','
+$namespaceLiteral = $hasNamespace.ToString().ToLowerInvariant()
+$allLiteral = $AllCoinPackets.IsPresent.ToString().ToLowerInvariant()
+$generated = @"
+using System;
+internal static class WireProtocol { $revision }
+internal static class GrantWireProbe {
+$($fields -join "`n")
+$binding
+$namespaceHelper
+private static bool Shape(byte[] data) { switch(data[4]) { $($sections -join "`n") default: return false; } }
+private static int checks, failures;
+private static void Check(byte type, int size, byte version, bool expected, string name, bool zero = false) {
+    byte[] data = new byte[size]; data[4] = type; data[5] = version;
+    if ($namespaceLiteral && !zero) data[data.Length - 8] = 1;
+    bool ok = Shape(data) == expected; checks++; if (!ok) failures++;
+    Console.WriteLine((ok ? "PASS " : "FAIL ") + type + "-" + name);
+}
+private static int Main() {
+    byte[] types = new byte[] { $types };
+    int[] payloadSizes = new int[] { $sizes };
+    for (int i = 0; i < types.Length; i++) {
+        byte type = types[i];
+        int size = payloadSizes[i] + ($namespaceLiteral ? 8 : 0);
+        Check(type,size,ProtocolRevision,true,"current");
+        Check(type,size,(byte)(ProtocolRevision-1),false,"older-version");
+        Check(type,size,(byte)(ProtocolRevision+1),false,"newer-version");
+        Check(type,size-1,ProtocolRevision,false,"short");
+        Check(type,size+1,ProtocolRevision,false,"long");
+        int other = $namespaceLiteral ? payloadSizes[i] : payloadSizes[i] + 8;
+        if (!$allLiteral && ProtocolRevision <= 124) other = ProtocolRevision == 124 ? 61 : 65;
+        Check(type,other,ProtocolRevision,false,"other-format");
+        Check(type,other,(byte)(ProtocolRevision == 125 ? 124 : 125),false,"other-peer");
+        if ($allLiteral) Check(type,size,ProtocolRevision,!$namespaceLiteral,"zero-namespace",true);
+    }
+    Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
+    return failures == 0 ? 0 : 1;
+}}
+"@
+$sourceFile = Join-Path $out 'GrantWireProbe.cs'
+$generated | Set-Content -LiteralPath $sourceFile -Encoding utf8
+$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$exe = Join-Path $out 'GrantWireProbe.exe'
+$command = @('/noconfig','/nologo','/langversion:5','/target:exe',"/out:$exe",$sourceFile)
+$compile = @(& $csc @command 2>&1)
+$compileExit = $LASTEXITCODE
+($compile -join [Environment]::NewLine) | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8
+$testExit = -1
+$output = @()
+if ($compileExit -eq 0) { $output = @(& $exe 2>&1); $testExit = $LASTEXITCODE }
+($output -join [Environment]::NewLine) | Set-Content -LiteralPath (Join-Path $out 'tests.log') -Encoding utf8
+$result = @{passed=($compileExit -eq 0 -and $testExit -eq 0); sources=$sources; spans=$spans;
+    parser=@($parser | ForEach-Object { Identity $_ }); runner=Identity $PSCommandPath; compiler=Identity $csc;
+    command=@($csc)+$command; compileExit=$compileExit; testCommand=@($exe); testExit=$testExit;
+    generated=Identity $sourceFile; compileLog=Identity (Join-Path $out 'compile.log');
+    testLog=Identity (Join-Path $out 'tests.log'); nativeUnityExecution=$false;
+    allCoinPackets=$AllCoinPackets.IsPresent; namespaceSupported=$hasNamespace;
+    scope='Actual selected IsCompletePacket switch sections, namespace validator and constants; envelope dispatch and peer handshake are outside this probe'}
+if (Test-Path -LiteralPath $exe) { $result.artifact = Identity $exe }
+$result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+$output
+if (-not $result.passed) { exit 1 }

@@ -1,0 +1,97 @@
+using System;
+using HarmonyLib;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private void InstallBossRushFloorHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(GameManager), "LoadCustomFlowForDebug"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BossRushFlowPrefix")),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(GameManager), "DelayedLoadBossrushFloor"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorGuard")));
+        }
+
+        public static bool BossRushFlowPrefix(GameManager __instance, string flowpath,
+            string dungeonPrefab, string sceneName, ref bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return plugin.followingHostLoad;
+            if (!plugin.hosting || plugin.nativeFloorLoadDepth > 0) return true;
+            byte mode = (byte)__instance.CurrentGameMode;
+            int next;
+            if (!BossRushRoutes.TryDescribe(mode, flowpath, dungeonPrefab, sceneName, out next)) return true;
+            if (plugin.hostFloorLoading) return false;
+            FloorDescriptor floor = new FloorDescriptor {
+                epoch = plugin.sessionEpoch, generation = plugin.hostFloorCounter + 1,
+                seed = DerivedSeed(plugin.hostSeed, plugin.hostFloorCounter + 1),
+                nextIndex = next, scene = sceneName, bossRushMode = mode,
+                restart = plugin.nextFloorRestartsRun
+            };
+            if (plugin.TryBeginHostCheckpoint(floor, false, sceneName)) return false;
+            plugin.BeginHostFloor(floor);
+            plugin.nativeFloorLoadDepth++;
+            __state = true;
+            return true;
+        }
+
+        private static bool FloorDestinationAvailable(FloorDescriptor floor, GameManager gm)
+        {
+            if (floor == null || gm == null || !BossRushRoutes.ValidMode(floor.bossRushMode)) return false;
+            GameLevelDefinition definition = gm.GetLevelDefinitionFromName(floor.scene);
+            if (definition == null || string.IsNullOrEmpty(definition.dungeonPrefabPath)) return false;
+            if (floor.bossRushMode == 0)
+            {
+                if (gm.dungeonFloors == null || floor.nextIndex < 0 || floor.nextIndex > gm.dungeonFloors.Count) return false;
+                if (string.Equals(floor.scene, "tt_tutorial", StringComparison.Ordinal)) return floor.nextIndex == 0;
+                for (int i = 0; i < gm.dungeonFloors.Count; i++)
+                    if (gm.dungeonFloors[i] == definition) return floor.nextIndex == i + 1;
+                // Other custom floors retain the HOST's cursor; the client's save/route is not consulted.
+                return true;
+            }
+            string flow, prefab;
+            return BossRushRoutes.TryResolve(floor.bossRushMode, floor.nextIndex, floor.scene, out flow, out prefab)
+                && definition.dungeonPrefabPath == prefab;
+        }
+
+        private static bool NativeBossRushFloorMatches(FloorDescriptor floor, GameManager gm,
+            GameLevelDefinition definition)
+        {
+            if (floor.bossRushMode == 0)
+                return (byte)gm.CurrentGameMode != BossRushRoutes.Normal
+                    && (byte)gm.CurrentGameMode != BossRushRoutes.Super;
+            string flow, prefab;
+            if ((byte)gm.CurrentGameMode != floor.bossRushMode || definition == null
+                || !BossRushRoutes.TryResolve(floor.bossRushMode, floor.nextIndex, floor.scene, out flow, out prefab)
+                || definition.dungeonPrefabPath != prefab || definition.flowEntries == null) return false;
+            foreach (DungeonFlowLevelEntry entry in definition.flowEntries)
+                if (entry != null && entry.forceUseIfAvailable && entry.flowPath == flow) return true;
+            return false;
+        }
+
+        private static void InvokeNativeFloorDestination(FloorDescriptor floor)
+        {
+            GameManager gm = GameManager.Instance;
+            if (floor.bossRushMode == 0)
+            {
+                // A client may still carry its previous run's Boss Rush mode. The host's
+                // ordinary destination must not inherit that local route state.
+                if ((byte)gm.CurrentGameMode == BossRushRoutes.Normal || (byte)gm.CurrentGameMode == BossRushRoutes.Super)
+                    gm.CurrentGameMode = GameManager.GameMode.NORMAL;
+                gm.LoadCustomLevel(floor.scene);
+                return;
+            }
+            string flow, prefab;
+            if (!BossRushRoutes.TryResolve(floor.bossRushMode, floor.nextIndex, floor.scene, out flow, out prefab))
+                throw new InvalidOperationException("Invalid native Boss Rush destination.");
+            gm.CurrentGameMode = (GameManager.GameMode)floor.bossRushMode;
+            gm.SetNextLevelIndex(floor.nextIndex);
+            // This is the same native loader used by InstantLoadBossRushFloor,
+            // after host authorization or an already-committed checkpoint.
+            gm.LoadCustomFlowForDebug(flow, prefab, floor.scene);
+        }
+    }
+}

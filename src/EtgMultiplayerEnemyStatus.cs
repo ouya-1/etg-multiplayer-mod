@@ -1,0 +1,944 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // R10（计划 13.5 / 用户报告）：**非主机侧的敌人没有中毒表现**。
+    //
+    // 反例（`r1-20260917-220642-199`，T06-01 四端，同一具被毒水 DOT 打着的敌人）：
+    //   A（主机） override=1/1 rgba=0.88,1.00,0.93,1.00 poisonSrc=1
+    //   B/C/D     override=0/1 rgba=1.00,1.00,1.00,0.00 poisonSrc=0
+    // 原生机制（反编译核对）：毒水的 DOT 通过 `GameActor.ApplyEffect` → `effect.ApplyTint(this)`
+    // → `RegisterOverrideColor(TintColor, effectIdentifier)` 把 `_OverrideColor` 写到身体精灵上
+    // （`decompiled/GameActor.cs:596`、`decompiled/GameActor.cs:1018`），而这一切只在**中毒发生的那一端**
+    // 跑；客户端只有一具镜像，谁也没给它注册过覆盖色。
+    //
+    // 本模块把"这一端看到的敌人状态"广播出去：权威端每 0.1 秒检查自己那些敌人的状态位与当前覆盖色，
+    // 有变化就发 `MsgEnemyStatus`；接收端按**同一个原生入口**（`RegisterOverrideColor` /
+    // `DeregisterOverrideColor`）在自己那份镜像上登记/注销——不跑 effect，因此不产生任何伤害或抗性结算。
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgEnemyStatus = 0x8B;
+        private const int EnemyStatusRecordSize = 8; // (ushort id, byte flags, r, g, b, a, byte flashSeq)
+        private const float EnemyStatusSendInterval = 0.1f;
+        // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
+        private const float EnemyStatusFastInterval = 0.017f;
+        // 受击闪光的时间线，与原生 `HealthHaver.FlashOnHit` 逐字对应：0.04 秒里从稳态色拉到白，
+        // 然后放回稳态色（`decompiled/HealthHaver.cs:1152-1181`，闪白色就是 `Color.white`）。
+        // 客户端用**自己的帧**跑这段，所以闪的时长不再取决于采样能落在哪一帧（§11.82 第 8 节未决项）。
+        private const float EnemyFlashSeconds = 0.04f;
+
+        // 与死亡描述里的状态位共用同一套编号（`EnemyDeathProfiles.Status*`），线上不另起一套。
+        private const byte StatusCharmBit = 8;
+        // Revision 65 批次⑦：位集从 0x0F 扩到 0x1F —— bit4 = "四个原生标识符之外的染色源"。
+        // cheese（`GameActorCheeseEffect.effectIdentifier`）、`BroController` 的 "BroEnrage"、
+        // `ShaderProjModifier` 的 shader 属性名……这是一个**开放字符串集合**，按名逐位不可行；
+        // 判据（采集端）："四个 `HasSourcedOverrideColor` 都不在，而材质里的覆盖色有效（alpha>0，
+        // base 的初始注册是 (1,1,1,0) 即无效）" ⇒ 颜色一定来自其它源，置 bit4。
+        // 重放端用合成 key 登记同一份**终值色**：接收端不跑 effect、不需要原始 key 名，覆盖色栈
+        // 按 key 覆盖 ⇒ 视觉与权威端一致；读侧循环按 `StatusIdentifiers.Length` 遍历，未知位天然
+        // 被忽略（旧端收到 bit4 不会错读，安全方向）。
+        private const byte StatusOtherTintBit = 0x10;
+
+        // 原生注册覆盖色用的来源名：就是 effectIdentifier（`GameActor.ApplyEffect`
+        // 里按 "poison"/"fire"/"freeze"/"charm" 判抗性类型，见 `decompiled/GameActor.cs:546`）。
+        // 第 5 项是 Revision 65 的合成 key（原生不存在这个名字，只在接收端镜像上注册/注销）。
+        private static readonly string[] StatusIdentifiers =
+            { "poison", "fire", "freeze", "charm", "etgm-other-tint" };
+
+        // `GameActor.m_overrideColorSources`（`decompiled/GameActor.cs:1020` 的 `IndexOf(source)` 用的
+        // 就是它）：采集端只在"四个标识符位都不在"时才反射枚举它，判定有没有"其它源"——这样受击
+        // 闪光（FlashOnHit 只改材质色、不注册源）不会被误判成染色。字段缓存一次，成本只发生在
+        // 真正带异种染色的敌人身上。
+        private static readonly FieldInfo OverrideColorSourcesField =
+            AccessTools.Field(typeof(GameActor), "m_overrideColorSources");
+
+        private sealed class EnemyStatusSample
+        {
+            public byte flags;
+            public Color tint;
+            public byte flashSeq;
+        }
+
+        // 实体定义还没到就收到的记录（新生成实体的定义比状态晚一个往返）。
+        private sealed class PendingEnemyStatus
+        {
+            public byte flags;
+            public Color tint;
+            public byte flashSeq;
+            public float until;
+        }
+
+        private const int EnemyStatusPendingMax = 64;
+        private const float EnemyStatusPendingSeconds = 6f;
+
+        // 受击闪光：权威端按**原生调用**计数（`HealthHaver.FlashOnHit` 的 prefix），
+        // 接收端按计数变化在本地跑那段 0.04 秒的时间线。
+        private sealed class EnemyFlashState
+        {
+            public byte seq;          // 权威端：这一具已经闪了几次（回绕）
+            public float until;       // 接收端：本地时间线的终点
+        }
+
+        private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity =
+            new Dictionary<int, EnemyFlashState>();
+        private readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
+
+        private readonly Dictionary<int, EnemyStatusSample> enemyStatusLastSent =
+            new Dictionary<int, EnemyStatusSample>();
+        private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending =
+            new Dictionary<int, PendingEnemyStatus>();
+        private readonly List<int> enemyStatusPendingScratch = new List<int>();
+        private float enemyStatusPendingTimer;
+        private float enemyStatusTimer;
+        // 上一拍是否还有敌人带着状态在身：决定这一拍用 10 Hz 还是 30 Hz（见 `TickEnemyStatus`）。
+        private bool enemyStatusActive;
+        private long enemyStatusSent, enemyStatusReceived, enemyStatusApplied, enemyStatusCleared;
+        private long enemyStatusChanges, enemyStatusMissing, enemyStatusFailed, enemyStatusSyncs;
+        private long enemyStatusDeferred, enemyStatusDeferredApplied, enemyStatusDeferredExpired;
+        // 受击闪光：权威端记下多少次原生闪光、接收端跑了多少段本地时间线。
+        private long enemyStatusFlashNative, enemyStatusFlashStarted, enemyStatusFlashFinished;
+        private readonly List<int> enemyStatusFlashScratch = new List<int>();
+        private long enemyStatusDeferLogged;
+        private long enemyStatusLogged;
+
+        // 权威端：把这一端敌人的状态位与当前覆盖色读出来（读的都是原生自己的账：
+        // `HasSourcedOverrideColor` 与身体精灵的 `_OverrideColor`）。
+        private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint)
+        {
+            flags = 0;
+            tint = new Color(1f, 1f, 1f, 0f);
+            if (actor == null) return;
+            // 先读覆盖色终值，再判位：bit4（Revision 65 批次⑦）的判据要同时用到"四位都不在"
+            // 与"颜色有效"两个条件，所以颜色必须先到手。
+            try
+            {
+                tk2dBaseSprite sprite = actor.sprite;
+                if (sprite != null && sprite.renderer != null && sprite.renderer.material != null)
+                {
+                    Color value = sprite.renderer.material.GetColor("_OverrideColor");
+                    tint = value;
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                if (actor.HasSourcedOverrideColor(StatusIdentifiers[0])) flags |= EnemyDeathProfiles.StatusPoisoned;
+                if (actor.HasSourcedOverrideColor(StatusIdentifiers[1])) flags |= EnemyDeathProfiles.StatusBurning;
+                if (actor.HasSourcedOverrideColor(StatusIdentifiers[2])) flags |= EnemyDeathProfiles.StatusFrozen;
+                if (actor.HasSourcedOverrideColor(StatusIdentifiers[3])) flags |= StatusCharmBit;
+            }
+            catch (Exception) { }
+            try
+            {
+                // Revision 65 批次⑦：四个标识符位都不在、覆盖色却有效 ⇒ 染色来自"其它源"
+                // （cheese / BroEnrage / shader 属性名……开放集合）。判"其它源真的在注册表里"
+                // 而不是只看 alpha：受击闪光（`HealthHaver.FlashOnHit`）会把材质临时拉到白
+                // （alpha=1）但**不注册源**，只看 alpha 会把每次受击闪光明误报成染色。
+                if (flags == 0 && tint.a > 0f && OverrideColorSourcesField != null)
+                {
+                    System.Collections.IList sources =
+                        OverrideColorSourcesField.GetValue(actor) as System.Collections.IList;
+                    if (sources != null)
+                    {
+                        for (int i = 0; i < sources.Count; i++)
+                        {
+                            string source = sources[i] as string;
+                            if (string.IsNullOrEmpty(source) || source == "base") continue;
+                            // 走到这里还没有任何标识符位 ⇒ 这个源必然不是 poison/fire/freeze/charm
+                            // （那四个若在，上面已置位且 flags != 0 短路）。
+                            flags |= StatusOtherTintBit;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private void TickEnemyStatus(float dt)
+        {
+            if (!sessionStarted)
+            {
+                // 楼层/会话结束：待定记录和上次发过的样本都不该跟着进下一层。
+                if (enemyStatusPending.Count > 0 || enemyStatusLastSent.Count > 0)
+                    ResetEnemyStatusState();
+                return;
+            }
+            if (!hosting)
+            {
+                // 客户端也要在这里走一拍：待定记录会过期（实体一直没来），闪光时间线按本端帧跑。
+                TickPendingEnemyStatus(dt);
+                // 燃烧中持续冒的火星/火苗（原生 `EffectTick` 的可见那一半，见 `TickBurningSparks`）。
+                TickBurningSparks(dt);
+                TickEnemyFlash(dt);
+                return;
+            }
+            TickEnemyFlash(dt);
+            enemyStatusTimer += dt;
+            // 采样间隔：没有状态在身时按 10 Hz，有状态时按 30 Hz。
+            // 理由（用户报告"主机中毒会闪、其他端不闪" + 实测 `r1-20260917-235511-072`）：
+            // 受击闪光不是别的机制，就是 `HealthHaver.FlashOnHit` 把 `_OverrideColor` 在 0.04 秒里
+            // 拉到白再放回（`decompiled/HealthHaver.cs:1145-1180`），中毒 DOT 每次结算都会触发，
+            // 权威端因此每秒闪 7 次左右（逐帧数出 28 次变化/2 秒）。10 Hz 采样只有约 40% 的窗口能
+            // 落在那 0.04 秒里，客户端数到 8 次/2 秒——闪是漏采，不是没同步。30 Hz 下每个 0.04 秒
+            // 的窗口里采到两三帧（实测 33 ms 仍只数到 17 次对权威端 29 次，17 ms 才基本追上），
+            // 客户端就能照原样把那一下白色重放出来。
+            float interval = enemyStatusActive ? EnemyStatusFastInterval : EnemyStatusSendInterval;
+            if (enemyStatusTimer < interval) return;
+            enemyStatusTimer = 0f;
+            if (enemyStates.Count == 0 && enemyStatusLastSent.Count == 0) return;
+
+            int maxRecords = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize);
+            byte[] packet = null;
+            int count = 0;
+            bool sawStatus = false;
+            try
+            {
+                foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+                {
+                    AIActor actor = kv.Value.actor;
+                    if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                    byte flags;
+                    Color tint;
+                    ReadEnemyStatus(actor, out flags, out tint);
+                    if (flags != 0) sawStatus = true;
+                    byte flashSeq = FlashSeqOf(kv.Key);
+                    EnemyStatusSample last;
+                    bool changed = !enemyStatusLastSent.TryGetValue(kv.Key, out last)
+                        || last.flashSeq != flashSeq
+                        || last.flags != flags
+                        || Mathf.Abs(last.tint.r - tint.r) > 0.02f
+                        || Mathf.Abs(last.tint.g - tint.g) > 0.02f
+                        || Mathf.Abs(last.tint.b - tint.b) > 0.02f
+                        || Mathf.Abs(last.tint.a - tint.a) > 0.02f;
+                    if (!changed) continue;
+                    enemyStatusChanges++;
+                    if (enemyStatusLogged < 4)
+                    {
+                        enemyStatusLogged++;
+                        LogBoth("enemy status tx id=" + kv.Key + " flags=" + flags
+                            + " tint=" + tint.r.ToString("F2") + "," + tint.g.ToString("F2")
+                            + "," + tint.b.ToString("F2") + "," + tint.a.ToString("F2"));
+                    }
+                    EnemyStatusSample sample = new EnemyStatusSample();
+                    sample.flags = flags;
+                    sample.tint = tint;
+                    sample.flashSeq = flashSeq;
+                    enemyStatusLastSent[kv.Key] = sample;
+                    if (packet == null)
+                    {
+                        packet = new byte[8 + maxRecords * EnemyStatusRecordSize];
+                        // 头四个字节必须是产品自己的 magic：接收端的 `IsCompleteWorldEnvelope` 会对
+                        // 内层载荷再跑一次 `IsCompletePacket`，那里第一件事就是校验 magic。少了这四个
+                        // 字节，数据报在**信封闸门**就被静默丢掉——客户端 `enemyStatus[got=0]`，
+                        // 而代理抓包显示 52/60 字节的 0x8B 数据报确实上了线（实测 `r1-20260917-222118-484`）。
+                        Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+                        packet[4] = MsgEnemyStatus;
+                        packet[7] = ProtocolRevision;
+                    }
+                    int off = 8 + count * EnemyStatusRecordSize;
+                    Array.Copy(BitConverter.GetBytes((ushort)kv.Key), 0, packet, off, 2);
+                    packet[off + 2] = flags;
+                    packet[off + 3] = (byte)Mathf.Clamp(Mathf.RoundToInt(tint.r * 255f), 0, 255);
+                    packet[off + 4] = (byte)Mathf.Clamp(Mathf.RoundToInt(tint.g * 255f), 0, 255);
+                    packet[off + 5] = (byte)Mathf.Clamp(Mathf.RoundToInt(tint.b * 255f), 0, 255);
+                    packet[off + 6] = (byte)Mathf.Clamp(Mathf.RoundToInt(tint.a * 255f), 0, 255);
+                    // 第 8 个字节从"保留"变成**闪光序号**：接收端看到它变了就按原生时间线在本地闪一下。
+                    // 序号只在权威端由 `HealthHaver.FlashOnHit` 的 prefix 递增（见 `NoteEnemyFlash`），
+                    // 所以"闪了几次"是原生事实，不是采样猜出来的。
+                    packet[off + 7] = flashSeq;
+                    count++;
+                    if (count >= maxRecords)
+                    {
+                        SendEnemyStatusPacket(packet, count);
+                        packet = null;
+                        count = 0;
+                    }
+                }
+                if (packet != null && count > 0) SendEnemyStatusPacket(packet, count);
+            }
+            catch (Exception) { }
+            // 下一拍用哪个间隔：这一拍只要还有敌人带着状态（或正在闪），就继续快采。
+            enemyStatusActive = sawStatus;
+        }
+
+        private void SendEnemyStatusPacket(byte[] packet, int count)
+        {
+            packet[4] = MsgEnemyStatus;
+            packet[6] = (byte)count;
+            packet[7] = ProtocolRevision;
+            byte[] exact = new byte[8 + count * EnemyStatusRecordSize];
+            Array.Copy(packet, 0, exact, 0, exact.Length);
+            BroadcastWorldPacket(exact);
+            enemyStatusSent += count;
+        }
+
+        // 接收端：按**同一个原生入口**登记/注销覆盖色——原生 `ApplyEffect` 做的就是
+        // `RegisterOverrideColor(TintColor, effectIdentifier)`，`RemoveEffect` 做的是
+        // `DeregisterOverrideColor(effectIdentifier)`，这里一字不差地照做，只是不跑 effect 本身。
+        private void HandleEnemyStatus(byte[] data)
+        {
+            int count = data[6];
+            for (int i = 0; i < count; i++)
+            {
+                int off = 8 + i * EnemyStatusRecordSize;
+                if (off + EnemyStatusRecordSize > data.Length) break;
+                int id = BitConverter.ToUInt16(data, off);
+                byte flags = data[off + 2];
+                Color tint = new Color(data[off + 3] / 255f, data[off + 4] / 255f,
+                    data[off + 5] / 255f, data[off + 6] / 255f);
+                byte flashSeq = data[off + 7];
+                enemyStatusReceived++;
+                EnemyState state;
+                AIActor actor = null;
+                if (enemyStates.TryGetValue(id, out state)) actor = state.actor;
+                if (actor == null)
+                {
+                    // 实体定义还没到（新生成实体的定义比状态晚一个往返，实测每个客户端每轮
+                    // 3 条）。**先存下来**，等镜像建出来再落上去：直接丢的话，颜色不再变化的
+                    // 稳态状态在这一端就永远不显示（上一版就是直接丢，计数 `miss=3`）。
+                    DeferEnemyStatus(id, flags, tint, flashSeq);
+                    continue;
+                }
+                // 闪光序号变了就按**原生时间线**在本地闪一下：0.04 秒里由本端的帧把材质拉到白，
+                // 到点再放回稳态色。这样闪的时长不受采样时点影响（§11.82 第 8 节那条未决项）。
+                ReceiveEnemyFlashSequence(id, flashSeq);
+                ApplyEnemyStatusToActor(id, actor, flags, tint);
+            }
+        }
+
+        // 首份快照建立基线，不把迟到实体/重连收到的历史累计序号伪装成新受击。
+        // 即时和待定记录走同一入口；序号回绕仍由不等比较识别。
+        private void ReceiveEnemyFlashSequence(int id, byte flashSeq)
+        {
+            byte seen;
+            if (enemyFlashSeqSeen.TryGetValue(id, out seen) && seen != flashSeq)
+            {
+                EnemyFlashState flash;
+                if (!enemyFlashByEntity.TryGetValue(id, out flash))
+                {
+                    flash = new EnemyFlashState();
+                    enemyFlashByEntity[id] = flash;
+                }
+                flash.until = Time.unscaledTime + EnemyFlashSeconds;
+                enemyStatusFlashStarted++;
+            }
+            enemyFlashSeqSeen[id] = flashSeq;
+        }
+
+        // 权威端：`HealthHaver.FlashOnHit` 的 prefix 在这里记一次"这一具开始闪了"。
+        // 只计数，不改变原生行为（prefix 返回 true，原方法照跑）。
+        private void NoteEnemyFlash(HealthHaver haver)
+        {
+            if (haver == null || haver.gameActor == null) return;
+            int instance = haver.gameActor.gameObject != null
+                ? haver.gameActor.gameObject.GetInstanceID() : 0;
+            if (instance == 0) return;
+            int id = EnemyIdOfInstance(instance);
+            if (id < 0) return;
+            EnemyFlashState flash;
+            if (!enemyFlashByEntity.TryGetValue(id, out flash))
+            {
+                flash = new EnemyFlashState();
+                enemyFlashByEntity[id] = flash;
+            }
+            flash.seq++;
+            enemyStatusFlashNative++;
+        }
+
+        // 本端实体表里，这个 GameObject 实例对应哪个线上 id（权威端自己那一份）。
+        private int EnemyIdOfInstance(int instance)
+        {
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            {
+                AIActor actor = kv.Value.actor;
+                if (actor == null || actor.gameObject == null) continue;
+                if (actor.gameObject.GetInstanceID() == instance) return kv.Key;
+            }
+            return -1;
+        }
+
+        private byte FlashSeqOf(int id)
+        {
+            EnemyFlashState flash;
+            return enemyFlashByEntity.TryGetValue(id, out flash) ? flash.seq : (byte)0;
+        }
+
+        // 客户端每帧跑闪光时间线：闪期间写白，到点把稳态色写回去（与原生同一处写法：
+        // `HealthHaver.FlashOnHit` 结束时写 `gameActor.CurrentOverrideColor`）。
+        private void TickEnemyFlash(float dt)
+        {
+            if (enemyFlashByEntity.Count == 0) return;
+            float now = Time.unscaledTime;
+            enemyStatusFlashScratch.Clear();
+            foreach (KeyValuePair<int, EnemyFlashState> kv in enemyFlashByEntity)
+            {
+                EnemyState state;
+                AIActor actor = null;
+                if (enemyStates.TryGetValue(kv.Key, out state)) actor = state.actor;
+                if (actor == null)
+                {
+                    enemyStatusFlashScratch.Add(kv.Key);
+                    continue;
+                }
+                if (kv.Value.until <= 0f) continue;   // 权威端那份只有计数，没有时间线
+                if (now < kv.Value.until)
+                {
+                    try
+                    {
+                        tk2dBaseSprite sprite = actor.sprite;
+                        if (sprite != null && sprite.renderer != null)
+                        {
+                            Material material = sprite.renderer.material;
+                            if (material != null && material.HasProperty("_OverrideColor"))
+                            {
+                                material.SetColor("_OverrideColor", Color.white);
+                                sprite.usesOverrideMaterial = true;
+                            }
+                        }
+                    }
+                    catch (Exception) { }
+                    continue;
+                }
+                kv.Value.until = 0f;
+                try
+                {
+                    tk2dBaseSprite sprite = actor.sprite;
+                    if (sprite != null && sprite.renderer != null)
+                    {
+                        Material material = sprite.renderer.material;
+                        if (material != null && material.HasProperty("_OverrideColor"))
+                            material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                    }
+                }
+                catch (Exception) { }
+                enemyStatusFlashFinished++;
+            }
+            for (int i = 0; i < enemyStatusFlashScratch.Count; i++)
+            {
+                enemyFlashByEntity.Remove(enemyStatusFlashScratch[i]);
+                enemyFlashSeqSeen.Remove(enemyStatusFlashScratch[i]);
+            }
+        }
+
+        // 把一条状态记录落到某一端的镜像上：只动原生覆盖色栈，不跑 effect。
+        private void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint)
+        {
+            // 与 `StatusIdentifiers` 一一对应（Revision 65 起 5 项：四个原生标识符 + 合成 key）。
+            byte[] bits = { EnemyDeathProfiles.StatusPoisoned, EnemyDeathProfiles.StatusBurning,
+                EnemyDeathProfiles.StatusFrozen, StatusCharmBit, StatusOtherTintBit };
+            for (int b = 0; b < StatusIdentifiers.Length; b++)
+            {
+                bool wanted = (flags & bits[b]) != 0;
+                bool present = false;
+                try { present = actor.HasSourcedOverrideColor(StatusIdentifiers[b]); }
+                catch (Exception) { enemyStatusFailed++; continue; }
+                try
+                {
+                    if (wanted && !present)
+                    {
+                        actor.RegisterOverrideColor(tint, StatusIdentifiers[b]);
+                        enemyStatusApplied++;
+                    }
+                    else if (!wanted && present)
+                    {
+                        actor.DeregisterOverrideColor(StatusIdentifiers[b]);
+                        enemyStatusCleared++;
+                    }
+                    else if (wanted && present)
+                    {
+                        // 颜色本身在变（中毒计量渐入）：同一个来源名重复注册就是覆盖，
+                        // 与原生 `RegisterOverrideColor` 的行为一致。
+                        actor.RegisterOverrideColor(tint, StatusIdentifiers[b]);
+                    }
+                }
+                catch (Exception e)
+                {
+                    enemyStatusFailed++;
+                    if (enemyStatusLogged < 4)
+                    {
+                        enemyStatusLogged++;
+                        LogBoth("enemy status rx failed src=" + StatusIdentifiers[b]
+                            + " err=" + e.GetType().Name + ":" + e.Message);
+                    }
+                }
+            }
+            // 原生 `OnOverrideColorsChanged` 只往 `healthHaver.bodySprites` 上写颜色，而镜像敌人的
+            // 那份列表是**空的**：登记身体精灵的 `AIAnimator.Start()`（`decompiled/AIAnimator.cs:370`）
+            // 在镜像上永远不会跑——`HandleEnemySpawn` 实例化之后立刻把所有 MonoBehaviour 关掉了。
+            // 所以这里照原生同一处写法的另一半，把当前覆盖色落到这具镜像自己的精灵材质上：
+            // 不改任何游戏状态，只是让客户端画面显示权威端已经在显示的那个颜色。
+            SyncMirrorOverrideMaterial(actor);
+            // R10/R11（用户报告「怪物死亡的粒子特效在非主机端不渲染」）：状态效果**自己挂在身上**的
+            // VFX（`GameActorEffect.OverheadVFX`）也是同一条道理——接收端不跑 effect，所以它从来没被
+            // 建出来过（实测 `r1-20260918-021211-888`：毒死时主机有 `VFX_Poison_Status`，
+            // 三个客户端 `missing=[VFX_Poison_Status,...]`）。这里按原生 `GameActor.ApplyEffect`
+            // 的同一串调用补一份**纯表现**的：位置/高度/挂到身体精灵上照做，不登记 effect、
+            // 不跑 tick、不产生任何伤害或抗性。
+            SyncEnemyStatusVfx(id, actor, flags);
+        }
+
+        // 这一具镜像身上"状态 VFX"的登记表：实体没了/状态清了就要销毁，不能让它们留在场景里。
+        private sealed class EnemyStatusVfx
+        {
+            public readonly List<string> identifiers = new List<string>();
+            public readonly List<GameObject> objects = new List<GameObject>();
+            // 燃烧中持续爆发的两个计数器（原生 `GameActorFireEffect.EffectTick` 的同一套速率）。
+            public float emberCounter;
+            public float flameCounter;
+        }
+
+        private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity =
+            new Dictionary<int, EnemyStatusVfx>();
+        private readonly List<int> enemyStatusVfxScratch = new List<int>();
+        private readonly Dictionary<string, GameActorEffect> enemyStatusEffectCache =
+            new Dictionary<string, GameActorEffect>();
+        private long enemyStatusVfxSpawned, enemyStatusVfxRemoved, enemyStatusVfxMissing;
+        private long enemyStatusBurningBursts;
+
+        // 按 `effectIdentifier` 从**本端自己的** goop 定义表里找那个效果（定义表是 R4 同步过来的，
+        // 所以四端拿到的是同一份数据；找不到就计数，不猜预制体名）。
+        private GameActorEffect StatusEffectFor(string identifier)
+        {
+            GameActorEffect cached;
+            if (enemyStatusEffectCache.TryGetValue(identifier, out cached) && cached != null) return cached;
+            GameActorEffect found = null;
+            GameActorEffect typed = null;
+            try
+            {
+                for (int i = 0; i < goopDefinitions.Count; i++)
+                {
+                    GoopDefinition definition = goopDefinitions[i];
+                    if (definition == null) continue;
+                    GameActorEffect[] candidates = { definition.fireEffect, definition.HealthModifierEffect,
+                        definition.SpeedModifierEffect, definition.CharmModifierEffect,
+                        definition.CheeseModifierEffect };
+                    for (int c = 0; c < candidates.Length; c++)
+                    {
+                        GameActorEffect candidate = candidates[c];
+                        if (candidate == null) continue;
+                        // 1) 标识精确匹配且真的带 `OverheadVFX` 的优先（毒就是这一路）。
+                        if (found == null && candidate.effectIdentifier == identifier
+                            && candidate.OverheadVFX != null) found = candidate;
+                        // 2) 火的可见表现不在 `OverheadVFX` 上（这个构建里它是空的），而在
+                        //    `GameActorFireEffect` 自己的速率参数上，所以按**效果类型**兜底：
+                        //    标识叫什么由数据决定，不能假设它就叫 "fire"
+                        //    （实测 `r1-20260918-024710-071`：客户端 `peak=0` 而主机 `host=37`）。
+                        if (typed == null && identifier == "fire" && candidate is GameActorFireEffect)
+                            typed = candidate;
+                    }
+                }
+            }
+            catch (Exception) { }
+            if (found == null) found = typed;
+            if (found != null) enemyStatusEffectCache[identifier] = found;
+            return found;
+        }
+
+        private void SyncEnemyStatusVfx(int id, AIActor actor, byte flags)
+        {
+            if (actor == null) return;
+            // 只有四个**原生**标识符有配对的 `OverheadVFX`（`GameActorEffect` 预制体）；
+            // Revision 65 的 bit4（合成 key "etgm-other-tint"）是纯染色——终值色已由
+            // `ApplyEnemyStatusToActor` 登记，原生不存在叫这个名字的 effect ⇒ 下面的循环在第 4 项
+            // 止步：既不越界索引 `bits[4]`，也不会拿合成名去 `StatusEffectFor` 空查、每拍误增
+            // `enemyStatusVfxMissing`。
+            byte[] bits = { EnemyDeathProfiles.StatusPoisoned, EnemyDeathProfiles.StatusBurning,
+                EnemyDeathProfiles.StatusFrozen, StatusCharmBit };
+            EnemyStatusVfx entry;
+            if (!enemyStatusVfxByEntity.TryGetValue(id, out entry))
+            {
+                entry = new EnemyStatusVfx();
+                enemyStatusVfxByEntity[id] = entry;
+            }
+            for (int b = 0; b < 4 && b < StatusIdentifiers.Length; b++)
+            {
+                string identifier = StatusIdentifiers[b];
+                bool wanted = (flags & bits[b]) != 0;
+                bool present = false;
+                for (int i = 0; i < entry.identifiers.Count; i++)
+                {
+                    if (entry.identifiers[i] != identifier) continue;
+                    if (i < entry.objects.Count && entry.objects[i] != null) present = true;
+                    break;
+                }
+                if (wanted == present) continue;
+                if (wanted)
+                {
+                    GameActorEffect effect = StatusEffectFor(identifier);
+                    if (effect == null)
+                    {
+                        enemyStatusVfxMissing++;
+                        continue;
+                    }
+                    try
+                    {
+                        // 名字保持原生预制体自己的名字（不加前缀）：接收端建出来的对象要和权威端
+                        // 那一刻出现的对象**同名**，逐端按名字对比才有意义；来源 identifier 只记账。
+                        int spawned = 0;
+                        if (effect.OverheadVFX != null)
+                        {
+                            GameObject clone = UnityEngine.Object.Instantiate(effect.OverheadVFX);
+                            clone.transform.parent = actor.transform;
+                            tk2dBaseSprite sprite = clone.GetComponent<tk2dBaseSprite>();
+                            if (actor.sprite != null)
+                            {
+                                Bounds bounds = actor.sprite.GetBounds();
+                                float y = actor.transform.position.y + bounds.max.y;
+                                if (effect.PlaysVFXOnActor) y = actor.transform.position.y + bounds.min.y;
+                                clone.transform.position = actor.sprite.WorldCenter.ToVector3ZUp().WithY(y);
+                            }
+                            else
+                            {
+                                clone.transform.position = actor.transform.position;
+                            }
+                            if (sprite != null)
+                            {
+                                sprite.HeightOffGround = 0.5f;
+                                if (actor.sprite != null) actor.sprite.AttachRenderer(sprite);
+                            }
+                            entry.objects.Add(clone);
+                            spawned++;
+                        }
+                        // 注意：这个构建**没有**"挂在身上的火焰 sprite"这一路——`GameActorFireEffect.FlameVfx`
+                        // 只被声明、从不实例化（反编译里除了声明只剩判空），四端实测
+                        // `flamesOnBody=0`（连主机自己也没有，`r1-20260918-023733-170`），所以这里
+                        // 也**不**建它：接收端的画面必须与权威端**看得见的东西**一致，不能多放。
+                        // 燃烧在画面上真正可见的两样是覆盖色（上面已同步）与持续冒的火星/火苗
+                        // （`EffectTick` 的两个爆发，见 `TickBurningSparks`）。
+                        // 燃烧这一路**没有**对象要建（`OverheadVFX` 是空的），它的可见表现由
+                        // `TickBurningSparks` 每帧发火星/火苗负责——所以"这一具身上有火"这件事
+                        // 必须照样登记，否则那条 tick 永远看不到它（第一次实跑
+                        // `r1-20260918-024333-558` 就是这里：客户端 `peak=0`，主机 `host=37`）。
+                        bool ticked = effect is GameActorFireEffect;
+                        if (spawned == 0 && !ticked)
+                        {
+                            enemyStatusVfxMissing++;
+                            continue;
+                        }
+                        entry.identifiers.Add(identifier);
+                        enemyStatusVfxSpawned += spawned;
+                    }
+                    catch (Exception error)
+                    {
+                        enemyStatusVfxMissing++;
+                        if (enemyStatusLogged < 8)
+                        {
+                            enemyStatusLogged++;
+                            LogBoth("enemy status vfx spawn failed src=" + identifier
+                                + " err=" + error.GetType().Name + ":" + error.Message);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = entry.identifiers.Count - 1; i >= 0; i--)
+                    {
+                        if (entry.identifiers[i] != identifier) continue;
+                        entry.identifiers.RemoveAt(i);
+                        if (i >= entry.objects.Count) continue;
+                        GameObject existing = entry.objects[i];
+                        entry.objects.RemoveAt(i);
+                        if (existing == null) continue;
+                        try { UnityEngine.Object.Destroy(existing); enemyStatusVfxRemoved++; }
+                        catch (Exception) { }
+                    }
+                }
+            }
+        }
+
+        // 客户端：燃烧中的敌人身上**持续**冒的火星与火苗。原生 `GameActorFireEffect.EffectTick`
+        // 每帧按速率累加再爆发（`decompiled/GameActorFireEffect.cs:74-114`）：
+        //   * 火星 `EMBERS_SWIRLING`：30/秒，且只在 `ShaderQuality == HIGH` 时发；
+        //   * 火苗 `STRAIGHT_UP_FIRE`（绿火是 `STRAIGHT_UP_GREEN_FIRE`）：
+        //     `round(flameNumPerSquareUnit * 0.5 * min(30, 面积))`/秒。
+        // 接收端不跑 effect，所以这两股"看得见的火"要按同一套公式自己发；伤害与点燃判定仍然只在
+        // 权威端（这里只调用 `GlobalSparksDoer`，不碰 `HealthHaver`）。
+        private void TickBurningSparks(float dt)
+        {
+            if (dt <= 0f) return;
+            float quality = 1f;
+            try
+            {
+                quality = GameManager.Options != null
+                    && GameManager.Options.ShaderQuality == GameOptions.GenericHighMedLowOption.HIGH
+                    ? 1f : 0f;
+            }
+            catch (Exception) { quality = 0f; }
+            GameActorEffect effect = null;
+            foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)
+            {
+                EnemyStatusVfx entry = pair.Value;
+                if (entry == null || entry.identifiers.Count == 0) continue;
+                if (!entry.identifiers.Contains("fire")) continue;
+                AIActor actor = null;
+                try
+                {
+                    EnemyState state;
+                    if (enemyStates.TryGetValue(pair.Key, out state)) actor = state.actor;
+                }
+                catch (Exception) { actor = null; }
+                if (actor == null || actor.specRigidbody == null
+                    || actor.specRigidbody.HitboxPixelCollider == null) continue;
+                if (effect == null) effect = StatusEffectFor("fire");
+                GameActorFireEffect fire = effect as GameActorFireEffect;
+                Vector2 bottomLeft = actor.specRigidbody.HitboxPixelCollider.UnitBottomLeft;
+                Vector2 topRight = actor.specRigidbody.HitboxPixelCollider.UnitTopRight;
+                if (quality > 0f)
+                {
+                    entry.emberCounter += 30f * dt;
+                    if (entry.emberCounter > 1f)
+                    {
+                        int count = Mathf.FloorToInt(entry.emberCounter);
+                        entry.emberCounter -= count;
+                        try
+                        {
+                            GlobalSparksDoer.DoRandomParticleBurst(count, bottomLeft, topRight,
+                                new Vector3(1f, 1f, 0f), 120f, 0.75f, null, null, null,
+                                GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
+                            enemyStatusBurningBursts++;
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                if (fire == null) continue;
+                Vector2 dimensions = actor.specRigidbody.HitboxPixelCollider.UnitDimensions;
+                Vector2 half = dimensions / 2f;
+                int perSecond = Mathf.RoundToInt((float)fire.flameNumPerSquareUnit * 0.5f
+                    * Mathf.Min(30f, Mathf.Min(dimensions.x * dimensions.y)));
+                entry.flameCounter += dt * (float)perSecond;
+                if (entry.flameCounter <= 1f) continue;
+                int flames = Mathf.FloorToInt(entry.flameCounter);
+                entry.flameCounter -= flames;
+                Vector2 min = bottomLeft + Vector2.Min(half * 0.15f, new Vector2(0.25f, 0.25f));
+                Vector2 max = topRight - Vector2.Min(half * 0.15f, new Vector2(0.25f, 0.25f));
+                max.y -= Mathf.Min(half.y * 0.1f, 0.1f);
+                try
+                {
+                    GlobalSparksDoer.DoRandomParticleBurst(flames, min, max, Vector3.zero, 0f, 0f,
+                        null, null, null, fire.IsGreenFire
+                            ? GlobalSparksDoer.SparksType.STRAIGHT_UP_GREEN_FIRE
+                            : GlobalSparksDoer.SparksType.STRAIGHT_UP_FIRE);
+                    enemyStatusBurningBursts++;
+                }
+                catch (Exception) { }
+            }
+        }
+
+        // 实体退场（死亡/移除）时把它身上的状态 VFX 一起收掉：镜像身体马上就要销毁，
+        // 挂在它下面的对象会跟着走，但登记表不能留下已销毁的条目。
+        private void DropEnemyStatusVfx(int id)
+        {
+            EnemyStatusVfx entry;
+            if (!enemyStatusVfxByEntity.TryGetValue(id, out entry)) return;
+            for (int i = 0; i < entry.objects.Count; i++)
+            {
+                GameObject existing = entry.objects[i];
+                if (existing == null) continue;
+                try { UnityEngine.Object.Destroy(existing); enemyStatusVfxRemoved++; }
+                catch (Exception) { }
+            }
+            enemyStatusVfxByEntity.Remove(id);
+        }
+
+        // 实体定义还没到就收到的状态记录：按 id 存起来，等镜像建出来再落上去。
+        // 上限与寿命都是硬的（一个越界的 id 不会把内存拖住），过期只是少显示一次状态，
+        // 不会留下错误的颜色。
+        private void DeferEnemyStatus(int id, byte flags, Color tint, byte flashSeq)
+        {
+            PendingEnemyStatus pending = new PendingEnemyStatus();
+            pending.flags = flags;
+            pending.tint = tint;
+            pending.flashSeq = flashSeq;
+            pending.until = Time.unscaledTime + EnemyStatusPendingSeconds;
+            if (!enemyStatusPending.ContainsKey(id) && enemyStatusPending.Count >= EnemyStatusPendingMax)
+            {
+                enemyStatusDeferredExpired++;
+                return;
+            }
+            enemyStatusPending[id] = pending;
+            enemyStatusDeferred++;
+            // 记下"哪个实体"的状态被推迟了：归档时要能说清是哪一个（不然只剩一个计数）。
+            if (enemyStatusDeferLogged < 8)
+            {
+                enemyStatusDeferLogged++;
+                LogBoth("enemy status deferred id=" + id + " flags=" + flags
+                    + " (definition not here yet)");
+            }
+        }
+
+        // `HandleEnemySpawn` 建出镜像之后立刻调用：把等着的那条状态落上去。
+        private void ApplyPendingEnemyStatus(int id, AIActor actor)
+        {
+            if (actor == null) return;
+            PendingEnemyStatus pending;
+            if (!enemyStatusPending.TryGetValue(id, out pending)) return;
+            enemyStatusPending.Remove(id);
+            if (Time.unscaledTime >= pending.until)
+            {
+                enemyStatusDeferredExpired++;
+                return;
+            }
+            ReceiveEnemyFlashSequence(id, pending.flashSeq);
+            ApplyEnemyStatusToActor(id, actor, pending.flags, pending.tint);
+            enemyStatusDeferredApplied++;
+            if (enemyStatusDeferLogged < 8)
+            {
+                enemyStatusDeferLogged++;
+                LogBoth("enemy status deferred applied id=" + id + " flags=" + pending.flags);
+            }
+        }
+
+        // 客户端侧：过期的待定记录不再有意义（实体一直没来）。
+        private void TickPendingEnemyStatus(float dt)
+        {
+            if (enemyStatusPending.Count == 0) return;
+            enemyStatusPendingTimer += dt;
+            if (enemyStatusPendingTimer < 0.5f) return;
+            enemyStatusPendingTimer = 0f;
+            enemyStatusPendingScratch.Clear();
+            foreach (KeyValuePair<int, PendingEnemyStatus> kv in enemyStatusPending)
+                if (Time.unscaledTime >= kv.Value.until) enemyStatusPendingScratch.Add(kv.Key);
+            for (int i = 0; i < enemyStatusPendingScratch.Count; i++)
+            {
+                enemyStatusPending.Remove(enemyStatusPendingScratch[i]);
+                enemyStatusDeferredExpired++;
+            }
+        }
+
+        // 楼层/会话级清理：待定记录和"上次发过的样本"都不该跟着进新楼层。
+        private void ResetEnemyStatusState()
+        {
+            enemyStatusPending.Clear();
+            enemyStatusPendingTimer = 0f;
+            enemyStatusLastSent.Clear();
+            enemyFlashByEntity.Clear();
+            enemyFlashSeqSeen.Clear();
+            // 状态 VFX 是本端建出来的对象，换层/复位时必须自己收掉（不能留给下一层）。
+            enemyStatusVfxScratch.Clear();
+            foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)
+                enemyStatusVfxScratch.Add(pair.Key);
+            for (int i = 0; i < enemyStatusVfxScratch.Count; i++) DropEnemyStatusVfx(enemyStatusVfxScratch[i]);
+            enemyStatusVfxByEntity.Clear();
+            enemyStatusVfxScratch.Clear();
+        }
+
+        // 与原生 `OnOverrideColorsChanged` 对身体精灵做的事逐字对应（`decompiled/GameActor.cs:1044-1058`）：
+        // 先置 `usesOverrideMaterial`（不置的话 tk2d 下一次换帧会把集合共享材质换回来，颜色静默丢失），
+        // 再把 `CurrentOverrideColor`（原生覆盖色栈顶）写进 `_OverrideColor`。
+        private void SyncMirrorOverrideMaterial(AIActor actor)
+        {
+            if (actor == null) return;
+            try
+            {
+                tk2dBaseSprite sprite = actor.sprite;
+                if (sprite == null || sprite.renderer == null) return;
+                Material material = sprite.renderer.material;
+                if (material == null || !material.HasProperty("_OverrideColor")) return;
+                sprite.usesOverrideMaterial = true;
+                material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                enemyStatusSyncs++;
+            }
+            catch (Exception) { enemyStatusFailed++; }
+        }
+
+        // 实体消失时把镜像上的覆盖色注销掉，免得淡出/尸体还带着毒色。
+        private void ClearEnemyStatusTint(AIActor actor)
+        {
+            if (actor == null) return;
+            for (int b = 0; b < StatusIdentifiers.Length; b++)
+            {
+                try
+                {
+                    if (actor.HasSourcedOverrideColor(StatusIdentifiers[b]))
+                    {
+                        actor.DeregisterOverrideColor(StatusIdentifiers[b]);
+                        enemyStatusCleared++;
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        // 权威端：给原生 `HealthHaver.FlashOnHit` 装一个只计数的 prefix（返回 true，原方法照跑）。
+        // 装不上不是静默的：日志里记一行——没有它，客户端就只能靠采样去猜闪光。
+
+        // P4-3（裁定 D26 / 依据 D4b）：**4P 会话**的 ①敌人血量 ×1.5、②Boss 的 3 秒滑动 DPS 上限 ×2.0。
+        // 原生只在 `GameType.COOP_2_PLAYER` 下生效：血量 = `COOP_ENEMY_HEALTH_MULTIPLIER`(1.25)，
+        // DPS 上限 = `bossDpsCap × (1.25+2)/2 = ×1.625`（`decompiled/HealthHaver.cs:428-441`）。
+        // 四人拓扑下 game type 不是 COOP_2_PLAYER ⇒ 两个倍率都会退回 1 ⇒ 敌人偏脆、Boss 被四把枪瞬间灌死。
+        private bool FourPlayerTopology()
+        {
+            if (!sessionStarted) return false;
+            int participants = (IsClient ? remotePlayers.Count : CountAssigned()) + 1;
+            return participants >= 4;
+        }
+
+        private static void EnemyHealthFourPlayerPostfix(ref float __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.FourPlayerTopology()) return;
+            __result *= 1.5f;
+        }
+
+        private static void BossDpsCapFourPlayerPostfix(HealthHaver __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.FourPlayerTopology() || __instance == null) return;
+            if (!__instance.IsBoss || __instance.IsSubboss) return;      // 与原版同一条件
+            GameManager gm = GameManager.Instance;
+            GameLevelDefinition level = gm != null ? gm.GetLastLoadedLevelDefinition() : null;
+            if (level == null || level.bossDpsCap <= 0f) return;         // 无上限关卡（含 Boss Rush）保持无上限
+            FieldInfo dpsField = AccessTools.Field(typeof(HealthHaver), "m_bossDpsCap");
+            if (dpsField != null) dpsField.SetValue(__instance, level.bossDpsCap * 2f);
+        }
+
+        private void InstallEnemyStatusHooks(HarmonyLib.Harmony harmony)
+        {
+            // P4-3（D26）：4P 的两个倍率（血量 ×1.5、Boss DPS 上限 ×2.0）。
+            MethodInfo healthModifier = AccessTools.PropertyGetter(typeof(AIActor), "BaseLevelHealthModifier");
+            if (healthModifier != null)
+                harmony.Patch(healthModifier, postfix: new HarmonyLib.HarmonyMethod(
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "EnemyHealthFourPlayerPostfix")));
+            MethodInfo healthHaverStart = AccessTools.Method(typeof(HealthHaver), "Start");
+            if (healthHaverStart != null)
+                harmony.Patch(healthHaverStart, postfix: new HarmonyLib.HarmonyMethod(
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "BossDpsCapFourPlayerPostfix")));
+
+            System.Reflection.MethodInfo flash = HarmonyLib.AccessTools.Method(typeof(HealthHaver),
+                "FlashOnHit", new Type[] { typeof(DamageCategory), typeof(PixelCollider) });
+            if (flash == null)
+            {
+                LogBoth("enemy flash hook missing: HealthHaver.FlashOnHit not found");
+                return;
+            }
+            harmony.Patch(flash, prefix: new HarmonyLib.HarmonyMethod(
+                typeof(EtgMultiplayerPlugin).GetMethod("EnemyFlashPrefix")));
+        }
+
+        // prefix 只记录"这一具开始闪了"，不改变原方法的任何行为。
+        public static void EnemyFlashPrefix(HealthHaver __instance)
+        {
+            if (Instance == null) return;
+            Instance.NoteEnemyFlash(__instance);
+        }
+
+        private string DescribeEnemyStatus()
+        {
+            return "enemyStatus[sent=" + enemyStatusSent + ":chg=" + enemyStatusChanges
+                + ":got=" + enemyStatusReceived + ":applied=" + enemyStatusApplied
+                + ":cleared=" + enemyStatusCleared + ":sync=" + enemyStatusSyncs
+                + ":miss=" + enemyStatusMissing + ":fail=" + enemyStatusFailed
+                + ":defer=" + enemyStatusDeferred + ":deferOk=" + enemyStatusDeferredApplied
+                + ":deferGone=" + enemyStatusDeferredExpired
+                + ":pending=" + enemyStatusPending.Count
+                + ":flashNative=" + enemyStatusFlashNative
+                + ":flashLocal=" + enemyStatusFlashStarted
+                + ":flashDone=" + enemyStatusFlashFinished + "]";
+        }
+    }
+}

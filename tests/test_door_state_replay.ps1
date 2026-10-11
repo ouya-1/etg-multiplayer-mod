@@ -1,0 +1,108 @@
+param([switch]$Mutations)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$root = Split-Path $PSScriptRoot -Parent
+$out = Join-Path $root ('build/door-state-replay-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (Test-Path -LiteralPath $out) { throw 'Preserving existing evidence' }
+$null = New-Item -ItemType Directory -Path $out
+$manifest = foreach ($relative in @('src/EtgMultiplayerDoorLock.cs', 'src/EtgMultiplayerDoorLockWire.cs',
+    'src/EtgMultiplayerEnvironment.cs', 'tests/DoorStateReplayTests.cs', 'tests/test_door_state_replay.ps1')) {
+    $path = Join-Path $root $relative
+    $hash = (Get-FileHash -LiteralPath $path).Hash
+    $snapshot = Join-Path $out ([IO.Path]::GetFileName($path))
+    Copy-Item -LiteralPath $path -Destination $snapshot
+    if ((Get-FileHash -LiteralPath $snapshot).Hash -ne $hash) { throw "Freeze drift: $relative" }
+    [ordered]@{ path = $relative; sha256 = $hash }
+}
+$manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'source-manifest.json') -Encoding utf8
+$source = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerDoorLock.cs'))
+function Method([string]$Signature) {
+    $start = $source.IndexOf($Signature, [StringComparison]::Ordinal)
+    if ($start -lt 0) { throw "Missing method: $Signature" }
+    $open = $source.IndexOf('{', $start)
+    $depth = 1
+    $end = $open + 1
+    while ($depth -gt 0 -and $end -lt $source.Length) {
+        if ($source[$end] -eq '{') { $depth++ }
+        if ($source[$end] -eq '}') { $depth-- }
+        $end++
+    }
+    if ($depth -ne 0) { throw 'Unbalanced method' }
+    $source.Substring($start, $end - $start)
+}
+$start = $source.IndexOf('        private const float DoorLockInteractRange')
+$end = $source.IndexOf('        private int LocalDoorSlot')
+if ($start -lt 0 -or $end -le $start) { throw 'Missing declarations' }
+$declarations = $source.Substring($start, $end - $start)
+$methods = @(
+    'private void HandleDoorLockState(', 'private PendingDoorLockRequest TakePendingDoorRequest(',
+    'private bool ChargeDoorKey(', 'private void TickDoorLock(', 'private void TickDoorLockRequests('
+) | ForEach-Object { Method $_ }
+foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryApplyDoorState(',
+    'private void DrainDoorStates(', 'private void ClearDoorLockState(')) {
+    if ($source.Contains($signature)) { $methods += Method $signature }
+}
+$template = [IO.File]::ReadAllText((Join-Path $out 'DoorStateReplayTests.cs'))
+$harness = $template.Replace('// SOURCE_DECLARATIONS', $declarations).Replace('// SOURCE_METHODS', ($methods -join "`n"))
+$results = [Collections.Generic.List[object]]::new()
+function Invoke-Case([string]$Name, [string]$Code, [string]$ExpectedFailure = '') {
+    $cs = Join-Path $out ($Name + '.cs')
+    $exe = Join-Path $out ($Name + '.exe')
+    [IO.File]::WriteAllText($cs, $Code)
+    $compiler = @(& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -utf8output -langversion:5 "-out:$exe" $cs (Join-Path $out 'EtgMultiplayerDoorLockWire.cs'))
+    $compiler | Set-Content -LiteralPath (Join-Path $out ($Name + '-compile.txt')) -Encoding utf8
+    if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $Name ($out)" }
+    $lines = @(& $exe)
+    $exitCode = $LASTEXITCODE
+    $lines | Set-Content -LiteralPath (Join-Path $out ($Name + '-result.txt')) -Encoding utf8
+    $passed = if ($ExpectedFailure) { $exitCode -eq 1 -and $lines -contains "FAIL: $ExpectedFailure" } else { $exitCode -eq 0 }
+    $results.Add([ordered]@{ name = $Name; exitCode = $exitCode; passed = $passed; output = $lines })
+    if (!$passed) { throw "Regression failed: $Name ($($lines -join '; '))" }
+}
+try {
+    Invoke-Case 'baseline' $harness
+    $environment = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerEnvironment.cs'))
+    if ($environment -notmatch 'private void ClearEnvironmentState\(\)\s*\{\s*ClearDoorLockState\(\);') {
+        throw 'Door state is not connected to world cleanup'
+    }
+    if ((Method 'private bool TryResolveDoorObject(') -notmatch 'target = null;\s*if \(!DoorLockSceneReady\(\)\) return false;') {
+        throw 'Native resolver lacks scene readiness gate'
+    }
+    if ($Mutations) {
+        $cases = @(
+            @('preload', 'if (!DoorLockSceneReady()) return false;', 'if (false) return false;', 'preload does not resolve or mutate old scene'),
+            @('scene', '|| IsHostOrClientLoading()', '|| false', 'preload does not resolve or mutate old scene'),
+            @('follow-delay', '|| followLoadTimer >= 0f', '|| false', 'client floor readiness gate 1'),
+            @('pending-start', '(pendingStartSeen ||', '(false ||', 'client floor readiness gate 0'),
+            @('native-load', '|| clientLoadingFloor != null', '|| false', 'client floor readiness gate 2'),
+            @('floor-ready', '|| lastFollowedFloor != myFloor', '|| false', 'client floor readiness gate 3'),
+            @('generation', 'generationAssemblyOpen ||', 'false ||', 'structural scene gate 0'),
+            @('dungeon-generating', '|| Dungeon.IsGenerating', '|| false', 'structural scene gate 2'),
+            @('descriptor-epoch', 'currentFloorDescriptor.epoch != sessionEpoch', 'false', 'structural scene gate 3'),
+            @('descriptor-floor', 'currentFloorDescriptor.generation != (IsClient ? myFloor : hostFloorCounter)', 'false', 'structural scene gate 4'),
+            @('native-scene', 'definition.dungeonSceneName == currentFloorDescriptor.scene', 'true', 'structural scene gate 10'),
+            @('room-membership', 'gm.Dungeon.data.rooms.Contains(player.CurrentRoom)', 'true', 'structural scene gate 12'),
+            @('epoch', 'pending.epoch != sessionEpoch', 'false', 'stale replay identity 0'),
+            @('floor', 'pending.floor != myFloor', 'false', 'stale replay identity 1'),
+            @('revision-clear', 'doorRevisionById.Clear();', '', 'world clear drops state revisions'),
+            @('queue-limit', 'pendingDoorStates.Count >= DoorLockQueueLimit', 'false', 'queue cap does not consume rejected revision'),
+            @('drain-budget', 'Math.Min(DoorLockAppliesPerFrame, doorStateOrder.Count)', 'doorStateOrder.Count', 'drain native work bounded per frame'),
+            @('request-wait', 'if (pendingDoorStates.ContainsKey(pending.id)) continue;', '', 'accepted state suppresses request timeout fallback')
+        )
+        foreach ($case in $cases) {
+            if (!$harness.Contains($case[1])) { throw "Missing mutation target: $($case[0])" }
+            Invoke-Case $case[0] $harness.Replace($case[1], $case[2]) $case[3]
+        }
+    }
+} finally {
+    [ordered]@{ nativeUnityExecution = $false; results = @($results.ToArray())
+        scope = 'Extracted current handler, state queue, key debit and request tick; native objects, transport and scene readiness substituted.' } |
+        ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+    foreach ($entry in $manifest) {
+        if ((Get-FileHash -LiteralPath (Join-Path $root $entry.path)).Hash -ne $entry.sha256) {
+            throw "Input changed: $($entry.path)"
+        }
+    }
+    Write-Output "Evidence: $out"
+}
+$results | ConvertTo-Json -Depth 5

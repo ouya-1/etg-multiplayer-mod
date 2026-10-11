@@ -1,0 +1,975 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Net;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgPlayerMesh = 0x79;
+        private const byte MsgPlayerMeshEnds = 0x7A;
+        private const int PlayerMeshHeaderSize = 56;
+        private const int PlayerMeshVertexSize = 14;
+        private const int PlayerMeshChunkVertices = 72;
+        private const int MaxPlayerMeshVertices = 2048;
+        // Plan 6.6: reassembly is bounded by bytes as well as by frame count.
+        // One vertex costs 12B position + 8B uv + 4B color.
+        private const int PlayerMeshVertexBytes = 24;
+        private const int MaxPendingPlayerMeshBytes = 4 * 1024 * 1024;
+        private long pendingPlayerMeshBytes;
+        // R6-P08 (plan 9.3 "Dirty mesh" + 9.4 step 6): the sender side is bounded by
+        // bytes and uniquified by state.  Each mesh keeps the packets of the frame
+        // it is currently committing; a tick may only spend MeshSendBytesPerTick of
+        // them, and a newer native state replaces a frame that has not been fully
+        // sent yet (latest wins) instead of queueing behind it.  A frame is still
+        // committed as one complete chunked sequence - a deferred frame is a later
+        // commit, never a partial one - and a mesh whose wire bytes would not change
+        // is not sent at all.
+        // R6-P09 calibration: the budget limits how many frames a tick MAY START,
+        // not how many bytes it may send.  A frame that is started is always
+        // finished in the same tick (its chunks are sent regardless of the leftover
+        // budget), because the receiver's reassembly window is 250ms: a frame whose
+        // chunks span more than that can never commit (measured: a 16KiB/tick
+        // budget produced 601ms frame send times and 64 uncommittable frames on the
+        // three-way load).  With atomic frames the send time is bounded by one tick
+        // (50ms), and the budget bounds the *throughput* of new frames.
+        private const int MeshSendBytesPerTick = 48 * 1024;
+        // R6-P09 calibration (measured): the three-way load asks for ~1000-1280
+        // frames/s (~800KB/s) when 128 meshes churn.  Atomic frames make every
+        // started frame commit inside one tick (no expiry), so the *throughput* is
+        // what has to be capped: 24 frames/tick is half the measured demand, which
+        // keeps the newest state ahead of the render without letting the channel
+        // spend the whole budget of the link.  Both caps are re-measured below.
+        private const int MeshSendFramesPerTick = 24;
+        private long meshFramesStartedThisTick;
+        private const int MaxQueuedMeshSendBytes = 4 * 1024 * 1024;
+        private long meshQueuedSendBytes;
+        private int meshServiceCursor;
+        private long meshSkippedUnchanged, meshSupersededFrames, meshChunksSent;
+        private long meshBudgetDeferrals, meshWindowRejects, meshQueuedFrames;
+        // Calibration evidence (R6-P09): how long a frame actually took to send, and
+        // how many frames took longer than the receiver's reassembly window - a frame
+        // whose chunks span that window can never commit, so this number has to stay
+        // at zero for a budget to be safe.
+        private long meshFrameSendMsMax, meshFramesOverWindow;
+        // Budget calibration inputs (R6-P09): the worst single frame the sender ever
+        // queued (one frame must fit in the per-tick byte budget or the channel is
+        // unservable), and the worst bytes/frames actually started inside one tick.
+        // Those two measured numbers, not a guess, set MeshSendBytesPerTick.
+        private long meshFrameBytesMax, meshTickBytes, meshTickBytesMax, meshTickFramesMax;
+        // Honest freshness metric (R6-P09): how long a frame stayed dirty before it
+        // committed, worst case over the run.
+        private long meshDirtyLatencyMsMax;
+        // Plan 6.6: up to two incomplete frames per mesh.  A newer sequence
+        // pushes the previous partial frame here instead of destroying it, so a
+        // chunk that arrives after the reordering can still complete it (and it
+        // publishes only if it is still newer than the rendered frame).
+        private readonly Dictionary<ulong, PlayerMeshFrame> supersededPlayerMeshes =
+            new Dictionary<ulong, PlayerMeshFrame>();
+        // Plan 8.4 step 5: the newest sequence rejected for conflicting content,
+        // so its remaining fragments cannot reopen it.
+        private readonly Dictionary<ulong, uint> rejectedMeshSequences = new Dictionary<ulong, uint>();
+        private long supersededPlayerMeshBytes;
+        private const float PendingMeshReassemblySeconds = 0.25f;
+        private long supersededMeshCompletions;
+        // Plan 8.4 reporting: why an in-flight slot gave up its bytes.
+        private long supersededMeshEvictions, meshConflictRejects, meshStaleCompletions;
+        private readonly Dictionary<MeshFilter, LocalPlayerMesh> localPlayerMeshes = new Dictionary<MeshFilter, LocalPlayerMesh>();
+        private readonly Dictionary<TrailController, PlayerTrailSource> localPlayerTrails = new Dictionary<TrailController, PlayerTrailSource>();
+        private readonly Dictionary<ulong, PlayerMeshFrame> pendingPlayerMeshes = new Dictionary<ulong, PlayerMeshFrame>();
+        private readonly Dictionary<ulong, RemotePlayerMesh> teammateMeshes = new Dictionary<ulong, RemotePlayerMesh>();
+        private readonly HashSet<ulong> endedPlayerMeshes = new HashSet<ulong>();
+        private readonly Dictionary<uint, float> pendingPlayerMeshEnds = new Dictionary<uint, float>();
+        private readonly HashSet<string> unresolvedPlayerMeshes = new HashSet<string>();
+        // Reused by the per-tick mesh passes; each used to allocate a full
+        // dictionary snapshot every 50ms while any mesh was active.
+        private readonly List<KeyValuePair<TrailController, PlayerTrailSource>> scratchTrailSnapshot =
+            new List<KeyValuePair<TrailController, PlayerTrailSource>>();
+        private readonly List<KeyValuePair<MeshFilter, LocalPlayerMesh>> scratchMeshSnapshot =
+            new List<KeyValuePair<MeshFilter, LocalPlayerMesh>>();
+        private readonly List<KeyValuePair<uint, float>> scratchMeshEndSnapshot =
+            new List<KeyValuePair<uint, float>>();
+        private readonly List<uint> scratchMeshEndIds = new List<uint>();
+        private uint nextPlayerMeshId, playerMeshSequence;
+        private float playerMeshTimer;
+        private long playerMeshFramesReceived, playerMeshBytesSent;
+
+        private sealed class PlayerMeshFrame
+        {
+            public NetworkProjectile shot = new NetworkProjectile();
+            public byte part, flags, shader, layer;
+            public ushort pattern;
+            public int order;
+            public float emission;
+            public Color32 tint;
+            public Vector3[] vertices;
+            public Vector2[] uv;
+            public Color32[] colors;
+            public bool[] received;
+            public int chunks;
+            public int pendingBytes;
+            // Plan 6.6: a reassembly only lives 250ms, measured from the first
+            // fragment.  A partial frame that keeps receiving a stray chunk must
+            // not extend that window forever.
+            public float pendingSince;
+        }
+
+        private sealed class LocalPlayerMesh
+        {
+            public Projectile projectile;
+            public tk2dBaseSprite sprite;
+            public tk2dSpriteCollectionData collection;
+            public PlayerMeshFrame frame;
+            // R6-P08: the wire signature of the last fully committed frame, and the
+            // queue of packets for the frame being committed right now.
+            public long signature;
+            public bool hasSignature;
+            public readonly List<byte[]> sendQueue = new List<byte[]>();
+            public int sentChunks;
+            public int queuedBytes;
+            public float queuedAt;
+            // Latency of a dirty frame: set when the wire signature first differs
+            // from the last committed one, cleared when the frame commits.  (The
+            // earlier attempt measured "time since the last queue", which is not the
+            // same thing: a mesh whose frames are skipped as unchanged keeps a stale
+            // timestamp, and the reported age then belongs to the skip, not to a
+            // waiting update.)
+            public float dirtySince;
+            public bool dirty;
+        }
+
+        private sealed class RemotePlayerMesh
+        {
+            public PlayerMeshFrame frame;
+            public Mesh mesh;
+            public MeshRenderer renderer;
+            public Material material, sourceMaterial;
+        }
+
+        private sealed class PlayerTrailSource
+        {
+            public Projectile projectile;
+            public NetworkProjectile description;
+        }
+
+        private void InstallPlayerMeshHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(TrailController), "Start"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerTrailStarted")));
+        }
+
+        public static void PlayerTrailStarted(TrailController __instance)
+        {
+            EtgMultiplayerPlugin mod = Instance;
+            if (mod == null || !mod.LocalVitalsReady() || __instance == null || __instance.specRigidbody == null) return;
+            Projectile projectile = __instance.specRigidbody.projectile;
+            tk2dBaseSprite sprite = PlayerShotSprite(projectile);
+            if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer || sprite == null || sprite.Collection == null) return;
+            NetworkProjectile description = mod.DescribePlayerShot(projectile);
+            if (description != null) mod.localPlayerTrails[__instance] = new PlayerTrailSource {
+                projectile = projectile, description = description };
+        }
+
+        private static void WriteMeshShort(byte[] packet, int offset, int value)
+        {
+            packet[offset] = (byte)value;
+            packet[offset + 1] = (byte)(value >> 8);
+        }
+
+        private static bool IsCompletePlayerMesh(byte[] packet)
+        {
+            if (packet.Length < PlayerMeshHeaderSize || packet[7] != ProtocolRevision) return false;
+            int count = packet[6], total = BitConverter.ToUInt16(packet, 26), start = BitConverter.ToUInt16(packet, 28);
+            return count > 0 && count <= PlayerMeshChunkVertices && count % 4 == 0
+                && total > 0 && total <= MaxPlayerMeshVertices && total % 4 == 0
+                && start < total && start % PlayerMeshChunkVertices == 0
+                && count == Math.Min(PlayerMeshChunkVertices, total - start)
+                && packet.Length == PlayerMeshHeaderSize + count * PlayerMeshVertexSize;
+        }
+
+        private tk2dBaseSprite ResolvePlayerMeshSprite(PlayerMeshFrame frame)
+        {
+            Projectile prefab = ResolveProjectilePrefab(frame.shot, null);
+            if (prefab == null) return null;
+            if (frame.part == 0) return PlayerShotSprite(prefab);
+            tk2dBaseSprite[] sprites = prefab.GetComponentsInChildren<tk2dBaseSprite>(true);
+            return frame.part <= sprites.Length ? sprites[frame.part - 1] : null;
+        }
+
+        private static bool ValidQuadPattern(int pattern)
+        {
+            if (pattern < 0 || pattern >= 4096) return false;
+            int mask = 0;
+            for (int i = 0; i < 2; i++)
+            {
+                int a = (pattern >> (i * 6)) & 3, b = (pattern >> (i * 6 + 2)) & 3, c = (pattern >> (i * 6 + 4)) & 3;
+                if (a == b || b == c || a == c) return false;
+                mask |= (1 << a) | (1 << b) | (1 << c);
+            }
+            return mask == 15;
+        }
+
+        private static bool ReadQuadPattern(Mesh mesh, out ushort pattern, out int activeVertices)
+        {
+            pattern = 0;
+            activeVertices = 0;
+            int[] indices = mesh.triangles;
+            if (indices.Length < 6 || indices.Length % 6 != 0) return false;
+            int used = indices.Length;
+            // Native vertex/index buffers grow independently; only the nonzero quad prefix is drawn.
+            while (used >= 6)
+            {
+                bool empty = true;
+                for (int i = used - 6; i < used; i++) if (indices[i] != 0) empty = false;
+                if (!empty) break;
+                used -= 6;
+            }
+            if (used == 0) return false;
+            activeVertices = used / 6 * 4;
+            if (activeVertices > mesh.vertexCount) return false;
+            for (int i = 0; i < used; i++)
+            {
+                int local = indices[i] - i / 6 * 4;
+                if (local < 0 || local > 3) return false;
+                if (i < 6) pattern |= (ushort)(local << (i * 2));
+                else if (local != ((pattern >> (i % 6 * 2)) & 3)) return false;
+            }
+            return ValidQuadPattern(pattern);
+        }
+
+        private void DiscoverLocalPlayerMeshes()
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
+            {
+                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
+                tk2dBaseSprite body = PlayerShotSprite(projectile);
+                bool customBody = projectile.GetComponent<BeamController>() != null || body is tk2dTiledSprite;
+                NetworkProjectile description = null;
+                foreach (tk2dBaseSprite sprite in projectile.GetComponentsInChildren<tk2dBaseSprite>(true))
+                {
+                    if ((!customBody && sprite == body) || body == null || body.Collection == null) continue;
+                    CaptureLocalPlayerMesh(projectile, sprite, ref description);
+                }
+            }
+            scratchTrailSnapshot.Clear();
+            foreach (KeyValuePair<TrailController, PlayerTrailSource> entry in localPlayerTrails) scratchTrailSnapshot.Add(entry);
+            foreach (KeyValuePair<TrailController, PlayerTrailSource> pair in scratchTrailSnapshot)
+            {
+                if (pair.Key == null) { localPlayerTrails.Remove(pair.Key); continue; }
+                CaptureLocalPlayerMesh(pair.Value.projectile, pair.Key.GetComponent<tk2dBaseSprite>(), ref pair.Value.description);
+            }
+        }
+
+        private void CaptureLocalPlayerMesh(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description)
+        {
+            if (sprite == null || !sprite.gameObject.activeInHierarchy || sprite.Collection == null
+                || sprite.renderer == null || !sprite.renderer.enabled) return;
+            MeshFilter filter = sprite.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null || filter.sharedMesh.vertexCount == 0) return;
+            LocalPlayerMesh previous;
+            if (localPlayerMeshes.TryGetValue(filter, out previous))
+            {
+                if (previous.collection == sprite.Collection) return;
+                ForgetLocalPlayerMesh(filter);
+            }
+            ushort pattern;
+            int activeVertices;
+            if (filter.sharedMesh.vertexCount % 4 != 0 || filter.sharedMesh.subMeshCount != 1
+                || !ReadQuadPattern(filter.sharedMesh, out pattern, out activeVertices)
+                || activeVertices > MaxPlayerMeshVertices || localPlayerMeshes.Count >= 128) return;
+            if (description == null && projectile != null) description = DescribePlayerShot(projectile);
+            if (description == null) return;
+            PlayerMeshFrame frame = new PlayerMeshFrame();
+            frame.shot.kind = description.kind; frame.shot.template = description.template;
+            frame.shot.module = description.module; frame.shot.variant = description.variant;
+            Projectile prefab = ResolveProjectilePrefab(frame.shot, null);
+            if (prefab == null) return;
+            tk2dBaseSprite root = PlayerShotSprite(prefab);
+            bool found = root != null && root.Collection == sprite.Collection;
+            if (!found)
+            {
+                tk2dBaseSprite[] candidates = prefab.GetComponentsInChildren<tk2dBaseSprite>(true);
+                for (int i = 0; i < candidates.Length && i < 32; i++)
+                    if (candidates[i].Collection == sprite.Collection)
+                    { frame.part = (byte)(i + 1); found = true; break; }
+            }
+            if (!found)
+            {
+                string key = description.template + ":" + sprite.Collection.name;
+                if (unresolvedPlayerMeshes.Count < 30 && unresolvedPlayerMeshes.Add(key))
+                    LogBoth("Teammate mesh asset unresolved: " + key);
+                return;
+            }
+            frame.shot.id = ++nextPlayerMeshId;
+            if (frame.shot.id == 0) frame.shot.id = ++nextPlayerMeshId;
+            localPlayerMeshes[filter] = new LocalPlayerMesh {
+                projectile = projectile, sprite = sprite, collection = sprite.Collection, frame = frame };
+        }
+
+        private static bool ReadLocalPlayerMesh(MeshFilter filter, LocalPlayerMesh local)
+        {
+            tk2dBaseSprite sprite = local.sprite;
+            if (filter == null || sprite == null || !filter.gameObject.activeInHierarchy || !sprite.renderer.enabled) return false;
+            Mesh mesh = filter.sharedMesh;
+            if (mesh == null || mesh.vertexCount <= 0
+                || mesh.vertexCount % 4 != 0 || mesh.subMeshCount != 1) return false;
+            PlayerMeshFrame frame = local.frame;
+            int activeVertices;
+            if (!ReadQuadPattern(mesh, out frame.pattern, out activeVertices) || activeVertices > MaxPlayerMeshVertices) return false;
+            frame.vertices = mesh.vertices;
+            frame.uv = mesh.uv;
+            frame.colors = mesh.colors32;
+            if (frame.uv.Length < activeVertices) return false;
+            Array.Resize(ref frame.vertices, activeVertices);
+            Array.Resize(ref frame.uv, activeVertices);
+            if (frame.colors.Length >= activeVertices) Array.Resize(ref frame.colors, activeVertices);
+            else
+            {
+                frame.colors = new Color32[frame.vertices.Length];
+                for (int i = 0; i < frame.colors.Length; i++) frame.colors[i] = sprite.color;
+            }
+            frame.shot.position = filter.transform.position;
+            for (int i = 0; i < frame.vertices.Length; i++)
+            {
+                Vector3 vertex = filter.transform.TransformPoint(frame.vertices[i]) - frame.shot.position;
+                if (!IsFinite(vertex.x) || !IsFinite(vertex.y) || !IsFinite(vertex.z)
+                    || Mathf.Abs(vertex.x) >= 511f || Mathf.Abs(vertex.y) >= 511f || Mathf.Abs(vertex.z) >= 511f
+                    || !IsFinite(frame.uv[i].x) || !IsFinite(frame.uv[i].y)
+                    || frame.uv[i].x < 0f || frame.uv[i].x > 1f || frame.uv[i].y < 0f || frame.uv[i].y > 1f) return false;
+                frame.vertices[i] = vertex;
+            }
+            frame.shot.spriteId = (ushort)sprite.spriteId;
+            frame.flags = (byte)(1 | (sprite.renderer.sortingLayerName == "Player" ? 2 : 0));
+            frame.order = sprite.renderer.sortingOrder;
+            frame.layer = (byte)sprite.gameObject.layer;
+            Material material = sprite.renderer.sharedMaterial;
+            if (material == null || material.shader == null) return false;
+            frame.shader = material.shader.name == "tk2d/CutoutVertexColorTintableTilted" ? (byte)1
+                : material.shader.name == "Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive" ? (byte)2 : (byte)0;
+            frame.emission = material.HasProperty("_EmissivePower") ? material.GetFloat("_EmissivePower") : 0f;
+            frame.tint = Color.white;
+            if (material.HasProperty("_OverrideColor"))
+            { frame.flags |= 4; frame.tint = material.GetColor("_OverrideColor"); }
+            else if (material.HasProperty("_TintColor"))
+            { frame.flags |= 8; frame.tint = material.GetColor("_TintColor"); }
+            return true;
+        }
+
+        private byte[] BuildPlayerMeshPacket(PlayerMeshFrame frame, int start, int count)
+        {
+            byte[] packet = new byte[PlayerMeshHeaderSize + count * PlayerMeshVertexSize];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgPlayerMesh; packet[5] = IsClient ? mySlot : (byte)0;
+            packet[6] = (byte)count; packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(frame.shot.id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(frame.shot.sequence), 0, packet, 12, 4);
+            WriteMeshShort(packet, 16, frame.shot.template);
+            packet[18] = frame.shot.module; packet[19] = frame.shot.variant;
+            packet[20] = frame.shot.kind; packet[21] = frame.part; packet[22] = frame.flags; packet[23] = frame.shader;
+            WriteMeshShort(packet, 24, frame.shot.spriteId); WriteMeshShort(packet, 26, frame.vertices.Length);
+            WriteMeshShort(packet, 28, start); WriteMeshShort(packet, 30, frame.pattern);
+            Array.Copy(BitConverter.GetBytes(frame.shot.position.x), 0, packet, 32, 4);
+            Array.Copy(BitConverter.GetBytes(frame.shot.position.y), 0, packet, 36, 4);
+            Array.Copy(BitConverter.GetBytes(frame.shot.position.z), 0, packet, 40, 4);
+            Array.Copy(BitConverter.GetBytes(frame.emission), 0, packet, 44, 4);
+            packet[48] = frame.tint.r; packet[49] = frame.tint.g; packet[50] = frame.tint.b; packet[51] = frame.tint.a;
+            WriteMeshShort(packet, 52, frame.order);
+            packet[54] = frame.layer;
+            for (int i = 0; i < count; i++)
+            {
+                int offset = PlayerMeshHeaderSize + i * PlayerMeshVertexSize, index = start + i;
+                Vector3 vertex = frame.vertices[index];
+                WriteMeshShort(packet, offset, Mathf.RoundToInt(vertex.x * 64f));
+                WriteMeshShort(packet, offset + 2, Mathf.RoundToInt(vertex.y * 64f));
+                WriteMeshShort(packet, offset + 4, Mathf.RoundToInt(vertex.z * 64f));
+                WriteMeshShort(packet, offset + 6, Mathf.RoundToInt(frame.uv[index].x * 65535f));
+                WriteMeshShort(packet, offset + 8, Mathf.RoundToInt(frame.uv[index].y * 65535f));
+                Color32 color = frame.colors[index];
+                packet[offset + 10] = color.r; packet[offset + 11] = color.g;
+                packet[offset + 12] = color.b; packet[offset + 13] = color.a;
+            }
+            return packet;
+        }
+
+        private static bool SamePlayerMeshAsset(PlayerMeshFrame a, PlayerMeshFrame b)
+        {
+            return a.shot.template == b.shot.template && a.shot.module == b.shot.module
+                && a.shot.variant == b.shot.variant && a.shot.kind == b.shot.kind && a.part == b.part;
+        }
+
+        private static bool SameMeshPayload(PlayerMeshFrame stored, PlayerMeshFrame frame, int total)
+        {
+            return SamePlayerMeshAsset(stored, frame) && stored.vertices.Length == total
+                && stored.pattern == frame.pattern && stored.shot.spriteId == frame.shot.spriteId
+                && stored.flags == frame.flags && stored.shader == frame.shader
+                && stored.shot.position == frame.shot.position && stored.order == frame.order
+                && stored.layer == frame.layer && stored.emission == frame.emission
+                && stored.tint.Equals(frame.tint);
+        }
+
+        // Plan 8.4 step 5: one fragment counts once; the same index with
+        // different content means the sender is inconsistent about that frame,
+        // so the frame is rejected instead of being assembled from mixed data.
+        private static bool SameMeshFragment(PlayerMeshFrame frame, byte[] packet, int start, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int offset = PlayerMeshHeaderSize + i * PlayerMeshVertexSize, index = start + i;
+                if (BitConverter.ToInt16(packet, offset) != (short)(frame.vertices[index].x * 64f)
+                    || BitConverter.ToInt16(packet, offset + 2) != (short)(frame.vertices[index].y * 64f)
+                    || BitConverter.ToInt16(packet, offset + 4) != (short)(frame.vertices[index].z * 64f)
+                    || BitConverter.ToUInt16(packet, offset + 6) != (ushort)Mathf.RoundToInt(frame.uv[index].x * 65535f)
+                    || BitConverter.ToUInt16(packet, offset + 8) != (ushort)Mathf.RoundToInt(frame.uv[index].y * 65535f)
+                    || frame.colors[index].r != packet[offset + 10] || frame.colors[index].g != packet[offset + 11]
+                    || frame.colors[index].b != packet[offset + 12] || frame.colors[index].a != packet[offset + 13]) return false;
+            }
+            return true;
+        }
+
+        private void ReleaseMeshSlot(ulong key, bool superseded)
+        {
+            if (superseded)
+            {
+                PlayerMeshFrame stale;
+                if (!supersededPlayerMeshes.TryGetValue(key, out stale)) return;
+                supersededPlayerMeshBytes -= stale.pendingBytes;
+                supersededPlayerMeshes.Remove(key);
+                return;
+            }
+            PlayerMeshFrame pending;
+            if (!pendingPlayerMeshes.TryGetValue(key, out pending)) return;
+            pendingPlayerMeshBytes -= pending.pendingBytes;
+            pendingPlayerMeshes.Remove(key);
+        }
+
+        private bool HandlePlayerMesh(byte[] packet)
+        {
+            if (!IsCompletePlayerMesh(packet)) return false;
+            int slot = packet[5], count = packet[6], start = BitConverter.ToUInt16(packet, 28);
+            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
+            PlayerMeshFrame frame = new PlayerMeshFrame();
+            frame.shot.owner = slot; frame.shot.id = BitConverter.ToUInt32(packet, 8);
+            frame.shot.sequence = BitConverter.ToUInt32(packet, 12);
+            frame.shot.template = BitConverter.ToUInt16(packet, 16); frame.shot.module = packet[18]; frame.shot.variant = packet[19];
+            frame.shot.kind = packet[20]; frame.part = packet[21]; frame.flags = packet[22]; frame.shader = packet[23];
+            frame.shot.spriteId = BitConverter.ToUInt16(packet, 24);
+            int total = BitConverter.ToUInt16(packet, 26);
+            frame.pattern = BitConverter.ToUInt16(packet, 30);
+            frame.shot.position = new Vector3(BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36),
+                BitConverter.ToSingle(packet, 40));
+            frame.emission = BitConverter.ToSingle(packet, 44);
+            frame.tint = new Color32(packet[48], packet[49], packet[50], packet[51]);
+            frame.order = BitConverter.ToInt16(packet, 52);
+            frame.layer = packet[54];
+            if (frame.shot.id == 0 || frame.shot.sequence == 0 || frame.shot.kind < 1 || frame.shot.kind > 2 || frame.part > 32
+                || (frame.flags & ~15) != 0 || frame.shader > 2 || !ValidQuadPattern(frame.pattern)
+                || !IsFinite(frame.shot.position.x) || !IsFinite(frame.shot.position.y) || !IsFinite(frame.shot.position.z)
+                || frame.shot.position.sqrMagnitude > 1e10f || !IsFinite(frame.emission) || Mathf.Abs(frame.emission) > 50000f
+                || frame.layer > 31 || packet[55] != 0) return false;
+            ulong key = PlayerShotKey(slot, frame.shot.id);
+            if (endedPlayerMeshes.Contains(key)) return true;
+            // Plan 8.4 step 2: a fragment belongs to the in-flight slot that
+            // already holds its sequence.  Slots are matched before any
+            // freshness decision, so the frame a newer sequence displaced keeps
+            // receiving its remaining fragments instead of losing them.
+            PlayerMeshFrame pending, superseded, stored = null;
+            pendingPlayerMeshes.TryGetValue(key, out pending);
+            supersededPlayerMeshes.TryGetValue(key, out superseded);
+            bool inSuperseded = false;
+            if (pending != null && pending.shot.sequence == frame.shot.sequence) stored = pending;
+            else if (superseded != null && superseded.shot.sequence == frame.shot.sequence)
+            { stored = superseded; inSuperseded = true; }
+            if (stored != null)
+            {
+                if (!SameMeshPayload(stored, frame, total)) return false;
+                frame = stored;
+            }
+            else
+            {
+                RemotePlayerMesh rendered;
+                bool hasRendered = teammateMeshes.TryGetValue(key, out rendered);
+                if (hasRendered && !SamePlayerMeshAsset(rendered.frame, frame)) return true;
+                // A frame rejected for conflicting content stays rejected: its
+                // remaining fragments must not reopen the same sequence (plan
+                // 8.4 step 5, "old fragments do not resurrect").
+                uint rejected;
+                if (rejectedMeshSequences.TryGetValue(key, out rejected)
+                    && unchecked((int)(frame.shot.sequence - rejected)) <= 0) return true;
+                // Only a genuinely new sequence opens a slot; the two slots hold
+                // the two newest in-flight sequences, and a stranger older than
+                // them has no freshness evidence to justify a third (plan 8.4
+                // steps 1 and 3).
+                uint newest = pending != null ? pending.shot.sequence
+                    : superseded != null ? superseded.shot.sequence : 0u;
+                if (newest != 0u && unchecked((int)(frame.shot.sequence - newest)) < 0) return true;
+                if (pending == null && superseded == null && hasRendered
+                    && unchecked((int)(frame.shot.sequence - rendered.frame.shot.sequence)) <= 0) return true;
+                if (pendingPlayerMeshes.Count >= 384 || (!hasRendered && teammateMeshes.Count >= 256)) return false;
+                int frameBytes = total * PlayerMeshVertexBytes;
+                if (pendingPlayerMeshBytes + supersededPlayerMeshBytes + frameBytes > MaxPendingPlayerMeshBytes) return false;
+                tk2dBaseSprite source = ResolvePlayerMeshSprite(frame);
+                if (source == null || source.Collection == null || frame.shot.spriteId >= source.Collection.spriteDefinitions.Length) return false;
+                frame.vertices = new Vector3[total]; frame.uv = new Vector2[total]; frame.colors = new Color32[total];
+                frame.received = new bool[(total + PlayerMeshChunkVertices - 1) / PlayerMeshChunkVertices];
+                frame.pendingBytes = frameBytes;
+                if (pending == null)
+                {
+                    // A conflicting fragment can release the newest slot while
+                    // its predecessor still reassembles; promote it so the
+                    // newest in-flight frame is always the pending one.
+                    if (superseded != null)
+                    {
+                        pendingPlayerMeshes[key] = superseded;
+                        pendingPlayerMeshBytes += superseded.pendingBytes;
+                        supersededPlayerMeshes.Remove(key);
+                        supersededPlayerMeshBytes -= superseded.pendingBytes;
+                        pending = superseded;
+                        superseded = null;
+                    }
+                }
+                else if (superseded != null)
+                {
+                    // A third newer sequence is bounded by two slots: the oldest
+                    // incomplete one is evicted with its exact bytes (plan 8.4
+                    // step 3).
+                    supersededPlayerMeshes.Remove(key);
+                    supersededPlayerMeshBytes -= superseded.pendingBytes;
+                    supersededMeshEvictions++;
+                }
+                if (pending != null)
+                {
+                    pendingPlayerMeshes.Remove(key);
+                    pendingPlayerMeshBytes -= pending.pendingBytes;
+                    // The displaced frame keeps its own 250ms window, measured
+                    // from its own first fragment (plan 8.4 step 4).
+                    supersededPlayerMeshes[key] = pending;
+                    supersededPlayerMeshBytes += pending.pendingBytes;
+                }
+                frame.pendingSince = Time.unscaledTime;
+                pendingPlayerMeshes[key] = frame;
+                pendingPlayerMeshBytes += frameBytes;
+            }
+            frame.shot.lastPacket = SampleArrivalTime();
+            int chunk = start / PlayerMeshChunkVertices;
+            if (frame.received[chunk])
+            {
+                if (SameMeshFragment(frame, packet, start, count)) return true;
+                ReleaseMeshSlot(key, inSuperseded);
+                if (rejectedMeshSequences.Count < 256 || rejectedMeshSequences.ContainsKey(key))
+                    rejectedMeshSequences[key] = frame.shot.sequence;
+                meshConflictRejects++;
+                return false;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                int offset = PlayerMeshHeaderSize + i * PlayerMeshVertexSize, index = start + i;
+                frame.vertices[index] = new Vector3(BitConverter.ToInt16(packet, offset) / 64f,
+                    BitConverter.ToInt16(packet, offset + 2) / 64f, BitConverter.ToInt16(packet, offset + 4) / 64f);
+                frame.uv[index] = new Vector2(BitConverter.ToUInt16(packet, offset + 6) / 65535f,
+                    BitConverter.ToUInt16(packet, offset + 8) / 65535f);
+                frame.colors[index] = new Color32(packet[offset + 10], packet[offset + 11], packet[offset + 12], packet[offset + 13]);
+            }
+            frame.received[chunk] = true;
+            frame.chunks++;
+            // Incomplete or reordered fragments never replace an already rendered beam.
+            if (frame.chunks != frame.received.Length) return true;
+            if (inSuperseded)
+            {
+                supersededPlayerMeshes.Remove(key);
+                supersededPlayerMeshBytes -= frame.pendingBytes;
+                supersededMeshCompletions++;
+            }
+            else
+            {
+                pendingPlayerMeshes.Remove(key);
+                pendingPlayerMeshBytes -= frame.pendingBytes;
+                // Committing the newest frame ends the race for this key: the
+                // displaced frame can never render anymore and must not linger
+                // as a ghost with counted bytes (plan 8.4 steps 5 and 7).
+                if (superseded != null && superseded != frame)
+                {
+                    supersededPlayerMeshes.Remove(key);
+                    supersededPlayerMeshBytes -= superseded.pendingBytes;
+                }
+            }
+            RemotePlayerMesh remote;
+            if (teammateMeshes.TryGetValue(key, out remote)
+                && unchecked((int)(frame.shot.sequence - remote.frame.shot.sequence)) <= 0)
+            {
+                meshStaleCompletions++;
+                return true;
+            }
+            if (remote == null) remote = new RemotePlayerMesh();
+            remote.frame = frame;
+            teammateMeshes[key] = remote;
+            ApplyPlayerMeshVisual(remote);
+            playerMeshFramesReceived++;
+            return true;
+        }
+
+        private void ApplyPlayerMeshVisual(RemotePlayerMesh remote)
+        {
+            if (!CanCreateEnemyDummies()) return;
+            PlayerMeshFrame frame = remote.frame;
+            tk2dBaseSprite source = ResolvePlayerMeshSprite(frame);
+            if (source == null || frame.shot.spriteId >= source.Collection.spriteDefinitions.Length) return;
+            Material sourceMaterial = source.Collection.spriteDefinitions[frame.shot.spriteId].material;
+            if (sourceMaterial == null) return;
+            if (remote.renderer == null)
+            {
+                GameObject visual = new GameObject("EtgmTeammateMesh_" + frame.shot.owner + "_" + frame.shot.id);
+                visual.layer = source.gameObject.layer;
+                remote.mesh = new Mesh();
+                remote.mesh.name = visual.name;
+                remote.mesh.MarkDynamic();
+                visual.AddComponent<MeshFilter>().sharedMesh = remote.mesh;
+                remote.renderer = visual.AddComponent<MeshRenderer>();
+            }
+            if (remote.material == null || remote.sourceMaterial != sourceMaterial)
+            {
+                if (remote.material != null) UnityEngine.Object.Destroy(remote.material);
+                remote.material = new Material(sourceMaterial);
+                remote.sourceMaterial = sourceMaterial;
+                remote.renderer.sharedMaterial = remote.material;
+            }
+            remote.material.shader = frame.shader == 1 ? ShaderCache.Acquire("tk2d/CutoutVertexColorTintableTilted")
+                : frame.shader == 2 ? ShaderCache.Acquire("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive") : sourceMaterial.shader;
+            if (remote.material.HasProperty("_EmissivePower")) remote.material.SetFloat("_EmissivePower", frame.emission);
+            if ((frame.flags & 4) != 0 && remote.material.HasProperty("_OverrideColor")) remote.material.SetColor("_OverrideColor", frame.tint);
+            if ((frame.flags & 8) != 0 && remote.material.HasProperty("_TintColor")) remote.material.SetColor("_TintColor", frame.tint);
+            int[] indices = new int[frame.vertices.Length / 4 * 6];
+            Vector3[] normals = new Vector3[frame.vertices.Length];
+            for (int i = 0; i < indices.Length; i++) indices[i] = i / 6 * 4 + ((frame.pattern >> (i % 6 * 2)) & 3);
+            for (int i = 0; i < normals.Length; i++) normals[i] = Vector3.back;
+            remote.mesh.Clear();
+            remote.mesh.vertices = frame.vertices; remote.mesh.uv = frame.uv; remote.mesh.colors32 = frame.colors;
+            remote.mesh.normals = normals; remote.mesh.triangles = indices;
+            remote.mesh.RecalculateBounds();
+            remote.renderer.transform.position = frame.shot.position;
+            remote.renderer.gameObject.layer = frame.layer;
+            remote.renderer.sortingLayerName = (frame.flags & 2) != 0 ? "Player" : source.renderer.sortingLayerName;
+            remote.renderer.sortingOrder = frame.order;
+            remote.renderer.enabled = (frame.flags & 1) != 0;
+        }
+
+        private void RelayPlayerMeshPacket(byte[] packet, PeerHandle source, bool ending)
+        {
+            Peer peer;
+            if (!peers.TryGetValue(source, out peer) || peer.assignedSlot <= 0) return;
+            byte[] canonical = (byte[])packet.Clone();
+            canonical[5] = (byte)peer.assignedSlot;
+            if (ending) HandlePlayerMeshEnds(canonical);
+            else if (!HandlePlayerMesh(canonical)) return;
+            if (ending)
+                for (int i = 0; i < canonical[6]; i++)
+                    peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8 + i * 4));
+            else peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8));
+            foreach (Peer recipient in peers.Values)
+                if (recipient != peer && recipient.assignedSlot > 0) SendWorldPacket(canonical, recipient.handle);
+        }
+
+        private void ForgetLocalPlayerMesh(MeshFilter filter)
+        {
+            LocalPlayerMesh local;
+            if (!localPlayerMeshes.TryGetValue(filter, out local)) return;
+            pendingPlayerMeshEnds[local.frame.shot.id] = Time.unscaledTime + 1f;
+            localPlayerMeshes.Remove(filter);
+        }
+
+        private void ForgetReusedPlayerMeshes(Projectile projectile)
+        {
+            if (localPlayerMeshes.Count == 0) return;
+            scratchMeshSnapshot.Clear();
+            foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> entry in localPlayerMeshes) scratchMeshSnapshot.Add(entry);
+            foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> pair in scratchMeshSnapshot)
+                if (pair.Value.projectile == projectile) ForgetLocalPlayerMesh(pair.Key);
+        }
+
+        private void HandlePlayerMeshEnds(byte[] packet)
+        {
+            int slot = packet[5];
+            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return;
+            for (int i = 0; i < packet[6]; i++)
+            {
+                uint id = BitConverter.ToUInt32(packet, 8 + i * 4);
+                if (id == 0) continue;
+                ulong key = PlayerShotKey(slot, id);
+                endedPlayerMeshes.Add(key);
+                // Plan 8.4 step 6: an ending releases both in-flight slots and
+                // the rendered mesh, so no late fragment can keep counting
+                // bytes or resurrect the beam.
+                PlayerMeshFrame pendingFrame, supersededFrame;
+                if (pendingPlayerMeshes.TryGetValue(key, out pendingFrame))
+                {
+                    pendingPlayerMeshBytes -= pendingFrame.pendingBytes;
+                    pendingPlayerMeshes.Remove(key);
+                }
+                if (supersededPlayerMeshes.TryGetValue(key, out supersededFrame))
+                {
+                    supersededPlayerMeshBytes -= supersededFrame.pendingBytes;
+                    supersededPlayerMeshes.Remove(key);
+                }
+                DestroyPlayerMesh(key);
+            }
+        }
+
+        private void DestroyPlayerMesh(ulong key)
+        {
+            RemotePlayerMesh remote;
+            if (!teammateMeshes.TryGetValue(key, out remote)) return;
+            if (remote.renderer != null) UnityEngine.Object.Destroy(remote.renderer.gameObject);
+            if (remote.mesh != null) UnityEngine.Object.Destroy(remote.mesh);
+            if (remote.material != null) UnityEngine.Object.Destroy(remote.material);
+            teammateMeshes.Remove(key);
+        }
+
+        // R6-P08: a signature over exactly the bytes BuildPlayerMeshPacket writes,
+        // so "unchanged" means the receiver would rebuild a bit-identical mesh.  The
+        // values are quantized the same way the packet builder quantizes them
+        // (1/64 world units, uv in 1/65535), which keeps the fold cheap: a mesh that
+        // did not move, did not resize and did not change its sprite is skipped.
+        private static long MeshWireSignature(PlayerMeshFrame frame)
+        {
+            unchecked
+            {
+                long hash = 1469598103934665603L;
+                hash = (hash ^ frame.shot.id) * 1099511628211L;
+                hash = (hash ^ frame.shot.template) * 1099511628211L;
+                hash = (hash ^ frame.shot.module) * 1099511628211L;
+                hash = (hash ^ frame.shot.variant) * 1099511628211L;
+                hash = (hash ^ frame.shot.kind) * 1099511628211L;
+                hash = (hash ^ frame.part) * 1099511628211L;
+                hash = (hash ^ frame.flags) * 1099511628211L;
+                hash = (hash ^ frame.shader) * 1099511628211L;
+                hash = (hash ^ frame.shot.spriteId) * 1099511628211L;
+                hash = (hash ^ frame.vertices.Length) * 1099511628211L;
+                hash = (hash ^ frame.pattern) * 1099511628211L;
+                hash = (hash ^ frame.order) * 1099511628211L;
+                hash = (hash ^ frame.layer) * 1099511628211L;
+                hash = (hash ^ (long)(frame.shot.position.x * 1024f)) * 1099511628211L;
+                hash = (hash ^ (long)(frame.shot.position.y * 1024f)) * 1099511628211L;
+                hash = (hash ^ (long)(frame.shot.position.z * 1024f)) * 1099511628211L;
+                hash = (hash ^ (long)(frame.emission * 1024f)) * 1099511628211L;
+                hash = (hash ^ frame.tint.r) * 1099511628211L;
+                hash = (hash ^ frame.tint.g) * 1099511628211L;
+                hash = (hash ^ frame.tint.b) * 1099511628211L;
+                hash = (hash ^ frame.tint.a) * 1099511628211L;
+                for (int i = 0; i < frame.vertices.Length; i++)
+                {
+                    Vector3 vertex = frame.vertices[i];
+                    hash = (hash ^ (long)(vertex.x * 64f)) * 1099511628211L;
+                    hash = (hash ^ (long)(vertex.y * 64f)) * 1099511628211L;
+                    hash = (hash ^ (long)(vertex.z * 64f)) * 1099511628211L;
+                    Vector2 uv = frame.uv[i];
+                    hash = (hash ^ (long)(uv.x * 65535f)) * 1099511628211L;
+                    hash = (hash ^ (long)(uv.y * 65535f)) * 1099511628211L;
+                }
+                return hash;
+            }
+        }
+
+        // R6-P08: one mesh's turn inside the tick's byte budget.  A frame that is
+        // already queued is resumed (never rebuilt half-way through), a frame whose
+        // wire bytes would not change is skipped, and a frame that changed while an
+        // older one was still queued replaces it - the newer state is what the
+        // receivers must end up with, and the abandoned chunks expire in their
+        // 250ms reassembly window without ever completing a sequence.
+        private void ServiceLocalPlayerMesh(LocalPlayerMesh local, uint sequence, ref int budget)
+        {
+            PlayerMeshFrame frame = local.frame;
+            long signature = MeshWireSignature(frame);
+            if (local.sendQueue.Count == 0)
+            {
+                if (local.hasSignature && local.signature == signature)
+                {
+                    meshSkippedUnchanged++;
+                    local.dirty = false;
+                    return;
+                }
+                if (!local.dirty)
+                {
+                    local.dirty = true;
+                    local.dirtySince = Time.unscaledTime;
+                }
+                if (budget <= 0 || meshFramesStartedThisTick >= MeshSendFramesPerTick)
+                {
+                    // No start budget left this tick: the frame waits for the next
+                    // tick's turn (the round-robin cursor keeps the wait fair).  The
+                    // wait itself is reported by meshDirtyLatencyMsMax - the time from
+                    // the state first differing to the frame committing - which is the
+                    // only freshness number that cannot be confused with "time since
+                    // the mesh last sent anything".
+                    meshBudgetDeferrals++;
+                    return;
+                }
+                if (meshQueuedSendBytes + frame.vertices.Length / PlayerMeshChunkVertices * (PlayerMeshHeaderSize + PlayerMeshChunkVertices * PlayerMeshVertexSize)
+                    > MaxQueuedMeshSendBytes)
+                {
+                    meshWindowRejects++;
+                    return;
+                }
+                frame.shot.sequence = sequence;
+                local.sendQueue.Clear();
+                local.sentChunks = 0;
+                local.queuedBytes = 0;
+                for (int start = 0; start < frame.vertices.Length; start += PlayerMeshChunkVertices)
+                {
+                    byte[] packet = BuildPlayerMeshPacket(frame, start,
+                        Math.Min(PlayerMeshChunkVertices, frame.vertices.Length - start));
+                    local.sendQueue.Add(packet);
+                    local.queuedBytes += packet.Length;
+                }
+                meshQueuedSendBytes += local.queuedBytes;
+                meshQueuedFrames++;
+                if (local.queuedBytes > meshFrameBytesMax) meshFrameBytesMax = local.queuedBytes;
+                meshTickBytes += local.queuedBytes;
+                local.queuedAt = Time.unscaledTime;
+                budget -= local.queuedBytes;
+                meshFramesStartedThisTick++;
+                local.signature = signature;
+                local.hasSignature = true;
+            }
+            else
+            {
+                // The native state moved on while this frame was still queueing: keep
+                // the state the receivers will get correct by restarting with the
+                // newer frame, and count the supersede.
+                if (local.hasSignature && local.signature != signature)
+                {
+                    meshQueuedSendBytes -= local.queuedBytes;
+                    local.sendQueue.Clear();
+                    local.sentChunks = 0;
+                    local.queuedBytes = 0;
+                    meshSupersededFrames++;
+                    ServiceLocalPlayerMesh(local, sequence, ref budget);
+                    return;
+                }
+            }
+            // Atomic frame: once started, all of its chunks go out in this tick.
+            while (local.sentChunks < local.sendQueue.Count)
+            {
+                byte[] packet = local.sendQueue[local.sentChunks];
+                if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                playerMeshBytesSent += packet.Length * (IsClient ? 1 : CountAssigned());
+                meshChunksSent++;
+                local.sentChunks++;
+            }
+            meshQueuedSendBytes -= local.queuedBytes;
+            local.sendQueue.Clear();
+            local.sentChunks = 0;
+            local.queuedBytes = 0;
+            if (local.dirty)
+            {
+                long dirtyMs = (long)((Time.unscaledTime - local.dirtySince) * 1000f);
+                if (dirtyMs > meshDirtyLatencyMsMax) meshDirtyLatencyMsMax = dirtyMs;
+                local.dirty = false;
+            }
+            float sendMs = (Time.unscaledTime - local.queuedAt) * 1000f;
+            if (sendMs > meshFrameSendMsMax) meshFrameSendMsMax = (long)sendMs;
+            if (Time.unscaledTime - local.queuedAt > PendingMeshReassemblySeconds) meshFramesOverWindow++;
+        }
+
+        private void TickPlayerMeshes(float dt)
+        {
+            if (!sessionStarted || !CanCreateEnemyDummies()) return;
+            playerMeshTimer -= dt;
+            if (playerMeshTimer <= 0f)
+            {
+                playerMeshTimer = ProjectileSnapshotInterval;
+                if (LocalVitalsReady()) DiscoverLocalPlayerMeshes();
+                uint sequence = ++playerMeshSequence;
+                if (sequence == 0) sequence = ++playerMeshSequence;
+                scratchMeshSnapshot.Clear();
+                foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> entry in localPlayerMeshes) scratchMeshSnapshot.Add(entry);
+                // R6-P08: the tick's mesh work is a bounded service pass over the
+                // meshes' send queues, starting where the previous tick stopped so a
+                // mesh-heavy frame cannot starve the tail of the list.
+                int budget = MeshSendBytesPerTick;
+                meshFramesStartedThisTick = 0;
+                meshTickBytes = 0;
+                int serviced = 0;
+                int meshCount = scratchMeshSnapshot.Count;
+                if (meshCount > 0)
+                {
+                    int start = meshServiceCursor % meshCount;
+                    for (int i = 0; i < meshCount && budget > 0; i++)
+                    {
+                        KeyValuePair<MeshFilter, LocalPlayerMesh> pair = scratchMeshSnapshot[(start + i) % meshCount];
+                        // A stale mesh is dropped, but the tick's service pass keeps
+                        // going: the snapshot is a copy, so the removal cannot
+                        // invalidate it, and one disappearing mesh must not stop the
+                        // others' delivery for the whole tick.
+                        if (!ReadLocalPlayerMesh(pair.Key, pair.Value)) { ForgetLocalPlayerMesh(pair.Key); continue; }
+                        ServiceLocalPlayerMesh(pair.Value, sequence, ref budget);
+                        serviced++;
+                    }
+                    meshServiceCursor = start + serviced;
+                    if (meshTickBytes > meshTickBytesMax) meshTickBytesMax = meshTickBytes;
+                    if (meshFramesStartedThisTick > meshTickFramesMax) meshTickFramesMax = meshFramesStartedThisTick;
+                }
+                scratchMeshEndIds.Clear();
+                List<uint> ends = scratchMeshEndIds;
+                scratchMeshEndSnapshot.Clear();
+                foreach (KeyValuePair<uint, float> entry in pendingPlayerMeshEnds) scratchMeshEndSnapshot.Add(entry);
+                foreach (KeyValuePair<uint, float> pair in scratchMeshEndSnapshot)
+                    if (Time.unscaledTime > pair.Value) pendingPlayerMeshEnds.Remove(pair.Key);
+                    else if (ends.Count < 240) ends.Add(pair.Key);
+                if (ends.Count > 0)
+                {
+                    byte[] packet = new byte[8 + ends.Count * 4];
+                    Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                    packet[4] = MsgPlayerMeshEnds; packet[5] = IsClient ? mySlot : (byte)0;
+                    packet[6] = (byte)ends.Count; packet[7] = ProtocolRevision;
+                    for (int i = 0; i < ends.Count; i++) Array.Copy(BitConverter.GetBytes(ends[i]), 0, packet, 8 + i * 4, 4);
+                    if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                }
+            }
+            foreach (KeyValuePair<ulong, PlayerMeshFrame> pair in new List<KeyValuePair<ulong, PlayerMeshFrame>>(pendingPlayerMeshes))
+                if (Time.unscaledTime - pair.Value.pendingSince > PendingMeshReassemblySeconds)
+                {
+                    // 250ms from the first fragment (plan 6.6), not refreshed by
+                    // later fragments.
+                    pendingPlayerMeshBytes -= pair.Value.pendingBytes;
+                    pendingPlayerMeshes.Remove(pair.Key);
+                }
+            foreach (KeyValuePair<ulong, PlayerMeshFrame> pair in new List<KeyValuePair<ulong, PlayerMeshFrame>>(supersededPlayerMeshes))
+                if (Time.unscaledTime - pair.Value.pendingSince > PendingMeshReassemblySeconds)
+                {
+                    supersededPlayerMeshBytes -= pair.Value.pendingBytes;
+                    supersededPlayerMeshes.Remove(pair.Key);
+                }
+            foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in new List<KeyValuePair<ulong, RemotePlayerMesh>>(teammateMeshes))
+                if (Time.unscaledTime - pair.Value.frame.shot.lastPacket > 0.75f) DestroyPlayerMesh(pair.Key);
+                else if (pair.Value.renderer == null) ApplyPlayerMeshVisual(pair.Value);
+        }
+
+        private void ClearPlayerMeshState()
+        {
+            foreach (ulong key in new List<ulong>(teammateMeshes.Keys)) DestroyPlayerMesh(key);
+            // Drain the local queues before the map is cleared: the reset used to run
+            // after localPlayerMeshes.Clear(), so it never touched a single mesh.
+            foreach (LocalPlayerMesh local in localPlayerMeshes.Values)
+            {
+                local.sendQueue.Clear();
+                local.sentChunks = 0;
+                local.queuedBytes = 0;
+                local.hasSignature = false;
+            }
+            localPlayerMeshes.Clear();
+            localPlayerTrails.Clear();
+            pendingPlayerMeshes.Clear();
+            pendingPlayerMeshBytes = 0;
+            supersededPlayerMeshes.Clear();
+            supersededPlayerMeshBytes = 0;
+            rejectedMeshSequences.Clear();
+            pendingPlayerMeshEnds.Clear();
+            endedPlayerMeshes.Clear();
+            meshQueuedSendBytes = 0;
+            meshServiceCursor = 0;
+            playerMeshTimer = 0f;
+        }
+    }
+}

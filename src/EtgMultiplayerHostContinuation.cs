@@ -1,0 +1,803 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private string hostCheckpointPath, hostCheckpointError = "";
+        private HostCheckpoint availableHostCheckpoint, pendingHostCheckpoint, continuingHostCheckpoint;
+        private HostCheckpoint clientHostCheckpoint;
+        private CheckpointNativeContext checkpointGenerationContext;
+        private CheckpointReceiver clientHostReceiver;
+        private Guid clientHostTransfer;
+        private bool hostContinuationPending, hostContinuationPrepared, hostSelectingCharacter;
+        private bool clientHostResumeRequired, clientHostResumePrepared, clientHostResumeApplied;
+        private float clientHostResumeDiagTimer;
+        private bool clientHostSelectingCharacter;
+        private uint clientHostResumeCompletedEpoch;
+        private float hostCheckpointRetry, hostCheckpointNoticeUntil;
+        private long hostCheckpointWrites, hostContinuationRestores, clientHostResumeRestores;
+        private const int CheckpointNativeRestoreCapacity = 8;
+        private readonly Dictionary<PlayerController, CheckpointNativeRestore> checkpointNativeRestores =
+            new Dictionary<PlayerController, CheckpointNativeRestore>();
+        private CheckpointNativeRestore activeCheckpointNativeRestore, hostCheckpointNativeRestore, clientCheckpointNativeRestore;
+
+        private sealed class CheckpointNativeRestore
+        {
+            public GameManager manager;
+            public PlayerController player;
+            public object inventory, consumables, health, dungeon, data, descriptor, loading;
+            public HostCheckpoint checkpoint;
+            public CheckpointPlayer saved;
+            public Guid wire, run, participant, host, checkpointId, transportParticipant;
+            public uint epoch, binding, transportBinding, transportGeneration, identityBinding, identityGeneration;
+            public int floor, hostFloor, followedFloor;
+            public byte slot;
+            public bool client, started, completed, failed, floorLoadStarted;
+            public byte[] bytes;
+            public PeerHandle connection;
+            public Peer transport, identity;
+        }
+
+        private CheckpointNativeRestore BeginCheckpointNativeRestore(HostCheckpoint checkpoint, byte slot)
+        {
+            RequireRecovery(activeCheckpointNativeRestore == null && Instance == this && recoveryRuntimeEnabled
+                && sessionStarted && GameManager.HasInstance && checkpoint != null,
+                "Checkpoint restore has no current session or is already active.");
+            GameManager manager = GameManager.Instance;
+            PlayerController player = manager.PrimaryPlayer;
+            CheckpointPlayer saved;
+            RequireRecovery(player != null && player.inventory != null && player.carriedConsumables != null
+                && player.healthHaver != null && !manager.IsLoadingLevel
+                && checkpoint.players.TryGetValue(slot, out saved),
+                "Checkpoint restore has no complete native player.");
+            saved = checkpoint.players[slot];
+            ValidateHostCheckpointAssets(checkpoint);
+            ValidateNpcCheckpointRestore(saved);
+            RequireRecovery((byte)player.characterIdentity == saved.inventory.character,
+                "Checkpoint restore has the wrong native character.");
+            byte[] bytes = EncodeHostCheckpoint(checkpoint);
+            CheckpointNativeRestore restore = new CheckpointNativeRestore {
+                manager = manager, player = player, inventory = player.inventory, consumables = player.carriedConsumables,
+                health = player.healthHaver, dungeon = manager.Dungeon, data = manager.Dungeon == null ? null : manager.Dungeon.data,
+                descriptor = currentFloorDescriptor, loading = clientLoadingFloor, checkpoint = checkpoint, saved = saved,
+                wire = wireSessionId, run = runId, participant = participantId, epoch = sessionEpoch, binding = localOriginBinding,
+                floor = myFloor, hostFloor = hostFloorCounter, followedFloor = lastFollowedFloor, slot = slot, client = IsClient,
+                host = IsClient ? ParticipantForSlot(0) : participantId, checkpointId = checkpoint.id,
+                bytes = bytes, connection = manualPeer, started = true
+            };
+            if (restore.client)
+            {
+                RequireRecovery(peers.TryGetValue(manualPeer, out restore.transport) && restore.transport != null
+                    && remotePlayers.TryGetValue(0, out restore.identity) && restore.identity != null,
+                    "Checkpoint restore has no admitted host connection.");
+                restore.transportParticipant = restore.transport.participantId;
+                restore.transportBinding = restore.transport.originBinding;
+                restore.transportGeneration = restore.transport.connectionGeneration;
+                restore.identityBinding = restore.identity.originBinding;
+                restore.identityGeneration = restore.identity.connectionGeneration;
+            }
+            RequireRecovery(CheckpointNativeRestoreMatches(restore, true), "Checkpoint restore inputs have retired.");
+            List<PlayerController> retired = new List<PlayerController>();
+            foreach (PlayerController owner in checkpointNativeRestores.Keys) if (owner == null) retired.Add(owner);
+            foreach (PlayerController owner in retired) checkpointNativeRestores.Remove(owner);
+            CheckpointNativeRestore previous;
+            if (checkpointNativeRestores.TryGetValue(player, out previous))
+            {
+                RequireRecovery(previous.completed && !previous.failed
+                    && (previous.checkpointId != restore.checkpointId || previous.epoch != restore.epoch
+                        || previous.participant != restore.participant || previous.host != restore.host),
+                    "Checkpoint restore already touched this native player; an uncertain attempt cannot replay.");
+                checkpointNativeRestores.Remove(player);
+            }
+            RequireRecovery(checkpointNativeRestores.Count < CheckpointNativeRestoreCapacity,
+                "Too many incomplete native checkpoint restores.");
+            checkpointNativeRestores.Add(player, restore);
+            activeCheckpointNativeRestore = restore;
+            return restore;
+        }
+
+        private bool CheckpointNativeRestoreMatches(CheckpointNativeRestore restore, bool nativeContext)
+        {
+            if (restore == null || !restore.started || restore.failed || Instance != this || !recoveryRuntimeEnabled
+                || !sessionStarted || !GameManager.HasInstance || IsClient != restore.client
+                || !ReferenceEquals(GameManager.Instance, restore.manager) || restore.player == null
+                || !ReferenceEquals(restore.manager.PrimaryPlayer, restore.player)
+                || !ReferenceEquals(restore.player.inventory, restore.inventory)
+                || !ReferenceEquals(restore.player.carriedConsumables, restore.consumables)
+                || !ReferenceEquals(restore.player.healthHaver, restore.health)
+                || wireSessionId != restore.wire || runId != restore.run || participantId != restore.participant
+                || sessionEpoch != restore.epoch || localOriginBinding != restore.binding
+                || !ReferenceEquals(restore.client ? clientHostCheckpoint : continuingHostCheckpoint, restore.checkpoint)
+                || (restore.client ? !clientHostResumeRequired || mySlot != restore.slot : !hostContinuationPending || restore.slot != 0))
+                return false;
+            CheckpointPlayer saved;
+            if (!restore.checkpoint.players.TryGetValue(restore.slot, out saved) || !ReferenceEquals(saved, restore.saved)
+                || restore.checkpoint.id == Guid.Empty || restore.checkpoint.id != restore.checkpointId
+                || restore.checkpoint.ended || restore.checkpoint.epoch != restore.epoch
+                || restore.checkpoint.host != restore.host || saved.identity != restore.participant || saved.slot != restore.slot
+                || !RecoveryBytesSame(EncodeHostCheckpoint(restore.checkpoint), restore.bytes)) return false;
+            if (nativeContext && (restore.manager.IsLoadingLevel || myFloor != restore.floor
+                || hostFloorCounter != restore.hostFloor || lastFollowedFloor != restore.followedFloor
+                || !ReferenceEquals(currentFloorDescriptor, restore.descriptor) || !ReferenceEquals(clientLoadingFloor, restore.loading)
+                || !ReferenceEquals(restore.manager.Dungeon, restore.dungeon)
+                || !ReferenceEquals(restore.manager.Dungeon == null ? null : restore.manager.Dungeon.data, restore.data)))
+                return false;
+            if (!restore.client) return true;
+            Peer current;
+            return manualPeer.Equals(restore.connection) && ParticipantForSlot(0) == restore.host
+                && peers.TryGetValue(restore.connection, out current) && ReferenceEquals(current, restore.transport)
+                && current != null && current.handle.Equals(restore.connection) && current.assignedSlot == 0
+                && current.participantId == restore.transportParticipant && current.originBinding == restore.transportBinding
+                && current.connectionGeneration == restore.transportGeneration
+                && remotePlayers.TryGetValue(0, out current) && ReferenceEquals(current, restore.identity)
+                && current != null && current.handle.Equals(restore.connection) && current.assignedSlot == 0
+                && current.participantId == restore.host && current.originBinding == restore.identityBinding
+                && current.connectionGeneration == restore.identityGeneration
+                && RemoteIdentityAdmitted(0, restore.identityBinding, current);
+        }
+
+        private void RequireCheckpointNativeRestore(CheckpointNativeRestore restore, bool nativeContext)
+        {
+            RequireRecovery(ReferenceEquals(activeCheckpointNativeRestore, restore)
+                && CheckpointNativeRestoreMatches(restore, nativeContext), "Checkpoint native restore owner or inputs retired.");
+        }
+
+        private string FailCheckpointNativeRestore(CheckpointNativeRestore restore, Exception error)
+        {
+            string failure = error.Message;
+            try
+            {
+                if (restore != null && CheckpointNativeRestoreMatches(restore, !restore.floorLoadStarted))
+                {
+                    RequireCheckpointNativeRestore(restore, !restore.floorLoadStarted);
+                    restore.player.SetInputOverride(RecoveryInput);
+                    RequireCheckpointNativeRestore(restore, !restore.floorLoadStarted);
+                    ((HealthHaver)restore.health).PreventAllDamage = true;
+                }
+            }
+            catch (Exception protectionError) { failure += "; recovery protection: " + protectionError.Message; }
+            finally { if (restore != null) restore.failed = true; }
+            return failure;
+        }
+
+        private void ReleaseCheckpointRecoveryProtection(CheckpointNativeRestore restore)
+        {
+            RequireCheckpointNativeRestore(restore, false);
+            PlayerController player = restore.player;
+            RequireRecovery(ReferenceEquals(recoveryProtectedPlayer, player), "Checkpoint recovery protection owner changed.");
+            bool protect = recoverySavedPreventDamage || (localDowned && coopProtectedPlayer == player);
+            if (!protect && DebugModeEnabled && DebugGodModeSelected)
+            {
+                protect = true;
+                godModePlayers.Add(player);
+            }
+            player.ClearInputOverride(RecoveryInput);
+            RequireCheckpointNativeRestore(restore, false);
+            ((HealthHaver)restore.health).PreventAllDamage = protect;
+            RequireCheckpointNativeRestore(restore, false);
+            recoveryProtectedPlayer = null;
+        }
+
+        private bool HostResumeRosterPending
+        {
+            get
+            {
+                if (IsClient || continuingHostCheckpoint == null) return false;
+                foreach (Peer peer in participants.Values) if (peer.hostResumeRequired) return true;
+                return false;
+            }
+        }
+
+        private void InstallHostCheckpointHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(GameStatsManager), "GetFlag", new Type[] { typeof(GungeonFlags) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CheckpointGenerationFlagPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(GameStatsManager), "GetPlayerStatValue", new Type[] { typeof(TrackedStats) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CheckpointGenerationStatPrefix")));
+            LogBoth("Coherent floor checkpoint and host continuation hooks installed.");
+        }
+
+        public static bool CheckpointGenerationFlagPrefix(GungeonFlags __0, ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.checkpointGenerationContext == null) return true;
+            __result = plugin.checkpointGenerationContext.flags.Contains(__0);
+            return false;
+        }
+
+        public static bool CheckpointGenerationStatPrefix(TrackedStats __0, ref float __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.checkpointGenerationContext == null) return true;
+            __result = plugin.checkpointGenerationContext.generationStats.GetStatValue(__0);
+            return false;
+        }
+
+        private void InitializeHostCheckpoint()
+        {
+            hostCheckpointPath = Path.Combine(recoveryDirectory, "host-" + participantId.ToString("N") + ".bin");
+            try
+            {
+                byte[] bytes = ReadRecoveryFile(hostCheckpointPath, 1);
+                if (bytes != null)
+                {
+                    HostCheckpoint checkpoint = DecodeHostCheckpoint(bytes);
+                    if (checkpoint == null || checkpoint.host != participantId || checkpoint.layout == 0)
+                        SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
+                    else if (!checkpoint.ended) availableHostCheckpoint = checkpoint;
+                }
+                else if (File.Exists(hostCheckpointPath))
+                    SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
+            }
+            catch (Exception error) { SetHostCheckpointError("Cannot read host checkpoint: " + error.Message); }
+        }
+
+        private void SetHostCheckpointError(string message)
+        {
+            if (message != hostCheckpointError) LogBoth("Host checkpoint: " + message);
+            hostCheckpointError = message;
+            hostCheckpointNoticeUntil = Time.unscaledTime + 8f;
+        }
+
+        private HostCheckpoint AssembleHostCheckpoint(HostCheckpointBarrier barrier)
+        {
+            HostCheckpoint checkpoint = new HostCheckpoint {
+                id = barrier.id, host = participantId, created = DateTime.UtcNow.Ticks,
+                epoch = sessionEpoch, hostSeed = hostSeed, floor = barrier.floor,
+                native = CaptureCheckpointNativeContext(), npcTransactions = CaptureHostNpcTrades()
+            };
+            checkpoint.incomeBranch = CurrentBranchId();
+            checkpoint.incomeCommit = incomeLedger.CommitSeq;
+            checkpoint.incomeCumulative = incomeLedger.TotalCommitted;
+            foreach (KeyValuePair<int, CheckpointPlayer> pair in barrier.players)
+            {
+                checkpoint.players.Add(pair.Key, pair.Value);
+                PlayerRunStats stats = CloneRunStats(GetRunStats(pair.Key));
+                stats.character = pair.Value.inventory.character;
+                checkpoint.stats.Add(pair.Key, stats);
+                CoopLife source = GetCoopLife(pair.Key);
+                checkpoint.lives.Add(pair.Key, new CoopLife {
+                    identity = pair.Value.identity, deaths = source.deaths, revivedDeaths = source.revivedDeaths,
+                    reviveFloor = source.reviveFloor, downed = source.downed
+                });
+            }
+            EncodeHostCheckpoint(checkpoint);
+            return checkpoint;
+        }
+
+        private void EndHostCheckpoint()
+        {
+            if (!recoveryRuntimeEnabled || IsClient || availableHostCheckpoint == null) return;
+            HostCheckpoint ended = DecodeHostCheckpoint(EncodeHostCheckpoint(availableHostCheckpoint));
+            ended.ended = true;
+            try
+            {
+                WriteRecoveryFile(hostCheckpointPath, 1, EncodeHostCheckpoint(ended));
+                availableHostCheckpoint = null;
+                pendingHostCheckpoint = null;
+            }
+            catch (Exception error) { SetHostCheckpointError("Cannot close host checkpoint: " + error.Message); }
+        }
+
+        private static void ValidateHostCheckpointAssets(HostCheckpoint checkpoint)
+        {
+            RequireRecovery(FloorDestinationAvailable(checkpoint.floor, GameManager.Instance),
+                "The checkpoint floor is unavailable.");
+            foreach (CheckpointPlayer player in checkpoint.players.Values) ValidateRecoveryAssets(player.inventory);
+        }
+
+        private bool BeginHostContinuation()
+        {
+            if (!recoveryRuntimeEnabled || availableHostCheckpoint == null || listenFailed) return false;
+            try
+            {
+                HostCheckpoint checkpoint = DecodeHostCheckpoint(ReadRecoveryFile(hostCheckpointPath, 1));
+                RequireRecovery(checkpoint != null && !checkpoint.ended && checkpoint.host == participantId
+                    && checkpoint.layout != 0, "No valid unfinished host checkpoint.");
+                ValidateHostCheckpointAssets(checkpoint);
+                uint candidate = unchecked((uint)Environment.TickCount);
+                uint epoch = unchecked((int)(candidate - checkpoint.epoch)) > 0 ? candidate : checkpoint.epoch + 1;
+                if (epoch == 0) epoch = 1;
+                // Persist the issued epoch before accepting peers, including after a second host crash.
+                RebaseNpcCheckpoint(checkpoint, epoch);
+                checkpoint.epoch = checkpoint.floor.epoch = epoch;
+                WriteRecoveryFile(hostCheckpointPath, 1, EncodeHostCheckpoint(checkpoint));
+                ClearPeerState();
+                ClearEnemies();
+                ResetCombatSession();
+                ResetFloorDescriptors();
+                ReleaseClientCheckpoint();
+                ResetClientHostContinuation();
+                ClearManualPeer();
+                sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
+                hosting = sessionStarted = true;
+                hostFloorCounter = checkpoint.floor.generation - 1;
+                myFloor = 0; startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
+                // C3/C-T7: the continuation rewinds the world to the checkpoint
+                // vintage, so the income generation advances: grants older than
+                // this generation are dead, and the checkpoint's own cumulative
+                // ledger becomes the new watermark baseline.
+                // The restored world is a rollback: income continues on a brand
+                // new branch that carries the checkpoint's commit and cumulative
+                // forward, so a commit minted before the rollback can never be
+                // applied to the restored wallets.
+                runBranchId = Guid.NewGuid();
+                if (runBranchId == Guid.Empty) runBranchId = Guid.NewGuid();
+                AdoptIncomeContinuation(runBranchId, checkpoint.incomeCommit, checkpoint.incomeCumulative);
+                RestoreHostNpcTrades(checkpoint);
+                availableHostCheckpoint = continuingHostCheckpoint = checkpoint;
+                pendingHostCheckpoint = null;
+                hostContinuationPending = true;
+                hostContinuationPrepared = hostSelectingCharacter = false;
+                foreach (KeyValuePair<int, CheckpointPlayer> pair in checkpoint.players)
+                {
+                    // R12（计划 14.3.2）：恢复出来的统计记录带着**它自己的参与者身份**。checkpoint
+                    // 里记录与玩家是分开编码的，所以只在记录确实没有身份时用玩家那一份补空洞——
+                    // 回滚之后这些数字仍然归原来那个人，谁接着坐这张椅子都不会继承。
+                    PlayerRunStats restored = CloneRunStats(checkpoint.stats[pair.Key]);
+                    if (restored != null)
+                    {
+                        if (restored.participantId == Guid.Empty) restored.participantId = pair.Value.identity;
+                        restored.slot = pair.Key;
+                        restored.departed = false;
+                        restored.retired = false;
+                        if (restored.participantId != Guid.Empty)
+                            participantHistory[restored.participantId] = CloneRunStats(restored);
+                    }
+                    runStats[pair.Key] = restored;
+                    CoopLife life = checkpoint.lives[pair.Key];
+                    coopLives[pair.Key] = new CoopLife {
+                        identity = pair.Value.identity, deaths = life.deaths, revivedDeaths = life.revivedDeaths,
+                        reviveFloor = life.reviveFloor, downed = life.downed
+                    };
+                    byte[] vitals = new byte[VitalsRecordSize];
+                    WriteVitalsRecord(vitals, 0, pair.Key, pair.Value.vitals);
+                    playerVitals[pair.Key] = ReadVitalsRecord(vitals, 0);
+                    if (pair.Key == 0) continue;
+                    participants[pair.Value.identity] = new Peer {
+                        participantId = pair.Value.identity, assignedSlot = pair.Key, lastRx = PeerTimeout,
+                        charIdentity = pair.Value.inventory.character, hasIdentity = true,
+                        recoveryRequired = true, hostResumeRequired = true
+                    };
+                }
+                statsRevision = vitalsRevision = coopLifeRevision = 1;
+                link = LinkState.Listening; linkError = ""; hostCheckpointError = "";
+                LogBoth("Host continuation opened: epoch=" + epoch + " checkpoint=" + checkpoint.id
+                    + " destination=" + checkpoint.floor.scene + " players=" + checkpoint.players.Count);
+                return true;
+            }
+            catch (Exception error)
+            {
+                SetHostCheckpointError("Cannot continue host run: " + error.Message);
+                return false;
+            }
+        }
+
+        // F.118/P5-29 (B) 的同型修正：与 EtgMultiplayerReconnect.SelectRecoveredCharacter() 同源。
+        // 两边唯一的输入差异是"该用哪个角色"的来源 —— 客户端读 pendingClientJournal（重连/断线
+        // 恢复），主机读 HostCheckpoint.players[slot]（检查点继续），所以这里不需要任何客户端日志。
+        // 语义必须与那边一致：
+        //   (1) 不再因为"玩家已经高亮了某个旗标"就收手：高亮的是别的角色时要把选择纠回检查点角色，
+        //       否则 RestoreCheckpointPlayer 里的 ApplyRecoveryInventory 会在角色一致性断言上失败，
+        //       整局恢复不了（F.118 的原始症状）。这个函数只等"旗标还没摆出来"，不等玩家动手；
+        //   (2) 判据补 PrerequisitesFulfilled()，与大厅自己的可用列表（Foyer.SetUpCharacterCallbacks()
+        //       会把本机没解锁的旗标 Destroy 掉）保持一致；
+        //   (3) 旗标表为空 = 大厅还没把选人界面搭好，静默等下一帧，不误报"本机没有这个角色"。
+        // 刻意与客户端不同的两点：
+        //   (i) 不写错误。客户端在 saved == null 时写 SetRecoveryError（那是"这一局确实恢复不了"的
+        //       终态），而主机侧的错误通道 hostCheckpointError 只要非空就会在 hostContinuationPending
+        //       期间把界面顶成 "HOST CHECKPOINT RESTORE FAILED"；本函数在界面就绪前的帧里本来就会
+        //       正常返回 false 重试，写进去就粘住了。真正选错时的可读信息由 ApplyRecoveryInventory
+        //       的角色断言 + RestoreCheckpointPlayer 的 catch 给出（见那里的注释）。
+        //   (ii) 没有"当前高亮 == 检查点角色就算完成"的早退。客户端每次 tick 都会重入，可以交回给
+        //       大厅自己走；主机续局必须由本函数把选择**提交**掉 —— TickHostContinuation 只有
+        //       PrimaryPlayer 生成才会继续，而 OnSelectedCharacter(0f, …) 会在本次调用里同步建出玩家，
+        //       不能等玩家自己按确认。
+        private bool SelectCheckpointCharacter(byte character)
+        {
+            if (Foyer.DoMainMenu || Foyer.Instance == null || GameManager.Instance.PrimaryPlayer != null) return false;
+            // 旗标一面都没摆出来：既不该选人，也不该报"本机没有这个角色"（那是把"还没准备好"
+            // 误判成"本机没有这个角色"），等下一帧再看。
+            FoyerCharacterSelectFlag[] flags = UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>();
+            if (flags.Length == 0) return false;
+            string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)character);
+            FoyerCharacterSelectFlag saved = null;
+            foreach (FoyerCharacterSelectFlag flag in flags)
+                if (flag.CharacterPrefabPath == path && !flag.IsAlternateCostume
+                    && flag.CanBeSelected() && flag.PrerequisitesFulfilled())
+                {
+                    saved = flag;
+                    break;
+                }
+            // 检查点角色在本机拿不到旗标：返回 false 让调用者下一帧重试（不写错误，理由见上）。
+            if (saved == null) return false;
+            FoyerCharacterSelectFlag selected = Foyer.Instance.CurrentSelectedCharacterFlag;
+            // 大厅里已经高亮着别的角色（玩家手动点了别的，或者只是大厅的默认高亮）：纠回检查点角色，
+            // 与主机权威保持一致。高亮相同也照样提交，理由见上面 (ii)。
+            if (selected != null && selected != saved)
+                LogBoth("Host continuation: 强制回到检查点角色 " + (PlayableCharacters)character);
+            Foyer.Instance.StartCoroutine(Foyer.Instance.OnSelectedCharacter(0f, saved));
+            return true;
+        }
+
+        private void ApplyCheckpointNativeContext(CheckpointNativeContext context)
+        {
+            GameManager gm = GameManager.Instance;
+            checkpointGenerationContext = context;
+            gm.CurrentGameMode = (GameManager.GameMode)context.mode;
+            gm.LastShortcutFloorLoaded = context.shortcut;
+            gm.InjectedFlowPath = context.injectedFlow;
+            gm.RunData = new RunData {
+                SpawnAngryToadie = context.run.SpawnAngryToadie,
+                AgdInjectionRunCounts = (int[])context.run.AgdInjectionRunCounts.Clone()
+            };
+            BaseShopController.LoadFromMidGameSave(context.shop);
+            GameStatsManager.Instance.isTurboMode = context.turbo;
+            GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
+        }
+
+        private void RestoreCheckpointPlayer(CheckpointPlayer saved)
+        {
+            CheckpointNativeRestore restore = activeCheckpointNativeRestore;
+            RequireCheckpointNativeRestore(restore, true);
+            RequireRecovery(ReferenceEquals(saved, restore.saved), "Checkpoint player changed during restore.");
+            PlayerController player = restore.player;
+            // 这里直接用 P5-29 (A) 之后的事务语义，不需要任何改动：ApplyRecoveryInventory 的
+            // 第一处可能失败点就是角色一致性断言（`(byte)player.characterIdentity == inventory.character`，
+            // 在摧毁任何装备之前），创建阶段整体失败时把已建好的克隆体收掉、玩家现有装备一件不动。
+            // 因此本调用的前置依赖是"选进来的玩家必须是 checkpoint.players[slot] 的角色" ——
+            // 由 SelectCheckpointCharacter 保证（见那里的注释）。
+            ApplyRecoveryInventory(player, saved.inventory);
+            RequireCheckpointNativeRestore(restore, true);
+            RestoreNpcCheckpoint(saved);
+            RequireCheckpointNativeRestore(restore, true);
+            RestoreCheckpointNativeStats(saved);
+            RequireCheckpointNativeRestore(restore, true);
+            byte[] vitals = new byte[VitalsRecordSize];
+            WriteVitalsRecord(vitals, 0, saved.slot, saved.vitals);
+            localVitals = ReadVitalsRecord(vitals, 0);
+            player.DeathsThisRun = saved.vitals.deaths;
+            if (player.healthHaver.IsDead) ApplyLocalDowning(player, false);
+            RequireCheckpointNativeRestore(restore, true);
+        }
+
+        private void TickHostContinuation()
+        {
+            if (activeCheckpointNativeRestore != null || !sessionStarted
+                || !hostContinuationPending || continuingHostCheckpoint == null || IsClient) return;
+            HostCheckpoint checkpoint = continuingHostCheckpoint;
+            if (!GameManager.HasInstance) return;
+            GameManager gm = GameManager.Instance;
+            if (gm.PrimaryPlayer == null)
+            {
+                if (!hostSelectingCharacter) hostSelectingCharacter = SelectCheckpointCharacter(checkpoint.players[0].inventory.character);
+                return;
+            }
+            ProtectForRecovery();
+            CheckpointNativeRestore failedAttempt;
+            if (checkpointNativeRestores.TryGetValue(gm.PrimaryPlayer, out failedAttempt) && failedAttempt.failed) return;
+            if (!hostContinuationPrepared)
+            {
+                if (gm.IsLoadingLevel || !NativePlayerInputReady(gm.PrimaryPlayer)) return;
+                CheckpointNativeRestore restore = null;
+                try
+                {
+                    restore = BeginCheckpointNativeRestore(checkpoint, 0);
+                    hostCheckpointNativeRestore = restore;
+                    RestoreCheckpointPlayer(checkpoint.players[0]);
+                    ApplyCheckpointNativeContext(checkpoint.native);
+                    RequireCheckpointNativeRestore(restore, true);
+                    gm.SetNextLevelIndex(checkpoint.floor.nextIndex);
+                    RequireCheckpointNativeRestore(restore, true);
+                    restore.floorLoadStarted = true;
+                    InvokeNativeFloorDestination(checkpoint.floor);
+                    RequireCheckpointNativeRestore(restore, false);
+                    restore.completed = true;
+                    hostContinuationPrepared = true;
+                }
+                catch (Exception error)
+                {
+                    SetHostCheckpointError("Host inventory restore failed: " + FailCheckpointNativeRestore(restore, error));
+                }
+                finally { activeCheckpointNativeRestore = null; }
+                return;
+            }
+            if (hostCheckpointNativeRestore == null || !hostCheckpointNativeRestore.completed
+                || !CheckpointNativeRestoreMatches(hostCheckpointNativeRestore, false))
+            {
+                SetHostCheckpointError("Host checkpoint native restore receipt retired; gameplay remains locked.");
+                return;
+            }
+            if (!NativeFloorReady(currentFloorDescriptor)) return;
+            if (CheckpointLayoutHash() != checkpoint.layout)
+            {
+                SetHostCheckpointError("Restored layout differs from the checkpoint; gameplay remains locked.");
+                return;
+            }
+            CheckpointNativeRestore completion = hostCheckpointNativeRestore;
+            activeCheckpointNativeRestore = completion;
+            try
+            {
+                ReleaseCheckpointRecoveryProtection(completion);
+                RequireCheckpointNativeRestore(completion, false);
+                checkpointGenerationContext = null;
+                hostContinuationPending = false;
+                hostContinuationRestores++;
+                checkpointNativeRestores.Remove(completion.player);
+                hostCheckpointNativeRestore = null;
+                hostCheckpointNoticeUntil = Time.unscaledTime + 5f;
+                LogBoth("Host continuation restored original inventory, statistics and layout at floor " + hostFloorCounter);
+            }
+            catch (Exception error)
+            {
+                SetHostCheckpointError("Host completion remains blocked: " + FailCheckpointNativeRestore(completion, error));
+            }
+            finally { activeCheckpointNativeRestore = null; }
+        }
+
+        private void TickHostRestoreTransfers()
+        {
+            if (IsClient || !hosting || continuingHostCheckpoint == null || currentFloorDescriptor == null) return;
+            foreach (Peer peer in peers.Values)
+            {
+                if (!peer.hostResumeRequired || peer.lastRx >= PeerTimeout || peer.processIdentity == Guid.Empty) continue;
+                if (peer.hostResumeSender == null)
+                    peer.hostResumeSender = new CheckpointSender(EncodeHostCheckpoint(continuingHostCheckpoint));
+                SendCheckpointChunks(peer.hostResumeSender, CheckpointRestore, (byte)peer.assignedSlot,
+                    sessionEpoch, hostFloorCounter, continuingHostCheckpoint.id, participantId, peer.processIdentity, peer.handle);
+            }
+        }
+
+        private void HandleHostRestoreChunk(byte[] packet)
+        {
+            if (!clientHostResumeRequired || currentFloorDescriptor == null
+                || BitConverter.ToUInt32(packet, 8) != sessionEpoch || BitConverter.ToInt32(packet, 12) != myFloor
+                || clientHostCheckpoint != null) return;
+            Guid id = ReadParticipantId(packet, 16);
+            if (clientHostTransfer != Guid.Empty && clientHostTransfer != id) return;
+            clientHostTransfer = id;
+            if (!ReceiveCheckpointChunk(ref clientHostReceiver, packet)) return;
+            HostCheckpoint checkpoint = DecodeHostCheckpoint(clientHostReceiver.bytes);
+            CheckpointPlayer player;
+            if (checkpoint == null || checkpoint.id != id || checkpoint.host != ParticipantForSlot(0)
+                || checkpoint.ended || checkpoint.epoch != sessionEpoch || checkpoint.floor.generation != myFloor
+                || checkpoint.floor.scene != currentFloorDescriptor.scene || checkpoint.floor.seed != currentFloorDescriptor.seed
+                || checkpoint.floor.bossRushMode != currentFloorDescriptor.bossRushMode
+                || checkpoint.floor.nextIndex != currentFloorDescriptor.nextIndex
+                || !checkpoint.players.TryGetValue(mySlot, out player) || player.identity != participantId
+                || checkpoint.layout == 0)
+            {
+                SetRecoveryError("The host checkpoint does not match this participant or floor.");
+                return;
+            }
+            clientHostCheckpoint = checkpoint;
+            clientHostReceiver = null;
+            LogBoth("Received authoritative host checkpoint: slot=" + mySlot + " bytes=" + packet.Length);
+        }
+
+        private bool PrepareHostContinuationForFloorLoad(bool nativeLoadFollows)
+        {
+            if (activeCheckpointNativeRestore != null) return false;
+            if (!clientHostResumeRequired) return true;
+            if (clientHostResumePrepared)
+                return clientCheckpointNativeRestore != null && clientCheckpointNativeRestore.completed
+                    && CheckpointNativeRestoreMatches(clientCheckpointNativeRestore, false);
+            if (clientHostCheckpoint == null) return false;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            CheckpointNativeRestore failedAttempt;
+            if (player != null && checkpointNativeRestores.TryGetValue(player, out failedAttempt) && failedAttempt.failed) return false;
+            if (player == null || !NativePlayerInputReady(player)) return false;
+            CheckpointNativeRestore restore = null;
+            try
+            {
+                restore = BeginCheckpointNativeRestore(clientHostCheckpoint, mySlot);
+                clientCheckpointNativeRestore = restore;
+                RestoreCheckpointPlayer(clientHostCheckpoint.players[mySlot]);
+                ApplyCheckpointNativeContext(clientHostCheckpoint.native);
+                RequireCheckpointNativeRestore(restore, true);
+                if (!nativeLoadFollows) ApplyResumeFloorEntryEffects(player);
+                RequireCheckpointNativeRestore(restore, true);
+                PrepareCoopFloorLoad(myFloor);
+                RequireCheckpointNativeRestore(restore, true);
+                restore.completed = true;
+                clientHostResumePrepared = true;
+                clientHostResumeRestores++;
+                LogBoth(nativeLoadFollows
+                    ? "Host checkpoint inventory prepared before native loading; later local journal discarded."
+                    : "Host checkpoint inventory prepared on the floor this client already stands on; later local journal discarded.");
+                return true;
+            }
+            catch (Exception error)
+            {
+                SetRecoveryError("Host checkpoint player restore failed: " + FailCheckpointNativeRestore(restore, error));
+                return false;
+            }
+            finally { activeCheckpointNativeRestore = null; }
+        }
+
+        // R12-U05：检查点里的每名玩家记录是**登梯那一刻**的状态（屏障在换层前就抓拍：实测
+        // 记录里 blanks 与当前弹匣都还是入场前的值）。其它三条路（主机续局、重开客户端）
+        // 之后都会真的加载楼层，原生 `PlayerController.BraveOnLevelWasLoaded`
+        // （decompiled/PlayerController.cs:8646）会补上入场效果；只有"这台客户端本来就站在这一层"
+        // 的续局不加载楼层，没人补——队伍里就只剩幸存者停在登梯那一刻
+        // （`r12-20260919-020326-335`：B blanks 1 而队里是 2、当前枪弹匣 1 而入场后是 8，
+        // D 当前枪弹匣 2 而入场后是 6）。原生入场在这里做的两件**状态**事必须照做：
+        // `Blanks = max(Blanks, 本层下限)` 与 `CurrentGun.ForceImmediateReload()`。
+        private void ApplyResumeFloorEntryEffects(PlayerController player)
+        {
+            if (player == null || player.stats == null) return;
+            GameManager gm = GameManager.Instance;
+            int minimum = (gm != null && gm.CurrentGameType != GameManager.GameType.SINGLE_PLAYER
+                ? player.stats.NumBlanksPerFloorCoop : player.stats.NumBlanksPerFloor)
+                + Mathf.FloorToInt(player.stats.GetStatValue(PlayerStats.StatType.AdditionalBlanksPerFloor));
+            int blanks = player.Blanks;
+            player.Blanks = Mathf.Max(player.Blanks, minimum);
+            Gun gun = player.CurrentGun;
+            int clip = gun == null ? -1 : gun.ClipShotsRemaining;
+            if (gun != null) gun.ForceImmediateReload();
+            LogBoth("Resume floor entry effects without a native reload: blanks " + blanks + "->" + player.Blanks
+                + " minimum=" + minimum + " currentGun=" + (gun == null ? "none" : gun.PickupObjectId.ToString())
+                + " clip " + clip + "->" + (gun == null ? -1 : gun.ClipShotsRemaining));
+        }
+
+        private void TickClientHostContinuation(float dt)
+        {
+            if (clientRecoveryCompletionActive || activeCheckpointNativeRestore != null) return;
+            if (!IsClient || !clientHostResumeRequired || !sessionStarted || mySlot == 0) return;
+            ProtectForRecovery();
+            if (clientHostCheckpoint == null)
+            {
+                // 只在"还等着检查点"时按低频率点名，不给正常恢复加噪声：这一段是幸存客户端
+                // 在主机续局后最容易卡住的地方，卡在哪一条条件上必须能从日志直接读出来。
+                clientHostResumeDiagTimer -= dt;
+                if (clientHostResumeDiagTimer <= 0f)
+                {
+                    clientHostResumeDiagTimer = 2f;
+                    LogBoth("HOST-RESUME-DIAG waiting-for-checkpoint"
+                        + " required=" + clientHostResumeRequired + " prepared=" + clientHostResumePrepared
+                        + " applied=" + clientHostResumeApplied + " epoch=" + sessionEpoch
+                        + " myFloor=" + myFloor + " lastFollowed=" + lastFollowedFloor
+                        + " loading=" + (clientLoadingFloor != null)
+                        + " transferGap=" + (clientHostTransfer == Guid.Empty));
+                }
+                return;
+            }
+            if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == null && !clientHostSelectingCharacter)
+                clientHostSelectingCharacter = SelectCheckpointCharacter(clientHostCheckpoint.players[mySlot].inventory.character);
+            if (!clientHostResumePrepared || clientLoadingFloor != null || lastFollowedFloor != myFloor
+                || !NativeFloorReady(currentFloorDescriptor))
+            {
+                clientHostResumeDiagTimer -= dt;
+                if (clientHostResumeDiagTimer <= 0f)
+                {
+                    clientHostResumeDiagTimer = 2f;
+                    LogBoth("HOST-RESUME-DIAG waiting-for-floor prepared=" + clientHostResumePrepared
+                        + " loading=" + (clientLoadingFloor != null)
+                        + " lastFollowed=" + lastFollowedFloor + " myFloor=" + myFloor
+                        + " floorReady=" + NativeFloorReady(currentFloorDescriptor)
+                        + " descriptor=" + (currentFloorDescriptor == null ? "none"
+                            : currentFloorDescriptor.generation + "/" + currentFloorDescriptor.scene)
+                        + " [" + NativeFloorReadyBreakdown(clientLoadingFloor != null
+                            ? clientLoadingFloor : currentFloorDescriptor) + "]");
+                }
+                return;
+            }
+            if (CheckpointLayoutHash() != clientHostCheckpoint.layout)
+            {
+                SetRecoveryError("The restored floor layout does not match the host checkpoint.");
+                return;
+            }
+            checkpointGenerationContext = null;
+            clientHostResumeApplied = true;
+            CoopLife life;
+            if (!coopLives.TryGetValue(mySlot, out life) || life.identity != participantId)
+            {
+                clientHostResumeDiagTimer -= dt;
+                if (clientHostResumeDiagTimer <= 0f)
+                {
+                    clientHostResumeDiagTimer = 2f;
+                    LogBoth("HOST-RESUME-DIAG waiting-for-own-coop-life have=" + (life != null)
+                        + " identityMatch=" + (life != null && life.identity == participantId)
+                        + " slot=" + mySlot);
+                }
+                return;
+            }
+            recoveryHandshakeTimer -= dt;
+            if (recoveryHandshakeTimer <= 0f)
+            {
+                recoveryHandshakeTimer = 0.3f;
+                SendClientRecoveryHandshake();
+            }
+        }
+
+        private void ResetClientHostContinuation()
+        {
+            clientRecoveryHandshake = null;
+            clientHostResumeRequired = clientHostResumePrepared = clientHostResumeApplied = clientHostSelectingCharacter = false;
+            clientHostCheckpoint = null; clientHostReceiver = null; clientHostTransfer = Guid.Empty;
+            clientHostResumeCompletedEpoch = 0;
+            checkpointGenerationContext = null;
+        }
+
+        private void TickHostCheckpoints(float dt)
+        {
+            if (!recoveryRuntimeEnabled) return;
+            TickCheckpointBarrier();
+            TickHostContinuation();
+            TickHostRestoreTransfers();
+            TickClientHostContinuation(dt);
+            if (IsClient || !hosting || !sessionStarted) return;
+            if (settlementFinalized)
+            {
+                pendingHostCheckpoint = null;
+                if (availableHostCheckpoint != null && availableHostCheckpoint.epoch == sessionEpoch) EndHostCheckpoint();
+                return;
+            }
+            if (pendingHostCheckpoint == null || pendingHostCheckpoint.epoch != sessionEpoch
+                || currentFloorDescriptor == null || pendingHostCheckpoint.floor.generation != hostFloorCounter
+                || !CheckpointLayoutReady(currentFloorDescriptor) || Time.unscaledTime < hostCheckpointRetry) return;
+            try
+            {
+                pendingHostCheckpoint.layout = CheckpointLayoutHash();
+                WriteRecoveryFile(hostCheckpointPath, 1, EncodeHostCheckpoint(pendingHostCheckpoint));
+                availableHostCheckpoint = pendingHostCheckpoint;
+                pendingHostCheckpoint = null;
+                hostCheckpointWrites++;
+                hostCheckpointError = "";
+                hostCheckpointNoticeUntil = Time.unscaledTime + 4f;
+                LogBoth("Complete host checkpoint published: floor=" + hostFloorCounter
+                    + " players=" + availableHostCheckpoint.players.Count + " layout=" + availableHostCheckpoint.layout);
+            }
+            catch (Exception error)
+            {
+                hostCheckpointRetry = Time.unscaledTime + 5f;
+                SetHostCheckpointError("Cannot publish host checkpoint: " + error.Message);
+            }
+        }
+
+        private static bool CheckpointLayoutReady(FloorDescriptor floor)
+        {
+            if (!GameManager.HasInstance) return false;
+            GameManager gm = GameManager.Instance;
+            GameLevelDefinition definition = gm.GetLastLoadedLevelDefinition();
+            return floor != null && !gm.IsFoyer && !gm.IsLoadingLevel && !Dungeonator.Dungeon.IsGenerating
+                && gm.Dungeon != null && gm.Dungeon.data != null && gm.PrimaryPlayer != null
+                && definition != null && definition.dungeonSceneName == floor.scene;
+        }
+
+        private void DrawHostCheckpointNotice()
+        {
+            if (!recoveryRuntimeEnabled || Foyer.DoMainMenu) return;
+            string text = null;
+            if (hostContinuationPending && !string.IsNullOrEmpty(hostCheckpointError))
+                text = MenuText("HOST CHECKPOINT RESTORE FAILED", "\u4e3b\u673a\u68c0\u67e5\u70b9\u6062\u590d\u5931\u8d25");
+            else if (hostContinuationPending)
+                text = MenuText("RESTORING HOST CHECKPOINT", "\u6b63\u5728\u6062\u590d\u4e3b\u673a\u68c0\u67e5\u70b9");
+            else if (HostResumeRosterPending)
+                text = MenuText("WAITING FOR SAVED TEAMMATES TO REJOIN",
+                    "\u7b49\u5f85\u539f\u961f\u53cb\u6062\u590d,\u6682\u4e0d\u80fd\u6362\u5c42");
+            else if (hostCheckpointBarrier != null || clientCheckpointBarrier != null)
+                text = MenuText("SAVING PARTY CHECKPOINT", "\u6b63\u5728\u4fdd\u5b58\u5168\u961f\u68c0\u67e5\u70b9");
+            else if (!IsClient && Time.unscaledTime < hostCheckpointNoticeUntil)
+                text = !string.IsNullOrEmpty(hostCheckpointError)
+                    ? MenuText("CHECKPOINT NOT UPDATED; PREVIOUS SAVE KEPT",
+                        "\u672c\u6b21\u68c0\u67e5\u70b9\u672a\u66f4\u65b0,\u5df2\u4fdd\u7559\u4e0a\u4e00\u4efd\u5b58\u6863")
+                    : MenuText("PARTY CHECKPOINT SAVED", "\u5168\u961f\u68c0\u67e5\u70b9\u5df2\u4fdd\u5b58");
+            if (text == null) return;
+            // P5-27：与重连横幅同系数缩放，保持分层：重连 top=32×s 高 62×s（底 94×s），
+            // 本条 top=100×s 高 44×s，间隙恒为 6×s，任何分辨率下都不会压在一起。
+            float scale = HudScale();
+            float width = Mathf.Min(520f * scale, Screen.width - 32f * scale);
+            // 它与重连横幅分层显示（低 68px）。
+            float top = 100f * scale;
+            UiSkin.DrawBanner(UiSkin.BannerRect(Screen.width * 0.5f, top, width, 44f * scale), text,
+                Mathf.Max(14, Mathf.RoundToInt(14f * scale)));
+        }
+    }
+}

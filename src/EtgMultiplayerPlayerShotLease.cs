@@ -1,0 +1,194 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int PlayerShotHeaderSize = 20;
+
+        private sealed class PlayerShotOwnerLease
+        {
+            public Peer owner;
+            public object lifetime;
+            public PeerHandle host;
+            public bool client;
+            public Guid session;
+            public uint epoch, binding;
+            public int floor, slot;
+        }
+
+        private readonly Dictionary<int, PlayerShotOwnerLease> playerShotOwners =
+            new Dictionary<int, PlayerShotOwnerLease>();
+        private object playerShotLifetime = new object();
+        private PlayerShotOwnerLease localPlayerShotOwner;
+
+        private static bool IsCompletePlayerShotPacket(byte[] data, bool ending)
+        {
+            return data != null && data.Length >= PlayerShotHeaderSize
+                && BitConverter.ToUInt32(data, 0) == Magic
+                && data[4] == (ending ? MsgPlayerShotEnds : MsgPlayerShots)
+                && data[5] <= MaxPeers && data[6] > 0 && data[6] <= (ending ? 240 : 20)
+                && data[7] == ProtocolRevision
+                && data.Length == PlayerShotHeaderSize + data[6] * (ending ? 4 : PlayerShotRecordSize)
+                && BitConverter.ToUInt32(data, 8) != 0
+                && BitConverter.ToInt32(data, 12) >= 0
+                && BitConverter.ToUInt32(data, 16) != 0;
+        }
+
+        private Peer PlayerShotPeer(int slot)
+        {
+            Peer owner;
+            if (IsClient) return remotePlayers.TryGetValue(slot, out owner) ? owner : null;
+            return FindPeerBySlot(slot);
+        }
+
+        private bool PlayerShotOwnerContextCurrent(PlayerShotOwnerLease lease)
+        {
+            if (lease == null || !sessionStarted || sessionEpoch == 0
+                || !ReferenceEquals(lease.lifetime, playerShotLifetime)
+                || lease.client != IsClient || (IsClient && !lease.host.Equals(manualPeer))
+                || lease.session != wireSessionId || lease.epoch != sessionEpoch
+                || lease.floor != (IsClient ? myFloor : hostFloorCounter)
+                || lease.binding == 0 || lease.slot == (IsClient ? mySlot : 0)) return false;
+            Peer owner = PlayerShotPeer(lease.slot);
+            return owner != null && ReferenceEquals(lease.owner, owner)
+                && owner.originBinding == lease.binding
+                && (IsClient ? !ClientRecoveryBlocked : !owner.recoveryRequired && !owner.transportRecoveryPending);
+        }
+
+        private bool PlayerShotOwnerCurrent(PlayerShotOwnerLease lease)
+        {
+            PlayerShotOwnerLease current;
+            return lease != null && playerShotOwners.TryGetValue(lease.slot, out current)
+                && ReferenceEquals(current, lease) && PlayerShotOwnerContextCurrent(lease);
+        }
+
+        private bool TryPlayerShotOwner(byte[] packet, out PlayerShotOwnerLease lease)
+        {
+            lease = null;
+            int slot = packet[5], floor = BitConverter.ToInt32(packet, 12);
+            uint binding = BitConverter.ToUInt32(packet, 16);
+            Peer owner = PlayerShotPeer(slot);
+            if (!sessionStarted || wireSessionId == Guid.Empty || sessionEpoch == 0
+                || floor != (IsClient ? myFloor : hostFloorCounter)
+                || binding == 0 || currentEnvelopeBinding != binding || owner == null
+                || owner.originBinding != binding || slot == (IsClient ? mySlot : 0)) return false;
+            Guid session = wireSessionId;
+            uint epoch = sessionEpoch;
+            object lifetime = playerShotLifetime;
+            bool client = IsClient;
+            PeerHandle host = manualPeer;
+            PlayerShotOwnerLease current;
+            if (playerShotOwners.TryGetValue(slot, out current) && PlayerShotOwnerCurrent(current))
+            {
+                lease = current;
+                return true;
+            }
+            if (current != null) RetirePlayerShotOwner(slot, current);
+            lease = new PlayerShotOwnerLease { owner = owner, session = session,
+                epoch = epoch, floor = floor, binding = binding, slot = slot,
+                lifetime = lifetime, client = client, host = host };
+            if (!PlayerShotOwnerContextCurrent(lease)) { lease = null; return false; }
+            if (playerShotOwners.TryGetValue(slot, out current) && PlayerShotOwnerCurrent(current))
+            {
+                lease = current;
+                return true;
+            }
+            playerShotOwners[slot] = lease;
+            return true;
+        }
+
+        private void RetirePlayerShotOwner(int slot, PlayerShotOwnerLease expected)
+        {
+            PlayerShotOwnerLease current;
+            if (expected == null || !playerShotOwners.TryGetValue(slot, out current)
+                || !ReferenceEquals(current, expected)) return;
+            playerShotOwners.Remove(slot);
+            endedTeammateShots.RemoveWhere(delegate(ulong key) { return (int)(key >> 32) == slot; });
+            lastCasingTime[slot] = 0f;
+            lastCasingPosition[slot] = Vector2.zero;
+            // Detach every old entry before a callback can admit a replacement owner.
+            List<KeyValuePair<ulong, PlayerShot>> retiring =
+                new List<KeyValuePair<ulong, PlayerShot>>(teammateShots);
+            foreach (KeyValuePair<ulong, PlayerShot> pair in retiring)
+                if (ReferenceEquals(pair.Value.ownerLease, expected))
+                {
+                    teammateShots.Remove(pair.Key);
+                    teammateShotsEnded++;
+                }
+            foreach (KeyValuePair<ulong, PlayerShot> pair in retiring)
+                if (ReferenceEquals(pair.Value.ownerLease, expected))
+                    DestroyPlayerShotVisual(pair.Value);
+        }
+
+        private void RetirePlayerShotPeer(Peer peer)
+        {
+            if (peer == null) return;
+            PlayerShotOwnerLease lease;
+            if (playerShotOwners.TryGetValue(peer.assignedSlot, out lease)
+                && ReferenceEquals(lease.owner, peer)) RetirePlayerShotOwner(peer.assignedSlot, lease);
+        }
+
+        private bool PlayerShotRenderCurrent(ulong key, PlayerShot shot)
+        {
+            PlayerShot current;
+            return shot != null && teammateShots.TryGetValue(key, out current)
+                && ReferenceEquals(current, shot) && PlayerShotOwnerCurrent(shot.ownerLease);
+        }
+
+        private bool PrepareLocalPlayerShotOwner()
+        {
+            if (!sessionStarted || wireSessionId == Guid.Empty || sessionEpoch == 0) return false;
+            uint binding = LocalOriginBinding();
+            int floor = IsClient ? myFloor : hostFloorCounter, slot = IsClient ? mySlot : 0;
+            if (binding == 0 || floor < 0 || (IsClient && (slot == 0 || ClientRecoveryBlocked))) return false;
+            PlayerShotOwnerLease lease = localPlayerShotOwner;
+            if (lease != null && lease.session == wireSessionId && lease.epoch == sessionEpoch
+                && ReferenceEquals(lease.lifetime, playerShotLifetime)
+                && lease.client == IsClient && (!IsClient || lease.host.Equals(manualPeer))
+                && lease.floor == floor && lease.slot == slot && lease.binding == binding) return true;
+            localPlayerShots.Clear();
+            pendingPlayerShotReplays.Clear();
+            pendingPlayerShotEnds.Clear();
+            localPlayerShotOwner = new PlayerShotOwnerLease { session = wireSessionId,
+                epoch = sessionEpoch, floor = floor, slot = slot, binding = binding,
+                lifetime = playerShotLifetime, client = IsClient, host = manualPeer };
+            playerShotTimer = 0f;
+            return true;
+        }
+
+        private byte[] BuildPlayerShotHeader(byte type, int count, int recordSize)
+        {
+            if (!PrepareLocalPlayerShotOwner() || count <= 0
+                || count > (type == MsgPlayerShotEnds ? 240 : 20)) return null;
+            byte[] packet = new byte[PlayerShotHeaderSize + count * recordSize];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = type; packet[5] = (byte)localPlayerShotOwner.slot;
+            packet[6] = (byte)count; packet[7] = ProtocolRevision;
+            if (++playerShotSequence == 0) ++playerShotSequence;
+            Array.Copy(BitConverter.GetBytes(playerShotSequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.floor), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.binding), 0, packet, 16, 4);
+            return packet;
+        }
+
+        private byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease expected)
+        {
+            if (expected == null || !ReferenceEquals(expected, localPlayerShotOwner)) return null;
+            byte[] packet = BuildPlayerShotHeader(MsgPlayerShotEnds, ends.Count, 4);
+            if (packet == null || !ReferenceEquals(expected, localPlayerShotOwner)) return null;
+            for (int i = 0; i < ends.Count; i++)
+                Array.Copy(BitConverter.GetBytes(ends[i]), 0, packet, PlayerShotHeaderSize + i * 4, 4);
+            return packet;
+        }
+
+        private static void DestroyPlayerShotVisual(PlayerShot shot)
+        {
+            tk2dSprite visual = shot.visual;
+            shot.visual = null;
+            if (visual != null) UnityEngine.Object.Destroy(visual.gameObject);
+        }
+    }
+}

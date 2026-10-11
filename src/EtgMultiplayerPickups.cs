@@ -1,0 +1,1386 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgPickupDrop = 0x50;
+        private const byte MsgPickupSpawn = 0x51;
+        private const byte MsgPickupClaim = 0x52;
+        private const byte MsgPickupRemove = 0x53;
+        private const byte MsgPickupAck = 0x55;
+        private const byte MsgPickupDropAck = 0x56;
+        private const byte MsgPickupReject = 0x57;
+        // Protocol 28: the client that announced a drop says the drop is gone again.  A gun whose
+        // throw returns to its thrower (or any drop the local game takes back) is that player's own
+        // object again, so the shared copy the host already made for it is a phantom - a second gun
+        // of the same id lying in a world where the thrower is holding it.  Without this message the
+        // only options were destroying the player's own object (the harm this replaced) or leaving
+        // the phantom in place, and both were measured.
+        private const byte MsgPickupRetract = 0x5A;
+        private const int PickupHeaderSize = 40;
+        private const int PickupSpawnLength = PickupHeaderSize + PickupStateMinimum;
+        private const int PickupDropLength = PickupSpawnLength;
+        private const int PickupRemoveLength = PickupSpawnLength;
+        private const int PickupClaimLength = PacketSize;
+        private const float PickupRetryInterval = 0.35f;
+        // V04（0x5A）：撤回（`MsgPickupRetract`）是单发且没有 ACK，丢了主机的幻影拷贝会一直留到会话/
+        // 换层清理。改成待发队列 + 有界重发（同一个 operation id，主机侧按 `seenDropKeys` 幂等）。
+        // `PickupRetractResendCount` 是**总尝试预算**（收到 Ack 时立刻发的那一份计作第 1 次）；
+        // 预算用尽即明确放弃（`pickupRetractTimeouts`），条目摘表。
+        private const int PickupRetractResendCount = 3;
+        private const float PickupRetractResendInterval = 0.5f;
+
+        private sealed class NetPickup
+        {
+            public int netId;
+            public int pickupObjectId;
+            public PickupObject pickup;
+            public DebrisObject debris;
+            public PickupState state;
+            public Vector2 position;
+            public bool claimed;
+            public bool pendingClaim;
+            public float claimSentAt;
+            public bool claimLogged;
+            public bool rejectLogged;
+            public Guid owner;
+            public bool pendingShare;
+            public float shareSentAt;
+            // R6-P13 (plan 9.4 step 6 "reverse index replaces the hot-path full-table
+            // lookup"): the ground object's instance id lives on the entry, so removal
+            // no longer walks the whole object table to find its own key.  It is set
+            // once in TrackPickup, before the entry is reachable, and cleared on
+            // removal; the entry's pickup object never changes afterwards.
+            public int groundObjectId;
+            public byte pedestalVariant;
+            public RewardPedestal pedestal;
+        }
+
+        private sealed class LocalDrop
+        {
+            public PickupObject pickup;
+            public DebrisObject debris;
+            public uint epoch;
+            public int floor;
+        }
+
+        private sealed class PendingDrop
+        {
+            public byte[] packet;
+            public float sentAt;
+            public LocalDrop escrow;
+            public PickupState state;
+            public bool rejected;
+            public bool durable;
+            // V04（0x5A）：本地游戏把丢弃物收回去之后要撤回主机那份幻影拷贝。撤回本身没有 ACK，所以
+            // 条目**留在 `pendingDrops` 里当待发队列**：按有界次数重发，直到主机的移除广播落地或次数用尽。
+            public int retractNetId;
+            public int retractAttempts;
+            public float retractAt;
+        }
+
+        private sealed class PickupOutcome
+        {
+            public byte[] packet;
+            public PickupState state;
+            public Guid winner;
+            public byte slot;
+            public PickupObject localPickup;
+            public float nextSend;
+            public readonly HashSet<Guid> acknowledged = new HashSet<Guid>();
+        }
+
+        private readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
+        private readonly Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
+        private readonly Dictionary<int, LocalDrop> pendingLocalDrops = new Dictionary<int, LocalDrop>();
+        private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
+        private readonly Dictionary<string, int> seenDropKeys = new Dictionary<string, int>();
+        private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, float> pickupSpawnRetryAt = new Dictionary<int, float>();
+        private readonly HashSet<int> pickupDefinitionsLogged = new HashSet<int>();
+        private readonly HashSet<int> pickupSpawnFailuresLogged = new HashSet<int>();
+        private int pickupSpawnCursor;
+        private long masteryTokensCounted;   // V-3b：个人 Master Round 记入 run 记录的次数
+        private float pickupDiagAt;
+        private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+        // P1-2: pickup removals arrive in floods when a room is cleared (measured: 0x53
+        // MsgPickupRemove was 537 of the RECV-SLOW samples, with one frame queueing several
+        // and spiking 40-50ms).  The expensive part - the winner's native Pickup() and the
+        // destroy - is therefore deferred out of the receive pump and replayed under a
+        // per-frame budget in the main tick.  The outcome is registered synchronously, so the
+        // decision (and the Ack) is unchanged, only when the native call runs.
+        private readonly List<KeyValuePair<int, PickupOutcome>> deferredPickupOutcomes =
+            new List<KeyValuePair<int, PickupOutcome>>();
+        private const int DeferredPickupOutcomesPerFrame = 2;
+        private long pickupOutcomesDeferred;
+        private long pickupOutcomeDeferPeak;
+        // P2-4 (H3): a won pickup whose settlement precondition is not met yet (not ready,
+        // downed, settlement in flight) must be retried, not dropped.  Before this the
+        // outcome stayed registered but nothing re-drove it, so the reward vanished.
+        private long pickupOutcomeWaits;
+        private long pickupOutcomeWaitPeak;
+        private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
+        private readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
+        private int nextPickupNetId = 1;
+        private int nextDropId = 1;
+        private bool spawningSharedPickup;
+        private bool applyingPickupGrant;
+        private float pickupSnapshotTimer;
+        // R6-P13: how the pickup object table and the room registries are reached.
+        // `...Fallbacks` must stay 0 (it counts the legacy full scans); the `...Scanned`
+        // numbers are what those scans would have visited, so the row shows the avoided
+        // work instead of asserting it.
+        private long pickupUnregisterIndexed, pickupUnregisterFallbacks, pickupUnregisterEntriesScanned;
+        private long pickupUnregisterEntriesAvoided;
+        private static long pickupDetachIndexed, pickupDetachFallbacks, pickupDetachRoomsScanned;
+        private static long pickupDetachRoomsAvoided, pickupDetachNotRegistered, pickupDetachOutOfBounds;
+
+        private string DescribePickupCounters()
+        {
+            return "unreg" + pickupUnregisterIndexed + "/" + pickupUnregisterFallbacks
+                + ":" + pickupUnregisterEntriesScanned + ":" + pickupUnregisterEntriesAvoided
+                + ":detach" + pickupDetachIndexed + "/" + pickupDetachFallbacks
+                + ":" + pickupDetachRoomsScanned + ":" + pickupDetachRoomsAvoided
+                // Why the indexed detach could not be used: the object's own room does not
+                // hold the interactable, or its position is not a valid cell at all.  `idx`
+                // is the registration index itself (entries/removals/live: verification
+                // rooms/mismatches/budget left), so drift cannot hide.
+                + "/nr" + pickupDetachNotRegistered + ":oob" + pickupDetachOutOfBounds
+                // P1-2: pickup removals whose native Pickup()/destroy was moved out of the
+                // receive pump, and the worst backlog the deferred queue reached.
+                + ":pd" + pickupOutcomesDeferred + ":pk" + pickupOutcomeDeferPeak
+                + ":pq" + deferredPickupOutcomes.Count
+                + ":pw" + pickupOutcomeWaits
+                // P2-5: personal-copy backfills for late-joining participants, and the
+                // templates still tracked / dropped on floor change.
+                + ":plb" + personalLootBackfilled + ":plt" + personalLootTemplates.Count
+                + ":pld" + personalLootTemplateDrops;
+        }
+
+        private void InstallPickupHooks(Harmony harmony)
+        {
+            BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(typeof(Gun).GetMethod("DropGun", all),
+                postfix: new HarmonyMethod(hooks.GetMethod("GunDroppedPostfix")));
+            harmony.Patch(typeof(Gun).GetMethod("HandleThrownGunGrounded", all),
+                postfix: new HarmonyMethod(hooks.GetMethod("ThrownGunGroundedPostfix")));
+            // The native throw only happens from ThrowGun (reached through CeaseAttack once the gun
+            // has been prepped long enough).  Instrumenting the entry points is what separates
+            // "the fixture never threw it" from "the throw was not observed" for the archived
+            // thrown-gun failure.
+            // Patched on the private ThrowGun itself, so both entries (ForceThrowGun and the
+            // game's CeaseAttack branch) are counted once each.
+            harmony.Patch(typeof(Gun).GetMethod("ThrowGun", all),
+                postfix: new HarmonyMethod(hooks.GetMethod("ThrowGunPostfix")));
+            harmony.Patch(typeof(Gun).GetMethod("CeaseAttack"),
+                postfix: new HarmonyMethod(hooks.GetMethod("CeaseAttackPostfix")));
+            foreach (string method in new string[] { "ForceDropGun", "DropPassiveItem", "DropActiveItem" })
+                harmony.Patch(typeof(PlayerController).GetMethod(method, all),
+                    prefix: new HarmonyMethod(hooks.GetMethod("EquipmentDropAllowedPrefix")));
+            harmony.Patch(typeof(PlayerController).GetMethod("DropPassiveItem", all),
+                postfix: new HarmonyMethod(hooks.GetMethod("EquipmentDroppedPostfix")));
+            harmony.Patch(typeof(PlayerController).GetMethod("DropActiveItem", all),
+                postfix: new HarmonyMethod(hooks.GetMethod("EquipmentDroppedPostfix")));
+            int count = 0;
+            // A base.Pickup prefix alone cannot stop subclass pickup effects.
+            foreach (Type type in typeof(PickupObject).Assembly.GetTypes())
+            {
+                if (!typeof(Gun).IsAssignableFrom(type) && !typeof(PassiveItem).IsAssignableFrom(type)
+                    && !typeof(PlayerItem).IsAssignableFrom(type) && !typeof(HealthPickup).IsAssignableFrom(type)
+                    && !typeof(AmmoPickup).IsAssignableFrom(type) && !typeof(KeyBulletPickup).IsAssignableFrom(type)
+                    && !typeof(CurrencyPickup).IsAssignableFrom(type)) continue;
+                MethodInfo pickup = type.GetMethod("Pickup", all | BindingFlags.DeclaredOnly,
+                    null, new Type[] { typeof(PlayerController) }, null);
+                if (pickup == null || pickup.IsAbstract) continue;
+                harmony.Patch(pickup, prefix: new HarmonyMethod(hooks.GetMethod("EquipmentPickupPrefix")));
+                count++;
+            }
+            harmony.Patch(typeof(PassiveItem).GetMethod("MidGameDeserialize", all),
+                prefix: new HarmonyMethod(hooks.GetMethod("SharedPassiveDeserializePrefix")));
+            InstallPickupAcquisitionHooks(harmony);
+            InstallWorldLootHooks(harmony);
+            LogBoth("Reliable shared-equipment hooks applied: " + count + " concrete pickup methods.");
+        }
+
+        public static bool EquipmentDropAllowedPrefix(PickupObject __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            if (plugin.localDowned || plugin.settlementPending || plugin.settlementFinalized || plugin.CheckpointLocalBlocked) return false;
+            if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.NearestPrivatePickup() != null))
+            {
+                plugin.shareKeyConsumed = true;
+                return false;
+            }
+            try { return !plugin.ClientRecoveryBlocked && CapturePickupState(__0) != null && plugin.PersistClientRecovery(); }
+            catch (Exception e)
+            {
+                plugin.LogBoth("Equipment remains in inventory: " + e.Message);
+                return false;
+            }
+        }
+
+        public static void GunDroppedPostfix(Gun __instance, DebrisObject __result)
+        {
+            if (Instance != null) Instance.ObserveLocalDrop(__instance, __result);
+        }
+
+        public static void EquipmentDroppedPostfix(DebrisObject __result)
+        {
+            if (Instance != null && __result != null)
+                Instance.ObserveLocalDrop(__result.GetComponentInChildren<PickupObject>(), __result);
+        }
+
+        public static void ThrowGunPostfix(Gun __instance)
+        {
+            if (Instance == null) return;
+            Instance.throwGunCalls++;
+            if (Instance.throwGunLogCount < 4)
+            {
+                Instance.throwGunLogCount++;
+                Instance.LogBoth("native throw gun: " + (__instance != null ? __instance.name : "-")
+                    + " id=" + (__instance != null ? __instance.PickupObjectId : -1));
+            }
+        }
+
+        public static void CeaseAttackPostfix(Gun __instance)
+        {
+            if (Instance == null || __instance == null) return;
+            Instance.ceaseAttackCalls++;
+        }
+
+        public static void ThrownGunGroundedPostfix(Gun __instance, DebrisObject obj)
+        {
+            if (Instance != null)
+            {
+                Instance.thrownGroundedSeen++;
+                if (Instance.thrownGroundedLogCount < 4)
+                {
+                    Instance.thrownGroundedLogCount++;
+                    Instance.LogBoth("thrown gun grounded: " + (__instance != null ? __instance.name : "-")
+                        + " debris=" + (obj != null) + " id=" + (__instance != null ? __instance.PickupObjectId : -1));
+                }
+                Instance.ObserveLocalDrop(__instance, obj);
+            }
+        }
+
+        private void ObserveLocalDrop(PickupObject pickup, DebrisObject debris)
+        {
+            // Every rejection names its gate once: an archived "the thrown gun vanished" failure
+            // could not be attributed because this path returned silently.
+            string gate = null;
+            if (!sessionStarted) gate = "no-session";
+            else if (spawningSharedPickup) gate = "spawning";
+            else if (pickup == null) gate = "null-pickup";
+            else if (debris == null) gate = "null-debris";
+            if (gate == null)
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm == null) gate = "no-game";
+                else if (gm.IsFoyer) gate = "foyer";
+                else if (gm.IsLoadingLevel) gate = "loading";
+                else if (EquipmentKind(pickup) == 0) gate = "not-equipment";
+                else if (IsClient && pendingStartSeen) gate = "client-start-pending";
+                else if (IsClient && followLoadTimer >= 0f) gate = "client-follow-load";
+                else if (IsClient && clientLoadingFloor != null) gate = "client-floor-loading";
+            }
+            if (gate == null)
+            {
+                int known = pickup.GetInstanceID();
+                if (pendingLocalDrops.ContainsKey(known) || netPickupsByObject.ContainsKey(known))
+                    gate = "already-tracked";
+            }
+            if (gate != null)
+            {
+                dropRejectedByGateTotal++;
+                if (dropGateLogCount < 8)
+                {
+                    dropGateLogCount++;
+                    LogBoth("local drop rejected: " + gate + " pickup="
+                        + (pickup != null ? pickup.name : "-") + " debris=" + (debris != null));
+                }
+                return;
+            }
+            int instanceId = pickup.GetInstanceID();
+            LocalDrop drop = new LocalDrop();
+            drop.pickup = pickup;
+            drop.debris = debris;
+            drop.epoch = sessionEpoch;
+            drop.floor = IsClient ? myFloor : hostFloorCounter;
+            pendingLocalDrops[instanceId] = drop;
+            TraceNpcRewardOrigin(pickup, "drop-observed", debris);
+            localDropsObserved++;
+            if (localDropLogCount < 6)
+            {
+                localDropLogCount++;
+                LogBoth("local drop observed: " + pickup.name + " id=" + pickup.PickupObjectId
+                    + " kind=" + EquipmentKind(pickup) + " static=" + debris.Static
+                    + " triggered=" + debris.HasBeenTriggered + " gun=" + (pickup is Gun));
+            }
+            if (debris.Static && debris.HasBeenTriggered) GroundedLocalDrop(instanceId, drop);
+            else debris.OnGrounded += delegate { GroundedLocalDrop(instanceId, drop); };
+        }
+
+        // Superseded by ObserveWorldCoin (C batch): every CurrencyPickup now
+        // becomes a host-authoritative world coin, and equipment/consumable
+        // drops take the GroundedLocalDrop path.  Kept as a guard so an
+        // accidental external call can never rebuild the F4 escrow poison: a
+        // plain currency pickup must not enter the equipment escrow (kind=4
+        // with the owned bit unset) because the recovery journal rejects it
+        // and one bad entry blocked every later client save.
+        public void ObserveCurrencyNow(PickupObject pickup)
+        {
+            CurrencyPickup coin = pickup as CurrencyPickup;
+            if (coin != null) ObserveWorldCoin(coin);
+        }
+
+        private void GroundedLocalDrop(int instanceId, LocalDrop drop)
+        {
+            if (!pendingLocalDrops.Remove(instanceId) || drop.pickup == null || drop.debris == null
+                || !sessionStarted || drop.epoch != sessionEpoch
+                || drop.floor != (IsClient ? myFloor : hostFloorCounter)) return;
+            try
+            {
+                bool npcReward = false;
+                HandleNpcRewardGrounded(drop.pickup, drop.debris, ref npcReward);
+                if (npcReward) return;
+                PickupState state = CapturePickupState(drop.pickup);
+                if (state == null) return;
+                TraceNpcRewardOrigin(drop.pickup, "grounded", drop.debris);
+                FlushNpcRewardReceipt(drop.pickup);
+                if (!IsClient)
+                {
+                    if ((state.flags & 1) == 0)
+                        RegisterPersonalWorldLoot(drop.pickup, state, IsPersonalBossDrop(drop.pickup, state));
+                    else RegisterOwnedHostPickup(state.pickupId, drop.pickup, participantId);
+                    return;
+                }
+                if ((state.flags & 1) == 0)
+                {
+                    DestroyGroundPickup(drop.pickup, "drop-escrow");
+                    return;
+                }
+                int id = nextDropId++;
+                if (id <= 0) throw new InvalidOperationException("Drop sequence exhausted.");
+                PendingDrop pending = new PendingDrop();
+                pending.state = state;
+                pending.escrow = drop;
+                byte[] request = BuildPickupMessage(MsgPickupDrop, id, state,
+                    drop.pickup.transform.position, participantId, mySlot);
+                Array.Copy(BitConverter.GetBytes((ushort)drop.floor), 0, request, 5, 2);
+                pending.packet = WrapRunPacket(request);
+                pendingDrops[id] = pending;
+                DetachPickupInteraction(drop.pickup);
+                drop.debris.gameObject.SetActive(false);
+                SendPendingDrop(pending);
+            }
+            catch (Exception e) { LogBoth("Grounded equipment could not be shared: " + e); }
+        }
+
+        private void SendPendingDrop(PendingDrop drop)
+        {
+            drop.sentAt = Time.unscaledTime;
+            if (!drop.durable)
+            {
+                if (!PersistClientRecovery()) return;
+                drop.durable = true;
+            }
+            SendTo(drop.packet, manualPeer);
+        }
+
+        private void RegisterHostPickup(int pickupObjectId, PickupObject pickup)
+        {
+            RegisterOwnedHostPickup(pickupObjectId, pickup, Guid.Empty);
+        }
+
+        private void RegisterOwnedHostPickup(int pickupObjectId, PickupObject pickup, Guid owner)
+        {
+            if (pickup == null || netPickupsByObject.ContainsKey(pickup.GetInstanceID())
+                || netPickupsById.Count >= 512) return;
+            PickupState state = CapturePickupState(pickup);
+            if (state == null) return;
+            NetPickup entry = new NetPickup();
+            entry.netId = nextPickupNetId++;
+            if (entry.netId <= 0) throw new InvalidOperationException("Pickup identity exhausted.");
+            entry.pickupObjectId = pickupObjectId;
+            entry.pickup = pickup;
+            entry.debris = pickup.GetComponentInParent<DebrisObject>();
+            entry.state = state;
+            entry.owner = owner;
+            entry.position = pickup.transform.position;
+            TrackPickup(entry);
+            PublishPickupDefinition(entry);
+            LogBoth("Ground pickup " + entry.netId + " owner=" + owner + " id=" + pickupObjectId + " ammo=" + state.ammo
+                + " at " + entry.position);
+        }
+
+        private void TrackPickup(NetPickup entry)
+        {
+            netPickupsById[entry.netId] = entry;
+            // R6-P13: write the reverse direction once, on the entry itself.
+            entry.groundObjectId = entry.pickup.GetInstanceID();
+            netPickupsByObject[entry.groundObjectId] = entry;
+            retiredPickupObjects.Remove(entry.groundObjectId);
+            entry.pickup.IgnoredByRat = true;
+            entry.pickup.ClearIgnoredByRatFlagOnPickup = true;
+            if (entry.owner != Guid.Empty && entry.owner != participantId)
+            {
+                AlignSharedPickup(entry);
+                DetachPickupInteraction(entry.pickup);
+                (entry.debris != null ? entry.debris.gameObject : entry.pickup.gameObject).SetActive(false);
+            }
+        }
+
+        private static byte[] BuildPickupMessage(byte type, int id, PickupState state, Vector2 position,
+            Guid winner, byte slot)
+        {
+            byte[] encoded = EncodePickupState(state);
+            byte[] packet = new byte[PickupHeaderSize + encoded.Length];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = type;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes((ushort)encoded.Length), 0, packet, 20, 2);
+            packet[22] = slot;
+            Array.Copy(winner.ToByteArray(), 0, packet, 24, 16);
+            Array.Copy(encoded, 0, packet, PickupHeaderSize, encoded.Length);
+            return packet;
+        }
+
+        private static bool IsCompletePickupStatePacket(byte[] packet)
+        {
+            return packet.Length >= PickupSpawnLength && packet[7] == ProtocolRevision
+                && (packet[4] == MsgPickupSpawn || packet[23] == 0)
+                && BitConverter.ToUInt16(packet, 20) <= MaxPickupStateBytes
+                && packet.Length == PickupHeaderSize + BitConverter.ToUInt16(packet, 20);
+        }
+
+        private static PickupState ReadPickupMessage(byte[] packet, out int id, out Vector2 position)
+        {
+            id = BitConverter.ToInt32(packet, 8);
+            position = new Vector2(BitConverter.ToSingle(packet, 12), BitConverter.ToSingle(packet, 16));
+            if (id <= 0 || !IsFinite(position.x) || !IsFinite(position.y)
+                || (packet[4] != MsgPickupSpawn && packet[23] != 0)) return null;
+            return DecodePickupState(packet, PickupHeaderSize, BitConverter.ToUInt16(packet, 20));
+        }
+
+        private static byte[] BuildPickupControl(byte type, int id)
+        {
+            byte[] packet = BuildPacket(type, 0, Vector3.zero);
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            return packet;
+        }
+
+        public static bool EquipmentPickupPrefix(PickupObject __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            try
+            {
+                if (plugin.applyingPickupGrant)
+                {
+                    bool admitted = true;
+                    plugin.AuthorizeNpcNestedPickup(__instance, __0, ref admitted);
+                    return admitted;
+                }
+                return plugin.RecordNpcPickupDecision(__instance, plugin.FilterEquipmentPickup(__instance, __0));
+            }
+            catch (Exception e)
+            {
+                plugin.LogBoth("Pickup arbitration failed closed: " + e);
+                return plugin.RecordNpcPickupDecision(__instance, false);
+            }
+        }
+
+        private bool FilterEquipmentPickup(PickupObject pickup, PlayerController player)
+        {
+            if (pickup == null || ClientRecoveryBlocked || CheckpointLocalBlocked) return false;
+            bool npcBlocked = false;
+            NpcRewardPickupGate(pickup, ref npcBlocked);
+            if (npcBlocked) return false;
+            bool npcHandled = false;
+            FilterAuthorizedNpcPickup(pickup, player, ref npcHandled);
+            if (npcHandled) return false;
+            int instanceId = pickup.GetInstanceID();
+            if (pendingLocalDrops.ContainsKey(instanceId) || retiredPickupObjects.Contains(instanceId)) return false;
+            foreach (PendingDrop drop in pendingDrops.Values)
+                if (drop.escrow.pickup == pickup) return false;
+            NetPickup entry;
+            if (!netPickupsByObject.TryGetValue(instanceId, out entry)) return true;
+            if (entry.owner != Guid.Empty && entry.owner != participantId) return false;
+            if (player == null || player != GameManager.Instance.PrimaryPlayer || player.healthHaver.IsDead
+                || localDowned || settlementPending || settlementFinalized
+                || player.IsGhost || entry.claimed) return false;
+            if (entry.state.kind == 4 && !CanCollectWorldConsumable(pickup, player)) return false;
+            if (!IsClient)
+            {
+                if (TryAcquireSharedPickup(entry.state, pickup, player)) CommitHostPickup(entry, 0);
+                return false;
+            }
+            if (!entry.pendingClaim && mySlot > 0)
+            {
+                entry.pendingClaim = true;
+                SendPickupClaim(entry);
+            }
+            return false;
+        }
+
+        partial void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled);
+        partial void AuthorizeNpcNestedPickup(PickupObject pickup, PlayerController player, ref bool admitted);
+
+        private void SendPickupClaim(NetPickup entry)
+        {
+            if (!entry.claimLogged)
+            {
+                entry.claimLogged = true;
+                LogBoth("PICKUP-CLAIM net=" + entry.netId + " item=" + entry.pickupObjectId + " floor=" + myFloor);
+                TracePedestalClaim(IsClient ? mySlot : 0, entry, "request");
+            }
+            entry.claimSentAt = Time.unscaledTime;
+            SendWorldPacket(BuildPickupControl(MsgPickupClaim, entry.netId), manualPeer);
+        }
+
+        private bool ClaimIsInReach(int slot, NetPickup entry)
+        {
+            if (entry.pedestalVariant != 0) return PedestalClaimInReach(slot, entry);
+            Peer remote;
+            PlayerVitals vitals;
+            if (entry.pickup == null || !remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || remote.floor != hostFloorCounter || Time.unscaledTime - remote.lastPacketTime > 1.5f)
+                return false;
+            Vector2 offset = Vector2.zero;
+            if (playerVitals.TryGetValue(slot, out vitals))
+            {
+                if ((vitals.flags & 1) != 0) return false;
+                offset = vitals.hitboxOffset;
+            }
+            return ((Vector2)remote.netPos + offset - (Vector2)entry.pickup.transform.position).sqrMagnitude <= 9f;
+        }
+
+        private void HandlePickupClaim(byte[] packet, PeerHandle source)
+        {
+            Peer connection;
+            if (!hosting || IsClient || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
+                return;
+            int id = BitConverter.ToInt32(packet, 8);
+            PickupOutcome previous;
+            if (pickupOutcomes.TryGetValue(id, out previous))
+            {
+                SendRunPacket(previous.packet, source);
+                return;
+            }
+            NetPickup entry;
+            if (!netPickupsById.TryGetValue(id, out entry) || entry.claimed) return;
+            if ((entry.owner != Guid.Empty && entry.owner != connection.participantId)
+                || !ClaimIsInReach(connection.assignedSlot, entry))
+            {
+                if (!entry.rejectLogged)
+                {
+                    entry.rejectLogged = true;
+                    LogBoth("PICKUP-REJECT net=" + id + " item=" + entry.pickupObjectId
+                        + " slot=" + connection.assignedSlot + " reason="
+                        + (entry.owner != Guid.Empty && entry.owner != connection.participantId ? "owner" : "reach-or-stale"));
+                    TracePedestalClaim(connection.assignedSlot, entry, "reject");
+                }
+                SendWorldPacket(BuildPickupControl(MsgPickupReject, id), source);
+                return;
+            }
+            CommitHostPickup(entry, (byte)connection.assignedSlot);
+        }
+
+        private void CommitHostPickup(NetPickup entry, byte slot)
+        {
+            if (entry.claimed || pickupOutcomes.ContainsKey(entry.netId)) return;
+            entry.claimed = true;
+            PickupOutcome outcome = new PickupOutcome();
+            outcome.state = entry.state;
+            outcome.slot = slot;
+            outcome.winner = slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty;
+            outcome.packet = BuildPickupMessage(MsgPickupRemove, entry.netId, entry.state,
+                entry.position, outcome.winner, slot);
+            pickupOutcomes[entry.netId] = outcome;
+            CommitNpcRewardPickup(entry.pickup);
+            UnregisterPickup(entry, slot == 0);
+            BroadcastRunPacket(outcome.packet);
+            // P4-7（D21）：本条广播的获胜者是**别人**时，主机自己也要吃"队友加成"。
+            // 主机作为获胜者（slot 0）时不调用——它已经在自己那条 `FilterEquipmentPickup`
+            // 路径里跑过原生的 +50%/+20%，重复调用会变成叠加。
+            if (slot != 0) ApplySpreadAmmoToTeammate(entry.state, slot);
+            LogBoth("Pickup committed " + entry.netId + " winner=" + slot
+                + " item=" + entry.pickupObjectId + " floor=" + hostFloorCounter);
+        }
+
+        private static void DetachPickupInteraction(PickupObject pickup)
+        {
+            IPlayerInteractable interactable = pickup as IPlayerInteractable;
+            if (interactable == null) return;
+            RoomHandler.unassignedInteractableObjects.Remove(interactable);
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            // R6-P13: resolve the pickup's own room first (one position lookup) and only
+            // walk the room table when that room really does not hold the interactable.
+            // The legacy shape asked *every* room whether it had it - O(rooms) per detach,
+            // and every one of those queries is itself a registry scan inside the room.
+            // R6-P13b (an interactable-registration index) is not available on this build:
+            // Harmony refuses both RoomHandler registration entry points with "IL Compile
+            // Error" (recorded in build/next-round/r6-p13b-interactable-index-20260914/).
+            // The detach therefore keeps the shape measured in P13a - the object's own room
+            // first, then the legacy walk - and reports the walk's real cost.
+            IntVector2 cell = ((Vector2)pickup.transform.position).ToIntVector2(VectorConversions.Floor);
+            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell)) pickupDetachOutOfBounds++;
+            else
+            {
+                RoomHandler owner = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+                if (owner != null && owner.IsRegistered(interactable))
+                {
+                    owner.DeregisterInteractable(interactable);
+                    pickupDetachIndexed++;
+                    // Rooms the legacy walk would have asked (each question being a
+                    // registry scan inside the room).  Measured, not assumed.
+                    pickupDetachRoomsAvoided += gm.Dungeon.data.rooms.Count;
+                    return;
+                }
+                pickupDetachNotRegistered++;
+            }
+            pickupDetachFallbacks++;
+            foreach (RoomHandler room in gm.Dungeon.data.rooms)
+            {
+                pickupDetachRoomsScanned++;
+                if (room.IsRegistered(interactable)) room.DeregisterInteractable(interactable);
+            }
+        }
+
+        // Every destroy carries the reason it happened: "the thrown gun vanished" was an archived
+        // failure that no counter could attribute, and a bare count cannot tell a claim's normal
+        // teardown from the world object being destroyed by mistake.
+        // Whether the local player's own game holds this object right now, i.e. the sync layer must
+        // not destroy it: it is the current gun, it is in that player's inventory, or it sits under
+        // that player's transform (the attach point the game parents a held gun to).
+        private bool LocalGameReclaimed(PickupObject pickup)
+        {
+            if (pickup == null) return false;
+            try
+            {
+                GameManager manager = GameManager.Instance;
+                PlayerController player = manager != null ? manager.PrimaryPlayer : null;
+                if (player == null) return false;
+                Gun gun = pickup as Gun;
+                if (gun != null)
+                {
+                    if (player.CurrentGun == gun) return true;
+                    if (player.inventory != null && player.inventory.AllGuns != null
+                        && player.inventory.AllGuns.Contains(gun)) return true;
+                }
+                Transform parent = pickup.transform.parent;
+                return parent != null && parent.IsChildOf(player.transform);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private void DestroyGroundPickup(PickupObject pickup)
+        {
+            DestroyGroundPickup(pickup, "unspecified");
+        }
+
+        private void DestroyGroundPickup(PickupObject pickup, string reason)
+        {
+            if (pickup == null) return;
+            TraceNpcRewardOrigin(pickup, "destroy:" + reason);
+            npcRewardOrigins.Remove(pickup);
+            groundPickupsDestroyed++;
+            int reasonIndex = GroundDestroyReasonIndex(reason);
+            groundDestroyByReason[reasonIndex]++;
+            if (groundDestroyLogCount < 6)
+            {
+                groundDestroyLogCount++;
+                LogBoth("ground pickup destroyed (" + reason + "): " + pickup.name + " id="
+                    + pickup.PickupObjectId + " kind=" + EquipmentKind(pickup));
+            }
+            retiredPickupObjects.Add(pickup.GetInstanceID());
+            DetachPickupInteraction(pickup);
+            DebrisObject debris = pickup.GetComponentInParent<DebrisObject>();
+            GameObject root = debris != null ? debris.gameObject : pickup.gameObject;
+            root.SetActive(false);
+            UnityEngine.Object.Destroy(root);
+        }
+
+        private long localDropsObserved, localDropLogCount, localDropsGrounded;
+        private long thrownGroundedSeen, thrownGroundedLogCount, dropRejectedByGateTotal, dropGateLogCount;
+        private long throwGunCalls, throwGunLogCount, ceaseAttackCalls;
+        private long dropAckKeptLocal, dropRetractsSent, pickupRetracted, pickupRetractRejected;
+        private long pickupRetractMissing;
+        // V04（0x5A）：`retractResends` = 待发队列里的重发次数，`retractConfirmed` = 主机移除广播证明
+        // 落地、条目收工的条数，`retractTimeouts` = 次数用尽后明确放弃的条数。
+        private long pickupRetractResends, pickupRetractConfirmed, pickupRetractTimeouts;
+        private const int GroundDestroyReasons = 8;
+        private readonly long[] groundDestroyByReason = new long[GroundDestroyReasons];
+        private long groundPickupsDestroyed, groundDestroyLogCount;
+        private static readonly string[] GroundDestroyReasonNames = new string[GroundDestroyReasons]
+        {
+            "unspecified", "drop-escrow", "unregister-private", "claim-lost", "pending-cancel",
+            "world-superseded", "session-teardown", "outcome-teardown"
+        };
+
+        private static int GroundDestroyReasonIndex(string reason)
+        {
+            for (int i = 0; i < GroundDestroyReasonNames.Length; i++)
+                if (GroundDestroyReasonNames[i] == reason) return i;
+            return 0;
+        }
+
+        private string DescribeGroundDestroys()
+        {
+            StringBuilder sb = new StringBuilder("destroyed=" + groundPickupsDestroyed + "/");
+            for (int i = 0; i < GroundDestroyReasons; i++)
+            {
+                if (groundDestroyByReason[i] == 0) continue;
+                sb.Append(GroundDestroyReasonNames[i]).Append(':').Append(groundDestroyByReason[i]).Append(',');
+            }
+            return sb.ToString();
+        }
+
+        private string DescribeThrowPath()
+        {
+            return "throw=native" + throwGunCalls + ":cease" + ceaseAttackCalls + ":grounded" + thrownGroundedSeen
+                + ":obs" + localDropsObserved + ":rej" + dropRejectedByGateTotal + ":ground" + localDropsGrounded
+                + ":kept" + dropAckKeptLocal + ":retract" + dropRetractsSent + "/" + pickupRetracted
+                + "/rej" + pickupRetractRejected + "/miss" + pickupRetractMissing
+                + "/resend" + pickupRetractResends + ":ok" + pickupRetractConfirmed + ":giveup" + pickupRetractTimeouts
+                + " " + DescribeGroundDestroys();
+        }
+
+        private void UnregisterPickup(NetPickup entry, bool keepGroundObject)
+        {
+            if (entry.pedestalVariant != 0)
+            {
+                RetirePedestalView(entry);
+                netPickupsById.Remove(entry.netId);
+                return;
+            }
+            if (entry != null && GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && entry.pickupObjectId == GameManager.Instance.Dungeon.BossMasteryTokenItemId)
+                LogBoth("V3B-REMOVED netId=" + entry.netId + " id=" + entry.pickupObjectId
+                    + " owner=" + entry.owner + " hosting=" + hosting);
+            netPickupsById.Remove(entry.netId);
+            // R6-P13: the object key is on the entry (reverse index).  The legacy shape
+            // walked every tracked object and compared values - O(table) per removal, on a
+            // path that runs once per pickup in a run.  A scan is still possible for an
+            // entry that has no key, and that fallback is counted so it cannot hide.
+            if (entry.groundObjectId != 0)
+            {
+                retiredPickupObjects.Add(entry.groundObjectId);
+                netPickupsByObject.Remove(entry.groundObjectId);
+                entry.groundObjectId = 0;
+                pickupUnregisterIndexed++;
+                // What the legacy value-scan would have visited for this removal: the whole
+                // table as it stands now.  Recorded so the field row carries the avoided
+                // work instead of a claim about it.
+                pickupUnregisterEntriesAvoided += netPickupsByObject.Count;
+            }
+            else
+            {
+                pickupUnregisterFallbacks++;
+                List<int> stale = new List<int>();
+                foreach (KeyValuePair<int, NetPickup> item in netPickupsByObject)
+                {
+                    pickupUnregisterEntriesScanned++;
+                    if (item.Value == entry) stale.Add(item.Key);
+                }
+                foreach (int key in stale)
+                {
+                    retiredPickupObjects.Add(key);
+                    netPickupsByObject.Remove(key);
+                    pickupUnregisterEntriesScanned++;
+                }
+            }
+            if (!keepGroundObject) DestroyGroundPickup(entry.pickup, "unregister-private");
+        }
+
+        private NetPickup CreateSharedPickup(int id, PickupState state, Vector2 position)
+        {
+            return CreateOwnedSharedPickup(id, state, position, Guid.Empty);
+        }
+
+        private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
+        {
+            PickupObject source = PickupObjectDatabase.GetById(state.pickupId);
+            // V-3b 诊断：Master Round 的个人复制体在客户端这一层被静默丢弃时，必须留下原因。
+            bool masteryShare = GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && state.pickupId == GameManager.Instance.Dungeon.BossMasteryTokenItemId;
+            if (source == null || EquipmentKind(source) != state.kind)
+            {
+                if (masteryShare)
+                    LogBoth("V3B-DROP branch=source id=" + state.pickupId + " source=" + (source != null)
+                        + " kind=" + state.kind + " actual=" + (source != null ? EquipmentKind(source) : -1)
+                        + " hosting=" + hosting);
+                return null;
+            }
+            DebrisObject debris;
+            spawningSharedPickup = true;
+            try
+            {
+                if (source is Gun)
+                {
+                    Gun gun = UnityEngine.Object.Instantiate(source.gameObject, position, Quaternion.identity)
+                        .GetComponent<Gun>();
+                    gun.gameObject.SetActive(true);
+                    ApplyPickupState(gun, state, false);
+                    debris = gun.DropGun(0f);
+                }
+                else
+                    debris = LootEngine.SpawnItem(source.gameObject, position, Vector2.zero, 0f,
+                        invalidUntilGrounded: false, doDefaultItemPoof: false, disableHeightBoost: true);
+            }
+            finally { spawningSharedPickup = false; }
+            PickupObject pickup = debris != null ? debris.GetComponentInChildren<PickupObject>() : null;
+            if (pickup == null)
+            {
+                if (masteryShare)
+                    LogBoth("V3B-DROP branch=debris id=" + state.pickupId + " debris=" + (debris != null)
+                        + " hosting=" + hosting + " pos=" + position);
+                return null;
+            }
+            if (!(pickup is Gun)) ApplyPickupState(pickup, state, false);
+            NetPickup entry = new NetPickup();
+            entry.netId = id;
+            entry.pickupObjectId = state.pickupId;
+            entry.pickup = pickup;
+            entry.debris = debris;
+            entry.state = state;
+            entry.owner = owner;
+            entry.position = position;
+            debris.OnGrounded += delegate { AlignSharedPickup(entry); };
+            TrackPickup(entry);
+            if (debris.Static) AlignSharedPickup(entry);
+            LogBoth("PICKUP-CREATE net=" + id + " item=" + state.pickupId + " owner=" + owner
+                + " client=" + IsClient + " floor=" + (IsClient ? myFloor : hostFloorCounter));
+            if (masteryShare)
+                LogBoth("V3B-CREATED netId=" + id + " id=" + state.pickupId + " owner=" + owner
+                    + " hosting=" + hosting + " tracked=" + netPickupsById.ContainsKey(id));
+            return entry;
+        }
+
+        private static void AlignSharedPickup(NetPickup entry)
+        {
+            if (entry.pickup == null || entry.debris == null) return;
+            Vector2 delta = entry.position - (Vector2)entry.pickup.transform.position;
+            entry.debris.transform.position += (Vector3)delta;
+            entry.debris.ClearVelocity();
+            entry.debris.ForceReinitializePosition();
+            if (entry.debris.specRigidbody != null) entry.debris.specRigidbody.Reinitialize();
+            if (entry.pickup.sprite != null) entry.pickup.sprite.UpdateZDepth();
+        }
+
+        private void HandlePickupSpawn(byte[] packet)
+        {
+            int id;
+            Vector2 position;
+            PickupState state = ReadPickupMessage(packet, out id, out position);
+            if (state == null || pickupOutcomes.ContainsKey(id) || completedPickupGrants.Contains(id)) return;
+            Guid owner = ReadParticipantId(packet, 24);
+            if (pickupDefinitionsLogged.Count < 512 && pickupDefinitionsLogged.Add(id))
+                LogBoth("PICKUP-RX net=" + id + " item=" + state.pickupId + " owner=" + owner
+                    + " eligible=" + (owner == Guid.Empty || owner == participantId) + " floor=" + myFloor);
+            if (GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && state.pickupId == GameManager.Instance.Dungeon.BossMasteryTokenItemId)
+                LogBoth("V3B-RX netId=" + id + " id=" + state.pickupId + " owner=" + owner
+                    + " me=" + participantId + " match=" + (owner == participantId) + " known=" + netPickupsById.ContainsKey(id));
+            if (owner != Guid.Empty && owner != participantId) return;
+            if (owner != Guid.Empty && publishedPickupIds.Contains(id)) return;
+            if (owner == Guid.Empty) publishedPickupIds.Add(id);
+            NetPickup entry;
+            if (netPickupsById.TryGetValue(id, out entry))
+            {
+                if (entry.pickupObjectId != state.pickupId || entry.pedestalVariant != packet[23]) return;
+                if (owner == Guid.Empty && entry.owner != Guid.Empty) ShowPublishedPickup(entry);
+                if (entry.owner != owner) return;
+                entry.position = position;
+                if (entry.pedestalVariant != 0) return;
+                if (entry.debris != null && entry.debris.Static) AlignSharedPickup(entry);
+                return;
+            }
+            if (pendingPickupSpawns.Count < 512) pendingPickupSpawns[id] = packet;
+        }
+
+        private void HandlePickupRemove(byte[] packet)
+        {
+            int id;
+            Vector2 position;
+            PickupState state = ReadPickupMessage(packet, out id, out position);
+            if (state == null || (packet[22] > MaxPeers && packet[22] != 255)) return;
+            if (completedPickupGrants.Contains(id))
+            {
+                if (PersistClientRecovery()) SendRunPacket(BuildPickupControl(MsgPickupAck, id), manualPeer);
+                return;
+            }
+            if (pickupOutcomes.ContainsKey(id)) return;
+            PickupOutcome outcome = new PickupOutcome();
+            outcome.state = state;
+            outcome.winner = ReadParticipantId(packet, 24);
+            outcome.slot = packet[22];
+            outcome.packet = packet;
+            pendingPickupSpawns.Remove(id);
+            pickupSpawnRetryAt.Remove(id);
+            LogBoth("PICKUP-OUTCOME net=" + id + " item=" + state.pickupId + " winner=" + outcome.slot
+                + " mine=" + (outcome.winner == participantId) + " floor=" + myFloor);
+            // V04（0x5A）：主机的移除广播证明这条撤回已经落地 ⇒ 待发的撤回条目收工。
+            RemovePendingRetract(id);
+            NetPickup entry;
+            if (netPickupsById.TryGetValue(id, out entry))
+            {
+                outcome.localPickup = entry.pickup;
+                UnregisterPickup(entry, true);
+            }
+            pickupOutcomes[id] = outcome;
+            // P1-2: defer the native Pickup()/destroy out of the receive pump.  The outcome
+            // is already registered and the id is now claimed, so re-delivery is still a
+            // no-op; only the expensive call moves to the tick's budgeted replay.
+            EnqueueDeferredPickupOutcome(id, outcome);
+        }
+
+        // V04（0x5A）：主机移除广播落地 ⇒ 对应的待发撤回收工（只清待发条目，不做任何游戏侧动作）。
+        private void RemovePendingRetract(int netId)
+        {
+            if (netId <= 0 || pendingDrops.Count == 0) return;
+            int found = 0;
+            foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
+            {
+                if (pair.Value.retractNetId != netId) continue;
+                pendingDrops.Remove(pair.Key);
+                found++;
+            }
+            if (found > 0) pickupRetractConfirmed += found;
+        }
+
+        // V04（0x5A）：待发撤回的有界重发（从 `TickSharedPickups` 拆出，便于离线见证）。**不**重发
+        // 0x50：主机已经受理并回了 net id，重发那条只会走判重分支。
+        private void TickPendingDropRetracts()
+        {
+            foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
+            {
+                PendingDrop drop = pair.Value;
+                if (drop.retractNetId <= 0) continue;
+                if (Time.unscaledTime < drop.retractAt) continue;
+                if (drop.retractAttempts >= PickupRetractResendCount)
+                {
+                    pickupRetractTimeouts++;
+                    LogBoth("Pickup retract gave up net=" + drop.retractNetId + " operation=" + pair.Key
+                        + " attempts=" + drop.retractAttempts + " (host copy stays until teardown)");
+                    pendingDrops.Remove(pair.Key);
+                    continue;
+                }
+                drop.retractAttempts++;
+                drop.retractAt = Time.unscaledTime + PickupRetractResendInterval;
+                pickupRetractResends++;
+                SendPickupRetract(drop.retractNetId, pair.Key);
+            }
+        }
+
+        private void EnqueueDeferredPickupOutcome(int id, PickupOutcome outcome)
+        {
+            // Hold the retry sweep back until the budgeted replay has had its turn:
+            // otherwise the same-tick sweep would finish every queued outcome and the
+            // per-frame budget would not bound anything.
+            outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
+            deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome));
+            pickupOutcomesDeferred++;
+            if (deferredPickupOutcomes.Count > pickupOutcomeDeferPeak)
+                pickupOutcomeDeferPeak = deferredPickupOutcomes.Count;
+        }
+
+        // P1-2 / P2-4: replay the deferred pickup outcomes under a per-frame budget.  A room
+        // clear can queue several in one pump pass; running them all inside the pump spiked the
+        // frame, so they run here instead - still exactly once, still in arrival order.  An
+        // outcome whose precondition is not met yet keeps its place (its nextSend gates when it
+        // is tried again), so a won-but-not-yet-collectable reward is never lost.
+        private void DrainDeferredPickupOutcomes(int budget)
+        {
+            int scanned = deferredPickupOutcomes.Count;
+            while (budget > 0 && scanned > 0 && deferredPickupOutcomes.Count > 0)
+            {
+                scanned--;
+                KeyValuePair<int, PickupOutcome> pair = deferredPickupOutcomes[0];
+                deferredPickupOutcomes.RemoveAt(0);
+                if (completedPickupGrants.Contains(pair.Key)) continue;
+                if (Time.unscaledTime < pair.Value.nextSend)
+                {
+                    // Not its turn yet: keep it queued, unchanged, for a later tick.
+                    deferredPickupOutcomes.Add(pair);
+                    continue;
+                }
+                budget--;
+                FinishClientPickupOutcome(pair.Key, pair.Value);
+            }
+        }
+
+        private void FinishClientPickupOutcome(int id, PickupOutcome outcome)
+        {
+            if (completedPickupGrants.Contains(id)) return;
+            bool mine = outcome.slot <= MaxPeers && outcome.winner == participantId && participantId != Guid.Empty;
+            if (mine)
+            {
+                // P2-4 (H3): a precondition that is not met *yet* is not a lost reward.
+                // The outcome stays registered and is re-driven by the tick replay below
+                // (and the periodic retry sweep), instead of returning into the void - which
+                // is what permanently dropped the item ("won the pickup the frame it went
+                // down / while settlement was in flight").  The wait is bounded and counted.
+                if (!LocalVitalsReady() || mySlot == 0 || localDowned || settlementPending || settlementFinalized)
+                {
+                    pickupOutcomeWaits++;
+                    outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
+                    if (deferredPickupOutcomes.Count > pickupOutcomeWaitPeak)
+                        pickupOutcomeWaitPeak = deferredPickupOutcomes.Count;
+                    if (deferredPickupOutcomes.Count < 512)
+                        deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome));
+                    return;
+                }
+                if (!TryAcquireSharedPickup(outcome.state, outcome.localPickup, GameManager.Instance.PrimaryPlayer))
+                {
+                    // Retry admission or a proven receipt's state application. An unknown
+                    // native outcome stays pending without replaying native Pickup.
+                    pickupOutcomeWaits++;
+                    outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
+                    if (deferredPickupOutcomes.Count < 512)
+                        deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome));
+                    return;
+                }
+            }
+            else
+            {
+                // P4-7（D21）：散弹被队友拿走时，本端拿"队友加成"（原版只给另一名玩家，这里给全部队友）。
+                ApplySpreadAmmoToTeammate(outcome.state, outcome.slot);
+                DestroyGroundPickup(outcome.localPickup, "claim-lost");
+            }
+            outcome.localPickup = null;
+            completedPickupGrants.Add(id);
+            LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + mine + " floor=" + myFloor);
+            if (PersistClientRecovery()) SendRunPacket(BuildPickupControl(MsgPickupAck, id), manualPeer);
+        }
+
+
+        // V-3b（D23/D5）：**Master Round 的个人复制体被取走时，必须给持有者记一次无伤通关记录**。
+        // 线上实测（`run=20260920-130102-816`）：客户端的个人件被 `Pickup` 后 `MasteryTokensCollectedThisRun`
+        // 仍是 0 —— 原生那条计数挂在**基座**的拾取路径上，而我们的个人件是普通拾取物，绕开了它。
+        private void CountMasteryTokenPickup(PlayerController player, PickupState state)
+        {
+            if (player == null || state == null || !GameManager.HasInstance || GameManager.Instance.Dungeon == null) return;
+            if (state.pickupId != GameManager.Instance.Dungeon.BossMasteryTokenItemId) return;
+            player.MasteryTokensCollectedThisRun++;
+            masteryTokensCounted++;
+            LogBoth("Master Round counted for slot-owned run record: total=" + player.MasteryTokensCollectedThisRun);
+        }
+
+        private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)
+        {
+            if (player == null || player.inventory == null) return false;
+            if (state.kind == 4) return TryAcquireWorldConsumable(state, pickup, player);
+            return TryAcquireSharedEquipment(state, pickup, player);
+        }
+
+        private void HandlePickupAck(byte[] packet, PeerHandle source)
+        {
+            Peer peer;
+            PickupOutcome outcome;
+            if (peers.TryGetValue(source, out peer)
+                && pickupOutcomes.TryGetValue(BitConverter.ToInt32(packet, 8), out outcome))
+                outcome.acknowledged.Add(peer.participantId);
+        }
+
+        private void HandlePickupDrop(byte[] packet, PeerHandle source)
+        {
+            Peer connection;
+            if (!hosting || IsClient || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
+                return;
+            int operation;
+            Vector2 position;
+            PickupState state = ReadPickupMessage(packet, out operation, out position);
+            if (state == null) return;
+            connection.lastDropOperation = Math.Max(connection.lastDropOperation, operation);
+            string key = connection.participantId.ToString("N") + ":" + operation;
+            int netId;
+            if (!seenDropKeys.TryGetValue(key, out netId))
+            {
+                if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
+                PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
+                bool valid = template != null && EquipmentKind(template) == state.kind && (state.flags & 1) != 0
+                    && netPickupsById.Count < 512 && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
+                DungeonData data = GameManager.Instance.Dungeon.data;
+                int x = Mathf.FloorToInt(position.x), y = Mathf.FloorToInt(position.y);
+                valid &= data.CheckInBoundsAndValid(x, y) && data[x, y].type == CellType.FLOOR;
+                netId = valid ? nextPickupNetId++ : 0;
+                NetPickup created = netId > 0 ? CreateOwnedSharedPickup(netId, state, position, connection.participantId) : null;
+                if (created == null) netId = 0;
+                seenDropKeys[key] = netId;
+                if (created != null) PublishPickupDefinition(created);
+            }
+            byte[] receipt = BuildPickupControl(MsgPickupDropAck, operation);
+            Array.Copy(BitConverter.GetBytes(netId), 0, receipt, 12, 4);
+            SendRunPacket(receipt, source);
+        }
+
+        private void HandlePickupDropAck(byte[] packet)
+        {
+            int operation = BitConverter.ToInt32(packet, 8);
+            PendingDrop pending;
+            if (!pendingDrops.TryGetValue(operation, out pending)) return;
+            if (BitConverter.ToInt32(packet, 12) <= 0) { pending.rejected = true; return; }
+            // The host now owns a shared copy, so the local object is normally destroyed to leave
+            // one authoritative copy.  It must not be destroyed when the local player's own game
+            // has (re-)taken it: a thrown gun that comes back to its thrower is that player's live
+            // weapon again - measured while this path ran, the object was the current gun, in the
+            // inventory and drawn in the hand - and destroying it left the player with no gun at
+            // all while the host kept a copy of it.  The shared copy is the residual in that case
+            // (retiring it needs a drop-retract message, recorded as open).
+            if (LocalGameReclaimed(pending.escrow.pickup))
+            {
+                dropAckKeptLocal++;
+                // The host's copy of this drop is a phantom now: tell it to withdraw the drop, and
+                // it retires its copy and broadcasts the removal to the other clients.  The local
+                // object stays exactly where the local game put it.
+                //
+                // V04（0x5A）：这里的撤回是单发、没有 ACK，丢了主机的幻影拷贝就一直留着。所以条目
+                // **不再立刻摘表**：留在 `pendingDrops` 里当待发队列，按 `PickupRetractResendCount`
+                // 有界重发（同一个 operation id，主机侧按 `seenDropKeys` 幂等），直到主机的移除广播
+                // 落地（`RemovePendingRetract`）或次数用尽（`pickupRetractTimeouts`）。
+                int retractNetId = BitConverter.ToInt32(packet, 12);
+                pending.retractNetId = retractNetId;
+                pending.retractAttempts = 1;
+                pending.retractAt = Time.unscaledTime + PickupRetractResendInterval;
+                SendPickupRetract(retractNetId, operation);
+                return;
+            }
+            DestroyGroundPickup(pending.escrow.pickup, "pending-cancel");
+            pendingDrops.Remove(operation);
+            PersistClientRecovery();
+        }
+
+        // Protocol 28, client -> host: withdraw a shared drop.  Only the peer that announced the
+        // drop may retract it, and only while that shared copy is still unclaimed: the drop key
+        // (that peer's participant id plus its own operation id) has to name exactly this net id.
+        private void HandlePickupRetract(byte[] packet, PeerHandle source)
+        {
+            Peer connection;
+            if (!hosting || IsClient || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
+                return;
+            int netId = BitConverter.ToInt32(packet, 8);
+            int operation = BitConverter.ToInt32(packet, 12);
+            if (netId <= 0 || operation <= 0)
+                return;
+            string key = connection.participantId.ToString("N") + ":" + operation;
+            int known;
+            if (!seenDropKeys.TryGetValue(key, out known) || known != netId)
+            {
+                pickupRetractRejected++;
+                return;
+            }
+            NetPickup entry;
+            if (!netPickupsById.TryGetValue(netId, out entry))
+            {
+                // Already retired (the drop was claimed, or a retract arrived twice): the key is
+                // dropped either way so a later drop can use its own operation id.
+                pickupRetractMissing++;
+                seenDropKeys.Remove(key);
+                return;
+            }
+            if (entry.claimed) return;
+            seenDropKeys.Remove(key);
+            pickupRetracted++;
+            // The same authoritative removal a claim uses: the host destroys its copy and every
+            // client retires its replica (including the retracting client, whose own object is not
+            // in that registry - it kept it locally).
+            CommitHostPickup(entry, 255);
+            LogBoth("Pickup retracted " + netId + " by slot " + connection.assignedSlot
+                + " operation=" + operation);
+        }
+
+        private void SendPickupRetract(int netId, int operation)
+        {
+            if (netId <= 0 || operation <= 0) return;
+            byte[] packet = BuildPickupControl(MsgPickupRetract, netId);
+            Array.Copy(BitConverter.GetBytes(operation), 0, packet, 12, 4);
+            dropRetractsSent++;
+            SendRunPacket(packet, manualPeer);
+            LogBoth("Pickup retract sent net=" + netId + " operation=" + operation);
+        }
+
+        private void HandlePickupReject(byte[] packet)
+        {
+            NetPickup entry;
+            if (netPickupsById.TryGetValue(BitConverter.ToInt32(packet, 8), out entry))
+            {
+                entry.pendingClaim = false;
+                IPlayerInteractable interactable = entry.pickup as IPlayerInteractable;
+                if (interactable != null && !RoomHandler.unassignedInteractableObjects.Contains(interactable))
+                    RoomHandler.unassignedInteractableObjects.Add(interactable);
+            }
+        }
+
+        partial void HandleNpcRewardGrounded(PickupObject pickup, DebrisObject debris, ref bool handled);
+        partial void NpcRewardPickupGate(PickupObject pickup, ref bool blocked);
+        partial void CommitNpcRewardPickup(PickupObject pickup);
+        partial void TickNpcRewardDelivery();
+
+        private void TickSharedPickups(float dt)
+        {
+            TickNpcRewardDelivery();
+            if (!sessionStarted) return;
+            TickPedestalViews();
+            foreach (KeyValuePair<int, LocalDrop> pair in new List<KeyValuePair<int, LocalDrop>>(pendingLocalDrops))
+                if (pair.Value.pickup == null || pair.Value.debris == null) pendingLocalDrops.Remove(pair.Key);
+            if (IsClient)
+            {
+                // V-3b 诊断：只在这张表非空时、每秒一行，回答"为什么个人定义没被物化"。
+                if (pendingPickupSpawns.Count > 0 && Time.unscaledTime - pickupDiagAt > 1f)
+                {
+                    pickupDiagAt = Time.unscaledTime;
+                    LogBoth("V3B-TICK pending=" + pendingPickupSpawns.Count + " blocked=" + ClientRecoveryBlocked
+                        + " canCreate=" + CanCreateEnemyDummies() + " outcomes=" + pickupOutcomes.Count);
+                }
+                if (ClientRecoveryBlocked) return;
+                // P1-2: replay pickup-remove outcomes dequeued from the pump, bounded per frame.
+                DrainDeferredPickupOutcomes(DeferredPickupOutcomesPerFrame);
+                TickPendingDropRetracts();
+                foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
+                {
+                    PendingDrop drop = pair.Value;
+                    if (drop.retractNetId > 0) continue;   // 待发撤回由 TickPendingDropRetracts 单独推进
+                    if (Time.unscaledTime - drop.sentAt < PickupRetryInterval) continue;
+                    if (!drop.rejected) SendPendingDrop(drop);
+                    else if (LocalVitalsReady())
+                    {
+                        drop.sentAt = Time.unscaledTime;
+                        if (drop.escrow.debris != null) drop.escrow.debris.gameObject.SetActive(true);
+                        if (TryAcquireSharedPickup(drop.state, drop.escrow.pickup, GameManager.Instance.PrimaryPlayer))
+                            pendingDrops.Remove(pair.Key);
+                    }
+                }
+                if (CanCreateEnemyDummies())
+                    DrainPendingPickupSpawns();
+                foreach (NetPickup entry in netPickupsById.Values)
+                {
+                    if (entry.pendingClaim && Time.unscaledTime - entry.claimSentAt >= PickupRetryInterval)
+                        SendPickupClaim(entry);
+                    if (entry.pendingShare && Time.unscaledTime - entry.shareSentAt >= PickupRetryInterval)
+                        SendPickupShare(entry);
+                }
+                foreach (KeyValuePair<int, PickupOutcome> pair in pickupOutcomes)
+                    if (!completedPickupGrants.Contains(pair.Key) && Time.unscaledTime >= pair.Value.nextSend)
+                    {
+                        pair.Value.nextSend = Time.unscaledTime + PickupRetryInterval;
+                        FinishClientPickupOutcome(pair.Key, pair.Value);
+                    }
+                return;
+            }
+            pickupSnapshotTimer -= dt;
+            if (pickupSnapshotTimer <= 0f && CanCreateEnemyDummies())
+            {
+                pickupSnapshotTimer = 0.75f;
+                foreach (NetPickup entry in new List<NetPickup>(netPickupsById.Values))
+                {
+                    if (entry.pedestalVariant == 0)
+                    {
+                        if (entry.pickup == null) { CommitHostPickup(entry, 255); continue; }
+                        entry.position = entry.pickup.transform.position;
+                    }
+                    PublishPickupDefinition(entry);
+                }
+            }
+            foreach (PickupOutcome outcome in pickupOutcomes.Values)
+            {
+                if (Time.unscaledTime < outcome.nextSend) continue;
+                outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
+                foreach (Peer peer in peers.Values)
+                    if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
+                        && !outcome.acknowledged.Contains(peer.participantId))
+                        SendRunPacket(outcome.packet, peer.handle);
+            }
+        }
+
+        private void DrainPendingPickupSpawns()
+        {
+            int budget = 4;
+            List<KeyValuePair<int, byte[]>> queued = new List<KeyValuePair<int, byte[]>>(pendingPickupSpawns);
+            if (queued.Count == 0) return;
+            int start = pickupSpawnCursor % queued.Count;
+            for (int i = 0; i < queued.Count; i++)
+            {
+                int index = (start + i) % queued.Count;
+                KeyValuePair<int, byte[]> pair = queued[index];
+                pickupSpawnCursor = (index + 1) % queued.Count;
+                float retryAt;
+                if (pickupSpawnRetryAt.TryGetValue(pair.Key, out retryAt) && Time.unscaledTime < retryAt) continue;
+                int id;
+                Vector2 position;
+                PickupState state = ReadPickupMessage(pair.Value, out id, out position);
+                if (state == null || pickupOutcomes.ContainsKey(id) || completedPickupGrants.Contains(id)
+                    || netPickupsById.ContainsKey(id))
+                {
+                    pendingPickupSpawns.Remove(pair.Key);
+                    pickupSpawnRetryAt.Remove(pair.Key);
+                    continue;
+                }
+                // Keep the authoritative definition until materialization succeeds or it is retired.
+                pickupSpawnRetryAt[pair.Key] = Time.unscaledTime + PickupRetryInterval;
+                NetPickup created = pair.Value[23] == 0
+                    ? CreateOwnedSharedPickup(id, state, position, ReadParticipantId(pair.Value, 24))
+                    : CreatePedestalPickup(id, state, position, ReadParticipantId(pair.Value, 24), pair.Value[23], null);
+                if (created != null)
+                {
+                    pendingPickupSpawns.Remove(pair.Key);
+                    pickupSpawnRetryAt.Remove(pair.Key);
+                }
+                else if (pickupSpawnFailuresLogged.Count < 512 && pickupSpawnFailuresLogged.Add(id))
+                    LogBoth("PICKUP-CREATE-WAIT net=" + id + " item=" + state.pickupId + " floor=" + myFloor);
+                if (--budget == 0) break;
+            }
+        }
+
+        private void ClearPickupState()
+        {
+            ClearPedestalViews();
+            ClearPickupAcquisitions();
+            if (IsClient)
+                foreach (NetPickup entry in new List<NetPickup>(netPickupsById.Values))
+                    DestroyGroundPickup(entry.pickup, "session-teardown");
+            netPickupsById.Clear();
+            netPickupsByObject.Clear();
+            pendingLocalDrops.Clear();
+            pendingPickupSpawns.Clear();
+            pickupSpawnRetryAt.Clear();
+            pickupDefinitionsLogged.Clear();
+            pickupSpawnFailuresLogged.Clear();
+            pickupSpawnCursor = 0;
+            publishedPickupIds.Clear();
+            shareKeyConsumed = false;
+            pickupSnapshotTimer = 0f;
+            ClearWorldLootState();
+            ResetNpcRewardOrigins();
+        }
+
+        private void ResetPickupSession()
+        {
+            ClearPickupState();
+            foreach (PendingDrop drop in pendingDrops.Values)
+                DestroyGroundPickup(drop.escrow.pickup, "session-teardown");
+            pendingDrops.Clear();
+            foreach (PickupOutcome outcome in pickupOutcomes.Values)
+                DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
+            pickupOutcomes.Clear();
+            completedPickupGrants.Clear();
+            retiredPickupObjects.Clear();
+            seenDropKeys.Clear();
+            nextPickupNetId = nextDropId = 1;
+        }
+    }
+}

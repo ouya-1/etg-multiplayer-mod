@@ -1,0 +1,224 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using BepInEx;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+[BepInPlugin("com.local.etg.generationprobe", "Generation Probe", "1.0.0")]
+public sealed class GenerationProbe : BaseUnityPlugin
+{
+    private static StreamWriter trace;
+    private static bool active, emptyFlags, uniformInputs;
+    private string output;
+    private static string label;
+    private static int reads;
+    private const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance;
+    private void Awake()
+    {
+        output = Path.GetFullPath(Path.Combine(Paths.BepInExRootPath, ".."));
+        if (!File.Exists(Path.Combine(output, "generation-probe-owned.txt")))
+            throw new InvalidOperationException("Not an isolated probe runtime.");
+        // 存档隔离：preloader patcher 在本机不可用，改为统一在此处覆盖 SavePath（见 ProbeIsolationEvidence）。
+        ProbeIsolationEvidence.EnsureIsolatedSavePath(output);
+        ProbeIsolationEvidence.Record(output);
+        SaveManager.PreventMidgameSaveDeletionOnExit = true;
+        Directory.CreateDirectory(SaveManager.SavePath);
+        TestDesktopGuard.Install();
+        Foyer.DoIntroSequence = false;
+        Application.runInBackground = true;
+        Application.targetFrameRate = 60;
+        trace = new StreamWriter(Path.Combine(output, "generation.tsv"), false, Encoding.UTF8);
+        trace.AutoFlush = false;
+        Harmony h = new Harmony("com.local.etg.generationprobe");
+        h.Patch(AccessTools.Method(typeof(GameStatsManager), "GetFlag", new[] { typeof(GungeonFlags) }),
+            postfix: new HarmonyMethod(typeof(GenerationProbe), "Flag"));
+        h.Patch(AccessTools.Method(typeof(DungeonPrerequisite), "CheckConditionsFulfilled", Type.EmptyTypes),
+            postfix: new HarmonyMethod(typeof(GenerationProbe), "Prerequisite"));
+        h.Patch(AccessTools.Method(typeof(LoopFlowBuilder), "NotifyPlacedRoomData"),
+            prefix: new HarmonyMethod(typeof(GenerationProbe), "SelectedRoom"));
+        h.Patch(AccessTools.Method(typeof(BraveRandom), "GenerationRandomValue"),
+            postfix: new HarmonyMethod(typeof(GenerationProbe), "RandomRead"));
+        h.Patch(AccessTools.Method(typeof(PrototypeDungeonRoom), "UpdatePrecalculatedData"),
+            prefix: new HarmonyMethod(typeof(GenerationProbe), "Precalculated"));
+        // 统一输入模式：把生成期所有存档叶子读取强制为固定权威值，验证“统一读取⇒布局一致”。
+        Type gsm = typeof(GameStatsManager);
+        PatchLeaf(h, AccessTools.Method(gsm, "GetPlayerStatValue", new[] { typeof(TrackedStats) }), "LeafStat");
+        PatchLeaf(h, AccessTools.Method(gsm, "GetPlayerMaximum", new[] { typeof(TrackedMaximums) }), "LeafMax");
+        PatchLeaf(h, AccessTools.Method(gsm, "GetCharacterSpecificFlag", new[] { typeof(CharacterSpecificGungeonFlags) }), "LeafCharFlag1");
+        PatchLeaf(h, AccessTools.Method(gsm, "GetCharacterSpecificFlag", new[] { typeof(PlayableCharacters), typeof(CharacterSpecificGungeonFlags) }), "LeafCharFlag2");
+        PatchLeaf(h, AccessTools.Method(gsm, "QueryEncounterable", new[] { typeof(string) }), "LeafEncStr");
+        PatchLeaf(h, AccessTools.Method(gsm, "QueryEncounterable", new[] { typeof(EncounterDatabaseEntry) }), "LeafEncEntry");
+        PatchLeaf(h, AccessTools.Method(gsm, "QueryEncounterable", new[] { typeof(EncounterTrackable) }), "LeafEncTrack");
+        PatchLeaf(h, AccessTools.Method(gsm, "QueryRoomEncountered", new[] { typeof(string) }), "LeafRoomStr");
+        PatchLeaf(h, AccessTools.Method(gsm, "QueryRoomEncountered", new[] { typeof(PrototypeDungeonRoom) }), "LeafRoomProto");
+    }
+    private static void PatchLeaf(Harmony h, MethodInfo target, string hook)
+    {
+        if (target == null) { trace.WriteLine("LEAF-MISSING\t" + hook); return; }
+        h.Patch(target, postfix: new HarmonyMethod(typeof(GenerationProbe), hook));
+    }
+    // 叶子统一：仅在统一输入模式下覆盖返回值；否则原样记录。固定权威值 = 全 false / 全 0。
+    public static void LeafStat(TrackedStats __0, ref float __result) { if (uniformInputs) __result = 0f; }
+    public static void LeafMax(TrackedMaximums __0, ref float __result) { if (uniformInputs) __result = 0f; }
+    public static void LeafCharFlag1(CharacterSpecificGungeonFlags __0, ref bool __result) { if (uniformInputs) __result = false; }
+    public static void LeafCharFlag2(PlayableCharacters __0, CharacterSpecificGungeonFlags __1, ref bool __result) { if (uniformInputs) __result = false; }
+    public static void LeafEncStr(string __0, ref int __result) { if (uniformInputs) __result = 0; }
+    public static void LeafEncEntry(EncounterDatabaseEntry __0, ref int __result) { if (uniformInputs) __result = 0; }
+    public static void LeafEncTrack(EncounterTrackable __0, ref int __result) { if (uniformInputs) __result = 0; }
+    public static void LeafRoomStr(string __0, ref int __result) { if (uniformInputs) __result = 0; }
+    public static void LeafRoomProto(PrototypeDungeonRoom __0, ref int __result) { if (uniformInputs) __result = 0; }
+    // 生成前把无法 hook 的 public 字段强制为固定权威值（同进程实验可直接写）。
+    private static void ForceUniformFields()
+    {
+        GameStatsManager s = GameStatsManager.Instance;
+        if (s == null) return;
+        s.isChump = false;
+        s.isTurboMode = false;
+        s.rainbowRunToggled = false;
+        s.AccumulatedBeetleMerchantChance = 0f;
+        s.AccumulatedUsedBeetleMerchantChance = 0f;
+        s.CurrentRobotArmFloor = 0;
+        s.NumberRunsValidCellWithoutSpawn = 0;
+    }
+    public static void Flag(GungeonFlags __0, ref bool __result)
+    {
+        if (uniformInputs) __result = false;
+        if (!active) return;
+        if (emptyFlags) __result = false;
+        trace.WriteLine(label + "\tflag\t" + __0 + "\t" + __result);
+    }
+    public static void Prerequisite(DungeonPrerequisite __instance, bool __result)
+    {
+        if (!active) return;
+        reads++;
+        trace.WriteLine(label + "\tprereq\t" + __instance.prerequisiteType + "|" + __instance.saveFlagToCheck
+            + "|" + __instance.encounteredObjectGuid + "|" + __instance.statToCheck + "|" + __instance.comparisonValue
+            + "\t" + __result);
+    }
+    public static void SelectedRoom(PrototypeDungeonRoom __0)
+    { if (active) trace.WriteLine(label + "\tselect\t" + (__0 == null ? "<null>" : __0.name)); }
+    public static void RandomRead(float __result)
+    { if (active) trace.WriteLine(label + "\trandom\t" + __result.ToString("R")); }
+    public static void Precalculated(PrototypeDungeonRoom __instance)
+    { if (active) trace.WriteLine(label + "\tprecalc\t" + __instance.name); }
+    private IEnumerator Start()
+    {
+        float deadline = Time.realtimeSinceStartup + 90;
+        while (!GameManager.HasInstance || !GameStatsManager.HasInstance || GameManager.Instance.IsLoadingLevel
+            || UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>() == null)
+        {
+            if (Time.realtimeSinceStartup > deadline) { Finish("FAIL startup timeout"); yield break; }
+            yield return null;
+        }
+        string[] args = Environment.GetCommandLineArgs();
+        if (Array.IndexOf(args, "-etgm-startup-only") >= 0)
+        {
+            trace.WriteLine("CHECK True isolated native main menu ready");
+            Finish("PASS startup probe completed");
+            yield break;
+        }
+        int modeIndex = Array.IndexOf(args, "-etgm-gen-mode");
+        string requestedMode = modeIndex >= 0 ? args[modeIndex + 1] : "all";
+        int seedIndex = Array.IndexOf(args, "-etgm-gen-seed");
+        int requestedSeed = seedIndex >= 0 ? int.Parse(args[seedIndex + 1]) : 0;
+        foreach (int seed in requestedSeed == 0 ? new[] { 860829715, 861003981 } : new[] { requestedSeed })
+        foreach (string mode in requestedMode == "all"
+            ? new[] { "native", "repeat", "empty-flags", "yield-noise", "isolated-noise" } : new[] { requestedMode })
+        {
+            label = seed + "/" + mode;
+            reads = 0;
+            emptyFlags = mode == "empty-flags";
+            uniformInputs = mode == "uniform-inputs";
+            active = true;
+            LoopDungeonGenerator generator = null;
+            IEnumerator tracker = null;
+            try
+            {
+                GameManager gm = GameManager.Instance;
+                GameLevelDefinition definition = gm.GetLevelDefinitionFromName("tt_castle");
+                AccessTools.Field(typeof(GameManager), "m_loadingLevel").SetValue(gm, true);
+                gm.CurrentlyGeneratingDungeonPrefab = DungeonDatabase.GetOrLoadByName(definition.dungeonPrefabPath);
+                gm.InitializeForRunWithSeed(seed + 1);
+                gm.InitializeForRunWithSeed(seed);
+                if (uniformInputs) ForceUniformFields();
+                int chosenSeed = gm.CurrentlyGeneratingDungeonPrefab.GetDungeonSeed();
+                UnityEngine.Random.InitState(chosenSeed);
+                BraveRandom.InitializeWithSeed(chosenSeed);
+                if (uniformInputs) ForceUniformFields();
+                DungeonFlowLevelEntry entry = definition.flowEntries.Count > 0 ? definition.LovinglySelectDungeonFlow() : null;
+                generator = new LoopDungeonGenerator(gm.CurrentlyGeneratingDungeonPrefab, chosenSeed);
+                if (entry != null)
+                {
+                    DungeonFlow flow = FlowDatabase.GetOrLoadByName(entry.flowPath);
+                    if (flow == null) flow = FlowDatabase.GetOrLoadByName("Boss Rooms/" + entry.flowPath);
+                    if (flow == null) throw new InvalidOperationException("Missing flow " + entry.flowPath);
+                    generator.AssignFlow(flow);
+                }
+                trace.WriteLine(label + "\tflow\t" + (entry == null ? "<default>" : entry.flowPath));
+                tracker = generator.GenerateDungeonLayoutDeferred().GetEnumerator();
+                if (mode == "isolated-noise")
+                {
+                    // 产品程序集已作为 BepInEx 插件加载（见 runner：probe-reference 会破坏 fiSettings）。
+                    // 直接从已加载程序集取 RandomIsolatedEnumerator，避免再次 LoadFrom 产生第二个副本。
+                    Assembly product = typeof(EtgMultiplayer.EtgMultiplayerPlugin).Assembly;
+                    Type isolated = product.GetType("EtgMultiplayer.EtgMultiplayerPlugin", true)
+                        .GetNestedType("RandomIsolatedEnumerator", BindingFlags.NonPublic);
+                    tracker = (IEnumerator)Activator.CreateInstance(isolated, new object[] { tracker });
+                }
+            }
+            catch (Exception e) { Finish("FAIL " + label + " " + e); yield break; }
+            int yields = 0;
+            while (true)
+            {
+                bool more;
+                try { more = tracker.MoveNext(); }
+                catch (Exception e) { Finish("FAIL " + label + " " + e); yield break; }
+                if (!more) break;
+                yields++;
+                // Every mode must return to Unity so the window can process messages.
+                // Preserve the baseline sequence across frames; noise modes deliberately perturb it.
+                UnityEngine.Random.State betweenSteps = UnityEngine.Random.state;
+                active = false;
+                trace.Flush();
+                yield return null;
+                UnityEngine.Random.state = betweenSteps;
+                if (mode == "yield-noise" || mode == "isolated-noise")
+                {
+                    for (int i = 0; i < 17; i++) UnityEngine.Random.Range(0, 10000);
+                }
+                active = true;
+            }
+            active = false;
+            DungeonData data = generator.DeferredGeneratedData;
+            List<string> rooms = new List<string>();
+            foreach (RoomHandler room in data.rooms)
+                rooms.Add(room.area.basePosition.x + "," + room.area.basePosition.y + ","
+                    + room.area.dimensions.x + "," + room.area.dimensions.y + ","
+                    + room.area.PrototypeRoomCategory + "," + room.GetRoomName());
+            rooms.Sort(StringComparer.Ordinal);
+            uint hash = 2166136261;
+            foreach (byte b in Encoding.UTF8.GetBytes(string.Join("|", rooms.ToArray()))) hash = unchecked((hash ^ b) * 16777619);
+            trace.WriteLine(label + "\tRESULT\t" + hash.ToString("X8") + "\trooms=" + rooms.Count
+                + "\treads=" + reads + "\tyields=" + yields);
+            File.WriteAllLines(Path.Combine(output, label.Replace("/", "-") + "-rooms.txt"), rooms.ToArray());
+            GameManager.Instance.CurrentlyGeneratingDungeonPrefab = null;
+            AccessTools.Field(typeof(GameManager), "m_loadingLevel").SetValue(GameManager.Instance, false);
+            yield return null;
+        }
+        Finish("PASS generation probe completed");
+    }
+    private void Finish(string result)
+    {
+        active = false;
+        trace.WriteLine(result);
+        trace.Flush();
+        trace.Dispose();
+        File.WriteAllText(Path.Combine(output, "done.txt"), result);
+        Application.Quit();
+    }
+}

@@ -1,0 +1,1667 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgEnemyHit = 0x20;
+        private const byte MsgEnemyHitAck = 0x21;
+        private const byte MsgRunStats = 0x22;
+        // R11（计划 14.3.1）：快照节奏、全量刷新周期、单条记录宽度与每包上限。
+        private const float StatsSnapshotSeconds = 1f;
+        private const int StatsFullRefreshEvery = 5;
+        // R12（计划 14.3.2 参与者历史）：一条记录 = 36 字节统计 + 16 字节**参与者身份**。
+        // 记录的归属是身份，`[0]` 的槽位只是显示位置：座位换了主人时旧记录搬进历史，
+        // 新主人从零开始——统计不再跟着槽位走，所以谁都不会继承别人的数字。
+        private const int StatsRecordSize = 56 + StatsSharesSize + StatsCardSize;
+        // 自检：上面三段的起点必须正好铺满一条记录，多一段少一段都在这里暴露。
+        // 整包必须放得进一个数据报：这是**硬**约束，不是风格问题。多一条记录、多一段卡片区
+        // 都可能让结算包超预算而被静默拒收，所以在这里用编译期常量把它钉住。
+        public const bool SettlementPacketFits = 76 + 4 * StatsRecordSize
+            <= WireProtocol.DatagramBudget - WireProtocol.EnvelopeSize;
+        private const bool StatsLayoutOk = StatsSharesOffset == 56
+            && StatsCardOffset == StatsSharesOffset + StatsSharesSize
+            && StatsRecordSize == StatsCardOffset + StatsCardSize;
+        private const int StatsIdentityOffset = 36;
+        // R11（计划 14.3.7）：参战时长（秒）跟在 16 字节身份后面。权威端累计、接收端只显示，
+        // 所以四个端的"参战时间"按构造就是同一个数。
+        private const int StatsParticipationOffset = 52;
+        // R11（计划 14.4 的房间/首领页签）：记录末尾是**按房间的份额**——每项 24 字节
+        // （8 字节房间名哈希 + 4 字节伤害 float + 4 字节击杀 + 4 字节首领数 + 4 字节首领伤害）。
+        // 房间名本身不上线：接收端只需要"同一个房间是同一格"，哈希足够，而且定长。
+        private const int StatsShareSize = 24;
+        private const int StatsMaxShares = 4;
+        private const int StatsSharesSize = StatsMaxShares * StatsShareSize;
+        // R11（用户 2026-09-18 的卡片式结算界面）：每张卡还要两样东西——本局装备的 pickup id
+        // （2 字节一个，最多 24 个）和底部资源串（UTF-8，最多 32 字节）。两者都是定长区。
+        private const int StatsMaxCardItems = 24;
+        private const int StatsCardItemsSize = StatsMaxCardItems * 2;
+        // 装备 id 串（"12,45,101"）单独一段，与资源串一样是定长区。
+        // 36 字节而不是更大：结算包是"头 76 + 4 条记录"的**单包**，必须放进
+        // `MaxInnerPayload`（1164）。记录 280 字节时整包 1196 > 1164，被信封闸门整包拒收，
+        // 客户端永远收不到结算表（实测 `20260918-153857-205`：A 端已冻结、B/C/D 一直
+        // `settlementFinalized=False` 直到超时）。268 字节时整包 1148，留出余量。
+        // 24 件装备的 id 串在真实局里远不到 36 字节（实测每人 3~5 件）；
+        // 真被截断时 `statsCardItemsTextTruncated` 会记一笔，不静默丢。
+        private const int StatsCardItemsTextBytes = 36;
+        private const int StatsCardResourceBytes = 32;
+        private const int StatsCardSize = StatsCardItemsSize + StatsCardItemsTextBytes
+            + StatsCardResourceBytes;
+        // 三段并排放在记录里，**每一段的位置都从记录起点算**。以前是"从末尾往前数"，
+        // 一旦有新的段加进来（本例：卡片段），往前数的那些就全部错位：份额会被当成垃圾读出来、
+        // `ReadRunStatsRecord` 于是返回 null、接收端**整包丢弃**，表现得像"一条都没收到"
+        // （实测 `20260918-142123-003`：客户端 `rs=pkt6:hwp6:disp6` 而 `app=try0`）。
+        private const int StatsSharesOffset = 56;
+        private const int StatsCardOffset = StatsSharesOffset + StatsSharesSize;
+        private const int StatsMaxRecordsPerPacket = 12;
+        private const byte StatsFlagFull = 1;
+        private const byte StatsFlagDeparted = 1;
+        private const byte StatsFlagRetired = 2;
+        // 历史里保留多少条**已经不在场上**的记录。它和 4 个座位无关：一局里来过又走掉的
+        // 参与者比座位多，>4 是正常情形，只是要有个上限免得包无限长。
+        private const int StatsMaxHistoryRecords = 8;
+        private readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits = new Dictionary<uint, PendingEnemyHit>();
+                private long pendingEnemyHitsDroppedNoSession;
+        // 主机侧命中请求的可见账（收到多少、因为什么没落地）。见 `HandleEnemyHit` 里的注释。
+        private long hostHitRequestsReceived, hostHitNoSuchEnemy, hostHitWrongFloor, hostHitActorGone;
+        private string hostHitUnexplainedLast = "none";
+        private float preHitHealth, postHitHealth;
+        private long hostHitEnemyDead, hostHitNoCollider, hostHitUnexplained;
+        private readonly Dictionary<Peer, HitHistory> hitHistories = new Dictionary<Peer, HitHistory>();
+        private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
+        private readonly HashSet<PlayerController> godModePlayers = new HashSet<PlayerController>();
+        private bool? godModeOverride;
+        private uint nextHitSequence;
+        private int applyingHitSlot = -1;
+        // 正在替客户端落地一发命中。这个窗口里的嵌套 `ApplyDamage`（就是落地本身）
+        // 不能再被观察一次，否则记账归属会被内层覆盖。见 `NetworkDamagePrefix`。
+        private bool landingRemoteHit;
+        // 权威端最近一次伤害记账的归属（见 `NetworkDamagePostfix`）。
+        private int hostAttributionSlot = -1;
+        private double hostAttributionTotal;
+        private string hostAttributionLast = "none";
+        private long damagePostfixCalls, damagePostfixNoState, damagePostfixZeroApplied;
+        private string damagePostfixLastSeen = "none";
+        // R11（计划 14.1）：权威端正在替哪个参与者跑效果，以及那段因果是什么。它只在
+        // `ExecuteAuthoritativeActiveProfile` 的同步执行期间有效（try/finally 复位），
+        // 所以它描述的是"这一笔伤害确实由这个参与者的这次激活引起"，而不是时间窗口里的猜测。
+        private int applyingEffectSlot = -1;
+        private string applyingEffectCause = "none";
+        // 原生爆炸的伤害**不是同步的**：`Exploder.HandleExplosion` 是协程，先做表现、再
+        // `yield return new WaitForSeconds(data.explosionDelay)`（默认 0.1 秒），然后才遍历
+        // `StaticReferenceManager.AllHealthHavers` 施加伤害（`decompiled/Exploder.cs:553-560`）。
+        // 所以"这一炸是谁造成的"必须带过一个有界窗口，而不是只在同步调用栈里有效。
+        // 窗口很短（0.6 秒）、只由一次**被接纳的激活**打开，且优先于那条 4 秒的 Blank/环境窗口。
+        private const float EffectCauseSeconds = 0.6f;
+        private int effectCauseSlot = -1;
+        private float effectCauseUntil = -1f;
+        // 显式因果归到参与者账上的伤害（与窗口启发式分开计数，便于逐端对照）。
+        private double effectAttributedDamage;
+        private long effectAttributedDamageEvents;
+        // 归属不到的伤害：world/unknown。计划 14.2 的恒等式把它算在左边第二项，
+        // 因此它必须是**独立可读**的量，而不是"没人记账所以看起来不存在"。
+        private double worldUnknownDamage;
+        private long worldUnknownDamageEvents;
+        // R11（计划 14.3.1）：快照的带宽与内容要能实测——"目标约 1Hz、不每次 hit 广播全榜"这条
+        // 只有在字节数被记下来之后才算做到，所以发送/接收两侧都记。
+        private long statsSnapshotsSent, statsSnapshotBytes, statsRecordsSent, statsFullSnapshots;
+        private long statsBroadcasts, statsChangedRecordsLast, statsChangedRecordsMax;
+        // 客户端落地诊断：收到多少条、被哪一关挡掉。判据读的就是客户端表里的数字，
+        // 所以"收到但没落地"必须能一眼看出来（实测 `20260918-141635-053`：主机 `bc/sent` 都在涨，
+        // 客户端判据仍读 0）。
+        private long statsApplyAttempts, statsApplyNull;
+        private long runStatsPacketsReceived, runStatsPacketsAfterFinal;
+        private long statsApplyStale;
+        private string statsApplyLast = "none";
+        private long statsRecordsApplied, statsRecordsStale, statsSnapshotsReceived;
+        // R12（计划 14.3.2）：参与者历史。现役表按槽位放当前这张椅子上的人，历史按**身份**留
+        // 每一个来过的人（含已经离局的），所以"这一局谁打了多少"不随座位易主而改变。
+        private readonly Dictionary<Guid, PlayerRunStats> participantHistory = new Dictionary<Guid, PlayerRunStats>();
+        private readonly Dictionary<int, Guid> statsSlotOwners = new Dictionary<int, Guid>();
+        private long statsRetainedRecords, statsRetiredRecordsSent, statsRetiredRecordsApplied;
+        private long statsInheritanceBlocked, statsIdentitiesSent, statsIdentitiesApplied;
+        // 只在“版本没前进、但离局标志翻转了”这条路径上计数：它是权威端状态压过本端累计
+        // 版本号的证据（客户端上那一份读数就是靠这一条路才跟得上）。
+        private long statsDepartureFlagUpdates;
+        private uint statsRevision;
+        private uint receivedStatsRevision;
+        private bool hasReceivedStats;
+        private float statsTimer;
+        private long enemyHitsReported;
+        private long enemyHitsApplied;
+        // R12（计划 14.3.3）：会话内单调 tick（每帧 +1，只在一局里递增），冻结结算把它记成
+        // `freezeTick`；`appliedHitOrdinal` 是权威端**真正应用过**的命中数（内联与延后都算），
+        // 冻结时作为 `commitCut`：它之后被接纳的命中不在这一份冻结表里。
+        private uint sessionTick;
+        private long appliedHitOrdinal;
+        // Fair budget scheduling for host-side hit application (plan B2, section
+        // 7.1/7.2): the native ApplyDamage call is the expensive part of a hit
+        // request, and four players firing into a full room deliver a burst of
+        // them in one frame (2x-load run measured receive p99 4.75ms with the
+        // budget already spent).  Validated requests are therefore queued and
+        // applied a bounded number per frame; dedup already happened, so a
+        // request is still applied exactly once, just no longer all at once.
+        private const int HostHitsPerFrameInline = 8;
+        private const int HostHitsPerFrameDrain = 4;
+        private const int HostHitQueueCapacity = 1024;
+        // Plan 7.1/7.2: pending reliable work is capped per connection as well
+        // as in total, and the drain rotates between connections, so one client
+        // firing into a full room cannot push another client's hits behind its
+        // own backlog.
+        private const int HostHitQueueCapacityPerConnection = 256;
+        private readonly List<DeferredHostHitQueue> deferredHostHitQueues = new List<DeferredHostHitQueue>();
+        private int deferredHostHitCount;
+        private int deferredHostHitCursor;
+        private long hostHitsQueueRejected;
+        private long hostHitsDeferred;
+        private long hostHitsAppliedDeferred;
+        private long hostHitsQueueMax;
+        private long hostHitsInlineOverflow;
+
+        private sealed class DeferredHostHitQueue
+        {
+            public Peer connection;
+            public readonly Queue<DeferredHostHit> hits = new Queue<DeferredHostHit>();
+        }
+
+        private DeferredHostHitQueue DeferredHitQueueFor(Peer connection)
+        {
+            for (int i = 0; i < deferredHostHitQueues.Count; i++)
+                if (deferredHostHitQueues[i].connection == connection) return deferredHostHitQueues[i];
+            DeferredHostHitQueue queue = new DeferredHostHitQueue();
+            queue.connection = connection;
+            deferredHostHitQueues.Add(queue);
+            return queue;
+        }
+
+        // One hit from the connection whose turn it is; empty queues leave the
+        // rotation immediately so an idle connection never costs a slot.
+        private DeferredHostHit DequeueFairHit()
+        {
+            int scanned = 0;
+            int total = deferredHostHitQueues.Count;
+            while (deferredHostHitQueues.Count > 0 && scanned <= total)
+            {
+                if (deferredHostHitCursor >= deferredHostHitQueues.Count) deferredHostHitCursor = 0;
+                DeferredHostHitQueue queue = deferredHostHitQueues[deferredHostHitCursor];
+                if (queue.hits.Count > 0)
+                {
+                    DeferredHostHit hit = queue.hits.Dequeue();
+                    deferredHostHitCount--;
+                    deferredHostHitCursor++;
+                    if (deferredHostHitCursor >= deferredHostHitQueues.Count) deferredHostHitCursor = 0;
+                    return hit;
+                }
+                deferredHostHitQueues.RemoveAt(deferredHostHitCursor);
+                if (deferredHostHitCursor >= deferredHostHitQueues.Count) deferredHostHitCursor = 0;
+                scanned++;
+            }
+            return null;
+        }
+
+        private sealed class DeferredHostHit
+        {
+            public uint sequence;
+            public int id;
+            public ushort colliderIndex;
+            public byte flags;
+            public float damage;
+            public Vector2 direction;
+            public int damageTypes;
+            public DamageCategory category;
+            public PeerHandle source;
+            public Peer connection;
+            // Queue-entry time, so the deferred application reports its own
+            // received->applied latency (review P1-06).
+            public float receivedAt;
+        }
+
+        private sealed class PendingEnemyHit
+        {
+            public byte[] packet;
+            public uint epoch;
+            public int floor;
+            public float nextSend;
+            public float expires;
+        }
+
+        // Allowance for this frame's inline hit applications; refilled each frame.
+        private int hostHitBudget = HostHitsPerFrameInline;
+
+        // Called once per frame, before the receive pump, so the allowance covers
+        // this frame's burst rather than a stale value from the previous tick.
+        private void ResetHostHitBudget()
+        {
+            hostHitBudget = HostHitsPerFrameInline;
+        }
+
+        private sealed class HitHistory
+        {
+            public bool hasHighest;
+            public uint highest;
+            public readonly uint[] seen = new uint[2048];
+            public readonly Dictionary<uint, byte[]> acknowledgements = new Dictionary<uint, byte[]>();
+            public readonly Queue<uint> order = new Queue<uint>();
+            // Accepted but not yet applied (deferred under the frame budget).
+            // A retry of one of these must not be answered with a zero-damage
+            // acknowledgement, or the client would stop retrying before the
+            // real application happened.
+            public readonly HashSet<uint> queued = new HashSet<uint>();
+        }
+
+        private sealed class PlayerRunStats
+        {
+            public byte character = 255;
+            public double damageDealt;
+            public int kills;
+            public double damageTaken;
+            public int deaths;
+            public int revives;
+            // R11（计划 14.3.1）：这一条记录的**版本**。接收端按它判"这条是不是新的"，
+            // 于是"只发变化过的记录"这种合批不会让旧值把新值盖回去，丢一两个快照也只是晚一拍。
+            public uint revision;
+            // R12（计划 14.3.2）：这一条记录**属于哪个参与者**（身份，不是槽位），
+            // 以及它的主人此刻是否已经离局（离局保留，回来接着记）。
+            public Guid participantId;
+            public bool departed;
+            public bool retired;
+            public int slot;
+            // R11（计划 14.4 的"房间/首领"两个页签）：这一条记录在**各个房间**里落了多少伤害、
+            // 拿了多少击杀（含首领）。它是权威端的事实，随记录一起上线，于是客户端的房间页签
+            // 说的数与权威端一致（客户端自己不打伤害，本机那一份账是空的）。
+            public readonly List<RoomLedgerShare> rooms = new List<RoomLedgerShare>();
+            public int bosses;
+            // 卡片数据：本局装备 id 列表与底部资源串（权威端抓的，客户端拿它画卡片）。
+            public readonly List<int> cardItems = new List<int>();
+            public string cardResources = "";
+            // 装备 id 列表的字符串形态。**两边都要**：权威端据此判断"变没变"，接收端读到的就是
+            // 它，客户端不该自己再拼（id 的权威在主机，客户端只有本机那一份）。
+            public string cardItemsText = "";
+            // R11（计划 14.3.7）：这一局里这个人**真的在场上**的累计秒数（权威端每秒加一次，
+            // 离场的那几拍不加）。0 表示"没有这一项数据"，显示端要跟 0 秒分开。
+            public float participation;
+        }
+
+        private sealed class DamageObservation
+        {
+            public int slot;
+            public Guid participantId;
+            public EnemyState enemy;
+            public float healthBefore;
+            public bool wasDead;
+            // R11（计划 14.1/14.2）：这一笔伤害来自**显式因果**（权威端替某个参与者跑的效果），
+            // 而不是"最近 4 秒的环境/Blank 窗口"推测出来的。
+            public bool explicitCause;
+        }
+
+        private void InstallCombatHooks(Harmony harmony)
+        {
+            MethodInfo applyDamage = typeof(HealthHaver).GetMethod("ApplyDamage", new Type[] {
+                typeof(float), typeof(Vector2), typeof(string), typeof(CoreDamageTypes),
+                typeof(DamageCategory), typeof(bool), typeof(PixelCollider), typeof(bool) });
+            harmony.Patch(applyDamage,
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePrefix")),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePostfix")));
+            LogBoth("HealthHaver damage authority hooks applied.");
+        }
+
+        public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,
+            string sourceName, CoreDamageTypes damageTypes, DamageCategory damageCategory,
+            bool ignoreInvulnerabilityFrames, PixelCollider hitPixelCollider, bool ignoreDamageCaps, ref object __state)
+        {
+            if (Instance == null) return true;
+            if (Instance.BeforePlayerDamage(__instance, ref __state)) return true;
+            return Instance.BeforeEnemyDamage(__instance, damage, direction, sourceName, damageTypes,
+                damageCategory, ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps, ref __state);
+        }
+
+        public static void NetworkDamagePostfix(HealthHaver __instance, object __state)
+        {
+            if (Instance == null || __instance == null || Instance.settlementFinalized) return;
+            PlayerDamageObservation playerObservation = __state as PlayerDamageObservation;
+            if (playerObservation != null)
+            {
+                Instance.AfterPlayerDamage(__instance, playerObservation);
+                return;
+            }
+            DamageObservation observation = __state as DamageObservation;
+            // 诊断：postfix 到底有没有被调到、拿到的是什么。`attr[none tot=0]` 说明记账那次
+            // postfix 一次都没进（实测 `20260918-141344-304`）。
+            Instance.damagePostfixCalls++;
+            if (observation == null) { Instance.damagePostfixNoState++; return; }
+            float applied = Mathf.Max(0f, observation.healthBefore - __instance.GetCurrentHealth());
+            Instance.damagePostfixLastSeen = "slot=" + observation.slot + " before="
+                + observation.healthBefore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
+                + " now=" + __instance.GetCurrentHealth().ToString("0.##",
+                    System.Globalization.CultureInfo.InvariantCulture);
+            if (applied <= 0f) { Instance.damagePostfixZeroApplied++; return; }
+            Instance.NoteEnemyDeathCredit(__instance, observation);
+            // Both local and remote damage reach this postfix. Keep the room share
+            // on the same observation as the total, including nested native damage.
+            Instance.RecordRoomHit(__instance, applied, observation.slot);
+            // R11（计划 14.2.4）：归属不到的伤害进 world/unknown，不进任何参与者的账，
+            // 也不为 slot -1 造一条会被广播出去的 runStats 记录。
+            if (observation.slot < 0)
+            {
+                Instance.worldUnknownDamage += applied;
+                Instance.worldUnknownDamageEvents++;
+                return;
+            }
+            PlayerRunStats stats = Instance.GetRunStats(observation.slot);
+            // 归属诊断：主机把这一发算到了谁的头上、算了多少。判据读的是 `runStats[slot].damageDealt`，
+            // 所以"谁"错了比"多少"错了更难看出来（实测 `20260918-141230-282`：伤害落地、
+            // `hh` 全绿，`authoritative damage by B` 仍然四端同红）。
+            Instance.hostAttributionSlot = observation.slot;
+            Instance.hostAttributionTotal += applied;
+            Instance.hostAttributionLast = "slot=" + observation.slot + " applied="
+                + applied.ToString("0.##", CultureInfo.InvariantCulture)
+                + " explicit=" + (observation.explicitCause ? 1 : 0);
+            stats.damageDealt += applied;
+            stats.revision++;
+            if (observation.explicitCause)
+            {
+                Instance.effectAttributedDamage += applied;
+                Instance.effectAttributedDamageEvents++;
+            }
+            Instance.statsRevision++;
+            Instance.statsTimer = 0f;
+        }
+
+        private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
+            CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider,
+            bool ignoreCaps, ref object observation)
+        {
+            int id;
+            EnemyState enemy;
+            if (!TryFindEnemy(health, out id, out enemy)) return true;
+            // D27 实锤：客户端驾驶者碾敌的伤害今天被这里整包丢掉 —— 原生碾压的来源名是
+            // `"Minecart Damage"`（`MineCartController.HandleRigidbodyCollision` → `HealthHaver.cs:550`），
+            // 它不在上面那四个"本端玩家造成"的名字里，于是既没进 `QueueEnemyHit`（客户端），
+            // 也没算到驾驶者头上（主机）。
+            // 判据不是"名字在白名单里"就算数：`LocalCartCrushDamage` 还要当场量一次"本端身体是否正原生
+            // 驾驶着一辆车、这具身体是否就在那辆车的碾压半径内"，所以别的伤害冒充不了矿车碾压
+            // （见 `MineCartSeats.cs` 里那条判据的三段注释）。
+            // `IsClient || SessionPlayerCount() > 1`：**单人会话一字不改**（1P 下碾压仍进 world/unknown，
+            // 与加这条之前完全一致）；多人会话里才把碾压归给驾驶者那一端（客户端 → 排队给主机落地，
+            // 主机本端 → slot 0），这正是 D27 要补的那条缺口。
+            bool localPlayerDamage = source == "primaryplayer" || source == "Player ID 0"
+                || source == "DODGEROLL" || source == "DODGEROLL OF AWESOME"
+                || (source == MineCartCrushSource && (IsClient || SessionPlayerCount() > 1)
+                    && LocalCartCrushDamage(health));
+            if (CheckpointLocalBlocked && localPlayerDamage && applyingHitSlot < 0) return false;
+            if (IsClient)
+            {
+                if (settlementPending || settlementFinalized) return false;
+                if (sessionStarted && mySlot > 0 && enemy.floor == myFloor && localPlayerDamage
+                    && IsFinite(damage) && damage > 0f)
+                {
+                    if (health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                        damage *= GameManager.Instance.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.DamageToBosses);
+                    QueueEnemyHit(id, enemy, damage, direction, damageTypes, category, ignoreFrames, collider, ignoreCaps);
+                }
+                return false;
+            }
+            if (settlementFinalized || (settlementPending && applyingHitSlot < 0)) return false;
+            int slot = applyingHitSlot >= 0 ? applyingHitSlot : localPlayerDamage ? 0 : -1;
+            // R11（计划 14.1/14.2）：**显式因果优先**。权威端替某个参与者跑的效果（主动道具
+            // profile 的同步伤害）在 `applyingEffectSlot` 里带着自己的 slot 与 cause，
+            // 这类伤害归到那个参与者——而不是下面那条"最近 4 秒谁按过 Blank / 谁提过环境请求"
+            // 的窗口启发式（计划 14.2.4：归属不到就进 world/unknown，不能塞给最近按 Blank 的人）。
+            bool explicitCause = false;
+            if (slot < 0 && applyingEffectSlot >= 0)
+            {
+                slot = applyingEffectSlot;
+                explicitCause = true;
+            }
+            // 有界因果窗口：这次激活自己那条**延后**的原生伤害链（爆炸协程等）。
+            if (slot < 0 && effectCauseSlot >= 0 && Time.unscaledTime <= effectCauseUntil)
+            {
+                slot = effectCauseSlot;
+                explicitCause = true;
+            }
+            // Unattributed native damage inside a fresh environment window
+            // (explosions chained from a player's break or blank request)
+            // belongs to that player.
+            if (slot < 0) slot = EnvironmentAttributionSlot();
+            // 归属不到（含 `slot == -1`）的伤害也要观察：它进 world/unknown 桶，不进任何人的账。
+            // 这正是计划 14.2 那条恒等式的第二项，少了它 sum(participants) 会被当成全部伤害。
+            if (hosting && sessionStarted && enemy.floor == hostFloorCounter)
+            {
+                DamageObservation state = new DamageObservation();
+                state.slot = slot;
+                state.participantId = slot >= 0 && slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty;
+                state.enemy = enemy;
+                state.healthBefore = health.GetCurrentHealth();
+                state.wasDead = health.IsDead;
+                state.explicitCause = explicitCause;
+                observation = state;
+            }
+            return true;
+        }
+
+        private bool TryFindEnemy(HealthHaver health, out int id, out EnemyState enemy)
+        {
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                if (pair.Value.actor != null && pair.Value.actor.healthHaver == health
+                    && (!sessionStarted || pair.Value.floor == (IsClient ? myFloor : hostFloorCounter)))
+                {
+                    id = pair.Key;
+                    enemy = pair.Value;
+                    return true;
+                }
+            id = -1;
+            enemy = null;
+            return false;
+        }
+
+        private void ConfigureEnemyHitCollider(EnemyState state)
+        {
+            if (state.actor == null || state.actor.specRigidbody == null) return;
+            SpeculativeRigidbody body = state.actor.specRigidbody;
+            body.enabled = true;
+            body.CollideWithOthers = state.hittable;
+            body.CollideWithTileMap = false;
+            body.Velocity = Vector2.zero;
+            body.Reinitialize();
+            // 用户实机（2026-09-20）：这一句把副本的 SRB 打开，而 `AIActor.Awake → InitializeCallbacks`
+            // 早就把接触伤害回调绑在它身上（组件 `enabled = false` 不解绑 C# 委托）⇒ 不打这一道，
+            // 本端玩家贴上去就会被 `AIActor.OnCollision` 扣血。详见 `NeutralizeReplicaTouchDamage`。
+            // 顺序**不是**判据：`Reinitialize()` 只重建物理状态（`decompiled/SpeculativeRigidbody.cs:627-642`），
+            // 不会重挂 `OnCollision`（唯一的挂点在 `decompiled/AIActor.cs:929/2115-2133`，一辈子一次），
+            // 所以这里放在 `Reinitialize()` 之后只是为了"物理态先就位、再摘订阅"读起来顺；摘掉是永久的。
+            NeutralizeReplicaTouchDamage(state);
+        }
+
+        private void QueueEnemyHit(int id, EnemyState enemy, float damage, Vector2 direction,
+            CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps)
+        {
+            if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage <= 0f
+                || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
+            uint sequence = ++nextHitSequence;
+            if (sequence == 0) sequence = ++nextHitSequence;
+            byte[] packet = new byte[32];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgEnemyHit;
+            packet[5] = mySlot;
+            packet[6] = (byte)((ignoreFrames ? 1 : 0) | (ignoreCaps ? 2 : 0));
+            packet[7] = (byte)category;
+            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 8, 2);
+            int colliderIndex = collider != null && enemy.actor.specRigidbody != null
+                ? enemy.actor.specRigidbody.PixelColliders.IndexOf(collider) : -1;
+            Array.Copy(BitConverter.GetBytes(colliderIndex < 0 ? ushort.MaxValue : (ushort)colliderIndex), 0, packet, 10, 2);
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(damage), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(direction.x), 0, packet, 20, 4);
+            Array.Copy(BitConverter.GetBytes(direction.y), 0, packet, 24, 4);
+            Array.Copy(BitConverter.GetBytes((int)damageTypes), 0, packet, 28, 4);
+            PendingEnemyHit pending = new PendingEnemyHit();
+            // 会话没开就不排队：裸包对端不认，排了也只是每 0.15 秒发一次注定被丢的包。
+            pending.packet = WrapWorldPacket(packet);
+            if (pending.packet == null) { pendingEnemyHitsDroppedNoSession++; return; }
+            pending.epoch = sessionEpoch;
+            pending.floor = myFloor;
+            pending.nextSend = Time.unscaledTime + 0.15f;
+            pending.expires = Time.unscaledTime + 4f;
+            pendingEnemyHits[sequence] = pending;
+            SendTo(pending.packet, manualPeer);
+            enemyHitsReported++;
+        }
+
+        private void HandleEnemyHit(byte[] packet, PeerHandle source, Peer connection)
+        {
+            // P1-1: this handler runs inline in the receive pump, so its whole cost is real
+            // main-thread time.  The native ApplyDamage call is timed separately from the
+            // index/query work around it (enemy lookup, dedup, Ack build) so "combat" can be
+            // attributed instead of guessed at.
+            long combatHitStart = profileClock.ElapsedTicks;
+            uint sequence = BitConverter.ToUInt32(packet, 12);
+            int id = BitConverter.ToUInt16(packet, 8);
+            float damage = BitConverter.ToSingle(packet, 16);
+            Vector2 direction = new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24));
+            DamageCategory category = (DamageCategory)packet[7];
+            if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
+                || !IsFinite(direction.x) || !IsFinite(direction.y)
+                || !Enum.IsDefined(typeof(DamageCategory), category)) return;
+            HitHistory history;
+            if (!hitHistories.TryGetValue(connection, out history))
+            {
+                history = new HitHistory();
+                hitHistories[connection] = history;
+            }
+            byte[] oldAck;
+            if (history.acknowledgements.TryGetValue(sequence, out oldAck))
+            {
+                SendWorldPacket(oldAck, source);
+                return;
+            }
+            int age = history.hasHighest ? unchecked((int)(history.highest - sequence)) : -1;
+            if ((history.hasHighest && age >= history.seen.Length) || history.seen[sequence % 2048] == sequence)
+            {
+                // A retry of an accepted-but-unapplied request is still in
+                // flight: stay silent so the client keeps retrying until the
+                // deferred application produces its real acknowledgement.
+                if (history.queued.Contains(sequence)) return;
+                SendWorldPacket(BuildHitAck(sequence, id, 0f, 0f), source);
+                return;
+            }
+            float applied = 0f;
+            float remaining = 0f;
+            // 主机**收到的**命中请求与它为什么不能落地，各记一笔。没有这一组计数时，
+            // "客户端说打中了、主机说没这回事"只能靠猜（实测 `20260918-140413-641`：
+            // 子弹已经到主机了，伤害链一点动静都没有，所有既有计数器都还是 0）。
+            hostHitRequestsReceived++;
+            EnemyState enemy;
+            if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
+                && enemy.actor.healthHaver != null && !enemy.actor.healthHaver.IsDead && !enemy.actor.IsGone
+                && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
+                && enemy.actor.specRigidbody.CollideWithOthers)
+            {
+                PixelCollider collider = null;
+                ushort colliderIndex = BitConverter.ToUInt16(packet, 10);
+                if (colliderIndex != ushort.MaxValue)
+                {
+                    SpeculativeRigidbody body = enemy.actor.specRigidbody;
+                    if (body == null || colliderIndex >= body.PixelColliders.Count) return;
+                    collider = body.PixelColliders[colliderIndex];
+                }
+                HealthHaver health = enemy.actor.healthHaver;
+                if (hostHitBudget <= 0)
+                {
+                    DeferredHostHitQueue queue = DeferredHitQueueFor(connection);
+                    if (deferredHostHitCount >= HostHitQueueCapacity
+                        || queue.hits.Count >= HostHitQueueCapacityPerConnection)
+                    {
+                        // Do not accept work that cannot be held: no
+                        // acknowledgement is sent, the client retries, and the
+                        // overload is visible instead of silent (plan 7.2).
+                        hostHitsQueueRejected++;
+                        return;
+                    }
+                    // Over this frame's allowance: accept and queue the
+                    // validated request; it is applied and acknowledged within
+                    // the next frames.
+                    DeferredHostHit deferred = new DeferredHostHit();
+                    deferred.sequence = sequence;
+                    deferred.id = id;
+                    deferred.colliderIndex = BitConverter.ToUInt16(packet, 10);
+                    deferred.flags = packet[6];
+                    deferred.damage = damage;
+                    deferred.direction = direction;
+                    deferred.damageTypes = BitConverter.ToInt32(packet, 28);
+                    deferred.category = category;
+                    deferred.source = source;
+                    deferred.connection = connection;
+                    deferred.receivedAt = Time.unscaledTime;
+                    queue.hits.Enqueue(deferred);
+                    deferredHostHitCount++;
+                    history.seen[sequence % 2048] = sequence;
+                    if (!history.hasHighest || unchecked((int)(sequence - history.highest)) > 0)
+                        history.highest = sequence;
+                    history.hasHighest = true;
+                    history.queued.Add(sequence);
+                    hostHitsDeferred++;
+                    if (deferredHostHitCount > hostHitsQueueMax) hostHitsQueueMax = deferredHostHitCount;
+                    return;
+                }
+                if (hostHitBudget <= 0) hostHitsInlineOverflow++;
+                history.seen[sequence % 2048] = sequence;
+                if (!history.hasHighest || unchecked((int)(sequence - history.highest)) > 0)
+                    history.highest = sequence;
+                history.hasHighest = true;
+                float before = health.GetCurrentHealth();
+                preHitHealth = before;
+                int previousSlot = applyingHitSlot;
+                applyingHitSlot = connection.assignedSlot;
+                bool previousLanding = landingRemoteHit;
+                landingRemoteHit = true;
+                long inlineApplyStart = profileClock.ElapsedTicks;
+                try
+                {
+                    health.ApplyDamage(damage, direction, "etgm-player-" + connection.assignedSlot,
+                        (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
+                        (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0);
+                }
+                finally { applyingHitSlot = previousSlot; landingRemoteHit = previousLanding; }
+                double inlineApplyMs = ProfileSeconds(profileClock.ElapsedTicks - inlineApplyStart) * 1000.0;
+                remaining = health.GetCurrentHealth();
+                postHitHealth = remaining;
+                applied = Mathf.Max(0f, before - remaining);
+                if (applied > 0f) enemyHitsApplied++;
+                // R12（计划 14.3.3）：权威端应用过的命中序数——冻结表的 `commitCut`。
+                appliedHitOrdinal++;
+                hostHitBudget--;
+                // **必须在这里收尾**：落地过请求就不能再往下走——末尾那段是"主机认得但没法落地"
+                // 的兜底，它会再发一个 `applied=0` 的确认并把真实结果覆盖掉（存储槽是同一个
+                // sequence）。实测 `20260918-140813-414`：主机血 60→54→48→42，伤害确实落地，
+                // 客户端却始终收到"打了 0 点"，`authoritative damage by B (shots=3)` 四端同红。
+                byte[] appliedAck = BuildHitAck(sequence, id, applied, remaining);
+                history.acknowledgements[sequence] = appliedAck;
+                history.order.Enqueue(sequence);
+                while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
+                SendWorldPacket(appliedAck, source);
+                // P1-1: the index/query half is the whole handler minus the native call.
+                double inlineTotalMs = ProfileSeconds(profileClock.ElapsedTicks - combatHitStart) * 1000.0;
+                double inlineIndexMs = inlineTotalMs - inlineApplyMs;
+                if (inlineIndexMs < 0.0) inlineIndexMs = 0.0;
+                ProfileCombatHit(inlineApplyMs, inlineIndexMs);
+                return;
+            }
+            // Reached for a request the host can answer but not apply (no live
+            // enemy): it is accepted as a no-op and joins the history so a
+            // replay is answered from the stored acknowledgement instead of
+            // being re-evaluated.
+            // 走到这里说明主机认得这条请求但**没有可落地的活敌人**，或者在落地那一步抛了异常：
+            // 把原因细分记下来，下次就能一眼看出是"这个 id 主机根本没有"还是"有但已经不活了/楼层不对"。
+            // 注意这一段的语义是"没落地"——落地成功的请求在上面就已经 return 了，
+            // 不会走到这里（早先版本会一路走到末尾，于是"落地成功"也被记成"未落地"）。
+            if (enemy == null) hostHitNoSuchEnemy++;
+            else if (enemy.floor != hostFloorCounter) hostHitWrongFloor++;
+            else if (enemy.actor == null || enemy.actor.IsGone) hostHitActorGone++;
+            else if (enemy.actor.healthHaver == null || enemy.actor.healthHaver.IsDead) hostHitEnemyDead++;
+            else if (enemy.actor.specRigidbody == null || !enemy.actor.specRigidbody.enabled
+                || !enemy.actor.specRigidbody.CollideWithOthers) hostHitNoCollider++;
+            else
+            {
+                // 条件全过还是没落地：`ApplyDamage` 抛了异常（被上面 `finally` 吃掉），
+                // 于是 `preHitHealth` 还是上一次的值。把前后血量与本次伤害记下来。
+                hostHitUnexplained++;
+                hostHitUnexplainedLast = "pre=" + preHitHealth.ToString("0.##", CultureInfo.InvariantCulture)
+                    + " post=" + postHitHealth.ToString("0.##", CultureInfo.InvariantCulture)
+                    + " dmg=" + damage.ToString("0.##", CultureInfo.InvariantCulture)
+                    + " seq=" + sequence;
+            }
+            history.seen[sequence % 2048] = sequence;
+            if (!history.hasHighest || unchecked((int)(sequence - history.highest)) > 0)
+                history.highest = sequence;
+            history.hasHighest = true;
+            byte[] ack = BuildHitAck(sequence, id, applied, remaining);
+            history.acknowledgements[sequence] = ack;
+            history.order.Enqueue(sequence);
+            while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
+            SendWorldPacket(ack, source);
+        }
+
+        // Drains queued hit applications under the same per-frame allowance, so a
+        // burst is spread over frames instead of landing in one.  Dedup ran before
+        // queueing, so every deferred request is applied exactly once.  The
+        // rotation takes one hit per connection per pass (plan 7.1).
+        private void DrainDeferredHostHits(int budget)
+        {
+            while (budget > 0 && deferredHostHitCount > 0)
+            {
+                DeferredHostHit hit = DequeueFairHit();
+                if (hit == null) return;
+                budget--;
+                hostHitsAppliedDeferred++;
+                long deferredStart = profileClock.ElapsedTicks;
+                double deferredApplyMs = 0.0;
+                EnemyState enemy;
+                float applied = 0f;
+                float remaining = 0f;
+                HitHistory history;
+                if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
+                    && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
+                    && !enemy.actor.healthHaver.IsDead && !enemy.actor.IsGone
+                    && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
+                    && enemy.actor.specRigidbody.CollideWithOthers)
+                {
+                    PixelCollider collider = null;
+                    SpeculativeRigidbody body = enemy.actor.specRigidbody;
+                    if (hit.colliderIndex != ushort.MaxValue)
+                    {
+                        if (body == null || hit.colliderIndex >= body.PixelColliders.Count) collider = null;
+                        else collider = body.PixelColliders[hit.colliderIndex];
+                    }
+                    HealthHaver health = enemy.actor.healthHaver;
+                    float before = health.GetCurrentHealth();
+                    int previousSlot = applyingHitSlot;
+                    applyingHitSlot = hit.connection != null ? hit.connection.assignedSlot : -1;
+                    long deferredApplyStart = profileClock.ElapsedTicks;
+                    try
+                    {
+                        health.ApplyDamage(hit.damage, hit.direction,
+                            "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
+                            (CoreDamageTypes)hit.damageTypes, hit.category,
+                            (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0);
+                    }
+                    finally { applyingHitSlot = previousSlot; }
+                    // P1-1: only the native call is the "ApplyDamage" half; the index/query
+                    // half is the whole deferred item minus this call.
+                    deferredApplyMs = ProfileSeconds(profileClock.ElapsedTicks - deferredApplyStart) * 1000.0;
+                    remaining = health.GetCurrentHealth();
+                    applied = Mathf.Max(0f, before - remaining);
+                    if (applied > 0f) enemyHitsApplied++;
+                    // 延后应用的那一批同样算"业已提交"：冻结发生在它们之前就必须标不完整。
+                    appliedHitOrdinal++;
+                }
+                byte[] ack = BuildHitAck(hit.sequence, hit.id, applied, remaining);
+                if (hit.connection != null && hitHistories.TryGetValue(hit.connection, out history))
+                {
+                    history.queued.Remove(hit.sequence);
+                    history.acknowledgements[hit.sequence] = ack;
+                    history.order.Enqueue(hit.sequence);
+                    while (history.order.Count > 2048) history.acknowledgements.Remove(history.order.Dequeue());
+                }
+                SendWorldPacket(ack, hit.source);
+                // ApplyDamage is the expensive part of a hit request and it runs
+                // here, outside the pump: its wall time joins the receive
+                // distribution and the transaction's own queue latency.
+                double deferredTotalMs = ProfileSeconds(profileClock.ElapsedTicks - deferredStart) * 1000.0;
+                PerfDeferredWork(deferredTotalMs, "enemy-hit");
+                // P1-1: split the item into the native call and everything around it.
+                double deferredIndexMs = deferredTotalMs - deferredApplyMs;
+                if (deferredIndexMs < 0.0) deferredIndexMs = 0.0;
+                ProfileCombatHit(deferredApplyMs, deferredIndexMs);
+                PerfBusinessApplied(hit.receivedAt, "enemy-hit");
+            }
+        }
+
+        // Drops a departing connection's deferred hit queue.  The pending hits
+        // belong to that peer's authority window; applying them after the peer
+        // is gone would damage enemies without a requester (review P1-02).
+        private void DiscardHostHitQueue(Peer connection)
+        {
+            for (int i = deferredHostHitQueues.Count - 1; i >= 0; i--)
+            {
+                if (deferredHostHitQueues[i].connection != connection) continue;
+                deferredHostHitCount -= deferredHostHitQueues[i].hits.Count;
+                if (deferredHostHitCount < 0) deferredHostHitCount = 0;
+                deferredHostHitQueues.RemoveAt(i);
+                if (deferredHostHitCursor >= deferredHostHitQueues.Count)
+                    deferredHostHitCursor = 0;
+            }
+        }
+
+        private static byte[] BuildHitAck(uint sequence, int id, float applied, float remaining)
+        {
+            byte[] packet = BuildPacket(MsgEnemyHitAck, 0, Vector3.zero);
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(applied), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(remaining), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 20, 2);
+            return packet;
+        }
+
+        private void TickCombat(float dt)
+        {
+            // The backlog keeps its own share so it still makes progress while a
+            // burst keeps consuming the inline allowance.
+            if (!IsClient) DrainDeferredHostHits(HostHitsPerFrameDrain);
+            if (IsClient)
+            {
+                List<uint> discard = new List<uint>();
+                foreach (KeyValuePair<uint, PendingEnemyHit> entry in pendingEnemyHits)
+                {
+                    PendingEnemyHit pending = entry.Value;
+                    if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
+                        || (!settlementPending && Time.unscaledTime >= pending.expires)) { discard.Add(entry.Key); continue; }
+                    if (Time.unscaledTime >= pending.nextSend)
+                    {
+                        SendTo(pending.packet, manualPeer);
+                        pending.nextSend = Time.unscaledTime + 0.15f;
+                    }
+                }
+                foreach (uint sequence in discard) pendingEnemyHits.Remove(sequence);
+            }
+            else if (hosting && sessionStarted && !settlementFinalized)
+            {
+                statsTimer -= dt;
+                if (statsTimer <= 0f)
+                {
+                    // R11（计划 14.3.1）：目标约 1 Hz，且只发**变化过**的记录（每若干拍来一次全量，
+                    // 让丢包只会晚一拍、不会永久留一个旧值）。
+                    statsTimer = StatsSnapshotSeconds;
+                    BroadcastRunStats();
+                }
+            }
+            // 用户实机（2026-09-20）：副本的整套视觉栈（枪 + 枪描边 + 手）跟着权威端开关。
+            // 幂等：只在状态真的变了的时候落 renderer（见 `TickReplicaVisualStack`）。
+            TickReplicaVisualStack(dt);
+        }
+
+        private PlayerRunStats GetRunStats(int slot)
+        {
+            PlayerRunStats stats;
+            if (!runStats.TryGetValue(slot, out stats))
+            {
+                stats = new PlayerRunStats();
+                runStats[slot] = stats;
+                statsRevision++;
+            }
+            // R12（计划 14.3.2）：记录归**身份**所有，槽位只是显示位置。座位换了主人
+            // （解析出来的身份和记录自己的身份不一样）时，旧记录搬进历史并保留，新主人拿一条
+            // 全新的空记录——"slot 换人不继承旧贡献"就是这一处，别的入口都从这里取记录。
+            Guid owner = ParticipantForSlot(slot);
+            if (owner != Guid.Empty && stats.participantId != Guid.Empty && stats.participantId != owner)
+            {
+                RetireParticipantStats(slot, stats);
+                stats = new PlayerRunStats();
+                runStats[slot] = stats;
+                statsInheritanceBlocked++;
+                statsRevision++;
+            }
+            if (owner != Guid.Empty && stats.participantId != owner)
+            {
+                stats.participantId = owner;
+                statsRevision++;
+            }
+            stats.slot = slot;
+            // 离局保留：身份还认得出、座位不在了，记录照样留着（`departed` 只描述状态，
+            // 没有任何一条路径会因为它是 true 就把数字清掉）。标志位是记录**内容**的一部分，
+            // 变了也得算一次变化，否则"这个人刚离局"要等到下一次全量刷新才传得出去。
+            bool present = CoopSlotConnected(slot);
+            if (stats.departed != !present)
+            {
+                stats.departed = !present;
+                statsRevision++;
+            }
+            if (stats.participantId != Guid.Empty)
+            {
+                Guid known;
+                if (!statsSlotOwners.TryGetValue(slot, out known) || known != stats.participantId)
+                    statsSlotOwners[slot] = stats.participantId;
+            }
+            byte character = 255;
+            if (slot == 0 && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                character = (byte)GameManager.Instance.PrimaryPlayer.characterIdentity;
+            Peer player;
+            if (slot != 0 && remotePlayers.TryGetValue(slot, out player) && player.hasIdentity) character = player.charIdentity;
+            if (character != 255 && stats.character != character)
+            {
+                stats.character = character;
+                statsRevision++;
+            }
+            return stats;
+        }
+
+        // 一条记录的主人换了人（或者记录要离开现役表）：把它的数字放进历史表，按**身份**存。
+        // 历史是只读快照（克隆），所以之后谁改现役记录都不会动到已经归档的那些数字。
+        private void RetireParticipantStats(int slot, PlayerRunStats stats)
+        {
+            if (stats == null || stats.participantId == Guid.Empty) return;
+            PlayerRunStats retired = CloneRunStats(stats);
+            retired.slot = slot;
+            retired.departed = true;
+            retired.retired = true;
+            participantHistory[stats.participantId] = retired;
+            statsRetainedRecords++;
+            statsRetiredDirty = true;
+            LogBoth("Participant record retained: " + stats.participantId.ToString("N") + " slot=" + slot
+                + " damage=" + stats.damageDealt.ToString("F1", CultureInfo.InvariantCulture)
+                + " kills=" + stats.kills + " taken=" + stats.damageTaken.ToString("F1", CultureInfo.InvariantCulture));
+        }
+
+        // 现役表 → 历史表：每一拍的现役记录都按身份镜像一份，于是"这个参与者这一局一共打了多少"
+        // 和它此刻坐哪张椅子无关；座位空掉之后现役记录仍在那里（保留），历史里那一份也不会被抹掉。
+        private void MirrorParticipantHistory()
+        {
+            foreach (KeyValuePair<int, PlayerRunStats> pair in runStats)
+            {
+                PlayerRunStats stats = pair.Value;
+                if (stats == null || stats.participantId == Guid.Empty) continue;
+                PlayerRunStats mirror = CloneRunStats(stats);
+                mirror.slot = pair.Key;
+                participantHistory[stats.participantId] = mirror;
+            }
+        }
+
+        // 历史里**已经不在现役表**上的记录（座位被别的人接了，或者座位已经没了）。它们要跟着
+        // 快照一起走，否则接收端只会看到 4 张椅子，历史里多出来的人就永远是本机的私事。
+        private readonly List<PlayerRunStats> statsRetiredScratch = new List<PlayerRunStats>();
+
+        private List<PlayerRunStats> RetiredParticipantRecords()
+        {
+            statsRetiredScratch.Clear();
+            foreach (KeyValuePair<Guid, PlayerRunStats> pair in participantHistory)
+            {
+                PlayerRunStats live;
+                if (runStats.TryGetValue(pair.Value.slot, out live) && live != null
+                    && live.participantId == pair.Key) continue;
+                statsRetiredScratch.Add(pair.Value);
+            }
+            return statsRetiredScratch;
+        }
+
+        // R11（计划 14.4 的"房间"页签）：按房间记账。加害的那一具身体在**哪个房间**由它自己的
+        // `ParentRoom` 决定（`GetRoomName()` 是原生给房间起的名字，夹具和 boss assembly 的日志
+        // 用的都是它），所以"这笔伤害算哪个房间"不需要另造一套坐标。只统计有实际伤害/击杀的
+        // 房间——走过的空房间不进表（那是"访问记录"，不是账）。
+        // 一条记录里的"某个房间那一份"：房间名 + 该房间的伤害/击杀/首领数。
+        private sealed class RoomLedgerShare
+        {
+            public string room = "";
+            public double damage;
+            public double bossDamage;
+            public int kills;
+            public int bosses;
+        }
+
+        private sealed class RoomLedgerEntry
+        {
+            public string room = "";
+            public double damage;
+            public int kills;
+            public int bosses;
+        }
+
+        private readonly Dictionary<string, RoomLedgerEntry> roomLedger =
+            new Dictionary<string, RoomLedgerEntry>(StringComparer.Ordinal);
+        private readonly List<string> roomLedgerOrder = new List<string>();
+        private long roomLedgerEvents;
+        private Dictionary<string, RoomLedgerEntry> frozenRoomLedger;
+        private List<string> frozenRoomOrder;
+
+        private static string RoomLedgerKey(HealthHaver health)
+        {
+            if (health == null) return "";
+            AIActor actor = health.aiActor;
+            if (actor == null) return "";
+            RoomHandler room = actor.ParentRoom;
+            if (room == null) return "";
+            string name = room.GetRoomName();
+            return string.IsNullOrEmpty(name) ? "" : name;
+        }
+
+        private RoomLedgerEntry RoomLedgerFor(string room)
+        {
+            RoomLedgerEntry entry;
+            if (!roomLedger.TryGetValue(room, out entry))
+            {
+                entry = new RoomLedgerEntry();
+                entry.room = room;
+                roomLedger[room] = entry;
+                roomLedgerOrder.Add(room);
+            }
+            return entry;
+        }
+
+        // 一笔落地的伤害：记在那个房间的账上。0 伤害（被完全挡住/免疫）不进账，也不给房间开户。
+        // 诊断线（只在权威端冻结时打一次）：每个槽位带了几项房间份额、总伤害多少。房间页签在
+        // 客户端上一旦对不上，第一个要看的就是"记录里到底有没有东西"。
+        private void LogRunStatsShares()
+        {
+            if (!hosting || IsClient) return;
+            StringBuilder text = new StringBuilder("Run stats shares at freeze:");
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                PlayerRunStats stats;
+                if (!runStats.TryGetValue(slot, out stats) || stats == null) continue;
+                double total = 0d, bossDamage = 0d;
+                int kills = 0;
+                for (int i = 0; i < stats.rooms.Count; i++)
+                {
+                    total += stats.rooms[i].damage;
+                    bossDamage += stats.rooms[i].bossDamage;
+                    kills += stats.rooms[i].kills;
+                }
+                text.Append(" [s").Append(slot).Append(" rooms=").Append(stats.rooms.Count)
+                    .Append(" dmg=").Append(total.ToString("F1", CultureInfo.InvariantCulture))
+                    .Append(" kills=").Append(kills).Append(" bosses=").Append(stats.bosses)
+                    .Append(" dealt=").Append(stats.damageDealt.ToString("F1", CultureInfo.InvariantCulture))
+                    .Append(" bossDamage=").Append(bossDamage.ToString("F1", CultureInfo.InvariantCulture))
+                    .Append("]");
+            }
+            LogBoth(text.ToString());
+        }
+
+        private void RecordRoomHit(HealthHaver health, float applied, int slot)
+        {
+            if (applied <= 0f) return;
+            string room = RoomLedgerKey(health);
+            if (room.Length == 0) return;
+            RoomLedgerFor(room).damage += applied;
+            // The caller owns this hit's attribution; ambient slots may already
+            // belong to a nested hit or have been restored by the remote handler.
+            if (slot >= 0 && slot <= MaxPeers)
+            {
+                RoomLedgerShare share = RoomShareFor(GetRunStats(slot), room);
+                share.damage += applied;
+                if (health.IsBoss) share.bossDamage += applied;
+            }
+            roomLedgerEvents++;
+            statsRevision++;
+        }
+
+        private static RoomLedgerShare RoomShareFor(PlayerRunStats stats, string room)
+        {
+            for (int i = 0; i < stats.rooms.Count; i++)
+                if (string.Equals(stats.rooms[i].room, room, StringComparison.Ordinal)) return stats.rooms[i];
+            RoomLedgerShare share = new RoomLedgerShare();
+            share.room = room;
+            stats.rooms.Add(share);
+            return share;
+        }
+
+        private void NoteEnemyDeathCredit(HealthHaver health, DamageObservation observation)
+        {
+            if (!hosting || !sessionStarted || settlementFinalized || health == null
+                || observation == null || observation.wasDead || !health.IsDead) return;
+            EnemyState enemy;
+            int id;
+            if (!TryFindEnemy(health, out id, out enemy) || enemy != observation.enemy
+                || enemy.floor != hostFloorCounter || enemy.deathObserved) return;
+            // A later sweep must not consult another enemy's hit or a reused seat.
+            // Empty identity is a confirmed but unattributed death, not a fallback.
+            enemy.deathObserved = true;
+            enemy.deathParticipant = observation.participantId;
+            PlayerRunStats killer = FindRecordedParticipant(enemy.deathParticipant);
+            if (killer == null && enemy.deathParticipant != Guid.Empty
+                && observation.slot >= 0 && observation.slot <= MaxPeers
+                && ParticipantForSlot(observation.slot) == enemy.deathParticipant)
+                killer = GetRunStats(observation.slot);
+            if (killer != null)
+            {
+                killer.kills++;
+                killer.revision++;
+                if (killer.retired) statsRetiredDirty = true;
+                statsRevision++;
+                statsTimer = 0f;
+            }
+            LogBoth("STATS-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
+                + " participant=" + enemy.deathParticipant.ToString("N")
+                + " totalCredited=" + (killer != null) + " room=" + RoomLedgerKey(health));
+            // The native body may disappear before the next host sweep.
+            RecordEnemyRoomDeath(enemy, health, health.IsBoss);
+        }
+
+        private PlayerRunStats FindRecordedParticipant(Guid participant)
+        {
+            if (participant == Guid.Empty) return null;
+            foreach (PlayerRunStats stats in runStats.Values)
+                if (stats != null && stats.participantId == participant) return stats;
+            PlayerRunStats retired;
+            return participantHistory.TryGetValue(participant, out retired)
+                && retired != null && retired.participantId == participant ? retired : null;
+        }
+
+        private readonly Dictionary<int, HealthHaver> recordedRoomDeathBodies = new Dictionary<int, HealthHaver>();
+        private int recordedRoomDeathFloor = -1;
+
+        private void RecordEnemyRoomDeath(EnemyState enemy, HealthHaver health, bool boss)
+        {
+            if (!hosting || !sessionStarted || settlementFinalized || enemy == null
+                || enemy.floor != hostFloorCounter || enemy.roomDeathRecorded || health == null
+                || enemy.actor == null || enemy.actor.healthHaver != health || !health.IsDead) return;
+            if (recordedRoomDeathFloor != hostFloorCounter)
+            {
+                recordedRoomDeathBodies.Clear();
+                recordedRoomDeathFloor = hostFloorCounter;
+            }
+            // EnemyState may be rebuilt after a native corpse is enabled again.
+            int nativeId = health.GetInstanceID();
+            HealthHaver recordedBody;
+            if (recordedRoomDeathBodies.TryGetValue(nativeId, out recordedBody)
+                && object.ReferenceEquals(recordedBody, health)) return;
+            recordedRoomDeathBodies[nativeId] = health;
+            enemy.roomDeathRecorded = true;
+            RecordRoomKill(health, boss, enemy.deathObserved
+                ? FindRecordedParticipant(enemy.deathParticipant) : null);
+            LogBoth("STATS-ROOM-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
+                + " observed=" + enemy.deathObserved + " participant=" + enemy.deathParticipant.ToString("N")
+                + " room=" + RoomLedgerKey(health) + " boss=" + boss);
+        }
+
+        // 一个敌人真的死了：击杀算它**死时所在**的房间；首领另外记一次（判据与结算的"首领数"
+        // 同一处：`HealthHaver.IsBoss`）。
+        private void RecordRoomKill(HealthHaver health, bool boss, PlayerRunStats killer)
+        {
+            string room = RoomLedgerKey(health);
+            if (room.Length == 0) return;
+            RoomLedgerEntry entry = RoomLedgerFor(room);
+            entry.kills++;
+            if (boss) entry.bosses++;
+            // Only a confirmed lethal observation supplies a participant record.
+            // Unobserved native deaths remain in the aggregate room ledger.
+            if (killer != null)
+            {
+                RoomLedgerShare share = RoomShareFor(killer, room);
+                share.kills++;
+                if (boss) share.bosses++;
+                killer.revision++;
+                if (killer.retired) statsRetiredDirty = true;
+            }
+            roomLedgerEvents++;
+            statsRevision++;
+        }
+
+        // 冻结：把房间账也拍一张只读快照，冻结之后结算面板读的就是它（和统计表一个纪律）。
+        private void FreezeRoomLedger()
+        {
+            frozenRoomLedger = new Dictionary<string, RoomLedgerEntry>(StringComparer.Ordinal);
+            frozenRoomOrder = new List<string>(roomLedgerOrder);
+            for (int i = 0; i < roomLedgerOrder.Count; i++)
+            {
+                RoomLedgerEntry entry = roomLedger[roomLedgerOrder[i]];
+                RoomLedgerEntry copy = new RoomLedgerEntry();
+                copy.room = entry.room;
+                copy.damage = entry.damage;
+                copy.kills = entry.kills;
+                copy.bosses = entry.bosses;
+                frozenRoomLedger[entry.room] = copy;
+            }
+        }
+
+        // R11（计划 14.3.7）：参战时长只有**权威端**在算，客户端收到的就是权威端那一刻的数——四端
+        // 因此按构造一致，客户端也不需要自己维护一套时钟。只在"这一拍这个人真的在场"时累加：
+        // 座位没有活连接的那几拍不加（离场不算参战），所以一个中途离开再回来的人拿到的是**在场上
+        // 的那部分时间**，而不是"从加入到现在的墙上时间"。
+        private float participationTickUnscaled = -1f;
+        private long statsParticipationTicks;
+
+        private void AccumulateParticipation()
+        {
+            float now = Time.unscaledTime;
+            float previous = participationTickUnscaled;
+            participationTickUnscaled = now;
+            if (previous < 0f || now <= previous) return;
+            float delta = now - previous;
+            // 一次引擎侧长停顿（实测有过 39 秒的单帧）不能整段算成参战时间：超过几拍就只记几拍。
+            float cap = StatsSnapshotSeconds * 4f;
+            if (delta > cap) delta = cap;
+            statsParticipationTicks++;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                PlayerRunStats stats = GetRunStats(slot);
+                if (stats == null || stats.participantId == Guid.Empty) continue;
+                if (!CoopSlotConnected(slot)) continue;
+                stats.participation += delta;
+                statsRevision++;
+            }
+        }
+
+        private void BroadcastRunStats()
+        {
+            if (!hosting || IsClient || !sessionStarted) return;
+            AccumulateParticipation();
+            RefreshCardData();
+            for (int slot = 0; slot <= MaxPeers; slot++) GetRunStats(slot);
+            MirrorParticipantHistory();
+            // R11（计划 14.3.1）：只发**自上次发送以来变过**的记录；每 `StatsFullRefreshEvery` 拍
+            // 或槽位集合变化时来一次全量。变化过的记录一条不落（不然丢包会让某一格永远停在旧值）。
+            // R12（计划 14.3.2）：除了 4 张椅子，还要把历史里**已经不在场上的参与者**一起带走，
+            // 否则"一局里来过的人比座位多"只在主机自己的内存里成立。这些记录只会在整拍里跟，
+            // 它们本身不再变化。
+            statsSnapshotTick++;
+            // 诊断：广播真跑了多少次、这一拍判定为"变化过"的记录有几条。
+            // `post/attr` 都对而客户端仍读不到，就只可能是这一层没发出去（实测路径：
+            // 20260918-141503-250 主机 `attr[slot=1 applied=6 tot=18]` 而四端判据全红）。
+            statsBroadcasts++;
+            bool full = (statsSnapshotTick % StatsFullRefreshEvery) == 0
+                || lastStatsSlots != runStats.Count
+                || lastStatsHistory != participantHistory.Count;
+            List<int> slots = statsSendScratch;
+            slots.Clear();
+            foreach (KeyValuePair<int, PlayerRunStats> pair in runStats)
+            {
+                if (pair.Key < 0 || pair.Key > MaxPeers) continue;
+                uint sent;
+                bool changed = pair.Value.participantId == Guid.Empty
+                    ? pair.Value.revision != 0
+                    : !statsLastSentRevision.TryGetValue(pair.Value.participantId, out sent)
+                        || sent != pair.Value.revision;
+                if (!full && !changed) continue;
+                slots.Add(pair.Key);
+            }
+            statsChangedRecordsLast += slots.Count;
+            if (slots.Count > statsChangedRecordsMax) statsChangedRecordsMax = slots.Count;
+            lastStatsSlots = runStats.Count;
+            lastStatsHistory = participantHistory.Count;
+            List<PlayerRunStats> retiredRecords = RetiredParticipantRecords();
+            List<PlayerRunStats> retired = full || statsRetiredDirty ? retiredRecords : null;
+            if (retired != null && retired.Count > StatsMaxHistoryRecords)
+                retired = retired.GetRange(retired.Count - StatsMaxHistoryRecords, StatsMaxHistoryRecords);
+            if (slots.Count == 0 && (retired == null || retired.Count == 0)) return;
+            // 现役记录先发、退场记录跟在同一包后面：接收端按标志位分流，包内的顺序只是一种约定。
+            List<PlayerRunStats> records = statsRecordScratch;
+            records.Clear();
+            foreach (int slot in slots) records.Add(runStats[slot]);
+            if (retired != null) records.AddRange(retired);
+            int start = 0;
+            while (start < records.Count)
+            {
+                int count = Math.Min(StatsMaxRecordsPerPacket, records.Count - start);
+                byte[] packet = new byte[12 + count * StatsRecordSize];
+                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                packet[4] = MsgRunStats;
+                packet[5] = full ? StatsFlagFull : (byte)0;
+                packet[6] = (byte)count;
+                // [7] 是协议号：接收端的信封闸门按它判版本。旧网关不查这一位，所以老代码从没写过它——
+                // 这一版网关加上检查之后，少了它每一份快照都会被静默拒收（实测
+                // `r1-20260918-032523-038`：三个客户端 `slots=0 received=0`，四端账本全空）。
+                packet[7] = ProtocolRevision;
+                Array.Copy(BitConverter.GetBytes(statsRevision), 0, packet, 8, 4);
+                for (int i = 0; i < count; i++)
+                {
+                    PlayerRunStats record = records[start + i];
+                    WriteRunStatsRecord(packet, 12 + i * StatsRecordSize, record.slot, record);
+                    if (record.participantId == Guid.Empty) continue;
+                    statsLastSentRevision[record.participantId] = record.revision;
+                    if (record.retired) statsRetiredRecordsSent++;
+                }
+                BroadcastWorldPacket(packet);
+                statsSnapshotsSent++;
+                statsSnapshotBytes += packet.Length;
+                statsRecordsSent += count;
+                statsIdentitiesSent += count;
+                if (full) statsFullSnapshots++;
+                start += count;
+            }
+            statsRetiredDirty = false;
+        }
+
+        private readonly List<int> statsSendScratch = new List<int>();
+        private readonly List<PlayerRunStats> statsRecordScratch = new List<PlayerRunStats>();
+        private readonly Dictionary<Guid, uint> statsLastSentRevision = new Dictionary<Guid, uint>();
+        private int statsSnapshotTick;
+        private int lastStatsSlots = -1;
+        private int lastStatsHistory = -1;
+        private bool statsRetiredDirty;
+
+        private void HandleRunStats(byte[] packet)
+        {
+            runStatsPacketsReceived++;
+            if (settlementFinalized) { runStatsPacketsAfterFinal++; return; }
+            uint revision = BitConverter.ToUInt32(packet, 8);
+            bool fullPacket = (packet[5] & StatsFlagFull) != 0;
+            // 包级闸门。R12（重启之后那条夹具断言暴露的缺陷）：原来只判"版本有没有前进"，
+            // 于是**全量刷新**在接收端重置之后（新一局、重连、晚加入）也进不来——接收端的表会
+            // 停在"只有后来变化过的那几条记录"这种半张表上，直到主机那边碰巧有人掉血
+            // （实测 `20260918-055207-279`：重启后的新一局里 B/C/D 的 `runStats` 只剩 1 条，
+            // 四端表结构不等）。全量包即便版本没变也要收：记录自己的版本闸门保证它只会补齐，
+            // 不会把新值盖回旧值。
+            if (hasReceivedStats)
+            {
+                int delta = unchecked((int)(revision - receivedStatsRevision));
+                if (delta < 0) return;
+                if (delta == 0 && !fullPacket) return;
+            }
+            Dictionary<int, PlayerRunStats> incoming = new Dictionary<int, PlayerRunStats>();
+            Dictionary<Guid, PlayerRunStats> retiredIncoming = new Dictionary<Guid, PlayerRunStats>();
+            for (int i = 0; i < packet[6]; i++)
+            {
+                int offset = 12 + i * StatsRecordSize;
+                int slot = packet[offset];
+                PlayerRunStats stats = ReadRunStatsRecord(packet, offset);
+                // R12（计划 14.3.2）：退场记录按**身份**去重（它的槽位可能已经被别人坐了，
+                // 按槽位判重会把现役的那一条顶掉）；现役记录仍然一槽一条。
+                if (slot > MaxPeers || stats == null) return;
+                if (stats.retired)
+                {
+                    if (stats.participantId == Guid.Empty) return;
+                    if (retiredIncoming.ContainsKey(stats.participantId)) return;
+                    stats.slot = slot;
+                    retiredIncoming[stats.participantId] = stats;
+                    continue;
+                }
+                if (incoming.ContainsKey(slot)) return;
+                incoming[slot] = stats;            }
+            receivedStatsRevision = revision;
+            hasReceivedStats = true;
+            statsSnapshotsReceived++;
+            // R11（计划 14.3.1）：按**记录自己的版本**收，旧的/重复的丢掉。只发变化的那些之后，
+            // 一条没变的记录本来就不在包里，所以这里"没提到"不等于"归零"——保留上一份。
+            foreach (KeyValuePair<int, PlayerRunStats> pair in incoming)
+            {
+                ApplyRunStatsRecord(pair.Value);
+                statsRecordsApplied++;
+            }
+            foreach (KeyValuePair<Guid, PlayerRunStats> pair in retiredIncoming)
+            {
+                PlayerRunStats known;
+                if (participantHistory.TryGetValue(pair.Key, out known) && known != null
+                    && unchecked((int)(pair.Value.revision - known.revision)) <= 0) continue;
+                participantHistory[pair.Key] = pair.Value;
+                statsRetiredRecordsApplied++;
+            }
+        }
+
+        // 现役记录落地。**身份不同就不接收**：座位换了主人时不是把别人的数字搬给新人，而是照
+        // 主机说的把旧记录退进历史、给新身份一条空记录——"不继承"在接收端是同一个规则。
+        private void ApplyRunStatsRecord(PlayerRunStats record)
+        {
+            statsApplyAttempts++;
+            if (record == null) { statsApplyNull++; return; }
+            int slot = record.slot;
+            if (slot < 0 || slot > MaxPeers) return;
+            PlayerRunStats existing;
+            if (runStats.TryGetValue(slot, out existing) && existing != null)
+            {
+                // 无身份的记录只能落在同样无身份的座位上：它顶不掉一条有主人的记录。
+                if (record.participantId == Guid.Empty && existing.participantId != Guid.Empty) return;
+                if (record.participantId != Guid.Empty && existing.participantId != Guid.Empty
+                    && existing.participantId != record.participantId)
+                {
+                    RetireParticipantStats(slot, existing);
+                    statsInheritanceBlocked++;
+                    runStats[slot] = record;
+                    if (record.participantId != Guid.Empty)
+                        participantHistory[record.participantId] = CloneRunStats(record);
+                    statsIdentitiesApplied++;
+                    return;
+                }
+                if (unchecked((int)(record.revision - existing.revision)) <= 0)
+                {
+                    statsApplyStale++;
+                    statsApplyLast = "stale slot=" + slot + " rec=" + record.revision
+                        + " have=" + existing.revision + " dmg="
+                        + record.damageDealt.ToString("0.##", CultureInfo.InvariantCulture);
+                    // 版本没有前进：**数值**保持本端已经更靠前的那些（客户端自己也在替本机记账，
+                    // 两边各涨各的版本号，这是既有设计），但**离局标志**是权威端的状态，不是累计量——
+                    // 它必须永远跟着权威端走。只按版本号收，客户端就永远看不到"这个人离局了"
+                    // （实测 `20260918-044448-657`：B/D 等满 20 秒仍是 departed=False，
+                    // 而权威端已经是 True）。
+                    if (existing.departed != record.departed)
+                    {
+                        existing.departed = record.departed;
+                        statsDepartureFlagUpdates++;
+                    }
+                    statsRecordsStale++;
+                    return;
+                }
+            }
+            if (record.participantId != Guid.Empty) statsIdentitiesApplied++;
+            statsApplyLast = "ok slot=" + slot + " rev=" + record.revision + " dmg="
+                + record.damageDealt.ToString("0.##", CultureInfo.InvariantCulture);
+            runStats[slot] = record;
+            if (record.participantId != Guid.Empty)
+            {
+                PlayerRunStats mirror = CloneRunStats(record);
+                mirror.retired = false;
+                participantHistory[record.participantId] = mirror;
+            }
+        }
+
+        // 一条记录 56 字节：slot、character、标志位、保留一字节、记录自己的版本、四个累计值，
+        // 16 字节**参与者身份**（R12 计划 14.3.2），末尾 4 字节**参战时长**（R11 计划 14.3.7）。
+        // 容量**在这里**判：这条记录有好几个入口（快照、结算、checkpoint 编码），定宽缓冲漏改一次
+        // 就是一次"编译通过、T06-01 也通过、只有 lifecycle 才炸"的静默回归（§11.90 实测两处）。
+        private void WriteRunStatsRecord(byte[] packet, int offset, int slot, PlayerRunStats stats)
+        {
+            if (packet == null || offset < 0 || offset + StatsRecordSize > packet.Length)
+                throw new ArgumentException("run stats record does not fit: length="
+                    + (packet == null ? -1 : packet.Length) + " offset=" + offset);
+            if (stats == null) throw new ArgumentNullException("stats");
+            packet[offset] = (byte)slot;
+            packet[offset + 1] = stats.character;
+            packet[offset + 2] = (byte)((stats.departed ? StatsFlagDeparted : 0)
+                | (stats.retired ? StatsFlagRetired : 0));
+            packet[offset + 3] = 0;
+            Array.Copy(BitConverter.GetBytes(stats.revision), 0, packet, offset + 4, 4);
+            Array.Copy(BitConverter.GetBytes(stats.damageDealt), 0, packet, offset + 8, 8);
+            Array.Copy(BitConverter.GetBytes(stats.kills), 0, packet, offset + 16, 4);
+            Array.Copy(BitConverter.GetBytes(stats.damageTaken), 0, packet, offset + 20, 8);
+            Array.Copy(BitConverter.GetBytes(stats.deaths), 0, packet, offset + 28, 4);
+            Array.Copy(BitConverter.GetBytes(stats.revives), 0, packet, offset + 32, 4);
+            Array.Copy(stats.participantId.ToByteArray(), 0, packet, offset + StatsIdentityOffset, 16);
+            Array.Copy(BitConverter.GetBytes(stats.participation), 0, packet,
+                offset + StatsParticipationOffset, 4);
+            // 按房间的份额：最多 `StatsMaxShares` 项，按伤害降序取前几项（一个房间里打得最多的
+            // 那几间才是账；超出的部分并进"其它"这一项，绝不静默丢掉）。
+            // 份额区从"参战时长之后"开始，且起点+整块必须仍在**这一条记录**之内——第一次实跑把
+            // 起点写成了 `StatsParticipationOffset + 4`（= 56），而记录里的份额区其实从 56 起、
+            // 到 `StatsRecordSize`（= 152）为止，于是每一次广播都抛
+            // "Destination array was not long enough"（实测 `20260918-093112-343`：主机每拍的
+            // 快照都抛，伤害记账整条链跟着断）。起点与容量都从常量算，不写字面量。
+            WriteRunStatsShares(packet, offset + StatsSharesOffset, stats);
+            WriteRunStatsCard(packet, offset + StatsCardOffset, stats);
+        }
+
+        // 卡片区：24 个 id（每个 2 字节，0 表示空位）+ 32 字节资源串（UTF-8，不足位补零）。
+        private static void WriteRunStatsCard(byte[] packet, int offset, PlayerRunStats stats)
+        {
+            for (int i = 0; i < StatsMaxCardItems; i++)
+            {
+                int id = i < stats.cardItems.Count ? stats.cardItems[i] : 0;
+                Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
+            }
+            WriteCardText(packet, offset + StatsCardItemsSize, StatsCardItemsTextBytes,
+                stats.cardItemsText);
+            WriteCardText(packet, offset + StatsCardItemsSize + StatsCardItemsTextBytes,
+                StatsCardResourceBytes, stats.cardResources);
+        }
+
+        // 定长文本段：写成 UTF-8 + 结尾补零，读回来截到第一个零字节。两处（装备 id 串、资源串）
+        // 共用，容量由调用点给，免得两边各写一遍出现"写 32 读 48"这种错位。
+        private static void WriteCardText(byte[] packet, int offset, int capacity, string text)
+        {
+            for (int i = 0; i < capacity; i++) packet[offset + i] = 0;
+            if (string.IsNullOrEmpty(text)) return;
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            Array.Copy(bytes, 0, packet, offset, Math.Min(bytes.Length, capacity - 1));
+        }
+
+        private static string ReadCardText(byte[] packet, int offset, int capacity)
+        {
+            int length = 0;
+            while (length < capacity && packet[offset + length] != 0) length++;
+            return length == 0 ? "" : Encoding.UTF8.GetString(packet, offset, length);
+        }
+
+        private void WriteRunStatsShares(byte[] packet, int offset, PlayerRunStats stats)
+        {
+            double other = 0d, otherBossDamage = 0d;
+            int otherKills = 0, otherBosses = 0;
+            int written = 0;
+            // 临时表每一拍都要清：它是 partial class 的常驻字段，上一次调用的份额会留下来
+            // （记录一多就会写到记录区外面去——"Destination array was not long enough"）。
+            statsShareScratch.Clear();
+            for (int i = 0; i < stats.rooms.Count; i++)
+                if (stats.rooms[i] != null) statsShareScratch.Add(stats.rooms[i]);
+            statsShareScratch.Sort(StatsShareCompare);
+            bool hasOverflow = statsShareScratch.Count > StatsMaxShares;
+            for (int i = 0; i < statsShareScratch.Count; i++)
+            {
+                RoomLedgerShare share = statsShareScratch[i];
+                if (share == null) continue;
+                if (hasOverflow && written >= StatsMaxShares - 1)
+                {
+                    other += share.damage;
+                    otherBossDamage += share.bossDamage;
+                    otherKills += share.kills;
+                    otherBosses += share.bosses;
+                    continue;
+                }
+                int at = offset + written * StatsShareSize;
+                Array.Copy(BitConverter.GetBytes(RoomShareHash(share.room)), 0, packet, at, 8);
+                Array.Copy(BitConverter.GetBytes((float)share.damage), 0, packet, at + 8, 4);
+                Array.Copy(BitConverter.GetBytes(share.kills), 0, packet, at + 12, 4);
+                Array.Copy(BitConverter.GetBytes(share.bosses), 0, packet, at + 16, 4);
+                Array.Copy(BitConverter.GetBytes((float)share.bossDamage), 0, packet, at + 20, 4);
+                written++;
+            }
+            if (otherKills > 0 || otherBosses > 0 || other > 0f)
+            {
+                int at = offset + written * StatsShareSize;
+                // 0 = "其它房间"这一格（一个真实的房间名哈希不会是 0，因为名字非空）。
+                Array.Copy(BitConverter.GetBytes(0ul), 0, packet, at, 8);
+                Array.Copy(BitConverter.GetBytes((float)other), 0, packet, at + 8, 4);
+                Array.Copy(BitConverter.GetBytes(otherKills), 0, packet, at + 12, 4);
+                Array.Copy(BitConverter.GetBytes(otherBosses), 0, packet, at + 16, 4);
+                Array.Copy(BitConverter.GetBytes((float)otherBossDamage), 0, packet, at + 20, 4);
+                written++;
+            }
+            for (int i = written; i < StatsMaxShares; i++)
+            {
+                int at = offset + i * StatsShareSize;
+                // 空位必须整格清零：只把哈希写成 0、伤害/击杀还留着上一次的字节，读回来就是
+                // 一格"身份为空但数字不为空"的假账。
+                Array.Copy(BitConverter.GetBytes(0ul), 0, packet, at, 8);
+                Array.Copy(BitConverter.GetBytes(0f), 0, packet, at + 8, 4);
+                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 12, 4);
+                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 16, 4);
+                Array.Copy(BitConverter.GetBytes(0), 0, packet, at + 20, 4);
+            }
+        }
+
+        private readonly List<RoomLedgerShare> statsShareScratch = new List<RoomLedgerShare>();
+        private static int StatsShareCompare(RoomLedgerShare a, RoomLedgerShare b)
+        {
+            return b.damage.CompareTo(a.damage);
+        }
+
+        // 房间名 → 8 字节哈希（FNV-1a）：定长、确定、四端一致；0 留给"其它房间"。
+        private static ulong RoomShareHash(string room)
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = 0; i < room.Length; i++)
+            {
+                hash ^= room[i];
+                hash *= 1099511628211UL;
+            }
+            return hash == 0UL ? 1UL : hash;
+        }
+
+        private static PlayerRunStats ReadRunStatsRecord(byte[] packet, int offset)
+        {
+            if (packet == null || offset < 0 || offset + StatsRecordSize > packet.Length) return null;
+            PlayerRunStats stats = new PlayerRunStats();
+            // 槽位是记录**自己**带的：落地的时候只看这一条记录属于哪个显示位置。
+            // 忘了这一行，读回来的记录全都落在 slot 0 上——接收端的表最后只剩一条
+            // （实测 `r1-20260918-042108-593`：三个客户端 `slots=1 set=[0:16.9]`）。
+            stats.slot = packet[offset];
+            stats.character = packet[offset + 1];
+            stats.departed = (packet[offset + 2] & StatsFlagDeparted) != 0;
+            stats.retired = (packet[offset + 2] & StatsFlagRetired) != 0;
+            stats.revision = BitConverter.ToUInt32(packet, offset + 4);
+            stats.damageDealt = BitConverter.ToDouble(packet, offset + 8);
+            stats.kills = BitConverter.ToInt32(packet, offset + 16);
+            stats.damageTaken = BitConverter.ToDouble(packet, offset + 20);
+            stats.deaths = BitConverter.ToInt32(packet, offset + 28);
+            stats.revives = BitConverter.ToInt32(packet, offset + 32);
+            stats.participantId = ReadParticipantId(packet, offset + StatsIdentityOffset);
+            stats.participation = BitConverter.ToSingle(packet, offset + StatsParticipationOffset);
+            for (int i = 0; i < StatsMaxShares; i++)
+            {
+                int at = offset + StatsSharesOffset + i * StatsShareSize;
+                ulong hash = BitConverter.ToUInt64(packet, at);
+                float damage = BitConverter.ToSingle(packet, at + 8);
+                int kills = BitConverter.ToInt32(packet, at + 12);
+                int bosses = BitConverter.ToInt32(packet, at + 16);
+                float bossDamage = BitConverter.ToSingle(packet, at + 20);
+                if (hash == 0UL && damage == 0f && kills == 0 && bosses == 0 && bossDamage == 0f) continue;
+                if (float.IsNaN(damage) || damage < 0f || damage > 1e12f
+                    || float.IsNaN(bossDamage) || bossDamage < 0f || bossDamage > damage
+                    || kills < 0 || bosses < 0 || bosses > kills) return null;
+                RoomLedgerShare share = new RoomLedgerShare();
+                // 接收端不还原房间名（名字不上线），只用哈希当那一格的稳定键；"其它房间"是 0。
+                share.room = hash == 0UL ? "其它房间" : "房间#" + hash.ToString("x16").Substring(0, 6);
+                share.damage = damage;
+                share.bossDamage = bossDamage;
+                share.kills = kills;
+                share.bosses = bosses;
+                stats.rooms.Add(share);
+            }
+            for (int i = 0; i < StatsMaxCardItems; i++)
+            {
+                ushort id = BitConverter.ToUInt16(packet, offset + StatsCardOffset + i * 2);
+                if (id != 0) stats.cardItems.Add(id);
+            }
+            int cardBase = offset + StatsCardOffset;
+            stats.cardItemsText = ReadCardText(packet, cardBase + StatsCardItemsSize,
+                StatsCardItemsTextBytes);
+            stats.cardResources = ReadCardText(packet,
+                cardBase + StatsCardItemsSize + StatsCardItemsTextBytes, StatsCardResourceBytes);
+            if (double.IsNaN(stats.damageDealt) || stats.damageDealt < 0d || stats.damageDealt > 1e12d
+                || double.IsNaN(stats.damageTaken) || stats.damageTaken < 0d || stats.damageTaken > 1e12d
+                || stats.kills < 0 || stats.deaths < 0 || stats.revives < 0
+                || float.IsNaN(stats.participation) || stats.participation < 0f
+                || stats.participation > 1e6f) return null;
+            return stats;
+        }
+
+        private static PlayerRunStats CloneRunStats(PlayerRunStats source)
+        {
+            PlayerRunStats result = new PlayerRunStats {
+                character = source.character, damageDealt = source.damageDealt,
+                kills = source.kills, damageTaken = source.damageTaken,
+                deaths = source.deaths, revives = source.revives,
+                // 参战时长也要跟着克隆走：冻结表、历史表拿到的都必须是当时的那一刻的值，
+                // 漏掉这一项就会看到"离队的人参战 0 秒"。
+                participation = source.participation,
+                bosses = source.bosses,
+                participantId = source.participantId, departed = source.departed, slot = source.slot
+            };
+            // 卡片数据也要克隆（结算卡片读的是冻结那一刻的装备与资源）。
+            for (int i = 0; i < source.cardItems.Count; i++) result.cardItems.Add(source.cardItems[i]);
+            result.cardResources = source.cardResources;
+            result.cardItemsText = source.cardItemsText;
+            // 房间份额也要克隆（冻结表/历史表拿到的是当时那一刻的账）。
+            for (int i = 0; i < source.rooms.Count; i++)
+            {
+                RoomLedgerShare share = source.rooms[i];
+                if (share == null) continue;
+                RoomLedgerShare copy = new RoomLedgerShare();
+                copy.room = share.room;
+                copy.damage = share.damage;
+                copy.bossDamage = share.bossDamage;
+                copy.kills = share.kills;
+                copy.bosses = share.bosses;
+                result.rooms.Add(copy);
+            }
+            return result;
+        }
+
+        private void ResetCombatSession()
+        {
+            ResetCoopSession();
+            ResetPickupSession();
+            ResetVitalsSession();
+            pendingEnemyHits.Clear();
+            hitHistories.Clear();
+            // Review P1-02: the deferred host-hit queues are part of the combat
+            // session and must not survive a floor change, reconnect or a new
+            // session - a queued hit from the previous generation must never be
+            // applied to a new world.
+            deferredHostHitQueues.Clear();
+            deferredHostHitCount = 0;
+            deferredHostHitCursor = 0;
+            runStats.Clear();
+            cardRefreshDiag.Length = 0;
+            // 计划 14.4：HUD 作用域也要跟着会话走——换局/退出时重新采样原生可见性。
+            ResetConsumablesHudSession();
+            roomLedger.Clear();
+            recordedRoomDeathBodies.Clear();
+            recordedRoomDeathFloor = -1;
+            roomLedgerOrder.Clear();
+            frozenRoomLedger = null;
+            frozenRoomOrder = null;
+            roomLedgerEvents = 0;
+            participantHistory.Clear();
+            statsSlotOwners.Clear();
+            statsLastSentRevision.Clear();
+            nextHitSequence = 0;
+            statsRevision = 0;
+            hasReceivedStats = false;
+            statsTimer = 0f;
+            statsSendScratch.Clear();
+            statsRecordScratch.Clear();
+            statsSnapshotTick = 0;
+            lastStatsSlots = -1;
+            lastStatsHistory = -1;
+            statsRetiredDirty = false;
+            statsDepartureFlagUpdates = 0;
+            // R11：因果上下文与两个归属桶都属于这一段会话，不能跨层/跨会话留下。
+            applyingEffectSlot = -1;
+            applyingEffectCause = "none";
+            effectCauseSlot = -1;
+            effectCauseUntil = -1f;
+            effectAttributedDamage = 0d;
+            effectAttributedDamageEvents = 0;
+            worldUnknownDamage = 0d;
+            worldUnknownDamageEvents = 0;
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+    }
+}

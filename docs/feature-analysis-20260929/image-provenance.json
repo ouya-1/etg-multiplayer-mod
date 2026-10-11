@@ -1,0 +1,136 @@
+[
+  {
+    "output": "01-four-player-combat.png",
+    "kind": "archived gameplay capture",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\dist\\promo\\release-20260926\\four-view-check.png",
+    "crop": null,
+    "source_sha256": "127ff872c33d907a06a1b3b8653a35f7bc9909fd20a2298aabaab7e7204fdf66",
+    "output_sha256": "9333308607f88b6067533174957b0c19574468edfe464b038e4dfab43773626b",
+    "output_size": [
+      1920,
+      1080
+    ]
+  },
+  {
+    "output": "02-room-browser.png",
+    "kind": "archived gameplay capture",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\four-player\\20260925-234843-075\\A\\lobby-browser-rows.png",
+    "crop": [
+      160,
+      90,
+      1120,
+      630
+    ],
+    "source_sha256": "71a2e4fbff93eea929b0d37c36ab3b699b91066a2f2d137f8e258e26cad538e3",
+    "output_sha256": "160fdc748fd4d94f254f38ce6b7e90a28c62c2954ea2222bb2acfebb51b4b79e",
+    "output_size": [
+      960,
+      540
+    ]
+  },
+  {
+    "output": "03-foyer-assembly.png",
+    "kind": "archived gameplay capture",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\four-player\\20260925-234843-075\\A\\foyer-wait-three.png",
+    "crop": [
+      160,
+      90,
+      1120,
+      630
+    ],
+    "source_sha256": "2124b10088d24e3f71cd328926ce3cb42e78fd87692525037fce739429786642",
+    "output_sha256": "16479dc522bd4ec1855718ac4eb534e161e98cdc2ebc417623364b93b32d0940",
+    "output_size": [
+      960,
+      540
+    ]
+  },
+  {
+    "output": "04-boss-body.png",
+    "kind": "archived gameplay capture",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\four-player\\20260925-223054-390\\B\\ammoconda-grown-stable.png",
+    "crop": null,
+    "source_sha256": "10bf9d28ea048003096a74667e755e5ff5a4a709c2de7bec05645bc67254d1fb",
+    "output_sha256": "33d819f2ed92802088f2f3440ddca2a0ebe1852351568e0c2cdf7ca5cbf370b9",
+    "output_size": [
+      960,
+      540
+    ]
+  },
+  {
+    "output": "05-team-settlement.png",
+    "kind": "archived gameplay capture",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\four-player\\20260925-194321-544\\A\\victory-team-settlement.png",
+    "crop": null,
+    "source_sha256": "16d0ec299341be7e3cf8c02c34f6854fc678786206bffc4be4a9808ffc97bad5",
+    "output_sha256": "986c7cb73a1c50183390f97f2d03ef60fcf7a2812cfef348ca71001c9639357b",
+    "output_size": [
+      960,
+      540
+    ]
+  },
+  {
+    "output": "06-authority-architecture.png",
+    "kind": "code-derived diagram",
+    "note": "Derived from Mod, Transport, Protocol, Combat, Vitals, MineCart and Steam modules.",
+    "output_sha256": "dbc8c6f5d41f67f796dbf7cfa0eb61e12f02415348458373fc727ef4efd14535",
+    "output_size": [
+      1520,
+      1010
+    ]
+  },
+  {
+    "output": "07-personal-loot-flow.png",
+    "kind": "code-derived diagram",
+    "note": "Derived from WorldLoot.RollPersonalRewardState, Sharing and Currency.",
+    "output_sha256": "9fcb37f3058127aa8cbadcc54d018d6404402aff823e0aa6f4780108472e4206",
+    "output_size": [
+      1520,
+      800
+    ]
+  },
+  {
+    "output": "08-forge-four-view.png",
+    "kind": "montage source",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\real-play-20260927-202958-352\\A\\floor5.png",
+    "source_sha256": "5b7eee14f9773e1d1f6b3561e6eb7ce3ab4008b2421473e0e13c5f58e527db68",
+    "output_sha256": "adc4d2fc10fdadafeb0078518c877ae9cd67a9b63d7bc3b7678ea686ec4227df",
+    "output_size": [
+      1960,
+      1270
+    ]
+  },
+  {
+    "output": "08-forge-four-view.png",
+    "kind": "montage source",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\real-play-20260927-202958-352\\B\\floor5.png",
+    "source_sha256": "de74c3b2842f8a75438f74d2b503b9a1de06361734af67d28c1278ac4317dc21",
+    "output_sha256": "adc4d2fc10fdadafeb0078518c877ae9cd67a9b63d7bc3b7678ea686ec4227df",
+    "output_size": [
+      1960,
+      1270
+    ]
+  },
+  {
+    "output": "08-forge-four-view.png",
+    "kind": "montage source",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\real-play-20260927-202958-352\\C\\floor5.png",
+    "source_sha256": "6091a3e59c631ff2c45129753f0ba60117bf28b17004b7999642219444581671",
+    "output_sha256": "adc4d2fc10fdadafeb0078518c877ae9cd67a9b63d7bc3b7678ea686ec4227df",
+    "output_size": [
+      1960,
+      1270
+    ]
+  },
+  {
+    "output": "08-forge-four-view.png",
+    "kind": "montage source",
+    "source": "G:\\SteamLibrary\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build\\real-play-20260927-202958-352\\D\\floor5.png",
+    "source_sha256": "3b26c91b3d7d99900b8122eb7a56dd4eefe1bb3abe27d835dada513800e5035d",
+    "output_sha256": "adc4d2fc10fdadafeb0078518c877ae9cd67a9b63d7bc3b7678ea686ec4227df",
+    "output_size": [
+      1960,
+      1270
+    ]
+  }
+]

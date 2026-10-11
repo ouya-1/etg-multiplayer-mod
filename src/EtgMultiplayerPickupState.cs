@@ -1,0 +1,290 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int MaxPickupStateBytes = 900;
+        private const int PickupStateMinimum = 31;
+        private static readonly FieldInfo PassivePickedThisRun = typeof(PassiveItem).GetField(
+            "m_pickedUpThisRun", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo ActivePickedThisRun = typeof(PlayerItem).GetField(
+            "m_pickedUpThisRun", BindingFlags.Instance | BindingFlags.NonPublic);
+        private bool applyingPickupState;
+
+        private sealed class PickupState
+        {
+            public int pickupId;
+            public byte kind;
+            public byte flags;
+            public int ammo;
+            public int clip;
+            public float timeCooldown;
+            public float damageCooldown;
+            public int roomCooldown;
+            public int uses;
+            public readonly List<int> mergedGunIds = new List<int>();
+            public readonly List<object> extra = new List<object>();
+        }
+
+        private static byte EquipmentKind(PickupObject pickup)
+        {
+            return pickup is HealthPickup || pickup is AmmoPickup || pickup is KeyBulletPickup
+                || pickup is CurrencyPickup || pickup is SilencerItem ? (byte)4
+                : pickup is Gun ? (byte)1 : pickup is PassiveItem ? (byte)2
+                : pickup is PlayerItem ? (byte)3 : (byte)0;
+        }
+
+        private static PickupState CapturePickupState(PickupObject pickup)
+        {
+            return CapturePickupStateCore(pickup, false);
+        }
+
+        private static PickupState CapturePickupStateCore(PickupObject pickup, bool preserveMergedGun)
+        {
+            if (pickup == null || EquipmentKind(pickup) == 0) return null;
+            PickupState state = new PickupState();
+            state.pickupId = pickup.PickupObjectId;
+            state.kind = EquipmentKind(pickup);
+            state.flags = (byte)((pickup.HasBeenStatProcessed ? 2 : 0)
+                | (pickup.HasProcessedStatMods ? 4 : 0));
+            if (state.kind == 4)
+            {
+                CurrencyPickup currency = pickup as CurrencyPickup;
+                KeyBulletPickup key = pickup as KeyBulletPickup;
+                HealthPickup health = pickup as HealthPickup;
+                AmmoPickup ammo = pickup as AmmoPickup;
+                state.ammo = currency != null ? currency.currencyValue : 0;
+                state.clip = key != null ? key.numberKeyBullets : 0;
+                state.timeCooldown = health != null ? health.healAmount : 0f;
+                state.roomCooldown = health != null ? health.armorAmount : 0;
+                state.uses = ammo != null ? (int)ammo.mode : 0;
+                return state;
+            }
+            Gun gun = pickup as Gun;
+            if (gun != null)
+            {
+                // Duct tape changes the volley itself.  The merged-gun id list
+                // is a complete deterministic descriptor: replaying the native
+                // merge for each id rebuilds the identical volley (the same
+                // reconstruction the recovery codec already uses).
+                if (gun.DuctTapeMergedGunIDs != null)
+                    foreach (int id in gun.DuctTapeMergedGunIDs)
+                        if (id >= 0 && id <= ushort.MaxValue && state.mergedGunIds.Count < 16)
+                            state.mergedGunIds.Add(id);
+                if (gun.HasBeenPickedUp) state.flags |= 1;
+                if (gun.HasEverBeenAcquiredByPlayer) state.flags |= 8;
+                state.ammo = Math.Max(0, gun.ammo);
+                state.clip = Math.Max(0, gun.ClipShotsRemaining);
+            }
+            else
+            {
+                FieldInfo picked = pickup is PassiveItem ? PassivePickedThisRun : ActivePickedThisRun;
+                if ((bool)picked.GetValue(pickup)) state.flags |= 1;
+                PlayerItem active = pickup as PlayerItem;
+                if (active != null)
+                {
+                    state.timeCooldown = Mathf.Max(0f, active.CurrentTimeCooldown);
+                    state.damageCooldown = Mathf.Max(0f, active.CurrentDamageCooldown);
+                    state.roomCooldown = Math.Max(0, active.CurrentRoomCooldown);
+                    state.uses = Math.Max(0, active.numberOfUses);
+                }
+            }
+            pickup.MidGameSerialize(state.extra);
+            EncodePickupState(state);
+            return state;
+        }
+
+        private static byte[] EncodePickupState(PickupState state)
+        {
+            if (state == null || state.pickupId < 0 || state.pickupId > ushort.MaxValue
+                || state.kind < 1 || state.kind > 4 || state.extra.Count > 64)
+                throw new InvalidDataException("Invalid equipment state.");
+            using (MemoryStream stream = new MemoryStream())
+            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write((ushort)state.pickupId);
+                writer.Write(state.kind);
+                writer.Write(state.flags);
+                writer.Write(state.ammo);
+                writer.Write(state.clip);
+                writer.Write(state.timeCooldown);
+                writer.Write(state.damageCooldown);
+                writer.Write(state.roomCooldown);
+                writer.Write(state.uses);
+                writer.Write((byte)state.mergedGunIds.Count);
+                for (int i = 0; i < state.mergedGunIds.Count; i++)
+                    writer.Write((ushort)state.mergedGunIds[i]);
+                writer.Write((ushort)state.extra.Count);
+                for (int i = 0; i < state.extra.Count; i++)
+                {
+                    object value = state.extra[i];
+                    if (value is int) { writer.Write((byte)1); writer.Write((int)value); }
+                    else if (value is float && IsFinite((float)value))
+                    { writer.Write((byte)2); writer.Write((float)value); }
+                    else if (value is bool) { writer.Write((byte)3); writer.Write((bool)value); }
+                    else if (value is string)
+                    {
+                        byte[] text = Encoding.UTF8.GetBytes((string)value);
+                        if (text.Length > 512) throw new InvalidDataException("Equipment string exceeds 512 bytes.");
+                        writer.Write((byte)4);
+                        writer.Write((ushort)text.Length);
+                        writer.Write(text);
+                    }
+                    else throw new InvalidDataException("Equipment state contains an unsupported primitive.");
+                }
+                if (stream.Length > MaxPickupStateBytes)
+                    throw new InvalidDataException("Equipment state exceeds the datagram budget.");
+                return stream.ToArray();
+            }
+        }
+
+        private static PickupState DecodePickupState(byte[] packet, int offset, int length)
+        {
+            if (length < PickupStateMinimum || length > MaxPickupStateBytes
+                || offset < 0 || offset > packet.Length - length) return null;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(packet, offset, length, false))
+                using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    PickupState state = new PickupState();
+                    state.pickupId = reader.ReadUInt16();
+                    state.kind = reader.ReadByte();
+                    state.flags = reader.ReadByte();
+                    state.ammo = reader.ReadInt32();
+                    state.clip = reader.ReadInt32();
+                    state.timeCooldown = reader.ReadSingle();
+                    state.damageCooldown = reader.ReadSingle();
+                    state.roomCooldown = reader.ReadInt32();
+                    state.uses = reader.ReadInt32();
+                    int mergedCount = reader.ReadByte();
+                    for (int i = 0; i < mergedCount; i++)
+                    {
+                        int mergedId = reader.ReadUInt16();
+                        if (mergedId == 0) return null;
+                        state.mergedGunIds.Add(mergedId);
+                    }
+                    int count = reader.ReadUInt16();
+                    if (state.kind < 1 || state.kind > 4 || (state.flags & ~15) != 0
+                        || state.ammo < 0 || state.ammo > 1000000 || state.clip < 0 || state.clip > 1000000
+                        || !IsFinite(state.timeCooldown) || state.timeCooldown < 0f || state.timeCooldown > 1e6f
+                        || !IsFinite(state.damageCooldown) || state.damageCooldown < 0f || state.damageCooldown > 1e7f
+                        || state.roomCooldown < 0 || state.roomCooldown > 1000000
+                        || state.uses < 0 || state.uses > 1000000 || count > 64) return null;
+                    for (int i = 0; i < count; i++)
+                    {
+                        byte tag = reader.ReadByte();
+                        if (tag == 1) state.extra.Add(reader.ReadInt32());
+                        else if (tag == 2)
+                        {
+                            float value = reader.ReadSingle();
+                            if (!IsFinite(value)) return null;
+                            state.extra.Add(value);
+                        }
+                        else if (tag == 3)
+                        {
+                            byte value = reader.ReadByte();
+                            if (value > 1) return null;
+                            state.extra.Add(value != 0);
+                        }
+                        else if (tag == 4)
+                        {
+                            int size = reader.ReadUInt16();
+                            if (size > 512 || size > stream.Length - stream.Position) return null;
+                            state.extra.Add(new UTF8Encoding(false, true).GetString(reader.ReadBytes(size)));
+                        }
+                        else return null;
+                    }
+                    return stream.Position == stream.Length ? state : null;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        // Rebuilds a duct-taped volley from the merged-gun id descriptor by
+        // replaying the native merge.  Idempotent: a gun that already carries
+        // exactly these merges is left untouched, and a gun carrying any other
+        // merges fails closed instead of stacking modules on top.
+        private static void ReconstructMergedVolley(Gun gun, PickupState state)
+        {
+            if (state.mergedGunIds.Count == 0) return;
+            if (gun.DuctTapeMergedGunIDs != null && gun.DuctTapeMergedGunIDs.Count > 0)
+            {
+                bool identical = gun.DuctTapeMergedGunIDs.Count == state.mergedGunIds.Count;
+                if (identical)
+                    for (int i = 0; i < state.mergedGunIds.Count; i++)
+                        if (gun.DuctTapeMergedGunIDs[i] != state.mergedGunIds[i]) identical = false;
+                if (!identical)
+                    Instance.LogBoth("Merged gun state conflicts with the recipient; keeping the local volley.");
+                return;
+            }
+            foreach (int id in state.mergedGunIds)
+            {
+                Gun merged = PickupObjectDatabase.GetById(id) as Gun;
+                if (merged == null) continue;
+                DuctTapeItem.DuctTapeGuns(merged, gun);
+            }
+        }
+
+        private void ApplyPickupState(PickupObject pickup, PickupState state, bool inventory)
+        {
+            if (state.kind == 4)
+            {
+                CurrencyPickup currency = pickup as CurrencyPickup;
+                KeyBulletPickup key = pickup as KeyBulletPickup;
+                HealthPickup health = pickup as HealthPickup;
+                AmmoPickup ammo = pickup as AmmoPickup;
+                if (currency != null) currency.currencyValue = state.ammo;
+                if (key != null) key.numberKeyBullets = state.clip;
+                if (health != null) { health.healAmount = state.timeCooldown; health.armorAmount = state.roomCooldown; }
+                if (ammo != null && state.uses <= 2) ammo.mode = (AmmoPickup.AmmoPickupMode)state.uses;
+                return;
+            }
+            pickup.HasBeenStatProcessed = (state.flags & 2) != 0;
+            pickup.HasProcessedStatMods = (state.flags & 4) != 0;
+            Gun gun = pickup as Gun;
+            if (gun != null)
+            {
+                ReconstructMergedVolley(gun, state);
+                gun.HasBeenPickedUp = inventory || (state.flags & 1) != 0;
+                gun.HasEverBeenAcquiredByPlayer = inventory || (state.flags & 8) != 0;
+                gun.ammo = state.ammo;
+                if (inventory) gun.ClipShotsRemaining = Math.Min(state.clip, gun.ClipCapacity);
+            }
+            else
+            {
+                FieldInfo picked = pickup is PassiveItem ? PassivePickedThisRun : ActivePickedThisRun;
+                picked.SetValue(pickup, inventory || (state.flags & 1) != 0);
+                PlayerItem active = pickup as PlayerItem;
+                if (active != null)
+                {
+                    active.CurrentTimeCooldown = state.timeCooldown;
+                    active.CurrentDamageCooldown = state.damageCooldown;
+                    active.CurrentRoomCooldown = state.roomCooldown;
+                    active.numberOfUses = state.uses;
+                }
+            }
+            // The ground state prevents first-pickup rewards from firing twice.
+            // Metronome also needs its new owner before restoring its gun link.
+            if (!inventory || pickup is MetronomeItem)
+            {
+                bool previous = applyingPickupState;
+                applyingPickupState = true;
+                try { pickup.MidGameDeserialize(new List<object>(state.extra)); }
+                finally { applyingPickupState = previous; }
+            }
+        }
+
+        public static bool SharedPassiveDeserializePrefix()
+        {
+            return Instance == null || !Instance.applyingPickupState;
+        }
+    }
+}

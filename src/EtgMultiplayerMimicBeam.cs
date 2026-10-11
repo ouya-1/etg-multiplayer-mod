@@ -1,0 +1,947 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // R87: the BossDoorMimic "shelleton" beam is a native authored prefab
+    // (BossDoorMimic_Beam) whose BasicBeamController rebuilds a *custom* tiled mesh
+    // every frame: the first tile is swapped to `shelleton_beam_flare`, the UV
+    // windows are nonuniform and the whole strip is rotated by Direction.ToAngle().
+    // Re-running tk2dTiledSprite with default dimensions does NOT reproduce that
+    // geometry, so this lane captures the ACTUAL final MeshFilter mesh (vertices,
+    // UVs, colours and the exact index buffer) on the host and replays it on the
+    // client as a pure MeshFilter + MeshRenderer, exactly like the player-mesh lane.
+    //
+    // The client never loads or instantiates the authored beam prefab, never creates
+    // a Projectile / BasicBeamController / AIBeamShooter / tk2dTiledSprite /
+    // GoopModifier, and never runs beam collision, damage, raycast or goop logic.
+    // It only uploads the captured mesh, the captured world pose and the authored
+    // renderer identity (layer / sortingLayerName / sortingOrder / shader family).
+    public partial class EtgMultiplayerPlugin
+    {
+        // These two native owners expose one beam each. Other enemies are not enrolled.
+        public const string MimicBeamGuid = "9189f46c47564ed588b9108965f975c9";
+        public const string BeholsterBeamGuid = "4b992de5b4274168a8878ef9bf7ea36b";
+
+        private static bool HasCapturedEnemyBeam(AIActor actor)
+        {
+            return actor != null && (actor.EnemyGuid == MimicBeamGuid || actor.EnemyGuid == BeholsterBeamGuid);
+        }
+
+        // The mimic's beam uses VFX_Enemy_Collection. We resolve it client-side through
+        // the reachable `Global VFX/VFX_LaserSight_Enemy` resource (whose own tiled
+        // sprite shares that collection) purely to obtain the AUTHORED sprite
+        // definitions; the template's renderer/material is never applied to the view.
+        private const string MimicBeamTemplatePath = "Global VFX/VFX_LaserSight_Enemy";
+
+        private sealed class HostMimicBeam
+        {
+            public AIActor actor;
+            public AIBeamShooter shooter;
+            public int floor;
+            public bool visible;
+            public uint sequence;
+            public float lastSampleAt;
+            public float lastSentAt;
+            // A cheap change signature so an unchanged visible beam is only re-sent on
+            // the bounded sample interval (edge changes are always sent immediately).
+            public bool hasSignature;
+            public int sigVertexCount;
+            public float sigX, sigY, sigZ;
+            public int sigLayer;
+            public string captureStatus;
+            public int observedVertices;
+        }
+
+        private sealed class MimicBeamPending
+        {
+            public MimicBeamWire.Frame frame;
+            public uint sequence;
+            public bool[] received;
+            public int receivedChunks;
+            public float startedAt;
+            public int bytes;
+        }
+
+        private sealed class MimicBeamSource
+        {
+            public tk2dSpriteCollectionData collection;
+        }
+
+        private sealed class MimicBeamView
+        {
+            public GameObject gameObject;
+            public MeshFilter filter;
+            public MeshRenderer renderer;
+            public Mesh mesh;
+            public Material material;
+            public Material authoredMaterial;
+            public uint sequence;
+            public int lastVertexCount;
+            public float usedAt;
+            public Vector3[] vertices, normals;
+            public Vector2[] uv;
+            public Color32[] colors;
+            public int[] triangles;
+            public Transform transform { get { return gameObject.transform; } }
+        }
+
+        private sealed class MimicBeamTemplate
+        {
+            public bool valid;
+            public bool resolved;
+            public int layer;
+            public string sortingLayerName;
+            public int sortingOrder;
+            // Collection name -> the single authored collection instance resolved from
+            // the reachable resource. Same-name but distinct collection instances are
+            // REJECTED (mimicAmbiguousCollections) so a cloned collection cannot hijack
+            // the material lookup.
+            public readonly Dictionary<string, MimicBeamSource> collections =
+                new Dictionary<string, MimicBeamSource>();
+            public readonly Dictionary<string, tk2dSpriteCollectionData> ambiguous =
+                new Dictionary<string, tk2dSpriteCollectionData>();
+            public readonly Dictionary<uint, string> collectionNames = new Dictionary<uint, string>();
+        }
+
+        private readonly Dictionary<int, HostMimicBeam> hostMimicBeams = new Dictionary<int, HostMimicBeam>();
+        private readonly Dictionary<AIBeamShooter, int> hostMimicBeamShooters = new Dictionary<AIBeamShooter, int>();
+        private readonly Dictionary<ulong, MimicBeamPending> mimicBeamPending = new Dictionary<ulong, MimicBeamPending>();
+        private readonly List<ulong> mimicBeamPendingExpired = new List<ulong>();
+        private readonly List<ulong> mimicBeamPendingRemoved = new List<ulong>();
+        private readonly Dictionary<int, MimicBeamView> mimicBeamViews = new Dictionary<int, MimicBeamView>();
+        private readonly List<int> mimicBeamExpired = new List<int>();
+        private MimicBeamWire.Replay mimicBeamReplay = new MimicBeamWire.Replay();
+        private MimicBeamTemplate mimicBeamTemplate;
+        private MimicBeamTemplate beholsterBeamTemplate;
+        private uint mimicBeamSequence;
+        private float mimicBeamSampleTimer;
+        private int mimicBeamSent, mimicBeamReceived, mimicBeamRejected, mimicBeamDropped;
+        private int mimicBeamCreated, mimicBeamResourceMisses, mimicBeamAmbiguous;
+        private int mimicBeamBegins, mimicBeamCeases, mimicBeamPendingBytes;
+        private int mimicBeamTxVisible, mimicBeamTxCease, mimicBeamRxVisible, mimicBeamRxCease;
+        private int mimicBeamGeometryRejected;
+        private float mimicBeamDiagAt;
+
+        private void InstallMimicBeamHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(AIBeamShooter), "LateUpdate", Type.EmptyTypes),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MimicBeamShooterPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AIBeamShooter), "StartFiringLaser", new[] { typeof(float) }),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MimicBeamShooterPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AIBeamShooter), "StopFiringLaser", Type.EmptyTypes),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MimicBeamShooterPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(BeholsterController), "LateUpdate", Type.EmptyTypes),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BeholsterBeamPostfix"));
+        }
+
+        // Harmony postfix on AIBeamShooter.LateUpdate / StartFiringLaser /
+        // StopFiringLaser. The mimic's beam is rebuilt by BasicBeamController before
+        // these run, so the mesh we capture is the exact one the host is drawing.
+        public static void MimicBeamShooterPostfix(AIBeamShooter __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            plugin.ObserveMimicBeam(__instance);
+        }
+
+        public static void BeholsterBeamPostfix(BeholsterController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || plugin.IsClient || !plugin.hosting
+                || !plugin.sessionStarted || !plugin.CanCreateEnemyDummies()) return;
+            AIActor actor = __instance.aiActor;
+            if (actor == null || actor.EnemyGuid != BeholsterBeamGuid) return;
+            int id;
+            if (plugin.TryFindEnemyActor(actor, out id))
+                plugin.CaptureMimicBeam(id, actor, null, __instance.LaserBeam);
+        }
+
+        private void ObserveMimicBeam(AIBeamShooter shooter)
+        {
+            if (shooter == null || !sessionStarted || !CanCreateEnemyDummies()) return;
+            if (IsClient || !hosting) return;
+            AIActor actor = shooter.aiActor;
+            if (actor == null) return;
+            int id;
+            if (!TryFindEnemyActor(actor, out id)) return;
+            // The alive/guid/floor/visibility decision lives in CaptureMimicBeam so a
+            // beam that *stops* being drawable can still emit a cease for its id.
+            Component beam = MimicBeamBeam(shooter);
+            CaptureMimicBeam(id, actor, shooter, beam);
+        }
+
+        private static Component MimicBeamBeam(AIBeamShooter shooter)
+        {
+            BeamController controller = shooter.LaserBeam;
+            if (controller == null || controller.gameObject == null) return null;
+            return controller;
+        }
+
+        // Capture the exact native mesh and world pose for one mimic beam id. The
+        // actor may already be dead/gone: in that case a tracked beam ceases rather
+        // than lingering, so a stopped/ dead shooter never leaves a ghost beam.
+        public void CaptureMimicBeam(int id, AIActor actor, AIBeamShooter shooter, Component beam)
+        {
+            if (!sessionStarted || !CanCreateEnemyDummies() || IsClient || !hosting) return;
+            if (actor == null || id < 0 || id > ushort.MaxValue) return;
+            int floor = myFloor;
+            EnemyState state;
+            if (enemyStates.TryGetValue(id, out state)) floor = state.floor;
+            if (floor != hostFloorCounter) return;
+
+            HostMimicBeam host;
+            bool tracked = hostMimicBeams.TryGetValue(id, out host);
+            bool alive = HasCapturedEnemyBeam(actor) && actor.CompanionOwner == null
+                && !actor.IsGone && (actor.healthHaver == null || !actor.healthHaver.IsDead)
+                && actor.gameObject != null && actor.gameObject.activeInHierarchy;
+
+            MeshFilter filter = beam != null ? beam.GetComponent<MeshFilter>() : null;
+            MeshRenderer renderer = beam != null ? beam.GetComponent<MeshRenderer>() : null;
+            Mesh mesh = filter != null ? filter.sharedMesh : null;
+            bool visible = alive && renderer != null && renderer.enabled && mesh != null
+                && mesh.vertexCount >= 4 && mesh.vertexCount % 4 == 0
+                && mesh.vertexCount <= MimicBeamWire.MaxVertices;
+            if (tracked)
+            {
+                host.observedVertices = mesh != null ? mesh.vertexCount : 0;
+                host.captureStatus = !alive ? "owner-unavailable" : beam == null ? "no-beam"
+                    : renderer == null ? "no-renderer" : !renderer.enabled ? "renderer-disabled"
+                    : mesh == null ? "no-mesh" : !visible ? "vertex-count" : "sampling";
+            }
+
+            if (!visible)
+            {
+                // Only a tracked beam can cease; an unrelated/non-mimic shooter does
+                // not admit a host entry at all.
+                if (!tracked) return;
+                // An off edge (visible -> hidden) is always emitted immediately; a
+                // redundant cease is re-asserted on the bounded sample interval so a
+                // lost cease packet is repaired without flooding.
+                if (!host.visible && Time.unscaledTime - host.lastSentAt < MimicBeamWire.SampleInterval) return;
+                host.actor = actor; host.shooter = shooter; host.floor = floor;
+                host.lastSampleAt = Time.unscaledTime;
+                host.visible = false;
+                host.hasSignature = false;
+                host.lastSentAt = Time.unscaledTime;
+                EmitCease(id, host);
+                mimicBeamCeases++;
+                return;
+            }
+
+            if (!tracked)
+            {
+                if (hostMimicBeams.Count >= MimicBeamWire.MaxTracked) return;
+                host = new HostMimicBeam { actor = actor, shooter = shooter, floor = floor };
+                hostMimicBeams[id] = host;
+                if (shooter != null) hostMimicBeamShooters[shooter] = id;
+            }
+            host.actor = actor; host.shooter = shooter; host.floor = floor;
+            host.lastSampleAt = Time.unscaledTime;
+
+            // Preserve the existing sampling decision before Unity's allocating mesh getters.
+            Vector3 origin = filter.transform.position;
+            if (host.visible && host.hasSignature && host.sigVertexCount == mesh.vertexCount
+                && host.sigLayer == renderer.gameObject.layer && host.sigX == origin.x && host.sigY == origin.y
+                && host.sigZ == origin.z && Time.unscaledTime - host.lastSentAt < MimicBeamWire.SampleInterval)
+                return;
+            MimicBeamWire.Frame frame = BuildFrame(id, beam, filter, renderer, mesh);
+            host.observedVertices = mesh.vertexCount;
+            if (frame == null)
+            {
+                host.captureStatus = "geometry-rejected";
+                mimicBeamGeometryRejected++;
+                return;
+            }
+            host.captureStatus = "visible";
+            frame.Sequence = NextMimicBeamSequence();
+            host.sequence = frame.Sequence;
+            host.hasSignature = true;
+            host.sigVertexCount = frame.Vertices.Length; host.sigLayer = frame.Layer;
+            host.sigX = frame.X; host.sigY = frame.Y; host.sigZ = frame.Z;
+            host.lastSentAt = Time.unscaledTime;
+            bool wasVisible = host.visible;
+            host.visible = true;
+            if (!wasVisible) mimicBeamBegins++;
+            SendMimicBeamFrame(frame);
+        }
+
+        private MimicBeamWire.Frame BuildFrame(int id, Component beam, MeshFilter filter,
+            MeshRenderer renderer, Mesh mesh)
+        {
+            Transform pivot = filter != null ? filter.transform : beam.transform;
+            Vector3 origin = pivot.position;
+            Vector3[] vertices = mesh.vertices;
+            Vector2[] uv = mesh.uv;
+            Color32[] colors = mesh.colors32;
+            int[] triangles = mesh.triangles;
+            if (vertices == null || triangles == null) return null;
+            int count = vertices.Length;
+            if (count < 4 || count > MimicBeamWire.MaxVertices || count % 4 != 0) return null;
+            if (triangles.Length < 6 || triangles.Length > MimicBeamWire.MaxIndices
+                || triangles.Length % 3 != 0) return null;
+
+            MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
+            frame.EnemyId = (ushort)id;
+            frame.Flags = MimicBeamWire.Visible;
+            frame.Collection = 0;
+            frame.Collection = MimicBeamCollectionId(beam);
+            if (frame.Collection == 0) return null;
+            // The mesh pivot in world axes; the view is not re-derived from actor aim.
+            frame.X = origin.x; frame.Y = origin.y; frame.Z = origin.z;
+            frame.ScaleX = frame.ScaleY = frame.ScaleZ = 1f;
+            frame.Layer = renderer != null ? (byte)renderer.gameObject.layer : (byte)0;
+            if (renderer != null)
+            {
+                frame.SortingLayerName = renderer.sortingLayerName;
+                frame.SortingOrder = renderer.sortingOrder;
+            }
+            tk2dBaseSprite sprite = beam.GetComponent<tk2dBaseSprite>();
+            frame.SpriteId = sprite != null ? (ushort)sprite.spriteId : (ushort)0;
+            frame.ColorR = 255; frame.ColorG = 255; frame.ColorB = 255; frame.ColorA = 255;
+
+            float radius = 0f;
+            Vector3[] normals = mesh.normals;
+            Matrix4x4 normalMatrix = pivot.localToWorldMatrix.inverse.transpose;
+            MimicBeamVertex[] outVertices = new MimicBeamVertex[count];
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 p = pivot.TransformPoint(vertices[i]) - origin;
+                MimicBeamVertex v = new MimicBeamVertex();
+                v.X = p.x; v.Y = p.y; v.Z = p.z;
+                if (normals != null && normals.Length == count)
+                {
+                    Vector3 normal = normalMatrix.MultiplyVector(normals[i]).normalized;
+                    v.NX = normal.x; v.NY = normal.y; v.NZ = normal.z;
+                }
+                if (uv != null && uv.Length == count) { v.U = uv[i].x; v.V = uv[i].y; }
+                if (colors != null && colors.Length == count)
+                {
+                    v.R = colors[i].r; v.G = colors[i].g; v.B = colors[i].b; v.A = colors[i].a;
+                }
+                else { v.R = 255; v.G = 255; v.B = 255; v.A = 255; }
+                float ax = Math.Abs(v.X), ay = Math.Abs(v.Y), az = Math.Abs(v.Z);
+                if (ax > radius) radius = ax;
+                if (ay > radius) radius = ay;
+                if (az > radius) radius = az;
+                outVertices[i] = v;
+            }
+            frame.Radius = radius;
+            ushort[] outIndices = new ushort[triangles.Length];
+            for (int i = 0; i < triangles.Length; i++)
+            {
+                int index = triangles[i];
+                if (index < 0 || index >= count) return null;
+                outIndices[i] = (ushort)index;
+            }
+            frame.Vertices = outVertices;
+            frame.Indices = outIndices;
+            // The monotonic sequence is stamped by the caller after this returns, so
+            // validate the geometry/pose identity here (not the full frame).
+            if (!MimicBeamWire.ValidGeometry(frame)) return null;
+            return frame;
+        }
+
+        private uint MimicBeamCollectionId(Component beam)
+        {
+            tk2dBaseSprite sprite = beam.GetComponent<tk2dBaseSprite>();
+            if (sprite == null || sprite.Collection == null) return 0;
+            string name = sprite.Collection.name;
+            if (string.IsNullOrEmpty(name)) return 0;
+            return BossChildrenWire.Key(name);
+        }
+
+        private void EmitCease(int id, HostMimicBeam host)
+        {
+            MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
+            frame.EnemyId = (ushort)id;
+            frame.Flags = 0;
+            frame.Sequence = NextMimicBeamSequence();
+            host.sequence = frame.Sequence;
+            SendMimicBeamFrame(frame);
+        }
+
+        private uint NextMimicBeamSequence()
+        {
+            mimicBeamSequence++;
+            if (mimicBeamSequence == 0) mimicBeamSequence = 1;
+            return mimicBeamSequence;
+        }
+
+        private void SendMimicBeamFrame(MimicBeamWire.Frame frame)
+        {
+            int chunks = MimicBeamWire.FragmentCount(frame);
+            if (chunks < 1) { mimicBeamRejected++; return; }
+            int sent = 0;
+            for (int chunk = 0; chunk < chunks; chunk++)
+            {
+                byte[] packet = MimicBeamWire.Encode(frame, ProtocolRevision, chunk);
+                if (packet == null || packet.Length > WireProtocol.MaxInnerPayload) continue;
+                if (!SendMimicBeamPacket(packet)) continue;
+                sent++;
+            }
+            if (sent == chunks)
+            {
+                mimicBeamSent++;
+                if ((frame.Flags & MimicBeamWire.Visible) != 0) mimicBeamTxVisible++;
+                else mimicBeamTxCease++;
+            }
+            else mimicBeamRejected++;
+        }
+
+        private bool SendMimicBeamPacket(byte[] packet)
+        {
+            return BroadcastWorldPacket(packet);
+        }
+
+        // ---- client ---------------------------------------------------------
+
+        public void HandleMimicBeam(byte[] data)
+        {
+            if (!sessionStarted || !IsClient) return;
+            int chunk, chunks, totalVertices, totalIndices; ushort enemyId; uint sequence;
+            if (!MimicBeamWire.TryReadFragment(data, ProtocolRevision, out enemyId, out sequence,
+                out chunk, out chunks, out totalVertices, out totalIndices)) { mimicBeamRejected++; return; }
+            if (!MimicBeamWire.ValidFragment(data, ProtocolRevision)) { mimicBeamRejected++; return; }
+            if (IsEnemyTombstoned(enemyId)) { mimicBeamRejected++; return; }
+            float now = Time.unscaledTime;
+            if (float.IsNaN(now) || float.IsInfinity(now) || now < 0f)
+            { mimicBeamRejected++; return; }
+            mimicBeamPendingExpired.Clear();
+            foreach (MimicBeamPending expired in mimicBeamPending.Values)
+            {
+                if (expired.frame.EnemyId != enemyId) continue;
+                if (now < expired.startedAt) { mimicBeamRejected++; return; }
+                if (unchecked((int)(sequence - expired.sequence)) == int.MinValue)
+                { mimicBeamRejected++; return; }
+                if (now - expired.startedAt > MimicBeamWire.PendingReassemblySeconds)
+                    mimicBeamPendingExpired.Add(MimicBeamPendingKey(enemyId, expired.sequence));
+            }
+            foreach (ulong expiredKey in mimicBeamPendingExpired) ExpireMimicBeamPending(expiredKey);
+            if (!mimicBeamReplay.CanAcceptSequence(enemyId, sequence))
+            { mimicBeamRejected++; return; }
+
+            // Cease is already a complete frame and must not wait for geometry capacity.
+            if ((data[5] & MimicBeamWire.Visible) == 0)
+            {
+                if (mimicBeamPending.ContainsKey(MimicBeamPendingKey(enemyId, sequence)))
+                {
+                    mimicBeamReplay.RejectThrough(enemyId, sequence);
+                    PruneMimicBeamPending(enemyId, false);
+                    mimicBeamRejected++;
+                    return;
+                }
+                AcceptMimicBeamFrame(MimicBeamWire.HeaderOnly(data), now);
+                return;
+            }
+            ulong key = MimicBeamPendingKey(enemyId, sequence);
+            MimicBeamPending pending;
+            if (!mimicBeamPending.TryGetValue(key, out pending))
+            {
+                // Overlapping generations must finish independently of newer heads.
+                int ownerFrames = 0;
+                foreach (MimicBeamPending other in mimicBeamPending.Values)
+                {
+                    if (other.frame.EnemyId != enemyId) continue;
+                    ownerFrames++;
+                }
+                if (ownerFrames >= MimicBeamWire.MaxPendingFramesPerEnemy
+                    || mimicBeamPending.Count >= MimicBeamWire.MaxPendingFrames)
+                { mimicBeamRejected++; return; }
+                // Account for retained decoded arrays, not the first small wire fragment.
+                int bytes = totalVertices * 36 + totalIndices * 2 + chunks + 128;
+                int retained = mimicBeamPendingBytes;
+                if (bytes > MimicBeamWire.MaxPendingBytes - retained)
+                { mimicBeamRejected++; return; }
+                MimicBeamWire.Frame leader = MimicBeamWire.HeaderOnly(data);
+                if (leader == null) { mimicBeamRejected++; return; }
+                if ((leader.Flags & MimicBeamWire.Visible) != 0)
+                {
+                    leader.Vertices = new MimicBeamVertex[totalVertices];
+                    leader.Indices = new ushort[totalIndices];
+                }
+                pending = new MimicBeamPending {
+                    frame = leader, sequence = sequence, received = new bool[chunks],
+                    startedAt = Time.unscaledTime, bytes = bytes,
+                };
+                mimicBeamPending[key] = pending;
+                mimicBeamPendingBytes = retained + bytes;
+            }
+            else if (sequence != pending.sequence || chunks != pending.received.Length)
+            {
+                if (sequence == pending.sequence)
+                {
+                    mimicBeamReplay.RejectThrough(enemyId, sequence);
+                    PruneMimicBeamPending(enemyId, false);
+                }
+                mimicBeamRejected++;
+                return;
+            }
+            if (mimicBeamPendingBytes > MimicBeamWire.MaxPendingBytes)
+            {
+                DropMimicBeamFragment(key);
+                mimicBeamRejected++;
+                return;
+            }
+
+            int sv, vc, si, ic;
+            bool duplicate = pending.received[chunk];
+            bool matches = duplicate ? MimicBeamWire.MatchesSlice(data, ProtocolRevision, pending.frame)
+                : MimicBeamWire.ReadInto(data, ProtocolRevision, pending.frame, out sv, out vc, out si, out ic);
+            if (!matches)
+            {
+                mimicBeamReplay.RejectThrough(enemyId, sequence);
+                PruneMimicBeamPending(enemyId, false); mimicBeamRejected++; return;
+            }
+            if (duplicate) { mimicBeamRejected++; return; }
+            pending.received[chunk] = true;
+            pending.receivedChunks++;
+
+            if (pending.receivedChunks < chunks) return;
+            MimicBeamWire.Frame complete = pending.frame;
+            DropMimicBeamFragment(key);
+            AcceptMimicBeamFrame(complete, now);
+        }
+
+        private void AcceptMimicBeamFrame(MimicBeamWire.Frame complete, float now)
+        {
+            if (!mimicBeamReplay.Accept(complete, now, false))
+            { mimicBeamRejected++; return; }
+            PruneMimicBeamPending(complete.EnemyId, false);
+            mimicBeamReceived++;
+            if ((complete.Flags & MimicBeamWire.Visible) != 0) mimicBeamRxVisible++;
+            else mimicBeamRxCease++;
+        }
+
+        private static ulong MimicBeamPendingKey(ushort id, uint sequence)
+        {
+            return ((ulong)id << 32) | sequence;
+        }
+
+        private void ExpireMimicBeamPending(ulong key)
+        {
+            MimicBeamPending pending;
+            if (!mimicBeamPending.TryGetValue(key, out pending)) return;
+            ushort id = pending.frame.EnemyId;
+            mimicBeamReplay.RejectThrough(id, pending.sequence);
+            mimicBeamDropped++;
+            DropMimicBeamFragment(key);
+            PruneMimicBeamPending(id, false);
+        }
+
+        private void DropMimicBeamPending(ushort id)
+        {
+            PruneMimicBeamPending(id, true);
+        }
+
+        private void PruneMimicBeamPending(ushort id, bool all)
+        {
+            mimicBeamPendingRemoved.Clear();
+            foreach (KeyValuePair<ulong, MimicBeamPending> pair in mimicBeamPending)
+                if (pair.Value.frame.EnemyId == id
+                    && (all || !mimicBeamReplay.CanAcceptSequence(id, pair.Value.sequence)))
+                    mimicBeamPendingRemoved.Add(pair.Key);
+            foreach (ulong key in mimicBeamPendingRemoved) DropMimicBeamFragment(key);
+        }
+
+        private void DropMimicBeamFragment(ulong key)
+        {
+            MimicBeamPending pending;
+            if (mimicBeamPending.TryGetValue(key, out pending))
+            {
+                mimicBeamPendingBytes = Math.Max(0, mimicBeamPendingBytes - pending.bytes);
+                mimicBeamPending.Remove(key);
+            }
+        }
+
+        private MimicBeamTemplate GetMimicBeamTemplate()
+        {
+            if (mimicBeamTemplate != null) return mimicBeamTemplate;
+            MimicBeamTemplate template = new MimicBeamTemplate();
+            // The template's OWN renderer/material are never applied to a view; they are
+            // read only to register the authored sprite-definition set and the mimic's
+            // authored layer/sorting (fallback if the host frame omits them).
+            GameObject prefab = BraveResources.Load(MimicBeamTemplatePath) as GameObject;
+            if (prefab == null) { template.valid = false; template.resolved = true; mimicBeamTemplate = template; return template; }
+            tk2dBaseSprite sprite = prefab.GetComponent<tk2dBaseSprite>();
+            if (sprite == null || sprite.Collection == null) { template.valid = false; template.resolved = true; mimicBeamTemplate = template; return template; }
+            template.layer = prefab.layer;
+            if (prefab.GetComponent<Renderer>() != null)
+            {
+                template.sortingLayerName = prefab.GetComponent<Renderer>().sortingLayerName;
+                template.sortingOrder = prefab.GetComponent<Renderer>().sortingOrder;
+            }
+            AddMimicBeamCollection(template, sprite.Collection);
+            template.valid = template.collections.Count > 0;
+            template.resolved = true;
+            mimicBeamTemplate = template;
+            return template;
+        }
+
+        private void AddMimicBeamCollection(MimicBeamTemplate template, tk2dSpriteCollectionData collection)
+        {
+            if (collection == null) return;
+            string name = collection.name;
+            if (string.IsNullOrEmpty(name)) return;
+            MimicBeamSource existing;
+            if (template.collections.TryGetValue(name, out existing))
+            {
+                if (!ReferenceEquals(existing.collection, collection))
+                    template.ambiguous[name] = collection;
+                return;
+            }
+            template.collections[name] = new MimicBeamSource { collection = collection };
+        }
+
+        private MimicBeamTemplate GetBeholsterBeamTemplate()
+        {
+            if (beholsterBeamTemplate != null) return beholsterBeamTemplate;
+            MimicBeamTemplate template = new MimicBeamTemplate();
+            AIActor prefab = EnemyDatabase.GetOrLoadByGuid(BeholsterBeamGuid);
+            BeholsterController owner = prefab != null ? prefab.GetComponent<BeholsterController>() : null;
+            if (owner != null && owner.beamModule != null && owner.beamModule.projectiles != null)
+                foreach (Projectile projectile in owner.beamModule.projectiles)
+                {
+                    tk2dBaseSprite sprite = projectile != null ? projectile.GetComponent<tk2dBaseSprite>() : null;
+                    if (sprite != null) AddMimicBeamCollection(template, sprite.Collection);
+                }
+            template.valid = template.collections.Count > 0;
+            template.resolved = true;
+            beholsterBeamTemplate = template;
+            return template;
+        }
+
+        private void ResolveMimicBeamCollection(MimicBeamTemplate template, uint id, out tk2dSpriteCollectionData collection)
+        {
+            collection = null;
+            string name;
+            if (!template.collectionNames.TryGetValue(id, out name))
+            {
+                name = null;
+                foreach (KeyValuePair<string, MimicBeamSource> pair in template.collections)
+                {
+                    if (BossChildrenWire.Key(pair.Key) != id) continue;
+                    name = pair.Key; break;
+                }
+                if (name == null) return;
+                template.collectionNames[id] = name;
+            }
+            if (template.ambiguous.ContainsKey(name)) { mimicBeamAmbiguous++; return; }
+            MimicBeamSource source;
+            if (template.collections.TryGetValue(name, out source)) collection = source.collection;
+        }
+
+        private void TickMimicBeams(float dt)
+        {
+            float now = Time.unscaledTime;
+            if (!sessionStarted || !CanCreateEnemyDummies())
+            {
+                foreach (int id in mimicBeamViews.Keys) HideMimicBeam(id);
+                return;
+            }
+            if (!IsClient)
+            {
+                if (!hosting) return;
+                mimicBeamSampleTimer += dt;
+                if (mimicBeamSampleTimer < MimicBeamWire.SampleInterval) return;
+                mimicBeamSampleTimer = 0f;
+                foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                {
+                    AIActor actor = pair.Value.actor;
+                    if (!HasCapturedEnemyBeam(actor)) continue;
+                    if (actor.EnemyGuid == BeholsterBeamGuid)
+                    {
+                        BeholsterController beholster = actor.GetComponent<BeholsterController>();
+                        if (beholster != null)
+                            CaptureMimicBeam(pair.Key, actor, null, beholster.LaserBeam);
+                        continue;
+                    }
+                    AIBeamShooter shooter = actor != null ? actor.GetComponent<AIBeamShooter>() : null;
+                    if (shooter == null) continue;
+                    if (actor.EnemyGuid != MimicBeamGuid) continue;
+                    Component beam = MimicBeamBeam(shooter);
+                    CaptureMimicBeam(pair.Key, actor, shooter, beam);
+                }
+                mimicBeamExpired.Clear();
+                foreach (int id in hostMimicBeams.Keys)
+                    if (!enemyStates.ContainsKey(id)) mimicBeamExpired.Add(id);
+                foreach (int id in mimicBeamExpired) DropMimicBeam(id);
+            }
+            else
+            {
+                // Expire stale partial reassemblies before drawing.
+                mimicBeamPendingExpired.Clear();
+                foreach (KeyValuePair<ulong, MimicBeamPending> pair in mimicBeamPending)
+                    if (now - pair.Value.startedAt > MimicBeamWire.PendingReassemblySeconds)
+                        mimicBeamPendingExpired.Add(pair.Key);
+                foreach (ulong key in mimicBeamPendingExpired) ExpireMimicBeamPending(key);
+
+                foreach (KeyValuePair<ushort, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+                {
+                    EnemyState state;
+                    bool present = enemyStates.TryGetValue(pair.Key, out state) && state.actor != null
+                        && HasCapturedEnemyBeam(state.actor)
+                        && state.floor == myFloor && state.actor.gameObject.activeInHierarchy
+                        && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead && !state.actor.IsGone;
+                    MimicBeamWire.Replay.Entry entry = pair.Value;
+                    if (MimicBeamWire.CanDraw(entry.Frame, entry.ReceivedAt, now, present,
+                        IsEnemyTombstoned(pair.Key), present && state.visible && !state.gunHidden))
+                        DrawMimicBeam(entry.Frame);
+                    else HideMimicBeam(pair.Key);
+                }
+                mimicBeamExpired.Clear();
+                foreach (KeyValuePair<int, MimicBeamView> pair in mimicBeamViews)
+                    if (now - pair.Value.usedAt > 2f) mimicBeamExpired.Add(pair.Key);
+                foreach (int id in mimicBeamExpired) DestroyMimicBeamView(id);
+            }
+            if (now - mimicBeamDiagAt > 10f && (mimicBeamSent != 0 || mimicBeamReceived != 0))
+            {
+                mimicBeamDiagAt = now;
+                LogBoth("Mimic beam sync tx=" + mimicBeamSent + " rx=" + mimicBeamReceived
+                    + " rejected=" + mimicBeamRejected + " created=" + mimicBeamCreated
+                    + " views=" + mimicBeamViews.Count + " resources=" + mimicBeamResourceMisses
+                    + " ambiguous=" + mimicBeamAmbiguous + " pending=" + mimicBeamPending.Count
+                    + " txVisible=" + mimicBeamTxVisible + " txCease=" + mimicBeamTxCease
+                    + " rxVisible=" + mimicBeamRxVisible + " rxCease=" + mimicBeamRxCease
+                    + " geometryRejected=" + mimicBeamGeometryRejected
+                    + " assemblyExpired=" + mimicBeamDropped);
+                LogMimicBeamDetails(now);
+            }
+        }
+
+        private void LogMimicBeamDetails(float now)
+        {
+            int remaining = 8;
+            if (!IsClient)
+            {
+                foreach (KeyValuePair<int, HostMimicBeam> pair in hostMimicBeams)
+                {
+                    if (remaining-- == 0) break;
+                    HostMimicBeam host = pair.Value;
+                    LogBoth("Mimic beam host id=" + pair.Key + " floor=" + host.floor
+                        + " seq=" + host.sequence + " status=" + host.captureStatus
+                        + " vertices=" + host.observedVertices + " visible=" + host.visible);
+                }
+                return;
+            }
+            foreach (KeyValuePair<ushort, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+            {
+                if (remaining-- == 0) break;
+                MimicBeamWire.Replay.Entry entry = pair.Value;
+                EnemyState state;
+                enemyStates.TryGetValue(pair.Key, out state);
+                AIActor actor = state != null ? state.actor : null;
+                MimicBeamView view;
+                mimicBeamViews.TryGetValue(pair.Key, out view);
+                LogBoth("Mimic beam client id=" + pair.Key + " seq=" + entry.Sequence
+                    + " frameSeq=" + (entry.Frame == null ? 0u : entry.Frame.Sequence)
+                    + " age=" + (now - entry.ReceivedAt)
+                    + " flags=" + (entry.Frame == null ? 0 : entry.Frame.Flags)
+                    + " present=" + (actor != null) + " owner=" + HasCapturedEnemyBeam(actor)
+                    + " floor=" + (state == null ? -1 : state.floor) + " localFloor=" + myFloor
+                    + " active=" + (actor != null && actor.gameObject.activeInHierarchy)
+                    + " alive=" + (actor != null && actor.healthHaver != null && !actor.healthHaver.IsDead)
+                    + " gone=" + (actor != null && actor.IsGone)
+                    + " bodyVisible=" + (state != null && state.visible)
+                    + " gunHidden=" + (state != null && state.gunHidden)
+                    + " tombstone=" + IsEnemyTombstoned(pair.Key)
+                    + " drawn=" + (view != null && view.renderer != null && view.renderer.enabled));
+            }
+        }
+
+        // Build the view as a pure MeshFilter + MeshRenderer, mirroring the
+        // player-mesh lane. No beam controller, animator, collider or damage object.
+        private bool DrawMimicBeam(MimicBeamWire.Frame frame)
+        {
+            EnemyState state;
+            if (!enemyStates.TryGetValue(frame.EnemyId, out state) || state.actor == null) return false;
+            MimicBeamTemplate template = state.actor.EnemyGuid == BeholsterBeamGuid
+                ? GetBeholsterBeamTemplate() : GetMimicBeamTemplate();
+            tk2dSpriteCollectionData collection;
+            if (!template.valid) { MimicBeamResourceMiss(frame); HideMimicBeam(frame.EnemyId); return false; }
+            ResolveMimicBeamCollection(template, frame.Collection, out collection);
+            if (collection == null || collection.spriteDefinitions == null
+                || frame.SpriteId >= collection.spriteDefinitions.Length
+                || collection.spriteDefinitions[frame.SpriteId] == null)
+            { MimicBeamResourceMiss(frame); HideMimicBeam(frame.EnemyId); return false; }
+
+            int id = frame.EnemyId;
+            MimicBeamView view;
+            if (mimicBeamViews.TryGetValue(id, out view) && view.mesh == null) view = null;
+            tk2dSpriteDefinition definition = collection.spriteDefinitions[frame.SpriteId];
+            Material authored = definition.material != null ? definition.material : definition.materialInst;
+            if (view != null && view.authoredMaterial != authored)
+            {
+                DestroyMimicBeamView(id);
+                view = null;
+            }
+            if (view == null)
+            {
+                if (view == null) DestroyMimicBeamView(id);
+                view = CreateMimicBeamView(id, template, collection, frame);
+                if (view == null) return false;
+            }
+
+            if (view.sequence != frame.Sequence) UploadMimicBeamMesh(view, frame);
+            view.gameObject.layer = frame.Layer;
+            view.renderer.sortingLayerName = frame.SortingLayerName;
+            view.renderer.sortingOrder = MimicBeamWire.RoundToInt(frame.SortingOrder);
+            view.sequence = frame.Sequence;
+            view.lastVertexCount = frame.Vertices.Length;
+            view.usedAt = Time.unscaledTime;
+            view.renderer.enabled = true;
+            return true;
+        }
+
+        private MimicBeamView CreateMimicBeamView(int id, MimicBeamTemplate template,
+            tk2dSpriteCollectionData collection, MimicBeamWire.Frame frame)
+        {
+            GameObject go = null;
+            Mesh mesh = null;
+            Material material = null;
+            try
+            {
+                go = new GameObject("EtgmMimicBeam_" + id);
+                tk2dSpriteDefinition definition = collection.spriteDefinitions[frame.SpriteId];
+                // The authored material for this sprite in the authored collection.
+                Material authored = definition.material != null ? definition.material : definition.materialInst;
+                if (authored == null) throw new InvalidOperationException("beam sprite has no authored material");
+                material = new Material(authored);
+                mesh = new Mesh();
+                mesh.MarkDynamic();
+                MeshFilter filter = go.AddComponent<MeshFilter>();
+                filter.sharedMesh = mesh;
+                MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                go.layer = frame.Layer;
+                renderer.sortingLayerName = frame.SortingLayerName != null ? frame.SortingLayerName : template.sortingLayerName;
+                renderer.sortingOrder = MimicBeamWire.RoundToInt(frame.SortingOrder);
+            }
+            catch (Exception error)
+            {
+                // A construction failure must not be registered as a live view.
+                if (material != null) UnityEngine.Object.Destroy(material);
+                if (mesh != null) UnityEngine.Object.Destroy(mesh);
+                if (go != null) UnityEngine.Object.Destroy(go);
+                LogBoth("Mimic beam view construction failed id=" + id + ": " + error.Message);
+                mimicBeamRejected++;
+                return null;
+            }
+            MimicBeamView view = new MimicBeamView {
+                gameObject = go, filter = go.GetComponent<MeshFilter>(), renderer = go.GetComponent<MeshRenderer>(),
+                mesh = mesh, material = material,
+                authoredMaterial = collection.spriteDefinitions[frame.SpriteId].material != null
+                    ? collection.spriteDefinitions[frame.SpriteId].material : collection.spriteDefinitions[frame.SpriteId].materialInst,
+            };
+            mimicBeamViews[id] = view;
+            mimicBeamCreated++;
+            return view;
+        }
+
+        private void UploadMimicBeamMesh(MimicBeamView view, MimicBeamWire.Frame frame)
+        {
+            int count = frame.Vertices.Length;
+            if (view.vertices == null || view.vertices.Length != count)
+            {
+                view.vertices = new Vector3[count];
+                view.uv = new Vector2[count];
+                view.colors = new Color32[count];
+                view.normals = new Vector3[count];
+            }
+            Vector3[] vertices = view.vertices;
+            Vector2[] uv = view.uv;
+            Color32[] colors = view.colors;
+            Vector3[] normals = view.normals;
+            for (int i = 0; i < count; i++)
+            {
+                MimicBeamVertex v = frame.Vertices[i];
+                vertices[i] = new Vector3(v.X, v.Y, v.Z);
+                uv[i] = new Vector2(v.U, v.V);
+                colors[i] = new Color32(v.R, v.G, v.B, v.A);
+                normals[i] = new Vector3(v.NX, v.NY, v.NZ);
+            }
+            if (view.triangles == null || view.triangles.Length != frame.Indices.Length)
+                view.triangles = new int[frame.Indices.Length];
+            int[] triangles = view.triangles;
+            for (int i = 0; i < triangles.Length; i++) triangles[i] = frame.Indices[i];
+            Mesh mesh = view.mesh;
+            mesh.Clear();
+            mesh.vertices = vertices;
+            mesh.uv = uv;
+            mesh.colors32 = colors;
+            mesh.normals = normals;
+            mesh.triangles = triangles;
+            mesh.RecalculateBounds();
+            // Capture already baked the native transform into pivot-relative vertices.
+            Transform pivot = view.transform;
+            pivot.position = new Vector3(frame.X, frame.Y, frame.Z);
+            pivot.rotation = Quaternion.identity;
+            pivot.localScale = new Vector3(frame.ScaleX, frame.ScaleY, frame.ScaleZ);
+        }
+
+        private void MimicBeamResourceMiss(MimicBeamWire.Frame frame)
+        {
+            if (++mimicBeamResourceMisses <= 8)
+                LogBoth("Mimic beam resource rejected id=" + frame.EnemyId
+                    + " collection=" + frame.Collection + " sprite=" + frame.SpriteId);
+        }
+
+        private void HideMimicBeam(int id)
+        {
+            MimicBeamView view;
+            if (mimicBeamViews.TryGetValue(id, out view) && view.renderer != null) view.renderer.enabled = false;
+        }
+
+        private void DestroyMimicBeamView(int id)
+        {
+            MimicBeamView view;
+            if (mimicBeamViews.TryGetValue(id, out view))
+            {
+                if (view.renderer != null) view.renderer.enabled = false;
+                if (view.gameObject != null) UnityEngine.Object.Destroy(view.gameObject);
+                if (view.mesh != null) UnityEngine.Object.Destroy(view.mesh);
+                if (view.material != null) UnityEngine.Object.Destroy(view.material);
+                mimicBeamViews.Remove(id);
+            }
+        }
+
+        private void DropMimicBeam(int id)
+        {
+            HostMimicBeam host;
+            if (hostMimicBeams.TryGetValue(id, out host))
+            {
+                if (host.shooter != null) hostMimicBeamShooters.Remove(host.shooter);
+                hostMimicBeams.Remove(id);
+            }
+            if (id >= 0 && id <= ushort.MaxValue)
+            {
+                mimicBeamReplay.Remove((ushort)id);
+                DropMimicBeamPending((ushort)id);
+            }
+            DestroyMimicBeamView(id);
+        }
+
+        private void ClearMimicBeams()
+        {
+            foreach (MimicBeamView view in mimicBeamViews.Values)
+            {
+                if (view.renderer != null) view.renderer.enabled = false;
+                if (view.gameObject != null) UnityEngine.Object.Destroy(view.gameObject);
+                if (view.mesh != null) UnityEngine.Object.Destroy(view.mesh);
+                if (view.material != null) UnityEngine.Object.Destroy(view.material);
+            }
+            mimicBeamViews.Clear(); mimicBeamReplay.Clear(); mimicBeamPending.Clear();
+            mimicBeamPendingExpired.Clear(); mimicBeamPendingRemoved.Clear();
+            hostMimicBeams.Clear(); hostMimicBeamShooters.Clear(); mimicBeamTemplate = null;
+            beholsterBeamTemplate = null;
+            mimicBeamExpired.Clear(); mimicBeamSequence = 0; mimicBeamSampleTimer = 0f;
+            mimicBeamSent = 0; mimicBeamReceived = 0; mimicBeamRejected = 0; mimicBeamCreated = 0;
+            mimicBeamResourceMisses = 0; mimicBeamAmbiguous = 0; mimicBeamBegins = 0; mimicBeamCeases = 0;
+            mimicBeamPendingBytes = 0; mimicBeamDropped = 0; mimicBeamDiagAt = 0f;
+            mimicBeamTxVisible = 0; mimicBeamTxCease = 0; mimicBeamRxVisible = 0; mimicBeamRxCease = 0;
+            mimicBeamGeometryRejected = 0;
+        }
+    }
+}

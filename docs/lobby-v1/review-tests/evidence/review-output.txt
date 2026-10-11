@@ -1,0 +1,7 @@
+﻿REPRODUCED S01 actual P2P callback accepts arbitrary numeric stranger before admission/roster check
+REPRODUCED S02 guest failure sends host through client join path; host is now its own target
+REPRODUCED S03 already-bound Steam client cannot reselect same transport for reconnect
+REPRODUCED S04 late create callback uses latest shared generation and overwrites pending join
+REPRODUCED S05 missing content hash passes metadata parser and capability match
+REPRODUCED S06 oversize fake SDK head remains queued after repeated real adapter receives
+STEAM_REVIEW_WITNESSES 6/6 misses=0

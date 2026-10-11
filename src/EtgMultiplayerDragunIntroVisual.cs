@@ -1,0 +1,252 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // Client-side renderer for the Dragun intro/effect lane. It only ever draws
+    // sprites and particle systems that resolve to an authored resource; it does not
+    // run native AI, damage, animation events, or rewards. A null/ambiguous resolution
+    // is a hard failure (the frame is dropped) so an unrepresented resource cannot
+    // silently show the wrong thing.
+    public sealed class DragunIntroVisual : IDisposable
+    {
+        private sealed class SpriteView
+        {
+            public tk2dSprite Sprite;
+            public GameObject Staging;
+            public tk2dSprite Source;
+        }
+
+        private sealed class Effect
+        {
+            public GameObject Staging;
+            public ParticleSystem System;
+            public GameObject Resource;
+            public bool Seated;
+            public bool Seeded;
+            public uint Seed;
+            public float Age;
+        }
+
+        private readonly ushort enemy;
+        private readonly DragunIntroResources resources;
+        private readonly Dictionary<ushort, SpriteView> sprites = new Dictionary<ushort, SpriteView>();
+        private readonly Dictionary<ushort, Effect> effects = new Dictionary<ushort, Effect>();
+        private uint sequence;
+        private bool disposed;
+
+        public DragunIntroVisual(ushort enemy, DragunIntroResources resources)
+        {
+            if (resources == null) throw new ArgumentNullException("resources");
+            this.enemy = enemy;
+            this.resources = resources;
+        }
+
+        public ushort Enemy { get { return enemy; } }
+
+        public void Apply(DragunIntroWire.Frame frame)
+        {
+            if (disposed) throw new ObjectDisposedException("DragunIntroVisual");
+            if (frame == null) throw new ArgumentNullException("frame");
+            if (frame.Enemy != enemy) throw new InvalidOperationException("Dragun frame enemy mismatch");
+            if (!BossChildrenWire.IsNewer(frame.Sequence, sequence))
+                throw new InvalidOperationException("Dragun frame is not newer");
+            if (DragunIntroWire.Encode(frame, WireProtocol.Revision) == null)
+                throw new InvalidOperationException("Dragun frame not representable");
+
+            // Resolve every part to an authored resource BEFORE touching any renderer.
+            DragunIntroResources.Resource[] resolved = new DragunIntroResources.Resource[frame.Parts.Length];
+            bool[] visible = new bool[frame.Parts.Length];
+            for (int i = 0; i < frame.Parts.Length; i++)
+            {
+                DragunIntroWire.Part part = frame.Parts[i];
+                resolved[i] = resources.Resolve(part);
+                visible[i] = (part.Flags & 1) != 0;
+            }
+
+            HashSet<ushort> seen = new HashSet<ushort>();
+            for (int i = 0; i < frame.Parts.Length; i++)
+            {
+                DragunIntroWire.Part part = frame.Parts[i];
+                seen.Add(part.Id);
+                if (part.Kind == DragunIntroWire.KindParticle)
+                {
+                    SpriteView old;
+                    if (sprites.TryGetValue(part.Id, out old)) { DestroySprite(old); sprites.Remove(part.Id); }
+                    ApplyParticle(part, resolved[i], visible[i]);
+                }
+                else
+                {
+                    Effect old;
+                    if (effects.TryGetValue(part.Id, out old)) { DisposeEffect(old); effects.Remove(part.Id); }
+                    ApplySprite(part, resolved[i], visible[i]);
+                }
+            }
+            Prune(sprites, seen);
+            Prune(effects, seen);
+            sequence = frame.Sequence;
+        }
+
+        private void ApplySprite(DragunIntroWire.Part part, DragunIntroResources.Resource resource, bool shown)
+        {
+            SpriteView view;
+            if (!sprites.TryGetValue(part.Id, out view) || view.Sprite == null
+                || !object.ReferenceEquals(view.Source, resource.Source))
+            {
+                if (view != null) DestroySprite(view);
+                GameObject staging = new GameObject("EtgmDragunIntroSprite_" + enemy + "_" + part.Id);
+                staging.SetActive(false);
+                try
+                {
+                    staging.layer = resource.Source.gameObject.layer;
+                    tk2dSprite sprite = tk2dSprite.AddComponent(staging, resource.Collection, part.Sprite);
+                    sprite.renderer.enabled = false;
+                    sprite.SortingOrder = resource.Source.SortingOrder;
+                    sprite.ignoresTiltworldDepth = resource.Source.ignoresTiltworldDepth;
+                    staging.SetActive(true);
+                    view = new SpriteView { Sprite = sprite, Staging = staging, Source = resource.Source };
+                }
+                catch { UnityEngine.Object.Destroy(staging); throw; }
+                sprites[part.Id] = view;
+            }
+            tk2dSprite drawn = view.Sprite;
+            drawn.usesOverrideMaterial = false;
+            drawn.SetSprite(resource.Collection, part.Sprite);
+            if (resource.Source.usesOverrideMaterial)
+            {
+                drawn.usesOverrideMaterial = true;
+                drawn.renderer.sharedMaterial = resource.Source.renderer.sharedMaterial;
+            }
+            drawn.FlipX = (part.Flags & 2) != 0;
+            drawn.FlipY = (part.Flags & 4) != 0;
+            drawn.IsPerpendicular = (part.Flags & 8) != 0;
+            drawn.scale = new Vector3(part.SpriteScaleX, part.SpriteScaleY, 1f);
+            drawn.HeightOffGround = part.Height;
+            drawn.color = new Color32(part.R, part.G, part.B, part.A);
+            Vector3 position = new Vector3(part.X, part.Y, part.Z);
+            drawn.transform.position = position;
+            drawn.transform.rotation = Quaternion.Euler(0f, 0f, part.Angle);
+            drawn.transform.localScale = new Vector3(part.ScaleX, part.ScaleY, 1f);
+            drawn.renderer.enabled = shown;
+            drawn.UpdateZDepthAttached(position.z + part.Height, position.y, drawn.IsPerpendicular);
+        }
+
+        private void ApplyParticle(DragunIntroWire.Part part, DragunIntroResources.Resource resource, bool shown)
+        {
+            Effect effect;
+            if (!effects.TryGetValue(part.Id, out effect)
+                || !object.ReferenceEquals(effect.Resource, resource.ParticlePrefab))
+            {
+                if (effect != null) DisposeEffect(effect);
+                effect = InstantiateEffect(resource.ParticlePrefab, part.Id, resource.ParticleSortingOrder);
+                effects[part.Id] = effect;
+            }
+            effect.Staging.transform.position = new Vector3(part.X, part.Y, part.Z);
+            effect.Staging.transform.rotation = Quaternion.Euler(part.AngleX, part.AngleY, part.Angle);
+            effect.Staging.transform.localScale = new Vector3(part.ScaleX, part.ScaleY, part.ScaleZ);
+            SetEffectVisible(effect, shown);
+            if (!shown) return;
+            if (!effect.Seated || !effect.Seeded || effect.Seed != part.Seed || part.Age < effect.Age)
+                Seat(effect, part.Seed, part.Age);
+            else if (part.Age > effect.Age)
+                effect.System.Simulate(part.Age - effect.Age, true, false);
+            effect.Age = part.Age;
+        }
+
+        private Effect InstantiateEffect(GameObject prefab, ushort id, int sortingOrder)
+        {
+            GameObject staging = new GameObject("EtgmDragunIntroEffect_" + enemy + "_" + id);
+            staging.SetActive(false);
+            try
+            {
+            GameObject instance = UnityEngine.Object.Instantiate(prefab, staging.transform);
+            instance.name = prefab.name;
+            foreach (MonoBehaviour behaviour in instance.GetComponentsInChildren<MonoBehaviour>(true))
+                UnityEngine.Object.DestroyImmediate(behaviour);
+            ParticleSystem system = instance.GetComponent<ParticleSystem>();
+            if (system == null) throw new InvalidOperationException("Dragun particle effect missing system");
+            ParticleSystem.MainModule main = system.main;
+            main.playOnAwake = false;
+            system.useAutoRandomSeed = false;
+            instance.transform.localPosition = Vector3.zero;
+            instance.transform.localRotation = Quaternion.identity;
+            instance.transform.localScale = new Vector3(1f, 1f, 1f);
+            system.Stop(true);
+            system.Clear(true);
+            ParticleSystemRenderer renderer = system.GetComponent<ParticleSystemRenderer>();
+            if (renderer == null) throw new InvalidOperationException("Dragun particle effect missing renderer");
+            renderer.sortingOrder = sortingOrder;
+            staging.SetActive(true);
+            return new Effect { Staging = staging, System = system, Resource = prefab };
+            }
+            catch { UnityEngine.Object.Destroy(staging); throw; }
+        }
+
+        private static void Seat(Effect effect, uint seed, float age)
+        {
+            effect.System.useAutoRandomSeed = false;
+            if (!effect.Seeded || effect.Seed != seed)
+            {
+                effect.System.randomSeed = seed;
+                effect.Seed = seed;
+                effect.Seeded = true;
+            }
+            effect.System.Simulate(age, true, true);
+            effect.System.Pause(true);
+            effect.Age = age;
+            effect.Seated = true;
+        }
+
+        private static void SetEffectVisible(Effect effect, bool shown)
+        {
+            if (effect.Staging != null) effect.Staging.SetActive(shown);
+        }
+
+        private void Prune<T>(Dictionary<ushort, T> dict, HashSet<ushort> seen) where T : class
+        {
+            List<ushort> stale = null;
+            foreach (KeyValuePair<ushort, T> entry in dict)
+            {
+                if (seen.Contains(entry.Key)) continue;
+                if (stale == null) stale = new List<ushort>();
+                stale.Add(entry.Key);
+            }
+            if (stale == null) return;
+            foreach (ushort id in stale)
+            {
+                T value = dict[id];
+                SpriteView spriteView = value as SpriteView;
+                if (spriteView != null) DestroySprite(spriteView);
+                Effect effect = value as Effect;
+                if (effect != null) DisposeEffect(effect);
+                dict.Remove(id);
+            }
+        }
+
+        private static void DestroySprite(SpriteView view)
+        {
+            if (view.Staging != null) UnityEngine.Object.Destroy(view.Staging);
+            view.Sprite = null;
+            view.Staging = null;
+        }
+
+        private static void DisposeEffect(Effect effect)
+        {
+            if (effect.Staging != null) UnityEngine.Object.Destroy(effect.Staging);
+            effect.System = null;
+            effect.Resource = null;
+            effect.Staging = null;
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            foreach (SpriteView view in sprites.Values) DestroySprite(view);
+            foreach (Effect effect in effects.Values) DisposeEffect(effect);
+            sprites.Clear();
+            effects.Clear();
+        }
+    }
+}

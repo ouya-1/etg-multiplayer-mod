@@ -1,0 +1,399 @@
+// EtgMultiplayerTransportPolicy.cs
+//
+// 计划 §9.2/§9.3：opcode ->（业务通道 / 投递语义 / SDK lane）的**统一策略表**。
+//
+// 这个文件不引用 Unity、也不引用 Steam：它要能被纯托管夹具和离线门
+// （`tests/test_opcode_reachability.ps1`）直接按文本读，不受游戏程序集与 Steam runtime 影响。
+//
+// 两个档位（计划 §9.1 要求分两次落地，**不是**重复劳动）：
+//   * 兼容档（`LiveChannelFor`，P2 生效）：逐字沿用迁移前的通道分类（State/Bulk/Control 三个集合 + 其余
+//     Event），投递语义仍由 `SteamTransportPolicy.ReliabilityFor` 的全局档决定 —— 这一步**不新增语义**。
+//   * 正式档（`Table` + `TryGet`，P3 生效）：§9.3 那张表的逐 opcode 分类。每一行都能追溯到 §9.3：
+//     `Audited` = §9.3 明确列出；`Planned` = §9.3 标为「候选」，必须在 P3 的逐 opcode 审计
+//     （是否完整快照 / 是否含一次性事件 / 谁拥有重试 / 丢失后靠什么修复 / 依赖哪种应用确认）后定版。
+//     没有落进表里的 opcode 就是「尚未审计」：正式档**不允许**拿它兜底 —— §9.3 的保守规则要求未知/非法
+//     opcode 在发送边界显式拒绝并计数，所以 `TryGet` 只回答「在不在表里」，不提供默认行。
+//
+// 别把两档的通道差异当 bug：`LiveChannelFor` 与 `TryGet` 的差异清单就是 P3 的审计输入，
+// `tests/test_opcode_reachability.ps1` 会逐条打印（`POLICY_DELTA ...`）并钉住兼容档的三个集合。
+
+namespace EtgMultiplayer
+{
+    // SDK lane（计划 §9.2）：lane 是**传输层资源**，与业务 channel 分开编号 —— 业务通道变了不该连带
+    // 改 SDK 侧资源，反之亦然。State 占 lane 0 是因为非零 lane 有少量 wire 额外开销；
+    // Control/Event/Bulk 依次 1/2/3。
+    internal enum TransportLane
+    {
+        State = 0,
+        Control = 1,
+        Event = 2,
+        Bulk = 3,
+    }
+
+    // 策略行的来源（计划 §9.3）。`Planned` 行在 P3 审计定版前**不得**当成已审计结论使用。
+    internal enum TransportPolicySource
+    {
+        Audited = 0,
+        Planned = 1,
+    }
+
+    // 一条 opcode 策略：业务通道 + 投递语义 + SDK lane。
+    // `Channel`/`Delivery` 描述的是**正式档目标**（P3 启用），不是当前线上行为；当前行为见 `LiveChannelFor`。
+    internal struct TransportOpcodePolicy
+    {
+        public byte Opcode;
+        public ChannelId Channel;
+        public DeliveryKind Delivery;
+        public TransportLane Lane;
+        public TransportPolicySource Source;
+        public string Name;
+    }
+
+    internal static class EtgMultiplayerTransportPolicy
+    {
+        // 计划 §9.2：四条 lane，首版**同 priority**、权重 {4,8,4,1}。
+        // 权重是初始建议、不是已测最优值；同 priority 是为了不让 strict priority 把 Bulk 永久饿死。
+        // Control 权重更大并不够，还需同时限制其他类别的入队量（P3 的背压工作）。
+        internal const int LaneCount = 4;
+        internal static readonly ushort[] LaneWeights = new ushort[] { 4, 8, 4, 1 };
+
+        // 业务通道 -> SDK lane。P2/P3 的 Sockets adapter 在建 listen/connect 时按这张表申请 lanes。
+        internal static TransportLane LaneOf(ChannelId channel)
+        {
+            switch (channel)
+            {
+                case ChannelId.State: return TransportLane.State;
+                case ChannelId.Control: return TransportLane.Control;
+                case ChannelId.Event: return TransportLane.Event;
+                case ChannelId.Bulk: return TransportLane.Bulk;
+            }
+            // adapter 之外的调用方不该走到这里（通道只有四个值）；给可解释的默认而不是崩溃。
+            return TransportLane.Event;
+        }
+
+        // 兼容档：迁移前的通道分类，逐字照搬 `EtgMultiplayerMod.ChannelIdOf` 的三个集合 + 其余 Event。
+        // **不要**在这里顺手「修正」分类：§9.1 要求正式策略与 4 lane/背压一起在 P3 落地，单独提前改通道
+        // 会让回归无法定位（通道同时决定 SDK lane 与旧 P2P 的 channel 索引，两种后端都受影响）。
+        // `innerType` 是 `InnerTypeOf` 解出**内层** opcode 后的值（世界信封已经拆开）；0 表示解析不出类型，
+        // 沿用迁移前的 Event 兜底。
+        internal static ChannelId LiveChannelFor(byte innerType)
+        {
+            // State：高频、可丢、按最新覆盖。
+            if (innerType == 0x01       // MsgPlayerState
+                || innerType == 0x10    // MsgEnemySnap
+                || innerType == 0x30    // MsgProjectileSnapshot
+                || innerType == 0x35    // MsgVitalsSnapshot
+                || innerType == 0x79)   // MsgPlayerMesh
+                return ChannelId.State;
+
+            // Bulk：地板/检查点这类有序大块传输。
+            if (innerType == 0x0E       // MsgCheckpoint
+                || innerType == 0x4D    // MsgGoopBaselineBegin
+                || innerType == 0x4E    // MsgGoopChunk
+                || innerType == 0x4F)   // MsgGoopBaselineEnd
+                return ChannelId.Bulk;
+
+            // Control：准入、会话/楼层、Lobby 与心跳。
+            if (innerType == 0x02       // MsgHeartbeat
+                || innerType == 0x03    // MsgSlotAssign
+                || innerType == 0x04    // MsgSessionStart
+                || innerType == 0x05    // MsgFloorSync
+                || innerType == 0x06    // MsgIdentity
+                || innerType == 0x07    // MsgRoster
+                || innerType == 0x08    // MsgReject
+                || innerType == 0x09    // MsgHello
+                || innerType == 0xA5    // MsgLobbyReady
+                || innerType == 0xA6    // MsgLobbyState
+                || innerType == 0xA7    // MsgLobbyAck
+                || innerType == 0xA8    // MsgLobbyName
+                || innerType == 0xA9    // MsgLobbyFoyerReady
+                || innerType == 0xAA    // MsgLobbyGameplayBegin
+                || innerType == 0xAB)   // MsgLobbyKick
+                return ChannelId.Control;
+
+            return ChannelId.Event;
+        }
+
+        // 正式档查询（P3 的发送边界用它做「解析一次 inner opcode -> 查一次 policy」）。
+        // 返回 false = 这个 opcode **还没进策略表**：调用方必须显式拒绝/计数，不能拿某个默认通道兜底。
+        internal static bool TryGet(byte opcode, out TransportOpcodePolicy policy)
+        {
+            for (int index = 0; index < Table.Length; index++)
+            {
+                if (Table[index].Opcode != opcode) continue;
+                policy = Table[index];
+                return true;
+            }
+            policy = default(TransportOpcodePolicy);
+            return false;
+        }
+
+        // P3 §8.4：这条 opcode 在**接收侧**能不能被静默丢弃。
+        //
+        // 判据只看表里的投递语义，不另造一张"可丢清单"：投递语义是 `UnreliableNoDelay` 的消息
+        // （State 快照 + 心跳这类周期件）按 §9.3 的审计要求都带有"下一份覆盖 / 周期重发"的修复路径，
+        // 丢一条不会留下不可恢复的事务；`Reliable`/`ReliableNoNagle` 全部由应用层重试或事务确认兜底。
+        //
+        // 传输层事实（V04 核对，2026-09-29，修正了这里原来的说法"SDK 不会替我们补发"）：
+        // ① SteamSockets 适配器把 `ReliableNoNagle` 映射成 flags=9（`Reliable|NoNagle`，见本文件的
+        //    `SteamSocketsSendFlags`）⇒ **线上**丢包由 SDK 重传，可靠语义成立；
+        // ② 真正会丢的是另外两条路：UDP 适配器（那一层没有可靠性，`TrySend` 仍照签 `Sent`）与断线重连窗口；
+        // ③ 一旦消息已被适配器收下并 `Release` 给应用层，应用层再丢（deferred FIFO 溢出、广播闸跳过某个
+        //    peer、背压暂停）就是**真的丢了、没人补发** —— 这正是本判定存在的理由。
+        //
+        // 用途：接收侧 deferred FIFO 溢出、广播闸跳过某个 peer、被背压暂停时，调用方必须用这个判定
+        // 决定"能不能静默丢"，并把不可丢的丢弃计数/升级（§8.4 硬要求：不得静默丢不可恢复事务）。
+        // 实现口径：未入表的 opcode 一律按**不可丢**处理（`TryGet` 失败 ⇒ false）。
+        internal static bool IsLossTolerant(byte opcode)
+        {
+            TransportOpcodePolicy row;
+            if (!TryGet(opcode, out row)) return false;
+            return row.Delivery == DeliveryKind.UnreliableNoDelay;
+        }
+
+        private static TransportOpcodePolicy Row(byte opcode, ChannelId channel, DeliveryKind delivery,
+            TransportPolicySource source, string name)
+        {
+            TransportOpcodePolicy row = default(TransportOpcodePolicy);
+            row.Opcode = opcode;
+            row.Channel = channel;
+            row.Delivery = delivery;
+            row.Lane = LaneOf(channel);
+            row.Source = source;
+            row.Name = name;
+            return row;
+        }
+
+        // §9.3 的最低明确集：按 opcode 升序（以后要换二分/索引时顺序已经是现成的）。
+        // 每行的消息名写在行尾注释里，和 `src/` 里的 `const byte Msg*` 一一对应；
+        // 值写的是**字面量**，因为那些常量分散在各个类里且是 `private const`，跨类取不到 —— 这点由
+        // `tests/test_opcode_reachability.ps1` 的 POLICY 段守着：行里的值必须真的是已声明的 opcode，
+        // 不许出现幽灵值、不许重复、不许给信封 `MsgWorldEnvelope` 建行。
+        private static readonly TransportOpcodePolicy[] Table = new TransportOpcodePolicy[]
+        {
+            // State / UnreliableNoDelay（§9.3 第 6、7 行）。
+            Row(0x01, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerState"),   // MsgPlayerState
+            // Control / UnreliableNoDelay（§9.3 第 5 行）：下次新心跳覆盖旧的。
+            Row(0x02, ChannelId.Control, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgHeartbeat"), // MsgHeartbeat
+            // Control / ReliableNoNagle：准入、参与者确认、会话/楼层屏障（§9.3 第 1~4 行）。
+            Row(0x03, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSlotAssign"),   // MsgSlotAssign
+            Row(0x04, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSessionStart"),   // MsgSessionStart
+            Row(0x05, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFloorSync"),   // MsgFloorSync
+            Row(0x06, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgIdentity"),   // MsgIdentity
+            Row(0x07, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRoster"),   // MsgRoster
+            Row(0x08, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgReject"),   // MsgReject
+            Row(0x09, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgHello"),   // MsgHello
+            Row(0x0B, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFloorDescriptor"),   // MsgFloorDescriptor
+            Row(0x0C, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFloorReady"),   // MsgFloorReady
+            Row(0x0D, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRecoveryHandshake"),   // MsgRecoveryHandshake
+            // Bulk / Reliable：有序大块事务（§9.3 第 11、13 行）。
+            Row(0x0E, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgCheckpoint"),             // MsgCheckpoint
+            Row(0x10, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemySnap"),   // MsgEnemySnap
+            // Event / ReliableNoNagle：对象生命周期与事务（§9.3 第 9 行）。
+            Row(0x11, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyRemove"),     // MsgEnemyRemove
+            // P3 审计定版（§9.3 覆盖面补齐，2026-09-28）：下面这段覆盖了 61 个「迁移前靠 `LiveChannelFor`
+            // 的 Event 兜底」的 opcode —— 审计后 20 个改到 State（有周期/变化重发，丢包由下一份覆盖）、
+            // 17 个改到 Control（请求/裁决/权威发布，可靠且优先于快照与批量）、24 个维持 Event。每条的
+            // 五问答案（是否完整快照 / 是否含一次性事件 / 谁拥有重试 / 丢失后靠什么修复 / 依赖哪种应用确认）
+            // 在 `docs/SteamNetworkingSockets迁移策略审计_2026-09-28.md`；与兜底的差异逐条钉在
+            // `tests/test_opcode_reachability.ps1` 的 `$expectedDeltas`（漏登记/多登记都判失败）。
+            // 表覆盖全部声明值之后，发送边界不再有「不认识这个包」的兜底路径（`sendUnknownOpcodes` 必须恒 0）。
+            Row(0x12, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRoomSeal"),   // MsgRoomSeal
+            Row(0x13, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemySpawn"),     // MsgEnemySpawn
+            // Control / ReliableNoNagle：请求类（§9.3 末行）。P3 审计定版：`*Request` 不可丢、要重试到被答复，
+            // `MsgEnemyTerminalDefinition` 是对该请求的答复，所以两者都放 Control。
+            Row(0x14, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyRequest"),   // MsgEnemyRequest
+            Row(0x15, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyTerminalDefinition"),   // MsgEnemyTerminalDefinition
+            Row(0x16, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgTemplateCatalogRequest"),   // MsgTemplateCatalogRequest
+            Row(0x17, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgTemplateCatalog"),             // MsgTemplateCatalog
+            Row(0x18, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgWeaponDescriptor"),     // MsgWeaponDescriptor
+            Row(0x19, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgWeaponDescriptorRequest"),   // MsgWeaponDescriptorRequest
+            Row(0x1A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyDeath"),     // MsgEnemyDeath
+            // Event / ReliableNoNagle：玩法事务（§9.3 第 8 行）。
+            Row(0x20, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyHit"),     // MsgEnemyHit
+            // Event / ReliableNoNagle：业务 ACK（§9.3 第 10 行）。
+            Row(0x21, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyHitAck"),     // MsgEnemyHitAck
+            Row(0x22, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRunStats"),   // MsgRunStats
+            Row(0x30, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgProjectileSnapshot"),   // MsgProjectileSnapshot
+            Row(0x31, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileRemove"),     // MsgProjectileRemove
+            Row(0x32, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileContact"),     // MsgProjectileContact
+            Row(0x33, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileContactAck"),     // MsgProjectileContactAck
+            Row(0x34, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgVitalsReport"),   // MsgVitalsReport
+            Row(0x35, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgVitalsSnapshot"),   // MsgVitalsSnapshot
+            Row(0x40, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinSpawn"),     // MsgCoinSpawn
+            Row(0x41, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinClaim"),     // MsgCoinClaim
+            Row(0x42, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinGrant"),     // MsgCoinGrant
+            Row(0x43, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinRemove"),     // MsgCoinRemove
+            Row(0x44, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinGrantAck"),     // MsgCoinGrantAck
+            Row(0x45, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCoinLedger"),   // MsgCoinLedger
+            Row(0x46, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinAnnounce"),   // MsgCoinAnnounce
+            Row(0x47, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinAdopt"),   // MsgCoinAdopt
+            Row(0x48, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGoopOps"),     // MsgGoopOps
+            Row(0x49, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGoopRequest"),   // MsgGoopRequest
+            Row(0x4A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinResult"),     // MsgCoinResult
+            Row(0x4B, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgCoinBaseline"),             // MsgCoinBaseline
+            Row(0x4C, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgGoopDefinitions"),             // MsgGoopDefinitions
+            Row(0x4D, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgGoopBaselineBegin"),             // MsgGoopBaselineBegin
+            Row(0x4E, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgGoopChunk"),             // MsgGoopChunk
+            Row(0x4F, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgGoopBaselineEnd"),             // MsgGoopBaselineEnd
+            Row(0x50, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupDrop"),   // MsgPickupDrop
+            Row(0x51, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupSpawn"),     // MsgPickupSpawn
+            Row(0x52, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupClaim"),     // MsgPickupClaim
+            Row(0x53, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupRemove"),     // MsgPickupRemove
+            Row(0x54, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSettlement"),   // MsgSettlement
+            Row(0x55, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupAck"),     // MsgPickupAck
+            Row(0x56, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupDropAck"),     // MsgPickupDropAck
+            Row(0x57, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupReject"),     // MsgPickupReject
+            Row(0x58, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupShare"),     // MsgPickupShare
+            Row(0x59, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupShareResult"),     // MsgPickupShareResult
+            Row(0x5A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupRetract"),     // MsgPickupRetract
+            Row(0x5B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgActiveItemUse"),     // MsgActiveItemUse
+            Row(0x5E, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgActiveItemUsed"),     // MsgActiveItemUsed
+            Row(0x5F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDamageCredit"),     // MsgDamageCredit
+            Row(0x60, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCoopLife"),   // MsgCoopLife
+            Row(0x61, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRescuePulse"),     // MsgRescuePulse
+            Row(0x62, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSettlementAck"),   // MsgSettlementAck
+            Row(0x63, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFinalStatsReady"),   // MsgFinalStatsReady
+            Row(0x70, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossState"),   // MsgBossState
+            Row(0x71, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRocketState"),   // MsgRocketState
+            Row(0x72, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRocketEnd"),     // MsgRocketEnd
+            Row(0x73, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRocketAck"),     // MsgRocketAck
+            Row(0x74, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRoomState"),   // MsgRoomState
+            Row(0x75, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossAssembly"),     // MsgBossAssembly
+            Row(0x76, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossAssemblyAck"),     // MsgBossAssemblyAck
+            Row(0x77, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerShots"),     // MsgPlayerShots
+            Row(0x78, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerShotEnds"),     // MsgPlayerShotEnds
+            Row(0x79, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerMesh"),   // MsgPlayerMesh
+            Row(0x7A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerMeshEnds"),     // MsgPlayerMeshEnds
+            Row(0x7B, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerViewport"),   // MsgPlayerViewport
+            Row(0x7C, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgTableFlip"),     // MsgTableFlip
+            Row(0x7D, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnvironmentState"),   // MsgEnvironmentState
+            // Control / ReliableNoNagle：退出前提交（§9.3 第 4 行）。
+            Row(0x7E, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLeaveSession"),   // MsgLeaveSession
+            Row(0x80, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBlankUsed"),     // MsgBlankUsed
+            Row(0x81, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgSpectrePhase"),   // MsgSpectrePhase
+            Row(0x82, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerName"),   // MsgPlayerName
+            Row(0x83, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRestartFoyer"),   // MsgRestartFoyer
+            Row(0x84, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBlankAck"),     // MsgBlankAck
+            Row(0x85, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnvironmentAck"),     // MsgEnvironmentAck
+            // Control / ReliableNoNagle：安装确认，不是运输 ACK（§9.3 第 12 行）。
+            Row(0x86, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGoopBaselineApplied"),   // MsgGoopBaselineApplied
+            Row(0x87, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCorpseState"),   // MsgCorpseState
+            Row(0x88, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCorpseRemove"),     // MsgCorpseRemove
+            Row(0x89, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCorpseKick"),     // MsgCorpseKick
+            Row(0x8A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCorpseBlastFx"),     // MsgCorpseBlastFx
+            Row(0x8B, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyStatus"),   // MsgEnemyStatus
+            Row(0x8C, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMineCartRequest"),   // MsgMineCartRequest
+            Row(0x8D, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMineCartState"),   // MsgMineCartState
+            Row(0x8E, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMagnificenceState"),   // MsgMagnificenceState
+            Row(0x8F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMagnificencePickup"),     // MsgMagnificencePickup
+            Row(0x90, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAssign"),     // MsgAssign (Jammed)
+            Row(0x91, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgState"),   // MsgState (Jammed)
+            Row(0x92, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPulse"),     // MsgPulse (LordOfTheJammed)
+            Row(0x93, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgState"),   // MsgState (LordOfTheJammed)
+            Row(0x94, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerStats"),     // MsgPlayerStats
+            Row(0x95, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerStatsSnapshot"),   // MsgPlayerStatsSnapshot
+            Row(0x96, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgUse"),     // MsgUse (ShrineRules)
+            Row(0x97, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgState"),     // MsgState (ShrineRules)
+            Row(0x98, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgStorage"),   // MsgStorage
+            Row(0x99, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDeposit"),   // MsgDeposit
+            Row(0x9A, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgWithdraw"),   // MsgWithdraw
+            Row(0x9B, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChestCarry"),   // MsgChestCarry
+            Row(0x9C, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChestCarryAck"),     // MsgChestCarryAck
+            Row(0x9D, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChestCarryRemove"),     // MsgChestCarryRemove
+            Row(0x9E, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgState"),   // MsgState (Companions)
+            Row(0x9F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnds"),     // MsgEnds (Companions)
+            Row(0xA0, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDoorLockRequest"),   // MsgDoorLockRequest
+            Row(0xA1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDoorLockState"),   // MsgDoorLockState
+            Row(0xA2, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMapTeleportRequest"),   // MsgMapTeleportRequest
+            Row(0xA3, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMapTeleportVerdict"),   // MsgMapTeleportVerdict
+            Row(0xA4, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDeathAck"),     // MsgDeathAck
+            Row(0xA5, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyReady"),   // MsgLobbyReady
+            Row(0xA6, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyState"),   // MsgLobbyState
+            Row(0xA7, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyAck"),   // MsgLobbyAck
+            Row(0xA8, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyName"),   // MsgLobbyName
+            Row(0xA9, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyFoyerReady"),   // MsgLobbyFoyerReady
+            Row(0xAA, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyGameplayBegin"),   // MsgLobbyGameplayBegin
+            Row(0xAB, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyKick"),   // MsgLobbyKick
+            Row(0xAC, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossParts"),   // MsgBossParts
+            Row(0xAD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossChildren"),   // MsgBossChildren
+            Row(0xAE, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGenAuthority"),   // MsgGenAuthority
+            Row(0xAF, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossDeathView"),   // MsgBossDeathView
+            Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyLaser"),   // MsgEnemyLaser
+            Row(0xB1, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDaggerReticle"),   // DaggerReticleWire.Message
+            Row(0xB2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBeholsterCharge"),   // BeholsterChargeWire.Message
+            Row(0xB3, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgNpcTradeRequest"),             // MsgNpcTradeRequest bounded journal fragments
+            Row(0xB4, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgNpcTradeReply"),             // MsgNpcTradeReply bounded authority fragments
+            Row(0xB5, ChannelId.Event, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyExplosion"),   // EnemyExplosionWire.Message: age-limited redundant visual observations
+            Row(0xB6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgStatueEye"),   // StatueEyeWire.Message: observed intro eyes, not combat attack VFX
+            Row(0xB7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgGullOutro"),   // GullOutroWire.Message: atomic observed corpse/crow frames
+            Row(0xB8, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRoomLighting"),   // RoomLightingWire.Message
+            Row(0xB9, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBashelliskDeath"),   // BashelliskDeathWire.Message
+            Row(0xBA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMimicBeam"),   // MimicBeamWire.Message
+            Row(0xBB, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDragunIntro"),   // DragunIntroWire.Message
+            Row(0xBC, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMineFlayerTrail"),   // MineFlayerTrailWire.Message
+            Row(0xBD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCannonbalrogSmoke"),   // CannonbalrogSmokeWire.Message
+            Row(0xBE, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDemonWallDeath"),   // DemonWallDeathWire.Message
+            Row(0xBF, ChannelId.Event, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDelivery"),
+            Row(0xC0, ChannelId.Control, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDeliveryAck"),
+        };
+
+        // 计划 §9.2：把 lane 配置写进调用方给的定长数组（`EgmNetLaneConfigRequest` 的
+        // `lanePriorities[8]`/`laneWeights[8]`）。listen/connect/accept 三条路径都走这一个函数，
+        // 于是"两侧申请的 lane 数、优先级、权重是否一致"只需要维护一处 —— 两侧不一致时
+        // SDK 会各按各的降级，读数是"有时丢包"而不是"配置错了"。
+        // 返回值为要申请的 lane 数（`EgmtConstants.EGMT_MAX_LANES` 是 8，这里只要求 4）。
+        internal static int FillLanes(int[] priorities, ushort[] weights)
+        {
+            if (priorities == null) throw new System.ArgumentNullException("priorities");
+            if (weights == null) throw new System.ArgumentNullException("weights");
+            if (priorities.Length < LaneCount)
+                throw new System.ArgumentException("priorities needs room for " + LaneCount + " lanes", "priorities");
+            if (weights.Length < LaneCount)
+                throw new System.ArgumentException("weights needs room for " + LaneCount + " lanes", "weights");
+
+            for (int i = 0; i < LaneCount; ++i)
+            {
+                // 同 priority（全 0）：§9.2 明确不让 strict priority 把 Bulk 永久饿死；
+                // 带宽比例交给权重表达。
+                priorities[i] = 0;
+                weights[i] = LaneWeights[i];
+            }
+            return LaneCount;
+        }
+    }
+
+    // 计划 §9.5：投递语义 -> SDK 发送标志位（`k_nSteamNetworkingSend_xxx`）。
+    //
+    // 这里的数值是与 vendored 头文件（`include/steam/steamnetworkingtypes.h`，Steamworks SDK v1.65）
+    // **逐字对应**的：C# 侧不能 include C 头，而 bridge 把 `EgmNetSendEntry::flags` 原样交给
+    // `SteamNetworkingMessage_t::m_nFlags`，所以这几个位就是线上语义本身。
+    //   k_nSteamNetworkingSend_Unreliable        = 0
+    //   k_nSteamNetworkingSend_NoNagle           = 1
+    //   k_nSteamNetworkingSend_NoDelay           = 4
+    //   k_nSteamNetworkingSend_Reliable          = 8
+    // 每条投递语义都要连 Nagle 一起表态（interactive 语义 = 不攒包），这是 SDK 文档推荐的写法：
+    // 只写 Reliable/Unreliable 会把"立刻发"这件事交给 Nagle 定时器决定。
+    internal static class SteamSocketsSendFlags
+    {
+        internal const int Unreliable = 0;            // Unreliable
+        internal const int UnreliableNoDelay = 5;     // Unreliable | NoDelay | NoNagle
+        internal const int Reliable = 8;              // Reliable
+        internal const int ReliableNoNagle = 9;       // Reliable | NoNagle
+
+        internal static int For(DeliveryKind delivery)
+        {
+            switch (delivery)
+            {
+                case DeliveryKind.Unreliable: return Unreliable;
+                case DeliveryKind.UnreliableNoDelay: return UnreliableNoDelay;
+                case DeliveryKind.Reliable: return Reliable;
+                case DeliveryKind.ReliableNoNagle: return ReliableNoNagle;
+                default:
+                    // 未知投递语义不允许静默降级：它会让"这个包到底可不可靠"变成读不出来的状态。
+                    throw new System.ArgumentOutOfRangeException(
+                        "delivery", delivery, "no SteamNetworkingSockets send flag is defined for this delivery kind");
+            }
+        }
+    }
+}

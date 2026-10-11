@@ -1,0 +1,570 @@
+{
+  "schema": 1,
+  "atlas": "browser-atlas.png",
+  "size": [
+    256,
+    192
+  ],
+  "source": "Original pixel drawings; no existing image inputs.",
+  "padding_each_side": 2,
+  "filter": "Point",
+  "mipmaps": false,
+  "sprites": [
+    {
+      "name": "browser_search",
+      "rect_top_left": [
+        2,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        2,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_refresh",
+      "rect_top_left": [
+        22,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        22,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_public",
+      "rect_top_left": [
+        42,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        42,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_friends",
+      "rect_top_left": [
+        62,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        62,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_waiting",
+      "rect_top_left": [
+        82,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        82,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_full",
+      "rect_top_left": [
+        102,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        102,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_version",
+      "rect_top_left": [
+        122,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        122,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_create",
+      "rect_top_left": [
+        142,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        142,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_join",
+      "rect_top_left": [
+        162,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        162,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_back",
+      "rect_top_left": [
+        182,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        182,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_sort",
+      "rect_top_left": [
+        202,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        202,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_check_off",
+      "rect_top_left": [
+        222,
+        2,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        222,
+        174,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_check_on",
+      "rect_top_left": [
+        2,
+        22,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        2,
+        154,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_close",
+      "rect_top_left": [
+        22,
+        22,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        22,
+        154,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_chevron",
+      "rect_top_left": [
+        42,
+        22,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        42,
+        154,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_busy_0",
+      "rect_top_left": [
+        62,
+        22,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        62,
+        154,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 125
+    },
+    {
+      "name": "browser_busy_1",
+      "rect_top_left": [
+        82,
+        22,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        82,
+        154,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 125
+    },
+    {
+      "name": "browser_busy_2",
+      "rect_top_left": [
+        102,
+        22,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        102,
+        154,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 125
+    },
+    {
+      "name": "browser_busy_3",
+      "rect_top_left": [
+        122,
+        22,
+        16,
+        16
+      ],
+      "rect_unity_bottom_left": [
+        122,
+        154,
+        16,
+        16
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 125
+    },
+    {
+      "name": "browser_stamp_empty",
+      "rect_top_left": [
+        142,
+        22,
+        48,
+        48
+      ],
+      "rect_unity_bottom_left": [
+        142,
+        122,
+        48,
+        48
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_stamp_error",
+      "rect_top_left": [
+        194,
+        22,
+        48,
+        48
+      ],
+      "rect_unity_bottom_left": [
+        194,
+        122,
+        48,
+        48
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_stamp_joining",
+      "rect_top_left": [
+        2,
+        74,
+        48,
+        48
+      ],
+      "rect_unity_bottom_left": [
+        2,
+        70,
+        48,
+        48
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0
+    },
+    {
+      "name": "browser_row_normal",
+      "rect_top_left": [
+        54,
+        74,
+        24,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        54,
+        94,
+        24,
+        24
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0,
+      "nine_slice_lbrt": [
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "browser_row_hover",
+      "rect_top_left": [
+        82,
+        74,
+        24,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        82,
+        94,
+        24,
+        24
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0,
+      "nine_slice_lbrt": [
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "browser_row_selected",
+      "rect_top_left": [
+        110,
+        74,
+        24,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        110,
+        94,
+        24,
+        24
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0,
+      "nine_slice_lbrt": [
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "browser_row_disabled",
+      "rect_top_left": [
+        138,
+        74,
+        24,
+        24
+      ],
+      "rect_unity_bottom_left": [
+        138,
+        94,
+        24,
+        24
+      ],
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "duration_ms": 0,
+      "nine_slice_lbrt": [
+        4,
+        4,
+        4,
+        4
+      ]
+    }
+  ],
+  "animations": {
+    "busy": {
+      "frames": [
+        "browser_busy_0",
+        "browser_busy_1",
+        "browser_busy_2",
+        "browser_busy_3"
+      ],
+      "fps": 8,
+      "loop": true
+    }
+  }
+}
