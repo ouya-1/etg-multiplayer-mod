@@ -1,0 +1,70 @@
+挺进地牢联机 Mod 安装教程
+版本：v0.9.6 pickup-hotfix    联机协议：97
+适用：Windows Steam 版 Enter the Gungeon
+
+一、安装前准备
+1. 所有参与联机的玩家都安装同一份 v0.9.6 pickup-hotfix / 协议 97 安装包。
+   不要与旧版本混用。
+2. 完全退出游戏。
+3. 在 Steam 库中右键 Enter the Gungeon，选择“管理”→“浏览本地文件”。
+   打开的文件夹里应当能直接看到 EtG.exe，这就是安装位置。
+4. 如果以前装过本 Mod，先备份原来的
+   BepInEx\plugins\EtgMultiplayerMod.dll 和 etgm_native 文件夹。
+   备份请放在游戏目录之外，不要把旧 DLL 改名后留在 plugins 或其子目录中。
+   如需卸载后完整恢复，首次安装前也应备份将被覆盖的同名文件。
+
+二、安装或更新
+1. 解压本安装包。
+2. 将解压得到的以下三个项目复制到 EtG.exe 所在目录：
+   BepInEx 文件夹
+   winhttp.dll
+   doorstop_config.ini
+3. 提示文件夹已存在时选择合并，提示同名文件时选择替换。
+   不要删除整个 BepInEx 文件夹，以免丢失其他 Mod 和个人配置。
+4. 安装后的关键文件位置应当是：
+   游戏目录\EtG.exe
+   游戏目录\winhttp.dll
+   游戏目录\doorstop_config.ini
+   游戏目录\BepInEx\core\BepInEx.dll
+   游戏目录\BepInEx\plugins\EtgMultiplayerMod.dll
+   游戏目录\BepInEx\plugins\etgm_native\etgm_steamnet_bridge.dll
+   游戏目录\BepInEx\plugins\etgm_native\etgm_steamnet_bridge.dll.build.txt
+5. 不要将整个压缩包外层文件夹直接放进游戏目录。
+   DLL 和对应的 .build.txt 文件必须一起复制，不能只更新其中一个。
+6. 保留自己的存档、配置和其他 Mod。本包不包含这些个人文件。
+
+三、启动与检查
+1. 保持 Steam 已登录，从 Steam 正常启动游戏。
+2. 检查游戏中是否出现联机界面。
+3. 如未出现联机界面，先退出游戏，重新核对上面的文件位置。
+   再检查 BepInEx\LogOutput.log 中是否有 EtgMultiplayer 的加载记录或报错。
+4. 联机前让每位玩家确认都使用同一份安装包。
+   如果提示协议不匹配，请所有玩家退出游戏并重新覆盖安装本包。
+
+四、常见问题
+找不到 BepInEx 文件夹：
+  首次安装时可直接复制包内的 BepInEx 文件夹，无需提前创建。
+覆盖失败或提示文件被占用：
+  完全退出所有游戏进程后重试。
+更新后仍加载旧版：
+  检查 BepInEx\plugins 及其子目录，确保只有一份 EtgMultiplayerMod.dll；
+  旧版副本即使改了文件名，也不要保留在插件目录中。
+希望恢复旧版：
+  退出游戏，将本次安装的 Mod DLL 和 etgm_native 移出插件目录，
+  再恢复安装前备份。不要删除其他 Mod 共用的 BepInEx 运行库。
+
+五、说明
+本包是应要求加急提供的拾取热修验证版，不包含游戏本体。
+修复客机拾取请求被错误送入 NPC 交易格式校验、在主机仲裁前遭到丢弃的问题。
+新增操作时底部快捷键冲突提示（2秒，不暂停，不自动改键）。
+网络面板、装备公开、邀请好友、切换掉落物四个 Mod 按键放入原生按键设置。
+修复重建原生按键菜单时 Mod 行重复及克隆行误操作原生动作的风险。
+本包不覆盖个人配置；原有自定义按键保留，默认切换掉落物为 V。
+主机和全部客机必须一起更新，不能与协议95包混联。
+实际验证状态以 BUILD-INFO.txt 为准。
+长期完整验收仍未完成：九种爆炸分支、四柱红眼及眼部攻击、Spent 黑暗、
+非 Dragun 死亡视觉及 GOAL 中其余回归/多人条件保持开放。
+当前源码包含这些视觉工作的候选实现，不承诺它们已实机全部通过。
+底部提示不会修复第三方 Mod 的按键，也不会自动更改任何人的原生按键。
+Native桥接复用经SHA256、长度、ABI与27项导出检查的既有构建，未重新编译。
+BUILD-INFO.txt 记录构建信息，SHA256SUMS.txt 用于核对包内文件。
