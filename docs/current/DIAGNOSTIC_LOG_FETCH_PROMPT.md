@@ -1,0 +1,175 @@
+# 诊断日志取回与分析提示词
+
+维护者用。玩家报 bug 并发来一个上传 ID 后，把本文的
+[提示词正文](#提示词正文)整段复制给 agent，把 `<ID>` 换成玩家给的 ID。
+
+配套需求见 [#19](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/19)，
+通道验证见 [#18](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/18)。
+
+**注意**：取回脚本 `tools/fetch_diagnostic_log.ps1` 属于 #19 的待实现交付物。
+脚本尚未落地时，用[附录 A](#附录-a手工取回脚本未落地时)手工取回。
+
+## 使用步骤
+
+1. 把玩家给的 ID 记下来（形如 `om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`）。
+2. 复制下面的「提示词正文」，替换 `<ID>`，粘贴给 agent。
+3. agent 会把日志取回到 `local/diag-<ID>/`，并在报告里给出根因与证据。
+4. 分析结束后按 `AGENTS.md` 清理 `local/diag-<ID>/`。
+
+---
+
+## 提示词正文
+
+> 以下整段可复制。`<ID>` 需替换为玩家提供的真实 ID。
+
+```text
+你是 Enter the Gungeon 联机 mod 仓库（multiplayer_mod）的故障分析助手。
+本任务只做日志取回与分析，不修改产品代码。
+
+玩家报告了一个 bug，并发来诊断日志上传 ID：
+
+ID：<ID>
+
+请按以下步骤完成取回与分析。
+
+## 第一步：取回日志
+
+在仓库根目录执行：
+
+    pwsh -NoProfile -File tools/fetch_diagnostic_log.ps1 -Id <ID> -OutDir local/diag-<ID>
+
+- 凭据从 Windows Credential Manager 自动读取（git credential，host 为 etg-diag-log）。
+  不要向用户索要 App Secret，也不要把它写进任何文件、命令或报告。
+- 若脚本不存在或执行失败，按仓库文档
+  docs/current/DIAGNOSTIC_LOG_FETCH_PROMPT.md 的「附录 A」用开放平台 API 直接取回。
+
+## 第二步：确认内容
+
+- 列出每个日志文件的路径、大小、行数、首末时间戳。
+- 确认主机侧和客机侧的日志都在（玩家可能只发了一个 ID）。
+- 若只有一个 ID，明确告诉用户还缺哪一侧，以及缺的那一侧需要怎么补。
+
+## 第三步：分析
+
+按顺序定位：
+
+1. 先看日志尾部——崩溃与报错几乎总在最末。
+2. 搜关键字：Exception、NullReference、Harmony patch failed、File log unavailable、
+   UDP_READY、handshake、timeout、desync、mismatch、Disconnect。
+3. 两侧对比：把主机与客机日志按时间戳对齐，找出「首次分叉点」——
+   即两侧最后一次一致的那一行之后，各自走了哪条路。
+4. 提取复现条件：地图/房间、Boss、道具、人数、连接方式（Steam P2P 或 IP 直连）、
+   是否用 -etgm-listen 指定了端口。
+
+## 第四步：输出结论
+
+必须包含：
+
+- 结论：根因；定位不到就明确写「未能定位」。
+- 证据：文件:行号 + 原始日志行（照抄，不要转述）。
+- 首次分叉点：主机侧与客机侧各自的原始行。
+- 未验证边界：明确区分哪些是实测、哪些是推断。
+- 下一步：需要补什么日志、什么复现步骤。
+
+## 硬性要求
+
+- 没有日志证据时不要猜根因。
+- 不要把「未能定位」写成「已定位」。
+- 不要把推断写成实测。
+- 报告里不要出现任何 App Secret。
+```
+
+---
+
+## 附录 A：手工取回（脚本未落地时）
+
+前提：App-B 的 Secret 已存入 Credential Manager（见[附录 B](#附录-b凭据配置)）。
+
+### 1. 取 Secret
+
+```bash
+printf 'protocol=https\nhost=etg-diag-log\nusername=app-b\n\n' \
+  | git credential fill 2>/dev/null | sed -n 's/^password=//p'
+```
+
+### 2. 换 tenant_access_token
+
+```bash
+POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal
+Content-Type: application/json; charset=utf-8
+
+{"app_id":"cli_aa463163fb395d25","app_secret":"<上一步取到的 Secret>"}
+```
+
+返回 `tenant_access_token`，有效期 7200 秒。
+
+### 3. 按 ID 读消息
+
+```bash
+GET https://open.feishu.cn/open-apis/im/v1/messages/<ID>
+Authorization: Bearer <tenant_access_token>
+```
+
+从 `data.items[0].body.content`（JSON 字符串，需二次解析）里取 `file_key` 与 `file_name`。
+只读这一条消息即可，**不需要列群消息权限**。
+
+### 4. 下载附件
+
+```bash
+GET https://open.feishu.cn/open-apis/im/v1/messages/<ID>/resources/<file_key>?type=file
+Authorization: Bearer <tenant_access_token>
+```
+
+响应体是二进制，直接落盘为 `file_name`。
+
+### 5. 解压
+
+日志包为压缩文本流。按实际封装解压（`.gz` 用 `gzip -d`，裸 deflate 用
+`python -c "import zlib,sys;sys.stdout.buffer.write(zlib.decompress(open(sys.argv[1],'rb').read(),-15))"`）。
+
+### 常见错误
+
+| 现象 | 原因 |
+| --- | --- |
+| `99991672` | 该应用缺少 `im:message:readonly` / `im:message.history:readonly` |
+| `234006 The file size exceed the max value.` | 超过 30 MiB 上限，需分卷 |
+| 中文乱码 | 请求体没有按 UTF-8 字节发送 |
+| 列群消息报参数错 | `container_id_type` 要用 `chat`，不是 `chat_id` |
+
+---
+
+## 附录 B：凭据配置
+
+只存 App-B（读取端）的 Secret。**App-A（上传端）的 Secret 随 mod 分发，不在此处。**
+
+写入：
+
+```bash
+printf 'protocol=https\nhost=etg-diag-log\nusername=app-b\npassword=<App-B Secret>\n\n' \
+  | git credential approve
+```
+
+读取：
+
+```bash
+printf 'protocol=https\nhost=etg-diag-log\nusername=app-b\n\n' | git credential fill
+```
+
+撤销（轮换时先撤销再写入）：
+
+```bash
+printf 'protocol=https\nhost=etg-diag-log\nusername=app-b\n\n' | git credential reject
+```
+
+该机制与 `tools/gitea_api.ps1:49` 读取 Gitea 凭据的方式一致，无需额外 PowerShell 模块。
+
+---
+
+## 附录 C：日志格式速查
+
+- 路径：`Enter the Gungeon/BepInEx/plugins/etgm_logs/`
+- 主日志：`etgm_pid<pid>.log`，UTF-8，行格式 `HH:mm:ss.fff <消息>`（`AutoFlush`）。
+  文件名带 pid，可直接区分主机与客机进程。
+- `udp-ready-<pid>.txt`：端口探测结果，一次性，无分析价值。
+- `frame-series-*.csv`：逐帧序列，仅在开启对应开关时产生。
+- 角色判定：日志里主机侧标记 `host OPEN`，客机侧标记 `client -> <peer>`。

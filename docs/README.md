@@ -11,6 +11,7 @@
 | [Gitea 协作](current/GITEA_WORKFLOW.md) | 每任务 Issue、提交、推送和回读 |
 | [迁移记录](current/MIGRATION_REPORT.md) | 本次实际删除、存储清理与远端核验 |
 | [存储清理](current/STORAGE_CLEANUP.md) | 实测容量、保留边界与每轮测试清理规则 |
+| [日志取回提示词](current/DIAGNOSTIC_LOG_FETCH_PROMPT.md) | 按上传 ID 取回诊断日志并分析（配套 [#19](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/19)） |
 
 旧文档已经从当前树实际删除。原文通过 [Git 历史入口](history/INDEX.md)
 和 [逐文件恢复映射](history/catalog.json)查阅，不再维护数百份并行计划。
