@@ -364,7 +364,13 @@ namespace EtgMultiplayer
                 if (payment.stage == NpcTradePaymentStage.Uncertain || payment.local == NpcTradeLocalPayment.Uncertain)
                 {
                     unresolved = true;
-                    if (IsClient && QueueNpcTradeRequest(trade, NpcTradeCommand.Query, payment.id)) queued++;
+                    // The payer's own durable Paid receipt is the only evidence that can settle
+                    // an unknown debit outcome, so it is re-sent as a receipt. A read-only query
+                    // answers nothing, and asking forever would leave the reward recipe and the
+                    // service held for every other payer.
+                    NpcTradeCommand receipt = payment.local == NpcTradeLocalPayment.Paid
+                        ? NpcTradeCommand.Payment : NpcTradeCommand.Query;
+                    if (IsClient && QueueNpcTradeRequest(trade, receipt, payment.id)) queued++;
                 }
                 else if (payment.stage == NpcTradePaymentStage.Reserved)
                 {

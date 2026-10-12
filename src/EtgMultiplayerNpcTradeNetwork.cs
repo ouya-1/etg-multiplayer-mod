@@ -219,7 +219,17 @@ namespace EtgMultiplayer
                         : supplied.local == NpcTradeLocalPayment.Cancelled ? NpcTradePaymentStage.Cancelled
                         : supplied.local == NpcTradeLocalPayment.Uncertain ? NpcTradePaymentStage.Uncertain : 0;
                     if (stage == 0) return null;
-                    if (target.result == null) NpcTradeCodec.MarkPayment(target, payment, stage);
+                    if (target.result == null)
+                    {
+                        NpcTradePayment known = target.Payment(payment);
+                        // A duplicate, late or contradictory receipt for a stage the authority
+                        // already settled is a monotone refusal, not a corrupt ledger. Raising
+                        // it as an exception would spend the bounded NPC diagnostic budget
+                        // (src/EtgMultiplayerNpcInteraction.cs:80-84) on an expected
+                        // retransmission, so a later real failure would leave no evidence.
+                        if (known == null || !NpcTradeCodec.CanAdvancePayment(known.stage, stage)) return null;
+                        NpcTradeCodec.MarkPayment(target, payment, stage);
+                    }
                     else if (target.Payment(payment) == null || target.Payment(payment).stage != stage) return null;
                 }
                 else if (command == NpcTradeCommand.Result)

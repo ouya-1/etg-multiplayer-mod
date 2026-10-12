@@ -2939,12 +2939,67 @@
         "local/sync-audit-20261011-185540-814/index.json",
         "local/sync-audit-20261011-185540-814/audit-validation.json",
         "local/sync-audit-20261011-185540-814/artifact-repeatability.json",
-        "local/sync-audit-20261011-185540-814/final-repeatability.json"
+        "local/sync-audit-20261011-185540-814/final-repeatability.json",
+        "local/issue10-20261013-030343290-72cdb30a/result.json",
+        "local/issue10-20261013-031403033-d8358d10/result.json",
+        "docs/current/issue10-dsh-transaction-review-20261013.md"
       ],
       "recoveryAndOwnershipV47": {
         "state": "bounded-cross-cutting-controls-not-mechanism-closeout",
         "itemsClosed": 0,
         "evidence": "local/sync-implementation-20261009-084000/audit-integration-v47-20261011-203534-039906/result.json"
+      },
+      "npcTransactionOfflineIncrement20261013": {
+        "state": "offline-increment-reviewer-independent-rerun-passed-not-mechanism-closeout",
+        "issue": "http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/10",
+        "baselineStart": "23dde1d70818ccaa98ef4d8f2dcb44d7ab62c076",
+        "baselineCurrent": "3a23bb8ac665c24ba10a716bcbce076402eddac6",
+        "scope": "NPC transaction real payer, native result, unique authorization and recovery, continuing the existing idempotent ledger; already implemented branches were not rebuilt and the ordinary personal equipment draw rules were not changed",
+        "gap": "A payer-durable Paid receipt meeting an authority stage Uncertain was refused as a payment terminal conflict, which consumed the shared bounded NPC diagnostic budget with a false requires-review line and left that payment unresolved forever",
+        "fix": "NpcTradeCodec.CanAdvancePayment (Uncertain->Paid only, Reserved->non-Reserved) now gates MarkPayment and ValidateSuccessor; the payer retry carries a real Payment receipt instead of a bare Query when its local evidence is Paid; the host refuses a non-advancing receipt without raising a false diagnostic",
+        "runner": "tests/test_npc_transactions.ps1",
+        "productFiles": [
+          "src/NpcTradeLedger.cs 8BE7C535EF412355614358DEC2566B4C1946DF786090E05DB8FBC29DD53FA6C4",
+          "src/NpcTradeWire.cs E6B0F2E9B9F73FDFCC008D4817A0D10E98A6CCD34ABEB66C030886839B1DA088",
+          "src/EtgMultiplayerNpcTradeNetwork.cs 5FFD58DB78AA90F5BEC5EC12B43E4999F66A7F27D50EE403C11D7A4ECDD54668",
+          "src/EtgMultiplayerNpcTradeStorage.cs E5C8A0E69C80A22C10EBC987D39F20CB51DFB6A339D57D81CB79056919F6D99E",
+          "src/EtgMultiplayerNpcTradeDelivery.cs A230EDBF5E669648657FFE20D01029764A4AC305528EFA16FE3E6094922121A5",
+          "src/EtgMultiplayerNpcTradeAdmission.cs A71284118A8397C874AA789CE479684946D44D762CB151B25995D4E490811A66"
+        ],
+        "evidence": [
+          "local/issue10-20261013-030343290-72cdb30a/result.json",
+          "local/issue10-20261013-031403033-d8358d10/result.json",
+          "docs/current/issue10-dsh-transaction-review-20261013.md"
+        ],
+        "reviewerIndependentRerun": {
+          "result": "local/issue10-20261013-031403033-d8358d10/result.json",
+          "sha256": "58D43352683876242345844587AD660324E23E73C237D65ABB6BE04224DEFF82",
+          "bytes": 40899,
+          "powershell": "7.6.5",
+          "cases": 38,
+          "checks": {
+            "ledger-wire": 350,
+            "native-boundary-adapters": 175
+          },
+          "mutantsKilled": 36,
+          "mutantsRequested": 36,
+          "mutantsCompileFailed": 0,
+          "sourceFence": "STABLE",
+          "compilerChanged": false,
+          "exit": 0,
+          "fixtureBytes": "5398300->0",
+          "fixtureExists": false,
+          "roundProcesses": 76,
+          "roundProcessesAllWaited": true,
+          "inputsStable": 13
+        },
+        "boundary": "Ordinary CLR with controlled native, transport and storage stubs only: no Unity native method body, no launched game, no four-lane or Steam network. It covers the strictly older-floor reconciliation only; the original-floor service is not claimed to continue, the payment helper sits before the host result floor gate, and the old-floor reward Result stays unclaimable on the new floor.",
+        "notClaimed": [
+          "whole NPC or whole visible-sync completion",
+          "real game, four-client or Steam acceptance",
+          "any completion total or mechanism closeout"
+        ],
+        "history": "F, F2 and F3 offline increments; docs/current/issue10-dsh-transaction-review-20261013.md keeps the start and current baselines, the old failures and the reviewer receipt distinct"
       }
     },
     {

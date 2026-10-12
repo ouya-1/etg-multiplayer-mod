@@ -34,7 +34,9 @@ namespace UnityEngine
         public T GetComponent<T>() where T : class { return pickup as T; }
         public void SetActive(bool value) { }
     }
-    public static class Object
+    // Not static: the real production NpcRewardOrigin carries a UnityEngine.Object field, so the
+    // stub must be instantiable as a field/variable type (UnityEngine.Object is not a static class).
+    public class Object
     {
         public static GameObject Instantiate(GameObject source, Vector2 position, Quaternion rotation)
         { return source.pickup.Clone().gameObject; }
@@ -66,6 +68,8 @@ public class Gun : PickupObject
     public override PickupObject Clone()
     { return new Gun { PickupObjectId = PickupObjectId, DuctTapeMergedGunIDs = new List<int>(DuctTapeMergedGunIDs) }; }
     public override void Pickup(PlayerController player) { EtgMultiplayer.EtgMultiplayerPlugin.FixtureGunPickup(this, player); }
+    // Real production reward materialisation drops the gun (src/EtgMultiplayerNpcTradeDelivery.cs:235).
+    public DebrisObject DropGun(float force) { return new DebrisObject(); }
 }
 public class PlayerItem : PickupObject { public bool ForceAsExtant; }
 public class PassiveItem : PickupObject { }
@@ -84,8 +88,10 @@ public class GameManager
     public static bool HasInstance { get { return Instance != null; } }
     public object Dungeon;
     public PlayerController PrimaryPlayer;
+    public bool IsLoadingLevel;
 }
-public class DebrisObject { }
+public class DebrisObject { public EphemeralObject.EphemeralPriority Priority; }
+public static class EphemeralObject { public enum EphemeralPriority { None, Low, Critical } }
 public static class DuctTapeItem
 {
     public static void DuctTapeGuns(Gun source, Gun target) { target.DuctTapeMergedGunIDs.Add(source.PickupObjectId); }
@@ -137,8 +143,23 @@ namespace EtgMultiplayer
             public Guid operation, payment; public bool rejected, nativeStarted, nativeDebitEntered, awaitingPriorAuthority;
             public float deadline = 100; public bool context = true;
         }
-        private sealed class NpcRewardOrigin { }
-        private sealed class NpcRewardDelivery { }
+        // NpcRewardOrigin is the real production nested type, inlined by the runner (it carries the
+        // epoch/floor/generation identity NpcRewardOriginCurrent keys on) -- never a fixture stub.
+        // Shape limited to what the extracted retry path reads (.origin). The full production type
+        // (src/EtgMultiplayerNpcRewardDelivery.cs:11-18) also carries grounded/entry/routing fields
+        // that no inlined member under test touches; reward *routing* is out of this fixture's scope.
+        private sealed class NpcRewardDelivery { public NpcRewardOrigin origin; }
+        // Real checkpoint envelope shapes (src/EtgMultiplayerHostCheckpointState.cs:21-65), so the
+        // genuine floor-boundary consumer runs instead of a hand-written stage.
+        private sealed class CheckpointPlayer { public byte[] npcTransactions = new byte[0]; }
+        private sealed class CheckpointFloor { public int generation; }
+        private sealed class HostCheckpoint
+        {
+            public readonly CheckpointFloor floor = new CheckpointFloor();
+            public byte[] npcTransactions = new byte[0];
+            public Guid incomeBranch;
+            public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
+        }
         private sealed class LocalDrop
         { public PickupObject pickup; public DebrisObject debris; public uint epoch; public int floor; }
         private readonly Dictionary<PickupObject, LocalDrop> npcTradeDeferredExports = new Dictionary<PickupObject, LocalDrop>();
@@ -147,6 +168,11 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, NpcTradeReward> npcTradeRewards = new Dictionary<Guid, NpcTradeReward>();
         private readonly Dictionary<PickupObject, NpcTradeReward> npcTradeRewardObjects = new Dictionary<PickupObject, NpcTradeReward>();
         private readonly Dictionary<PickupObject, NpcRewardOrigin> npcRewardOrigins = new Dictionary<PickupObject, NpcRewardOrigin>();
+        // Fields the real production reward-origin/delivery code owns (src/EtgMultiplayerNpcRewardDelivery.cs:22,
+        // src/EtgMultiplayerNpcRewardOrigin.cs:51). Declared here because the runner extracts methods,
+        // not class fields.
+        private readonly Dictionary<PickupObject, NpcRewardDelivery> npcRewardDeliveries = new Dictionary<PickupObject, NpcRewardDelivery>();
+        private int npcRewardOriginGeneration;
         private NpcTradeAction npcTradeResume;
         private NpcGunAction npcGunActionCall;
         private NpcTradeReward npcTradeClaimInFlight, npcTradeMaterializing;
@@ -160,6 +186,10 @@ namespace EtgMultiplayer
         private Guid participantId, incomeBranchAuthority, branch;
         private uint sessionEpoch = 44, currentEnvelopeBinding = 7;
         private int myFloor = 3, hostFloorCounter = 3, nextPickupNetId = 200;
+        // Declared by the production partial in a file this fixture does not extract, and needed
+        // by the real TickNpcTransactions entry the older-floor controls drive.
+        private float npcTradeMaintenanceAt;
+        private int npcTradeTickCursor;
         private readonly Readiness recoveryReadiness = new Readiness();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private PeerHandle manualPeer = new PeerHandle(0);
@@ -169,6 +199,7 @@ namespace EtgMultiplayer
         private bool canUse = true, nativeAdmits = true, inReach = true, failWrite, recordReceipt = true;
         private Action duringGrant, afterWrite;
         private int nativeGrants, nativeDebits, nativeEntries, refusedEntries, writes, cleanups, errors;
+        private int npcInteractionErrorCalls, npcInteractionErrorLogs;
         private byte[] clientDisk;
         private List<int> clientDiskGuns;
         private int clientDiskInventory;
@@ -209,7 +240,10 @@ namespace EtgMultiplayer
                 && trade.payments.All(p => !p.authorized && (p.local == NpcTradeLocalPayment.Waiting || p.local == NpcTradeLocalPayment.Cancelled));
         }
         private void SendRunPacket(byte[] packet, PeerHandle destination) { sent.Add(packet); }
-        private void ReportNpcInteractionError(Exception error) { errors++; }
+        // The shipped reporter is a bounded budget (src/EtgMultiplayerNpcInteraction.cs:80-84:
+        // `if (npcInteractionErrors++ < 8)`). Mirroring it here is what makes a routine
+        // duplicate/late receipt distinguishable from a real invariant failure.
+        private void ReportNpcInteractionError(Exception error) { errors++; if (npcInteractionErrorCalls++ < 8) npcInteractionErrorLogs++; }
         private void LogBoth(string message) { errors++; }
         private bool RecordNpcPickupDecision(PickupObject pickup, bool allowed) { return allowed; }
         private bool FilterEquipmentPickup(PickupObject pickup, PlayerController player)
@@ -666,6 +700,294 @@ namespace EtgMultiplayer
                 "local capacity refusal leaves the old complete journal valid");
         }
 
+        private static bool SameBytes(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+        // QueueNpcTradeRequest records `operation:command:payment` in npcTradeNextSend only after a
+        // message was really queued (Network:46-55), so the throttle table is the faithful
+        // observable of "this command was sent on this call" once it has been cleared.
+        private static int CountRequested(EtgMultiplayerPlugin peer, Guid operation, NpcTradeCommand command)
+        {
+            int found = 0;
+            string prefix = operation.ToString("N") + ":" + (byte)command + ":";
+            foreach (string key in peer.npcTradeNextSend.Keys) if (key.StartsWith(prefix, StringComparison.Ordinal)) found++;
+            return found;
+        }
+        private static void ResetOutgoing(EtgMultiplayerPlugin peer)
+        {
+            peer.Switch(); peer.npcTradeOutgoing.Clear(); peer.npcTradeNextSend.Clear(); peer.sent.Clear();
+        }
+        private static byte[] AuthorityBytes(EtgMultiplayerPlugin host)
+        {
+            host.Switch(); return NpcTradeCodec.Encode(host.npcTrades);
+        }
+
+        // Gitea #10 / DSH task F. The ONLY producer of an authority-side `Uncertain` stage is the
+        // floor-boundary reconciliation of a STRICTLY older floor
+        // (src/EtgMultiplayerNpcTradeStorage.cs:298-312, gated by `trade.floor <
+        // checkpoint.floor.generation` and re-homed to the new epoch/branch). The same-branch
+        // consumer (Storage:222-228) only rewrites the payer's own `local`, never the authority
+        // stage. The payer's durable `Paid` receipt is then the only evidence that the gun left
+        // the inventory, so it must RECONCILE the unknown outcome. Treating it as a terminal
+        // conflict throws the evidence away, logs a false failure against the bounded NPC
+        // diagnostic budget (src/EtgMultiplayerNpcInteraction.cs:80-84) and leaves the
+        // older-floor debit permanently unknown. This control drives real persistence
+        // (CaptureHostNpcTrades) and the real consumer (RestoreHostNpcTrades); no stage is
+        // hand-written anywhere.
+        private static void Issue10OlderFloorReconciliation()
+        {
+            EtgMultiplayerPlugin[] pair = Pair(); EtgMultiplayerPlugin host = pair[0], client = pair[1];
+            NpcTrade trade = client.NewTrade(3); Guid id = trade.payments[0].id;
+            NpcTradeAction action = client.PrepareAction(trade, id);
+            Check(client.PersistLocalNpcTrades(), "waiting request has durable local identity");
+            client.QueueNpcTradeRequest(trade, NpcTradeCommand.Reserve, id); Pump(host, client);
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            Check(trade.Payment(id).authorized && trade.Payment(id).local == NpcTradeLocalPayment.Prepared,
+                "host reserve admits the payer's exact action");
+            client.TickNpcTradeActions(); client.TickNpcTradeActions();
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            Check(action.nativeDebitEntered && client.nativeDebits == 1
+                && trade.Payment(id).local == NpcTradeLocalPayment.Paid
+                && trade.Payment(id).stage == NpcTradePaymentStage.Reserved,
+                "the payer's native debit happens exactly once, before any receipt is authoritative");
+            // Real persistence of the outgoing floor, then the real floor-boundary consumer.
+            host.Switch();
+            byte[] carried = host.CaptureHostNpcTrades();
+            int older = host.hostFloorCounter;
+            HostCheckpoint checkpoint = new HostCheckpoint { npcTransactions = carried };
+            checkpoint.players[1] = new CheckpointPlayer();
+            checkpoint.floor.generation = older + 1;
+            host.hostFloorCounter = checkpoint.floor.generation;
+            host.npcTradeLoadedBranch = Guid.Empty; host.npcTradeLoadedEpoch = 0;
+            host.RestoreHostNpcTrades(checkpoint);
+            NpcTrade recovered = NpcTradeCodec.Find(host.npcTrades, trade.id);
+            Check(recovered != null && recovered.floor == older && host.hostFloorCounter == older + 1
+                && recovered.Payment(id).stage == NpcTradePaymentStage.Uncertain
+                && recovered.epoch == host.sessionEpoch && recovered.branch == host.branch,
+                "the real floor-boundary consumer re-homes the older-floor authorized debit as unknown");
+            Check(NpcTradeCodec.HoldsService(recovered) && !NpcTradeCodec.CanAppendPayment(recovered)
+                && !NpcTradeCodec.CanAwaitPaymentAuthority(recovered),
+                "an unreconciled older-floor debit keeps holding its own transaction");
+            // Accurate bound: the older-floor reward is NOT re-committed on the new floor, because
+            // the Result command keys on the payer's current floor (Network:227).
+            NpcTrade staleOffer = NpcTradeCodec.Copy(recovered);
+            staleOffer.proposedResult = EncodeNpcTradeEquipment(new RecoveryEquipment { state = new PickupState { pickupId = 30 } });
+            staleOffer.rewardX = staleOffer.x; staleOffer.rewardY = staleOffer.y;
+            client.Switch();
+            Check(host.ProcessNpcTradeCommand(staleOffer, NpcTradeCommand.Result, Guid.Empty, client.participantId, 1) == null,
+                "an older-floor reward cannot be re-committed on the new floor");
+            host.Switch();
+            byte[] unknown = AuthorityBytes(host);
+            int calls = host.npcInteractionErrorCalls, logs = host.npcInteractionErrorLogs;
+            client.Switch();
+            client.QueueNpcTradeRequest(trade, NpcTradeCommand.Payment, id); Pump(host, client);
+            host.Switch();
+            recovered = NpcTradeCodec.Find(host.npcTrades, trade.id);
+            Check(recovered.Payment(id).stage == NpcTradePaymentStage.Paid,
+                "the payer's durable receipt reconciles the older-floor unknown debit");
+            Check(host.npcInteractionErrorCalls == calls && host.npcInteractionErrorLogs == logs,
+                "an expected receipt never consumes the bounded NPC diagnostic budget");
+            Check(!SameBytes(unknown, AuthorityBytes(host)) && NpcTradeCodec.Decode(AuthorityBytes(host))[0].Payment(id).stage
+                == NpcTradePaymentStage.Paid, "reconciliation is a durable journal advance, not a cosmetic reply");
+            // Duplicate/late controls on a same-floor flow that really closes its reward, so a
+            // settled receipt is demonstrably terminal and free.
+            pair = Pair(); host = pair[0]; client = pair[1];
+            trade = Pay(host, client, client.NewTrade(3));
+            Guid settledId = trade.payments[0].id;
+            NpcTrade duplicate = NpcTradeCodec.Copy(trade);
+            trade = Offer(host, client, trade, false);
+            Check(trade.result != null && trade.pickupId == 200, "a same-floor flow still closes its reward recipe");
+            host.Switch();
+            Check(!NpcTradeCodec.HoldsService(NpcTradeCodec.Find(host.npcTrades, trade.id)),
+                "the durable same-floor reward releases the recycled service for the next payer");
+            byte[] settled = AuthorityBytes(host);
+            int settledCalls = host.npcInteractionErrorCalls, settledLogs = host.npcInteractionErrorLogs;
+            int pickup = host.nextPickupNetId;
+            client.Switch();
+            client.QueueNpcTradeRequest(duplicate, NpcTradeCommand.Payment, settledId); Pump(host, client);
+            host.Switch();
+            Check(SameBytes(settled, AuthorityBytes(host)) && host.nextPickupNetId == pickup
+                && host.npcInteractionErrorCalls == settledCalls && host.npcInteractionErrorLogs == settledLogs,
+                "a duplicate receipt at a terminal stage is idempotent and free");
+            client.Switch();
+            client.QueueNpcTradeRequest(duplicate, NpcTradeCommand.Payment, settledId); Pump(host, client);
+            host.Switch();
+            Check(SameBytes(settled, AuthorityBytes(host)) && host.nextPickupNetId == pickup
+                && host.npcInteractionErrorCalls == settledCalls && host.npcInteractionErrorLogs == settledLogs,
+                "a late receipt after the durable result cannot roll back or re-issue a pickup identity");
+            // Negative control with a genuinely different setup: authority that was never
+            // granted must stay ungranted, and the paid recipe must stay unproven.
+            pair = Pair(); host = pair[0]; client = pair[1];
+            NpcTrade open = client.NewTrade(3); Guid never = open.payments[0].id;
+            Check(!open.Payment(never).authorized, "an unadmitted request starts with no host authority");
+            host.Switch(); byte[] untouched = NpcTradeCodec.Encode(host.npcTrades);
+            client.Switch();
+            NpcTrade forged = NpcTradeCodec.Copy(open); forged.Payment(never).local = NpcTradeLocalPayment.Paid;
+            Refuses(delegate { client.QueueNpcTradeRequest(forged, NpcTradeCommand.Payment, never); },
+                "a paid claim for a request that never obtained host authority cannot even be encoded");
+            host.Switch();
+            Check(SameBytes(untouched, NpcTradeCodec.Encode(host.npcTrades)),
+                "the refused claim never reaches the authority journal");
+            // Third leg, different setup: BOTH peers advance to the new floor and the retry runs
+            // through the REAL product entry RetryNpcTrade (Delivery:393), not the payment helper.
+            // The identity gate at :395 precedes the payment lane at :396, so a durable Paid
+            // receipt IS still sent for an older-floor trade; only the proposedResult lane
+            // (:397-405) is keyed to the payer's current floor. That distinction is exactly what
+            // the earlier report stated too broadly.
+            pair = Pair(); host = pair[0]; client = pair[1];
+            trade = client.NewTrade(3); id = trade.payments[0].id;
+            action = client.PrepareAction(trade, id);
+            client.PersistLocalNpcTrades();
+            client.QueueNpcTradeRequest(trade, NpcTradeCommand.Reserve, id); Pump(host, client);
+            client.TickNpcTradeActions(); client.TickNpcTradeActions();
+            host.Switch();
+            byte[] carriedUnknown = host.CaptureHostNpcTrades();
+            int olderFloor = host.hostFloorCounter;
+            HostCheckpoint second = new HostCheckpoint { npcTransactions = carriedUnknown };
+            second.players[1] = new CheckpointPlayer();
+            second.floor.generation = olderFloor + 1;
+            host.hostFloorCounter = second.floor.generation;
+            host.npcTradeLoadedBranch = Guid.Empty; host.npcTradeLoadedEpoch = 0;
+            host.RestoreHostNpcTrades(second);
+            Check(NpcTradeCodec.Find(host.npcTrades, trade.id).Payment(id).stage == NpcTradePaymentStage.Uncertain,
+                "the real consumer produced the unknown outcome the payer must settle");
+            client.Switch();
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            client.QueueNpcTradeRequest(trade, NpcTradeCommand.Query, id); Pump(host, client);
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            Check(trade.Payment(id).stage == NpcTradePaymentStage.Uncertain
+                && trade.Payment(id).local == NpcTradeLocalPayment.Paid,
+                "the payer learns the recovered unknown outcome without losing its own receipt");
+            client.myFloor = olderFloor + 1;
+            Check(trade.floor == olderFloor && trade.floor != client.myFloor,
+                "the reconciled trade keeps the floor its decision was authorized on");
+            int pickupBeforeReceipt = host.nextPickupNetId;
+            ResetOutgoing(client); Time.unscaledTime += 1.1f;
+            client.TickNpcTransactions();
+            Check(CountRequested(client, trade.id, NpcTradeCommand.Payment) == 1
+                && CountRequested(client, trade.id, NpcTradeCommand.Result) == 0
+                && CountRequested(client, trade.id, NpcTradeCommand.Query) == 0,
+                "the real tick and retry entries carry the payer's durable receipt for an older-floor trade");
+            Pump(host, client);
+            host.Switch();
+            Check(NpcTradeCodec.Find(host.npcTrades, trade.id).Payment(id).stage == NpcTradePaymentStage.Paid,
+                "the real retry entry settles the recovered outcome on the authority");
+            Check(NpcTradeCodec.Find(host.npcTrades, trade.id).result == null
+                && host.nextPickupNetId == pickupBeforeReceipt,
+                "settling a receipt never by itself grants the older-floor reward");
+            // The reward lane of the very same entry stays keyed to the payer's current floor.
+            client.Switch();
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            Check(trade.Payment(id).stage == NpcTradePaymentStage.Paid,
+                "the payer's own copy settles from the authority reply before the reward lane runs");
+            trade.proposedResult = EncodeNpcTradeEquipment(new RecoveryEquipment { state = new PickupState { pickupId = 30 } });
+            trade.rewardX = trade.x; trade.rewardY = trade.y;
+            client.npcTradeGeneration++;
+            ResetOutgoing(client); Time.unscaledTime += 1.1f;
+            client.TickNpcTransactions();
+            Check(CountRequested(client, trade.id, NpcTradeCommand.Query) == 1
+                && CountRequested(client, trade.id, NpcTradeCommand.Result) == 0,
+                "an older-floor reward is only queried, never re-committed by the retry entry");
+            // Positive counterpart through the same entry: with the payer back on the trade's own
+            // floor the reward command IS selected, so the lane is floor-keyed and not
+            // permanently refused. The authority, already on the new floor, still refuses to
+            // re-grant it.
+            client.myFloor = trade.floor;
+            ResetOutgoing(client); Time.unscaledTime += 1.1f;
+            client.TickNpcTransactions();
+            Check(CountRequested(client, trade.id, NpcTradeCommand.Result) == 1,
+                "the reward lane is reachable through the same entry when the payer's floor matches");
+            int pickupBeforeReward = host.nextPickupNetId;
+            Pump(host, client);
+            host.Switch();
+            Check(NpcTradeCodec.Find(host.npcTrades, trade.id).result == null
+                && host.nextPickupNetId == pickupBeforeReward,
+                "the authority refuses to re-grant an older-floor reward on the new floor");
+            // Fourth leg, different setup: a contradictory late refund claim against a gun the
+            // authority already recorded as PAID must be a refused monotone no-op, never a ledger
+            // exception that the request handler reports against the bounded diagnostic budget.
+            pair = Pair(); host = pair[0]; client = pair[1];
+            trade = Pay(host, client, client.NewTrade(3)); id = trade.payments[0].id;
+            host.Switch();
+            Check(NpcTradeCodec.Find(host.npcTrades, trade.id).Payment(id).stage == NpcTradePaymentStage.Paid,
+                "the settled paid receipt is the authority record before the stale claim");
+            byte[] settledPaid = AuthorityBytes(host);
+            calls = host.npcInteractionErrorCalls; logs = host.npcInteractionErrorLogs;
+            client.Switch();
+            NpcTrade contradictory = NpcTradeCodec.Copy(NpcTradeCodec.Find(client.npcTrades, trade.id));
+            contradictory.Payment(id).local = NpcTradeLocalPayment.Cancelled;
+            host.Switch();
+            bool threw = false; string detail = null; NpcTrade refusedClaim = null;
+            try { refusedClaim = host.ProcessNpcTradeCommand(contradictory, NpcTradeCommand.Payment, id, client.participantId, 1); }
+            catch (Exception error) { threw = true; detail = error.Message; }
+            Check(!threw && refusedClaim == null && SameBytes(settledPaid, AuthorityBytes(host))
+                && NpcTradeCodec.Find(host.npcTrades, trade.id).Payment(id).stage == NpcTradePaymentStage.Paid
+                && host.npcInteractionErrorCalls == calls && host.npcInteractionErrorLogs == logs,
+                "a late refund claim against a paid gun is a refused monotone no-op, not an exception: " + detail);
+            // Fifth leg, different setup: a payer that was authorized but never entered its
+            // native debit (local=Prepared, produced by the real Reserve reply) owns no receipt.
+            // Its real retry must ask read-only, and the reward lane must stay closed while the
+            // outcome is unknown even when the payer's floor DOES match the trade, so an
+            // unproven debit can never be laundered into a paid recipe or a granted reward.
+            pair = Pair(); host = pair[0]; client = pair[1];
+            trade = client.NewTrade(3); id = trade.payments[0].id;
+            action = client.PrepareAction(trade, id);
+            client.PersistLocalNpcTrades();
+            client.QueueNpcTradeRequest(trade, NpcTradeCommand.Reserve, id); Pump(host, client);
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            Check(trade.Payment(id).authorized && trade.Payment(id).local == NpcTradeLocalPayment.Prepared
+                && client.nativeDebits == 0,
+                "an authorized payer that never ran the action keeps Prepared and no debit");
+            host.Switch();
+            byte[] unproven = host.CaptureHostNpcTrades();
+            int unprovenFloor = host.hostFloorCounter;
+            HostCheckpoint third = new HostCheckpoint { npcTransactions = unproven };
+            third.players[1] = new CheckpointPlayer();
+            third.floor.generation = unprovenFloor + 1;
+            host.hostFloorCounter = third.floor.generation;
+            host.npcTradeLoadedBranch = Guid.Empty; host.npcTradeLoadedEpoch = 0;
+            host.RestoreHostNpcTrades(third);
+            Check(NpcTradeCodec.Find(host.npcTrades, trade.id).Payment(id).stage == NpcTradePaymentStage.Uncertain,
+                "the real consumer marks an authorized but unproven debit as unknown");
+            client.Switch();
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            client.QueueNpcTradeRequest(trade, NpcTradeCommand.Query, id); Pump(host, client);
+            trade = NpcTradeCodec.Find(client.npcTrades, trade.id);
+            Check(trade.Payment(id).stage == NpcTradePaymentStage.Uncertain
+                && trade.Payment(id).local == NpcTradeLocalPayment.Prepared,
+                "the payer without a receipt keeps its unproven local state");
+            trade.proposedResult = EncodeNpcTradeEquipment(new RecoveryEquipment { state = new PickupState { pickupId = 30 } });
+            trade.rewardX = trade.x; trade.rewardY = trade.y;
+            client.npcTradeGeneration++;
+            client.myFloor = trade.floor;
+            ResetOutgoing(client); Time.unscaledTime += 1.1f;
+            client.TickNpcTransactions();
+            Check(CountRequested(client, trade.id, NpcTradeCommand.Query) == 1
+                && CountRequested(client, trade.id, NpcTradeCommand.Payment) == 0
+                && CountRequested(client, trade.id, NpcTradeCommand.Result) == 0,
+                "an unknown outcome without a durable Paid receipt is only queried, never claimed, even on its own floor");
+            Pump(host, client);
+            host.Switch();
+            Check(NpcTradeCodec.Find(host.npcTrades, trade.id).Payment(id).stage == NpcTradePaymentStage.Uncertain
+                && !NpcTradeCodec.CanAppendPayment(NpcTradeCodec.Find(host.npcTrades, trade.id)),
+                "an unproven debit never becomes a paid recipe on the authority");
+            // The narrow rule, stated exhaustively over every pair, so no later change can
+            // widen it back into a general terminal-stage bypass.
+            for (int a = 1; a <= 4; a++)
+                for (int b = 1; b <= 4; b++)
+                {
+                    NpcTradePaymentStage from = (NpcTradePaymentStage)a, to = (NpcTradePaymentStage)b;
+                    bool expected = from == to
+                        || (from == NpcTradePaymentStage.Uncertain && to == NpcTradePaymentStage.Paid)
+                        || (from == NpcTradePaymentStage.Reserved && to != NpcTradePaymentStage.Reserved);
+                    Check(NpcTradeCodec.CanAdvancePayment(from, to) == expected,
+                        "payment advance matrix " + a + "/" + b);
+                }
+        }
+
         private static void WriteThenContextChange()
         {
             EtgMultiplayerPlugin[] pair = Pair(); EtgMultiplayerPlugin host = pair[0], client = pair[1];
@@ -685,6 +1007,7 @@ namespace EtgMultiplayer
                 fixtureRoot = args[0]; Directory.CreateDirectory(fixtureRoot);
                 NormalAndDuplicateFlow(); ReusableServiceWithoutReceipt(); RefusalsAndLostReplies(); ApplyFailureRecoveryAndNestedGrant();
                 DelayedPredecessorAndPose(); CrashPreimageAndEarlyDrop(); WriteThenContextChange();
+                Issue10OlderFloorReconciliation();
                 Console.WriteLine("NPC_TRADE_ADAPTER_PASS checks=" + checks + " nativeUnity=false realTransport=false storageCodecFixture=true");
                 return 0;
             }

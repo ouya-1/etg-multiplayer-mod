@@ -275,6 +275,19 @@ namespace EtgMultiplayer
             return false;
         }
 
+        public static bool CanAdvancePayment(NpcTradePaymentStage current, NpcTradePaymentStage next)
+        {
+            if (current == next) return true;
+            // `Uncertain` is the authority's own post-recovery admission that an AUTHORIZED
+            // debit outcome is unknown (src/EtgMultiplayerNpcTradeStorage.cs:310). It is not
+            // the payer's terminal claim: the payer's later durable receipt is the only proof
+            // that the gun actually left the inventory, so that receipt resolves the unknown.
+            // Nothing else moves. An unknown outcome is never timeout-refunded, and a settled
+            // Paid/Cancelled receipt is never rewritten or rolled back to Reserved.
+            if (current == NpcTradePaymentStage.Uncertain && next == NpcTradePaymentStage.Paid) return true;
+            return current == NpcTradePaymentStage.Reserved && next != NpcTradePaymentStage.Reserved;
+        }
+
         public static void MarkPayment(NpcTrade trade, Guid id, NpcTradePaymentStage next)
         {
             NpcTradePayment payment = trade.Payment(id);
@@ -282,8 +295,7 @@ namespace EtgMultiplayer
                 && next <= NpcTradePaymentStage.Uncertain && (payment.authorized || next == NpcTradePaymentStage.Cancelled),
                 "payment not reserved");
             if (payment.stage == next) return;
-            Require(payment.stage == NpcTradePaymentStage.Reserved && next != NpcTradePaymentStage.Reserved,
-                "payment terminal conflict");
+            Require(CanAdvancePayment(payment.stage, next), "payment terminal conflict");
             payment.stage = next;
         }
 
@@ -335,7 +347,7 @@ namespace EtgMultiplayer
                     NpcTradePayment current = next.Payment(payment.id);
                     Require(current != null && current.inventoryIndex == payment.inventoryIndex
                         && Same(current.equipment, payment.equipment), "lost or rebound payment");
-                    Require(current.stage == payment.stage || payment.stage == NpcTradePaymentStage.Reserved,
+                    Require(CanAdvancePayment(payment.stage, current.stage),
                         "payment terminal regression");
                     Require(!payment.authorized || current.authorized, "reservation revoked");
                     Require(LocalPaymentSuccessor(payment.local, current.local), "local evidence regression");

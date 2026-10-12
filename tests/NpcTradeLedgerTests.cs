@@ -193,6 +193,19 @@ namespace EtgMultiplayer
             Check(!NpcTradeCodec.CanAppendPayment(unknown) && NpcTradeCodec.HoldsService(unknown), "unknown debit is never a free retry");
             Refuses(delegate { NpcTradeCodec.MarkPayment(unknown, unknown.payments[0].id, NpcTradePaymentStage.Cancelled); },
                 "unknown outcome cannot be timeout-refunded");
+            Check(!NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Paid, NpcTradePaymentStage.Cancelled)
+                && !NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Cancelled, NpcTradePaymentStage.Paid)
+                && !NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Paid, NpcTradePaymentStage.Uncertain)
+                && !NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Uncertain, NpcTradePaymentStage.Cancelled)
+                && !NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Paid, NpcTradePaymentStage.Reserved)
+                && !NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Uncertain, NpcTradePaymentStage.Reserved)
+                && NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Reserved, NpcTradePaymentStage.Reserved)
+                && NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Reserved, NpcTradePaymentStage.Paid),
+                "settled receipts are never rewritten and unknown outcomes are never refunded");
+            NpcTradeCodec.MarkPayment(unknown, unknown.payments[0].id, NpcTradePaymentStage.Paid);
+            Check(unknown.payments[0].stage == NpcTradePaymentStage.Paid
+                && NpcTradeCodec.HoldsService(unknown),
+                "the payer's later durable receipt is the evidence that resolves an unknown debit");
             NpcTrade cancelled = Draft(3);
             NpcTradeCodec.MarkPayment(cancelled, cancelled.payments[0].id, NpcTradePaymentStage.Cancelled);
             Check(!NpcTradeCodec.HoldsService(cancelled), "known unentered cancellation releases service");
