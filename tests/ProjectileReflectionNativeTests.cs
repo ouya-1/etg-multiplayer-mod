@@ -235,7 +235,7 @@ namespace EtgMultiplayer
             return true;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static int RunNativeHookTests()
+        public static int RunNativeHookTests(bool retirementReview = false)
         {
             Harmony harmony = new Harmony("etgm.tests.projectile-reflection-native");
             Plugin().InstallProjectileHooks(harmony);
@@ -617,6 +617,7 @@ namespace EtgMultiplayer
                         "Stopped observation was accepted as the applied version.");
                 });
                 RunNativeCallerTests(harmony);
+                if (retirementReview) RunRetirementReviewTests();
             }
             finally
             {
@@ -663,6 +664,7 @@ public static class ReflectionNativeTestEntry
             string path = Path.Combine(args[0], new AssemblyName(e.Name).Name + ".dll");
             return File.Exists(path) ? Assembly.LoadFrom(path) : null;
         };
-        return EtgMultiplayer.EtgMultiplayerPlugin.RunNativeHookTests();
+        return EtgMultiplayer.EtgMultiplayerPlugin.RunNativeHookTests(
+            args.Length > 1 && args[1] == "retirement-review");
     }
 }

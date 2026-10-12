@@ -1153,6 +1153,44 @@
           "buildScope": "四份必要记录、当前共享候选与响应4063667字节，无整套复制，不重复累计旧共享build。"
         }
       },
+      "projectileReflectionRetirementReview": {
+        "issue": 17,
+        "relatedIssues": [6, 4],
+        "state": "retirement-proposal-counterexamples-reproduced-client-authority-open",
+        "baseCommit": "cb8574ad138de70da9a88e5d054fd484d14c4312",
+        "productChanged": false,
+        "regressionChecks": 86,
+        "regressionFailures": 0,
+        "proposalChecks": 92,
+        "proposalFailures": 4,
+        "proposalStatus": "FAIL_PROPOSED_RETIREMENT_SEQUENCE",
+        "completeProductFiles": 6,
+        "verbatimWorldMembers": 17,
+        "harmonyExecution": true,
+        "nativeUnityExecution": false,
+        "nativeReflectionExecution": false,
+        "networkExecution": false,
+        "compiledMutationTests": 0,
+        "buildExecuted": false,
+        "deployed": false,
+        "itemsClosed": 0,
+        "scope": "摘表不是停模证据，关闭endpoint被更新闸门遗忘，同活对象可再登记，无grant客户端可各自反射。资源扫描结果和两个客户端为显式CLR建模，不是Unity/网络实测；不接受提案或修改正常清理契约。父调用者、唯一授权、完整状态和Agunim仍开放。",
+        "evidence": [
+          "docs/current/issue17-retirement-review-20261012.md",
+          "docs/current/issue17-retirement-review-20261012.json"
+        ],
+        "cleanup": {
+          "status": "CLEANED",
+          "scopeCount": 2,
+          "beforeBytes": 298136,
+          "afterBytes": 38446,
+          "deletedBytes": 259690,
+          "deletedFiles": 4,
+          "retainedPurpose": "仅输入/提取成员身份、当前反例及通过控制最小结果；无整套输入副本。",
+          "oldBlockedScopesRetried": false,
+          "measurementExcludesThisReceiptAndSharedBuild": true
+        }
+      },
       "authoredAudioCapture": {
         "version": 2,
         "state": "capture-only-verified-offline-transport-open",

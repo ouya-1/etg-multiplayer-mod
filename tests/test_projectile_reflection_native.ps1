@@ -1,7 +1,8 @@
 param(
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
-    [switch]$ExpectFailure
+    [switch]$ExpectFailure,
+    [switch]$ReviewRetirement
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -21,6 +22,7 @@ $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRe
 $world = Join-Path $Source 'EtgMultiplayerProjectiles.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileReflectionNativeTests.cs'
 $callerFixture = Join-Path $PSScriptRoot 'ProjectileReflectionCallerTests.cs'
+$reviewFixture = Join-Path $PSScriptRoot 'ProjectileReflectionRetirementReviewTests.cs'
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
     Join-Path $core $name
@@ -30,7 +32,7 @@ $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalys
     Join-Path $parser "$name.dll"
 })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $PSCommandPath, $csc) + $libraries + $parsers) {
+$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $PSCommandPath, $csc) + $libraries + $parsers) {
     $item = Get-Item -LiteralPath $path
     [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
@@ -38,6 +40,7 @@ $manifest | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
+    retirementProposalReview=[bool]$ReviewRetirement
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     harmonyExecution=$false;pluginHookExecution=$false
     compilation='Six complete product files and verbatim projectile registration, actor lookup, hook and cleanup members'
@@ -83,12 +86,14 @@ try {
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $Out 'projectile-reflection-native.exe'
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe', "/out:$exe") +
-        @($libraries | ForEach-Object { "/r:$_" }) + $complete + @($generatedPath, $fixture, $callerFixture)
+        @($libraries | ForEach-Object { "/r:$_" }) + $complete + @($generatedPath, $fixture, $callerFixture, $reviewFixture)
     $result.compileCommand = @($csc) + $arguments
     & $csc @arguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
     if ($result.compilerExit -ne 0) { throw "Compile failed: $Out\compile.log" }
-    & $exe $core 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
+    $testArguments = @($core)
+    if ($ReviewRetirement) { $testArguments += 'retirement-review' }
+    & $exe @testArguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
     $result.testExit = $LASTEXITCODE
     $lines = @(Get-Content -LiteralPath (Join-Path $Out 'test.log'))
     $result.failures = @($lines | Where-Object { $_ -like 'FAIL *' })
@@ -109,7 +114,23 @@ try {
     if ($result.checks -lt 1 -or $failed -ne $result.failures.Count -or
         ($result.testExit -eq 0) -ne ($failed -eq 0) -or $result.testExit -notin @(0, 1) -or
         ([bool]$ExpectFailure -ne ($failed -gt 0))) { throw "Unexpected native-hook fixture outcome: $Out\test.log" }
-    $result.status = if ($failed -gt 0) { 'FAIL_ACTUAL_PRODUCT_PATH' } else { 'PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY' }
+    if ($ReviewRetirement -and $ExpectFailure) {
+        $expected = @('review-require-registered-host-stopped',
+            'review-require-retired-endpoint-gate-stays-closed',
+            'review-require-retired-object-cannot-register-again',
+            'review-require-client-execution-waits-for-grant')
+        $actual = @($result.failures | ForEach-Object {
+            if ($_ -notmatch '^FAIL ([^:]+):') { throw "Malformed review failure: $_" }
+            $Matches[1]
+        })
+        if ($actual.Count -ne $expected.Count -or
+            @(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count -ne 0) {
+            throw 'Retirement review did not reproduce exactly its four expected counterexamples.'
+        }
+    }
+    $result.status = if ($failed -eq 0) { 'PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY' }
+        elseif ($ReviewRetirement) { 'FAIL_PROPOSED_RETIREMENT_SEQUENCE' }
+        else { 'FAIL_ACTUAL_PRODUCT_PATH' }
 }
 catch {
     $result.status = 'FAIL_EXECUTION_OR_VALIDATION'
