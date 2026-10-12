@@ -37,6 +37,7 @@ namespace EtgMultiplayer
             public ProjectileReflectionEndpoint endpoint;
             public NativeReflectionSnapshot stopped, applied;
             public byte[] invocation;
+            public NativeReflectionCall pendingCaller;
             public ulong nextRequest;
             public bool projectileEnabled, bodyEnabled;
         }
@@ -46,7 +47,8 @@ namespace EtgMultiplayer
             public EtgMultiplayerPlugin plugin;
             public HostProjectileReflection entry;
             public ProjectileReflectionGrant grant;
-            public bool completed;
+            public NativeReflectionCallerScope caller;
+            public bool completed, nativeRunning, failed;
         }
 
         private readonly Dictionary<Projectile, HostProjectileReflection> hostProjectileReflections =
@@ -65,6 +67,7 @@ namespace EtgMultiplayer
                     { priority = Priority.Last },
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionFinalizer"))
                     { priority = Priority.First });
+            InstallProjectileReflectionCallerHooks(harmony);
         }
 
         public static bool ProjectileReflectionPrefix(Projectile p, bool retargetReflectedBullet,
@@ -293,7 +296,10 @@ namespace EtgMultiplayer
                 if (entry.authority.Phase != ProjectileReflectionPhase.Stable
                     || entry.endpoint.ExecutionState == TxnState.Executing)
                 {
+                    if (entry.endpoint.ExecutionState == TxnState.Executing
+                        && ContinueNativeReflectionCaller(entry, out call)) return true;
                     nativeReflectionReentryRejected++;
+                    call = null;
                     return false;
                 }
                 if (entry.nextRequest == ulong.MaxValue)
@@ -336,7 +342,8 @@ namespace EtgMultiplayer
                 if (!HostReflectionCurrent(entry) || !entry.endpoint.TryBeginExecution(grant))
                     throw new InvalidOperationException("Native reflection could not begin the granted call.");
                 ResumeNativeReflection(entry);
-                call = new NativeReflectionCall { plugin = this, entry = entry, grant = grant };
+                call = new NativeReflectionCall { plugin = this, entry = entry, grant = grant, nativeRunning = true };
+                AttachNativeReflectionCaller(call);
                 return true;
             }
             catch (Exception e)
@@ -357,13 +364,22 @@ namespace EtgMultiplayer
             bool originalRan)
         {
             if (call.completed) return;
+            call.nativeRunning = false;
+            call.failed |= nativeException != null || !originalRan;
+            if (NativeReflectionCallerCurrent(call.caller)) return;
+            FinishProjectileReflection(call, !call.failed && call.caller == null);
+        }
+
+        private void FinishProjectileReflection(NativeReflectionCall call, bool successful)
+        {
+            if (call.completed) return;
             call.completed = true;
             HostProjectileReflection entry = call.entry;
+            if (ReferenceEquals(entry.pendingCaller, call)) entry.pendingCaller = null;
             try
             {
-                // The original body and other postfixes have completed without
-                // recursively invoking the patched method or repeating their effects.
-                entry.applied = nativeException == null && originalRan ? CaptureNativeReflection(entry) : null;
+                // Known direct callers also include their same-stack postprocessing.
+                entry.applied = successful ? CaptureNativeReflection(entry) : null;
                 byte state = entry.endpoint.CompleteExecution(call.grant,
                     entry.applied == null ? 0u : entry.applied.hash);
                 if (state == TxnState.Executed && entry.authority.ReportApplied(call.grant, entry.local,
@@ -410,6 +426,7 @@ namespace EtgMultiplayer
                 entry.authority.Retire(6u);
             }
             hostProjectileReflections.Clear();
+            nativeReflectionCaller = null;
             projectileReflectionLifetime = new object();
         }
     }

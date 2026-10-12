@@ -84,7 +84,7 @@ public sealed class Projectile
     [MethodImpl(MethodImplOptions.NoInlining)] public void OnDespawned() { despawned++; }
     public void Die() { if (OnDestruction != null) OnDestruction(this); gameObject.activeInHierarchy = false; }
 }
-public static class PassiveReflectItem
+public partial class PassiveReflectItem
 {
     // Deliberately assigned post-state, not a copy of the game's reflection implementation.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -616,14 +616,15 @@ namespace EtgMultiplayer
                         WithVersion(entry, 2), out frame) && frame == null,
                         "Stopped observation was accepted as the applied version.");
                 });
+                RunNativeCallerTests(harmony);
             }
             finally
             {
                 try
                 {
                     // The finalizer depends on the prefix's __state local.
-                    harmony.Unpatch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
-                        HarmonyPatchType.Finalizer, harmony.Id);
+                    foreach (MethodBase method in new List<MethodBase>(Harmony.GetAllPatchedMethods()))
+                        harmony.Unpatch(method, HarmonyPatchType.Finalizer, harmony.Id);
                     harmony.UnpatchSelf();
                 }
                 catch (Exception e)
