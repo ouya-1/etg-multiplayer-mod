@@ -144,6 +144,171 @@ namespace EtgMultiplayer
                 ProjectileReflectionStateCodec.Encode(lease, observation, agunim));
         }
 
+        private static void SetReplicaMotion(Projectile projectile, float speed)
+        {
+            projectile.Direction = new Vector2(0.6f, -0.8f);
+            projectile.Speed = speed;
+            projectile.LastVelocity = new Vector2(-speed, 3f);
+            projectile.AdditionalScaleMultiplier = 2.5f;
+            projectile.specRigidbody.Velocity = new Vector2(speed * 0.6f, -speed * 0.8f);
+        }
+
+        private static bool HasReplicaMotion(Projectile projectile, float speed)
+        {
+            return projectile.Direction.x == 0.6f && projectile.Direction.y == -0.8f
+                && projectile.Speed == speed && projectile.LastVelocity.x == -speed
+                && projectile.LastVelocity.y == 3f && projectile.AdditionalScaleMultiplier == 2.5f;
+        }
+
+        private static void RunReflectionReplicaMotionTests()
+        {
+            Case("replica-motion-restores-stopped-completed-values", delegate {
+                ReplicaPair pair = new ReplicaPair();
+                GameActor owner = pair.Replica.Owner;
+                SpeculativeRigidbody shooter = pair.Replica.Shooter;
+                int writes = 0, callbacks = 0;
+                pair.Replica.onMotionWrite = delegate {
+                    Require(!pair.Replica.enabled && !pair.Replica.specRigidbody.enabled,
+                        "Native motion was written while the replica could run.");
+                    writes++;
+                };
+                pair.Replica.reflected = delegate { callbacks++; };
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 31f); };
+                pair.Complete();
+                Require(HasReplicaMotion(pair.Replica, 31f)
+                    && pair.Replica.specRigidbody.Velocity.x == 31f * 0.6f
+                    && pair.Replica.specRigidbody.Velocity.y == -31f * 0.8f && writes == 3
+                    && pair.State.reflectionMotionRestored && pair.C.reflectionReplicaMotionRestored == 1,
+                    "Completed reflection left native motion at the prefab's values.");
+                ReplicaIn(pair.C, delegate { pair.Replica.Update(); });
+                Require(callbacks == 0 && pair.Replica.calls == 0 && pair.Replica.updates == 0
+                    && pair.Replica.spawned == 0 && ReferenceEquals(owner, pair.Replica.Owner)
+                    && ReferenceEquals(shooter, pair.Replica.Shooter)
+                    && pair.Replica.enabled && pair.Replica.specRigidbody.enabled,
+                    "Motion restoration executed lifecycle, reassigned actors or granted simulation.");
+            });
+            Case("replica-motion-includes-parent-postprocessing", delegate {
+                ReplicaPair pair = new ReplicaPair();
+                ReplicaIn(pair.H, delegate {
+                    CallWith(1, delegate {
+                        Reflect(pair.original, pair.player);
+                        SetReplicaMotion(pair.original, 37f);
+                    });
+                });
+                pair.Publish(); pair.Deliver(); Require(pair.Apply(), "Parent result was retained.");
+                Require(HasReplicaMotion(pair.Replica, 37f) && pair.original.calls == 1 && pair.Replica.calls == 0,
+                    "Motion came from the inner reflection instead of the completed parent.");
+            });
+            Case("replica-motion-pending-materialization-keeps-result", delegate {
+                ReplicaPair pair = new ReplicaPair(false);
+                pair.C.replicaMaterializationReady = false; pair.World(pair.birth);
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 33f); };
+                pair.Reflect(); pair.Publish(); pair.Deliver(); Require(pair.Apply(), "Pending result was retained.");
+                pair.C.replicaMaterializationReady = true; pair.Tick(0);
+                Require(HasReplicaMotion(pair.Replica, 33f), "Materialization discarded completed native motion.");
+            });
+            Case("replica-motion-newer-world-does-not-regress", delegate {
+                ReplicaPair pair = new ReplicaPair();
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 31f); };
+                pair.Reflect(); pair.Publish(); pair.Deliver();
+                SetReplicaMotion(pair.original, 43f);
+                ReplicaIn(pair.H, delegate { pair.H.TickProjectileSync(0.05f); });
+                pair.World(pair.H.worldSnapshots[pair.H.worldSnapshots.Count - 1]);
+                SetReplicaMotion(pair.Replica, 43f);
+                Require(pair.Apply() && HasReplicaMotion(pair.Replica, 43f)
+                    && pair.Replica.specRigidbody.Velocity.x == 43f * 0.6f && pair.State.sequence == 2,
+                    "A delayed completed result rolled back newer native motion.");
+            });
+            Case("replica-motion-newer-world-before-materialization", delegate {
+                ReplicaPair pair = new ReplicaPair(false);
+                pair.C.replicaMaterializationReady = false; pair.World(pair.birth);
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 31f); };
+                pair.Reflect(); pair.Publish(); pair.Deliver(); Require(pair.Apply(), "Pending result was retained.");
+                SetReplicaMotion(pair.original, 47f);
+                ReplicaIn(pair.H, delegate { pair.H.TickProjectileSync(0.05f); });
+                pair.World(pair.H.worldSnapshots[pair.H.worldSnapshots.Count - 1]);
+                pair.C.replicaFactory = delegate { Projectile p = Shot(); SetReplicaMotion(p, 47f); return p; };
+                pair.C.replicaMaterializationReady = true; pair.Tick(0);
+                Require(HasReplicaMotion(pair.Replica, 47f) && pair.State.sequence == 2,
+                    "Delayed materialization applied motion behind its current world sample.");
+            });
+            Case("replica-motion-restores-each-lease-once", delegate {
+                ReplicaPair pair = new ReplicaPair();
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 31f); };
+                pair.Complete();
+                SetReplicaMotion(pair.Replica, 53f);
+                ReplicaIn(pair.C, delegate {
+                    pair.C.ApplyProjectileVisual(pair.State);
+                    pair.C.ApplyProjectileReflectionSnapshot(pair.State.reflection, pair.receiver.Route);
+                });
+                Require(HasReplicaMotion(pair.Replica, 53f), "A duplicate repeated the motion write.");
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 41f); };
+                pair.Complete();
+                Require(HasReplicaMotion(pair.Replica, 41f) && pair.State.reflection.Lease.Version == 3,
+                    "The next completed lease did not update native motion.");
+                Require(pair.C.reflectionReplicaMotionRestored == 2,
+                    "Duplicate or visual updates repeated the motion restore.");
+            });
+            Case("replica-motion-restores-disabled-and-rebound-objects", delegate {
+                ReplicaPair pair = new ReplicaPair();
+                pair.Replica.enabled = false; pair.Replica.specRigidbody.enabled = false;
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 31f); };
+                pair.Complete();
+                Require(HasReplicaMotion(pair.Replica, 31f) && !pair.Replica.enabled
+                    && !pair.Replica.specRigidbody.enabled, "Restore awakened or skipped a disabled replica.");
+                Projectile old = pair.Replica, replacement = Shot();
+                pair.C.remoteProjectileIds.Remove(old);
+                pair.State.projectile = replacement; pair.C.remoteProjectileIds[replacement] = pair.id;
+                ReplicaIn(pair.C, delegate { pair.C.ApplyProjectileVisual(pair.State); });
+                Require(HasReplicaMotion(replacement, 31f), "Replacement object lost the completed motion.");
+                SetReplicaMotion(replacement, 59f);
+                ReplicaIn(pair.C, delegate { pair.C.ApplyProjectileVisual(pair.State); });
+                Require(HasReplicaMotion(replacement, 59f), "Replacement motion was restored every frame.");
+            });
+            Case("replica-motion-waterline-survives-wrap", delegate {
+                ReplicaPair pair = new ReplicaPair();
+                pair.H.projectileSequence = uint.MaxValue; pair.State.sequence = uint.MaxValue - 1;
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 31f); };
+                pair.Reflect(); pair.Publish(); pair.Deliver();
+                SetReplicaMotion(pair.original, 61f);
+                ReplicaIn(pair.H, delegate { pair.H.TickProjectileSync(0.05f); });
+                pair.World(pair.H.worldSnapshots[pair.H.worldSnapshots.Count - 1]);
+                SetReplicaMotion(pair.Replica, 61f);
+                Require(pair.Apply() && pair.State.sequence == 0 && HasReplicaMotion(pair.Replica, 61f),
+                    "A uint wrap made an older reflection overwrite newer motion.");
+            });
+            Case("replica-motion-newer-world-still-restores-component-state", delegate {
+                ReplicaPair pair = new ReplicaPair(true, true);
+                pair.original.reflected = delegate {
+                    SetReplicaMotion(pair.original, 31f);
+                    pair.original.agunimComponents[0].TestPlayerReflects = 2;
+                    pair.original.spriteAnimator.OverrideTimeScale = 2.25f;
+                };
+                pair.Reflect(); pair.Publish(); pair.Deliver();
+                SetReplicaMotion(pair.original, 43f);
+                ReplicaIn(pair.H, delegate { pair.H.TickProjectileSync(0.05f); });
+                pair.World(pair.H.worldSnapshots[pair.H.worldSnapshots.Count - 1]);
+                SetReplicaMotion(pair.Replica, 43f);
+                Require(pair.Apply() && HasReplicaMotion(pair.Replica, 43f)
+                    && !pair.State.reflectionMotionRestored && pair.C.reflectionReplicaMotionSkipped == 1
+                    && pair.State.reflectionComponentsRestored
+                    && pair.Replica.agunimComponents[0].TestPlayerReflects == 2
+                    && pair.Replica.spriteAnimator.OverrideTimeScale == 2.25f,
+                    "A newer world sample either rolled back motion or discarded independent component state.");
+            });
+            Case("replica-motion-does-not-hide-component-rejection", delegate {
+                ReplicaPair pair = new ReplicaPair(true, true);
+                pair.Replica.agunimComponents[0].SpeedIncreases[0]++;
+                pair.original.reflected = delegate { SetReplicaMotion(pair.original, 31f); };
+                pair.Complete(); pair.Tick(0); pair.Tick(0);
+                Require(HasReplicaMotion(pair.Replica, 31f) && pair.State.reflectionMotionRestored
+                    && pair.C.reflectionReplicaMotionRestored == 1 && !pair.State.reflectionComponentsRestored
+                    && pair.C.reflectionReplicaComponentsRejected == 1 && pair.C.log.Count == 1
+                    && pair.Replica.agunimComponents[0].TestPlayerReflects == 0,
+                    "Motion restore hid or repeatedly applied a rejected component configuration.");
+            });
+        }
+
         private static void RunReflectionReplicaTests()
         {
             Case("replica-completed-host-result-before-stale-world", delegate {
@@ -355,6 +520,7 @@ namespace EtgMultiplayer
                 Require(ReferenceEquals(pair.State.reflectionAppliedTo, replacement)
                     && pair.C.reflectionReplicaComponentsRestored == 2, "Replacement object lost or repeatedly restored state.");
             });
+            RunReflectionReplicaMotionTests();
         }
     }
 }

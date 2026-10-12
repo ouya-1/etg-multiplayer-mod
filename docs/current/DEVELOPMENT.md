@@ -34,6 +34,17 @@ New-Item -ItemType Directory -Path build -Force | Out-Null
 - `tools/update_document_index.ps1 -Check` 校验已删除旧文的 Git 恢复映射和 fixture 身份；
   无参数执行只更新短历史入口，禁止重新初始化旧任务。
 
+## 反射运动恢复验证
+
+[#17 本轮记录](issue17-motion-restore-20261012.md)及同名 JSON 绑定当前消费者和构建输入。
+`tests/test_projectile_reflection_native.ps1 -Out <全新 local 子目录>` 直接编译 17 个产品文件，
+另抽取世界弹丸成员原文；当前普通套件 225/0，包含运动水位、停模、父 scope、
+延迟实例化、重复租约及 Agunim 恢复/拒绝组合。Unity 和原生方法体仍是替身。
+`-ReviewRetirement -ExpectFailure` 本轮为 231/4，包装成功不改变测试失败；
+不能删除这四个旧反例来宣布客户端授权完成。
+300 源码全量 BuildOnly 的 383 项输入及响应集合一致，编译退出 0、有 50 项警告，
+没有部署。正式 V47 插件与原生接受边界保持不变。
+
 ## 每轮测试清理
 
 这与本轮约 226 GiB 的清理采用同一标准，是每轮测试的必要收尾，不等到整个 Goal 结束。

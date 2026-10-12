@@ -92,6 +92,7 @@ namespace EtgMultiplayer
             public ProjectileReflectionReplicaState reflection;
             public Projectile reflectionAppliedTo;
             public bool reflectionComponentsRestored;
+            public bool reflectionMotionRestored;
             public ProjectileReflectionLeaseLookup reflectionLease;
             public ProjectileReflectionMessageDelivery reflectionLeaseChannel;
             public Projectile reflectionLeaseProjectile;

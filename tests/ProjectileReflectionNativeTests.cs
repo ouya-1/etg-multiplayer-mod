@@ -96,14 +96,26 @@ public sealed class Projectile
     public CoreDamageTypes damageTypes;
     public bool enabled = true, collidesWithPlayer = true, collidesWithEnemies, collidesWithProjectiles;
     public bool IsBlackBullet;
-    public float Speed = 10f, AdditionalScaleMultiplier = 1f;
-    public Vector2 LastVelocity = new Vector2(10f, 0f);
+    public float AdditionalScaleMultiplier = 1f;
+    private float speed = 10f;
+    private Vector2 lastVelocity = new Vector2(10f, 0f);
+    public Action onMotionWrite;
+    public float Speed
+    {
+        get { return speed; }
+        set { if (onMotionWrite != null) onMotionWrite(); speed = value; }
+    }
+    public Vector2 LastVelocity
+    {
+        get { return lastVelocity; }
+        set { if (onMotionWrite != null) onMotionWrite(); lastVelocity = value; }
+    }
     private Vector2 direction = new Vector2(1f, 0f);
     public Action onDirectionRead;
     public Vector2 Direction
     {
         get { Action read = onDirectionRead; onDirectionRead = null; if (read != null) read(); return direction; }
-        set { direction = value; }
+        set { if (onMotionWrite != null) onMotionWrite(); direction = value; }
     }
     public Action<Projectile> OnDestruction, reflected;
     public Action spawnInitializing;

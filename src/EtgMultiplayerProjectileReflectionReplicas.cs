@@ -8,6 +8,7 @@ namespace EtgMultiplayer
     {
         private long reflectionSnapshotsPublished, reflectionSnapshotsApplied, reflectionSnapshotsRejected;
         private long reflectionReplicaComponentsRestored, reflectionReplicaComponentsRejected;
+        private long reflectionReplicaMotionRestored, reflectionReplicaMotionSkipped;
 
         private void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery channel,
             Dictionary<uint, ulong> published)
@@ -99,6 +100,7 @@ namespace EtgMultiplayer
             state.reflection = snapshot;
             state.reflectionAppliedTo = null;
             state.reflectionComponentsRestored = false;
+            state.reflectionMotionRestored = false;
             if (!IsProjectileSampleNewer(state.sequence, snapshot.WorldSequence))
             {
                 state.position = new Vector3(observation.X, observation.Y, observation.Z);
@@ -141,10 +143,23 @@ namespace EtgMultiplayer
             SpeculativeRigidbody body = projectile.specRigidbody;
             bool projectileEnabled = projectile.enabled, bodyEnabled = body.enabled;
             state.reflectionAppliedTo = projectile;
+            state.reflectionMotionRestored = false;
             try
             {
                 projectile.enabled = false;
                 body.enabled = false;
+                // Recheck at materialization: newer world samples may have arrived while the prefab was unavailable.
+                if (!IsProjectileSampleNewer(state.sequence, state.reflection.WorldSequence))
+                {
+                    projectile.Direction = new Vector2(observation.DirectionX, observation.DirectionY);
+                    projectile.Speed = observation.Speed;
+                    projectile.LastVelocity = new Vector2(observation.LastVelocityX, observation.LastVelocityY);
+                    projectile.AdditionalScaleMultiplier = observation.AdditionalScale;
+                    body.Velocity = new Vector2(observation.VelocityX, observation.VelocityY);
+                    state.reflectionMotionRestored = true;
+                    reflectionReplicaMotionRestored++;
+                }
+                else reflectionReplicaMotionSkipped++;
                 state.reflectionComponentsRestored = ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
                 if (state.reflectionComponentsRestored) reflectionReplicaComponentsRestored++;
                 else
