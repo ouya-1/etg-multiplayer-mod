@@ -7,7 +7,7 @@
     "Resolve the independent semantic denominator and exact per-item producer, transport, consumer, ownership, cleanup, resource and ten-fault mapping for all visible mechanisms.",
     "Continue recovery terminal effects, native partial-failure and persistence contracts, host continuation, shots, budgets, cross-floor leases and seat reuse beyond bounded controls.",
     "#5 的 Owner/SetOwnerSafe 退休修复及世界/玩家通道排他已进入源码：所有权101检查前后失败16/0、9个变异；跨通道119检查前后16/0、预算补例后121/0、3个变异。仍须客户端反射权威回传、真实钩子/Shooter、池复用、世界生产者联合执行及网络故障。正式V47 DLL未部署这些增量。",
-    "#17 已复现客户端反射被旧世界样本覆盖：16项检查中6个控制通过、10个反例失败。随后新增交接核心，55/0、可靠生命周期245/0及全量构建通过，但尚未接入插件/消息/原生，原覆盖反例仍未修复；反射请求、主机结果、回调与归属继续开放。",
+    "#17 已复现客户端反射被旧世界样本覆盖：16项检查中6个控制通过、10个反例失败。交接核心之后已接入主机同步反射入口，CLR Harmony 35/0、核心62/0、玩家弹丸121/0、3个编译变异及289源码全量构建通过；客户端重跑仍16/10失败，请求、主机结果、状态交接、全部回调与归属继续开放。没有正式部署或Unity原生验收。",
     "Continue transaction reservation/debit/delivery, shrines, companions, synergies, orbitals, followers, hovering guns and Phantom Agunim presentation ownership.",
     "Complete native nine-float audio pose, registration and setter semantics, RTPC, play identity, overflow, reconnect, resource-specific lifecycle and actual audibility.",
     "Continue every other player-visible synchronization item not represented by these milestones. Eight groups and V47 are not a completion ceiling.",
@@ -910,6 +910,41 @@
           "deletedFiles": 0,
           "measurementExcludesNewReceipts": true,
           "buildScope": "无重复输入副本；当前候选/响应/四份身份记录4075139字节，不与旧共享build重复相加。"
+        }
+      },
+      "projectileReflectionNativeBridge": {
+        "issue": 17,
+        "state": "host-synchronous-hook-integrated-offline-client-authority-open",
+        "baseCommit": "102fce68dfa83ce1781d2d439ce8d10012426e88",
+        "checks": 35,
+        "failures": 0,
+        "handoffChecks": 62,
+        "handoffFailures": 0,
+        "compiledMutationKills": 3,
+        "playerShotChecks": 121,
+        "playerShotFailures": 0,
+        "clientRegressionChecks": 16,
+        "clientRegressionFailures": 10,
+        "buildOnlySources": 289,
+        "hostPluginHookIntegrated": true,
+        "harmonyClrExecution": true,
+        "nativeUnityExecution": false,
+        "nativeReflectionExecution": false,
+        "networkExecution": false,
+        "deployed": false,
+        "itemsClosed": 0,
+        "scope": "主机原调用栈prefix/finalizer与真实安装、池化、销毁、世界清理入口；保留异常与其他补丁语义。原生反射体、Unity、资源和传输仍为显式夹具；客户端16/10覆盖反例未修复，不能替代完整权威闭环。",
+        "evidence": [
+          "docs/current/issue17-reflection-native-20261012.md",
+          "docs/current/issue17-reflection-native-20261012.json"
+        ],
+        "cleanup": {
+          "status": "BLOCKED_BY_EXECUTION_POLICY",
+          "beforeBytes": 3398428,
+          "afterBytes": 3398428,
+          "deletedFiles": 0,
+          "measurementExcludesNewReceiptsAndRootDrivers": true,
+          "buildScope": "没有整套输入复制；当前候选、响应和四份必要记录4031579字节，不与旧共享build重复相加。"
         }
       },
       "authoredAudioCapture": {

@@ -1,0 +1,341 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // These snapshots bind an in-process native call, not a network payload.
+        private sealed class NativeReflectionSnapshot
+        {
+            public GameActor owner;
+            public SpeculativeRigidbody shooter;
+            public Vector3 position, scale;
+            public Vector2 direction, velocity, lastVelocity;
+            public float speed, damage, angle, additionalScale;
+            public CoreDamageTypes damageTypes;
+            public int spriteId;
+            public bool playerCollision, enemyCollision, projectileCollision, black;
+            public uint hash;
+        }
+
+        private sealed class HostProjectileReflection
+        {
+            public Projectile projectile;
+            public uint id, epoch, binding;
+            public Guid session;
+            public int floor;
+            public object lifetime;
+            public ProjectileReflectionParticipant local;
+            public ProjectileReflectionHandoff authority;
+            public ProjectileReflectionEndpoint endpoint;
+            public NativeReflectionSnapshot stopped, applied;
+            public ulong nextRequest;
+            public bool projectileEnabled, bodyEnabled;
+        }
+
+        private sealed class NativeReflectionCall
+        {
+            public EtgMultiplayerPlugin plugin;
+            public HostProjectileReflection entry;
+            public ProjectileReflectionGrant grant;
+            public bool completed;
+        }
+
+        private readonly Dictionary<Projectile, HostProjectileReflection> hostProjectileReflections =
+            new Dictionary<Projectile, HostProjectileReflection>();
+        private object projectileReflectionLifetime = new object();
+        private long nativeReflectionApplied, nativeReflectionIndeterminate, nativeReflectionReentryRejected;
+
+        private void InstallProjectileReflectionHooks(Harmony harmony)
+        {
+            MethodInfo method = AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet", new Type[] {
+                typeof(Projectile), typeof(bool), typeof(GameActor), typeof(float), typeof(float),
+                typeof(float), typeof(float) });
+            if (method == null) throw new MissingMethodException("PassiveReflectItem", "ReflectBullet");
+            harmony.Patch(method,
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionPrefix"))
+                    { priority = Priority.Last },
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionFinalizer"))
+                    { priority = Priority.First });
+        }
+
+        public static bool ProjectileReflectionPrefix(Projectile p, bool retargetReflectedBullet,
+            GameActor newOwner, float minReflectedBulletSpeed, float scaleModifier, float damageModifier,
+            float spread, bool __runOriginal, ref object __state)
+        {
+            __state = null;
+            if (Instance == null || !__runOriginal) return true;
+            NativeReflectionCall call;
+            bool run = Instance.BeforeProjectileReflection(p, retargetReflectedBullet, newOwner,
+                minReflectedBulletSpeed, scaleModifier, damageModifier, spread, out call);
+            __state = call;
+            return run;
+        }
+
+        public static Exception ProjectileReflectionFinalizer(Exception __exception, object __state,
+            bool __runOriginal)
+        {
+            NativeReflectionCall call = __state as NativeReflectionCall;
+            if (call != null) call.plugin.CompleteProjectileReflection(call, __exception, __runOriginal);
+            return __exception;
+        }
+
+        private bool HostReflectionCurrent(HostProjectileReflection entry)
+        {
+            if (entry == null || !hosting || IsClient || !sessionStarted || sessionEpoch == 0
+                || entry.epoch != sessionEpoch || entry.session != wireSessionId
+                || entry.floor != hostFloorCounter || entry.binding != LocalOriginBinding()
+                || entry.local.Incarnation != EnsureLocalIncarnation()
+                || entry.authority.CurrentLease.Branch != CurrentBranchId()
+                || !ReferenceEquals(entry.lifetime, projectileReflectionLifetime)
+                || entry.projectile == null) return false;
+            return HostReflectionObjectCurrent(entry);
+        }
+
+        private bool HostReflectionObjectCurrent(HostProjectileReflection entry)
+        {
+            if (entry == null || entry.projectile == null) return false;
+            HostProjectileReflection current;
+            uint id;
+            NetworkProjectile state;
+            return hostProjectileReflections.TryGetValue(entry.projectile, out current)
+                && ReferenceEquals(current, entry)
+                && hostProjectileIds.TryGetValue(entry.projectile, out id) && id == entry.id
+                && hostProjectiles.TryGetValue(id, out state)
+                && ReferenceEquals(state.projectile, entry.projectile);
+        }
+
+        private static uint ReflectionHash(uint hash, int value)
+        {
+            return unchecked((hash ^ (uint)value) * 16777619u);
+        }
+
+        private static int ReflectionReferenceHash(object value)
+        {
+            return ReferenceEquals(value, null) ? 0 : RuntimeHelpers.GetHashCode(value);
+        }
+
+        private static uint ReflectionFloatHash(uint hash, float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value))
+                throw new InvalidOperationException("Non-finite native reflection state.");
+            return ReflectionHash(hash, value.GetHashCode());
+        }
+
+        private NativeReflectionSnapshot CaptureNativeReflection(HostProjectileReflection entry)
+        {
+            if (!HostReflectionCurrent(entry)) return null;
+            Projectile p = entry.projectile;
+            if (!p.gameObject.activeInHierarchy || p.specRigidbody == null || p.baseData == null) return null;
+            NativeReflectionSnapshot frame = new NativeReflectionSnapshot {
+                owner = p.Owner, shooter = p.Shooter, position = p.transform.position,
+                direction = p.Direction, velocity = p.specRigidbody.Velocity, lastVelocity = p.LastVelocity,
+                speed = p.Speed, damage = p.baseData.damage, damageTypes = p.damageTypes,
+                angle = p.transform.eulerAngles.z, additionalScale = p.AdditionalScaleMultiplier,
+                scale = p.sprite != null ? p.sprite.scale : Vector3.one,
+                spriteId = p.sprite != null ? p.sprite.spriteId : -1,
+                playerCollision = p.collidesWithPlayer, enemyCollision = p.collidesWithEnemies,
+                projectileCollision = p.collidesWithProjectiles, black = p.IsBlackBullet
+            };
+            uint hash = ReflectionHash(2166136261u, ReflectionReferenceHash(frame.owner));
+            hash = ReflectionHash(hash, ReflectionReferenceHash(frame.shooter));
+            foreach (float value in new float[] { frame.position.x, frame.position.y, frame.position.z,
+                frame.direction.x, frame.direction.y, frame.velocity.x, frame.velocity.y,
+                frame.lastVelocity.x, frame.lastVelocity.y, frame.speed, frame.damage, frame.angle,
+                frame.additionalScale, frame.scale.x, frame.scale.y, frame.scale.z })
+                hash = ReflectionFloatHash(hash, value);
+            hash = ReflectionHash(hash, (int)frame.damageTypes);
+            hash = ReflectionHash(hash, frame.spriteId);
+            hash = ReflectionHash(hash, (frame.playerCollision ? 1 : 0) | (frame.enemyCollision ? 2 : 0)
+                | (frame.projectileCollision ? 4 : 0) | (frame.black ? 8 : 0));
+            frame.hash = hash == 0u ? 1u : hash;
+            return HostReflectionCurrent(entry) ? frame : null;
+        }
+
+        private static void SuspendNativeReflection(HostProjectileReflection entry)
+        {
+            Projectile p = entry.projectile;
+            entry.projectileEnabled = p.enabled;
+            entry.bodyEnabled = p.specRigidbody.enabled;
+            p.enabled = false;
+            p.specRigidbody.enabled = false;
+        }
+
+        private static void ResumeNativeReflection(HostProjectileReflection entry)
+        {
+            entry.projectile.enabled = entry.projectileEnabled;
+            entry.projectile.specRigidbody.enabled = entry.bodyEnabled;
+        }
+
+        private void QuarantineNativeReflection(HostProjectileReflection entry)
+        {
+            // A changed namespace revokes execution, but its still-bound body
+            // must also stop. Never touch a pooled replacement or new binding.
+            if (!HostReflectionObjectCurrent(entry)) return;
+            entry.projectile.enabled = false;
+            if (entry.projectile.specRigidbody != null)
+            {
+                entry.projectile.specRigidbody.Velocity = Vector2.zero;
+                entry.projectile.specRigidbody.enabled = false;
+            }
+        }
+
+        private bool BeforeProjectileReflection(Projectile p, bool retarget, GameActor newOwner,
+            float minimumSpeed, float scale, float damage, float spread, out NativeReflectionCall call)
+        {
+            call = null;
+            // Client ownership transfer needs its transport path before it can
+            // replace the native call. Keep that still-open path unchanged here.
+            if (p == null || newOwner == null || !hosting || IsClient || !sessionStarted
+                || wireSessionId == Guid.Empty || sessionEpoch == 0 || hostFloorCounter <= 0
+                || hostFloorCounter > ushort.MaxValue || LocalOriginBinding() == 0u) return true;
+
+            HostProjectileReflection entry = null;
+            try
+            {
+                uint id;
+                if (!hostProjectileIds.TryGetValue(p, out id))
+                {
+                    CaptureEnemyProjectile(p);
+                    if (!hostProjectileIds.TryGetValue(p, out id)) return true;
+                }
+                NetworkProjectile world;
+                if (!hostProjectiles.TryGetValue(id, out world) || !ReferenceEquals(world.projectile, p))
+                    return true;
+                if (hostProjectileReflections.TryGetValue(p, out entry) && !HostReflectionCurrent(entry))
+                {
+                    RetireHostProjectileReflection(p);
+                    entry = null;
+                }
+                if (entry == null)
+                {
+                    uint binding = LocalOriginBinding();
+                    ProjectileReflectionParticipant local = new ProjectileReflectionParticipant(0,
+                        EnsureLocalIncarnation(), binding);
+                    ProjectileReflectionLease lease = new ProjectileReflectionLease(wireSessionId,
+                        CurrentBranchId(), local.Incarnation, (ushort)hostFloorCounter, id, 1UL);
+                    entry = new HostProjectileReflection { projectile = p, id = id, epoch = sessionEpoch,
+                        session = wireSessionId, floor = hostFloorCounter, binding = binding,
+                        lifetime = projectileReflectionLifetime, local = local,
+                        authority = new ProjectileReflectionHandoff(lease, local),
+                        endpoint = new ProjectileReflectionEndpoint(lease, local, local) };
+                    hostProjectileReflections.Add(p, entry);
+                }
+                if (entry.authority.Phase != ProjectileReflectionPhase.Stable
+                    || entry.endpoint.ExecutionState == TxnState.Executing)
+                {
+                    nativeReflectionReentryRejected++;
+                    return false;
+                }
+                if (entry.nextRequest == ulong.MaxValue)
+                    throw new InvalidOperationException("Native reflection request identity exhausted.");
+                uint payload = ReflectionHash(2166136261u, ReflectionReferenceHash(newOwner));
+                payload = ReflectionHash(payload, retarget ? 1 : 0);
+                foreach (float value in new float[] { minimumSpeed, scale, damage, spread })
+                    payload = ReflectionFloatHash(payload, value);
+                if (payload == 0u) payload = 1u;
+                ulong sequence = ++entry.nextRequest;
+                ProjectileReflectionRequest request = new ProjectileReflectionRequest(entry.authority.CurrentLease,
+                    entry.local, sequence, sequence, payload);
+                if (!entry.endpoint.Expect(request))
+                    throw new InvalidOperationException("Native reflection endpoint refused the current request.");
+                TransactionReceiveResult admitted = entry.authority.Receive(request, entry.local,
+                    Time.unscaledTime, true);
+                if (admitted.Outcome != ReceiveOutcome.AcceptedInOrder || admitted.State == TxnState.Aborted)
+                    throw new InvalidOperationException("Native reflection authority refused the current request.");
+                uint stoppedHash;
+                if (!entry.endpoint.TryRelease(request, delegate {
+                    SuspendNativeReflection(entry);
+                    entry.stopped = CaptureNativeReflection(entry);
+                    return entry.stopped == null ? 0u : entry.stopped.hash;
+                }, out stoppedHash))
+                    throw new InvalidOperationException("Native reflection could not capture stopped state.");
+                ProjectileReflectionGrant grant;
+                if (!entry.authority.ConfirmReleased(request, entry.local, stoppedHash, out grant))
+                    throw new InvalidOperationException("Native reflection stop was not accepted.");
+                if (!HostReflectionCurrent(entry) || !entry.endpoint.TryBeginExecution(grant))
+                    throw new InvalidOperationException("Native reflection could not begin the granted call.");
+                ResumeNativeReflection(entry);
+                call = new NativeReflectionCall { plugin = this, entry = entry, grant = grant };
+                return true;
+            }
+            catch (Exception e)
+            {
+                nativeReflectionIndeterminate++;
+                if (entry != null)
+                {
+                    entry.endpoint.Close();
+                    entry.authority.Retire(4u);
+                    QuarantineNativeReflection(entry);
+                }
+                LogBoth("Native reflection binding failed: " + e.GetType().Name + " " + e.Message);
+                return false;
+            }
+        }
+
+        private void CompleteProjectileReflection(NativeReflectionCall call, Exception nativeException,
+            bool originalRan)
+        {
+            if (call.completed) return;
+            call.completed = true;
+            HostProjectileReflection entry = call.entry;
+            try
+            {
+                // The original body and other postfixes have completed without
+                // recursively invoking the patched method or repeating their effects.
+                entry.applied = nativeException == null && originalRan ? CaptureNativeReflection(entry) : null;
+                byte state = entry.endpoint.CompleteExecution(call.grant,
+                    entry.applied == null ? 0u : entry.applied.hash);
+                if (state == TxnState.Executed && entry.authority.ReportApplied(call.grant, entry.local,
+                    entry.endpoint.ExecutionResultHash))
+                {
+                    nativeReflectionApplied++;
+                    return;
+                }
+            }
+            catch (Exception e)
+            {
+                entry.endpoint.Close();
+                entry.endpoint.CompleteExecution(call.grant, 0u);
+                LogBoth("Native reflection completion failed: " + e.GetType().Name + " " + e.Message);
+            }
+            entry.authority.ReportIndeterminate(call.grant, entry.local);
+            nativeReflectionIndeterminate++;
+            QuarantineNativeReflection(entry);
+            LogBoth("Native reflection result is indeterminate for world projectile " + entry.id + ".");
+        }
+
+        private bool HostReflectionAllowsUpdate(Projectile p)
+        {
+            HostProjectileReflection entry;
+            return ReferenceEquals(p, null) || !hostProjectileReflections.TryGetValue(p, out entry)
+                || (HostReflectionCurrent(entry) && entry.endpoint.CanSimulate);
+        }
+
+        private void RetireHostProjectileReflection(Projectile p)
+        {
+            if (ReferenceEquals(p, null)) return;
+            HostProjectileReflection entry;
+            if (!hostProjectileReflections.TryGetValue(p, out entry)) return;
+            entry.endpoint.Close();
+            entry.authority.Retire(5u);
+            hostProjectileReflections.Remove(p);
+        }
+
+        private void ClearHostProjectileReflections()
+        {
+            foreach (HostProjectileReflection entry in hostProjectileReflections.Values)
+            {
+                entry.endpoint.Close();
+                entry.authority.Retire(6u);
+            }
+            hostProjectileReflections.Clear();
+            projectileReflectionLifetime = new object();
+        }
+    }
+}

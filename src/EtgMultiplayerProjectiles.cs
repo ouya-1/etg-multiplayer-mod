@@ -98,6 +98,7 @@ namespace EtgMultiplayer
 
         private void InstallProjectileHooks(Harmony harmony)
         {
+            InstallProjectileReflectionHooks(harmony);
             harmony.Patch(typeof(AIBulletBank).GetMethod("CreateProjectileFromBank", new Type[] {
                 typeof(Vector2), typeof(float), typeof(string), typeof(string), typeof(bool), typeof(bool), typeof(bool) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBankProjectileCreated")));
@@ -495,12 +496,14 @@ namespace EtgMultiplayer
 
         public static bool NetworkProjectileUpdate(Projectile __instance)
         {
+            if (Instance != null && !Instance.HostReflectionAllowsUpdate(__instance)) return false;
             return Instance == null || !Instance.remoteProjectileIds.ContainsKey(__instance);
         }
 
         public static void NetworkProjectileReused(Projectile __instance)
         {
             if (Instance == null) return;
+            Instance.RetireHostProjectileReflection(__instance);
             Instance.ForgetLocalPlayerShot(__instance);
             Instance.ForgetReusedPlayerMeshes(__instance);
             uint id;
@@ -613,6 +616,7 @@ namespace EtgMultiplayer
 
         private void OnNetworkProjectileDestroyed(Projectile projectile)
         {
+            RetireHostProjectileReflection(projectile);
             ForgetLocalPlayerShot(projectile);
             uint id;
             if (remoteProjectileIds.TryGetValue(projectile, out id))
@@ -630,6 +634,7 @@ namespace EtgMultiplayer
         {
             NetworkProjectile state;
             if (!hostProjectiles.TryGetValue(id, out state)) return;
+            RetireHostProjectileReflection(state.projectile);
             RemoveMineFlayerTrailCapture(id);
             if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
             hostProjectiles.Remove(id);
@@ -1270,6 +1275,7 @@ namespace EtgMultiplayer
         private void ClearProjectileState()
         {
             ClearMineFlayerTrailCaptures();
+            ClearHostProjectileReflections();
             ClearMineFlayerTrailStreams();
             ClearMineFlayerTrailSender();
             ClearPlayerShotState();

@@ -527,6 +527,89 @@ internal static class ProjectileReflectionHandoffTests
         });
     }
 
+    private static void SplitExecution()
+    {
+        Check("split-completion-before-begin-is-unknown", delegate {
+            Scenario s = new Scenario();
+            ProjectileReflectionRequest r = s.Request(1, 1, 1);
+            s.Accept(r);
+            ProjectileReflectionGrant g = s.Release(r);
+            Require(s.Ends[1].CompleteExecution(g, 909u) == TxnState.Unknown
+                && !s.Ends[1].CanSimulate && s.Ends[1].ExecutionResultHash == 0u,
+                "Completion manufactured an execution that never began.");
+            Require(s.Ends[1].TryBeginExecution(g), "Premature completion consumed the legitimate grant.");
+        });
+        Check("split-begin-is-at-most-once", delegate {
+            Scenario s = new Scenario();
+            ProjectileReflectionRequest r = s.Request(1, 1, 1);
+            s.Accept(r);
+            ProjectileReflectionGrant g = s.Release(r);
+            Require(s.Ends[1].TryBeginExecution(g) && !s.Ends[1].TryBeginExecution(g)
+                && s.Ends[1].ExecutionState == TxnState.Executing
+                && s.Ends[1].ExecutionResultHash == 0u,
+                "Duplicate begin admitted another native call.");
+        });
+        Check("split-mismatched-completion-preserves-inflight-execution", delegate {
+            Scenario s = new Scenario();
+            ProjectileReflectionRequest r = s.Request(1, 1, 1);
+            s.Accept(r);
+            ProjectileReflectionGrant g = s.Release(r);
+            Require(s.Ends[1].TryBeginExecution(g), "Setup begin failed.");
+            ProjectileReflectionGrant changed = new ProjectileReflectionGrant(r, s.People[0],
+                g.ReleasedStateHash + 1u);
+            Require(s.Ends[1].CompleteExecution(changed, 909u) == TxnState.Unknown
+                && s.Ends[1].CompleteExecution(null, 909u) == TxnState.Unknown
+                && s.Ends[1].ExecutionState == TxnState.Executing,
+                "An unrelated completion changed the in-flight call.");
+            Require(s.Ends[1].CompleteExecution(g, 909u) == TxnState.Executed,
+                "Wrong completion consumed the real completion boundary.");
+        });
+        Check("split-terminal-result-is-immutable", delegate {
+            Scenario s = new Scenario();
+            ProjectileReflectionRequest r = s.Request(1, 1, 1);
+            s.Accept(r);
+            ProjectileReflectionGrant g = s.Release(r);
+            Require(s.Ends[1].TryBeginExecution(g), "Setup begin failed.");
+            Require(s.Ends[1].CompleteExecution(g, 909u) == TxnState.Executed
+                && s.Ends[1].CompleteExecution(g, 123u) == TxnState.Executed
+                && s.Ends[1].ExecutionResultHash == 909u && !s.Ends[1].TryBeginExecution(g),
+                "Repeated completion rewrote or reopened terminal execution.");
+        });
+        Check("split-zero-result-closes-the-endpoint", delegate {
+            Scenario s = new Scenario();
+            ProjectileReflectionRequest r = s.Request(1, 1, 1);
+            s.Accept(r);
+            ProjectileReflectionGrant g = s.Release(r);
+            Require(s.Ends[1].TryBeginExecution(g), "Setup begin failed.");
+            Require(s.Ends[1].CompleteExecution(g, 0u) == TxnState.Indeterminate
+                && s.Ends[1].CompleteExecution(g, 909u) == TxnState.Indeterminate
+                && !s.Ends[1].CanSimulate && !s.Ends[1].TryBeginExecution(g)
+                && s.Ends[1].ExecutionResultHash == 0u, "Missing result was later upgraded to success.");
+        });
+        Check("split-closed-call-cannot-commit", delegate {
+            Scenario s = new Scenario();
+            ProjectileReflectionRequest r = s.Request(1, 1, 1);
+            s.Accept(r);
+            ProjectileReflectionGrant g = s.Release(r);
+            Require(s.Ends[1].TryBeginExecution(g), "Setup begin failed.");
+            s.Ends[1].Close();
+            Require(s.Ends[1].CompleteExecution(g, 909u) == TxnState.Indeterminate
+                && !s.Ends[1].CanSimulate && s.Ends[1].ExecutionResultHash == 0u,
+                "Completion committed after the endpoint was revoked.");
+        });
+        Check("split-newer-lease-revokes-inflight-completion", delegate {
+            Scenario s = new Scenario();
+            ProjectileReflectionRequest r = s.Request(1, 1, 1);
+            s.Accept(r);
+            ProjectileReflectionGrant g = s.Release(r);
+            Require(s.Ends[1].TryBeginExecution(g), "Setup begin failed.");
+            Require(s.Ends[1].ObserveLease(g.Lease.Next(), s.People[2]), "New lease was rejected.");
+            Require(s.Ends[1].CompleteExecution(g, 909u) == TxnState.Indeterminate
+                && !s.Ends[1].CanSimulate && s.Ends[1].ExecutionResultHash == 0u,
+                "Old completion undid a newer authoritative lease.");
+        });
+    }
+
     private static void UncertainAndRetired()
     {
         Check("native-exception-is-indeterminate-and-not-retried", delegate {
@@ -638,6 +721,7 @@ internal static class ProjectileReflectionHandoffTests
         Admission();
         DeliveryAndResults();
         HandoffAndExecution();
+        SplitExecution();
         UncertainAndRetired();
         Console.WriteLine("REFLECTION_HANDOFF_CHECKS=" + checks + " FAIL=" + failures
             + " UNITY=0 NATIVE_REFLECTION=0 NETWORK=0");

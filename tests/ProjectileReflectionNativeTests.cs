@@ -1,0 +1,505 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 one { get { return new Vector2(1f, 1f); } }
+        public static implicit operator Vector2(Vector3 v) { return new Vector2(v.x, v.y); }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 one { get { return new Vector3(1f, 1f, 1f); } }
+    }
+    public sealed class GameObject { public bool activeInHierarchy = true; }
+    public sealed class Transform { public Vector3 position, eulerAngles; }
+    public static class Time { public static float unscaledTime = 10f; }
+    public static class Mathf { public static int Clamp(int x, int a, int b) { return Math.Max(a, Math.Min(b, x)); } }
+    public static class Object
+    {
+        public static void Destroy(GameObject obj) { obj.activeInHierarchy = false; }
+    }
+}
+public class GameActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
+public sealed class PlayerController : GameActor { }
+public sealed class AIActor : GameActor { }
+public sealed class AIShooter { public Action<Projectile> PostProcessProjectile; }
+public sealed class SpeculativeRigidbody
+{
+    public bool enabled = true;
+    public Vector2 Velocity = new Vector2(10f, 0f);
+}
+public sealed class ProjectileData { public float damage = 1f; }
+[Flags] public enum CoreDamageTypes { None = 0, Poison = 1 }
+public sealed class Sprite
+{
+    public Vector3 scale = Vector3.one;
+    public int spriteId;
+    public bool FlipX, FlipY;
+}
+public sealed class Projectile
+{
+    public readonly GameObject gameObject = new GameObject();
+    public readonly Transform transform = new Transform();
+    public readonly ProjectileData baseData = new ProjectileData();
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public Sprite sprite = new Sprite();
+    public GameActor Owner;
+    public SpeculativeRigidbody Shooter;
+    public CoreDamageTypes damageTypes;
+    public bool enabled = true, collidesWithPlayer = true, collidesWithEnemies, collidesWithProjectiles;
+    public bool IsBlackBullet;
+    public float Speed = 10f, AdditionalScaleMultiplier = 1f;
+    public Vector2 LastVelocity = new Vector2(10f, 0f);
+    private Vector2 direction = new Vector2(1f, 0f);
+    public Action onDirectionRead;
+    public Vector2 Direction
+    {
+        get { Action read = onDirectionRead; onDirectionRead = null; if (read != null) read(); return direction; }
+        set { direction = value; }
+    }
+    public Action<Projectile> OnDestruction, reflected;
+    public int calls, updates, spawned, despawned;
+    public bool receivedRetarget;
+    public float receivedMinimum, receivedScale, receivedDamage, receivedSpread;
+    [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { updates++; }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void OnSpawned() { spawned++; enabled = specRigidbody.enabled = true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void OnDespawned() { despawned++; }
+    public void Die() { if (OnDestruction != null) OnDestruction(this); gameObject.activeInHierarchy = false; }
+}
+public static class PassiveReflectItem
+{
+    // Deliberately assigned post-state, not a copy of the game's reflection implementation.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ReflectBullet(Projectile p, bool retargetReflectedBullet, GameActor newOwner,
+        float minReflectedBulletSpeed, float scaleModifier = 1f, float damageModifier = 1f, float spread = 0f)
+    {
+        p.calls++;
+        p.receivedRetarget = retargetReflectedBullet;
+        p.receivedMinimum = minReflectedBulletSpeed; p.receivedScale = scaleModifier;
+        p.receivedDamage = damageModifier; p.receivedSpread = spread;
+        p.Owner = newOwner; p.Shooter = newOwner.specRigidbody;
+        p.Direction = new Vector2(-1f, 0f); p.Speed = 25f;
+        p.specRigidbody.Velocity = new Vector2(-25f, 0f);
+        p.baseData.damage = 90f; p.damageTypes = CoreDamageTypes.Poison;
+        p.sprite.scale = new Vector3(2f, 2f, 1f); p.sprite.spriteId = 3;
+        p.AdditionalScaleMultiplier = 2f; p.transform.eulerAngles = new Vector3(0f, 0f, 180f);
+        p.collidesWithPlayer = newOwner is AIActor; p.collidesWithEnemies = !p.collidesWithPlayer;
+        if (p.reflected != null) p.reflected(p);
+    }
+}
+public sealed class AIBulletBank
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public GameObject CreateProjectileFromBank(Vector2 a, float b, string c, string d, bool e, bool f, bool g)
+    { return new GameObject(); }
+}
+public sealed class CartTurretController
+{
+    [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { }
+}
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static EtgMultiplayerPlugin Instance;
+        private bool hosting = true, IsClient, sessionStarted = true;
+        private uint sessionEpoch = 1, binding = 7;
+        private int hostFloorCounter = 1;
+        private Guid wireSessionId = new Guid("10000000-0000-0000-0000-000000000001");
+        private Guid incarnation = new Guid("20000000-0000-0000-0000-000000000002");
+        private Guid branch = new Guid("30000000-0000-0000-0000-000000000003");
+        private const uint Magic = 0x4D475445;
+        private const byte MsgProjectileRemove = 0x31;
+        private bool allowCapture = true;
+        private GameActor ownerAtCapture;
+        private readonly List<string> log = new List<string>();
+        private readonly List<byte[]> removedPackets = new List<byte[]>();
+        private readonly List<uint> published = new List<uint>();
+        private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks =
+            new Dictionary<AIShooter, Action<Projectile>>();
+        private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
+        private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>(), localProjectileContacts = new HashSet<uint>();
+        private readonly Dictionary<uint, object> pendingProjectileContacts = new Dictionary<uint, object>();
+        private readonly Dictionary<int, object> enemyBulletTemplates = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> enemyBulletTemplateUse = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> descriptorCatalog = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> ownerResourceKeys = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> trapBulletTemplates = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> trapAuthorityLogLast = new Dictionary<int, object>();
+        private uint descriptorCatalogFingerprint;
+        private object catalogAssembly;
+        private int ownerResourceIndexSize, trapBulletIndexEntries, trapAuthorityLogSuppressed;
+        private int enemyBulletTemplateResources, enemyBulletTemplateLiveRefs, enemyBulletTemplatePendingRefs;
+        private float trapBulletIndexNextScanAt, trapAuthoritySeenAt, projectileSendTimer;
+        private readonly Dictionary<int, object> cartTurretAimLogAt = new Dictionary<int, object>();
+        private static int checks, failures, otherPrefixes, otherPostfixes;
+        public static void OtherReflectionPrefix() { otherPrefixes++; }
+        public static void OtherReflectionPostfix() { otherPostfixes++; }
+        public static bool OtherReflectionVeto() { return false; }
+        public static void OtherReflectionFailingPostfix()
+        { throw new InvalidOperationException("fixture-other-postfix"); }
+        private uint LocalOriginBinding() { return binding; }
+        private Guid EnsureLocalIncarnation() { return incarnation; }
+        private Guid CurrentBranchId() { return branch; }
+        private void LogBoth(string text) { log.Add(text); }
+        private void CaptureEnemyProjectile(Projectile p)
+        {
+            ownerAtCapture = p.Owner;
+            if (allowCapture && p.Owner is AIActor) RegisterHostProjectile(p, 42, 0, 0, 0, 0);
+        }
+        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count)
+        { for (int i = start; i < start + count; i++) published.Add(states[i].id); }
+        private bool BroadcastWorldPacket(byte[] bytes) { removedPackets.Add(bytes); return true; }
+        private void ForgetLocalPlayerShot(Projectile p) { }
+        private void ForgetReusedPlayerMeshes(Projectile p) { }
+        private void QueueProjectileContact(uint id) { }
+        private void RetireMineFlayerTrail(uint id) { }
+        private void RemoveMineFlayerTrailCapture(uint id) { }
+        private void ClearMineFlayerTrailCaptures() { }
+        private void ClearMineFlayerTrailStreams() { }
+        private void ClearMineFlayerTrailSender() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCatalogSendCursors() { }
+        public static void CartTurretUpdatePostfix() { }
+        public static void EnemyBankProjectileCreated() { }
+        private static EtgMultiplayerPlugin Plugin()
+        {
+            Time.unscaledTime = 10f;
+            Instance = new EtgMultiplayerPlugin();
+            return Instance;
+        }
+        private static Projectile Shot()
+        {
+            AIActor enemy = new AIActor();
+            return new Projectile { Owner = enemy, Shooter = enemy.specRigidbody };
+        }
+        private static void Reflect(Projectile p, GameActor owner)
+        { PassiveReflectItem.ReflectBullet(p, true, owner, 10f, 1.5f, 2f, 3f); }
+        private static void Require(bool value, string message)
+        { if (!value) throw new InvalidOperationException(message); }
+        private static void Case(string name, Action body)
+        {
+            checks++;
+            try { body(); Console.WriteLine("PASS " + name); }
+            catch (Exception e) { failures++; Console.WriteLine("FAIL " + name + ": " + e.Message); }
+        }
+        private static HostProjectileReflection Applied(EtgMultiplayerPlugin plugin, Projectile p)
+        {
+            HostProjectileReflection entry;
+            Require(plugin.hostProjectileReflections.TryGetValue(p, out entry), "No host native-call binding.");
+            Require(entry.authority.Phase == ProjectileReflectionPhase.Stable
+                && entry.endpoint.ExecutionState == TxnState.Executed && entry.endpoint.CanSimulate,
+                "Native call did not commit a simulatable result.");
+            return entry;
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static int RunNativeHookTests()
+        {
+            Harmony harmony = new Harmony("etgm.tests.projectile-reflection-native");
+            Plugin().InstallProjectileHooks(harmony);
+            try
+            {
+                Case("hook-is-installed-by-projectile-installer", delegate {
+                    Patches patches = Harmony.GetPatchInfo(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"));
+                    Require(patches != null && patches.Owners.Contains(harmony.Id), "Native reflection prefix missing.");
+                });
+                Case("standalone-native-call-unchanged", delegate {
+                    Instance = null; Projectile p = Shot(); Reflect(p, new PlayerController());
+                    Require(p.calls == 1, "Standalone body did not run once.");
+                });
+                Case("client-path-remains-explicitly-unintegrated", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); plugin.IsClient = true;
+                    Projectile p = Shot(); Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && plugin.hostProjectileReflections.Count == 0, "Client behavior was silently replaced.");
+                });
+                Case("inactive-session-does-not-create-authority", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); plugin.sessionStarted = false;
+                    Projectile p = Shot(); Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && plugin.hostProjectileReflections.Count == 0, "Inactive session acquired a lease.");
+                });
+                Case("unregistered-resource-keeps-native-path", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); plugin.allowCapture = false;
+                    Projectile p = Shot(); Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && plugin.hostProjectileReflections.Count == 0, "Unknown world object was suppressed.");
+                });
+                Case("world-registration-precedes-owner-change", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); GameActor old = p.Owner;
+                    Reflect(p, new PlayerController());
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    Require(ReferenceEquals(plugin.ownerAtCapture, old) && entry.stopped.owner == old
+                        && plugin.published.Count == 1 && p.calls == 1, "Capture followed native ownership mutation.");
+                });
+                Case("all-native-arguments-preserved", delegate {
+                    Plugin(); Projectile p = Shot(); PlayerController owner = new PlayerController();
+                    Reflect(p, owner);
+                    Require(p.Owner == owner && p.Shooter == owner.specRigidbody && p.receivedRetarget
+                        && p.receivedMinimum == 10f && p.receivedScale == 1.5f
+                        && p.receivedDamage == 2f && p.receivedSpread == 3f, "Native arguments changed.");
+                });
+                Case("stopped-state-captured-with-simulation-disabled", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); bool stopped = false;
+                    plugin.RegisterHostProjectile(p, 42, 0, 0, 0, 0);
+                    p.onDirectionRead = delegate {
+                        HostProjectileReflection entry = plugin.hostProjectileReflections[p];
+                        stopped = !p.enabled && !p.specRigidbody.enabled && !entry.endpoint.CanSimulate
+                            && !NetworkProjectileUpdate(p);
+                    };
+                    Reflect(p, new PlayerController());
+                    Require(stopped && p.enabled && p.specRigidbody.enabled && p.calls == 1,
+                        "Stop/capture/grant did not bracket the native body.");
+                });
+                Case("native-result-includes-reflected-callback", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                    p.reflected = delegate(Projectile shot) { shot.baseData.damage += 7f; shot.Speed += 2f; };
+                    Reflect(p, new PlayerController());
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    Require(entry.applied.damage == 97f && entry.applied.speed == 27f
+                        && entry.applied.spriteId == 3 && entry.applied.enemyCollision
+                        && !entry.applied.playerCollision && entry.stopped.damage == 1f,
+                        "Result was sampled before the native callback.");
+                });
+                Case("caller-postprocessing-stays-synchronous", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); int ammo = 0;
+                    Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && plugin.nativeReflectionApplied == 1, "Caller resumed before reflection.");
+                    ammo++; p.transform.position.x += p.Direction.x * 0.5f; p.baseData.damage += 3f;
+                    Require(ammo == 1 && p.transform.position.x == -0.5f && p.baseData.damage == 93f
+                        && Applied(plugin, p).applied.damage == 90f, "Caller effects were duplicated or reordered.");
+                });
+                Case("other-harmony-hooks-run-once-per-native-call", delegate {
+                    Harmony other = new Harmony("etgm.tests.projectile-reflection-observer");
+                    otherPrefixes = otherPostfixes = 0;
+                    try
+                    {
+                        other.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                            prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("OtherReflectionPrefix")),
+                            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("OtherReflectionPostfix")));
+                        EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                        Reflect(p, new PlayerController());
+                        Require(p.calls == 1 && otherPrefixes == 1 && otherPostfixes == 1
+                            && plugin.nativeReflectionApplied == 1,
+                            "The native bridge repeated another Harmony prefix or postfix.");
+                    }
+                    finally { other.UnpatchSelf(); }
+                });
+                Case("other-prefix-cancellation-is-preserved", delegate {
+                    Harmony other = new Harmony("etgm.tests.projectile-reflection-veto");
+                    try
+                    {
+                        other.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                            prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("OtherReflectionVeto"))
+                                { priority = Priority.First });
+                        EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                        Reflect(p, new PlayerController());
+                        Require(p.calls == 0 && plugin.hostProjectileReflections.Count == 0,
+                            "A cancelled original call acquired native authority.");
+                    }
+                    finally { other.UnpatchSelf(); }
+                });
+                Case("other-postfix-failure-is-not-committed-or-suppressed", delegate {
+                    Harmony other = new Harmony("etgm.tests.projectile-reflection-postfix-failure");
+                    try
+                    {
+                        other.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("OtherReflectionFailingPostfix")));
+                        EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); bool propagated = false;
+                        try { Reflect(p, new PlayerController()); }
+                        catch (InvalidOperationException e) { propagated = e.Message == "fixture-other-postfix"; }
+                        Require(propagated && p.calls == 1 && plugin.nativeReflectionApplied == 0
+                            && plugin.hostProjectileReflections[p].endpoint.ExecutionState == TxnState.Indeterminate
+                            && !p.enabled && !p.specRigidbody.enabled, "Another postfix failure was committed or suppressed.");
+                    }
+                    finally { other.UnpatchSelf(); }
+                });
+                Case("ai-return-keeps-the-actual-native-owner", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                    Reflect(p, new PlayerController()); AIActor enemy = new AIActor(); Reflect(p, enemy);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    Require(p.calls == 2 && entry.applied.owner == enemy && entry.applied.shooter == enemy.specRigidbody
+                        && entry.applied.playerCollision && !entry.applied.enemyCollision
+                        && entry.authority.CurrentLease.Version == 3, "AI return was replaced by the host player.");
+                });
+                Case("multiple-reflections-keep-world-resource-identity", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                    Reflect(p, new PlayerController()); uint id = plugin.hostProjectileIds[p];
+                    for (int i = 0; i < 12; i++) Reflect(p, new PlayerController());
+                    Require(p.calls == 13 && Applied(plugin, p).authority.CurrentLease.Version == 14
+                        && plugin.hostProjectileIds[p] == id && plugin.hostProjectiles[id].owner == 42
+                        && plugin.hostProjectiles.Count == 1, "Native owner overwrote the resource identity.");
+                });
+                Case("same-projectile-native-reentry-is-not-reexecuted", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                    p.reflected = delegate(Projectile shot) {
+                        if (shot.calls == 1) Reflect(shot, new AIActor());
+                    };
+                    Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && plugin.nativeReflectionReentryRejected == 1
+                        && p.Owner is PlayerController && plugin.nativeReflectionApplied == 1, "Reentry ran a second native body.");
+                });
+                Case("different-projectile-native-reentry-remains-independent", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(), other = Shot();
+                    p.reflected = delegate(Projectile shot) { Reflect(other, new PlayerController()); };
+                    Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && other.calls == 1 && plugin.nativeReflectionApplied == 2
+                        && Applied(plugin, p).id != Applied(plugin, other).id, "Nested independent reflection lost its permit.");
+                });
+                Case("native-partial-failure-is-not-retried", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                    p.reflected = delegate(Projectile shot) { throw new InvalidOperationException("fixture-native-partial"); };
+                    bool propagated = false;
+                    try { Reflect(p, new PlayerController()); }
+                    catch (InvalidOperationException e) { propagated = e.Message == "fixture-native-partial"; }
+                    Reflect(p, new PlayerController()); p.Update();
+                    HostProjectileReflection entry = plugin.hostProjectileReflections[p];
+                    Require(propagated && p.calls == 1 && entry.endpoint.ExecutionState == TxnState.Indeterminate
+                        && plugin.nativeReflectionApplied == 0 && !p.enabled && !p.specRigidbody.enabled
+                        && p.updates == 0 && plugin.nativeReflectionIndeterminate == 1, "Partial native work was retried or allowed to simulate.");
+                });
+                Case("invalid-prestate-does-not-enter-native-body", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); p.Speed = float.NaN;
+                    Reflect(p, new PlayerController());
+                    Require(p.calls == 0 && plugin.nativeReflectionApplied == 0 && !NetworkProjectileUpdate(p),
+                        "Invalid stopped state acquired native execution.");
+                });
+                Case("native-callback-destruction-does-not-resurrect", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                    p.reflected = delegate(Projectile shot) { shot.Die(); };
+                    Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && !p.gameObject.activeInHierarchy && plugin.hostProjectileReflections.Count == 0
+                        && plugin.hostProjectiles.Count == 0 && plugin.removedPackets.Count == 1
+                        && plugin.nativeReflectionApplied == 0, "Native terminal resurrected or falsely committed.");
+                });
+                Case("spawned-hook-retires-old-binding", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); Reflect(p, new PlayerController());
+                    HostProjectileReflection old = Applied(plugin, p); p.OnSpawned();
+                    Require(!old.endpoint.CanSimulate && old.authority.Phase == ProjectileReflectionPhase.Retired
+                        && plugin.hostProjectileReflections.Count == 0 && plugin.hostProjectiles.Count == 0,
+                        "Pool spawn kept the old binding.");
+                    p.Owner = new AIActor(); Reflect(p, new PlayerController());
+                    Require(Applied(plugin, p).id != old.id && p.calls == 2, "Pool reuse kept the old world id.");
+                });
+                Case("despawned-hook-retires-old-binding", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); Reflect(p, new PlayerController()); p.OnDespawned();
+                    Require(plugin.hostProjectileReflections.Count == 0 && plugin.hostProjectiles.Count == 0
+                        && p.despawned == 1, "Pool despawn missed retirement.");
+                });
+                Case("world-removal-retires-native-authority", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); Reflect(p, new PlayerController());
+                    HostProjectileReflection old = Applied(plugin, p); plugin.RemoveHostProjectile(old.id);
+                    Require(!old.endpoint.CanSimulate && plugin.hostProjectileReflections.Count == 0
+                        && plugin.removedPackets.Count == 1, "World terminal left native authority alive.");
+                });
+                Case("world-clear-retires-native-authority", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); Reflect(p, new PlayerController());
+                    HostProjectileReflection old = Applied(plugin, p); plugin.ClearProjectileState();
+                    Require(!old.endpoint.CanSimulate && plugin.hostProjectileReflections.Count == 0
+                        && plugin.hostProjectiles.Count == 0, "World clear left a native-call lease.");
+                });
+                foreach (string changed in new string[] { "epoch", "floor", "binding", "session", "role", "branch", "incarnation" })
+                {
+                    string field = changed;
+                    Case("scope-change-during-native-" + field, delegate {
+                        EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                        p.reflected = delegate(Projectile shot) {
+                            if (field == "epoch") plugin.sessionEpoch++;
+                            if (field == "floor") plugin.hostFloorCounter++;
+                            if (field == "binding") plugin.binding++;
+                            if (field == "session") plugin.wireSessionId = Guid.NewGuid();
+                            if (field == "role") plugin.IsClient = true;
+                            if (field == "branch") plugin.branch = Guid.NewGuid();
+                            if (field == "incarnation") plugin.incarnation = Guid.NewGuid();
+                        };
+                        Reflect(p, new PlayerController());
+                        Require(p.calls == 1 && plugin.nativeReflectionApplied == 0
+                            && !plugin.hostProjectileReflections[p].endpoint.CanSimulate
+                            && !NetworkProjectileUpdate(p) && !p.specRigidbody.enabled && !p.enabled,
+                            "Stale native callback committed or kept its rigidbody simulating.");
+                    });
+                }
+                Case("clear-during-stop-prevents-native-application", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot();
+                    plugin.RegisterHostProjectile(p, 42, 0, 0, 0, 0);
+                    p.onDirectionRead = plugin.ClearProjectileState;
+                    Reflect(p, new PlayerController());
+                    Require(p.calls == 0 && plugin.hostProjectileReflections.Count == 0
+                        && plugin.nativeReflectionApplied == 0, "Revoked stopped snapshot reached native code.");
+                });
+                Case("reuse-inside-native-does-not-quarantine-new-birth", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); uint newId = 0;
+                    p.reflected = delegate(Projectile shot) {
+                        shot.OnSpawned(); shot.Owner = new AIActor();
+                        plugin.RegisterHostProjectile(shot, 51, 0, 0, 0, 0);
+                        newId = plugin.hostProjectileIds[shot];
+                    };
+                    Reflect(p, new PlayerController());
+                    Require(p.calls == 1 && p.enabled && p.specRigidbody.enabled && newId > 1
+                        && plugin.hostProjectiles[newId].owner == 51 && plugin.hostProjectileReflections.Count == 0,
+                        "Old completion disabled the pooled birth.");
+                });
+                Case("normal-world-update-still-runs", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); p.Update();
+                    Reflect(p, new PlayerController()); p.Update();
+                    Require(p.updates == 2 && Applied(plugin, p).endpoint.CanSimulate, "Committed host simulation stayed blocked.");
+                });
+            }
+            finally
+            {
+                try
+                {
+                    // The finalizer depends on the prefix's __state local.
+                    harmony.Unpatch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                        HarmonyPatchType.Finalizer, harmony.Id);
+                    harmony.UnpatchSelf();
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine("UNPATCH_ERROR_TYPE=" + e.GetType().FullName);
+                    Console.WriteLine("UNPATCH_ERROR_MESSAGE=" + e.Message);
+                    if (e.InnerException != null)
+                    {
+                        Console.WriteLine("UNPATCH_INNER_TYPE=" + e.InnerException.GetType().FullName);
+                        Console.WriteLine("UNPATCH_INNER_MESSAGE=" + e.InnerException.Message);
+                    }
+                    throw;
+                }
+                Instance = null;
+            }
+            Case("fixture-removes-all-owned-patches", delegate {
+                foreach (MethodBase method in Harmony.GetAllPatchedMethods())
+                {
+                    Patches patches = Harmony.GetPatchInfo(method);
+                    Require(patches == null || !patches.Owners.Contains(harmony.Id),
+                        "A fixture-owned patch remained installed after cleanup.");
+                }
+            });
+            Console.WriteLine("REFLECTION_NATIVE_CHECKS=" + checks + " FAIL=" + failures
+                + " HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0");
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}
+
+public static class ReflectionNativeTestEntry
+{
+    public static int Main(string[] args)
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs e) {
+            string path = Path.Combine(args[0], new AssemblyName(e.Name).Name + ".dll");
+            return File.Exists(path) ? Assembly.LoadFrom(path) : null;
+        };
+        return EtgMultiplayer.EtgMultiplayerPlugin.RunNativeHookTests();
+    }
+}

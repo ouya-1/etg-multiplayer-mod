@@ -538,14 +538,23 @@ namespace EtgMultiplayer
         public byte Execute(ProjectileReflectionGrant grant, Func<uint> applyNative)
         {
             if (grant != null && execution != null && execution.SameGrant(grant)) return executionState;
-            if (closed || inNativeCall || inReleaseCall || grant == null || applyNative == null || expected == null
+            if (applyNative == null || !TryBeginExecution(grant)) return TxnState.Unknown;
+            uint result = 0u;
+            try { result = applyNative(); }
+            catch { }
+            return CompleteExecution(grant, result);
+        }
+
+        public bool TryBeginExecution(ProjectileReflectionGrant grant)
+        {
+            if (closed || inNativeCall || inReleaseCall || grant == null || expected == null
                 || !expected.SameDelivery(grant.Request) || !grant.Request.Requester.Equals(local)
                 || !lease.SameProjectile(grant.Lease) || grant.Lease.Version <= releasedThrough
                 || grant.Lease.Version < lease.Version
                 || (grant.Lease.Version == lease.Version && !holder.Equals(local))
                 || (grant.PreviousHolder.Equals(local) && (releasedFor == null
                     || !releasedFor.SameDelivery(grant.Request) || releasedHash != grant.ReleasedStateHash)))
-                return TxnState.Unknown;
+                return false;
             execution = grant;
             executionState = TxnState.Executing;
             executionResultHash = 0u;
@@ -554,28 +563,26 @@ namespace EtgMultiplayer
             holder = local;
             ownsSimulation = true;
             inNativeCall = true;
-            try
-            {
-                uint result = applyNative();
-                if (result == 0u || closed || !ownsSimulation || !lease.Equals(grant.Lease))
-                {
-                    ownsSimulation = false;
-                    executionState = TxnState.Indeterminate;
-                    closed = true;
-                }
-                else
-                {
-                    executionResultHash = result;
-                    executionState = TxnState.Executed;
-                }
-            }
-            catch
+            return true;
+        }
+
+        public byte CompleteExecution(ProjectileReflectionGrant grant, uint resultHash)
+        {
+            if (grant == null || execution == null || !execution.SameGrant(grant)) return TxnState.Unknown;
+            if (!inNativeCall) return executionState;
+            if (resultHash == 0u || closed || !ownsSimulation || !lease.Equals(grant.Lease)
+                || executionState != TxnState.Executing)
             {
                 ownsSimulation = false;
                 executionState = TxnState.Indeterminate;
                 closed = true;
             }
-            finally { inNativeCall = false; }
+            else
+            {
+                executionResultHash = resultHash;
+                executionState = TxnState.Executed;
+            }
+            inNativeCall = false;
             return executionState;
         }
 

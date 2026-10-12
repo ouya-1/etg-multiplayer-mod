@@ -105,6 +105,8 @@ namespace EtgMultiplayer
         private static int checks, failed;
 
         private void LogTrapAuthority() { }
+        // This legacy sample fixture does not construct a host native-call lease.
+        private bool HostReflectionAllowsUpdate(Projectile p) { return true; }
         private bool CanCreateEnemyDummies() { return true; }
         private Projectile ResolveProjectilePrefab(NetworkProjectile state, object owner)
         { throw new InvalidOperationException("Template resolution is outside this fixture."); }
