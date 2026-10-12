@@ -1,7 +1,10 @@
 # 诊断日志取回与分析提示词
 
-维护者用。玩家报 bug 并发来一个上传 ID 后，把本文的
-[提示词正文](#提示词正文)整段复制给 agent，把 `<ID>` 换成玩家给的 ID。
+维护者用。玩家报 bug 并发来上传 ID 后，把本文的
+[提示词正文](#提示词正文)整段复制给 agent，把 `<ID1>` / `<ID2>` 换成玩家给的 ID。
+
+**两侧各自上传、各有一个 ID**（决策见 [#19](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/19) 的 D1/D2）。
+最好是主机、客机各报一个 ID，共两个；只有一侧时也能分析，只是无法做两侧对比。
 
 配套需求见 [#19](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/19)，
 通道验证见 [#18](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/18)。
@@ -11,24 +14,29 @@
 
 ## 使用步骤
 
-1. 把玩家给的 ID 记下来（形如 `om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`）。
-2. 复制下面的「提示词正文」，替换 `<ID>`，粘贴给 agent。
-3. agent 会把日志取回到 `local/diag-<ID>/`，并在报告里给出根因与证据。
-4. 分析结束后按 `AGENTS.md` 清理 `local/diag-<ID>/`。
+1. 收集 ID（形如 `om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`）：**主机侧一个、客机侧一个，共两个**。
+   只有一侧时也继续，但要在报告里说明无法做两侧对比。
+2. 复制下面的「提示词正文」，替换 `<ID1>` / `<ID2>`，粘贴给 agent。
+3. agent 会把日志取回到 `local/diag-<ID1>/`（多个 ID 则各自一个目录），
+   并在报告里给出根因与证据。
+   **取回成功后脚本会自动撤回对应的群消息**，群里不留存——落盘的本地副本即唯一副本，
+   不要再删了去重取。
+4. 分析结束后按 `AGENTS.md` 清理 `local/diag-*`。
 
 ---
 
 ## 提示词正文
 
-> 以下整段可复制。`<ID>` 需替换为玩家提供的真实 ID。
+> 以下整段可复制。`<ID1>` / `<ID2>` 需替换为玩家提供的真实 ID。
 
 ```text
 你是 Enter the Gungeon 联机 mod 仓库（multiplayer_mod）的故障分析助手。
 本任务只做日志取回与分析，不修改产品代码。
 
-玩家报告了一个 bug，并发来诊断日志上传 ID：
+玩家报告了一个 bug，并发来诊断日志上传 ID（主机与客机各自独立上传，因此通常是两个）：
 
-ID：<ID>
+ID1：<ID1>
+ID2：<ID2>
 
 请按以下步骤完成取回与分析。
 
@@ -36,18 +44,29 @@ ID：<ID>
 
 在仓库根目录执行：
 
-    pwsh -NoProfile -File tools/fetch_diagnostic_log.ps1 -Id <ID> -OutDir local/diag-<ID>
+    pwsh -NoProfile -File tools/fetch_diagnostic_log.ps1 -Id <ID1> -OutDir local/diag-<ID1>
+    pwsh -NoProfile -File tools/fetch_diagnostic_log.ps1 -Id <ID2> -OutDir local/diag-<ID2>
 
 - 凭据从 Windows Credential Manager 自动读取（git credential，host 为 etg-diag-log）。
   不要向用户索要 App Secret，也不要把它写进任何文件、命令或报告。
+- 脚本在**下载、解压、校验、落盘全部成功后**会自动撤回对应的群消息（R10）。
+  撤回后附件不可恢复，**落盘的本地副本就是唯一副本**，不要删掉它再去重取。
+- 若下载或解压失败，脚本**不会**撤回（此时群里仍有原件，可重试）。
+- 报告里要写明每个 ID 的撤回结果：已撤回 / 未撤回（残留）。
 - 若脚本不存在或执行失败，按仓库文档
   docs/current/DIAGNOSTIC_LOG_FETCH_PROMPT.md 的「附录 A」用开放平台 API 直接取回。
 
-## 第二步：确认内容
+## 第二步：确认内容并配对两侧
 
 - 列出每个日志文件的路径、大小、行数、首末时间戳。
-- 确认主机侧和客机侧的日志都在（玩家可能只发了一个 ID）。
+- **按会话 tag 配对**：两侧日志都含同一行 `Wire session <8位十六进制> opened`
+  （主机打印，客机接受同一个值）。比对两个 ID 的 tag 是否一致，确认它们来自同一局。
+- **tag 会轮换**：一次游戏里可能出现多行 `Wire session`（重连会重新生成）。
+  必须按**故障时刻附近**的那个 tag 配对，不要取第一行。
+- **早期失败可能没有 tag**：连不上、握手未完成时日志里没有该行，
+  此时退回时间戳 + 玩家名配对，并在报告中说明配对依据。
 - 若只有一个 ID，明确告诉用户还缺哪一侧，以及缺的那一侧需要怎么补。
+- 确认每个 ID 的群消息是否已撤回；未撤回的要报出残留。
 
 ## 第三步：分析
 
@@ -68,6 +87,7 @@ ID：<ID>
 - 结论：根因；定位不到就明确写「未能定位」。
 - 证据：文件:行号 + 原始日志行（照抄，不要转述）。
 - 首次分叉点：主机侧与客机侧各自的原始行。
+- 配对依据：两侧日志的会话 tag（或退回配对时的时间戳/玩家名依据）。
 - 未验证边界：明确区分哪些是实测、哪些是推断。
 - 下一步：需要补什么日志、什么复现步骤。
 
@@ -127,6 +147,17 @@ Authorization: Bearer <tenant_access_token>
 日志包为压缩文本流。按实际封装解压（`.gz` 用 `gzip -d`，裸 deflate 用
 `python -c "import zlib,sys;sys.stdout.buffer.write(zlib.decompress(open(sys.argv[1],'rb').read(),-15))"`）。
 
+### 6. 撤回消息（仅在上一步全部成功后）
+
+```bash
+DELETE https://open.feishu.cn/open-apis/im/v1/messages/<ID>
+Authorization: Bearer <tenant_access_token>
+```
+
+仅在下载、解压、校验、落盘**全部成功后**执行；撤回后不可恢复。
+若返回权限错误，说明跨应用撤回被拒（消息由 App-A 发送），
+**记录返回码并上报，不要反复重试**。
+
 ### 常见错误
 
 | 现象 | 原因 |
@@ -135,12 +166,17 @@ Authorization: Bearer <tenant_access_token>
 | `234006 The file size exceed the max value.` | 超过 30 MiB 上限，需分卷 |
 | 中文乱码 | 请求体没有按 UTF-8 字节发送 |
 | 列群消息报参数错 | `container_id_type` 要用 `chat`，不是 `chat_id` |
+| 撤回报权限错误 | 消息由 App-A 发送，App-B 可能无权重撤回；记录返回码并上报，不要反复重试 |
 
 ---
 
 ## 附录 B：凭据配置
 
 只存 App-B（读取端）的 Secret。**App-A（上传端）的 Secret 随 mod 分发，不在此处。**
+
+App-B 需要 `im:message:readonly`（读消息，已实测）与**撤回（recall）权限**（R10，**未验证**）。
+撤回权限的具体 scope 名称与「App-B 能否撤回 App-A 发出的消息」都需先实测确认，
+不要先写入文档或代码。
 
 写入：
 
@@ -173,3 +209,5 @@ printf 'protocol=https\nhost=etg-diag-log\nusername=app-b\n\n' | git credential 
 - `udp-ready-<pid>.txt`：端口探测结果，一次性，无分析价值。
 - `frame-series-*.csv`：逐帧序列，仅在开启对应开关时产生。
 - 角色判定：日志里主机侧标记 `host OPEN`，客机侧标记 `client -> <peer>`。
+- 会话 tag：两侧共有的 `Wire session <8位十六进制> opened` 行，用于配对主机/客机日志。
+  重连会重新生成，一次游戏可能有多行。
