@@ -6,7 +6,7 @@
   "remainingCommon": [
     "Resolve the independent semantic denominator and exact per-item producer, transport, consumer, ownership, cleanup, resource and ten-fault mapping for all visible mechanisms.",
     "Continue recovery terminal effects, native partial-failure and persistence contracts, host continuation, shots, budgets, cross-floor leases and seat reuse beyond bounded controls.",
-    "Fix the known native projectile owner-transfer defect: eight current-product failures out of 87 checks; stale player presentation, backpressure and same-object reacquisition remain open. The proposed source is not in the V47 DLL.",
+    "#5 的 Owner/SetOwnerSafe 退休修复已进入当前源码：101 检查前后失败16/0、9个有效编译变异；仍须真实原生钩子、Shooter语义、池复用、敌弹衔接和网络故障验收。正式V47 DLL未部署此增量。",
     "Continue transaction reservation/debit/delivery, shrines, companions, synergies, orbitals, followers, hovering guns and Phantom Agunim presentation ownership.",
     "Complete native nine-float audio pose, registration and setter semantics, RTPC, play identity, overflow, reconnect, resource-specific lifecycle and actual audibility.",
     "Continue every other player-visible synchronization item not represented by these milestones. Eight groups and V47 are not a completion ceiling.",
@@ -2364,6 +2364,24 @@
     {
       "id": "lease-aware-visual",
       "status": "implemented-representative-regression",
+      "playerShotOwnerTransition": {
+        "state": "offline-regression-complete-native-open",
+        "issue": "http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/5",
+        "summary": "Owner与SetOwnerSafe前缀及采样兜底退休旧玩家展示租约，保留末态背压重试、重新捕获分配新ID；不改原生Owner/Shooter。测试封装协议或预期不符时不再留下PASS。",
+        "checks": 101,
+        "beforeFailures": 16,
+        "afterFailures": 0,
+        "compiledMutations": 9,
+        "nativeUnityExecution": false,
+        "formalDeployment": false,
+        "itemsClosed": 0,
+        "evidence": "docs/current/issue5-owner-transition-20261012.json",
+        "remaining": [
+          "真实原生钩子、Shooter语义、销毁/池复用和敌弹通道衔接。",
+          "换层、恢复、重绑定、真实网络故障和当前默认后端性能。",
+          "全量独立机制分母及逐项终验，不以本次检查数量关闭整组。"
+        ]
+      },
       "implemented": "Coordinator completed stopped Pi work. Pending spawn scopes, reused leases, actor/pool replacement, source id wrap and ambiguous resource catalog fixed;25 new checks failed15 on frozen original and pass after,310 controls plus45 mutants pass. Independently verified DemonWall564/256mutants including full shadow mutation, CannonSmoke610/254, MimicBeam419wire+285runtime/92, MineFlayer721/247, Bashellisk1064/142, Statue combat69/12. These are specific cases, not full-family acceptance.",
       "remaining": [
         "current frozen-version rerun and full fault applicability mapping",

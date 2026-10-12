@@ -1,6 +1,7 @@
 param(
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
+    [int]$ExpectedProtocol = 0,
     [switch]$ExpectFailure
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,8 @@ if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayerShotProductio
     $names += 'EtgMultiplayerPlayerShotProduction.cs'
 }
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
-$inputs += @($PSCommandPath, (Join-Path $PSScriptRoot 'PlayerShotProductionTests.cs'))
+$fixtures = @('PlayerShotProductionTests.cs', 'PlayerShotOwnerTransitionTests.cs')
+$inputs += @($PSCommandPath) + @(foreach ($name in $fixtures) { Join-Path $PSScriptRoot $name })
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
 $inputs += @(foreach ($name in $libraries) { Join-Path $core $name })
@@ -33,8 +35,8 @@ $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Out '
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;harmonyExecution=$false;projection='none; complete product source files'
-    boundary='fixture native objects, resource database, identity registry, transport admission, clock and network DTO'
-    codecRevision=241
+    boundary='Harmony patches CLR fixture methods, not Unity/game methods; fixture native objects, resources, identity, admission, clock and network DTO'
+    codecRevision=$null;expectedProtocol=$ExpectedProtocol
     invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path;windir=$env:WINDIR}
 }
 try {
@@ -42,9 +44,9 @@ try {
     $exe = Join-Path $Out 'player-shot-production.exe'
     $arguments = @('/nologo', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
-    $arguments += @(foreach ($name in $names + @('PlayerShotProductionTests.cs')) { Join-Path $Out $name })
+    $arguments += @(foreach ($name in $names + $fixtures) { Join-Path $Out $name })
     $result.compiler = Identity $csc
-    $result.compiledInputs = @(foreach ($name in $names + @('PlayerShotProductionTests.cs')) {
+    $result.compiledInputs = @(foreach ($name in $names + $fixtures) {
         Identity (Join-Path $Out $name)
     })
     $result.compileCommand = @($csc) + $arguments
@@ -59,22 +61,30 @@ try {
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
     $result.summary = @($output | Where-Object { $_ -match '^PLAYER-SHOT-PRODUCTION ' })
+    $result.harmonyExecution = @($output | Where-Object { $_ -eq 'PASS owner-install-fixture-hooks' }).Count -eq 1
+    if ($result.summary.Count -eq 1 -and $result.summary[0] -match ' protocol=(\d+)$') {
+        $result.codecRevision = [int]$Matches[1]
+    }
     foreach ($input in $manifest) {
         if ((Get-FileHash -LiteralPath $input.source).Hash -cne $input.sha256 -or
             (Get-FileHash -LiteralPath $input.snapshot).Hash -cne $input.sha256) {
             throw "Input changed during execution: $($input.source)"
         }
     }
-    if ($result.checks -eq 0 -or $result.summary.Count -ne 1 -or
+    if ($result.checks -eq 0 -or $result.summary.Count -ne 1 -or $null -eq $result.codecRevision -or
+        ($ExpectedProtocol -gt 0 -and $result.codecRevision -ne $ExpectedProtocol) -or
         $result.testExit -ne [int][bool]$ExpectFailure -or
         ([bool]$ExpectFailure -ne ($result.failures.Count -gt 0))) {
         throw "Unexpected product path outcome: $Out\test.log"
     }
-    $result.status = 'PASS_OFFLINE_PRODUCT_PATHS_NOT_NATIVE'
+    $result.status = if ($result.testExit -eq 0 -and $result.failures.Count -eq 0) {
+        'PASS_OFFLINE_PRODUCT_PATHS_NOT_NATIVE'
+    } else { 'FAIL_ACTUAL_PRODUCT_PATH' }
     Write-Output ("PLAYER_SHOT_PRODUCTION checks={0} failures={1} expectedFailure={2} out={3}" -f
         $result.checks, $result.failures.Count, [bool]$ExpectFailure, $Out)
 }
 catch {
+    $result.status = 'FAIL_EXECUTION_OR_VALIDATION'
     $result.failure = $_.Exception.ToString()
     throw
 }

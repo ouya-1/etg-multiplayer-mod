@@ -416,6 +416,20 @@ namespace EtgMultiplayer
             }
         }
 
+        private void RetireLocalPlayerShotWithoutReplay(PlayerShotProductionEntry entry, float now)
+        {
+            if (entry == null || entry.local == null) return;
+            EndPlayerShotProduction(entry.local);
+            if (!entry.ended || !PlayerShotProductionEntryCurrent(entry)) return;
+            entry.replayUntil = now;
+            entry.local.replayUntil = now;
+            pendingPlayerShotEnds[entry.id] = now;
+            Projectile projectile = entry.local.frame.projectile;
+            PlayerShot captured;
+            if (!ReferenceEquals(projectile, null) && localPlayerShots.TryGetValue(projectile, out captured)
+                && ReferenceEquals(captured, entry.local)) localPlayerShots.Remove(projectile);
+        }
+
         private bool UpdatePlayerShotProductionEntry(PlayerShotProductionEntry entry)
         {
             if (!PlayerShotProductionEntryCurrent(entry))
@@ -424,6 +438,11 @@ namespace EtgMultiplayer
             if (entry.local != null && !entry.ended)
             {
                 Projectile projectile = entry.local.frame.projectile;
+                if (projectile != null && projectile.Owner != entry.context.player)
+                {
+                    RetireLocalPlayerShotWithoutReplay(entry, now);
+                    return true;
+                }
                 if (projectile == null || !projectile.gameObject.activeInHierarchy || PlayerShotSprite(projectile) == null)
                     ForgetLocalPlayerShot(projectile);
                 else
@@ -443,13 +462,7 @@ namespace EtgMultiplayer
                     if (!valid)
                     {
                         playerShotProductionInvalidFrames++;
-                        EndPlayerShotProduction(entry.local);
-                        entry.replayUntil = now;
-                        entry.local.replayUntil = now;
-                        pendingPlayerShotEnds[entry.id] = now;
-                        PlayerShot local;
-                        if (localPlayerShots.TryGetValue(projectile, out local) && ReferenceEquals(local, entry.local))
-                            localPlayerShots.Remove(projectile);
+                        RetireLocalPlayerShotWithoutReplay(entry, now);
                         return true;
                     }
                     entry.observedAt = now;

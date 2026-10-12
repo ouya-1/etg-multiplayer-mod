@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 // The complete shot producer/receiver, lease, policy and envelope codec compile
@@ -109,7 +110,17 @@ public class BeamController { }
 public class SpeculativeRigidbody { public Vector2 Velocity; }
 public class Projectile : Component
 {
-    public object Owner;
+    private GameActor owner;
+    public GameActor Owner
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get { return owner; }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        set { owner = value; }
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void SetOwnerSafe(GameActor value, string ownerName) { owner = value; }
+    public void SetOwnerWithoutNotification(GameActor value) { owner = value; }
     public Gun PossibleSourceGun;
     public bool SkipDistanceElapsedCheck, beam;
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
@@ -117,7 +128,16 @@ public class Projectile : Component
     public override T GetComponent<T>() { return beam && typeof(T) == typeof(BeamController) ? new BeamController() as T : null; }
     public override T GetComponentInChildren<T>(bool inactive) { return sprite as T; }
 }
-public class PlayerController : Component { public Gun CurrentGun; }
+public class GameActor : Component { }
+public class AIActor : GameActor { }
+public class PlayerController : GameActor
+{
+    public Gun CurrentGun;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void DoPostProcessProjectile(Projectile p) { }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void CustomPostProcessProjectile(Projectile p) { }
+}
 public class PickupObject : Component { public int PickupObjectId; }
 public class Gun : PickupObject
 {
@@ -201,7 +221,7 @@ namespace EtgMultiplayer
         private sealed class Transmission { public PeerHandle target; public byte[] data; public SendResult result; }
         private const int MaxPeers = 3, WorldEnvelopeSize = 36;
         private const uint Magic = 0x4D475445;
-        private const byte ProtocolRevision = 241;
+        private const byte ProtocolRevision = WireProtocol.Revision;
         private const float ProjectileSnapshotInterval = 0.05f;
         private static EtgMultiplayerPlugin Instance;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
@@ -769,7 +789,9 @@ namespace EtgMultiplayer
                 Require(called && p.localPlayerShots.Count == 1 && Ids(p.sent, MsgPlayerShots).Count == 1,
                     "Retired callback cleanup erased replacement work.");
             });
-            Console.WriteLine("PLAYER-SHOT-PRODUCTION checks=" + checks + " failures=" + failures + " native=fixture harmony=0 unity=0");
+            RunOwnerTransitionTests();
+            Console.WriteLine("PLAYER-SHOT-PRODUCTION checks=" + checks + " failures=" + failures
+                + " native=fixture harmony=1 unity=0 protocol=" + ProtocolRevision);
             return failures == 0 ? 0 : 1;
         }
     }

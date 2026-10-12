@@ -134,7 +134,29 @@ namespace EtgMultiplayer
             foreach (string name in new string[] { "DoPostProcessProjectile", "CustomPostProcessProjectile" })
                 harmony.Patch(AccessTools.Method(typeof(PlayerController), name),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShotCreated")));
+            HarmonyMethod ownerChanging = new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShotOwnerChanging"));
+            harmony.Patch(AccessTools.PropertySetter(typeof(Projectile), "Owner"), prefix: ownerChanging);
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "SetOwnerSafe",
+                new Type[] { typeof(GameActor), typeof(string) }), prefix: ownerChanging);
             LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
+        }
+
+        public static void PlayerShotOwnerChanging(Projectile __instance, GameActor __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            try
+            {
+                PlayerShot shot;
+                PlayerShotProductionEntry entry;
+                if (!plugin.localPlayerShots.TryGetValue(__instance, out shot) || shot == null || shot.ownerLease == null
+                    || !plugin.playerShotProduction.TryGetValue(PlayerShotKey(shot.ownerLease.slot, shot.frame.id), out entry)
+                    || entry == null || !ReferenceEquals(entry.local, shot) || entry.context == null
+                    || __0 == entry.context.player) return;
+                // Retire before native callbacks can transfer the same object back between samples.
+                plugin.RetireLocalPlayerShotWithoutReplay(entry, Time.unscaledTime);
+            }
+            catch (Exception error) { plugin.ShotDropLog("owner-change", error.Message); }
         }
 
         // 用户 2026-09-23 现场要求：**四人联机里角色弹幕要能"超距"**（不能出屏幕就消失）。
