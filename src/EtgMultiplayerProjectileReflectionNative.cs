@@ -21,6 +21,8 @@ namespace EtgMultiplayer
             public CoreDamageTypes damageTypes;
             public int spriteId;
             public bool playerCollision, enemyCollision, projectileCollision, black;
+            public bool agunimCaptured;
+            public ProjectileReflectionAgunimState agunim;
             public uint hash;
             public byte[] encoded;
         }
@@ -190,6 +192,7 @@ namespace EtgMultiplayer
                 playerCollision = p.collidesWithPlayer, enemyCollision = p.collidesWithEnemies,
                 projectileCollision = p.collidesWithProjectiles, black = p.IsBlackBullet
             };
+            frame.agunimCaptured = ProjectileReflectionAgunimNative.TryCapture(p, out frame.agunim);
             uint hash = ReflectionHash(2166136261u, ReflectionReferenceHash(frame.owner));
             hash = ReflectionHash(hash, ReflectionReferenceHash(frame.shooter));
             foreach (float value in new float[] { frame.position.x, frame.position.y, frame.position.z,
@@ -201,12 +204,18 @@ namespace EtgMultiplayer
             hash = ReflectionHash(hash, frame.spriteId);
             hash = ReflectionHash(hash, (frame.playerCollision ? 1 : 0) | (frame.enemyCollision ? 2 : 0)
                 | (frame.projectileCollision ? 4 : 0) | (frame.black ? 8 : 0));
+            if (frame.agunim != null)
+            {
+                hash = ReflectionHash(hash, frame.agunim.PlayerReflects);
+                hash = ReflectionFloatHash(hash, frame.agunim.AnimationTimeScale);
+                hash = ReflectionHash(hash, unchecked((int)frame.agunim.ConfigurationHash));
+            }
             frame.hash = hash == 0u ? 1u : hash;
             ProjectileReflectionActor owner, shooter;
-            if (TryDescribeReflectionActor(frame.owner, out owner)
+            if (frame.agunimCaptured && TryDescribeReflectionActor(frame.owner, out owner)
                 && TryDescribeReflectionShooter(frame.shooter, frame.owner, out shooter))
             {
-                frame.encoded = ProjectileReflectionObservationCodec.EncodeObservation(entry.authority.CurrentLease,
+                frame.encoded = ProjectileReflectionStateCodec.Encode(entry.authority.CurrentLease,
                     new ProjectileReflectionObservation {
                         Owner = owner, Shooter = shooter, X = frame.position.x, Y = frame.position.y,
                         Z = frame.position.z, DirectionX = frame.direction.x, DirectionY = frame.direction.y,
@@ -218,7 +227,7 @@ namespace EtgMultiplayer
                         SpriteId = frame.spriteId, PlayerCollision = frame.playerCollision,
                         EnemyCollision = frame.enemyCollision, ProjectileCollision = frame.projectileCollision,
                         Black = frame.black
-                    });
+                    }, frame.agunim);
                 if (frame.encoded != null) frame.hash = ProjectileReflectionObservationCodec.Hash(frame.encoded);
             }
             return HostReflectionCurrent(entry) ? frame : null;

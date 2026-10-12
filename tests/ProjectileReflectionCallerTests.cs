@@ -64,7 +64,7 @@ public sealed class KnifeShieldEffect
     { ReflectionCallerFixture.Invoke(); }
     public void TestCollision() { OnPreCollision(null, null, null, null); }
 }
-public sealed class AgunimReflectProjectile
+public partial class AgunimReflectProjectile
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void OnPreRigidbodyCollision(SpeculativeRigidbody a, PixelCollider b, SpeculativeRigidbody c, PixelCollider d)

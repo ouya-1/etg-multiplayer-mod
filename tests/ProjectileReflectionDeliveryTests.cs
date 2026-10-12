@@ -313,6 +313,63 @@ internal static class ProjectileReflectionDeliveryTests
 
     private static void Messages()
     {
+        foreach (ProjectileReflectionMessageKind value in new[] { ProjectileReflectionMessageKind.Released,
+            ProjectileReflectionMessageKind.Grant, ProjectileReflectionMessageKind.Applied,
+            ProjectileReflectionMessageKind.Result })
+        {
+            ProjectileReflectionMessageKind kind = value;
+            Check("message-agunim-scalar-envelope-" + kind, delegate {
+                bool result = kind == ProjectileReflectionMessageKind.Applied
+                    || kind == ProjectileReflectionMessageKind.Result;
+                var frame = new ProjectileReflectionObservation { SpriteId = -1 };
+                byte[] released = ProjectileReflectionStateCodec.Encode(Lease, frame,
+                    new ProjectileReflectionAgunimState(1, 1.5f, 0x12345678u));
+                ProjectileReflectionLease stateLease = result ? Lease.Next() : Lease;
+                byte[] state = result ? ProjectileReflectionStateCodec.Encode(stateLease, frame,
+                    new ProjectileReflectionAgunimState(2, 2.25f, 0x12345678u)) : released;
+                ProjectileReflectionMessage message = ProjectileReflectionMessageCodec.Create(kind,
+                    Request(Lease), Old, ProjectileReflectionObservationCodec.Hash(released),
+                    result ? ProjectileReflectionObservationCodec.Hash(state) : 0u,
+                    result ? TxnState.Executed : TxnState.Unknown, Invocation(Lease), state);
+                ProjectileReflectionParticipant from = kind == ProjectileReflectionMessageKind.Released
+                    ? Old : kind == ProjectileReflectionMessageKind.Applied ? Client : Host;
+                ProjectileReflectionParticipant to = kind == ProjectileReflectionMessageKind.Released
+                    || kind == ProjectileReflectionMessageKind.Applied ? Host : Client;
+                var sender = new ProjectileReflectionMessageDelivery(Route(from, to));
+                var receiver = new ProjectileReflectionMessageDelivery(Route(to, from));
+                ulong sequence;
+                Require(state.Length == 206 && state.Length <= ProjectileReflectionMessageCodec.MaximumStateBytes
+                    && sender.TryEnqueue(message, out sequence), "Scalar envelope did not fit its phase.");
+                using (var a = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                using (var b = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    Require(sender.Flush(0, delegate(byte[] packet) {
+                        byte[] ack, ignored;
+                        Require(packet.Length + ProjectileReflectionDeliveryWire.WorldHeaderSize
+                            + WireProtocol.EnvelopeSize <= WireProtocol.DatagramBudget,
+                            "Scalar envelope exceeded the datagram budget.");
+                        Require(receiver.Receive(ThroughUdp(a, b, packet), from, out ack)
+                            && sender.Receive(ThroughUdp(b, a, ack), to, out ignored),
+                            "Scalar envelope or storage ACK did not survive loopback UDP.");
+                        return true;
+                    }, 1) == 1 && sender.OutboxCount == 0 && receiver.InboxCount == 1,
+                        "Storage acknowledgement consumed application work.");
+                }
+                ProjectileReflectionMessage decoded;
+                ProjectileReflectionObservation common;
+                ProjectileReflectionAgunimState component;
+                Require(receiver.TryPeek(out sequence, out decoded) && decoded.Kind == kind
+                    && ProjectileReflectionDeliveryWire.Equal(state, decoded.StateBytes)
+                    && ProjectileReflectionStateCodec.TryRead(decoded.StateBytes, stateLease,
+                        out common, out component)
+                    && component.PlayerReflects == (result ? 2 : 1)
+                    && component.AnimationTimeScale == (result ? 2.25f : 1.5f)
+                    && component.ConfigurationHash == 0x12345678u
+                    && !ProjectileReflectionStateCodec.TryRead(decoded.StateBytes, result ? Lease : Lease.Next(),
+                        out common, out component) && receiver.Consume(sequence),
+                    "Scalar bytes changed or crossed the release/result lease.");
+            });
+        }
         foreach (ProjectileReflectionMessageKind value in Enum.GetValues(typeof(ProjectileReflectionMessageKind)))
         {
             ProjectileReflectionMessageKind kind = value;

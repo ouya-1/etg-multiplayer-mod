@@ -54,6 +54,7 @@ public sealed class Sprite
     public int spriteId;
     public bool FlipX, FlipY;
 }
+public sealed class tk2dSpriteAnimator { public float OverrideTimeScale = -1f; }
 public sealed class Projectile
 {
     public readonly GameObject gameObject = new GameObject();
@@ -61,6 +62,10 @@ public sealed class Projectile
     public readonly ProjectileData baseData = new ProjectileData();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public Sprite sprite = new Sprite();
+    public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
+    public AgunimReflectProjectile[] agunimComponents = new AgunimReflectProjectile[0];
+    public T[] GetComponents<T>() where T : class
+    { return typeof(T) == typeof(AgunimReflectProjectile) ? (T[])(object)agunimComponents : new T[0]; }
     public GameActor Owner;
     public SpeculativeRigidbody Shooter;
     public CoreDamageTypes damageTypes;
@@ -617,6 +622,7 @@ namespace EtgMultiplayer
                         "Stopped observation was accepted as the applied version.");
                 });
                 RunNativeCallerTests(harmony);
+                RunAgunimStateTests();
                 if (retirementReview) RunRetirementReviewTests();
             }
             finally

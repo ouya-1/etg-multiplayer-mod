@@ -15,6 +15,7 @@ if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" 
 $null = New-Item -ItemType Directory -Path $Out
 $sources = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionObservation.cs',
+    'EtgMultiplayerProjectileReflectionState.cs',
     'EtgMultiplayerProjectileReflectionDelivery.cs', 'EtgMultiplayerProjectileReflectionMessages.cs')) {
     Join-Path $Source $name
 })
@@ -28,7 +29,7 @@ $manifest | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
-    sourceCompilation='Six complete product files; no member extraction or product stand-ins'
+    sourceCompilation='Seven complete product files; no member extraction or product stand-ins'
     inputBinding='Compile original inputs directly; SHA256 verified before and after; no duplicate source/library copies'
     boundary='Real message codec, bounded delivery, handoff and endpoint; fixture application dispatch and native delegates; direct fault injection plus real loopback UDP'
     nativeUnityExecution=$false;nativeReflectionExecution=$false;pluginDispatch=$false

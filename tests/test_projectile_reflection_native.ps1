@@ -16,6 +16,7 @@ if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" 
 $null = New-Item -ItemType Directory -Path $Out
 $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionObservation.cs',
+    'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionAgunim.cs',
     'EtgMultiplayerProjectileReflectionNative.cs', 'EtgMultiplayerProjectileReflectionCallers.cs')) {
     Join-Path $Source $name
 })
@@ -23,6 +24,7 @@ $world = Join-Path $Source 'EtgMultiplayerProjectiles.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileReflectionNativeTests.cs'
 $callerFixture = Join-Path $PSScriptRoot 'ProjectileReflectionCallerTests.cs'
 $reviewFixture = Join-Path $PSScriptRoot 'ProjectileReflectionRetirementReviewTests.cs'
+$agunimFixture = Join-Path $PSScriptRoot 'ProjectileReflectionAgunimStateTests.cs'
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
     Join-Path $core $name
@@ -32,7 +34,7 @@ $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalys
     Join-Path $parser "$name.dll"
 })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $PSCommandPath, $csc) + $libraries + $parsers) {
+$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $PSCommandPath, $csc) + $libraries + $parsers) {
     $item = Get-Item -LiteralPath $path
     [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
@@ -43,8 +45,8 @@ $result = [ordered]@{
     retirementProposalReview=[bool]$ReviewRetirement
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     harmonyExecution=$false;pluginHookExecution=$false
-    compilation='Six complete product files and verbatim projectile registration, actor lookup, hook and cleanup members'
-    boundary='CLR reflection-body/caller-body/Unity/actor-table fixtures; actual Harmony installers, caller scopes, core, observation codec and world lifecycle members; resource discovery and transport are explicit stand-ins'
+    compilation='Eight complete product files and verbatim projectile registration, actor lookup, hook and cleanup members'
+    boundary='CLR reflection-body/caller-body/Unity/Agunim-scalar/actor-table fixtures; actual Harmony installers, caller scopes, core, codecs, component scalar access and world lifecycle members; resource discovery and transport are explicit stand-ins'
     inputBinding='Direct original inputs with before/after SHA256; only extracted members and executable generated'
     checks=0;failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
 }
@@ -86,7 +88,7 @@ try {
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $Out 'projectile-reflection-native.exe'
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe', "/out:$exe") +
-        @($libraries | ForEach-Object { "/r:$_" }) + $complete + @($generatedPath, $fixture, $callerFixture, $reviewFixture)
+        @($libraries | ForEach-Object { "/r:$_" }) + $complete + @($generatedPath, $fixture, $callerFixture, $reviewFixture, $agunimFixture)
     $result.compileCommand = @($csc) + $arguments
     & $csc @arguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
