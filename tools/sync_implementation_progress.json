@@ -7,6 +7,7 @@
     "Resolve the independent semantic denominator and exact per-item producer, transport, consumer, ownership, cleanup, resource and ten-fault mapping for all visible mechanisms.",
     "Continue recovery terminal effects, native partial-failure and persistence contracts, host continuation, shots, budgets, cross-floor leases and seat reuse beyond bounded controls.",
     "#5 的 Owner/SetOwnerSafe 退休修复及世界/玩家通道排他已进入源码：所有权101检查前后失败16/0、9个变异；跨通道119检查前后16/0、预算补例后121/0、3个变异。仍须客户端反射权威回传、真实钩子/Shooter、池复用、世界生产者联合执行及网络故障。正式V47 DLL未部署这些增量。",
+    "#17 已复现客户端反射被旧世界样本覆盖：16项完整产品成员检查中6个控制通过、10个反例失败；仅显式反射后状态夹具。未修改产品，反射请求、主机结果、原生回调与归属仍须完成。",
     "Continue transaction reservation/debit/delivery, shrines, companions, synergies, orbitals, followers, hovering guns and Phantom Agunim presentation ownership.",
     "Complete native nine-float audio pose, registration and setter semantics, RTPC, play identity, overflow, reconnect, resource-specific lifecycle and actual audibility.",
     "Continue every other player-visible synchronization item not represented by these milestones. Eight groups and V47 are not a completion ceiling.",
@@ -851,8 +852,34 @@
       "implemented": "Body frame application preserves SetSprite-only authority boundary across84 authored event/exception records. Audited silver/green/wood Mimic intro_shoot uses controlled sprite capture/replay/cleanup. Current122 matched65 checks fail42 before and pass after;310 controls pass. All ten faults/high-risk/exception tested per owner GUID;120 and121 rejected in both directions; source review distinguishes old/current plus9 mutations. Candidate source/build identities verified. Initial121 evidence and45 existing mutants retained as historical, not silently relabeled. Animation facet v2 records both ProcessEvents and WarpClipToLocalTime predicates and three outline consumers without changing6574 item identities or pending states. NativeUnityExecution=false.",
       "remaining": [
         "authored audio native command-space pose/RTPC/resource semantics, active-playing overflow/reconnect baseline and per-resource native acceptance; ordered lifecycle and pending-event Position barrier verified offline through V45",
-        "item-level authored-event coverage outside the three verified intro resources"
+        "item-level authored-event coverage outside the three verified intro resources",
+        "#17 客户端反射请求与主机接受/拒绝、原生回调、Owner/Shooter、碰撞/伤害/统计、Agunim 连续反射及最终表现闭环"
       ],
+      "projectileReflectionAuthority": {
+        "issue": 17,
+        "state": "counterexample-reproduced-product-fix-open",
+        "baseCommit": "3283bae6e6b16fe87e38aaa4bf240bbcbf77c59a",
+        "productChanged": false,
+        "checks": 16,
+        "controlPasses": 6,
+        "failures": 10,
+        "nativeUnityExecution": false,
+        "nativeReflectionExecution": false,
+        "networkExecution": false,
+        "itemsClosed": 0,
+        "scope": "完整产品成员与显式反射后状态夹具；主机已反射字段下行控制通过，客户端旧样本覆盖反例失败；不是原生或网络验收。",
+        "evidence": [
+          "docs/current/issue17-projectile-reflection-20261012.md",
+          "docs/current/issue17-projectile-reflection-20261012.json"
+        ],
+        "cleanup": {
+          "status": "BLOCKED_BY_EXECUTION_POLICY",
+          "beforeBytes": 261621,
+          "afterBytes": 261621,
+          "deletedFiles": 0,
+          "measurementExcludesNewReceipts": true
+        }
+      },
       "authoredAudioCapture": {
         "version": 2,
         "state": "capture-only-verified-offline-transport-open",
