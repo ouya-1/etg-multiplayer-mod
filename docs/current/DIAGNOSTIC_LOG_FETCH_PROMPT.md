@@ -14,7 +14,9 @@
 
 ## 使用步骤
 
-1. 收集 ID（形如 `om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`）：**主机侧一个、客机侧一个，共两个**。
+1. 收集 ID：**主机侧一个、客机侧一个，共两个**。玩家发来的应是**完整字符串含前缀**，形如
+   `H131-om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` / `C131-om_...`
+   （`H` 主机、`C` 客机、`S` 单机；中间是协议号，当前 `131`）。
    只有一侧时也继续，但要在报告里说明无法做两侧对比。
 2. 复制下面的「提示词正文」，替换 `<ID1>` / `<ID2>`，粘贴给 agent。
 3. agent 会把日志取回到 `local/diag-<ID1>/`（多个 ID 则各自一个目录），
@@ -38,6 +40,10 @@
 ID1：<ID1>
 ID2：<ID2>
 
+ID 格式为 `<角色><协议号>-<message_id>`：`H` 主机 / `C` 客机 / `S` 单机，
+中间是协议号（`WireProtocol.Revision`，当前 `131`），后面是消息 ID。
+玩家可能只发了裸 `om_...`，也可能前缀写错——两种都要能取回。
+
 请按以下步骤完成取回与分析。
 
 ## 第一步：取回日志
@@ -47,6 +53,7 @@ ID2：<ID2>
     pwsh -NoProfile -File tools/fetch_diagnostic_log.ps1 -Id <ID1> -OutDir local/diag-<ID1>
     pwsh -NoProfile -File tools/fetch_diagnostic_log.ps1 -Id <ID2> -OutDir local/diag-<ID2>
 
+- `-Id` 同时接受带前缀（`H131-om_...`）与裸 `om_...` 两种形式。
 - 凭据从 Windows Credential Manager 自动读取（git credential，host 为 etg-diag-log）。
   不要向用户索要 App Secret，也不要把它写进任何文件、命令或报告。
 - 脚本在**下载、解压、校验、落盘全部成功后**会自动撤回对应的群消息（R10）。
@@ -59,6 +66,11 @@ ID2：<ID2>
 ## 第二步：确认内容并配对两侧
 
 - 列出每个日志文件的路径、大小、行数、首末时间戳。
+- **校验前缀与载荷一致**：比对 ID 前缀里的角色/协议号与载荷内记录的是否一致。
+  不一致只告警，**不要**因此拒绝分析，但要写进报告。
+- 角色与协议号可直接从 ID 前缀读出，**不必从日志推断哪侧是主机**。
+- **两侧协议号不一致本身是线索**：握手会按协议号拒绝不匹配的 peer，
+  同一局的正常配对两侧应一致；若不一致，说明日志可能来自不同会话，须作为发现报告。
 - **按会话 tag 配对**：两侧日志都含同一行 `Wire session <8位十六进制> opened`
   （主机打印，客机接受同一个值）。比对两个 ID 的 tag 是否一致，确认它们来自同一局。
 - **tag 会轮换**：一次游戏里可能出现多行 `Wire session`（重连会重新生成）。
@@ -129,6 +141,8 @@ Content-Type: application/json; charset=utf-8
 GET https://open.feishu.cn/open-apis/im/v1/messages/<ID>
 Authorization: Bearer <tenant_access_token>
 ```
+
+> 若 ID 带前缀（`H131-om_...`），先去掉前缀，只用 `om_...` 部分请求接口。
 
 从 `data.items[0].body.content`（JSON 字符串，需二次解析）里取 `file_key` 与 `file_name`。
 只读这一条消息即可，**不需要列群消息权限**。
@@ -211,3 +225,5 @@ printf 'protocol=https\nhost=etg-diag-log\nusername=app-b\n\n' | git credential 
 - 角色判定：日志里主机侧标记 `host OPEN`，客机侧标记 `client -> <peer>`。
 - 会话 tag：两侧共有的 `Wire session <8位十六进制> opened` 行，用于配对主机/客机日志。
   重连会重新生成，一次游戏可能有多行。
+- 协议号：`WireProtocol.Revision`（`src/EtgMultiplayerProtocol.cs:497`），当前 `131`。
+  上传 ID 的前缀带该值；两侧不一致说明日志可能不同局。
