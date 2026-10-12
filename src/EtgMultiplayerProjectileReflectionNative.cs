@@ -9,7 +9,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        // These snapshots bind an in-process native call, not a network payload.
+        // Native references stay local. Encoded observations exist only when both
+        // actors can be resolved, and are not a restorable component snapshot.
         private sealed class NativeReflectionSnapshot
         {
             public GameActor owner;
@@ -21,6 +22,7 @@ namespace EtgMultiplayer
             public int spriteId;
             public bool playerCollision, enemyCollision, projectileCollision, black;
             public uint hash;
+            public byte[] encoded;
         }
 
         private sealed class HostProjectileReflection
@@ -34,6 +36,7 @@ namespace EtgMultiplayer
             public ProjectileReflectionHandoff authority;
             public ProjectileReflectionEndpoint endpoint;
             public NativeReflectionSnapshot stopped, applied;
+            public byte[] invocation;
             public ulong nextRequest;
             public bool projectileEnabled, bodyEnabled;
         }
@@ -127,6 +130,48 @@ namespace EtgMultiplayer
             return ReflectionHash(hash, value.GetHashCode());
         }
 
+        private bool TryDescribeReflectionActor(GameActor actor, out ProjectileReflectionActor identity)
+        {
+            identity = new ProjectileReflectionActor();
+            if (ReferenceEquals(actor, null)) return true;
+            if (actor == null) return false;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (player != null && ReferenceEquals(actor, player))
+            {
+                identity = new ProjectileReflectionActor(ProjectileReflectionActorKind.Player, 0,
+                    new ProjectileReflectionParticipant(mySlot, EnsureLocalIncarnation(), LocalOriginBinding()));
+                return identity.IsValid;
+            }
+            AIActor enemy = actor as AIActor;
+            int id;
+            if (enemy == null || !TryFindEnemyActor(enemy, out id)) return false;
+            identity = new ProjectileReflectionActor(ProjectileReflectionActorKind.Enemy, id,
+                new ProjectileReflectionParticipant());
+            return identity.IsValid;
+        }
+
+        private bool TryDescribeReflectionShooter(SpeculativeRigidbody shooter, GameActor owner,
+            out ProjectileReflectionActor identity)
+        {
+            identity = new ProjectileReflectionActor();
+            if (ReferenceEquals(shooter, null)) return true;
+            if (shooter == null) return false;
+            if (owner != null && ReferenceEquals(owner.specRigidbody, shooter)
+                && TryDescribeReflectionActor(owner, out identity)) return true;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (player != null && ReferenceEquals(player.specRigidbody, shooter))
+                return TryDescribeReflectionActor(player, out identity);
+            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+            {
+                if (entry.Value == null || entry.Value.floor != hostFloorCounter || entry.Value.actor == null
+                    || !ReferenceEquals(entry.Value.actor.specRigidbody, shooter)) continue;
+                identity = new ProjectileReflectionActor(ProjectileReflectionActorKind.Enemy, entry.Key,
+                    new ProjectileReflectionParticipant());
+                return identity.IsValid;
+            }
+            return false;
+        }
+
         private NativeReflectionSnapshot CaptureNativeReflection(HostProjectileReflection entry)
         {
             if (!HostReflectionCurrent(entry)) return null;
@@ -154,6 +199,25 @@ namespace EtgMultiplayer
             hash = ReflectionHash(hash, (frame.playerCollision ? 1 : 0) | (frame.enemyCollision ? 2 : 0)
                 | (frame.projectileCollision ? 4 : 0) | (frame.black ? 8 : 0));
             frame.hash = hash == 0u ? 1u : hash;
+            ProjectileReflectionActor owner, shooter;
+            if (TryDescribeReflectionActor(frame.owner, out owner)
+                && TryDescribeReflectionShooter(frame.shooter, frame.owner, out shooter))
+            {
+                frame.encoded = ProjectileReflectionObservationCodec.EncodeObservation(entry.authority.CurrentLease,
+                    new ProjectileReflectionObservation {
+                        Owner = owner, Shooter = shooter, X = frame.position.x, Y = frame.position.y,
+                        Z = frame.position.z, DirectionX = frame.direction.x, DirectionY = frame.direction.y,
+                        VelocityX = frame.velocity.x, VelocityY = frame.velocity.y,
+                        LastVelocityX = frame.lastVelocity.x, LastVelocityY = frame.lastVelocity.y,
+                        Speed = frame.speed, Damage = frame.damage, Angle = frame.angle,
+                        AdditionalScale = frame.additionalScale, ScaleX = frame.scale.x,
+                        ScaleY = frame.scale.y, ScaleZ = frame.scale.z, DamageTypes = (int)frame.damageTypes,
+                        SpriteId = frame.spriteId, PlayerCollision = frame.playerCollision,
+                        EnemyCollision = frame.enemyCollision, ProjectileCollision = frame.projectileCollision,
+                        Black = frame.black
+                    });
+                if (frame.encoded != null) frame.hash = ProjectileReflectionObservationCodec.Hash(frame.encoded);
+            }
             return HostReflectionCurrent(entry) ? frame : null;
         }
 
@@ -234,11 +298,22 @@ namespace EtgMultiplayer
                 }
                 if (entry.nextRequest == ulong.MaxValue)
                     throw new InvalidOperationException("Native reflection request identity exhausted.");
-                uint payload = ReflectionHash(2166136261u, ReflectionReferenceHash(newOwner));
-                payload = ReflectionHash(payload, retarget ? 1 : 0);
-                foreach (float value in new float[] { minimumSpeed, scale, damage, spread })
-                    payload = ReflectionFloatHash(payload, value);
-                if (payload == 0u) payload = 1u;
+                ProjectileReflectionActor ownerIdentity;
+                entry.invocation = TryDescribeReflectionActor(newOwner, out ownerIdentity)
+                    ? ProjectileReflectionObservationCodec.EncodeInvocation(entry.authority.CurrentLease,
+                        new ProjectileReflectionInvocation { NewOwner = ownerIdentity, Retarget = retarget,
+                            MinimumSpeed = minimumSpeed, Scale = scale, Damage = damage, Spread = spread })
+                    : null;
+                uint payload;
+                if (entry.invocation != null) payload = ProjectileReflectionObservationCodec.Hash(entry.invocation);
+                else
+                {
+                    payload = ReflectionHash(2166136261u, ReflectionReferenceHash(newOwner));
+                    payload = ReflectionHash(payload, retarget ? 1 : 0);
+                    foreach (float value in new float[] { minimumSpeed, scale, damage, spread })
+                        payload = ReflectionFloatHash(payload, value);
+                    if (payload == 0u) payload = 1u;
+                }
                 ulong sequence = ++entry.nextRequest;
                 ProjectileReflectionRequest request = new ProjectileReflectionRequest(entry.authority.CurrentLease,
                     entry.local, sequence, sequence, payload);

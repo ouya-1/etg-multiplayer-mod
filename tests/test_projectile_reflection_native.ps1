@@ -14,7 +14,8 @@ if (-not $Out.StartsWith($project + [IO.Path]::DirectorySeparatorChar,
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
 $null = New-Item -ItemType Directory -Path $Out
 $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
-    'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionNative.cs')) {
+    'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionObservation.cs',
+    'EtgMultiplayerProjectileReflectionNative.cs')) {
     Join-Path $Source $name
 })
 $world = Join-Path $Source 'EtgMultiplayerProjectiles.cs'
@@ -38,8 +39,8 @@ $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     harmonyExecution=$false;pluginHookExecution=$false
-    compilation='Four complete product files and verbatim projectile registration, hook and cleanup members'
-    boundary='CLR reflection-body/Unity fixtures; actual Harmony installer and prefixes, core and world lifecycle members; resource discovery and transport are explicit stand-ins'
+    compilation='Five complete product files and verbatim projectile registration, actor lookup, hook and cleanup members'
+    boundary='CLR reflection-body/Unity/actor-table fixtures; actual Harmony installer, core, observation codec and world lifecycle members; resource discovery and transport are explicit stand-ins'
     inputBinding='Direct original inputs with before/after SHA256; only extracted members and executable generated'
     checks=0;failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
 }
@@ -72,7 +73,7 @@ try {
         'pendingProjectiles', 'nextProjectileId')) { Append-Member $name 'field' }
     foreach ($name in @('InstallProjectileHooks', 'NetworkProjectileUpdate', 'NetworkProjectileReused',
         'RegisterHostProjectile', 'WatchProjectile', 'OnNetworkProjectileDestroyed', 'RemoveHostProjectile',
-        'ReadHostProjectile', 'ClearProjectileState')) { Append-Member $name 'method' }
+        'ReadHostProjectile', 'ClearProjectileState', 'TryFindEnemyActor')) { Append-Member $name 'method' }
     $null = $generated.Append("} }`n")
     $generatedPath = Join-Path $Out 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))

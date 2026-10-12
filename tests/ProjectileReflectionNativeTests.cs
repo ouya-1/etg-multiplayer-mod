@@ -34,6 +34,12 @@ namespace UnityEngine
 public class GameActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
 public sealed class PlayerController : GameActor { }
 public sealed class AIActor : GameActor { }
+public sealed class GameManager
+{
+    public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
+    public PlayerController PrimaryPlayer;
+}
 public sealed class AIShooter { public Action<Projectile> PostProcessProjectile; }
 public sealed class SpeculativeRigidbody
 {
@@ -118,6 +124,9 @@ namespace EtgMultiplayer
         private bool hosting = true, IsClient, sessionStarted = true;
         private uint sessionEpoch = 1, binding = 7;
         private int hostFloorCounter = 1;
+        private byte mySlot;
+        private sealed class EnemyState { public AIActor actor; public int floor; }
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private Guid wireSessionId = new Guid("10000000-0000-0000-0000-000000000001");
         private Guid incarnation = new Guid("20000000-0000-0000-0000-000000000002");
         private Guid branch = new Guid("30000000-0000-0000-0000-000000000003");
@@ -178,6 +187,7 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Plugin()
         {
             Time.unscaledTime = 10f;
+            GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController() };
             Instance = new EtgMultiplayerPlugin();
             return Instance;
         }
@@ -204,6 +214,24 @@ namespace EtgMultiplayer
                 && entry.endpoint.ExecutionState == TxnState.Executed && entry.endpoint.CanSimulate,
                 "Native call did not commit a simulatable result.");
             return entry;
+        }
+        private static Projectile RegisteredShot(EtgMultiplayerPlugin plugin, int enemyId)
+        {
+            Projectile p = Shot();
+            plugin.enemyStates.Add(enemyId, new EnemyState { actor = (AIActor)p.Owner, floor = plugin.hostFloorCounter });
+            return p;
+        }
+        private static ProjectileReflectionLease WithVersion(HostProjectileReflection entry, ulong version)
+        {
+            ProjectileReflectionLease lease = entry.authority.CurrentLease;
+            return new ProjectileReflectionLease(lease.WireSession, lease.Branch, lease.AuthorityIncarnation,
+                lease.Floor, lease.ProjectileId, version);
+        }
+        private static bool SameBytes(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static int RunNativeHookTests()
@@ -453,6 +481,139 @@ namespace EtgMultiplayer
                     EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); p.Update();
                     Reflect(p, new PlayerController()); p.Update();
                     Require(p.updates == 2 && Applied(plugin, p).endpoint.CanSimulate, "Committed host simulation stayed blocked.");
+                });
+                Case("portable-stop-keeps-enemy-zero-distinct-from-none", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    ProjectileReflectionObservation frame;
+                    Require(ProjectileReflectionObservationCodec.TryReadObservation(entry.stopped.encoded,
+                        WithVersion(entry, 1), out frame), "Stopped observation was not portable.");
+                    Require(frame.Owner.Kind == ProjectileReflectionActorKind.Enemy && frame.Owner.EnemyId == 0
+                        && frame.Shooter.Equals(frame.Owner) && frame.Damage == 1f
+                        && entry.stopped.hash == ProjectileReflectionObservationCodec.Hash(entry.stopped.encoded),
+                        "Enemy zero or canonical stopped hash was lost.");
+                });
+                Case("portable-invocation-binds-current-player-and-arguments", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    ProjectileReflectionInvocation invocation;
+                    Require(ProjectileReflectionObservationCodec.TryReadInvocation(entry.invocation,
+                        WithVersion(entry, 1), out invocation), "Invocation was not portable.");
+                    Require(invocation.NewOwner.Kind == ProjectileReflectionActorKind.Player
+                        && invocation.NewOwner.Player.Equals(entry.local) && invocation.Retarget
+                        && invocation.MinimumSpeed == 10f && invocation.Scale == 1.5f
+                        && invocation.Damage == 2f && invocation.Spread == 3f,
+                        "Invocation changed player identity or native arguments.");
+                });
+                Case("portable-applied-observation-includes-native-callback", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    p.reflected = delegate(Projectile shot) {
+                        shot.baseData.damage += 7f; shot.Speed += 2f; shot.LastVelocity = new Vector2(-27f, 2f);
+                        shot.collidesWithProjectiles = true; shot.IsBlackBullet = true;
+                    };
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    ProjectileReflectionObservation frame;
+                    Require(ProjectileReflectionObservationCodec.TryReadObservation(entry.applied.encoded,
+                        WithVersion(entry, 2), out frame), "Applied observation was not portable.");
+                    Require(frame.Owner.Player.Equals(entry.local) && frame.Shooter.Equals(frame.Owner)
+                        && frame.Damage == 97f && frame.Speed == 27f && frame.VelocityX == -25f
+                        && frame.DirectionX == -1f && frame.LastVelocityX == -27f && frame.LastVelocityY == 2f
+                        && frame.DamageTypes == (int)CoreDamageTypes.Poison && frame.Angle == 180f
+                        && frame.AdditionalScale == 2f && frame.ScaleX == 2f && frame.SpriteId == 3
+                        && frame.EnemyCollision && !frame.PlayerCollision && frame.ProjectileCollision && frame.Black
+                        && entry.applied.hash == ProjectileReflectionObservationCodec.Hash(entry.applied.encoded),
+                        "Portable result omitted native callback state or retained a reference hash.");
+                });
+                Case("portable-replicas-ignore-process-reference-identity", delegate {
+                    EtgMultiplayerPlugin a = Plugin(); Projectile pa = RegisteredShot(a, 0);
+                    Reflect(pa, GameManager.Instance.PrimaryPlayer); HostProjectileReflection ea = Applied(a, pa);
+                    EtgMultiplayerPlugin b = Plugin(); Projectile pb = RegisteredShot(b, 0);
+                    Reflect(pb, GameManager.Instance.PrimaryPlayer); HostProjectileReflection eb = Applied(b, pb);
+                    Require(!ReferenceEquals(ea.applied.owner, eb.applied.owner)
+                        && !ReferenceEquals(ea.stopped.owner, eb.stopped.owner)
+                        && SameBytes(ea.invocation, eb.invocation) && SameBytes(ea.stopped.encoded, eb.stopped.encoded)
+                        && SameBytes(ea.applied.encoded, eb.applied.encoded)
+                        && ea.stopped.hash == eb.stopped.hash && ea.applied.hash == eb.applied.hash,
+                        "Equivalent identities depended on native object addresses.");
+                });
+                Case("portable-ai-return-keeps-resource-and-owner-separate", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    AIActor enemy = (AIActor)p.Owner;
+                    Reflect(p, GameManager.Instance.PrimaryPlayer); Reflect(p, enemy);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    ProjectileReflectionObservation frame;
+                    Require(ProjectileReflectionObservationCodec.TryReadObservation(entry.applied.encoded,
+                        WithVersion(entry, 3), out frame) && frame.Owner.Kind == ProjectileReflectionActorKind.Enemy
+                        && frame.Owner.EnemyId == 0 && frame.Shooter.Equals(frame.Owner)
+                        && plugin.hostProjectiles[entry.id].owner == 42,
+                        "Native return identity was confused with the world resource descriptor.");
+                });
+                Case("portable-owner-and-shooter-can-name-different-actors", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    AIActor enemy = (AIActor)p.Owner;
+                    p.reflected = delegate(Projectile shot) { shot.Shooter = enemy.specRigidbody; };
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    ProjectileReflectionObservation frame;
+                    Require(ProjectileReflectionObservationCodec.TryReadObservation(entry.applied.encoded,
+                        WithVersion(entry, 2), out frame) && frame.Owner.Kind == ProjectileReflectionActorKind.Player
+                        && frame.Shooter.Kind == ProjectileReflectionActorKind.Enemy && frame.Shooter.EnemyId == 0,
+                        "Shooter was replaced by the owner instead of resolving its actual body.");
+                });
+                Case("portable-none-requires-actual-null-references", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = Shot(); p.Owner = null; p.Shooter = null;
+                    plugin.RegisterHostProjectile(p, 42, 0, 0, 0, 0);
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    ProjectileReflectionObservation frame;
+                    Require(ProjectileReflectionObservationCodec.TryReadObservation(entry.stopped.encoded,
+                        WithVersion(entry, 1), out frame) && frame.Owner.Kind == ProjectileReflectionActorKind.None
+                        && frame.Shooter.Kind == ProjectileReflectionActorKind.None, "Null references were not explicit.");
+                });
+                Case("unknown-player-is-not-exported-as-the-local-player", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    Reflect(p, new PlayerController());
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    Require(entry.invocation == null && entry.applied.encoded == null
+                        && entry.stopped.encoded != null && p.calls == 1,
+                        "An unknown player was impersonated or the native path was suppressed.");
+                });
+                Case("unknown-shooter-is-not-exported-as-none", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    p.reflected = delegate(Projectile shot) { shot.Shooter = new SpeculativeRigidbody(); };
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    Require(entry.invocation != null && entry.applied.encoded == null && entry.applied.hash != 0,
+                        "Unknown shooter received a portable identity.");
+                });
+                Case("stale-floor-enemy-is-not-exported", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    plugin.enemyStates[0].floor--;
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    Require(entry.stopped.encoded == null && entry.applied.encoded != null,
+                        "Previous-floor enemy identity leaked into the current lease.");
+                });
+                Case("unknown-invocation-clears-the-previous-export", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    Require(Applied(plugin, p).invocation != null, "Known invocation was missing.");
+                    Reflect(p, new GameActor());
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    Require(entry.invocation == null && entry.applied.encoded == null && p.calls == 2,
+                        "A previous export was reused for an unknown native owner.");
+                });
+                Case("portable-observation-rejects-another-lease-version", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); Projectile p = RegisteredShot(plugin, 0);
+                    Reflect(p, GameManager.Instance.PrimaryPlayer);
+                    HostProjectileReflection entry = Applied(plugin, p);
+                    ProjectileReflectionObservation frame;
+                    Require(!ProjectileReflectionObservationCodec.TryReadObservation(entry.stopped.encoded,
+                        WithVersion(entry, 2), out frame) && frame == null,
+                        "Stopped observation was accepted as the applied version.");
                 });
             }
             finally
