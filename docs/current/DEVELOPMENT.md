@@ -54,6 +54,13 @@ New-Item -ItemType Directory -Path build -Force | Out-Null
 当前 `finish-audit-storage.ps1` 只提示策略，不代表已经实际清理。
 执行细节与本轮实测见[存储清理](STORAGE_CLEANUP.md)。
 
+local 的统一入口是 `tools/prune_local.ps1`。经 [#20 审查](issue20-prune-local-20261012.md)，
+当前只启用显式 `-Before yyyy-MM-dd` 的 PLAN_ONLY；`-ApplyPlan` 一律 BLOCKED，
+包括旧 schema 1 计划。上述删除收尾要求不授权绕过此闸门或重试旧策略拒绝；
+未清理项须记实际残留和原因，补齐逐文件来源/现行依赖与执行准入后再另审。
+聚焦回归为 `tests/test_prune_local.ps1 -Output <本轮新的 local 子目录>`，
+只测只读规划与拒绝执行，不创建产品程序集，不代表实际删除通过。
+
 ## 同步收尾
 
 按 [Gitea 协作流程](GITEA_WORKFLOW.md)更新 Issue、提交明确路径、推送并核对远端。

@@ -69,3 +69,13 @@
   不把无法重放写成测试通过。原样回放已退役产物不是后续开发前置条件。
 - 删除前核对绝对路径、重解析点、活跃进程和当前实际依赖，记录范围及前后占用。
   不跨 shell 拼接删除命令，不删除 .codegraph、正式插件、游戏资源、存档或配置。
+- 清理 `local/` 一律调用 `tools/prune_local.ps1`，不再现场拼接 `Remove-Item -Recurse`
+  等长删除脚本。两段式：先 `pwsh -NoProfile -File tools/prune_local.ps1 -Before yyyy-MM-dd`
+  出 `plan.json`（只列不删），核对后再 `-ApplyPlan <plan.json>` 应用；该脚本只删可再生的
+  单文件（`*.exe`/`*.log`/工具生成的 `*.cs`），保留 `result.json`/`inputs.json`/`*.md`/`*.ps1`
+  等证据，且不删目录。被沙箱策略拒绝时如实记 BLOCKED，不改写法重试、不绕过。
+- #20 安全审查后的当前执行状态：上述两段式是目标契约；现有 schema 2 仅启用
+  `PLAN_ONLY`，`-Before` 必须显式给出。`-ApplyPlan`（含旧 schema 1 计划）一律
+  `BLOCKED / APPLY_DISABLED_REVIEW_REQUIRED`，不得把 `.cs` 扩展名或日期当生成来源证明。
+  在逐文件用途/来源、旧 BLOCKED 排除和执行边界完成另行审查前，不恢复删除或改用其他命令。
+  详见 `docs/current/issue20-prune-local-20261012.md`；计划不等于实际清理。
