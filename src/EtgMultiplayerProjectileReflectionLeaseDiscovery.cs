@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const float ReflectionLeaseQueryInterval = 0.05f, ReflectionLeaseQueryTimeout = 2f;
+
+        private sealed class PendingReflectionLeaseQuery
+        {
+            internal NetworkProjectile world;
+            internal Projectile projectile;
+            internal ProjectileReflectionMessageDelivery channel;
+            internal ProjectileReflectionLeaseLookup query;
+            internal float queuedAt;
+        }
+
+        private long reflectionLeaseQueries, reflectionLeaseReplies, reflectionLeaseRejected, reflectionLeaseExpired;
+
+        private bool ReflectionLeaseObjectCurrent(NetworkProjectile state, Projectile projectile)
+        {
+            NetworkProjectile current;
+            uint id;
+            return IsClient && state != null && !state.reflectionLeaseRetired
+                && projectile != null && !NativeReflectionQuarantined(projectile)
+                && ReferenceEquals(state.projectile, projectile) && !removedProjectileIds.Contains(state.id)
+                && remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state)
+                && remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id;
+        }
+
+        private void RetireProjectileReflectionLease(Projectile projectile)
+        {
+            uint id;
+            NetworkProjectile state;
+            if (projectile == null || !remoteProjectileIds.TryGetValue(projectile, out id)
+                || !remoteProjectiles.TryGetValue(id, out state)
+                || !ReferenceEquals(state.projectile, projectile)) return;
+            state.reflectionLeaseRetired = true;
+            state.reflectionLease = null;
+            state.reflectionLeaseChannel = null;
+            state.reflectionLeaseProjectile = null;
+            foreach (ReflectionTransportPeer peer in reflectionTransportPeers.Values)
+            {
+                PendingReflectionLeaseQuery pending;
+                if (peer.leaseQueries.TryGetValue(id, out pending)
+                    && ReferenceEquals(pending.projectile, projectile)) peer.leaseQueries.Remove(id);
+            }
+        }
+
+        private bool TryGetProjectileReflectionLease(ReflectionTransportPeer peer, NetworkProjectile state,
+            out ProjectileReflectionLeaseLookup lookup)
+        {
+            lookup = null;
+            if (!ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+                || peer.delivery.Closed || !ReflectionLeaseObjectCurrent(state, state == null ? null : state.projectile)
+                || !ReferenceEquals(state.reflectionLeaseChannel, peer.delivery)
+                || !ReferenceEquals(state.reflectionLeaseProjectile, state.projectile)) return false;
+            ProjectileReflectionLeaseLookup cached = state.reflectionLease;
+            if (cached == null || cached.Status != ProjectileReflectionLeaseStatus.Available
+                || !peer.delivery.Route.Contains(cached.Lease)
+                || (state.reflection != null && state.reflection.Lease.SameProjectile(cached.Lease)
+                    && (state.reflection.Lease.Version > cached.Lease.Version
+                        || (state.reflection.Lease.Version == cached.Lease.Version
+                            && !state.reflection.Holder.Equals(cached.Holder))))) return false;
+            lookup = cached;
+            return true;
+        }
+
+        private void QueueProjectileReflectionLeaseQueries(ReflectionTransportPeer peer, float now)
+        {
+            if (!IsClient || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+                || peer.delivery.Closed || !IsFinite(now)) return;
+            foreach (KeyValuePair<uint, PendingReflectionLeaseQuery> pair in
+                new List<KeyValuePair<uint, PendingReflectionLeaseQuery>>(peer.leaseQueries))
+            {
+                PendingReflectionLeaseQuery pending = pair.Value;
+                if (!ReferenceEquals(pending.channel, peer.delivery)
+                    || !ReflectionLeaseObjectCurrent(pending.world, pending.projectile)
+                    || now < pending.queuedAt || now - pending.queuedAt >= ReflectionLeaseQueryTimeout)
+                {
+                    peer.leaseQueries.Remove(pair.Key);
+                    reflectionLeaseExpired++;
+                }
+            }
+            if (!ReflectionTransportDue(now, peer.lastLeaseQuery, ReflectionLeaseQueryInterval)) return;
+            peer.lastLeaseQuery = now;
+            List<NetworkProjectile> worlds = new List<NetworkProjectile>(remoteProjectiles.Values);
+            if (worlds.Count == 0) { peer.leaseQueryCursor = 0; return; }
+            int start = peer.leaseQueryCursor % worlds.Count;
+            int queued = 0;
+            for (int visited = 0; visited < worlds.Count; visited++)
+            {
+                if (queued >= 4 || peer.leaseQueries.Count >= ProjectileReflectionDeliveryChannel.Window
+                    || peer.nextLeaseQuery >= ulong.MaxValue - 1) break;
+                int index = (start + visited) % worlds.Count;
+                NetworkProjectile state = worlds[index];
+                peer.leaseQueryCursor = (index + 1) % worlds.Count;
+                ProjectileReflectionLeaseLookup known;
+                if (!ReflectionLeaseObjectCurrent(state, state.projectile) || peer.leaseQueries.ContainsKey(state.id)
+                    || TryGetProjectileReflectionLease(peer, state, out known)
+                    || (ReferenceEquals(state.reflectionLeaseChannel, peer.delivery)
+                        && now >= state.reflectionLeaseAttemptAt
+                        && now - state.reflectionLeaseAttemptAt < ProjectileReflectionDeliveryChannel.RetrySeconds))
+                    continue;
+                ProjectileReflectionMessage message = ProjectileReflectionMessageCodec.CreateLeaseQuery(
+                    state.id, peer.nextLeaseQuery + 1);
+                ulong sequence;
+                if (!peer.delivery.TryEnqueue(message, out sequence)) break;
+                peer.nextLeaseQuery++;
+                peer.leaseQueries.Add(state.id, new PendingReflectionLeaseQuery { world = state,
+                    projectile = state.projectile, channel = peer.delivery, query = message.Lookup, queuedAt = now });
+                state.reflectionLeaseChannel = peer.delivery;
+                state.reflectionLeaseProjectile = state.projectile;
+                state.reflectionLease = null;
+                state.reflectionLeaseAttemptAt = now;
+                reflectionLeaseQueries++;
+                queued++;
+            }
+        }
+
+        private ProjectileReflectionMessage ReadHostProjectileReflectionLease(ProjectileReflectionLeaseLookup query,
+            ProjectileReflectionDeliveryRoute route)
+        {
+            if (query == null || query.Status != ProjectileReflectionLeaseStatus.Query || route == null
+                || IsClient || !hosting || !sessionStarted || route.Local.Slot != 0
+                || route.WireSession != wireSessionId || route.Branch != CurrentBranchId()
+                || route.AuthorityIncarnation != EnsureLocalIncarnation() || route.Floor != hostFloorCounter
+                || route.Local.ConnectionGeneration != LocalOriginBinding()) return null;
+            ProjectileReflectionLeaseStatus status = ProjectileReflectionLeaseStatus.Unavailable;
+            ProjectileReflectionLease lease = default(ProjectileReflectionLease);
+            ProjectileReflectionParticipant holder = default(ProjectileReflectionParticipant);
+            NetworkProjectile world;
+            if (hostProjectiles.TryGetValue(query.ProjectileId, out world) && world.projectile != null
+                && world.projectile.enabled && world.projectile.specRigidbody != null
+                && world.projectile.specRigidbody.enabled && !NativeReflectionQuarantined(world.projectile))
+            {
+                HostProjectileReflection entry;
+                // A lookup never retires a stale native object or captures a new world projectile.
+                bool existing = hostProjectileReflections.TryGetValue(world.projectile, out entry);
+                if (!existing) entry = EnsureHostProjectileReflection(world.projectile);
+                if (HostReflectionCurrent(entry) && entry.id == query.ProjectileId)
+                {
+                    status = ProjectileReflectionLeaseStatus.Busy;
+                    if (entry.authority.Phase == ProjectileReflectionPhase.Stable
+                        && entry.endpoint.ExecutionState != TxnState.Executing && entry.endpoint.CanSimulate
+                        && entry.pendingCaller == null)
+                    {
+                        status = ProjectileReflectionLeaseStatus.Available;
+                        lease = entry.authority.CurrentLease;
+                        holder = entry.authority.Holder;
+                    }
+                }
+            }
+            return ProjectileReflectionMessageCodec.CreateLeaseReply(query, status, lease, holder);
+        }
+
+        private bool ApplyProjectileReflectionLeaseReply(ReflectionTransportPeer peer,
+            ProjectileReflectionLeaseLookup reply)
+        {
+            if (!IsClient || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+                || peer.delivery.Closed || reply == null || reply.Status == ProjectileReflectionLeaseStatus.Query)
+                return false;
+            PendingReflectionLeaseQuery pending;
+            if (!peer.leaseQueries.TryGetValue(reply.ProjectileId, out pending)
+                || pending.query.Nonce != reply.Nonce || !ReferenceEquals(pending.channel, peer.delivery))
+            { reflectionLeaseRejected++; return true; }
+            peer.leaseQueries.Remove(reply.ProjectileId);
+            if (!ReflectionLeaseObjectCurrent(pending.world, pending.projectile)
+                || Time.unscaledTime < pending.queuedAt
+                || Time.unscaledTime - pending.queuedAt >= ReflectionLeaseQueryTimeout)
+            { reflectionLeaseRejected++; return true; }
+            NetworkProjectile state = pending.world;
+            state.reflectionLeaseAttemptAt = Time.unscaledTime;
+            if (reply.Status == ProjectileReflectionLeaseStatus.Available)
+            {
+                if (!peer.delivery.Route.Contains(reply.Lease) || reply.Lease.ProjectileId != state.id
+                    || (state.reflection != null && state.reflection.Lease.SameProjectile(reply.Lease)
+                        && (state.reflection.Lease.Version > reply.Lease.Version
+                            || (state.reflection.Lease.Version == reply.Lease.Version
+                                && !state.reflection.Holder.Equals(reply.Holder)))))
+                { reflectionLeaseRejected++; return true; }
+                state.reflectionLease = reply;
+                state.reflectionLeaseChannel = peer.delivery;
+                state.reflectionLeaseProjectile = pending.projectile;
+            }
+            reflectionLeaseReplies++;
+            return true;
+        }
+
+        private bool HandleProjectileReflectionLeaseLookup(ReflectionTransportPeer peer,
+            ProjectileReflectionMessage message)
+        {
+            if (message.Kind == ProjectileReflectionMessageKind.LeaseReply)
+                return ApplyProjectileReflectionLeaseReply(peer, message.Lookup);
+            if (message.Kind != ProjectileReflectionMessageKind.LeaseQuery || IsClient
+                || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null) return false;
+            ProjectileReflectionMessage reply = ReadHostProjectileReflectionLease(message.Lookup, peer.delivery.Route);
+            ulong sequence;
+            return reply != null && peer.delivery.TryEnqueue(reply, out sequence);
+        }
+    }
+}

@@ -230,7 +230,6 @@ namespace EtgMultiplayer
         private void RetireMineFlayerTrail(uint id) { }
         private void RemoveMineFlayerTrailCapture(uint id) { }
         private void ClearMineFlayerTrailCaptures() { }
-        private void ClearProjectileReflectionTransport() { }
         private void ClearMineFlayerTrailStreams() { }
         private void ClearMineFlayerTrailSender() { }
         private void ClearPlayerShotState() { }
@@ -672,6 +671,7 @@ namespace EtgMultiplayer
                 RunAgunimStateTests();
                 RunReflectionQuarantineTests();
                 RunReflectionReplicaTests();
+                RunReflectionLeaseDiscoveryTests();
                 if (retirementReview) RunRetirementReviewTests();
             }
             finally

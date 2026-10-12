@@ -363,6 +363,36 @@ namespace EtgMultiplayer
                 QuarantineNativeReflection(entry);
         }
 
+        private HostProjectileReflection EnsureHostProjectileReflection(Projectile p)
+        {
+            uint id;
+            NetworkProjectile world;
+            if (p == null || NativeReflectionQuarantined(p) || !hosting || IsClient || !sessionStarted
+                || wireSessionId == Guid.Empty || sessionEpoch == 0 || hostFloorCounter <= 0
+                || hostFloorCounter > ushort.MaxValue || LocalOriginBinding() == 0u
+                || !hostProjectileIds.TryGetValue(p, out id) || !hostProjectiles.TryGetValue(id, out world)
+                || !ReferenceEquals(world.projectile, p)) return null;
+            HostProjectileReflection entry;
+            if (hostProjectileReflections.TryGetValue(p, out entry))
+            {
+                if (HostReflectionCurrent(entry)) return entry;
+                RetireHostProjectileReflection(p);
+                if (NativeReflectionQuarantined(p)) return null;
+            }
+            uint binding = LocalOriginBinding();
+            ProjectileReflectionParticipant local = new ProjectileReflectionParticipant(0,
+                EnsureLocalIncarnation(), binding);
+            ProjectileReflectionLease lease = new ProjectileReflectionLease(wireSessionId,
+                CurrentBranchId(), local.Incarnation, (ushort)hostFloorCounter, id, 1UL);
+            entry = new HostProjectileReflection { projectile = p, id = id, epoch = sessionEpoch,
+                session = wireSessionId, floor = hostFloorCounter, binding = binding,
+                lifetime = projectileReflectionLifetime, local = local,
+                authority = new ProjectileReflectionHandoff(lease, local),
+                endpoint = new ProjectileReflectionEndpoint(lease, local, local) };
+            hostProjectileReflections.Add(p, entry);
+            return entry;
+        }
+
         private bool BeforeProjectileReflection(Projectile p, bool retarget, GameActor newOwner,
             float minimumSpeed, float scale, float damage, float spread, out NativeReflectionCall call)
         {
@@ -383,29 +413,8 @@ namespace EtgMultiplayer
                     CaptureEnemyProjectile(p);
                     if (!hostProjectileIds.TryGetValue(p, out id)) return true;
                 }
-                NetworkProjectile world;
-                if (!hostProjectiles.TryGetValue(id, out world) || !ReferenceEquals(world.projectile, p))
-                    return true;
-                if (hostProjectileReflections.TryGetValue(p, out entry) && !HostReflectionCurrent(entry))
-                {
-                    RetireHostProjectileReflection(p);
-                    if (NativeReflectionQuarantined(p)) return false;
-                    entry = null;
-                }
-                if (entry == null)
-                {
-                    uint binding = LocalOriginBinding();
-                    ProjectileReflectionParticipant local = new ProjectileReflectionParticipant(0,
-                        EnsureLocalIncarnation(), binding);
-                    ProjectileReflectionLease lease = new ProjectileReflectionLease(wireSessionId,
-                        CurrentBranchId(), local.Incarnation, (ushort)hostFloorCounter, id, 1UL);
-                    entry = new HostProjectileReflection { projectile = p, id = id, epoch = sessionEpoch,
-                        session = wireSessionId, floor = hostFloorCounter, binding = binding,
-                        lifetime = projectileReflectionLifetime, local = local,
-                        authority = new ProjectileReflectionHandoff(lease, local),
-                        endpoint = new ProjectileReflectionEndpoint(lease, local, local) };
-                    hostProjectileReflections.Add(p, entry);
-                }
+                entry = EnsureHostProjectileReflection(p);
+                if (entry == null) return !NativeReflectionQuarantined(p);
                 if (entry.authority.Phase != ProjectileReflectionPhase.Stable
                     || entry.endpoint.ExecutionState == TxnState.Executing)
                 {

@@ -92,6 +92,11 @@ namespace EtgMultiplayer
             public ProjectileReflectionReplicaState reflection;
             public Projectile reflectionAppliedTo;
             public bool reflectionComponentsRestored;
+            public ProjectileReflectionLeaseLookup reflectionLease;
+            public ProjectileReflectionMessageDelivery reflectionLeaseChannel;
+            public Projectile reflectionLeaseProjectile;
+            public float reflectionLeaseAttemptAt;
+            public bool reflectionLeaseRetired;
             public float lastPacket;
             // Review P1-06/P2-10: dangerous-projectile creation and terminal
             // latency are measured per replica, not inferred from a queue.
@@ -506,6 +511,7 @@ namespace EtgMultiplayer
         public static void NetworkProjectileReused(Projectile __instance)
         {
             if (Instance == null) return;
+            Instance.RetireProjectileReflectionLease(__instance);
             Instance.RetireHostProjectileReflection(__instance);
             Instance.ForgetLocalPlayerShot(__instance);
             Instance.ForgetReusedPlayerMeshes(__instance);

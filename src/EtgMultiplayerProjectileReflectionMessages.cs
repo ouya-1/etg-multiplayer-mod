@@ -11,7 +11,37 @@ namespace EtgMultiplayer
         Grant,
         Applied,
         Result,
-        Snapshot
+        Snapshot,
+        LeaseQuery,
+        LeaseReply
+    }
+
+    public enum ProjectileReflectionLeaseStatus : byte
+    {
+        Query,
+        Available,
+        Busy,
+        Unavailable
+    }
+
+    public sealed class ProjectileReflectionLeaseLookup
+    {
+        public readonly uint ProjectileId;
+        public readonly ulong Nonce;
+        public readonly ProjectileReflectionLeaseStatus Status;
+        public readonly ProjectileReflectionLease Lease;
+        public readonly ProjectileReflectionParticipant Holder;
+
+        internal ProjectileReflectionLeaseLookup(uint projectileId, ulong nonce,
+            ProjectileReflectionLeaseStatus status, ProjectileReflectionLease lease,
+            ProjectileReflectionParticipant holder)
+        {
+            ProjectileId = projectileId;
+            Nonce = nonce;
+            Status = status;
+            Lease = lease;
+            Holder = holder;
+        }
     }
 
     public sealed class ProjectileReflectionMessage
@@ -19,6 +49,7 @@ namespace EtgMultiplayer
         public readonly ProjectileReflectionMessageKind Kind;
         public readonly ProjectileReflectionRequest Request;
         public readonly ProjectileReflectionReplicaState Snapshot;
+        public readonly ProjectileReflectionLeaseLookup Lookup;
         public readonly ProjectileReflectionParticipant PreviousHolder;
         public readonly uint ReleasedStateHash, ResultHash;
         public readonly byte State;
@@ -50,6 +81,15 @@ namespace EtgMultiplayer
             stateBytes = snapshot.StateBytes;
         }
 
+        internal ProjectileReflectionMessage(ProjectileReflectionMessageKind kind,
+            ProjectileReflectionLeaseLookup lookup)
+        {
+            Kind = kind;
+            Lookup = lookup;
+            invocation = new byte[0];
+            stateBytes = new byte[0];
+        }
+
         public ProjectileReflectionGrant Grant()
         {
             if ((Kind != ProjectileReflectionMessageKind.Grant
@@ -68,6 +108,7 @@ namespace EtgMultiplayer
         public const byte Format = 1;
         public const int HeaderSize = 140;
         public const int SnapshotHeaderSize = 97;
+        public const int LeaseQuerySize = 16, LeaseReplySize = 99;
         public const int MaximumStateBytes = ProjectileReflectionDeliveryWire.MaximumPayload
             - HeaderSize - ProjectileReflectionObservationCodec.InvocationSize;
 
@@ -84,6 +125,12 @@ namespace EtgMultiplayer
             if (message.Kind == ProjectileReflectionMessageKind.Snapshot)
                 return message.Snapshot != null && route.Contains(message.Snapshot.Lease)
                     && fromAuthority && route.Remote.Slot != 0;
+            if (message.Kind == ProjectileReflectionMessageKind.LeaseQuery)
+                return message.Lookup != null && toAuthority && route.Local.Slot != 0;
+            if (message.Kind == ProjectileReflectionMessageKind.LeaseReply)
+                return message.Lookup != null && fromAuthority && route.Remote.Slot != 0
+                    && (message.Lookup.Status != ProjectileReflectionLeaseStatus.Available
+                        || route.Contains(message.Lookup.Lease));
             if (message.Request == null || !route.Contains(message.Request.ExpectedLease)) return false;
             if (message.Kind == ProjectileReflectionMessageKind.Request || message.Kind == ProjectileReflectionMessageKind.Applied)
                 return toAuthority && route.Local.Equals(message.Request.Requester);
@@ -99,6 +146,30 @@ namespace EtgMultiplayer
         public static ProjectileReflectionMessage CreateSnapshot(ProjectileReflectionReplicaState snapshot)
         {
             return snapshot == null ? null : new ProjectileReflectionMessage(snapshot);
+        }
+
+        public static ProjectileReflectionMessage CreateLeaseQuery(uint projectileId, ulong nonce)
+        {
+            if (projectileId == 0 || nonce == 0 || nonce == ulong.MaxValue) return null;
+            return new ProjectileReflectionMessage(ProjectileReflectionMessageKind.LeaseQuery,
+                new ProjectileReflectionLeaseLookup(projectileId, nonce, ProjectileReflectionLeaseStatus.Query,
+                    default(ProjectileReflectionLease), default(ProjectileReflectionParticipant)));
+        }
+
+        public static ProjectileReflectionMessage CreateLeaseReply(ProjectileReflectionLeaseLookup query,
+            ProjectileReflectionLeaseStatus status, ProjectileReflectionLease lease,
+            ProjectileReflectionParticipant holder)
+        {
+            if (query == null || query.Status != ProjectileReflectionLeaseStatus.Query
+                || query.ProjectileId == 0 || query.Nonce == 0 || query.Nonce == ulong.MaxValue) return null;
+            if (status == ProjectileReflectionLeaseStatus.Available)
+            {
+                if (!lease.IsValid || lease.ProjectileId != query.ProjectileId || !holder.IsValid) return null;
+            }
+            else if ((status != ProjectileReflectionLeaseStatus.Busy && status != ProjectileReflectionLeaseStatus.Unavailable)
+                || !lease.Equals(default(ProjectileReflectionLease)) || !EmptyParticipant(holder)) return null;
+            return new ProjectileReflectionMessage(ProjectileReflectionMessageKind.LeaseReply,
+                new ProjectileReflectionLeaseLookup(query.ProjectileId, query.Nonce, status, lease, holder));
         }
 
         public static ProjectileReflectionMessage Create(ProjectileReflectionMessageKind kind,
@@ -141,6 +212,7 @@ namespace EtgMultiplayer
         {
             if (message == null) return null;
             if (message.Kind == ProjectileReflectionMessageKind.Snapshot) return EncodeSnapshot(message.Snapshot);
+            if (message.Lookup != null) return EncodeLeaseLookup(message);
             byte[] invocation = message.Invocation, state = message.StateBytes;
             ProjectileReflectionRequest request = message.Request;
             using (MemoryStream stream = new MemoryStream(HeaderSize + invocation.Length + state.Length))
@@ -178,6 +250,9 @@ namespace EtgMultiplayer
             if (packet == null || packet.Length < 4 || packet.Length > ProjectileReflectionDeliveryWire.MaximumPayload
                 || packet[0] != Format || packet[3] != 0) return false;
             if (packet[1] == (byte)ProjectileReflectionMessageKind.Snapshot) return TryReadSnapshot(packet, out message);
+            if (packet[1] == (byte)ProjectileReflectionMessageKind.LeaseQuery
+                || packet[1] == (byte)ProjectileReflectionMessageKind.LeaseReply)
+                return TryReadLeaseLookup(packet, out message);
             if (packet.Length < HeaderSize + ProjectileReflectionObservationCodec.InvocationSize) return false;
             using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
             {
@@ -196,6 +271,66 @@ namespace EtgMultiplayer
                     || packet.Length != HeaderSize + invocationLength + stateLength) return false;
                 message = Create((ProjectileReflectionMessageKind)packet[1], request, previous,
                     releasedHash, resultHash, packet[2], reader.ReadBytes(invocationLength), reader.ReadBytes(stateLength));
+                return message != null;
+            }
+        }
+
+        private static byte[] EncodeLeaseLookup(ProjectileReflectionMessage message)
+        {
+            ProjectileReflectionLeaseLookup lookup = message.Lookup;
+            bool available = lookup.Status == ProjectileReflectionLeaseStatus.Available;
+            using (MemoryStream stream = new MemoryStream(available ? LeaseReplySize : LeaseQuerySize))
+            using (BinaryWriter writer = new BinaryWriter(stream))
+            {
+                writer.Write(Format);
+                writer.Write((byte)message.Kind);
+                writer.Write((byte)lookup.Status);
+                writer.Write((byte)0);
+                writer.Write(lookup.ProjectileId);
+                writer.Write(lookup.Nonce);
+                if (available)
+                {
+                    ProjectileReflectionLease lease = lookup.Lease;
+                    writer.Write(lease.WireSession.ToByteArray());
+                    writer.Write(lease.Branch.ToByteArray());
+                    writer.Write(lease.AuthorityIncarnation.ToByteArray());
+                    writer.Write(lease.Floor);
+                    writer.Write(lease.ProjectileId);
+                    writer.Write(lease.Version);
+                    ProjectileReflectionDeliveryWire.WriteParticipant(writer, lookup.Holder);
+                }
+                return stream.ToArray();
+            }
+        }
+
+        private static bool TryReadLeaseLookup(byte[] packet, out ProjectileReflectionMessage message)
+        {
+            message = null;
+            if (packet.Length < LeaseQuerySize) return false;
+            ProjectileReflectionLeaseStatus status = (ProjectileReflectionLeaseStatus)packet[2];
+            bool available = status == ProjectileReflectionLeaseStatus.Available;
+            if (packet.Length != (available ? LeaseReplySize : LeaseQuerySize)) return false;
+            using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
+            {
+                reader.BaseStream.Position = 4;
+                ProjectileReflectionMessage query = CreateLeaseQuery(reader.ReadUInt32(), reader.ReadUInt64());
+                if (query == null) return false;
+                if (packet[1] == (byte)ProjectileReflectionMessageKind.LeaseQuery)
+                {
+                    if (status != ProjectileReflectionLeaseStatus.Query) return false;
+                    message = query;
+                    return true;
+                }
+                ProjectileReflectionLease lease = default(ProjectileReflectionLease);
+                ProjectileReflectionParticipant holder = default(ProjectileReflectionParticipant);
+                if (available)
+                {
+                    lease = new ProjectileReflectionLease(new Guid(reader.ReadBytes(16)),
+                        new Guid(reader.ReadBytes(16)), new Guid(reader.ReadBytes(16)),
+                        reader.ReadUInt16(), reader.ReadUInt32(), reader.ReadUInt64());
+                    holder = ProjectileReflectionDeliveryWire.ReadParticipant(reader);
+                }
+                message = CreateLeaseReply(query.Lookup, status, lease, holder);
                 return message != null;
             }
         }

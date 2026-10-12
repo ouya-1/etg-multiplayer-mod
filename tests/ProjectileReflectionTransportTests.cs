@@ -51,9 +51,25 @@ namespace EtgMultiplayer
         private int snapshotApplyAttempts, snapshotsApplied;
         private bool snapshotMetadataReady = true;
         private Action<ProjectileReflectionMessageDelivery, Dictionary<uint, ulong>> snapshotPublisher;
+        private sealed class PendingReflectionLeaseQuery { }
+        private Func<ProjectileReflectionMessage, bool> leaseLookup;
+        private int leaseQueryTicks;
+        private void QueueProjectileReflectionLeaseQueries(ReflectionTransportPeer peer, float now)
+        { if (IsClient) leaseQueryTicks++; }
+        private bool HandleProjectileReflectionLeaseLookup(ReflectionTransportPeer peer,
+            ProjectileReflectionMessage message)
+        {
+            if (message.Kind != ProjectileReflectionMessageKind.LeaseQuery
+                && message.Kind != ProjectileReflectionMessageKind.LeaseReply) return false;
+            return leaseLookup != null && leaseLookup(message);
+        }
         private void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery channel,
             Dictionary<uint, ulong> versions)
         { if (snapshotPublisher != null) snapshotPublisher(channel, versions); }
+        private void ApplyPendingProjectileReflectionSnapshots(ReflectionTransportPeer peer) { }
+        private bool HandleProjectileReflectionSnapshot(ReflectionTransportPeer peer,
+            ProjectileReflectionReplicaState snapshot)
+        { return ApplyProjectileReflectionSnapshot(snapshot, peer.delivery.Route); }
         private bool ApplyProjectileReflectionSnapshot(ProjectileReflectionReplicaState snapshot,
             ProjectileReflectionDeliveryRoute route)
         {
@@ -254,6 +270,12 @@ namespace EtgMultiplayer
                 ProjectileReflectionDeliveryRoute route = Route;
                 ProjectileReflectionLease lease = new ProjectileReflectionLease(route.WireSession, route.Branch,
                     route.AuthorityIncarnation, route.Floor, 91, 1);
+                if (kind == ProjectileReflectionMessageKind.LeaseQuery)
+                    return ProjectileReflectionMessageCodec.CreateLeaseQuery(91, 19);
+                if (kind == ProjectileReflectionMessageKind.LeaseReply)
+                    return ProjectileReflectionMessageCodec.CreateLeaseReply(
+                        ProjectileReflectionMessageCodec.CreateLeaseQuery(91, 19).Lookup,
+                        ProjectileReflectionLeaseStatus.Available, lease, route.Local);
                 if (kind == ProjectileReflectionMessageKind.Snapshot)
                     return ProjectileReflectionMessageCodec.CreateSnapshot(ProjectileReflectionReplicaState.Create(
                         lease, route.Local, 9, ProjectileReflectionStateCodec.Encode(lease,
@@ -377,7 +399,8 @@ namespace EtgMultiplayer
                 Check("transport-game-envelope-" + kind, delegate {
                     Pair p = new Pair(); p.Start();
                     bool host = kind == ProjectileReflectionMessageKind.Release || kind == ProjectileReflectionMessageKind.Grant
-                        || kind == ProjectileReflectionMessageKind.Result || kind == ProjectileReflectionMessageKind.Snapshot;
+                        || kind == ProjectileReflectionMessageKind.Result || kind == ProjectileReflectionMessageKind.Snapshot
+                        || kind == ProjectileReflectionMessageKind.LeaseReply;
                     Require(p.Queue(host, p.Message(kind, 3)), "Business message enqueue failed.");
                     (host ? p.H : p.C).Tick(0.1f); p.Pump();
                     ReflectionTransportInbound inbound = p.Peek(!host);
@@ -593,10 +616,12 @@ namespace EtgMultiplayer
                 ReflectionTransportPeer peer = pair.H.reflectionTransportPeers[pair.Client];
                 ProjectileReflectionMessageDelivery old = peer.delivery;
                 peer.publishedReflections[91] = 2;
+                peer.leaseQueries[91] = new PendingReflectionLeaseQuery();
                 pair.C.In(pair.C.ClearProjectileReflectionTransport);
                 pair.C.Tick(0.1f); pair.Pump();
                 Require(old.Closed && !ReferenceEquals(peer.delivery, old)
-                    && peer.publishedReflections.Count == 0, "New stream inherited old peer publication state.");
+                    && peer.publishedReflections.Count == 0 && peer.leaseQueries.Count == 0,
+                    "New stream inherited old peer publication or lookup state.");
             });
             Check("transport-snapshot-publisher-runs-only-on-ready-channel", delegate {
                 Pair pair = new Pair(); int calls = 0;
@@ -611,9 +636,44 @@ namespace EtgMultiplayer
             });
         }
 
+        private static void LeaseLookupCases()
+        {
+            foreach (ProjectileReflectionMessageKind kind in new[] {
+                ProjectileReflectionMessageKind.LeaseQuery, ProjectileReflectionMessageKind.LeaseReply })
+            {
+                ProjectileReflectionMessageKind phase = kind;
+                Check("transport-lease-lookup-business-tick-" + phase, delegate {
+                    Pair pair = new Pair(); pair.Start();
+                    bool fromHost = phase == ProjectileReflectionMessageKind.LeaseReply;
+                    EtgMultiplayerPlugin sender = fromHost ? pair.H : pair.C, receiver = fromHost ? pair.C : pair.H;
+                    int calls = 0;
+                    receiver.leaseLookup = delegate(ProjectileReflectionMessage message) {
+                        calls++;
+                        Require(message.Kind == phase && message.Lookup.ProjectileId == 91 && message.Lookup.Nonce == 19
+                            && message.Request == null && message.Grant() == null, "Business tick changed lookup identity.");
+                        return true;
+                    };
+                    Require(pair.Queue(fromHost, pair.Message(phase, 0)), "Lookup did not enqueue.");
+                    sender.Tick(0.1f); pair.Pump();
+                    Require(calls == 0 && pair.Peek(!fromHost) != null, "Receive executed the business consumer.");
+                    receiver.Tick(0.2f);
+                    Require(calls == 1 && pair.Peek(!fromHost) == null, "Tick failed to consume lookup once.");
+                });
+            }
+            Check("transport-lease-query-generator-needs-ready-stream", delegate {
+                Pair pair = new Pair();
+                pair.C.Tick(0);
+                Require(pair.C.leaseQueryTicks == 0, "Lookup generator ran before handshake.");
+                pair.Pump(); pair.C.Tick(0.1f);
+                Require(pair.C.leaseQueryTicks == 1, "Ready stream did not run the lookup generator.");
+                pair.C.ClientRecoveryBlocked = true; pair.C.Tick(0.2f);
+                Require(pair.C.leaseQueryTicks == 1, "Blocked recovery still generated lookups.");
+            });
+        }
+
         public static int Main()
         {
-            HandshakeCases(); DeliveryCases(); GateCases(); SnapshotCases();
+            HandshakeCases(); DeliveryCases(); GateCases(); SnapshotCases(); LeaseLookupCases();
             Console.WriteLine("REFLECTION_TRANSPORT_CHECKS=" + checks + " FAIL=" + failures
                 + " WORLD_ENVELOPE=1 PARENT_DISPATCH=0 UNITY=0 NETWORK=0 NATIVE_REFLECTION=0");
             return failures == 0 ? 0 : 1;

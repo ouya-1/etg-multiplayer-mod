@@ -38,7 +38,7 @@ $result = [ordered]@{
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     parentDispatcherExecution=$false;worldEnvelopeExecution=$false;transportAdapterExecution=$false
     compilation='Twelve complete product files plus seven verbatim World envelope/game-send methods and four constants'
-    boundary='Unity clock, Peer/identity tables, recovery predicates, replica publication/application and physical sender are explicit fixtures; parent dispatchers have AST wiring checks, not runtime execution'
+    boundary='Unity clock, Peer/identity tables, recovery predicates, replica publication/application, lease lookup business callbacks and physical sender are explicit fixtures; parent dispatchers have AST wiring checks, not runtime execution'
     inputBinding='Direct original inputs with before/after SHA256; no source or library copies'
     checks=0;wiringChecks=0;failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
 }

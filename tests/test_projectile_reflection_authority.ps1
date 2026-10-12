@@ -18,7 +18,8 @@ $reflectionTypes = @()
 if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerProjectileReflectionReplicaState.cs')) {
     $reflectionTypes = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
         'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionObservation.cs',
-        'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionReplicaState.cs')) {
+        'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionReplicaState.cs',
+        'EtgMultiplayerProjectileReflectionDelivery.cs', 'EtgMultiplayerProjectileReflectionMessages.cs')) {
         Join-Path $Source $name
     })
 }

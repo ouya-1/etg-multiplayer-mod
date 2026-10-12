@@ -56,6 +56,12 @@ internal static class ProjectileReflectionDeliveryTests
 
     private static ProjectileReflectionMessage Message(ProjectileReflectionMessageKind kind)
     {
+        if (kind == ProjectileReflectionMessageKind.LeaseQuery)
+            return ProjectileReflectionMessageCodec.CreateLeaseQuery(Lease.ProjectileId, 19);
+        if (kind == ProjectileReflectionMessageKind.LeaseReply)
+            return ProjectileReflectionMessageCodec.CreateLeaseReply(
+                Message(ProjectileReflectionMessageKind.LeaseQuery).Lookup,
+                ProjectileReflectionLeaseStatus.Available, Lease, Host);
         if (kind == ProjectileReflectionMessageKind.Snapshot)
         {
             ProjectileReflectionLease lease = Lease.Next();
@@ -389,15 +395,23 @@ internal static class ProjectileReflectionDeliveryTests
                 ProjectileReflectionMessage message = Message(kind), decoded;
                 Require(message != null, "Valid message was rejected.");
                 byte[] packet = ProjectileReflectionMessageCodec.Encode(message);
-                int header = kind == ProjectileReflectionMessageKind.Snapshot
-                    ? ProjectileReflectionMessageCodec.SnapshotHeaderSize : ProjectileReflectionMessageCodec.HeaderSize;
+                int header = message.Lookup != null
+                    ? message.Lookup.Status == ProjectileReflectionLeaseStatus.Available
+                        ? ProjectileReflectionMessageCodec.LeaseReplySize : ProjectileReflectionMessageCodec.LeaseQuerySize
+                    : kind == ProjectileReflectionMessageKind.Snapshot
+                        ? ProjectileReflectionMessageCodec.SnapshotHeaderSize : ProjectileReflectionMessageCodec.HeaderSize;
                 Require(packet.Length == header + message.Invocation.Length
                     + message.StateBytes.Length, "Message length changed.");
                 Require(ProjectileReflectionMessageCodec.TryRead(packet, out decoded)
                     && decoded.Kind == kind
-                    && (kind == ProjectileReflectionMessageKind.Snapshot
-                        ? decoded.Request == null && decoded.Snapshot.Same(message.Snapshot)
-                        : decoded.Request.SameDelivery(message.Request))
+                    && (message.Lookup != null
+                        ? decoded.Lookup != null && decoded.Lookup.ProjectileId == message.Lookup.ProjectileId
+                            && decoded.Lookup.Nonce == message.Lookup.Nonce && decoded.Lookup.Status == message.Lookup.Status
+                            && decoded.Lookup.Lease.Equals(message.Lookup.Lease)
+                            && decoded.Lookup.Holder.Equals(message.Lookup.Holder) && decoded.Request == null
+                        : kind == ProjectileReflectionMessageKind.Snapshot
+                            ? decoded.Request == null && decoded.Snapshot.Same(message.Snapshot)
+                            : decoded.Request.SameDelivery(message.Request))
                     && decoded.PreviousHolder.Equals(message.PreviousHolder)
                     && ProjectileReflectionDeliveryWire.Equal(packet, ProjectileReflectionMessageCodec.Encode(decoded)),
                     "Canonical message roundtrip failed.");
@@ -567,16 +581,112 @@ internal static class ProjectileReflectionDeliveryTests
                 && !ProjectileReflectionMessageCodec.ValidRoute(snapshot, Route(Old, Client)),
                 "Replica publication escaped its authority-only route.");
         });
+        Check("message-lease-lookup-is-never-an-executable-request", delegate {
+            foreach (ProjectileReflectionMessageKind kind in new[] {
+                ProjectileReflectionMessageKind.LeaseQuery, ProjectileReflectionMessageKind.LeaseReply })
+            {
+                ProjectileReflectionMessage message = Message(kind);
+                Require(message.Lookup != null && message.Request == null && message.Grant() == null
+                    && message.Snapshot == null && message.Invocation.Length == 0 && message.StateBytes.Length == 0
+                    && message.ReleasedStateHash == 0 && message.ResultHash == 0 && message.State == TxnState.Unknown,
+                    "Lease metadata masqueraded as executable authority.");
+            }
+        });
+        Check("message-lease-query-invalid-identifiers", delegate {
+            Require(ProjectileReflectionMessageCodec.CreateLeaseQuery(0, 1) == null
+                && ProjectileReflectionMessageCodec.CreateLeaseQuery(91, 0) == null
+                && ProjectileReflectionMessageCodec.CreateLeaseQuery(91, ulong.MaxValue) == null
+                && ProjectileReflectionMessageCodec.CreateLeaseReply(new ProjectileReflectionLeaseLookup(
+                    0, 0, ProjectileReflectionLeaseStatus.Query, default(ProjectileReflectionLease), Nobody),
+                    ProjectileReflectionLeaseStatus.Available, Lease, Host) == null,
+                "Invalid or exhausted lookup identity was accepted.");
+        });
+        Check("message-lease-reply-status-and-identity-bound", delegate {
+            ProjectileReflectionLeaseLookup query = Message(ProjectileReflectionMessageKind.LeaseQuery).Lookup;
+            var other = new ProjectileReflectionLease(Session, Branch, Host.Incarnation, 7, 92, 1);
+            Require(ProjectileReflectionMessageCodec.CreateLeaseReply(query,
+                    ProjectileReflectionLeaseStatus.Available, other, Host) == null
+                && ProjectileReflectionMessageCodec.CreateLeaseReply(query,
+                    ProjectileReflectionLeaseStatus.Available, Lease, Nobody) == null
+                && ProjectileReflectionMessageCodec.CreateLeaseReply(query,
+                    ProjectileReflectionLeaseStatus.Busy, Lease, Host) == null
+                && ProjectileReflectionMessageCodec.CreateLeaseReply(query,
+                    ProjectileReflectionLeaseStatus.Query, default(ProjectileReflectionLease), Nobody) == null
+                && ProjectileReflectionMessageCodec.CreateLeaseReply(Message(ProjectileReflectionMessageKind.LeaseReply).Lookup,
+                    ProjectileReflectionLeaseStatus.Available, Lease, Host) == null,
+                "Reply invented a different projectile, holder or status.");
+        });
+        foreach (ProjectileReflectionLeaseStatus value in Enum.GetValues(typeof(ProjectileReflectionLeaseStatus)))
+        {
+            ProjectileReflectionLeaseStatus status = value;
+            Check("message-lease-lookup-loopback-and-malformed-" + status, delegate {
+                ProjectileReflectionMessage query = Message(ProjectileReflectionMessageKind.LeaseQuery);
+                bool isQuery = status == ProjectileReflectionLeaseStatus.Query;
+                bool available = status == ProjectileReflectionLeaseStatus.Available;
+                ProjectileReflectionMessage message = isQuery ? query
+                    : ProjectileReflectionMessageCodec.CreateLeaseReply(query.Lookup, status,
+                        available ? Lease : default(ProjectileReflectionLease), available ? Host : Nobody);
+                byte[] good = ProjectileReflectionMessageCodec.Encode(message);
+                Require(good.Length == (available ? 99 : 16), "Lookup wire size changed.");
+                ProjectileReflectionMessage decoded;
+                for (int length = 0; length < good.Length; length++)
+                {
+                    byte[] truncated = new byte[length]; Array.Copy(good, truncated, length);
+                    Require(!ProjectileReflectionMessageCodec.TryRead(truncated, out decoded),
+                        "Truncated lookup accepted: " + length);
+                }
+                foreach (int offset in new int[] { 0, 1, 2, 3 })
+                {
+                    byte[] invalid = (byte[])good.Clone(); invalid[offset] = 255;
+                    Require(!ProjectileReflectionMessageCodec.TryRead(invalid, out decoded),
+                        "Malformed lookup header accepted: " + offset);
+                }
+                foreach (int offset in new int[] { 4, 8 })
+                {
+                    byte[] invalid = (byte[])good.Clone(); Array.Clear(invalid, offset, offset == 4 ? 4 : 8);
+                    Require(!ProjectileReflectionMessageCodec.TryRead(invalid, out decoded), "Zero lookup identity accepted.");
+                }
+                if (available)
+                {
+                    byte[] mismatched = (byte[])good.Clone(); mismatched[66] ^= 1;
+                    Require(!ProjectileReflectionMessageCodec.TryRead(mismatched, out decoded),
+                        "Reply's duplicate projectile id disagreed.");
+                    byte[] invalidHolder = (byte[])good.Clone(); invalidHolder[78] = 4;
+                    Require(!ProjectileReflectionMessageCodec.TryRead(invalidHolder, out decoded), "Invalid reply holder accepted.");
+                }
+                byte[] trailing = new byte[good.Length + 1]; Array.Copy(good, trailing, good.Length);
+                Require(!ProjectileReflectionMessageCodec.TryRead(trailing, out decoded), "Trailing lookup byte accepted.");
+                ProjectileReflectionParticipant from = isQuery ? Client : Host, to = isQuery ? Host : Client;
+                var sender = new ProjectileReflectionMessageDelivery(Route(from, to));
+                var receiver = new ProjectileReflectionMessageDelivery(Route(to, from));
+                ulong sequence;
+                Require(sender.TryEnqueue(message, out sequence), "Lookup did not enqueue.");
+                using (var a = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                using (var b = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    sender.Flush(0, delegate(byte[] packet) {
+                        byte[] ack, ignored;
+                        Require(receiver.Receive(ThroughUdp(a, b, packet), from, out ack)
+                            && sender.Receive(ThroughUdp(b, a, ack), to, out ignored), "Lookup UDP/ACK roundtrip failed.");
+                        return true;
+                    }, 1);
+                }
+                Require(sender.OutboxCount == 0 && receiver.TryPeek(out sequence, out decoded)
+                    && decoded.Lookup.Status == status && decoded.Lookup.Nonce == query.Lookup.Nonce
+                    && decoded.Grant() == null && receiver.Consume(sequence), "Lookup became executable or lost its identity.");
+            });
+        }
         foreach (ProjectileReflectionMessageKind value in Enum.GetValues(typeof(ProjectileReflectionMessageKind)))
         {
             ProjectileReflectionMessageKind kind = value;
             Check("message-authenticated-phase-route-" + kind, delegate {
                 ProjectileReflectionParticipant from = kind == ProjectileReflectionMessageKind.Request
-                    || kind == ProjectileReflectionMessageKind.Applied ? Client
+                    || kind == ProjectileReflectionMessageKind.Applied || kind == ProjectileReflectionMessageKind.LeaseQuery ? Client
                     : kind == ProjectileReflectionMessageKind.Released ? Old : Host;
                 ProjectileReflectionParticipant to = kind == ProjectileReflectionMessageKind.Release ? Old
                     : kind == ProjectileReflectionMessageKind.Grant || kind == ProjectileReflectionMessageKind.Result
-                        || kind == ProjectileReflectionMessageKind.Snapshot ? Client : Host;
+                        || kind == ProjectileReflectionMessageKind.Snapshot
+                        || kind == ProjectileReflectionMessageKind.LeaseReply ? Client : Host;
                 var sender = new ProjectileReflectionMessageDelivery(Route(from, to));
                 var receiver = new ProjectileReflectionMessageDelivery(Route(to, from));
                 ProjectileReflectionMessage message = Message(kind);

@@ -28,6 +28,13 @@ namespace EtgMultiplayer
             internal bool ready, closed;
             internal ProjectileReflectionMessageDelivery delivery;
             internal readonly Dictionary<uint, ulong> publishedReflections = new Dictionary<uint, ulong>();
+            internal readonly Dictionary<uint, PendingReflectionLeaseQuery> leaseQueries =
+                new Dictionary<uint, PendingReflectionLeaseQuery>();
+            internal readonly Dictionary<uint, ProjectileReflectionReplicaState> pendingReflections =
+                new Dictionary<uint, ProjectileReflectionReplicaState>();
+            internal int leaseQueryCursor;
+            internal ulong nextLeaseQuery;
+            internal float lastLeaseQuery = float.NaN;
         }
 
         private sealed class ReflectionTransportInbound
@@ -52,6 +59,8 @@ namespace EtgMultiplayer
             peer.ready = false;
             if (peer.delivery != null) peer.delivery.Close();
             peer.publishedReflections.Clear();
+            peer.leaseQueries.Clear();
+            peer.pendingReflections.Clear();
             ReflectionTransportPeer current;
             if (reflectionTransportPeers.TryGetValue(peer.handle, out current) && ReferenceEquals(peer, current))
                 reflectionTransportPeers.Remove(peer.handle);
@@ -201,16 +210,19 @@ namespace EtgMultiplayer
                     }
                     if (!ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null) continue;
                     ProjectileReflectionMessageDelivery channel = peer.delivery;
-                    PublishProjectileReflectionSnapshots(channel, peer.publishedReflections);
+                    ApplyPendingProjectileReflectionSnapshots(peer);
                     ReflectionTransportInbound inbound;
                     int consumed = 0;
-                    while (consumed < 8 && PeekProjectileReflectionMessage(peer.handle, out inbound)
-                        && inbound.message.Kind == ProjectileReflectionMessageKind.Snapshot)
+                    while (consumed < 8 && PeekProjectileReflectionMessage(peer.handle, out inbound))
                     {
-                        if (!ApplyProjectileReflectionSnapshot(inbound.message.Snapshot, channel.Route)
-                            || !ConsumeProjectileReflectionMessage(inbound)) break;
+                        bool handled = inbound.message.Kind == ProjectileReflectionMessageKind.Snapshot
+                            ? HandleProjectileReflectionSnapshot(peer, inbound.message.Snapshot)
+                            : HandleProjectileReflectionLeaseLookup(peer, inbound.message);
+                        if (!handled || !ConsumeProjectileReflectionMessage(inbound)) break;
                         consumed++;
                     }
+                    QueueProjectileReflectionLeaseQueries(peer, now);
+                    PublishProjectileReflectionSnapshots(channel, peer.publishedReflections);
                     channel.Flush(now, delegate(byte[] packet) {
                         return ReferenceEquals(peer.delivery, channel) && ReflectionTransportPeerCurrent(peer)
                             && SendReflectionTransportPacket(peer, ProjectileReflectionTransportWire.WrapDelivery(packet))
@@ -242,6 +254,9 @@ namespace EtgMultiplayer
                     { reflectionTransportRejected++; return; }
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
+                    peer.leaseQueries.Clear();
+                    peer.pendingReflections.Clear();
+                    peer.leaseQueryCursor = 0;
                     peer.ready = false;
                     peer.clientGeneration = frame.ClientGeneration;
                     peer.challenge = frame.Challenge;
@@ -270,6 +285,9 @@ namespace EtgMultiplayer
                 {
                     if (peer.delivery != null) peer.delivery.Close();
                     peer.publishedReflections.Clear();
+                    peer.leaseQueries.Clear();
+                    peer.pendingReflections.Clear();
+                    peer.leaseQueryCursor = 0;
                     peer.hostGeneration = frame.HostGeneration;
                     peer.delivery = new ProjectileReflectionMessageDelivery(route.Reverse());
                 }

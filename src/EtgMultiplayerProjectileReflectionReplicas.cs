@@ -36,7 +36,37 @@ namespace EtgMultiplayer
             }
         }
 
-        // False retains the bounded inbox entry until its world metadata arrives.
+        private void ApplyPendingProjectileReflectionSnapshots(ReflectionTransportPeer peer)
+        {
+            foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in
+                new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(peer.pendingReflections))
+                if (ApplyProjectileReflectionSnapshot(pair.Value, peer.delivery.Route))
+                    peer.pendingReflections.Remove(pair.Key);
+        }
+
+        private bool HandleProjectileReflectionSnapshot(ReflectionTransportPeer peer,
+            ProjectileReflectionReplicaState snapshot)
+        {
+            if (ApplyProjectileReflectionSnapshot(snapshot, peer.delivery.Route)) return true;
+            uint id = snapshot.Lease.ProjectileId;
+            ProjectileReflectionReplicaState previous;
+            if (peer.pendingReflections.TryGetValue(id, out previous))
+            {
+                if (!previous.Lease.SameProjectile(snapshot.Lease) || snapshot.Lease.Version < previous.Lease.Version)
+                { reflectionSnapshotsRejected++; return true; }
+                if (snapshot.Lease.Version == previous.Lease.Version)
+                {
+                    if (!previous.Same(snapshot)) reflectionSnapshotsRejected++;
+                    return true;
+                }
+            }
+            else if (peer.pendingReflections.Count >= ProjectileReflectionDeliveryChannel.Window) return false;
+            // Committed observations may wait for world metadata without blocking unrelated lease replies.
+            peer.pendingReflections[id] = snapshot;
+            return true;
+        }
+
+        // False requires bounded retention until its world metadata arrives, not an application ACK.
         private bool ApplyProjectileReflectionSnapshot(ProjectileReflectionReplicaState snapshot,
             ProjectileReflectionDeliveryRoute route)
         {
