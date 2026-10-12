@@ -1754,6 +1754,67 @@
         "state": "bounded-cross-cutting-controls-not-mechanism-closeout",
         "itemsClosed": 0,
         "evidence": "local/sync-implementation-20261009-084000/audit-integration-v47-20261011-203534-039906/result.json"
+      },
+      "activeAnswerOwnerBinding": {
+        "issue": 6,
+        "status": "independently-accepted-offline",
+        "finding": "client-answer-owner-binding-and-result-directory-contract",
+        "verificationCeiling": "source_evidence",
+        "fullPipelineRefreshPending": true,
+        "cases": {
+          "productChecks": 48,
+          "productFailures": 0,
+          "behaviouralMutationFailures": 12,
+          "compiledMutations": 1,
+          "safetyControls": 31,
+          "safetyFailures": 0,
+          "reviewerIndependentRuns": 2
+        },
+        "implementation": "客户端 HandleActiveItemUsed 摘除 pending 前必须核对广播应答里的发起者槽位（packet[25] == (byte)mySlot）：其他玩家同 itemId/ordinal 的应答不得摘掉本进程尚未被应答的请求，同时保留重传与共享治疗去重。runner 同时收窄结果目录契约：首选结果路径已存在即拒绝且零写入（CreateNew + 独占句柄 + Flush(true)），证据落到新 GUID 身份，finally 不再重建被拒目录；子进程快照不落盘完整命令行，pid 必须为有效正整数。",
+        "frozenIdentity": {
+          "product": "9AE0C91C19C5DB87BD6C70678E3C82D89821152500541B148DA55C973BEC21FF",
+          "fixture": "64E439334EBA05AF9E58BC2188EFCBA1252C2FE4A58B87DD189D4222690840DC",
+          "runner": "7EAE9F43F483F4E0905A43BBF8D1876E343AA34AA61883E04FF6342EA384B7F1"
+        },
+        "evidence": [
+          "docs/current/issue6-dsh-active-authority-review-20261013.md",
+          "local/issue6-active-authority-20261013/active-authority-main-c7-current-20261013-054755-793-7ab041c2/result.json",
+          "local/issue6-active-authority-20261013/active-authority-main-c7-safety-20261013-054755-973-101400a1/result.json"
+        ],
+        "reviewerReceipts": {
+          "c6": [
+            "local/issue6-active-authority-20261013/active-authority-main-c6-current-20261013-050958-002/result.json",
+            "local/issue6-active-authority-20261013/active-authority-main-c6-safety-20261013-050958-012/result.json"
+          ],
+          "c7": [
+            "local/issue6-active-authority-20261013/active-authority-main-c7-current-20261013-054755-793-7ab041c2/result.json",
+            "local/issue6-active-authority-20261013/active-authority-main-c7-safety-20261013-054755-973-101400a1/result.json"
+          ]
+        },
+        "cleanup": {
+          "normalTempBefore": 99721,
+          "normalTempAfter": 0,
+          "safetyTempBefore": 3665,
+          "safetyTempAfter": 0,
+          "oldFilesDeleted": 0,
+          "oldArtifactsUntouched": true
+        },
+        "protocolInput": 132,
+        "protocolInputCommitted": false,
+        "protocolUnchanged": true,
+        "itemsClosed": 0,
+        "nativeVerified": false,
+        "unityWorldSubstituted": true,
+        "steamVerified": false,
+        "networkExecution": false,
+        "deployed": false,
+        "mechanismCoverage": "只证明 host 回应归属不会误清本地 pending，并保留共享效果/重传与去重；31 项安全控是 runner 契约控制，不是产品机制数。",
+        "remaining": [
+          "SubmitActiveProfile 三个同名重载入口的 ordinal 分配与提交前校验仍未覆盖",
+          "profile 7/9/10 主机重传响应点与「从未执行的 ordinal 不得假回 Executed」仍未实现",
+          "真实 Unity / 游戏内 / Steam / 四端时序未验收，离线夹具不执行原生 body",
+          "结果目录拒绝语义只在普通 CLR 与真实子进程上验证，未做多机同毫秒压力"
+        ]
       }
     },
     {

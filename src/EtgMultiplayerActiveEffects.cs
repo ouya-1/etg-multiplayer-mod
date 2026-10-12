@@ -2338,12 +2338,20 @@ namespace EtgMultiplayer
             byte profile = packet[ActiveItemProfileOffset];
             // The owner stops retransmitting the moment its own use is answered, whichever way it
             // was answered.
+            // The answer is broadcast to every peer, so it may only retire *this* process's pending
+            // request when it names this process as the activation's owner: byte 25 is the slot the
+            // authority wrote from its own view of the requesting connection.  Without that check a
+            // foreign activation that happens to carry the same item and the same ordinal - and two
+            // peers really do both start at one - retired a request that had never been answered, so
+            // an owner whose request was lost stopped retransmitting and its item was consumed with
+            // no world effect at all.
             if (IsClient)
             {
                 for (int i = activeItemPending.Count - 1; i >= 0; i--)
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
                     if (pending.itemId != itemId || pending.ordinal != ordinal) continue;
+                    if (packet[25] != (byte)mySlot) continue;
                     activeItemPending.RemoveAt(i);
                     LogBoth("Active-item request answered profile=" + pending.profile + " item=" + itemId
                         + " ordinal=" + ordinal + " result=" + packet[5] + " reason=" + packet[6]);

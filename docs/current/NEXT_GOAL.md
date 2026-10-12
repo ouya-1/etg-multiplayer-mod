@@ -62,6 +62,19 @@ B 的 96/0 离线回执和五个本地未提交文件身份已保存，但实现
   台账只在 `groups` 内 `id=floor-readiness` 追加**独立子对象** `lobbySeatReceiptBinding`
   （`status=independently-accepted-offline`，与 `remaining` 序号无关），
   **不改原 status/implemented/remaining、不让任何原生待办变 closed、不改分母、不重排 JSON**。
+- #6（C）**本次收录 = 主审独立复跑通过的离线窄项**：客户端 `HandleActiveItemUsed` 摘除 pending 前必须核对广播应答里的
+  发起者槽位（`packet[25] == (byte)mySlot`），其他玩家同 `itemId`/`ordinal` 的应答不再误清本进程尚未被应答的请求，
+  重传与共享治疗去重保留；runner 同时把结果目录契约收窄为**首选路径已存在即拒绝且零写入**（CreateNew + 独占句柄 +
+  `Flush(true)`、证据落新 GUID、`finally` 不重建被拒目录、快照不落完整命令行、pid 必须正整数）。主审独立复跑：
+  普通 `48/0`、私有去 owner 门禁变异 `48/12`、安全 `31/31`，两轮真实 `exit 0`，Temp `99,721 → 0` 与 `3,665 → 0`；
+  普通回执 `83B18A39…`(21,217 B)、安全回执 `C76BE092…`(24,170 B)（`local/issue6-active-authority-20261013/`），
+  C6 旧两回执 `B09F7AEC…`/`F3EF3F2D…` **保留不改写**。台账只在 `groups` 内 `id=authority-events` 追加**独立子对象**
+  `activeAnswerOwnerBinding`（`status=independently-accepted-offline`，与 `remaining` 序号无关），
+  **不改原 status/implemented/remaining、不挂任何 remaining 序号 closeout、不改分母、不重排 JSON**。
+  **不是全 #6 完成、也不是全 Goal 完成**：31 项安全控是 runner 契约控制而非产品机制数；`SubmitActiveProfile` 三个同名重载
+  入口的 ordinal 分配与提交前校验未覆盖，profile 7/9/10 主机重传响应点与「从未执行的 ordinal 不得假回 Executed」仍未实现，
+  真实 Unity/游戏内/Steam/四端未验；`#6` 保持 open。专属证据
+  [issue6-dsh-active-authority-review-20261013.md](issue6-dsh-active-authority-review-20261013.md)。
 - #7（I）**已同步**：12 路径随 `005653263acfdfdea3e3a048025ad4fbc6a508f7` 落地、四方 HEAD 一致。
 - #10（F）**本次收录 = 主审离线验证的三处窄修复**：旧层对账中付款者已持久 `Paid` 的回执不再被判为终态冲突
   （`NpcTradeCodec.CanAdvancePayment` 只额外放行 `Uncertain→Paid`），付款重试携带真实 `Payment` 回执而非空查询，
