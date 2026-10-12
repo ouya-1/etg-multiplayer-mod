@@ -7,7 +7,7 @@
     "Resolve the independent semantic denominator and exact per-item producer, transport, consumer, ownership, cleanup, resource and ten-fault mapping for all visible mechanisms.",
     "Continue recovery terminal effects, native partial-failure and persistence contracts, host continuation, shots, budgets, cross-floor leases and seat reuse beyond bounded controls.",
     "#5 的 Owner/SetOwnerSafe 退休修复及世界/玩家通道排他已进入源码：所有权101检查前后失败16/0、9个变异；跨通道119检查前后16/0、预算补例后121/0、3个变异。仍须客户端反射权威回传、真实钩子/Shooter、池复用、世界生产者联合执行及网络故障。正式V47 DLL未部署这些增量。",
-    "#17 已复现客户端反射被旧世界样本覆盖：16项完整产品成员检查中6个控制通过、10个反例失败；仅显式反射后状态夹具。未修改产品，反射请求、主机结果、原生回调与归属仍须完成。",
+    "#17 已复现客户端反射被旧世界样本覆盖：16项检查中6个控制通过、10个反例失败。随后新增交接核心，55/0、可靠生命周期245/0及全量构建通过，但尚未接入插件/消息/原生，原覆盖反例仍未修复；反射请求、主机结果、回调与归属继续开放。",
     "Continue transaction reservation/debit/delivery, shrines, companions, synergies, orbitals, followers, hovering guns and Phantom Agunim presentation ownership.",
     "Complete native nine-float audio pose, registration and setter semantics, RTPC, play identity, overflow, reconnect, resource-specific lifecycle and actual audibility.",
     "Continue every other player-visible synchronization item not represented by these milestones. Eight groups and V47 are not a completion ceiling.",
@@ -878,6 +878,38 @@
           "afterBytes": 261621,
           "deletedFiles": 0,
           "measurementExcludesNewReceipts": true
+        }
+      },
+      "projectileReflectionHandoff": {
+        "issue": 17,
+        "state": "offline-core-implemented-not-integrated",
+        "baseCommit": "016013ebc60b61aa39c4ff174efea789a6fce5e5",
+        "transactionDomain": 5,
+        "checks": 55,
+        "failures": 0,
+        "initialChecks": 49,
+        "initialFailures": 4,
+        "reliableLifecycleChecks": 245,
+        "reliableLifecycleFailures": 0,
+        "buildOnlySources": 288,
+        "pluginIntegration": false,
+        "nativeUnityExecution": false,
+        "nativeReflectionExecution": false,
+        "networkExecution": false,
+        "deployed": false,
+        "itemsClosed": 0,
+        "scope": "完整交接/端点产品模块与真实可靠收发器，显式委托和直接投递夹具；旧端停止/快照身份后才授权，异常不复跑。原16/10反例仍开放，原生与消息实际接入未完成。",
+        "evidence": [
+          "docs/current/issue17-reflection-handoff-20261012.md",
+          "docs/current/issue17-reflection-handoff-20261012.json"
+        ],
+        "cleanup": {
+          "status": "BLOCKED_BY_EXECUTION_POLICY",
+          "beforeBytes": 616249,
+          "afterBytes": 616249,
+          "deletedFiles": 0,
+          "measurementExcludesNewReceipts": true,
+          "buildScope": "无重复输入副本；当前候选/响应/四份身份记录4075139字节，不与旧共享build重复相加。"
         }
       },
       "authoredAudioCapture": {

@@ -27,6 +27,7 @@ namespace EtgMultiplayer
         // W-1（Revision 65 批次）：死亡描述符的可靠流——每层一条 host→all 编号流，
         // 接收端按前缀提交、空洞整包挂起；客户端回 0xA4 报本层 terminal 水位。
         public const byte Death = 4;
+        public const byte ProjectileReflection = 5;
     }
 
     public struct TransactionKey : IEquatable<TransactionKey>
