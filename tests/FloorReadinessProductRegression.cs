@@ -133,9 +133,16 @@ namespace EtgMultiplayer
             public float lastRx;
             public bool recoveryRequired;
             public uint layoutHash;
+            // #12-D3：席位绑定的两个身份维度（产品里由 attach 流程写 handle / participantId）。
+            public PeerHandle handle;
+            public Guid participantId;
+            // 连接命名空间（产品里由 BindPeerOrigin 发；同身份端点迁移会保留它）。
+            public uint originBinding;
         }
         private PeerHandle manualPeer = new PeerHandle { id = 0 };
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        // 席位身份记录：产品里只有真实参与者才有条目（断线超时保留、显式离开才删）。
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private class Config { public bool Value; }
         private Config cfgAllowLayoutMismatch;
         private int localLayoutFloor = -1, layoutMismatchFloor = -1;
@@ -265,7 +272,46 @@ namespace EtgMultiplayer
         private void Accept(FloorDescriptor floor) { AcceptFloorDescriptor(BuildFloorDescriptor(floor)); }
         private Peer AddPeer(int slot)
         {
-            Peer peer = new Peer { assignedSlot = slot }; peers[new PeerHandle { id = slot }] = peer; return peer;
+            // #12-D3：席位绑定要求连接句柄与参与者身份都可区分（产品里由 attach 流程写入）。
+            Peer peer = new Peer { assignedSlot = slot, handle = new PeerHandle { id = slot },
+                originBinding = (uint)(0x100 + slot),
+                participantId = new Guid("0000000000000000000000000000000" + slot) };
+            peers[peer.handle] = peer; participants[peer.participantId] = peer; return peer;
+        }
+        // P1 夹具动作（与产品语义一一对应，不是替代产品判定）：
+        // 超时断线 = 摘掉连接条目、身份仍留在 participants（Session.DropConnection 的 expired 分支）。
+        private void DisconnectButReserveSeat(int slot)
+        {
+            peers.Remove(new PeerHandle { id = slot });
+        }
+        // 原身份重连 = 新连接挂回同一 Peer；身份层在 attach 时把 loadedFloor 清零（Identity.cs:479）。
+        private void ReconnectReservedSeat(int slot)
+        {
+            Peer seat = SeatForSlot(slot);
+            seat.loadedFloor = 0;
+            seat.handle = new PeerHandle { id = slot };
+            peers[seat.handle] = seat;
+            seat.lastRx = 0f;
+        }
+        // 同槽位换成新身份：旧 ready/ACK 一律不得继承。
+        private void ReassignSeatIdentity(int slot, int seed)
+        {
+            Peer seat = SeatForSlot(slot);
+            participants.Remove(seat.participantId);
+            seat.participantId = new Guid("0000000000000000000000000000000" + seed);
+            participants[seat.participantId] = seat;
+        }
+        private Peer SeatForSlot(int slot)
+        {
+            foreach (Peer candidate in participants.Values) if (candidate.assignedSlot == slot) return candidate;
+            return null;
+        }
+        // 显式离开 = 身份真的释放（Session.ReleaseDepartedSeat）：连接与参与者记录一起消失。
+        private void ReleaseSeatForever(int slot)
+        {
+            Peer seat = SeatForSlot(slot);
+            if (seat != null) participants.Remove(seat.participantId);
+            peers.Remove(new PeerHandle { id = slot });
         }
         private byte[] Ready(int slot, uint hash, byte begin = 0)
         {
@@ -586,6 +632,205 @@ namespace EtgMultiplayer
             p = LobbyClient(); Time.unscaledTime = 121; p.TickLobbyLoadBarrier();
             Check(p.menuReturns == 1 && !p.lobbyGameplayBegun, "permanently lost begin uses bounded session timeout");
         }
+        private static void LobbySeatReservation()
+        {
+            // 正控：三人全部就绪 ⇒ 真实首层屏障放行（不回归锚点）。
+            EtgMultiplayerPlugin p = New(true);
+            FloorDescriptor f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.TickExplicitFloor(.1f);
+            Check(!p.lobbyGameplayBegun && p.foyerReturns == 0, "one member still loading keeps the whole party in the barrier");
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            Check(p.lobbyGameplayBegun && p.foyerReturns == 0, "all three matching layouts release the real first-floor barrier");
+
+            // P1 反例：槽 2 只是**超时断线**——连接条目被摘掉，身份记录仍保留等原身份重连。
+            // 运行中的会话没有 30 秒保留窗口（TryHoldLobbySeat/UpdateLobbyHolds 在 sessionStarted 直接退出），
+            // 座位靠 participants 里的身份记录留着。按**连通掩码**收缩就是把只是掉线的队友当成离开：
+            // 要么提前放行，要么把不足两人的队伍直接判回家 —— 两条都违反运行会话的保留语义。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.DisconnectButReserveSeat(2);
+            Time.unscaledTime = 30; p.TickExplicitFloor(.1f);
+            Check(!p.lobbyGameplayBegun && p.foyerReturns == 0 && p.menuReturns == 0,
+                "a timed-out seat that still holds its identity never releases the barrier early");
+            Check(p.lobbyLoadMembers == 7, "a timed-out seat keeps its required bit while its identity is reserved");
+
+            // 原身份重连：新连接挂回同一席位、身份层把 loadedFloor 清零 ⇒ 必须自己重新装载并重新上报。
+            p.ReconnectReservedSeat(2);
+            Time.unscaledTime = 31; p.TickExplicitFloor(.1f);
+            Check(!p.lobbyGameplayBegun, "a reconnecting identity must load and report readiness again");
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            Check(p.lobbyGameplayBegun && p.foyerReturns == 0,
+                "the returned identity releases the barrier only after its own new report");
+
+            // 同槽位换新身份：旧 ready/ACK 一律不得继承。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.ReassignSeatIdentity(2, 9);
+            p.TickExplicitFloor(.1f);
+            Check(!p.lobbyGameplayBegun, "a new identity on the same slot never inherits the previous ready report");
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            Check(p.lobbyGameplayBegun, "the new identity releases the barrier after its own report");
+
+            // 同身份换连接（端点迁移、旧 loadedFloor 仍为 1）：旧 ready 不得被新连接继承。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 3;
+            p.lobbyLoadMembers = 3; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            Peer moved = p.SeatForSlot(1);
+            p.peers.Remove(moved.handle);
+            moved.handle = new PeerHandle { id = 11 };
+            p.peers[moved.handle] = moved;
+            p.TickExplicitFloor(.1f);
+            Check(!p.lobbyGameplayBegun, "a stale ready never survives a new connection on the same identity");
+
+            // 显式离开（身份真的释放）⇒ 收缩到仍持有身份的席位，剩余两人凭各自真实回执放行。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.ReleaseSeatForever(2);
+            Time.unscaledTime = 5; p.TickExplicitFloor(.1f);
+            Check(p.foyerReturns == 0 && p.menuReturns == 0, "a departed seat never resolves the barrier through the deadline path");
+            Check(p.lobbyGameplayBegun, "two remaining ready members release the first-floor barrier after a seat left for good");
+            Check(p.lobbyLoadMembers == 3, "barrier membership shrinks only to seats that still hold an identity");
+
+            // 不足两人**不是**"立即回家"的新行为：沿用既有 120 秒有界期限合同，冻结语义不放宽。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.ReleaseSeatForever(1); p.ReleaseSeatForever(2);
+            Time.unscaledTime = 5; p.TickExplicitFloor(.1f);
+            Check(p.foyerReturns == 0 && p.menuReturns == 0 && p.lobbyLoadMembers == 1,
+                "a party below two waits on the existing deadline contract instead of inventing an early return");
+            Time.unscaledTime = 121; p.TickExplicitFloor(.1f);
+            Check(p.foyerReturns == 1 && !p.lobbyGameplayBegun, "the existing bounded deadline still returns a party below two");
+
+            // 只许收缩、不许长大：屏障期间出现的座位（不在出发集合里）不能替任何人作证。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 3;
+            p.lobbyLoadMembers = 3; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            Time.unscaledTime = 5; p.TickExplicitFloor(.1f);
+            Check(!p.lobbyGameplayBegun && p.lobbyLoadMembers == 3 && p.foyerReturns == 0,
+                "a seat outside the departure set can never grow the barrier or vouch for it");
+
+            // ===== Begin 之后（D4）：收缩与 ACK 失效必须在 !lobbyGameplayBegun 之外同样成立 =====
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            Check(p.lobbyGameplayBegun, "the real barrier begins before the post-begin controls");
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash, 1), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash, 1), new PeerHandle { id = 2 });
+            Check(p.lobbyLoadAcks == 7, "both members acknowledge the received begin");
+            p.ReleaseSeatForever(2);
+            Time.unscaledTime = 5; p.TickExplicitFloor(.1f);
+            Check(p.lobbyLoadMembers == 3 && (p.lobbyLoadAcks & p.lobbyLoadMembers) == p.lobbyLoadMembers,
+                "an explicit release after begin drops the seat and its acknowledgement together");
+            Check(p.lobbyGameplayBegun && p.foyerReturns == 0 && p.menuReturns == 0,
+                "releasing a seat after begin never re-locks the party");
+            Check(p.currentFloorDescriptor.lobbyMembers == p.lobbyLoadMembers,
+                "the frozen descriptor mask follows the host's real membership shrink");
+            byte[] replayed = BuildFloorDescriptor(p.currentFloorDescriptor);
+            Check(replayed[26] == 3, "a rebuilt descriptor carries the shrunk membership byte instead of the pre-shrink mask");
+            // 重放消费者真实行为：已经持有首层描述符的客户端再收到**同代**描述符时，
+            // 既有守卫（AcceptFloorDescriptor：`floor.generation <= currentFloorDescriptor.generation` ⇒ return）
+            // 直接拒绝，所以旧掩码不可能把已释放的座位并回冻结集合。
+            EtgMultiplayerPlugin replayer = LobbyClient();
+            replayer.lobbyLoadMembers = 3;
+            replayer.Accept(D(1, "tt_castle", 2));
+            Check(replayer.lobbyLoadMembers == 3,
+                "a same-generation replay cannot re-add a released seat on a client that already holds the floor");
+
+            // 从未 ACK 的成员显式离开：不许让每 0.5 秒一次的 Begin 重播占满整层。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash, 1), new PeerHandle { id = 1 });
+            Check((p.lobbyLoadAcks & p.lobbyLoadMembers) != p.lobbyLoadMembers,
+                "a member that never acknowledged keeps the begin broadcast retrying");
+            p.ReleaseSeatForever(2);
+            Time.unscaledTime = 5; p.TickExplicitFloor(.1f);
+            Check((p.lobbyLoadAcks & p.lobbyLoadMembers) == p.lobbyLoadMembers,
+                "a never-acknowledged seat that leaves for good stops the begin rebroadcast");
+            Check(p.lobbyGameplayBegun && p.foyerReturns == 0, "the remaining party keeps playing after the pending-ack seat leaves");
+
+            // 暂断（身份保留）在 Begin 之后：只失效 ACK，不摘席位、不重锁。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash, 1), new PeerHandle { id = 2 });
+            Check((p.lobbyLoadAcks & (1 << 2)) != 0, "the seat acknowledges before it times out");
+            p.DisconnectButReserveSeat(2);
+            p.TickExplicitFloor(.1f);
+            Check(p.lobbyLoadMembers == 7, "a timed-out seat keeps its seat after begin while its identity is reserved");
+            Check((p.lobbyLoadAcks & (1 << 2)) == 0, "a timed-out seat's acknowledgement stops counting while it is away");
+            Check(p.lobbyGameplayBegun && p.foyerReturns == 0, "a timed-out seat after begin never re-locks the party");
+            p.ReconnectReservedSeat(2);
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash, 1), new PeerHandle { id = 2 });
+            Check((p.lobbyLoadAcks & (1 << 2)) != 0, "the returned identity re-acknowledges with its own new report");
+
+            // 同槽位新身份（Begin 之后）：旧 ACK 必须主动失效，而不是等新回执来清。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash, 1), new PeerHandle { id = 2 });
+            p.ReassignSeatIdentity(2, 9);
+            p.TickExplicitFloor(.1f);
+            Check((p.lobbyLoadAcks & (1 << 2)) == 0, "a new identity on the same slot invalidates the old acknowledgement proactively");
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash, 1), new PeerHandle { id = 2 });
+            Check((p.lobbyLoadAcks & (1 << 2)) != 0, "the new identity re-acknowledges with its own report");
+
+            // 同身份新连接（端点迁移，Begin 之后）：旧 ACK 同样必须失效。
+            p = New(true); f = D(1, "tt_castle", 2); f.lobbyMembers = 7;
+            p.lobbyLoadMembers = 7; p.lobbyLoadDeadline = 120; p.BeginHostFloor(f); p.Stand(f);
+            p.AddPeer(1); p.AddPeer(2);
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(1, p.fixtureLayoutHash), new PeerHandle { id = 1 });
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash), new PeerHandle { id = 2 });
+            p.TickExplicitFloor(.1f);
+            p.HandleFloorReady(p.Ready(2, p.fixtureLayoutHash, 1), new PeerHandle { id = 2 });
+            Peer movedAfterBegin = p.SeatForSlot(2);
+            p.peers.Remove(movedAfterBegin.handle);
+            movedAfterBegin.handle = new PeerHandle { id = 22 };
+            p.peers[movedAfterBegin.handle] = movedAfterBegin;
+            p.TickExplicitFloor(.1f);
+            Check((p.lobbyLoadAcks & (1 << 2)) == 0, "a new connection on the same identity invalidates the old acknowledgement");
+        }
         private static void LobbyAndLocks()
         {
             EtgMultiplayerPlugin p = New(true); FloorDescriptor f = D(1,"tt_castle",2); f.lobbyMembers = 3;
@@ -637,7 +882,7 @@ namespace EtgMultiplayer
             Case("routes",Routes); Case("admission",Admission); Case("native-readiness",NativeReadiness);
             Case("loading",Loading); Case("supersession-resume",SupersessionAndResume); Case("route-chains",RouteChains);
             Case("peer-acks",PeerAcks); Case("chunk-faults",ChunkFaults); Case("lobby-locks",LobbyAndLocks);
-            Case("client-lobby-barrier",ClientLobbyBarrier);
+            Case("client-lobby-barrier",ClientLobbyBarrier); Case("lobby-seat-reservation",LobbySeatReservation);
 #if RECOVERY_FLOOR_INTEGRATION
             Case("recovery-projection",RecoveryProjection);
 #endif

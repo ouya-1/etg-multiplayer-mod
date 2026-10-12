@@ -53,6 +53,16 @@ B 的 96/0 离线回执和五个本地未提交文件身份已保存，但实现
   以专属证据为准。
   **真实服务整体验收仍未完成**：真实**飞书通道 / 凭据归属 / 产品输出祖先 TOCTOU 均未验收**，
   上传/撤回/轮换与游戏侧从未运行；更早的 **138 整轮失败**与 **142 失败**记录**保留**，不清零、不改写。
+- #12（D）**本轮落地的是离线窄增量**（#12 comment 321）：主审独立复跑 D8 冻结版 `37B76BC0…` 得
+  **`175/0`、`protocol=132`、`SPANS 83`、17 项输入前后 SHA 相同、runner 与 span 两个真实 child 终态且排空、`exit 0`**；
+  失败分支（真实 span 超时）被严格拒绝为 **infra `exit 7`**（**不是产品红、也不是「变异体被杀」**）；
+  `linger`（父退出后继承管道仍开）**本环境未复现**，按「未复现」保留，**不说通过**。
+  **`protocol=132` 来自未提交的并发输入，不等于 origin 现状**；真实**原生 / Steam / 真实四端 / 默认 D3D11 性能仍未接受**，
+  `#12` 保持 open；专属证据 [issue12-dsh-floor-readiness-review-20261013.md](issue12-dsh-floor-readiness-review-20261013.md)；
+  台账只在 `groups` 内 `id=floor-readiness` 追加**独立子对象** `lobbySeatReceiptBinding`
+  （`status=independently-accepted-offline`，与 `remaining` 序号无关），
+  **不改原 status/implemented/remaining、不让任何原生待办变 closed、不改分母、不重排 JSON**。
+- #7（I）**已同步**：12 路径随 `005653263acfdfdea3e3a048025ad4fbc6a508f7` 落地、四方 HEAD 一致。
 - #10（F）**本次收录 = 主审离线验证的三处窄修复**：旧层对账中付款者已持久 `Paid` 的回执不再被判为终态冲突
   （`NpcTradeCodec.CanAdvancePayment` 只额外放行 `Uncertain→Paid`），付款重试携带真实 `Payment` 回执而非空查询，
   主机对不前进的回执不再写假诊断；**付款 helper 在结果楼层 gate 之前**，因此旧层付款可对账为 `Paid`，

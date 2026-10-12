@@ -33,6 +33,7 @@ $selection = [ordered]@{
         'DescribeNativeDestination', 'BeginHostFloor', 'BuildFloorDescriptor',
         'AcceptFloorDescriptor', 'FloorAlreadyStandsHere', 'NativeFloorReady',
         'HoldLobbyLoadInput', 'ReleaseLobbyLoadInput', 'TickLobbyLoadBarrier',
+        'LobbySeatReservationMask', 'LobbySeatReadyBindingMatches', 'LobbyAckSeatsStillBound',
         'AcceptLobbyGameplayBegin', 'NativeFloorReadyBreakdown', 'InputOverrideBreakdown',
         'TickExplicitFloor', 'HandleFloorReady', 'ResetFloorDescriptors')
     'EtgMultiplayerLayoutBarrier.cs' = @(

@@ -3161,6 +3161,58 @@
         "state": "bounded-cross-cutting-controls-not-mechanism-closeout",
         "itemsClosed": 0,
         "evidence": "local/sync-implementation-20261009-084000/audit-integration-v47-20261011-203534-039906/result.json"
+      },
+      "lobbySeatReceiptBinding": {
+        "status": "independently-accepted-offline",
+        "cases": {
+          "productChecks": 175,
+          "productFailures": 0,
+          "extractedProductSpans": 83,
+          "reviewerIndependentNormalRuns": 1,
+          "reviewerSpanTimeoutRuns": 2,
+          "compiledMutations": 0
+        },
+        "implementation": "首层出发屏障的席位与回执绑定（窄增量，与原生探针无关）：出发时冻结的成员集合只允许收缩，且只对身份真正释放的席位收缩（显式离开）；运行中的会话在超时或断连时保留原身份等待重连，因此不按连通掩码判离。一份就绪回执只对产出它的参与者身份与那条连接有效，同槽位换新身份或同一身份换新连接都不得继承旧就绪。主机已经 Begin 之后同样适用席位释放与陈旧 ACK 失效，离开的成员不能把每 0.5 秒一次的 Begin 重播拖满整层。不强制 ready、不强开门或传送，也不放宽任何原生就绪条件。",
+        "audit": {
+          "finding": "issue12-lobby-seat-receipt-binding",
+          "state": "offline_seat_release_and_receipt_binding_only",
+          "verificationCeiling": "source_evidence",
+          "fullPipelineRefreshPending": true
+        },
+        "frozenIdentity": {
+          "product": "DCD8C4DE6DB6982D7BB6B18D6E9A98C09C80BF6634BD1AAFCF83A9C05C01D6D7",
+          "fixture": "184DFB03465AB269CBB5A5185EF4AFC1B20C9062B6EC047F91FCFC5FFEEFA1F4",
+          "runner": "B3140EA7F0EC426ADD8AAEC9911DB9553398E52936D01E529AFA6E837759A304",
+          "spanVerifier": "7F8EE227513C1CF5E5E20AF8FC936DB6C9ABED60091EB0CDEAE9311B08EAAC7C",
+          "driver": "37B76BC0EA5C7048F72E751752F509BCE3AC7CB585A11851649956B97C944E9E"
+        },
+        "evidence": [
+          "docs/current/issue12-dsh-floor-readiness-review-20261013.md",
+          "local/issue12/review-main-d8-current-4dd01989.json",
+          "local/issue12/review-main-d8-span-timeout-a32d5917.json",
+          "local/issue12/review-main-d8-timeout-exit-cfb26699.json",
+          "local/issue12/review-main-d7-2033-b7315b8b.json"
+        ],
+        "cleanup": {
+          "reviewerTempBefore": 1114233,
+          "reviewerTempAfter": 0,
+          "spanTimeoutTempBefore": 1052939,
+          "spanTimeoutTempAfter": 0,
+          "childrenConfirmedTerminal": 2,
+          "streamsDrained": true
+        },
+        "protocolInput": 132,
+        "protocolInputCommitted": false,
+        "protocolUnchanged": true,
+        "itemsClosed": 0,
+        "nativeVerified": false,
+        "unityWorldSubstituted": true,
+        "remaining": [
+          "Unity 世界与原生就绪条件、Steam、真实四端时序与默认 D3D11 性能仍未验收；本轮只是普通 CLR 加原生替身",
+          "授权的隔离双端原生探针 preflight 与 execution 仍未执行，不得据此把任何原生待办标为 closed",
+          "父进程退出而继承管道仍被后代持有的 linger 形态在本环境未复现，按未复现保留，不当作通过",
+          "进程与文件检查是观测，不是内核级穷举或 TOCTOU 证明"
+        ]
       }
     },
     {

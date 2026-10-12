@@ -71,6 +71,8 @@ foreach ($anchor in @(
     'private void AcceptFloorDescriptor(', 'private static bool FloorAlreadyStandsHere(',
     'private static bool NativeFloorReady(', 'private void HoldLobbyLoadInput(',
     'private void ReleaseLobbyLoadInput(', 'private void TickLobbyLoadBarrier(',
+    'private byte LobbySeatReservationMask(', 'private bool LobbySeatReadyBindingMatches(',
+    'private byte LobbyAckSeatsStillBound(',
     'private void AcceptLobbyGameplayBegin(', 'private static string NativeFloorReadyBreakdown(',
     'private static string InputOverrideBreakdown(', 'private void TickExplicitFloor(',
     'private void HandleFloorReady(', 'private void ResetFloorDescriptors(')) {

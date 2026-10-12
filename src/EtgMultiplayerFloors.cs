@@ -16,6 +16,11 @@ namespace EtgMultiplayer
         private const byte MsgFloorReady = 0x0C;
         private const string LobbyLoadInput = "etgm-lobby-load";
         private byte lobbyLoadMembers, lobbyLoadAcks;
+        // #12-D3：席位绑定 —— 一份就绪回执只对产出它的「参与者身份 + 连接句柄」这一对有效。
+        // 同槽位换了身份、或同一身份换了连接（端点迁移/重连），旧回执与旧 ACK 一律不继承。
+        private readonly Guid[] lobbyLoadReadyOwner = new Guid[MaxPeers + 1];
+        private readonly PeerHandle[] lobbyLoadReadyHandle = new PeerHandle[MaxPeers + 1];
+        private readonly uint[] lobbyLoadReadyOrigin = new uint[MaxPeers + 1];
         private bool lobbyGameplayBeginSeen, lobbyGameplayBegun;
         private float lobbyLoadDeadline, lobbyBeginBroadcastAt, lobbyLoadStartedAt;
         private PlayerController lobbyLoadLockedPlayer;
@@ -473,13 +478,49 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (!lobbyGameplayBegun)
+            // #12-D3/D4：出发集合只对**真正永久离开**的座位收缩，判据是席位身份是否仍被保留
+            // （`participants` 里的参与者记录），**不是**连接是否在线。运行中的会话里超时断线
+            // 会保留原身份等重连（Session.cs 的 expired 分支不删 participants），按连通掩码收缩
+            // 会把一个只是掉线的队友当成离开：要么提前放行，要么把不到两人的队伍直接判回家。
+            // 收缩必须在 Begin **之前和之后**都成立：Begin 已经放行输入之后，一个还没 ACK 的座位若永久离开，
+            // 没人收缩它，下面那条 0.5 秒一次的 Begin 重播会一直占到本层结束（那是一次真实的频道占用，
+            // 不是显示问题）。这里始终只收缩：不新增成员、不替任何人放行、不碰原生门禁，
+            // 也不为"人少了"发明新的回家时机（回家时机仍只有既有期限那一条）。
+            byte reservedLobbyMembers = LobbySeatReservationMask();
+            byte departedLobbyMembers = (byte)(lobbyLoadMembers & ~reservedLobbyMembers);
+            if (departedLobbyMembers != 0)
+            {
+                lobbyLoadMembers &= reservedLobbyMembers;
+                lobbyLoadAcks &= lobbyLoadMembers;
+                for (int slot = 1; slot <= MaxPeers; slot++)
+                    if ((departedLobbyMembers & (1 << slot)) != 0)
+                    {
+                        lobbyLoadReadyOwner[slot] = Guid.Empty;
+                        lobbyLoadReadyHandle[slot] = default(PeerHandle);
+                        lobbyLoadReadyOrigin[slot] = 0u;
+                    }
+                // 冻结掩码同时是发给各端的描述符里的一份**副本**：主机本地收缩后不同步它，
+                // 下一次 BroadcastSessionState 就会把已经释放的座位随旧描述符并回客户端冻结集合。
+                if (currentFloorDescriptor != null && currentFloorDescriptor.generation == 1)
+                    currentFloorDescriptor.lobbyMembers = lobbyLoadMembers;
+                LogBoth("LOBBY LOAD_SEAT_RELEASED dropped=" + departedLobbyMembers + " members=" + lobbyLoadMembers);
+            }
+            if (lobbyGameplayBegun)
+            {
+                // D4：Begin 之后的 ACK 位同样必须按**席位身份 + 连接**重新核验。同槽位换了身份、
+                // 或同一身份换了连接（重连/端点迁移）之后，旧 ACK 不再代表"这条连接收到过 Begin"，
+                // 主动摘位，而不是等下一次回执才可能清。这只影响主机的重播条件，
+                // **不会**把任何人重新锁回屏障（`lobbyGameplayBegun` 不回退，输入也不会被重新接管）。
+                if (lobbyLoadAcks != 0) lobbyLoadAcks &= LobbyAckSeatsStillBound();
+            }
+            else
             {
                 byte loaded = 1;
                 foreach (Peer peer in peers.Values)
                     if (peer.assignedSlot > 0 && peer.loadedFloor == 1
                         && peer.lastRx < PeerTimeout && !peer.recoveryRequired
-                        && PeerLayoutAllowsBegin(peer))
+                        && PeerLayoutAllowsBegin(peer)
+                        && LobbySeatReadyBindingMatches(peer))
                         loaded |= (byte)(1 << peer.assignedSlot);
                 if (FoyerLobbyRules.CanBeginGameplay(lobbyLoadMembers, ConnectedLobbyMembers(),
                     loaded, !hostFloorLoading && NativeFloorReady(currentFloorDescriptor)))
@@ -852,6 +893,10 @@ namespace EtgMultiplayer
                 return;
             }
             peer.loadedFloor = hostFloorCounter;
+            // #12-D3/D4：把这份回执绑定到产出它的身份、连接与连接命名空间。
+            lobbyLoadReadyOwner[peer.assignedSlot] = peer.participantId;
+            lobbyLoadReadyHandle[peer.assignedSlot] = peer.handle;
+            lobbyLoadReadyOrigin[peer.assignedSlot] = peer.originBinding;
             if (hostFloorCounter == 1 && lobbyGameplayBegun
                 && (lobbyLoadMembers & (1 << peer.assignedSlot)) != 0)
             {
@@ -863,6 +908,48 @@ namespace EtgMultiplayer
             }
         }
 
+        // #12-D3：席位保留掩码 = 房主自家位 + 仍有参与者身份记录的座位。产品语义：断线超时**保留**
+        // 身份等原身份重连（`participants` 不删），只有显式离开走 `ReleaseDepartedSeat` 才删身份。
+        private byte LobbySeatReservationMask()
+        {
+            byte reserved = 1;
+            foreach (Peer occupant in participants.Values)
+                if (occupant != null && occupant.assignedSlot > 0 && occupant.assignedSlot <= MaxPeers)
+                    reserved |= (byte)(1 << occupant.assignedSlot);
+            return reserved;
+        }
+
+        // #12-D3：回执绑定。产出那一份 `loadedFloor` 的身份与连接必须仍是当前这个座位上的同一个，
+        // 否则视为"没有回执"：新身份/新连接都要自己重新装载并重新上报。
+        // 连接代次的真实来源（已读源）：`PeerHandle` 的 id 由进程级分配器发号，跨 UDP/Steam adapter 共用，
+        // 从 1 起、**永不返回 0、到上限明确失败而不回绕**（Transport.cs:286-301），`Equals` 只比 id
+        // （Transport.cs:265-268）；因此"新连接必得不同句柄"不是假设，而是分配器的既有契约。
+        // 另外再用 `originBinding`（participantId+incarnation 的连接命名空间，连接被替换时会被 retire）
+        // 做一次收紧：两侧都非 0 时必须相等。
+        private bool LobbySeatReadyBindingMatches(Peer peer)
+        {
+            int slot = peer.assignedSlot;
+            if (slot < 1 || slot > MaxPeers) return false;
+            if (lobbyLoadReadyOwner[slot] == Guid.Empty || lobbyLoadReadyOwner[slot] != peer.participantId) return false;
+            // 连接代次以句柄为准：同身份的端点迁移（Identity.cs 的 endpointMoved）会换句柄但**保留** originBinding
+            // （BindPeerOrigin 命中既有 originBinding 就原样返回），所以 origin 只能当附加命名空间，不能替代句柄。
+            if (!lobbyLoadReadyHandle[slot].Equals(peer.handle)) return false;
+            if (peer.originBinding != 0u || lobbyLoadReadyOrigin[slot] != 0u)
+                return peer.originBinding == lobbyLoadReadyOrigin[slot];
+            return true;
+        }
+
+        // #12-D4：Begin 之后仍站得住的 ACK = 房主自家位 + 连接与身份仍与那份回执匹配的座位。
+        private byte LobbyAckSeatsStillBound()
+        {
+            byte stillBound = 1;
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers
+                    && LobbySeatReadyBindingMatches(peer))
+                    stillBound |= (byte)(1 << peer.assignedSlot);
+            return stillBound;
+        }
+
         private void ResetFloorDescriptors()
         {
             ClearNativeGenerationTrace();
@@ -871,6 +958,12 @@ namespace EtgMultiplayer
             ReleaseNetworkRestartInput();
             ReleaseLobbyLoadInput();
             lobbyLoadMembers = lobbyLoadAcks = 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                lobbyLoadReadyOwner[slot] = Guid.Empty;
+                lobbyLoadReadyHandle[slot] = default(PeerHandle);
+                lobbyLoadReadyOrigin[slot] = 0u;
+            }
             lobbyGameplayBegun = lobbyGameplayBeginSeen = false;
             lobbyLoadDeadline = lobbyBeginBroadcastAt = 0f;
             CancelCheckpointTransactions();
