@@ -983,6 +983,49 @@
           "buildScope": "直接使用原输入；四份必要记录、当前共享候选和响应共4038385字节，不与旧共享build重复相加。"
         }
       },
+      "projectileReflectionDelivery": {
+        "issue": 17,
+        "state": "loopback-delivery-verified-plugin-client-authority-open",
+        "baseCommit": "c73e830bb117cbb65cdfaede64e67558c77719c8",
+        "format": 1,
+        "packetKind": "0xC1",
+        "window": 16,
+        "retrySeconds": 0.25,
+        "checks": 66,
+        "failures": 0,
+        "loopbackUdpDatagrams": 84,
+        "lossPhases": 6,
+        "continuousHandoffs": 258,
+        "coreChecks": 62,
+        "coreFailures": 0,
+        "nativeHookChecks": 47,
+        "nativeHookFailures": 0,
+        "compiledMutationKills": 4,
+        "mutationFailureCounts": [1, 2, 6, 19],
+        "buildOnlySources": 292,
+        "loopbackUdpExecution": true,
+        "pluginClientDispatch": false,
+        "nativeStateRestoration": false,
+        "nativeUnityExecution": false,
+        "nativeReflectionExecution": false,
+        "steamExecution": false,
+        "deployed": false,
+        "itemsClosed": 0,
+        "scope": "有界六阶段投递与现有交接核心组合；存储ACK不代表执行，共享路由仍按消息和核心验证弹丸身份。应用分派、停止/采样和原生委托为显式夹具；旧客户端16/10未重跑或修复，不是游戏内权威闭环。",
+        "evidence": [
+          "docs/current/issue17-reflection-delivery-20261012.md",
+          "docs/current/issue17-reflection-delivery-20261012.json"
+        ],
+        "cleanup": {
+          "status": "BLOCKED_BY_EXECUTION_POLICY",
+          "scopeCount": 15,
+          "beforeBytes": 2949018,
+          "afterBytes": 2949018,
+          "deletedFiles": 0,
+          "measurementExcludesNewReceiptsRootSummaryAndDrivers": true,
+          "buildScope": "直接使用原输入；四份必要记录、当前共享候选和响应共4048903字节，不与旧共享build重复相加。"
+        }
+      },
       "authoredAudioCapture": {
         "version": 2,
         "state": "capture-only-verified-offline-transport-open",

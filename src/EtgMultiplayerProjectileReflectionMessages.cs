@@ -1,0 +1,235 @@
+using System;
+using System.IO;
+
+namespace EtgMultiplayer
+{
+    public enum ProjectileReflectionMessageKind : byte
+    {
+        Request = 1,
+        Release,
+        Released,
+        Grant,
+        Applied,
+        Result
+    }
+
+    public sealed class ProjectileReflectionMessage
+    {
+        public readonly ProjectileReflectionMessageKind Kind;
+        public readonly ProjectileReflectionRequest Request;
+        public readonly ProjectileReflectionParticipant PreviousHolder;
+        public readonly uint ReleasedStateHash, ResultHash;
+        public readonly byte State;
+        private readonly byte[] invocation, stateBytes;
+        public byte[] Invocation { get { return (byte[])invocation.Clone(); } }
+        public byte[] StateBytes { get { return (byte[])stateBytes.Clone(); } }
+
+        internal ProjectileReflectionMessage(ProjectileReflectionMessageKind kind,
+            ProjectileReflectionRequest request, ProjectileReflectionParticipant previousHolder,
+            uint releasedStateHash, uint resultHash, byte state, byte[] invocation, byte[] stateBytes)
+        {
+            Kind = kind;
+            Request = request;
+            PreviousHolder = previousHolder;
+            ReleasedStateHash = releasedStateHash;
+            ResultHash = resultHash;
+            State = state;
+            this.invocation = (byte[])invocation.Clone();
+            this.stateBytes = stateBytes == null ? new byte[0] : (byte[])stateBytes.Clone();
+        }
+
+        public ProjectileReflectionGrant Grant()
+        {
+            if ((Kind != ProjectileReflectionMessageKind.Grant
+                    && Kind != ProjectileReflectionMessageKind.Applied
+                    && Kind != ProjectileReflectionMessageKind.Result)
+                || ReleasedStateHash == 0 || !PreviousHolder.IsValid
+                || Request.ExpectedLease.Version == ulong.MaxValue) return null;
+            return new ProjectileReflectionGrant(Request, PreviousHolder, ReleasedStateHash);
+        }
+    }
+
+    // StateBytes is an opaque, bounded transfer payload. Encoding observations here
+    // does not make them a restorable native component graph.
+    public static class ProjectileReflectionMessageCodec
+    {
+        public const byte Format = 1;
+        public const int HeaderSize = 140;
+        public const int MaximumStateBytes = ProjectileReflectionDeliveryWire.MaximumPayload
+            - HeaderSize - ProjectileReflectionObservationCodec.InvocationSize;
+
+        private static bool EmptyParticipant(ProjectileReflectionParticipant value)
+        {
+            return value.Slot == 0 && value.Incarnation == Guid.Empty && value.ConnectionGeneration == 0;
+        }
+
+        public static bool ValidRoute(ProjectileReflectionMessage message, ProjectileReflectionDeliveryRoute route)
+        {
+            if (message == null || route == null || !route.IsValid || !route.Contains(message.Request.ExpectedLease))
+                return false;
+            bool fromAuthority = route.Local.Slot == 0 && route.Local.Incarnation == route.AuthorityIncarnation;
+            bool toAuthority = route.Remote.Slot == 0 && route.Remote.Incarnation == route.AuthorityIncarnation;
+            if (message.Kind == ProjectileReflectionMessageKind.Request || message.Kind == ProjectileReflectionMessageKind.Applied)
+                return toAuthority && route.Local.Equals(message.Request.Requester);
+            if (message.Kind == ProjectileReflectionMessageKind.Release)
+                return fromAuthority && route.Remote.Equals(message.PreviousHolder);
+            if (message.Kind == ProjectileReflectionMessageKind.Released)
+                return toAuthority && route.Local.Equals(message.PreviousHolder);
+            if (message.Kind == ProjectileReflectionMessageKind.Grant || message.Kind == ProjectileReflectionMessageKind.Result)
+                return fromAuthority && route.Remote.Equals(message.Request.Requester);
+            return false;
+        }
+
+        public static ProjectileReflectionMessage Create(ProjectileReflectionMessageKind kind,
+            ProjectileReflectionRequest request, ProjectileReflectionParticipant previousHolder,
+            uint releasedStateHash, uint resultHash, byte state, byte[] invocation, byte[] stateBytes)
+        {
+            ProjectileReflectionInvocation decoded;
+            int length = stateBytes == null ? 0 : stateBytes.Length;
+            if (request == null || !request.IsValid || length > MaximumStateBytes
+                || !ProjectileReflectionObservationCodec.TryReadInvocation(invocation,
+                    request.ExpectedLease, out decoded)
+                || ProjectileReflectionObservationCodec.Hash(invocation) != request.PayloadHash) return null;
+            bool valid = false;
+            bool holder = previousHolder.IsValid;
+            bool noHolder = EmptyParticipant(previousHolder);
+            bool grant = holder && releasedStateHash != 0 && request.ExpectedLease.Version != ulong.MaxValue;
+            if (kind == ProjectileReflectionMessageKind.Request)
+                valid = noHolder && releasedStateHash == 0 && resultHash == 0 && state == TxnState.Unknown && length == 0;
+            else if (kind == ProjectileReflectionMessageKind.Release)
+                valid = holder && releasedStateHash == 0 && resultHash == 0 && state == TxnState.Unknown
+                    && length == 0 && request.ExpectedLease.Version != ulong.MaxValue;
+            else if (kind == ProjectileReflectionMessageKind.Released || kind == ProjectileReflectionMessageKind.Grant)
+                valid = grant && resultHash == 0 && state == TxnState.Unknown && length != 0
+                    && ProjectileReflectionObservationCodec.Hash(stateBytes) == releasedStateHash;
+            else if (kind == ProjectileReflectionMessageKind.Applied || kind == ProjectileReflectionMessageKind.Result)
+            {
+                if (state == TxnState.Executed)
+                    valid = grant && resultHash != 0 && length != 0
+                        && ProjectileReflectionObservationCodec.Hash(stateBytes) == resultHash;
+                else if (state == TxnState.Indeterminate)
+                    valid = grant && resultHash == 0 && length == 0;
+                else if (kind == ProjectileReflectionMessageKind.Result && state == TxnState.Aborted)
+                    valid = noHolder && releasedStateHash == 0 && resultHash != 0 && length == 0;
+            }
+            return valid ? new ProjectileReflectionMessage(kind, request, previousHolder,
+                releasedStateHash, resultHash, state, invocation, stateBytes) : null;
+        }
+
+        public static byte[] Encode(ProjectileReflectionMessage message)
+        {
+            if (message == null) return null;
+            byte[] invocation = message.Invocation, state = message.StateBytes;
+            ProjectileReflectionRequest request = message.Request;
+            using (MemoryStream stream = new MemoryStream(HeaderSize + invocation.Length + state.Length))
+            using (BinaryWriter writer = new BinaryWriter(stream))
+            {
+                writer.Write(Format);
+                writer.Write((byte)message.Kind);
+                writer.Write(message.State);
+                writer.Write((byte)0);
+                ProjectileReflectionLease lease = request.ExpectedLease;
+                writer.Write(lease.WireSession.ToByteArray());
+                writer.Write(lease.Branch.ToByteArray());
+                writer.Write(lease.AuthorityIncarnation.ToByteArray());
+                writer.Write(lease.Floor);
+                writer.Write(lease.ProjectileId);
+                writer.Write(lease.Version);
+                ProjectileReflectionDeliveryWire.WriteParticipant(writer, request.Requester);
+                writer.Write(request.DeliverySequence);
+                writer.Write(request.Key.TxnId);
+                writer.Write(request.PayloadHash);
+                ProjectileReflectionDeliveryWire.WriteParticipant(writer, message.PreviousHolder);
+                writer.Write(message.ReleasedStateHash);
+                writer.Write(message.ResultHash);
+                writer.Write((ushort)invocation.Length);
+                writer.Write((ushort)state.Length);
+                writer.Write(invocation);
+                writer.Write(state);
+                return stream.ToArray();
+            }
+        }
+
+        public static bool TryRead(byte[] packet, out ProjectileReflectionMessage message)
+        {
+            message = null;
+            if (packet == null || packet.Length < HeaderSize + ProjectileReflectionObservationCodec.InvocationSize
+                || packet.Length > ProjectileReflectionDeliveryWire.MaximumPayload
+                || packet[0] != Format || packet[3] != 0) return false;
+            using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
+            {
+                reader.BaseStream.Position = 4;
+                ProjectileReflectionLease lease = new ProjectileReflectionLease(
+                    new Guid(reader.ReadBytes(16)), new Guid(reader.ReadBytes(16)),
+                    new Guid(reader.ReadBytes(16)), reader.ReadUInt16(), reader.ReadUInt32(), reader.ReadUInt64());
+                ProjectileReflectionParticipant requester = ProjectileReflectionDeliveryWire.ReadParticipant(reader);
+                ProjectileReflectionRequest request = new ProjectileReflectionRequest(lease, requester,
+                    reader.ReadUInt64(), reader.ReadUInt64(), reader.ReadUInt32());
+                ProjectileReflectionParticipant previous = ProjectileReflectionDeliveryWire.ReadParticipant(reader);
+                uint releasedHash = reader.ReadUInt32(), resultHash = reader.ReadUInt32();
+                int invocationLength = reader.ReadUInt16(), stateLength = reader.ReadUInt16();
+                if (invocationLength != ProjectileReflectionObservationCodec.InvocationSize
+                    || stateLength > MaximumStateBytes
+                    || packet.Length != HeaderSize + invocationLength + stateLength) return false;
+                message = Create((ProjectileReflectionMessageKind)packet[1], request, previous,
+                    releasedHash, resultHash, packet[2], reader.ReadBytes(invocationLength), reader.ReadBytes(stateLength));
+                return message != null;
+            }
+        }
+    }
+
+    // Only authenticated, phase-appropriate messages may earn a storage ACK.
+    // Gameplay eligibility and native execution still belong to the authority/endpoint.
+    public sealed class ProjectileReflectionMessageDelivery
+    {
+        private readonly ProjectileReflectionDeliveryChannel channel;
+        public ProjectileReflectionMessageDelivery(ProjectileReflectionDeliveryRoute route)
+        {
+            channel = new ProjectileReflectionDeliveryChannel(route);
+        }
+
+        public ProjectileReflectionDeliveryRoute Route { get { return channel.Route; } }
+        public int OutboxCount { get { return channel.OutboxCount; } }
+        public int InboxCount { get { return channel.InboxCount; } }
+        public bool Closed { get { return channel.Closed; } }
+
+        public bool TryEnqueue(ProjectileReflectionMessage message, out ulong sequence)
+        {
+            sequence = 0;
+            return ProjectileReflectionMessageCodec.ValidRoute(message, Route)
+                && channel.TryEnqueue(ProjectileReflectionMessageCodec.Encode(message), out sequence);
+        }
+
+        public int Flush(float now, Func<byte[], bool> trySend, int maximumAttempts)
+        {
+            return channel.Flush(now, trySend, maximumAttempts);
+        }
+
+        public bool Receive(byte[] packet, ProjectileReflectionParticipant authenticatedSource, out byte[] ack)
+        {
+            ack = null;
+            ProjectileReflectionDeliveryWire.Frame frame;
+            if (channel.Closed || !authenticatedSource.Equals(Route.Remote)
+                || !ProjectileReflectionDeliveryWire.TryRead(packet, out frame)
+                || !frame.Route.Same(Route.Reverse())) return false;
+            if (frame.Kind == ProjectileReflectionDeliveryWire.Data)
+            {
+                ProjectileReflectionMessage message;
+                if (!ProjectileReflectionMessageCodec.TryRead(frame.Payload, out message)
+                    || !ProjectileReflectionMessageCodec.ValidRoute(message, frame.Route)) return false;
+            }
+            return channel.Receive(packet, authenticatedSource, out ack);
+        }
+
+        public bool TryPeek(out ulong sequence, out ProjectileReflectionMessage message)
+        {
+            byte[] payload;
+            message = null;
+            return channel.TryPeek(out sequence, out payload)
+                && ProjectileReflectionMessageCodec.TryRead(payload, out message);
+        }
+
+        public bool Consume(ulong sequence) { return channel.Consume(sequence); }
+        public void Close() { channel.Close(); }
+    }
+}
