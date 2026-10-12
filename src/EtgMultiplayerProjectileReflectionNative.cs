@@ -53,8 +53,25 @@ namespace EtgMultiplayer
             public bool completed, nativeRunning, failed;
         }
 
+        private sealed class NativeReflectionQuarantine
+        {
+            public WeakReference projectile;
+            public bool projectileEnabled;
+        }
+
+        private sealed class NativeReflectionSpawn
+        {
+            public EtgMultiplayerPlugin plugin;
+            public Projectile projectile;
+            public NativeReflectionQuarantine quarantine;
+            public bool failed;
+        }
+
         private readonly Dictionary<Projectile, HostProjectileReflection> hostProjectileReflections =
             new Dictionary<Projectile, HostProjectileReflection>();
+        // Failed births outlive world tables, but must not keep destroyed objects alive.
+        private readonly List<NativeReflectionQuarantine> nativeReflectionQuarantines =
+            new List<NativeReflectionQuarantine>();
         private object projectileReflectionLifetime = new object();
         private long nativeReflectionApplied, nativeReflectionIndeterminate, nativeReflectionReentryRejected;
 
@@ -69,7 +86,58 @@ namespace EtgMultiplayer
                     { priority = Priority.Last },
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionFinalizer"))
                     { priority = Priority.First });
+            MethodInfo spawned = AccessTools.DeclaredMethod(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
+            if (spawned == null) throw new MissingMethodException("Projectile", "OnSpawned");
+            harmony.Patch(spawned,
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionSpawnPrefix"))
+                    { priority = Priority.Last },
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionSpawnObserveFinalizer"))
+                    { priority = Priority.First });
+            harmony.Patch(spawned,
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionSpawnFinalizer"))
+                    { priority = Priority.Last });
             InstallProjectileReflectionCallerHooks(harmony);
+        }
+
+        public static void ProjectileReflectionSpawnPrefix(Projectile __instance, bool __runOriginal,
+            ref object __state)
+        {
+            __state = null;
+            if (Instance == null || !__runOriginal) return;
+            NativeReflectionQuarantine quarantine = Instance.FindNativeReflectionQuarantine(__instance);
+            if (quarantine != null)
+            {
+                __state = new NativeReflectionSpawn {
+                    plugin = Instance, projectile = __instance, quarantine = quarantine
+                };
+                // OnSpawned initializes its body only while Projectile.enabled is true.
+                if (quarantine.projectileEnabled) __instance.enabled = true;
+            }
+        }
+
+        public static Exception ProjectileReflectionSpawnObserveFinalizer(Exception __exception,
+            object __state, bool __runOriginal)
+        {
+            NativeReflectionSpawn spawn = __state as NativeReflectionSpawn;
+            if (spawn != null) spawn.failed |= __exception != null || !__runOriginal;
+            return __exception;
+        }
+
+        public static Exception ProjectileReflectionSpawnFinalizer(Projectile __instance,
+            Exception __exception, object __state, bool __runOriginal)
+        {
+            NativeReflectionSpawn spawn = __state as NativeReflectionSpawn;
+            if (spawn == null)
+            {
+                if (Instance != null) Instance.NativeReflectionQuarantined(__instance);
+                return __exception;
+            }
+            if (!spawn.failed && __exception == null && __runOriginal
+                && ReferenceEquals(spawn.quarantine,
+                    spawn.plugin.FindNativeReflectionQuarantine(spawn.projectile)))
+                spawn.plugin.nativeReflectionQuarantines.Remove(spawn.quarantine);
+            else spawn.plugin.NativeReflectionQuarantined(spawn.projectile);
+            return __exception;
         }
 
         public static bool ProjectileReflectionPrefix(Projectile p, bool retargetReflectedBullet,
@@ -248,23 +316,58 @@ namespace EtgMultiplayer
             entry.projectile.specRigidbody.enabled = entry.bodyEnabled;
         }
 
+        private NativeReflectionQuarantine FindNativeReflectionQuarantine(Projectile p)
+        {
+            for (int i = nativeReflectionQuarantines.Count - 1; i >= 0; i--)
+            {
+                NativeReflectionQuarantine quarantine = nativeReflectionQuarantines[i];
+                Projectile target = quarantine.projectile.Target as Projectile;
+                if (target == null) nativeReflectionQuarantines.RemoveAt(i);
+                else if (ReferenceEquals(target, p)) return quarantine;
+            }
+            return null;
+        }
+
+        private static void StopNativeReflectionObject(Projectile p)
+        {
+            if (p == null) return;
+            p.enabled = false;
+            if (p.specRigidbody == null) return;
+            p.specRigidbody.Velocity = Vector2.zero;
+            p.specRigidbody.enabled = false;
+        }
+
+        private bool NativeReflectionQuarantined(Projectile p)
+        {
+            if (FindNativeReflectionQuarantine(p) == null) return false;
+            StopNativeReflectionObject(p);
+            return true;
+        }
+
         private void QuarantineNativeReflection(HostProjectileReflection entry)
         {
-            // A changed namespace revokes execution, but its still-bound body
-            // must also stop. Never touch a pooled replacement or new binding.
+            // Never let a late completion quarantine a pooled replacement.
             if (!HostReflectionObjectCurrent(entry)) return;
-            entry.projectile.enabled = false;
-            if (entry.projectile.specRigidbody != null)
-            {
-                entry.projectile.specRigidbody.Velocity = Vector2.zero;
-                entry.projectile.specRigidbody.enabled = false;
-            }
+            if (FindNativeReflectionQuarantine(entry.projectile) == null)
+                nativeReflectionQuarantines.Add(new NativeReflectionQuarantine {
+                    projectile = new WeakReference(entry.projectile),
+                    projectileEnabled = entry.projectileEnabled
+                });
+            StopNativeReflectionObject(entry.projectile);
+        }
+
+        private void QuarantineUnsettledNativeReflection(HostProjectileReflection entry)
+        {
+            if (entry.authority.Phase != ProjectileReflectionPhase.Stable
+                || !entry.endpoint.CanSimulate || entry.endpoint.ExecutionState == TxnState.Executing)
+                QuarantineNativeReflection(entry);
         }
 
         private bool BeforeProjectileReflection(Projectile p, bool retarget, GameActor newOwner,
             float minimumSpeed, float scale, float damage, float spread, out NativeReflectionCall call)
         {
             call = null;
+            if (NativeReflectionQuarantined(p)) return false;
             // Client ownership transfer needs its transport path before it can
             // replace the native call. Keep that still-open path unchanged here.
             if (p == null || newOwner == null || !hosting || IsClient || !sessionStarted
@@ -286,6 +389,7 @@ namespace EtgMultiplayer
                 if (hostProjectileReflections.TryGetValue(p, out entry) && !HostReflectionCurrent(entry))
                 {
                     RetireHostProjectileReflection(p);
+                    if (NativeReflectionQuarantined(p)) return false;
                     entry = null;
                 }
                 if (entry == null)
@@ -311,6 +415,8 @@ namespace EtgMultiplayer
                     call = null;
                     return false;
                 }
+                // Encoding can fail before the stop callback records the enabled state.
+                entry.projectileEnabled = p.enabled;
                 if (entry.nextRequest == ulong.MaxValue)
                     throw new InvalidOperationException("Native reflection request identity exhausted.");
                 ProjectileReflectionActor ownerIdentity;
@@ -412,6 +518,7 @@ namespace EtgMultiplayer
 
         private bool HostReflectionAllowsUpdate(Projectile p)
         {
+            if (NativeReflectionQuarantined(p)) return false;
             HostProjectileReflection entry;
             return ReferenceEquals(p, null) || !hostProjectileReflections.TryGetValue(p, out entry)
                 || (HostReflectionCurrent(entry) && entry.endpoint.CanSimulate);
@@ -422,6 +529,7 @@ namespace EtgMultiplayer
             if (ReferenceEquals(p, null)) return;
             HostProjectileReflection entry;
             if (!hostProjectileReflections.TryGetValue(p, out entry)) return;
+            QuarantineUnsettledNativeReflection(entry);
             entry.endpoint.Close();
             entry.authority.Retire(5u);
             hostProjectileReflections.Remove(p);
@@ -431,6 +539,7 @@ namespace EtgMultiplayer
         {
             foreach (HostProjectileReflection entry in hostProjectileReflections.Values)
             {
+                QuarantineUnsettledNativeReflection(entry);
                 entry.endpoint.Close();
                 entry.authority.Retire(6u);
             }

@@ -592,7 +592,8 @@ namespace EtgMultiplayer
 
         private void RegisterHostProjectile(Projectile projectile, int owner, byte kind, ushort template, byte module, byte variant)
         {
-            if (projectile == null || hostProjectileIds.ContainsKey(projectile)) return;
+            if (projectile == null || NativeReflectionQuarantined(projectile)
+                || hostProjectileIds.ContainsKey(projectile)) return;
             NetworkProjectile state = new NetworkProjectile();
             state.id = ++nextProjectileId;
             if (state.id == 0) state.id = ++nextProjectileId;

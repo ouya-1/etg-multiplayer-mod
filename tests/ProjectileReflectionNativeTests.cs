@@ -81,11 +81,21 @@ public sealed class Projectile
         set { direction = value; }
     }
     public Action<Projectile> OnDestruction, reflected;
-    public int calls, updates, spawned, despawned;
+    public Action spawnInitializing;
+    public int calls, updates, spawned, spawnInitializations, despawned;
     public bool receivedRetarget;
     public float receivedMinimum, receivedScale, receivedDamage, receivedSpread;
     [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { updates++; }
-    [MethodImpl(MethodImplOptions.NoInlining)] public void OnSpawned() { spawned++; enabled = specRigidbody.enabled = true; }
+    // Model only the native enabled gate, not Projectile.Start or pool initialization.
+    [MethodImpl(MethodImplOptions.NoInlining)] public void OnSpawned()
+    {
+        spawned++;
+        if (enabled) {
+            spawnInitializations++;
+            if (spawnInitializing != null) spawnInitializing();
+            specRigidbody.enabled = true;
+        }
+    }
     [MethodImpl(MethodImplOptions.NoInlining)] public void OnDespawned() { despawned++; }
     public void Die() { if (OnDestruction != null) OnDestruction(this); gameObject.activeInHierarchy = false; }
 }
@@ -623,6 +633,7 @@ namespace EtgMultiplayer
                 });
                 RunNativeCallerTests(harmony);
                 RunAgunimStateTests();
+                RunReflectionQuarantineTests();
                 if (retirementReview) RunRetirementReviewTests();
             }
             finally

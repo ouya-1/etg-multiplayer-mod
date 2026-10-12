@@ -25,6 +25,7 @@ $fixture = Join-Path $PSScriptRoot 'ProjectileReflectionNativeTests.cs'
 $callerFixture = Join-Path $PSScriptRoot 'ProjectileReflectionCallerTests.cs'
 $reviewFixture = Join-Path $PSScriptRoot 'ProjectileReflectionRetirementReviewTests.cs'
 $agunimFixture = Join-Path $PSScriptRoot 'ProjectileReflectionAgunimStateTests.cs'
+$quarantineFixture = Join-Path $PSScriptRoot 'ProjectileReflectionQuarantineTests.cs'
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
     Join-Path $core $name
@@ -34,7 +35,7 @@ $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalys
     Join-Path $parser "$name.dll"
 })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $PSCommandPath, $csc) + $libraries + $parsers) {
+$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $PSCommandPath, $csc) + $libraries + $parsers) {
     $item = Get-Item -LiteralPath $path
     [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
@@ -88,7 +89,7 @@ try {
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $Out 'projectile-reflection-native.exe'
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe', "/out:$exe") +
-        @($libraries | ForEach-Object { "/r:$_" }) + $complete + @($generatedPath, $fixture, $callerFixture, $reviewFixture, $agunimFixture)
+        @($libraries | ForEach-Object { "/r:$_" }) + $complete + @($generatedPath, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture)
     $result.compileCommand = @($csc) + $arguments
     & $csc @arguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
