@@ -13,7 +13,10 @@ $Out = [IO.Path]::GetFullPath($Out)
 if (-not $Out.StartsWith($project + [IO.Path]::DirectorySeparatorChar,
     [StringComparison]::OrdinalIgnoreCase)) { throw 'Test output must stay within the workspace.' }
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
-$null = New-Item -ItemType Directory -Path $Out
+$pruneRecorder = Join-Path $project 'tools/prune_local_outputs.ps1'
+. $pruneRecorder
+$pruneRun = Start-PruneOutputRun -Output $Out -Producer $PSCommandPath -GeneratedNames @(
+    'ReflectionNativeProductMembers.cs', 'projectile-reflection-native.exe')
 $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionObservation.cs',
     'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionAgunim.cs',
@@ -42,7 +45,7 @@ $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalys
     Join-Path $parser "$name.dll"
 })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $replicaFixture, $leaseFixture, $PSCommandPath, $csc) + $libraries + $parsers) {
+$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $replicaFixture, $leaseFixture, $PSCommandPath, $pruneRecorder, $csc) + $libraries + $parsers) {
     $item = Get-Item -LiteralPath $path
     [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
@@ -153,5 +156,7 @@ catch {
 finally {
     $result | ConvertTo-Json -Depth 8 |
         Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
+    $outcome = if ($result.status -ceq 'PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY') { 'PASS' } else { 'FAIL' }
+    $null = Complete-PruneOutputRun -Run $pruneRun -Outcome $outcome
 }
 $result | ConvertTo-Json -Depth 8

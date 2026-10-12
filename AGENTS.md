@@ -69,13 +69,17 @@
   不把无法重放写成测试通过。原样回放已退役产物不是后续开发前置条件。
 - 删除前核对绝对路径、重解析点、活跃进程和当前实际依赖，记录范围及前后占用。
   不跨 shell 拼接删除命令，不删除 .codegraph、正式插件、游戏资源、存档或配置。
-- 清理 `local/` 一律调用 `tools/prune_local.ps1`，不再现场拼接 `Remove-Item -Recurse`
-  等长删除脚本。两段式：先 `pwsh -NoProfile -File tools/prune_local.ps1 -Before yyyy-MM-dd`
-  出 `plan.json`（只列不删），核对后再 `-ApplyPlan <plan.json>` 应用；该脚本只删可再生的
-  单文件（`*.exe`/`*.log`/工具生成的 `*.cs`），保留 `result.json`/`inputs.json`/`*.md`/`*.ps1`
-  等证据，且不删目录。被沙箱策略拒绝时如实记 BLOCKED，不改写法重试、不绕过。
-- #20 安全审查后的当前执行状态：上述两段式是目标契约；现有 schema 2 仅启用
-  `PLAN_ONLY`，`-Before` 必须显式给出。`-ApplyPlan`（含旧 schema 1 计划）一律
-  `BLOCKED / APPLY_DISABLED_REVIEW_REQUIRED`，不得把 `.cs` 扩展名或日期当生成来源证明。
-  在逐文件用途/来源、旧 BLOCKED 排除和执行边界完成另行审查前，不恢复删除或改用其他命令。
-  详见 `docs/current/issue20-prune-local-20261012.md`；计划不等于实际清理。
+- 清理 `local/` 一律调用 `tools/prune_local.ps1`，不现场拼接删除脚本或直接调用其
+  C# 删除适配器。`-Before yyyy-MM-dd` 仍只盘点；schema 1/2 和 `-ReviewManifest`
+  只读结果不可执行。不得把扩展名、日期或历史失败当生成来源或删除许可。
+- #20 执行边界经真实 NTFS 合成正负控及中断验证后，启用独立 schema 3 两段式：
+  逐文件来源/用途审查文件传给 `-PrepareManifest`，再核对所得计划，以
+  `-ApplyPlan <plan.json> -ApprovePlanSha256 <精确SHA256> -ConfirmQuiescent` 执行。
+  缺确认、旧计划、未知来源和旧策略 BLOCKED 均拒绝；不能换方式重试。
+  一个计划只尝试一次，中断先用 `-InspectPlan` 留证核查，不自动续删。
+- 执行只接受本仓库 `local/` 内已审的可再生单文件（`.exe`/`.log`/工具生成 `.cs`），
+  保留结果、输入身份、来源回执、脚本和必要输入，不删目录。计划绑定文件 ID、
+  SHA256、单链接和祖先身份；实际以稳定祖先及同一排他文件句柄复验、删除、逐项刷盘留证。
+  仍须人工确认没有当前输入/回退/消费者用途，进程扫描不等于此确认。
+  新测试可接入 `tools/prune_local_outputs.ps1` 的生成前/完成回执，不能补录既有目录、
+  搬移旧拒绝文件或把手写输入申报为生成物。详见 `docs/current/issue20-execution-20261012.md`。

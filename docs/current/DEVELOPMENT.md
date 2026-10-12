@@ -65,12 +65,18 @@ New-Item -ItemType Directory -Path build -Force | Out-Null
 当前 `finish-audit-storage.ps1` 只提示策略，不代表已经实际清理。
 执行细节与本轮实测见[存储清理](STORAGE_CLEANUP.md)。
 
-local 的统一入口是 `tools/prune_local.ps1`。经 [#20 审查](issue20-prune-local-20261012.md)，
-当前只启用显式 `-Before yyyy-MM-dd` 的 PLAN_ONLY；`-ApplyPlan` 一律 BLOCKED，
-包括旧 schema 1 计划。上述删除收尾要求不授权绕过此闸门或重试旧策略拒绝；
-未清理项须记实际残留和原因，补齐逐文件来源/现行依赖与执行准入后再另审。
-聚焦回归为 `tests/test_prune_local.ps1 -Output <本轮新的 local 子目录>`，
-只测只读规划与拒绝执行，不创建产品程序集，不代表实际删除通过。
+local 的唯一入口是 `tools/prune_local.ps1`。经 [#20 执行验收](issue20-execution-20261012.md)，
+旧 schema 1/2 和只读盘点仍不可执行；独立 schema 3 使用
+`-PrepareManifest` 后核对计划，再以 `-ApplyPlan`、精确 `-ApprovePlanSha256`、
+`-ConfirmQuiescent` 执行。不得绕过入口、重新尝试已消费计划或重试旧策略拒绝。
+逐文件来源/当前用途、同一排他句柄与祖先身份、刷盘回执均必须成立。
+新增 runner 参考 `tests/test_projectile_reflection_native.ps1`，在生成前接入
+`tools/prune_local_outputs.ps1`，最终结果落盘后记录完成；只有本轮全新可再生产物可申报，
+不能收编旧目录。失败仍保留原 FAIL，未获准清理的残留说明实际原因和用途。
+操作及边界见 [存储清理](STORAGE_CLEANUP.md)。
+执行回归 `tests/PruneLocalExecution.ps1` 为 99 项，包含真实 NTFS 句柄及中断；
+`tests/test_prune_local.ps1` 的 43 项只验证旧只读/拒绝边界，
+`tests/PruneLocalAdmission.ps1` 的 137 项验证只读来源合同，不混为游戏原生验收。
 
 ## 同步收尾
 

@@ -16,11 +16,14 @@
 
 ## local 清理入口的当前边界
 
-[#20 审查](issue20-prune-local-20261012.md)已完成本次决定：唯一入口仍是
-`tools/prune_local.ps1`，但 schema 2 当前只启用 PLAN_ONLY，显式 `-Before`，
-`-ApplyPlan` 无条件 BLOCKED，旧计划不可应用。已用 2026-10-12 盘点旧批次，
-待审不等于可删；实际输入/回退/活跃与旧 BLOCKED 须逐文件区分后另行审核执行准入。
-不因这份清理计划重试旧策略拒绝，不用现场删除命令绕过，也不把未删除说成完成。
+[#20 执行验收](issue20-execution-20261012.md)已完成：唯一入口
+`tools/prune_local.ps1` 的旧 schema 1/2、`-Before` 盘点及只读匹配仍不可删除；
+独立 schema 3 须先 `-PrepareManifest`，逐文件核对计划后再以精确 SHA256 和
+`-ConfirmQuiescent` 执行。已验证真实 NTFS 句柄、全项预检、中断留证及一次性计划。
+99/43/137 项回归和反射 runner 的 225 项接入验证通过，真实清理 9 文件 / 328,494 字节。
+新 runner 必须先记录生成来源，不能补录旧目录。旧策略 BLOCKED 不重试，
+未知/活跃/回退用途及未审残留另记，不用其他删除命令绕过。操作说明见
+[存储清理](STORAGE_CLEANUP.md)，不将已退役历史样例重新执行。
 这不取代下述产品开发 Goal，V47 仍是最近接受的原生检查点。
 
 ## 每次开始必须读取 Gitea

@@ -2,13 +2,17 @@
 param(
     [string]$ProjectRoot = (Split-Path $PSScriptRoot -Parent),
     [string]$Before,
-    [string]$ApplyPlan
+    [string]$ApplyPlan,
+    [string]$ReviewManifest,
+    [string]$PrepareManifest,
+    [string]$ApprovePlanSha256,
+    [switch]$ConfirmQuiescent,
+    [string]$InspectPlan
 )
 
 # local/ 的统一审查入口。日期/扩展名仅用于盘点，不构成删除授权。
-# 当前 schema 2 只产生 PLAN_ONLY；Apply 无条件 BLOCKED，绝不重试旧策略拒绝。
-# 恢复删除前必须另行审查逐文件生成来源、当前依赖、回退/活跃用途、
-# 旧 BLOCKED 集合及进程/路径/身份的逐文件复验。详见 Issue #20。
+# schema 2 和只读清单始终不授权删除；schema 3 另需逐文件用途审查、
+# 精确计划哈希、静默确认和同一排他句柄复验/删除。详见 Issue #20。
 $ErrorActionPreference = 'Stop'
 
 function Assert-PrunePath([string]$Path, [string]$Root, [bool]$Directory) {
@@ -64,7 +68,10 @@ function Get-PruneProcessObservation([string]$LocalRoot) {
 }
 
 $receipt = $null
-$result = [ordered]@{ schema = 2; status = 'BLOCKED'; deletedCount = 0; deletedLogicalBytes = 0 }
+$mutex = $null
+$mutexHeld = $false
+$executionMode = $false
+$result = [ordered]@{ schema = 2; status = 'BLOCKED'; applyEnabled = $false; approvedToDelete = $false; deletedCount = 0; deletedLogicalBytes = 0 }
 try {
     if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
     $project = (Resolve-Path -LiteralPath $ProjectRoot).Path
@@ -77,8 +84,52 @@ try {
     $receipt = $newReceipt
     $null = Assert-PrunePath $receipt $local $true
     if ($PSBoundParameters.ContainsKey('ApplyPlan')) {
-        throw 'APPLY_DISABLED_REVIEW_REQUIRED：现有计划均不授权删除；先完成 Issue #20 执行准入审查。未读取或重试计划中的目标。'
+        if (-not $PSBoundParameters.ContainsKey('ApprovePlanSha256') -or
+            $ApprovePlanSha256 -cnotmatch '^[A-Fa-f0-9]{64}$' -or -not $ConfirmQuiescent) {
+            throw 'APPLY_DISABLED_REVIEW_REQUIRED：旧计划不授权删除；schema 3 另需精确计划哈希和 ConfirmQuiescent。未读取目标。'
+        }
+        if ($PSBoundParameters.ContainsKey('Before') -or $PSBoundParameters.ContainsKey('ReviewManifest') -or
+            $PSBoundParameters.ContainsKey('PrepareManifest') -or $PSBoundParameters.ContainsKey('InspectPlan')) {
+            throw 'EXECUTION_MODE_PARAMETER_CONFLICT'
+        }
     }
+    $executionModes = @('PrepareManifest', 'ApplyPlan', 'InspectPlan' | Where-Object { $PSBoundParameters.ContainsKey($_) })
+    if ($executionModes.Count) {
+        if ($executionModes.Count -ne 1 -or $PSBoundParameters.ContainsKey('Before') -or
+            $PSBoundParameters.ContainsKey('ReviewManifest') -or
+            (-not $PSBoundParameters.ContainsKey('ApplyPlan') -and
+                ($PSBoundParameters.ContainsKey('ApprovePlanSha256') -or $ConfirmQuiescent))) {
+            throw 'EXECUTION_MODE_PARAMETER_CONFLICT'
+        }
+        $gitRoot = (Resolve-Path -LiteralPath (Split-Path $PSScriptRoot -Parent)).Path
+        if ($project -cne $gitRoot) { throw 'EXECUTION_REQUIRES_TOOL_WORKSPACE_ROOT' }
+        . (Join-Path $PSScriptRoot 'prune_local_admission.ps1')
+        . (Join-Path $PSScriptRoot 'prune_local_execution.ps1')
+        Initialize-PruneExecution
+        $executionMode = $true
+        $mutexName = 'Local\EtgPrune_' + [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($project.ToUpperInvariant()))).Substring(0, 24)
+        if (-not $PSBoundParameters.ContainsKey('InspectPlan')) {
+            $mutex = [Threading.Mutex]::new($false, $mutexName)
+            try { $mutexHeld = $mutex.WaitOne(0) }
+            catch [Threading.AbandonedMutexException] { $mutexHeld = $true; throw 'PREVIOUS_EXECUTION_INTERRUPTED_INSPECT_REQUIRED' }
+            if (-not $mutexHeld) { throw 'PRUNE_EXECUTION_ALREADY_RUNNING' }
+        }
+        if ($PSBoundParameters.ContainsKey('PrepareManifest')) {
+            New-PruneExecutionPlan $PrepareManifest $project $gitRoot $receipt $result
+        } elseif ($PSBoundParameters.ContainsKey('ApplyPlan')) {
+            Invoke-PruneExecutionApply $ApplyPlan $ApprovePlanSha256.ToUpperInvariant() $project $gitRoot $receipt $result
+        } else {
+            Get-PruneExecutionAttempt $InspectPlan $project $result
+        }
+    } elseif ($PSBoundParameters.ContainsKey('ApprovePlanSha256') -or $ConfirmQuiescent) {
+        throw 'EXECUTION_CONFIRMATION_WITHOUT_APPLY'
+    } elseif ($PSBoundParameters.ContainsKey('ReviewManifest')) {
+        if ($PSBoundParameters.ContainsKey('Before')) { throw 'REVIEW_MODE_PARAMETER_CONFLICT：截止只允许来自窄清单，不与大盘点参数混用。' }
+        . (Join-Path $PSScriptRoot 'prune_local_admission.ps1')
+        $result.admission = Invoke-PruneAdmission -ManifestPath $ReviewManifest -Project $project -GitRoot (Split-Path $PSScriptRoot -Parent)
+        $result.status = $result.admission.status
+    } else {
     $cutoff = [datetime]::MinValue
     if (-not [datetime]::TryParseExact($Before, 'yyyy-MM-dd',
             [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$cutoff)) {
@@ -138,6 +189,7 @@ try {
     $result.reviewCount = $plan.reviewCount
     $result.reviewLogicalBytes = $plan.reviewLogicalBytes
     $result.inspectedBatches = $batches.Count
+    }
 } catch {
     $result.error = $_.Exception.Message
 }
@@ -146,12 +198,22 @@ if ($receipt) {
     try {
         $null = Assert-PrunePath $receipt $local $true
         $result.result = Join-Path $receipt 'result.json'
-        $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $result.result -Encoding utf8NoBOM
+        if ($executionMode) {
+            $receiptGuard = [PruneLocal.LeaseSet]::new($project)
+            try {
+                $receiptGuard.PinDirectory($receipt)
+                Write-PruneDurableJson $result.result $result
+            } finally { $receiptGuard.Dispose() }
+        } else {
+            $result | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $result.result -Encoding utf8NoBOM
+        }
     } catch {
         $result.receiptError = '无法安全落盘；仅标准输出 BLOCKED 回执，不另选路径绕过。'
         $result.error = $result.receiptError
         $result.status = 'BLOCKED'
     }
 }
-$result | ConvertTo-Json -Depth 6
-if ($result.status -eq 'BLOCKED') { throw $result.error }
+if ($mutexHeld) { $mutex.ReleaseMutex() }
+if ($mutex) { $mutex.Dispose() }
+$result | ConvertTo-Json -Depth 12
+if ($result.status -in @('BLOCKED', 'PARTIAL_FAILURE', 'INDETERMINATE')) { throw $result.error }

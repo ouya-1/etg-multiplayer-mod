@@ -1,0 +1,10 @@
+{
+  "schema": "prune-prior-policy-v1",
+  "exclusions": [
+    {"prefix":"local/issue5-owner-transition-20261012/","evidence":"docs/current/issue5-owner-transition-20261012.json:cleanup.priorOutputCleanup，整条命令启动前真实策略拒绝","classification":"PRIOR_BLOCKED_SCOPE"},
+    {"prefix":"local/issue5-world-channel-20261012/","evidence":"docs/current/issue5-world-channel-20261012.json:cleanup，before01真实拒绝，后续同类范围继承排除","classification":"PRIOR_BLOCKED_SCOPE"},
+    {"prefix":"local/issue17-","evidence":"docs/current/issue17-projectile-reflection-20261012.json:cleanup，真实拒绝及后续保守排除；独立活跃规则更早拒绝","classification":"PRIOR_BLOCKED_SCOPE"},
+    {"prefix":"local/gitea-sync-test-","evidence":"local/gitea-migration-20261011/omp-local-audits-report.md:88，真实策略拒绝；非内部retention validation错误","classification":"PRIOR_BLOCKED_SCOPE"},
+    {"prefix":"local/sync-implementation-20261009-084000/reliable-identity-issue5-owner-transition-20261012-015015-422/","evidence":"docs/current/issue5-owner-transition-20261012.json:cleanup.priorOutputCleanup，关联整条命令拒绝范围","classification":"PRIOR_BLOCKED_SCOPE"}
+  ]
+}
