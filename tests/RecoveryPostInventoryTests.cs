@@ -21,6 +21,33 @@ namespace EtgMultiplayer
         private static void PostRequire(bool ok, string message)
         { if (!ok) throw new InvalidOperationException(message); }
 
+        // Observed receipt state for the floor-generation renewal cases; diagnostics only.
+        private static string PostState(EtgMultiplayerPlugin p)
+        {
+            List<string> grants = new List<string>();
+            foreach (int grant in p.completedPickupGrants) grants.Add(grant.ToString());
+            grants.Sort();
+            string markers = "receipt=none";
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            ClientJournalRestore restore;
+            if (player != null && p.clientJournalRestores.TryGetValue(player, out restore))
+            {
+                markers = "completed=" + restore.completed + " failed=" + restore.failed
+                    + " settled=" + (p.clientLoadingFloor == null && p.lastFollowedFloor == p.myFloor)
+                    + " forward=" + (p.myFloor >= restore.floor && p.currentFloorDescriptor != null
+                        && !ReferenceEquals(p.currentFloorDescriptor, restore.descriptor))
+                    + " income=" + p.incomeBaselineInstalled + "/" + p.incomeWalletRestored
+                    + " walletRef=" + ReferenceEquals(p.LocalWallet(), restore.wallet)
+                    + " vitalsRef=" + ReferenceEquals(p.localVitals,
+                        restore.vitals == null ? restore.vitalsOwner : restore.vitals)
+                    + " receiptFloor=" + restore.floor;
+            }
+            return "applied=" + p.clientRecoveryApplied + " handshakes=" + p.handshakes
+                + " mounts=" + EquipmentNative.Mounts + " commands=" + EquipmentNative.Commands
+                + " dropAttempts=" + EquipmentNative.DropAttempts + " pendingDrops=" + p.pendingDrops.Count
+                + " grants=[" + string.Join(",", grants.ToArray()) + "] " + markers;
+        }
+
         private static EtgMultiplayerPlugin PostScene(int drops, bool prepared)
         {
             EtgMultiplayerPlugin p = EquipmentScene(2, prepared ? "preload" : "client");
@@ -85,7 +112,7 @@ namespace EtgMultiplayer
                 else if (field == "consumables") player.carriedConsumables = new Consumables();
                 else if (field == "health") player.healthHaver = new HealthHaver();
                 else if (field == "dungeon") GameManager.Instance.Dungeon = new Dungeon();
-                else if (field == "descriptor") p.currentFloorDescriptor = new object();
+                else if (field == "descriptor") p.currentFloorDescriptor = new FloorDescriptor();
                 else if (field == "floor") p.myFloor++;
                 else if (field == "wire") p.wireSessionId = Guid.NewGuid();
                 else if (field == "run") p.runId = Guid.NewGuid();
@@ -265,6 +292,19 @@ namespace EtgMultiplayer
             p.TickClientRecovery(0.1f);
             PostRequire(!p.clientRecoveryApplied && p.handshakes == 0 && p.pendingDrops.Count == 0,
                 "A retired native world or recovery phase accepted staged journal work.");
+        }
+
+        // EtgMultiplayerFloors.cs:282 clears the loading anchor, :312 replaces the live floor
+        // descriptor and :322 advances myFloor whenever a newer world descriptor is accepted.
+        // That path deliberately keeps clientRecoveryRequired and pendingClientJournal, so a
+        // completed recovery receipt has to survive its world generation moving on. The fixture
+        // models the anchors this product path moves; it does not model the native dungeon swap.
+        private static void PostAdvanceFloor(EtgMultiplayerPlugin p)
+        {
+            p.clientLoadingFloor = null;
+            p.currentFloorDescriptor = new FloorDescriptor();
+            p.myFloor++;
+            p.lastFollowedFloor = p.myFloor;
         }
 
         public static int PostInventoryCases()
@@ -469,6 +509,112 @@ namespace EtgMultiplayer
                 p.TickClientRecovery(0.4f);
                 PostRequire(!p.clientRecoveryApplied && p.handshakes == 1 && EquipmentNative.Mounts == 1,
                     "A malformed completed journal escaped the receipt guard.");
+            });
+            PostCase("post-floor-advance-renewal-control", () => {
+                EtgMultiplayerPlugin p = PostScene(1, false);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 1 && EquipmentNative.Mounts == 1,
+                    "The floor-advance control did not start from a completed restore.");
+                int mounts = EquipmentNative.Mounts, commands = EquipmentNative.Commands;
+                int attempts = EquipmentNative.DropAttempts;
+                PostAdvanceFloor(p);
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 2
+                    && EquipmentNative.Mounts == mounts && EquipmentNative.Commands == commands
+                    && EquipmentNative.DropAttempts == attempts && p.pendingDrops.Count == 1
+                    && p.completedPickupGrants.SetEquals(new[] { 77 }),
+                    "A completed receipt could not be renewed for the accepted floor generation. " + PostState(p));
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && EquipmentNative.Mounts == mounts
+                    && p.completedPickupGrants.SetEquals(new[] { 77 }),
+                    "The renewed receipt replayed native recovery work. " + PostState(p));
+                PostAdvanceFloor(p);
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 3
+                    && EquipmentNative.Mounts == mounts && EquipmentNative.Commands == commands
+                    && p.pendingDrops.Count == 1 && p.completedPickupGrants.SetEquals(new[] { 77 }),
+                    "A second accepted floor generation could not reuse the completed receipt. " + PostState(p));
+            });
+            PostCase("post-floor-advance-rejects-changed-identity", () => {
+                EtgMultiplayerPlugin p = PostScene(1, false);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 1,
+                    "The identity control did not start from a completed restore.");
+                int mounts = EquipmentNative.Mounts, commands = EquipmentNative.Commands;
+                PostAdvanceFloor(p);
+                p.localOriginBinding++;
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                PostRequire(!p.clientRecoveryApplied && p.handshakes == 1 && EquipmentNative.Mounts == mounts
+                    && EquipmentNative.Commands == commands && p.pendingDrops.Count == 1,
+                    "A receipt was renewed into a different client origin binding. " + PostState(p));
+            });
+            PostCase("post-floor-advance-rejects-changed-host", () => {
+                EtgMultiplayerPlugin p = PostScene(1, false);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 1,
+                    "The host control did not start from a completed restore.");
+                int mounts = EquipmentNative.Mounts, commands = EquipmentNative.Commands;
+                PostAdvanceFloor(p);
+                Guid previousHost = p.fixtureHost;
+                p.fixtureHost = Guid.NewGuid();
+                p.remotePlayers[0].participantId = p.fixtureHost;
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                // The product refuses a changed host before the receipt guard (Reconnect: "The recovery
+                // file belongs to a different host"), so the observable contract is that the receipt is
+                // never extended: no fresh handshake and no new native work.
+                PostRequire(p.handshakes == 1 && EquipmentNative.Mounts == mounts
+                    && EquipmentNative.Commands == commands && p.pendingDrops.Count == 1,
+                    "A receipt was extended across a fresh host identity: " + previousHost + " :: " + PostState(p));
+            });
+            PostCase("post-floor-advance-rejects-changed-host-identity", () => {
+                EtgMultiplayerPlugin p = PostScene(1, false);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 1,
+                    "The host identity control did not start from a completed restore.");
+                int mounts = EquipmentNative.Mounts, commands = EquipmentNative.Commands;
+                PostAdvanceFloor(p);
+                p.remotePlayers[0].participantId = Guid.NewGuid();
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                PostRequire(!p.clientRecoveryApplied && p.handshakes == 1 && EquipmentNative.Mounts == mounts
+                    && EquipmentNative.Commands == commands && p.pendingDrops.Count == 1,
+                    "A receipt was renewed onto a replaced admitted host identity. " + PostState(p));
+            });
+            PostCase("post-floor-advance-rejects-changed-journal-content", () => {
+                EtgMultiplayerPlugin p = PostScene(1, false);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 1,
+                    "The journal control did not start from a completed restore.");
+                int mounts = EquipmentNative.Mounts, commands = EquipmentNative.Commands;
+                PostAdvanceFloor(p);
+                p.pendingClientJournal.grants.Add(88);
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                PostRequire(!p.clientRecoveryApplied && p.handshakes == 1 && EquipmentNative.Mounts == mounts
+                    && EquipmentNative.Commands == commands && !p.completedPickupGrants.Contains(88),
+                    "A mutated journal was laundered through floor-generation renewal. " + PostState(p));
+            });
+            PostCase("post-floor-advance-rejects-replaced-published-escrow", () => {
+                EtgMultiplayerPlugin p = PostScene(1, false);
+                p.TickClientRecovery(0.1f);
+                PostRequire(p.clientRecoveryApplied && p.handshakes == 1,
+                    "The escrow control did not start from a completed restore.");
+                int mounts = EquipmentNative.Mounts, commands = EquipmentNative.Commands;
+                int id = 0;
+                foreach (int key in p.pendingDrops.Keys) id = key;
+                PendingDrop replaced = new PendingDrop();
+                PostAdvanceFloor(p);
+                p.pendingDrops[id] = replaced;
+                p.TickClientRecovery(0.1f);
+                p.TickClientRecovery(0.1f);
+                PostRequire(!p.clientRecoveryApplied && p.handshakes == 1 && EquipmentNative.Mounts == mounts
+                    && EquipmentNative.Commands == commands && ReferenceEquals(p.pendingDrops[id], replaced),
+                    "A replaced published escrow was renewed into the recovery receipt. " + PostState(p));
             });
             PostCase("post-fresh-player-after-partial-failure", () => {
                 EtgMultiplayerPlugin p = PostScene(1, false);

@@ -162,7 +162,18 @@ namespace EtgMultiplayer
         private byte[] readIncome;
         private bool unreadableIncome;
         private bool recoveryRuntimeEnabled = true, ClientRecoveryBlocked;
-        private object currentFloorDescriptor = new object();
+        // The real floor consumer (AcceptFloorDescriptor / BuildFloorDescriptor, extracted verbatim from
+        // src/EtgMultiplayerFloors.cs by the floor-receipt runner) reads descriptor.generation and compares
+        // descriptors by reference, so the fixture field is typed like the product field.
+        private sealed class FloorDescriptor
+        {
+            public uint epoch;
+            public int generation = 1, seed, nextIndex;
+            public string scene = "tt_castle";
+            public bool restart, resume;
+            public byte lobbyMembers, bossRushMode;
+        }
+        private FloorDescriptor currentFloorDescriptor = new FloorDescriptor();
         private readonly List<object> pendingLocalDrops = new List<object>();
         private int lastFollowedFloor = 1;
         private byte[] lastClientJournalBytes;

@@ -63,5 +63,11 @@ namespace EtgMultiplayer
         private void InstallNpcContributionRecords(List<NpcContribution> records) { npcHostJournalGeneration++; }
         private void InstallLocalNpcTrades(PreparedNpcTradeRestore records) { npcTradeGeneration++; }
 #endif
+#if RECOVERY_COMMIT && !RECOVERY_EQUIPMENT
+        // The journal-income base compile set carries neither the Floors source nor the equipment
+        // fixture's floor-readiness stub, while the commit file's renewal path reads the same product
+        // gate (src/EtgMultiplayerFloors.cs:356). This set never advances a floor, so the value is inert.
+        private static bool NativeFloorReady(FloorDescriptor floor) { return true; }
+#endif
     }
 }

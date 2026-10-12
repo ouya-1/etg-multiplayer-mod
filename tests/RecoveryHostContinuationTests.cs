@@ -168,7 +168,7 @@ namespace EtgMultiplayer
                     if (boundary == "dungeon") GameManager.Instance.Dungeon =
                         new Dungeon { data = GameManager.Instance.Dungeon.data };
                     if (boundary == "data") GameManager.Instance.Dungeon.data = new Dungeonator.DungeonData();
-                    if (boundary == "descriptor") p.currentFloorDescriptor = new object();
+                    if (boundary == "descriptor") p.currentFloorDescriptor = new FloorDescriptor();
                     if (boundary == "loading") p.clientLoadingFloor = new object();
                     if (boundary == "floor") p.myFloor++;
                     if (boundary == "host-floor") p.hostFloorCounter++;

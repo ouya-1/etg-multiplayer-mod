@@ -190,7 +190,10 @@ namespace EtgMultiplayer
             return restore;
         }
 
-        private bool ClientJournalRestoreCurrent(ClientJournalRestore restore)
+        // Ownership of a native attempt: identity, session, transport and journal payload. No world
+        // reference is part of it, because one completed attempt has to outlive the floor descriptor,
+        // and on a real floor transition the Dungeon and its data as well.
+        private bool ClientJournalRestoreIdentified(ClientJournalRestore restore)
         {
             if (restore == null || Instance != this || !IsClient || !sessionStarted || !GameManager.HasInstance
                 || !ReferenceEquals(GameManager.Instance, restore.manager) || restore.player == null
@@ -199,16 +202,11 @@ namespace EtgMultiplayer
                 || !ReferenceEquals(restore.player.inventory, restore.inventory)
                 || !ReferenceEquals(restore.player.carriedConsumables, restore.consumables)
                 || !ReferenceEquals(restore.player.healthHaver, restore.health)
-                || !ReferenceEquals(GameManager.Instance.Dungeon, restore.dungeon)
-                || GameManager.Instance.Dungeon == null
-                || !ReferenceEquals(GameManager.Instance.Dungeon.data, restore.data)
-                || !ReferenceEquals(currentFloorDescriptor, restore.descriptor)
-                || !ReferenceEquals(clientLoadingFloor, restore.loading) || lastFollowedFloor != restore.followedFloor
                 || clientHostResumeRequired != restore.hostResume || clientRecoveryRequired != restore.recoveryRequired
                 || !ReferenceEquals(pendingClientJournal, restore.pending)
                 || wireSessionId != restore.wire || runId != restore.run || participantId != restore.participant
                 || ParticipantForSlot(0) != restore.host || sessionEpoch != restore.epoch
-                || localOriginBinding != restore.binding || mySlot != restore.slot || myFloor != restore.floor
+                || localOriginBinding != restore.binding || mySlot != restore.slot
                 || !restore.connection.Equals(manualPeer)) return false;
             Peer current;
             if (!peers.TryGetValue(restore.connection, out current) || !ReferenceEquals(current, restore.transport)
@@ -224,6 +222,21 @@ namespace EtgMultiplayer
             catch (Exception) { return false; }
         }
 
+        private bool ClientJournalRestoreOwned(ClientJournalRestore restore)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            return ClientJournalRestoreIdentified(restore) && gm != null && gm.Dungeon != null
+                && ReferenceEquals(gm.Dungeon, restore.dungeon) && ReferenceEquals(gm.Dungeon.data, restore.data);
+        }
+
+        private bool ClientJournalRestoreCurrent(ClientJournalRestore restore)
+        {
+            return ClientJournalRestoreOwned(restore)
+                && ReferenceEquals(currentFloorDescriptor, restore.descriptor)
+                && ReferenceEquals(clientLoadingFloor, restore.loading) && lastFollowedFloor == restore.followedFloor
+                && myFloor == restore.floor;
+        }
+
         private void RequireClientJournalRestore(ClientJournalRestore restore)
         {
             RequireRecovery(ClientJournalRestoreCurrent(restore),
@@ -237,6 +250,54 @@ namespace EtgMultiplayer
             return player != null && clientJournalRestores.TryGetValue(player, out restore)
                 && ReferenceEquals(restore.journal, journal) && restore.completed && !restore.failed
                 && ClientJournalRestoreCurrent(restore);
+        }
+
+        // A completed attempt is re-anchored when the host accepts a later floor generation: the same
+        // player, session, host and journal payload stay in force, the world is settled on the followed
+        // generation, and every effect the commit installed is still observable. No native callback is
+        // replayed while renewing, so a failed or quarantined attempt can never become renewable.
+        private bool ClientJournalRestoreRenewable(ClientJournalRestore restore, ClientRecoveryJournal journal, PlayerController player)
+        {
+            if (restore == null || player == null || !restore.completed || restore.failed) return false;
+            if (!ReferenceEquals(restore.journal, journal)) return false;
+            if (!ReferenceEquals(GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null, player)) return false;
+            if (!ClientJournalRestoreIdentified(restore)) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            // The receipt may only follow the world forward onto a settled, natively ready generation.
+            // A descriptor swap without a generation advance, a rollback, and a floor that is still
+            // loading must all refuse renewal instead of re-anchoring the attempt onto another world.
+            if (clientLoadingFloor != null || lastFollowedFloor != myFloor) return false;
+            if (myFloor <= restore.floor) return false;
+            if (currentFloorDescriptor == null || ReferenceEquals(currentFloorDescriptor, restore.descriptor)) return false;
+            if (!NativeFloorReady(currentFloorDescriptor)) return false;
+            // Only effects the commit itself installed and that must not be silently erased are required
+            // here. Values that legitimately advance while the run continues (completed pickup grants,
+            // drops the player already consumed, income branch, drop and hit counters, npc trade
+            // generations) are deliberately not part of the renewal predicate, or the receipt would
+            // deadlock the first time ordinary gameplay moved them.
+            if (!incomeBaselineInstalled || !incomeWalletRestored || !ReferenceEquals(LocalWallet(), restore.wallet)
+                || !ReferenceEquals(localVitals, restore.vitals == null ? restore.vitalsOwner : restore.vitals)) return false;
+            foreach (KeyValuePair<int, PendingDrop> pair in restore.drops)
+            {
+                PendingDrop current;
+                if (!pendingDrops.TryGetValue(pair.Key, out current)) continue;
+                if (!ReferenceEquals(current, pair.Value)) return false;
+                RecoveryEscrowSnapshot saved;
+                if (restore.oldEscrows.TryGetValue(pair.Key, out saved) && !RecoveryEscrowSame(current, saved)) return false;
+                if (restore.stagedEscrows.TryGetValue(pair.Key, out saved) && !RecoveryEscrowSame(current, saved)) return false;
+            }
+            return true;
+        }
+
+        private void RenewClientJournalRestore(ClientJournalRestore previous, ClientRecoveryJournal journal, PlayerController player)
+        {
+            ClientJournalRestore renewed = CaptureClientJournalRestore(journal, player);
+            renewed.started = true;
+            renewed.completed = true;
+            RequireRecovery(ClientJournalRestoreCurrent(renewed), "A renewed recovery receipt does not describe the live world.");
+            clientJournalRestores[player] = renewed;
+            LogBoth("Client recovery receipt renewed for floor " + renewed.floor + ".");
         }
 
         private void RequireRecoveryManagedInputs(ClientJournalRestore restore)
@@ -362,14 +423,28 @@ namespace EtgMultiplayer
                 ClientJournalRestore previous;
                 if (clientJournalRestores.TryGetValue(player, out previous))
                 {
-                    RequireRecovery(previous.completed && !previous.failed && ReferenceEquals(previous.journal, journal)
-                        && ClientJournalRestoreCurrent(previous), "This native recovery attempt cannot be replayed.");
+                    RequireRecovery(previous.completed && !previous.failed && ReferenceEquals(previous.journal, journal),
+                        "This native recovery attempt cannot be replayed.");
+                    if (ClientJournalRestoreCurrent(previous)) return;
+                    RequireRecovery(ClientJournalRestoreRenewable(previous, journal, player),
+                        "This native recovery attempt cannot be replayed.");
+                    RenewClientJournalRestore(previous, journal, player);
                     return;
                 }
                 List<PlayerController> retired = new List<PlayerController>();
                 foreach (PlayerController owner in clientJournalRestores.Keys)
                     if (owner == null) retired.Add(owner);
                 foreach (PlayerController owner in retired) clientJournalRestores.Remove(owner);
+                // A completed attempt belongs to the player instance that installed it. A different live
+                // player must not adopt the journal and replay every native install (inventory, escrows,
+                // npc records) on top of the state the first player already owns. A failed attempt is the
+                // opposite case and stays retryable by a fresh player.
+                foreach (KeyValuePair<PlayerController, ClientJournalRestore> holder in clientJournalRestores)
+                {
+                    if (holder.Value == null || !holder.Value.completed || holder.Value.failed) continue;
+                    RequireRecovery(!ReferenceEquals(holder.Value.journal, journal),
+                        "A completed recovery attempt cannot be adopted by another player.");
+                }
                 RequireRecovery(clientJournalRestores.Count < ClientJournalRestoreCapacity, "Recovery attempt capacity exhausted.");
                 restore = CaptureClientJournalRestore(journal, player);
                 PrepareClientJournalCommit(restore);

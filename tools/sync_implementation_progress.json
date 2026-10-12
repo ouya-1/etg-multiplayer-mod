@@ -1764,6 +1764,49 @@
         "full-group completion audit",
         "current frozen-version rerun and item-level provider mapping"
       ],
+      "floorReceiptRenewal": {
+        "status": "independently-accepted-offline",
+        "cases": {
+          "floorReceiptChecks": 10,
+          "floorReceiptFailures": 0,
+          "safetySelfTestChecks": 16,
+          "safetySelfTestFailures": 0,
+          "regressionBaseChecks": 65,
+          "regressionBaseFailures": 0,
+          "regressionPostInventoryChecks": 96,
+          "regressionPostInventoryFailures": 0,
+          "compiledMutations": 0
+        },
+        "implementation": "A completed client recovery receipt is renewed across a legally accepted floor generation instead of being replayed: the product re-anchors the existing completed receipt with zero native callbacks only while the same player/host/connection/journal identity holds, the pending journal object is unchanged, the load gate is ready with a non-null descriptor and the strict managed-state wallet/vitals/drop-escrow checks still hold. Failed or quarantined attempts keep the existing refusal, and a live player cannot adopt another live player's completed receipt.",
+        "audit": {
+          "finding": "issue7-floor-receipt-renewal",
+          "state": "offline_receipt_renewal_only",
+          "verificationCeiling": "source_evidence",
+          "fullPipelineRefreshPending": true
+        },
+        "frozenIdentity": {
+          "product": "1671C78D545059711C9CC44714E98D0B473868189885BBE99DEC1158B4F0E623",
+          "fixture": "989121C1A0A17DAC1FF0323BA46984E2D90BA3D255BAA3942BBE1DB975FF249F",
+          "runner": "71E8440D04EAE3CBA258AE1CFBC222799E874EEB677E919B5B472B259A292F59"
+        },
+        "evidence": [
+          "docs/current/issue7-dsh-recovery-review-20261013.md",
+          "local/issue7-main-review-20261013/result-20261013-044513-373-f0d5c295.json",
+          "local/issue7-main-review-20261013/result-20261013-045113-218-28ac3135.json",
+          "local/issue7-main-review-20261013/result-20261013-045113-178-d0c216db.json"
+        ],
+        "protocolInput": 132,
+        "protocolInputCommitted": false,
+        "protocolUnchanged": true,
+        "itemsClosed": 0,
+        "nativeVerified": false,
+        "unityWorldSubstituted": true,
+        "remaining": [
+          "Unity world/NPC/drop/native-execution boundaries remain substitutes; no full #7 or full Goal completion",
+          "host continuation after a legally accepted descriptor is covered; arbitrary crash-room restoration is not claimed",
+          "process/file checks are observations, not kernel-exhaustive or TOCTOU proofs"
+        ]
+      },
       "terminalBaselineImport": {
         "status": "verified-offline-scoped",
         "cases": {

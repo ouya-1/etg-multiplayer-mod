@@ -14,6 +14,10 @@ public static class EquipmentNative
     public static readonly List<DebrisObject> Drops = new List<DebrisObject>();
     public static int DropAttempts, DropStates, Detaches, Warps;
     public static bool FloorCell;
+    // Unity is not running in this fixture: the native floor-ready gate is fixture-controlled so a
+    // caller can model "the floor is still loading" instead of assuming readiness. Defaults to ready,
+    // which keeps every earlier recovery compile set on its original behaviour.
+    public static bool FloorReady = true;
     public static void Step(string step)
     {
         Commands++;
@@ -25,6 +29,7 @@ public static class EquipmentNative
     {
         Fault = null; Mounts = Clears = Fallbacks = Commands = 0; Hook = null; OnStep = null;
         Clones.Clear(); Drops.Clear(); DropAttempts = DropStates = Detaches = Warps = 0; FloorCell = false;
+        FloorReady = true;
     }
 }
 namespace UnityEngine
@@ -349,7 +354,7 @@ namespace EtgMultiplayer
             recoveryProtectedPlayer = null;
         }
         private static bool NativePlayerInputReady(PlayerController player) { return true; }
-        private static bool NativeFloorReady(object floor) { return true; }
+        private static bool NativeFloorReady(object floor) { return EquipmentNative.FloorReady; }
         private static void SelectRecoveredCharacter() { }
         private static bool SelectCheckpointCharacter(byte character) { return true; }
         private void SetHostCheckpointError(string message) { recoveryError = message; }

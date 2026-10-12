@@ -60,6 +60,15 @@ B 的 96/0 离线回执和五个本地未提交文件身份已保存，但实现
   13 输入 STABLE、`compilerChanged=False`、`exit 0`、Temp `5398300 → 0`、76 子进程全 Waited
   （`local/issue10-20261013-031403033-d8358d10/result.json`）；本轮无旧 local 删除、无新试验产物。
   **不声称整个 NPC 或全部可见同步完成**：证据层仅普通 CLR + 受控原生/传输/存储替身，无 Unity 原生方法体/四端/Steam。
+- #7（I）**本次收录 = 主审独立复跑通过的离线窄项**：客户端**已完成**恢复回执在合法新楼层代次上**只续期、不重放 native**——
+  同一 `player`/`host`/`connection`/`journal` 身份、合法新 `Dungeon`/`data` 与 ready 门齐备才续期；失败、`quarantine`、
+  旧代与身份漂移仍拒绝，新的活 `player` 不得采纳另一个活 `player` 的已完成回执。主审三轮均真实 `exit 0`、source fence
+  无漂移：楼层回执 `10/0` + `base 65/0` + `postinventory 96/0`；第二轮 `10/0` + `equipment`/`hostcontinuation` 两入口
+  `PASS/compile0/test0`（这两个旧入口没有同形 checks 总数，未造数）；`SafetySelfTest 16/0`。三轮 Temp
+  `30,692,382/86 → 0`、`30,862,639/88 → 0`、父安全根 `150,295/23 → 0`（父根数字不代表全部子控制累计）；回执 SHA
+  `569F8DD9…`、`1F9A5A3A…`、`17771ED4…`（`local/issue7-main-review-20261013/`）。**不是全 #7 完成、也不是全 Goal 完成**：
+  Unity 世界、NPC/drop/native 执行边界仍为替身，进程/文件检查不是内核穷举或 TOCTOU 证明，主机恢复仍是楼层边界续局。
+  实现与 9 条精确提交路径见 [issue7 恢复专项](issue7-dsh-recovery-review-20261013.md)（§14 实现、§15 验收）。
   B 的诊断日志工作与 A 的反射工作**均未获接受**；**I 是 #7 恢复任务**；其余 E/F/G/H 在实施中。
 - 协调规则：主审只分配审查，DSH 负责实现；**并发核验按 Orca 任务句柄 + 实际 task-specific 工作**，
   **不得**用本机 pwsh 进程计数代替（一个 agent 可能对应多个 pwsh 进程，也可能一个 shell 都没有），
