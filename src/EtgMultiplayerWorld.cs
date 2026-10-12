@@ -343,6 +343,7 @@ namespace EtgMultiplayer
                 || type == CannonbalrogSmokeWire.Message
                 || type == DemonWallDeathWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
+                || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
                 || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck
                 || type == MsgPickupShare || type == MsgPickupShareResult
@@ -664,6 +665,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgEnemyHit) HandleEnemyHit(packet, source, connection);
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
+            else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);
             else if (packet[4] == MsgVitalsReport) AcceptPlayerVitals(connection.assignedSlot, ReadVitalsRecord(packet, 8));
             // P5-10：客户端上报"我（本机这名玩家）累计拾取了多少 A/S"。槽位取这一条连接的分配结果，
             // 不信包内自称；累计量上报因此在主机侧是幂等的（重复到达 delta = 0）。

@@ -1513,6 +1513,7 @@ namespace EtgMultiplayer
             TickDeathSummary(dt);
             ProfileCombatMark(CombatProfilePart.DeathSummary);
             TickProjectileSync(dt);
+            TickProjectileReflectionTransport();
             // R5 (8.2.4/8.2.5): the resource-key telemetry is derived from the
             // settled live/pending maps once per tick.  Refreshing it inside the
             // create path published a half-registered view instead (the state was
@@ -4799,6 +4800,7 @@ namespace EtgMultiplayer
                 || type == BeholsterChargeWire.Message
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
+                || type == ProjectileReflectionTransportWire.Message
                 || type == RoomLightingWire.Message
                 || type == BashelliskDeathWire.Message
                 || type == MimicBeamWire.Message
@@ -5242,6 +5244,7 @@ namespace EtgMultiplayer
             else if (type == MsgProjectileSnapshot) HandleProjectileSnapshot(data);
             else if (type == MsgProjectileRemove) HandleProjectileRemove(data);
             else if (type == MsgProjectileContactAck) pendingProjectileContacts.Remove(BitConverter.ToUInt32(data, 8));
+            else if (type == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(data, from);
             else if (type == MsgVitalsSnapshot) HandleVitalsSnapshot(data);
             else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
@@ -5504,6 +5507,8 @@ namespace EtgMultiplayer
                 case AuthoredAudioDeliveryWire.Message:
                 case AuthoredAudioDeliveryWire.AckMessage:
                     return AuthoredAudioDeliveryWire.Validate(data, ProtocolRevision);
+                case ProjectileReflectionTransportWire.Message:
+                    return ProjectileReflectionTransportWire.Validate(data);
                 case BeholsterChargeWire.Message:
                     return BeholsterChargeWire.Valid(data, ProtocolRevision);
                 case MsgRocketState:

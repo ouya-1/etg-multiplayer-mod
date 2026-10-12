@@ -178,6 +178,7 @@ namespace EtgMultiplayer
         private void RetireMineFlayerTrail(uint id) { }
         private void RemoveMineFlayerTrailCapture(uint id) { }
         private void ClearMineFlayerTrailCaptures() { }
+        private void ClearProjectileReflectionTransport() { }
         private void ClearMineFlayerTrailStreams() { }
         private void ClearMineFlayerTrailSender() { }
         private void ClearPlayerShotState() { }

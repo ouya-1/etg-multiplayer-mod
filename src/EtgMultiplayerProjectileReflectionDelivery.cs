@@ -57,7 +57,8 @@ namespace EtgMultiplayer
     {
         public const byte PacketKind = 0xC1, Format = 1, Data = 1, Ack = 2;
         public const int HeaderSize = 126;
-        public const int MaximumPayload = WireProtocol.MaxInnerPayload - HeaderSize;
+        public const int WorldHeaderSize = 8;
+        public const int MaximumPayload = WireProtocol.MaxInnerPayload - WorldHeaderSize - HeaderSize;
 
         internal sealed class Frame
         {
@@ -116,7 +117,7 @@ namespace EtgMultiplayer
         {
             frame = null;
             if (packet == null || packet.Length < HeaderSize
-                || packet.Length > WireProtocol.MaxInnerPayload || packet[0] != PacketKind
+                || packet.Length > WireProtocol.MaxInnerPayload - WorldHeaderSize || packet[0] != PacketKind
                 || packet[1] != WireProtocol.Revision || packet[2] != Format
                 || (packet[3] != Data && packet[3] != Ack)) return false;
             using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))

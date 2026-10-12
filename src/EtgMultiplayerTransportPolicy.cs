@@ -336,6 +336,7 @@ namespace EtgMultiplayer
             Row(0xBE, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDemonWallDeath"),   // DemonWallDeathWire.Message
             Row(0xBF, ChannelId.Event, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDelivery"),
             Row(0xC0, ChannelId.Control, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDeliveryAck"),
+            Row(0xC1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileReflectionTransport"),
         };
 
         // 计划 §9.2：把 lane 配置写进调用方给的定长数组（`EgmNetLaneConfigRequest` 的

@@ -120,7 +120,8 @@ internal static class ProjectileReflectionDeliveryTests
             byte[] body = new byte[ProjectileReflectionDeliveryWire.MaximumPayload];
             p.Enqueue(body);
             byte[] packet = p.Packets(0)[0];
-            Require(packet.Length + WireProtocol.EnvelopeSize == WireProtocol.DatagramBudget, "Datagram overflow.");
+            Require(packet.Length + ProjectileReflectionDeliveryWire.WorldHeaderSize + WireProtocol.EnvelopeSize
+                == WireProtocol.DatagramBudget, "Datagram overflow.");
             p.Receive(packet, true);
             Require(p.Consume().Length == body.Length, "Maximum payload was truncated.");
             ulong sequence;
@@ -335,7 +336,8 @@ internal static class ProjectileReflectionDeliveryTests
                 ProjectileReflectionObservationCodec.Hash(state), 0, TxnState.Unknown, Invocation(Lease), state);
             Require(message != null, "Maximum state rejected.");
             Pair p = new Pair(); p.Enqueue(ProjectileReflectionMessageCodec.Encode(message));
-            Require(p.Packets(0)[0].Length + WireProtocol.EnvelopeSize == WireProtocol.DatagramBudget, "State overflowed envelope.");
+            Require(p.Packets(0)[0].Length + ProjectileReflectionDeliveryWire.WorldHeaderSize
+                + WireProtocol.EnvelopeSize == WireProtocol.DatagramBudget, "State overflowed envelope.");
             byte[] tooBig = new byte[state.Length + 1];
             Require(ProjectileReflectionMessageCodec.Create(ProjectileReflectionMessageKind.Grant, Request(Lease), Old,
                 ProjectileReflectionObservationCodec.Hash(tooBig), 0, TxnState.Unknown, Invocation(Lease), tooBig) == null,

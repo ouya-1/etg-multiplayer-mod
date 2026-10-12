@@ -1276,6 +1276,7 @@ namespace EtgMultiplayer
         {
             ClearMineFlayerTrailCaptures();
             ClearHostProjectileReflections();
+            ClearProjectileReflectionTransport();
             ClearMineFlayerTrailStreams();
             ClearMineFlayerTrailSender();
             ClearPlayerShotState();

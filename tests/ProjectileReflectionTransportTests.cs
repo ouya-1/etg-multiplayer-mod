@@ -1,0 +1,542 @@
+using System;
+using System.Collections.Generic;
+using EtgMultiplayer;
+
+namespace UnityEngine
+{
+    public static class Time { public static float unscaledTime; }
+}
+
+namespace EtgMultiplayer
+{
+    // Unity time, connection state and the physical send boundary are fixtures.
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class Peer
+        {
+            internal PeerHandle handle;
+            internal Guid participantId, incarnationId;
+            internal uint originBinding, connectionGeneration;
+            internal uint datagramsSentTo;
+            internal int assignedSlot, loadedFloor;
+            internal float lastRx, lastTxAt;
+            internal bool contentVerified, recoveryRequired, transportRecoveryPending;
+        }
+
+        private sealed class Readiness
+        {
+            internal bool ready = true;
+            internal bool AllowGameplayRequest() { return ready; }
+        }
+
+        private static EtgMultiplayerPlugin Instance;
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Readiness recoveryReadiness = new Readiness();
+        private bool IsClient, hosting, sessionStarted = true, TransportReady = true;
+        private bool gameOverRequested, settlementFinalized, ClientRecoveryBlocked;
+        private bool localSessionLeftNatively;
+        private bool identityAdmitted = true;
+        private int myFloor = 7, hostFloorCounter = 7, mySlot;
+        private uint sessionEpoch = 3, localBinding, currentEnvelopeBinding;
+        private Guid wireSessionId, participantId, localIncarnation, branch;
+        private object projectileReflectionLifetime = new object();
+        private PeerHandle manualPeer;
+        private Func<byte[], PeerHandle, SendResult> send;
+        private ITransport activeTransport;
+        private long nativeLeaveSendsBlocked, sendAttempts, sendNotConnected, sendInvalidPackets;
+        private long sendErrors, packetsOutDroppedNoTransport, sendUnknownOpcodes, sendBulkPaused;
+        private long packetsOut, sendWouldBlock, sendDropped;
+        private int dispatches, invalidPackets;
+        private long worldPacketsDroppedNoSession, envelopeRejects, envelopeSessionRejects, wireSessionRejects;
+        private long envelopeFloorRejects, envSrcMismatch, envSrcMismatchChunk, envChunkToDispatch;
+        private long envChunkEpochRejectsEver, envBeginEpochRejectsEver, envEndEpochRejectsEver;
+        private long envDeathEpochRejectsEver, envRemoveEpochRejectsEver, envSessionGoopOpRejects;
+        private long envChunkWireRejectsEver, envBeginWireRejectsEver, envEndWireRejectsEver;
+        private long envFloorRejectsChunk, envChunkFloorRejectsEver, envBeginFloorRejectsEver;
+        private long envEndFloorRejectsEver, envFloorGoopOpRejects;
+        private const byte MsgWorldEnvelope = WireProtocol.MsgWorldEnvelope;
+        private const int WorldEnvelopeSize = WireProtocol.EnvelopeSize;
+        private const byte MsgEnemyDeath = 0x1A, MsgPlayerViewport = 0x7B;
+        private const byte MsgGoopOps = 0x48, MsgGoopBaselineBegin = 0x4D, MsgGoopChunk = 0x4E, MsgGoopBaselineEnd = 0x4F;
+        private enum FloorPacketTraceGate { Epoch, Wire, Floor, PoseRoute, Source, Dispatch }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private uint LocalOriginBinding() { return localBinding; }
+        private void EnsureWireSession()
+        {
+            if (wireSessionId == Guid.Empty)
+                throw new InvalidOperationException("Wire session creation is outside this fixture.");
+        }
+        private Guid EnsureLocalIncarnation() { return localIncarnation; }
+        private Guid CurrentBranchId() { return branch; }
+        private Peer FindPeerBySlot(int slot)
+        {
+            foreach (Peer peer in peers.Values) if (peer.assignedSlot == slot) return peer;
+            return null;
+        }
+        private bool RemoteIdentityAdmitted(int slot, uint binding, Peer identity)
+        { return identityAdmitted && slot == 0 && binding == identity.originBinding; }
+        private void LogBoth(string message) { }
+        private void NotePeerTrace(Peer peer, byte type, byte channel, bool outgoing) { }
+        private void ProfileSend(int length) { }
+
+        private class FixtureTransport : ITransport
+        {
+            private readonly Func<byte[], PeerHandle, SendResult> sender;
+            internal FixtureTransport(Func<byte[], PeerHandle, SendResult> sender) { this.sender = sender; }
+            public TransportState State { get { return default(TransportState); } }
+            public int MaxDatagramBytes { get { return WireProtocol.DatagramBudget; } }
+            public SendResult TrySend(PeerHandle peer, TransportSendPolicy policy, byte[] buffer, int offset, int count)
+            {
+                Require(policy.Channel == ChannelId.Control && policy.Delivery == DeliveryKind.ReliableNoNagle,
+                    "Reflection bypassed its authoritative control delivery policy.");
+                Require(offset == 0 && count == buffer.Length, "Unexpected physical buffer range.");
+                return sender(buffer, peer);
+            }
+            public ReceiveResult Receive(out ReceivedPacket packet)
+            { packet = default(ReceivedPacket); throw new InvalidOperationException("Physical receive is outside this fixture."); }
+            public void Close(PeerHandle peer, DisconnectReason reason) { }
+            public void Dispose() { }
+        }
+
+        // The real send member only inspects this type for Bulk congestion; reflection is Control.
+        private sealed class SteamSocketsTransport : FixtureTransport
+        {
+            internal SteamSocketsTransport() : base(null) { }
+            internal bool IsPeerCongested(PeerHandle peer)
+            { throw new InvalidOperationException("SDK congestion is outside this fixture."); }
+        }
+        private void ProfileInvalidPacket(byte type) { invalidPackets++; }
+        private void TraceFloorTransitionPacket(byte type, FloorPacketTraceGate gate) { }
+        private void ViewportGateRejected(string gate, string detail) { }
+        private void ApplyEnvelopedRemotePose(byte[] packet, PeerHandle source, WireEnvelope envelope)
+        { throw new InvalidOperationException("Pose dispatch is outside this fixture."); }
+
+        // Parent world dispatchers are not compiled; their actual call sites are separately AST-checked.
+        private void HandleWorldPacket(byte[] packet, PeerHandle source) { DispatchReflection(packet, source); }
+        private void HandleClientWorldPacket(byte[] packet, PeerHandle source) { DispatchReflection(packet, source); }
+        private void DispatchReflection(byte[] packet, PeerHandle source)
+        {
+            if (packet[4] != ProjectileReflectionTransportWire.Message)
+                throw new InvalidOperationException("Non-reflection dispatch is outside this fixture.");
+            dispatches++;
+            HandleProjectileReflectionTransport(packet, source);
+        }
+
+        private T In<T>(Func<T> action)
+        {
+            EtgMultiplayerPlugin previous = Instance;
+            Instance = this;
+            try { return action(); }
+            finally { Instance = previous; }
+        }
+        private void In(Action action) { In(delegate { action(); return true; }); }
+        private void Tick(float now) { UnityEngine.Time.unscaledTime = now; In(TickProjectileReflectionTransport); }
+
+        private sealed class Datagram
+        {
+            internal EtgMultiplayerPlugin sender;
+            internal PeerHandle target;
+            internal byte[] bytes, inner;
+            internal byte kind;
+        }
+
+        private sealed class Pair
+        {
+            internal readonly EtgMultiplayerPlugin H = new EtgMultiplayerPlugin();
+            internal readonly EtgMultiplayerPlugin C = new EtgMultiplayerPlugin();
+            internal readonly PeerHandle Host = new PeerHandle { id = 1 }, Client = new PeerHandle { id = 2 };
+            internal readonly Queue<Datagram> pending = new Queue<Datagram>();
+            internal readonly List<Datagram> sent = new List<Datagram>();
+            internal Func<Datagram, bool> drop;
+            internal Func<Datagram, SendResult> outcome;
+            internal Action<Datagram> onSend;
+
+            internal Pair()
+            {
+                UnityEngine.Time.unscaledTime = 0;
+                H.hosting = true; C.IsClient = true; C.mySlot = 1; C.manualPeer = Host;
+                H.wireSessionId = C.wireSessionId = Guid.NewGuid();
+                H.participantId = Guid.NewGuid(); C.participantId = Guid.NewGuid();
+                H.localIncarnation = Guid.NewGuid(); C.localIncarnation = Guid.NewGuid();
+                H.branch = Guid.NewGuid(); C.branch = Guid.NewGuid();
+                H.localBinding = 11; C.localBinding = 22;
+                H.peers[Client] = new Peer { handle = Client, assignedSlot = 1, participantId = C.participantId,
+                    incarnationId = Guid.NewGuid(), originBinding = 22, connectionGeneration = 5,
+                    contentVerified = true, loadedFloor = 7 };
+                C.peers[Host] = new Peer { handle = Host, assignedSlot = 0, participantId = H.participantId,
+                    connectionGeneration = 9, loadedFloor = 7 };
+                C.remotePlayers[0] = new Peer { handle = Host, assignedSlot = 0, participantId = H.participantId,
+                    originBinding = 11, loadedFloor = 7 };
+                H.send = delegate(byte[] packet, PeerHandle target) { return Send(H, packet, target); };
+                C.send = delegate(byte[] packet, PeerHandle target) { return Send(C, packet, target); };
+                H.activeTransport = new FixtureTransport(H.send);
+                C.activeTransport = new FixtureTransport(C.send);
+            }
+
+            private SendResult Send(EtgMultiplayerPlugin sender, byte[] packet, PeerHandle target)
+            {
+                WireEnvelope envelope; string error;
+                Require(packet != null && packet.Length <= WireProtocol.DatagramBudget
+                    && EnvelopeCodec.TryRead(packet, packet.Length, out envelope, out error), "Invalid game envelope.");
+                envelope = ReadEnvelope(packet);
+                Require(envelope.Scope == WireProtocol.ScopeFloor && envelope.Floor == 7, "Reflection lost floor scope.");
+                byte[] inner = new byte[envelope.InnerLength];
+                Array.Copy(packet, WireProtocol.EnvelopeSize, inner, 0, inner.Length);
+                Require(ProjectileReflectionTransportWire.Validate(inner), "Invalid reflection transport frame.");
+                Datagram item = new Datagram { sender = sender, target = target, bytes = (byte[])packet.Clone(),
+                    inner = inner, kind = inner[6] };
+                sent.Add(item);
+                if (onSend != null) onSend(item);
+                SendResult result = outcome == null ? SendResult.Sent : outcome(item);
+                if (result == SendResult.Sent && (drop == null || !drop(item))) pending.Enqueue(item);
+                return result;
+            }
+
+            internal void Pump()
+            {
+                int count = 0;
+                while (pending.Count > 0)
+                {
+                    Require(++count < 256, "Unbounded fixture pump.");
+                    Datagram item = pending.Dequeue();
+                    EtgMultiplayerPlugin receiver = item.sender == H ? C : H;
+                    PeerHandle source = item.sender == H ? Host : Client;
+                    receiver.In(delegate { receiver.HandleWorldEnvelope(item.bytes, source); });
+                }
+            }
+
+            internal void Start()
+            {
+                H.Tick(0); C.Tick(0); Pump();
+                Require(H.reflectionTransportPeers.ContainsKey(Client) && C.reflectionTransportPeers.ContainsKey(Host)
+                    && H.reflectionTransportPeers[Client].ready && C.reflectionTransportPeers[Host].ready,
+                    "Handshake did not complete.");
+            }
+
+            internal bool Queue(bool host, ProjectileReflectionMessage message)
+            {
+                EtgMultiplayerPlugin p = host ? H : C;
+                return p.In(delegate { return p.QueueProjectileReflectionMessage(host ? Client : Host, message); });
+            }
+            internal ReflectionTransportInbound Peek(bool host)
+            {
+                EtgMultiplayerPlugin p = host ? H : C;
+                return p.In(delegate {
+                    ReflectionTransportInbound inbound;
+                    return p.PeekProjectileReflectionMessage(host ? Client : Host, out inbound) ? inbound : null;
+                });
+            }
+            internal void Receive(EtgMultiplayerPlugin receiver, byte[] inner, uint binding, PeerHandle source)
+            {
+                byte[] wrapped = EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, 7, 3, H.wireSessionId, binding);
+                receiver.In(delegate { receiver.HandleWorldEnvelope(wrapped, source); });
+            }
+            internal ProjectileReflectionDeliveryRoute Route { get { return H.reflectionTransportPeers[Client].delivery.Route; } }
+            internal ProjectileReflectionMessage Message(ProjectileReflectionMessageKind kind, int bytes)
+            {
+                ProjectileReflectionDeliveryRoute route = Route;
+                ProjectileReflectionLease lease = new ProjectileReflectionLease(route.WireSession, route.Branch,
+                    route.AuthorityIncarnation, route.Floor, 91, 1);
+                byte[] invocation = ProjectileReflectionObservationCodec.EncodeInvocation(lease,
+                    new ProjectileReflectionInvocation { NewOwner = new ProjectileReflectionActor(
+                        ProjectileReflectionActorKind.Player, 0, route.Remote), MinimumSpeed = 15, Scale = 1, Damage = 1 });
+                ProjectileReflectionRequest request = new ProjectileReflectionRequest(lease, route.Remote, 1, 1,
+                    ProjectileReflectionObservationCodec.Hash(invocation));
+                bool state = kind == ProjectileReflectionMessageKind.Released || kind == ProjectileReflectionMessageKind.Grant;
+                bool result = kind == ProjectileReflectionMessageKind.Applied || kind == ProjectileReflectionMessageKind.Result;
+                byte[] payload = state || result ? new byte[Math.Max(1, bytes)] : null;
+                return ProjectileReflectionMessageCodec.Create(kind, request,
+                    kind == ProjectileReflectionMessageKind.Request ? new ProjectileReflectionParticipant() : route.Remote,
+                    state ? ProjectileReflectionObservationCodec.Hash(payload) : result ? 37u : 0u,
+                    result ? ProjectileReflectionObservationCodec.Hash(payload) : 0u,
+                    result ? TxnState.Executed : TxnState.Unknown, invocation, payload);
+            }
+        }
+
+        private static int checks, failures;
+        private static void Require(bool condition, string message)
+        { if (!condition) throw new InvalidOperationException(message); }
+        private static void Check(string name, Action action)
+        {
+            checks++;
+            try { action(); Console.WriteLine("PASS " + name); }
+            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
+        }
+        private static WireEnvelope ReadEnvelope(byte[] bytes)
+        {
+            WireEnvelope envelope; string error;
+            Require(EnvelopeCodec.TryRead(bytes, bytes.Length, out envelope, out error), "Envelope did not decode.");
+            return envelope;
+        }
+
+        private static void HandshakeCases()
+        {
+            Check("transport-authoritative-send-policy", delegate {
+                Pair p = new Pair();
+                byte[] hello = ProjectileReflectionTransportWire.EncodeHello(1, 1, Guid.NewGuid(), 22, 11);
+                SendResult result = p.C.In(delegate { return p.C.TrySendWorldPacketToPeer(hello, p.Host); });
+                Require(result == SendResult.Sent && p.C.sendUnknownOpcodes == 0 && p.sent.Count == 1,
+                    "The real game sender rejected the reflection opcode.");
+            });
+            Check("transport-correlated-canonical-handshake", delegate {
+                Pair p = new Pair(); p.Start();
+                Require(p.Route.Branch == p.H.branch && p.Route.Branch != p.C.branch
+                    && p.Route.Remote.Incarnation == p.H.peers[p.Client].incarnationId
+                    && p.Route.Remote.Incarnation != p.C.localIncarnation
+                    && p.C.reflectionTransportPeers[p.Host].delivery.Route.Same(p.Route.Reverse()),
+                    "Local-only identity was mistaken for the host's canonical identity.");
+                Require(p.sent.Count == 3 && p.H.dispatches == 2 && p.C.dispatches == 1, "Handshake did not traverse envelopes.");
+            });
+            foreach (byte lostKind in new byte[] { 1, 2, 3 })
+            {
+                byte lost = lostKind;
+                Check("transport-handshake-retries-" + lost, delegate {
+                    Pair p = new Pair(); bool dropped = false;
+                    p.drop = delegate(Datagram item) { if (!dropped && item.kind == lost) { dropped = true; return true; } return false; };
+                    p.H.Tick(0); p.C.Tick(0); p.Pump();
+                    p.H.Tick(0.25f); p.C.Tick(0.25f); p.Pump();
+                    Require(dropped && p.H.reflectionTransportPeers[p.Client].ready
+                        && p.C.reflectionTransportPeers[p.Host].ready, "Lost handshake stage did not recover.");
+                });
+            }
+            Check("transport-no-application-before-accept", delegate {
+                Pair p = new Pair(); p.drop = delegate(Datagram item) { return item.kind == 3; };
+                p.H.Tick(0); p.C.Tick(0); p.Pump();
+                Require(!p.H.reflectionTransportPeers[p.Client].ready
+                    && !p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 1)), "Offer alone authorized host delivery.");
+                Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "Client readiness was not retained.");
+                p.C.Tick(0.1f); p.Pump();
+                Require(p.Peek(true) == null, "Host accepted business data without matching Accept.");
+            });
+            Check("transport-hello-rate-and-would-block", delegate {
+                Pair p = new Pair(); p.outcome = delegate { return SendResult.WouldBlock; };
+                p.C.Tick(0); p.C.Tick(0.24f);
+                Require(p.sent.Count == 1 && p.pending.Count == 0, "Hello retried before its deadline.");
+                p.C.Tick(0.25f);
+                Require(p.sent.Count == 2, "WouldBlock lost handshake retry.");
+                p.outcome = null; p.C.Tick(0.5f); p.Pump();
+                Require(p.H.reflectionTransportPeers[p.Client].ready, "Handshake did not resume.");
+            });
+            Check("transport-client-clear-rejects-old-offer", delegate {
+                Pair p = new Pair(); p.Start();
+                Datagram offer = p.sent[1];
+                p.C.In(p.C.ClearProjectileReflectionTransport); p.C.Tick(0.1f);
+                p.C.In(delegate { p.C.HandleWorldEnvelope(offer.bytes, p.Host); });
+                Require(!p.C.reflectionTransportPeers[p.Host].ready, "Old challenge authorized a new client scope.");
+                p.Pump();
+                Require(p.C.reflectionTransportPeers[p.Host].ready
+                    && p.C.reflectionTransportPeers[p.Host].clientGeneration == 2, "Fresh client handshake did not recover.");
+            });
+            Check("transport-host-clear-renews-stream", delegate {
+                Pair p = new Pair(); p.Start();
+                Guid stream = p.Route.Stream;
+                p.H.In(p.H.ClearProjectileReflectionTransport);
+                p.C.Tick(1); p.Pump();
+                Require(p.Route.Stream != stream && p.H.reflectionTransportPeers[p.Client].hostGeneration == 2
+                    && p.C.reflectionTransportPeers[p.Host].delivery.Route.Stream == p.Route.Stream,
+                    "One-sided host retirement reused a stream or stayed disconnected.");
+            });
+            Check("transport-equal-generation-conflicting-route-rejected", delegate {
+                Pair p = new Pair(); p.Start(); ReflectionTransportPeer link = p.H.reflectionTransportPeers[p.Client];
+                ProjectileReflectionDeliveryRoute forged = new ProjectileReflectionDeliveryRoute(p.Route.WireSession,
+                    p.Route.Branch, p.Route.AuthorityIncarnation, p.Route.Floor, Guid.NewGuid(), p.Route.Local, p.Route.Remote);
+                byte[] offer = ProjectileReflectionTransportWire.EncodeOffer(2, link.clientGeneration,
+                    link.challenge, link.hostGeneration, forged);
+                p.Receive(p.C, offer, 11, p.Host);
+                Require(p.C.reflectionTransportPeers[p.Host].delivery.Route.Stream == p.Route.Stream
+                    && p.C.reflectionTransportRejected == 1, "Equal generation changed its established stream.");
+            });
+        }
+
+        private static void DeliveryCases()
+        {
+            foreach (ProjectileReflectionMessageKind value in Enum.GetValues(typeof(ProjectileReflectionMessageKind)))
+            {
+                ProjectileReflectionMessageKind kind = value;
+                Check("transport-game-envelope-" + kind, delegate {
+                    Pair p = new Pair(); p.Start();
+                    bool host = kind == ProjectileReflectionMessageKind.Release || kind == ProjectileReflectionMessageKind.Grant
+                        || kind == ProjectileReflectionMessageKind.Result;
+                    Require(p.Queue(host, p.Message(kind, 3)), "Business message enqueue failed.");
+                    (host ? p.H : p.C).Tick(0.1f); p.Pump();
+                    ReflectionTransportInbound inbound = p.Peek(!host);
+                    Require(inbound != null && inbound.message.Kind == kind, "Business message was not available to the authority consumer.");
+                    ReflectionTransportPeer sender = host ? p.H.reflectionTransportPeers[p.Client] : p.C.reflectionTransportPeers[p.Host];
+                    Require(sender.delivery.OutboxCount == 0 && inbound.channel.InboxCount == 1, "Storage ACK executed or discarded inbox work.");
+                    EtgMultiplayerPlugin receiver = host ? p.C : p.H;
+                    Require(receiver.In(delegate { return receiver.ConsumeProjectileReflectionMessage(inbound); })
+                        && !receiver.In(delegate { return receiver.ConsumeProjectileReflectionMessage(inbound); }), "Inbox was consumed more than once.");
+                });
+            }
+            Check("transport-maximum-game-datagram", delegate {
+                Pair p = new Pair(); p.Start();
+                Require(p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant,
+                    ProjectileReflectionMessageCodec.MaximumStateBytes)), "Maximum state was rejected.");
+                p.H.Tick(0.1f); p.Pump();
+                Require(p.sent.Count > 3 && p.sent[3].bytes.Length == WireProtocol.DatagramBudget && p.Peek(false) != null,
+                    "World header was not included in the datagram budget.");
+            });
+            Check("transport-data-and-ack-loss-do-not-execute", delegate {
+                Pair p = new Pair(); p.Start(); bool dataLost = false, ackLost = false;
+                p.drop = delegate(Datagram item) {
+                    if (item.kind != ProjectileReflectionTransportWire.Delivery) return false;
+                    if (item.sender == p.C && !dataLost) { dataLost = true; return true; }
+                    if (item.sender == p.H && !ackLost) { ackLost = true; return true; }
+                    return false;
+                };
+                Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "No request.");
+                p.C.Tick(0.1f); p.Pump(); p.C.Tick(0.36f); p.Pump();
+                ReflectionTransportInbound before = p.Peek(true);
+                Require(dataLost && ackLost && before != null && before.channel.InboxCount == 1
+                    && p.C.reflectionTransportPeers[p.Host].delivery.OutboxCount == 1, "Lost ACK discarded retained work.");
+                p.C.Tick(0.62f); p.Pump();
+                Require(p.Peek(true).sequence == before.sequence && before.channel.InboxCount == 1
+                    && p.C.reflectionTransportPeers[p.Host].delivery.OutboxCount == 0, "Duplicate retry created extra work.");
+            });
+            Check("transport-window-and-per-tick-send-budget", delegate {
+                Pair p = new Pair(); p.Start();
+                for (int i = 0; i < 16; i++) Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "Window filled early.");
+                Require(!p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "Window overflow.");
+                int sent = p.sent.Count; p.C.Tick(0.1f);
+                Require(p.sent.Count - sent == 8, "One peer exceeded its tick budget.");
+                p.Pump(); p.C.Tick(0.2f); p.Pump();
+                Require(p.C.reflectionTransportPeers[p.Host].delivery.OutboxCount == 0
+                    && p.H.reflectionTransportPeers[p.Client].delivery.InboxCount == 16, "Bounded window lost messages.");
+            });
+            Check("transport-stale-inbound-cannot-consume-new-stream", delegate {
+                Pair p = new Pair(); p.Start();
+                Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "No request.");
+                p.C.Tick(0.1f); p.Pump(); ReflectionTransportInbound old = p.Peek(true);
+                p.H.In(p.H.ClearProjectileReflectionTransport); p.C.Tick(1); p.Pump();
+                Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "No new request.");
+                p.C.Tick(1.1f); p.Pump();
+                Require(!p.H.In(delegate { return p.H.ConsumeProjectileReflectionMessage(old); })
+                    && p.Peek(true) != null && p.Peek(true).sequence == 1, "Old token consumed a reused sequence.");
+            });
+            Check("transport-send-reentry-closes-old-window", delegate {
+                Pair p = new Pair(); p.Start();
+                for (int i = 0; i < 3; i++) Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "No queued request.");
+                ReflectionTransportPeer old = p.C.reflectionTransportPeers[p.Host];
+                p.onSend = delegate(Datagram item) { if (item.sender == p.C && item.kind == 4) p.C.ClearProjectileReflectionTransport(); };
+                int count = p.sent.Count; p.C.Tick(0.1f);
+                Require(old.closed && p.sent.Count - count == 1 && p.C.reflectionTransportPeers.Count == 0,
+                    "Reentrant retirement kept flushing the old window.");
+            });
+        }
+
+        private static void GateCases()
+        {
+            Check("transport-source-binding-and-claimed-slot", delegate {
+                Pair p = new Pair(); p.Start(); byte[] hello = p.sent[0].inner;
+                int sent = p.sent.Count;
+                p.Receive(p.H, hello, 23, p.Client);
+                p.Receive(p.H, hello, 22, new PeerHandle { id = 99 });
+                byte[] wrongSlot = (byte[])hello.Clone(); wrongSlot[5] = 2;
+                p.Receive(p.H, wrongSlot, 22, p.Client);
+                p.Receive(p.C, p.sent[1].inner, 11, new PeerHandle { id = 99 });
+                Require(p.sent.Count == sent && p.H.reflectionTransportRejected == 3
+                    && p.C.envSrcMismatch == 1, "Unauthenticated source advanced the handshake.");
+            });
+            Check("transport-real-envelope-gates", delegate {
+                Pair p = new Pair(); p.Start(); byte[] hello = p.sent[0].inner;
+                byte[][] packets = {
+                    EnvelopeCodec.Write(hello, WireProtocol.ScopeFloor, 7, 4, p.H.wireSessionId, 22),
+                    EnvelopeCodec.Write(hello, WireProtocol.ScopeFloor, 7, 3, Guid.NewGuid(), 22),
+                    EnvelopeCodec.Write(hello, WireProtocol.ScopeFloor, 8, 3, p.H.wireSessionId, 22)
+                };
+                int before = p.H.dispatches;
+                foreach (byte[] bytes in packets) p.H.In(delegate { p.H.HandleWorldEnvelope(bytes, p.Client); });
+                Require(p.H.dispatches == before && p.H.envelopeSessionRejects == 1 && p.H.wireSessionRejects == 1
+                    && p.H.envelopeFloorRejects == 1, "Epoch, wire or floor gate was bypassed.");
+            });
+            string[] gates = { "connection-object", "generation", "binding", "participant", "incarnation",
+                "content", "loaded-floor", "timeout", "peer-recovery", "transport-recovery" };
+            foreach (string value in gates)
+            {
+                string gate = value;
+                Check("transport-host-peer-gate-" + gate, delegate {
+                    Pair p = new Pair(); p.Start(); ReflectionTransportPeer old = p.H.reflectionTransportPeers[p.Client];
+                    Peer peer = p.H.peers[p.Client];
+                    if (gate == "connection-object") p.H.peers[p.Client] = new Peer();
+                    else if (gate == "generation") peer.connectionGeneration++;
+                    else if (gate == "binding") peer.originBinding++;
+                    else if (gate == "participant") peer.participantId = Guid.NewGuid();
+                    else if (gate == "incarnation") peer.incarnationId = Guid.NewGuid();
+                    else if (gate == "content") peer.contentVerified = false;
+                    else if (gate == "loaded-floor") peer.loadedFloor++;
+                    else if (gate == "timeout") peer.lastRx = PeerTimeout;
+                    else if (gate == "peer-recovery") peer.recoveryRequired = true;
+                    else peer.transportRecoveryPending = true;
+                    Require(!p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 1)), "Stale host peer could enqueue.");
+                    p.H.Tick(0.1f);
+                    Require(old.closed && p.H.reflectionTransportPeers.Count == 0, "Stale host peer was not retired.");
+                });
+            }
+            foreach (string value in new string[] { "identity-object", "identity-binding", "identity-participant", "admission", "host-handle" })
+            {
+                string gate = value;
+                Check("transport-client-identity-gate-" + gate, delegate {
+                    Pair p = new Pair(); p.Start(); ReflectionTransportPeer old = p.C.reflectionTransportPeers[p.Host];
+                    if (gate == "identity-object") p.C.remotePlayers[0] = new Peer();
+                    else if (gate == "identity-binding") p.C.remotePlayers[0].originBinding++;
+                    else if (gate == "identity-participant") p.C.remotePlayers[0].participantId = Guid.NewGuid();
+                    else if (gate == "admission") p.C.identityAdmitted = false;
+                    else p.C.manualPeer = new PeerHandle { id = 99 };
+                    Require(!p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "Stale client identity could enqueue.");
+                    p.C.Tick(0.1f); Require(old.closed, "Stale client identity was not retired.");
+                });
+            }
+            foreach (string value in new string[] { "floor", "epoch", "wire", "branch", "lifetime", "readiness",
+                "recovery", "transport", "session", "ended", "native-leave", "clock" })
+            {
+                string gate = value;
+                Check("transport-scope-gate-" + gate, delegate {
+                    Pair p = new Pair(); p.Start(); ReflectionTransportPeer old = p.H.reflectionTransportPeers[p.Client];
+                    if (gate == "floor") p.H.hostFloorCounter++;
+                    else if (gate == "epoch") p.H.sessionEpoch++;
+                    else if (gate == "wire") p.H.wireSessionId = Guid.NewGuid();
+                    else if (gate == "branch") p.H.branch = Guid.NewGuid();
+                    else if (gate == "lifetime") p.H.projectileReflectionLifetime = new object();
+                    else if (gate == "readiness") p.H.recoveryReadiness.ready = false;
+                    else if (gate == "recovery") p.H.ClientRecoveryBlocked = true;
+                    else if (gate == "transport") p.H.TransportReady = false;
+                    else if (gate == "session") p.H.sessionStarted = false;
+                    else if (gate == "ended") p.H.settlementFinalized = true;
+                    else if (gate == "native-leave") p.H.localSessionLeftNatively = true;
+                    p.H.Tick(gate == "clock" ? float.NaN : 0.1f);
+                    Require(old.closed && p.H.reflectionTransportPeers.Count == 0, "Scope retirement retained an old channel.");
+                });
+            }
+            Check("transport-handshake-generations-never-wrap", delegate {
+                Pair p = new Pair(); p.C.reflectionTransportNextClient = ulong.MaxValue - 1;
+                p.C.Tick(0); Require(p.sent.Count == 0 && p.C.reflectionTransportPeers.Count == 0, "Client generation wrapped.");
+                p = new Pair(); p.H.reflectionTransportNextHost = ulong.MaxValue - 1;
+                p.C.Tick(0); p.Pump();
+                Require(p.sent.Count == 1 && !p.H.reflectionTransportPeers[p.Client].ready, "Host generation wrapped.");
+            });
+            Check("transport-wire-malformed-header-and-length", delegate {
+                Pair p = new Pair(); p.Start(); byte[] good = p.sent[0].inner;
+                foreach (int offset in new int[] { 0, 4, 5, 6, 7 })
+                {
+                    byte[] bytes = (byte[])good.Clone(); bytes[offset] = 255;
+                    Require(!ProjectileReflectionTransportWire.Validate(bytes), "Malformed header was accepted.");
+                }
+                for (int size = 0; size < good.Length; size++)
+                {
+                    byte[] shortPacket = new byte[size]; Array.Copy(good, shortPacket, size);
+                    Require(!ProjectileReflectionTransportWire.Validate(shortPacket), "Truncated frame was accepted.");
+                }
+                Require(!ProjectileReflectionTransportWire.Validate(null), "Null frame was accepted.");
+            });
+        }
+
+        public static int Main()
+        {
+            HandshakeCases(); DeliveryCases(); GateCases();
+            Console.WriteLine("REFLECTION_TRANSPORT_CHECKS=" + checks + " FAIL=" + failures
+                + " WORLD_ENVELOPE=1 PARENT_DISPATCH=0 UNITY=0 NETWORK=0 NATIVE_REFLECTION=0");
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}
