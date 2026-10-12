@@ -10,13 +10,15 @@ namespace EtgMultiplayer
         Released,
         Grant,
         Applied,
-        Result
+        Result,
+        Snapshot
     }
 
     public sealed class ProjectileReflectionMessage
     {
         public readonly ProjectileReflectionMessageKind Kind;
         public readonly ProjectileReflectionRequest Request;
+        public readonly ProjectileReflectionReplicaState Snapshot;
         public readonly ProjectileReflectionParticipant PreviousHolder;
         public readonly uint ReleasedStateHash, ResultHash;
         public readonly byte State;
@@ -38,6 +40,16 @@ namespace EtgMultiplayer
             this.stateBytes = stateBytes == null ? new byte[0] : (byte[])stateBytes.Clone();
         }
 
+        internal ProjectileReflectionMessage(ProjectileReflectionReplicaState snapshot)
+        {
+            Kind = ProjectileReflectionMessageKind.Snapshot;
+            Snapshot = snapshot;
+            State = TxnState.Executed;
+            ResultHash = snapshot.StateHash;
+            invocation = new byte[0];
+            stateBytes = snapshot.StateBytes;
+        }
+
         public ProjectileReflectionGrant Grant()
         {
             if ((Kind != ProjectileReflectionMessageKind.Grant
@@ -55,6 +67,7 @@ namespace EtgMultiplayer
     {
         public const byte Format = 1;
         public const int HeaderSize = 140;
+        public const int SnapshotHeaderSize = 97;
         public const int MaximumStateBytes = ProjectileReflectionDeliveryWire.MaximumPayload
             - HeaderSize - ProjectileReflectionObservationCodec.InvocationSize;
 
@@ -65,10 +78,13 @@ namespace EtgMultiplayer
 
         public static bool ValidRoute(ProjectileReflectionMessage message, ProjectileReflectionDeliveryRoute route)
         {
-            if (message == null || route == null || !route.IsValid || !route.Contains(message.Request.ExpectedLease))
-                return false;
+            if (message == null || route == null || !route.IsValid) return false;
             bool fromAuthority = route.Local.Slot == 0 && route.Local.Incarnation == route.AuthorityIncarnation;
             bool toAuthority = route.Remote.Slot == 0 && route.Remote.Incarnation == route.AuthorityIncarnation;
+            if (message.Kind == ProjectileReflectionMessageKind.Snapshot)
+                return message.Snapshot != null && route.Contains(message.Snapshot.Lease)
+                    && fromAuthority && route.Remote.Slot != 0;
+            if (message.Request == null || !route.Contains(message.Request.ExpectedLease)) return false;
             if (message.Kind == ProjectileReflectionMessageKind.Request || message.Kind == ProjectileReflectionMessageKind.Applied)
                 return toAuthority && route.Local.Equals(message.Request.Requester);
             if (message.Kind == ProjectileReflectionMessageKind.Release)
@@ -78,6 +94,11 @@ namespace EtgMultiplayer
             if (message.Kind == ProjectileReflectionMessageKind.Grant || message.Kind == ProjectileReflectionMessageKind.Result)
                 return fromAuthority && route.Remote.Equals(message.Request.Requester);
             return false;
+        }
+
+        public static ProjectileReflectionMessage CreateSnapshot(ProjectileReflectionReplicaState snapshot)
+        {
+            return snapshot == null ? null : new ProjectileReflectionMessage(snapshot);
         }
 
         public static ProjectileReflectionMessage Create(ProjectileReflectionMessageKind kind,
@@ -119,6 +140,7 @@ namespace EtgMultiplayer
         public static byte[] Encode(ProjectileReflectionMessage message)
         {
             if (message == null) return null;
+            if (message.Kind == ProjectileReflectionMessageKind.Snapshot) return EncodeSnapshot(message.Snapshot);
             byte[] invocation = message.Invocation, state = message.StateBytes;
             ProjectileReflectionRequest request = message.Request;
             using (MemoryStream stream = new MemoryStream(HeaderSize + invocation.Length + state.Length))
@@ -153,9 +175,10 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] packet, out ProjectileReflectionMessage message)
         {
             message = null;
-            if (packet == null || packet.Length < HeaderSize + ProjectileReflectionObservationCodec.InvocationSize
-                || packet.Length > ProjectileReflectionDeliveryWire.MaximumPayload
+            if (packet == null || packet.Length < 4 || packet.Length > ProjectileReflectionDeliveryWire.MaximumPayload
                 || packet[0] != Format || packet[3] != 0) return false;
+            if (packet[1] == (byte)ProjectileReflectionMessageKind.Snapshot) return TryReadSnapshot(packet, out message);
+            if (packet.Length < HeaderSize + ProjectileReflectionObservationCodec.InvocationSize) return false;
             using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
             {
                 reader.BaseStream.Position = 4;
@@ -174,6 +197,56 @@ namespace EtgMultiplayer
                 message = Create((ProjectileReflectionMessageKind)packet[1], request, previous,
                     releasedHash, resultHash, packet[2], reader.ReadBytes(invocationLength), reader.ReadBytes(stateLength));
                 return message != null;
+            }
+        }
+
+        private static byte[] EncodeSnapshot(ProjectileReflectionReplicaState snapshot)
+        {
+            if (snapshot == null) return null;
+            byte[] bytes = snapshot.StateBytes;
+            using (MemoryStream stream = new MemoryStream(SnapshotHeaderSize + bytes.Length))
+            using (BinaryWriter writer = new BinaryWriter(stream))
+            {
+                writer.Write(Format);
+                writer.Write((byte)ProjectileReflectionMessageKind.Snapshot);
+                writer.Write(TxnState.Executed);
+                writer.Write((byte)0);
+                ProjectileReflectionLease lease = snapshot.Lease;
+                writer.Write(lease.WireSession.ToByteArray());
+                writer.Write(lease.Branch.ToByteArray());
+                writer.Write(lease.AuthorityIncarnation.ToByteArray());
+                writer.Write(lease.Floor);
+                writer.Write(lease.ProjectileId);
+                writer.Write(lease.Version);
+                ProjectileReflectionDeliveryWire.WriteParticipant(writer, snapshot.Holder);
+                writer.Write(snapshot.WorldSequence);
+                writer.Write(snapshot.StateHash);
+                writer.Write((ushort)bytes.Length);
+                writer.Write(bytes);
+                return stream.ToArray();
+            }
+        }
+
+        private static bool TryReadSnapshot(byte[] packet, out ProjectileReflectionMessage message)
+        {
+            message = null;
+            if (packet.Length < SnapshotHeaderSize + ProjectileReflectionObservationCodec.ObservationSize
+                || packet[2] != TxnState.Executed) return false;
+            using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
+            {
+                reader.BaseStream.Position = 4;
+                ProjectileReflectionLease lease = new ProjectileReflectionLease(
+                    new Guid(reader.ReadBytes(16)), new Guid(reader.ReadBytes(16)),
+                    new Guid(reader.ReadBytes(16)), reader.ReadUInt16(), reader.ReadUInt32(), reader.ReadUInt64());
+                ProjectileReflectionParticipant holder = ProjectileReflectionDeliveryWire.ReadParticipant(reader);
+                uint worldSequence = reader.ReadUInt32(), hash = reader.ReadUInt32();
+                int length = reader.ReadUInt16();
+                if (packet.Length != SnapshotHeaderSize + length) return false;
+                ProjectileReflectionReplicaState snapshot = ProjectileReflectionReplicaState.Create(
+                    lease, holder, worldSequence, reader.ReadBytes(length));
+                if (snapshot == null || snapshot.StateHash != hash) return false;
+                message = CreateSnapshot(snapshot);
+                return true;
             }
         }
     }

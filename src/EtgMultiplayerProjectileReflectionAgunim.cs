@@ -80,8 +80,8 @@ namespace EtgMultiplayer
             catch { return false; }
         }
 
-        // The caller must separately authenticate the lease and grant. This writes only
-        // component scalars; it neither enables simulation nor restores public projectile state.
+        // The caller must authenticate the lease and stop the object. Scalar restoration
+        // on a replica grants no simulation rights; native execution still needs a grant.
         internal static bool TryRestoreStopped(Projectile projectile, ProjectileReflectionAgunimState state)
         {
             try

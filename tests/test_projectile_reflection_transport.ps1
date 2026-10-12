@@ -15,6 +15,7 @@ if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" 
 $null = New-Item -ItemType Directory -Path $Out
 $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs', 'EtgMultiplayerProjectileReflectionHandoff.cs',
+    'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionReplicaState.cs',
     'EtgMultiplayerProjectileReflectionObservation.cs', 'EtgMultiplayerProjectileReflectionDelivery.cs',
     'EtgMultiplayerProjectileReflectionMessages.cs', 'EtgMultiplayerProjectileReflectionTransportWire.cs',
     'EtgMultiplayerProjectileReflectionTransport.cs')) { Join-Path $Source $name })
@@ -36,8 +37,8 @@ $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     parentDispatcherExecution=$false;worldEnvelopeExecution=$false;transportAdapterExecution=$false
-    compilation='Ten complete product files plus seven verbatim World envelope/game-send methods and four constants'
-    boundary='Unity clock, Peer/identity tables, recovery predicates and physical sender are explicit fixtures; parent dispatchers have AST wiring checks, not runtime execution'
+    compilation='Twelve complete product files plus seven verbatim World envelope/game-send methods and four constants'
+    boundary='Unity clock, Peer/identity tables, recovery predicates, replica publication/application and physical sender are explicit fixtures; parent dispatchers have AST wiring checks, not runtime execution'
     inputBinding='Direct original inputs with before/after SHA256; no source or library copies'
     checks=0;wiringChecks=0;failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
 }

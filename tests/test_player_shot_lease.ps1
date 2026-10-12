@@ -25,13 +25,18 @@ $hasProduction = Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayer
 if ($hasProduction) { $names += 'EtgMultiplayerPlayerShotProduction.cs' }
 $hasIdentity = Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerIdentityAnnouncements.cs')
 if ($IdentityProbe -and $hasIdentity) { $names += 'EtgMultiplayerIdentityAnnouncements.cs' }
+$reflectionTypes = @()
+if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerProjectileReflectionReplicaState.cs')) {
+    $reflectionTypes = @('EtgMultiplayerProjectileReflectionHandoff.cs',
+        'EtgMultiplayerProjectileReflectionObservation.cs', 'EtgMultiplayerProjectileReflectionState.cs',
+        'EtgMultiplayerProjectileReflectionReplicaState.cs')
+    $names += $reflectionTypes
+}
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
 $inputs += @($PSCommandPath, (Join-Path $PSScriptRoot 'PlayerShotLeaseTests.cs'))
 if ($IdentityProbe) { $inputs += Join-Path $PSScriptRoot 'IdentityAnnouncementTests.cs' }
 $manifest = @(foreach ($path in $inputs) {
-    $snapshot = Join-Path $Out (Split-Path -Leaf $path)
-    Copy-Item -LiteralPath $path -Destination $snapshot
-    [ordered]@{source=$path;snapshot=$snapshot;sha256=(Get-FileHash -LiteralPath $snapshot).Hash}
+    [ordered]@{source=$path;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{
@@ -40,6 +45,7 @@ $result = [ordered]@{
     transport='in-memory SendTo/BroadcastPacket boundary; actual envelope codec'
     dispatch='verbatim shot arms and host admission statements; other message arms excluded'
     unity='fixture clocks, resources, sprite objects and explicit reentrant callbacks'
+    inputBinding='Original inputs with before/after SHA256; no duplicate source snapshots'
     identityProbe=[bool]$IdentityProbe;hasIdentity=$hasIdentity
     invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path;windir=$env:WINDIR}
 }
@@ -52,7 +58,7 @@ try {
     })
     $roots = @{}
     foreach ($name in $names) {
-        $path = Join-Path $Out $name
+        $path = Join-Path $Source $name
         $roots[$name] = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
             [IO.File]::ReadAllText($path)).GetRoot()
     }
@@ -70,7 +76,7 @@ try {
     $null = $generated.Append("namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     function Append-Span([string]$File, $Node, [string]$Name, [string]$Kind = 'member', [int]$Length = -1) {
         if ($Length -lt 0) { $Length = $Node.Span.Length }
-        $path = Join-Path $Out $File
+        $path = Join-Path $Source $File
         $text = [IO.File]::ReadAllText($path).Substring($Node.Span.Start, $Length)
         $spans.Add([ordered]@{
             source=(Identity $path);member=$Name;kind=$Kind;start=$Node.Span.Start;length=$Length
@@ -224,13 +230,14 @@ try {
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Out 'spans.json') -Encoding utf8NoBOM
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $exe = Join-Path $Out 'PlayerShotLeaseTests.exe'
-    $sources = @($generatedPath, (Join-Path $Out 'EtgMultiplayerProtocol.cs'),
-        (Join-Path $Out 'EtgMultiplayerReliableStream.cs'),
-        (Join-Path $Out 'PlayerShotLeaseTests.cs'))
-    if ($hasLease) { $sources += Join-Path $Out 'EtgMultiplayerPlayerShotLease.cs' }
-    if ($hasProduction) { $sources += Join-Path $Out 'EtgMultiplayerPlayerShotProduction.cs' }
-    if ($IdentityProbe) { $sources += Join-Path $Out 'IdentityAnnouncementTests.cs' }
-    if ($IdentityProbe -and $hasIdentity) { $sources += Join-Path $Out 'EtgMultiplayerIdentityAnnouncements.cs' }
+    $sources = @($generatedPath, (Join-Path $Source 'EtgMultiplayerProtocol.cs'),
+        (Join-Path $Source 'EtgMultiplayerReliableStream.cs'),
+        (Join-Path $PSScriptRoot 'PlayerShotLeaseTests.cs'))
+    if ($hasLease) { $sources += Join-Path $Source 'EtgMultiplayerPlayerShotLease.cs' }
+    if ($hasProduction) { $sources += Join-Path $Source 'EtgMultiplayerPlayerShotProduction.cs' }
+    if ($IdentityProbe) { $sources += Join-Path $PSScriptRoot 'IdentityAnnouncementTests.cs' }
+    if ($IdentityProbe -and $hasIdentity) { $sources += Join-Path $Source 'EtgMultiplayerIdentityAnnouncements.cs' }
+    $sources += @(foreach ($name in $reflectionTypes) { Join-Path $Source $name })
     $arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $sources
     $defines = @()
     if ($hasLease) { $defines += 'PLAYER_SHOT_LEASE' }
@@ -254,8 +261,7 @@ try {
     $summaryPrefix = if ($IdentityProbe) { '^IDENTITY-ANNOUNCEMENT ' } else { '^PLAYER-SHOT-LEASE ' }
     $result.summary = @($output | Where-Object { $_ -match $summaryPrefix })
     foreach ($input in $manifest) {
-        if ((Get-FileHash -LiteralPath $input.source).Hash -cne $input.sha256 -or
-            (Get-FileHash -LiteralPath $input.snapshot).Hash -cne $input.sha256) {
+        if ((Get-FileHash -LiteralPath $input.source).Hash -cne $input.sha256) {
             throw "Input changed during execution: $($input.source)"
         }
     }

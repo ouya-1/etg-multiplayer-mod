@@ -89,6 +89,9 @@ namespace EtgMultiplayer
             public float angle;
             public Vector2 scale = Vector2.one;
             public uint sequence;
+            public ProjectileReflectionReplicaState reflection;
+            public Projectile reflectionAppliedTo;
+            public bool reflectionComponentsRestored;
             public float lastPacket;
             // Review P1-06/P2-10: dangerous-projectile creation and terminal
             // latency are measured per replica, not inferred from a queue.
@@ -1143,6 +1146,7 @@ namespace EtgMultiplayer
                 projectile.collidesWithPlayer = collidesWithPlayer;
                 projectile.UpdateCollisionMask();
             }
+            ApplyProjectileReflectionComponents(state);
             if (projectile.sprite == null || projectile.sprite.Collection == null) return;
             projectile.transform.rotation = Quaternion.Euler(0f, 0f, state.angle);
             if (state.spriteId < projectile.sprite.Collection.spriteDefinitions.Length

@@ -14,12 +14,18 @@ if (-not $Out.StartsWith($project + [IO.Path]::DirectorySeparatorChar,
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
 $null = New-Item -ItemType Directory -Path $Out
 $names = @('EtgMultiplayerProjectiles.cs', 'EtgMultiplayerProjectileDescriptorWire.cs')
+$reflectionTypes = @()
+if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerProjectileReflectionReplicaState.cs')) {
+    $reflectionTypes = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
+        'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionObservation.cs',
+        'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionReplicaState.cs')) {
+        Join-Path $Source $name
+    })
+}
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
-$inputs += @($PSCommandPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs'))
+$inputs += $reflectionTypes + @($PSCommandPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs'))
 $manifest = @(foreach ($path in $inputs) {
-    $snapshot = Join-Path $Out (Split-Path -Leaf $path)
-    Copy-Item -LiteralPath $path -Destination $snapshot
-    [ordered]@{source=$path;snapshot=$snapshot;sha256=(Get-FileHash -LiteralPath $snapshot).Hash}
+    [ordered]@{source=$path;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
 $manifest | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
@@ -27,6 +33,7 @@ $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;nativeReflectionExecution=$false;harmonyExecution=$false
     extraction='Complete verbatim product members with Roslyn source spans; not the complete plugin'
+    inputBinding='Original inputs with before/after SHA256; no duplicate source snapshots'
     unity='Explicit clocks, transforms, rigidbodies, sprites and post-reflection state fixtures'
     authority='No reflection request, acceptance, rejection, native callbacks or network serialization'
     hostPublication='Actual host tick and ReadHostProjectile; BroadcastProjectileChunk is an observation boundary'
@@ -43,7 +50,7 @@ try {
     $roots = @{}
     foreach ($name in $names) {
         $roots[$name] = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
-            [IO.File]::ReadAllText((Join-Path $Out $name))).GetRoot()
+            [IO.File]::ReadAllText((Join-Path $Source $name))).GetRoot()
     }
     $generated = [Text.StringBuilder]::new()
     $spans = [Collections.Generic.List[object]]::new()
@@ -65,7 +72,7 @@ try {
         })
         if ($found.Count -ne 1) { throw "Expected one member: $File $Kind $Name (found $($found.Count))" }
         $node = $found[0]
-        $path = Join-Path $Out $File
+        $path = Join-Path $Source $File
         $text = [IO.File]::ReadAllText($path).Substring($node.Span.Start, $node.Span.Length)
         $spans.Add([ordered]@{
             source=(Join-Path $Source $File);sha256=(Get-FileHash -LiteralPath $path).Hash
@@ -93,7 +100,7 @@ try {
     })
     if ($policy.Count -ne 1) { throw 'Expected one PendingProjectilePolicy.' }
     $node = $policy[0]
-    $path = Join-Path $Out 'EtgMultiplayerProjectileDescriptorWire.cs'
+    $path = Join-Path $Source 'EtgMultiplayerProjectileDescriptorWire.cs'
     $spans.Add([ordered]@{
         source=(Join-Path $Source 'EtgMultiplayerProjectileDescriptorWire.cs')
         sha256=(Get-FileHash -LiteralPath $path).Hash;member='PendingProjectilePolicy';kind='class'
@@ -112,8 +119,10 @@ try {
     $result.toolInputs = $toolInputs
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $Out 'projectile-reflection-authority.exe'
-    & $csc /nologo /warn:0 /langversion:5 /target:exe "/out:$exe" $generatedPath `
-        (Join-Path $Out 'ProjectileReflectionAuthorityTests.cs') 2>&1 |
+    $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe', "/out:$exe",
+        $generatedPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs')) + $reflectionTypes
+    if ($reflectionTypes.Count) { $arguments += '/define:REFLECTION_REPLICA_STATE' }
+    & $csc @arguments 2>&1 |
         Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
     if ($result.compilerExit -ne 0) { throw "Compile failed: $Out\compile.log" }
@@ -126,8 +135,7 @@ try {
     $result.checks = [int]$summary[0].Matches[0].Groups[1].Value
     $failed = [int]$summary[0].Matches[0].Groups[2].Value
     foreach ($item in $manifest) {
-        if ((Get-FileHash -LiteralPath $item.source).Hash -ne $item.sha256 -or
-            (Get-FileHash -LiteralPath $item.snapshot).Hash -ne $item.sha256) {
+        if ((Get-FileHash -LiteralPath $item.source).Hash -ne $item.sha256) {
             throw "Input changed during test: $($item.source)"
         }
     }

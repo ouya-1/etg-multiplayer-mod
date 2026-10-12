@@ -15,6 +15,13 @@ namespace UnityEngine
         public static Vector2 zero { get { return new Vector2(); } }
         public static Vector2 one { get { return new Vector2(1f, 1f); } }
         public static implicit operator Vector2(Vector3 v) { return new Vector2(v.x, v.y); }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+        public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
+        public static Vector2 ClampMagnitude(Vector2 value, float maximum)
+        { return value.magnitude > maximum && value.magnitude > 0 ? value * (maximum / value.magnitude) : value; }
     }
     public struct Vector3
     {
@@ -23,9 +30,23 @@ namespace UnityEngine
         public static Vector3 one { get { return new Vector3(1f, 1f, 1f); } }
     }
     public sealed class GameObject { public bool activeInHierarchy = true; }
-    public sealed class Transform { public Vector3 position, eulerAngles; }
+    public struct Quaternion
+    {
+        public float z;
+        public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; }
+    }
+    public sealed class Transform
+    {
+        public Vector3 position, eulerAngles;
+        public Quaternion rotation { set { eulerAngles.z = value.z; } }
+    }
     public static class Time { public static float unscaledTime = 10f; }
-    public static class Mathf { public static int Clamp(int x, int a, int b) { return Math.Max(a, Math.Min(b, x)); } }
+    public static class Mathf
+    {
+        public static int Clamp(int x, int a, int b) { return Math.Max(a, Math.Min(b, x)); }
+        public static float Clamp(float x, float a, float b) { return Math.Max(a, Math.Min(b, x)); }
+        public static float Repeat(float value, float length) { return value - (float)Math.Floor(value / length) * length; }
+    }
     public static class Object
     {
         public static void Destroy(GameObject obj) { obj.activeInHierarchy = false; }
@@ -45,6 +66,8 @@ public sealed class SpeculativeRigidbody
 {
     public bool enabled = true;
     public Vector2 Velocity = new Vector2(10f, 0f);
+    public int reinitialized;
+    public void Reinitialize() { reinitialized++; }
 }
 public sealed class ProjectileData { public float damage = 1f; }
 [Flags] public enum CoreDamageTypes { None = 0, Poison = 1 }
@@ -53,7 +76,9 @@ public sealed class Sprite
     public Vector3 scale = Vector3.one;
     public int spriteId;
     public bool FlipX, FlipY;
+    public SpriteCollection Collection = new SpriteCollection();
 }
+public sealed class SpriteCollection { public object[] spriteDefinitions = new object[16]; }
 public sealed class tk2dSpriteAnimator { public float OverrideTimeScale = -1f; }
 public sealed class Projectile
 {
@@ -85,6 +110,10 @@ public sealed class Projectile
     public int calls, updates, spawned, spawnInitializations, despawned;
     public bool receivedRetarget;
     public float receivedMinimum, receivedScale, receivedDamage, receivedSpread;
+    public int collisionMaskUpdates;
+    public void UpdateCollisionMask() { collisionMaskUpdates++; }
+    public void BecomeBlackBullet() { IsBlackBullet = true; }
+    public void ReturnFromBlackBullet() { IsBlackBullet = false; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { updates++; }
     // Model only the native enabled gate, not Projectile.Start or pool initialization.
     [MethodImpl(MethodImplOptions.NoInlining)] public void OnSpawned()
@@ -138,7 +167,7 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private bool hosting = true, IsClient, sessionStarted = true;
         private uint sessionEpoch = 1, binding = 7;
-        private int hostFloorCounter = 1;
+        private int hostFloorCounter = 1, myFloor;
         private byte mySlot;
         private sealed class EnemyState { public AIActor actor; public int floor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
@@ -184,9 +213,17 @@ namespace EtgMultiplayer
             ownerAtCapture = p.Owner;
             if (allowCapture && p.Owner is AIActor) RegisterHostProjectile(p, 42, 0, 0, 0, 0);
         }
-        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count)
-        { for (int i = start; i < start + count; i++) published.Add(states[i].id); }
-        private bool BroadcastWorldPacket(byte[] bytes) { removedPackets.Add(bytes); return true; }
+        private bool BroadcastWorldPacket(byte[] bytes)
+        {
+            if (bytes[4] == MsgProjectileRemove) removedPackets.Add(bytes);
+            else
+            {
+                worldSnapshots.Add(bytes);
+                for (int i = 0; i < bytes[6]; i++)
+                    published.Add(BitConverter.ToUInt32(bytes, 12 + i * ProjectileRecordSize));
+            }
+            return true;
+        }
         private void ForgetLocalPlayerShot(Projectile p) { }
         private void ForgetReusedPlayerMeshes(Projectile p) { }
         private void QueueProjectileContact(uint id) { }
@@ -634,6 +671,7 @@ namespace EtgMultiplayer
                 RunNativeCallerTests(harmony);
                 RunAgunimStateTests();
                 RunReflectionQuarantineTests();
+                RunReflectionReplicaTests();
                 if (retirementReview) RunRetirementReviewTests();
             }
             finally

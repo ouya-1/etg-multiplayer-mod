@@ -30,7 +30,7 @@ namespace EtgMultiplayer
         private sealed class HostProjectileReflection
         {
             public Projectile projectile;
-            public uint id, epoch, binding;
+            public uint id, epoch, binding, appliedWorldSequence;
             public Guid session;
             public int floor;
             public object lifetime;
@@ -495,6 +495,11 @@ namespace EtgMultiplayer
             {
                 // Known direct callers also include their same-stack postprocessing.
                 entry.applied = successful ? CaptureNativeReflection(entry) : null;
+                if (entry.applied != null)
+                {
+                    entry.appliedWorldSequence = projectileSequence;
+                    ReadHostProjectile(hostProjectiles[entry.id]);
+                }
                 byte state = entry.endpoint.CompleteExecution(call.grant,
                     entry.applied == null ? 0u : entry.applied.hash);
                 if (state == TxnState.Executed && entry.authority.ReportApplied(call.grant, entry.local,

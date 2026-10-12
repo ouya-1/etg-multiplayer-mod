@@ -48,6 +48,22 @@ namespace EtgMultiplayer
         private long sendErrors, packetsOutDroppedNoTransport, sendUnknownOpcodes, sendBulkPaused;
         private long packetsOut, sendWouldBlock, sendDropped;
         private int dispatches, invalidPackets;
+        private int snapshotApplyAttempts, snapshotsApplied;
+        private bool snapshotMetadataReady = true;
+        private Action<ProjectileReflectionMessageDelivery, Dictionary<uint, ulong>> snapshotPublisher;
+        private void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery channel,
+            Dictionary<uint, ulong> versions)
+        { if (snapshotPublisher != null) snapshotPublisher(channel, versions); }
+        private bool ApplyProjectileReflectionSnapshot(ProjectileReflectionReplicaState snapshot,
+            ProjectileReflectionDeliveryRoute route)
+        {
+            Require(IsClient && route.Local.Slot == mySlot
+                && route.Local.ConnectionGeneration == localBinding, "Snapshot application lost canonical route.");
+            snapshotApplyAttempts++;
+            if (!snapshotMetadataReady) return false;
+            snapshotsApplied++;
+            return true;
+        }
         private long worldPacketsDroppedNoSession, envelopeRejects, envelopeSessionRejects, wireSessionRejects;
         private long envelopeFloorRejects, envSrcMismatch, envSrcMismatchChunk, envChunkToDispatch;
         private long envChunkEpochRejectsEver, envBeginEpochRejectsEver, envEndEpochRejectsEver;
@@ -238,6 +254,10 @@ namespace EtgMultiplayer
                 ProjectileReflectionDeliveryRoute route = Route;
                 ProjectileReflectionLease lease = new ProjectileReflectionLease(route.WireSession, route.Branch,
                     route.AuthorityIncarnation, route.Floor, 91, 1);
+                if (kind == ProjectileReflectionMessageKind.Snapshot)
+                    return ProjectileReflectionMessageCodec.CreateSnapshot(ProjectileReflectionReplicaState.Create(
+                        lease, route.Local, 9, ProjectileReflectionStateCodec.Encode(lease,
+                            new ProjectileReflectionObservation { SpriteId = -1, ScaleX = 1, ScaleY = 1, ScaleZ = 1 }, null)));
                 byte[] invocation = ProjectileReflectionObservationCodec.EncodeInvocation(lease,
                     new ProjectileReflectionInvocation { NewOwner = new ProjectileReflectionActor(
                         ProjectileReflectionActorKind.Player, 0, route.Remote), MinimumSpeed = 15, Scale = 1, Damage = 1 });
@@ -357,7 +377,7 @@ namespace EtgMultiplayer
                 Check("transport-game-envelope-" + kind, delegate {
                     Pair p = new Pair(); p.Start();
                     bool host = kind == ProjectileReflectionMessageKind.Release || kind == ProjectileReflectionMessageKind.Grant
-                        || kind == ProjectileReflectionMessageKind.Result;
+                        || kind == ProjectileReflectionMessageKind.Result || kind == ProjectileReflectionMessageKind.Snapshot;
                     Require(p.Queue(host, p.Message(kind, 3)), "Business message enqueue failed.");
                     (host ? p.H : p.C).Tick(0.1f); p.Pump();
                     ReflectionTransportInbound inbound = p.Peek(!host);
@@ -531,9 +551,69 @@ namespace EtgMultiplayer
             });
         }
 
+        private static void SnapshotCases()
+        {
+            Check("transport-snapshot-storage-ack-is-not-application", delegate {
+                Pair pair = new Pair(); pair.Start();
+                Require(pair.Queue(true, pair.Message(ProjectileReflectionMessageKind.Snapshot, 0)), "Could not queue snapshot.");
+                pair.H.Tick(0.1f); pair.Pump();
+                Require(pair.C.snapshotsApplied == 0 && pair.Peek(false) != null
+                    && pair.H.reflectionTransportPeers[pair.Client].delivery.OutboxCount == 0,
+                    "Physical receive or storage ACK applied a snapshot.");
+                pair.C.Tick(0.2f);
+                Require(pair.C.snapshotsApplied == 1 && pair.Peek(false) == null,
+                    "Business tick did not apply and consume the snapshot.");
+            });
+            Check("transport-snapshot-unknown-metadata-retains-head", delegate {
+                Pair pair = new Pair(); pair.Start(); pair.C.snapshotMetadataReady = false;
+                pair.Queue(true, pair.Message(ProjectileReflectionMessageKind.Snapshot, 0));
+                pair.H.Tick(0.1f); pair.Pump(); pair.C.Tick(0.2f);
+                Require(pair.C.snapshotApplyAttempts == 1 && pair.C.snapshotsApplied == 0
+                    && pair.Peek(false) != null, "Unknown metadata lost its bounded inbox entry.");
+                pair.C.snapshotMetadataReady = true; pair.C.Tick(0.3f);
+                Require(pair.C.snapshotApplyAttempts == 2 && pair.C.snapshotsApplied == 1 && pair.Peek(false) == null,
+                    "Ready metadata did not consume exactly one stored snapshot.");
+            });
+            Check("transport-snapshot-does-not-consume-executable-head", delegate {
+                Pair pair = new Pair(); pair.Start();
+                pair.Queue(true, pair.Message(ProjectileReflectionMessageKind.Grant, 14));
+                pair.Queue(true, pair.Message(ProjectileReflectionMessageKind.Snapshot, 0));
+                pair.H.Tick(0.1f); pair.Pump(); pair.C.Tick(0.2f);
+                ReflectionTransportInbound head = pair.Peek(false);
+                Require(head != null && head.message.Kind == ProjectileReflectionMessageKind.Grant
+                    && pair.C.snapshotApplyAttempts == 0
+                    && pair.C.reflectionTransportPeers[pair.Host].delivery.InboxCount == 2,
+                    "Snapshot consumer discarded an executable transaction.");
+                pair.C.In(delegate { Require(pair.C.ConsumeProjectileReflectionMessage(head), "Fixture could not consume grant."); });
+                pair.C.Tick(0.3f);
+                Require(pair.C.snapshotsApplied == 1 && pair.Peek(false) == null, "Snapshot behind consumed grant was lost.");
+            });
+            Check("transport-snapshot-stream-replacement-clears-publication-cache", delegate {
+                Pair pair = new Pair(); pair.Start();
+                ReflectionTransportPeer peer = pair.H.reflectionTransportPeers[pair.Client];
+                ProjectileReflectionMessageDelivery old = peer.delivery;
+                peer.publishedReflections[91] = 2;
+                pair.C.In(pair.C.ClearProjectileReflectionTransport);
+                pair.C.Tick(0.1f); pair.Pump();
+                Require(old.Closed && !ReferenceEquals(peer.delivery, old)
+                    && peer.publishedReflections.Count == 0, "New stream inherited old peer publication state.");
+            });
+            Check("transport-snapshot-publisher-runs-only-on-ready-channel", delegate {
+                Pair pair = new Pair(); int calls = 0;
+                pair.H.snapshotPublisher = delegate(ProjectileReflectionMessageDelivery channel, Dictionary<uint, ulong> versions) {
+                    calls++; Require(channel.Route.Local.Slot == 0 && !channel.Closed, "Publisher received a non-authority stream.");
+                };
+                pair.H.Tick(0); Require(calls == 0, "Publisher ran before the handshake.");
+                pair.C.Tick(0); pair.Pump(); pair.H.Tick(0.1f);
+                Require(calls == 1, "Ready stream did not invoke the publisher.");
+                pair.H.peers[pair.Client].contentVerified = false; pair.H.Tick(0.2f);
+                Require(calls == 1, "Invalidated peer still received publication.");
+            });
+        }
+
         public static int Main()
         {
-            HandshakeCases(); DeliveryCases(); GateCases();
+            HandshakeCases(); DeliveryCases(); GateCases(); SnapshotCases();
             Console.WriteLine("REFLECTION_TRANSPORT_CHECKS=" + checks + " FAIL=" + failures
                 + " WORLD_ENVELOPE=1 PARENT_DISPATCH=0 UNITY=0 NETWORK=0 NATIVE_REFLECTION=0");
             return failures == 0 ? 0 : 1;

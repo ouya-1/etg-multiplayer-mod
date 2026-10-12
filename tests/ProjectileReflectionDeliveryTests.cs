@@ -56,6 +56,18 @@ internal static class ProjectileReflectionDeliveryTests
 
     private static ProjectileReflectionMessage Message(ProjectileReflectionMessageKind kind)
     {
+        if (kind == ProjectileReflectionMessageKind.Snapshot)
+        {
+            ProjectileReflectionLease lease = Lease.Next();
+            byte[] bytes = ProjectileReflectionStateCodec.Encode(lease, new ProjectileReflectionObservation {
+                Owner = new ProjectileReflectionActor(ProjectileReflectionActorKind.Player, 0, Host),
+                Shooter = new ProjectileReflectionActor(ProjectileReflectionActorKind.Player, 0, Host),
+                VelocityX = -25, Speed = 25, Damage = 90, ScaleX = 2, ScaleY = 2, ScaleZ = 1,
+                AdditionalScale = 2, SpriteId = 3, EnemyCollision = true
+            }, null);
+            return ProjectileReflectionMessageCodec.CreateSnapshot(
+                ProjectileReflectionReplicaState.Create(lease, Host, 7, bytes));
+        }
         bool release = kind == ProjectileReflectionMessageKind.Released || kind == ProjectileReflectionMessageKind.Grant;
         bool result = kind == ProjectileReflectionMessageKind.Applied || kind == ProjectileReflectionMessageKind.Result;
         byte[] data = release || result ? new byte[] { 4, 5, 6 } : null;
@@ -377,10 +389,15 @@ internal static class ProjectileReflectionDeliveryTests
                 ProjectileReflectionMessage message = Message(kind), decoded;
                 Require(message != null, "Valid message was rejected.");
                 byte[] packet = ProjectileReflectionMessageCodec.Encode(message);
-                Require(packet.Length == ProjectileReflectionMessageCodec.HeaderSize + message.Invocation.Length
+                int header = kind == ProjectileReflectionMessageKind.Snapshot
+                    ? ProjectileReflectionMessageCodec.SnapshotHeaderSize : ProjectileReflectionMessageCodec.HeaderSize;
+                Require(packet.Length == header + message.Invocation.Length
                     + message.StateBytes.Length, "Message length changed.");
                 Require(ProjectileReflectionMessageCodec.TryRead(packet, out decoded)
-                    && decoded.Kind == kind && decoded.Request.SameDelivery(message.Request)
+                    && decoded.Kind == kind
+                    && (kind == ProjectileReflectionMessageKind.Snapshot
+                        ? decoded.Request == null && decoded.Snapshot.Same(message.Snapshot)
+                        : decoded.Request.SameDelivery(message.Request))
                     && decoded.PreviousHolder.Equals(message.PreviousHolder)
                     && ProjectileReflectionDeliveryWire.Equal(packet, ProjectileReflectionMessageCodec.Encode(decoded)),
                     "Canonical message roundtrip failed.");
@@ -479,6 +496,77 @@ internal static class ProjectileReflectionDeliveryTests
                 "A peer's release report was exposed as an authority grant.");
             Require(Message(ProjectileReflectionMessageKind.Grant).Grant() != null, "Authority grant was lost.");
         });
+        Check("message-snapshot-has-no-request-or-grant", delegate {
+            ProjectileReflectionMessage snapshot = Message(ProjectileReflectionMessageKind.Snapshot);
+            Require(snapshot.Request == null && snapshot.Grant() == null && snapshot.Invocation.Length == 0
+                && snapshot.Snapshot.Lease.Version == 2 && snapshot.Snapshot.WorldSequence == 7,
+                "Replica observation was exposed as an executable transaction.");
+        });
+        Check("message-snapshot-immutable-state", delegate {
+            ProjectileReflectionReplicaState snapshot = Message(ProjectileReflectionMessageKind.Snapshot).Snapshot;
+            byte[] bytes = snapshot.StateBytes;
+            ProjectileReflectionReplicaState copy = ProjectileReflectionReplicaState.Create(
+                snapshot.Lease, snapshot.Holder, snapshot.WorldSequence, bytes);
+            bytes[0] ^= 1; copy.StateBytes[0] ^= 1;
+            Require(copy.Same(snapshot), "The accepted replica state retained mutable caller storage.");
+            ProjectileReflectionObservation observation;
+            ProjectileReflectionAgunimState agunim;
+            Require(copy.TryRead(out observation, out agunim), "Accepted state cannot be read.");
+            observation.Damage = 0;
+            Require(copy.TryRead(out observation, out agunim) && observation.Damage == 90,
+                "Decoded observation mutated stored state.");
+        });
+        Check("message-snapshot-malformed-and-truncated", delegate {
+            byte[] good = ProjectileReflectionMessageCodec.Encode(Message(ProjectileReflectionMessageKind.Snapshot));
+            ProjectileReflectionMessage decoded;
+            for (int length = 0; length < good.Length; length++)
+            {
+                byte[] packet = new byte[length]; Array.Copy(good, packet, length);
+                Require(!ProjectileReflectionMessageCodec.TryRead(packet, out decoded),
+                    "Truncated snapshot accepted: " + length);
+            }
+            foreach (int offset in new int[] { 0, 1, 2, 3, 4, 52, 58, 66, 91, 95, good.Length - 1 })
+            {
+                byte[] packet = (byte[])good.Clone(); packet[offset] ^= 0x7f;
+                Require(!ProjectileReflectionMessageCodec.TryRead(packet, out decoded),
+                    "Malformed snapshot accepted: " + offset);
+            }
+            byte[] trailing = new byte[good.Length + 1]; Array.Copy(good, trailing, good.Length);
+            Require(!ProjectileReflectionMessageCodec.TryRead(trailing, out decoded), "Snapshot trailing byte accepted.");
+        });
+        Check("message-snapshot-rejects-unbound-state", delegate {
+            ProjectileReflectionReplicaState snapshot = Message(ProjectileReflectionMessageKind.Snapshot).Snapshot;
+            Require(ProjectileReflectionReplicaState.Create(Lease, Host, 7, snapshot.StateBytes) == null
+                && ProjectileReflectionReplicaState.Create(snapshot.Lease, Nobody, 7, snapshot.StateBytes) == null
+                && ProjectileReflectionReplicaState.Create(snapshot.Lease, Host, 7, new byte[] { 1 }) == null
+                && ProjectileReflectionMessageCodec.CreateSnapshot(null) == null,
+                "Unbound or incomplete replica state accepted.");
+        });
+        Check("message-snapshot-agunim-extended-state", delegate {
+            ProjectileReflectionReplicaState original = Message(ProjectileReflectionMessageKind.Snapshot).Snapshot;
+            ProjectileReflectionObservation observation;
+            ProjectileReflectionAgunimState agunim;
+            Require(original.TryRead(out observation, out agunim), "Missing observation.");
+            byte[] state = ProjectileReflectionStateCodec.Encode(original.Lease, observation,
+                new ProjectileReflectionAgunimState(2, 2.25f, 0x12345678u));
+            ProjectileReflectionMessage message = ProjectileReflectionMessageCodec.CreateSnapshot(
+                ProjectileReflectionReplicaState.Create(original.Lease, Host, uint.MaxValue, state)), decoded;
+            byte[] packet = ProjectileReflectionMessageCodec.Encode(message);
+            Require(packet.Length == ProjectileReflectionMessageCodec.SnapshotHeaderSize + 206
+                && ProjectileReflectionMessageCodec.TryRead(packet, out decoded)
+                && decoded.Snapshot.TryRead(out observation, out agunim)
+                && agunim.PlayerReflects == 2 && agunim.AnimationTimeScale == 2.25f
+                && decoded.Snapshot.WorldSequence == uint.MaxValue && decoded.Grant() == null,
+                "Extended replica state changed or granted execution.");
+        });
+        Check("message-snapshot-authority-to-any-replica-only", delegate {
+            ProjectileReflectionMessage snapshot = Message(ProjectileReflectionMessageKind.Snapshot);
+            Require(ProjectileReflectionMessageCodec.ValidRoute(snapshot, Route(Host, Client))
+                && ProjectileReflectionMessageCodec.ValidRoute(snapshot, Route(Host, Old))
+                && !ProjectileReflectionMessageCodec.ValidRoute(snapshot, Route(Client, Host))
+                && !ProjectileReflectionMessageCodec.ValidRoute(snapshot, Route(Old, Client)),
+                "Replica publication escaped its authority-only route.");
+        });
         foreach (ProjectileReflectionMessageKind value in Enum.GetValues(typeof(ProjectileReflectionMessageKind)))
         {
             ProjectileReflectionMessageKind kind = value;
@@ -487,7 +575,8 @@ internal static class ProjectileReflectionDeliveryTests
                     || kind == ProjectileReflectionMessageKind.Applied ? Client
                     : kind == ProjectileReflectionMessageKind.Released ? Old : Host;
                 ProjectileReflectionParticipant to = kind == ProjectileReflectionMessageKind.Release ? Old
-                    : kind == ProjectileReflectionMessageKind.Grant || kind == ProjectileReflectionMessageKind.Result ? Client : Host;
+                    : kind == ProjectileReflectionMessageKind.Grant || kind == ProjectileReflectionMessageKind.Result
+                        || kind == ProjectileReflectionMessageKind.Snapshot ? Client : Host;
                 var sender = new ProjectileReflectionMessageDelivery(Route(from, to));
                 var receiver = new ProjectileReflectionMessageDelivery(Route(to, from));
                 ProjectileReflectionMessage message = Message(kind);

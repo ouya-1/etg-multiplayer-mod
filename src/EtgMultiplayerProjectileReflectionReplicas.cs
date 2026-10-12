@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private long reflectionSnapshotsPublished, reflectionSnapshotsApplied, reflectionSnapshotsRejected;
+        private long reflectionReplicaComponentsRestored, reflectionReplicaComponentsRejected;
+
+        private void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery channel,
+            Dictionary<uint, ulong> published)
+        {
+            if (!hosting || IsClient || channel == null || channel.Closed) return;
+            foreach (uint id in new List<uint>(published.Keys))
+                if (!hostProjectiles.ContainsKey(id)) published.Remove(id);
+            int queued = 0;
+            foreach (HostProjectileReflection entry in hostProjectileReflections.Values)
+            {
+                if (!HostReflectionCurrent(entry) || entry.pendingCaller != null
+                    || entry.authority.Phase != ProjectileReflectionPhase.Stable
+                    || entry.endpoint.ExecutionState != TxnState.Executed || !entry.endpoint.CanSimulate
+                    || entry.applied == null || entry.applied.encoded == null) continue;
+                ProjectileReflectionLease lease = entry.authority.CurrentLease;
+                ulong previous;
+                if (published.TryGetValue(entry.id, out previous) && previous >= lease.Version) continue;
+                ProjectileReflectionReplicaState snapshot = ProjectileReflectionReplicaState.Create(
+                    lease, entry.authority.Holder, entry.appliedWorldSequence, entry.applied.encoded);
+                ulong sequence;
+                if (snapshot == null || !channel.TryEnqueue(
+                    ProjectileReflectionMessageCodec.CreateSnapshot(snapshot), out sequence)) break;
+                published[entry.id] = lease.Version;
+                reflectionSnapshotsPublished++;
+                if (++queued == 4) break;
+            }
+        }
+
+        // False retains the bounded inbox entry until its world metadata arrives.
+        private bool ApplyProjectileReflectionSnapshot(ProjectileReflectionReplicaState snapshot,
+            ProjectileReflectionDeliveryRoute route)
+        {
+            if (!IsClient || hosting || !sessionStarted || snapshot == null || route == null || !route.IsValid
+                || route.WireSession != wireSessionId || route.Floor != myFloor
+                || route.Local.Slot != mySlot || route.Local.ConnectionGeneration != LocalOriginBinding()
+                || route.Remote.Slot != 0 || route.Remote.Incarnation != route.AuthorityIncarnation
+                || !route.Contains(snapshot.Lease))
+            { reflectionSnapshotsRejected++; return true; }
+            uint id = snapshot.Lease.ProjectileId;
+            if (removedProjectileIds.Contains(id)) return true;
+            NetworkProjectile state;
+            if (!remoteProjectiles.TryGetValue(id, out state) && !pendingProjectiles.TryGetValue(id, out state))
+                return false;
+            ProjectileReflectionReplicaState previous = state.reflection;
+            if (previous != null)
+            {
+                if (!previous.Lease.SameProjectile(snapshot.Lease) || snapshot.Lease.Version < previous.Lease.Version)
+                { reflectionSnapshotsRejected++; return true; }
+                if (snapshot.Lease.Version == previous.Lease.Version)
+                {
+                    if (!previous.Same(snapshot)) reflectionSnapshotsRejected++;
+                    return true;
+                }
+            }
+            ProjectileReflectionObservation observation;
+            ProjectileReflectionAgunimState agunim;
+            if (!snapshot.TryRead(out observation, out agunim))
+            { reflectionSnapshotsRejected++; return true; }
+            state.reflection = snapshot;
+            state.reflectionAppliedTo = null;
+            state.reflectionComponentsRestored = false;
+            if (!IsProjectileSampleNewer(state.sequence, snapshot.WorldSequence))
+            {
+                state.position = new Vector3(observation.X, observation.Y, observation.Z);
+                state.velocity = new Vector2(observation.VelocityX, observation.VelocityY);
+                state.damage = observation.Damage;
+                state.damageTypes = (CoreDamageTypes)observation.DamageTypes;
+                state.angle = observation.Angle;
+                state.scale = new Vector2(observation.ScaleX, observation.ScaleY);
+                if (observation.SpriteId >= 0)
+                    state.spriteId = (ushort)Mathf.Clamp(observation.SpriteId, 0, ushort.MaxValue);
+                state.flags = (byte)((state.flags & 12) | (observation.Black ? 1 : 0)
+                    | (observation.PlayerCollision ? 2 : 0));
+                // The existing per-projectile 0x30 sequence gate rejects pre-reflection packets.
+                state.sequence = snapshot.WorldSequence;
+                state.lastPacket = Time.unscaledTime;
+            }
+            reflectionSnapshotsApplied++;
+            ApplyProjectileVisual(state);
+            return true;
+        }
+
+        private bool ReflectionReplicaCurrent(NetworkProjectile state, Projectile projectile)
+        {
+            uint id;
+            NetworkProjectile current;
+            return IsClient && !hosting && projectile != null && ReferenceEquals(state.projectile, projectile)
+                && remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id
+                && remoteProjectiles.TryGetValue(id, out current) && ReferenceEquals(current, state)
+                && !NativeReflectionQuarantined(projectile);
+        }
+
+        private void ApplyProjectileReflectionComponents(NetworkProjectile state)
+        {
+            Projectile projectile = state.projectile;
+            if (state.reflection == null || ReferenceEquals(state.reflectionAppliedTo, projectile)
+                || !ReflectionReplicaCurrent(state, projectile) || projectile.specRigidbody == null) return;
+            ProjectileReflectionObservation observation;
+            ProjectileReflectionAgunimState agunim;
+            if (!state.reflection.TryRead(out observation, out agunim)) return;
+            SpeculativeRigidbody body = projectile.specRigidbody;
+            bool projectileEnabled = projectile.enabled, bodyEnabled = body.enabled;
+            state.reflectionAppliedTo = projectile;
+            try
+            {
+                projectile.enabled = false;
+                body.enabled = false;
+                state.reflectionComponentsRestored = ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
+                if (state.reflectionComponentsRestored) reflectionReplicaComponentsRestored++;
+                else
+                {
+                    reflectionReplicaComponentsRejected++;
+                    LogBoth("Reflection replica component state rejected for world projectile " + state.id + ".");
+                }
+            }
+            finally
+            {
+                // Replica Update remains gated by remoteProjectileIds; this is not a handoff.
+                if (ReflectionReplicaCurrent(state, projectile) && ReferenceEquals(projectile.specRigidbody, body))
+                {
+                    projectile.enabled = projectileEnabled;
+                    body.enabled = bodyEnabled;
+                }
+            }
+        }
+    }
+}

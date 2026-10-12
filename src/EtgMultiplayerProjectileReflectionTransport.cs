@@ -27,6 +27,7 @@ namespace EtgMultiplayer
             internal float lastHello = float.NaN, lastOffer = float.NaN;
             internal bool ready, closed;
             internal ProjectileReflectionMessageDelivery delivery;
+            internal readonly Dictionary<uint, ulong> publishedReflections = new Dictionary<uint, ulong>();
         }
 
         private sealed class ReflectionTransportInbound
@@ -50,6 +51,7 @@ namespace EtgMultiplayer
             peer.closed = true;
             peer.ready = false;
             if (peer.delivery != null) peer.delivery.Close();
+            peer.publishedReflections.Clear();
             ReflectionTransportPeer current;
             if (reflectionTransportPeers.TryGetValue(peer.handle, out current) && ReferenceEquals(peer, current))
                 reflectionTransportPeers.Remove(peer.handle);
@@ -199,6 +201,16 @@ namespace EtgMultiplayer
                     }
                     if (!ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null) continue;
                     ProjectileReflectionMessageDelivery channel = peer.delivery;
+                    PublishProjectileReflectionSnapshots(channel, peer.publishedReflections);
+                    ReflectionTransportInbound inbound;
+                    int consumed = 0;
+                    while (consumed < 8 && PeekProjectileReflectionMessage(peer.handle, out inbound)
+                        && inbound.message.Kind == ProjectileReflectionMessageKind.Snapshot)
+                    {
+                        if (!ApplyProjectileReflectionSnapshot(inbound.message.Snapshot, channel.Route)
+                            || !ConsumeProjectileReflectionMessage(inbound)) break;
+                        consumed++;
+                    }
                     channel.Flush(now, delegate(byte[] packet) {
                         return ReferenceEquals(peer.delivery, channel) && ReflectionTransportPeerCurrent(peer)
                             && SendReflectionTransportPacket(peer, ProjectileReflectionTransportWire.WrapDelivery(packet))
@@ -229,6 +241,7 @@ namespace EtgMultiplayer
                     if (reflectionTransportNextHost >= ulong.MaxValue - 1)
                     { reflectionTransportRejected++; return; }
                     if (peer.delivery != null) peer.delivery.Close();
+                    peer.publishedReflections.Clear();
                     peer.ready = false;
                     peer.clientGeneration = frame.ClientGeneration;
                     peer.challenge = frame.Challenge;
@@ -256,6 +269,7 @@ namespace EtgMultiplayer
                 if (frame.HostGeneration != peer.hostGeneration)
                 {
                     if (peer.delivery != null) peer.delivery.Close();
+                    peer.publishedReflections.Clear();
                     peer.hostGeneration = frame.HostGeneration;
                     peer.delivery = new ProjectileReflectionMessageDelivery(route.Reverse());
                 }
