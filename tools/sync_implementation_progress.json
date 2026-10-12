@@ -7,7 +7,7 @@
     "Resolve the independent semantic denominator and exact per-item producer, transport, consumer, ownership, cleanup, resource and ten-fault mapping for all visible mechanisms.",
     "Continue recovery terminal effects, native partial-failure and persistence contracts, host continuation, shots, budgets, cross-floor leases and seat reuse beyond bounded controls.",
     "#5 的 Owner/SetOwnerSafe 退休修复及世界/玩家通道排他已进入源码：所有权101检查前后失败16/0、9个变异；跨通道119检查前后16/0、预算补例后121/0、3个变异。仍须客户端反射权威回传、真实钩子/Shooter、池复用、世界生产者联合执行及网络故障。正式V47 DLL未部署这些增量。",
-    "#17 已有客户端16/10失败基线、交接核心、主机入口、观测编码、六阶段投递与World传输；最新主机八个直接调用者同栈收尾为86/0，5个有效编译变异及295源码全量构建通过。CLR Harmony执行，原生body/调用者/Unity和外部传输为显式夹具；客户端原生请求、状态交接、授权、异步调用者续接与最终结果仍未接入，16/10未重跑或修复。全库opcode审核保留多变量常量解析失败。没有正式部署或Unity原生验收。",
+    "#17 已有客户端16/10失败基线、交接核心、主机入口、观测编码、六阶段投递与World传输；主机八个直接调用者同栈收尾为86/0。最新全库opcode审核修复后172声明/149值静态可达、148策略行无差异；C0音频ACK改为ReliableNoNagle，managed Adapter 68/0及295源码只构建通过。客户端原生请求、状态交接、授权、父调用者语义与最终结果仍未接入，16/10未重跑或修复。静态/托管假桥不是Steam或Unity验收，没有正式部署。",
     "Continue transaction reservation/debit/delivery, shrines, companions, synergies, orbitals, followers, hovering guns and Phantom Agunim presentation ownership.",
     "Complete native nine-float audio pose, registration and setter semantics, RTPC, play identity, overflow, reconnect, resource-specific lifecycle and actual audibility.",
     "Continue every other player-visible synchronization item not represented by these milestones. Eight groups and V47 are not a completion ceiling.",
@@ -1110,6 +1110,47 @@
           "deletedFiles": 0,
           "measurementExcludesNewReceiptsRootSummaryAndDrivers": true,
           "buildScope": "直接使用原输入；四份必要记录、当前共享候选和响应共4063667字节，不与旧共享build重复相加。"
+        }
+      },
+      "opcodeAuditAndAudioAck": {
+        "issue": 17,
+        "relatedIssue": 6,
+        "state": "static-audit-and-audio-ack-policy-verified-client-authority-open",
+        "baseCommit": "22f4a45d8c84752984be8c4a58eea9e39a12f2f3",
+        "declarations": 172,
+        "opcodeValues": 149,
+        "reachableValues": 149,
+        "policyRows": 148,
+        "policyReasons": 0,
+        "parserSelfTests": 9,
+        "singleBranchRemovalCaught": true,
+        "policyDriftCaught": true,
+        "policyNegativeControls": 7,
+        "audioAckDelivery": "ReliableNoNagle",
+        "adapterCases": 68,
+        "adapterFailures": 0,
+        "buildOnlySources": 295,
+        "nativeUnityExecution": false,
+        "nativeReflectionExecution": false,
+        "steamExecution": false,
+        "networkExecution": false,
+        "deployed": false,
+        "itemsClosed": 0,
+        "scope": "三处分派域的静态常量/策略审核与内存负控；18完整源的托管Adapter假桥。C0保留Control/lane1/兼容fallback，只修ReliableNoNagle。不是客户端反射或真实ACK延迟验收。",
+        "evidence": [
+          "docs/current/issue17-opcode-audit-20261012.md",
+          "docs/current/issue17-opcode-audit-20261012.json"
+        ],
+        "cleanup": {
+          "auditStatus": "NO_DISPOSABLE_COPIES_CREATED",
+          "auditBeforeBytes": 806682,
+          "auditAfterBytes": 806682,
+          "adapterStatus": "BLOCKED_BY_EXECUTION_POLICY",
+          "adapterBeforeBytes": 729721,
+          "adapterAfterBytes": 729721,
+          "deletedFiles": 0,
+          "measurementExcludesNewReceiptsAndRootDrivers": true,
+          "buildScope": "四份必要记录、当前共享候选与响应4063667字节，无整套复制，不重复累计旧共享build。"
         }
       },
       "authoredAudioCapture": {

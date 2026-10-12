@@ -811,6 +811,16 @@ namespace EtgMultiplayer.SteamSocketsTests
             Assert.True(EtgMultiplayerTransportPolicy.TryGet(0xB7, out row), "Gull outro frames must have a row");
             Assert.Equal(ChannelId.State, row.Channel, "Gull whole frames refresh every 0.05s");
             Assert.Equal(DeliveryKind.UnreliableNoDelay, row.Delivery, "new Gull frames replace old observations");
+            Assert.True(EtgMultiplayerTransportPolicy.TryGet(0xC0, out row), "authored audio storage acknowledgements need a row");
+            Assert.Equal(ChannelId.Control, row.Channel, "audio storage acknowledgements are control traffic");
+            Assert.Equal(DeliveryKind.ReliableNoNagle, row.Delivery, "audio acknowledgement windows must not wait on Nagle");
+            Assert.Equal(TransportLane.Control, row.Lane, "audio acknowledgements use the control lane");
+            Assert.Equal(9, SteamSocketsSendFlags.For(row.Delivery), "audio acknowledgements retain reliable with no Nagle");
+            Assert.True(EtgMultiplayerTransportPolicy.TryGet(0xC1, out row), "reflection handoff transport needs a row");
+            Assert.Equal(ChannelId.Control, row.Channel, "reflection handoff is control traffic");
+            Assert.Equal(DeliveryKind.ReliableNoNagle, row.Delivery, "reflection handoff must not wait on Nagle");
+            Assert.Equal(TransportLane.Control, row.Lane, "reflection handoff uses the control lane");
+            Assert.Equal(9, SteamSocketsSendFlags.For(row.Delivery), "reflection handoff retains reliable with no Nagle");
 
             // 未入表 ⇒ 显式失败。信封值必须**没有**行：给它建行等于把"信封"当成业务消息分类。
             Assert.True(!EtgMultiplayerTransportPolicy.TryGet(0x0F, out row), "the world envelope must not be classified");
@@ -872,6 +882,10 @@ namespace EtgMultiplayer.SteamSocketsTests
             Assert.Equal(ChannelId.Control, EtgMultiplayerTransportPolicy.LiveChannelFor(0x09), "MsgHello stayed control");
             Assert.Equal(ChannelId.Event, EtgMultiplayerTransportPolicy.LiveChannelFor(0x48),
                 "MsgGoopOps was on the event fallback before P3, and its row must not pretend otherwise");
+            Assert.Equal(ChannelId.Event, EtgMultiplayerTransportPolicy.LiveChannelFor(0xC0),
+                "the audio acknowledgement row must not rewrite the legacy event fallback");
+            Assert.Equal(ChannelId.Event, EtgMultiplayerTransportPolicy.LiveChannelFor(0xC1),
+                "the reflection handoff row must not rewrite the legacy event fallback");
         }
 
         // ---------------------------------------------------------------- A45（P3 §8.4/§10.2）

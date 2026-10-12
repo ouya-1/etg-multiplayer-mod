@@ -1,8 +1,9 @@
 ﻿<#
-Offline opcode-reachability gate.  No build, no deploy, no game launch: it reads src/*.cs as text.
+Offline opcode-reachability gate.  No build, no deploy, no game launch.
+Roslyn reads byte constants; dispatch and policy checks retain their bounded source domains.
 
-Every opcode declared as `const byte Msg*` is a message type that must be dispatched by one of the three
-packet chains:
+Every opcode declared as `const byte Msg*`, `Message` or `AckMessage` is a message type that must be
+dispatched by one of the three packet chains:
 
   * src/EtgMultiplayerMod.cs     -> HandleWorldPacket(byte[], PeerHandle)          (host side)
   * src/EtgMultiplayerWorld.cs   -> HandleClientWorldPacket(byte[], PeerHandle)    (client side)
@@ -16,8 +17,8 @@ therefore cannot tell "registered but never routed" from "registered and routed"
 
 Two fidelity rules, both load bearing:
 
-  * Declarations are normalised BY VALUE.  `const byte Alias = SomeWire.MsgReal;` (18 such declarations
-    today) is resolved transitively to `MsgReal`'s value, so a chain that dispatches the alias counts as
+  * Declarations are normalised BY VALUE.  `const byte MsgAlias = SomeWire.PacketKind;`
+    is resolved by C# constant semantics, so a chain that dispatches the alias counts as
     coverage for the underlying value - while a chain that dispatches a *different* class's message with
     the same simple name does not mask it (`MsgState` is declared four times with four distinct values:
     0x91 JammedRules, 0x93 LordOfTheJammedRules, 0x97 ShrineRules, 0x9E CompanionsWire).
@@ -26,8 +27,8 @@ Two fidelity rules, both load bearing:
 
 Exit code is non-zero if and only if at least one declared opcode is unreachable (or a domain token cannot
 be resolved to a declaration at all, which means the gate lost the ability to judge, not that the tree is
-clean).  -SelfTest additionally mutates a temporary copy under %TEMP% and asserts the gate turns red: the
-repository tree itself is never written to.
+clean).  -SelfTest additionally mutates in-memory source overrides and asserts the gate turns red:
+neither the repository tree nor a temporary source copy is written.
 
 Since P1.3 this gate also guards src/EtgMultiplayerTransportPolicy.cs - the opcode -> channel/delivery/lane
 table that P3 will send from (plan 9.2/9.3).  That file is pure data until P3, so the gate is what keeps it
@@ -38,9 +39,9 @@ the delivery kind must respect the plan's rules, and the set of rows that delibe
 channel than the live classification must equal the pinned audit list.  Any of those failing prints
 OPCODE_REACHABILITY_POLICY_FAIL and makes the gate red; the same mutation self-test covers it.
 
-  powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_opcode_reachability.ps1
-  powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_opcode_reachability.ps1 -Detailed
-  powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_opcode_reachability.ps1 -SelfTest -Detailed
+  pwsh -NoProfile -File tests\test_opcode_reachability.ps1
+  pwsh -NoProfile -File tests\test_opcode_reachability.ps1 -Detailed
+  pwsh -NoProfile -File tests\test_opcode_reachability.ps1 -SelfTest -Detailed
 #>
 param(
     [string]$SourceDirectory = '',
@@ -49,6 +50,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 Set-StrictMode -Version 2.0
 
 # verbatim string | regular/interpolated string | char literal | line comment | block comment
@@ -61,12 +63,9 @@ $Script:BlankPattern = [System.Text.RegularExpressions.Regex]::new(
     '|//[^\n]*' +
     '|/\*.*?\*/')
 
-$Script:DeclPattern = [System.Text.RegularExpressions.Regex]::new(
-    'const byte ([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;\n]+);')
-
 # `== Name` | `== Cls.Name` | `case Name:` | `case Cls.Name:`
 $Script:TokenPattern = [System.Text.RegularExpressions.Regex]::new(
-    '(?:==\s*|\bcase\s+)(?:([A-Za-z_][A-Za-z0-9_]*)\.)?(Msg[A-Za-z0-9_]*|Message)\b')
+    '(?:==\s*|\bcase\s+)(?:([A-Za-z_][A-Za-z0-9_]*)\.)?(Msg[A-Za-z0-9_]*|Message|AckMessage)\b')
 
 # dispatch by literal value (`case 0x96:`) is a legitimate branch too
 $Script:HexTokenPattern = [System.Text.RegularExpressions.Regex]::new(
@@ -159,15 +158,14 @@ function Get-OpcodeSymbolKey {
     return $null
 }
 
-function Resolve-OpcodeReference {
-    param($Symbols, [string]$ContextClass, [string]$Reference)
-    $key = Get-OpcodeSymbolKey -Symbols $Symbols -ContextClass $ContextClass -Reference $Reference
-    if ($null -eq $key) { return $null }
-    return [int]$Symbols[$key].value
+function Get-AuditSource {
+    param([string]$Root, [string]$Name, [hashtable]$Overrides)
+    if ($Overrides.ContainsKey($Name)) { return [string]$Overrides[$Name] }
+    return [IO.File]::ReadAllText((Join-Path $Root $Name))
 }
 
 function Invoke-OpcodeReachabilityCheck {
-    param([string]$Root)
+    param([string]$Root, [hashtable]$Overrides = @{})
 
     $domainSpecs = @(
         [pscustomobject]@{ file = 'EtgMultiplayerMod.cs';     signature = 'private\s+void\s+HandleWorldPacket\s*\(\s*byte\[\]\s+data\s*,\s*PeerHandle\s+from\s*\)'; label = 'HandleWorldPacket' }
@@ -176,76 +174,82 @@ function Invoke-OpcodeReachabilityCheck {
     )
 
     $docs = @{}
-    foreach ($path in @(Get-ChildItem -LiteralPath $Root -Filter '*.cs' -File | Sort-Object Name)) {
-        $raw = [IO.File]::ReadAllText($path.FullName)
+    $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+    $names = @(@(Get-ChildItem -LiteralPath $Root -Filter '*.cs' -File).Name) + @($Overrides.Keys)
+    foreach ($name in @($names | Sort-Object -Unique)) {
+        $raw = Get-AuditSource $Root $name $Overrides
         if ($raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
-        $isDomain = @($domainSpecs | Where-Object { $_.file -eq $path.Name }).Count -gt 0
-        if (-not $isDomain -and $raw -notmatch 'const byte (?:Msg|Message\s*=)') { continue }
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw)
+        $syntaxErrors = @($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
+        if ($syntaxErrors.Count -gt 0) { throw ("invalid C# syntax: " + $name + ": " + $syntaxErrors[0]) }
+        $trees.Add($tree)
         $clean = Get-BlankedText $raw
         $doc = [pscustomobject]@{
-            name = $path.Name
+            name = $name
+            tree = $tree
             clean = $clean
             lines = (Get-LineStarts $raw)
             braces = (Get-BraceIndex $clean)
             ranges = $null
-            defaultClass = $path.BaseName
+            defaultClass = [IO.Path]::GetFileNameWithoutExtension($name)
         }
         $doc.ranges = Get-ClassRanges $clean $doc.braces
         if ($doc.ranges.Count -gt 0) { $doc.defaultClass = $doc.ranges[0].name }
-        $docs[$path.Name] = $doc
+        $docs[$name] = $doc
     }
 
-    # ---- declarations, including the alias form `= SomeWire.MsgReal` -------------------------------
+    # Constant binding needs every source tree, including dependencies without a Msg*/Message name.
+    # Missing game references are not a product build; an unresolved opcode still fails below.
+    $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
+        'OpcodeReachability', $trees, $Script:ConstantReferences)
     $declarations = New-Object 'System.Collections.Generic.List[object]'
     foreach ($key in @($docs.Keys | Sort-Object)) {
         $doc = $docs[$key]
-        foreach ($m in $Script:DeclPattern.Matches($doc.clean)) {
-            $symbol = $m.Groups[1].Value
-            if (-not $symbol.StartsWith('Msg') -and $symbol -ne 'Message') { continue }
-            $rhs = $m.Groups[2].Value.Trim()
-            $value = $null
-            $base = ''
-            if ($rhs -match '^0[xX]([0-9A-Fa-f]{1,4})$') { $value = [Convert]::ToInt32($Matches[1], 16) }
-            elseif ($rhs -match '^([0-9]{1,3})$') { $value = [int]$Matches[1] }
-            elseif ($rhs -match '^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?(Msg[A-Za-z0-9_]*|Message)$') {
-                $base = if ($Matches[1]) { $Matches[1] + '.' + $Matches[2] } else { $Matches[2] }
+        $model = $Script:SemanticModelMethod.Invoke($compilation, [object[]]@($doc.tree, $false))
+        foreach ($field in $doc.tree.GetRoot().DescendantNodes()) {
+            if ($field -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+                $field.Declaration.Type.ToString() -ne 'byte' -or
+                @($field.Modifiers | Where-Object { $_.ValueText -eq 'const' }).Count -eq 0) { continue }
+            foreach ($variable in $field.Declaration.Variables) {
+                $symbol = $variable.Identifier.ValueText
+                if (-not $symbol.StartsWith('Msg', [StringComparison]::Ordinal) -and
+                    $symbol -cne 'Message' -and $symbol -cne 'AckMessage') { continue }
+                $bound = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetDeclaredSymbol(
+                    $model, $variable, [Threading.CancellationToken]::None)
+                $value = $null
+                $rhs = if ($null -eq $variable.Initializer) { '<missing>' } else { $variable.Initializer.Value.ToString() }
+                $literal = $null -ne $variable.Initializer -and
+                    $variable.Initializer.Value -is [Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax]
+                if ($null -ne $bound -and $bound.HasConstantValue -and $bound.ConstantValue -is [byte]) {
+                    $value = [int]$bound.ConstantValue
+                }
+                $declarations.Add([pscustomobject]@{
+                    file = $doc.name
+                    line = (Get-LineNumber $doc.lines $variable.Span.Start)
+                    name = $symbol
+                    className = (Get-EnclosingClass $doc.ranges $variable.Span.Start $doc.defaultClass)
+                    value = $value
+                    aliasBase = $(if ($literal -and $null -ne $value) { '' } else { $rhs })
+                })
             }
-            else {
-                throw ("unrecognised opcode initializer: " + $doc.name + ":" + (Get-LineNumber $doc.lines $m.Index) + " " + $symbol + " = " + $rhs)
-            }
-            $declarations.Add([pscustomobject]@{
-                file = $doc.name
-                line = (Get-LineNumber $doc.lines $m.Index)
-                name = $symbol
-                className = (Get-EnclosingClass $doc.ranges $m.Index $doc.defaultClass)
-                value = $value
-                aliasBase = $base
-            })
         }
     }
     if ($declarations.Count -eq 0) { throw "no 'const byte Msg*' declarations found under $Root" }
 
-    # ---- value symbol table: literals first, then alias closure ------------------------------------
+    # ---- resolved values and fail-closed unresolved constants -------------------------------------
     $symbols = @{}
-    foreach ($d in $declarations) {
-        if ($null -eq $d.value) { continue }
-        $symbols[$d.className + '.' + $d.name] = [pscustomobject]@{ value = [int]$d.value; kind = 'literal' }
-    }
-    $pending = New-Object 'System.Collections.Generic.List[object]'
-    foreach ($d in $declarations) { if ($null -eq $d.value) { $pending.Add($d) } }
-    for ($pass = 0; $pass -lt 8 -and $pending.Count -gt 0; $pass++) {
-        $next = New-Object 'System.Collections.Generic.List[object]'
-        foreach ($d in $pending) {
-            $resolved = Resolve-OpcodeReference -Symbols $symbols -ContextClass $d.className -Reference $d.aliasBase
-            if ($null -eq $resolved) { $next.Add($d); continue }
-            $d.value = [int]$resolved
-            $symbols[$d.className + '.' + $d.name] = [pscustomobject]@{ value = [int]$resolved; kind = ('alias->' + $d.aliasBase) }
-        }
-        if ($next.Count -eq $pending.Count) { break }
-        $pending = $next
-    }
     $unresolvedAliases = New-Object 'System.Collections.Generic.List[object]'
-    foreach ($d in $pending) { $unresolvedAliases.Add($d) }
+    $declaredKeys = @{}
+    foreach ($d in $declarations) {
+        $key = $d.className + '.' + $d.name
+        if ($declaredKeys.ContainsKey($key)) { throw ("ambiguous opcode declaration: " + $key) }
+        $declaredKeys[$key] = $true
+        if ($null -eq $d.value) { $unresolvedAliases.Add($d); continue }
+        $symbols[$key] = [pscustomobject]@{
+            value = [int]$d.value
+            kind = $(if ($d.aliasBase) { 'alias->' + $d.aliasBase } else { 'literal' })
+        }
+    }
 
     # ---- reachable domain: the three chain bodies --------------------------------------------------
     $domains = New-Object 'System.Collections.Generic.List[object]'
@@ -404,8 +408,8 @@ $Script:PolicyLiveRowPattern = [System.Text.RegularExpressions.Regex]::new(
 $Script:PolicyReturnPattern = [System.Text.RegularExpressions.Regex]::new(
     'return\s+ChannelId\.([A-Za-z]+)\s*;')
 
-$Script:PolicyRowPattern = [System.Text.RegularExpressions.Regex]::new(
-    '^\s*Row\(0[xX]([0-9A-Fa-f]{1,2}),\s*ChannelId\.([A-Za-z]+),\s*DeliveryKind\.([A-Za-z]+),\s*TransportPolicySource\.([A-Za-z]+)\)\s*,\s*//\s*(Msg[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*\.Message)')
+$Script:PolicySymbolCommentPattern = [System.Text.RegularExpressions.Regex]::new(
+    '//\s*(Msg[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*\.(?:Message|AckMessage))\b')
 
 $Script:PolicyLaneCasePattern = [System.Text.RegularExpressions.Regex]::new(
     'case\s+ChannelId\.([A-Za-z]+)\s*:\s*return\s+TransportLane\.([A-Za-z]+)\s*;')
@@ -417,7 +421,7 @@ $Script:PolicyLaneCountPattern = [System.Text.RegularExpressions.Regex]::new(
     'LaneCount\s*=\s*([0-9]+)\s*;')
 
 function Invoke-TransportPolicyCheck {
-    param([string]$Root, $Reachability)
+    param([string]$Root, $Reachability, [hashtable]$Overrides = @{})
 
     $reasons = New-Object 'System.Collections.Generic.List[string]'
     $rows = New-Object 'System.Collections.Generic.List[object]'
@@ -436,9 +440,9 @@ function Invoke-TransportPolicyCheck {
         $reasons.Add('policy-file-missing ' + $path)
         return $empty
     }
-    $raw = [IO.File]::ReadAllText($path)
+    $raw = Get-AuditSource $Root 'EtgMultiplayerTransportPolicy.cs' $Overrides
     if ($raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
-    $lines = [IO.File]::ReadAllLines($path)
+    $lines = [regex]::Split($raw, '\r?\n')
 
     # ---- live classification: group the `innerType == 0xNN // Msg*` rows by the `return` that ends them
     $liveStart = -1
@@ -521,21 +525,55 @@ function Invoke-TransportPolicyCheck {
     }
 
     # ---- the target table rows -------------------------------------------------------------------
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        $m = $Script:PolicyRowPattern.Match($lines[$i])
-        if ($m.Success) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw)
+    $tableVariables = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Declaration.Type.ToString() -eq 'TransportOpcodePolicy[]'
+    } | ForEach-Object { $_.Declaration.Variables } | Where-Object { $_.Identifier.ValueText -eq 'Table' })
+    if ($tableVariables.Count -ne 1 -or $null -eq $tableVariables[0].Initializer -or
+        $tableVariables[0].Initializer.Value -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax] -or
+        $null -eq $tableVariables[0].Initializer.Value.Initializer) {
+        $reasons.Add('policy-table-shape expected one initialized TransportOpcodePolicy[] Table')
+    }
+    else {
+        foreach ($entry in $tableVariables[0].Initializer.Value.Initializer.Expressions) {
+            $line = $entry.GetLocation().GetLineSpan().StartLinePosition.Line + 1
+            if ($entry -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+                $entry.Expression.ToString() -cne 'Row' -or $entry.ArgumentList.Arguments.Count -ne 5) {
+                $reasons.Add('policy-row-shape EtgMultiplayerTransportPolicy.cs:' + $line + ' expected five Row arguments')
+                continue
+            }
+            $args = @($entry.ArgumentList.Arguments | ForEach-Object { $_.Expression })
+            $shape = $args[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax] -and
+                $args[0].Token.Value -is [int] -and $args[0].Token.Value -ge 0 -and $args[0].Token.Value -le 255 -and
+                $args[4] -is [Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax] -and
+                $args[4].Token.Value -is [string] -and -not [string]::IsNullOrEmpty($args[4].Token.ValueText)
+            $types = @('ChannelId', 'DeliveryKind', 'TransportPolicySource')
+            $members = @(
+                @('State', 'Control', 'Event', 'Bulk'),
+                @('Unreliable', 'UnreliableNoDelay', 'Reliable', 'ReliableNoNagle'),
+                @('Audited', 'Planned')
+            )
+            for ($at = 1; $at -le 3; $at++) {
+                if ($args[$at] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
+                    $args[$at].Expression.ToString() -cne $types[$at - 1] -or
+                    $members[$at - 1] -cnotcontains $args[$at].Name.Identifier.ValueText) { $shape = $false }
+            }
+            if (-not $shape) {
+                $reasons.Add('policy-row-shape EtgMultiplayerTransportPolicy.cs:' + $line + ' expected byte literal, enum members and a name literal')
+                continue
+            }
+            $endLine = $entry.GetLocation().GetLineSpan().EndLinePosition.Line
+            $comment = $Script:PolicySymbolCommentPattern.Match($lines[$endLine])
             $rows.Add([pscustomobject]@{
-                line = ($i + 1)
-                value = [Convert]::ToInt32($m.Groups[1].Value, 16)
-                channel = $m.Groups[2].Value
-                delivery = $m.Groups[3].Value
-                source = $m.Groups[4].Value
-                name = $m.Groups[5].Value
+                line = $line
+                value = [int]$args[0].Token.Value
+                channel = $args[1].Name.Identifier.ValueText
+                delivery = $args[2].Name.Identifier.ValueText
+                source = $args[3].Name.Identifier.ValueText
+                name = $(if ($comment.Success) { $comment.Groups[1].Value } else { $args[4].Token.ValueText })
+                runtimeName = $args[4].Token.ValueText
             })
-            continue
-        }
-        if ($lines[$i] -match '^\s*Row\(0[xX]') {
-            $reasons.Add('policy-row-shape EtgMultiplayerTransportPolicy.cs:' + ($i + 1) + ' ' + $lines[$i].Trim())
         }
     }
     if ($rows.Count -eq 0) { $reasons.Add('policy-table-empty no Row(0xNN, ...) entries found') }
@@ -659,6 +697,9 @@ function Invoke-TransportPolicyCheck {
         # Cannonbalrog smoke is an atomic, expiring visual snapshot, not a transaction.
         0xBD = 'State'
         0xBE = 'State'
+        # Audio storage acknowledgements and reflection handoff transport are control traffic.
+        # This pins the current table's deliberate classification, not the legacy fallback.
+        0xC0 = 'Control'; 0xC1 = 'Control'
         # P3 审计定版（§9.3 覆盖面补齐，2026-09-28）：下面 37 条是 61 个"迁移前靠 Event 兜底"的 opcode 里
         # 审计后**故意**改到别的 lane 的那些（其余 24 个维持 Event）。判据逐条记在
         # docs/SteamNetworkingSockets迁移策略审计_2026-09-28.md：改到 State 的必须有周期/变化重发或
@@ -748,6 +789,14 @@ if (-not (Test-Path -LiteralPath $srcRoot -PathType Container)) { throw "source 
 
 $Script:LineFeedPattern = [System.Text.RegularExpressions.Regex]::new("`n")
 $Script:BracePattern = [System.Text.RegularExpressions.Regex]::new('[{}]')
+$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
+    Add-Type -Path (Join-Path $parser "$name.dll")
+}
+$Script:ConstantReferences = [Microsoft.CodeAnalysis.MetadataReference[]]@(
+    [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location))
+$Script:SemanticModelMethod = [Microsoft.CodeAnalysis.Compilation].GetMethod(
+    'GetSemanticModel', [type[]]@([Microsoft.CodeAnalysis.SyntaxTree], [bool]))
 
 $baseline = Invoke-OpcodeReachabilityCheck -Root $srcRoot
 Write-OpcodeReachabilityReport -Result $baseline -Detailed:$Detailed
@@ -758,87 +807,122 @@ Write-TransportPolicyReport -Result $policy -Detailed:$Detailed
 $failures = $baseline.unreachable.Count + $baseline.unresolvedAliases.Count + $baseline.unresolvedTokens.Count + $policy.reasons.Count
 
 if ($SelfTest) {
-    # Mutation control: a temporary copy under %TEMP% loses one dispatch branch, and the gate must go red
-    # for exactly that opcode.  The repository tree is never written to.
-    $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('opcode-reachability-selftest-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-    $null = New-Item -ItemType Directory -Path $tempRoot
-    try {
-        Get-ChildItem -LiteralPath $srcRoot -Filter '*.cs' -File | Copy-Item -Destination $tempRoot
-        $target = $null
-        $targetSite = $null
-        foreach ($v in @($baseline.evidence.Keys | Sort-Object)) {
-            $sites = $baseline.evidence[$v]
-            if ($null -eq $sites) { continue }
-            if ($sites.Count -ne 1) { continue }
-            $site = $sites[0]
-            if (-not $site.isAlias) { continue }   # prefer an alias-only branch: it also proves value normalisation
-            $lineText = ([IO.File]::ReadAllLines((Join-Path $tempRoot $site.file)))[$site.line - 1]
-            if ($Script:BracePattern.Matches($lineText).Count -gt 0) {
-                $openCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '{' }).Count
-                $closeCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '}' }).Count
-                if ($openCount -ne $closeCount) { continue }
-            }
-            $target = [int]$v
-            $targetSite = $site
-            break
-        }
-        if ($null -eq $target) { throw 'self-test: no single-site alias branch available to remove' }
-
-        $targetPath = Join-Path $tempRoot $targetSite.file
-        $rawText = [IO.File]::ReadAllText($targetPath)
-        $newline = if ($rawText.Contains("`r`n")) { "`r`n" } else { "`n" }
-        $lines = New-Object 'System.Collections.Generic.List[string]'
-        foreach ($line in [IO.File]::ReadAllLines($targetPath)) { $lines.Add($line) }
-        $removed = $lines[$targetSite.line - 1]
-        $lines.RemoveAt($targetSite.line - 1)
-        [IO.File]::WriteAllText($targetPath, ($lines -join $newline) + $newline, (New-Object System.Text.UTF8Encoding($false)))
-
-        $mutated = Invoke-OpcodeReachabilityCheck -Root $tempRoot
-        Write-OpcodeReachabilityReport -Result $mutated -Detailed:$Detailed
-
-        $mutatedUnreachable = @($mutated.unreachable | ForEach-Object { [int]$_.value })
-        $mutatedExit = if ($mutatedUnreachable.Count -gt 0 -or $mutated.unresolvedAliases.Count -gt 0 -or $mutated.unresolvedTokens.Count -gt 0) { 1 } else { 0 }
-        $caught = ($mutatedUnreachable.Count -eq 1 -and $mutatedUnreachable[0] -eq $target)
-        $surgical = ($mutated.declarations.Count -eq $baseline.declarations.Count) -and ($mutated.tokenCount -eq ($baseline.tokenCount - 1))
-        Write-Output ('OPCODE_REACHABILITY_MUTATION removed=' + $targetSite.file + ':' + $targetSite.line + ' 0x' + $target.ToString('x2') + ' "' + $removed.Trim() + '"')
-        Write-Output ('OPCODE_REACHABILITY_SELFTEST baseline_unreachable=' + $baseline.unreachable.Count + ' baseline_exit=' + $(if ($failures -gt 0) { 1 } else { 0 }) + ' mutated_unreachable=' + $mutatedUnreachable.Count + ' mutated_exit=' + $mutatedExit + ' caught=' + $caught + ' surgical=' + $surgical)
-        if (-not $caught -or -not $surgical) { $failures++ }
-
-        # Policy mutation control: one live classification row gets an opcode value that no declaration
-        # backs - the "table drifted away from the code it describes" defect.  The gate must name it.
-        $policyPath = Join-Path $tempRoot 'EtgMultiplayerTransportPolicy.cs'
-        $policyText = [IO.File]::ReadAllText($policyPath)
-        $driftedText = $policyText -replace 'innerType == 0x79\)', 'innerType == 0x7A)'
-        if ($driftedText -eq $policyText) { throw 'self-test: no live classification row available to drift' }
-        [IO.File]::WriteAllText($policyPath, $driftedText, (New-Object System.Text.UTF8Encoding($false)))
-        $policyMutated = Invoke-TransportPolicyCheck -Root $tempRoot -Reachability $mutated
-        $driftCaught = @($policyMutated.reasons | Where-Object { $_ -like 'policy-live-drift*' }).Count -gt 0
-        Write-Output ('OPCODE_REACHABILITY_POLICY_MUTATION baseline_reasons=' + $policy.reasons.Count + ' mutated_reasons=' + $policyMutated.reasons.Count + ' caught=' + $driftCaught)
-        if (-not $driftCaught) { $failures++ }
-
-        foreach ($mutation in @(
-            @{ label = 'transaction-unreliable'; from = 'Row(0x7C, ChannelId.Event, DeliveryKind.ReliableNoNagle'; to = 'Row(0x7C, ChannelId.Event, DeliveryKind.UnreliableNoDelay' },
-            @{ label = 'visual-bare-unreliable'; from = 'Row(0xB5, ChannelId.Event, DeliveryKind.UnreliableNoDelay'; to = 'Row(0xB5, ChannelId.Event, DeliveryKind.Unreliable' },
-            @{ label = 'visual-wrong-symbol'; from = '// EnemyExplosionWire.Message:'; to = '// StatueEyeWire.Message:' }
-        )) {
-            $changed = $policyText.Replace($mutation.from, $mutation.to)
-            if ($changed -eq $policyText) { throw ('self-test: missing mutation target ' + $mutation.label) }
-            [IO.File]::WriteAllText($policyPath, $changed, (New-Object System.Text.UTF8Encoding($false)))
-            $check = Invoke-TransportPolicyCheck -Root $tempRoot -Reachability $baseline
-            $caughtDelivery = @($check.reasons | Where-Object { $_ -like 'policy-delivery*' }).Count -gt 0
-            Write-Output ('OPCODE_REACHABILITY_POLICY_SELFTEST ' + $mutation.label + ' caught=' + $caughtDelivery)
-            if (-not $caughtDelivery) { $failures++ }
-        }
+    $fixtureName = 'OpcodeParserFixture.cs'
+    if (Test-Path -LiteralPath (Join-Path $srcRoot $fixtureName)) { throw 'self-test fixture would shadow a product source' }
+    $fixture = @'
+internal static class OpcodeParserDependency {
+    public const byte Format = 1, PacketKind = 0xE7;
+    public const byte Indirect0 = Indirect1, Indirect1 = Indirect2, Indirect2 = Indirect3,
+        Indirect3 = Indirect4, Indirect4 = Indirect5, Indirect5 = Indirect6,
+        Indirect6 = Indirect7, Indirect7 = Indirect8, Indirect8 = Indirect9, Indirect9 = PacketKind;
+}
+internal static class OpcodeParserFixture {
+    public const /* separated modifiers */ byte Format = 1,
+        MsgFirst = 0xE6, MsgAlias = OpcodeParserDependency.Indirect0, Message = MsgAlias, AckMessage = 0xE8;
+    public const byte MsgExpression = (byte)((1 << 7) | 0x67);
+    public const byte MsgMissing = OpcodeParserMissing.PacketKind;
+    public const byte MsgCycleA = MsgCycleB, MsgCycleB = MsgCycleA;
+    public const byte MsgOverflow = 256;
+    public const byte MsgRuntime = (byte)System.Environment.TickCount;
+    public const string Text = "const byte MsgString = 0xEE;";
+    // const byte MsgComment = 0xEE;
+    public static void Local() { const byte MsgLocal = 0xEE; }
+}
+'@
+    $parserResult = Invoke-OpcodeReachabilityCheck -Root $srcRoot -Overrides @{ $fixtureName = $fixture }
+    $fixtureDeclarations = @($parserResult.declarations | Where-Object { $_.file -eq $fixtureName })
+    $fixtureValues = @{}
+    foreach ($declaration in $fixtureDeclarations) { $fixtureValues[$declaration.name] = $declaration.value }
+    $unresolved = @($parserResult.unresolvedAliases | Where-Object { $_.file -eq $fixtureName } | ForEach-Object { $_.name } | Sort-Object)
+    $expectedUnresolved = @('MsgCycleA', 'MsgCycleB', 'MsgMissing', 'MsgOverflow', 'MsgRuntime')
+    $parserChecks = [ordered]@{
+        'multi-variable-comment-and-newline' = ($fixtureValues.ContainsKey('MsgFirst') -and $fixtureValues['MsgFirst'] -eq 0xE6)
+        'non-message-dependency-and-long-alias' = ($fixtureValues.ContainsKey('MsgAlias') -and $fixtureValues['MsgAlias'] -eq 0xE7)
+        'same-declaration-alias' = ($fixtureValues.ContainsKey('Message') -and $fixtureValues['Message'] -eq 0xE7)
+        'second-wire-ack-declaration' = ($fixtureValues.ContainsKey('AckMessage') -and $fixtureValues['AckMessage'] -eq 0xE8)
+        'constant-expression' = ($fixtureValues.ContainsKey('MsgExpression') -and $fixtureValues['MsgExpression'] -eq 0xE7)
+        'comments-strings-locals-not-opcodes' = ($fixtureDeclarations.Count -eq 10 -and
+            -not $fixtureValues.ContainsKey('MsgString') -and -not $fixtureValues.ContainsKey('MsgComment') -and
+            -not $fixtureValues.ContainsKey('MsgLocal') -and -not $fixtureValues.ContainsKey('Format'))
+        'unresolved-cycle-overflow-runtime-fail-closed' = (($unresolved -join ',') -ceq ($expectedUnresolved -join ','))
     }
-    finally {
-        $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)
-        $allowedParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
-        if ([IO.Path]::GetDirectoryName($resolvedTemp) -ne $allowedParent -or
-            [IO.Path]::GetFileName($resolvedTemp) -notmatch '^opcode-reachability-selftest-[0-9a-f]{8}$') {
-            throw ('self-test: refusing cleanup outside temporary workspace: ' + $resolvedTemp)
-        }
-        Remove-Item -LiteralPath $tempRoot -Recurse -Force
+    foreach ($check in $parserChecks.GetEnumerator()) {
+        Write-Output ('OPCODE_REACHABILITY_PARSER_SELFTEST ' + $check.Key + ' caught=' + $check.Value)
+        if (-not $check.Value) { $failures++ }
     }
+    foreach ($mutation in @(
+        @{ label = 'syntax-error'; source = 'internal static class OpcodeParserInvalid { const byte MsgBad = ; }'; expected = 'invalid C# syntax:*' },
+        @{ label = 'duplicate-symbol'; source = 'internal static class OpcodeParserDuplicate { const byte MsgDuplicate = 1, MsgDuplicate = 2; }'; expected = 'ambiguous opcode declaration:*' }
+    )) {
+        $caught = $false
+        try { $null = Invoke-OpcodeReachabilityCheck -Root $srcRoot -Overrides @{ $fixtureName = $mutation.source } }
+        catch { if ($_.Exception.Message -notlike $mutation.expected) { throw }; $caught = $true }
+        Write-Output ('OPCODE_REACHABILITY_PARSER_SELFTEST ' + $mutation.label + ' caught=' + $caught)
+        if (-not $caught) { $failures++ }
+    }
+
+    # One complete, single-line else-if branch is removed in memory, never from the worktree.
+    $target = $null
+    $targetSite = $null
+    foreach ($v in @($baseline.evidence.Keys | Sort-Object)) {
+        $sites = $baseline.evidence[$v]
+        if ($null -eq $sites -or $sites.Count -ne 1 -or -not $sites[0].isAlias) { continue }
+        $site = $sites[0]
+        $lineText = ([IO.File]::ReadAllLines((Join-Path $srcRoot $site.file)))[$site.line - 1]
+        if ($lineText -notmatch '^\s*else if\b') { continue }
+        $openCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '{' }).Count
+        $closeCount = @($Script:BracePattern.Matches($lineText) | Where-Object { $_.Value -eq '}' }).Count
+        if ($openCount -eq 0 -or $openCount -ne $closeCount) { continue }
+        $target = [int]$v
+        $targetSite = $site
+        break
+    }
+    if ($null -eq $target) { throw 'self-test: no single-site alias branch available to remove' }
+    $rawText = Get-AuditSource $srcRoot $targetSite.file @{}
+    $newline = if ($rawText.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lines = [Collections.Generic.List[string]]::new()
+    foreach ($line in [regex]::Split($rawText, '\r?\n')) { $lines.Add($line) }
+    $removed = $lines[$targetSite.line - 1]
+    $lines.RemoveAt($targetSite.line - 1)
+    $mutated = Invoke-OpcodeReachabilityCheck -Root $srcRoot -Overrides @{ $targetSite.file = ($lines -join $newline) }
+    Write-OpcodeReachabilityReport -Result $mutated -Detailed:$Detailed
+
+    $mutatedUnreachable = @($mutated.unreachable | ForEach-Object { [int]$_.value })
+    $mutatedExit = if ($mutatedUnreachable.Count -gt 0 -or $mutated.unresolvedAliases.Count -gt 0 -or $mutated.unresolvedTokens.Count -gt 0) { 1 } else { 0 }
+    $caught = ($mutatedUnreachable.Count -eq 1 -and $mutatedUnreachable[0] -eq $target)
+    $surgical = ($mutated.declarations.Count -eq $baseline.declarations.Count) -and
+        ($mutated.tokenCount -eq ($baseline.tokenCount - 1)) -and
+        $mutated.unresolvedAliases.Count -eq 0 -and $mutated.unresolvedTokens.Count -eq 0
+    Write-Output ('OPCODE_REACHABILITY_MUTATION removed=' + $targetSite.file + ':' + $targetSite.line + ' 0x' + $target.ToString('x2') + ' "' + $removed.Trim() + '"')
+    Write-Output ('OPCODE_REACHABILITY_SELFTEST baseline_unreachable=' + $baseline.unreachable.Count + ' baseline_exit=' + $(if ($failures -gt 0) { 1 } else { 0 }) + ' mutated_unreachable=' + $mutatedUnreachable.Count + ' mutated_exit=' + $mutatedExit + ' caught=' + $caught + ' surgical=' + $surgical)
+    if (-not $caught -or -not $surgical) { $failures++ }
+
+    $policyName = 'EtgMultiplayerTransportPolicy.cs'
+    $policyText = Get-AuditSource $srcRoot $policyName @{}
+    $driftedText = $policyText -replace 'innerType == 0x79\)', 'innerType == 0x7A)'
+    if ($driftedText -eq $policyText) { throw 'self-test: no live classification row available to drift' }
+    $policyMutated = Invoke-TransportPolicyCheck -Root $srcRoot -Reachability $baseline -Overrides @{ $policyName = $driftedText }
+    $driftCaught = @($policyMutated.reasons | Where-Object { $_ -like 'policy-live-drift*' }).Count -gt 0
+    Write-Output ('OPCODE_REACHABILITY_POLICY_MUTATION baseline_reasons=' + $policy.reasons.Count + ' mutated_reasons=' + $policyMutated.reasons.Count + ' caught=' + $driftCaught)
+    if (-not $driftCaught) { $failures++ }
+
+    foreach ($mutation in @(
+        @{ label = 'transaction-unreliable'; from = 'Row(0x7C, ChannelId.Event, DeliveryKind.ReliableNoNagle'; to = 'Row(0x7C, ChannelId.Event, DeliveryKind.UnreliableNoDelay'; reason = 'policy-delivery 0x7c*' },
+        @{ label = 'visual-bare-unreliable'; from = 'Row(0xB5, ChannelId.Event, DeliveryKind.UnreliableNoDelay'; to = 'Row(0xB5, ChannelId.Event, DeliveryKind.Unreliable'; reason = 'policy-delivery 0xb5*' },
+        @{ label = 'visual-wrong-symbol'; from = '// EnemyExplosionWire.Message:'; to = '// StatueEyeWire.Message:'; reason = 'policy-delivery 0xb5*' },
+        @{ label = 'control-buffered-reliable'; from = 'Row(0xC1, ChannelId.Control, DeliveryKind.ReliableNoNagle'; to = 'Row(0xC1, ChannelId.Control, DeliveryKind.Reliable'; reason = 'policy-delivery 0xc1*' },
+        @{ label = 'unknown-channel'; from = 'Row(0xC1, ChannelId.Control'; to = 'Row(0xC1, ChannelId.Unknown'; reason = 'policy-row-shape*' },
+        @{ label = 'unknown-delivery'; from = 'Row(0xC1, ChannelId.Control, DeliveryKind.ReliableNoNagle'; to = 'Row(0xC1, ChannelId.Control, DeliveryKind.Unknown'; reason = 'policy-row-shape*' },
+        @{ label = 'wrong-argument-count'; from = 'TransportPolicySource.Audited, "MsgProjectileReflectionTransport")'; to = 'TransportPolicySource.Audited)'; reason = 'policy-row-shape*' }
+    )) {
+        $changed = $policyText.Replace($mutation.from, $mutation.to)
+        if ($changed -eq $policyText) { throw ('self-test: missing mutation target ' + $mutation.label) }
+        $check = Invoke-TransportPolicyCheck -Root $srcRoot -Reachability $baseline -Overrides @{ $policyName = $changed }
+        $caughtDelivery = @($check.reasons | Where-Object { $_ -like $mutation.reason }).Count -gt 0
+        Write-Output ('OPCODE_REACHABILITY_POLICY_SELFTEST ' + $mutation.label + ' caught=' + $caughtDelivery)
+        if (-not $caughtDelivery) { $failures++ }
+    }
+    Write-Output 'OPCODE_REACHABILITY_SELFTEST_STORAGE sourceCopies=0 filesystemMutations=0'
 }
 
 if ($failures -gt 0) { exit 1 }

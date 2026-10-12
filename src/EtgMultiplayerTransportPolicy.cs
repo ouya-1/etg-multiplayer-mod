@@ -335,7 +335,7 @@ namespace EtgMultiplayer
             Row(0xBD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCannonbalrogSmoke"),   // CannonbalrogSmokeWire.Message
             Row(0xBE, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDemonWallDeath"),   // DemonWallDeathWire.Message
             Row(0xBF, ChannelId.Event, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDelivery"),
-            Row(0xC0, ChannelId.Control, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDeliveryAck"),
+            Row(0xC0, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAuthoredAudioDeliveryAck"),
             Row(0xC1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileReflectionTransport"),
         };
 
