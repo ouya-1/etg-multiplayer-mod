@@ -226,6 +226,8 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Readiness recoveryReadiness = new Readiness();
         private readonly List<Transmission> attempts = new List<Transmission>();
         private readonly List<Transmission> sent = new List<Transmission>();
@@ -790,6 +792,7 @@ namespace EtgMultiplayer
                     "Retired callback cleanup erased replacement work.");
             });
             RunOwnerTransitionTests();
+            RunWorldChannelTests();
             Console.WriteLine("PLAYER-SHOT-PRODUCTION checks=" + checks + " failures=" + failures
                 + " native=fixture harmony=1 unity=0 protocol=" + ProtocolRevision);
             return failures == 0 ? 0 : 1;

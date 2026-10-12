@@ -21,7 +21,7 @@ if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayerShotProductio
     $names += 'EtgMultiplayerPlayerShotProduction.cs'
 }
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
-$fixtures = @('PlayerShotProductionTests.cs', 'PlayerShotOwnerTransitionTests.cs')
+$fixtures = @('PlayerShotProductionTests.cs', 'PlayerShotOwnerTransitionTests.cs', 'PlayerShotWorldChannelTests.cs')
 $inputs += @($PSCommandPath) + @(foreach ($name in $fixtures) { Join-Path $PSScriptRoot $name })
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
@@ -35,7 +35,7 @@ $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Out '
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;harmonyExecution=$false;projection='none; complete product source files'
-    boundary='Harmony patches CLR fixture methods, not Unity/game methods; fixture native objects, resources, identity, admission, clock and network DTO'
+    boundary='Harmony patches CLR fixture methods, not Unity/game methods; fixture native objects, resources, identity, admission, clock, network DTO and world projectile registries; no world producer or reflection authority execution'
     codecRevision=$null;expectedProtocol=$ExpectedProtocol
     invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path;windir=$env:WINDIR}
 }

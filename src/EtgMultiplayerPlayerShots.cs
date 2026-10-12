@@ -349,7 +349,8 @@ namespace EtgMultiplayer
                 return;
             }
             if (!PlayerShotProductionContextCurrent(context)
-                || projectile.Owner != context.player || !projectile.gameObject.activeInHierarchy) return;
+                || projectile.Owner != context.player || PlayerShotTrackedByWorld(projectile)
+                || !projectile.gameObject.activeInHierarchy) return;
             // P3-2: tiled sprites (a large share of charge/continuous non-beam projectiles)
             // used to be excluded outright, so a whole class of charged shots was invisible to
             // teammates.  The receiver draws the source sprite's frame through its own

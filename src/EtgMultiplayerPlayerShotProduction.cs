@@ -178,10 +178,16 @@ namespace EtgMultiplayer
             }
         }
 
+        private bool PlayerShotTrackedByWorld(Projectile projectile)
+        {
+            return hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile);
+        }
+
         private bool BeginPlayerShotCapture(Projectile projectile, out PlayerShotProductionContext context)
         {
             context = null;
             if (projectile == null || !sessionStarted || !LocalVitalsReady()
+                || PlayerShotTrackedByWorld(projectile)
                 || !PreparePlayerShotProduction() || localPlayerShots.ContainsKey(projectile)
                 || projectile.Owner != playerShotProductionContext.player) return false;
             context = playerShotProductionContext;
@@ -438,7 +444,8 @@ namespace EtgMultiplayer
             if (entry.local != null && !entry.ended)
             {
                 Projectile projectile = entry.local.frame.projectile;
-                if (projectile != null && projectile.Owner != entry.context.player)
+                if (projectile != null && (projectile.Owner != entry.context.player
+                    || PlayerShotTrackedByWorld(projectile)))
                 {
                     RetireLocalPlayerShotWithoutReplay(entry, now);
                     return true;

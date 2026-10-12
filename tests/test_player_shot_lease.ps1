@@ -116,6 +116,11 @@ try {
     if ($network.Count -ne 1) { throw 'NetworkProjectile source is not unique.' }
     Append-Span 'EtgMultiplayerProjectiles.cs' $network[0] 'NetworkProjectile'
     Append-Field 'EtgMultiplayerProjectiles.cs' 'ProjectileSnapshotInterval'
+    if ($hasProduction) {
+        foreach ($name in @('hostProjectileIds', 'remoteProjectileIds')) {
+            Append-Field 'EtgMultiplayerProjectiles.cs' $name
+        }
+    }
     foreach ($name in @('WrapWithScope', 'WrapWorldPacket', 'SendWorldPacket',
         'BroadcastWorldPacket', 'HandleWorldEnvelope')) { Append-Method 'EtgMultiplayerWorld.cs' $name }
     foreach ($name in @('MsgWorldEnvelope', 'MsgEnemyRequest', 'WorldEnvelopeSize',
