@@ -1,5 +1,19 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 04:52：主审 g9 native 正常轮 225/0
+
+在 g9 A1 同输入上，主审直接运行正常 native 入口：
+**225 检查 / 0 失败，compiler=0、fixture=0、runner=0**。
+75 个登记输入及原 manifest 的 35 项独立逐项匹配，225 个原 case 全部保留。
+Native 75511070、Callers 0CBFD8 未变化；#17 评论 617/620 保存完整命令和身份。
+结果 `local/issue17-native-main-20261014-g9-main-74676f26/result.json`：
+5649 B / `6CD8D7176594C7C32F597DB4F413152B011C08FC679E883D142E8FB08129A664`。
+真实 Start/Complete 为 PASS，notProduced=[]。local 八文件
+444370 -> 444370 B，ACTIVE_ISSUE17_EXCLUDED，未 Prepare/Apply 或删除重试；
+无本轮 Temp 或路径消费者。原 runner 缺逐子 PID/start/有界 EOF 账，未补写。
+本结果限 CLR/Harmony 及显式替身，不是游戏原生验收或七父完整合同通过。
+本轮同步后继续同源退休；客户端五失败、用户 231/4 与完整 Goal 仍未完成。
+
 ## 2026-10-14：Cannon 首轮未到达编译
 
 主审使用正常命令执行 E368 runner，**runner exit 1，checks/fail/mutants 未到达**。

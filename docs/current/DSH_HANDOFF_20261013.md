@@ -1,5 +1,15 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14 04:52：主审 g9 native 为 225/0
+
+g9 A1 47/5 的同一输入继续正常 native：225/0，compiler、fixture、runner 均退出 0。
+#17 评论 617/620 保存命令、75 项完整输入、真实 Start/Complete 和验收边界。
+结果 `local/issue17-native-main-20261014-g9-main-74676f26/result.json` 为
+5649 B / `6CD8D7176594C7C32F597DB4F413152B011C08FC679E883D142E8FB08129A664`。
+225 个 case 均保留；local 444370 B 政策 BLOCKED，无本轮 Temp 或删除重试。
+本轮同步后同输入继续退休；客户端五失败、七父合同与用户 231/4 仍未完成。
+这是 CLR/Harmony 和显式替身的离线边界，不是 Unity/Wwise 或完整 Goal 通过。
+
 ## 2026-10-14：主审 Cannon 首轮在编译前失败
 
 E368 runner 已按 #8 评论 612 的命令与 77 项输入正常执行，直接 runner exit=1。

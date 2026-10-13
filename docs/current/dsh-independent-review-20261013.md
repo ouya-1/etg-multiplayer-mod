@@ -1,5 +1,43 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 04:52：主审 g9 第二项 native 为 225/0
+
+在 g9 A1 已逐轮闭环后，按 #17 评论 617 登记的同输入正常运行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-main-20261014-g9-main-74676f26"
+```
+
+实跑 3.309 秒，立即捕获 G9_A2_RUNNER_EXIT=0；compiler=0、fixture=0。
+`REFLECTION_NATIVE_CHECKS=225 FAIL=0 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`。
+225 个 case 与 g5 的名称集合相同，无 FAIL。本轮该套件没有未通过项，
+但不能据此覆盖 g9 客户端五失败、完整七父合同和后续退休验收。
+
+75 项主审登记输入及 35 项 runner manifest 均与当前盘面匹配；
+其中 74 项与 g9 A1 相同，另一个为本 native runner。Native 75511070、
+Callers 0CBFD8 及夹具保持不变，#17 评论 620 保存全量结果与边界。
+输出 `local/issue17-native-main-20261014-g9-main-74676f26`：
+
+- result.json：5649 B / `6CD8D7176594C7C32F597DB4F413152B011C08FC679E883D142E8FB08129A664`。
+- test.log：11683 B / `DA06F409733C6DBD358CE66696B1ED516AE7F09D8C1E88848337B61101CABAB8`。
+- inputs.json：8610 B / `A88FB6CFD21A9CF3AF46F1B6789D2A3EB104EC9D91A676E66C7CA178CAF753BC`。
+
+真实 Run `5b356f93-137c-459e-b033-43ba76fbdccf`，producer PID29564 /
+start `2026-10-13T20:52:41.2559541Z`；Start `20:52:41.6103531Z`，
+Complete `20:52:44.3784413Z` / PASS，notProduced=[]。
+run-start.json 863 B / `D553719597018C24F5CE6667EEA55113BF99FA5EBA12731BA45F8CABEDEB48BA`；
+run-completed.json 1426 B / `93DB617A7BDCED4B2A28A237947A2DBA596F148094CD4F387D5B119220D9E197`。
+exe 380416 B / `E51054A981B0D49FEF447DCB9FAE55FDB690B0027B3772955A1BDDA2B8C7A37B`；
+生成 C# 25263 B / `2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0`。
+空 invocation.command 不补写；原命令保存在登记、本记录与结果评论。
+
+即时清理：无本轮 Temp；local 八文件 444370 -> 444370 B，无路径消费者。
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`，未 Prepare/Apply、补录、删除或重试旧 BLOCKED。
+保留输入身份、当前离线基线、生成回执、结果和日志。原 native runner 缺逐子
+PID/start/有界 EOF 账，不将其描述为 A1 的同等进程证据；实际外层 exit 已独立捕获。
+本轮限 CLR/Harmony 与显式替身，不部署或执行 Unity/Wwise 体。
+文档同步后同源继续退休；用户 231/4、客户端目标与完整 Goal 未完成。
+
 ## 2026-10-14：主审 Cannon 首轮在编译前失败
 
 按 #8 评论 612 预登记的 77 个输入和全新 Temp 根，执行原正常入口：
