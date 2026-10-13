@@ -1,5 +1,17 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-10-14 01:50 执行位置
+
+正常复跑许可仍有效。新 A1 已实际结束：47/18，compiler=0、fixture=1、
+runner=1，#17 评论 567/568 保存命令、75 项输入和全部失败。
+旧 40 项未删除，但 13 项原 PASS 退化、旧 4 项仍失败；不是 40/0。
+本轮先完成当前文档精审同步，然后按用户顺序运行 A2 native、A3 退休复核，
+不改期望凑数。A1 的 Temp 409716 -> 0 B；local 83735 B 因
+`ACTIVE_ISSUE17_EXCLUDED` 保留，不绕过清理边界。
+随后原 A 继续真实父体/尾部、逐颗授权、真实返回消费者和实测失败修复；
+K2 三 Host 仍以完整生成账、身份及实际用途门为前提。批次、发布和完整
+玩家可见机制与效果同步 Goal 均未完成。
+
 在 Orca 的 `multiplayer_mod` 项目、现有 `main` 工作树中继续：
 `G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod`。
 不搬动游戏目录，也不为换会话新建缺少父游戏依赖的工作树。

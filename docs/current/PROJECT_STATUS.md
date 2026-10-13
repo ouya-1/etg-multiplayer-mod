@@ -1,5 +1,29 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 01:50：A1 真跑失败
+
+主审新的正常 A1 已完成，结果为 **47 检查 / 18 失败**；
+compiler exit 0、fixture exit 1、独立捕获 runner exit 1。
+和最后 40/4 的日志逐名比较：40 条旧检查全部保留，13 条原 PASS 变为 FAIL，
+4 条旧 FAIL 仍 FAIL；另加 7 条检查，其中 1 条失败。目标 40/0 未达到。
+
+- 结果：`local/issue17-client-main-20261014-g5-32b8c6af/result.json`，
+  60041 B / `0B26D8A9AFCEB42BFB2DEB38FA3DFD46CB1B3299E5F5E9576E17A8B4BD147356`。
+- 输入：75/75 与 #17 评论 567 的完整登记及运行后 SHA/字节一致；
+  真实 `run-start.json` / `run-completed.json` 配对，完成状态 FAIL。
+- 主要实测现象：授权后 `calls=1` 却父体效果 `reflections=0`，
+  报告进入 Indeterminate；Range 返回 1 而不是 2；重复请求被归类为 stale；
+  重入未实际发生，另有故意异常影响后续 pooled-spawn 检查。
+- 原 4 条及全部 18 条失败原因：#17 评论 568、
+  `docs/current/dsh-independent-review-20261013.md` 本轮章节。
+- 即时清理：本轮 Temp 409716 -> 0 B，两子进程退出且 EOF 完整；
+  local 六文件 83735 -> 83735 B，`ACTIVE_ISSUE17_EXCLUDED`，
+  未执行 schema3 计划，保留失败、身份和真实来源证据。
+
+完成本轮文档同步后再依次 A2/A3。没有把本次结果记为通过，没有提交产品
+或测试 WIP，没有部署或新实机验收；原 A/K2、其他未合并候选及完整 Goal
+继续开放。下方三次启动失败为历史，不再是最新运行，但记录不改写。
+
 ## 2026-10-14 开闸后的实跑状态
 
 用户已批准正常复跑，覆盖下方旧冻结口径。以下是实际失败，不是通过，

@@ -1,5 +1,93 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 01:50：主审 A1 正常 47/18
+
+关联 #17 评论 567（开跑登记）、568（完整结果）及 #4 评论 569（本轮文档
+收尾）；基线提交 `fb3408e907b947dc32172e008c76a1fbef6e5a3b`。
+主审实际执行，不带 `ExpectFailure`，没有改期望或删除反例：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_client_authority.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g5-32b8c6af"
+```
+
+实测 `REFLECTION_CLIENT_AUTHORITY_CHECKS=47 FAIL=18`，compiler exit 0，
+fixture exit 1，主审独立捕获 `A1_RUNNER_EXIT=1`。
+`FAIL_EXECUTION_OR_VALIDATION` 是正常入口拒绝产品失败后的结果状态，
+这轮已有完整 fixture summary，不是前三次无 summary 的启动崩溃。
+`result.invocation.command` 仍为空；准确命令由此次直接执行和 #567/568
+独立保存，不向结果补写来源。
+
+输入原路径、字节及完整 SHA256 的 75 项清单在 #567 和本轮 `identity.json`。
+主审逐项比较：登记 75/75、实际 75/75、运行后 75/75 全部相同。
+关键当前输入：
+
+| 路径 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `tests/test_projectile_reflection_client_authority.ps1` | 35757 | `89B53730E283AE2648643076E73357CF31B098695A95D4980A4731D806130170` |
+| `src/EtgMultiplayerProjectileReflectionNative.cs` | 122311 | `5870ADA8465755A025E3121AAFBD37F4DDE17B8E55532702F64FCF265FB8566B` |
+| `src/EtgMultiplayerProjectileReflectionCallers.cs` | 55433 | `3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E` |
+| `tests/ProjectileReflectionNativeTests.cs` | 49245 | `2D217DC35BE55828EE7252B526A4774707D9B79F94CBF12859F230BF042E2883` |
+| `tests/ProjectileReflectionCallerTests.cs` | 28317 | `9DAD9BF5AD96CF1605DA951C0959B7E070D42C3AA133C6B7EE1BE953DDF27DBB` |
+| `tests/ProjectileReflectionClientAuthorityTests.cs` | 162713 | `6E41551F1617331FD77F26C23B86475D694DB750BBE4A4EBBC7979D9E9AF1A26` |
+
+本轮目录 `local/issue17-client-main-20261014-g5-32b8c6af`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `result.json` | 60041 | `0B26D8A9AFCEB42BFB2DEB38FA3DFD46CB1B3299E5F5E9576E17A8B4BD147356` |
+| `identity.json` | 16959 | `DA71C4DD33F15244A856C6953689CA94D3C981E0488551485DB9175D5EDFCFEE` |
+| `run-start.json` | 822 | `BEBC3D5D7C63EFD06F37132EC2E4084FA6A9DBF1710B2AD769FAEB19AC5FD9CE` |
+| `run-completed.json` | 1364 | `8FFCA20F1DE6358292D80F7592464B718DFAB7D288E9D44E115585F184C1EA41` |
+| `test.log` | 4549 | `DF0969A59DA5CD9368CDE175EB6794C4F84842FE4B3F9FBE2D419AA339F4C95B` |
+| `compile.log` | 0 | `E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855` |
+
+真实生成 runId 为 `904b78ef-471c-4dd3-b6c9-e2897b82c77c`，
+完成回执 outcome=FAIL、notProduced 为空。没有给前三次失败补录。
+
+全部 18 个未通过项，原因保持实测含义：
+
+1. `client-parent-entry-earns-one-authorized-native-execution`：`reflections=0 calls=1 reached=0 applied=0 indeterminate=1`，授权父入口未完成。
+2. `client-reflects-the-authorized-release-not-a-stale-replica`：`reflections=0 calls=1 indeterminate=1`，未完成授权释放态反射。
+3. `one-lease-is-owned-by-one-end-only`：Host 为 Indeterminate、CanSimulate=false，未按报告取回模拟权。
+4. `a-lost-applied-report-is-resent-until-the-host-confirms`：重发仍 `confirmed=False`，未收到最终确认。
+5. `the-authorized-reflection-reads-the-whole-released-state`：`reflections=0`，未验证完整释放态。
+6. `the-host-adopts-the-whole-reflected-post-state`：授权反射未从释放态开始。
+7. `a-report-bound-to-another-lease-is-never-adopted`：夹具读不到 state block。
+8. `a-result-that-is-not-the-reported-one-is-never-confirmed`：夹具读不到 state block。
+9. `two-reflections-keep-their-own-adopted-results`：第一次 `adopted=0`。
+10. `both-ends-end-on-the-same-post-state-after-two-reflections`：第一次 `reflections=0 calls=1`。
+11. `a-deferred-contact-does-not-hurt-and-does-not-consume-the-next-one`：授权效果 `reflections=0 calls=1`。
+12. `an-accepted-contact-survives-the-round-trip`：旧失败仍在，动画状态变化后 `reflections=0 calls=1`。
+13. `a-reentrant-contact-inside-the-replay-stays-native`：旧失败仍在，重入未发生，窗口未覆盖。
+14. `a-replay-that-fails-closes-the-guard-window`：旧失败仍在，故意失败重放未到达尾部。
+15. `a-body-driven-nested-contact-keeps-its-own-account`：新增失败，内层只观察到 `calls=1`，没有独立完成。
+16. `a-second-request-while-awaiting-application-is-a-duplicate`：旧失败仍在，leaseVersion=2 / expectedVersion=1，`stale+1 duplicate+0`。
+17. `a-real-spawn-of-a-pooled-object-restores-its-native-path`：`The fixture tail failed on purpose.`。
+18. `the-range-entry-keeps-its-stack-and-returns-its-real-count`：真实返回为 1，检查要求其已反射的两颗对应 2。
+
+和 `local/issue17-client-main-9425f3f56ada4ddcb6522c8e496f90d5/test.log`
+逐名比较，40 条旧检查全部仍在；上列 12/13/14/16 是旧四个失败，
+另有 13 条原 PASS 退化。新增 7 项为 6 PASS / 1 FAIL；不能通过删除新增
+检查凑回 40，也不能把 47/18 当作达到原 40/0。
+
+即时清理：Temp
+`C:\Users\17559\AppData\Local\Temp\etg-reflection-21b26287119c47feb2d616c0db86e095`
+为 409716 -> 0 B，主审独立核对路径不存在。csc PID24632，
+start `2026-10-13T17:50:31.1089634Z`，exit 0；fixture PID11236，
+start `2026-10-13T17:50:31.3260363Z`，exit 1。两者均已退出、双流有界
+EOF、日志读回相同；当前 PID 查询 ABSENT，未发现引用本轮路径的活跃进程。
+sourceFenceIntact/processesExited/finalizedClean=true 仅为基础设施收束证据。
+
+本轮 local 六文件 83735 -> 83735 B，清理记为
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`。result/identity 保留失败与输入身份，
+前后回执保留真实来源，test.log 保留全部失败原文，空 compile.log 保留编译
+结果。未执行 Prepare/Apply，也未用其他方式删除或重试旧 BLOCKED。
+
+完成这一轮四文档精审同步后，下一步按用户顺序 A2 native、A3 退休复核；
+原 A 暂保持输入稳定以便比较，之后继续修复真实失败和七父完整同步合同。
+没有提交未接受的产品或测试，没有新增 DSH、部署、Unity/Wwise 原生执行，
+完整 Goal 未完成。
+
 ## 2026-10-14：开闸后三轮启动失败
 
 用户已明确批准正常复跑，全线解冻；下方历史“不批准复跑”“静态 only”
