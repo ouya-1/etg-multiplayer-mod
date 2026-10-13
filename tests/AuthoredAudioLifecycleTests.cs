@@ -212,9 +212,16 @@ public static partial class AudioCaptureTests
         Test("lifecycle-revision-from-product-rejects-previous", delegate {
             EtgMultiplayer.EtgMultiplayerPlugin h, c; byte[] first;
             LifecycleStart(out h, out c, out first);
-            Require(first[7] == 127);
-            var pose = LifecycleFrame(first, 3, 2); pose[7] = 126; Feed(c, pose);
+            // The generation fence must track the product's single source of truth
+            // (the extracted WireProtocol.Revision), never a captured literal.
+            byte revision = EtgMultiplayer.AudioFixtureProtocol.Revision;
+            Require(revision > 0 && first[7] == revision);
+            var pose = LifecycleFrame(first, 3, 2); pose[7] = (byte)(revision - 1); Feed(c, pose);
             Require(c.fixtureSent.Count == 0 && Inbox(c) == 0);
+            // Positive control on the same frame shape: the current generation is
+            // admitted and acknowledged, so the refusal above is not vacuous.
+            var current = LifecycleFrame(first, 3, 2); current[7] = revision; Feed(c, current);
+            Require(c.fixtureSent.Count == 1 && Inbox(c) == 1);
         });
         Test("lifecycle-unknown-position-and-end-never-allocate-or-post", delegate {
             EtgMultiplayer.EtgMultiplayerPlugin h, c; byte[] first;

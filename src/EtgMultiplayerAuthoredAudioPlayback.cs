@@ -7,6 +7,17 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int AuthoredAudioPlaybackEmitterLimit = 128, AuthoredAudioPlaybackBudget = 32;
+        // The reliable layer acknowledges a frame on receipt and re-acknowledges duplicates, so
+        // an acknowledged frame is never retransmitted and only local ticks can retry it. A head
+        // frame is retried in place this many times, which keeps the published "a transient
+        // native failure keeps the head" contract, and then it moves into the bounded hold below.
+        private const int AuthoredAudioPlaybackRetryLimit = 16;
+        // Held frames are the receiver's recovery budget: bounded like the delivery window,
+        // order preserving per emitter lease, retried every tick, and released only when that
+        // lease ends (its terminal state) or when the hold itself has no room for them. The hold
+        // budget is served round robin across leases, so a lease that the stream keeps refilling
+        // cannot monopolise the front of the order and starve the leases behind it.
+        private const int AuthoredAudioPlaybackHoldLimit = 64, AuthoredAudioPlaybackHoldBudget = 8;
         private sealed class AuthoredAudioPlaybackEmitter
         {
             internal GameObject gameObject;
@@ -19,13 +30,28 @@ namespace EtgMultiplayer
             = new Dictionary<ulong, AuthoredAudioPlaybackEmitter>();
         private readonly List<AuthoredAudioPlaybackEmitter> authoredAudioPlaybackCleanup
             = new List<AuthoredAudioPlaybackEmitter>();
+        private readonly Dictionary<ulong, List<byte[]>> authoredAudioPlaybackHold
+            = new Dictionary<ulong, List<byte[]>>();
+        private readonly List<ulong> authoredAudioPlaybackHoldOrder = new List<ulong>();
         private object authoredAudioPlaybackLease = new object();
+        private byte[] authoredAudioPlaybackHeldPacket;
         private bool authoredAudioPlaybackBusy, authoredAudioPlaybackCleaning;
         private long authoredAudioPlaybackFailures;
+        private int authoredAudioPlaybackHeld;
+        private ulong authoredAudioPlaybackRetrySequence;
+        private int authoredAudioPlaybackRetryCount;
 
         private void ClearAuthoredAudioPlayback()
         {
             authoredAudioPlaybackLease = new object();
+            authoredAudioPlaybackRetrySequence = 0;
+            authoredAudioPlaybackRetryCount = 0;
+            // A rebound stream must not inherit anything from the old one: not a held frame of
+            // the old sequence space, and not its retry budget.
+            authoredAudioPlaybackHold.Clear();
+            authoredAudioPlaybackHoldOrder.Clear();
+            authoredAudioPlaybackHeld = 0;
+            authoredAudioPlaybackHeldPacket = null;
             foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
                 authoredAudioPlaybackCleanup.Add(emitter);
             authoredAudioPlaybackEmitters.Clear();
@@ -78,12 +104,210 @@ namespace EtgMultiplayer
                 && authoredAudioInbox.Stream == stream;
         }
 
+        // Counts consecutive local attempts on the current head frame; any head progress
+        // resets it, so only a frame that keeps failing at the head is ever held.
+        private bool AuthoredAudioPlaybackRetry(ulong sequence)
+        {
+            if (authoredAudioPlaybackRetrySequence != sequence)
+            {
+                authoredAudioPlaybackRetrySequence = sequence;
+                authoredAudioPlaybackRetryCount = 0;
+            }
+            return ++authoredAudioPlaybackRetryCount <= AuthoredAudioPlaybackRetryLimit;
+        }
+
+        private bool ConsumeAuthoredAudioPlayback(ulong stream, AuthoredAudioDeliveryWire.Frame frame, bool held)
+        {
+            if (!held) return authoredAudioInbox.Retire(stream, frame.Sequence);
+            // Once a held frame is consumed, an indeterminate native call that follows must never
+            // put it back: the marker is what keeps PostEvent from being replayed.
+            authoredAudioPlaybackHeldPacket = null;
+            return true;
+        }
+
+        // Moves a frame that exhausted its in-place attempts into the per-emitter hold, keeping
+        // its place in that emitter's order. A full hold is real backpressure, not a drop: this
+        // frame stays in the inbox, so this side never discards it, and once the inbox itself is
+        // full the receive path refuses further frames without acknowledging them, which stops
+        // the host's unacknowledged window (src/EtgMultiplayerAuthoredAudioDelivery.cs:234).
+        // Recovery of a frame that is already held is local only: receipt acknowledged it, so the
+        // host never resends it and the hold retries are the whole recovery path for that frame.
+        private bool HoldAuthoredAudioPlayback(ulong stream, AuthoredAudioDeliveryWire.Frame frame, byte[] packet)
+        {
+            if (authoredAudioPlaybackHeld >= AuthoredAudioPlaybackHoldLimit) return false;
+            if (!authoredAudioInbox.Retire(stream, frame.Sequence)) return false;
+            List<byte[]> frames;
+            if (!authoredAudioPlaybackHold.TryGetValue(frame.EmitterLease, out frames))
+            {
+                frames = new List<byte[]>();
+                authoredAudioPlaybackHold.Add(frame.EmitterLease, frames);
+                authoredAudioPlaybackHoldOrder.Add(frame.EmitterLease);
+            }
+            frames.Add(packet);
+            authoredAudioPlaybackHeld++;
+            return true;
+        }
+
+        // Puts a held frame back at the front of its emitter's order and yields this tick to the
+        // other held emitters, so one poisoned emitter cannot hold up the rest.
+        private void ReholdAuthoredAudioPlayback(ulong emitterLease, byte[] packet)
+        {
+            List<byte[]> frames;
+            if (!authoredAudioPlaybackHold.TryGetValue(emitterLease, out frames))
+            {
+                frames = new List<byte[]>();
+                authoredAudioPlaybackHold.Add(emitterLease, frames);
+            }
+            frames.Insert(0, packet);
+            authoredAudioPlaybackHeld++;
+            authoredAudioPlaybackHoldOrder.Remove(emitterLease);
+            authoredAudioPlaybackHoldOrder.Add(emitterLease);
+            if (object.ReferenceEquals(authoredAudioPlaybackHeldPacket, packet))
+                authoredAudioPlaybackHeldPacket = null;
+        }
+
+        private bool TryTakeAuthoredAudioPlayback(out byte[] packet)
+        {
+            packet = null;
+            while (authoredAudioPlaybackHoldOrder.Count > 0)
+            {
+                ulong id = authoredAudioPlaybackHoldOrder[0];
+                List<byte[]> frames;
+                if (!authoredAudioPlaybackHold.TryGetValue(id, out frames) || frames.Count == 0)
+                {
+                    authoredAudioPlaybackHold.Remove(id);
+                    authoredAudioPlaybackHoldOrder.RemoveAt(0);
+                    continue;
+                }
+                packet = frames[0];
+                frames.RemoveAt(0);
+                authoredAudioPlaybackHeld--;
+                if (frames.Count == 0)
+                {
+                    authoredAudioPlaybackHold.Remove(id);
+                    authoredAudioPlaybackHoldOrder.RemoveAt(0);
+                }
+                else
+                {
+                    // Fair rotation: the lease that was just served yields the front of the order
+                    // to the leases behind it. A lease that the stream phase refills every tick is
+                    // never empty, so without this it would own the front forever and the hold
+                    // budget would never reach the leases queued behind it.
+                    authoredAudioPlaybackHoldOrder.RemoveAt(0);
+                    authoredAudioPlaybackHoldOrder.Add(id);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        // A native failure refused this frame. While the in-place budget lasts the head stays
+        // where it is; after that the frame is held (never dropped), and a held frame simply
+        // keeps its place because the hold itself is its retry budget.
+        private bool RecoverAuthoredAudioPlayback(ulong stream, AuthoredAudioDeliveryWire.Frame frame,
+            byte[] packet, bool held)
+        {
+            if (held)
+            {
+                ReholdAuthoredAudioPlayback(frame.EmitterLease, packet);
+                return false;
+            }
+            if (AuthoredAudioPlaybackRetry(frame.Sequence)) return false;
+            if (!HoldAuthoredAudioPlayback(stream, frame, packet)) return false;
+            authoredAudioPlaybackFailures++;
+            return true;
+        }
+
+        // The playback scope this frame belonged to is gone: the same terminal rule the
+        // transport applies to a no-longer-current owner lease, so the frame is not kept.
+        private bool AbandonAuthoredAudioPlayback(bool held)
+        {
+            if (!held) return false;
+            authoredAudioPlaybackHeldPacket = null;
+            authoredAudioPlaybackFailures++;
+            return false;
+        }
+
+        // Applies one frame, either from the stream (held false) or from the hold (held true).
+        // Returns true when the frame was consumed (applied, held, or released as not
+        // applicable), false when it stays where it is; a held frame that returns false has
+        // already been put back in its place.
+        private bool ApplyAuthoredAudioPlaybackFrame(object lease, ulong stream,
+            AuthoredAudioDeliveryWire.Frame frame, byte[] packet, bool held)
+        {
+            AuthoredAudioPlaybackEmitter emitter;
+            if (!authoredAudioPlaybackEmitters.TryGetValue(frame.EmitterLease, out emitter))
+            {
+                if (frame.Kind != AuthoredAudioDeliveryWire.Event)
+                {
+                    // A lifecycle frame for an emitter this side never built is not applicable
+                    // here, and the receiver says so instead of letting it block the stream.
+                    authoredAudioDeliveryNeedsBaseline = true;
+                    return ConsumeAuthoredAudioPlayback(stream, frame, held);
+                }
+                if (authoredAudioPlaybackEmitters.Count + authoredAudioPlaybackCleanup.Count
+                    >= AuthoredAudioPlaybackEmitterLimit)
+                    return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                emitter = new AuthoredAudioPlaybackEmitter {
+                    gameObject = new GameObject("EtgmAudio_" + stream + "_" + frame.EmitterLease),
+                    ownerLease = frame.OwnerLease, ownerId = frame.OwnerId, guid = frame.Guid };
+                authoredAudioPlaybackEmitters.Add(frame.EmitterLease, emitter);
+                emitter.registrationAttempted = true;
+                try
+                {
+                    emitter.registered = AkSoundEngine.RegisterGameObj(emitter.gameObject) == AKRESULT.AK_Success;
+                    if (!emitter.registered) emitter.registrationAttempted = false;
+                }
+                catch
+                {
+                    QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                    // The tick-level catch owns exception paths so one attempt is counted once.
+                    throw;
+                }
+                if (!emitter.registered)
+                {
+                    QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                    return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                }
+            }
+            if (!AuthoredAudioPlaybackCurrent(lease, stream)) return AbandonAuthoredAudioPlayback(held);
+            if (emitter.gameObject == null || emitter.ownerLease != frame.OwnerLease
+                || emitter.ownerId != frame.OwnerId || emitter.guid != frame.Guid)
+            {
+                // The emitter this side built no longer matches the frame's wire identity. The
+                // published contract keeps that frame where it is (it is not posted), and a held
+                // frame keeps its place the same way, so nothing is dropped here either.
+                authoredAudioDeliveryNeedsBaseline = true;
+                if (held) ReholdAuthoredAudioPlayback(frame.EmitterLease, packet);
+                return false;
+            }
+            if (frame.Kind == AuthoredAudioDeliveryWire.End)
+            {
+                if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
+                QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                return true;
+            }
+            // AkGameObj's default 2D projection uses y as the Wwise z coordinate.
+            emitter.gameObject.transform.position = new Vector3(frame.X, frame.Y, frame.Z);
+            if (AkSoundEngine.SetObjectPosition(emitter.gameObject, frame.X, frame.Y, frame.Y,
+                0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success)
+                return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+            if (!AuthoredAudioPlaybackCurrent(lease, stream)) return AbandonAuthoredAudioPlayback(held);
+            // Once PostEvent is entered its outcome can be indeterminate. Never retry it blindly.
+            if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
+            if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;
+            emitter.postAttempted = true;
+            AkSoundEngine.PostEvent(frame.Name, emitter.gameObject);
+            return AuthoredAudioPlaybackCurrent(lease, stream);
+        }
+
         private void TickAuthoredAudioPlayback()
         {
             if (authoredAudioPlaybackBusy || authoredAudioPlaybackCleaning) return;
             authoredAudioPlaybackBusy = true;
             object lease = authoredAudioPlaybackLease;
             ulong stream = authoredAudioInbox.Stream;
+            ulong attempted = 0;
             try
             {
                 for (int i = 0; i < AuthoredAudioPlaybackBudget; i++)
@@ -92,69 +316,66 @@ namespace EtgMultiplayer
                     if (!AuthoredAudioPlaybackCurrent(lease, stream) || !authoredAudioInbox.TryPeek(out packet)) break;
                     AuthoredAudioDeliveryWire.Frame frame;
                     if (!AuthoredAudioDeliveryWire.TryRead(packet, ProtocolRevision, out frame)) break;
-                    AuthoredAudioPlaybackEmitter emitter;
-                    if (!authoredAudioPlaybackEmitters.TryGetValue(frame.EmitterLease, out emitter))
+                    attempted = frame.Sequence;
+                    if (authoredAudioPlaybackHold.ContainsKey(frame.EmitterLease))
                     {
-                        if (frame.Kind != AuthoredAudioDeliveryWire.Event)
-                        {
-                            authoredAudioDeliveryNeedsBaseline = true;
-                            if (!authoredAudioInbox.Retire(stream, frame.Sequence)) break;
-                            continue;
-                        }
-                        if (authoredAudioPlaybackEmitters.Count + authoredAudioPlaybackCleanup.Count
-                            >= AuthoredAudioPlaybackEmitterLimit) break;
-                        emitter = new AuthoredAudioPlaybackEmitter {
-                            gameObject = new GameObject("EtgmAudio_" + stream + "_" + frame.EmitterLease),
-                            ownerLease = frame.OwnerLease, ownerId = frame.OwnerId, guid = frame.Guid };
-                        authoredAudioPlaybackEmitters.Add(frame.EmitterLease, emitter);
-                        emitter.registrationAttempted = true;
-                        try
-                        {
-                            emitter.registered = AkSoundEngine.RegisterGameObj(emitter.gameObject) == AKRESULT.AK_Success;
-                            if (!emitter.registered) emitter.registrationAttempted = false;
-                        }
-                        catch
-                        {
-                            QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
-                            throw;
-                        }
-                        if (!emitter.registered)
-                        {
-                            QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
-                            break;
-                        }
-                    }
-                    if (!AuthoredAudioPlaybackCurrent(lease, stream)) break;
-                    if (emitter.gameObject == null || emitter.ownerLease != frame.OwnerLease
-                        || emitter.ownerId != frame.OwnerId || emitter.guid != frame.Guid)
-                    { authoredAudioDeliveryNeedsBaseline = true; break; }
-                    if (frame.Kind == AuthoredAudioDeliveryWire.End)
-                    {
-                        if (!authoredAudioInbox.Retire(stream, frame.Sequence)) break;
-                        QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                        // This emitter's held frames come first: every later frame of that lease,
+                        // including the end of its lease, waits behind them, so its own order is
+                        // never inverted and a held event is never deleted by its own end.
+                        if (!HoldAuthoredAudioPlayback(stream, frame, packet)) break;
                         continue;
                     }
-                    // AkGameObj's default 2D projection uses y as the Wwise z coordinate.
-                    emitter.gameObject.transform.position = new Vector3(frame.X, frame.Y, frame.Z);
-                    if (AkSoundEngine.SetObjectPosition(emitter.gameObject, frame.X, frame.Y, frame.Y,
-                        0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success) break;
-                    if (!AuthoredAudioPlaybackCurrent(lease, stream)) break;
-                    // Once PostEvent is entered its outcome can be indeterminate. Never retry it blindly.
-                    if (!authoredAudioInbox.Retire(stream, frame.Sequence)) break;
-                    if (frame.Kind == AuthoredAudioDeliveryWire.Position) continue;
-                    emitter.postAttempted = true;
-                    AkSoundEngine.PostEvent(frame.Name, emitter.gameObject);
-                    if (!AuthoredAudioPlaybackCurrent(lease, stream)) break;
+                    if (!ApplyAuthoredAudioPlaybackFrame(lease, stream, frame, packet, false)) break;
+                }
+                attempted = 0;
+                for (int i = 0; i < AuthoredAudioPlaybackHoldBudget; i++)
+                {
+                    byte[] packet;
+                    if (!TryTakeAuthoredAudioPlayback(out packet)) break;
+                    authoredAudioPlaybackHeldPacket = packet;
+                    AuthoredAudioDeliveryWire.Frame frame;
+                    if (!AuthoredAudioDeliveryWire.TryRead(packet, ProtocolRevision, out frame))
+                    {
+                        authoredAudioPlaybackHeldPacket = null;
+                        authoredAudioPlaybackFailures++;
+                        continue;
+                    }
+                    if (!AuthoredAudioPlaybackCurrent(lease, stream))
+                    {
+                        AbandonAuthoredAudioPlayback(true);
+                        break;
+                    }
+                    ApplyAuthoredAudioPlaybackFrame(lease, stream, frame, packet, true);
                 }
             }
             catch
             {
                 authoredAudioPlaybackFailures++;
+                // Exception paths: a held frame that has not entered PostEvent goes back to its
+                // place; one that has is indeterminate and is never replayed. The stream head
+                // follows the same in-place-then-hold rule as the returned failures.
+                if (authoredAudioPlaybackHeldPacket != null)
+                {
+                    AuthoredAudioDeliveryWire.Frame pending;
+                    if (AuthoredAudioDeliveryWire.TryRead(authoredAudioPlaybackHeldPacket, ProtocolRevision, out pending))
+                        ReholdAuthoredAudioPlayback(pending.EmitterLease, authoredAudioPlaybackHeldPacket);
+                    authoredAudioPlaybackHeldPacket = null;
+                }
+                else if (attempted != 0)
+                {
+                    byte[] stuck; AuthoredAudioDeliveryWire.Frame head;
+                    if (authoredAudioInbox.TryPeek(out stuck)
+                        && AuthoredAudioDeliveryWire.TryRead(stuck, ProtocolRevision, out head)
+                        && head.Sequence == attempted
+                        && !AuthoredAudioPlaybackRetry(attempted))
+                        HoldAuthoredAudioPlayback(stream, head, stuck);
+                }
                 authoredAudioDeliveryNeedsBaseline = true;
                 EnsureAuthoredAudioDeliveryScope();
             }
             finally
             {
+                authoredAudioPlaybackHeldPacket = null;
                 authoredAudioPlaybackBusy = false;
                 DrainAuthoredAudioPlaybackCleanup();
             }

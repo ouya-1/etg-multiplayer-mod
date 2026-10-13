@@ -76,6 +76,31 @@ C6 旧两回执 `B09F7AEC…`/`F3EF3F2D…` **保留不改写**。台账只在 `
 Unity 世界、NPC/drop/native 执行边界仍为替身，进程/文件检查不是内核穷举或 TOCTOU 证明，主机恢复仍是楼层边界续局。
 实现与 9 条精确提交路径见 [issue7 恢复专项](issue7-dsh-recovery-review-20261013.md)（§14 实现、§15 验收）。
 B 的诊断日志工作与 A 的反射工作**均未获接受**；**I 是 #7 恢复任务**；其余 E/F/G/H 在实施。
+#13（H，音频）**本次离线窄增量已获主审独立通过，待本次同步；历史返工如下**：AuthoredAudio 播放恢复合同（有界原地重试 → 按 lease
+有界待办 → 待办满以"接收不回 ACK"形成真背压 → 同 lease 的 End/Position 按到达顺序排队 → 进入 `PostEvent` 后绝不重放）之外，
+主审在提交前发现 hold 调度只从队首 lease 取、而持续补货的队首永不空 → 排在后面的健康 lease 被饿死。已先红后修：纯内存探针
+（反射调**真实** `TryTakeAuthoredAudioPlayback`，形状"首 lease 63 + 第二 lease 1"，每拍补到 64 再取 8）修复前
+`servedFirst=512 servedSecond=0`，真实 tick/inbox 控制同样失败 → `SUMMARY checks=355 failures=2`（其余 353 条全过，
+`local/issue13-audio-20261013/review-fair-red-final.json`，22,240 B，`A6CD89493601E9DB9E285BD43149422ADFEEBA6AAE2532EBB0F24FB37047EA07`）；
+最小修复 = `TryTakeAuthoredAudioPlayback` 服务后把该 lease 轮转到队尾（`src/EtgMultiplayerAuthoredAudioPlayback.cs`
+`F7CF65B2C87071A086AAA6AC81161D395B3F46D7BA54494C0D78E5DAEE3C41A0`，20,605 B，上一版 19,860 B `726A10B8…`）；
+绿控 `checks=355 failures=0`（`review-fair-final2.json`，21,753 B，`EB96B5C488FD55D63C062577D620B44C3F7FCA0E0187DEBE207038E9CB4FDC3D`，
+`sourceBound=true`、`stable=true`）。七路变异（`mutation-fair-7b441af3476546a2a12683bf66e0ec42.json`，43,400 B，
+`4CD15DBEDF03B02A4514DB51574169C4E1587B5709F620E7F86AF56B5D3F5133`，`baselinePins 9/9`、`unmet=0`）：green 0、
+red-baseline 16、m1 2、m2 1、m3 8、m4 3、新增 `m5-hold-no-rotation` 2（恰好杀掉两条公平性新控）。
+**主审已独立复跑本返工（#13 comment365，不是 worker 自报）**：`tests/test_authored_audio_mutation.ps1 -Label main-h-fair-v2`
+外层真实 exit 0，当前 `355/0`、固定基线 `5acebfb8624139c151de01612154e43ca62c906c` 为 `355/16`、m1/m2/m3/m4/m5 = `2/1/8/3/2`
+（m5 恰好命中两条公平性控制；真实 tick 控验证第二 lease 自身 `GameObject` 的 `PostEvent` 一拍内恰一次，纯探针峰值 64，
+不再把失败位置调用当成功、也不偷增队列上限）；每项 compile/terminal/fence/cleanup/infra/expected/summary 全满足，
+27 批输入稳定，4 个关键文件 SHA+mtime 前后相同；独立回执 `local/issue13-audio-20261013/mutation-a63f4e74ce5e4676a2ce672273e5dd29.json`，
+43,404 B，`6AD5981D818A540F163AB5640CAFE13B580E4F0B86F2E0A8C4772D2711B97A2C`，七个 review PID 均终态，父 Temp 5,366,700→0。
+**本次收录仅"主审独立离线窄增量通过"，未同步、未原生**；**不是全 #13 完成、也不是全 Goal 完成**：证据层仅普通 CLR + Wwise 替身，
+无 Unity 原生方法体、无真实听感/四端/Steam/性能终验，故障驱动拒绝模式尚未由主审独立全跑；
+WorldRoute 两文件（`tests/AuthoredAudioWorldRouteTests.cs`、`tests/test_authored_audio_world_route.ps1`）只有旧 worker 69/0
+证据，本次明确**留未提交**待后续独立验证，不回退改动、不称已验。台账只在 `groups` 内 `id=owned-presentation` 的
+**独立子对象** `authoredAudioPlaybackRecovery` 更新（`state` 改为 `fairness-rework-offline-narrow-increment-accepted-not-synced-native-open`，
+`evidence`/`independentEvidence` 换成本轮两回执；组的 `status`/`implemented`/分母与总量不动、不新增完成计数）。专属证据
+[issue13 音频专项](issue13-dsh-audio-review-20261013.md) §22。
 其他工人的未验收改动一律**不算已接受**。
 协调规则：主审只分配审查，DSH 负责实现；**并发核验按 Orca 任务句柄 + 实际 task-specific 工作**，
 **不得**用本机 pwsh 进程计数代替（一个 agent 可能对应多个 pwsh 进程，也可能一个 shell 都没有），

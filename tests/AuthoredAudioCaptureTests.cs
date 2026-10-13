@@ -611,6 +611,7 @@ public static partial class AudioCaptureTests
 #if AUTHORED_AUDIO_PLAYBACK
         RunPlaybackCases();
         RunLifecycleCases();
+        RunRecoveryCases();
 #endif
         Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
         return failures == 0 ? 0 : 1;

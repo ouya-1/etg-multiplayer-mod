@@ -3374,6 +3374,20 @@
           "Authorized isolated two-end native acceptance requires protection before Unity native Analytics first write. Current gate blocks both authorized and unauthorized live launches; COMPILE_ONLY is not native isolation or gameplay proof."
         ]
       },
+      "authoredAudioPlaybackRecovery": {
+        "state": "fairness-rework-offline-narrow-increment-accepted-not-synced-native-open",
+        "itemsClosed": 0,
+        "nativeExecution": false,
+        "evidence": "local/issue13-audio-20261013/mutation-bc77a2819b3a480e9c382505a9a0f127.json",
+        "independentEvidence": "local/issue13-audio-20261013/mutation-a63f4e74ce5e4676a2ce672273e5dd29.json",
+        "remaining": [
+          "Fairness rework (this candidate is not a verified-complete contract): the coordinator found before commit that the hold budget was served only from the front lease, so a lease the stream refills every tick could starve every lease queued behind it. It is fixed by round-robin rotation of the served lease and covered by two new controls (pure in-memory probe over the real TryTake, plus a real tick/inbox control), with m5-hold-no-rotation killing exactly those two. The coordinator has now independently re-run this rework (#13 comment365, label main-h-fair-v2, real outer exit 0): 355/0 current, 355/16 against the pinned baseline 5acebfb8624139c151de01612154e43ca62c906c, m1/m2/m3/m4/m5 = 2/1/8/3/2 with m5 hitting exactly the two fairness controls, every variant satisfying compile/terminal/fence/cleanup/infra/expected/summary, 27 batch inputs stable and the four key files unchanged in SHA and mtime; only this narrow offline increment is accepted, not synced and not native. The two fixture defects the coordinator found (a failed placement attempt counted as progress; the probe refill exceeding the 64-frame bound) were corrected in the fixture only, with the product source frozen at F7CF65B2C87071A086AAA6AC81161D395B3F46D7BA54494C0D78E5DAEE3C41A0. History retained: the old 353/0 run, the fairness red run (355/2) and the earlier receipts.",
+          "Real Wwise/Unity playback, stop, lease reclamation and listening acceptance are unverified: the evidence is in-process CLR with a Wwise stand-in, no native method body, no deployment and no four-end Steam timing.",
+          "The fault-driven rejection mode (badfence/badcleanup/timeout/compile/drift) was exercised by the implementer only; the coordinator has not independently run it.",
+          "The world-route protocol-drift fix (tests/AuthoredAudioWorldRouteTests.cs, tests/test_authored_audio_world_route.ps1) has only the old worker 69/0 evidence and stays uncommitted for later independent verification.",
+          "protocol=132 is an uncommitted concurrent workspace input, not origin; parent fixture bytes are not the sum of every sub-round byte count."
+        ]
+      },
       "recoveryAndOwnershipV47": {
         "state": "bounded-cross-cutting-controls-not-mechanism-closeout",
         "itemsClosed": 0,

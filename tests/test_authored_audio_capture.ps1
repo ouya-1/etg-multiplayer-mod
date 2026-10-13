@@ -69,6 +69,8 @@ if ($Playback) {
     $sources += Join-Path $inputs.FullName 'AuthoredAudioPlaybackTests.cs'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioLifecycleTests.cs') -Destination $inputs.FullName
     $sources += Join-Path $inputs.FullName 'AuthoredAudioLifecycleTests.cs'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioRecoveryTests.cs') -Destination $inputs.FullName
+    $sources += Join-Path $inputs.FullName 'AuthoredAudioRecoveryTests.cs'
 }
 $harmony = Join-Path (Split-Path -Parent $project) 'BepInEx/core/0Harmony.dll'
 Copy-Item -LiteralPath $harmony -Destination $out
