@@ -1,5 +1,34 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：主审 g10 native 225/0
+
+A1已在20e0ef67闭环，按#17评论640登记75输入执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-main-20261014-g10-main-b9ff1e04"
+```
+
+直接runner=0，3.1506607秒，compiler=0/fixture=0，225checks/failures=[]。
+全部225条case日志与g9正常轮逐项一致；75登记输入及35 manifest项匹配。
+Native1606E1EB/Callers0CBFD8与g10 A1相同，74个共享输入未变。
+#17评论642保存八文件完整路径/身份，输出
+`local/issue17-native-main-20261014-g10-main-b9ff1e04`：
+
+- result.json：5652 B / `799267BAF54B9ED27822982C70D18C492E4D0504C07754A75075A57E0938C3AF`。
+- test.log：11683 B / `DA06F409733C6DBD358CE66696B1ED516AE7F09D8C1E88848337B61101CABAB8`。
+- inputs.json：8610 B / `21D6744B4DDD7C5FA533F4E4BAF110E5CB36788A4AF7BCC4E17B8E855475C607`。
+- run-start.json：863 B / `95AC990B9CD0A7C2C48873154A587DF47B781F099877624033F15AE8820020BB`。
+- run-completed.json：1429 B / `F3977413FF029232703377FDDD9CB9DF5340D9DC1980C68C607CCD77DC3AE719`。
+
+真实Run1a2d10d1-ebc9-470d-b5f6-bc69788a561f，producer3536/
+start2026-10-13T21:38:27.1563301Z，Start21:38:27.5123001Z，
+Complete21:38:30.2422974Z/PASS，notProduced=[]；回执与两实际产物绑定已核。
+invocation.command仍空白，不补录；native逐子PID/start/有界EOF账不足仍如实披露。
+本轮未建Temp；local八文件444888->444888B，ACTIVE_ISSUE17_EXCLUDED，
+无路径消费者/重解析，未Prepare/Apply、补录、删除或旧BLOCKED重试。
+同步后同源继续退休，不改用户231/4；客户端47/3及七父完整合同仍失败，
+仅CLR/Harmony显式替身边界，无游戏/Unity/Wwise/网络执行或部署。
+
 ## 2026-10-14：主审 g10 客户端 47/3
 
 g9三轮及第二Cannon已在7fedc211闭环，按#17评论633登记的75输入执行：

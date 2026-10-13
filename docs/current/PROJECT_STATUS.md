@@ -1,5 +1,17 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g10 native 同源回归 225/0
+
+主审在g10 A1闭环后，同源正常运行native：**225/0，compiler/fixture/runner均0**。
+全部225条日志与g9正常轮一致，未删case；75登记输入和35 manifest项逐项匹配。
+Native1606E1EB / Callers0CBFD8未变，#17评论640/642保存完整命令与身份。
+结果 `local/issue17-native-main-20261014-g10-main-b9ff1e04/result.json`：
+5652 B / `799267BAF54B9ED27822982C70D18C492E4D0504C07754A75075A57E0938C3AF`。
+真实Start/Complete为PASS；原native逐子PID/start/有界EOF账缺口仍披露，不补写。
+无本轮Temp；local八文件444888->444888B，ACTIVE_ISSUE17_EXCLUDED，
+无路径消费者、Prepare/Apply、补录或删除重试。本轮同步后继续同源退休。
+客户端47/3、用户231/4、七父完整合同和完整Goal仍未验收；第三Cannon仍在运行。
+
 ## 2026-10-14：g10 客户端实际 47/3
 
 原 A 的 Native1606E1EB / Callers0CBFD8 候选由主审正常实跑，
