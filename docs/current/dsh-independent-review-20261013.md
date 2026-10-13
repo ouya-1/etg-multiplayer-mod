@@ -1,5 +1,59 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g11 native225/13 与第五 Cannon UNKNOWN 保守拒绝
+
+按#17评论684登记75输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-main-20261014-g11-main-65c2ac85"
+```
+
+直接runner1，3.1648434秒，compiler0/fixture1，225/13。
+全部225名字/顺序保留；13条均为“未将对象引用设置到对象的实例。”，
+涉及Passive结果、递归体、其他postfix/finalizer及返回/epoch/floor/binding/
+session/role/branch/incarnation后scope检查，全文及八文件身份见#17评论687。
+不能因怀疑夹具参数而把失败改记PASS，g10的225/0不适用于新输入。
+result7168B / `22FD7B378391145A2D9DCF1E0620C0E2DACD55BCE189C4FCE0F2880F82394AEF`，
+test.log12295B / `5D845E400CFC496203DD5E9FDCE8192ACD28D732C918AE016B90007D2312DC6E`。
+runId=8deff4f4-5441-4e3e-a0a1-6511a89de8ea，producer22880/start23:38:13.7778239Z，
+Start23:38:14.1304784Z、Complete23:38:16.8288244Z/FAIL/notProduced空；
+Start及outputs身份、75登记输入和35项manifest均独立核同。
+command空字段不回填，native逐子PID/start/有界EOF缺口仍披露。
+无Temp副本；local8文件448554B至448554B，ACTIVE_ISSUE17_EXCLUDED，
+独立CIM消费者0、重解析/子目录0，不Prepare/Apply/补录/删除重试。
+当前输入与g11第一项相同，闭环后继续退休第三项。
+
+按#8评论678登记77输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_cannonbalrog_smoke.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-09628df987e548d8896ff09735202338"
+```
+
+直接runner1，263.4579718秒；baseline611/0、254变异全部exit1/checks611/failures>0，
+capture-generation611/1，六项源集成门和API编译0；完整记录见#8评论685。
+唯一最终失败为`liveness unknown for child client-dispose pid 10036: live start time unavailable`。
+旧child#175原start2026-10-13T23:31:34.1419835Z、EXITED/exit1/EOF完整，
+不能证明查询时同PID的现时身份；UNKNOWN应拒绝，后查PID消失不回填CLEAR。
+result29165B / `F1B2DBE634E6464FD59E441A64BA9569449F3D3B72531B10F5D979659186ECCD`，
+status=FAIL，failures=0仅是baseline值。真实runId=4af100794d894c87a9164f9752725b1a。
+511子全部登记、EXITED/drainComplete/streamsEnded，无error/timeout，
+257退出0、254退出1；1077当前生成物逐项SHA/bytes/genId核同，
+38条superseded链唯一、旧SHA匹配。77登记输入未变。
+新增8项api-ref在真实预清理与最终55项工具链中初末/当前SHA一致、无missing，
+证实API前置身份门已接入；此次拒绝不是API漂移或功能变异漏捕。
+
+根内四回执依次为5707423、5708590、5709069、5710656B，
+SHA依次为`9661DCBCC7E5172C9364F3A5D8077F6964A56853B10F237552CBCE29926C256B`、
+`0BAD2D7B6E22CF53ADD474F239EE5F12B7A1B26B1A66F66E6CE333C05DBC0A8A`、
+`35D293BC7746BC0DB55ED81E73E08F688C805AA0365D7EB7E4B8FAE15466C855`、
+`4644F5A0C406884B76BD9C99621CF4E62B9C27E0D5FBFD45F155B3780E15EFBD`。
+首预回执前1077文件56811989B，加四回执与result后1082文件79676892B；
+两次Fence均UNKNOWN/cleanupGate=false/BLOCKED/removed0，只有证据写入，没有续删。
+首预回执传入status=PASS不是接受结果，其liveness和gate本来即拒绝。
+主审CIM无非主审路径消费者，无重解析/子目录；旧根全部保留，不补证续删或重试。
+原K2保持门和F8D2/7606/84DE三输入，无需因此放宽或改代码。
+闭环后继续Demon、Mine新根完整回归；无原生体、部署、新DSH或完整Goal验收。
+
 ## 2026-10-14：g11 第一项主审实际47/4
 
 按#17评论677登记的75输入执行：
