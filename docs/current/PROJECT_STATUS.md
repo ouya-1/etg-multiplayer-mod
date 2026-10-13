@@ -1,5 +1,22 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g10 客户端实际 47/3
+
+原 A 的 Native1606E1EB / Callers0CBFD8 候选由主审正常实跑，
+**47 检查 / 3 失败，compiler=0、fixture=1、直接 runner=1**。
+全部47个case名字和顺序保留；相对g9仅动画状态变化、重入记录两项转绿。
+原40/4的四项现均PASS，但不能丢掉新增回归写成整体验收通过。
+仍失败：取消原体后反射计数为1、双弹原体重入只完成一次、Range真实返回1而非2。
+#17 评论633/635保存完整命令、75输入、三个完整原因及六文件身份。
+结果 `local/issue17-client-main-20261014-g10-main-f8b07225/result.json`：
+57546 B / `9A61CADF26D81D1EB3F9B7A68DBF7EC0B38BD26B4BEFA42D0234211E0250E032`。
+75登记输入、identity记录和当前文件全部匹配；真实Start/Complete为FAIL，
+两子进程PID/start/退出/有界EOF/日志身份均已核实，closingErrors=[]。
+Temp 409237 -> 0 B；local六文件79765 -> 79765 B，
+ACTIVE_ISSUE17_EXCLUDED，无Prepare/Apply、补录、删除或旧BLOCKED重试。
+本轮精审同步后同源继续native、退休；用户231/4不改，七父完整合同、
+三Host、其余候选与完整Goal仍未完成。未执行Unity/Wwise原生体或部署。
+
 ## 2026-10-14：g9 退休与第二轮 Cannon 的真实结论
 
 主审在 g9 A2 闭环后同源运行退休入口，实际 **231/3，compiler=0、

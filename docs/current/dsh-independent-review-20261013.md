@@ -1,5 +1,51 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：主审 g10 客户端 47/3
+
+g9三轮及第二Cannon已在7fedc211闭环，按#17评论633登记的75输入执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_client_authority.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g10-main-f8b07225"
+```
+
+直接runner=1，3.923236秒；compiler=0、fixture=1，47checks/3failures。
+对g9逐行比对，全部47case名字、顺序保留；仅以下两项FAIL->PASS：
+`an-accepted-contact-survives-the-round-trip`、
+`a-reentrant-contact-inside-the-replay-stays-native`。
+原40/4四项已全PASS，但新增三个失败不能丢掉，整轮仍未通过：
+
+```text
+FAIL a-cancelled-body-never-records-completion: The cancelled body or its tail still ran. calls=0 reflections=1
+FAIL a-body-driven-nested-contact-keeps-its-own-account: The inner body never ran to completion, so no independent completion happened. calls=1
+FAIL the-range-entry-keeps-its-stack-and-returns-its-real-count: The range entry returned 1 instead of the two it actually reflected.
+```
+
+Native127634B/1606E1EBABEE166DCBE0B9ECD6C4E3602E7D245D45D9BB82C39ACCB6FB0BFFEC，
+Callers55795B/0CBFD8E451E53873B1466B03F0FBE13C0F56B85DFA660163968D048BDD5231E1。
+75登记输入=75 identity项=当前文件字节/SHA；sourceFenceIntact、
+identityVerified、processesExited、finalizedClean均true，closingErrors=[]。
+#17评论635保存六文件完整路径和身份；输出
+`local/issue17-client-main-20261014-g10-main-f8b07225`：
+
+- result.json：57546 B / `9A61CADF26D81D1EB3F9B7A68DBF7EC0B38BD26B4BEFA42D0234211E0250E032`。
+- test.log：3046 B / `AB0F428514BED9E35E7243032436B6F59FA8073536F6871D706B873969D9D5C9`。
+- identity.json：16959 B / `5DC1E70D3173AFD68A710AB856838843CCB34B39391B842E19E26A229BD19CAC`。
+- run-start.json：827 B / `E4E6A1EA1BB5AF270B499F6DBC38DE85741B8D1CF55F1884A4FE9723DE5791B7`。
+- run-completed.json：1387 B / `EA2CFCE791E2994317CDE7AA5BC9D8AFDAC63BD4508A4F0B74C1637599B3DC55`。
+
+真实Run13b5d89d-e8aa-4c47-85a4-911dd42e98e5，producer3248/
+start2026-10-13T21:26:33.9891348Z，Start21:26:34.3610272Z，
+Complete21:26:37.7965247Z/FAIL，notProduced=[]；两回执及日志绑定核对通过。
+compiler20904/start21:26:36.4757584Z/0，
+fixture33484/start21:26:36.6851212Z/1，
+registered/quiescent/eofBounded/stdoutComplete/stderrComplete/logVerified均true。
+invocation.command仍空白，不补写；以上命令来自主审本次真实调用。
+Temp `C:\Users\17559\AppData\Local\Temp\etg-reflection-7b750f68116a420483a9284044a31bca`
+409237->0B且独立确认不存在；local六文件79765->79765B，
+ACTIVE_ISSUE17_EXCLUDED，无路径消费者、重解析、Prepare/Apply、补录或删除重试。
+本轮同步后同源继续native、退休；未执行Unity/Wwise/网络或部署，
+不更改用户231/4及反例期望，七父完整合同与完整Goal均未验收。
+
 ## 2026-10-14：主审 g9 退休实际 231/3
 
 g9 A2 已闭环后，按 #17 评论625登记的同一75输入执行：
