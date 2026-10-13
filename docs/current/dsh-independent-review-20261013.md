@@ -1,5 +1,110 @@
 # 四个 DSH 的主审独立记录
 
+## 第五代后续：判活 13/0 与未合并 runner 预审
+
+本节记录文档提交 `fd987c0451442eaf9405241394e3061d710fa59f` 之后的新证据，
+优先于下方候选快照，不改写恢复事故、历史失败或原生验收边界。
+只继续原 A/K2，12/14 已归档关闭、余额明确耗尽 `0/12`；主协调无产品实现。
+本次四文档小闭环登记在 [#4 评论 531](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/4#issuecomment-531)。
+
+### K2：当前判活函数的独立受控验证
+
+Demon/Mine 精确恢复及逆原 Edit 核验已经完成；下表是恢复之后原 K2 新修
+PID 判活与 Cannon 失败标签的候选，不再要求它等于恢复 POST 身份。
+
+| 输入 | 字节 / SHA256 |
+| --- | --- |
+| `tests/test_cannonbalrog_smoke.ps1` | `81539 / 5FBAAF0C80E3A9D313FD3A050D45402906F2A23A5FFA83B5F574670510CE3CA5` |
+| `tests/test_demon_wall_death.ps1` | `84771 / 33653CA4103A64D568DE05469D9C42F4E7525673E32BC91A6678091000676766` |
+| `tests/test_mine_flayer_trails.ps1` | `82007 / C003575C0E5ADA97225095721A638D7ACA3134EAECFBB4CB5C6B7D0213538CAE` |
+
+先审查当前 `Get-K2LiveConclusion([string]$Root)` 的完整函数，再从冻结字节
+解析 AST。三份函数逐字一致、ParseError 为 0；仅定义这一函数，以进程查询/
+CIM/控制者链替身提供观测，不执行整个 runner、历史脚本或实际进程管理。
+函数 UTF-8 SHA256 为 `49B475B8A29D81F53808A961F71F7D065DB3FE2C796CEB730CD22E43F7EDDA70`。
+登记见 [#8 评论 529](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-529)，
+结果见 [#8 评论 530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-530)。
+
+控制使用 PID `32312`、登记时间 `2026-10-13T09:33:16.3411336Z` 与复用时间
+`2026-10-13T09:34:36.4709450Z`；下表为期望且实际一致的 orphan/unknown/reused：
+
+| 控制 | 结果 |
+| --- | --- |
+| 明确不存在 / 同一实例 / 确认 EXITED+EOF 后复用 | `0/0/0` / `1/0/0` / `0/0/1` |
+| 复用缺退出确认 / 复用缺 EOF / 缺登记启动时间 | 各 `0/1/0` |
+| 当前启动时间不可读 / 进程查询拒绝 | 各 `0/1/0` |
+| 复用且新实例镜像位于 root | `1/0/1` |
+| 复用且命令行引用 root / 消费者镜像不可读 / CIM 拒绝 | 各 `0/1/1` |
+| 记录 PID 已不存在但仍有命令行消费者 | `0/1/0` |
+
+同时断言同实例的 `recorded-child-alive`、复用的
+`recorded-child-instance-ended-pid-reused` 及两端完整时间。结果 **13/0**，
+退出码 0、`K2_LIVENESS_INDEPENDENT_13_0`，三 runner 前后完整 SHA 稳定。
+不将这个受控模型写成实际操作系统 PID 重用实测或整个 runner 安全验收。
+
+Cannon 原夹具新增重复 Clear 后旧 continuation 不得采样控制，要求标签已改为
+`capture generation token never null across clears`；旧单次控制仍保留。
+尚未重跑变异：最后正常套件仍是基线 `610/0`、前 207 个变异捕获、
+第 208 个存活、后 46 个未运行，不追认当前候选已经杀死变异。
+
+正常三 Host 仍受清理门阻挡：当前 `Invoke-K2Cleanup` 把任意失败整根保留为
+`minimal-repro-on-failure`，不满足 2026-10-12 的按实际用途保留要求。
+原 K2 须静态补生成来源、必要冻结输入/当前失败最小证据、已无用途生成物处置
+及 `reused` 最终回执，见 [#8 评论 528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-528)。
+不按扩展名或失败状态推断删除许可；无实际 Temp/删除许可，不重试旧 BLOCKED。
+
+### A：已修空引用，但负控还未接完整
+
+已复核 Native `120540 B / 824859561C66413493505BC3AB91E205EA29C0A6172D2360B5424D759397C226`
+构造逐调用 client 载体，并在 Host 完成入口对空 entry 分流；Callers 仍为
+`55433 B / 3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E`。
+这解决下方 A391 的两处确定空引用，不代表七父合同已经成立。
+
+`535A280E...` 夹具在 `RunParentTail` 先调用 ReflectBullet，再重入/抛尾部异常，
+却要求 `!failed.bodyCompleted`，属于错误期望；它与“本体内部失败”不是同一层。
+原 A 后续已更正该期望，但只增加未接入用例的干涉 helper 还不是完整负控：
+prefix 抛错发生在本体之前，`Priority.Last` 相同本身也不能证明谁先执行。
+原 `ProjectileReflectionNativeTests.cs` 的 ReflectBullet 本体在增加调用计数后
+调用 `p.reflected(p)`，已要求 A 用该真实 callback 驱动本体异常与嵌套；
+只在往返结束后断言 completed 为 true 仍不能区分旧全局槽实现。
+
+仍需逐调用/两 pending 隔离、其他 prefix 拒绝、逐 pending 寿命、七父同步
+副作用、Gun 外层真实返回消费者和多弹/乱序/单拒/duplicate/重入控制。
+只允许原两反射源及原夹具继续静态修改，runner/其他源码冻结；最新正常实跑
+仍 `40/4`，没有新 Emit/csc/套件，诊断为零不是通过。
+
+### 其他候选：新 runner 预审拒绝点
+
+- Goop `tests/test_goop_source_cause.ps1` 为
+  `54910 B / 75285BD30A0D52D7B1CE6FCA3DADCBB357661074760550DC3906496FE110C94E`，
+  `tests/test_issue9_goop_suite_replay.ps1` 为
+  `23375 B / 3FF04728C6084DF1E123F15B54DE2B15C956B70EFEA728BB209D604B246D6F6C`。
+  前者 `Invoke-BoundedChild` 在 Start 后缺总 finally，异步读取/等待异常可在
+  返回账目之前失去已启动子进程；`New-OwnedScratch` 创建后、返回所有权前的
+  异常可能留下未登记根。清理前无内部重解析点完整证明，子进程门未要求管道
+  排空，框架/隐式引用未完整绑定。这些共享 helper 也影响回归 runner。
+  详见 [#9 评论 526](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/9#issuecomment-526)。
+- F7 `tests/test_enemy_explosion_lifecycle.ps1` 为
+  `18539 B / 78A81C0D628AA2678195C619C0BA541D414D6058B8F0BFF47D443B0867861A0C`，
+  `tests/EnemyExplosionLifecycleTests.cs` 为
+  `26003 B / 92306277121AABCBB0FB0348B6D2F3DE9A8B134A762B7D6D39E1BB649E6CC118`。
+  `Start-Process -Wait` 无界且无启动即登记/流收尾；进程或镜像查询失败被忽略，
+  无命令行/后代/未知消费者证明。检查存在后 New-Item -Force 不是独占所有权，
+  finally 目录存在即递归删除不能证明归属；local 结果根缺同等边界/所有权门。
+  csc.rsp/框架输入未绑定，变异接受任意 FAILED 标签而不是各自精确标签。
+  详见 [#11 评论 527](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/11#issuecomment-527)。
+
+两者本轮都没有运行，不把工作者旧自证改写为新失败或新通过；不复活已完成
+工作者，不缩小剩余候选或完整 Goal。F7 旧防御性产品改动已退役的边界不变。
+
+### 本次输出与同步
+
+13 个控制只用内存、无文件及额外测试子进程，`0 -> 0 B / NOT_CREATED`；
+其余均为静态审查，没有实际清理。必要当前输入身份及控制矩阵保留在本节和
+对应 Issue，所有旧 BLOCKED 保持原状。仅四文档按 #4 评论 531 提交；
+产品、runner、夹具和其他工作者 WIP 均不夹带。未部署、未执行游戏/原生体，
+原 Task、整批候选、下一版预发布与完整玩家可见同步 Goal 均未完成。
+
 ## 第五代主审：精确恢复通过，A 与 Host 验收仍开放
 
 主审 `term_88874a93-4d52-46ca-b759-350c95d394ce` 已正常接管原
