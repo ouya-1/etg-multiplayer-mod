@@ -6,9 +6,11 @@
 执行时 HEAD 为 `9996cf38ea43126a86615b865b744dd070271f87`；
 更早的 S2 轮执行于 `1231847e342e6a5b8f6a0eaab6e518cdbf4f1d18`。
 两者均为文档基线，工作区产品及测试候选尚未随这些提交合并。
+下文两次 Cannon 轮执行于 `16333b0b69fe307e8254481e13cbd48d0d8027da`。
 当前调度和未完成项以 [项目状态](PROJECT_STATUS.md) 及实时 Gitea 为准。
 
-四个原 Task 均未因这些结果结算。仅 K2 按用户单次授权在原终端换了 DSH 会话；
+G 随后本人结算并完成证据归档关闭，A/H4/K2 仍未结算。
+仅 K2 按用户单次授权在原终端换了 DSH 会话；
 A/G/H4 未轮换。没有新增工作者、部署插件、启动游戏或执行 Unity/Wwise 原生方法体。
 连续明确余额耗尽的确证仍为 0，产品和测试实现继续由原 DSH 负责。
 
@@ -169,11 +171,121 @@ A/G/H4 未轮换。没有新增工作者、部署插件、启动游戏或执行 
 不能证明尚未分类的投影在清表后仍被保护。两项均已退回原 A，
 要求真实产品生命周期绑定与类型对齐；本次只读核验无输出目录、无清理动作。
 
+## K2：Cannon 两次失败
+
+均由主审使用指定 PowerShell 7 执行 `tests/test_cannonbalrog_smoke.ps1` 正常入口，
+不执行 Unity/Wwise 原生方法体。原始失败回执未覆盖。
+
+### 第一次：编译前计数不符
+
+- runner `A48EA0DF26F2FA34CAA154E6C6E9E320CC33FB2D6F48B408F30444E0CFD95474`，
+  79331 B。真实整体 `exit 1`，0 个子进程、0 个用例。
+- 错误：`Non-provider Stopwatch site count changed: src\EtgMultiplayerMod.cs (0 != 1)`，
+  来自 runner 第 503 行；原表 `@(26,0,1)` 不符当前 `26ms/0sec/0 residual`，
+  不是产品用例失败。
+- 输出根 `C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-91c1e0a254364d7dbbac78d7f48d4638`。
+  `k2-harness.json` 14372 B，
+  SHA256 `521A2064496EFA75BE11C7271537F7D6F82637D3763F2F76361AA216031BDBF3`。
+  `inputs=0` 但已有 11 项冻结 mutation 源，不能将空输入列表当完整围栏验证。
+- 22 份本轮源副本 1112388 B，加回执后实际 23 文件/1126760 B。
+  独立清理命令在 CreateProcess 即被 `rejected: blocked by policy` 拒绝，
+  命令正文及其中删除前检查没有执行，0 删除，记 `BLOCKED`。
+  全部残留是失败轮输出，未获最小化；不换方式、交工作者或新脚本重试。
+- Gitea #8 评论 438 保存范围、结果及清理拒绝。
+
+### 第二次：基线通过，接线检查失败
+
+- runner `37627B9AF8BA8BD0BA15174DCD1C44BFF11A846F4DC6AB9D2ACB094103374067`，
+  79331 B。基线真实 `610 checks/0 failures`，真实 API 元数据编译 `exit 0`。
+  随后 `Smoke bounded replaceable state policy absent`，整体仍为 `exit 1`；
+  254 个变异未开始。
+- 原第 675 行按四参数 `Row(...)` 匹配，但
+  `src/EtgMultiplayerTransportPolicy.cs:335` 的真实策略为
+  `Row(0xBD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCannonbalrogSmoke")`。
+  这是测试接线漂移，不是产品策略消失。
+- 输出根 `C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-04f6a44b8e2541659d7ae607a9426334`。
+  `k2-harness.json` 86095 B，
+  SHA256 `080BC684734D33D53BDC13B6F1F740872F95A80CB5E8748111C134D5534BF0FC`。
+  27 inputs、26 冻结 mutation 源、47 toolchain，运行末 `drift=[]`、`problems=[]`、`CLEAR`。
+- baseline-csc PID 23244、baseline PID 25656、real-engine-api-csc PID 21604
+  均 `EXITED/exit0`、双 EOF/drain、无超时，主审 OS 回查均不存在。
+  八个游戏 API 程序集仅作为元数据引用，独立前后哈希无漂移。
+  编译警告和本地化日志编码失真均保留，不称零 diagnostics。
+- runner 失败路径保留 61 文件/2391907 B，写回执后实际 62 文件/2478002 B。
+  主审另行只读核绝对 Temp 直子路径、无重解析点/子目录、子进程终态与 CIM 无消费者；
+  拟删 53 份已审再生副本/二进制 2232441 B，保留九份结果、身份和失败定位输入 245561 B。
+  但删除命令在 CreateProcess 即被 `rejected: blocked by policy` 拒绝，
+  正文未执行，0 删除；回查仍为 62 文件/2478002 B，故本根也记 `BLOCKED`。
+  不能把自动 `minimal-repro` 文案当人工最小化，不换路重试。
+- Gitea #8 评论 440 保存结果、具体下一步及残留；原 K2 仅继续三 Host 接线静态修复。
+  旧两处 V04 和上述第一次 Cannon `BLOCKED` 根均未动。
+
+## K2：三个 runner 误删与恢复
+
+[#8 评论 445](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-445)
+记录本次事故。主审在 16:58 发现三个 Host runner 缺失，未从旧 HEAD 覆盖；
+随后仅通过 DSH 安装版 `readSessionEventsFromFile` 读取 v4 日志，没有导出原始会话、
+安装解压器或执行历史命令。
+
+- 当前会话 `ea2597c8-c935-46e3-8454-00366b86093d` 的三个策略接线 Edit
+  分别于 `08:52:27.724Z`、`08:52:45.316Z`、`08:52:52Z` 成功。
+  `08:54:25.528Z` 实际读回 Cannon/Demon/Mine 为 79943/83186/80422 B。
+- `seq2505 / call_d091a1c095e240f5b4bbd3ab / 2026-10-13T08:55:53.911Z`
+  定义 `function RD($rel)` 为读文本，随后对三个 runner 调用 `RD`。
+  主审仅用 `Get-Command RD -All` 核实内置 `Alias rd -> Remove-Item` 优先于同名函数；
+  三次调用实际命中删除别名，不能再声称外部删除或工作者零删除。
+  `seq2510` 随后输出 `extracted: cannon paths=0 demon paths=0 mine extra=0`，
+  `seq2514` 开始出现 Read not found。
+- 新旧会话均可完整只读解码；旧会话
+  `df251671-2a8a-4f23-8dcc-f5441dcd2b14` 含 K2 harness、冻结 helper、
+  清理函数的机械写入正文及逐次 Edit，原成功结果可按 callId 关联。
+  “本机没有 zstd 命令，所以不可恢复”不是成立的结论。
+  历史命令含写入和删除，只读分析其转换，不重新执行整段脚本。
+- Cannon 已由原 K2 从第二轮主审保留的 `test_cannonbalrog_smoke.ps1`
+  恢复。主审独立读取该 79331 B 副本，SHA256
+  `37627B9AF8BA8BD0BA15174DCD1C44BFF11A846F4DC6AB9D2ACB094103374067`，
+  在内存应用原成功 `call_08db3c72b3dc477c80127a9b` 的 Edit，
+  `old_string` 恰好命中一次；所得 79943 B、SHA256
+  `F8C4EC1DCFC80A1C9F836D01AB064EB739834FAA983117D6C9AEAB324442724E`
+  与当前文件逐字节相等。主审没有写文件，此项只证明恢复身份，不证明运行通过。
+- 17:15 附近核对时 Demon/Mine 仍缺失，原 K2 获准沿精确来源恢复原 WIP，
+  不以 43607/40962 B 的旧 HEAD 直接覆盖，不新建任务或实例。
+  没有 csc/exe/Emit/新 Temp 许可；所有 BLOCKED 文件只读，不移动、删除或换路重试。
+  读助手改用唯一函数名或直接 `IO.ReadAllText`，不再使用冲突别名 `RD`。
+- 本次与此前另一次 IEX 副作用 UNKNOWN 分开记录，不能用新根因抹除旧不确定性。
+  主协调两次 Temp 清理请求均在 CreateProcess 前被策略拒绝、正文未执行，
+  与工作者本次三个源文件误删不是同一事件；两个 Cannon 根仍分别保留
+  23 文件/1126760 B、62 文件/2478002 B。
+
+## G：结算、证据归档与关闭
+
+- 本人完成消息 `msg_584dc177d2a5`：
+  Run `run_d6efcfa69096`、Task `task_fa541c0a2f39`、Dispatch `ctx_25030082d04e`，
+  `outcome=succeeded`，`2026-10-13T08:34:24.719Z` 结算并撤销权限。
+- 工作者文档交付身份为 89227 B、
+  `1F21DA731702E8C49E241861B4398A5F853F2420393F6B0F240FC99C6CF5120E`。
+  主协调仅追加结算回执并整理末尾空行，专项文档同步至
+  `18f7cf021943f7e4321a438a8e9aef80b918d3d2`，新文档 SHA256
+  `A6EB5B9A1263D9F8961ADAD96B2EAA1F5F0A12B7DCC240925F470D0F0DA72716`。
+  该提交只有 `docs/current/issue13-dsh-companion-review-20261013.md`。
+- 精确终端 `term_539bc44c-b9d7-4acb-8d8e-fa391fcb8c69`，
+  incarnation `8bfab1ac-d809-4e68-88d8-eb209464a8a5`；
+  关闭前 `/jobs` 实时 0 个运行中、40 个已完成任务。
+- `worker-release` 回执 `69c1638f-b59d-479f-b235-8c9166ad4e46`：
+  `retained/user_takeover/processAction=none/archive=null`。
+  证据已在 Git/Gitea 归档，不声称 Orca 自动归档或 release 回执已关闭进程。
+- 核实文档 `HEAD == origin/main` 后，按用户授权仅关闭上述终端。
+  关闭回执 `08b2e3e3-2897-408f-ac32-0b19ff68c0a8`、`ptyKilled=true`；
+  随后读取为 `exited/screen-unavailable`，终端清单已不含 G。
+  A/H4/K2 的原句柄和 incarnation 均仍在，没有重启、轮换或新派任务。
+- 六项产品/测试候选原样保留；需联合核验 G/C/F/E 后才可明确路径同步。
+  原 Task 的离线增量结算不关闭整个 #13、原生四端验收或完整 Goal。
+
 ## 未完成边界
 
 H4 仍在真实三入口源适配的内存语义闭包上工作，尚无本批 route 执行结果。
-K2 三 Host 的静态锚点结果不是正常入口执行结果。
+K2 两次 Cannon 正常入口整体均失败，三 Host 静态锚点和单基线不能代替完整套件。
 A 七个父调用者的完整同步副作用与返回合同仍未完成，36 检查不能代替全部合同。
-G 的上述兼容控制已经独立通过，最后候选收尾、同步和原任务结算仍未完成。
+G 的上述兼容控制已独立通过且原任务已归档关闭，联合候选审查和产品同步仍未完成。
 全部 Issue、原生四端验收、候选归档同步和本批预发布均继续按原 Goal 推进，
 不把本文记录或文档提交当作产品已合并。
