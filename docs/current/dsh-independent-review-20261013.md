@@ -1,5 +1,51 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 02:46：原 A 额外 native 225/1 的独立核查
+
+原 A 在固定输入的三连跑结束后修改 CallerTests，额外运行 native。
+这不是主审再次执行的 A2，也不替代下一次 A1 -> A2 -> 退休复核的完整顺序。
+原会话 seq21198 / `call_00_8ya0b8hrktjtdh1p1m9o7cmd` 的命令原文及完整
+35 项输入已记录于 #17 评论 587；主审只读原日志，没有重放历史脚本。
+原结果 seq21203 为外层 `[exit code: 1]`，但命令使用管道过滤，未独立即时捕获
+runner 退出码。实际 result 的 compilerExit=0、testExit=1，invocation.command 为空，
+不补写历史回执。
+
+实际 `REFLECTION_NATIVE_CHECKS=225 FAIL=1 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`。
+唯一失败原文：
+
+```text
+FAIL caller-return-and-empty-call-preserved: Empty caller was replayed or its return changed.
+```
+
+主审比较 A2 和本轮日志，225 个 case 名称、顺序完全相同，22 项 FAIL 转 PASS。
+本轮 35 项输入路径/字节/SHA256 全部与当前盘面匹配。CallerTests 为 29336 B /
+`4AC8629376ADB26F87470D7262D685AB044B928FAB4DB259B2443015DC6F9644`，
+Native 仍为 `5870ADA8465755A025E3121AAFBD37F4DDE17B8E55532702F64FCF265FB8566B`，
+Callers 仍为 `3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E`。
+这是夹具准备/驱动的修正证据，不是七父产品行为已修复或原生验收。
+
+输出 `local/issue17-native-main-20261014-g6-3e23d093`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 5918 | `39AE22E5359764837BD9660176DBA0597F8A2005F73488A2AFB71943B1E56201` |
+| test.log | 11733 | `9A11DF55847CB3BF6DE5E82C93D59CC6B30A17949DBA5FD4233F6D4BA9DA9254` |
+| run-start.json | 858 | `5C397D34A30670781880911E2C3E874240A315C79E706BF8A8884E8F1E0E3910` |
+| run-completed.json | 1406 | `7C4D5367D94521D11022D80B4258E6C7A1BD5BC7F464FE6504FF2E114AADDD90` |
+
+真实 Run `e438b5ca-b735-4b1e-a9f7-ca95c1bb2090`，producer PID31388 /
+start `2026-10-13T18:46:47.3111151Z`，Start `18:46:47.6517004Z`，
+Complete `18:46:50.410822Z`，outcome=FAIL，notProduced=[]。
+无本轮 Temp；local 八文件 444152 -> 444152 B，政策
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`，未 Prepare/Apply、未另法删除或重试旧 BLOCKED。
+核查时未见引用输出路径的活跃进程。保留结果、日志、来源回执和必要失败输入/二进制；
+旧 runner 无逐 child PID/start/有界 EOF 账，不能声称与主审 A1 同等完整。
+
+给原 A 的结构裁定是保留原合成 scope 的 23/entries1/无 host 工作控制，
+使用明确测试专用入口走同一真实 scope 钩子并观察进出，同时继续验证真实空 Range 返回 0。
+不能把 23 写进产品或真实 Range，不能删 case、改期望或用未进入钩子的合成返回凑绿。
+实现后仍须真跑；三连跑既有失败及完整 Goal 的未完成状态不变。
+
 ## 2026-10-14 02:14：主审 A3 退休 231/26
 
 A2 文档同步 `42abae62a6b27bca1403eaa0ba4cb7a86559ee6c` 后，主审执行第三轮，

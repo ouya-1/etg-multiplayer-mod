@@ -1,5 +1,23 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 02:46：原 A 额外 native 诊断为 225/1
+
+原 A 修改 CallerTests 的准备/驱动后额外运行一次 native，实际为 **225 检查 / 1 失败**。
+主审核对本轮 35 项输入、真实生成前后回执及日志：225 个 case 名称和顺序与 A2 相同，
+22 项 FAIL 转 PASS，仍失败的是 `caller-return-and-empty-call-preserved`。
+compiler exit 0、fixture exit 1，原工具外层 exit 1；独立 runner exit 未单独即时捕获，
+不能补填。命令原文、完整输入及证据在 #17 评论 587。
+
+结果 `local/issue17-native-main-20261014-g6-3e23d093/result.json`：
+5918 B / `39AE22E5359764837BD9660176DBA0597F8A2005F73488A2AFB71943B1E56201`。
+local 八文件 444152 -> 444152 B，`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`；无本轮 Temp，
+未 Prepare/Apply、未删除或补录。该 runner 仍缺逐 child PID/start/有界 EOF 记录。
+
+本轮 CallerTests 为 29336 B / `4AC8629376ADB26F87470D7262D685AB044B928FAB4DB259B2443015DC6F9644`，
+两反射产品源未改。原合成 scope 的返回值 23 控制必须保留，同时另核真实空 Range 返回 0；
+不能修改产品返回值、删反例或改期望凑绿。此额外诊断不是新的主审三连跑，
+不覆盖 A1 47/18、A2 225/23、A3 231/26，七父完整合同和完整 Goal 仍未完成。
+
 ## 2026-10-14 02:14：A3 退休复核未通过
 
 主审第三轮实际结果为 **231 检查 / 26 失败**，compiler exit 0、
