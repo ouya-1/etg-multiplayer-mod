@@ -1,5 +1,90 @@
 # 四个 DSH 的主审独立记录
 
+## 第五代主审：精确恢复通过，A 与 Host 验收仍开放
+
+主审 `term_88874a93-4d52-46ca-b759-350c95d394ce` 已正常接管原
+`run_d6efcfa69096`，消费代次 5。本节是新证据，不将下方旧失败改写为成功。
+只接续原 A/K2；没有新工作者、轮换、主协调产品实现或原生执行。
+
+### K2：恢复来源、写盘与独立逆向核验
+
+- 真实调用链为已安装 `@deepseek-ai/dsh-tool-fs` `0.2.0-rc.2` 的
+  `parseEditArgs -> ctx.fs.editText`。`dsh-fs-local` 同版本先将整份 UTF-8
+  文本与 old/new 的 CRLF 规范化为 LF，再按原始前 4096 字符的 CRLF 与
+  LF-only 计数恢复；只有 CRLF 严格更多才恢复为 CRLF。
+  根包与嵌套包实现 SHA256 均为
+  `63FBB41D2C33E07111884B798BE507E68C2752ACAB8249C821C20ADE436E894F`。
+  这是原工具的确定语义，不是枚举换行凑 hash。
+- 原 K2 `NEW4223 / chatcmpl-tool-bff9577277fc11df` 的完整命令与
+  `NEW4228` 结果经主审只读核对：计算和比较均用完整 SHA256，
+  Demon 六个、Mine 三个历史锚点相等。此前 `pwsh385` 的前缀比较及漏掉
+  OLD2955 后 NEW489 身份仍是不足证据，不追认其当时通过。
+- 最后成功 Edit 为 Demon `NEW2415 / call_62d524b51d64459dbd78e8da`
+  与结果 `2420`，Mine `NEW2424 / call_f096f40e88544d33ac69df44`
+  与结果 `2429`；分别将策略检查固定为完整五参行及 opcode 唯一性，
+  精确增加 `475/505 B`。主审核对原 `toolCallId`、`isError=false`、
+  原绝对路径和 old/new 字面量，没有执行任何历史命令。
+
+| 文件 | PRE 字节 / SHA256 | 当前 POST 字节 / SHA256 |
+| --- | --- | --- |
+| `tests/test_demon_wall_death.ps1` | `82711 / 2B7F20496C3680254E42079B7C67303A794949799BAEBA648C9DD9C6F2DB3080` | `83186 / CE0DCDADD934EADC5A061ACB938B465B7C424B22234AA899416FE3A43EC2DAB0` |
+| `tests/test_mine_flayer_trails.ps1` | `79917 / B09030C59AFC4882A00006EA7D62C00E7A19D3282594C3DA065D92C0928B02CA` | `80422 / 43D5465012427F28146E7F4A21D1BEDBF53E5B1B5A6463FEFDD6E9D8E79D03DF` |
+
+限定写回登记在 [#8 评论 519](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-519)。
+原 K2 `pwsh391` 在当前盘、内存 PRE/POST 硬门后只写两个最终文件，
+没有中间文件或历史脚本执行。主审随后独立读盘，在内存逆唯一的原
+`new_string` 得到上表 PRE，再正向还原与磁盘逐字节相等，末次回读稳定。
+两文件均无 BOM、UTF-8/LF，目标及全部祖先到卷根无重解析点。
+Cannon 当时仍 `79943 B / F8C4EC1DCFC80A1C9F836D01AB064EB739834FAA983117D6C9AEAB324442724E`。
+独立结果见 [#8 评论 520](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-520)。
+
+只接受“历史候选精确恢复”，不接受 runner 安全或 Host 行为。Cannon 第三轮
+仍是基线 `610/0`、前 207 个变异捕获、第 208 个 `capture-generation` 存活，
+剩余 46 个未运行。原 K2 继续重复生命周期控制与 PID 复用身份判断，再经
+静态审查、冻结、Issue 登记后安排三个 Host 完整回归；没有继承旧单轮许可。
+
+### A：逐调用载体仍有确定错误
+
+本次已核对的候选身份为：
+
+| 路径 | 字节 / SHA256 |
+| --- | --- |
+| `src/EtgMultiplayerProjectileReflectionNative.cs` | `120000 / A391017D4291E52599220A21C5788122D6EECAEF5D858657F1C990E3B0DE3085` |
+| `src/EtgMultiplayerProjectileReflectionCallers.cs` | `55433 / 3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E` |
+| `tests/ProjectileReflectionNativeTests.cs` | `48861 / D01951F4E3F5350D4104638233D1B52CF8A5B251E38EE611FBA5F1FB417999D5` |
+| `tests/ProjectileReflectionClientAuthorityTests.cs` | `148497 / 045C1B321EFE1CEB262BBA72A5C5DEF79B090A53D3C82DBF3125AF66F5AA8AAB` |
+| `tests/test_projectile_reflection_client_authority.ps1` | `32898 / 0EB1923F70B704A7CC128BF9B6AC73F9416FA9FB785D01095E1107B75194B22D` |
+
+真实元数据复核仅通过 Cecil 读取程序集，未执行游戏程序集方法体：
+`PassiveReflectItem.ReflectBulletsInRange` 是 static、返回 Int32、八参；
+`SilencerInstance.DestroyBulletsInRange` 是 static、返回 void、九参；
+`Gun.HandleHeroSwordSlash` 是 instance、返回 void、三参；
+`Projectile.LastReflectedSlashId` 是 instance Int32 property。
+元数据输入 `Assembly-CSharp.dll` SHA256
+`C6C0ECA9747651BBE3EEACEAB5E9F391C89E2A7DFB22A0D20F7034A42A9845C3`，
+Cecil SHA256 `7AE470288FFF4A402899C254D0A76CEFEF55877F5C54F96E83C797CC5BB6E2F6`，
+前后均稳定，无磁盘输出。
+
+此前 `9C8C...` 候选把 Range/Silencer 误判为 instance，已经改正；此前
+global `deferred.executing` 完成归属已移除，但当前 `A391...` 在
+`BeforeProjectileReflection` 中先 `call=null`，授权分支却直接写
+`call.granted=granted`，尚未构造该载体。其 finalizer 又先进入
+`CompleteProjectileReflection` 的 Host 完成路径，client 没有 Host `entry`，
+后续 `entry.pendingCaller` 仍会空引用。两处已通过原 Dispatch 邮件
+`msg_67de8de15f8a` 反馈，不以编译诊断为零替代执行正确性。
+
+仍须完成 THIS-call 状态绑定与嵌套/拒绝/异常负控、逐 pending 寿命、
+七父完整副作用、Gun 外层真实返回消费，以及多弹/乱序/单拒/duplicate/重入夹具。
+正常实跑仍 `40 检查 / 4 失败`；本轮没有 Emit/csc/套件。
+
+### 清理与同步边界
+
+本次静态、原日志与内存逆 Edit 核验没有新临时文件，额外占用 `0 -> 0 B`。
+恢复脚本为必要开发输入，原 v4、当前基线和活跃失败最小证据继续保留；
+所有旧 `BLOCKED` 不重试、不绕过。仅 #4 评论 516 登记的四份当前文档进入
+本次同步，产品/runner/夹具 WIP 不提交或接受。原 A/K2 均未结算，
+余额明确耗尽仍 `0/12`。完整玩家可见同步 Goal、其他候选与下一版预发布仍开放。
+
 ## 再次换会话前：A/K2 最新未接受边界
 
 用户要求交接新会话，本节记录当前未完成工作，优先于下方早期 A/K2 快照；
