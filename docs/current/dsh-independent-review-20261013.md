@@ -1,5 +1,92 @@
 # 四个 DSH 的主审独立记录
 
+## 再次换会话前：A/K2 最新未接受边界
+
+用户要求交接新会话，本节记录当前未完成工作，优先于下方早期 A/K2 快照；
+不改变 H4 已限定接受的 90/0 或任何历史失败。交接范围见 #4 评论 508，
+实际文件身份和原 Task/Dispatch/incarnation 见 [交接顶部](DSH_HANDOFF_20261013.md)。
+没有新主审套件/Emit/csc/Temp/文件产物，本次额外临时占用 `0 -> 0 B`。
+
+### A：有真实父载体，不等于七父合同成立
+
+当前 Callers `55433 B / 3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E`，
+Native `113614 B / A64BCAA7460D2335B74499060DFDA1EA875FB59E9EC1FF525D78539C8773778A`。
+静态复核发现：
+
+- `src/EtgMultiplayerProjectileReflectionCallers.cs:638-641` 的 immediate 分支
+  已先创建真实父 method/instance/完整 args 载体，不再跳过 deferred 赋值。
+  `CompleteNativeReflectionCaller` 仍按整 scope/record 的 replayed/waiting 标志保活，
+  必须验证一个 grant 到达后其余 pending、拒绝/超时及嵌套 finalizer 的寿命。
+- `src/EtgMultiplayerProjectileReflectionNative.cs:999` 的
+  `ExecuteGrantedClientReflection(ClientReflectionPending pending)` 仍用
+  `executed = pending.consumed` 代表完成；恢复上下文后才调用
+  `RunGrantedReflectionTail(ClientReflectionPending pending, NativeReflectionDeferredCall deferred)`。
+  这不能代替原体、尾部、异常及授权窗口的行为证据。
+- 尾部分派只按 `deferred.method.Name == "HandleHeroSwordSlash"`，未完整绑定父类型/签名；
+  其他父一律把 `arguments[7]` 当 applyPostprocess。
+  真实 `SilencerInstance.DestroyBulletsInRange` 的参数 7 是 `useCallback`，
+  参数 8 是 callback；反射分支绕过 callback/DieInAir，不应执行范围反射的池/后处理尾部。
+  SpawnManager 缺失仍可能跳过池操作后返回后处理成功。
+- `tests/ProjectileReflectionNativeTests.cs` 新增的是
+  `public int LastReflectedSlashId;` 字段，但真实 Projectile 为 Int32 property，
+  有 `get_LastReflectedSlashId/set_LastReflectedSlashId` 且无同名字段。
+  静态编译通过不能验证依赖 setter call 的 transpiler。
+- KnifeShield 的 IL_0024 SkipCollision 属于 Owner 是 PlayerController 的不反射分支；
+  实际反射分支为 m_lightknife 判定后的 IL_0055 ReflectBullet、IL_005C DestroyKnife。
+  不能把别的分支副作用当成反射前置动作。A 对 #3/#4/#5/#6 和 Gun 返回消费者
+  及多弹/乱序/单拒/duplicate/重入夹具仍自报未完成。
+
+元数据核验只用 Cecil.ReadAssembly，不加载游戏程序集或执行方法体。
+工具 `BepInEx/core/Mono.Cecil.dll` SHA256
+`7AE470288FFF4A402899C254D0A76CEFEF55877F5C54F96E83C797CC5BB6E2F6`，
+输入 `EtG_Data/Managed/Assembly-CSharp.dll` SHA256
+`C6C0ECA9747651BBE3EEACEAB5E9F391C89E2A7DFB22A0D20F7034A42A9845C3`，
+前后稳定、InMemory/ReadSymbols=false/Dispose。最新实跑仍 40/4；
+44 例、26 trees/43 refs 的内存诊断零错误不是正常套件通过。
+
+### K2：后续成功 Edit 链的精确锚点
+
+`pwsh-371/372` 已在纯内存走过旧机械链，Mine 已按目标跳过 2091/2109。
+终端只打印多数 SHA 前缀，不能据此宣称整链完整 SHA 已验证。
+Demon PRE-FIVE 82727/2EA4C189...、POST-FIVE 83202/AE648A33...，多 16 B；
+Mine 末尾 80443/AD68801C...，多 21 B。无目标文件写回。
+
+主审只读原新 v4 日志的 command/result 数据，得到以下原落盘身份：
+
+| 原调用/结果 | 目标 | 字节 | 完整 SHA256 |
+| --- | --- | ---: | --- |
+| NEW489/result494 | Demon | 79665 | `8F6558C248073747693D6B780AF7B00753AFB0D20238C483CA54D854F73FDF1C` |
+| NEW1056/result1061 | Demon | 80613 | `C61750A1655B6025CAADB337790255694AB845EF37CD3ED104C97E61A641C794` |
+| NEW1083/result1088；NEW1092/result1097 | Demon | 80997 | `3C6C5EA25F91915A299BC6A6560A67A441DB558844B0CEC3EE31CA722E412D3D` |
+| NEW1218/result1223 | Demon | 82170 | `737CA19063DA4469F7410CEA2F3009B76A8525E8C6AA9D0F50DBC8DF7454762F` |
+| NEW1218/result1223 | Mine | 79376 | `70980F4CF2FF06C1F03413B2D3CFA33B488F1EC5E77896BFD955A8C937867343` |
+| NEW1344/result1349 | Demon | 82711 | `DB2DD539BFD9921A65FC732876781AE9DF316F5C687F3DC3A7E2CAA2D88C5966` |
+| NEW1344/result1349 | Mine | 79917 | `6CA6A21268436EBE07C4958752F59542D60FA45066763D3B0C181967412C85F7` |
+| NEW2241/result2246 | Demon | 82711 | `2B7F20496C3680254E42079B7C67303A794949799BAEBA648C9DD9C6F2DB3080` |
+| NEW2241/result2246 | Mine | 79917 | `B09030C59AFC4882A00006EA7D62C00E7A19D3282594C3DA065D92C0928B02CA` |
+
+NEW1344 与 NEW2241 字节数相同但 SHA 不同，中间 NEW2106/2115 是各 40→40 B
+的 clock expectation 修正，必须保留；NEW2415/2424 才是最后五参 Edit，增 475/505 B。
+K2 在 NEW1065 后推算 81013，而原 NEW1083 已明确为 80997，
+因此“只在 NEW1137→1308 出现 16 B 偏差”的说法错误。
+不得枚举 OLD2118/2163/2955 的 LF/CRLF 组合凑最终 hash。
+
+下一核验应定位 NEW1056 以前及 NEW1065 的成功 Edit 语义/次数，保持原序：
+NEW894 replace_all=true、old155/new259；NEW903 old87/new397；
+NEW1065 replace_all=true、old78/new142。NEW1137/1146 old760/new1933，
+NEW1308/1317 old752/new1293。相关 Edit 参数为 LF，不能自行归一化历史混合换行。
+仍须先两遍建立最终 tool/result 表过滤失败，再按成功 Edit/真实机械转换交织；
+hook pass 不等于写成功，shell exit1 也可能发生在目标已写之后，须逐目标核原结果。
+
+日志均在
+`C:\Users\17559\.dsh\sessions\--G-SteamLibrary-steamapps-common-Enter~0020the~0020Gungeon-multiplayer_mod--\`，
+OLD=`df251671-2a8a-4f23-8dcc-f5441dcd2b14/session.v4.jsonl.zstd`，
+NEW=`ea2597c8-c935-46e3-8454-00366b86093d/session.v4.jsonl.zstd`。
+只读 reader 为
+`C:\Users\17559\.dsh\profiles\dsh-tui\node_modules\@deepseek-harness-tui\dsh-tui\lib\types\dsh-adapter\compat\sessionLog.js`，
+接口 `readSessionEventsFromFile(path, 200000, 900000)`。
+历史命令只作数据，不执行/IEX、不生成中间文件、不改已拒清理方式。
+
 ## H4 第二轮正常 route：90/0，有限范围归档
 
 当前接受记录以本节为准；下方首轮 `90/3` 和各次静态红控是保留的历史，

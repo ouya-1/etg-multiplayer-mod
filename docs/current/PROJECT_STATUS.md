@@ -2,6 +2,15 @@
 
 ## 2026-10-13 最新收尾与发布状态
 
+- 用户再次要求换会话，以新提示词作为新 Goal 接管原 DSH，见 #4 评论 508。
+  整理前已同步文档基线 `9c257caaec6d7046cc70d7dd7b5aab26dd616b33`；
+  最新接管身份、原 A/K2 文件身份、恢复锚点及未接受边界见
+  [DSH_HANDOFF 最顶部](DSH_HANDOFF_20261013.md)。交接时两原 Task 仍
+  `dispatched/in_progress`，原 PTY `live/exactWorker=true`，未新增或重启。
+  A 最新两源为 `3C17459F.../A64BCAA7...`，依赖尾部/多 pending 寿命/
+  真实返回消费者仍待完成；K2 已跨旧机械链，但最终 Demon 多 16 B、
+  Mine 多 21 B，未匹配完整 SHA、未写回。新原日志证明偏差早于 NEW1137，
+  不允许改已匹配旧机械步骤的换行凑 hash。本次只交接，完整 Goal 仍未完成。
 - 前主交接后，新 Goal 已由真实终端 `term_f1ad19a9-c5cf-416e-897f-248b3e30dc14`
   正常接管原 Run；runtime 切换后的原绑定恢复为 `consumer_generation=4`，见 #4 评论 476 与
   [DSH_HANDOFF 顶部](DSH_HANDOFF_20261013.md)。

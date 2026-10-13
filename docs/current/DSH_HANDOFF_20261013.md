@@ -1,6 +1,110 @@
 # 四个 DSH 接续提示词
 
-## 2026-10-13 新 Goal 接管（当前入口）
+## 2026-10-13 再次换会话（最新入口）
+
+用户要求生成新提示词，由新会话以新 Goal 接管当前 DSH 和完整同步任务。
+本节优先于下方所有旧接管/交接快照。交付提示词后，本协调者不再继续派发；
+不代用户创建新会话、不新建工作树或 Run，也不把原 Goal 标记为完成。
+交接范围见 [#4 评论 508](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/4#issuecomment-508)。
+
+整理前已同步基线为 `9c257caaec6d7046cc70d7dd7b5aab26dd616b33`，
+只含四份当前文档；本次交接另有文档提交，以新主 `fetch origin` 后的实时状态为准。
+仍须读取 Gitea 开放 Issue、相关评论、里程碑、提交及 `origin/main` 当前文档，
+不能按本快照重新执行已完成工作。
+
+### 只接续两个原任务
+
+H4 已完成限定的源绑定 World 路由离线任务：正常 `90/0`，五路径归档提交
+`1e2a6a66a9d9a3227152656c6961b9a16d76385f`，本人结算、release 后精确关闭，
+详见下节及 #13 评论 498/500。累计 **12/14 已归档关闭**；不再向 H4、G
+或其他完成者派新任务。其余产品候选仍须按原验收范围审查，不因终端关闭而接受。
+
+| 工作者 | 原 Task | Dispatch | 原终端 | incarnation |
+| --- | --- | --- | --- | --- |
+| A | `task_8b905dc42f9d` | `ctx_26247a4990b9` | `term_0f70a2b2-104e-44d9-bc86-24cf9d631fa7` | `89da4f72-db59-4e67-b67b-6195d1e92bbf` |
+| K2 | `task_0dc440580d38` | `ctx_6f82641bf874` | `term_0691afc8-4acd-46ac-b289-855cef8fe3f8` | `317c092e-414d-4bad-a623-21fd1197917f` |
+
+交接时两者均 `dispatched/capabilityRevokedAt=null/outcome=in_progress`，
+原 PTY `live/exactWorker=true/connected=true/writable=true`。屏幕停在各自最后报告，
+没有有效 worker_done；ready、activity done、空框或消息入队都不等于完成。
+
+- 原 Run 仍为 `run_d6efcfa69096`，非 legacy；本次旧主真实终端为
+  `term_f1ad19a9-c5cf-416e-897f-248b3e30dc14`，消费代次 4，
+  runtime `1bd1172d-77ac-4132-bfbb-2280cedf8b22`。
+- 新主先加载安装版 `orca-cli`/`orchestration` 指南，再以自己的真实身份正常
+  `orca orchestration run-use --id run_d6efcfa69096 --json` 接管；
+  不冒旧主 `--from`、不新建 Run 绕权限、不使用 `--takeover-legacy`。
+- A 的结构化消息曾被重定向至其真实绑定的 `run:run_4566fdc3b35d`。
+  本轮完整审查消息 `msg_5834488cb3d7`、`msg_b3f44f641a66` 已送该路由，
+  另用原终端短提示；长终端提示曾被改写器截断，不等于完整送达。
+  优先用结构化消息与中文 Issue 保存约束，短提示后核真实工具活动，不重复启动。
+
+### A：最新候选仍未接受
+
+最新正常实跑仍为 **40 检查 / 4 失败**；44 例夹具及内存
+`GetDiagnostics=0` 不等于正常套件通过。两反射源已解冻，正常 runner/其他 src
+仍不在本次修改许可内；没有跨会话可直接复用的套件许可。
+
+| 交接时实际文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `src/EtgMultiplayerProjectileReflectionCallers.cs` | 55433 | `3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E` |
+| `src/EtgMultiplayerProjectileReflectionNative.cs` | 113614 | `A64BCAA7460D2335B74499060DFDA1EA875FB59E9EC1FF525D78539C8773778A` |
+| `tests/ProjectileReflectionClientAuthorityTests.cs` | 148497 | `045C1B321EFE1CEB262BBA72A5C5DEF79B090A53D3C82DBF3125AF66F5AA8AAB` |
+| `tests/ProjectileReflectionNativeTests.cs` | 48561 | `EA5118AAA770AAF6C234D89431DCB118B1DCA82060AFAD4FD15994FA7B045149` |
+| `tests/test_projectile_reflection_client_authority.ps1` | 32898 | `0EB1923F70B704A7CC128BF9B6AC73F9416FA9FB785D01095E1107B75194B22D` |
+
+逐颗入口现在先保存真实父 method/instance/完整 args 再返回，已修复此前
+`scope.deferred=null` 导致不发 Request 的断路，但不能据此称授权流程已通过。
+当前仍需审查多个 pending 的 scope/record 寿命、真实执行完成而非仅 `consumed`、
+依赖尾部是否仍在授权窗口、父类型/签名分派和重入隔离。新增 NativeTests 字段
+`LastReflectedSlashId` 不是游戏真实 property，不能验证 transpiler 的 setter call。
+Silencer 参数 7 是 `useCallback`，不是 `applyPostprocess`；
+KnifeShield 的 IL_0024 SkipCollision 属于玩家拥有且不反射的分支。
+这些元数据事实及原日志新锚点见 [独立记录顶部](dsh-independent-review-20261013.md)。
+
+A 本人仍承认 #3/#4/#5/#6、Gun 外层真实返回消费者、多个弹丸/乱序 grant/
+单颗拒绝/duplicate/重入的真帧夹具未完成。七父完整合同不能缩成仅异步
+ReflectBullet，也不能靠伪造返回值、整父重复执行或共享布尔门掩盖。
+新主应先把上述最新纠偏交给原 A，再审实现及所需配套夹具，不回退他人 WIP。
+
+### K2：旧机械链已推进，最终仍差字节
+
+原会话 `ea2597c8-c935-46e3-8454-00366b86093d` 的 `pwsh-371/372`
+已在纯内存走过 OLD2082/2091/2109/2118/2163/2955；Mine 已跳过仅作用
+Demon 的 2091/2109。报告的中间字节数/SHA 前缀匹配若干历史锚点，
+但未匹配最终完整 SHA，**不能称精确恢复成功**：
+
+- Demon PRE-FIVE `82727 / 2EA4C189...`、POST-FIVE `83202 / AE648A33...`，
+  分别比要求的 `82711/83186` 多 16 B。
+- Mine 末尾 `80443 / AD68801C...`，比五参 Edit 后要求的 `80422` 多 21 B。
+- 主审新读原 NEW1056/1083/1218/1344 结果，证明 Demon 的 +16 B 偏差
+  早于 NEW1137；K2 所称“1137→1308 才开始偏差”不成立。
+  **不要枚举已匹配的 OLD2118/2163/2955 换行来凑 hash**。
+  先按真实成功 Edit、replace_all/替换次数及原结果定位更早偏差，完整锚点见独立记录。
+- 最终五参 Edit 前必须精确达到 Demon `82711 B /
+  2B7F20496C3680254E42079B7C67303A794949799BAEBA648C9DD9C6F2DB3080`、
+  Mine `79917 B / B09030C59AFC4882A00006EA7D62C00E7A19D3282594C3DA065D92C0928B02CA`，
+  再应用 NEW2415/2424，分别增加 475/505 B。最终写回前需新主审查完整身份；
+  当前未获写回许可，不能执行历史脚本、改写后 Invoke/IEX 或写中间文件。
+
+磁盘 Demon 仍为 `43607 B / CE3E1188F511E2C901F76A252D24F0F7A01F5FF6B8A0E3ACFC8624BEE8B38639`，
+Mine 仍为 `40962 B / E9603DD8EE61F1E75EA3196A8FD1DE1C4A8E98F71941E74F08A8ED4A15BDE480`，
+都是旧基底，不运行或提交为恢复成果。Cannon 仍精确为
+`79943 B / F8C4EC1DCFC80A1C9F836D01AB064EB739834FAA983117D6C9AEAB324442724E`。
+恢复后仍要继续 Cannon 第 208 个 `capture-generation` 变异未捕获、
+PID 复用判断及三 Host 完整回归，不因修复恢复器而结算整个 K2。
+
+### 交接边界
+
+没有仍在运行的主审 exec 测试；A 最后报告仅内存诊断，K2 `pwsh-372` 已终止。
+本次交接额外临时输出 `0 -> 0 B`，无新清理；H4 两份必要回执合计
+`782068 B` 保留，旧 BLOCKED 一律不重试，local 只走现有 schema 3 工具。
+不新增、重启、补位、再轮换 DSH，不给完成者新任务；K2 单次轮换例外已耗用。
+实现仍交原 DSH，主协调只调度/审查/独验/记录/同步，余额耗尽确证 `0/12`；
+泛称额度、上下文不足或改写器文字不计入。全部候选审查、本批后预发布、
+完整玩家可见同步 Goal 均未完成。禁止自动部署、启动游戏或执行 Unity/Wwise 原生体。
+
+## 2026-10-13 本轮接管与 H4 归档（历史）
 
 新主已按用户附件恢复完整同步 Goal，不再处于下节前主交接后的停止状态。
 本轮已 fetch 并核对实时 Gitea、`origin/main` 当前文档及未提交工作；
