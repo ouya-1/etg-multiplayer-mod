@@ -1,5 +1,36 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：Demon 功能通过，API 清理前身份门仍缺；A gg 为47/4
+
+第二Demon按#8评论669实际运行，**564/0、256变异捕获、runner0**，
+128.6004288秒；九项源集成检查及真实API仅编译通过，515子全部退出且EOF完整。
+resource-collection保持标签`resource 14`及次数2，实际564/1，未放宽期望。
+结果 `C:\Users\17559\AppData\Local\Temp\etgm-k2-dw-29ee58438c854f86a0b93e711fce243e\result.json`：
+102149 B / `A26A13A5A5163DD06CA62F45865B2473F9498AB44AC361B9EF8914ECFD66256B`。
+#8评论670保存256变异、515子、36文件身份、命令及以下未接受边界。
+预回执前1081文件53213800B，加预回执5279593B后删除1048文件51320607B，
+余34文件7172786B；加最终回执和结果后为36文件15310898B，字节守恒。
+1048删除项及32条生成替代链独立核同，未补录/续删/重试任何旧根。
+
+主审登记669误沿用Cannon外部列表，漏实际引用的`BepInEx\core\0Harmony.dll`，
+带入未用ParticleSystemModule；第一Demon登记660同样遗漏，不回填旧记录。
+实际api-inputs.json在API编译前记录了0Harmony的SHA，当前内容一致；
+但八项实际API引用全部未进入harness工具链或源码Fence。
+01E98DF6基底Demon1596行先清理、1605-1606才复查API，
+不能证明API漂移会在删除前拒绝。真实功能PASS保留，完整收尾安全验收尚未接受。
+原K2已收到msg_51c796a71d7b，在API编译前用既有登记函数接入实际引用；
+三runner共同改动后须新根完整回归，不能沿用Cannon功能绿灯作新门的证明。
+
+原A额外gg实际 **47/4**，compiler0/fixture1，独立runner退出仍缺失，不回填。
+取消原体一项转绿，新增直接/本地入口探针两红，嵌套及Range返回仍红；
+原四项历史失败均PASS，但47例、七父、逐pending及Gun返回尚未验收。
+#17评论672保存75输入、六文件及真实Start/Complete；Temp410843B至0，
+local79966B为ACTIVE_ISSUE17_EXCLUDED保留，无Prepare/Apply或删除重试。
+主审对共享夹具依赖的质疑已撤回：native runner原本含clientFixture，
+仍12036B/EC4B682C590C39D35654F56AF64812F8AB856BCA5F14E7005EE0DC9EEFD4D3EA。
+原A继续原驱动探针及真实调用点契约，未要求无关解耦；最新静态候选待有序主审。
+完整Goal、其他候选、归档及预发布继续；无原生体、部署、新DSH或代结算。
+
 ## 2026-10-14：Demon 首轮失败及 A 两次额外运行
 
 Demon实际 **baseline564/0、前17变异门通过、第18拒绝、runner1**，11.6503452秒。

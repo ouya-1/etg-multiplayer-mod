@@ -1,5 +1,72 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：第二 Demon 功能通过与 API 前置门缺口，原 A gg 核查
+
+按#8评论669执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_demon_wall_death.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-dw-29ee58438c854f86a0b93e711fce243e"
+```
+
+直接runner0，128.6004288秒，baseline564/0、compiler0/fixture0；
+256变异均exit1/checks564/failures>0，resource-collection真实`FAIL resource 14`，
+次数2仍保留。九项源集成检查、真实API编译通过，无原生体/产品整构建/部署。
+以下文件均在上述根内，#8评论670保存完整36文件身份及256项摘要：
+
+- result.json：102149 B / `A26A13A5A5163DD06CA62F45865B2473F9498AB44AC361B9EF8914ECFD66256B`。
+- k2-harness.json：5279593 B / `61C0B53CF85FE74F957DF81711EF51FD452F40E5D968C23698EFF265454B6CCC`。
+- k2-harness-1.json：8035963 B / `4AAD4247F1A5360E2B44EC136E3CB0252BAA758EB2D4D0F9B61737C9C8CB2000`。
+- inputs.json：19456 B / `43CFFBBE2039B6D83D09F14B1D813E298619FE901D7D90D31CBD30C7DD5BDEFD`。
+
+真实runId=f41c1fb99da7401eb974ccbbd75d9cb5，515子均有PID/start/imageSHA，
+EXITED/drainComplete/streamsEnded=true；259退出0、256退出1，无timeout/error。
+baseline-csc#1 PID8732/start2026-10-13T23:02:13.1437566Z；
+baseline#2 PID336/start23:02:13.3872955Z；API-csc#3 PID29760/start23:02:13.699267Z；
+末项host-attempt-reset#515 PID12600/start23:04:15.4210558Z。
+74登记输入、24源码账目、47已登记工具链项结束时核同；
+liveness=CLEAR，live/reused/unproven/drift/problems空，CIM无非主审根消费者。
+预回执前1081文件53213800B，加5279593B预回执，删除1048文件51320607B，
+余34文件7172786B；最终回执和结果加入后36文件15310898B，等式守恒。
+1048删除项及32条superseded唯一旧SHA链核实；无重解析/子目录，不补录或续删。
+
+接受边界不能遗漏：登记669沿用了Cannon外部集合，漏Demon真实0Harmony引用，
+并带入未用ParticleSystemModule；第一Demon登记660也有该问题，不改写历史。
+`G:\SteamLibrary\steamapps\common\Enter the Gungeon\BepInEx\core\0Harmony.dll`
+当前204800B / `1A21CC03424FC82C3DD1346905D16494536B9595AE4162228D99FB7C285C1031`。
+第二轮api-inputs.json的真实生成完成23:02:13.5809533Z早于API编译开始，
+已记录该SHA，当前核同；但工具链回执没有它的前后记录。
+进一步逐项核对，八项实际API引用都不在toolchain或inputs Fence。
+`tests/test_demon_wall_death.ps1`的01E98DF6基底1596行已Invoke-K2Fence清理，
+1605-1606才API drift检查；因此本轮真实PASS不证明API漂移时删除前拒绝。
+原K2按msg_51c796a71d7b在实际编译前用既有工具链函数绑定全部实际API引用，
+保留初始SHA及既有拒绝门。该共同修正需三runner新根完整验证；
+不把Cannon旧功能绿灯或主审事后核同替代安全验收，不重试旧根。
+
+原A gg由只读v4 seq22333/call_00_lf56cunde3rcqbgi2trjwfn4定位，
+结果seq22338与落盘文件核同；完整原命令及75输入在#17评论672。
+compiler0/fixture1、47/4，Out-Null及后续命令使独立runner退出未记录，
+result.command仍空，不回填或从工具输出推断成功。取消原体一项转绿，
+另外四条完整失败为：
+
+- `FAIL client-parent-tail-writes-nothing-before-the-grant: The parent entry never reached the reflection it is supposed to arbitrate.`
+- `FAIL client-local-entry-keeps-its-whole-original-path: A local projectile stopped running its native reflection.`
+- `FAIL a-body-driven-nested-contact-keeps-its-own-account: The inner body never ran to completion, so no independent completion happened. calls=1`
+- `FAIL the-range-entry-keeps-its-stack-and-returns-its-real-count: The range entry returned 1 instead of the two it actually reflected.`
+
+`local/issue17-client-main-20261014-gg-3dba10bfe322/result.json`：
+57685B / `5E13A057B66C31075B42C49F593B82B0B5D0A95DE69B6D6C967029E6143A48C8`。
+runId=27467f93-8281-4f63-aa8c-0da91f6aecfe，producer18216/start23:00:26.8438875Z，
+真实Start23:00:27.2159257Z、Complete23:00:30.7888462Z/FAIL/notProduced空。
+compiler20464/0、fixture16696/1均注册、退出、EOF及日志核对完整；
+75身份/fence相符、sourceFenceIntact/finalizedClean=true、closingErrors空。
+Temp410843B至0已核不存在，local六文件79966B政策保留，不Prepare/Apply/续删。
+
+主审对共享CallerFixture依赖的质疑在核真实producer后撤回：
+native runner当前与g10均12036B/EC4B682C590C39D35654F56AF64812F8AB856BCA5F14E7005EE0DC9EEFD4D3EA，
+本来包含clientFixture，不要求无关解耦。原A保持原直接/本地用例修真实观测，
+继续真实调用点契约与剩余合同；新静态候选不能借gg结果当通过。
+其他WIP未回滚，主协调未实现产品，无新DSH/结算/原生体/部署，完整Goal继续。
+
 ## 2026-10-14：Demon 首轮与原 A 额外轮核查
 
 按#8评论660的74输入实际执行：
