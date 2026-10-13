@@ -1,5 +1,43 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 开闸后的实跑状态
+
+用户已批准正常复跑，覆盖下方旧冻结口径。以下是实际失败，不是通过，
+也不是完整 Goal 或本批完成。原 A/K2 尚未结算，12/14 已归档关闭，
+原 Run/第五代协调者不变；明确余额耗尽 `0/12`，主协调无产品实现。
+
+| A 轮次 | 实际检查 / 断言失败 | compiler / fixture exit | 当前结果 |
+| --- | --- | --- | --- |
+| client authority | `0 / 未执行` | `0 / -532462766` | 初始化崩溃，缺生成前/完成回执 |
+| native | `0 / 未执行` | `0 / -532462766` | 初始化崩溃，有生成前/完成回执 |
+| native retirement | `0 / 未执行` | `0 / -532462766` | 初始化崩溃，有生成前/完成回执 |
+
+三轮 `result.status=FAIL_EXECUTION_OR_VALIDATION`；`failures=[]` 不等于零失败。
+三份 `invocation.command` 为空，原 A 报告中的省略号也不是原始命令证据；
+独立 runner 退出码未完整采集，外层管道退出码不得代替 fixture 退出码。
+原始命令补证和首次违规串跑的逐轮收尾尚未全部交齐。
+
+主审核对 Client 75 项、Native/Retirement 各 35 项原输入完整身份均一致；
+Windows 1026 事件定位到 `ProjectileReflectionTailTranspiler` 内
+`InvalidOperationException`，随后包装为 Harmony 异常。当前 Range/Gun
+夹具缺产品 transpiler 所需真实尾部形状；不接受删除 hook 来恢复启动。
+原 A 继续修复后按 client -> native -> retirement 顺序复跑。
+历史 client `40/4`、native `225/0`、退休 `231/4` 没有被本次启动失败改写。
+完整结果路径/SHA 与验收缺项见[独立记录顶部](dsh-independent-review-20261013.md)
+及 [#17 评论 558](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/17#issuecomment-558)。
+
+K2 三 Host 授权同样生效，但生成/来源/实际消费者用途及删除前当前身份、
+generation/child 和最终门尚未全部接齐，依用户要求记 `BLOCKED`，未运行
+新 Host 套件。Cannon 的 `AADE13CF... / 92765 B` 仅部分进展，不是三套接受。
+
+清理实测：client 独占 Temp `404734 -> 0 B`；三个新 A local 目录
+`937599 -> 937599 B`，因现行 `ACTIVE_ISSUE17_EXCLUDED` 清理受阻。
+未执行 Prepare/Apply，未重试旧 BLOCKED，未换方式删。失败结果、输入/
+来源回执、日志及失败二进制/生成源码暂留用于当前崩溃定位。
+本次只更新四份当前文档，范围 #4 评论 557；不提交产品 WIP、不部署、
+不启动游戏、不执行 Unity/Wwise 原生方法体。后续每轮均须即时 Gitea/
+文档/精审同步并核 `HEAD=origin/main`，静态检查不得充当交数。
+
 ## 2026-10-14 第五代静态审查增量
 
 本节优先于下方旧快照，不改写失败或接受记录。上一文档闭环为

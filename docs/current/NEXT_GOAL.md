@@ -7,6 +7,38 @@
 本文件末尾的提示词可在每个新会话重复使用。它要求 agent 自行读取 Gitea，
 不把某个版本、提交、候选或本文件的历史快照当作永久接续点。
 
+## 2026-10-14 开闸后下一步
+
+用户已批准正常复跑，全线解冻；下方历史“拒绝复跑”“静态 only”不再生效。
+不以诊断零错误、读码确认或内存对照代替套件结果，也不为凑绿改期望或删反例。
+原 A/K2、原 Run 及主协调仅调度/审查/独立验证/记录/同步的分工不变。
+
+1. 完成 A 开闸后三次启动失败的真实记录。三轮均未到断言，`checks=0`，
+   fixture `exit=-532462766`；首轮缺生成前/完成回执，三轮原始命令和
+   单独 runner 退出码仍欠完整证据。已有结果不得回填，失败不得包装成通过。
+   见[独立记录顶部](dsh-independent-review-20261013.md)与 #17 评论 558。
+2. 原 A 修复 Range/Gun 忠实夹具与尾部匹配、接齐 client runner 生成前/完成
+   回执，保持 hook 和拒绝控制。接着按
+   `tests/test_projectile_reflection_client_authority.ps1`、
+   `tests/test_projectile_reflection_native.ps1`、
+   `tests/test_projectile_reflection_native.ps1 -ReviewRetirement -ExpectFailure`
+   的顺序真跑。逐轮新输出、完整命令/输入路径字节 SHA/checks-fail/退出码/
+   result 路径 SHA/逐项原因，并完成清理、Gitea、当前文档和精审同步后再下一轮。
+   client 原四失败要逐条交代；native `225/0` 不回退；退休 `231/4` 的四个
+   精确失败不能删掉或“修绿”。现盘退休 runner 期望差异也必须原样报告。
+3. K2 继续接齐三 Host 全部真实写点的生成账、来源和实际剩余消费者用途，
+   删除前核当前 SHA/字节，补齐 generation/child、输入闭包及最终清理门。
+   当前前提缺项记 `BLOCKED`，不是未获批准；齐备后依次完整独立运行
+   Cannon、Demon、Mine，逐轮同样闭环，不硬跑、不补录。
+4. 继续所有未合并候选的审查、独立验证、归档和同步；本批全部收尾后准备
+   下一次预发布。既有静态结论、离线结果或本批发布都不能完成整个机制与
+   效果同步 Goal，真实四端/Steam/原生边界不能被代替。
+
+三个新 A `local/` 目录 `937599 B` 因 `ACTIVE_ISSUE17_EXCLUDED` 未清理，
+不得改名或换工具绕过。旧 `BLOCKED` 不重试，`local/` 只走既有 schema 3。
+不部署、不启动游戏、不执行 Unity/Wwise 原生方法体；不新增、重启、轮换
+DSH 或给已结算者新任务。余额耗尽仍 `0/12`。
+
 ## 2026-10-14 当前下一步
 
 本节优先于下方 `df75da1adcb25810e534229d5b1b451ed702ad38` 之前的快照。

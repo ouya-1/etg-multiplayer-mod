@@ -1,5 +1,120 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：开闸后三轮启动失败
+
+用户已明确批准正常复跑，全线解冻；下方历史“不批准复跑”“静态 only”
+均不再是当前指令。原 A/K2 继续，原 Run、第五代协调者和 `0/12` 余额门不变。
+禁止新建/重启/轮换 DSH、改期望凑绿、删反例、包装失败；不得自动部署、
+启动游戏或执行 Unity/Wwise 原生方法体。主协调只审查、独立验证、记录和同步。
+范围登记 #17 评论 555、#8 评论 556、#4 评论 557，失败补录于
+[#17 评论 558](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/17#issuecomment-558)。
+此前已同步基线 `2d5e0f38c9226a9ce1695069ea67155403d5c1f6`。
+
+### A：实际结果与交付缺项
+
+以下路径均相对仓库根
+`G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod`。
+三轮 `compilerExit=0`、`testExit=-532462766 (0xE0434352)`、
+`status=FAIL_EXECUTION_OR_VALIDATION`、`checks=0`。断言尚未执行，
+`failures=[]` 不是 `0/0`，不能沿用历史通过数或把启动失败算成预期反例。
+
+| 轮次 / result.json | 字节 | SHA256 |
+| --- | --- | --- |
+| client：`local/issue17-client-main-ed4c3007f848/result.json` | 57051 | `F91F5B98102404977125985BBEB39FA606A7A6BFF0AAF13D0C2F37FF3DD4776C` |
+| native：`local/issue17-native-main-20261014-ee66bced/result.json` | 5692 | `80539C5417898F005C95EACBCFF203EDA2CFB7462AB4B0AF170847657C671F4D` |
+| retirement：`local/issue17-native-retire-20261014-56b56af3/result.json` | 5696 | `4ED9AE70EF95EF3A240F974C62433BC2B3C2F85392AACB405C001EA6CA4D1F6C` |
+
+- Client 错误：`Missing or ambiguous client-authority fixture summary.`。
+  输入清单 `local/issue17-client-main-ed4c3007f848/identity.json`，
+  `16959 B / C8BF957997E0D78DD5607C325CF131577F59F52A036B6806FC1B6C2605EE8F7C`；
+  主审核完 75 项原输入的路径、字节和完整 SHA256，均与核查时现盘相符。
+  本轮未接生成前/完成回执，不补录，不能称交付完整。
+- Native/retirement 错误均为
+  `Missing or ambiguous native-hook fixture summary.`。
+  两目录各自 `inputs.json` 均为
+  `8610 B / E5EF687C8503EF8B88A67021D85BEF8684E1306FDEB09C181F1946A39F25479E`；
+  各 35 项输入独立核对一致。两轮有 `run-start.json` / `run-completed.json`，
+  但结果没有 Client 轮同等完整的子进程/EOF/结束输入围栏事实。
+- 三份 `invocation.command` 都为空。原 A 提供的 pwsh601/602 摘要仍有
+  省略号，尚欠无省略原始工具命令及每个 runner 退出码证据。已要求提取原
+  记录，不回填旧结果，不把外层管道 `0` 等同实际 fixture 崩溃码。
+- 首次两个无日期 native Out 在任何输出生成前被
+  `NEW_DECLARED_OUTPUT_SCOPE_REQUIRED` 拒绝；已核目录不存在。改用日期后
+  才产生上表两个 native 结果。此前未经逐轮记录/同步就串跑属于流程缺失，
+  此记录不伪称当时已符合要求。后续须逐轮闭环后再下一轮。
+
+这轮输入的主要候选身份：
+
+| 路径 | 字节 / SHA256 |
+| --- | --- |
+| `src/EtgMultiplayerProjectileReflectionNative.cs` | `122311 / 5870ADA8465755A025E3121AAFBD37F4DDE17B8E55532702F64FCF265FB8566B` |
+| `src/EtgMultiplayerProjectileReflectionCallers.cs` | `55433 / 3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E` |
+| `tests/ProjectileReflectionClientAuthorityTests.cs` | `162713 / 6E41551F1617331FD77F26C23B86475D694DB750BBE4A4EBBC7979D9E9AF1A26` |
+| `tests/test_projectile_reflection_client_authority.ps1` | `32898 / 0EB1923F70B704A7CC128BF9B6AC73F9416FA9FB785D01095E1107B75194B22D` |
+| `tests/test_projectile_reflection_native.ps1` | `12036 / EC4B682C590C39D35654F56AF64812F8AB856BCA5F14E7005EE0DC9EEFD4D3EA` |
+
+### 运行时崩溃定位和修复边界
+
+主审只读取对应测试进程的 Windows Application/.NET Runtime 1026 事件，
+时间为本地 `00:55:29.0980388`、`00:56:52.7063619`、`00:56:55.5580314`。
+首个异常是 `System.InvalidOperationException`，位置：
+`ProjectileReflectionTailTranspiler(IEnumerable<CodeInstruction>, MethodBase, ILGenerator)`；
+经 `TargetInvocationException` / `HarmonyException` 包装，调用链经过
+`ApplyTranspilers`、`PatchProjectileReflectionTailCallSite`、
+`InstallProjectileHooks` 后到各 suite 入口。没有足够证据把根因写成“非法 IL”。
+
+当前 `tests/ProjectileReflectionCallerTests.cs:94` 的 Range 夹具只有反射与计数，
+没有 postprocess、PoolManager/Remove/CustomPostProcessProjectile 尾；
+`tests/ProjectileReflectionCallerTests.cs:150` 的 Gun 只有委托调用，
+没有真实 ReflectBullet 和属性 setter。产品 transpiler 要求这些锚点，
+必须保持 hook 和反例，修忠实夹具/真实匹配后重跑，不能通过取消 hook 过启动。
+
+`5870ADA8...` 另有已反馈的产品问题：四个 1:1 父入口仍在
+`ClientReflectionEntryAbortable` 路径抛 Abort，KnifeShield 的真实
+`DestroyKnife` 尾未执行，新增空尾 `return true` 不能算实际成功。
+独立双 pending 嵌套、七父、逐颗授权、真实返回消费者仍开放。
+正常复跑授权不以全部静态问题先完成为条件，但每次结果必须如实报告。
+
+历史 client 四个失败仍需逐条验证，未被此次启动失败“修复”：
+
+1. `an-accepted-contact-survives-the-round-trip`：接受后动画变化导致授权入口丢失。
+2. `a-reentrant-contact-inside-the-replay-stays-native`：实际重入未发生。
+3. `a-replay-that-fails-closes-the-guard-window`：失败重放后的 guard 窗观察未满足。
+4. `a-second-request-while-awaiting-application-is-a-duplicate`：AwaitingApplication 重复请求未被正确拒绝。
+
+原生离线 `225/0` 和退休 `231/4` 也未被本轮改写。现盘退休 runner 与用户指定
+四失败的期望差异须照实交数，不改期望凑绿，不删除或“修绿”原四反例。
+
+### 每轮清理与残留用途
+
+Client 独占 Temp
+`C:\Users\17559\AppData\Local\Temp\etg-reflection-fa7f4d6527b345fbb6957181f58f82ac`
+已核实 `404734 -> 0 B`，目录不存在；注册编译器 PID 13840 和 fixture PID 31208
+均退出，EOF/stdout/stderr/log 核验完成。该事实只覆盖本轮 Client。
+
+| local 目录 | 清理前 / 后 | 结果及用途 |
+| --- | --- | --- |
+| `local/issue17-client-main-ed4c3007f848` | `74089 / 74089 B` | 4 文件，失败结果/输入身份/编译与崩溃日志 |
+| `local/issue17-native-main-20261014-ee66bced` | `431748 / 431748 B` | 8 文件，输入/生成前完成回执/失败 exe、生成 cs 与结果 |
+| `local/issue17-native-retire-20261014-56b56af3` | `431762 / 431762 B` | 8 文件，对应退休轮的独立身份和崩溃证据 |
+
+合计 `937599 -> 937599 B`。现行 `tools/prune_local_admission.ps1:89` 对
+`local/issue17-` 返回 `ACTIVE_ISSUE17_EXCLUDED`，因此 local 清理 `BLOCKED`。
+未执行 Prepare/Apply，未改名、搬移或换删除方式，旧 BLOCKED 未重试，
+也不把新文件说成已被旧计划逐文件拒绝。失败 exe/生成源码暂用于当前启动
+崩溃定位，轻量输入与来源回执保留。后续清理仍只能调用既有 schema 3，
+逐文件实际用途审查、精确计划 SHA、一次尝试和中断 Inspect 规则不变。
+
+### K2：授权有效，执行前提尚未齐备
+
+原 K2 已收到开闸指令；重复读取未 ack 的旧 FIFO 页不撤销用户授权。
+Cannon 当前报告 `92765 B / AADE13CF902D385AE5F0C0AE323B010141A9A75530B2071BC497E37F9F4EF787`，
+接入 generation/child 及部分输入闭包；Demon/Mine 同步、删除门
+genId/completedBy 一致性、最终 cleanup/intent/未知终态拒绝及身份 cleanupGate
+仍待完成。依用户要求记真实前提 `BLOCKED`，不硬跑、不补录；
+齐备后运行 Cannon、Demon、Mine 完整独立回归，逐轮交全数并闭环。
+本次主审未运行新 Host 套件、未改产品、未创建测试输出、未删除文件。
+
 ## 2026-10-14：新生成账拒绝与未合并身份复核
 
 本节是 `df75da1adcb25810e534229d5b1b451ed702ad38` 之后的静态增量，

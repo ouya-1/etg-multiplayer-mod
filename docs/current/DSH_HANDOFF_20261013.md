@@ -1,5 +1,45 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14 开闸后的当前入口
+
+本节覆盖下方所有“当前不批准正常复跑”“静态工作”的旧冻结口径。
+用户已批准正常复跑并要求真跑、真数；不需要再次请示。完整 Goal 仍开放，
+本批收尾或预发布均不能代替完整玩家可见机制与效果验收。
+
+- 原 Run、第五代协调者及原 A/K2 不变，不新增、重启或再次轮换 DSH，
+  不给已完成者新任务；主协调仍不代实现，明确余额耗尽 `0/12`。
+- A 必须依次运行 client authority、native、native
+  `-ReviewRetirement -ExpectFailure`。每轮全新带日期的 `local/` 子目录，
+  生成前/完成回执、`result.json`、完整命令和输入身份，逐轮清理、中文
+  Gitea 评论、当前文档及精审路径同步，核对 `HEAD=origin/main` 后再下一轮。
+  原 client 四个失败、native `225/0` 与退休 `231/4` 的边界不能改期望凑绿。
+- 开闸后原 A 已启动三轮，但均在 Harmony 初始化阶段崩溃：`checks=0`，
+  断言失败数不可用，fixture 退出 `-532462766`，不是 `0/0`。
+  Windows 1026 事件的首个异常在 `ProjectileReflectionTailTranspiler`，
+  为 `InvalidOperationException`；尚不能断言已生成非法 IL。
+  三轮结果及身份见[独立记录顶部](dsh-independent-review-20261013.md)，
+  [#17 评论 558](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/17#issuecomment-558)。
+- 首轮 client 缺生成前/完成回执，三轮 `invocation.command` 为空，
+  原 A 尚欠无省略的原始工具命令和单独 runner 退出码证据；不回填旧结果，
+  不把外层管道退出零当成成功。此前未逐轮闭环就串跑也已记为流程缺失。
+  继续修真实 Range/Gun 夹具和 runner 回执，保留 hook/反例后按原顺序复跑；
+  七父、逐 pending、真实返回消费者与独立双 pending 嵌套仍须完成。
+- K2 的三 Host 授权已生效，当前 `BLOCKED` 是生成账、来源、实际消费者用途、
+  删除前当前 SHA/字节及最终门尚未全部接齐，不是等待批准。
+  Cannon `92765 B / AADE13CF902D385AE5F0C0AE323B010141A9A75530B2071BC497E37F9F4EF787`
+  仅部分接齐；Demon/Mine 同步及最终门仍开放。齐备后完整独立回归，
+  缺项不硬跑、不补录、不重试旧 `BLOCKED`。
+- 本次 client 独占 Temp 已核实 `404734 -> 0 B`；三个新 `local/` 目录合计
+  `937599 -> 937599 B`，现行 `ACTIVE_ISSUE17_EXCLUDED` 阻止清理。
+  未执行 Prepare/Apply、未换方式删、未宣称已清理。保留失败结果、输入、
+  来源和诊断证据；不把新文件伪称为曾被旧计划逐文件拒绝。
+
+禁止自动部署、启动游戏或执行 Unity/Wwise 原生方法体。旧 FIFO 邮件不恢复
+冻结；工作者应处理并 ack 自己整页后继续收新页。入队、空提示框和
+`input_accepted` 不证明已执行。本次四文档范围见
+[#4 评论 557](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/4#issuecomment-557)，
+此前同步基线为 `2d5e0f38c9226a9ce1695069ea67155403d5c1f6`。
+
 ## 2026-10-14 第五代当前入口
 
 本节优先于下方历史快照。上一文档闭环为
