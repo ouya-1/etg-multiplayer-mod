@@ -76,7 +76,7 @@ C6 旧两回执 `B09F7AEC…`/`F3EF3F2D…` **保留不改写**。台账只在 `
 Unity 世界、NPC/drop/native 执行边界仍为替身，进程/文件检查不是内核穷举或 TOCTOU 证明，主机恢复仍是楼层边界续局。
 实现与 9 条精确提交路径见 [issue7 恢复专项](issue7-dsh-recovery-review-20261013.md)（§14 实现、§15 验收）。
 B 的诊断日志工作与 A 的反射工作**均未获接受**；**I 是 #7 恢复任务**；其余 E/F/G/H 在实施。
-#13（H，音频）**本次离线窄增量已获主审独立通过，待本次同步；历史返工如下**：AuthoredAudio 播放恢复合同（有界原地重试 → 按 lease
+#13（H，音频）**本次离线窄增量已获主审独立通过，已同步 `c643c29abdbddafb74cb3105c8511984e9845fd5`（只离线）；历史返工如下**：AuthoredAudio 播放恢复合同（有界原地重试 → 按 lease
 有界待办 → 待办满以"接收不回 ACK"形成真背压 → 同 lease 的 End/Position 按到达顺序排队 → 进入 `PostEvent` 后绝不重放）之外，
 主审在提交前发现 hold 调度只从队首 lease 取、而持续补货的队首永不空 → 排在后面的健康 lease 被饿死。已先红后修：纯内存探针
 （反射调**真实** `TryTakeAuthoredAudioPlayback`，形状"首 lease 63 + 第二 lease 1"，每拍补到 64 再取 8）修复前
@@ -94,7 +94,7 @@ red-baseline 16、m1 2、m2 1、m3 8、m4 3、新增 `m5-hold-no-rotation` 2（�
 不再把失败位置调用当成功、也不偷增队列上限）；每项 compile/terminal/fence/cleanup/infra/expected/summary 全满足，
 27 批输入稳定，4 个关键文件 SHA+mtime 前后相同；独立回执 `local/issue13-audio-20261013/mutation-a63f4e74ce5e4676a2ce672273e5dd29.json`，
 43,404 B，`6AD5981D818A540F163AB5640CAFE13B580E4F0B86F2E0A8C4772D2711B97A2C`，七个 review PID 均终态，父 Temp 5,366,700→0。
-**本次收录仅"主审独立离线窄增量通过"，未同步、未原生**；**不是全 #13 完成、也不是全 Goal 完成**：证据层仅普通 CLR + Wwise 替身，
+**本次收录仅"主审独立离线窄增量通过"，已同步 `c643c29abdbddafb74cb3105c8511984e9845fd5`（只离线）、未原生**；**不是全 #13 完成、也不是全 Goal 完成**：证据层仅普通 CLR + Wwise 替身，
 无 Unity 原生方法体、无真实听感/四端/Steam/性能终验，故障驱动拒绝模式尚未由主审独立全跑；
 WorldRoute 两文件（`tests/AuthoredAudioWorldRouteTests.cs`、`tests/test_authored_audio_world_route.ps1`）只有旧 worker 69/0
 证据，本次明确**留未提交**待后续独立验证，不回退改动、不称已验。台账只在 `groups` 内 `id=owned-presentation` 的
@@ -463,3 +463,11 @@ Unity、原生反射和父方法体、资源及物理世界仍为替身。退休
 **（历史结论，2026-10-12 该检查点当时的事实）** 当时正式 DLL 与 V47 一致。
 **当前身份见文首 2026-10-13 增补段与「当前可信基线」表**：磁盘正式插件已是未接受候选 `0305E2F2…696293`，
 V47 仅作为最近接受的原生检查点保留。
+
+## 2026-10-13 D17：#12 Session/Identity→Floors 串联测试（离线窄增量，主审独立通过）
+
+- 三冻结测试身份：`tests/run_floor_readiness_review.ps1` `F15BD85B48354413DCBF4E514E6DF3F07396A2C31EA71D196FCCD2B4831EC40A`（40,840 B）、`tests/test_first_floor_seat_lifecycle.ps1` `186165B39741A76DEB83A7B29C9DD8345E598F7F5F46F87C66AA2412F2C53F28`（35,288 B）、`tests/FirstFloorSeatLifecycleTests.cs` `CA9A1D9CFBAA9D5BF8D6DB686DDED8CB19A2B632547B3A8F26358BC0F234D8DD`（80,012 B）。
+- 主审独立复跑（#12 comment358）：正常 `193/0` exit 0；`drop-identity-guard` `193/10`、`shrink-by-connected-mask` `193/5`（预期红）；Roslyn 跨度 51/51；三轮 21 parent/20 child 输入未漂移、child 终态与管道排空确认；Temp 各 30272110/30273347/30272845 B→0 且逐根回查不存在，未清旧产物。
+- 轻量回执：`local/issue12/review-main-d15-current-aca76851.json` 7604 B/`EACB4F38…`、`review-main-d15-identity-mutant-a92aca0c.json` 8495 B/`3E0BB082…`、`review-main-d15-members-mutant-7de4d937.json` 8106 B/`72D8E1B7…`（原样保留）。
+- 边界：`193` 是整条 seat 套件检查数（含原 175 项与席位交叉路径），**不是 193 条全新机制**；本轮仅普通 CLR 离线，无 Unity/native/真实网络/四端/性能；工作区 Protocol 132 与 Mod 联合候选是绑定输入，不是本次协议升级。#12 与完整 Goal 保持 open。
+

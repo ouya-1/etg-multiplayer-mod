@@ -3223,6 +3223,7 @@
         "itemsClosed": 0,
         "evidence": "local/sync-implementation-20261009-084000/audit-integration-v47-20261011-203534-039906/result.json"
       },
+      "sessionSeatIntegrationEvidence": { "tests": [ { "path": "tests/run_floor_readiness_review.ps1", "sha256": "F15BD85B48354413DCBF4E514E6DF3F07396A2C31EA71D196FCCD2B4831EC40A", "bytes": 40840 }, { "path": "tests/test_first_floor_seat_lifecycle.ps1", "sha256": "186165B39741A76DEB83A7B29C9DD8345E598F7F5F46F87C66AA2412F2C53F28", "bytes": 35288 }, { "path": "tests/FirstFloorSeatLifecycleTests.cs", "sha256": "CA9A1D9CFBAA9D5BF8D6DB686DDED8CB19A2B632547B3A8F26358BC0F234D8DD", "bytes": 80012 } ], "reviewerReceipts": [ { "path": "local/issue12/review-main-d15-current-aca76851.json", "bytes": 7604, "sha256": "EACB4F389B25912E9A4AEB3528921EDF83D8DF94D6F679BE72AFC25DD460A040" }, { "path": "local/issue12/review-main-d15-identity-mutant-a92aca0c.json", "bytes": 8495, "sha256": "3E0BB08249B0C71C79E11EA21B361C9C5A5225EFC12E365BAB40602E00C19A5A" }, { "path": "local/issue12/review-main-d15-members-mutant-7de4d937.json", "bytes": 8106, "sha256": "72D8E1B79BB581B7666C039E936F534EBA6B35E77347335547FAB4D3680CBBFE" } ], "results": { "normal": "checks=193 failures=0 testExit=0", "dropIdentityGuard": "checks=193 failures=10 testExit=1", "shrinkByConnectedMask": "checks=193 failures=5 testExit=1", "spanProof": "51/51" }, "tempResidue": "30272110/30273347/30272845 B -> 0 B each, roots re-verified absent, no old cleanup", "nativeUnityExecution": false, "boundary": "193 is the whole seat suite check count (original 175 plus seat cross paths), not 193 newly added mechanisms; offline CLR only, no Unity/native/real-network; #12 and the Goal stay open", "source": "docs/current/issue12-dsh-session-seat-integration-20261013.md" },
       "lobbySeatReceiptBinding": {
         "status": "independently-accepted-offline",
         "cases": {
@@ -3375,7 +3376,8 @@
         ]
       },
       "authoredAudioPlaybackRecovery": {
-        "state": "fairness-rework-offline-narrow-increment-accepted-not-synced-native-open",
+        "state": "fairness-rework-offline-narrow-increment-accepted-native-open",
+        "syncedCommit": "c643c29abdbddafb74cb3105c8511984e9845fd5",
         "itemsClosed": 0,
         "nativeExecution": false,
         "evidence": "local/issue13-audio-20261013/mutation-bc77a2819b3a480e9c382505a9a0f127.json",
