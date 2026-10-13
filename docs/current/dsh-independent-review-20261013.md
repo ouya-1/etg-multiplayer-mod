@@ -215,6 +215,23 @@ A/G/H4 未轮换。没有新增工作者、部署插件、启动游戏或执行 
   animator property 的旧路径，已退回原 A 按真实枚举与既有 helper 修正。
   七个父入口完整合同和原生四端仍未完成。
 
+### A：生产枚举修复后的 40/4
+
+#17 评论 464、465 记录最新正常轮。Native 源为 102998 B/
+`68D72DA66D41FEB6A6BF051407C670628C5CFF5A0D88A26E47E683E5B6E055A7`，
+真实结果 40 检查/4 失败，compiler0、fixture/runner1。
+结果 `local/issue17-client-main-9425f3f56ada4ddcb6522c8e496f90d5/result.json`
+57711 B/`5C0C80420C5C4D3CD1655505144DADC7F6ADA7B66430FAC02E511BE3A0CCEC56`；
+test.log 2742 B/`318AF101C36CD484436E5ED13C075AB7BD8A2AF7991A354C5DFC1AD493F8E0CF`，
+加 identity16959 B 和空 compile.log，共四文件77412 B。
+csc31880/fixture20976 均 registered/quiescent、双 EOF/logVerified、无超时或查询错误，
+主审 OS 回查消失，75 项输入复核无漂移。
+Temp `C:\Users\17559\AppData\Local\Temp\etg-reflection-b9279f4da8af47d59378f9120ad1e954`
+四生成件386405 B清至0，根不存在，closingErrors=[]、finalizedClean=true，
+真实写后 RECEIPT_VERIFIED=True；旧 BLOCKED 未动。
+剩余 late contact、reentrant、异常观察和 duplicate，未接受。
+随后 A 只改夹具异常增量断言与诊断，新夹具未复跑；最新身份见交接文档顶部。
+
 ## K2：Cannon 三次失败
 
 均由主审使用指定 PowerShell 7 执行 `tests/test_cannonbalrog_smoke.ps1` 正常入口，

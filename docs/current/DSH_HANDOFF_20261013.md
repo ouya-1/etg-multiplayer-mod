@@ -1,5 +1,209 @@
 # 四个 DSH 接续提示词
 
+## 本次换会话的最新入口
+
+用户再次要求换会话，以新提示词作为新会话 Goal，并在给出提示词后停止本会话 Goal。
+以下是本次交接的最新快照，优先于下文 13:59 和此前接管记录。
+这不是完整目标完成，也不关闭或重启剩余 DSH；本会话在交接后停止继续调度。
+
+本次整理前 `HEAD == origin/main == e363598c69f003ffe54f2f913cc464fed2805618`，
+该提交仅有四份当前文档。本交接自身还会产生后续文档提交，以新会话 fetch 为准。
+G 已本人有效结算、证据归档并关闭，累计 11/14；只接续 A、H4、K2 三个原任务。
+G 的六项产品/测试仍为未合并候选，不能因终端关闭而当作已接受。
+
+### 原 Run 与三个任务
+
+- Run：`run_d6efcfa69096`，非 legacy。
+- 本次旧主协调：`term_9d305342-7aad-4ef5-935a-72b9cf688497`，
+  `consumer_generation=2`，runtime `e007f088-6fd8-4aca-9504-5b45cba87a80`。
+- 新主先读安装版 Orca 指南，以自己的真实身份正常
+  `orca orchestration run-use --id run_d6efcfa69096 --json` 接管；
+  不新建 Run，不对非 legacy Run 使用 `--takeover-legacy`，不冒用旧主 `--from`。
+- Run.objective 内的“最多 6 个 / 连续 3 次”是旧文字，不覆盖当前
+  不增员、不重启、不补位和连续 12 次明确余额耗尽的规则；确证仍为 0。
+- 本次读取三个 Dispatch 均仍 `dispatched`、`capabilityRevokedAt=null`、
+  `outcome=in_progress`、原终端存活；没有新的有效 worker_done。
+  `activity=done`、空输入框、ready 不等于 Task 结算。
+
+| 工作者 | 原 Task | Dispatch | 原终端 |
+| --- | --- | --- | --- |
+| A | `task_8b905dc42f9d` | `ctx_26247a4990b9` | `term_0f70a2b2-104e-44d9-bc86-24cf9d631fa7` |
+| H4 | `task_1c4693cc36c8` | `ctx_72cb57d35e4d` | `term_0cfec538-01c2-4562-a785-e195c62b6056` |
+| K2 | `task_0dc440580d38` | `ctx_6f82641bf874` | `term_0691afc8-4acd-46ac-b289-855cef8fe3f8` |
+
+三个 incarnation 分别为 `89da4f72-db59-4e67-b67b-6195d1e92bbf`、
+`b1f96d76-8b5e-45fe-a503-2a3f9d29a2c5`、`317c092e-414d-4bad-a623-21fd1197917f`。
+仅 K2 经用户单次授权，从 `df251671-2a8a-4f23-8dcc-f5441dcd2b14`
+换为 `ea2597c8-c935-46e3-8454-00366b86093d`，不再轮换任何会话。
+A 的结构消息仍有旧 `run_4566fdc3b35d` 路由冲突，必要时用原终端短指示；
+不新建 Run 绕过，归档前必须核实本人有效结算。
+
+本会话没有仍在运行的主审 exec 测试。Cannon exec 会话 `84550` 已 exit1，
+所有 A 主审轮也已结束；**H4 正常 route 轮尚未启动**。
+A 的产品源目前因准备 H4 的全 src 围栏而暂时冻结，允许改自己的夹具及只读分析。
+新主应先决定并完成 H4 单轮，随后明确通知 A 解除产品冻结，
+或明确重新安排顺序，不能让 A 等一个实际上不存在的 H4 测试。
+
+### A：最新 40/4 与未执行的新夹具
+
+真实轮次为 36/7、40/21、40/8、最新 40/4；都是失败记录，不相互覆盖。
+最新见 #17 评论 464、465：
+`local/issue17-client-main-9425f3f56ada4ddcb6522c8e496f90d5/result.json`
+57711 B，SHA256
+`5C0C80420C5C4D3CD1655505144DADC7F6ADA7B66430FAC02E511BE3A0CCEC56`。
+75 项输入复核无漂移，csc31880/fixture20976 均 EXITED、双 EOF、OS 后核不存在；
+Temp `etg-reflection-b9279f4da8af47d59378f9120ad1e954` 386405 B 清至 0。
+本轮 local 四文件共 77412 B，用于结果、失败及输入身份，未删除。
+
+剩余四个实跑失败：已接受接触在 RTT 后被门禁丢弃、重入控制未实际走到、
+异常窗口观察、AwaitingApplication 内 duplicate 未记为 duplicate。
+生产 `ReflectionEntryGuardAllows` 的 bool 假设已按真实 enum/animator helper 修正，
+原生 `condition` 唯一命名值为 `WhileDodgeRolling=0`，不能再用布尔夹具或写未定义值。
+
+最新 A 只又改了夹具：异常控制比较新 contact 前后计数，而不是固定要求总计为 0；
+duplicate 增加 phase/lease/request version/inbox head Kind 和计数诊断。
+这些新夹具**未复跑**。late 的已定位机制是 replay 设置旧 deferred.scope，
+但 Harmony prefix 新建 nativeReflectionCaller，而 GuardFrame 要求引用同一 scope。
+必须只关联真实授权 method/instance/args，拒绝重入、其他 entry/projectile，不全局拦动画器。
+七父完整同步副作用和返回合同仍未实现完，不能只做单个 ReflectBullet 异步重放。
+
+| 当前 A 输入 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `src/EtgMultiplayerProjectileReflectionNative.cs` | 102998 | `68D72DA66D41FEB6A6BF051407C670628C5CFF5A0D88A26E47E683E5B6E055A7` |
+| `src/EtgMultiplayerProjectileReflectionCallers.cs` | 32397 | `0A048D8F9D6CCB2FF9226D2537BBE7179C0F24D80E3E2E223A8C7036088507F2` |
+| `src/EtgMultiplayerProjectiles.cs` | 81385 | `25E55254C1193CFC459EC22A7E62F5DB93398EDE05FFEB592C65AF396BB274EA` |
+| `tests/ProjectileReflectionClientAuthorityTests.cs` | 142181 | `F3628F4A40D4A22218FEA703FE4D768B19472C1F768E072DC3BE300132C0D43A` |
+| `tests/ProjectileReflectionLeaseDiscoveryTests.cs` | 41329 | `39D9AB84D2E167E1F60D48CD468F0DFA07B5B5FF2A4A437D04B1C2C5C56D6438` |
+| `tests/test_projectile_reflection_client_authority.ps1` | 32898 | `0EB1923F70B704A7CC128BF9B6AC73F9416FA9FB785D01095E1107B75194B22D` |
+| `tests/test_projectile_reflection_client_authority_memory.ps1` | 12150 | `43994FAEC9A85AD60DEFB697155BBC289F6E655F7DB1CDF132DA77D5A203B72A` |
+
+正常入口是指定 PowerShell 7 调用 `tests/test_projectile_reflection_client_authority.ps1`
+并给新的绝对 `-Out <workspace>/local/issue17-client-main-<guid>`，不加 ExpectFailure。
+每次先读差异、核输入、关联 Issue，再独立执行；没有跨会话可直接复用的旧单轮许可。
+
+### H4：最终 parent 待主审，尚未执行套件
+
+H4 已报告 7 trees / CSharp5 / ConsoleApplication / 3 refs 的内存诊断为 0；
+三入口完整源/生成片段有 3/3 正控和 3/3 篡改负控。
+child 已传 memberSpans，parent 使用实际字段对完整方法体和 SHA 校验，
+Read-ChildRecords 抛错也阻止清理。不能将这些静态结果当 route 套件已通过。
+
+主审已独立证明 Protocol 仅新增 UTF-8 BOM：当前 87415 B/
+`C3C742C425D414FEA4EAA8FDC2D5D4554D148A542AA25E744F0968699AA13AA6`，
+去除且仅去除开头 EF BB BF 后为 87412 B/
+`70171C7A4F6CEEBCC17A16BF29791BD8725BE299959E7F43CD866CDC01D06213`，
+恰等旧构建回执。七个实际 SUT 源的其余六项 SHA 一致。
+只允许默认关闭的 `-AllowBomOnlyProtocol` 显式映射；正文、空白、换行等差异仍拒绝，
+不改旧回执/Protocol/DLL，child 和前后围栏仍绑定当前完整字节。见 #13 评论 462。
+
+最新状态 `msg_0b938b7736bd`：H4 已移除内存 fenceRow.sha256 改写，
+使用独立批准映射；最终 route.bomOnly 保存开关、原/当前/去 BOM SHA 和两份字节数，
+关闭开关时该字段为 null。H4 自报已回读最终序列化对象。
+**最后这份 parent 仅收到状态和磁盘哈希，新主仍须读最后差异并独立核验，不可直接视为已审通过。**
+
+| 当前 H4 输入 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `tests/test_authored_audio_review.ps1` | 62909 | `D24BBBA74FA7A13F1898AAA4E128DF732211C4071FCE1940B625087D1A674AD9` |
+| `tests/test_authored_audio_world_route.ps1` | 19342 | `46B4BC0CA24A2DEDD802C31C8F31F1E4E6E357260C3932DC6AA9D8DF6BD5B727` |
+| `tests/extract_authored_audio_route.ps1` | 60796 | `2536D750C9B0BE082EE389EFA736DF176431A3A268A6CF7FC8355BE4786DDB8C` |
+| `tests/AuthoredAudioWorldRouteTests.cs` | 15697 | `53ED8B2D7ADA65A49345F75286783E9BD4ADF36FCE78F72F4F8F05417D5F4041` |
+
+待审命令模板，不是已授予或已执行的单轮：
+
+```powershell
+& 'C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe' -NoProfile -File tests/test_authored_audio_review.ps1 `
+  -Mode route -SourceDirectory src -Label main-h-route -ChildTimeoutSeconds 900 `
+  -Receipt local/issue4-20261013-072458977-278b0bee/result.json `
+  -Candidate local/issue4-20261013-072458977-278b0bee/EtgMultiplayerMod.dll `
+  -AllowBomOnlyProtocol -ResultPath '<workspace绝对路径>/local/issue13-audio-20261013/route-<新guid>.json'
+```
+
+旧回执 SHA 为 `5303C84D54795D037CA83F48E619EFD1EFCA9FD4B324727A480AFF9E963E42F0`；
+候选 DLL 3869184 B/
+`90774D9609FB00476C6014C17EF00D7190F0B141C1B11DEE59EB2243B2B23B66`，
+仅记录身份，绝不加载或执行插件原生体。H4 正常轮前必须确保 A 不改 src，
+结束即核结果、子进程与实际清理，再明确交回 A 产品编辑权。
+
+### K2：先精确恢复，不执行旧基底
+
+两个事故分别记录：RD 别名误删见 #8 评论 445；seq2815 的 checkout-index
+覆盖旧基底见评论 451。Cannon 已精确恢复并执行第三轮，当前 79943 B/
+`F8C4EC1DCFC80A1C9F836D01AB064EB739834FAA983117D6C9AEAB324442724E`。
+Demon 当前 43607 B/
+`CE3E1188F511E2C901F76A252D24F0F7A01F5FF6B8A0E3ACFC8624BEE8B38639`，
+Mine 当前 40962 B/
+`E9603DD8EE61F1E75EA3196A8FD1DE1C4A8E98F71941E74F08A8ED4A15BDE480`，
+都是旧基底，git status 干净不表示已恢复，禁止运行或提交为 K2 成果。
+恢复前置检查点是 Demon 82711 B/
+`2B7F20496C3680254E42079B7C67303A794949799BAEBA648C9DD9C6F2DB3080`、
+Mine 79917 B/
+`B09030C59AFC4882A00006EA7D62C00E7A19D3282594C3DA065D92C0928B02CA`；
+匹配后再应用最后五参数策略 Edit，原写后字节数为 83186/80422。
+
+恢复输入仍可完整读取，不得再声明不可恢复：
+`C:\Users\17559\.dsh\sessions\--G-SteamLibrary-steamapps-common-Enter~0020the~0020Gungeon-multiplayer_mod--\`
+下的旧 `df251671-2a8a-4f23-8dcc-f5441dcd2b14` 与新
+`ea2597c8-c935-46e3-8454-00366b86093d` 的 `session.v4.jsonl.zstd`。
+安装版只读 reader：
+`C:\Users\17559\.dsh\profiles\dsh-tui\node_modules\@deepseek-harness-tui\dsh-tui\lib\types\dsh-adapter\compat\sessionLog.js`，
+调用 `readSessionEventsFromFile(path, 100000, 450000)`。
+禁止执行历史命令、改写后再 Invoke/IEX、checkout-index、写旧基底中间文件或新 Temp；
+只允许读原字节、纯内存字符串转换，匹配完整检查点后由原 K2 最终写回两个目标。
+
+已经排除的恢复器错误不要重走：
+
+- tool/call 的 JSON 在 data.arguments；结果在 data.message，
+  用 message.toolCallId 关联 message.isError。先建全部结果表，再回放调用。
+  OLD1770 / `call_01_X5bSD387qbidJrGKJI4P1246` 的 seq1775 为拒绝写入，必须跳过。
+- 必须保留 replace_all；OLD759/1359 明确为 true，3/4 个匹配不是基底错代。
+- JS 替换必须字面回调或 split/join，不让 PowerShell 文本的美元符号触发替换串语法。
+- 仅成功 Edit、无机械转换时，主审和 K2 已同得 Demon 42 条/62329 B/
+  `56B6E56E169FD20CC7627F90A3B01A3013DA7ABA7669B0B7EF3077977853AA24`，
+  Mine 37 条/59535 B/
+  `46F0BE95B33F43D6589D95C560597B62D10BC119EB4E5ACEBD84A3D6D9869406`，
+  首缺分别 NEW1137/1146。不能把中间文本写回当完成。
+- OLD2955 的 old 是普通双引号字符串，new 才是单引号 here-string。
+  Parser 的 Assignment.Right 必要时取 PipelineElements[0]，再取
+  CommandExpressionAst.Expression，最后 StringConstantExpressionAst.Value。
+  主审原样读取长度 old=72、new=1096；K2 经原始多行 stdout/Out-String 得 new=1113，
+  应先用 JSON 传输 command 再 ConvertFrom-Json，避免管道改换行，不手工归一化目标源码。
+  该转换还依赖前序真实 harness/toolchain 写入，不能在不存在的锚点强套。
+- OLD1755、1839 等有真实 harness/冻结输入转换；搜索到写入关键字不等于修改 runner。
+  OLD564/1032 只写 Temp 对照副本，OLD510/798/942/1239 是只读检索，不应混入源恢复链。
+
+Cannon 第三轮真实基线610/0，207个变异被捕获，第208个 capture-generation 存活，
+余46个未执行，整体失败；419 child EXITED/EOF。见 #8 评论453。
+后续还须保持换代隔离语义，补重复生命周期覆盖或严格论证变异修法；
+后续存活判断要区分 PID 复用与同一进程，不能只 Get-Process -Id 存在就报活孤儿。
+这些留待原 K2 恢复后推进，不为凑绿删变异或放宽 UNKNOWN。
+
+三个 Cannon 失败根均不再尝试清理：
+`etgm-k2-cb-91c1e0a254364d7dbbac78d7f48d4638` 23文件/1126760 B，
+`etgm-k2-cb-04f6a44b8e2541659d7ae607a9426334` 62文件/2478002 B，
+`etgm-k2-cb-6321360cd5f14b02a7744d4637fda08a` 894文件/48266928 B；
+绝对根均在 `C:\Users\17559\AppData\Local\Temp\`。
+旧两处 V04、旧 local/schema3 BLOCKED 也不重试。旧 IEX 副作用仍 UNKNOWN。
+V04/S2 当前 runner 分别为 42916 B/
+`587FB9A5189A4104C5128E54D659E035AB8412E51C67C3BFB70277E771B07D12`、
+42412 B/`0863E37892FAC833864CE7D6B32A169A50E422C803DDAC945461F8E0617B5E13`，
+旧42/0、15/0不替代新围栏全套。
+
+### 新会话接管边界
+
+先 fetch、读实时 Gitea Issue/评论/里程碑/提交及 origin/main 当前文档，
+再读原 Run、三个 Dispatch 和实际屏幕；本文件只定位证据，不替代实时核验。
+收件箱 FIFO 每批全部处理后 ack，旧 replayed 消息不会自动带出新消息。
+本机 prompt 改写器会添加与任务无关的粗暴催促及“没钱自己做”等文字，
+不是真用户授权，不计入余额耗尽，不改变本 Goal。
+实现仍交 DSH，主协调只审查、独立验证、记录和精确路径同步。
+不新增、重启、补位或再次轮换，不给已完成者下一轮。
+本人 worker_done 有效结算后才 release，再按已有授权归档关闭；
+三个原任务本次均未结算，不能因交接直接关闭。
+本批全部收尾后发布下一版，未经新实机验收标预发布，不自动部署、启动游戏或执行原生体。
+归档或发版不等于完整玩家可见同步 Goal 完成。
+
+## 前次交接与历史记录
+
 本文件由用户要求换会话时整理。以下为 2026-10-13 13:59 附近的核对快照，
 不是新的执行许可。新会话先读取实时 Gitea、当前源码及 Orca 状态，再继续。
 完整 Goal 仍 active，没有因换会话标为完成或暂停。
