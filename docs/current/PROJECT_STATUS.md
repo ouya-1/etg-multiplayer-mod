@@ -1,5 +1,28 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：第四 Cannon 完整离线回归通过
+
+主审按#8评论654登记输入运行CE0D候选，实际 **611/0、254变异捕获、runner0**，
+耗时266.1865924秒。capture-generation为611/1，六项源集成检查及真实API仅编译通过。
+结果 `C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-eb01d5be20ee4918b2c53be94a24dbce\result.json`：
+28759 B / `1D5B80F3686BAD9D9FAFE822B714EA33F5A5CC7A54FE5074F57A730A69625491`。
+成功schema没有failures字段，基线0失败来自真实子输出，不是将缺失字段解释为0。
+#8评论656保存完整254变异、37现存文件身份、命令及接受边界。
+
+77登记输入、回执27源项/47工具链项结束时均核同；511子全部EXITED、
+PID/start/imageSHA完整、drainComplete/streamsEnded=true，无超时或错误。
+真实PID21328新旧start不同被记录为复用，未误判为原子存活；liveness=CLEAR，
+unproven/drift/problems为空。预后回执都已落盘，38条生成替代链独立核同，
+1043项删除凭据的唯一当前代次、SHA-byte、来源与消费者均核实，现已不存在。
+
+预回执创建前1077文件56811570B，加入5704611B预回执后，
+实际删除1043文件55047218B，余35文件7468963B；再加入最终回执8624431B
+及result28759B，当前37文件16122153B，大小和文件数守恒。
+cleanup=DONE只指已证明可删范围；回执和33项未记录消费者关系的输入/源码/API日志/
+runner继续保留，不冒充全清，不补录或续删，三个旧BLOCKED/PARTIAL根均不重试。
+下一步本轮同步后新根完整Demon、Mine；K2未结算，A七父及完整Goal仍开放。
+未执行游戏/Unity/Wwise体、网络、产品整构建或部署。
+
 ## 2026-10-14：g10 三轮与第三 Cannon 的最终事实
 
 g10退休入口实际 **231/3，compiler0/fixture1/runner0**，原三条退休失败不变，

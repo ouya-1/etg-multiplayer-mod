@@ -1,5 +1,52 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：第四 Cannon 主审完整离线通过
+
+#8评论654先登记77输入，实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_cannonbalrog_smoke.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-eb01d5be20ee4918b2c53be94a24dbce"
+```
+
+直接runner0，266.1865924秒；baseline/compiler/fixture为611/0、0、0。
+254变异均611checks、exit1、failures>0，capture-generation为611/1。
+六项源集成门和真实API仅编译通过，产品整构建/Unity原生/部署均false。
+成功result无failures字段；baseline#2真实stdout明确611 checks, 0 failures。
+#8评论656保存完整变异及37现存文件身份，核心证据位于该输出根：
+
+- result.json：28759 B / `1D5B80F3686BAD9D9FAFE822B714EA33F5A5CC7A54FE5074F57A730A69625491`。
+- k2-harness.json：5704611 B / `BCBDC903ADF124317A57106C6B05AD43446064117E7A93B844DA44D015D1C49B`。
+- k2-harness-1.json：8624431 B / `CA0C8979589FBDE76520792E9C35B12AE73C31020A0A20AC4629AD672AA7B270`。
+- inputs.json：21765 B / `E6C24E14D4B4B69328A11833180C1CE8B61FEE1843FAFEE84C701749869421FF`。
+- clock-provider.json：59672 B / `B939E3DFA207C5DD6B403EE17AC1A5F71B491C40733A5715FABA43B055027690`。
+- runner：114982 B / `CE0D5A493001A8443347B5E3687B0104CD9B57890B78EFA306458F530F2B693D`。
+
+77登记输入结束时bytes/SHA未变，27源项和47工具链项的前后SHA也相同。
+真实runId=88626592454c4d2cbb38c198df0971ca，511子全部EXITED，
+PID/start/imageSHA完整、drainComplete/streamsEnded=true，无timeout/error。
+退出0共257个，退出1共254个；baseline-csc#1 PID34424/
+start2026-10-13T22:03:18.7283423Z，baseline#2 PID8968/start22:03:18.9803491Z，
+real-engine-api-csc#3 PID19640/start22:03:19.8350762Z，
+末项replay-clear-bytes#511 PID2264/start22:07:38.0293903Z。
+PID21328的原client-packet-header start22:04:19.4710865Z与新start22:07:36.219386Z
+不同，实际标记recorded-child-instance-ended-pid-reused；未把复用PID当原子存活。
+liveness=CLEAR，孤儿/unproven/drift/problems为空；主审CIM排除自身准确祖先后无根消费者。
+
+预回执phase=pre-cleanup、cleanup=NOT-STARTED，含1077 completed及38 superseded代次。
+38条替代链唯一、predecessorGenId/路径/旧SHA相符；最终status=PASS、
+cleanupGate=true、cleanup=DONE。主审对1043删除项逐个核唯一当前generation、
+completedBy、完成SHA-byte、source/generator/用途和消费者，现均不存在，错误0。
+时点与大小不能混写：
+
+1. 预回执创建前1077文件/56811570B，预回执自身新增5704611B。
+2. 清理实际删除1043文件/55047218B，余35文件/7468963B。
+3. 新增最终回执8624431B及结果28759B，现37文件/16122153B，等式均守恒。
+
+无子目录/重解析。保留预回执和clock身份结果，以及33项未记录消费者关系的
+来源/输入/API日志/runner；DONE不表示根目录全清。无主审补录、续删或三个旧根重试。
+这仅为Cannon离线回归通过；Demon/Mine须各自新根完整验证，原K2未结算，
+原A七父/三个红例、其余候选及完整Goal未完成。无原生体、游戏、网络或部署。
+
 ## 2026-10-14：主审 g10 退休实际231/3
 
 A2已在c3060cca闭环，按#17评论646同一75输入实际执行：
