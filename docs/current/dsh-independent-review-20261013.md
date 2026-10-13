@@ -1,5 +1,69 @@
 # 四个 DSH 的主审独立记录
 
+## 新主接管后的静态审查与重排
+
+本节是基于 `5bc6189aa17dc307649fc00e614b778cb7bb3730` 的已执行只读审查，
+不是 route 或反射套件通过记录。原 Run 已由新主真实终端
+`term_f1ad19a9-c5cf-416e-897f-248b3e30dc14` 接管，generation 为 3。
+Issue 范围和接管记录见 #4 评论 476、#13 评论 472/474、#17 评论 473。
+三个原 Task 未结算，没有新增、重启或再轮换工作者。
+
+### H4：尚未达到正常单轮门槛
+
+已完整阅读 parent、child、extractor 的真实代码。原 parent `tests/test_authored_audio_review.ps1`
+62909 B / `D24BBBA74FA7A13F1898AAA4E128DF732211C4071FCE1940B625087D1A674AD9`
+存在以下缺口，已交原 H4 返修：
+
+- 预检按问题文本白名单决定是否拒启，漏掉重复 fence 行、BOM 拒绝及输入身份失败；
+  被拒的结果路径也不能成为仍然运行 child 的理由。
+- child 实际编译引用为 `mscorlib.dll`、`System.dll`、`System.Core.dll`，
+  parent 的真实输入围栏原先未包含其中全部三项。
+- 独立 `Read-ChildRecords` 原先仅保留 problems；缺 announce 或 stage 抛错时，
+  真正的 children、compile/run 及 adapter 身份可能随 fixture 清理消失。
+- 完整方法体不能仅以 child 声明的任意 offset/length 与非空哈希证明；
+  父端须独立定位三个准确签名的唯一完整方法，并核对真实源及生成体。
+
+H4 第一轮静态修改为 parent 65233 B /
+`3F9CA50481057F69165B5BE852D883EA72CFD587F5981B4696BE2C1C30A002AE`。
+主审确认三 framework 已入围栏，但还查出 approved BOM 漂移分支仅写
+`bound=false`、未加拒绝问题；预检仍漏 before 身份及结果路径状态；
+adapter 快照仍在 announce 分支赋值，独立读取的 child result 未完整持久化。
+静态 JSON 字段回读不证明这些失败路径已正确接线。
+
+随后本人报告 parent 68709 B /
+`CA78B092C0E9B154E8726F4AFEAB1113AF4A1B0268A628A5726A9BD02DC0699D`，
+并明确 Roslyn 独立方法定位尚未完成。此为待审中间身份，不是接受检查点。
+继续要求：全部预检在 fixture 创建前拒绝；所有 cleanup 路径前独立收集预定
+child 目录中的真实记录；未验证跨度明确标记，不能因缺少期望列表而以 `0 == 0`
+报通过；用真实 C# AST 而非花括号计数验证完整命名方法。
+正常 route 仍未批准或启动，下一轮仍须重新核身份并协调全 src 冻结。
+
+本轮审查时另外三输入未变：`tests/test_authored_audio_world_route.ps1` 19342 B /
+`46B4BC0CA24A2DEDD802C31C8F31F1E4E6E357260C3932DC6AA9D8DF6BD5B727`；
+`tests/extract_authored_audio_route.ps1` 60796 B /
+`2536D750C9B0BE082EE389EFA736DF176431A3A268A6CF7FC8355BE4786DDB8C`；
+`tests/AuthoredAudioWorldRouteTests.cs` 15697 B /
+`53ED8B2D7ADA65A49345F75286783E9BD4ADF36FCE78F72F4F8F05417D5F4041`。
+旧候选 DLL 和构建回执未更改，BOM-only 仍默认关闭，不放行正文差异。
+
+### A 与 K2 的具体接续
+
+A 已收到两反射源及原客户端夹具的明确解冻令，原终端有真实工具活动；
+正常 runner 和其它 src 未解冻。scope 修正未独立复跑，最新实跑仍为 40/4；
+七父的多弹授权、同步副作用和返回合同仍须完成，不接受仅异步 ReflectBullet。
+
+K2 的 OLD2955 已用 JSON 传输及 AST 常量值确认 old72/new1096。
+其内存恢复新报告曾把 OLD1770 当成功，导致 OLD1800 同一 old401 再次匹配为 0。
+主审重读原日志证明 call `call_01_X5bSD387qbidJrGKJI4P1246` 在 seq1775 的
+`tool/result` 为 `isError=true` / `FS_STALE_VERSION`，正文为
+`file changed since it was read`；seq1772/1774 的 hook pass 不证明写入成功。
+已要求只用真实 tool/result 建结果表并过滤失败后连续恢复，不改空白或换行掩盖。
+Demon/Mine 仍未到最终检查点，不写回、不运行；OLD1956 及后续机械转换继续仅在内存等价。
+
+本节主审操作未生成测试文件、未编译或执行任何原生体，清理 `0 -> 0 B`。
+所有旧 BLOCKED 根保留原拒绝结论，未重试。C16/F20 的既有失败入口仍不接受，
+不因工作者已归档而夹带进新版已修复范围。
+
 ## 范围与基线
 
 本页记录 2026-10-13 接管后的已完成审查轮次，不是新执行许可。

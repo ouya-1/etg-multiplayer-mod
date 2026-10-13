@@ -1,5 +1,37 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-13 新 Goal 接管（当前入口）
+
+新主已按用户附件恢复完整同步 Goal，不再处于下节前主交接后的停止状态。
+本轮已 fetch 并核对实时 Gitea、`origin/main` 当前文档及未提交工作；
+整理基线为 `5bc6189aa17dc307649fc00e614b778cb7bb3730`，不是新的产品检查点。
+接管记录见 [#4 评论 476](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/4#issuecomment-476)。
+
+- 原 `run_d6efcfa69096` 已由真实终端
+  `term_f1ad19a9-c5cf-416e-897f-248b3e30dc14` 正常 `run-use` 接管，
+  `consumer_generation=3`；runtime、三个 Task/Dispatch/incarnation 均未替换。
+  没有新建 Run、重启、补位、再轮换或向 G 派新任务；仍为 11/14 已归档关闭。
+- H4 正常 route 仍未启动。原 parent `D24BBBA7...` 的完整静态审查发现预检、
+  三 framework 输入围栏及独立子记录留证缺口。修至 `3F9CA504...` 后仍有拒启和
+  缺 announce 留证缺口；本人后报 `CA78B092...` 只是未完成中间候选，
+  父端 Roslyn 独立完整方法体绑定尚未完成，不能准许运行。继续原 H4 返修，
+  详见 [本轮独立记录](dsh-independent-review-20261013.md) 与 #13 评论 472、474。
+- 因 H4 先返修，已明确重排并解除 A 的
+  `src/EtgMultiplayerProjectileReflectionCallers.cs`、
+  `src/EtgMultiplayerProjectileReflectionNative.cs` 及原客户端权威夹具冻结；
+  原终端已实际读取并有工具活动，不能再等待不存在的 H4 测试。
+  其它 src 和正常 runner 保持不动。A 的 scope 修正是静态候选，未复跑；
+  最新实跑仍为 40/4，七父的 1:N 授权及同步返回合同仍未完成。
+- K2 已用原 v4 的 JSON command 与 Parser AST 确认 OLD2955 的
+  `old=72`、`new=1096`，废弃 `Out-String` 导致的 1113 字符版本。
+  纯内存链仍未到 Demon/Mine 检查点，不写中间文件、不运行旧基底。
+  主审再次核实 OLD1770 在 seq1775 的真实 `tool/result` 为
+  `isError=true` / `FS_STALE_VERSION`；hook 的 `decision=pass` 不是 Edit 成功。
+  必须过滤该失败再应用 OLD1800，不通过改空白或换行掩盖重复重放。
+- 本轮主审没有编译、套件、测试产物或删除，清理 `0 -> 0 B`；
+  所有旧 BLOCKED 未重试。实现仍由原 DSH 完成，余额耗尽确证 `0/12`。
+  本批收尾后发版及完整 Goal 的原验收范围不变，不部署、不启动游戏。
+
 ## 本次换会话的最新入口
 
 用户再次要求换会话，以新提示词作为新会话 Goal，并在给出提示词后停止本会话 Goal。
