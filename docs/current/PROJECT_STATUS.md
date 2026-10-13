@@ -1,5 +1,20 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 04:16：主审客户端 g9 为 47/5
+
+主审直接执行正常客户端命令，**47 检查 / 5 失败，runner exit 1**，
+compiler=0、fixture=1。原47个 case 都保留；相对 g8 只有 AwaitingApplication 重复项
+FAIL -> PASS。原四失败还剩动画变化与重入记录，取消原体后的尾、双原体控制和 Range 返回也仍红。
+Native 126346 B / `75511070B48E078C36F196526A1F53D6AC3A612CC687873B9E56B135BAF768B9`；
+Callers 55795 B / `0CBFD8E451E53873B1466B03F0FBE13C0F56B85DFA660163968D048BDD5231E1`。
+75 项输入登记、结果及盘面逐项一致，#17 评论 606/607 保存原命令、身份与全部失败。
+结果 `local/issue17-client-main-20261014-g9-main-375e5ff8/result.json`：
+57847 B / `D430B46A9BD4E717196F71B78A60E78254446289999BCE4E22D869ADE5E3125D`。
+真实 Start/Complete 为 FAIL；两子进程身份、退出、有界 EOF 和日志校验完整。
+Temp 408906 -> 0 B，local 六文件 80244 -> 80244 B，
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`；未 Prepare/Apply、删除、补录或旧 BLOCKED 重试。
+本轮同步后继续同源 native、退休。旧 g7 绿灯不覆盖此新输入，完整 Goal 未完成。
+
 ## 2026-10-14 03:24：客户端 g8 实际 47/6
 
 原 A 修改了真实产品入口后又运行客户端：**47 检查 / 6 失败**，compiler=0、fixture=1。

@@ -1,5 +1,49 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 04:16：主审 g9 正常客户端 47/5
+
+本轮按 #17 评论 606 登记直接执行正常入口，未用 Source/ExpectFailure：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_client_authority.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g9-main-375e5ff8"
+```
+
+立即捕获 runner exit=1，compiler=0、fixture=1，47 检查 / 5 失败。
+评论 607 保存全量交数；606 的 75 项输入与 identity/盘面独立逐项一致。
+Native 为 126346 B / `75511070B48E078C36F196526A1F53D6AC3A612CC687873B9E56B135BAF768B9`；
+Callers 为 55795 B / `0CBFD8E451E53873B1466B03F0FBE13C0F56B85DFA660163968D048BDD5231E1`。
+47 个 case 均保留，相对 g8 仅重复请求项转绿，没有新增失败。
+原四项中的异常关闭窗口、重复请求已绿，动画变化与重入记录仍红。
+全部未通过项：
+
+```text
+FAIL an-accepted-contact-survives-the-round-trip: The authorized entry was dropped when the animation state changed during the round trip. reflections=0 calls=0
+FAIL a-reentrant-contact-inside-the-replay-stays-native: The nested contact destroyed the record of the invocation that ran.
+FAIL a-cancelled-body-never-records-completion: The cancelled body or its tail still ran. calls=0 reflections=1
+FAIL a-body-driven-nested-contact-keeps-its-own-account: The inner body never ran to completion, so no independent completion happened. calls=1
+FAIL the-range-entry-keeps-its-stack-and-returns-its-real-count: The range entry returned 1 instead of the two it actually reflected.
+```
+
+输出 `local/issue17-client-main-20261014-g9-main-375e5ff8`：
+result.json 57847 B / `D430B46A9BD4E717196F71B78A60E78254446289999BCE4E22D869ADE5E3125D`；
+test.log 3227 B / `C39F2BAABF1664DDADC33DDC0FEED5D92B349D4222993510BD50C80881ED467F`；
+identity.json 16959 B / `D881D34C861E5972E6D81DEA606857E793F994F3993823426DD51D2CC6D7805A`。
+真实 Run `36802661-39b6-4e30-8749-707051ad36ce`，producer PID32136 /
+start `2026-10-13T20:16:18.0155107Z`，Start `20:16:18.3841837Z`，
+Complete `20:16:21.7876091Z` / FAIL，notProduced=[]。
+run-start.json 827 B / `186341DB7C895D62293ED3A105A396CADCBF22A80F5428247D165DC5A0B3E165`；
+run-completed.json 1384 B / `39FFF4430D8A504200E5B6481DD2D78225A303C200A4E96C09556554456DC714`。
+compiler PID18364/start `20:16:20.4602703Z`/exit0；fixture PID35752/
+start `20:16:20.6694164Z`/exit1，注册、quiescent、有界 EOF、两路流和日志校验均完整。
+sourceFenceIntact/finalizedClean=true、closingErrors=[] 不改变 FAIL 结论。
+
+Temp `C:\Users\17559\AppData\Local\Temp\etg-reflection-2e891f9c6d9a455480e32a14e99c634b`
+408906 -> 0 B，独立确认不存在；local 六文件 80244 -> 80244 B，
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`。未见路径消费者，未 Prepare/Apply、改名、删除、
+补录或重试旧 BLOCKED；保留输入、真实来源回执和当前五失败最小记录。
+result 的空命令字段保持不变，原命令及直接退出码在本段和评论 606/607 留证。
+本轮文档同步后同输入继续 native、退休，完整七父与完整 Goal 仍未完成。
+
 ## 2026-10-14 03:24：原 A g8 客户端 47/6
 
 原 A v4 事件 seq21446 / `call_00_og0sflkjersc0kwsnzs9felr` / result21451 的
