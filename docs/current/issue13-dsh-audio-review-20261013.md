@@ -1073,3 +1073,169 @@ BLOCKED 仍只有 §8 的 `local/issue13-audio-20261013/route-1/EtgMultiplayerMo
 - 本轮**不自 commit、不自 push、不关闭 #13/Goal、不清旧 Temp/local 回执或 915 B 计划、不覆盖其他 WIP**；
   不改任何冻结源码/测试/runner；`protocol=132` 仍只是工作区并发输入而非 origin 现状。
 - 文档写完即停写这 4 个文件，等主审 `sync_gitea.ps1` 收录。
+
+## §24 H4：route runner 返工（薄子 runner + 父 review 白名单 route 模式）
+
+### 24.1 事故与恢复（如实留档，不掩盖）
+
+- `tests/test_authored_audio_world_route.ps1` 曾被一次空 Write 打成 **0 字节**
+  （实测 `bytes=0`、SHA `E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855`）；
+  该 0 字节状态的 mtime 我没有留下读数 ⇒ **UNKNOWN**，不编。
+- 打断后先落的整文件新稿 15,050 B `1AA7AB21A5D66B39F65C6095C223F78E28AE3034AFAA768F6573D8BDA603DE2D` 已作废。
+- 恢复来源为只读证据副本 `local/issue13-audio-20261013/route-2/test_authored_audio_world_route.ps1`
+  3,429 B `FA9697084762C82E9F5FF05DDE8E71FF555ED8172C128BE01F0326FFF98E6D55`
+  （与甲件登记身份一致；与 route-1 旧副本差异恰为甲件 provenance 修 +4/−3），未 checkout、未盲覆盖 WIP。
+- 恢复后的最小增量版 13,156 B `AC7D43726B92F0DAD2135A84B3354089EE43FF9D9858FE3C6D958A437138EB5C`
+  被主审以"顺序式入口、无真 finally、延迟跟踪 child、吞扫描错误"退回，**未开测**，本轮重做为薄子 runner。
+
+### 24.2 主审退回点 → 修复对照
+
+| 退回点（msg_8ad85daea2d0 / msg_b29c5b379a26） | 本轮修复 |
+| --- | --- |
+| 生成/编译/identity-after/结果没有真正 finally，任何 throw 跳清理与回执 | 复用已审 review 骨架的外层 `try/finally`；route 前置核也包进 `try/catch` 记 problem，异常仍走 cleanup + 写回执 |
+| child 记录延迟返回，异常丢 PID；kill 后终态不更新 | 父进程 `Start-Process -PassThru` 后**立即**记 pid/StartTime；`WaitForExit(timeout)` 超时 `Kill($true)` 后再 `WaitForExit(10000)` 确认终态 |
+| 读取日志/祖先扫描吞错；`cleanup.unreadable` 只赋值不阻止删除 | 扫描一律 `-ErrorAction Stop`，`unreadableImagePaths` 计数上报；清理只按 reparse/真实依赖/child 存活/residue 拒绝 |
+| 普通测试失败便拒绝全部清理 | 清理判定与用例结果解耦；轻量结果照写（CreateNew + `Flush()`） |
+| 只前置核 7 个 routeSource，after 未核它们与实际加载 refs/pwsh | watched 集合前后都核：4 条 SUT 源 + 候选 + 回执 + 4 个 BepInEx 引用 + `System.dll` + `csc.exe` + 抽取器 + 测试源 + 子 runner + 本 runner + 当前 pwsh；漂移致命 |
+| 应复用已审 review 骨架的 route 模式，而不是再造顺序式入口 | 父 runner 新增白名单 `-Mode route`（默认空=原 capture 模式不变），子 runner 只做编译/运行/宣布 `ROUTE_OUTPUT` |
+
+### 24.3 本轮身份（未跑任何测试，待静态审）
+
+- 父 `tests/test_authored_audio_review.ps1`：27,468 B / 499 行
+  `3ED298EC0138ECD8108BD1181EA4A7AC8C82D9453FD010B5D8EE8E377D470556`，`parseErrors=0`，`git diff --numstat HEAD` = 122+/10−。
+- 子 `tests/test_authored_audio_world_route.ps1`：6,016 B / 114 行
+  `75B4BB9C82B124660D4CE9E78BA018159644B4638176E45B11CBC61C2B580485`，`parseErrors=0`，`git diff --numstat HEAD` = 107+/40−。
+- 默认模式未退化静态核对全 True：capture 子进程、`AUDIO_OUTPUT`、`-Journal -Transport -Playback`、
+  `FileMode]::CreateNew` + `$stream.Flush()`、外层 `finally`、`Get-Process/Get-CimInstance -ErrorAction Stop`。
+- 本轮零 TEMP 夹具、零 exe、未跑 route；`src`/Protocol/公共 current/ledger/旧产物/正式插件均未动。
+
+### 24.4 第二轮静态修正：真实绑定、清理门与两处误拒绝
+
+- 主审两条新反馈（`msg_a1778d1e3939` / `msg_43028672313c`）**不在本终端可见队列**（终端作用域仍只有
+  `msg_1a68cde46318` / `msg_8ad85daea2d0` / `msg_b29c5b379a26` 三条；run 作用域 1 条空记录；协调者队列仅他人
+  worker_done）⇒ 记 **UNKNOWN 路由**，不新建、不切 Run，按用户转述的要点静态修正。
+- 误拒绝一：允许加载根加入 .NET Framework 目录（`mscorlib`/`System` 实际所在）与夹具子输出目录（编译出的
+  测试程序集自身），否则健康跑批会被"loaded assemblies outside the allowed roots"错杀。
+- 误拒绝二：清理门在判"活跃消费者"前加 **≤5 s 有界宽限**（250 ms 重扫），刚退出的 csc/测试 exe 不再被当成
+  消费者；真消费者熬过窗口后仍然 BLOCKED，门没有放松。
+- 真实绑定加严：子 runner 自己的 `result.json` 必须把冻结候选同时写为 `candidate.sha256` 与
+  `run.arguments[0]`，否则记 problem；SUT 源仍逐条对回执 `identityFence` 行。
+- 修正后父 runner：28,935 B / 521 行 `D7F86CB80C2B3CD515A072182F4821B7F62152BED4E051E3714CB298BC035884`，
+  `parseErrors=0`，`git diff --numstat HEAD` = 144+/10−；子 runner 6,016 B
+  `75B4BB9C82B124660D4CE9E78BA018159644B4638176E45B11CBC61C2B580485` 未变（该版随后由 §24.5 取代）。仍未跑任何测试。
+
+### 24.5 H4 完整正文八点返工（静态，0 Temp / 0 exe）
+
+| # | 正文要求 | 实际逻辑（本轮落地） |
+| --- | --- | --- |
+| 1 | `bindingNames` 测试源/子 runner 必须 `tests`，产品 `src` | 绑定项改为 `{name,root}` 对：route 模式两条测试件绑 `$PSScriptRoot`(tests)，默认模式产品源绑 `$SourceDirectory`(src) |
+| 2 | fixture `New-Item` 及重查在同一外层 `try/finally`；setup/候选绑定失败禁止启动 child，finally 仍独立 fence/cleanup/result | `New-Item`+`Assert-SafePath -MustExist` 移入外层 `try`（stage 2a）；`$setupFailed` 由 setup 异常或 route SUT/候选绑定 problem 置位；child 段首行 `if ($setupFailed) { throw … }` 直接不启动，`finally` 照走 cleanup+回执 |
+| 3 | 子进程 Start 后立即登记 Process identity；父消费 compile/run terminal/drained，不可只凭 result.json 存在；超时先 Kill 登记子树并 bounded 确认，否则 BLOCKED 不删 | 子 runner：`Start-Process` 后立刻 `children.json` 落盘（pid+start+tag），timeout 用 `Kill($true)` 后 `WaitForExit(10000)`，stdout/stderr 必须可读才算 `drained`；父：逐 stage 读 `terminal/drained/exit`，未确认即 `cleanupBlocked`（保留夹具），并按 `children.json` 的 pid+start 精确杀仍存活的登记子树（start 不符即视为 pid 复用、不杀） |
+| 4 | 父回执 `CreateNew` + `Flush(true)` + 回读校验 | `$stream.Flush($true)` 后 `Get-Content|ConvertFrom-Json` 回读校验 `schema`，失败即 result stage problem |
+| 5 | 候选 hash/result 读取失败不能跳过轻量失败回执 | 新增 `Get-FileShaSafe`（MISSING/UNREADABLE 占位、绝不抛），回执内所有身份读取走它 |
+| 6 | 根目录 `StartsWith` 要分隔符边界；fixture 枚举含 mscorlib/framework/本测试 exe，三根会误拒全部正常，要精确登记 framework 与本轮 exe，候选必须真来自冻结地址，不放宽到全盘 | 新增 `Test-UnderRoot`（`$root + '\'` 边界，命令行走分隔符 token）；`Get-FixtureDependents` 改用之；加载门改为**精确名单**（候选、本轮 `AuthoredAudioWorldRouteTests.exe`、framework 的 `mscorlib/System/System.Core`）+ 两条声明根（`Managed`、`BepInEx/core`），并断言候选路径必须等于回执 `retained.path`（冻结地址） |
+| 7 | 三个成员真实 declaring type 是 partial Plugin，方法源不能猜成 `EtgMultiplayerMod.cs`；先 CodeGraph 定位并把真实成员源绑到候选 receipt；分别声明冻结时源码与当前可比范围 | CodeGraph 确认 `IsWorldPayload`(src/EtgMultiplayerWorld.cs:313)、`IsCompleteWorldEnvelope`(src/EtgMultiplayerWorld.cs:443)、`IsCompletePacket(byte[])`(src/EtgMultiplayerMod.cs:5364)；SUT 扩到 **5** 源并新增 `sutMembers` 成员→文件→行表；回执同时记 frozen(receipt fence) 与 current(工作区) 哈希，仅这 5 条比较，其余 WIP 树显式 out of scope |
+| 8 | 证明反射触发的 static 初始化不执行 Unity/Wwise native，不能因入口名是 validator 就推断纯 managed | 冻结候选 IL（Mono.Cecil，零执行）：`WireProtocol` .cctor 7 唯一引用 / `EnvelopeCodec` 无 .cctor / `AuthoredAudioDeliveryWire` 1 引用 / `TransportPolicy` 1 引用 —— Unity/Ak/BepInEx/Harmony 引用均为 **0**；`EtgMultiplayerPlugin` .cctor 24 唯一引用中 6 条为 `AccessTools.Field/Method`（纯托管反射）与 `Color/Color32` **结构体** 构造/静态属性，无 `AkSoundEngine`、无 `GameObject/Object.Instantiate` 等原生入口；三个被测成员：`IsCompletePacket` 4 引用（`BitConverter`、`Guid`、`UnityEngine.Object::op_Inequality` 纯托管运算符）、`IsWorldPayload` 0 引用、`IsCompleteWorldEnvelope` 1 引用（`Array.Copy`） |
+
+- 纯内存反例（0 Temp/0 exe）：旧前缀判定把 `…\i13-review-<guid>ff` 误判为"在夹具内"（新边界判定为 false）；
+  对真实加载集合 {候选, 本轮 exe, framework `mscorlib.dll`, `System.dll`}，旧三根**误拒 3 条**，新精确名单**误拒 0 条**。
+- 本轮身份：父 `tests/test_authored_audio_review.ps1` 36,232 B / 628 行
+  `A11A561EF6EB18E5900A1077B473391166C364C99581C22A0D1B743D5888364A`（`parseErrors=0`，diff 259+/18−）；
+  子 `tests/test_authored_audio_world_route.ps1` 7,376 B / 142 行
+  `70C818055FD38F91E8B38D3E8D920AC77B3B0F7677E8203C4FEF10BFBC994DD1`（`parseErrors=0`，diff 135+/40−）。
+- 5 条 SUT 源与冻结回执 fence **逐条一致**（Protocol `70171C7A…6213`、Delivery `680215BB…BAB0`、Mod `E2B54D89…ECC2`、
+  World `011A77AC…4F87`、TransportPolicy `0F3745F4…233E`）；旧 Playback 仍只作 out-of-scope divergence。
+- 仍未跑任何测试（0 Temp 夹具、0 exe）；`src`/Protocol/公共 current/ledger/旧产物/正式插件未动。
+
+### 24.6 H4 正文第二轮八点（静态，0 Temp / 0 exe，A11A/70C8 未放行）
+
+1. **空转绑定检查**：草稿在子回执解析**之前**读 `childResult.candidate/arguments` ⇒ 恒为 `$null` 被静默跳过。已移到子回执解析**之后**，并把"回执缺失/字段缺失"判为 problem（不再跳过）。
+2. **夹具独占 + 回执路径**：`New-Item` 前先 `Test-Path` 拒已存在目录（撞车绝不删别人的根）；建目录后写 `.i13-review-owner.json`（`CreateNew`+`Flush(true)`+回读校验 guid），cleanup **只**在 token 匹配时才删。`ResultPath` 在任何落盘前校验：必须在 `local/issue13-audio-20261013` 之下（分隔符边界）、绝对路径、祖先无 reparse；被拒即记 problem 且**完全不写盘**。
+3. **子输出目录前置**：父在 `Start-Process` 之前就定好 `route-child-<guid>` 并通过新参数 `-OutputDirectory` 告知子进程；`ROUTE_OUTPUT` 只作交叉核对（不一致即 problem），finally 一律按前置目录读子记录。
+4. **子进程身份与终态**：子 runner 先落 pid（`children.json` 立即写盘），`StartTime` 读取单独 try/catch（失败写 `UNREADABLE:` 而不是丢记录）；`Save-Children` 用 `Flush(true)`+回读；整段包在 `try/finally`，失败也保住身份/终态并写出 result。
+5. **真实流终止证据**：父不再用 `-ErrorAction SilentlyContinue` 吞读错误；改为对 stdout/stderr 做**独占句柄**打开（`FileShare::None`）才算 drained，失败即 problem。轻量回执新增 `compileRecord`/`runRecord`，保住 compile/run 的 pid/terminal/drained/exit。
+6. **进程语义收紧**：`ProcessCommandException` 只在消息为 `*Cannot find a process*` 时算 gone，其余（访问被拒/状态不可读）一律 BLOCKED；镜像路径不可读计数 >0 也 BLOCKED（不再"数一下接着删"）；登记子树 Kill 后有 10 s 有界确认，未确认即 BLOCKED 保留夹具。
+7. **0x13 误断言**：删除 `route-foreign-opcode-with-audio-shape-refused`（它要求 `!Complete(0x13 音频形状)`，与产品真实语义冲突）。拆成两条：`route-msg-enemy-spawn-complete-family`（0x13 = MsgEnemySpawn，形状 `len>=9 && data[8]>0 && len>=9+data[8]`，正/负形状各一）与 `route-audio-body-valid-but-routed-by-opcode`（音频 body 仍通过 `AuthoredAudioDeliveryWire.Validate`，但 0x13 的路由 lane **不是**音频投递）。**未改产品**。
+8. **IL 传递证明**（冻结候选，Mono.Cecil，零执行）：`IsCompletePacket` 里 `UnityEngine.Object::op_Inequality` 位于 `data.Length == 24 && data[7] == 132` 之后的分支（IL_09A7 `ldlen`→`ldc.i4.s 24`→`bne.un`→`ldelem.u1`→`ldc.i4 132`→`ceq`→`ret`；调用点在 IL_09C0），而 route 夹具构造的包长度分别为音频帧 80+、MsgEnemySpawn 13、wrap 后更大 —— **没有任何 24 字节包**，该分支对夹具不可达。Plugin `.cctor` 第一层传递：直接调用为 `AccessTools.Field/Method`、`Type.GetField/GetProperty`、`Dictionary/List/HashSet` 构造、`IntPtr.op_Explicit`、`Color/Color32` **结构体**构造与 `Color.get_black/white`，无 `AkSoundEngine`、无 `GameObject`/`Object.Instantiate` 等原生入口。5 条 SUT 只覆盖直接成员，传递审计单列（本轮只做到第一层，未展开到闭合集）。
+- 本轮身份：父 `tests/test_authored_audio_review.ps1` 42,997 B / 735 行
+  `B21408D68A025BA792A27651903D41441DA6A48BCBFA282D146B4515E593088B`（`parseErrors=0`，diff 369+/21−）；
+  子 `tests/test_authored_audio_world_route.ps1` 9,773 B / 184 行
+  `B28F48E41C943FB21C7AFC774A8611DD4CAB85BAA61EAA1B6F45CE9C8F88C799`（`parseErrors=0`，diff 177+/40−）；
+  测试源 `tests/AuthoredAudioWorldRouteTests.cs` diff 142+/6−（C# 未经编译验证，需放行后随批跑）。
+- 仍未跑任何测试（0 Temp 夹具、0 exe）；`src`/Protocol/shared/旧产物/正式插件未动；route-1/route-2 原样。
+
+### 24.7 第三轮退回（msg_4292e6cdba16）七点静态修复
+
+1. **子 `Save-Children` 空数组必败**：空 `ArrayList` 管道进 `ConvertTo-Json` 得 `$null`，`GetBytes($null)` 必然抛错（主审 0 文件实测）。现按 `Count -eq 0` 直接写 `'[]'`，并对 `IsNullOrWhiteSpace` 兜底；读回校验**数量相等**（不再只判非 null）。零文件纯内存实测：`empty-array json = '[]'`、`bytes=2`、`readbackCount=0`。
+2. **父独立收集子记录**：`children.json`/`result.json` 的读取原先嵌在 `ROUTE_OUTPUT` 公告成功分支里，无公告或抛异常时子记录全丢。新增 `Read-ChildRecords`（独立函数）并在**外层 finally 里、删夹具之前**无条件调用（自带 try/catch，失败只记 problem，不影响清理与回执这两个独立保障）；逐条把子记录的 `not-terminal`/`timed-out`/`drain-unproven`/`gone-unconfirmed`/`probeError`/`start-unreadable` 转成 problem。
+3. **子只打印 BLOCKED 不控制 exit**：子 runner 结尾改为汇总 `$blocked` 列表（逐 child 记录 + compile/run 记录缺失 + compile 错误 + test 退出码 + SUMMARY），非空即 `exit 1`；父侧同步按同一组门判 problem（不再"打印了就算报过"）。
+4. **`Get-Process` 精确错误 ID**：删除 `catch [ProcessCommandException]` 整类捕获与 `-like '*Cannot find a process*'` 英文字符串匹配（父 3 处、子 1 处，实测残留 0）。改为只认
+   `$_.FullyQualifiedErrorId -eq 'NoProcessFoundForGivenId,Microsoft.PowerShell.Commands.GetProcessCommand'`，其余探测错误一律 BLOCKED/记 problem。内存实测该 FQID 与真实 `Get-Process -Id <不存在>` 的 `FullyQualifiedErrorId` **完全一致**。
+5. **重定向 EOF 真证据**：`Start-Process -RedirectStandardOutput` + 瞬时 `FileShare::None` 打开**不能**证明泵已到 EOF。子 runner 改用 .NET `Diagnostics.Process`（`RedirectStandardOutput/Error`），在 `Start()` **之前**就把记录放进 `children.json`，`Start()` 后立刻写 pid 并落盘；drain 由 `ReadToEndAsync` 两个任务在**有界窗口**内 `Task.WaitAll` 完成来证明（未完成即 `drained=false` → BLOCKED），随后把捕获文本写入 `*.out.log`/`*.err.log`。`Start-Process` 残留计数 0。
+6. **三保障各自独立**：身份 fence、子状态与清理、轻量回执三段各有自己的 try/catch 与 finally 入口；任一失败都不会跳过另外两段，且任一失败都不为绿。
+7. **传递闭包未完成（如实声明）**：Plugin `.cctor` 只做到第一层直接调用（AccessTools/Type 反射、泛型容器、`IntPtr.op_Explicit`、`Color/Color32` 结构体），**没有**做到闭合集；本轮**未**实现"按真实源跨度抽取路由成员 + 显式 throw 原生边界的普通 CLR 适配夹具"。该边界保持"未触达"声明，未用第一层结果冒充执行全 DLL。
+
+- 本轮身份：父 `tests/test_authored_audio_review.ps1` 46,283 B / 791 行
+  `17E0B9886DA94FB3A320477EB327481E20061FB7ADA46E695D6F8D1C0D07DDF2`（`parseErrors=0`，diff 425+/21−）；
+  子 `tests/test_authored_audio_world_route.ps1` 11,623 B / 209 行
+  `A644633FBAF8781C64CC92894D9C4221FDFE5A0F0CA9054D4BB50970BA4718FE`（`parseErrors=0`，diff 202+/40−）。
+- 自检入口（零文件纯内存，可一条命令跑）：`empty-array json='[]'`/`bytes=2`/`readbackCount=0`；FQID 实测匹配 `True`；坏记录门产出 5 条（`not-terminal`/`timed-out`/`drain-unproven`/`gone-unconfirmed`/`start-unreadable`），好记录门产出 0 条。
+- 仍未跑任何测试（0 Temp 夹具、0 exe）；`src`/Protocol/shared/旧产物/正式插件未动。
+
+### 24.8 选定路线：真实源跨度抽取 + 显式 throw 的原生边界适配（静态，0 文件自检）
+
+**放弃**"Plugin `.cctor` 传递闭包"路线（它只证明第一层、且要求执行全 DLL）；**采用**原任务里就摆好的第二条：按真实源跨度抽取路由成员，外部边界一律显式 throw。
+
+- 新库 `tests/extract_authored_audio_route.ps1`（可 dot-source 的纯文本函数库，**不编译、不 `Assembly.LoadFrom`、不执行 Unity/Wwise 方法体**）：
+  - `New-RouteAdapter`：按成员名 + 大括号配对从冻结源抽取**逐字跨度**，记录源文件、行区间、跨度 SHA256、生成偏移与长度；把跨度引用的每个 `const` 从其**真实声明**逐字取回；其余依赖若能在真实源里找到签名，就保留**真实签名**并把方法体换成 `throw RouteBoundary.Touched(...)`，找不到签名的（框架静态类）如实列入边界清单。
+  - 生成本次自检：`spans=14 consts=42 boundary=79 bytes=59903`，其中 `STUBS 50`（真实签名 + 显式 throw）、`BOUNDARY-NO-SIGNATURE 29`（`BitConverter.*`/`Text.*`/`Guid.Length` 等框架调用，不是替身）。
+  - 抽取成员（源行区间 / 跨度 SHA 前 16 / 生成偏移+长度）：`Encode` 38-65 `0DC94A3D03F7B620` @293+1928；`TryRead` 69-103 `9D95CDED1F6908FD` @2221+2483；`Validate` 104-105 `013642ED1F028B94` @4704+148；`ValidEvent` 32-37 `E73F9A239D069D1F` @4852+359；`IsDelivery` 25 `F7F202825277BC93` @5211+121；`Finite` 24 `33BAACFD474B3A89` @5332+118；`Equal` 106-111 `B7E76CE192240967` @5450+285；`TryGet` 119-129 `94CD927CCAA0097A` @5799+501；`IsLossTolerant` 147-152 `AE50807776656EB8` @6300+293；`LaneOf` 61-72 `EF4596D3F4618101` @6593+614；`LiveChannelFor` 79-115 `60E9E30A5AF3DEF3` @7207+2076；`IsWorldPayload` 313-431 `FD04C7C7C0CFEA51` @9339+9459；`IsCompleteWorldEnvelope` 443-455 `066835B3FE24283F` @18798+867；`IsCompletePacket` 5364-5748 `7C3AA676CABAEB04` @19665+26868。
+  - **不用布尔替身**：夹具里跑的是上述成员的**逐字源码**，不是重写的等价布尔；路由与编解码语义都由真实成员决定。
+- **两码事分开验**：音频 decoder 的拒绝（`TryRead`/`Validate`/`ValidEvent` 的完整性契约）与 dispatcher 的真实约定（`IsCompletePacket` 对 0x13 家族按其**自身**完整包形状判定）分开断言；合法 0x13 其他 family 包**不再**当通用 dispatcher 负例。
+- 自检（零文件、纯内存）：`ROUTE_ADAPTER_SELFCHECK ok=True spans=14 consts=42 boundary=79 bytes=59903 problems=0`；对每个跨度做了"生成切片 ↔ 源跨度逐行相等"校验；并断言生成文本中**没有** `Assembly.LoadFrom(...)`/`Assembly.Load(...)`。入口：`tests\extract_authored_audio_route.ps1 -SelfCheck -Detail -SourceRoot <repo>`。
+- 已接线（本次静态，未跑）：子 runner 在编译前 dot-source 该库、生成 `route-adapter/RouteAdapter.generated.cs` + `route-adapter.manifest.json`，把 `adapter{generated,spans,consts,boundary,bytes,manifestSha256,problem}` 写进子回执，并把"未生成/生成失败"纳入 `$blocked`（非 0 退出）。
+- 身份：`tests/extract_authored_audio_route.ps1` 14,715 B / 247 行 `0D4230E3CC575B5B5832DEB4106C0C3AE7E9EC5D2CB65A6E96E5B5AAF2391047`（`parseErrors=0`，新增未跟踪）；`tests/test_authored_audio_world_route.ps1` 13,722 B / 241 行 `9CD722FEB3F5455F4074408F2DBF3E4979E54CBA49ADC2C0EB31E0E82431E590`（`parseErrors=0`，diff 234+/40−）；`tests/test_authored_audio_review.ps1` 未动（46,283 B `17E0B988…`）。
+- 边界（如实）：本轮**未编译、未跑套件、未清旧产物**；生成适配器的**编译可行性尚未验证**（留待放行后随批跑）；`boundary` 里 29 条无签名条目是框架调用而非替身；原生/听感仍未验。
+
+### 24.9 AST 选取 + 字节精确跨度（静态，仍不执行）
+
+- **成员选取改用仓库现成 Roslyn AST**（`tools/sync_audit/bin/Debug/net8.0/Microsoft.CodeAnalysis{,.CSharp}.dll`，`Add-Type -Path` + `CSharpSyntaxTree.ParseText`）：按 **真实包含类型**（沿祖先找到 `TypeDeclarationSyntax` 的标识符）+ **方法签名参数个数** 选 `MethodDeclarationSyntax`，匹配数 ≠ 1 一律 throw（重名歧义拒绝）。**删除了手写逐字符括号匹配**。
+- **字节精确**：跨度直接 `Text.Substring(node.Span.Start, node.Span.Length)`；生成文本**不再加缩进**，按 `generatedOffset/generatedLength` 取出的切片必须与源文件 `sourceStartOffset/sourceLength` 切片 `[StringComparison]::Ordinal` 完全相等（**不再 Trim 归一化**），并复算切片 SHA 与记录值一致、长度一致、AST 签名非空。
+- 自检实测：`ROUTE_ADAPTER_SELFCHECK ok=True spans=14 consts=42 boundary=79 bytes=53845 problems=0`（字节数由 59,903 降到 53,845 正是去掉缩进的证据）。跨度 SHA 也随之更正为 AST 节点本身（例：`Encode` `83C9983DE74DC24F`、`TryRead` `2E293F2793AEC1EB`、`IsCompletePacket` `7EA674A308CF5A55`、`IsWorldPayload` `F75BD56AB98E0895`、`IsCompleteWorldEnvelope` `572BCF86EE0F4460`）。
+- 库身份：`tests/extract_authored_audio_route.ps1` 17,642 B `4D7F97F6F9AD1E8937E39249F0F3B5AB8F193D899F7614ED4C0D8528BA20362C`（`parseErrors=0`）。
+- **尚未接线（下一件，仍不执行）**：子 runner 的 csc 仍只编译 `AuthoredAudioWorldRouteTests.cs`（`:169-170`）、仍把 `$Candidate` 与 `EtG_Data/Managed`、`BepInEx/core` 一起塞给夹具（`:177`），而夹具 `:24`/`:98` 仍 `Assembly.LoadFrom(args[0])` ⇒ 这条路径**仍会踩到未证过的 `Plugin.cctor`**。必须改成：csc 同时编译 `RouteAdapter.generated.cs`，夹具改直接调用抽取成员、**删除 `Assembly.LoadFrom`**，参数与引用清单随之收敛；在此之前**不得**声称该路径不加载插件。
+
+### 24.10 生成器收敛：合并同名容器 + 不重复 stub（静态，仍不执行）
+
+- **同名 class 合并**：consts 容器与 stub 容器改为**一趟并集**（`consts.types ∪ stubs.types`，每类型只出一个 `internal static class`）。实测 `classes=41 unique=41 duplicates=0`。
+- **真实成员不重复 stub**：抽取到的 `(containingType, member)` 集合先登记，解析阶段直接跳过 ⇒ 不再给已逐字抽取的成员再造签名 stub。实测 `stubs=49 spans=14 real-members-restubbed=0`（`AuthoredAudioDeliveryWire.Validate` 的重复 stub 已消失），边界计数随之 79 → 78。
+- 自检：`ROUTE_ADAPTER_SELFCHECK ok=True spans=14 consts=42 boundary=78 bytes=52121 problems=0`。
+- 库身份：`tests/extract_authored_audio_route.ps1` 17,798 B `9607FC7191EBB9849BF93CF75E3D73F5879A703C90883F94C06BB874666B7AA1`（`parseErrors=0`）。
+- 依赖清单（完整，生成时随 manifest 输出）：42 条 const 逐字取自真实声明；49 条保留真实签名 + `throw RouteBoundary.Touched(...)`；78 条边界里 29 条无签名（`BitConverter.*`/`Text.*`/`Guid.Length`/`Name.Length`/`Table.Length`/`DeliveryKind.*`/`ChannelId.*` 等框架或枚举调用，**不是替身**）。
+- **仍未接的实接线（三刀，下一件）**：①子 csc 加入 `route-adapter/RouteAdapter.generated.cs`（当前 `:169-170` 只有测试源）；②夹具删除 `Assembly.LoadFrom(args[0])`（`:24`/`:98`）并改为直接调用抽取成员，不再需要 `$Candidate`/`Managed`/`BepInEx/core` 三个运行参数（当前 `:177`）；③父 route 参数与冻结输入合同同步收敛（`-Candidate` 退化为仅身份记录，引用清单只保留编译所需）。**在接完前，不声称该路径不加载插件。**
+
+## 25. H4 源绑定离线任务：主审独立最终验收（2026-10-13 归档）
+
+### 25.1 正式结果（主审独立执行，非本人复述为自跑）
+- 冻结后真实生成体 -> child 原 projection -> 完整 entryRow 消费者：**8 控全部符合**；307 输入、301 src 集合稳定。
+- 正常 route **第二轮**：2026-10-13 **21:14:37 至 21:17:22**，**exit 0**，`SUMMARY checks=90 failures=0 nativeUnityExecution=false`。
+- 三个 span：`validatedCount=3` / `validated=true`；333 条围栏记录、319 个唯一路径事后复哈希稳定。
+
+### 25.2 回执与清理
+- 新回执：`local/issue13-audio-20261013/route-e6ade6bc7ac34c0f83ec3f70053abe15.json`，**390,493 B**，SHA256 `EDF43CC94C87F42A76FD73F3A5E01F8B4F0F27FAFAC87AE6F3896E056EA260F9`。
+- 夹具 `%TEMP%\i13-review-cc48aa1a81fd49acb3af706565259e6e`：**8,653,145 B -> 0**，`verified`/`removed`；主审独立探测 `TestPath=false`；child 侧 parent 23260 / csc 33296 / fixture 16696 均已终止。
+- 旧 90/3 失败回执（391,575 B）**保留**；两轮回执合计 **782,068 B**；旧 receipt / candidate / BLOCKED 项未动。
+
+### 25.3 过程实况（不回写成通过）
+- 首次联调：8 控符合，但 **A 并发下两源漂移导致 exit 1**；冻结复验后才通过。旧失败记录保持原样，不作为通过。
+
+### 25.4 本轮最终四输入身份（冻结）
+- `tests/test_authored_audio_review.ps1` 81,648 B `5118975761CC5338BA7E9E5DC605D195B800C294C4D4CF31CDD9AF8732D9B074`
+- `tests/test_authored_audio_world_route.ps1` 19,377 B `FBEB2F76B286C26A0D752F307F8C11E52F487301695A90EFE65FF1887BE5A528`
+- `tests/extract_authored_audio_route.ps1` 60,956 B `8FF6C7C4AD28EAD7D04F5DB85A85AF9CEAA8CA35836835FF0FCA99E1303D2EBE`
+- `tests/AuthoredAudioWorldRouteTests.cs` 16,915 B `15935704848ADDC5F6E9699F9438E4D1190C5D6EBC53ADF1495A5F61F32D5781`
+
+### 25.5 未覆盖边界（如实）
+- 全程离线普通 CLR：**无 Unity / Wwise 原生 body、无 EtG 启动、无部署、无网络时序**；真实听感未验。
+- 本件未执行主审套件，未以其结果自称自跑；产品 7 SUT / 旧 receipt / candidate 未改。
+- `worker_done outcome=succeeded` **仅指 H4 源绑定离线任务**，不关 #13、不关 Goal；未 commit、未 push。
