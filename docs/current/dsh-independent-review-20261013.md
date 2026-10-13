@@ -1,5 +1,88 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：新生成账拒绝与未合并身份复核
+
+本节是 `df75da1adcb25810e534229d5b1b451ed702ad38` 之后的静态增量，
+优先于下方旧候选状态。只继续原 A/K2，12/14 已归档关闭、余额耗尽 `0/12`；
+主协调无产品实现。本次四文档范围见 [#4 评论 545](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/4#issuecomment-545)。
+
+### A：双端绑定已补，两个新场景仍不足以证明逐调用归属
+
+所审静态快照（原 A 仍继续编辑，使用前须重新核对）：
+
+| 输入 | 字节 / SHA256 |
+| --- | --- |
+| `src/EtgMultiplayerProjectileReflectionNative.cs` | `120540 / 824859561C66413493505BC3AB91E205EA29C0A6172D2360B5424D759397C226` |
+| `src/EtgMultiplayerProjectileReflectionCallers.cs` | `55433 / 3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E` |
+| `tests/ProjectileReflectionClientAuthorityTests.cs` | `160735 / 68862FCF51F837D3E8CE618EC57AE7BE1EBDCC29B36FA17BD56C7D420C0F486D` |
+
+此前 `590F8F25...` 已为独立本体异常用例补 H/C 两端 inbound 绑定，并在 Pump
+前取得 pending，以真实 `p.reflected` callback 抛错；Tick/Pump 本身并不绑定
+处理器。此增量见 [#17 评论 547](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/17#issuecomment-547)。
+随后 `6886` 在 `tests/ProjectileReflectionClientAuthorityTests.cs:1477` 接入 veto，
+在 `:1521` 接入本体内再次 Contact，但仍有以下可定位的证明缺口：
+
+- `:1537-1541` 只对同一 `pair.Replica` 再接触，`nested++` 不证明内层原体
+  完成或独立 pending 存在；`:1552` 仅在全部返回后要求 outer 完成，旧全局
+  槽也能满足。须观察外层尚未完成时的账，且实际驱动独立内层完成。
+- `:1496` 的 veto 与产品 prefix 都是 `Priority.Last`，单凭相同优先级不能
+  证明产品先消耗令牌；还须绑定真实 patch 顺序和被取消的授权调用，并验证
+  本体/尾部未执行，不能把第一次 Contact 或其他调用的 veto 当目标证据。
+
+已反馈 `msg_4a048bcaae3e`。原 A 仍须实现七父完整副作用、逐 pending 寿命、
+Gun 真实返回消费者与多弹/乱序/单拒/重复/重入。当前不批准正常复跑；
+最新实际结果仍 **40/4**，内存诊断为零不等于行为通过。
+
+### K2：生成 helper 不等于真实生成点和清理用途已闭合
+
+所审快照见 [#8 评论 546](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-546)：
+
+| 输入 | 字节 / SHA256 |
+| --- | --- |
+| `tests/test_cannonbalrog_smoke.ps1` | `87754 / 426DBC7BABAEEEC1C671865C52E87540EA09AF7546F3D7664FFC9CCBF9D9898B` |
+| `tests/test_demon_wall_death.ps1` | `90796 / AF8817D8703AEBAA12E3E6D5D5484232B76E305EA06789B6FB1A2399A70066F3` |
+| `tests/test_mine_flayer_trails.ps1` | `88032 / 0077B96F27A437D19CAA85CDA5E003D9075E46F660C17616DAC335114EB1D8F7` |
+
+以下行号绑定上述 Cannon 快照，不追认后续编辑已经通过：
+
+1. `tests/test_cannonbalrog_smoke.ps1:615` 的 clock 写入、`:639/645/665` 的
+   复制及 `:663/672/727/735/759/765/1221/1236/1256` 的 JSON/日志/mutant/结果
+   写入仍绕过生成账。禁止清理时补录或按扩展名放行。
+2. `:397-399` 删除前未核当前 bytes/SHA 与完成凭据；`:468` cleanupGate
+   只看判活和 child 终态，不能替代逐目标身份复验。
+3. `:376/385` 用最后 case 名代替失败与剩余用途，PASS 也会保留最后成功
+   case，FAIL 无法据此保留共享输入/脚本/回退；不同 case 且 completed
+   不是删除许可。生成账还缺唯一 generation/child 与完整输入关联。
+4. `:205-208` 对缺失输入只是跳过；最终门须拒绝缺失 cleanup 或生成终态。
+   精确校正：已有 `unprovenChildren -> problems -> FINAL FENCE problems`
+   失败链，不能误报完全未接或在修改时删掉它；真实字段为
+   `children/unprovenChildren/livenessConclusion/cleanupGate`。
+
+已发 `msg_784f6a99352d` 与校正 `msg_352583d3fc46`，原 K2 继续三 runner
+静态修改，未批准套件、Emit/csc、Temp 或删除。精确恢复和独立 PID `13/0`
+不重做；原 Cannon 第 208 个变异失败及后 46 个未跑仍保留，三 Host 未接受。
+
+### F20 与 G：证据支持的范围不扩大
+
+- [#22 评论 541](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/22#issuecomment-541)：
+  只读 Cecil 元数据支持 BankBagItem/BankMaskItem/PaydayDrillItem 的 nullable
+  string ID 序列化/反序列化合同，不能据此认定某次用户日志的实际来源。
+  `src/EtgMultiplayerPickupState.cs:139-143` 的 Chest null-consumer 说明不成立：
+  `CachedChestData.Serialize()` 返回 `String.Concat`，Deserialize 的 IL000C
+  无保护调用 `String.Split`。RecoveryFormat 10/ClientJournalFormat 11 未变，
+  老解码器遇 tag 5 返回 null，进入 `Malformed recovery item.`；wire 132
+  不证明持久化格式边界已处理。F20 runner 仍不运行，不复活已结算工作者。
+- [#13 评论 544](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/13#issuecomment-544)：
+  G 六候选路径与既有独立轮次全部 18 原始输入，当前完整 SHA/字节数一致。
+  `local/issue13-companion-20261013-160446-543/result.json` 仍为
+  `51408 B / 1265283E80D8DE53398A7A1C68BDE30909B71CC07345BC9CCDF6A3C33197AC89`。
+  原 `116/0 + R13 91/0`、57 成员跨度、5 child EXITED/EOF、两个版本目标
+  标签各 1 均保留原 stand-in 离线边界；不是本日新测试或联合 132/持久化/
+  四端原生接受。原 Temp `0 -> 719021 -> 0 B` 是旧轮事实，不是本轮清理。
+
+本次静态复核无新测试输出，`0 -> 0 B / NOT_CREATED`；没有删除或原生执行，
+旧 BLOCKED 不重试，必要回执继续保留。全部候选、预发布和完整同步 Goal 开放。
+
 ## 第五代后续：判活 13/0 与未合并 runner 预审
 
 本节记录文档提交 `fd987c0451442eaf9405241394e3061d710fa59f` 之后的新证据，
