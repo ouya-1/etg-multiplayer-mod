@@ -6,7 +6,9 @@
 执行时 HEAD 为 `9996cf38ea43126a86615b865b744dd070271f87`；
 更早的 S2 轮执行于 `1231847e342e6a5b8f6a0eaab6e518cdbf4f1d18`。
 两者均为文档基线，工作区产品及测试候选尚未随这些提交合并。
-下文两次 Cannon 轮执行于 `16333b0b69fe307e8254481e13cbd48d0d8027da`。
+下文前两次 Cannon 轮执行于 `16333b0b69fe307e8254481e13cbd48d0d8027da`；
+第三次 Cannon 及两次 A 的 40 检查轮执行于
+`92441008a3533b293e8a7edd523b7b04949305d0`。
 当前调度和未完成项以 [项目状态](PROJECT_STATUS.md) 及实时 Gitea 为准。
 
 G 随后本人结算并完成证据归档关闭，A/H4/K2 仍未结算。
@@ -171,7 +173,49 @@ A/G/H4 未轮换。没有新增工作者、部署插件、启动游戏或执行 
 不能证明尚未分类的投影在清表后仍被保护。两项均已退回原 A，
 要求真实产品生命周期绑定与类型对齐；本次只读核验无输出目录、无清理动作。
 
-## K2：Cannon 两次失败
+### A：后续 40 检查两轮
+
+原 36 检查/7 失败未覆盖。补充真实枚举、局部门禁适配和入站控制后，
+主审正常入口先得到 40 检查/21 失败，修正五处夹具前置和观察时点后，
+再得到 40 检查/8 失败。两轮均 compiler exit0、fixture/runner exit1，
+没有使用 `ExpectFailure` 将失败包装为成功。
+
+- 40/21：目录 `local/issue17-client-main-7fe033d053934ac6aabffe6c55139f48`；
+  `result.json` 59961 B、
+  `FC4E7C49EBEA6C722BBD8FEFAFB21030BEFDBC5732E9B2054DA04F440EA339A6`。
+  `test.log` 3865 B、
+  `216E78E9AE0051401E03B91CCED4FC4ED82470B15D0EF2D999C4CB75F9388E0A`，
+  加 `identity.json` 16959 B 和空 `compile.log`，共四文件/80785 B。
+  csc PID13940、fixture PID21216 均 registered/quiescent、双 EOF/logVerified，
+  无 timeout/queryError，主审 OS 回查均不存在。
+  Temp `C:\Users\17559\AppData\Local\Temp\etg-reflection-bf7acab98588404a927f2581e64e6162`
+  的四生成件 387016 B 已清至 0，根不存在。详见 #17 评论 455。
+- 40/8：目录 `local/issue17-client-main-463c72a674f04a92878f1e30cc50a9dc`；
+  `result.json` 58316 B、
+  `390DCBCD65C3A79AD635582635096DAA0AA9282154A515D5A8F71E40C4C3F065`。
+  `test.log` 3059 B、
+  `1F09214334DAA2D47F5EF5A9683D8AF2D408155BCA7DCD3B2A3BACC711E32EC8`，
+  加 `identity.json` 16959 B 和空 `compile.log`，共四文件/78334 B。
+  csc PID10104、fixture PID35220 均 registered/quiescent、双 EOF/logVerified，
+  无 timeout/queryError，主审 OS 回查均不存在。
+  Temp `C:\Users\17559\AppData\Local\Temp\etg-reflection-7c45b820380e4737807d3aa6f70ef034`
+  的四生成件 386722 B 已清至 0，根不存在。详见 #17 评论 457。
+- 两轮 runner 均为
+  `0EB1923F70B704A7CC128BF9B6AC73F9416FA9FB785D01095E1107B75194B22D`，
+  75 项围栏按 `expected` 字段独立复核无漂移，`closingErrors=[]`、
+  `finalizedClean=true`，真实写后 `RECEIPT_VERIFIED=True`。首次复核脚本误用
+  不存在的 `sha256` 字段，已纠正重查，未采信那次全量假漂移。
+  本轮 local 四文件分别用于失败、输入身份及编译空输出证据，未尝试删除。
+- 40/8 的 fixture 为 139469 B、
+  `211F95D88B0BCC6E79B000286B8648AA434F1ADDC81CCA282FA9E08130AC1177`。
+  修正内容是合法无敌帧前置、销毁前保存对象引用、重入计数采样时点、
+  未获 grant 前不得反射的断言，以及首轮完成后的 stale 伤害快照；
+  不是放松产品门禁。剩余八项涉及授权前进入父体、迟到门禁、重入/异常和 duplicate。
+  主审又查实 `ReflectionEntryGuardAllows` 仍残留 `value is bool` 假设及只读
+  animator property 的旧路径，已退回原 A 按真实枚举与既有 helper 修正。
+  七个父入口完整合同和原生四端仍未完成。
+
+## K2：Cannon 三次失败
 
 均由主审使用指定 PowerShell 7 执行 `tests/test_cannonbalrog_smoke.ps1` 正常入口，
 不执行 Unity/Wwise 原生方法体。原始失败回执未覆盖。
@@ -220,6 +264,37 @@ A/G/H4 未轮换。没有新增工作者、部署插件、启动游戏或执行 
 - Gitea #8 评论 440 保存结果、具体下一步及残留；原 K2 仅继续三 Host 接线静态修复。
   旧两处 V04 和上述第一次 Cannon `BLOCKED` 根均未动。
 
+### 第三次：变异未被捕获
+
+- runner 79943 B、
+  `F8C4EC1DCFC80A1C9F836D01AB064EB739834FAA983117D6C9AEAB324442724E`。
+  基线 `610/0`、API 仅元数据编译 exit0、接线检查通过；实际运行 208 个变异，
+  前 207 个被捕获，第 208 个 `capture-generation` 为 `610/0`、exit0，
+  触发 `Mutation not caught completely: capture-generation`，整体 exit1。
+  其余 46 个未执行，不称完整套件通过。范围及结果见 #8 评论 452、453。
+- 输出根
+  `C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-6321360cd5f14b02a7744d4637fda08a`；
+  `k2-harness.json` 1327861 B、
+  `429284CAC4D4FFF0E69224C24DE71CCD74CF34143BE3A1432CFBC12BC402D662`。
+  419 个 child 均 EXITED、双 EOF/drain、无 timeout，
+  `unprovenChildren=[]`；27 原输入、47 工具及八个 API 引用独立复核无漂移。
+- 唯一变异锚点将 `ClearCannonbalrogSmokeCaptures` 中的 generation 更新改为 null，
+  字段初始 new object 保留。第一次 Clear 仍能从旧对象换为 null，既有单次换代控制
+  不能使该变异失败。冻结源
+  `95E1996100761235516AFD12C7933CFB7D02C3661F22F7FF29197759C8827410`，
+  变异源 `2C3BDCEAA1A519B3F5225FB73E4CD23D3397599DFEEF163B806377ED77D6579B`；
+  主审核对只含该替换及 runner 写入时追加的末尾换行。
+  后续须保持换代隔离目标，审清变异语义与重复生命周期控制，不删变异或放宽预期。
+- 清理门返回 `ORPHANS`、`cleanupGate=false`、`cleanup=BLOCKED`，0 删除；
+  清理前后均 893 文件/46939067 B，加回执后实际 894 文件/48266928 B。
+  不重试本根清理，不把残留称为人工最小化。
+- 主审发现确定的 PID 复用误判：runner 仅凭 PID 存在就报告旧 child 活着，
+  不比较已登记 startTime。PID32312 原为 csc，启动于 `09:33:16.3411336Z`，
+  复查已是创建于 `09:34:36.470945Z` 的 `svchost.exe`。
+  其余四个所报 PID 后来不存在，不能仅凭消失推定当时身份。
+  未来修复须区分精确子进程身份、复用 PID、真实消费者与 UNKNOWN；
+  本次回执和 BLOCKED 不改写，未停止任何无关进程。
+
 ## K2：三个 runner 误删与恢复
 
 [#8 评论 445](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/8#issuecomment-445)
@@ -257,6 +332,24 @@ A/G/H4 未轮换。没有新增工作者、部署插件、启动游戏或执行 
   与工作者本次三个源文件误删不是同一事件；两个 Cannon 根仍分别保留
   23 文件/1126760 B、62 文件/2478002 B。
 
+随后恢复过程又发生了独立的覆盖事故，详见 #8 评论 451：
+`seq2815 / call_2e2e892e235b45f4a6d288f5` 先用 `checkout-index -f` 写入三个旧基底，
+再因 `op_Subtraction` 错误退出；Cannon 已核字节也被覆盖。
+主审第三轮的准备动作被 `Cannon runner changed since review.` 拦下，
+当时未创建输出、未编译或执行测试，不算一次实际运行轮。
+原 K2 随后于 17:29 按精确副本和原成功 Edit 恢复 Cannon，主审再核字节后才执行上述第三轮。
+
+本次核对时 Demon/Mine 在磁盘上仍是 43607/40962 B 的旧基底，不是恢复完成。
+纯内存恢复器已经逐项纠正绝对/相对路径错配、遗漏 `replace_all`、
+JavaScript 替换串解释 PowerShell 文本中的特殊美元符号，以及误用失败 Edit：
+`OLD:1770` 的结果 `seq1775` 明确 `data.message.isError=true`，因读后文件变化拒绝写入。
+主审不执行历史脚本，只用成功 Edit 独立得出 Demon 42 条/62329 B/
+`56B6E56E169FD20CC7627F90A3B01A3013DA7ABA7669B0B7EF3077977853AA24`、
+Mine 37 条/59535 B/
+`46F0BE95B33F43D6589D95C560597B62D10BC119EB4E5ACEBD84A3D6D9869406`；
+原 K2 已复现这两个中间身份，继续补真正缺失的机械转换，尚未写回最终 WIP。
+搜索到写入关键字不代表该命令修改过 runner，Temp 对照探针和只读检索不得混入恢复链。
+
 ## G：结算、证据归档与关闭
 
 - 本人完成消息 `msg_584dc177d2a5`：
@@ -283,9 +376,12 @@ A/G/H4 未轮换。没有新增工作者、部署插件、启动游戏或执行 
 
 ## 未完成边界
 
-H4 仍在真实三入口源适配的内存语义闭包上工作，尚无本批 route 执行结果。
-K2 两次 Cannon 正常入口整体均失败，三 Host 静态锚点和单基线不能代替完整套件。
-A 七个父调用者的完整同步副作用与返回合同仍未完成，36 检查不能代替全部合同。
+H4 在生成器 `1E3E037EF4454B674DBF7B7242F48253897F7BCF7EAB6A47846F2E4CDB710595`
+上报告七树/CSharp5/ConsoleApplication/三引用的内存诊断为 0，未执行套件。
+主审发现父子跨度字段不一致、generatedFragment 只有签名而非完整方法体，
+以及异常收集路径未阻止清理，已退回原 H4 静态修正；零诊断不代表这些入口通过。
+K2 三次 Cannon 正常入口整体均失败，Demon/Mine WIP 尚在精确恢复中。
+A 七个父调用者的完整同步副作用与返回合同仍未完成，当前 40/8 不能代替全部合同。
 G 的上述兼容控制已独立通过且原任务已归档关闭，联合候选审查和产品同步仍未完成。
 全部 Issue、原生四端验收、候选归档同步和本批预发布均继续按原 Goal 推进，
 不把本文记录或文档提交当作产品已合并。
