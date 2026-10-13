@@ -1,5 +1,28 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g10 三轮与第三 Cannon 的最终事实
+
+g10退休入口实际 **231/3，compiler0/fixture1/runner0**，原三条退休失败不变，
+`review-require-client-execution-waits-for-grant`仍PASS，不是用户231/4通过。
+#17评论646/647保存75输入、完整原因、真实Start/Complete及八文件身份。
+结果 `local/issue17-native-retire-20261014-g10-main-fff70e38/result.json`：
+6190 B / `B6737D2B73B4D52A433AECD77791F383188FD3FAE617414BEC16B3E72C24E4A3`。
+无Temp，local446008->446008B，ACTIVE_ISSUE17_EXCLUDED，无补录或删除重试。
+同源47/3->225/0->231/3已实跑但未验收，原A输入固定已解除，
+继续三个红例、七父完整副作用、逐颗独立授权及真实返回消费者；原四个旧失败已绿。
+
+第三Cannon实际 **611/0基线、254变异全捕获，runner1，266.0317513秒**。
+最终在原runner768行`@($live.orphans).Count`再次触发7.6.5的
+`Argument types do not match`；这不是先前已修的receipt空数组问题。
+#8评论638/648保存77输入、全部变异摘要和35个现存文件身份。
+结果 `C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-6f07ec4707734247a0433b2f6a6ec729\result.json`：
+29069 B / `9E27E819B2583D1530A182A1A729CF02039B9EAB186D607FF0B17458E434F2AE`。
+清理已发生但首次harness尚未落盘；删前大小、精确删除量、持久逐子账均缺失，
+不借用第二轮511子进程或删除量。当前35文件1789237->1789237B，BLOCKED保留，
+无路径消费者/重解析，不补录、续删或重试，前两个旧Cannon根也保持不动。
+原K2继续原三runner的计数修正及清理前真实证据持久化，再新根完整三Host。
+没有游戏/Unity/Wwise/网络执行、部署或新DSH；全部未合并候选与完整Goal仍开放。
+
 ## 2026-10-14：g10 native 同源回归 225/0
 
 主审在g10 A1闭环后，同源正常运行native：**225/0，compiler/fixture/runner均0**。

@@ -1,5 +1,76 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：主审 g10 退休实际231/3
+
+A2已在c3060cca闭环，按#17评论646同一75输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -ReviewRetirement -ExpectFailure -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-retire-20261014-g10-main-fff70e38"
+```
+
+直接runner0，3.147031秒，compiler0/fixture1，231checks/3failures：
+
+```text
+FAIL review-require-registered-host-stopped: Network removal left the old native object active: updates=1, projectileEnabled=True, bodyEnabled=True.
+FAIL review-require-retired-endpoint-gate-stays-closed: Closed endpoint was forgotten by the native Update gate: allowed=True, updates=1.
+FAIL review-require-retired-object-cannot-register-again: The same live enemy-owned object acquired another world id: old=1, new=2, births=2.
+PASS review-require-client-execution-waits-for-grant
+```
+
+第四项为真实PASS，result.repairedCounterexample已标明，用户231/4并未通过。
+75登记输入结束时均未变；35 manifest与g10 A2的inputs.json同SHA，源为1606E1EB/0CBFD8。
+#17评论647保存八文件完整身份，输出`local/issue17-native-retire-20261014-g10-main-fff70e38`：
+
+- result.json：6190 B / `B6737D2B73B4D52A433AECD77791F383188FD3FAE617414BEC16B3E72C24E4A3`。
+- test.log：12253 B / `305B84886F6323D2FD45E812ED3751511CA89A090400A2393C30E3E8DA8903A0`。
+- inputs.json：8610 B / `21D6744B4DDD7C5FA533F4E4BAF110E5CB36788A4AF7BCC4E17B8E855475C607`。
+- run-start.json：866 B / `371A7F0FE9934D50D1FED8E7F587F5CEAD9E91D886C22B8DEE903E7420866854`。
+- run-completed.json：1438 B / `10FCB03CB9FD11198977D66DB71A1DB18B0D4272632761E9AB93399BEC193691`。
+
+真实Runc760c076-2fcc-44d9-aede-43c4a290a330，producer31840/
+start2026-10-13T21:43:21.4976684Z，Start21:43:21.8568009Z，
+Complete21:43:24.5756761Z/FAIL，notProduced=[]，回执与实际产物身份独立核实。
+command空白不补写；native逐子PID/start/有界EOF账缺口仍在。
+无Temp，local八文件446008->446008B，ACTIVE_ISSUE17_EXCLUDED，
+无消费者/重解析/子目录，未Prepare/Apply、补录、删除或旧BLOCKED重试。
+g10有序47/3->225/0->231/3执行完而未验收；已解除原A输入固定，继续原完整合同。
+
+## 2026-10-14：第三 Cannon 在最终计数处失败
+
+按#8评论638登记77输入真实运行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_cannonbalrog_smoke.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-6f07ec4707734247a0433b2f6a6ec729"
+```
+
+直接runner1，266.0317513秒；baseline611/0，254mutants均exit1/checks611/failures>0，
+capture-generation611/1，CLI依次报告全部MUTATION-CAUGHT。整体result.status=FAIL，
+其中failures=0只属于基线。最终准确错误：
+
+```text
+OperationStopped: G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\tests\test_cannonbalrog_smoke.ps1:768
+768 | $k2LiveCount = if ($live) { @($live.orphans).Count } else { 0 }
+    | Argument types do not match
+```
+
+该C90新增表达式仍包装Generic.List[object]；先前7.6.5纯内存对照只核receipt空数组，
+没有覆盖它。不能切7.6.6取绿。#8评论648保存254项实际摘要和35现存文件身份。
+本轮root为`C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-6f07ec4707734247a0433b2f6a6ec729`：
+
+- result.json：29069 B / `9E27E819B2583D1530A182A1A729CF02039B9EAB186D607FF0B17458E434F2AE`。
+- inputs.json：21765 B / `2FC1C560F3C46ECC5CFB977869CF97698ADCD99E1C3764C44251B71B951A63E3`。
+- clock-provider.json：59672 B / `B939E3DFA207C5DD6B403EE17AC1A5F71B491C40733A5715FABA43B055027690`。
+
+77登记原输入在结束时全部匹配。清理已发生，但错误早于首次harness落盘，
+故没有k2-harness*.json；删前大小、精确删除文件/字节、持久逐子PID/start/EOF账
+为缺失/UNKNOWN，不能借用第二轮511子或从残留反推，也不写成0或DONE。
+当前35个平面文件1789237->1789237B，BLOCKED保留，无消费者/重解析/子目录。
+不回填生成/删除凭据，不续删或重试，前两个旧根也不动。
+msg_259d76175b2d已要求原K2窄修三runner并在真实清理前持久保存生成、
+输入、消费者、当前身份及进程结论，易失败计数/状态组装前置，保留所有拒绝门及最多一次。
+新候选须独立核查后全新根正常完整Cannon->Demon->Mine；无Unity/Wwise体、
+游戏、网络或部署，本轮与完整Goal均未验收。
+
 ## 2026-10-14：主审 g10 native 225/0
 
 A1已在20e0ef67闭环，按#17评论640登记75输入执行：
