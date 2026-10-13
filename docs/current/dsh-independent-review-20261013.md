@@ -1,5 +1,65 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 03:24：原 A g8 客户端 47/6
+
+原 A v4 事件 seq21446 / `call_00_og0sflkjersc0kwsnzs9felr` / result21451 的
+完整命令和 75 项输入已直接记录于 #17 评论 599，未重放历史脚本。
+实际 compiler=0、fixture=1、47 检查 / 6 失败，状态 `FAIL_EXECUTION_OR_VALIDATION`。
+原命令通过管道过滤后又读日志，独立 runner exit 未即时保存，不从 isError=false 或
+最后命令推定；result.invocation.command 仍为空，不补写原回执。
+
+相对主审 g5，47 个 case 保留，13 个 FAIL 转 PASS、1 个 PASS 转 FAIL。
+原四个失败中 `a-replay-that-fails-closes-the-guard-window` 转绿，其余三个仍红。
+全部六个失败原文：
+
+```text
+FAIL an-accepted-contact-survives-the-round-trip: The authorized entry was dropped when the animation state changed during the round trip. reflections=0 calls=0
+FAIL a-reentrant-contact-inside-the-replay-stays-native: The nested contact destroyed the record of the invocation that ran.
+FAIL a-cancelled-body-never-records-completion: The cancelled body or its tail still ran. calls=0 reflections=1
+FAIL a-body-driven-nested-contact-keeps-its-own-account: The inner body never ran to completion, so no independent completion happened. calls=1
+FAIL a-second-request-while-awaiting-application-is-a-duplicate: A second request during AwaitingApplication was not refused as a duplicate. phase=AwaitingApplication leaseVersion=2 expectedVersion=1 requesterMatches=True inboxHead=none afterPhase=AwaitingApplication afterLeaseVersion=2 stale+1 duplicate+0 foreign+0 applied+0
+FAIL the-range-entry-keeps-its-stack-and-returns-its-real-count: The range entry returned 1 instead of the two it actually reflected.
+```
+
+核查时 75 项输入全部与盘面匹配。Native 为 123795 B /
+`A3C24211E0569BEE4DD85B1979BDD3A94E6C424947609BB9041F729A7D2D1298`；
+Callers 为 55433 B / `3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E`；
+CallerTests 为 31390 B / `1751A41EEE66A9132DFE776AAFD456F97B23472C6F6486405346FB74E47B439D`；
+client fixture 仍 162713 B / `6E41551F1617331FD77F26C23B86475D694DB750BBE4A4EBBC7979D9E9AF1A26`；
+runner 为 35757 B / `89B53730E283AE2648643076E73357CF31B098695A95D4980A4731D806130170`。
+
+输出 `local/issue17-client-main-20261014-g8-b229a73b30ae`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 58182 | `B470D625826DC3A8A94DAE3D7C5FA80E01E860DFCEE8955912773BC69ACB646A` |
+| test.log | 3491 | `DC10E1B316B7236111761EBA11A1D5E608A56F7DC68EB1C76945332A114A9D59` |
+| identity.json | 16959 | `CBE9B511FC22CC2E720FE7E90FB375809CAC31D3CAC9A89BA336E7920F42E8BF` |
+| run-start.json | 826 | `FC32F4111C47936621D61419D3503D6FAAE6562AC40D236608AEC882B2C0B96A` |
+| run-completed.json | 1380 | `EF3FAC2EC52A839C42D3ADA277A83CA4AC79F1B998823DBC9C10BEAFF3637C14` |
+
+真实 Run `5d001af8-18f3-4afc-acf0-982fa4fd9287`，producer PID28448 /
+start `2026-10-13T19:24:54.4022711Z`，Start `19:24:54.7596831Z`，
+Complete `19:24:58.1177767Z` / FAIL，notProduced=[]。
+compiler PID23540 / start `19:24:56.7965466Z` / exit0，fixture PID19996 /
+start `19:24:57.0065174Z` / exit1；均 registered、quiescent、有界 EOF、
+stdout/stderr complete、logVerified=true。sourceFenceIntact/finalizedClean=true、
+closingErrors=[] 是基础设施证据，不把六个失败变成通过。
+
+Temp `C:\Users\17559\AppData\Local\Temp\etg-reflection-bc1353203e634cd2b9e390d7894dfb3f`
+409170 -> 0 B，主审确认不存在；local 六文件 80838 -> 80838 B，
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`，未 Prepare/Apply、删除或旧 BLOCKED 重试。
+扫描未见引用两个路径的进程，保留结果、日志、输入身份和真实来源回执。
+
+产品复核：`ExecuteGrantedClientReflection` 以 `scope.immediate` 分流，else 整父调用覆盖所有
+非 immediate，而不是只覆盖已在任何副作用前延期的 Passive 入口。
+`!immediate` 不能证明父体尚未开始，#3-6 仍须真实提前延期或准确续体，不能重复父前半。
+取消原体项的新红说明尾部已经执行，仅事后报失败不足以保住授权边界。
+duplicate 场景确实原样复用 first.Request/Invocation；当前版本门先于非 Stable 分支，
+须精确识别已记录的进行中事务，不放行第二次 grant/application 或任意旧版本。
+其余 guard、reentry、逐 pending、Range/Gun 真消费者仍未完成；继续原 A 实现及主审真跑，
+不改变期望、删除反例或把旧 g7 结果迁移到新源码。完整 Goal 未完成。
+
 ## 2026-10-14 02:56：原 A g7 两轮实际结果
 
 这是原 A 的额外诊断，不是新的主审三连。#17 评论 593/594 保存从原 v4 日志直接读取的

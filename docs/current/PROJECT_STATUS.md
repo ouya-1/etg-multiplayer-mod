@@ -1,5 +1,29 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 03:24：客户端 g8 实际 47/6
+
+原 A 修改了真实产品入口后又运行客户端：**47 检查 / 6 失败**，compiler=0、fixture=1。
+47 个 case 仍在；相对 g5 47/18，13 个 FAIL 转 PASS，但
+`a-cancelled-body-never-records-completion` 从 PASS 变 FAIL。
+原四失败中异常关闭 guard 窗口项已绿，接受后动画变化、重入记录、AwaitingApplication 重复项仍红。
+另外还失败的是取消原体后的尾、双层原体完成控制、Range 真实返回计数。
+
+Native 为 123795 B / `A3C24211E0569BEE4DD85B1979BDD3A94E6C424947609BB9041F729A7D2D1298`，
+Callers 仍 55433 B / `3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E`。
+#17 评论 599 保存原命令和 75 项输入。原命令经过管道且随后又读日志，独立 runner exit
+没有即时捕获，不补填；result 的空命令字段不改写。
+
+结果 `local/issue17-client-main-20261014-g8-b229a73b30ae/result.json`：
+58182 B / `B470D625826DC3A8A94DAE3D7C5FA80E01E860DFCEE8955912773BC69ACB646A`。
+真实 Start/Complete 回执为 FAIL；两个子进程有注册身份、有界 EOF、stdout/stderr 和日志校验。
+Temp 409170 -> 0 B，主审确认路径不存在；local 六文件 80838 -> 80838 B，
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`，未 Prepare/Apply、删除或重试旧 BLOCKED。
+
+这次进展不掩盖新回归：非 immediate 不等于父体尚未开始，整父分流可能重复已执行部分；
+另一个 prefix 取消 ReflectBullet 后父尾仍跑，也不能仅事后标 Indeterminate。
+继续完整七父、逐 pending、真实返回消费者与上述失败；g7 的 225/0、231/3 不迁移到 A3C。
+K2 三 Host 尚未实跑，当前收束问题见 #8 评论 601；完整 Goal 未完成。
+
 ## 2026-10-14 02:56：g7 native 225/0，退休 231/3
 
 原 A 修改测试专用 scope 控制后额外运行两次，主审核对原日志、35 项输入和真实前后回执。
