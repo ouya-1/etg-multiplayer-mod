@@ -4,32 +4,40 @@
 
 新主已按用户附件恢复完整同步 Goal，不再处于下节前主交接后的停止状态。
 本轮已 fetch 并核对实时 Gitea、`origin/main` 当前文档及未提交工作；
-整理基线为 `5bc6189aa17dc307649fc00e614b778cb7bb3730`，不是新的产品检查点。
-接管记录见 [#4 评论 476](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/4#issuecomment-476)。
+上一文档检查点为 `e3f6fe44a36664b5ea34c4378bccc6ef699a6b4c`，不是新的产品检查点。
+接管记录见 #4 评论 476/483，最新正常 route 失败见
+[#13 评论 491](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/13#issuecomment-491)。
 
 - 原 `run_d6efcfa69096` 已由真实终端
   `term_f1ad19a9-c5cf-416e-897f-248b3e30dc14` 正常 `run-use` 接管，
   `consumer_generation=3`；runtime、三个 Task/Dispatch/incarnation 均未替换。
   没有新建 Run、重启、补位、再轮换或向 G 派新任务；仍为 11/14 已归档关闭。
-- H4 正常 route 仍未启动。原 parent `D24BBBA7...` 的完整静态审查发现预检、
-  三 framework 输入围栏及独立子记录留证缺口。修至 `3F9CA504...` 后仍有拒启和
-  缺 announce 留证缺口；本人后报 `CA78B092...` 只是未完成中间候选，
-  父端 Roslyn 独立完整方法体绑定尚未完成，不能准许运行。继续原 H4 返修，
-  详见 [本轮独立记录](dsh-independent-review-20261013.md) 与 #13 评论 472、474。
-- 因 H4 先返修，已明确重排并解除 A 的
+- H4 的 parent 经多轮真实消费者红控返修至 `16B5B85B...`，主审于
+  20:25:12 至 20:27:54 正常执行一次 route，已终止 `exit1`：
+  `SUMMARY checks=90 failures=3 nativeUnityExecution=false`。另外三入口均暴露
+  parent/extractor 的 `spanSha256` 字段及 `Span`/`FullSpan` 合同不一致，
+  不是套件通过、产品接受或 Issue 完成。原 H4 仅四测试输入继续返修，
+  7 SUT、旧 receipt/candidate 不变；下一轮运行须重新主审及冻结。
+  详见 [本轮独立记录](dsh-independent-review-20261013.md)。
+- 正常 route 结束且输入复核稳定后，已明确解除 A 的
   `src/EtgMultiplayerProjectileReflectionCallers.cs`、
   `src/EtgMultiplayerProjectileReflectionNative.cs` 及原客户端权威夹具冻结；
-  原终端已实际读取并有工具活动，不能再等待不存在的 H4 测试。
-  其它 src 和正常 runner 保持不动。A 的 scope 修正是静态候选，未复跑；
+  其它 src 和正常 runner 保持不动。A 的 scope、逐颗 ClaimReplay 和尾门
+  仍是静态候选，未复跑；整父 Invoke 不等于逐颗授权的完整依赖尾部；
   最新实跑仍为 40/4，七父的 1:N 授权及同步返回合同仍未完成。
 - K2 已用原 v4 的 JSON command 与 Parser AST 确认 OLD2955 的
   `old=72`、`new=1096`，废弃 `Out-String` 导致的 1113 字符版本。
   纯内存链仍未到 Demon/Mine 检查点，不写中间文件、不运行旧基底。
-  主审再次核实 OLD1770 在 seq1775 的真实 `tool/result` 为
-  `isError=true` / `FS_STALE_VERSION`；hook 的 `decision=pass` 不是 Edit 成功。
-  必须过滤该失败再应用 OLD1800，不通过改空白或换行掩盖重复重放。
-- 本轮主审没有编译、套件、测试产物或删除，清理 `0 -> 0 B`；
-  所有旧 BLOCKED 未重试。实现仍由原 DSH 完成，余额耗尽确证 `0/12`。
+  两遍失败结果过滤已排除 OLD1770，并保留 OLD1800。OLD1974 后 Demon
+  `75405 B / 50CD874D...` 与历史身份一致；OLD2082 的第 5 个 Rx 会删 inputs loop，
+  后续须按序恢复 OLD2091/2109 的真实写入。Mine 的 OLD2118 重建
+  `73292 B / 7F72AFA0...` 不等原 `75766 B / 19C973E3...`，不得称恢复成功。
+- 本轮主审正常 route 的 333 条输入记录（319 唯一路径）前后及事后复哈希稳定。
+  fresh Temp `i13-review-09bb0217e5434cc4a0443fa04064e42d` 已即时清理
+  `8644376 -> 0 B`，相关子进程已终止，未重试任何旧 BLOCKED。
+  保留 `local/issue13-audio-20261013/route-c76bcad0f88a4dd78f0daebfa862f30e.json`
+  的 `391575 B` 唯一失败回执供返修。没有部署、游戏/Unity/Wwise 执行或原生验收。
+  实现仍由原 DSH 完成，余额耗尽确证 `0/12`。
   本批收尾后发版及完整 Goal 的原验收范围不变，不部署、不启动游戏。
 
 ## 本次换会话的最新入口

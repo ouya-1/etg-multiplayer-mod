@@ -1,5 +1,81 @@
 # 四个 DSH 的主审独立记录
 
+## H4 正常 route 首轮：90/3，未接受
+
+本节为基于已同步文档检查点 `e3f6fe44a36664b5ea34c4378bccc6ef699a6b4c`
+的最新独立执行记录；下节是更早的静态审查历史，不再表示 route 尚未启动。
+范围/运行前登记见 #13 评论 490，结果、清理及返修见
+[#13 评论 491](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/13#issuecomment-491)。
+原 A/H4/K2 的 Task/Dispatch/incarnation 均未更换，未结算或关闭。
+
+### 运行身份与边界
+
+- parent `tests/test_authored_audio_review.ps1` 为 `81641 B /
+  16B5B85B11E0614E189EE1455FB9AE908A9D96AC293217374FE3588E3ABF4A62`；
+  child `tests/test_authored_audio_world_route.ps1` 为 `19377 B /
+  FBEB2F76B286C26A0D752F307F8C11E52F487301695A90EFE65FF1887BE5A528`。
+- extractor `tests/extract_authored_audio_route.ps1` 为 `60796 B /
+  2536D750C9B0BE082EE389EFA736DF176431A3A268A6CF7FC8355BE4786DDB8C`；
+  fixture `tests/AuthoredAudioWorldRouteTests.cs` 为 `15697 B /
+  53ED8B2D7ADA65A49345F75286783E9BD4ADF36FCE78F72F4F8F05417D5F4041`。
+- 原 A 冻结两反射源和夹具、H4 冻结四测试输入后，主审使用经核 PowerShell 7
+  正常运行 `-Mode route -SourceDirectory src -Label main-h-route
+  -ChildTimeoutSeconds 900 -AllowBomOnlyProtocol`，未使用预期失败模式。
+  旧 receipt 为 `local/issue4-20261013-072458977-278b0bee/result.json`
+  (`5303C84D54795D037CA83F48E619EFD1EFCA9FD4B324727A480AFF9E963E42F0`)；
+  同目录 candidate DLL 为
+  `90774D9609FB00476C6014C17EF00D7190F0B141C1B11DEE59EB2243B2B23B66`。
+  二者未改，candidate 只核身份，不加载。
+- 运行前，主审在真实未改写的 entry foreach 上完成正常及六负控：
+  正常计数 `2 -> 3`，缺生成文件、错生成片段、片段不在生成体、错签名 SHA、
+  半截源跨度及重复跨度均保持 `2` 并拒绝。真实 finally 五态和 BOM 五态亦经内存控。
+  这些局部控不等于 extractor 实际输出与 parent 已端到端兼容；本轮正是发现该缺口。
+
+### 真实结果与问题
+
+2026-10-13 20:25:12 开始，20:27:54 `session71025` 已终止 `exit1`。
+结果为 `SUMMARY checks=90 failures=3 nativeUnityExecution=false`，三个失败为：
+
+- `route-msg-enemy-spawn-complete-family`
+- `route-audio-zero-owner-id-refused`
+- `route-audio-name-limit-boundary-accepted`
+
+另外，三个入口均被 parent 拒绝：parent 读取 `entry.spanSha256`，
+extractor 仅输出 `sourceSliceSha256`；extractor 使用 `Span` 的 offset/length，
+parent 独立 Roslyn 校验要求 `FullSpan/ToFullString`，三项不一致。
+总计 10 个 problems 包含 child exit/testExit/runExit/summary 的层级重复报告，
+不能解释成 10 个独立产品缺陷。须依据真实协议语义分类上述三个失败，
+不删控、不改产品迎合错误夹具、不降低完整方法/唯一性/摘要校验。
+
+唯一结果文件为
+`local/issue13-audio-20261013/route-c76bcad0f88a4dd78f0daebfa862f30e.json`，
+`391575 B / F7F24F93AFD15E92FD228A2D7142911E1130FF06E100A0E97A4808FBAEBD6CB7`。
+`routeEvidence=COLLECTED`，真实 children/compile/run/result 均保留；
+三项 adapter span 的 `validatedCount=0`、`validated=false`，符合失败事实。
+333 条围栏记录（319 唯一路径）前后稳定，主审逐条比对并事后复哈希无漂移；
+Protocol 仅允许新增 BOM，批准值已完整写入 `route.bomOnly`，其余六个 SUT 精确一致。
+
+父 PID4768 已终止；csc PID4948 `exit0`、fixture PID8820 `exit1`，
+均为 `terminal/drained/confirmed=true`、`timedOut=false`。
+显式编译仅引用三 framework，实际加载仅 mscorlib 与自有 fixture；
+无游戏/Unity/Wwise 执行，无部署或四端/声音实机验收。
+
+### 即时清理与接续
+
+只清理本轮 fresh Temp
+`C:\Users\17559\AppData\Local\Temp\i13-review-09bb0217e5434cc4a0443fa04064e42d`，
+`8644376 -> 0 B`；回执为 `verified/removed=true`、`blocked=[]`。
+主审 `Test-Path=false`，20:28:26 相关消费者进程扫描为空。
+保留上述 `391575 B` 必要失败回执用于返修与身份追溯；未重试旧 BLOCKED 根，
+未清理旧 receipt、必要 candidate 或其它 WIP。
+
+主审已明确解除 A 两反射源及夹具冻结继续原任务，正常 runner 和其它 src 不动；
+A 最新实际反射套件仍为 `40/4`，逐颗 ClaimReplay 与整父 Invoke 不等于七父
+完整同步尾部/真实返回合同已完成。原 H4 仅四测试输入解冻静态返修，
+7 SUT/旧 receipt/candidate 不动，未许可下一轮套件/Emit/csc/Temp。
+修后须以 extractor 真实内存生成体和 manifest 联调 parent 消费者，再重新冻结独验。
+K2 仍在原会话纯内存恢复，不写旧基底或中间文件。余额耗尽确证仍 `0/12`。
+
 ## 新主接管后的静态审查与重排
 
 本节是基于 `5bc6189aa17dc307649fc00e614b778cb7bb3730` 的已执行只读审查，
