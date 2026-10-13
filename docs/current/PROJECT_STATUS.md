@@ -1,5 +1,33 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g9 退休与第二轮 Cannon 的真实结论
+
+主审在 g9 A2 闭环后同源运行退休入口，实际 **231/3，compiler=0、
+fixture=1、runner=0**。这是现存 runner 接受三反例，不是用户 231/4 通过。
+三条退休失败保持，`review-require-client-execution-waits-for-grant` 仍 PASS；
+未改期望或回退产品凑四红。75 项登记输入及 35 项 manifest 匹配。
+#17 评论 625/626 保存命令、完整身份、失败与真实 Start/Complete。
+结果 `local/issue17-native-retire-20261014-g9-main-73989b18/result.json`：
+6187 B / `560CFFF59E3798198C41E585E50388B855FD8C0CAFB87C61C87DDDBAA1C04680`。
+local 445488 -> 445488 B，ACTIVE_ISSUE17_EXCLUDED，无 Temp、补录、
+Prepare/Apply 或删除重试。原 native 逐子 PID/start/有界 EOF 证据缺口仍在。
+g9 有序三轮为 **47/5 -> 225/0 -> 231/3**，执行完成但验收未完成；
+输入固定已解除，原 A 继续五失败、七父完整副作用、逐颗授权与真实返回消费者。
+
+第二个全新 Cannon 根实际 **baseline 611/0，254 变异全部捕获，
+runner exit=1**。capture-generation 为 611/1，真实 API 仅编译且退出 0，
+511 个子进程均有身份、EXITED 及完整流结束证据，77 项原输入在结束时不变。
+最终 Fence 因 38 个同路径双完成生成凭据失败，不是三 Host 验收通过。
+#8 评论 619/627 保存完整命令、输入及全部原因；结果
+`C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-00f32f01a33a43ae9a6f19c9e0b7d2fa\result.json`：
+33514 B / `D721B6F6309A7C87AA4B6ADF1C9055F04C38D791D586E54054D395F221B611A3`。
+首次清理 56802504 -> 2071380 B，删除 1008 文件 / 54731124 B，PARTIAL；
+两份 harness 与 result 落盘后残留 72 文件 / 16250321 B。
+后续 trap 只留证，没有二次删除；22 项 derived drift 是已删除副本，不是原输入漂移。
+首次 harness 的 PASS 字段不能覆盖其 38 个问题与 PARTIAL；另有空进程集合写成
+null 后被计为一项的后续校验门问题。原 K2 修三 runner，两个旧 Cannon 根均不重试。
+没有部署、游戏或 Unity/Wwise 原生执行；其余候选、发布与完整 Goal 仍开放。
+
 ## 2026-10-14 04:52：主审 g9 native 正常轮 225/0
 
 在 g9 A1 同输入上，主审直接运行正常 native 入口：

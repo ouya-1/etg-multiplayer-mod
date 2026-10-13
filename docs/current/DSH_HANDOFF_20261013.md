@@ -1,5 +1,29 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：g9 退休及第二 Cannon 闭环
+
+仍只监督原 A / K2，原 Run 与消费代次不变，确证连续余额耗尽 0/12。
+g9 主审三项已按同输入顺序完成：47/5 -> 225/0 -> 231/3。
+退休 compiler=0、fixture=1、runner=0，三条失败与第四项 PASS 均保留，
+不是用户 231/4 通过。#17 评论 625/626 保存完整命令、75 输入及真实回执。
+退休 result 为 6187 B /
+`560CFFF59E3798198C41E585E50388B855FD8C0CAFB87C61C87DDDBAA1C04680`；
+local 445488 B 因 ACTIVE_ISSUE17_EXCLUDED 保留，未补录或删除重试。
+已向原 A 发送解除输入固定消息 msg_984b3e70620c，经原 Dispatch 自动路由到
+既有 run_4566fdc3b35d；不要显式给该发送加主 Run 或子 Run 参数，
+两者分别会触发 recipient_run_mismatch / dispatch_run_mismatch。
+后续继续五失败、七父真实合同；消息入队不代替真实工具活动，主审已看见源码读取。
+
+第二 Cannon 在全新 `etgm-k2-cb-00f32f01a33a43ae9a6f19c9e0b7d2fa` 下正常跑完
+baseline611/0、254 变异捕获，capture-generation611/1，最终 runner=1。
+#8 评论 619/627 保存完整输入、命令和38项生成歧义；511 子进程已核实结束。
+首次清理删除 1008 文件 / 54731124 B 后 PARTIAL，最终72文件16250321 B。
+两份 harness 与 result 保留，不能凭首次 PASS 字段接受；trap 未再删除。
+旧首轮 BLOCKED 根及本 PARTIAL 根都不重试。已向原 K2 发送 msg_89082401ccc4
+与 msg_035838d29abe，继续逐代凭据、最终状态、已删衍生物和空集合修正；
+候选需独立复核后新根正常完整三 Host，不恢复旧静态冻结。
+无新 DSH、原生体执行或部署。其余未合并候选、发布和完整 Goal 仍未完成。
+
 ## 2026-10-14 04:52：主审 g9 native 为 225/0
 
 g9 A1 47/5 的同一输入继续正常 native：225/0，compiler、fixture、runner 均退出 0。

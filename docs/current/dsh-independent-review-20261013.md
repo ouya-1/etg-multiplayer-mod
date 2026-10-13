@@ -1,5 +1,84 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：主审 g9 退休实际 231/3
+
+g9 A2 已闭环后，按 #17 评论625登记的同一75输入执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -ReviewRetirement -ExpectFailure -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-retire-20261014-g9-main-73989b18"
+```
+
+直接 runner=0，compiler=0、fixture=1；231 checks/3 failures。当前 runner
+接受三反例，所以退出0；用户要求的231/4并未满足，第四项仍PASS。
+完整失败不变：
+
+```text
+FAIL review-require-registered-host-stopped: Network removal left the old native object active: updates=1, projectileEnabled=True, bodyEnabled=True.
+FAIL review-require-retired-endpoint-gate-stays-closed: Closed endpoint was forgotten by the native Update gate: allowed=True, updates=1.
+FAIL review-require-retired-object-cannot-register-again: The same live enemy-owned object acquired another world id: old=1, new=2, births=2.
+PASS review-require-client-execution-waits-for-grant
+```
+
+75登记输入及35 manifest项逐项匹配；Native75511070 / Callers0CBFD8仍为g9同源。
+#17 评论626保存全部身份。输出 `local/issue17-native-retire-20261014-g9-main-73989b18`：
+
+- result.json：6187 B / `560CFFF59E3798198C41E585E50388B855FD8C0CAFB87C61C87DDDBAA1C04680`。
+- test.log：12253 B / `305B84886F6323D2FD45E812ED3751511CA89A090400A2393C30E3E8DA8903A0`。
+- inputs.json：8610 B / `A88FB6CFD21A9CF3AF46F1B6789D2A3EB104EC9D91A676E66C7CA178CAF753BC`。
+- run-start.json：865 B / `1F21A5CCAA9683D44854C7CAF02EAF59E81D5E44B181165EC55A8F0B02907A9E`。
+- run-completed.json：1434 B / `42CE7DEF10CB7265384752719709CFBB50A36F47E410C2119FE7F39A2BF82F0B`。
+
+真实 Run4539327e-e4b6-47c2-a42a-970668bf999a，producer21168 /
+start2026-10-13T21:00:41.9248369Z，Start21:00:42.2749459Z，
+Complete21:00:45.0178652Z/FAIL，notProduced=[]。invocation.command空白不补写；
+native逐子PID/start/有界EOF账仍不足。无Temp，local八文件445488 ->445488 B，
+ACTIVE_ISSUE17_EXCLUDED，无路径消费者，未Prepare/Apply、补录、删除或旧BLOCKED重试。
+g9有序47/5 ->225/0 ->231/3已执行但未验收；原A继续五失败和七父完整合同。
+历史四反例基线的澄清未获用户答复，不擅自换输入/改期望/回退产品凑四红。
+
+## 2026-10-14：第二 Cannon 捕获254变异但最终Fence失败
+
+按 #8 评论619登记的77输入，在新根实际正常运行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_cannonbalrog_smoke.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-00f32f01a33a43ae9a6f19c9e0b7d2fa"
+```
+
+runner=1，baseline compiler/fixture均0，611/0；真实API编译0，六项源码集成门通过。
+254变异均checks611/exit1/failures>0且经过各自精确标签门，
+capture-generation611/1。此轮与旧207捕获/208存活/46未跑分开记录。
+runId=1df87bf726fc4caabea142d9c47ad5c0；511子均有childId/PID/start/imageSHA，
+EXITED/drainComplete/streamsEnded，退出257个0、254个1，无超时或杀进程。
+首子6076/start2026-10-13T20:54:38.2984633Z，末子17664/start20:58:56.7885506Z。
+原77输入结束时逐项不变；后续K2获准编辑，不能把旧输入身份当永久盘面身份。
+
+实际失败在runner:1480的 `FINAL FENCE problems`：38个路径各有2 entries /
+2 completed，包括clock-provider.json、Mod/World/Host三个转换源及34个Host变异源。
+#8 评论627保存全部38条原因。不是变异未捕获，也不是三Host通过。
+首次harness.status错误写成PASS，但自身problems38、cleanupPARTIAL；
+trap第二份harness为FAIL/BLOCKED，不能只读第一个status字段。
+另静态发现receipt.liveProcesses/liveReused为null；其条件分支展开空集合后，
+后续 `@($receipt.liveProcesses).Count` 为1。此校验门尚未到达，不冒称另一次运行。
+pathMatched仅33524/17984两known-controller，无孤儿或未证实子。
+
+必要证据都位于上述全新Temp根，完整绝对路径亦见评论627：
+
+- result.json：33514 B / `D721B6F6309A7C87AA4B6ADF1C9055F04C38D791D586E54054D395F221B611A3`。
+- k2-harness.json：8523931 B / `509A2DF0FC81B21568463B244493A3232D2BC1E355D1A2BB250830A5DD8F10C9`。
+- k2-harness-1.json：5621496 B / `D9BA624B580D656CF1A9C33EDAE98DCF07D8B186CD4623AFF83C27E4B16E8F32`。
+- inputs.json：21765 B / `88A92871E1FB4B6BE0BC3E2BFA8708BCC7C19566A110193B717D211CA3A52D14`。
+- api-inputs.json：1663 B / `97150F169086D239974A040C8B3ED812659C4CDC9D028777FB4F4D5389253A1F`。
+- clock-provider.json：59672 B / `B939E3DFA207C5DD6B403EE17AC1A5F71B491C40733A5715FABA43B055027690`。
+- real-engine-api.log：6507 B / `4F15105300FA332BE48E68920A80B31099E994F31423FC1746E8E0F812987D0C`。
+
+即时清理首次1077文件56802504 B ->69文件2071380 B，删除1008文件54731124 B，
+PARTIAL。保留38歧义文件及31无已记录consumer关系项：27冻结副本、API日志、
+API输入表、输入表、runner。第二Fence没有续删；22项derived drift只是已删副本，
+不是原输入漂移。两份harness及result落盘后72平面文件16250321 B，
+无子目录、重解析点或路径消费者。此PARTIAL根及首轮旧BLOCKED根不补录或重试。
+原K2继续真实逐代凭据、最终状态、删除后衍生物与空集合修正，修后全新根完整三Host。
+无游戏或Unity/Wwise原生执行、部署、新DSH；全部候选与完整Goal仍开放。
+
 ## 2026-10-14 04:52：主审 g9 第二项 native 为 225/0
 
 在 g9 A1 已逐轮闭环后，按 #17 评论 617 登记的同输入正常运行：
