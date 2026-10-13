@@ -1,5 +1,28 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 02:14：A3 退休复核未通过
+
+主审第三轮实际结果为 **231 检查 / 26 失败**，compiler exit 0、
+fixture exit 1、独立 runner exit 1。命令确实包含
+`-ReviewRetirement -ExpectFailure`，产品、夹具和期望未因本轮改变。
+
+- `review-require-registered-host-stopped`：FAIL，对象移除后仍 active。
+- `review-require-retired-endpoint-gate-stays-closed`：FAIL，旧 endpoint 的 Update 门重新放行。
+- `review-require-retired-object-cannot-register-again`：FAIL，同一对象取得第二个 world id。
+- `review-require-client-execution-waits-for-grant`：PASS，缺少用户要求的第四个失败。
+- 额外 23 条失败与 A2 完整失败字符串逐条相同；全部 26 条原因见 #17 评论 581。
+
+结果为 `local/issue17-native-retire-20261014-g5-a60417bc/result.json`，
+8782 B / `D783892CE2D20B6C4CC2CA746CFCBF688A0AE1B25E3D25DAEFA97CDF55B5C03F`。
+#580 登记的 75 项输入和 runner 的 35 项均核对一致；真实生成前/完成回执
+齐备且 outcome=FAIL。local 八文件 448810 -> 448810 B，
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`；无本轮 Temp，未删除或补录。
+独立扫描未见引用该目录的进程，但旧 runner 缺少逐 child PID/start/有界 EOF 记录。
+
+本次 A1 47/18、A2 225/23、A3 231/26 已按顺序完成执行，未达到用户验收。
+原 A 继续修复，不改变期望制造通过；K2 尚未获得新的三 Host 实跑结果。
+产品与测试 WIP 未随文档提交，未部署、未执行 Unity/Wwise 原生体，完整 Goal 未完成。
+
 ## 2026-10-14 02:00：A2 真跑失败
 
 A1 文档同步后，主审正常 A2 得到 **225 检查 / 23 失败**，

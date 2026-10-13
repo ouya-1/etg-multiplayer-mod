@@ -1,5 +1,74 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 02:14：主审 A3 退休 231/26
+
+A2 文档同步 `42abae62a6b27bca1403eaa0ba4cb7a86559ee6c` 后，主审执行第三轮，
+关联 #17 评论 580（登记）、581（全部结果与失败原文）、#4 评论 582
+（本轮文档收尾）。命令原文：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -ReviewRetirement -ExpectFailure -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-retire-20261014-g5-a60417bc"
+```
+
+实际 `REFLECTION_NATIVE_CHECKS=231 FAIL=26 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`，
+compiler exit 0、fixture exit 1，独立捕获 `A3_RUNNER_EXIT=1`。
+状态 `FAIL_EXECUTION_OR_VALIDATION`。原 runner 报：
+`Retirement review did not reproduce exactly its three expected counterexamples.`
+现存 runner 只期待三个反例的差异在开跑前已披露，不能替换用户要求的 231/4。
+本轮未更改产品、期望或反例；result 内 invocation.command 仍为空，
+实际命令由直接执行及 #580/581 外部记录，不补写历史回执。
+
+完整 75 项输入路径/字节/SHA256 在 #580 登记，运行后 75/75 同身份；
+runner 的 inputs.json 实际含 35 项，亦逐项一致。另 40 项为主审独立补充的
+响应文件和隐式框架，不冒称 runner 内部已绑定。runner 仍为 12036 B /
+`EC4B682C590C39D35654F56AF64812F8AB856BCA5F14E7005EE0DC9EEFD4D3EA`；
+源码、夹具与 A1/A2 相同。
+
+四个用户指定反例逐条实际结果：
+
+```text
+FAIL review-require-registered-host-stopped: Network removal left the old native object active: updates=1, projectileEnabled=True, bodyEnabled=True.
+FAIL review-require-retired-endpoint-gate-stays-closed: Closed endpoint was forgotten by the native Update gate: allowed=True, updates=1.
+FAIL review-require-retired-object-cannot-register-again: The same live enemy-owned object acquired another world id: old=1, new=2, births=2.
+PASS review-require-client-execution-waits-for-grant
+```
+
+缺失预期失败恰为 `review-require-client-execution-waits-for-grant`。另外 23 条
+非退休失败经完整字符串比较，与下节 A2 的 23 条一一相同；原因仍为父 caller
+绑定、嵌套和异常收束、生命周期变更及后处理发布错误。#581 逐条保存全部 26 条
+FAIL 原文，不能以相同失败重用为由计为通过，也不能故意回退产品恢复第四个红项。
+
+本轮目录 `local/issue17-native-retire-20261014-g5-a60417bc`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 8782 | D783892CE2D20B6C4CC2CA746CFCBF688A0AE1B25E3D25DAEFA97CDF55B5C03F |
+| inputs.json | 8610 | 1E11768C75D35F4DEBB31E2696FB78168BC8CB2920407508D3BD5688B00F2369 |
+| test.log | 13519 | 010297C204722BC35F1E9FA0F738B2B0519C4447C40D4B2073C6BFD2A1AF68FD |
+| run-start.json | 859 | 6A8716D3C16ECAFB893A3E28130FC79BF6BDCC1F173AEABC23F941E52423354B |
+| run-completed.json | 1413 | D5B662D5F1857ACA1F5480E54641CF984702320A4E6F482A720494E5CCF07323 |
+| projectile-reflection-native.exe | 379904 | 547289D5400AD8D1388D4772D1D62C9300F8158D62E99911C863BAD688E722DC |
+| ReflectionNativeProductMembers.cs | 25263 | 2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0 |
+| spans.json | 10460 | DE0B8E6146CCD90B0FA0E7AF417F7E91794F9E192F278E0AEABADEEC40D83DC7 |
+
+真实生成 runId=`cf2ec538-0703-4e87-824a-e73be5a27386`，producer PID 3996，
+startTimeUtc=`2026-10-13T18:14:54.7457984Z`；生成前回执时间
+`2026-10-13T18:14:55.1024903Z`，完成时间 `2026-10-13T18:14:57.8503929Z`，
+outcome=FAIL。声明的生成 C# 和 exe 均有真实完成身份，notProduced 为空。
+没有 compile.log，不补造。旧 runner 缺少逐 child PID/start/有界 EOF 记录，
+这一边界不因命令正常退出而消失。
+
+即时清理：无本轮 Temp；local 八文件 **448810 -> 448810 B**，
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`。结果、输入、来源回执、日志和 spans
+保留供失败复核；可再生 exe/生成 C# 受现行策略限制滞留。独立 CIM 扫描未发现
+引用本轮目录的进程；未 Prepare/Apply、替代删除、改名绕过或重试旧 BLOCKED。
+
+三条命令已按用户顺序真实执行，结果 A1 47/18、A2 225/23、A3 231/26。
+这仅完成一次运行序列，不是 A 线验收。输入固定阶段结束，已将实际失败交回原 A
+继续实现完整七父、逐颗授权和真实返回消费者；正常复跑授权继续有效。
+原 K2 的三 Host 仍须先满足用户列明的生成/来源/用途/删除前身份条件。
+本轮只提交当前文档，不提交产品或测试 WIP；完整 Goal 和发行收尾均未完成。
+
 ## 2026-10-14 02:00：主审 A2 正常 225/23
 
 A1 文档已同步 `8942b5dd3500ece3153dbdc68cf4687100678f09` 后，主审按顺序
