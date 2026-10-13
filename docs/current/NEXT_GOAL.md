@@ -7,6 +7,28 @@
 本文件末尾的提示词可在每个新会话重复使用。它要求 agent 自行读取 Gitea，
 不把某个版本、提交、候选或本文件的历史快照当作永久接续点。
 
+## 2026-10-13 本轮收尾与发布目标
+
+本节记录用户在 D24 之后的最新指令，覆盖下文历史并行数量与暂停描述：
+
+- **不再增加 DeepSeek Harness，不重启失败终端、不补位、不给已完成者开下一轮。**
+  现有 14 个先收尾；未完成但暂停的继续给出原任务的具体下一步，已完成的先归档再关闭。
+  先前「维持 7–10 个实际工作者」不再作为本轮补位依据。
+- 实现仍交给 DSH；主协调负责调度、审查、独立验证、记录和同步。只有连续 12 次明确余额耗尽
+  才允许主协调自行实现，当前确证为 0；限流、超时、`turn max-tokens`、`agent_readiness` 不计入。
+  消息入队、`input_accepted` 和 PTY 存活不代表正在执行任务。
+- 本次收尾盘点为 **9/14 已归档关闭，A、C16、G、H4、K2 五个原任务继续**。
+  归档回执见 Gitea #4 comments 377–380；这不是产品机制完成率，也不是代码已合并的证明。
+- 用户已授权：**这批 DSH 全部收尾后发布下一个新版本**。先完成候选审查、必要的独立验证与
+  精确路径同步，再从明确的提交构建、审核包内容和校验值并发布 Gitea Release。
+  尚未接受的候选不得夹带为已修复；未经新一轮实机验收的包明确标为预发布版并列出验收边界。
+  本次发布授权不等于部署正式插件、启动游戏或执行 Unity/Wwise 原生方法体的授权。
+- 完整玩家可见同步 Goal 仍 active。终端全部关闭、离线测试通过或发出预发布版，
+  均不自动关闭完整 Goal 或尚未满足验收条件的 Issue。
+
+未合并候选的当前阻断项见 [项目状态顶部](PROJECT_STATUS.md)。后续以实时 Gitea、
+实际源身份和独立回执更新，不把本次盘点固定为永久状态。
+
 ## 2026-10-12 换会话交接（**已被 2026-10-13 恢复工作覆盖，勿当当前暂停指令**）
 
 > **状态更正**：本节记录的是 **2026-10-12 当时的暂停决定**（用户要求 A 收尾、记录 B 后暂停当前 Goal）。
@@ -123,9 +145,19 @@ B 的 96/0 离线回执和五个本地未提交文件身份已保存，但实现
   （`tests/AuthoredAudioWorldRouteTests.cs`、`tests/test_authored_audio_world_route.ps1`）只有旧 worker 69/0 证据，
   本次**留未提交**待后续独立验证，不回退、不称已验；`#13` 保持 open。专属证据
   [issue13-dsh-audio-review-20261013.md](issue13-dsh-audio-review-20261013.md) §22。
-- 协调规则：主审只分配审查，DSH 负责实现；**并发核验按 Orca 任务句柄 + 实际 task-specific 工作**，
-  **不得**用本机 pwsh 进程计数代替（一个 agent 可能对应多个 pwsh 进程，也可能一个 shell 都没有），
-  也不把派单数当恒定并发值。仅在**连续 12 次**明确余额耗尽后才由主审接手实施（当前 0 次）。
+- 协调规则（**2026-10-13 D24 历史修订；并行补位要求已被本文件顶部的最新收尾指令覆盖**）：
+  - **实现全部交给 DeepSeek Harness（DSH）**。主协调只负责**把关审查、独立测试、同步**这三件事，
+    **不亲自实现、不插手其他环节**。
+  - 并行上限 **10 个**，同时**尽量保证实际在干活的不少于 7 个**。
+    这是 D24 当时的调度要求，现已停止补位；「最多 6 个 / 3 次」更早规则也不恢复执行。
+  - **实际调度核验**：`input_accepted`、PTY alive、消息入队**都不算在真干活**；必须**读终端及时接续**，
+    以**完成**或**等待审批**为真实状态，不得拿「已派单/已入队」充数。历史并行目标为 **7–10 个、上限 10**；
+    **连续 12 次明确余额耗尽**的判据（当前 **0 次**）继续有效。
+  - 渠道共 **3 个：两个低余额 + 一个高余额**，三个渠道的余额**均已补过（充值到位）**。
+  - 只有**连续 12 次明确「余额耗尽」**，才允许主协调亲自下场实现（当前 **0 次**）。
+    **超时、限流、turn max-tokens、agent_readiness 一律不算**，不得拿它们凑数。
+  - 并发核验按 **Orca 任务句柄 + 实际 task-specific 工作**，**不得**用本机 pwsh 进程计数代替
+    （一个 agent 可能对应多个 pwsh 进程，也可能一个 shell 都没有），也不把派单数当恒定并发值。
 
 ## 当前主线
 
@@ -452,4 +484,21 @@ GITEA_WORKFLOW.md、DEVELOPMENT.md，与本地源码及未提交工作交叉核�
 - 主审独立复跑（#12 comment358）：正常 `193/0` exit 0；`drop-identity-guard` `193/10`、`shrink-by-connected-mask` `193/5`（预期红）；Roslyn 跨度 51/51；三轮 21 parent/20 child 输入未漂移、child 终态与管道排空确认；Temp 各 30272110/30273347/30272845 B→0 且逐根回查不存在，未清旧产物。
 - 轻量回执：`local/issue12/review-main-d15-current-aca76851.json` 7604 B/`EACB4F38…`、`review-main-d15-identity-mutant-a92aca0c.json` 8495 B/`3E0BB082…`、`review-main-d15-members-mutant-7de4d937.json` 8106 B/`72D8E1B7…`（原样保留）。
 - 边界：`193` 是整条 seat 套件检查数（含原 175 项与席位交叉路径），**不是 193 条全新机制**；本轮仅普通 CLR 离线，无 Unity/native/真实网络/四端/性能；工作区 Protocol 132 与 Mod 联合候选是绑定输入，不是本次协议升级。#12 与完整 Goal 保持 open。
+
+
+## 2026-10-13 D18：#8 预算 clock 与 #21 房间诊断联合离线提交准备
+
+- 本轮只做提交准备（未改代码/未跑编译测试/未生成 Temp/未删除旧产物）。联合源 11 = J 9 + B 2（`src/EtgMultiplayerMod.cs` 为两者共享按一次计；含 `src/EtgMultiplayerRooms.cs` 诊断 hook 接线），测试/driver 10 = **J 6 + B 4**（`WorkGovernorReportingTests.cs` 已在 HEAD 未改，只作输入；未跟踪的 `tests/RoomVisibilityStubs.cs` 为 runner 必需）；精确 27 条候选路径与逐文件字节/SHA256/git 状态见 `docs/current/issue8-21-joint-offline-review-20261013.md`（D19 更正版）。
+- #8（J，离线已审）：driver `241324846DA7CC88169CB68F38341A599CF952045F84E6DB88CF31B8F98B7EA2` 正常 exit0/PASS/fullyClean=true，cleanup 写入冲突 exit5/WRITE_FAILED、writeFailures=1 且清理事实 fullyClean=true；18 输入 fence 无差异、6 child EXITED/drained、两 Temp 4537292→0 根回查不存在（主审 comment367）。旧 clocks 18/0、reporting 43+14 变异+4 wiring、clockbudget 3 变异均仅离线模型。
+- #21（B，离线已审）：房间诊断 runner 正常 `diagnostics 86/0`、`authority 43/0`、真实出口 0；`hostLimited=3` 仅证明 Harmony 安装身份（普通 CLR 因 Unity ECall 未执行），不外推原生；16 身份 + 8 活源前后一致、5 child exit0/exited/streamsComplete、Temp 三二进制 108544→0 根回查不存在（主审 comment340）。
+- 界限：黑屏**根因未写已修**；原生房间处理/四端/性能/Unity 未验；#4 comment346 全量 compile 只对其冻结版本成立，不外推当前 WIP；用户 RoomPresentation WIP、Protocol132、A/C/E/G 产品排除且未动；#8/#21 与完整 Goal 保持 open，主审独立审完才 sync。
+
+## 2026-10-13 D24：并行/渠道协调规则修订（用户最新指令；只改文档，本地未同步）
+
+- 用户 2026-10-13 指令：把最新并行/渠道规则**原样**写进当前文档协调节；D23 已 settled 收工，不回翻；D20-D23 历史原件一个都不许改。
+- 本次规则四条（权威表述见上文「协调规则」节）：① **实现全部交给 DSH**，主协调只做**把关审查、独立测试、同步**，别的环节不插手；② 并行**最多 10 个**、实际在干活的**尽量不少于 7 个**，**取代旧「最多 6 个 / 3 次」，旧规作废**；③ 渠道**三个＝两低余额＋一高余额**，余额**均已补过**；④ 仅**连续 12 次明确余额耗尽**才允许主协调亲自实现，**超时/限流/turn max-tokens/agent_readiness 不算**（当前 0 次）。
+- 白名单三文件全部处理：`docs/current/NEXT_GOAL.md`、`docs/current/PROJECT_STATUS.md`、`docs/current/issue8-21-joint-offline-review-20261013.md`。第三个本轮**铲除了自引用 SHA 固定点**（原「文档/台账」表把本文件自身的 SHA256 列进表内，写入即失效、永不收敛），并把 3 个专项文档 + 2 个 current 文档 + `tools/sync_implementation_progress.json` 这类可变总结改成**只列精确路径、由最终 Git 提交绑定**；**21 条产品+测试路径的字节数/SHA256 原样保留、一个字节未动**。其余 doc／台账／src／tests 未碰，台账 JSON 只列路径、**未编辑**。
+- **D24 追加更正（#8/#21 联合候选状态）**：候选状态统一为「**等待既有回归修复和独立复跑**」，**不得**再描述成「27 路径现已可安全提交」。K1 主审复核已确证：**5 个旧的 `Time.realtimeSinceStartup` 变异锚点当前全是 no-op**、**5 个旧夹具与产品 `Stopwatch` 时域分叉**，因此 **B/J 禁止同步（冻住）**；K2 只在**测试层**修、**尚未验收**。D18 段「主审独立审完才 sync」继续有效；历史已通过回执与未接受边界**原样保留**，不改写成新成功。
+- 本轮未跑测试、未生成 Temp、未删除、未动产品源码与台账、未 commit／push。基线 HEAD `c8ca976117db6826c5468088f832014848a57fdb`。
+- **UNSYNCED**：本次三文件改动仍只在本地。两 current 文档同时载有 #8/#21 提交准备（D19）的既有未提交改动，其边界写明「主审逐项核完才 sync」；**commit/push 由主审执行，本任务不代跑**。
 
