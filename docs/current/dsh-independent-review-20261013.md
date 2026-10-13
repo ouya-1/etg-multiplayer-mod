@@ -1,5 +1,65 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：Demon 首轮与原 A 额外轮核查
+
+按#8评论660的74输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_demon_wall_death.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-dw-e46b70645387462fb8fc27cdcf165199"
+```
+
+直接runner1，11.6503452秒，baseline/compiler/fixture为564/0、0、0，API编译退出0。
+前17变异门通过；第18resource-collection实际compiler0/fixture1、564/1，
+输出`FAIL resource 14`，却在runner1239行抛出`Mutation not caught completely`。
+1190行元组尾部同时有标签和次数2，1223行多变量解包使最后expected为Object[]；
+1238行插值变成`FAIL resource 14 2`。指定cached pwsh7.6.5纯内存控制完整复现，
+未执行历史脚本或写文件。声明标签及次数约束均应保留，后续变异未执行。
+
+#8评论661保存完整失败、17已过变异、第18子结果及36现存文件身份：
+
+- result.json：4762 B / `BBEBF926316BC280212D315F093891311CB9E0A3C4B49172B5375FD55D24AE20`。
+- k2-harness.json：501072 B / `37B11F14447019693C5D1B902DE8581978C7FF64901AA0ECF6309BE6507842D8`。
+- k2-harness-1.json：723348 B / `740C9E35A2C451ABCC7D8FB606EB5B0D872EBB2512BEDF2A6366C98FB3315374`。
+- inputs.json：19456 B / `A80174F362E197D19F0ABBD90459C7897D51953A57674EFF3C148F2AD153AD49`。
+
+真实runId=fdb0296e6bb14688b2a8c6fb6ea2840e，39子全部EXITED，
+PID/start/imageSHA及drainComplete/streamsEnded齐全，无timeout/error；
+21退出0、18退出1。第18resource-collection#39为PID3580/
+start2026-10-13T22:30:34.4400297Z。74登记输入结束时未变，
+liveness=CLEAR，unproven/drift/problems为空。预后回执status=FAIL，cleanup=DONE。
+预回执前129文件6111272B，加预回执501072B后删除96文件4273023B，
+余34文件2339321B；再加最终回执723348B和结果4762B，现36文件3067431B。
+96删除项唯一当前generation、SHA-byte、来源/消费者及已不存在逐项核实，错误0；
+无重解析/子目录/非控制祖先路径进程。32项用途关系未记录的输入和身份回执保留，
+不补录、续删或重试旧根。K2的50B控制文件原SHA仍UNKNOWN，重建hash不是实测，
+首次175B守卫拒绝后又删除仅有工作者补充报告，不能借它证明本轮安全。
+
+原K2新Demon119270B/01E98DF63583F1B414C779BFB10B31A10F5CC9B323BA651734A5C286A4EF54DA
+对真实冻结源仅六处按字段提取变化；Mine115163B/
+9AB32D39CAF1DBE6EE9936C92105752C15A8948A99E92197681B419CAB6F1810同类窄修。
+标签/次数/来源/身份/清理门未改，Cannon CE0D不变；回信msg_f37069990970已核实并ack。
+新候选仍须正常入口完整Demon/Mine，本轮同步前不串跑。
+
+原A另有两次自行运行，主审只读原v4命令与实物，未重放，也未补事前登记：
+
+- gd-31b0c9a4bbfc：47/20，result60130B /
+  `072D3C6D66889A6D5F61CFBC54B0073FED6D02C53A68DA519451FEA60ED0B222`；
+  原seq21931/call_00_dvwvyzvq99l366gbf9ara0si。不是First12截断误报的47/12。
+- ge-d6bacae8d421：47/3，result57542B /
+  `0ABC78694FE23BC7B9B8C208CFDC1E21D77151D12659CEFF98B2FC040FCA066F`；
+  原seq21975/call_00_whjaa8dolh3rbbjh8fwn8cph，三条失败与g10相同。
+
+#17评论663/664分别保存完整命令、20/3失败、75输入与六文件身份。
+compiler0/fixture1均有证，独立runner退出没有捕获，command空白不回填。
+两轮75身份与本轮fence一致，真实Start/Complete均FAIL、notProduced=[]；
+两子registered/quiescent/eofBounded及日志验证为true，closingErrors=[]。
+Temp410715/409237B至0并已确认不存在；local83819/79753B各自政策保留，
+无Prepare/Apply、补录、续删或旧BLOCKED重试。后来两源变化不作当轮输入漂移。
+新235129/CDBD仅候选：Passive新transpiler使用未分配Label，且无反射点的模拟体
+静默return，不能用其潜在离线绿证明生产插桩。msg_95ebc186d3ef要求原A继续修正，
+Range仍保持无Handshake的local+projection93、count2且projection.calls0合同。
+无原生体执行、部署或结算，七父及完整Goal继续。
+
 ## 2026-10-14：第四 Cannon 主审完整离线通过
 
 #8评论654先登记77输入，实际执行：
