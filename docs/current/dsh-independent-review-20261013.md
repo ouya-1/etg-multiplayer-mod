@@ -1,5 +1,80 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 02:00：主审 A2 正常 225/23
+
+A1 文档已同步 `8942b5dd3500ece3153dbdc68cf4687100678f09` 后，主审按顺序
+执行 A2，关联 #17 评论 574（登记）、575（完整结果）、#4 评论 576
+（本轮文档收尾）。命令原文：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-main-20261014-g5-f42ed76a"
+```
+
+实际 `REFLECTION_NATIVE_CHECKS=225 FAIL=23 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`，
+compiler exit 0、fixture exit 1，主审独立捕获 `A2_RUNNER_EXIT=1`。
+状态 `FAIL_EXECUTION_OR_VALIDATION`，225/0 目标未达到。没有带
+`ReviewRetirement` / `ExpectFailure`，没有修改期望或删除反例。
+结果内 invocation.command 为空，命令由直接执行及 #574/575 独立保存。
+
+完整 75 项原路径/字节/SHA256 已在 #574 登记，运行后全部一致；
+其中 runner 实际 inputs.json 为 35 项，也与登记逐项一致。
+另 40 项为主审补充的 csc.rsp 和隐式框架输入，不冒称旧 runner 内部已有
+这些输入门。runner 为 12036 B /
+`EC4B682C590C39D35654F56AF64812F8AB856BCA5F14E7005EE0DC9EEFD4D3EA`；
+产品和夹具保持 A1 的身份。
+
+本轮目录 `local/issue17-native-main-20261014-g5-f42ed76a`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `result.json` | 8416 | `457F4E949B2CA92748EA295E418A4D73EDC084D736350FF9C16CAE48391C24BC` |
+| `inputs.json` | 8610 | `1E11768C75D35F4DEBB31E2696FB78168BC8CB2920407508D3BD5688B00F2369` |
+| `run-start.json` | 858 | `5A9AEEC87A7CE0D92A08C58BEB6FCF465A90D4758176A32F2DF30464E9C267A6` |
+| `run-completed.json` | 1406 | `CA43B0A39EF671568F28A98C11FD873477A1F74BE6D8245D914D998C5295394A` |
+| `test.log` | 12949 | `0A37316772C9586740DC4C3C90E09CCCDEAE03F42FBC501D3BD3A26DDB70BE63` |
+| `projectile-reflection-native.exe` | 379904 | `36EE633D20F30E48FABCF25138B8281C955A932E9F36D1AA18CCFB8357354409` |
+| `ReflectionNativeProductMembers.cs` | 25263 | `2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0` |
+| `spans.json` | 10460 | `DE0B8E6146CCD90B0FA0E7AF417F7E91794F9E192F278E0AEABADEEC40D83DC7` |
+
+真实 runId `fce95452-8877-4ace-94e5-a8e953793702`，前后回执 outcome=FAIL，
+两项声明产物均实际生成，notProduced=[]。没有补造不存在的 compile.log。
+
+23 条失败及实测原因：
+
+1. `caller-result-after-PassiveReflectItem.OnPreCollision`：No host native-call binding.
+2. `caller-result-after-PassiveReflectItem.ReflectBulletsInRange`：No host native-call binding.
+3. `caller-return-and-empty-call-preserved`：Empty caller was replayed or its return changed.
+4. `caller-nesting-waits-for-outer-postprocessing`：An inner caller published before the outer postprocessing.
+5. `caller-sequential-same-object-is-not-native-reentry`：Sequential native calls were suppressed or exported as a single invocation.
+6. `caller-still-rejects-recursive-native-body`：Native-body recursion acquired a second execution.
+7. `caller-caught-inner-failure-remains-indeterminate`：Catching a partial inner failure converted it to success.
+8. `caller-other-postfix-is-in-the-result`：No host native-call binding.
+9. `caller-other-postfix-exception-is-preserved`：A caller postfix exception was committed or suppressed.
+10. `caller-later-finalizer-state-is-in-the-result`：No host native-call binding.
+11. `caller-suppressed-exception-cannot-become-success`：Another finalizer suppression falsely certified partial work.
+12. `caller-scope-does-not-leak-after-return`：A completed caller held the next standalone reflection.
+13. `caller-clear-does-not-attach-new-world-to-old-scope`：An old caller finalized the new world or published a retired result.
+14. `caller-scope-change-after-native-epoch`：Caller scope change retained an executed result or a simulating body.
+15. `caller-scope-change-after-native-floor`：Caller scope change retained an executed result or a simulating body.
+16. `caller-scope-change-after-native-binding`：Caller scope change retained an executed result or a simulating body.
+17. `caller-scope-change-after-native-session`：Caller scope change retained an executed result or a simulating body.
+18. `caller-scope-change-after-native-role`：Caller scope change retained an executed result or a simulating body.
+19. `caller-scope-change-after-native-branch`：Caller scope change retained an executed result or a simulating body.
+20. `caller-scope-change-after-native-incarnation`：Caller scope change retained an executed result or a simulating body.
+21. `replica-publication-waits-for-parent-postprocessing`：No inbox snapshot.
+22. `replica-parent-failure-does-not-publish`：An indeterminate caller emitted an executable-looking result.
+23. `replica-motion-includes-parent-postprocessing`：No inbox snapshot.
+
+即时清理核对：本轮无 Temp 产物；local 八文件 447866 -> 447866 B，
+`BLOCKED: ACTIVE_ISSUE17_EXCLUDED`。结果/输入/来源回执/日志/spans 用于失败复核；
+可再生 exe 和生成 C# 因策略仍在，不称已清理。独立 CIM 扫描没有引用本轮
+目录的活跃进程；旧 native runner 没有逐 child PID/start/有界 EOF 记录，
+不得写成 A1 同等证据。未执行 Prepare/Apply 或其他删除，没有重试旧 BLOCKED。
+
+完成四当前文档同步并核 HEAD=origin/main 后，按用户顺序继续 A3。
+没有提交产品或测试 WIP，没有部署、游戏启动或 Unity/Wwise 原生执行，
+A 和完整 Goal 均未通过。
+
 ## 2026-10-14 01:50：主审 A1 正常 47/18
 
 关联 #17 评论 567（开跑登记）、568（完整结果）及 #4 评论 569（本轮文档
