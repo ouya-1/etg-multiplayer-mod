@@ -1,5 +1,31 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g11 第一项主审实际47/4
+
+按#17评论677登记的75输入执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_client_authority.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g11-main-1ade4565"
+```
+
+直接runner1，3.9051951秒，compiler0/fixture1，47/4。
+47个名字及PASS/FAIL与gg完全一致，四条失败全文见#17评论679及下方gg记录；
+不能把两处静态修改当探针已修复。原四个历史失败仍PASS，全47/0未达成。
+结果57685B / `FA5300CF7BA3FFC289C726D6D5F3F15BB9302451DC29E66D3AC368B3E53AFB6E`，
+test.log3116B / `E5198F5E68AFE73AE21E48D830E89B7587BCD4743B7719A0AE8850C4F661979D`。
+真实runId=e44ad663-436e-4ece-a83a-ddc6593e0e6b，producer23060/start23:30:04.4261454Z，
+Start23:30:04.7946761Z、Complete23:30:08.214828Z/FAIL/notProduced空。
+compiler13396/start23:30:06.8840281Z/0，fixture6060/start23:30:07.0946409Z/1；
+两子registered/quiescent/eofBounded/streams/logVerified全true。
+75登记/identity/fence/current bytes-SHA相符，sourceFenceIntact/finalizedClean=true，
+closingErrors空；真实来源及产物身份已核，command空字段不回填。
+677仅在启动命令之前修正Markdown围栏，原输入/Out未变，工具核Out仍不存在。
+Temp410843B至0且独立核不存在，local六文件79976B政策保留，
+无非主审根消费者、重解析或子目录，不Prepare/Apply/补录/删除重试。
+当前Native1606E1EB、Callers91927A53、CallerFixtureF866DD00、ClientFixture85836F18，
+native runner仍EC4B682C；单轮同步后继续同输入后两项，不提前解冻或更改期望。
+第五Cannon尚未终止，不从进度输出提前接受结果；完整Goal继续。
+
 ## 2026-10-14：第二 Demon 功能通过与 API 前置门缺口，原 A gg 核查
 
 按#8评论669执行：
