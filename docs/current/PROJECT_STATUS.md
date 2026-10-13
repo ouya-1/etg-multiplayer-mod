@@ -1,5 +1,27 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14 02:56：g7 native 225/0，退休 231/3
+
+原 A 修改测试专用 scope 控制后额外运行两次，主审核对原日志、35 项输入和真实前后回执。
+native 为 **225/0**，compiler=0、fixture=0；退休为 **231/3**，compiler=0、fixture=1。
+两条原命令均在运行后继续过滤/读文件，未独立即时捕获 runner exit，不能补填。
+两轮由原 A 紧接运行，没有逐轮等待文档同步，不追认为新的主审有序三连验收。
+
+| 输出目录 | result.json 字节 / SHA256 | local 前后占用 |
+| --- | --- | --- |
+| `local/issue17-native-main-20261014-g7-32d42605` | 5634 / `FE9CC327253ABFE5661133FBD465B25671A84C2E6CE7C4E427B48FA50BB825DE` | 444330 -> 444330 B |
+| `local/issue17-native-retire-20261014-g7-70c98ca6` | 6172 / `50C8945792562CE39B1100C7841B736CA4ED841C258D79225D218C130EC9E233` | 445448 -> 445448 B |
+
+退休仍仅前三个指定反例 FAIL，`review-require-client-execution-waits-for-grant` 为 PASS，
+没有其它失败；用户 231/4 未满足。现有 runner 的三反例口径不取代用户要求，
+不改期望、删反例或倒退产品制造四红。是否把历史反例单独绑定不可变修复前输入尚待用户确认。
+两轮均无本轮 Temp，local 因 `ACTIVE_ISSUE17_EXCLUDED` 保留；未 Prepare/Apply、
+删除或重试旧 BLOCKED，未见引用输出路径的进程。原 runner 仍缺逐 child PID/start/有界 EOF。
+
+g7 CallerTests 为 31390 B / `1751A41EEE66A9132DFE776AAFD456F97B23472C6F6486405346FB74E47B439D`，
+两产品源当时仍为 5870/3C17。#17 评论 593/594 保存命令原文、完整输入和验收缺项；
+后续源身份改变不能沿用这组结果。客户端、七父、K2 三 Host、全部候选及完整 Goal 仍未完成。
+
 ## 2026-10-14 02:46：原 A 额外 native 诊断为 225/1
 
 原 A 修改 CallerTests 的准备/驱动后额外运行一次 native，实际为 **225 检查 / 1 失败**。

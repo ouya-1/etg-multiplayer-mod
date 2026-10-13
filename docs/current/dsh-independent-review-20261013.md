@@ -1,5 +1,72 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14 02:56：原 A g7 两轮实际结果
+
+这是原 A 的额外诊断，不是新的主审三连。#17 评论 593/594 保存从原 v4 日志直接读取的
+完整命令和 35 项输入，主审没有执行历史脚本，也没有补写原 result 的空命令字段。
+native 原事件 seq21311 / `call_00_wm8sg56438q7o7xaf6467qr4` / result21316；
+退休原事件 seq21333 / `call_00_8dq8dx4dlu9xj4kooqidiu5c` / result21338。
+两次均未即时单独记录 runner exit，不能把后续管道、日志或 SHA 命令的退出状态作为替代。
+
+### native g7
+
+`REFLECTION_NATIVE_CHECKS=225 FAIL=0 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`，
+compiler=0、fixture=0，result 为 `PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY`。
+输出 `local/issue17-native-main-20261014-g7-32d42605`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 5634 | `FE9CC327253ABFE5661133FBD465B25671A84C2E6CE7C4E427B48FA50BB825DE` |
+| test.log | 11683 | `DA06F409733C6DBD358CE66696B1ED516AE7F09D8C1E88848337B61101CABAB8` |
+| run-start.json | 858 | `1044C6B9FF93EA43FBA270E2FBF0B44F2CF3976A78976DA9830B3787E1671534` |
+| run-completed.json | 1406 | `BAB0114A4DF7937478FEB473F6EB1475D2BCA2C9020EF4588CD5FDF37DC4E0BE` |
+
+真实 Run `bab0ea39-125e-4a72-a346-e94921d99764`，producer PID30992 /
+start `2026-10-13T18:56:57.5034183Z`，Start `18:56:57.8549703Z`，
+Complete `18:57:00.5869989Z` / PASS，notProduced=[]。
+
+### 退休 g7
+
+`REFLECTION_NATIVE_CHECKS=231 FAIL=3 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`，
+compiler=0、fixture=1，result 为 `FAIL_PROPOSED_RETIREMENT_SEQUENCE`、error=null。
+输出 `local/issue17-native-retire-20261014-g7-70c98ca6`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 6172 | `50C8945792562CE39B1100C7841B736CA4ED841C258D79225D218C130EC9E233` |
+| test.log | 12253 | `305B84886F6323D2FD45E812ED3751511CA89A090400A2393C30E3E8DA8903A0` |
+| run-start.json | 860 | `AD2D3C9EB276FDDBF94C2477AD0E116E47E95EFFF48E20D90B2026206AB01E1E` |
+| run-completed.json | 1414 | `B9FF6ED3C4EF3AFE997B38E6A0273AB92ED3EEEAF9FCFA4954C877653A80A487` |
+
+真实 Run `4dc85651-d2d0-4ed8-a1f7-1d7e191092f7`，producer PID33812 /
+start `2026-10-13T18:57:17.1119108Z`，Start `18:57:17.4541553Z`，
+Complete `18:57:20.1388981Z` / FAIL，notProduced=[]。四个指定控制原文：
+
+```text
+FAIL review-require-registered-host-stopped: Network removal left the old native object active: updates=1, projectileEnabled=True, bodyEnabled=True.
+FAIL review-require-retired-endpoint-gate-stays-closed: Closed endpoint was forgotten by the native Update gate: allowed=True, updates=1.
+FAIL review-require-retired-object-cannot-register-again: The same live enemy-owned object acquired another world id: old=1, new=2, births=2.
+PASS review-require-client-execution-waits-for-grant
+```
+
+没有其它失败，缺少用户要求的第四个 FAIL。原 runner 的三反例结果不等于用户 231/4。
+未修改期望、删除反例或回退产品；历史反例绑定修复前不可变输入的建议尚未获确认。
+
+### 身份与清理边界
+
+主审核查时，两轮 35 项输入均匹配。CallerTests 为 31390 B /
+`1751A41EEE66A9132DFE776AAFD456F97B23472C6F6486405346FB74E47B439D`；
+Native 当时为 122311 B / `5870ADA8465755A025E3121AAFBD37F4DDE17B8E55532702F64FCF265FB8566B`，
+Callers 为 55433 B / `3C17459F5DC9B1D0B8344B237352883686CAD5D4AC18A605AC198838EDF4687E`。
+后续原 A 修改产品后，必须按新身份验证，不能把 g7 绿灯迁移到新候选。
+
+无本轮 Temp；native local 八文件 444330 -> 444330 B，退休八文件 445448 -> 445448 B，
+均为 `BLOCKED: ACTIVE_ISSUE17_EXCLUDED`。未 Prepare/Apply、另法删除或重试旧 BLOCKED，
+扫描未见引用两个输出路径的进程。保留结果、日志、来源回执、必要输入及生成二进制；
+缺少逐 child PID/start/有界 EOF 的证据边界仍在。
+原 A 未等逐轮收尾而紧接运行退休，本记录不追认规程已满足。正常许可保持开放，
+后续由主审统一执行有序复跑并当轮同步，原 A 继续实现；完整 Goal 未完成。
+
 ## 2026-10-14 02:46：原 A 额外 native 225/1 的独立核查
 
 原 A 在固定输入的三连跑结束后修改 CallerTests，额外运行 native。
