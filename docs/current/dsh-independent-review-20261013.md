@@ -1,5 +1,47 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：主审 Cannon 首轮在编译前失败
+
+按 #8 评论 612 预登记的 77 个输入和全新 Temp 根，执行原正常入口：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_cannonbalrog_smoke.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-469dc68b6c7246b8afb6c98af39c4e73"
+```
+
+直接捕获 runner exit=1，耗时 1.947 秒。checks/failures/mutants 均为 null，
+compiler 尚未启动，baseline、API 和变异全部未到达；不记成 0/0，也不借历史 610/0。
+#8 评论 613 保存完整交数，唯一实际启动失败为：
+
+```text
+OperationStopped: tests/test_cannonbalrog_smoke.ps1:300
+foreach ($k2Tool in @($script:k2Toolchain)) {
+Argument types do not match
+```
+
+错误发生在 Invoke-K2Child 的 Process.Start 之前。失败收束也没有写出
+`k2-harness*.json`，本轮不存在编译器、测试进程或清理完成的回执。
+`result.json` 可解析，status=FAIL，未到达项目保留 null。
+
+全部 77 个原输入逐项复核无变化。runner 为 105846 B /
+`E368ED605EC990476CFF77CE967D1CA4CFFC28C279555786D6501247FE558EB4`。
+输出根 `C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-469dc68b6c7246b8afb6c98af39c4e73`：
+
+- result.json：500 B / `DD8B51A6F9D8E9C5EB293C14FC32067714C50FDEE495615F0506C597D026B57B`。
+- inputs.json：21765 B / `96043309344241B28C8A4F487C4FDC77DCC3839C36B4FDBD248B60C7399BF941`，27 项代码/runner 快照。
+- clock-provider.json：8841 B / `DE47E6CC45371D9544F299E46D4FF4A5632D1ACA03067DC85666196A9D104B43`。
+
+解释器差异已实测，而非猜测：外层工具环境 7.6.6 的单项 List<object> 包装成功；
+显式执行上述绝对 pwsh.exe，版本为 7.6.5，`@($items)` 复现同一异常，
+`[object[]]$items` 成功得到 1 项。对照没有执行仓库 helper、写文件或游戏方法体。
+不能换解释器凑绿；原 K2 须使用实际 runner 解释器修三套同类枚举，
+包括 toolchain、artifacts 和部分结果，不能以空集合或吞异常绕过门禁。
+
+即时清理核查：56 个平面文件，0 子目录、0 重解析点、0 路径消费者；
+2112141 -> 2112141 B。因 harness 生成账/清理结论缺失而 BLOCKED，
+保留失败结果、输入快照及该缺失现场；未补录、删除、重试此根或触碰旧 BLOCKED。
+本轮无 local 新输出。文档同步后仅对修正的新输入、新目录继续正常回归。
+用户正常许可仍有效，A 线按同输入继续 native、退休；完整 Goal 未完成。
+
 ## 2026-10-14 04:16：主审 g9 正常客户端 47/5
 
 本轮按 #17 评论 606 登记直接执行正常入口，未用 Source/ExpectFailure：

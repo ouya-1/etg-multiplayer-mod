@@ -1,5 +1,19 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：主审 Cannon 首轮在编译前失败
+
+E368 runner 已按 #8 评论 612 的命令与 77 项输入正常执行，直接 runner exit=1。
+`Invoke-K2Child` 在第 300 行 `@($script:k2Toolchain)` 报
+`Argument types do not match`，尚未启动编译器；checks/fail/mutants 都未到达，
+不能写成 0/0 或沿用历史 610/0。#8 评论 613 保存完整交数。
+结果位于 `C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-469dc68b6c7246b8afb6c98af39c4e73\result.json`，
+500 B / `DD8B51A6F9D8E9C5EB293C14FC32067714C50FDEE495615F0506C597D026B57B`。
+指定 pwsh.exe 实测 7.6.5 能复现该集合包装错误，显式 object[] 转换成功；
+外层工具环境 7.6.6 不复现，不能替代实际 runner 解释器。
+本轮 56 文件 2112141 -> 2112141 B，缺 harness 生成/清理回执，清理 BLOCKED；
+不补录、不重试或换方式删除此根。原 K2 修三套相同集合问题后新根复跑。
+A 线 g9 仍为 47/5，按同输入继续 native、退休；正常许可和完整 Goal 均保持有效。
+
 ## 2026-10-14 04:16：主审 g9 客户端正常轮 47/5
 
 Native 75511070 / Callers 0CBFD8 新输入已由主审直接正常跑：47/5，

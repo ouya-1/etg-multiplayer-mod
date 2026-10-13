@@ -1,5 +1,24 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：Cannon 首轮未到达编译
+
+主审使用正常命令执行 E368 runner，**runner exit 1，checks/fail/mutants 未到达**。
+失败在 `tests/test_cannonbalrog_smoke.ps1:300`：
+`foreach ($k2Tool in @($script:k2Toolchain))` 报 `Argument types do not match`。
+因此没有 compiler/fixture exit，也没有本轮 baseline、API 或变异通过数。
+77 个登记输入前后不变；runner 为 105846 B /
+`E368ED605EC990476CFF77CE967D1CA4CFFC28C279555786D6501247FE558EB4`。
+#8 评论 612/613 保存命令、全部输入及失败；结果为
+`C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-469dc68b6c7246b8afb6c98af39c4e73\result.json`，
+500 B / `DD8B51A6F9D8E9C5EB293C14FC32067714C50FDEE495615F0506C597D026B57B`。
+
+指定绝对路径的 pwsh.exe 实测为 7.6.5；同一纯内存 List<object> 对照的数组包装
+复现异常，显式 object[] 转换得到 1 项。外层工具环境 7.6.6 未复现，不能代替前者。
+本轮 56 个平面文件共 2112141 B，无 exe、harness 回执、重解析点或路径消费者；
+即时核查 2112141 -> 2112141 B，因生成/清理结论未落盘而 **BLOCKED**。
+未补录、删除或重试此根，local 无新增。原 K2 修三套实际集合转换后全新目录复跑。
+历史 Cannon 变异失败不改写；三 Host、A 线及完整 Goal 都尚未完成。
+
 ## 2026-10-14 04:16：主审客户端 g9 为 47/5
 
 主审直接执行正常客户端命令，**47 检查 / 5 失败，runner exit 1**，
