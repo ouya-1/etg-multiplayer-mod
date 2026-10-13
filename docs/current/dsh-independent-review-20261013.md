@@ -1,9 +1,106 @@
 # 四个 DSH 的主审独立记录
 
+## H4 第二轮正常 route：90/0，有限范围归档
+
+当前接受记录以本节为准；下方首轮 `90/3` 和各次静态红控是保留的历史，
+不得改写为成功。运行前范围/冻结复验见 #13 评论 496/497，正常结果与清理见
+[#13 评论 498](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/13#issuecomment-498)，
+五路径同步及生命周期闭环见 [评论 500](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/13#issuecomment-500)。
+
+### 真实生成体与冻结资格
+
+- 统一生成器的真实 `FullSpan/ToFullString`、manifest 的
+  `sourceSliceSha256` 和 parent 消费合同，不修改旧 receipt 或 7 SUT。
+  三个错误夹具按真实 wire 语义修正：spawn 使用真实 Magic 和非空完整 payload；
+  零 OwnerId 是合法 wire 正控，两 lease 与 capture sequence 零仍拒绝；
+  name 上限按实际 17 字符 guid 长度计算，不降低 256/257 边界。
+- 主审调用真实 `New-RouteAdapter`，内存生成文本 `182885` 字符，
+  SHA256 `F89C16C73ECCF89277BEBAD0F9638923E0750C8472C3B4AD8F07E65584024BDC`。
+  执行真实 child 的 memberSpans projection 和 parent 完整 `entryRow` foreach；
+  只将三个读取文件的 AST 节点换为内存读取边界，并映射存在/枚举边界。
+  不是手填理想 manifest，也不是声称整个 parent 源码未改写运行。
+- baseline 为 `validated=3/problems=0`；缺生成文件为 `0/6`，
+  错生成切片、片段不在生成体、错签名摘要、半截源跨度、重复跨度及缺源摘要
+  六项各为 `validated=2` 且有真实拒绝问题，八控均符合预期。
+  首次联调因已授权的 A 两源并发修改，307 项输入中两项漂移，整体 `exit1`；
+  这是调度重叠，不是 A 越权。重新冻结后的独立轮 `exit0`，
+  307 项输入哈希及 301 src 文件集合均稳定，未 Emit/csc、未写文件或产生 fixture。
+
+### 正常运行及输入身份
+
+2026-10-13 21:14:37 至 21:17:22，主审 `session47558` 正常模式终止 `exit0`：
+`SUMMARY checks=90 failures=0 nativeUnityExecution=false`，`passed=true/problems=[]`。
+仍使用 `-Mode route -SourceDirectory src -Label main-h-route
+-ChildTimeoutSeconds 900 -AllowBomOnlyProtocol`，未用预期失败模式。
+
+| 路径 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `tests/test_authored_audio_review.ps1` | 81648 | `5118975761CC5338BA7E9E5DC605D195B800C294C4D4CF31CDD9AF8732D9B074` |
+| `tests/test_authored_audio_world_route.ps1` | 19377 | `FBEB2F76B286C26A0D752F307F8C11E52F487301695A90EFE65FF1887BE5A528` |
+| `tests/extract_authored_audio_route.ps1` | 60956 | `8FF6C7C4AD28EAD7D04F5DB85A85AF9CEAA8CA35836835FF0FCA99E1303D2EBE` |
+| `tests/AuthoredAudioWorldRouteTests.cs` | 16915 | `15935704848ADDC5F6E9699F9438E4D1190C5D6EBC53ADF1495A5F61F32D5781` |
+
+结果文件为
+`local/issue13-audio-20261013/route-e6ade6bc7ac34c0f83ec3f70053abe15.json`，
+`390493 B / EDF43CC94C87F42A76FD73F3A5E01F8B4F0F27FAFAC87AE6F3896E056EA260F9`。
+独立核验 333 条 before/after 记录、319 唯一路径的当前 SHA/bytes，
+以及 301 src 文件集合全部稳定。`routeEvidence=COLLECTED`、`records=2`、
+`problems=[]`，三个完整入口跨度 `validatedCount=3/validated=true`；
+manifest SHA 为 `9DB2A98FAC6D443B2A930E376F0D0FF47AF917380A674CBF65A53711906D2C6F`。
+
+Protocol BOM-only 显式证明仍完整序列化：旧 `87412 B /
+70171C7A4F6CEEBCC17A16BF29791BD8725BE299959E7F43CD866CDC01D06213`，
+当前 `87415 B / C3C742C425D414FEA4EAA8FDC2D5D4554D148A542AA25E744F0968699AA13AA6`，
+去除唯一头部 BOM 后精确等同旧值，其余六个 SUT exact。
+旧 receipt `5303C84D54795D037CA83F48E619EFD1EFCA9FD4B324727A480AFF9E963E42F0`
+和 candidate `90774D9609FB00476C6014C17EF00D7190F0B141C1B11DEE59EB2243B2B23B66`
+均未改；candidate 只核身份，不加载。
+
+parent PID23260、csc PID33296、fixture PID16696 全部终止，
+compile/run 均 `exit0/terminal/drained/confirmed=true/timedOut=false`。
+编译仅三个 framework 引用和冻结自有源码；实际加载仅 mscorlib 与自有 fixture，
+无游戏程序集、Unity/Wwise 原生体、部署或网络执行。
+
+### 即时清理、归档及剩余范围
+
+本轮只清理 fresh Temp
+`C:\Users\17559\AppData\Local\Temp\i13-review-cc48aa1a81fd49acb3af706565259e6e`，
+`8653145 -> 0 B`，`verified/removed=true/blocked=[]`；
+主审复查目录不存在且三个精确进程均已终止。保留正常回执 `390493 B` 和
+首轮失败回执 `391575 B`，合计 `782068 B`，分别用于当前基线和失败追溯。
+旧 BLOCKED、必要 candidate/receipt 和其他 WIP 均未清理；归档阶段额外临时输出 `0 -> 0 B`。
+
+精审上述四测试路径及 `docs/current/issue13-dsh-audio-review-20261013.md` 后，
+用 `tools/sync_gitea.ps1` 同步为 `1e2a6a66a9d9a3227152656c6961b9a16d76385f`，
+仅五路径、`refs #13`，没有夹带其他产品/测试。仓库检查为
+`2159 files; 70572717 unique blob bytes checked`，逐检查一个待推提交；
+HEAD、origin/main 与 Gitea 最新提交三方一致。
+
+H4 本人有效 `worker_done=msg_d28412024a7c`，
+`task_1c4693cc36c8 / ctx_72cb57d35e4d` 已自动结算 `succeeded/settled`。
+`worker-release` request `ca917f5c-2a21-4c17-9d43-4e8a95207ac9`
+返回 `retained/external_terminal/processAction=none/archive=null`。
+归档后按既有授权精确关闭 `term_0cfec538-01c2-4562-a785-e195c62b6056`，
+`ptyKilled=true`，同一 incarnation `b1f96d76-8b5e-45fe-a503-2a3f9d29a2c5`
+回查 `observation=exited/exactWorker=true/connected=false/writable=false`。
+资源投影仍保留 external/not_requested，不伪称 Orca 自动归档或自动释放。
+累计 12/14 已归档关闭，不给 H4 新任务。
+
+期间 Orca runtime 从 `e007f088-6fd8-4aca-9504-5b45cba87a80` 变为
+`1bd1172d-77ac-4132-bfbb-2280cedf8b22`，收件箱出现 `consumer_fenced`。
+核实真实协调终端仍为 `term_f1ad19a9-c5cf-416e-897f-248b3e30dc14`、
+原 Run 归属未改后正常 `run-use`，消费代次 3 -> 4；未新建 Run 或重启工作者。
+
+只接受 H4 的源绑定 World 路由离线任务；默认 capture 全套未重新执行，
+声音听感、Unity/Wwise、原生、四端、Steam、性能和 G/C/F/E 协议 132 联合仍未验收。
+A 两反射源及原夹具已解冻，最新实跑仍为 40/4，七父完整合同尚未完成；
+K2 仍在原会话纯内存恢复 Demon/Mine，未到两个检查点，不写回或运行旧基底。
+完整 Goal、本批剩余候选审查及全部收尾后的预发布均继续开放，余额耗尽确证 `0/12`。
+
 ## H4 正常 route 首轮：90/3，未接受
 
-本节为基于已同步文档检查点 `e3f6fe44a36664b5ea34c4378bccc6ef699a6b4c`
-的最新独立执行记录；下节是更早的静态审查历史，不再表示 route 尚未启动。
+本节保留基于已同步文档检查点 `e3f6fe44a36664b5ea34c4378bccc6ef699a6b4c`
+的首轮独立执行记录；下节是更早的静态审查历史，不再表示 route 尚未启动。
 范围/运行前登记见 #13 评论 490，结果、清理及返修见
 [#13 评论 491](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/13#issuecomment-491)。
 原 A/H4/K2 的 Task/Dispatch/incarnation 均未更换，未结算或关闭。
