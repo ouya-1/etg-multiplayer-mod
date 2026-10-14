@@ -1,5 +1,29 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g38独立父形状原9加6全部通过
+
+基线662568f632ef0d3dfd87df312099638f7bf4941c；#17评论963前置、965结果。
+未改源码/夹具/runner，固定PS7.6.7，native runner的ReviewParentShapes，
+输出`local/issue17-parent-shapes-20261014-g38-resume`，3.3325569秒；
+compiler=0/fixture=0/runner=0，15/0，PASS_OFFLINE_PARENT_SHAPES_NOT_UNITY。
+原9用例断言全保留；Range两授权各执行1次，总尾部3次且scalar均1f，
+客户端/主机各自damage97；取消用例count2/body0/local1但remove/postprocess各1，
+仅属于未取消对象。原两条业务失败在相同断言下通过，不改写g34失败回执。
+新增6项早取消相邻、Sword取消、双向嵌套scope、直接嵌套及吞body异常均通过。
+Cecil只读元数据、真实安装和依赖卸载完成，owner零残留，无capture异常。
+
+115输入记录/78唯一路径独立核同；Start/Complete同runId
+9d3ced13-5390-488f-a9ca-ffcb7881366e，15:24:09.8118504Z至15:24:12.6880231Z/PASS，
+开始SHA及生成物核同，runner13640已退出，祖先无reparse、无可见消费者。
+不借用client有界PID/EOF证明；即时清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+8文件498483B到498483B、0删除，461999B生成物受阻，其余36484B为必要记录。
+未Prepare/Apply、改名、移位或重试旧拒绝；全部15用例及8输出身份见#965。
+result.json10540B/D0BAFF34491BF5D92F4767B367B911045E32C7E0EFA516D9402E57D7F0938701，
+test.log4128B/3C7DE9C579782A1D2336711FB934E0C065BEBB81239493F5AF692D8875877CC2。
+当前源码正常47/0→225/0→原3退休反例→父形状15/0完成有界回归；Unity生存语义、
+Gun非反射工作及物理世界仍为探针，不等原生/完整A线或完整Goal。
+后续继续晚finalizer重入、容量和终止等边界；无游戏/Unity/Wwise/部署，A/K2不重开。
+
 ## 2026-10-14：g37同尾部源码当前原3退休反例
 
 基线3e7c4d7afeb5f4223ea96e5f2d167274f47444bf；#17评论958前置、960结果。
