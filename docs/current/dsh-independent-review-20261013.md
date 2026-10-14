@@ -1,5 +1,43 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：外部非A非K2归档的独立接收回执
+
+refs #4 refs #6 refs #8 refs #9 refs #11 refs #13 refs #14 refs #21 refs #22。
+#4评论812为集中记录，不逐Issue重开评论或改变验收状态。
+
+收到用户外部归档通知后，主审重新 `git fetch origin`，核实
+HEAD=origin/main=`a22fceabdb01f1369e4d98fa63d57f8df324a187`；
+此前远端main及Gitea提交API也已核为同一SHA。直接父提交为本会话
+`69dbc3ff0ff0214ab178153149481d855d604e05`，两次推送串行落地。
+用户通知给出55条显式路径；主审从真实Git提交独立计得72文件、28451增/418删，
+其中 `tests/fixtures/sync-mechanism-inventory-20261013/` 展开18文件，
+唯一src为 `src/EtgMultiplayerRoomVisibilityDiagnostics.cs`。完整文件清单以
+该不可变提交为准，不另复制一套载体或重新暂存原55条路径。
+
+主审逐个比较父/子提交，四份当前文档Git blob均相同：
+
+| 路径 | 父/子提交共同Git blob |
+| --- | --- |
+| `docs/current/PROJECT_STATUS.md` | `c6db9be187358f11cc0ae1eff8d3e44bbc1033ab` |
+| `docs/current/NEXT_GOAL.md` | `80fb0199ed87ddb0206a6b8bb1499f05c0558959` |
+| `docs/current/DSH_HANDOFF_20261013.md` | `f24b55f9c5f4c95701be5ba3240ba51b0e7bc156` |
+| `docs/current/dsh-independent-review-20261013.md` | `9c7439fb9096f19e6d50a7b7a4cdeb5111b2eb06` |
+
+独立运行 `tools/sync_gitea.ps1 -Check` 得到
+`PASS: 2223 files; 73858968 unique blob bytes checked`，暂存区为空。
+17份审查记录、测试载体/runner、机制清单夹具、两工具和实现台账的入库性质
+仍为WIP检查点；没有独立重测、新增通过或验收，不能以仓库检查代替产品验证。
+后续修改只在该提交之后追加，不reset、覆盖、rebase或重复提交这批载体。
+
+`tests/ProjectileReflectionCallerTests.cs`、`tests/ProjectileReflectionNativeTests.cs`、
+`tests/ProjectileReflectionLeaseDiscoveryTests.cs`、两个client_authority/native runner
+及 `docs/current/issue17-dsh-authority-review-20261012.md` 未包含，仍由本线处置。
+bill、watch_bili_context、fetch_palettes、build_palette_gallery等无关工具不纳入。
+原A修正版两runner此时只读语法检查已通过，尚未做独立安装诊断；
+冻结client47/0、native225/0、当前源码原3条退休反例的门不变。
+K2三Host已接受且本人结算保留，不重开。本次无新增编译、测试、诊断、删除
+或部署，新增测试占用0B到0B；完整玩家可见机制与效果同步Goal仍开放。
+
 ## 2026-10-14：原A安装捕获候选的静态控制流复核
 
 基线HEAD=origin/main=`725f8b60bf5ea3a1b37c44e504a3c9c380fa7d7c`；
