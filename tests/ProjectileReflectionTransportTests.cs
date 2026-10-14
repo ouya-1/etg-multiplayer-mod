@@ -466,6 +466,74 @@ namespace EtgMultiplayer
                 Require(old.closed && p.sent.Count - count == 1 && p.C.reflectionTransportPeers.Count == 0,
                     "Reentrant retirement kept flushing the old window.");
             });
+            Check("transport-grant-reentry-shares-inbox-and-send-budgets", delegate {
+                Pair p = new Pair(); p.Start();
+                for (int i = 0; i < 16; i++)
+                    Require(p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 3)), "No queued grant.");
+                p.H.Tick(0.1f); p.Pump(); p.H.Tick(0.2f); p.Pump();
+                for (int i = 0; i < 16; i++)
+                    Require(p.Queue(false, p.Message(ProjectileReflectionMessageKind.Request, 0)), "No queued request.");
+                ReflectionTransportPeer link = p.C.reflectionTransportPeers[p.Host];
+                int handled = 0;
+                bool completedInside = false;
+                p.C.inboundProjectileReflectionGrant = delegate(ReflectionTransportPeer peer,
+                    ProjectileReflectionMessage message) {
+                    handled++;
+                    Require(peer.delivery.InboxCount == 16 - handled,
+                        "A granted callback could see its own unconsumed inbound message.");
+                    if (handled == 1)
+                    {
+                        p.C.Tick(0.3f); p.C.Tick(0.3f); p.C.Tick(0.3f);
+                        completedInside = handled == 8;
+                    }
+                    return true;
+                };
+                int sent = p.sent.Count;
+                int queryTicks = p.C.leaseQueryTicks;
+                p.C.Tick(0.3f);
+                Require(completedInside && handled == 8 && link.delivery.InboxCount == 8
+                    && p.sent.Count - sent == 8 && p.C.leaseQueryTicks - queryTicks == 1,
+                    "Nested grants reset a shared budget, repeated maintenance, or could not progress.");
+                p.Pump(); sent = p.sent.Count;
+                p.C.Tick(0.4f);
+                Require(handled == 16 && link.delivery.InboxCount == 0 && p.sent.Count - sent == 8,
+                    "The next root tick lost its fresh budget or repeated a consumed grant.");
+            });
+            Check("transport-nongrant-callback-cannot-reenter-tick", delegate {
+                Pair p = new Pair(); p.Start();
+                Require(p.Queue(true, p.Message(ProjectileReflectionMessageKind.LeaseReply, 0)), "No lease reply.");
+                p.H.Tick(0.1f); p.Pump();
+                int handled = 0;
+                p.C.leaseLookup = delegate(ProjectileReflectionMessage message) {
+                    handled++;
+                    p.C.Tick(0.2f);
+                    Require(handled == 1 && p.C.reflectionTransportPeers[p.Host].delivery.InboxCount == 1,
+                        "A non-grant callback reentered its own pending message.");
+                    return true;
+                };
+                p.C.Tick(0.2f);
+                Require(handled == 1 && p.Peek(false) == null && !p.C.reflectionTransportBusy,
+                    "The non-grant message did not finish once.");
+            });
+            Check("transport-grant-exception-restores-root-tick", delegate {
+                Pair p = new Pair(); p.Start();
+                Require(p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 3)), "No grant.");
+                p.H.Tick(0.1f); p.Pump();
+                p.C.inboundProjectileReflectionGrant = delegate {
+                    throw new InvalidOperationException("Synthetic grant handler failure.");
+                };
+                bool caught = false;
+                try { p.C.Tick(0.2f); }
+                catch (InvalidOperationException) { caught = true; }
+                Require(caught && !p.C.reflectionTransportBusy && !p.C.reflectionTransportGrantDispatch
+                    && p.C.reflectionTransportTickBudgets == null && p.Peek(false) == null,
+                    "A failed grant left a live tick scope or an executable copy of itself.");
+                int handled = 0;
+                p.C.inboundProjectileReflectionGrant = delegate { handled++; return true; };
+                Require(p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 3)), "No follow-up grant.");
+                p.H.Tick(0.3f); p.Pump(); p.C.Tick(0.3f);
+                Require(handled == 1, "A failed grant suppressed a later root tick.");
+            });
         }
 
         private static void GateCases()

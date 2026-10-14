@@ -1,5 +1,45 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g21有界重入候选出现未定位的空引用失败
+
+基线b3bf39cb151b899bb7d809b8de7a2f60c38abcd7，#17评论872前置、873结果。
+`src/EtgMultiplayerProjectileReflectionTransport.cs`27192B/
+E0465254265C7E6D9CD2E1AE25F9F8BEDCB8B7A9B7F16C41AE13D69BBE161A14，
+仅客户端Grant回调可重入，当前Grant先消费，按peer共用8入站/8发送预算，
+非Grant仍拒重入、快照/LeaseQuery拒绝仍留队、周期维护只外层执行，finally恢复状态。
+`tests/ProjectileReflectionTransportTests.cs`48837B/
+CEDC51B1811A96B72F2B9F9D4EEE4652E85ED842AE80BA44DAA512B14E0D0517，
+新增预算/一次消费、非Grant拒重入、异常恢复3个回归，本轮未执行该独立套件。
+冻结客户端未改；两个候选尚未接受。
+
+固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`、当前src，
+`-Out local/issue17-client-main-20261014-g21-main-791120cf`，正常模式。
+4.0170937秒，compiler=0、fixture=1、runner=1，47/1、FAIL_EXECUTION_OR_VALIDATION。
+唯一实际失败：`a-body-driven-nested-contact-keeps-its-own-account: 未将对象引用设置到对象的实例。`
+用例内部捕获异常，没有CAPTURE链；尚未取得具体类型/抛出方法，不替失败捏造原因。
+下一步读取真实TargetSite及request/applied/confirmed收尾，不读StackTrace，不改冻结期望。
+静态看到ApplyGrantedClientReflection清空pending.request，而用例随后读取request；
+此处仍待运行证据核实，不声称内层执行或本候选已通过。
+
+输出根`local/issue17-client-main-20261014-g21-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 57963 | F9625262D5F388791C4C4347F17CE6F736F3FEFC11843B6B1DE715C9A6511CE5 |
+| identity.json | 16959 | 87D8D0C39C3B0003AFE18C55E446231175B2CE48E3DEAD173257C22D30C0F662 |
+| test.log | 2870 | 91C1DA6459635F70BF1F338A989EB687CE5D1F310677E67416F5CA1F46387BE2 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 828 | 53E295D6EC1D6BFC7C6A99A1A72E642C2C7178B084FC94D3BBD832C21CFCF2E6 |
+| run-completed.json | 1388 | 908A7754C17691EB6EDFEE5D0831963357BB58D8F1D3CBADAC43F7449E240965 |
+
+75输入独立重算0变化，compiler26508/start08:48:10.9555764Z、
+fixture33048/start08:48:11.1681094Z均已退出；源/日志/EOF/关闭围栏完整，closingErrors=[]。
+真实Start/Complete同runIdf87be3fb-f3c3-4710-82cc-613404a55640，
+08:48:08.7420521Z至08:48:12.2586462Z/FAIL。
+Temp`C:\Users\17559\AppData\Local\Temp\etg-reflection-1ecc0e15d67e44b8b86191f1c78924ca`
+即时433125B到0B且独立不存在；local6文件80008B保留活跃失败和输入证据。
+没有额外local删除、Prepare/Apply、native/退休后门、游戏/Unity-Wwise或部署。
+
 ## 2026-10-14：g20越过独立账目失败，内层执行仍未完成
 
 基线7ab731312b277f846e19b8006c6fe511099b43ee，#17评论867前置、868结果。
