@@ -376,7 +376,10 @@ namespace EtgMultiplayer
                         "The non-player branch removed or postprocessed a shot.");
                 });
                 ParentShapeCase("parent-shape-range-client-batch-grants-own-complete-tails", delegate {
-                    LeasePair pair = new LeasePair(); pair.Discover();
+                    LeasePair pair = new LeasePair();
+                    pair.H.BindProjectileReflectionInboundHandlers();
+                    pair.C.BindProjectileReflectionInboundHandlers();
+                    pair.Discover();
                     Projectile secondHost = pair.AddSharedOwnerWorld();
                     uint secondId = pair.H.hostProjectileIds[secondHost];
                     pair.Query(10.15f); pair.Reply(10.15f); pair.Tick(pair.C, 10.15f); pair.Pump();
@@ -441,7 +444,10 @@ namespace EtgMultiplayer
                         "The reflection hook changed a branch outside the adapted reflection slice.");
                 });
                 ParentShapeCase("parent-shape-gun-client-batch-does-not-replay-outside-work", delegate {
-                    LeasePair pair = new LeasePair(); pair.Discover();
+                    LeasePair pair = new LeasePair();
+                    pair.H.BindProjectileReflectionInboundHandlers();
+                    pair.C.BindProjectileReflectionInboundHandlers();
+                    pair.Discover();
                     Projectile secondHost = pair.AddSharedOwnerWorld();
                     uint secondId = pair.H.hostProjectileIds[secondHost];
                     pair.Query(10.15f); pair.Reply(10.15f); pair.Tick(pair.C, 10.15f); pair.Pump();
@@ -502,7 +508,14 @@ namespace EtgMultiplayer
             finally
             {
                 Console.WriteLine("PARENT_SHAPE_PHASE=UNPATCH_PRODUCT_BEGIN");
+                // Finalizers depend on locals created by their owner's prefixes.
+                foreach (MethodBase method in new List<MethodBase>(Harmony.GetAllPatchedMethods()))
+                    harmony.Unpatch(method, HarmonyPatchType.Finalizer, harmony.Id);
                 harmony.UnpatchSelf();
+                Require(!Harmony.GetAllPatchedMethods().Any(method => {
+                    Patches patches = Harmony.GetPatchInfo(method);
+                    return patches != null && patches.Owners.Contains(harmony.Id);
+                }), "The parent-shape product owner still has installed patches.");
                 Console.WriteLine("PARENT_SHAPE_PHASE=UNPATCH_PRODUCT_DONE");
                 Instance = null;
                 StaticReferenceManager.AllProjectiles.Clear();

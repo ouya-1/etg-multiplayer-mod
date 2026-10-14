@@ -1,5 +1,35 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g34真实业务接线与完整父形状9/2
+
+基线374b0c62487f4d3cbb3c2950e15df540df508c0c；#17评论941范围、943当前输入、944结果。
+只改ParentShapeTests：两个LeasePair分别给H/C绑定真实业务处理器，产品owner
+先卸载Finalizer再UnpatchSelf，最后Require零残留。原9用例断言、产品和冻结47项不改。
+夹具31947B/CDF32EFE27BA1F045A77768EB5D670844E5F093EB38E571DD8996EA29429060E。
+固定PS7.6.7，native runner新输出`local/issue17-parent-shapes-20261014-g34-resume`，
+ReviewParentShapes，3.3500506秒；compiler=0/fixture=1/runner=1，FAIL_PARENT_SHAPES，
+完整摘要9/2、7 PASS/2 FAIL。metadataVerified/installCompleted/unpatchCompleted均true，
+没有capture异常，不改写g33或历史安装异常。
+
+Range与Sword各2账户grant/consumed/bodyCompleted/confirmed=true，applied=2，
+两端inbox均0。Range次数正确，但原参数/最终伤害断言失败；Sword两投影slash=73，
+outside工作和hit各1次，原批量用例通过。取消用例仍count2/body0/local1/remove2/postprocess2。
+本轮两条完整失败：
+
+- `FAIL parent-shape-range-client-batch-grants-own-complete-tails: System.InvalidOperationException: Granted range tails or host adoption changed the shipped scalar/final damage.`
+- `FAIL parent-shape-range-cancelled-body-cannot-borrow-next-tail: System.InvalidOperationException: A cancelled reflection borrowed a tail from its neighbour.`
+
+78绑定输入加37直接输入共115条/78唯一路径独立核同。真实Start/Complete同runId
+50eaf6b8-bd4a-4357-8b5d-37d7adf52e84，14:35:16.5533839Z至14:35:19.4305212Z/FAIL，
+开始SHA、producer/recorder及两生成物核同；runner27876已退出，祖先无reparse、无可见消费者。
+result.json10873B/2521CC8AEA7304796F6774279075B2CD0F178319D3E23DBC29C402B142BB6722，
+test.log3951B/F4BD1D65864BE90D8FA98FDA379A613E8647432187BE0634EB1FFFC7BAE4324E；
+完整8输出身份见#944。即时清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+490959B到490959B、0删除；生成CS/exe454319B受阻，其余36640B为必要轻量证据。
+未Prepare/Apply、改名、移动或重试旧BLOCKED，不将进程扫描当排他句柄证明。
+下一步限定产品逐调用尾部和Range参数，并补正常/取消/嵌套对照，再按固定顺序复核。
+无游戏/Unity/Wwise/部署，不重开A/K2，完整Goal开放。
+
 ## 2026-10-14：g33账户和卸载阶段的独立取证
 
 基线3fa01b07473b33cde263bd0967a2bfaae0e18ac5；#17评论937运行前78输入、938结果。
