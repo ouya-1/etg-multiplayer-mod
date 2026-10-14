@@ -1,5 +1,41 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g30同源码正常native225/0
+
+基线4d5648d2522ca4245e64645f41e20f6a7105dd96，#17评论919前置、920结果。
+本轮未改源码、夹具或runner。固定PS7、`-NoProfile -File tests/test_projectile_reflection_native.ps1`，
+当前src，`-Out local/issue17-native-main-20261014-g30-main-791120cf`，正常BUSINESS，
+无InstallOnly/ExpectFailure/ReviewRetirement。3.2091913秒，compiler=0/fixture=0/runner=0，
+PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY，225条PASS/0条FAIL，唯一摘要为
+`REFLECTION_NATIVE_CHECKS=225 FAIL=0 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`。
+本轮无CAPTURE异常；真实Harmony安装与调用仍在CLR/Unity替身边界内，不是原生实机验收。
+
+35直接输入及g29持久75依赖清单共110条记录/76唯一路径逐条独立核同，无漂移。
+g29的identity.json为16959B/
+A6AD1D17D50C2A9ADDC6CD6D6B99EAC4D2E2BE163754F8FE2F3F7168A230AF0C，未修改原清单。
+冻结客户端身份保持不变。输出根`local/issue17-native-main-20261014-g30-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| inputs.json | 8610 | 89454B76E18329AD9A1D35786701F544E4CB84B0CC08A2E5414059BD4F6E316E |
+| result.json | 6175 | D572A6C5DDFB1DE58C1C1BBABEE6355C2D57C51EA4B51FA73C9963D1132BBAC0 |
+| test.log | 11683 | DA06F409733C6DBD358CE66696B1ED516AE7F09D8C1E88848337B61101CABAB8 |
+| spans.json | 10460 | DE0B8E6146CCD90B0FA0E7AF417F7E91794F9E192F278E0AEABADEEC40D83DC7 |
+| run-start.json | 864 | 44D893F6B49F955AA7C7C78EFE3E89A44714EE5F02A1F75807DE885CF0766940 |
+| run-completed.json | 1430 | CBA6722A82C2A7BF1413271998472E755836087BBC70A6AF4E948C01E120F074 |
+| ReflectionNativeProductMembers.cs | 25263 | 2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0 |
+| projectile-reflection-native.exe | 407040 | F99295D08BD066BDDB03DE05B39BF3977D6E40768C52E1072FB609A6B27F3F92 |
+
+真实Start/Complete同runIdf78c793e-d687-4fd3-b391-caec4e50e5bc，
+10:26:12.8871907Z至10:26:15.6730541Z/PASS，开始回执SHA绑定核同。
+runner21804/start10:26:12.5281887Z已退出，范围无可见消费者，祖先无reparse；
+不借用client runner的有界PID/EOF证明，不将进程扫描当排他文件句柄证明。
+清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED：8文件471525B前后未变、删除0，
+临时CS25263B/exe407040B共432303B仍在；其余6文件39222B保留结果、输入、
+日志、成员范围和真实回执。没有compile.log、Prepare/Apply、改名、移动或策略绕过。
+下一步同源码当前原3退休反例，再剩余A线边界。不部署或执行Unity/Wwise/游戏，
+不以正常47/0与225/0关闭#17或完整玩家可见同步Goal。
+
 ## 2026-10-14：g29新传输源码正常客户端47/0
 
 基线939cac6f12e28cb80ba79a24bc7ebc39e2014ace，#17评论914前置、915结果。
