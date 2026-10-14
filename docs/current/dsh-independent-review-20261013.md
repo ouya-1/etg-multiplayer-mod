@@ -1,5 +1,55 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g12 第三项失败闭环及 K2 原 Task 范围复核
+
+按#17评论735登记75输入，实际命令：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -ReviewRetirement -ExpectFailure -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-retire-20261014-g12-main-ea219210"
+```
+
+直接runner1，2.9003972秒，compiler0/fixture -532462766；
+runner122报Missing or ambiguous native-hook fixture summary.。
+result5723B / `DD658375CE6E359FF72E61A18E8B518E7BAD1BB3A2D67D19F847E7DE00BADA00`，
+status=FAIL_EXECUTION_OR_VALIDATION，expectedFailure/retirementProposalReview=true；
+checks0/failures空只是初值，未产生231摘要或四条反例，command空不补录。
+test.log82B / `5A17F4B13137DB2D39786F28966EB3E887D038C6BEEBF4FB08F538E8BE96D5B0`，
+只有Exception.ToString失败文字。#17评论736保存全部八文件及原事件栈。
+
+runId=a07ebf50-2b0b-4c79-8e48-0e2994cb934c，
+producer14564/start2026-10-14T02:02:45.4471251Z，
+Start02:02:45.8148757Z、Complete02:02:48.2384522Z/FAIL/notProduced空。
+Start866B/0118D040、Complete1438B/3A2A9D0E及两个真实输出已核同；
+exe387072B / `6AB04889FB2DA69BDC9EEAAC669908827298D7E019C88EEEF05460E978B22E9F`。
+75登记/current、35记录全匹配，native逐child/有界EOF账缺口仍披露。
+Windows事件1026/Record62122/PID32016/02:02:48.2001889Z再次指向
+TailTranspiler内InvalidOperationException经Harmony安装链，非已证明非法emitted IL。
+本轮无Temp，local八文件439514→439514B，ACTIVE_ISSUE17_EXCLUDED；
+串行CIM无消费者，目录/重解析0，无Prepare/Apply/补录/删除或旧根重试。
+g12三项均真实尝试但无检查摘要，历史红绿不挪到本输入。
+msg_b89d75afcd73解除原A固定，先修真实返回数据流、保持计数/tail合同及反例，
+不改优化参数、断言或硬编码返回；继续七父/逐pending/Gun，主审再从A1验证。
+
+原K2的实时task-list明确task_0dc440580d38同时包含三Host及V04/S2。
+当前tests/test_v04_producers.ps1为42916B /
+`587FB9A5189A4104C5128E54D659E035AB8412E51C67C3BFB70277E771B07D12`；
+tests/test_s2_integration.ps1为42412B /
+`0863E37892FAC833864CE7D6B32A169A50E422C803DDAC945461F8E0617B5E13`。
+旧42/0与15/0绑定145DECFB/537BF117，旧独立记录已明确不验证后改csc.rsp围栏。
+当前两文件parse0不等于安全；主审仅AST/源码读取，未运行或产生新文件。
+V04 Fence318起、S2 310起先收集drift/hashProblem/toolProblems，
+却仅以liveness=CLEAR及unproven=0开清理门，删除后才汇总前述身份错误。
+V04 Cleanup260-315、S2 252-307按PASS/保留文件名前缀判断删除，
+没有生成代次、实际用途、删除前SHA/bytes绑定；清理后才写回执且trap可再次Fence。
+V04 Get-K2LiveConclusion216起仍以Get-Process的PID存在判活，未比较start。
+这些缺口不因三Host新版本的成功自动消失，#8评论737记录0→0B静态拒绝。
+
+msg_db5af60abe94仅解冻原Task内这两runner，要求复用三Host已验证helper，
+覆盖全部复制/抽取/clock/log/CSV/回执和真实报告消费，保持Smoke/RegressionOnly、
+时钟及断言，不递归删目录；新候选审后再正常运行，不恒BLOCKED或跳过来凑完成。
+三HostF8D2/7606456B/86D1、fixture、产品及旧BLOCKED根保持不动。
+原K2未结算，没有给完成者新任务，三Host既有接受不撤回，完整Goal仍开放。
+
 ## 2026-10-14：第三 Mine 完整通过及 g12 native 安装失败
 
 第三Mine按#8评论721登记77输入，实际完整命令：
