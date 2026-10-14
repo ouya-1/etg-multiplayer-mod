@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g37新尾部源码原3退休反例匹配
+
+#17评论958/960：同源码退休审查231/3、228 PASS，三条失败与g31逐字同序，
+已修复的client-execution-waits-for-grant仍PASS。compiler=0/fixture=1/runner=0，
+result和真实完成回执均保留FAIL，不是业务全绿。110记录/76唯一路径独立核同。
+8文件473075B未变，432815B生成物清理BLOCKED，未Prepare/Apply或绕过。
+新源码47/0→225/0→原3反例顺序门完成，下一步独立父形状原9+6；完整Goal开放，
+无游戏/Unity/Wwise/部署，不重开A/K2。
+
 ## 2026-10-14：g36同尾部源码正常native225/0
 
 #17评论953/955：继g35正常47/0后，同源码正常native225/0，compiler=0/fixture=0/runner=0。

@@ -1,5 +1,24 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g37同尾部源码当前原3退休反例
+
+基线3e7c4d7afeb5f4223ea96e5f2d167274f47444bf；#17评论958前置、960结果。
+未改源码/测试/runner，固定PS7.6.7，native runner的ReviewRetirement/ExpectFailure，
+新输出`local/issue17-retirement-20261014-g37-resume`，3.3853027秒。
+compiler=0/fixture=1/runner=0，231/3、228 PASS，FAIL_PROPOSED_RETIREMENT_SEQUENCE；
+三条失败与g31逐字同序，客户端等待授权项唯一PASS，没有恢复旧第四反例。
+真实完成回执仍FAIL；预期包装退出0不代表业务通过。
+110输入记录/76唯一路径独立核同，Start/Complete同runId
+bccc898d-9111-4b79-a415-1abf54b236df，15:11:59.5598059Z至15:12:02.4535378Z/FAIL。
+开始SHA与生成物核同；runner10380已退出，祖先无reparse、无可见消费者，
+不借用client的PID/EOF围栏。8文件473075B到473075B、0删除，
+432815B生成CS/exe清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，其余40260B为必要记录。
+无Prepare/Apply、改名、移位或旧BLOCKED重试。
+result.json6683B/E52BA7D2E7087AB5015D2DF808006F36FF8D8A2B13143EAAE41E51CFB901CFAB，
+test.log12253B/305B84886F6323D2FD45E812ED3751511CA89A090400A2393C30E3E8DA8903A0。
+完整失败及全部8输出身份见#960；同源码正常47/0→225/0→原3反例顺序门完成。
+下一步独立父形状原9+6，仍非完整A线/Goal或原生接受，无游戏/Unity/Wwise/部署。
+
 ## 2026-10-14：g36同尾部源码正常native225/0
 
 基线58129784348d2c65911c0df2017f36063b82df47；#17评论953前置、955结果。
