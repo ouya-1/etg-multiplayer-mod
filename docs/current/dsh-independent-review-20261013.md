@@ -1,5 +1,58 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g11 退休231/16 与第三 Demon API 前置门通过
+
+按#17评论692登记75输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -ReviewRetirement -ExpectFailure -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-retire-20261014-g11-main-5bbda4ea"
+```
+
+直接runner1，3.2724341秒，compiler0/fixture1，231/16。
+13条非review失败与第二项逐字符串相同，另3条退休FAIL保持原原因；
+`review-require-client-execution-waits-for-grant`仍PASS，未达到用户231/4。
+原runner报`Retirement review did not reproduce exactly its three expected counterexamples.`，
+没有改变期望、删除用例或倒退已修复产品。全部16条及八文件身份见#17评论694。
+result7528B / `2FDF7F95FD323932728CA1E8F380A0457B86D6EDB6E4EBB2C1C649F03814127E`，
+test.log12865B / `45058C548B263FB149957025B5D328073E12E56A3C9C49C8F6872CB5643B0CE5`。
+runId=3d29131b-b453-4b69-b2af-c691761dcb9c，producer3340/start23:52:57.6003709Z，
+Start23:52:57.9565946Z、Complete23:53:00.7585023Z/FAIL/notProduced空；
+Start及输出、75登记/35manifest当前身份均核同，原native子进程账目缺口未补写。
+无Temp副本，local8文件449492B至449492B，ACTIVE_ISSUE17_EXCLUDED，
+CIM消费者/重解析/子目录0，不Prepare/Apply/补录/删除重试。
+g11三项已顺序执行未接受，msg_657be020606f解除原A输入固定。
+其后3D803D/75569夹具仅静态：Reached有写点，但旧delegate驱动仍绕过inline点，
+不能把null/calls条件当真实参数准备；已要求明确两种覆盖边界并继续剩余合同。
+
+按#8评论693的74项正确输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_demon_wall_death.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-dw-4a173a0d870f421ebe9fbcc90226095c"
+```
+
+直接runner0，129.1097851秒，baseline564/0、compiler0/fixture0；
+256变异均exit1/checks564/failures>0，resource-collection仍564/1及`FAIL resource 14`，
+声明次数2不变。九项源集成门与真实API仅编译通过；成功schema的mutants为数值，
+完整256项在mutationResults，baseline0来自真实stdout，不从缺失failures字段推断。
+result102149B / `A26A13A5A5163DD06CA62F45865B2473F9498AB44AC361B9EF8914ECFD66256B`；
+摘要与第二轮相同，不用它单独证明新运行。#8评论696保存36文件身份和256摘要。
+本轮runId=1814c66995b74eeeb47c2d7d566e6fac，515个唯一childId均有PID/start/imageSHA，
+EXITED/drainComplete/streamsEnded完整、无error/timeout，259退出0、256退出1。
+baseline-csc18356/start23:54:13.1538267Z，baseline26972/start23:54:13.4037932Z，
+API33936/start23:54:13.7429198Z均exit0；末host-attempt-reset2172/start23:56:15.9674425Z/1。
+74登记输入全部未变；55项预后工具链中八api-ref初末/当前bytes-SHA一致，无missing，
+含0Harmony且不含Demon未用ParticleSystemModule；旧660/669遗漏不回填。
+
+预回执5282722B / `B8385D0C00ACFF25A06ABC5ED01E5CE8179B31A3591CBE63772AD444160AFF7C`，
+最终回执8039092B / `5F0F2F5A594F84B19ED070032D9FC57893963936D8329F0C18625F3F910F7B89`。
+预回执前1081文件53214638B，加预回执后删除1048文件51320607B，
+余34文件7176753B；加最终回执和result后36文件15317994B，字节守恒。
+1048项唯一当前生成凭据/完成SHA/bytes/genId/source/消费者均核同且现已不存在，
+32条superseded链唯一且旧SHA吻合；预后PASS/CLEAR，无problems/unproven，cleanup DONE。
+DONE不表示根为空，未证消费者输入和必要证据保留；CIM无非主审消费者，重解析/子目录0。
+未补录、续删或重试任何旧根；Cannon第五轮UNKNOWN不因Demon通过而改写。
+闭环后继续Mine新根完整回归，原A继续实现，三Host与完整Goal尚未接受。
+
 ## 2026-10-14：g11 native225/13 与第五 Cannon UNKNOWN 保守拒绝
 
 按#17评论684登记75输入实际执行：
