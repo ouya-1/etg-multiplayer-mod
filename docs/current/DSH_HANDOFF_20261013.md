@@ -1,5 +1,27 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：第6代主审接管回执，原A已读取窄恢复消息
+
+本段更新下方“再次换会话”的停留点，不重演旧命令。当前协调者是
+`term_791120cf-985c-437e-a9a6-4c4b31dd54b1`；正常run-use原
+`run_d6efcfa69096` 返回consumer_generation=6、legacy=0，
+request `dbed9fbc-f9e0-4784-8b18-909f3314ab20`。未用旧主身份或takeover-legacy，
+未创建Run/DSH/新Dispatch。fetch后的基线为
+`0ecd8f2e28c54942571619903ccb740c7bc17561`，原28文件归档已核实。
+
+发往 `dispatch:ctx_26247a4990b9` 的 `msg_9a2706405ee2` 由当前真实身份发送，
+未指定--from/--run，运行时正常重定向至 `run:run_4566fdc3b35d`。
+一次读信提醒的input_accepted/unsupported未被当成阅读证据；
+随后原A实际pwsh-686读取delivery_738e30c6e24c中的完整恢复正文。
+这解除的仅是四文件静态捕获编辑暂停，不解除编译/内存检查/诊断/套件运行禁令。
+范围、冻结身份与验收门见#17评论776及独立记录，候选仍待主审。
+
+原A和原K2的Task/Dispatch/terminal/incarnation与下节相同，均无accepted worker_done。
+A观察为live；K2 agent仍stale_status/unverifiable但精确PTY live，
+两资源user_owned/retained，不能据此释放或冒作结算。
+K2三Host已接受，不再派新工作、重跑或补录，V04/S2未验WIP仍据实保留。
+本次没有测试、清理或部署，新增测试占用0B到0B；完整Goal继续开放。
+
 ## 2026-10-14：再次换会话，先接管原A的捕获候选
 
 本段为最新接续入口。用户要求换会话继续完整Goal，旧主本次只完成28文件检查点、

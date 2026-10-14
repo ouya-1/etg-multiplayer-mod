@@ -1,5 +1,25 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：第6代主审已正常接管，原A恢复窄捕获候选
+
+接管基线为 `0ecd8f2e28c54942571619903ccb740c7bc17561`，fetch后与
+origin/main一致；前述28文件代码检查点已确认，不重做归档或覆盖其余WIP。
+本会话真实身份 `term_791120cf-985c-437e-a9a6-4c4b31dd54b1` 已正常
+run-use原 `run_d6efcfa69096`，consumer_generation=6、legacy=0。
+未冒用旧主、未创建Run、未新增或重启DSH。#17评论776记录本轮范围。
+
+原A在真实工具调用pwsh-686中读取 `msg_9a2706405ee2`，恢复范围仅为
+CallerTests、NativeTests和client/native两个runner的捕获接线，候选先主审；
+禁止A编译、内存诊断及任何自测，不改产品、夹具业务、断言或冻结客户端。
+独立安装诊断须只调真实提取的InstallProjectileHooks，真实异常未重现时据实记录。
+接管时g13仍47/1，真实InvalidOperationException的Message尚未知，不能记成通过。
+
+K2三Host沿用#8评论760/763的接受结论，不重跑、不补录旧回执。
+原A/K2的Task均未有accepted worker_done，资源仍user_owned/retained；
+功能接受不等于Task结算。完整玩家可见同步Goal、原生四端及最终发布门仍开放。
+本次仅协调/静态读取/文档，无新测试产物或删除，测试占用0B到0B。
+身份、失败边界与恢复消息见独立记录同日“第6代主审接管”节。
+
 ## 2026-10-14：28文件工作检查点已提交，未做新验证
 
 按用户最新优先级，先把指定5项未跟踪测试与23项已修改src源码原样入库。

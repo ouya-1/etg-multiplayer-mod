@@ -1,5 +1,58 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：第6代主审接管与原A捕获范围登记
+
+本轮关联#17评论776。已读用户附件、父目录/仓库规则、当前文档和实时Gitea
+开放Issue、重点评论、里程碑、最新提交及Release；fetch成功。
+HEAD=origin/main=`0ecd8f2e28c54942571619903ccb740c7bc17561`，
+指定28文件的代码归档 `46fdee42b45ba5b990cb3cd8e3e2cd0f6dfcd6d6` 已确认。
+其余tests/tools/新源码与专项文档WIP未被覆盖、暂存或当成已验收。
+
+真实协调者 `term_791120cf-985c-437e-a9a6-4c4b31dd54b1` 正常run-use原
+`run_d6efcfa69096`，consumer_generation=6、legacy=0；
+request `dbed9fbc-f9e0-4784-8b18-909f3314ab20`。没有冒用旧主、新建Run、
+takeover-legacy或新增/重启/替换DSH。原Run本次check为空不证明子Run或Task完成。
+一次对A的check --peek被consumer_fenced拒绝、effectsApplied=false；
+没有冒用重试，后续使用inbox/terminal只读接口观察他端。
+
+恢复消息 `msg_9a2706405ee2` 以当前真实身份发往 `dispatch:ctx_26247a4990b9`，
+不带--from/--run，实际重定向至 `run:run_4566fdc3b35d`。
+一次terminal读信提醒返回input_accepted、provider=unsupported，
+request `dd1ec2be-de1c-4c03-9f57-7ebd14fe1b53`，仅作输入回执。
+随后原A的真实pwsh-686读取delivery_738e30c6e24c内该消息完整正文，
+才确认读到。未把旧任务表、静默、PTY live或入队当作有效工作/完成。
+
+接管前主审只读核对四文件及冻结输入，字节/SHA256如下：
+
+| 相对路径 | 字节 | SHA256 |
+| --- | ---: | --- |
+| tests/ProjectileReflectionCallerTests.cs | 37097 | 207EFE6D33D794B3D26C623A8A131ED0E6889669FD66831391822690A66EFC48 |
+| tests/ProjectileReflectionNativeTests.cs | 49245 | 2D217DC35BE55828EE7252B526A4774707D9B79F94CBF12859F230BF042E2883 |
+| tests/test_projectile_reflection_client_authority.ps1 | 35760 | 9FC7FA867584628884332EA97DCA3AB353A1FAAD59A6612E78949735469859A1 |
+| tests/test_projectile_reflection_native.ps1 | 12039 | B700125AF2B24C82B7E493CF56E1370B2F39CF5E4A474D3E9DEDF688CACFB663 |
+| tests/ProjectileReflectionClientAuthorityTests.cs | 169841 | 9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32 |
+| src/EtgMultiplayerProjectileReflectionCallers.cs | 70996 | 4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7 |
+| src/EtgMultiplayerProjectileReflectionNative.cs | 127634 | 1606E1EBABEE166DCBE0B9ECD6C4E3602E7D245D45D9BB82C39ACCB6FB0BFFEC |
+
+现盘旧捕获在CallerTests:571先剥离TargetInvocationException，
+:575链长上限8却未给truncated；两个runner仍先在缺摘要处throw，未落result.capture，
+仅安装模式也未接入。此为候选缺口，不是产品测试失败或新异常实证。
+原A仅获上述四文件静态编辑许可：保留Main(string[] args)/原返回码，
+outer起始链及显式truncated、不用ToString/StackTrace、缺证据字段unknown+原因、
+摘要throw前解析CAPTURE_*并落result.capture、调用真实InstallProjectileHooks的仅安装模式。
+禁止其编译/内存诊断/任何套件；禁止改产品、业务夹具、断言、冻结客户端或清理机制。
+
+主审静态接受后才独立诊断。真实InvalidOperationException的Message仍未知，
+未重现须诚实记录，不制造旧崩溃。g13仍47/1，正常回归门保持
+client47/0到native225/0再到当前源码原3历史退休反例。
+K2三Host已按#8评论760/763接受，不重跑或补录；两原Task仍无accepted worker_done，
+资源user_owned/retained不授权释放。完整Goal、真实四端/原生及发布边界仍开放。
+
+本轮尚未编译、运行诊断或测试，测试新增/删除均0文件0B，清理前后0B到0B。
+未动旧local/Temp、正式插件、游戏资源、存档或配置。每一后续实跑轮继续逐轮
+保存真实输入/退出码/结果身份，立即按授权清理并单独记录占用，不沿用旧目录。
+本节和另三份当前文档将以四个精确路径同步，不携带候选代码。
+
 ## 2026-10-14：用户要求先归档，28文件检查点核验
 
 用户要求在任何进一步A验证前，先提交指定5项未跟踪测试与23项已修改src。
