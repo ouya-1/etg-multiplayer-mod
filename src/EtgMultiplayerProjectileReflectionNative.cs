@@ -81,6 +81,13 @@ namespace EtgMultiplayer
             public bool completed, nativeRunning, failed;
         }
 
+        private sealed class NativeReflectionInvocation
+        {
+            public NativeReflectionCall call;
+            public NativeReflectionCallerScope caller;
+            public bool bodyCompleted;
+        }
+
         private sealed class NativeReflectionQuarantine
         {
             public WeakReference projectile;
@@ -249,6 +256,9 @@ namespace EtgMultiplayer
                     { priority = Priority.Last },
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionFinalizer"))
                     { priority = Priority.First });
+            harmony.Patch(method,
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionTailFinalizer"))
+                    { priority = Priority.Last });
             MethodInfo spawned = AccessTools.DeclaredMethod(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
             if (spawned == null) throw new MissingMethodException("Projectile", "OnSpawned");
             harmony.Patch(spawned,
@@ -324,24 +334,48 @@ namespace EtgMultiplayer
             float spread, bool __runOriginal, ref object __state)
         {
             __state = null;
-            if (Instance == null || !__runOriginal) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !__runOriginal) return true;
+            // Host permits may cover several calls; the tail outcome never does.
+            NativeReflectionInvocation invocation = new NativeReflectionInvocation {
+                caller = plugin.nativeReflectionCaller
+            };
+            __state = invocation;
             NativeReflectionCall call;
-            bool run = Instance.BeforeProjectileReflection(p, retargetReflectedBullet, newOwner,
+            bool run = plugin.BeforeProjectileReflection(p, retargetReflectedBullet, newOwner,
                 minReflectedBulletSpeed, scaleModifier, damageModifier, spread, out call);
-            __state = call;
+            invocation.call = call;
             return run;
         }
 
         public static Exception ProjectileReflectionFinalizer(Exception __exception, object __state,
             bool __runOriginal)
         {
-            NativeReflectionCall call = __state as NativeReflectionCall;
+            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation;
+            NativeReflectionCall call = invocation == null ? null : invocation.call;
+            if (invocation != null)
+                invocation.bodyCompleted = __runOriginal && __exception == null;
             if (call != null) call.plugin.CompleteProjectileReflection(call, __exception, __runOriginal);
             // Per-invocation binding. The identity travels in __state, which Harmony
             // threads per call, so no global slot is consulted and a nested or
             // unrelated invocation can never record its completion onto this record.
             if (call != null && call.granted != null && __runOriginal && __exception == null)
                 call.granted.bodyCompleted = true;
+            return __exception;
+        }
+
+        public static Exception ProjectileReflectionTailFinalizer(Exception __exception, object __state,
+            bool __runOriginal)
+        {
+            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation;
+            if (invocation != null)
+                invocation.bodyCompleted &= __runOriginal && __exception == null;
+            // Publish after other finalizers, retaining a failure they swallowed.
+            // A prefix cancelled before ours has no record and must clear any
+            // nested/previous result instead of borrowing its completed body.
+            NativeReflectionCallerScope caller = invocation != null ? invocation.caller
+                : Instance == null ? null : Instance.nativeReflectionCaller;
+            if (caller != null) caller.tailInvocation = invocation;
             return __exception;
         }
 
@@ -1051,7 +1085,7 @@ namespace EtgMultiplayer
         //   IL_00BF..IL_00C5  if (!(newOwner is PlayerController)) skip the tail
         //   IL_00CA..IL_00D6  SpawnManager.PoolManager.Remove(projectile.transform)
         //   IL_00DB..IL_00E8  ((PlayerController)newOwner)
-        //                         .CustomPostProcessProjectile(projectile, 0f)
+        //                         .CustomPostProcessProjectile(projectile, 1f)
         // The counter belongs to the caller's stack and cannot be replayed, so what is
         // reproduced here is the reflection and the two calls that act on the object.
         private bool ExecuteGrantedClientReflection(ClientReflectionPending pending)
@@ -1272,7 +1306,7 @@ namespace EtgMultiplayer
             MethodInfo postprocess = AccessTools.Method(typeof(PlayerController),
                 "CustomPostProcessProjectile", new Type[] { typeof(Projectile), typeof(float) });
             if (postprocess == null) return false;
-            postprocess.Invoke(owner, new object[] { projectile, 0f });
+            postprocess.Invoke(owner, new object[] { projectile, 1f });
             return true;
         }
 

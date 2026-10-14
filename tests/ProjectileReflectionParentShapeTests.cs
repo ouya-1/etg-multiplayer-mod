@@ -145,6 +145,8 @@ namespace EtgMultiplayer
     {
         private static int parentShapeChecks, parentShapeFailures;
         private static Projectile parentShapeCancelled;
+        private static Action parentShapeBeforeCancel;
+        private static int parentShapeSuppressed;
 
         private static string ShapeTypeName(Type type)
         {
@@ -239,6 +241,8 @@ namespace EtgMultiplayer
             parentShapeChecks++;
             Instance = null;
             parentShapeCancelled = null;
+            parentShapeBeforeCancel = null;
+            parentShapeSuppressed = 0;
             StaticReferenceManager.AllProjectiles.Clear();
             PassiveReflectItem.InRange.Clear();
             PassiveReflectItem.ReflectBulletsInRangeCalls = 0;
@@ -267,7 +271,33 @@ namespace EtgMultiplayer
         }
 
         private static bool ParentShapeReflectionPrefix(Projectile p)
-        { return !ReferenceEquals(p, parentShapeCancelled); }
+        {
+            if (!ReferenceEquals(p, parentShapeCancelled)) return true;
+            if (parentShapeBeforeCancel != null) parentShapeBeforeCancel();
+            return false;
+        }
+
+        private static void ParentShapeWithCancellation(int priority, Action body)
+        {
+            Harmony cancellation = new Harmony("etgm.tests.parent-shape-extra-cancel");
+            try
+            {
+                cancellation.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                        "ParentShapeReflectionPrefix") { priority = priority });
+                body();
+            }
+            finally { cancellation.UnpatchSelf(); }
+        }
+
+        private static Exception ParentShapeSuppressBodyFailure(Exception __exception)
+        {
+            if (__exception == null) return null;
+            if (__exception.GetType() != typeof(InvalidOperationException)
+                || __exception.Message != "parent-shape-body-failure") return __exception;
+            parentShapeSuppressed++;
+            return null;
+        }
 
         private static void ParentShapeObserve(string stage, LeasePair pair)
         {
@@ -503,6 +533,140 @@ namespace EtgMultiplayer
                         cancellation.UnpatchSelf();
                         Console.WriteLine("PARENT_SHAPE_PHASE=UNPATCH_CANCEL_DONE");
                     }
+                });
+                ParentShapeCase("parent-shape-early-cancel-between-neighbours-keeps-own-outcome", delegate {
+                    foreach (bool client in new[] { false, true })
+                    {
+                        EtgMultiplayerPlugin plugin = Plugin(); plugin.IsClient = client;
+                        Projectile first = ParentShapeShot(new AIActor());
+                        Projectile cancelled = ParentShapeShot(new AIActor());
+                        Projectile last = ParentShapeShot(new AIActor());
+                        parentShapeCancelled = cancelled;
+                        ParentShapeProbe.Reset();
+                        ParentShapeSetWorld(first, cancelled, last);
+                        ParentShapeWithCancellation(Priority.First, delegate {
+                            int count = PassiveReflectItem.ReflectBulletsInRange(
+                                Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                            Require(count == 3 && first.calls == 1 && cancelled.calls == 0 && last.calls == 1,
+                                "An early cancellation changed a neighbour's body or the parent's count.");
+                            Require(ParentShapeProbe.removed.SequenceEqual(new[] { first.transform, last.transform })
+                                && ParentShapeProbe.postprocessed.Select(p => p.Item1).SequenceEqual(
+                                    new[] { first, last }),
+                                "A reflection cancelled before the product prefix borrowed another tail.");
+                        });
+                    }
+                });
+                ParentShapeCase("parent-shape-sword-cancelled-body-does-not-write-slash", delegate {
+                    Plugin().IsClient = true;
+                    Projectile first = ParentShapeShot(new AIActor());
+                    Projectile cancelled = ParentShapeShot(new AIActor());
+                    Projectile last = ParentShapeShot(new AIActor());
+                    parentShapeCancelled = cancelled;
+                    ParentShapeSetWorld(first, cancelled, last);
+                    ParentShapeWithCancellation(Priority.First, delegate {
+                        new Gun { m_owner = GameManager.Instance.PrimaryPlayer }.TestShapeSlash(
+                            new List<SpeculativeRigidbody>(), Vector2.zero, 79);
+                        Require(first.calls == 1 && last.calls == 1 && cancelled.calls == 0
+                            && first.LastReflectedSlashId == 79 && last.LastReflectedSlashId == 79
+                            && cancelled.LastReflectedSlashId == 0 && ParentShapeProbe.swordOutsideCalls == 1,
+                            "A cancelled sword reflection wrote a slash or changed shared work.");
+                    });
+                });
+                ParentShapeCase("parent-shape-nested-cancel-keeps-completed-outer-tail", delegate {
+                    Plugin().IsClient = true;
+                    Projectile outer = ParentShapeShot(new AIActor());
+                    Projectile inner = ParentShapeShot(new AIActor());
+                    parentShapeCancelled = inner;
+                    int innerCount = -1;
+                    outer.reflected = delegate {
+                        ParentShapeSetWorld(inner);
+                        try
+                        {
+                            innerCount = PassiveReflectItem.ReflectBulletsInRange(
+                                Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                        }
+                        finally { ParentShapeSetWorld(outer); }
+                    };
+                    ParentShapeSetWorld(outer);
+                    ParentShapeWithCancellation(Priority.First, delegate {
+                        int count = PassiveReflectItem.ReflectBulletsInRange(
+                            Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                        Require(count == 1 && innerCount == 1 && outer.calls == 1 && inner.calls == 0,
+                            "A nested cancellation changed either caller's body/count.");
+                        Require(ParentShapeProbe.removed.SequenceEqual(new[] { outer.transform })
+                            && ParentShapeProbe.postprocessed.Count == 1
+                            && ReferenceEquals(ParentShapeProbe.postprocessed[0].Item1, outer),
+                            "A failed nested scope suppressed or borrowed the outer tail.");
+                    });
+                });
+                ParentShapeCase("parent-shape-nested-success-cannot-lend-cancelled-outer-tail", delegate {
+                    Plugin().IsClient = true;
+                    Projectile outer = ParentShapeShot(new AIActor());
+                    Projectile inner = ParentShapeShot(new AIActor());
+                    parentShapeCancelled = outer;
+                    int innerCount = -1;
+                    parentShapeBeforeCancel = delegate {
+                        ParentShapeSetWorld(inner);
+                        try
+                        {
+                            innerCount = PassiveReflectItem.ReflectBulletsInRange(
+                                Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                        }
+                        finally { ParentShapeSetWorld(outer); }
+                    };
+                    ParentShapeSetWorld(outer);
+                    ParentShapeWithCancellation(Priority.First, delegate {
+                        int count = PassiveReflectItem.ReflectBulletsInRange(
+                            Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                        Require(count == 1 && innerCount == 1 && outer.calls == 0 && inner.calls == 1,
+                            "The cancelling prefix did not run its nested control once.");
+                        Require(ParentShapeProbe.removed.SequenceEqual(new[] { inner.transform })
+                            && ParentShapeProbe.postprocessed.Count == 1
+                            && ReferenceEquals(ParentShapeProbe.postprocessed[0].Item1, inner),
+                            "A cancelled outer reflection borrowed its nested success.");
+                    });
+                });
+                ParentShapeCase("parent-shape-direct-nested-body-keeps-outer-tail", delegate {
+                    Plugin().IsClient = true;
+                    Projectile outer = ParentShapeShot(new AIActor());
+                    Projectile inner = ParentShapeShot(new AIActor());
+                    outer.reflected = delegate {
+                        PassiveReflectItem.ReflectBullet(
+                            inner, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, 0f);
+                    };
+                    ParentShapeSetWorld(outer);
+                    int count = PassiveReflectItem.ReflectBulletsInRange(
+                        Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                    Require(count == 1 && outer.calls == 1 && inner.calls == 1
+                        && ParentShapeProbe.removed.SequenceEqual(new[] { outer.transform })
+                        && ParentShapeProbe.postprocessed.Count == 1
+                        && ReferenceEquals(ParentShapeProbe.postprocessed[0].Item1, outer),
+                        "The nested direct call replaced the outer invocation's tail result.");
+                });
+                ParentShapeCase("parent-shape-swallowed-body-failure-cannot-borrow-nested-success", delegate {
+                    Plugin().IsClient = true;
+                    Projectile outer = ParentShapeShot(new AIActor());
+                    Projectile inner = ParentShapeShot(new AIActor());
+                    outer.reflected = delegate {
+                        PassiveReflectItem.ReflectBullet(
+                            inner, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, 0f);
+                        throw new InvalidOperationException("parent-shape-body-failure");
+                    };
+                    ParentShapeSetWorld(outer);
+                    Harmony suppression = new Harmony("etgm.tests.parent-shape-suppress");
+                    try
+                    {
+                        suppression.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                            finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                                "ParentShapeSuppressBodyFailure") { priority = Priority.Normal });
+                        int count = PassiveReflectItem.ReflectBulletsInRange(
+                            Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                        Require(count == 1 && outer.calls == 1 && inner.calls == 1 && parentShapeSuppressed == 1,
+                            "The body-failure suppression control did not execute.");
+                        Require(ParentShapeProbe.removed.Count == 0 && ParentShapeProbe.postprocessed.Count == 0,
+                            "A swallowed body failure borrowed its nested completed body.");
+                    }
+                    finally { suppression.UnpatchSelf(); }
                 });
             }
             finally

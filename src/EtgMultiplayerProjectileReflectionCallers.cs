@@ -13,6 +13,7 @@ namespace EtgMultiplayer
             public EtgMultiplayerPlugin plugin;
             public NativeReflectionCallerScope parent;
             public readonly HashSet<NativeReflectionCall> calls = new HashSet<NativeReflectionCall>();
+            public NativeReflectionInvocation tailInvocation;
             public object lifetime;
             public Guid session, incarnation, branch;
             public uint epoch, binding;
@@ -600,34 +601,22 @@ namespace EtgMultiplayer
             return output;
         }
 
-        // Answers whether the tail belonging to the reflection just attempted may run.
-        // It is true unless the entry executing right now is the per-projectile one
-        // and its inner reflection was refused for lack of authority: only that
-        // projectile's tail is skipped, and the loop carries on to the next candidate.
+        // Each reflection publishes to its own parent scope only after it returns.
+        // Consuming that record cannot lend a sibling or nested invocation a tail.
         public static bool ProjectileReflectionTailAllowed()
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return true;
-            // Per invocation first. While a granted replay is on the stack, the tail
-            // that is about to run belongs to the reflection that very invocation just
-            // made, so the answer comes from that invocation's own record: a call whose
-            // reflection never ran -- cancelled by another prefix, or thrown out of its
-            // body -- gets no tail. A global flag cannot express this, because it would
-            // let a cancelled call borrow the tail of the one before it.
-            NativeReflectionDeferredCall replaying = plugin.clientReflectionReplaying;
-            if (replaying != null)
+            NativeReflectionCallerScope caller = plugin.nativeReflectionCaller;
+            if (caller != null)
             {
-                foreach (ClientReflectionPending item in plugin.clientReflectionPending)
-                {
-                    if (!ReferenceEquals(item.deferred, replaying)) continue;
-                    if (!item.consumed || !item.bodyCompleted) return false;
-                    break;
-                }
+                NativeReflectionInvocation invocation = caller.tailInvocation;
+                caller.tailInvocation = null;
+                return plugin.NativeReflectionCallerCurrent(caller) && invocation != null
+                    && ReferenceEquals(invocation.caller, caller) && invocation.bodyCompleted;
             }
+            // Preserve the refusal fallback for entries outside a live session scope.
             if (!plugin.clientReflectionTailSkipped) return true;
-            // One-shot: the refusal is consumed by the very next tail check, which is
-            // the refused projectile's own tail in the same loop iteration. Nothing
-            // nested, later or on another projectile can inherit it.
             plugin.clientReflectionTailSkipped = false;
             return false;
         }

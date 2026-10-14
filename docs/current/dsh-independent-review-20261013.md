@@ -1,5 +1,35 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g35逐调用尾部候选正常客户端47/0
+
+基线09ffc6ec411b992d02d25e5e11c929a6cb4cabc1；#17评论947范围、949输入、950结果。
+Native新增每次ReflectBullet自己的Invocation __state，不复用Host权限账目作完成标记；
+早finalizer观察body/异常，晚finalizer向该父scope发布，早取消缺记录则清空旧结果。
+Callers尾部门禁一次性读取所属scope的本调用完成记录，Range授权后处理匹配游戏1f；
+已完成的ReflectTailTranspiler不改。独立ParentShapeTests保留原9用例断言并新增6对照，
+本轮未编译/执行该独立profile，不能据客户端门关闭g34两条失败。
+
+| 变更输入 | 字节 | SHA256 |
+| --- | ---: | --- |
+| src/EtgMultiplayerProjectileReflectionNative.cs | 132707 | 31C007C5AA6D19CF08648577342ECB4DF9B148D98206A7238C21DF6012B1A246 |
+| src/EtgMultiplayerProjectileReflectionCallers.cs | 70207 | 9482B287B893F1EB285F13063E2F683BE129FFFA4C0C48C86FAA987FA629311F |
+| tests/ProjectileReflectionParentShapeTests.cs | 42514 | 8E8E982661ACB86BF0CEDE674F5432770DD7CB2A14170079CDC3A365BA2CAB56 |
+
+固定PS7.6.7，正常client runner，输出`local/issue17-client-authority-20261014-g35-resume`，
+4.1946675秒，compiler=0/fixture=0/runner=0，47/0，PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY。
+无TraceEntry/InstallOnly/ExpectFailure，冻结169841B/9BF77563...164FA32未改。
+75实际输入独立核同；#949另3项native/父形状/游戏元数据仅只读核同，不冒称执行。
+source/identity/进程/EOF/关闭围栏完整，csc36000和fixture27692均退出0且排空；
+真实Start/Complete同runId72441666-a690-40fd-8a32-80b388df97f1，
+14:59:19.6880655Z至14:59:23.3682683Z/PASS。Temp435638B到0B并独立确认根不存在。
+local4文件76504B保留输入身份、结果和两回执；成功日志未复制，原2823B/
+3298D1857B23632378E3AE1C65F43EF0F90154CE6257FD260B0FE7F1D09B2029只保留身份。
+identity.json16958B/08E48989229BDBB0E662FB2913C5D129D3CA76EF637C8CDABCFFF7CEA6BB0B82，
+result.json57701B/4BCCC0E7D362216D511D4FFB36DAD9183BCF9ADE98D31C5C1F21261B29D89796。
+完整4输出和PID/EOF事实见#950，没有额外local删除或旧BLOCKED重试。
+下一步同源码正常225/0、当前原3退休反例，再独立父形状；无Unity/Wwise/游戏/部署。
+原A/K2不重开，完整Goal开放，本轮源码及尚未运行的新夹具仅按此验收边界归档。
+
 ## 2026-10-14：g34真实业务接线与完整父形状9/2
 
 基线374b0c62487f4d3cbb3c2950e15df540df508c0c；#17评论941范围、943当前输入、944结果。
