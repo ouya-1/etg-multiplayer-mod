@@ -1,5 +1,53 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g24正常客户端47/0，第一验收门通过
+
+基线84043c87c049527a05aa1e71043048001df9526a，#17评论887前置、888结果。
+本轮只改`src/EtgMultiplayerProjectileReflectionNative.cs`，130863B/
+76E4AA5ED2A8DA48351FF3F2D01CC54E76BD3B706176724C1AE1CA612179A02B。
+报告跟踪显式标识为reportTracker；新调用新建账户，旧未确认报告独立保留，
+确认且已有更新记录时才移除旧跟踪。客户端事务ID与每投影连续投递序号分离，
+计数仅在入队成功后提交，没有修改消息格式、冻结用例或真实确认清理语义。
+`tests/ProjectileReflectionClientAuthorityTests.cs`仍169841B/
+9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32。
+
+实际命令为固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`，
+`-Source G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\src`，
+`-Out G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g24-main-791120cf`。
+正常BUSINESS，无TraceEntry、InstallOnly或ExpectFailure。3.8336831秒，
+compiler=0/fixture=0/runner=0，PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY，
+checks=47/failures=[]。原runner核对唯一摘要、失败行数与fixture退出码。
+75输入独立字节/SHA核同；sourceFenceIntact/processesExited/finalizedClean=true，
+closingErrors=[]，EOF、日志回读及关闭围栏完整。
+
+输出根`local/issue17-client-main-20261014-g24-main-791120cf`现存4文件：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 57704 | 8E49E51919B32A619F641F6C704FC91D2F510DA88664B8B66DAA86BAFAA1BAB3 |
+| identity.json | 16959 | A80CBD2C600F45A3906650BEFA272D649593F978EB7FF6B7A98BAEEB459BF7FD |
+| run-start.json | 827 | 3726CBC7326C4355C2CB67AC5B00AEE3C12937282416E6FA38AC771A138EC5BC |
+| run-completed.json | 1022 | FC2FF7852F1D469B70CA85E754BFDFD3EED0AEB29790CA64B5C5528F3E1223C6 |
+
+真实Start/Complete同runIdb2d0a53c-6251-4e6b-86fd-cc6aa928e612，
+09:20:41.1027326Z至09:20:44.5030320Z/PASS。
+compiler33888/start09:20:43.2107963Z、fixture33060/start09:20:43.4233066Z均已退出。
+Temp`C:\Users\17559\AppData\Local\Temp\etg-reflection-b685697597254bd3b7f5c71081b73fbf`
+435126B到0B且独立不存在；local4文件76512B保留为当前基线、输入身份及回执。
+没有额外local删除、PrepareManifest或ApplyPlan。
+
+成功日志依原runner规则未复制到local，不能声称保留了原日志全文。
+原test.log2823B/3298D1857B23632378E3AE1C65F43EF0F90154CE6257FD260B0FE7F1D09B2029、
+compile.log0B及生成物身份仍保存在result中；完成回执outputs=[]、
+notProduced=[test.log,compile.log]描述的是未生成的local副本，不是否认真实测试日志。
+已删除exe407040B/A2F2B64A764EED30D93B4EEC865AC840C47FBE7A4EF61904B4AD9D269E5052D1，
+提取CS25263B/2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0。
+
+下一步按当前源码正常native225/0，再当前原3退休反例，然后独立Transport回归。
+native补充首查断言及新增3个传输回归尚未执行；未确认报告容量、终止清理、
+真实Range/Gun完整语义与完整玩家可见同步终验仍须审查，不把本门通过写成#17全部、
+Unity原生、发布或完整Goal完成。没有启动游戏、执行Unity/Wwise方法体或部署。
+
 ## 2026-10-14：g23分离候选正常47/2，未接受
 
 基线2926b5f73db6b60dbf363aa2eae0790da04c9986，#17评论882前置、883结果。

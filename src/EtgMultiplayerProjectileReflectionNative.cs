@@ -138,6 +138,7 @@ namespace EtgMultiplayer
             clientReflectionGrantLeaseVersion;
         private readonly List<ClientReflectionPending> clientReflectionPending =
             new List<ClientReflectionPending>();
+        private ulong clientReflectionNextTransaction;
         // Independent memory of objects the world layer once registered as host
         // projections. It survives the world tables being cleared, so a pooled
         // object cannot come back as an apparently fresh local projectile.
@@ -206,12 +207,14 @@ namespace EtgMultiplayer
             internal ProjectileReflectionMessage applied;
             internal float reportAt;
             internal bool confirmed;
+            internal bool reportTracker;
 
             internal ClientReflectionPending CreateReportTracker()
             {
                 // Retiring transport state must not erase the invocation's evidence.
                 ClientReflectionPending tracker = (ClientReflectionPending)MemberwiseClone();
                 tracker.request = null;
+                tracker.reportTracker = true;
                 return tracker;
             }
         }
@@ -860,13 +863,17 @@ namespace EtgMultiplayer
                     Retarget = retarget, MinimumSpeed = minimumSpeed, Scale = scale, Damage = damage,
                     Spread = spread });
             if (invocation == null) return false;
-            ClientReflectionPending pending = null;
+            ClientReflectionPending previous = null;
             foreach (ClientReflectionPending item in clientReflectionPending)
-                if (ReferenceEquals(item.projectile, p)) { pending = item; break; }
-            if (pending == null)
+                if (ReferenceEquals(item.projectile, p)) { previous = item; break; }
+            ClientReflectionPending pending = previous;
+            if (pending == null || pending.reportTracker)
             {
                 pending = new ClientReflectionPending { projectile = p, id = id };
-                clientReflectionPending.Add(pending);
+                if (previous != null && previous.grant != null
+                    && previous.grant.Request.ExpectedLease.SameProjectile(state.reflectionLease.Lease)
+                    && previous.grant.Request.Requester.Equals(peer.delivery.Route.Local))
+                    pending.nextRequest = previous.nextRequest;
             }
             if (pending.request != null) return false;
             // The parent entry is the only thing that may run this reflection:
@@ -897,8 +904,11 @@ namespace EtgMultiplayer
             // client-wide counter would make the second projectile ask for a
             // sequence its own stream never expects, and the host would never
             // admit it.
-            if (pending.nextRequest == ulong.MaxValue) return false;
-            ulong sequence = ++pending.nextRequest;
+            if (pending.nextRequest >= ulong.MaxValue - 1UL
+                || clientReflectionNextTransaction >= ulong.MaxValue - 1UL) return false;
+            ulong sequence = pending.nextRequest + 1UL;
+            // Business identity spans projectiles; only delivery numbering is local.
+            ulong transaction = clientReflectionNextTransaction + 1UL;
             // The requester is the local client, not the host that currently
             // holds the lease: the host authenticates the message against the
             // delivery route's remote identity, and the peer route's local side
@@ -906,7 +916,7 @@ namespace EtgMultiplayer
             ProjectileReflectionParticipant requester = peer.delivery.Route.Local;
             if (!requester.IsValid) return false;
             ProjectileReflectionRequest request = new ProjectileReflectionRequest(
-                state.reflectionLease.Lease, requester, sequence, sequence,
+                state.reflectionLease.Lease, requester, sequence, transaction,
                 ProjectileReflectionObservationCodec.Hash(invocation));
             if (!request.IsValid) return false;
             // The endpoint expects this exact request. Expect() binds the
@@ -931,6 +941,8 @@ namespace EtgMultiplayer
                 ProjectileReflectionMessageKind.Request, request, new ProjectileReflectionParticipant(),
                 0u, 0u, TxnState.Unknown, invocation, null);
             if (message == null || !QueueProjectileReflectionMessage(peer.handle, message)) return false;
+            pending.nextRequest = sequence;
+            clientReflectionNextTransaction = transaction;
             // A fresh request starts a fresh execution. The token of the round
             // trip before it was spent, and carrying it over would make the next
             // granted replay look already consumed and abort the entry, so a
@@ -949,6 +961,14 @@ namespace EtgMultiplayer
             pending.scale = scale;
             pending.damage = damage;
             pending.spread = spread;
+            if (!ReferenceEquals(previous, pending))
+            {
+                int previousIndex = previous == null ? -1 : clientReflectionPending.IndexOf(previous);
+                if (previousIndex < 0) clientReflectionPending.Add(pending);
+                else if (previous.applied != null && !previous.confirmed)
+                    clientReflectionPending.Insert(previousIndex, pending);
+                else clientReflectionPending[previousIndex] = pending;
+            }
             clientReflectionForwarded++;
             return true;
         }
@@ -1612,6 +1632,13 @@ namespace EtgMultiplayer
                 }
                 pending.confirmed = true;
                 pending.applied = null;
+                int pendingIndex = clientReflectionPending.IndexOf(pending);
+                for (int i = 0; i < pendingIndex; i++)
+                {
+                    if (!ReferenceEquals(clientReflectionPending[i].projectile, pending.projectile)) continue;
+                    clientReflectionPending.RemoveAt(pendingIndex);
+                    break;
+                }
                 clientReflectionConfirmed++;
                 resultOutcome = "ok";
                 RememberClientReflectionResultTrace(message.ResultHash, resultOutcome);
