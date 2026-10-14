@@ -1,5 +1,66 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：原A安装捕获候选的静态控制流复核
+
+基线HEAD=origin/main=`725f8b60bf5ea3a1b37c44e504a3c9c380fa7d7c`；
+#17评论799/800登记范围、反馈与验收边界。主审只做静态审查、身份核对及协调，
+未修改四个候选文件，也未编译、诊断或运行业务套件。
+
+### 最后交付身份与语法结果
+
+| 路径 | 字节 | SHA256 |
+| --- | ---: | --- |
+| `tests/ProjectileReflectionCallerTests.cs` | 38253 | `7EC8F21087743D2A6FC69DE1EBC33543040EF0FDED7CC59BEB1E8EE3E551093B` |
+| `tests/ProjectileReflectionNativeTests.cs` | 51350 | `3EF71D36A188D8894DB945D47D24A96D129ECB781BD37120B2E5FF2B0D6E35B2` |
+| `tests/test_projectile_reflection_client_authority.ps1` | 48166 | `C2754A95C576136A77C24161366037C25685384465D1ADA55E650D488EE3129F` |
+| `tests/test_projectile_reflection_native.ps1` | 24854 | `3DBDAF2987E0458BAAB7597DA4AF6CAE6C1F9228EBD898F9C68A4D80354AA122` |
+
+主审使用 `[System.Management.Automation.Language.Parser]::ParseFile` 只读解析，
+两个runner均返回 `哈希文本中不允许重复的键“checks”。`，没有执行脚本。
+原因是新增按模式初始化的checks后，原有checks=0仍在同一哈希中。
+诊断执行标志也不得预填true或以false断言部分安装从未执行；失败必须明确未知，
+只有真实PASS/INSTALLED=1且fixture exit0才能置true，业务模式原语义不变。
+`msg_64878e7869cd` 已由原A在pwsh-712实际读取，pwsh-713开始只读定位；
+当前候选未接受，主审不运行语法失败版本。
+
+### 已看到的接点与边界
+
+- `ReflectionEntryCapture.Run(string[] args, System.Func<string[], int> entry)` 从outer
+  保留异常链，逐层UTF8/base64记录type/message，最多8层并由实际剩余链决定truncated；
+  不调用异常ToString或StackTrace，正常透传原返回码，捕获返回70，缺入口返回71。
+- 两runner在缺摘要判定前挂入captureRaw/result.capture，逐层保存已解码证据，
+  标记或base64错误保留parseError，不把截断链标为complete。
+  targetType/targetMethod/targetTailName无法由入口证明，保留unknown及原因。
+- `RunNativeHookInstallOnly()` 只调用真实 `Plugin().InstallProjectileHooks(harmony)`，
+  成功写安装标记，失败写标记后原样 `throw;`；client包装复用有AssemblyResolve的
+  `ReflectionNativeTestEntry.Main(string[] args)`，不绕Resolver制造加载异常。
+- 安装模式与ExpectFailure/ReviewRetirement互斥，不能落入业务套件。
+  两模式共用原输入/生成源码散列核验，capture先于安装判定；安装marker必须唯一且
+  PASS/INSTALLED=1或FAIL/INSTALLED=0一致，成功还须fixture exit0。
+- 完成回执已接入PASS_INSTALL_ONLY_DIAGNOSTIC映射；诊断失败在结果、关闭围栏及
+  完成回执之后非零退出。既有进程、输入及Temp清理围栏未放宽。
+
+这些是源码静态结论，不是捕获协议实跑验证、安装通过或业务测试通过。
+冻结 `tests/ProjectileReflectionClientAuthorityTests.cs` 仍169841B /
+`9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`；
+`src/EtgMultiplayerProjectileReflectionCallers.cs` 仍70996B /
+`4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7`；
+`src/EtgMultiplayerProjectileReflectionNative.cs` 仍127634B /
+`1606E1EBABEE166DCBE0B9ECD6C4E3602E7D245D45D9BB82C39ACCB6FB0BFFEC`。
+最新正常g13仍47/1，唯一嵌套接触账目失败未修，真实历史安装异常Message仍未知。
+静态预读的全局replay围栏只是后续取证线索，不能充当本轮运行根因。
+
+### 正式磁盘与清理
+
+只读Get-Item/Get-FileHash核验
+`G:\SteamLibrary\steamapps\common\Enter the Gungeon\BepInEx\plugins\EtgMultiplayerMod.dll`：
+3824640B，SHA256=`0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`，
+LastWriteTimeUtc=`2026-10-12T13:14:19.2735562Z`。此身份与旧V47预发布DLL不同，
+本轮未写入、部署或启动游戏，不沿用旧文档“正式插件仍为已接受版本”的结论。
+本轮没有新增测试输出或临时运行副本，新增测试占用0B到0B，无删除、
+PrepareManifest或ApplyPlan；既有输入、结果和回执保留作活跃身份与失败依据。
+K2已本人结算保留且四载体归档，不重开；原A及完整玩家可见同步Goal尚未完成。
+
 ## 2026-10-14：K2四个已接受载体的原样归档
 
 基线HEAD=origin/main=`d53618aa34c4c3ecfcb4ce72ffe9896e70bb6960`；
