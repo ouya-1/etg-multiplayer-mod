@@ -1,5 +1,50 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g18恢复原47/1，第二投影缺租约的实际证据
+
+基线3ffcf5d055cd1b4b9091c3fa7416ea7b215e4c27，#17评论856前置、858结果。
+仅改`tests/ProjectileReflectionCallerTests.cs`两观察postfix为显式索引按值参数：
+54687B/2EFE84609CE365D633574B7F7D427A493B3F7872E5DD4A41E5635FBCB6F30ECA。
+`tests/test_projectile_reflection_client_authority.ps1`仍为
+53252B/F6900F78D2A7533DDE11BD59E6645F1154854D1AA2798B3862D406735509776D。
+产品及冻结客户端未改。固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`
+和当前src，以`-Out local/issue17-entry-main-20261014-g18-main-791120cf -TraceEntry`执行一次。
+4.2407秒，compiler=0、fixture=1、runner=1，checks=47、failures=1，
+FAIL_ENTRY_TRACE_DIAGNOSTIC。唯一失败：
+`a-body-driven-nested-contact-keeps-its-own-account: The nested contact did not open an account of its own.`
+
+PASS/FAIL/摘要共48行与正常g15按顺序逐字相同，不仅比较总数。9挂点真实patched，
+19条观察、faults=[]、truncated=false，END contactsOpen=0/replaysOpen=0。
+第一投影ReadFields=True时owner=PlayerController#6，CallerPrefix=False并返回真实scope。
+seq12第二投影id2/Projectile#10进入外层replayDepth=1；seq13 Classify=Unavailable，
+seq14 TryDefer=false，seq15 CallerPrefix=true且新scope，seq16仍Unavailable，无Forward。
+worldPresent=True、worldObject/leaseObject对应同一投影，retired/removed/quarantined均False，
+但lease=null。可据此定位到租约发现/接受链，尚不能断言缺失的具体原因。
+观察协议complete只证明记录闭合，本轮对照恢复不能外推所有观察器都无扰动。
+
+输出根`local/issue17-entry-main-20261014-g18-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 73210 | 921CBBE2415342C88A931AE06483A2B582E52F02792937AB536062A97641098F |
+| test.log | 17241 | DAC45D1E316F5AD609AAB2E95CCC91E3B702D1FBAE57ABF8E4D9BE09D1DC9FBE |
+| identity.json | 16959 | 60C2A3AF97A549548F31E982B8A0C43A048874D417A6D280EAC3BAE91B40D349 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 827 | 91B9AC9EF9634A863FF46FF0BADF14C4BB2B4B747614879A26533CAE1A729F1F |
+| run-completed.json | 1385 | 5BBBCA34717FB339A15AE651CE558FFC964D23B87481272B9041D5558B652C54 |
+
+75输入独立SHA/字节0变化，compiler4720/start08:13:07.0377612Z与
+fixture29516/start08:13:07.2556753Z均已退出，原EOF/日志回读/源身份围栏完整。
+真实Start/Complete同runId19a95997-52a1-44d2-a9fd-dc94e63e02fc，
+08:13:04.7684885Z至08:13:08.4916495Z/FAIL。
+Temp`C:\Users\17559\AppData\Local\Temp\etg-reflection-8544133c167d430e8c10b9c17106d6de`
+即时443400B到0B且独立确认不存在；local6文件109622B保留当前缺租约及正常对照证据。
+没有额外local删除、Prepare/Apply、native/退休后门、游戏/Unity-Wwise或部署。
+
+随后只读计算证实10.1f实际为10.100000381469727、10.15f为10.149999618530273，
+差为0.049999237，小于0.05f；相加后的单精度deadline为10.150001，同样可能迟到。
+这只是待真实Queue/ReadHost/ApplyReply观察核实的时序线索，不据静态运算修改产品。
+
 ## 2026-10-14：g17观察器干扰，拒绝作为产品根因证据
 
 基线32917ad05771aff1088a170c39fb5a867b6f15fd。固定PS7、原client runner、

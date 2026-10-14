@@ -787,16 +787,18 @@ namespace EtgMultiplayer
                 if (replays.Count != 0) replays.RemoveAt(replays.Count - 1);
             }
 
-            private static void CallerPost(object[] __args, bool __result)
+            // Harmony's __args array can be copied back over ref/out values. Read each
+            // argument by value so observing a returned scope cannot replace it.
+            private static void CallerPost(bool __0, object __1, object __2, MethodBase __4,
+                bool __result)
             {
                 if (!active) return;
                 try
                 {
-                    MethodBase method = __args[4] as MethodBase;
                     Record("CallerPrefix", __result.ToString(), Instance, null,
-                        "runOriginal=" + __args[0] + "|returnedScope=" + Ref(__args[1])
-                        + "|parentInstance=" + Ref(__args[2]) + "|parentMethod="
-                        + (method == null ? "unknown" : method.DeclaringType.FullName + "." + method.Name));
+                        "runOriginal=" + __0 + "|returnedScope=" + Ref(__1)
+                        + "|parentInstance=" + Ref(__2) + "|parentMethod="
+                        + (__4 == null ? "unknown" : __4.DeclaringType.FullName + "." + __4.Name));
                 }
                 catch (Exception error) { Fault("CallerPrefix", error); }
             }
@@ -820,14 +822,15 @@ namespace EtgMultiplayer
                 Record("Classify", __result.ToString(), __instance, __0, "outId=" + __1);
             }
 
-            private static void FieldsPost(object[] __args, bool __result)
+            private static void FieldsPost(object __0, GameActor __1, bool __2, float __3,
+                bool __result)
             {
                 if (!active) return;
                 try
                 {
                     Record("ReadFields", __result.ToString(), Instance, null,
-                        "entry=" + Ref(__args[0]) + "|owner=" + Ref(__args[1])
-                        + "|retarget=" + __args[2] + "|minimumSpeed=" + __args[3]);
+                        "entry=" + Ref(__0) + "|owner=" + Ref(__1)
+                        + "|retarget=" + __2 + "|minimumSpeed=" + __3);
                 }
                 catch (Exception error) { Fault("ReadFields", error); }
             }
