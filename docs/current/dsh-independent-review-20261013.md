@@ -1,5 +1,39 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g29新传输源码正常客户端47/0
+
+基线939cac6f12e28cb80ba79a24bc7ebc39e2014ace，#17评论914前置、915结果。
+本轮未改源码、夹具或runner。固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`，
+当前src，`-Out local/issue17-client-main-20261014-g29-main-791120cf`，正常BUSINESS，
+无TraceEntry/InstallOnly/ExpectFailure。3.9843655秒，compiler=0/fixture=0/runner=0，
+PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY，checks47/failures=[]。
+冻结客户端169841B/9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32未改。
+75输入/75唯一路径逐条独立核同；sourceFenceIntact/processesExited/identityVerified/
+finalizedClean均true，closingErrors=[]，编译及夹具EOF、日志回读均有界且完整。
+
+输出根`local/issue17-client-main-20261014-g29-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 57704 | EE24C99F4E14297AD30D38C92C7188C1101D5096929D910D692C5E6B184E451C |
+| identity.json | 16959 | A6AD1D17D50C2A9ADDC6CD6D6B99EAC4D2E2BE163754F8FE2F3F7168A230AF0C |
+| run-start.json | 828 | 8CCD98C4B42BF3D6E98A72F591539B06B86EC2EDF25E5897AFDDDFA0EFFF14FF |
+| run-completed.json | 1023 | 3C303FEC91FF96610AB224A364487B2B422B23A5750210D2697FE2FDC408D5E8 |
+
+真实Start/Complete同runId325058c1-18bb-41a1-a4aa-32ada413e2a2，
+10:21:34.5572475Z至10:21:38.1041863Z/PASS，开始回执SHA绑定核同。
+runner18592/start10:21:34.1890991Z、compiler21956/start10:21:36.7901891Z、
+fixture20776/start10:21:37.0115314Z均独立确认已退出。
+原runner的GUID Temp
+`C:\Users\17559\AppData\Local\Temp\etg-reflection-12152e3b96e24e3192647f453dcd12ff`
+435126B到0B，独立Test-Path=false。exe407040B/
+85E3AABE1B317DF66EC220BCAAD9A7EC3F9880BA0DC89C0F54F5C3A0BEA11217已删除；
+原test.log2823B/3298D1857B23632378E3AE1C65F43EF0F90154CE6257FD260B0FE7F1D09B2029
+经原runner摘要/退出码核验后依成功策略删除，不能声称全文仍保留。
+local4文件76514B为结果、完整输入身份及真实回执；notProduced只表示未生成local日志副本。
+没有额外local删除或Prepare/Apply。下一步同源码正常native225/0及当前原3退休反例；
+没有Unity/Wwise、游戏或部署，不以正常47/0关闭A线、#17或完整Goal。
+
 ## 2026-10-14：g28正常传输69/0，缺席与拒绝分开
 
 基线7fbc63967353fa8de069fb3d59a90f0c6fe250b1，#17评论908范围、909前置、910结果。
