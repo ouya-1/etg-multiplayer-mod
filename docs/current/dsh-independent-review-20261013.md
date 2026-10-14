@@ -1,5 +1,46 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g19证实首次查询延迟及租约接受顺序
+
+基线247c1cc2cd41938a353d1b9b811bab012ad20dbf，#17评论862前置、863结果。
+两测试新增Queue前后、ReadHost与ApplyReply按值只读观察及实际Time时间戳；
+产品和冻结客户端未变。Caller59607B/
+DA013BE9E15E7345353BF5EEAF3DB88D8F22242995A5FC98CACDD0C8C7136FFF，
+runner53393B/08D16FE46364CE0A35EB06751652A73062319C226F28EB347708F98C666195E0。
+固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`、当前src，
+`-Out local/issue17-entry-main-20261014-g19-main-791120cf -TraceEntry`。
+4.1787625秒，compiler=0、fixture=1、runner=1，47/1、FAIL_ENTRY_TRACE_DIAGNOSTIC；
+唯一失败仍为`a-body-driven-nested-contact-keeps-its-own-account: The nested contact did not open an account of its own.`
+原PASS/FAIL/摘要48行与正常g15按序逐字一致，不能称业务通过。
+
+12挂点、43条观察、faults=[]、truncated=false、END闭合。seq9/11与13/15的
+id2在10.15、lastQuery=10.1、elapsed=0.0499992371，Queue前后queryPending均false、
+attemptAt=0；全局间隔早退使首次发现没有排队。seq27到10.2才入队nonce2，
+seq28主机Available。seq29先执行外层授权；seq31/32嵌套接触id2仍缺lease、
+Classify=Unavailable。seq38到外层返回后的10.26才ApplyReply=True/Available。
+由此坐实首次发现节流和回包顺序，不再把此处失败归因于同一回放令牌门。
+下一轮将新投影首次查询与已尝试对象的重试节流分开，保留每tick4、窗口、
+nonce及全部对象/通道/租约门；不硬编码夹具时间，不预先宣称独立嵌套已通过。
+
+输出根`local/issue17-entry-main-20261014-g19-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 92535 | 28D3582E4AC9167CB726D2A304A5AE9D1F8AAD2971AAFE4893F000C81D186B92 |
+| identity.json | 16959 | B19C3C09E4D13BF415D3E6D1343A4559E6C892957AC7EB96374C8AFF9519B7A6 |
+| test.log | 36079 | B45C6D9926547C956608D74B2DC383690D631EF66A05E9FFDD1867084E01D712 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 827 | BBC4BFD710CCD83418255C872A908ACF9D6977AFF734014508DC215ABCF08C1A |
+| run-completed.json | 1385 | 5FC9FB0C60E61A4A70D0D025DD8E0E2780D7B268443EEA581C5801CAAC62F190 |
+
+75唯一路径输入独立重算0变化，compiler29056/start08:24:26.8898569Z、
+fixture12636/start08:24:27.1019689Z均已退出。sourceFenceIntact/processesExited/
+identityVerified/finalizedClean均true，closingErrors=[]。真实Start/Complete同runId
+e8725cdf-0d2e-42ab-a7c7-6eccda50213b，08:24:24.6925108Z至08:24:28.3763179Z/FAIL。
+Temp`C:\Users\17559\AppData\Local\Temp\etg-reflection-aa1646a364804371b42314501564564c`
+即时464798B到0B、独立不存在；local6文件147785B保留当前时序缺陷和正常对照证据。
+没有额外local删除、Prepare/Apply、native/退休后门、游戏/Unity-Wwise或部署。
+
 ## 2026-10-14：g18恢复原47/1，第二投影缺租约的实际证据
 
 基线3ffcf5d055cd1b4b9091c3fa7416ea7b215e4c27，#17评论856前置、858结果。

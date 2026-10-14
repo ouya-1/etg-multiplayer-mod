@@ -734,6 +734,7 @@ namespace EtgMultiplayer
                         source = projectile == null ? "unknown-no-contact" : "contact-context";
                     }
                     Write("ENTRY_TRACE|case=" + TargetCase + "|seq=" + (++sequence)
+                        + "|now=" + Clock(Time.unscaledTime)
                         + "|depth=" + contacts.Count + "|replayDepth=" + replays.Count + "|gate=" + gate
                         + "|result=" + result + "|plugin=" + Ref(plugin) + "|projectile=" + Ref(projectile)
                         + "|projectileSource=" + source + "|" + Snapshot(plugin, projectile)
@@ -858,6 +859,86 @@ namespace EtgMultiplayer
                 catch (Exception error) { Fault("Forward", error); }
             }
 
+            private static string Clock(float value)
+            {
+                return value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            private static void LeaseQueueRecord(EtgMultiplayerPlugin plugin, object value, float now,
+                string phase)
+            {
+                if (!active) return;
+                try
+                {
+                    ReflectionTransportPeer peer = value as ReflectionTransportPeer;
+                    if (plugin == null || peer == null)
+                    {
+                        Record("LeaseQueue" + phase, "unknown", plugin, null, "reason=missing-plugin-or-peer");
+                        return;
+                    }
+                    foreach (NetworkProjectile world in new List<NetworkProjectile>(plugin.remoteProjectiles.Values))
+                    {
+                        PendingReflectionLeaseQuery pending;
+                        peer.leaseQueries.TryGetValue(world.id, out pending);
+                        Record("LeaseQueue" + phase, "observed", plugin, world.projectile,
+                            "queryNow=" + Clock(now) + "|lastQuery=" + Clock(peer.lastLeaseQuery)
+                            + "|queryInterval=" + Clock(ReflectionLeaseQueryInterval)
+                            + "|elapsed=" + Clock(now - peer.lastLeaseQuery)
+                            + "|queryPending=" + (pending != null) + "|queryNonce="
+                            + (pending == null ? "unknown-no-pending" : pending.query.Nonce.ToString())
+                            + "|queryQueuedAt=" + (pending == null ? "unknown-no-pending" : Clock(pending.queuedAt))
+                            + "|attemptAt=" + Clock(world.reflectionLeaseAttemptAt)
+                            + "|queryChannelMatches=" + ReferenceEquals(world.reflectionLeaseChannel, peer.delivery)
+                            + "|queryQueueCount=" + peer.leaseQueries.Count);
+                    }
+                }
+                catch (Exception error) { Fault("LeaseQueue" + phase, error); }
+            }
+
+            private static void LeaseQueuePrefix(EtgMultiplayerPlugin __instance, object __0, float __1)
+            {
+                LeaseQueueRecord(__instance, __0, __1, "Before");
+            }
+
+            private static void LeaseQueuePostfix(EtgMultiplayerPlugin __instance, object __0, float __1)
+            {
+                LeaseQueueRecord(__instance, __0, __1, "After");
+            }
+
+            private static void LeaseHostPost(EtgMultiplayerPlugin __instance,
+                ProjectileReflectionLeaseLookup __0, ProjectileReflectionMessage __result)
+            {
+                if (!active) return;
+                try
+                {
+                    NetworkProjectile world = null;
+                    if (__0 != null) __instance.hostProjectiles.TryGetValue(__0.ProjectileId, out world);
+                    ProjectileReflectionLeaseLookup reply = __result == null ? null : __result.Lookup;
+                    Record("LeaseHostReply", reply == null ? "unknown-no-reply" : reply.Status.ToString(),
+                        __instance, world == null ? null : world.projectile,
+                        "lookupId=" + (__0 == null ? "unknown-no-query" : __0.ProjectileId.ToString())
+                        + "|lookupNonce=" + (__0 == null ? "unknown-no-query" : __0.Nonce.ToString()));
+                }
+                catch (Exception error) { Fault("LeaseHostReply", error); }
+            }
+
+            private static void LeaseApplyPost(EtgMultiplayerPlugin __instance,
+                ProjectileReflectionLeaseLookup __1, bool __result)
+            {
+                if (!active) return;
+                try
+                {
+                    NetworkProjectile world = null;
+                    if (__1 != null) __instance.remoteProjectiles.TryGetValue(__1.ProjectileId, out world);
+                    Record("LeaseApplyReply", __result.ToString(), __instance,
+                        world == null ? null : world.projectile,
+                        "lookupId=" + (__1 == null ? "unknown-no-reply" : __1.ProjectileId.ToString())
+                        + "|lookupNonce=" + (__1 == null ? "unknown-no-reply" : __1.Nonce.ToString())
+                        + "|replyStatus=" + (__1 == null ? "unknown-no-reply" : __1.Status.ToString()));
+                }
+                catch (Exception error) { Fault("LeaseApplyReply", error); }
+            }
+
             private static HarmonyMethod Hook(string name)
             {
                 return name == null ? null : new HarmonyMethod(
@@ -894,6 +975,9 @@ namespace EtgMultiplayer
                 Patch(plugin, "ReflectionEntryGuardAllows", null, "GuardPost", null);
                 Patch(plugin, "ForwardClientReflectionRequest", null, "ForwardPost", null);
                 Patch(plugin, "ExecuteGrantedClientReflection", "ReplayPrefix", null, "ReplayFinalizer");
+                Patch(plugin, "QueueProjectileReflectionLeaseQueries", "LeaseQueuePrefix", "LeaseQueuePostfix", null);
+                Patch(plugin, "ReadHostProjectileReflectionLease", null, "LeaseHostPost", null);
+                Patch(plugin, "ApplyProjectileReflectionLeaseReply", null, "LeaseApplyPost", null);
                 return new Scope();
             }
         }

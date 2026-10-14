@@ -433,7 +433,9 @@ try {
         $result.entryDiagnostic.faults = @($traceAll | Where-Object { $_ -clike 'ENTRY_TRACE_FAULT|*' })
         foreach ($gate in @('ClientCase', 'Contact', 'ProjectileReflectionCallerPrefix',
             'TryDeferProjectionEntry', 'ClassifyClientReflectionProjection', 'ReadReflectionEntryFields',
-            'ReflectionEntryGuardAllows', 'ForwardClientReflectionRequest', 'ExecuteGrantedClientReflection')) {
+            'ReflectionEntryGuardAllows', 'ForwardClientReflectionRequest', 'ExecuteGrantedClientReflection',
+            'QueueProjectileReflectionLeaseQueries', 'ReadHostProjectileReflectionLease',
+            'ApplyProjectileReflectionLeaseReply')) {
             if (@($result.entryDiagnostic.patched | Where-Object { $_ -ceq $gate }).Count -ne 1) {
                 $result.entryDiagnostic.faults += "Missing or duplicate patch record: $gate"
             }
