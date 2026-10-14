@@ -1,5 +1,18 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：再次换会话，g12 第一项启动异常，原输入保持
+
+原Run/主协调代次5、原A/K2、0/12确证余额门不变，无结算或新DSH。
+g12第一项已真实运行：compiler0、fixture -532462766、runner1，3.6525984秒；
+没有47检查摘要，result的0/空失败列表仅为初值，不是0/0。
+#17评论720/722保存75输入及六文件，Windows事件1026/62118/PID8984证实
+TailTranspiler的InvalidOperationException经Harmony安装链终止。
+msg_b6d2c0284a49要求原A继续保持输入直到原序native/retirement结束；
+当前Native1606、Callers55C199、CallerFixture737、ClientFixture9BF及
+LeaseFixture507481/42846，新helper已同时绑定Owner与Shooter，不自跑。
+Temp412414→0B、local76315B政策保留，来源/退出/有界EOF核同，无补录或重试。
+第三Mine86D1/120364已登记#8评论721新根，尚待完整运行；其他候选和完整Goal继续。
+
 ## 2026-10-14：再次换会话，Mine 完成变异但报告消费时序失败
 
 原Run/主协调代次5、原A/K2、0/12确证余额门不变，无新DSH或本人结算。

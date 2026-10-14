@@ -1,5 +1,37 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g12 第一项在 TailTranspiler 安装阶段异常退出
+
+按#17评论720登记75输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_client_authority.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g12-main-626cdac4"
+```
+
+直接runner1，3.6525984秒，compiler0、fixture -532462766，未产生任何用例摘要。
+runner386报`Missing or ambiguous client-authority fixture summary.`；
+result的checks=0/failures空是初值，不记0/0或47已执行。
+result57063B / `8BFE612F154D519B0FD98465570E58CF81C6863CB8C85EF0D8BF8458FB2CA715`；
+test.log79B / `3D9F5C9EC297847FA5AF26F1C39ACE8AD4CDCB6BA1F910FE37C723F949F33911`，
+仅含“由于 Exception.ToString() 失败，因此无法打印异常字符串。”。
+Windows Application/.NET Runtime事件1026/Record62118/PID8984、
+2026-10-14T01:29:46.3820179Z的完整栈已保存#17评论722：
+InvalidOperationException位于ProjectileReflectionTailTranspiler，经
+PatchProjectileReflectionTailCallSite/InstallProjectileReflectionCallerHooks终止。
+不把这一明确抛出臆断为非法emitted IL。
+
+真实runId=fe8978d0-65e8-4b70-9cdd-271fa5db12a3，producer21808/start01:29:43.3673755Z，
+Start01:29:43.7312344Z、Complete01:29:46.9057764Z/FAIL/notProduced空。
+Start828B/F2679C4E4ADA04F670326EDF6F7B91FCAEE67B4D7FC9A7D001ACA006F99A8B40，
+Complete1386B/70616423CB080E3823C3E3DF7FCEFE35BE4B76891022A3419FCB1824A158CD74。
+csc29944/start01:29:45.8620167Z/0，fixture8984/start01:29:46.0821846Z/-532462766，
+均registered/quiescent、两流完整、有界EOF和日志SHA核验；75输入全部核同。
+identityVerified/sourceFenceIntact/processesExited/finalizedClean为true，closingErrors空；
+invocation.command仍空，不补写。Temp412414→0B，主审确认目录不存在；
+local六文件76315→76315B，ACTIVE_ISSUE17_EXCLUDED，无Prepare/Apply/补录/重试，
+路径消费者/重解析/子目录均0。原A保持输入，闭环后继续原顺序后两项，
+原g11的47/4不冒充本轮结果，完整七父、其他候选与Goal保持开放。
+
 ## 2026-10-14：第二 Mine 完成247变异后因报告读取顺序失败
 
 按#8评论714的77输入实际执行：
