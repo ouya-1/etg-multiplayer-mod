@@ -1,5 +1,67 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：第三 Mine 完整通过及 g12 native 安装失败
+
+第三Mine按#8评论721登记77输入，实际完整命令：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_mine_flayer_trails.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-mf-c99d3406b17945ac8fee4c4e4a1f41d3"
+```
+
+直接runner0，159.8721082秒；实际基线stdout721 checks/0 failures，
+247个唯一变异均checks721/exit1/failures>0、无FAIL-UNEXPECTED，
+11源集成门/API仅编译0，无安装游戏/Unity/Wwise方法体或正式部署。
+成功result的mutants为数值247，mutationResults是247项数组；
+不存在failures字段，基线0取实际stdout。#8评论729保存全部247摘要及39文件身份。
+result173514B / `67D112FAF831E2F2184BFF73FED39B738FC3C9DE0BE3F6ABB90A8F2D5A685B29`。
+
+真实runId=201ee320920d45a5acbad37caad40acc，497个唯一childId全部
+PID/start/imageSHA/EXITED/drainComplete/streamsEnded，250 exit0、247 exit1。
+首csc33064/start2026-10-14T01:40:04.9820682Z，baseline35132/01:40:05.2437102Z，
+API31052/01:40:05.7575402Z，末replay-compare-a14188/01:42:38.315287Z。
+77登记及27源输入核同；55工具账行对应51路径，包含重复runner及不同role，
+前后完整多重集0差异、每行当前bytes/SHA和sha256After核同，八API全部入前置账。
+主审曾用唯一path/role假设误报重复登记，已按实际多重集纠正，不是源漂移。
+
+adapter唯一completed代次g1b2f75726c18，completedBy相同，8352B /
+`FF88AF25C8C152F0629F9195BADBE7052266674CE11279419FF83DF57B82843D`。
+01:42:39.5234222Z的pre-cleanup回执有249项消费者，含248编译及已完成的
+final report nativeTrailAdapter读取；最终result使用相同SHA缓存。
+86D1实际先Get-FileHash/Length、唯一代次/身份绑定及Add-K2Consumer，再Fence，
+不是仅写用途文字而仍在删除之后读取。前轮715失败不改写。
+前后PASS/CLEAR/ownedRootProven/cleanupGate成立，problems/unproven空。
+预回执1050文件50597960B，加pre5333840B，删1014文件48678574B，
+余37文件7253226B；加post8052563B及result173514B后39文件15479303B。
+pre SHA=`C67C93A6D33F20CD4A863F7BF6789DE2C0DF0F0570AEFDC1FDEE8FEC87EB17E5`，
+post SHA=`78AB2A9BC3F9815E66F519E91B9D02332B97B97FCE9EB06804E2E80AABB8E40B`。
+1014项凭据/实际删除及38条前驱链核同，串行复查无消费者/目录/重解析，
+保留输入及必要回执，无主审续删、补录或旧根重试；仅离线闭环接受。
+
+g12第二项按#17评论727登记同75输入，实际命令：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_native.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-native-main-20261014-g12-main-b84ef709"
+```
+
+直接runner1，compiler0/fixture -532462766，缺少native-hook摘要；
+result的checks0/failures空为初值，非0/0或225已执行，command空不补录。
+result5719B / `1E52E4D77215C494387A4946BC857591F3A04515F72F00887EADA025A94A44C2`。
+runId=ef62a963-9143-4de9-8a7c-cac2c67f5c39，producer19960/start01:40:45.5561192Z，
+Start01:40:45.92053Z、Complete01:40:48.3848041Z/FAIL/notProduced空；
+75当前/35记录、Start及两生成输出核同。native逐child/有界EOF缺口仍披露。
+事件1026/Record62120/PID16348/01:40:48.3465386Z保存于#17评论728，
+从TailTranspiler的InvalidOperationException经Harmony安装链终止。
+
+仅Cecil读取本轮exe387072B/4BDE38BC及游戏Assembly-CSharp.dll元数据；
+Cecil7AE47028、游戏C6C0ECA9及exe完整SHA读取前后不变，无方法体执行或写入。
+夹具IL_00BB ldloc.0/00BC ldc.i4.1/00BD add/00BE stloc.0确实递增local0，
+但0114 ldloc.0/0115 stloc.s V_8/0117 br.s 0119/0119 ldloc.s V_8/011B ret；
+游戏00B4..00B7计数、00FD ldloc.0/00FE ret。当前455-479只接受直接返回，
+拒绝夹具正常临时变量；纠正“计数槽不是0”推测，不改优化参数或删除合同凑过。
+无Temp，local八文件439500B按ACTIVE_ISSUE17_EXCLUDED保留，无Prepare/Apply/重试。
+msg_9acc3359e5ec要求原A保持输入待第三项；msg_c5549dc42ca6请原K2只读准备
+最终报告、暂不结算。三Host、本人结算、候选归档与完整Goal不可混为一谈。
+
 ## 2026-10-14：g12 第一项在 TailTranspiler 安装阶段异常退出
 
 按#17评论720登记75输入实际执行：
