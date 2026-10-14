@@ -1,5 +1,44 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：Mine 首轮721/0后被调用点紧邻检查拒绝
+
+按#8评论702登记77输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_mine_flayer_trails.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-mf-c9b85d3506094c27bef8cef3c3326ecb"
+```
+
+直接runner1，2.9469829秒，baseline721/0，baseline-csc/fixture/API-csc均exit0。
+原runner1187报`Mine Flayer trail capture callsite integration missing`，
+变异尚未开始，result.mutants=null，不能把721/0记成完整套件通过。
+result554B / `15CAD9A6E96E6DABA9483080A7CA413A58034909414BA6FF489D18571A282185`；
+#8评论703保存39文件身份及完整错误。
+runId=e58f2235f5c3417d86bb141b901db6af；2026-10-14T00:18:53.7986533Z的
+baseline-csc34268、00:18:54.0387497Z的baseline25544、00:18:54.5151659Z的API22168，
+均有PID/start/imageSHA、EXITED/drainComplete/streamsEnded，无error/timeout。
+77登记输入未变，55项工具链中八api-ref初末/当前bytes-SHA一致，无missing。
+
+主审逐条件检查1184 tick组true、1185 lookup紧邻清Mine为false、1186首句清Capture为true。
+实际src/EtgMultiplayerProjectiles.cs的RemoveHostProjectile在651查无return后，
+652先RetireHostProjectileReflection(state.projectile)，653清Mine，654/655才移除映射。
+同文件1303清Capture，1304/1305清Reflection，1306Streams、1307Sender；
+原1202也要求Capture/Streams/Sender完全相邻，独立只读计算后续transport组7/8true。
+脚本未运行到该组，静态计算不补写为当轮通过。原产品调用存在且顺序保持，
+不能删反射清理来迎合旧文本检查，也不能改成不限定方法/唯一性的宽泛搜索。
+原K2仅Mine解除固定，做窄顺序检查及删调用/调序/重复/移出方法纯内存负控；
+其他runner及src不改，稳定身份后主审新根完整复跑。
+
+预回执163447B / `BE360D0E1ECE101EDE4DCBEEA627C5380D164C33CFEE9ADBC0ECD271375278FC`，
+最终回执197963B / `BB293A26C4686E90233E6E5AF932FD5E78F15836B5B4EAE7B703F46ACCFB78FA`。
+预回执前62文件2530349B，加预回执后回收26文件667510B，余37文件2026286B；
+加最终回执及result后39文件2224803B，字节守恒。
+26项唯一生成/完成SHA/bytes/genId/source/消费者凭据和四条替代链核同，
+已删项均不存在；FAIL/CLEAR、无problems/unproven，cleanup DONE仅指处置完成。
+当前失败/必要输入与身份保留，CIM消费者、重解析、子目录均0；
+主审未补录、续删或重试任何旧根。离线副本在测试引擎中执行轨迹算术，
+真实API阶段仅编译，不执行已安装游戏/Unity/Wwise程序集方法体，无部署或新DSH。
+原A与其余候选继续，三Host和完整Goal尚未接受。
+
 ## 2026-10-14：g11 退休231/16 与第三 Demon API 前置门通过
 
 按#17评论692登记75输入实际执行：

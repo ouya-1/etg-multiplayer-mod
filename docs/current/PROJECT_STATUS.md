@@ -1,5 +1,26 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：Mine 首轮基线通过，调用点邻接检查拒绝
+
+Mine按#8评论702实际运行 **721/0、API编译0、直接runner1**，2.9469829秒。
+1187行报`Mine Flayer trail capture callsite integration missing`，
+变异未开始，result.mutants为null，不把基线通过记成完整回归通过。
+#8评论703保存77输入、三子真实身份、39文件及失败原因；
+result554B / `15CAD9A6E96E6DABA9483080A7CA413A58034909414BA6FF489D18571A282185`。
+
+实际RemoveHostProjectile在lookup后先RetireHostProjectileReflection，
+再RemoveMineFlayerTrailCapture、再移除映射；合法反射清理打破旧紧邻文本检查。
+ClearProjectileState中的Capture、Streams、Sender之间也有两条既有反射清理，
+尚未运行的transport组紧邻检查同样会拒绝，不能删除产品调用来迎合检查。
+原K2仅Mine解除固定，窄修方法内唯一性/先后关系并做纯内存负控；
+Cannon、Demon与所有src保持不动，不自跑或重试旧根。
+
+77输入及八API前置身份核同，三子均exit0/EOF完整，FAIL/CLEAR无凭据问题。
+预回执前62文件2530349B，加163447B回执后回收26文件667510B，
+余37文件2026286B；加最终回执与结果后39文件2224803B，字节守恒。
+26删除凭据和四条替代链已核；cleanup DONE不是测试PASS，未补录或续删。
+稳定候选再新根完整回归，原A继续剩余合同，三Host与完整Goal未接受。
+
 ## 2026-10-14：g11 三项结束未接受，Demon 新 API 门完整通过
 
 g11第三项实际 **231/16、compiler0/fixture1、直接runner1**，3.2724341秒。
