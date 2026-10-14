@@ -1,5 +1,25 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：K2本人结算闭环，原A第三轮静态反馈
+
+本段更新下方接续状态，不重演旧的“原K2尚无worker_done”记录。
+原K2本人在原Task `task_0dc440580d38` / Dispatch `ctx_6f82641bf874`
+提交 `msg_3c5b267d7f9e`，outcome=succeeded；运行时已核实completed/settled，
+completedAt与capabilityRevokedAt均为 `2026-10-14T05:35:28.221Z`。
+保留请求 `2bef6710-98dd-4a84-a014-633cf501b632` 返回retained/user_requested、
+processAction=none；核验全页后ack `delivery_c61884c3a748`，下一页为空。
+原终端不释放、不派新任务，Mine等效证据与V04/S2未验边界不变，见#8评论782。
+
+原A第二增量双parser仍未通过静态复核，仅安装模式尚缺，见#17评论783。
+第三轮消息 `msg_9d1110baeb60` 从本会话真实身份正常投到原Dispatch，
+重定向到其当前协调的 `run_4566fdc3b35d`；未新建Run或Dispatch。
+一次读信提醒request `48abeb7a-62b8-470c-b03a-d2aac1320119`
+只证input_accepted/unsupported；随后pwsh-691确实读取
+`delivery_1fb98b5da9f0` 中该消息完整正文，并出现两个parser的实际编辑。
+候选仍未完整交付，后续主审先静态审再独立诊断；
+原A禁止编译、内存诊断、自测及worker_done。
+本轮无新测试/清理/部署，新增测试占用0B到0B；原A及完整Goal继续开放。
+
 ## 2026-10-14：第6代主审接管回执，原A已读取窄恢复消息
 
 本段更新下方“再次换会话”的停留点，不重演旧命令。当前协调者是

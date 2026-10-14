@@ -1,5 +1,57 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：K2本人结算核验与A第二增量静态复核
+
+本轮基线HEAD=origin/main=`80132886a3e2f4399aa244804f5a5523cd5f6213`，
+fetch成功。#8评论782、#17评论783及#4评论784记录两个边界不同的小任务；
+主审未修改产品或测试实现，没有编译、诊断、正常套件或游戏启动。
+
+原K2本人 `term_0691afc8-4acd-46ac-b289-855cef8fe3f8` 发出
+worker_done `msg_3c5b267d7f9e`，Task `task_0dc440580d38` /
+Dispatch `ctx_6f82641bf874`，outcome=succeeded；worker-show证明
+dispatch=completed、worker=succeeded/settled，完成及能力撤销时间均为
+`2026-10-14T05:35:28.221Z`。不是主审代发，也未手工task-update。
+主审核对全页合同、原终端及incarnation后明确保留，worker-retain request
+`2bef6710-98dd-4a84-a014-633cf501b632` 返回retained/user_requested、
+processAction=none；随后ack `delivery_c61884c3a748` 成功，下一页为空。
+该终端继续保留，不释放、不复用、不派新工作。
+
+三runner只读核同：Cannon115401B /
+`F8D2A42E3BB8D67FC4B1FD3E1BE645E026051A56096A681440BF0F560320095B`，
+Demon119689B / `7606456BCFC8DFEB48284F417AEB67B742C1D150D9A3260F2A348D01C4EAA767`，
+Mine120364B / `86D1EE5D0C5ECEBED7A619EEA4C9FDC58334BFA49D1C04D0A69EBB9CD7120287`。
+沿用Cannon611/0+254、Demon564/0+256、Mine721/0+247及runner0、CLEAR/DONE。
+Mine独立生成前回执的格式缺口仍以用户接受的真实前/后回执等效处理，
+不补录、不重跑、不动旧目录；V04/S2仍未验WIP，不是此次结算门。
+
+原A第二增量主审只读身份如下，未视作测试通过：
+
+| 相对路径 | 字节 | SHA256 |
+| --- | ---: | --- |
+| tests/ProjectileReflectionCallerTests.cs | 37717 | 474D563A03D3C83F35DE14FFE34ABFCE6B43D0BDBC8D9DDCDBB16A9ED672415D |
+| tests/ProjectileReflectionNativeTests.cs | 49245 | 2D217DC35BE55828EE7252B526A4774707D9B79F94CBF12859F230BF042E2883 |
+| tests/test_projectile_reflection_client_authority.ps1 | 39904 | D1EA2B04BBC0ECCFD5EF5631F644A7FCD86752114BF601EE3E3C2E3E576AC6EA |
+| tests/test_projectile_reflection_native.ps1 | 16183 | ED818147924941DFFA9268F0AF41D742966E67275A6F55929162404E7C55A518 |
+
+冻结客户端仍169841B /
+`9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`。
+CallerTests:576已从outer起链，:590-596由入口输出截断及原因；两runner已在
+缺摘要throw前挂captureRaw/result.capture。但client:412-417/native:148-153
+仍将缺失截断marker默认false、重复True当有效；异常marker不唯一会保留
+“no exception”假结论，未解码截断原因，levels直到全层成功才挂入。
+仅安装模式也未落，因此本候选未接受，不独立运行。
+
+第三轮 `msg_9d1110baeb60` 正常发往原A Dispatch，自动重定向其子Run；
+要求修上述判定并完整补齐两runner的真实InstallProjectileHooks仅安装模式。
+只允许原四文件静态编辑，不改src、业务夹具、断言、冻结客户端或清理机制，
+不得编译、内存诊断、自测、提交或worker_done。一次读信提醒仅证输入接收；
+随后pwsh-691确实读到 `delivery_1fb98b5da9f0` 中该消息完整正文，
+并出现两个parser的实际编辑；候选仍未完整交付，不以此视为静态接受。
+
+本轮新增测试输出及删除均为0，新增测试占用0B到0B；既有必要输入、结果、
+回执及活跃WIP保留，没有待清理的新运行副本。g13仍47/1，真实
+InvalidOperationException Message仍未知；原A、#8全体及完整Goal均未完成。
+
 ## 2026-10-14：第6代主审接管与原A捕获范围登记
 
 本轮关联#17评论776。已读用户附件、父目录/仓库规则、当前文档和实时Gitea
