@@ -1,5 +1,22 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-15：g43当前原3退休反例逐字核同
+
+基线de76d4693bc169cb9a3cdbc7fece8ff908ad4c18，#17评论991运行前、993结果，
+完整78输入沿#982重核；未改源码/测试/runner，ReviewRetirement/ExpectFailure。
+231/3、228 PASS，三条失败与g37逐字同序；已修客户端等待授权项唯一PASS。
+compiler=0/fixture=1/runner=0，result与真实完成回执均FAIL，不称业务全绿。
+输出`local/issue17-retirement-20261015-g43-resume`；
+113记录/78唯一路径独立核同，真实Start/Complete同runId
+0df0edc5-442c-4ec9-b742-ec2c641b0b49，16:07:15.8566909Z至16:07:18.8505936Z。
+开始/生成物/producer/recorder身份一致，无capture异常，runner31036已退出，
+祖先无reparse、无可见消费者，不借用client有界围栏。
+8文件473587B到473587B、0删除；433327B生成物清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+其余40260B为必要记录，无Prepare/Apply、改名、移位或旧BLOCKED重试。
+result6683B/34D5086ABA88B498B84CD87D7F04DC9A68511E9AF73E14059AF5CFAB42AD08FA，
+全部输出身份和三失败原文见#993。下一步原16父形状及栈平衡；
+当前47/0、225/0及原3反例不外推g39或完整Goal完成，无游戏/Unity/Wwise/部署。
+
 ## 2026-10-15：g42同单prefix源码正常native225/0
 
 基线d2abd55002bdf32e718980c515454a7bb5d48c02，#17评论986运行前、988结果，
