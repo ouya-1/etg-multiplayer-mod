@@ -1,5 +1,44 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：Cannon 第六轮同输入新根完整通过
+
+按#8评论708登记77项实际输入执行，F8D2源与第五轮相同，未放宽身份或清理门：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_cannonbalrog_smoke.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-929fb69ef22245b2bfa8770328012bc3"
+```
+
+直接runner0，269.6985601秒，baseline611/0、compiler0/fixture0，
+254变异全部exit1/checks611/failures>0，capture-generation611/1，
+六项源集成及真实API仅编译通过。#8评论709保存全部变异与37文件身份。
+result28759B / `1D5B80F3686BAD9D9FAFE822B714EA33F5A5CC7A54FE5074F57A730A69625491`；
+该摘要与旧轮相同并非新运行证明，真实runId=f3fb8201eb4b40c08269715dc55d725f。
+511唯一子均有PID/start/imageSHA、EXITED/drainComplete/streamsEnded，无error/timeout；
+257退出0、254退出1。2026-10-14T00:38:07.3045526Z的baseline-csc35456、
+00:38:07.5774357Z的baseline26916、00:38:08.4658524Z的API34284均退出0，
+末replay-clear-bytes10392/start00:42:30.1148454Z退出1。
+77登记输入结束未变，55项预后工具链中的八api-ref初末/当前bytes-SHA一致。
+
+预回执5707416B / `6E15CE1DE98887B931232EAC95154F54E1FB7B488FAC48846836DFBCBA11DBAD`；
+后回执8627236B / `6E39B9E64DAC95353710FC0456522CD09097581C6A90667E15C0B2FC736EC339`。
+预后PASS、liveness CLEAR、无problems/unproven，cleanup DONE。
+1043项删除均关联唯一完成凭据、SHA/bytes/genId/source及真实消费者，
+38条superseded链前驱和旧身份核同，已删项现均不存在。
+预回执前1077文件56811989B，加预回执后回收1043文件55047218B，
+余35文件7472187B；加最终回执及result后37文件16128182B，字节守恒。
+必要输入与证据仍保留，CIM消费者/重解析/子目录0，DONE不表示根空。
+主审未补录、续删或重试旧根；第五轮UNKNOWN与79676892B残留仍是原结论。
+真实API只编译，不运行已安装游戏/Unity/Wwise方法体，无部署或新DSH。
+
+原K2 Mine FD3A/118492相对旧条件只窄修方法识别与顺序守卫。
+主审显式调用指定pwsh7.6.5，按当前条件和AST字面量复刻12项纯内存对照：
+正常源接受，错误实参、重复允许语句、重复清理、重复声明、错误签名、
+删除/重复目标、额外return、实际清理调序、未知间句、移到映射删除后均拒绝。
+没有文件输出或套件编译；该对照不替代完整Mine基线/变异/最终Fence。
+已固定FD3A候选待新根运行，CannonF8D2与Demon760保持；K2未本人结算。
+原A双投影夹具仍缺inner实际grant在outer回调内完成的证据，继续原合同，
+所有其他候选和完整玩家可见Goal保持开放。
+
 ## 2026-10-14：Mine 首轮721/0后被调用点紧邻检查拒绝
 
 按#8评论702登记77输入实际执行：
