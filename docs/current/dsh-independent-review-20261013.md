@@ -1,5 +1,51 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g17观察器干扰，拒绝作为产品根因证据
+
+基线32917ad05771aff1088a170c39fb5a867b6f15fd。固定PS7、原client runner、
+`-Source`当前src、`-Out local/issue17-entry-main-20261014-g17-main-791120cf -TraceEntry`。
+#17评论852登记前置，853记录全部26条失败及原文；实际4.1859秒，
+compiler=0、fixture=1、runner=1、checks=47、FAIL_ENTRY_TRACE_DIAGNOSTIC。
+Caller54534B/6402B6877271E9947410CD3F43FD4F66FFED843A6A4FAA29B4382DCFFDA5CF44，
+runner53252B/F6900F78D2A7533DDE11BD59E6645F1154854D1AA2798B3862D406735509776D。
+两产品与冻结客户端未改，不能将诊断47/26替换正常g15的47/1基线。
+
+9挂点patched、faults=[]、truncated=false、complete=true，仅表示输出协议闭合。
+目标case seq3 Classify=Live，seq4 ReadFields=True却owner=null，seq6 Forward=False，
+seq8 CallerPrefix=True，seq10后备Forward=True，seq11 ClientReflectionAbort逃出。
+尚未走到第二颗投影，不能声称找到原嵌套拒绝点。第一条失败为
+`client-parent-caller-holds-no-execution-permit: The client parent caller was not registered as deferred.`，
+其余25条原文均为“应用程序中的错误。”，全部名称见评论853和绑定test.log。
+CallerPost/FieldsPost请求Harmony特殊 `__args`，可能把out/ref旧值写回；
+这是观察器扰动的待验证机制，不替25项虚构具体产品根因。主审下一轮改按值读取，
+不依据这些受干扰结果改产品、断言或冻结输入。
+
+输出根 `local/issue17-entry-main-20261014-g17-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 69787 | 2E58E6072F6AB795ED7CBF5AF30451679349AE1443FABDD782E1CA37BB30302D |
+| test.log | 12289 | 04EB7280FA45BC13D192D16F749DB5320869BC1AD7ACF4A621ADFB15B796CDB9 |
+| identity.json | 16959 | 57598863217703117C81CBCE18E68F76266924BEBFD33016CBCC697B09671832 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 827 | 5801AB894E1062767897CE1644658D794CB0D11F636D822675CA781A75CFB176 |
+| run-completed.json | 1385 | CFAC89D8CD41230BAE1D047C3857AEF8AEBD5988BFF8A4EA9FBD8F46D7095E17 |
+
+75输入独立SHA/字节核对0变化。真实Start/Complete同runId
+`a0431d93-48b7-4e3b-89b6-349e5538cb67`，07:59:40.0680115Z到07:59:43.748846Z/FAIL。
+compiler34832/start07:59:42.3442827Z、fixture21312/start07:59:42.5556503Z均退出，
+有界EOF、日志回读及输入围栏完整；复核两进程不存在。
+原runner即时清理Temp
+`C:\Users\17559\AppData\Local\Temp\etg-reflection-eb5800d6fb084de283cccb4af4defaeb`，
+438448B到0B、独立路径不存在；local6文件101247B保留当前缺陷、原始输出、身份和回执。
+无额外local删除/Prepare/Apply，无游戏、Unity/Wwise或部署。按失败WIP归档，不称验收。
+
+用户其后授权关闭原A。先worker-stop返回stop_unknown/user_owned/退出1但已于
+2026-10-14T08:06:31.743Z撤销能力；再terminal close返回ok=true/closeMode=tab/
+ptyKilled=false。最终Dispatch=failed、worker=failed/process_exited，
+completedAt=2026-10-14T08:07:13.943Z，终端断连只读孤立，exitCause=operator_close。
+这是用户要求的终止，非本人成功交付；不改#17任何功能结论，不重开，不再等待worker_done。
+
 ## 2026-10-14：g16主审诊断编译失败及即时清理
 
 #17评论848。实际执行前段登记的固定PS7命令，runner=1、compiler=1、fixture未启动，

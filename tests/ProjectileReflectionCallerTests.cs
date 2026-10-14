@@ -808,7 +808,7 @@ namespace EtgMultiplayer
                 {
                     NativeReflectionDeferredCall deferred = __1 as NativeReflectionDeferredCall;
                     Record("TryDeferProjectionEntry", __result.ToString(), __instance,
-                        deferred == null ? null : deferred.projectile,
+                        deferred == null ? null : deferred.projectile as Projectile,
                         "argumentScope=" + Ref(__0) + "|deferred=" + Entry(deferred));
                 }
                 catch (Exception error) { Fault("TryDeferProjectionEntry", error); }
@@ -867,7 +867,7 @@ namespace EtgMultiplayer
                 {
                     MethodInfo target = AccessTools.DeclaredMethod(type, method);
                     if (target == null) throw new MissingMethodException(type.FullName, method);
-                    owner.Patch(target, Hook(prefix), Hook(postfix), null, Hook(finalizer));
+                    owner.Patch(target, Hook(prefix), Hook(postfix), null, Hook(finalizer), null);
                     Write("ENTRY_TRACE_PATCH|gate=" + method + "|status=patched");
                 }
                 catch (Exception error) { Fault("patch-" + method, error); }

@@ -1,5 +1,19 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：原A已授权关闭，g17诊断由主审继续修复
+
+用户明确要求先 `worker-stop --dispatch ctx_26247a4990b9` 再关闭原A页签。
+stop返回stop_unknown/user_owned，但能力于2026-10-14T08:06:31.743Z已撤销；
+随后terminal close成功。复核Dispatch=failed、worker=failed/process_exited，
+completedAt=2026-10-14T08:07:13.943Z，终端connected=false/writable=false/
+orphaned=true、exitCause=operator_close。未调用worker-release、未代worker_done，
+不把终止写为功能成功，不改变#17结论或重开任务。
+
+主审当前诊断g17为47/26，#17评论853完整留证；9挂点/END闭合不等于观察器无干扰。
+CallerPost和FieldsPost的 `__args` 读取疑似引起out/ref回写，下一轮改按值读取，
+不动冻结原47项或产品。正常仍g15 47/1，后两套未跑；Temp438448B到0B，
+local6文件101247B保留。用户直接实现授权继续有效，无原DSH等待门。
+
 ## 2026-10-14：g16编译失败已留证，后续由主审修复
 
 #17评论848，诊断未进入夹具：compiler=1、runner=1、fixture未启动、checks=null。
