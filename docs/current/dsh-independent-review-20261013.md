@@ -1,5 +1,44 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g20越过独立账目失败，内层执行仍未完成
+
+基线7ab731312b277f846e19b8006c6fe511099b43ee，#17评论867前置、868结果。
+`src/EtgMultiplayerProjectileReflectionLeaseDiscovery.cs`12036B/
+829BE61F3242FC49E510476B9D306E7626B4DF2426809736A3FEDC2E7BB308BE，
+将首次发现与已尝试对象重试节流区分，原4项/窗口/nonce/对象/通道/租约门保留。
+`tests/ProjectileReflectionLeaseDiscoveryTests.cs`44103B/
+58A9EF2374FF9FEFAC2DD66BB39BCDE4BDCFCA16BFE3B75E9A1534594E600215，
+在已有首查Case补同tick及间隔内新增投影、不重复/不执行断言，Case数与原断言不变；
+这些补充断言本轮仅编译，尚未运行native门，不声称测试通过。
+冻结客户端仍169841B/9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32。
+
+固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`、当前src，
+`-Out local/issue17-client-main-20261014-g20-main-791120cf`，正常模式，无诊断/预期失败开关。
+4.0666192秒，compiler=0、fixture=1、runner=1，47/1、FAIL_EXECUTION_OR_VALIDATION。
+唯一失败：`a-body-driven-nested-contact-keeps-its-own-account: The inner invocation did not complete inside the outer body, so the inner grant was never applied there.`
+冻结用例中此前innerAccountOwn断言已通过，但内层bodyCompleted尚未成立，不称全用例修复。
+没有ENTRY_TRACE/CAPTURE；历史安装异常仍未重现。下一步核对授权处理期间
+Tick的busy门和消费顺序，保持一次消费、共享工作预算及快照/租约查询背压。
+
+输出根`local/issue17-client-main-20261014-g20-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 58022 | 45310912809EF8F224CDDFE71DDE1E20B7C11A092D3373F5B536D3D20775E46A |
+| identity.json | 16959 | 8883657F5D1BC104B195C142F445FE187CDDCAC8CDA904F219B98CFBBB20DC87 |
+| test.log | 2929 | D058D7D7BD298189FBB1C9CCA3A1BBAD8302CEDB2DD7DAA3C9ABF03BAEE5CA26 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 828 | 7E9773BF216DEE3FDF1FDAD626019BEF2D7A85C078D6518723A62D89C7B8985A |
+| run-completed.json | 1388 | 6ED6413B6BFB6C2DD89F99A4CBFAA4DA79668513CBCE3547F8E4C58DD4877F40 |
+
+75输入独立重算0变化，compiler32300/start08:33:40.6534999Z与
+fixture18748/start08:33:40.8674418Z均已退出；源/日志/EOF/关闭围栏完整，closingErrors=[]。
+真实Start/Complete同runIdfd6718c9-3c07-4172-b877-dda7510b52e1，
+08:33:38.4207691Z至08:33:42.0024518Z/FAIL。
+Temp`C:\Users\17559\AppData\Local\Temp\etg-reflection-0e71a851f82d4468a35a5056b8e2f19e`
+即时432672B到0B且独立不存在；local6文件80126B保留当前内层执行失败证据。
+没有额外local删除、Prepare/Apply、native/退休后门、游戏/Unity-Wwise或部署。
+
 ## 2026-10-14：g19证实首次查询延迟及租约接受顺序
 
 基线247c1cc2cd41938a353d1b9b811bab012ad20dbf，#17评论862前置、863结果。

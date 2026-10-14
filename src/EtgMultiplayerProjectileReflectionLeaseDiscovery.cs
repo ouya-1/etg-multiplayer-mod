@@ -84,8 +84,8 @@ namespace EtgMultiplayer
                     reflectionLeaseExpired++;
                 }
             }
-            if (!ReflectionTransportDue(now, peer.lastLeaseQuery, ReflectionLeaseQueryInterval)) return;
-            peer.lastLeaseQuery = now;
+            bool retryDue = ReflectionTransportDue(now, peer.lastLeaseQuery, ReflectionLeaseQueryInterval);
+            if (retryDue) peer.lastLeaseQuery = now;
             List<NetworkProjectile> worlds = new List<NetworkProjectile>(remoteProjectiles.Values);
             if (worlds.Count == 0) { peer.leaseQueryCursor = 0; return; }
             int start = peer.leaseQueryCursor % worlds.Count;
@@ -101,8 +101,9 @@ namespace EtgMultiplayer
                 if (!ReflectionLeaseObjectCurrent(state, state.projectile) || peer.leaseQueries.ContainsKey(state.id)
                     || TryGetProjectileReflectionLease(peer, state, out known)
                     || (ReferenceEquals(state.reflectionLeaseChannel, peer.delivery)
-                        && now >= state.reflectionLeaseAttemptAt
-                        && now - state.reflectionLeaseAttemptAt < ProjectileReflectionDeliveryChannel.RetrySeconds))
+                        // First discovery must not wait behind another object's retry clock.
+                        && (!retryDue || (now >= state.reflectionLeaseAttemptAt
+                            && now - state.reflectionLeaseAttemptAt < ProjectileReflectionDeliveryChannel.RetrySeconds))))
                     continue;
                 ProjectileReflectionMessage message = ProjectileReflectionMessageCodec.CreateLeaseQuery(
                     state.id, peer.nextLeaseQuery + 1);

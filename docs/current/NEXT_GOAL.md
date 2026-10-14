@@ -1,5 +1,14 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-10-14：继续g20内层执行，不能再当成缺独立账目
+
+#17评论868是最新正常结果：47/1，innerAccountOwn已通过，失败为
+`The inner invocation did not complete inside the outer body, so the inner grant was never applied there.`
+首次发现修复只解开前一失败点。下一步检查授权处理期间的Tick重入，
+保护同一消息只消费一次、整轮入站/发送预算及原快照/查询背压，不简单移除busy。
+产品LeaseDiscovery及非冻结补充断言按未完成WIP归档，冻结47项不改；
+75输入核同、Temp432672B到0B，local6文件80126B保留。正常47/0前不跑后两套。
+
 ## 2026-10-14：修复g19证实的首次发现节流，再验证独立嵌套
 
 #17评论863绑定g19真实调用：第二投影首次查询10.15被挡、10.2才发出，

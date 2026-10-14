@@ -292,6 +292,24 @@ namespace EtgMultiplayer
                 ReplicaIn(pair.C, pair.Replica.Update);
                 Require(pair.original.updates == 1 && pair.Replica.updates == 0,
                     "Lookup changed native simulation ownership.");
+                int expectedQueries = 1;
+                foreach (float now in new float[] { 10.1f, 10.11f, 10.15f })
+                {
+                    Projectile added = pair.AddSharedOwnerWorld();
+                    uint addedId = pair.H.hostProjectileIds[added];
+                    pair.Query(now); pair.Reply(now); pair.Tick(pair.C, now); pair.Pump();
+                    NetworkProjectile replica = pair.C.remoteProjectiles[addedId];
+                    expectedQueries++;
+                    Require(replica.reflectionLease != null
+                        && replica.reflectionLease.Status == ProjectileReflectionLeaseStatus.Available
+                        && replica.reflectionLease.Lease.ProjectileId == addedId
+                        && pair.C.reflectionLeaseQueries == expectedQueries
+                        && added.calls == 0 && replica.projectile.calls == 0,
+                        "A new projection waited for another object's lease retry clock or executed during discovery.");
+                    pair.Tick(pair.C, now); pair.Pump();
+                    Require(pair.C.reflectionLeaseQueries == expectedQueries,
+                        "Immediate first discovery bypassed the cached lease or repeated a query.");
+                }
             });
             Case("lease-discovery-storage-ack-precedes-business-consumption", delegate {
                 LeasePair pair = new LeasePair(); pair.Query(10.1f);
