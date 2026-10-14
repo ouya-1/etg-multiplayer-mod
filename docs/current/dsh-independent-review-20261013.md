@@ -1,5 +1,47 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：K2四个已接受载体的原样归档
+
+基线HEAD=origin/main=`d53618aa34c4c3ecfcb4ce72ffe9896e70bb6960`；
+#8评论791登记范围、身份与验收条件。主审不编辑下表四个文件，只把已接受且
+尚未入库的载体及时原样保存。K2已本人结算并保留终端，本轮未派新工作。
+
+| 路径 | 字节 | SHA256 | Git blob |
+| --- | ---: | --- | --- |
+| `tests/CannonbalrogSmokeCaptureTests.cs` | 13776 | `B8B18B16E7BB2CC3F8AC939B534ED57756F701E88CCB02163E32B9AB0F8FC739` | `97d0261566083ba4291131dc6d8e096f9bd4da55` |
+| `tests/test_cannonbalrog_smoke.ps1` | 115401 | `F8D2A42E3BB8D67FC4B1FD3E1BE645E026051A56096A681440BF0F560320095B` | `1f571b3ec005bd253032ddef6abaece67a88a8a3` |
+| `tests/test_demon_wall_death.ps1` | 119689 | `7606456BCFC8DFEB48284F417AEB67B742C1D150D9A3260F2A348D01C4EAA767` | `571af0d514c678558afa73c102a3ac5c9c63a565` |
+| `tests/test_mine_flayer_trails.ps1` | 120364 | `86D1EE5D0C5ECEBED7A619EEA4C9FDC58334BFA49D1C04D0A69EBB9CD7120287` | `2f96f71adffc9a2f7394edbe9215dfb6b6465fc3` |
+
+现盘与下列已接受轮次真实输入逐个SHA核同：
+
+- Cannon第6轮：`C:\Users\17559\AppData\Local\Temp\etgm-k2-cb-929fb69ef22245b2bfa8770328012bc3\frozen-CannonbalrogSmokeCaptureTests.cs`
+  及同根 `test_cannonbalrog_smoke.ps1`；611/0、254变异、runner0。
+- Demon第3轮：`C:\Users\17559\AppData\Local\Temp\etgm-k2-dw-4a173a0d870f421ebe9fbcc90226095c\test_demon_wall_death.ps1`；
+  564/0、256变异、runner0。
+- Mine第3轮：`C:\Users\17559\AppData\Local\Temp\etgm-k2-mf-c99d3406b17945ac8fee4c4e4a1f41d3\test_mine_flayer_trails.ps1`；
+  721/0、247变异、runner0。
+
+四载体相对基线合计3595增/180删。捕获夹具13行增量验证Clear后generation token
+不可复用null及旧continuation不得继续采样；三个runner包含已接受的输入/进程/
+文件身份围栏与即时清理接线。归档前限定路径diff空白检查通过；只读PowerShell AST
+解析三个runner均无语法错误，未执行脚本。既有已接受完整字节身份是归档依据，
+不把静态语法检查或旧轮结论冒充本轮功能/原生验证，也不声称所有当前产品输入已核同。
+
+接受边界仍是既有离线功能、仅API编译与证据清理；Mine缺独立生成前落盘回执的
+格式缺口经用户等效接受，不补录、不重跑、不动旧根。V04/S2仍未验，本次不是
+#8全部完成、当前四端原生通过或完整Goal完成。输入、结果及回执继续保留作活跃
+归档身份证据；本轮新增测试输出0B→0B，无删除、部署或游戏启动。
+
+### 原A并行静态反馈
+
+第三增量仍未接受：depth直接强转可跳出解析；坏marker且层可解码时可能残留
+“no exception”；未证截断仍默认false；截断原因解码失败未明示。已在
+`msg_1e22aa800463`逐项反馈；`msg_adf0c1ba0551`明确两个runner是csc选入口后
+直跑exe，并要求完整实现真实仅安装模式。A在pwsh-694读到
+`delivery_a126704571d9` 两条消息，仍只授权四文件静态修补、禁止自测。
+真实InvalidOperationException Message未知，g13正常client仍47/1。
+
 ## 2026-10-14：K2本人结算核验与A第二增量静态复核
 
 本轮基线HEAD=origin/main=`80132886a3e2f4399aa244804f5a5523cd5f6213`，

@@ -233,6 +233,19 @@ public static partial class CannonbalrogSmokeTests
         Check(host.Latest(8) != null && host.Latest(8).Sequence == 1,
             "capture replacement coroutine runs");
         host.Clear();
+
+        // A clear must mint a fresh generation token, never reuse null: a continuation
+        // bound while the token was null would otherwise survive the next clear and
+        // keep sampling the replacement captures.
+        f = new Fixture(); host = CaptureHost(f, 9);
+        host.Clear();
+        IEnumerator stale = host.OldContinuation();
+        stale.MoveNext();
+        host.Queue(); host.Clear();
+        bool staleContinued = stale.MoveNext();
+        Check(!staleContinued && f.systems[0].reads == 0 && host.Captures == 0,
+            "capture generation token never null across clears");
+        host.Clear();
     }
     static void ChangeCaptureSession(EtgMultiplayerPlugin host, int condition)
     {
