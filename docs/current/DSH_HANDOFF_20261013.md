@@ -1,5 +1,83 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：再次换会话，先接管原A的捕获候选
+
+本段为最新接续入口。用户要求换会话继续完整Goal，旧主本次只完成28文件检查点、
+四份当前文档及交接记录，不再派发或推进测试。代码SHA及文件身份见下一节；
+不要执行旧附件中的40/4、231/4、K2恢复或严格回执BLOCKED计划。
+先读父目录/仓库AGENTS、README及四份当前文档，fetch并读取实时Gitea、
+origin/main和工作树；所有交接SHA都是定位锚点，不是reset目标。
+
+原Run为 `run_d6efcfa69096`。旧主为
+`term_88874a93-4d52-46ca-b759-350c95d394ce`；新会话必须使用自己的真实身份，
+按安装版orca-cli/orchestration指南接管，不冒用旧主、新建Run绕过路由或
+使用takeover-legacy。Orca固定入口为
+`C:\Users\17559\AppData\Local\Programs\orca\resources\bin\orca.exe`。
+
+原A：Task `task_8b905dc42f9d`，Dispatch `ctx_26247a4990b9`，
+终端 `term_0f70a2b2-104e-44d9-bc86-24cf9d631fa7`，
+incarnation `89da4f72-db59-4e67-b67b-6195d1e92bbf`，generation4。
+本次复核为dispatched/in_progress，PTY与agent为live，资源user_owned/retained；
+未有accepted worker_done。A已完整读取msg_d649c7ecac79并明确停止编辑/运行。
+正常接管后，先告知28文件已经归档，再明确恢复“只补捕获、候选先审、禁止自测”
+的窄任务；不能让A自行跑正常套件。稳定地址为dispatch:ctx_26247a4990b9；
+旧主曾用真实--from且不带--run发送，运行时正常重定向至run_4566fdc3b35d。
+这只是历史路由事实，不授权新会话复用旧主身份；若接管失败，报告实际错误。
+
+原K2：Task `task_0dc440580d38`，Dispatch `ctx_6f82641bf874`，
+终端 `term_0691afc8-4acd-46ac-b289-855cef8fe3f8`，
+incarnation `317c092e-414d-4bad-a623-21fd1197917f`，generation2。
+本次复核为dispatched/in_progress、agent stale_status/unverifiable、PTYlive，
+资源user_owned/retained；未有accepted worker_done。#8评论760/763已接受三Host
+完成，不重跑、不补录、不动旧目录；Task结算与功能接受分开，不能代结算或释放。
+本次原Run收件箱为空；这不等于工作完成或子Run收件箱为空。
+
+A捕获候选尚缺：从outer保留异常链、显式truncated、两个runner在缺摘要throw前
+解析CAPTURE_*进入result.capture，以及只调用真实InstallProjectileHooks的安装诊断。
+只可编辑非冻结的CallerTests/NativeTests及两个runner，不改产品或夹具行为。
+Main必须保留string[] args与原返回值，异常非零；不用ToString/StackTrace，
+真实targetType/method/tailName无法证实时记unknown及原因，不猜守卫。
+候选先审，再由主审独立诊断；未重现应如实记录，不能改坏输入重演旧崩溃。
+
+目标是 `src/EtgMultiplayerProjectileReflectionCallers.cs:327`
+ProjectileReflectionTailTranspiler的Range/Gun路径，不是:172已修好的passive路径。
+取得真实证据后再处理真实Range/Gun夹具与嵌套接触账目，禁止删钩子或改断言凑绿。
+g13仍为47/1，仅a-body-driven-nested-contact-keeps-its-own-account失败；
+后续固定client47/0、native225/0、retirement当前源码原3历史反例，逐轮先闭环再下一轮。
+实现仍交原DSH；连续12次明确余额耗尽例外目前确证0，不新增/重启/补位DSH。
+用户点名的成果已归档；其余WIP继续保留，后续新增成果也应及时做明确范围检查点。
+
+## 2026-10-14：先归档后验证，28文件代码检查点已同步
+
+用户要求在任何进一步A验证之前先提交现有成果。本项已完成，不能再以
+“还在改”为由把指定文件只留在工作区，也不能把此次归档写成验收通过。
+代码检查点为 `46fdee42b45ba5b990cb3cd8e3e2cd0f6dfcd6d6`，
+父提交为 `07c84d7aa1831da0f0e16729ca92b14e3ff8e3f1`；
+#17评论769、#4评论770记录范围及同步结果。
+
+提交恰好包含用户指定的5项新跟踪测试：
+`tests/ProjectileReflectionClientAuthorityTests.cs`、
+`tests/test_projectile_reflection_client_authority.ps1`、
+`tests/test_projectile_reflection_client_authority_memory.ps1`、
+`tests/test_projectile_reflection_client_wire.ps1`、
+`tests/ProjectileReflectionClientArbitrationWireTests.cs`，以及当时23项已修改
+`src/*.cs`。通过 `tools/sync_gitea.ps1` 的28个字面路径提交，未整树暂存；
+共8809行增加、419行删除，1个待推送提交经安全检查。
+提交后独立核实HEAD、origin/main和远端main均为上述代码SHA。
+
+28项提交前Git blob与提交树逐项一致，现盘字节/SHA256也全部未变；
+完整文件清单及SHA256见本日独立记录。冻结ClientAuthority仍为169841B /
+`9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`。
+原A已实际读取msg_d649c7ecac79并停止编辑和全部运行，此次没有恢复其运行许可。
+其他未指定WIP未暂存，包含捕获包装所在CallerTests及未跟踪的房间诊断源码；
+这是指定范围的工作检查点，不是完整工作区备份或独立构建通过。
+
+本轮没有编译、内存检查、诊断、正常测试、新测试输出或清理。
+A的真实异常仍未捕获，入口解析/截断标记/仅安装模式仍未完成，后续仍须
+先完成捕获，再按client47/0、native225/0、当前源码原3条退休反例逐项验收。
+K2三Host已有认可不重开；不代worker_done、不释放终端、不宣称完整Goal完成。
+四份当前文档另作精审提交，保持28文件代码检查点的范围不变。
+
 ## 2026-10-14：用户接受等效回执，K2三Host收尾完成
 
 最新用户调整本轮硬门，接受第三Mine既有“清理前/清理后”两张真实回执作为

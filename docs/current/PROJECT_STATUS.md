@@ -1,5 +1,34 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：28文件工作检查点已提交，未做新验证
+
+按用户最新优先级，先把指定5项未跟踪测试与23项已修改src源码原样入库。
+代码检查点：`46fdee42b45ba5b990cb3cd8e3e2cd0f6dfcd6d6`；
+父提交：`07c84d7aa1831da0f0e16729ca92b14e3ff8e3f1`。
+这解决了指定成果仅在工作区磁盘上的风险，不表示实现已经完成或验收通过。
+#17评论769、#4评论770为本次归档记录。
+
+5项新跟踪文件为 `tests/ProjectileReflectionClientAuthorityTests.cs`、
+`tests/test_projectile_reflection_client_authority.ps1`、
+`tests/test_projectile_reflection_client_authority_memory.ps1`、
+`tests/test_projectile_reflection_client_wire.ps1`、
+`tests/ProjectileReflectionClientArbitrationWireTests.cs`。
+加上23项src，实际28文件、8809行增加/419行删除；提交前后28项
+字节/SHA256未变，提交树Git blob与提交前记录全部一致。
+冻结客户端169841B /
+`9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`。
+
+通过 `tools/sync_gitea.ps1` 精确路径提交并推送，1个待推送提交经安全检查；
+独立核对代码提交后HEAD=origin/main=远端main，暂存区为空。
+其余WIP未暂存，包括CallerTests、native runner及房间诊断新源码；
+不声称工作区干净、完整备份或干净克隆构建通过。四份当前文档另行精审提交。
+
+原A已实际读取msg_d649c7ecac79并停止全部编辑/运行。本轮没有编译、
+内存检查、诊断或正常测试，没有测试产物、新清理、部署或游戏启动。
+真实异常仍未捕获，#17评论766所列入口解析、异常链截断和仅安装模式缺项
+仍开放，client47/0、native225/0、当前源码原3退休反例验收均未被归档替代。
+K2三Host已完成结论保持，完整Goal与原生验收未完成，无worker_done或终端释放。
+
 ## 2026-10-14：K2三Host收尾完成，用户认可等效回执
 
 最新用户接受第三Mine既有清理前/清理后回执，作为该轮生成前证据的等效凭据。

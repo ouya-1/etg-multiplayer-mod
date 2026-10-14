@@ -1,5 +1,75 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：用户要求先归档，28文件检查点核验
+
+用户要求在任何进一步A验证前，先提交指定5项未跟踪测试与23项已修改src。
+本轮仅做归档及入库安全/范围核验，不运行测试，也不因候选未完成而延后提交。
+原A已实际读取msg_d649c7ecac79并确认全部编辑/运行停止；不是仅凭消息入队判断。
+
+实际代码提交 `46fdee42b45ba5b990cb3cd8e3e2cd0f6dfcd6d6`，
+父提交 `07c84d7aa1831da0f0e16729ca92b14e3ff8e3f1`，提交时间为
+2026-10-14 12:54:22 +0800。提交信息：
+`wip: 保存五项客户端测试载体及23项源码检查点 refs #17 refs #4`。
+使用 `tools/sync_gitea.ps1 -Message <该信息> -Paths <下表28个字面路径>`；
+同步工具返回1个待推送提交已检查。#17评论769及#4评论770记录实际结果。
+
+提交实际为28文件、8809行增加/419行删除；git diff-tree清单与下表集合完全相同。
+提交前逐项读取字节、SHA256与Git blob；提交后28项Git blob与提交树逐项一致，
+工作区文件字节和SHA256也全部未变。下表为现盘原始字节的SHA256，不混同Git blob：
+
+| 相对路径 | 字节 | SHA256 |
+| --- | ---: | --- |
+| tests/ProjectileReflectionClientAuthorityTests.cs | 169841 | 9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32 |
+| tests/test_projectile_reflection_client_authority.ps1 | 35760 | 9FC7FA867584628884332EA97DCA3AB353A1FAAD59A6612E78949735469859A1 |
+| tests/test_projectile_reflection_client_authority_memory.ps1 | 12150 | 43994FAEC9A85AD60DEFB697155BBC289F6E655F7DB1CDF132DA77D5A203B72A |
+| tests/test_projectile_reflection_client_wire.ps1 | 13186 | 9F333FC434B46397974F2145144A3EF1CFCB2AEBA2EC63B013F42074A49CDDE4 |
+| tests/ProjectileReflectionClientArbitrationWireTests.cs | 18454 | 70A32588699F25E6E057BB135353552F232ADFA1A4E883771E446BEC19CF5BB1 |
+| src/EtgMultiplayerActiveEffects.cs | 216673 | FFD5766270249928585D71572DF5CF727FF84A6D81FA366920A71716D868C3B5 |
+| src/EtgMultiplayerBlanks.cs | 63685 | 634EAD929B225050A29C863988CFE39D5FDDBA81057068D7853204766B8BB9B3 |
+| src/EtgMultiplayerCannonbalrogSmokeHost.cs | 9303 | B357EDAF06DD639C05D165925143F71FC4BB922B18E3D627433DE484BECEB137 |
+| src/EtgMultiplayerCompanions.cs | 107675 | 6B79D37B0BA06077BD3DA8DB72BCDD48FCE50AEEA159BA30B85F832D78AF6CB4 |
+| src/EtgMultiplayerCompanionsWire.cs | 24067 | C928D4854AAB5093AB062D036E514C13F3B256DE10712E78A051E7B7DA3EFBFB |
+| src/EtgMultiplayerDemonWallDeathHost.cs | 8303 | 00F6FBDBF8B42AC897290EFACB7E2AAE97388CF9FC7F5432AB562C46B7765D0F |
+| src/EtgMultiplayerGoop.cs | 114796 | A22A1DB3B4B1AD9796042FF3DAC3A6D52076EAFC181797B44E9B8AEB4DA6C10B |
+| src/EtgMultiplayerGoopBaseline.cs | 108721 | 5E97F7F36AE55448A62DE79DFCA62F77E1BAACC71830F4A03927413667426058 |
+| src/EtgMultiplayerGoopWire.cs | 48470 | DA9EC7D6BD5E6F4A522DE12187D414861EEB239AA57EBC888464C6E1DC60A7FA |
+| src/EtgMultiplayerMineFlayerTrailHost.cs | 8159 | DDDFC563D0F8B56B76D2324DAC5C1BD4961D8842D51F9EF99CED9A6F8F04B5CF |
+| src/EtgMultiplayerMod.cs | 448488 | E2B54D89466621D26B7E319D9533B2AD5A875343B3E08058D35AD1EF1D1BECC2 |
+| src/EtgMultiplayerPickupState.cs | 14956 | 9C4A8BC84BA73AAFD22A0AC2FA93D1E6263F73866F3603C11D396A68F932711A |
+| src/EtgMultiplayerProjectileReflectionCallers.cs | 70996 | 4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7 |
+| src/EtgMultiplayerProjectileReflectionHandoff.cs | 31599 | 778B19201B98BDE0DE9B2B25FDC7C1B5F86001D9EA1479B45E75FE81EE2FCF38 |
+| src/EtgMultiplayerProjectileReflectionNative.cs | 127634 | 1606E1EBABEE166DCBE0B9ECD6C4E3602E7D245D45D9BB82C39ACCB6FB0BFFEC |
+| src/EtgMultiplayerProjectileReflectionReplicas.cs | 11884 | C16483A79077DA1CE7A4AD33FC5AF4E1C5B65E3DE43E1DEF8D55435A811F6293 |
+| src/EtgMultiplayerProjectileReflectionTransport.cs | 25117 | C70963992F87CE22B9BEE7AA73497486DBBE10E8178B10F80A75C7864BBA55C1 |
+| src/EtgMultiplayerProjectiles.cs | 81385 | 25E55254C1193CFC459EC22A7E62F5DB93398EDE05FFEB592C65AF396BB274EA |
+| src/EtgMultiplayerProtocol.cs | 87415 | C3C742C425D414FEA4EAA8FDC2D5D4554D148A542AA25E744F0968699AA13AA6 |
+| src/EtgMultiplayerRoomPresentation.cs | 28665 | E59E9F7D213A3DF8A584C441DF74EC10377549088B4BCEAAB56C515F879CAD8C |
+| src/EtgMultiplayerRooms.cs | 49180 | 98725AD78E8C81833AB1A3FF50892AD8042538E2C45CB0004349F165263AA766 |
+| src/EtgMultiplayerWorkScheduler.cs | 57580 | 1ABC739CC8627FDB7ED6A1C41CF3094EF01BF4C34D113153F0621D00300DC2D4 |
+| src/EtgMultiplayerWorld.cs | 87714 | 011A77AC65888A60DDDDE264B53D31EC687504B8DF17530F5A8C03EF6EEF4F87 |
+
+独立执行git rev-parse HEAD、git rev-parse origin/main及
+git ls-remote --heads origin refs/heads/main，三者均为代码SHA
+`46fdee42b45ba5b990cb3cd8e3e2cd0f6dfcd6d6`；暂存区为空。
+提交后五项测试已跟踪，23项指定src没有未提交差异；其他WIP原样保留。
+
+明确未纳入本次28文件：`tests/ProjectileReflectionCallerTests.cs`、
+`tests/ProjectileReflectionNativeTests.cs`、`tests/test_projectile_reflection_native.ps1`，
+以及未跟踪 `src/EtgMultiplayerRoomVisibilityDiagnostics.cs` 等其余现有WIP。
+新client runner的包装入口属于CallerTests中的未提交改动，房间源码也有未纳入的
+诊断依赖，所以本提交只是用户点名范围的现状归档，不声称干净克隆可独立构建。
+未擅自扩展提交清单，没有回滚或覆盖其他修改。
+
+验收边界保持：本轮未运行编译、内存检查、诊断或正常套件，无新测试结果。
+#17评论766的捕获缺项和未经授权自测记录仍有效；历史pwsh-682只保存了
+外层组合工具退出0，内层脚本退出码未单独留证，不能根据原A再次自述补推。
+实际InvalidOperationException尚未捕获，不能猜测触发的守卫。
+47/0、225/0、当前源码原3条退休反例仍待后续按序验收，冻结客户端字节未改。
+
+本轮无生成测试目录、无新增清理或旧目录操作；没有部署、游戏/原生方法执行、
+新增DSH、代worker_done或释放终端。K2三Host认可不重开，完整Goal未完成。
+四份当前文档在代码检查点之后单独精审同步，不追加到28文件代码提交中。
+
 ## 2026-10-14：按用户调整硬门确认K2三Host收尾完成
 
 对应#8评论760。最新用户明确接受Mine第三轮清理前/清理后两张真实回执，
