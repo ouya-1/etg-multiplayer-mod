@@ -1,5 +1,41 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：第二 Mine 完成247变异后因报告读取顺序失败
+
+按#8评论714的77输入实际执行：
+
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_mine_flayer_trails.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-mf-ad5ae084e1ed420d92312e3088c297a1"
+```
+
+直接runner1，156.3314598秒；baseline721/0、compiler0/fixture0、API仅编译0。
+11项源集成及247条变异已完成，各exit1/checks721/failures>0，无UNEXPECTED。
+实际1585先Invoke-K2Fence清理，1600的`(Get-FileHash -LiteralPath $nativeSnapshot).Hash`
+随后报告`Could not find file`，目标是本轮NativeCustomTrailRenderer.cs。
+result173743B / `FDE5BA29197ACC1A21DDF38DA2EDE0EE0EF2CB4B2996265165277A6888E4FE59`为FAIL；
+其中failures=0仅表示baseline。#8评论715保存完整错误、247摘要与39现存文件身份。
+adapter实际生成g5cebba56c856、8352B /
+`FF88AF25C8C152F0629F9195BADBE7052266674CE11279419FF83DF57B82843D`，
+248条消费者只有编译读取，漏了最终报告仍需读取文件的用途。
+这是提前删除未来输入，不是未生成；不能用两个先前PASS阶段回执覆盖最终FAIL。
+
+真实runId=67204544e1234869843b5d7e60bd2b73，497唯一子PID/start/imageSHA/EXITED/EOF完整，
+250退出0、247退出1，无error/timeout。2026-10-14T01:07:07.9800775Z的
+baseline-csc12136、01:07:08.2203418Z的baseline25048、01:07:08.6992347Z的API31052均0，
+末replay-compare-a17132/start01:09:38.0687567Z退出1。
+77登记输入未变，55工具链中的八API初末/当前bytes-SHA核同。
+38条前驱genId/路径/旧SHA及结构化bytes绑定核同，1014项物理删除身份核同且现不存在；
+但adapter未来用途遗漏，物理凭据一致不等于完整用途核验通过。
+
+预回执5333379B / `7BB05904EDFD0D2CECEFB9D4E3664FD881DE0ED4E448D38EC7EEF053F4BE4475`，
+后回执8052102B / `D924427E667C1F94F40786E308D2E354273E850120287B39B3507370C633F932`。
+预回执前1050文件50596088B，加预回执后已删1014文件48678574B，余37文件7250893B；
+加后回执和失败结果后39文件15476738B，字节守恒。无非主审CIM消费者/重解析/子目录。
+主审只读审计并保留当前故障证据，不补录、续删、恢复重跑本根或重试其它旧根。
+原K2仅Mine解除固定，修真实报告消费与清理顺序，保留nativeTrailAdapter字段、
+247变异和所有安全门；新候选审查后再登记新根完整验证，不自跑。
+无已安装游戏/Unity/Wwise方法体执行或部署，原A及所有候选和完整Goal继续。
+
 ## 2026-10-14：Cannon 第六轮同输入新根完整通过
 
 按#8评论708登记77项实际输入执行，F8D2源与第五轮相同，未放宽身份或清理门：
