@@ -1,5 +1,51 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：g16编译失败已留证，后续由主审修复
+
+#17评论848，诊断未进入夹具：compiler=1、runner=1、fixture未启动、checks=null。
+Caller观察器的object参数转换及Harmony旧重载待主审修复，原A不得接着编辑。
+没有ENTRY_TRACE/CAPTURE，不推断真实嵌套拒绝点。75输入核同，原runner即时删除
+Temp25976B到0B；local5文件75559B保留当前缺陷和输入身份证据。
+本轮按失败WIP同步两测试与四文档，正常仍g15 47/1；下一轮必须全新输出目录。
+
+## 2026-10-14：主审已获用户直接接手A的授权
+
+当前实现者改为主审。#17评论846/847登记用户授权、原A写权限撤销和g16前置身份。
+不得再按下文旧提示把修补派给原A，亦不新建或重启DSH；允许主审自行改实现并验证，
+不必等待12次明确余额耗尽。完整Goal、冻结客户端及验收门不变。
+
+`msg_c373c218642b`经原Dispatch正常投递，只允许原A停手和只读交接。
+终端提醒回合实际报 `502: {"message":"Upstream service temporarily unavailable","type":"upstream_error"}`；
+尚无读信或handoff回执，未伪报worker_done。上一完成回合已声明停手，
+候选SHA复核不变后主审开始编辑，之后A不得再动这些路径。
+
+g16仅使用既有Caller夹具和client runner的TraceEntry入口，主审修复错误挂点、
+私有字段访问、依赖顺序、对象/租约关联和结果保全；产品未改。
+待实际诊断后继续正常47/0、225/0及原3条退休反例，不运行游戏或Unity/Wwise原生。
+K2页签已由用户授权关闭，本人settled及三Host接受不变，不重开。
+
+## 2026-10-14：原A观察首版未接受；原K2终端已按授权关闭
+
+当前基线 `bbb42c9975dc04dc5a585d21f8a086ed199c7975`。原A仍为
+`task_8b905dc42f9d` / `ctx_26247a4990b9`，没有本人accepted worker_done。
+首份观察报告当时没有实际diff，主审核同基线后以 `msg_4b896109322f` 要求真实落盘；
+后续两文件首版确实出现，但只给方法名/返回、缺调用关联，且依赖与保全顺序未齐。
+#17评论844记录未接受身份，不把其自报“任何throw前”替代实际控制流。
+
+`msg_9e5656776d05`正常投给原Dispatch并路由原子Run；实际pwsh-728读取
+`delivery_37712332d4da`后开始Caller静态编辑。仅两既有测试文件授权继续，
+禁止产品/冻结输入/围栏修改、编译、自测、提交或worker_done。先交完整候选和真实SHA，
+再由主审审查并独立诊断。g15仍47/1，不因诊断接线重定义验收。
+
+用户随后明确授权 `terminal close --terminal term_0691afc8-4acd-46ac-b289-855cef8fe3f8 --tab`。
+实际close回执 `cb70ad3e-1fae-4950-b253-5d4a31be294b`：ok=true、closeMode=tab、
+ptyKilled=false；show核 `connected=false`、`writable=false`、`orphaned=true`、
+`exitCause.kind=operator_close`，当前列表不再包含该终端。未用worker-release，
+不宣称ptyKilled=false证明本命令执行过PTY kill。K2既有本人settled和接受结论不变，
+不重开、不复用、不重新派发；下文旧retained状态仅历史。
+
+本轮无测试、诊断生成或删除，0B到0B；必要旧证据不动。主审只调度、审查、文档和同步。
+
 ## 2026-10-14：原A双门静态候选经g15验证仍47/1
 
 原A `task_8b905dc42f9d` / `ctx_26247a4990b9` 在#17评论836及

@@ -1,5 +1,119 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g16主审诊断编译失败及即时清理
+
+#17评论848。实际执行前段登记的固定PS7命令，runner=1、compiler=1、fixture未启动，
+checks=null、status=FAIL_ENTRY_TRACE_DIAGNOSTIC。新增观察器的
+`tests/ProjectileReflectionCallerTests.cs:810` / `tests/ProjectileReflectionCallerTests.cs:811`
+将 `deferred.projectile` 的object传给Projectile参数，报CS1502/CS1503；
+`tests/ProjectileReflectionCallerTests.cs:870` 五参数Harmony.Patch报CS0619：
+`Use newer Patch() instead`。日志中文编译消息存在编码损失，原始713B保持不改，
+不以重新编码文本替换真实日志。无ENTRY_TRACE/CAPTURE、没有执行47项。
+这两处由主审修复，产品/冻结客户端不动；不将编译失败误写为产品47/1或0/0。
+
+输出 `local/issue17-entry-main-20261014-g16-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 55854 | FA0C3EE6E3567C0864548CE6F88BEA5DF7C8BE1B239C970500AFE778B2A61592 |
+| compile.log | 713 | C2B1DE3E00A0E81D16083B8A16E705B2168674722CE36DB7E727A9B2DC036F3E |
+| identity.json | 16959 | 81CDF1C69F7335BBCC706F6C04DC047E82A384A1E5255914C1CE516338A4312E |
+| run-start.json | 827 | DC484991D5E27F094402933B6F3604F8CFF7D0F6EEFD43CB08BDD776997B3AF8 |
+| run-completed.json | 1206 | BBCE76082F065D8C4A36833D51BA49C6B3135E974AF491979504BEAFC4CD4CE5 |
+
+75项输入独立重算SHA与字节，0变化；源围栏及结果回读成立。
+真实Start/Complete同runId `c7d25330-e436-44c2-9718-5ac705e9d647`，
+07:53:12.1559832Z至07:53:14.9052683Z，Outcome=FAIL。compiler PID14608，
+start07:53:14.1974667Z，exit1、有界EOF及日志回读；复核compiler和runner PID22240已不存在。
+
+清理仅原runner排他GUID Temp围栏：
+`C:\Users\17559\AppData\Local\Temp\etg-reflection-5cff43b9b99d4d24a2be7ebb0a5e4e49`，
+提取cs25263B与compile.log713B，共25976B到0B，独立Test-Path=false，未生成exe。
+local保留5文件75559B用于当前编译缺陷和下一轮输入对比，无额外local删除或Prepare/Apply。
+两测试及四当前文档按失败WIP同步，未接受候选、未运行后门、未部署或原生执行。
+
+## 2026-10-14：用户授权主审接手A及g16诊断前静态修正
+
+基线 `bbb42c9975dc04dc5a585d21f8a086ed199c7975`，#17评论846/847。
+用户明确允许主审自行完成A任务并调整Goal；原DSH独占实现及12次余额耗尽门已被覆盖，
+完整玩家可见同步Goal不缩小。`msg_c373c218642b`撤销原A写权限，
+只要求停手/只读交接；提醒回合出现上游502，尚无实际已读或handoff回执。
+原A上一完成回合已停手，主审核最后两文件身份未变后接手，未代为结算。
+
+主审仅编辑 `tests/ProjectileReflectionCallerTests.cs` 与
+`tests/test_projectile_reflection_client_authority.ps1`：
+
+- 挂点改为真实Plugin.ClientCase、CollisionLifecycle.Contact及六个产品门和真实replay；
+  字段读取放在测试partial的嵌套观察器中，不调用产品帮助方法，不改任何业务状态。
+- 外层先注册AssemblyResolve，再经NoInlining边界进入Harmony依赖代码；
+  仍直接调用冻结原47项入口一次，参数、顺序、断言、摘要、返回码未改。
+- 仅目标嵌套用例输出有界记录，按引用分配观察器编号，记录实际门返回、out参数、
+  lease/pending/replay字段及接触/replay栈。独立owner只解除自身挂钩。
+- runner先保全raw再处理timeout/摘要/身份；真实END证明截断和栈关闭，
+  未证明值保持null/unknown及原因，TRACE成功状态与正常业务分离。
+
+静态ParseFile零语法错误，限定两路径diff检查通过；未据此声称已运行。
+g16运行前身份：
+
+| 路径 | 字节 | SHA256 |
+| --- | ---: | --- |
+| tests/ProjectileReflectionCallerTests.cs | 54514 | 2ECB1ADB46C94B497AE6D84225078AC075D8F5993E291C644180CA8D4385A971 |
+| tests/test_projectile_reflection_client_authority.ps1 | 53252 | F6900F78D2A7533DDE11BD59E6645F1154854D1AA2798B3862D406735509776D |
+| tests/ProjectileReflectionClientAuthorityTests.cs（冻结未改） | 169841 | 9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32 |
+| src/EtgMultiplayerProjectileReflectionNative.cs（未改） | 128616 | 47DEC394782CCDBB4745C19B99FBEA4B2D405289D0B356067B765552813C2DF2 |
+| src/EtgMultiplayerProjectileReflectionCallers.cs（未改） | 70996 | 4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7 |
+
+计划输出 `local/issue17-entry-main-20261014-g16-main-791120cf` 已核不存在，不预建。
+使用固定PS7 `-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`
+配合原src、该全新Out及 `-TraceEntry`；真实Start/Complete和排他Temp清理围栏不放宽。
+此段是运行前登记，尚无新结果/删除；最新正常仍g15 47/1，不推进后两套。
+
+## 2026-10-14：TraceEntry首版静态未接受，K2授权关闭核验
+
+refs #17 refs #4 refs #8。基线 `bbb42c9975dc04dc5a585d21f8a086ed199c7975`；
+重新fetch后HEAD=origin/main，index为空。#17评论843为两文件观察授权，评论844为本轮结果。
+原A首次只交设计文字，主审实际核两文件仍同基线、diff为空，未执行；经
+`msg_4b896109322f`纠正后首版真实落盘。以下仅是被审首版身份，不冒充后续修订身份：
+
+| 载体 | 字节 | SHA256 |
+| --- | ---: | --- |
+| tests/ProjectileReflectionCallerTests.cs | 42110 | 7046D4F956FFB848EA3662921FC0DDB13A2A28A7998C1CDD85C4E2BFB2AA9D70 |
+| tests/test_projectile_reflection_client_authority.ps1 | 51116 | AD9CEB50FC80085A5AB56CFB83045A46392473563902C861BFE723EAB0D4B014 |
+
+静态未接受的具体原因：
+
+- 只挂五个返回门，Postfix仅方法名/result；缺ClientCase、Contact和CallerPrefix的
+  实际调用关联，不能区分47项或嵌套的两颗投影，更不能以计数推拒绝门。
+- TraceCaptureEntry先Observe，AssemblyResolve仍在随后冻结Main内；没有实现声称的依赖顺序。
+- runner第623行已可能因缺摘要throw，第628行以后才解析entryDiagnostic；
+  truncated硬编码false，无关闭或截断证据。主审没有运行该候选。
+
+`msg_9e5656776d05`要求同两文件一次补齐真实参数/out/返回、对象和租约引用关系、
+未知原因、依赖bootstrap及验证失败前保全原始观测。pwsh-728真实读取
+`delivery_37712332d4da`，随后Caller有实际编辑；投递本身不作已读证明。
+仍禁止原A编译/自测/扩范围，冻结客户端169841B/
+9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32不变。
+
+另为Range/Gun后续形状审查，只用Mono.Cecil读取现盘游戏元数据，没有执行游戏方法体：
+`G:\SteamLibrary\steamapps\common\Enter the Gungeon\EtG_Data\Managed\Assembly-CSharp.dll`
+7888896B/C6C0ECA9747651BBE3EEACEAB5E9F391C89E2A7DFB22A0D20F7034A42A9845C3；
+`G:\SteamLibrary\steamapps\common\Enter the Gungeon\BepInEx\core\Mono.Cecil.dll`
+339456B/7AE470288FFF4A402899C254D0A76CEFEF55877F5C54F96E83C797CC5BB6E2F6。
+Range计数仍local0，末尾直接ldloc.0/ret；ReflectBullet、池Remove、
+CustomPostProcessProjectile锚点为0x00af/0x00d6/0x00e8。Gun的ReflectBullet与
+LastReflectedSlashId setter为0x0131/0x0139。一次元数据命令因PowerShell解析错误未执行，
+修正枚举表达式后只读成功；没有生成反编译文件、编译、运行原生或修改产品。
+
+用户单独授权关闭K2原页签。实际命令使用固定Orca入口、原handle及--tab，返回：
+ok=true、closeMode=tab、ptyKilled=false，tabId=a86bf014-a171-4ca2-a0a8-a600881ecc50。
+随后show为connected=false/writable=false/orphaned=true/exitCause.kind=operator_close，
+列表无该handle。未用worker-release、不冒充PTY kill证据、不改K2本人settled及三Host接受，
+不重开任务；旧“保留终端”状态由本次授权操作覆盖。
+
+本轮无套件或诊断输出，新增测试产物0B到0B；没有删除、Prepare/Apply或部署。
+g14/g15最小证据继续保留；正常最新仍g15的47/1，历史安装异常Message未知。
+主审没有实现产品或测试；完整Goal与client47/0→native225/0→原3条退休反例均不缩小。
+
 ## 2026-10-14：g15双门候选正常client仍47/1，失败WIP归档
 
 refs #17 refs #4。基线 `324a07dd7337f43b2857b1c623fc604ad61c1e6d`；

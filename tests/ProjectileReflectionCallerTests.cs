@@ -621,6 +621,307 @@ namespace EtgMultiplayer
             });
         }
     }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        // Test-only nesting grants field access without invoking product helpers. Patches
+        // read real calls; only this observer's stacks and reference labels are changed.
+        public static class ReflectionEntryTrace
+        {
+            private const string TargetCase = "a-body-driven-nested-contact-keeps-its-own-account";
+            private const int RecordLimit = 4096;
+            private static readonly List<object> references = new List<object>();
+            private static readonly List<Projectile> contacts = new List<Projectile>();
+            private static readonly List<ClientReflectionPending> replays = new List<ClientReflectionPending>();
+            private static Harmony owner;
+            private static bool active, truncated;
+            private static int sequence;
+
+            private sealed class Scope : IDisposable
+            {
+                public void Dispose()
+                {
+                    try { if (owner != null) owner.UnpatchSelf(); }
+                    catch (Exception error) { Fault("unpatch", error); }
+                    Write("ENTRY_TRACE_END|truncated=" + truncated + "|records=" + sequence
+                        + "|contactsOpen=" + contacts.Count + "|replaysOpen=" + replays.Count);
+                    owner = null;
+                    active = false;
+                    contacts.Clear();
+                    replays.Clear();
+                    references.Clear();
+                }
+            }
+
+            private static void Write(string line)
+            {
+                try { Console.WriteLine(line); }
+                catch { truncated = true; }
+            }
+
+            private static void Fault(string stage, Exception error)
+            {
+                Write("ENTRY_TRACE_FAULT|stage=" + stage + "|type="
+                    + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(error.GetType().FullName))
+                    + "|message=" + Convert.ToBase64String(
+                        System.Text.Encoding.UTF8.GetBytes(error.Message ?? string.Empty)));
+            }
+
+            private static string Ref(object value)
+            {
+                if (ReferenceEquals(value, null)) return "null";
+                for (int i = 0; i < references.Count; i++)
+                    if (ReferenceEquals(references[i], value)) return value.GetType().Name + "#" + (i + 1);
+                references.Add(value);
+                return value.GetType().Name + "#" + references.Count;
+            }
+
+            private static string Entry(NativeReflectionDeferredCall entry)
+            {
+                if (entry == null) return "null";
+                return Ref(entry) + "|entryMethod="
+                    + (entry.method == null ? "null" : entry.method.DeclaringType.FullName + "." + entry.method.Name)
+                    + "|entryInstance=" + Ref(entry.instance) + "|entryProjectile=" + Ref(entry.projectile)
+                    + "|entryScope=" + Ref(entry.scope) + "|entryBound=" + entry.bound
+                    + "|entryWhole=" + entry.wholeEntry + "|entryWaiting=" + entry.waiting;
+            }
+
+            private static string Snapshot(EtgMultiplayerPlugin plugin, Projectile projectile)
+            {
+                if (plugin == null || projectile == null)
+                    return "state=unknown|stateReason=missing-plugin-or-projectile";
+                uint id;
+                bool mapped = plugin.remoteProjectileIds.TryGetValue(projectile, out id);
+                NetworkProjectile state = null;
+                bool world = mapped && plugin.remoteProjectiles.TryGetValue(id, out state) && state != null;
+                ClientReflectionPending pending = null;
+                foreach (ClientReflectionPending item in plugin.clientReflectionPending)
+                    if (ReferenceEquals(item.projectile, projectile)) { pending = item; break; }
+                bool quarantined = false;
+                foreach (NativeReflectionQuarantine item in plugin.nativeReflectionQuarantines)
+                    if (item.projectile != null && ReferenceEquals(item.projectile.Target, projectile))
+                        quarantined = true;
+                ProjectileReflectionLeaseLookup lookup = world ? state.reflectionLease : null;
+                string lease = lookup == null ? "lease=unknown|leaseReason=no-world-lease" :
+                    "leaseStatus=" + lookup.Status + "|leaseId=" + lookup.Lease.ProjectileId
+                    + "|leaseVersion=" + lookup.Lease.Version + "|leaseSession=" + lookup.Lease.WireSession
+                    + "|leaseFloor=" + lookup.Lease.Floor + "|leaseAuthority=" + lookup.Lease.AuthorityIncarnation
+                    + "|holderSlot=" + lookup.Holder.Slot + "|holderIncarnation=" + lookup.Holder.Incarnation;
+                return "mapped=" + mapped + "|projectionId=" + id + "|worldPresent=" + world
+                    + "|worldObject=" + Ref(world ? state.projectile : null)
+                    + "|leaseObject=" + Ref(world ? state.reflectionLeaseProjectile : null)
+                    + "|retired=" + (world ? state.reflectionLeaseRetired.ToString() : "unknown")
+                    + "|removed=" + plugin.removedProjectileIds.Contains(id) + "|quarantined=" + quarantined
+                    + "|" + lease + "|pending=" + Ref(pending)
+                    + (pending == null ? "" : "|pendingId=" + pending.id + "|pendingGranted=" + pending.granted
+                        + "|pendingConsumed=" + pending.consumed + "|pendingDeferred=" + Ref(pending.deferred))
+                    + "|caller=" + Ref(plugin.nativeReflectionCaller)
+                    + "|replayActive=" + clientReflectionReplayInProgress
+                    + "|replaying=" + Entry(plugin.clientReflectionReplaying);
+            }
+
+            private static void Record(string gate, string result, EtgMultiplayerPlugin plugin,
+                Projectile projectile, string detail)
+            {
+                if (!active) return;
+                try
+                {
+                    if (sequence >= RecordLimit) { truncated = true; return; }
+                    string source = "argument";
+                    if (projectile == null)
+                    {
+                        projectile = contacts.Count == 0 ? null : contacts[contacts.Count - 1];
+                        source = projectile == null ? "unknown-no-contact" : "contact-context";
+                    }
+                    Write("ENTRY_TRACE|case=" + TargetCase + "|seq=" + (++sequence)
+                        + "|depth=" + contacts.Count + "|replayDepth=" + replays.Count + "|gate=" + gate
+                        + "|result=" + result + "|plugin=" + Ref(plugin) + "|projectile=" + Ref(projectile)
+                        + "|projectileSource=" + source + "|" + Snapshot(plugin, projectile)
+                        + (string.IsNullOrEmpty(detail) ? "" : "|" + detail));
+                }
+                catch (Exception error) { Fault(gate, error); }
+            }
+
+            private static void CasePrefix(string name)
+            {
+                active = name == TargetCase;
+                Record("CaseStart", "observed", Instance, null, null);
+            }
+
+            private static void CasePostfix()
+            {
+                Record("CaseEnd", "observed", Instance, null, null);
+                active = false;
+            }
+
+            private static void ContactPrefix(Projectile projectile)
+            {
+                if (!active) return;
+                contacts.Add(projectile);
+                Record("ContactEnter", "observed", Instance, projectile, null);
+            }
+
+            private static void ContactFinalizer(Exception __exception)
+            {
+                if (!active) return;
+                Record("ContactExit", __exception == null ? "returned" : __exception.GetType().FullName,
+                    Instance, null, null);
+                if (contacts.Count != 0) contacts.RemoveAt(contacts.Count - 1);
+            }
+
+            private static void ReplayPrefix(EtgMultiplayerPlugin __instance, object __0)
+            {
+                if (!active) return;
+                ClientReflectionPending pending = __0 as ClientReflectionPending;
+                replays.Add(pending);
+                Record("ReplayEnter", "observed", __instance, pending == null ? null : pending.projectile,
+                    "argumentPending=" + Ref(pending));
+            }
+
+            private static void ReplayFinalizer(EtgMultiplayerPlugin __instance, Exception __exception)
+            {
+                if (!active) return;
+                ClientReflectionPending pending = replays.Count == 0 ? null : replays[replays.Count - 1];
+                Record("ReplayExit", __exception == null ? "returned" : __exception.GetType().FullName,
+                    __instance, pending == null ? null : pending.projectile, "argumentPending=" + Ref(pending));
+                if (replays.Count != 0) replays.RemoveAt(replays.Count - 1);
+            }
+
+            private static void CallerPost(object[] __args, bool __result)
+            {
+                if (!active) return;
+                try
+                {
+                    MethodBase method = __args[4] as MethodBase;
+                    Record("CallerPrefix", __result.ToString(), Instance, null,
+                        "runOriginal=" + __args[0] + "|returnedScope=" + Ref(__args[1])
+                        + "|parentInstance=" + Ref(__args[2]) + "|parentMethod="
+                        + (method == null ? "unknown" : method.DeclaringType.FullName + "." + method.Name));
+                }
+                catch (Exception error) { Fault("CallerPrefix", error); }
+            }
+
+            private static void DeferPost(EtgMultiplayerPlugin __instance, object __0, object __1, bool __result)
+            {
+                if (!active) return;
+                try
+                {
+                    NativeReflectionDeferredCall deferred = __1 as NativeReflectionDeferredCall;
+                    Record("TryDeferProjectionEntry", __result.ToString(), __instance,
+                        deferred == null ? null : deferred.projectile,
+                        "argumentScope=" + Ref(__0) + "|deferred=" + Entry(deferred));
+                }
+                catch (Exception error) { Fault("TryDeferProjectionEntry", error); }
+            }
+
+            private static void ClassifyPost(EtgMultiplayerPlugin __instance, Projectile __0,
+                uint __1, ClientReflectionProjection __result)
+            {
+                Record("Classify", __result.ToString(), __instance, __0, "outId=" + __1);
+            }
+
+            private static void FieldsPost(object[] __args, bool __result)
+            {
+                if (!active) return;
+                try
+                {
+                    Record("ReadFields", __result.ToString(), Instance, null,
+                        "entry=" + Ref(__args[0]) + "|owner=" + Ref(__args[1])
+                        + "|retarget=" + __args[2] + "|minimumSpeed=" + __args[3]);
+                }
+                catch (Exception error) { Fault("ReadFields", error); }
+            }
+
+            private static void GuardPost(object __0, bool __result)
+            {
+                if (!active) return;
+                try
+                {
+                    FieldInfo field = __0 == null ? null : __0.GetType().GetField("condition",
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    object condition = field == null ? null : field.GetValue(__0);
+                    Record("GuardAllows", __result.ToString(), Instance, null, "entry=" + Ref(__0)
+                        + "|condition=" + (condition == null ? "unknown-field-unavailable" :
+                            Convert.ToInt64(condition).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                }
+                catch (Exception error) { Fault("GuardAllows", error); }
+            }
+
+            private static void ForwardPost(EtgMultiplayerPlugin __instance, Projectile __0,
+                GameActor __1, bool __result)
+            {
+                if (!active) return;
+                try { Record("Forward", __result.ToString(), __instance, __0, "owner=" + Ref(__1)); }
+                catch (Exception error) { Fault("Forward", error); }
+            }
+
+            private static HarmonyMethod Hook(string name)
+            {
+                return name == null ? null : new HarmonyMethod(
+                    AccessTools.DeclaredMethod(typeof(ReflectionEntryTrace), name));
+            }
+
+            private static void Patch(Type type, string method, string prefix, string postfix, string finalizer)
+            {
+                try
+                {
+                    MethodInfo target = AccessTools.DeclaredMethod(type, method);
+                    if (target == null) throw new MissingMethodException(type.FullName, method);
+                    owner.Patch(target, Hook(prefix), Hook(postfix), null, Hook(finalizer));
+                    Write("ENTRY_TRACE_PATCH|gate=" + method + "|status=patched");
+                }
+                catch (Exception error) { Fault("patch-" + method, error); }
+            }
+
+            public static IDisposable Observe()
+            {
+                owner = new Harmony("etgm.trace.entry.readonly");
+                active = truncated = false;
+                sequence = 0;
+                contacts.Clear();
+                replays.Clear();
+                references.Clear();
+                Type plugin = typeof(EtgMultiplayerPlugin);
+                Patch(plugin, "ClientCase", "CasePrefix", "CasePostfix", null);
+                Patch(typeof(CollisionLifecycle), "Contact", "ContactPrefix", null, "ContactFinalizer");
+                Patch(plugin, "ProjectileReflectionCallerPrefix", null, "CallerPost", null);
+                Patch(plugin, "TryDeferProjectionEntry", null, "DeferPost", null);
+                Patch(plugin, "ClassifyClientReflectionProjection", null, "ClassifyPost", null);
+                Patch(plugin, "ReadReflectionEntryFields", null, "FieldsPost", null);
+                Patch(plugin, "ReflectionEntryGuardAllows", null, "GuardPost", null);
+                Patch(plugin, "ForwardClientReflectionRequest", null, "ForwardPost", null);
+                Patch(plugin, "ExecuteGrantedClientReflection", "ReplayPrefix", null, "ReplayFinalizer");
+                return new Scope();
+            }
+        }
+    }
+
+    // The observation entry runs the frozen client entry itself, so the forty-seven checks,
+    // their order, their inputs, their assertions, the summary line and the return code are
+    // the ones that already exist. The observer is bound before the entry starts and
+    // unbound when it returns; the default entry above installs no observer at all.
+    public static class ReflectionClientAuthorityTraceCaptureEntry
+    {
+        public static int Main(string[] args)
+        {
+            ResolveEventHandler resolver = delegate(object sender, ResolveEventArgs e) {
+                if (args == null || args.Length < 1) return null;
+                string path = System.IO.Path.Combine(args[0], new AssemblyName(e.Name).Name + ".dll");
+                return System.IO.File.Exists(path) ? Assembly.LoadFrom(path) : null;
+            };
+            AppDomain.CurrentDomain.AssemblyResolve += resolver;
+            try { return ReflectionEntryCapture.Run(args, RunObserved); }
+            finally { AppDomain.CurrentDomain.AssemblyResolve -= resolver; }
+        }
+
+        // Keep Harmony-dependent JIT work behind the resolver registration.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int RunObserved(string[] args)
+        {
+            using (EtgMultiplayerPlugin.ReflectionEntryTrace.Observe())
+                return ReflectionClientAuthorityTestEntry.Main(args);
+        }
+    }
 }
 
 // The native suite's entry lives in the global namespace, so its capture entry does too.

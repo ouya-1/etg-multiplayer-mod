@@ -2,14 +2,20 @@ param(
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
     [switch]$ExpectFailure,
-    [switch]$InstallOnly
+    [switch]$InstallOnly,
+    [switch]$TraceEntry
 )
 # The install-only diagnostic is its own verdict. Combining it with the expected-failure
 # mode would let one mode's expectation cover the other's result, so the conflict is
-# refused before anything is generated.
+# refused before anything is generated. The trace is a read-only observation of a normal
+# run and is refused alongside both, so no mode can borrow another's expectation.
 if ($InstallOnly -and $ExpectFailure) {
     throw 'install-only cannot be combined with expected failure.'
 }
+if ($TraceEntry -and ($InstallOnly -or $ExpectFailure)) {
+    throw 'trace-entry observes a normal run and cannot be combined with install-only or expected failure.'
+}
+$ObserveEntry = [bool]$TraceEntry
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -141,9 +147,16 @@ $result = [ordered]@{
     # The diagnostic declares its own identity before anything can fail, so a compile
     # failure, a timeout or an input hash failure still describes a diagnostic with no
     # business checks instead of leaving a business checks=0 placeholder behind.
-    mode=$(if ($InstallOnly) { 'INSTALL_ONLY' } else { 'BUSINESS' })
-    diagnostic=$(if ($InstallOnly) { 'INSTALL_ONLY' } else { $null })
-    checks=$(if ($InstallOnly) { $null } else { 0 })
+    mode=$(if ($InstallOnly) { 'INSTALL_ONLY' } elseif ($ObserveEntry) { 'TRACE_ENTRY' } else { 'BUSINESS' })
+    diagnostic=$(if ($InstallOnly) { 'INSTALL_ONLY' } elseif ($ObserveEntry) { 'TRACE_ENTRY' } else { $null })
+    checks=$(if ($InstallOnly -or $ObserveEntry) { $null } else { 0 })
+    # Attached at initialisation, so a run that dies before the summary is parsed still
+    # carries a diagnostic record instead of none. truncated starts unknown and is only
+    # ever set from a real close or truncation record.
+    entryDiagnostic=[ordered]@{
+        requested=[bool]$ObserveEntry;mode=$(if ($ObserveEntry) { 'TRACE_ENTRY' } else { 'OFF' })
+        raw=@();covered=@();patched=@();faults=@();truncated=$null;complete=$false
+    }
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     # The install-only diagnostic has not proven any installation yet, so the initial
     # value is unknown with its reason rather than a bare true that would claim execution
@@ -377,8 +390,13 @@ try {
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
     $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $work 'projectile-reflection-client-authority.exe'
+    # The observation entry runs the same frozen suite and the same inputs; the default
+    # entry, which installs no observer, stays the default.
+    $mainType = if ($ObserveEntry) {
+        'EtgMultiplayer.ReflectionClientAuthorityTraceCaptureEntry'
+    } else { 'EtgMultiplayer.ReflectionClientAuthorityCaptureEntry' }
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe',
-        '/main:EtgMultiplayer.ReflectionClientAuthorityCaptureEntry', "/out:$exe") +
+        "/main:$mainType", "/out:$exe") +
         @($libraries | ForEach-Object { "/r:$_" }) + $complete +
         @($generatedPath, $fixture, $callerFixture, $agunimFixture, $quarantineFixture, $replicaFixture,
           $leaseFixture, $reviewFixture, $clientFixture)
@@ -400,8 +418,44 @@ try {
     $fixtureRun = Invoke-BoundedProcess $exe $fixtureArguments (Join-Path $work 'test.log') 600000
     $result.fixtureProcess = Get-ProcessProjection $fixtureRun
     $result.testExit = $fixtureRun.exitCode
-    if ($fixtureRun.timedOut) { throw "Fixture exceeded its bound: $work\test.log" }
     $lines = @(Get-Content -LiteralPath (Join-Path $work 'test.log'))
+    # Preserve partial traces before timeout, summary, and input validation.
+    $traceAll = @($lines | Where-Object { $_ -like 'ENTRY_TRACE*' })
+    $result.entryDiagnostic.raw = $traceAll
+    if ($ObserveEntry) {
+        $traceRecords = @($traceAll | Where-Object { $_ -clike 'ENTRY_TRACE|*' })
+        $result.entryDiagnostic.covered = @($traceRecords | ForEach-Object {
+            if ($_ -cmatch '\|gate=([^|]+)\|') { $Matches[1] }
+        } | Sort-Object -Unique)
+        $result.entryDiagnostic.patched = @($traceAll | ForEach-Object {
+            if ($_ -cmatch '^ENTRY_TRACE_PATCH\|gate=([^|]+)\|status=patched$') { $Matches[1] }
+        })
+        $result.entryDiagnostic.faults = @($traceAll | Where-Object { $_ -clike 'ENTRY_TRACE_FAULT|*' })
+        foreach ($gate in @('ClientCase', 'Contact', 'ProjectileReflectionCallerPrefix',
+            'TryDeferProjectionEntry', 'ClassifyClientReflectionProjection', 'ReadReflectionEntryFields',
+            'ReflectionEntryGuardAllows', 'ForwardClientReflectionRequest', 'ExecuteGrantedClientReflection')) {
+            if (@($result.entryDiagnostic.patched | Where-Object { $_ -ceq $gate }).Count -ne 1) {
+                $result.entryDiagnostic.faults += "Missing or duplicate patch record: $gate"
+            }
+        }
+        $ends = @($traceAll | Where-Object { $_ -clike 'ENTRY_TRACE_END|*' })
+        if ($ends.Count -eq 1 -and $ends[0] -cmatch
+            '^ENTRY_TRACE_END\|truncated=(True|False)\|records=(\d+)\|contactsOpen=(\d+)\|replaysOpen=(\d+)$') {
+            $result.entryDiagnostic.truncated = $Matches[1] -ceq 'True'
+            $recordCount = 0
+            if (-not [int]::TryParse($Matches[2], [ref]$recordCount) -or
+                $recordCount -ne $traceRecords.Count -or $Matches[3] -cne '0' -or $Matches[4] -cne '0') {
+                $result.entryDiagnostic.faults += 'Trace close record disagrees with records or open scopes.'
+            }
+        } else { $result.entryDiagnostic.faults += 'Missing or malformed trace close record.' }
+        foreach ($gate in @('CaseStart', 'CaseEnd', 'ContactEnter', 'ContactExit')) {
+            if ($gate -cnotin $result.entryDiagnostic.covered) {
+                $result.entryDiagnostic.faults += "Target case observation missing: $gate"
+            }
+        }
+        $result.entryDiagnostic.complete = $result.entryDiagnostic.truncated -ceq $false -and
+            $result.entryDiagnostic.faults.Count -eq 0
+    }
     $result.failures = @($lines | Where-Object { $_ -like 'FAIL *' })
     $summary = @($lines | Select-String '^REFLECTION_CLIENT_AUTHORITY_CHECKS=(\d+) FAIL=(\d+)$')
     # The capture entry reports a real failure field by field, because
@@ -547,6 +601,7 @@ try {
     # The common verification runs in both modes. The input fence and the generated
     # members hash are not a business verdict, so the install-only diagnostic passes
     # through exactly the same checks and any failure is still non-zero.
+    if ($fixtureRun.timedOut) { throw "Fixture exceeded its bound: $work\test.log" }
     foreach ($item in $identity) {
         if ((Get-FileHash -LiteralPath $item.path).Hash -ne $item.sha256) {
             throw "Input changed during test: $($item.path)"
@@ -615,12 +670,16 @@ try {
         if ($result.checks -lt 1 -or $failed -ne $result.failures.Count -or
             ($result.testExit -eq 0) -ne ($failed -eq 0) -or $result.testExit -notin @(0, 1) -or
             ([bool]$ExpectFailure -ne ($failed -gt 0))) { throw "Unexpected client-authority fixture outcome: $work\test.log" }
-        $result.status = if ($failed -eq 0) { 'PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY' }
+        if ($ObserveEntry -and -not $result.entryDiagnostic.complete) {
+            throw 'Entry trace is incomplete; inspect entryDiagnostic.raw and faults.'
+        }
+        $result.status = if ($ObserveEntry) { 'PASS_ENTRY_TRACE_DIAGNOSTIC' }
+            elseif ($failed -eq 0) { 'PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY' }
             else { 'FAIL_ACTUAL_PRODUCT_PATH' }
     }
 }
 catch {
-    $result.status = 'FAIL_EXECUTION_OR_VALIDATION'
+    $result.status = if ($ObserveEntry) { 'FAIL_ENTRY_TRACE_DIAGNOSTIC' } else { 'FAIL_EXECUTION_OR_VALIDATION' }
     $result.error = $_.Exception.Message
     throw
 }
@@ -818,7 +877,8 @@ finally {
         # generation receipt as PASS too. Only the mapping is extended: the source and
         # cleanup fences are untouched, and every failure still closes as FAIL.
         $pruneOutcome = if ($result.status -ceq 'PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY' -or
-            $result.status -ceq 'PASS_INSTALL_ONLY_DIAGNOSTIC') { 'PASS' }
+            $result.status -ceq 'PASS_INSTALL_ONLY_DIAGNOSTIC' -or
+            $result.status -ceq 'PASS_ENTRY_TRACE_DIAGNOSTIC') { 'PASS' }
             elseif ($result.status -ceq 'INCOMPLETE') { 'CANCELLED' } else { 'FAIL' }
         $pruneCompleted = Complete-PruneOutputRun -Run $pruneRun -Outcome $pruneOutcome
         Write-Output ("PRUNE_RECEIPT=" + $pruneCompleted.path + " SHA256=" + $pruneCompleted.sha256)
