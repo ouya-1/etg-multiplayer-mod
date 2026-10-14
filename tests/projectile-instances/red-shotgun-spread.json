@@ -1,0 +1,11 @@
+{
+  "schema":1,
+  "projectile_id":"PRJ-ENEMY-RED-SHOTGUN-SPREAD",
+  "issue_id":36,
+  "source_strings":["BulletShotgunMan/RedBasicAttack1"],
+  "source_members":[{"class":"BulletShotgunManRedBasicAttack1","method":"Top","calls":["Fire"],"numbers":[-2,2,6,5],"for_loops":1}],
+  "native_acceptance":["运行红霰弹人真实默认弹，绑定实际Prefab与组件","一波5发，发射时瞄准，角偏移-12/-6/0/6/12度，速度5","主客机比较同一波与目标；客机不得重新瞄准；核正常命中和消失"],
+  "performance_acceptance":["大量真实5发波次，记录实际在场数、间距、p95/p99与长帧","单独测量，不把5发普通散射当全部特殊弹幕覆盖"],
+  "closure_requires":["native","performance"],
+  "native_status":"not_implemented"
+}

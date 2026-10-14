@@ -1,0 +1,12 @@
+{
+  "schema":1,
+  "projectile_id":"PRJ-ENEMY-CHANCEBULON-MOUTH",
+  "issue_id":35,
+  "source_strings":["Chancebulon/BouncingRing1","bouncingMouth"],
+  "source_members":[{"class":"BouncingRingBullet","method":"Top","calls":["Scale","SmoothStep","UpdateVelocity","Wait","Vanish"],"numbers":[300,30,90,2.5,45,10],"for_loops":2}],
+  "source_creations":[{"type":"BouncingRingBullet","string_argument":"bouncingMouth","count":1}],
+  "native_acceptance":["每次真实模式恰好1发mouth，目标偏移(0,0.4)","独立记录mouth的Prefab、精灵、尺寸和碰撞，不能复制ring装配结论","与20发ring同组核起伏、压缩和终止；保持mouth独立ID"],
+  "performance_acceptance":["与ring共同压力但独立记录mouth缺失、迟到和视觉指标","共享运动实现不等于本实例已验收"],
+  "closure_requires":["native","performance"],
+  "native_status":"not_implemented"
+}

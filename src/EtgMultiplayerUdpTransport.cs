@@ -22,6 +22,7 @@ namespace EtgMultiplayer
             private UdpClient client;
             private TransportState state = TransportState.Closed;
             private int maxDatagramBytes = 65507;   // UDP 理论上限；实际发送仍受 DatagramBudget 约束
+            private readonly byte[] receiveBuffer = new byte[65536];
 
             // 接收时刻的来源。默认是 Unity 的实时钟（产品路径）；离线合同测试注入自己的时钟，
             // 于是同一个 adapter 在有/无引擎两种环境下都是可测的，而不是把时钟硬写死。
@@ -129,9 +130,10 @@ namespace EtgMultiplayer
                     return ReceiveResult.Fatal;
                 }
                 if (client.Available <= 0) return ReceiveResult.Empty;
-                IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
-                byte[] data;
-                try { data = client.Receive(ref from); }
+                EndPoint from = new IPEndPoint(IPAddress.Any, 0);
+                int count;
+                // Game Mono's UdpClient.Receive allocates 64 KiB before copying each datagram.
+                try { count = client.Client.ReceiveFrom(receiveBuffer, ref from); }
                 catch (SocketException e)
                 {
                     // ICMP port-unreachable 之类会让 Windows 上的 Receive 抛错：这是**拒收**，
@@ -146,16 +148,14 @@ namespace EtgMultiplayer
                     return ReceiveResult.Rejected;
                 }
                 catch (ObjectDisposedException) { ReceivesRefusedClosed++; return ReceiveResult.Fatal; }
-                if (data == null)
-                {
-                    // 没有异常、也没有数据报：本轮确实没有可消费的条目，计数留痕但不装作收到包。
-                    ReceivesRefusedClosed++;
-                    return ReceiveResult.Empty;
-                }
+                // Deferred consumers retain packets, so only the socket scratch buffer is reused.
+                byte[] data = new byte[count];
+                Buffer.BlockCopy(receiveBuffer, 0, data, 0, count);
+                IPEndPoint sender = (IPEndPoint)from;
                 PhysicalReceives++;
                 packet = new ReceivedPacket();
-                packet.sender = from;
-                packet.peer = HandleFor(from);
+                packet.sender = sender;
+                packet.peer = HandleFor(sender);
                 packet.synthetic = false;
                 packet.receivedAt = Clock == null ? 0d : Clock();
                 packet.buffer = data;

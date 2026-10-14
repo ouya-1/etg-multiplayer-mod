@@ -1,0 +1,478 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using UnityEngine;
+
+// Only containers and native physics integration are fixtures. The packet decoder
+// and complete host/client sync members are extracted verbatim by the runner.
+namespace UnityEngine
+{
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 one { get { return new Vector2(1, 1); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+        public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
+        public static Vector2 operator /(Vector2 a, float b) { return a * (1f / b); }
+        public static implicit operator Vector2(Vector3 a) { return new Vector2(a.x, a.y); }
+        public static Vector2 ClampMagnitude(Vector2 a, float b) { return a.magnitude > b ? a * (b / a.magnitude) : a; }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static implicit operator Vector3(Vector2 a) { return new Vector3(a.x, a.y, 0); }
+    }
+    public struct Quaternion
+    {
+        public Vector3 angles;
+        public static Quaternion Euler(float x, float y, float z)
+        { return new Quaternion { angles = new Vector3(x, y, z) }; }
+    }
+    public sealed class Transform
+    {
+        public Vector3 position, eulerAngles;
+        public Quaternion rotation
+        {
+            get { return Quaternion.Euler(eulerAngles.x, eulerAngles.y, eulerAngles.z); }
+            set { eulerAngles = value.angles; }
+        }
+    }
+    public sealed class GameObject { public bool activeInHierarchy = true; }
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Clamp(float a, float b, float c) { return Math.Max(b, Math.Min(c, a)); }
+        public static int Clamp(int a, int b, int c) { return Math.Max(b, Math.Min(c, a)); }
+        public static float Repeat(float a, float b) { return a - (float)Math.Floor(a / b) * b; }
+    }
+}
+public static class BraveTime { public static float DeltaTime = 1f / 60; }
+public enum CoreDamageTypes { None = 0, Poison = 1 }
+public sealed class SpeculativeRigidbody
+{
+    public Vector2 Velocity;
+    public bool enabled = true;
+    public int reinitializations;
+    public void Reinitialize() { reinitializations++; }
+}
+public sealed class ProjectileData { public float damage; }
+public sealed class SpriteCollection { public int[] spriteDefinitions = new int[8]; }
+public sealed class Sprite
+{
+    public SpriteCollection Collection = new SpriteCollection();
+    public int spriteId;
+    public Vector3 scale = new Vector3(1, 1, 1);
+    public bool FlipX, FlipY;
+}
+public sealed class Projectile
+{
+    public readonly Transform transform = new Transform();
+    public readonly GameObject gameObject = new GameObject();
+    public readonly ProjectileData baseData = new ProjectileData();
+    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public readonly Sprite sprite = new Sprite();
+    public CoreDamageTypes damageTypes;
+    public bool IsBlackBullet, collidesWithPlayer = true;
+    public void UpdateCollisionMask() { }
+    public void BecomeBlackBullet() { IsBlackBullet = true; }
+    public void ReturnFromBlackBullet() { IsBlackBullet = false; }
+}
+public static class StaticReferenceManager
+{
+    public static readonly List<Projectile> AllProjectiles = new List<Projectile>();
+}
+namespace EtgMultiplayer
+{
+    public sealed class ProjectileReflectionReplicaState { }
+    public sealed class ProjectileReflectionLeaseLookup { }
+    public sealed class ProjectileReflectionMessageDelivery { }
+    public partial class EtgMultiplayerPlugin
+    {
+        private bool hosting, IsClient = true;
+        private const uint Magic = 0x4D475445;
+        private long pendingProjectileTemplateDrops, pendingProjectileOverflowDrops, pendingProjectileTemplateRetries;
+        private long trapBulletIndexMisses;
+        private double currentDatagramQueueDelay;
+        private readonly HashSet<int> missingEnemyIds = new HashSet<int>();
+        private static int checks, failures;
+        private static string selectedCase = "all";
+        private static bool listCases;
+        private byte[] published;
+        private void LogTrapAuthority() { }
+        private void ApplyProjectileReflectionComponents(NetworkProjectile state) { }
+        private bool CanCreateEnemyDummies() { return true; }
+        private void ProfileEntityRecords(int count) { }
+        private float SampleArrivalTime() { return Time.unscaledTime - (float)currentDatagramQueueDelay; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private Projectile ResolveProjectilePrefab(NetworkProjectile state, object owner)
+        { throw new InvalidOperationException("Unexpected native template resolution"); }
+        private bool CreateRemoteProjectile(NetworkProjectile state)
+        { throw new InvalidOperationException("Unexpected native create"); }
+        private void CaptureEnemyProjectile(Projectile projectile) { }
+        private void RemoveHostProjectile(uint id) { hostProjectiles.Remove(id); }
+        private void DestroyRemoteProjectile(uint id, bool removed)
+        { remoteProjectiles.Remove(id); }
+        private void BroadcastWorldPacket(byte[] packet) { published = packet; }
+        private NetworkProjectile Replica(uint id, float x = 0, float y = 0)
+        {
+            NetworkProjectile state = new NetworkProjectile { id = id, projectile = new Projectile() };
+            state.projectile.transform.position = new Vector3(x, y, -1);
+            remoteProjectiles.Add(id, state);
+            remoteProjectileIds.Add(state.projectile, id);
+            return state;
+        }
+        private void Receive(uint id, uint sequence, float x, float y, float vx, float vy, float arrival, float apply)
+        {
+            Time.unscaledTime = apply;
+            currentDatagramQueueDelay = apply - arrival;
+            byte[] packet = new byte[60];
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            packet[4] = 0x30; packet[6] = 1;
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
+            packet[18] = 1; packet[19] = 2;
+            Array.Copy(BitConverter.GetBytes(x), 0, packet, 24, 4);
+            Array.Copy(BitConverter.GetBytes(y), 0, packet, 28, 4);
+            Array.Copy(BitConverter.GetBytes(vx), 0, packet, 32, 4);
+            Array.Copy(BitConverter.GetBytes(vy), 0, packet, 36, 4);
+            Array.Copy(BitConverter.GetBytes(0.5f), 0, packet, 40, 4);
+            Array.Copy(BitConverter.GetBytes(1f), 0, packet, 52, 4);
+            Array.Copy(BitConverter.GetBytes(1f), 0, packet, 56, 4);
+            HandleProjectileSnapshot(packet);
+        }
+        private void Step(float now, float dt, float timeScale = 1)
+        {
+            Time.unscaledTime = now;
+            BraveTime.DeltaTime = dt * timeScale;
+            TickProjectileSync(dt);
+            foreach (NetworkProjectile state in remoteProjectiles.Values)
+            {
+                Projectile p = state.projectile;
+                Vector2 delta = p.specRigidbody.Velocity * BraveTime.DeltaTime;
+                p.transform.position = new Vector3(p.transform.position.x + delta.x,
+                    p.transform.position.y + delta.y, p.transform.position.z);
+            }
+        }
+        private static void Require(bool condition, string text)
+        { if (!condition) throw new InvalidOperationException(text); }
+        private static void Case(string name, Action body)
+        {
+            if (listCases) { Console.WriteLine(name); return; }
+            if (selectedCase != "all" && selectedCase != name) return;
+            checks++;
+            try { Time.unscaledTime = 10; BraveTime.DeltaTime = 1f / 60; body(); Console.WriteLine("PASS " + name); }
+            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
+        }
+        public static int Main(string[] args)
+        {
+            if (args.Length > 1) return 2;
+            if (args.Length == 1) selectedCase = args[0];
+            listCases = selectedCase == "--list";
+            Case("zero-native-velocity-follows-authoritative-positions", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 0, 0, 10 + n * .05f, 10 + n * .05f);
+                p.Step(10.15f, 1f / 60);
+                Require(s.projectile.transform.position.x > .5f && s.projectile.transform.position.x <= 3,
+                    "A moving script bullet stayed pinned because its instantaneous velocity was zero.");
+            });
+            Case("script-correction-velocity-is-not-extrapolated", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                for (int f = 0; f < 24; f++)
+                {
+                    float now = 10 + f / 60f;
+                    if (f % 3 == 0) p.Receive(1, (uint)f + 1, f * .25f, 0,
+                        f % 2 == 0 ? 260 : 0, -44, now, now);
+                    p.Step(now, 1f / 60);
+                    Require(s.projectile.transform.position.x <= s.position.x + .001f
+                        && Math.Abs(s.projectile.transform.position.y) < .001f
+                        && s.projectile.specRigidbody.reinitializations == 0,
+                        "Instantaneous script correction became free flight or a position teleport.");
+                }
+            });
+            Case("ring-spacing-independent-of-native-velocity", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                const int count = 48;
+                for (uint i = 0; i < count; i++) p.Replica(i + 1,
+                    6 * (float)Math.Cos(i * 2 * Math.PI / count), 6 * (float)Math.Sin(i * 2 * Math.PI / count));
+                for (int n = 0; n < 3; n++)
+                    for (uint i = 0; i < count; i++)
+                    {
+                        double angle = i * 2 * Math.PI / count + n * .05;
+                        p.Receive(i + 1, (uint)n + 1, 6 * (float)Math.Cos(angle), 6 * (float)Math.Sin(angle),
+                            i % 2 == 0 ? 260 : 0, i % 3 == 0 ? -44 : 0, 10 + n * .05f, 10 + n * .05f);
+                    }
+                p.Step(10.12f, 1f / 60);
+                foreach (NetworkProjectile s in p.remoteProjectiles.Values)
+                {
+                    Vector2 xy = s.projectile.transform.position;
+                    Require(xy.magnitude > 5.98f && xy.magnitude < 6.01f, "Uniform ring was deformed by per-bullet velocity.");
+                }
+            });
+            Case("stop-go-resumes-without-rewind", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                float previous = 0;
+                for (int f = 0; f < 90; f++)
+                {
+                    float now = 10 + f / 60f;
+                    if (f % 3 == 0)
+                    {
+                        float position = f < 30 ? f / 15f : f < 60 ? 2 : 2 + (f - 60) / 15f;
+                        p.Receive(1, (uint)f + 1, position, 0, f % 2 == 0 ? 260 : 0, 0, now, now);
+                    }
+                    p.Step(now, 1f / 60);
+                    float current = s.projectile.transform.position.x;
+                    Require(current >= previous - .001f && current - previous < .15f,
+                        "Stop/go motion rewound or jumped.");
+                    if (f >= 37 && f < 60) Require(Math.Abs(current - 2) < .001f, "Stopped bullet drifted.");
+                    previous = current;
+                }
+                Require(previous > 3.5f, "The resumed part was not exercised.");
+            });
+            Case("accelerating-trajectory-follows-position-samples", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                for (int f = 0; f < 72; f++)
+                {
+                    float now = 10 + f / 60f;
+                    if (f % 3 == 0)
+                    {
+                        float t = f / 60f;
+                        p.Receive(1, (uint)f + 1, 4 * t * t, 0, f % 2 == 0 ? 260 : 0, 0, now, now);
+                    }
+                    p.Step(now, 1f / 60);
+                    float tDisplay = Math.Max(0, f / 60f - .075f);
+                    Require(Math.Abs(s.projectile.transform.position.x - 4 * tDisplay * tDisplay) < .004f,
+                        "Accelerating bullet diverged from the delayed authoritative curve.");
+                }
+            });
+            Case("turning-trajectory-preserves-the-corner", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                for (int f = 0; f < 72; f++)
+                {
+                    float now = 10 + f / 60f;
+                    if (f % 3 == 0)
+                    {
+                        float t = f / 60f;
+                        p.Receive(1, (uint)f + 1, Math.Min(t, .5f) * 6, Math.Max(0, t - .5f) * 6,
+                            f % 2 == 0 ? 260 : 0, -44, now, now);
+                    }
+                    p.Step(now, 1f / 60);
+                    float display = Math.Max(0, f / 60f - .075f);
+                    Vector3 actual = s.projectile.transform.position;
+                    Require(Math.Abs(actual.x - Math.Min(display, .5f) * 6) < .002f
+                        && Math.Abs(actual.y - Math.Max(0, display - .5f) * 6) < .002f,
+                        "A turning bullet cut across or overshot its sampled corner.");
+                }
+            });
+            Case("black-bullet-transition-keeps-motion-and-damage", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 260, -44,
+                    10 + n * .05f, 10 + n * .05f);
+                s.flags |= 1;
+                p.Step(10.15f, 1f / 60);
+                Require(s.projectile.IsBlackBullet && s.projectile.collidesWithPlayer
+                    && s.projectile.baseData.damage == .5f
+                    && Math.Abs(s.projectile.transform.position.x - 1.5f) < .002f,
+                    "Black-bullet presentation changed trajectory or combat state.");
+                s.flags &= 0xFE;
+                p.Step(10.17f, 1f / 60);
+                Require(!s.projectile.IsBlackBullet, "The black-bullet state did not clear.");
+            });
+            Case("coalesced-arrivals-do-not-create-future-time", delegate {
+                ProjectileMotionHistory history = new ProjectileMotionHistory();
+                history.Add(0, 0, 0, 10, 1);
+                history.Add(1, 0, 0, 10, 2);
+                history.Add(2, 0, 0, 9.9f, 3);
+                float x, y, z;
+                Require(history.Count == 1 && history.TrySample(10, out x, out y, out z) && x == 2,
+                    "Coalesced packets invented an elapsed duration or a future timestamp.");
+                history.Add(3, 0, 0, 10.05f, 4);
+                Require(history.TrySample(10.025f, out x, out y, out z) && Math.Abs(x - 2.5f) < .002f,
+                    "The stream did not recover after coalesced arrivals.");
+            });
+            Case("late-recovery-does-not-rewind-monotonic-motion", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                p.Receive(1, 1, 0, 0, 260, 0, 10, 10);
+                p.Receive(1, 2, 1, 0, 0, 0, 10.05f, 10.05f);
+                float previous = 0;
+                for (int f = 6; f < 40; f++)
+                {
+                    float now = 10 + f / 60f;
+                    if (f == 24)
+                    {
+                        p.Receive(1, 3, 2, 0, 260, 0, 10.1f, now);
+                        p.Receive(1, 4, 3, 0, 0, 0, 10.15f, now);
+                    }
+                    p.Step(now, 1f / 60);
+                    float current = s.projectile.transform.position.x;
+                    Require(current >= previous - .001f && current <= 3.001f
+                        && s.projectile.specRigidbody.reinitializations == 0,
+                        "Late recovery rewound, extrapolated, or wrote a transform teleport.");
+                    previous = current;
+                }
+                Require(Math.Abs(previous - 3) < .001f, "Late recovery never reached the last authoritative point.");
+            });
+            Case("queued-packets-use-arrival-not-drain-time", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 0, 0, 10 + n * .05f, 10.3f);
+                p.Step(10.3f, 1f / 60);
+                Require(s.projectile.transform.position.x > 2.9f, "Queue drain invented a future playback clock.");
+                Require(Math.Abs(s.lastPacket - 10.15f) < .001f, "Queue delay extended sample freshness.");
+            });
+            Case("stale-and-duplicate-packets-do-not-rewind", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                p.Receive(1, 8, 3, 0, 0, 0, 10, 10);
+                p.Receive(1, 7, -8, 0, 100, 0, 10.1f, 10.1f);
+                p.Receive(1, 8, -9, 0, 100, 0, 10.2f, 10.2f);
+                Require(s.position.x == 3 && s.sequence == 8 && s.lastPacket == 10, "Stale sample changed authority.");
+            });
+            Case("physics-time-scale-preserves-trajectory", delegate {
+                foreach (float scale in new[] { .25f, 1f, 2f })
+                {
+                    EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                    NetworkProjectile s = p.Replica(1);
+                    for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 0, 0, 10 + n * .05f, 10 + n * .05f);
+                    p.Step(10.15f, 1f / 60, scale);
+                    Require(s.projectile.transform.position.x > .5f && s.projectile.transform.position.x <= 3,
+                        "Unscaled render delta was used for native physics displacement.");
+                }
+            });
+            Case("paused-physics-does-not-accumulate-velocity", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                p.Receive(1, 1, 0, 0, 260, -44, 10, 10);
+                p.Step(10.05f, 1f / 60, 0);
+                Require(s.projectile.specRigidbody.Velocity.sqrMagnitude == 0, "Pause retained an obsolete correction velocity.");
+            });
+            Case("missing-samples-stop-without-overshoot", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                for (int n = 0; n < 3; n++) p.Receive(1, (uint)n + 1, n, 0, 20, 0, 10 + n * .05f, 10 + n * .05f);
+                for (int n = 0; n < 24; n++) p.Step(10.1f + n / 60f, 1f / 60);
+                Require(Math.Abs(s.projectile.transform.position.x - 2) < .001f, "A stalled stream invented more travel.");
+                Require(s.projectile.collidesWithPlayer && s.projectile.baseData.damage == .5f,
+                    "Motion smoothing changed damage or collision.");
+            });
+            Case("wire-layout-remains-compatible", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile s = p.Replica(1);
+                p.Receive(1, 1, 7.25f, -2.5f, 260, -44, 10, 10);
+                s.owner = 42; s.template = 36; s.spriteId = 3;
+                p.BroadcastProjectileChunk(new List<NetworkProjectile> { s }, 0, 1);
+                Require(p.published.Length == 60 && p.published[4] == 0x30
+                    && BitConverter.ToSingle(p.published, 24) == 7.25f
+                    && BitConverter.ToSingle(p.published, 32) == 260f
+                    && BitConverter.ToUInt16(p.published, 16) == 42,
+                    "Motion rendering changed the established wire layout.");
+            });
+            Case("snapshot-writer-preserves-every-byte-and-buffer", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                List<NetworkProjectile> states = new List<NetworkProjectile>();
+                float[] values = { -0f, -12345.125f, float.MaxValue, float.MinValue, float.Epsilon, .000125f };
+                for (int i = 0; i < 25; i++)
+                    states.Add(new NetworkProjectile {
+                        id = 0xFDFCFB00u + (uint)i, owner = 65535 - i, template = (ushort)(65535 - i),
+                        kind = (byte)(i % 3), flags = (byte)(i & 15), module = (byte)(250 - i), variant = (byte)i,
+                        position = new Vector3(values[i % values.Length], values[(i + 1) % values.Length], 99),
+                        velocity = new Vector2(values[(i + 2) % values.Length], values[(i + 3) % values.Length]),
+                        damage = values[(i + 4) % values.Length], damageTypes = (CoreDamageTypes)(-1 - i),
+                        spriteId = (ushort)(65535 - i), angle = -720.25f + i * 37.125f,
+                        scale = new Vector2(-.5f + i, 1.25f + i)
+                    });
+                p.projectileSequence = uint.MaxValue - 1;
+                byte[] held = null, heldExpected = null;
+                foreach (int count in new[] { 1, 2, 24 })
+                {
+                    uint sequence = unchecked(p.projectileSequence + 1);
+                    byte[] expected;
+                    using (MemoryStream stream = new MemoryStream())
+                    using (BinaryWriter writer = new BinaryWriter(stream))
+                    {
+                        writer.Write(Magic); writer.Write((byte)0x30); writer.Write((byte)0);
+                        writer.Write((byte)count); writer.Write((byte)0); writer.Write(sequence);
+                        for (int i = 1; i <= count; i++)
+                        {
+                            NetworkProjectile s = states[i];
+                            writer.Write(s.id); writer.Write((ushort)s.owner); writer.Write(s.kind); writer.Write(s.flags);
+                            writer.Write(s.template); writer.Write(s.module); writer.Write(s.variant);
+                            writer.Write(s.position.x); writer.Write(s.position.y); writer.Write(s.velocity.x); writer.Write(s.velocity.y);
+                            writer.Write(s.damage); writer.Write((int)s.damageTypes); writer.Write(s.spriteId);
+                            writer.Write((ushort)(Mathf.Repeat(s.angle, 360f) * 65535f / 360f));
+                            writer.Write(s.scale.x); writer.Write(s.scale.y);
+                        }
+                        expected = stream.ToArray();
+                    }
+                    p.BroadcastProjectileChunk(states, 1, count);
+                    Require(p.published.Length == expected.Length, "Snapshot length changed.");
+                    for (int i = 0; i < expected.Length; i++)
+                        Require(p.published[i] == expected[i], "Snapshot byte changed at " + i);
+                    if (held != null)
+                    {
+                        Require(!ReferenceEquals(held, p.published), "Snapshot buffer was reused after publication.");
+                        for (int i = 0; i < held.Length; i++)
+                            Require(held[i] == heldExpected[i], "An earlier published snapshot was overwritten.");
+                    }
+                    held = p.published;
+                    heldExpected = expected;
+                }
+            });
+            Case("snapshot-writer-allocates-only-the-published-packet", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                List<NetworkProjectile> states = new List<NetworkProjectile>();
+                for (uint i = 1; i <= 24; i++) states.Add(new NetworkProjectile {
+                    id = i, owner = 42, position = new Vector3(i, -2.5f, 0),
+                    velocity = new Vector2(260, -44), damage = .5f, scale = Vector2.one
+                });
+                for (int i = 0; i < 40; i++) p.BroadcastProjectileChunk(states, 0, 24);
+                var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
+                Require(method != null, "CLR allocation counter is unavailable; allocation acceptance was not measured.");
+                Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
+                const int packets = 4000;
+                long before = allocated();
+                for (int i = 0; i < packets; i++) p.BroadcastProjectileChunk(states, 0, 24);
+                long bytes = allocated() - before;
+                long budget = (p.published.Length + 64L) * packets;
+                Console.WriteLine("PERF snapshotPackets=" + packets + " recordsPerPacket=24 allocatedBytes=" + bytes
+                    + " packetOnlyBudgetBytes=" + budget + " downstreamTransport=false");
+                Require(bytes <= budget, "Snapshot scalar encoding allocated temporary arrays: " + bytes);
+            });
+            Case("dense-sync-keeps-hot-loop-allocation-bounded", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                for (uint i = 1; i <= 1024; i++)
+                {
+                    p.Replica(i);
+                    p.Receive(i, 1, 0, 0, 0, 0, 10, 10);
+                }
+                for (int i = 0; i < 40; i++) p.Step(10.1f, 1f / 60);
+                var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
+                Func<long> allocated = method == null ? null : (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
+                long before = allocated == null ? 0 : allocated();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; i < 240; i++) p.Step(10.1f, 1f / 60);
+                double ms = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+                long bytes = allocated == null ? -1 : allocated() - before;
+                Console.WriteLine("PERF replicas=1024 frames=240 milliseconds=" + ms + " allocatedBytes=" + bytes
+                    + " nativePhysics=false nativeRendering=false");
+                if (allocated != null) Require(bytes < 1024, "The steady-state sync loop allocated per-frame collections: " + bytes);
+            });
+            if (listCases) return 0;
+            if (checks == 0) { Console.WriteLine("Unknown case: " + selectedCase); return 2; }
+            Console.WriteLine("PROJECTILE_MOTION checks=" + checks + " failures=" + failures + " unity=0 case=" + selectedCase);
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}

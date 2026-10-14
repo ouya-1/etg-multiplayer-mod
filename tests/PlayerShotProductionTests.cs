@@ -257,6 +257,7 @@ namespace EtgMultiplayer
                 && remotePlayers.TryGetValue(slot, out current) && ReferenceEquals(current, player);
         }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private float SampleArrivalTime() { return Time.unscaledTime; }
         private static bool ProjectileMatches(Projectile a, Projectile b, bool unused) { return a.name == b.name; }
         private static tk2dSprite CreateRocketSprite(tk2dBaseSprite source, string name)
         { return new tk2dSprite { name = name, Collection = source.Collection }; }
@@ -793,6 +794,7 @@ namespace EtgMultiplayer
             });
             RunOwnerTransitionTests();
             RunWorldChannelTests();
+            RunPlayerShotMotionTests();
             Console.WriteLine("PLAYER-SHOT-PRODUCTION checks=" + checks + " failures=" + failures
                 + " native=fixture harmony=1 unity=0 protocol=" + ProtocolRevision);
             return failures == 0 ? 0 : 1;

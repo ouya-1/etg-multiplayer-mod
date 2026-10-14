@@ -55,6 +55,10 @@ namespace EtgMultiplayer
         // Reused by the per-tick sync pass instead of allocating every cycle.
         private readonly List<uint> scratchRemovedProjectiles = new List<uint>();
         private readonly List<NetworkProjectile> scratchLiveProjectiles = new List<NetworkProjectile>();
+        private readonly List<uint> scratchPendingProjectileIds = new List<uint>();
+        private readonly List<uint> scratchExpiredProjectileIds = new List<uint>();
+        private readonly List<NetworkProjectile> scratchRemoteProjectileStates = new List<NetworkProjectile>();
+        private bool remoteProjectileTickActive;
         private uint nextProjectileId;
         private uint projectileSequence;
         private float projectileSendTimer;
@@ -103,6 +107,7 @@ namespace EtgMultiplayer
             // latency are measured per replica, not inferred from a queue.
             public float receivedAt;
             public float createdAt;
+            public ProjectileMotionHistory motion;
         }
 
         private void InstallProjectileHooks(Harmony harmony)
@@ -514,7 +519,8 @@ namespace EtgMultiplayer
             if (Instance == null) return;
             Instance.RetireProjectileReflectionLease(__instance);
             Instance.RetireHostProjectileReflection(__instance);
-            Instance.ForgetLocalPlayerShot(__instance);
+            // The pool may already have moved this object to its next spawn.
+            Instance.ForgetLocalPlayerShot(__instance, false);
             Instance.ForgetReusedPlayerMeshes(__instance);
             uint id;
             if (Instance.hostProjectileIds.TryGetValue(__instance, out id)) Instance.RemoveHostProjectile(id);
@@ -705,13 +711,21 @@ namespace EtgMultiplayer
                 for (int start = 0; start < live.Count; start += 24)
                     BroadcastProjectileChunk(live, start, Math.Min(24, live.Count - start));
             }
-            else if (IsClient)
+            else if (IsClient) TickRemoteProjectiles();
+        }
+
+        private void TickRemoteProjectiles()
+        {
+            if (!CanCreateEnemyDummies() || remoteProjectileTickActive) return;
+            remoteProjectileTickActive = true;
+            try
             {
-                if (!CanCreateEnemyDummies()) return;
-                List<uint> queued = new List<uint>(pendingProjectiles.Keys);
+                List<uint> queued = scratchPendingProjectileIds;
+                foreach (uint id in pendingProjectiles.Keys) queued.Add(id);
                 for (int i = 0; i < queued.Count && i < 24; i++)
                 {
-                    NetworkProjectile state = pendingProjectiles[queued[i]];
+                    NetworkProjectile state;
+                    if (!pendingProjectiles.TryGetValue(queued[i], out state)) continue;
                     if (Time.unscaledTime - state.lastPacket > 0.75f) { pendingProjectiles.Remove(state.id); continue; }
                     // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
                     // the life of a spawn whose template never arrived.  The
@@ -745,59 +759,66 @@ namespace EtgMultiplayer
                     // state pending with its original receivedAt.
                     if (CreateRemoteProjectile(state)) pendingProjectiles.Remove(state.id);
                 }
-                List<uint> expired = new List<uint>();
-                foreach (KeyValuePair<uint, NetworkProjectile> entry in remoteProjectiles)
+                List<uint> expired = scratchExpiredProjectileIds;
+                foreach (NetworkProjectile state in remoteProjectiles.Values) scratchRemoteProjectileStates.Add(state);
+                float nativeDelta = BraveTime.DeltaTime;
+                foreach (NetworkProjectile state in scratchRemoteProjectileStates)
                 {
-                    NetworkProjectile state = entry.Value;
+                    NetworkProjectile current;
+                    if (!remoteProjectiles.TryGetValue(state.id, out current) || !ReferenceEquals(current, state)) continue;
                     if (state.projectile == null || Time.unscaledTime - state.lastPacket > 0.75f)
-                    { expired.Add(entry.Key); continue; }
-                    Projectile projectile = state.projectile;
-                    float elapsed = Mathf.Clamp(Time.unscaledTime - state.lastPacket, 0f, 0.75f);
-                    Vector2 predicted = (Vector2)state.position + state.velocity * elapsed;
-                    Vector2 error = predicted - (Vector2)projectile.transform.position;
-                    if (error.sqrMagnitude > 16f)
-                    {
-                        projectile.transform.position = new Vector3(predicted.x, predicted.y, state.position.z);
-                        projectile.specRigidbody.Reinitialize();
-                        error = Vector2.zero;
-                    }
-                    // Packet gaps must not turn position correction into a new bullet speed.
-                    Vector2 correction = Vector2.ClampMagnitude(error * 12f, state.velocity.magnitude * 0.1f);
-                    projectile.specRigidbody.Velocity = state.velocity + correction;
+                    { expired.Add(state.id); continue; }
                     ApplyProjectileVisual(state);
+                    Projectile projectile = state.projectile;
+                    if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
+                        || !ReferenceEquals(current, state)) continue;
+                    float x, y, z;
+                    Vector2 target = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay, out x, out y, out z)
+                        ? new Vector2(x, y) : (Vector2)state.position;
+                    // Use the native step for swept collision, including slow motion
+                    // and pause. Do not teleport/reinitialize to repair prediction drift.
+                    projectile.specRigidbody.Velocity = IsFinite(nativeDelta) && nativeDelta > 0f
+                        ? (target - (Vector2)projectile.transform.position) / nativeDelta : Vector2.zero;
                 }
                 foreach (uint id in expired) DestroyRemoteProjectile(id, false);
+            }
+            finally
+            {
+                scratchPendingProjectileIds.Clear();
+                scratchExpiredProjectileIds.Clear();
+                scratchRemoteProjectileStates.Clear();
+                remoteProjectileTickActive = false;
             }
         }
 
         private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count)
         {
             byte[] packet = new byte[12 + count * ProjectileRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileSnapshot;
             packet[6] = (byte)count;
-            Array.Copy(BitConverter.GetBytes(++projectileSequence), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
             for (int i = 0; i < count; i++)
             {
                 NetworkProjectile state = states[start + i];
                 int offset = 12 + i * ProjectileRecordSize;
-                Array.Copy(BitConverter.GetBytes(state.id), 0, packet, offset, 4);
-                Array.Copy(BitConverter.GetBytes((ushort)state.owner), 0, packet, offset + 4, 2);
+                ProjectileWire.WriteUInt32(packet, offset, state.id);
+                ProjectileWire.WriteUInt16(packet, offset + 4, (ushort)state.owner);
                 packet[offset + 6] = state.kind;
                 packet[offset + 7] = state.flags;
-                Array.Copy(BitConverter.GetBytes(state.template), 0, packet, offset + 8, 2);
+                ProjectileWire.WriteUInt16(packet, offset + 8, state.template);
                 packet[offset + 10] = state.module;
                 packet[offset + 11] = state.variant;
-                Array.Copy(BitConverter.GetBytes(state.position.x), 0, packet, offset + 12, 4);
-                Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, offset + 16, 4);
-                Array.Copy(BitConverter.GetBytes(state.velocity.x), 0, packet, offset + 20, 4);
-                Array.Copy(BitConverter.GetBytes(state.velocity.y), 0, packet, offset + 24, 4);
-                Array.Copy(BitConverter.GetBytes(state.damage), 0, packet, offset + 28, 4);
-                Array.Copy(BitConverter.GetBytes((int)state.damageTypes), 0, packet, offset + 32, 4);
-                Array.Copy(BitConverter.GetBytes(state.spriteId), 0, packet, offset + 36, 2);
-                Array.Copy(BitConverter.GetBytes((ushort)(Mathf.Repeat(state.angle, 360f) * 65535f / 360f)), 0, packet, offset + 38, 2);
-                Array.Copy(BitConverter.GetBytes(state.scale.x), 0, packet, offset + 40, 4);
-                Array.Copy(BitConverter.GetBytes(state.scale.y), 0, packet, offset + 44, 4);
+                ProjectileWire.WriteSingle(packet, offset + 12, state.position.x);
+                ProjectileWire.WriteSingle(packet, offset + 16, state.position.y);
+                ProjectileWire.WriteSingle(packet, offset + 20, state.velocity.x);
+                ProjectileWire.WriteSingle(packet, offset + 24, state.velocity.y);
+                ProjectileWire.WriteSingle(packet, offset + 28, state.damage);
+                ProjectileWire.WriteUInt32(packet, offset + 32, unchecked((uint)(int)state.damageTypes));
+                ProjectileWire.WriteUInt16(packet, offset + 36, state.spriteId);
+                ProjectileWire.WriteUInt16(packet, offset + 38, (ushort)(Mathf.Repeat(state.angle, 360f) * 65535f / 360f));
+                ProjectileWire.WriteSingle(packet, offset + 40, state.scale.x);
+                ProjectileWire.WriteSingle(packet, offset + 44, state.scale.y);
             }
             BroadcastWorldPacket(packet);
         }
@@ -864,6 +885,7 @@ namespace EtgMultiplayer
                 state.scale = scale;
                 state.sequence = sequence;
                 state.lastPacket = SampleArrivalTime();
+                state.motion.Add(position.x, position.y, position.z, state.lastPacket, sequence);
                 if (state.projectile == null)
                 {
                     pendingProjectiles[id] = state;
@@ -1069,7 +1091,10 @@ namespace EtgMultiplayer
                 deadOwnerBulletSpawns++;
             }
             workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            GameObject go = SpawnManager.SpawnProjectile(prefab.gameObject, state.position,
+            float spawnX, spawnY, spawnZ;
+            Vector3 spawnPosition = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay,
+                out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
+            GameObject go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
                 Quaternion.Euler(0f, 0f, state.angle), true);
             Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
             if (projectile == null)
@@ -1136,9 +1161,9 @@ namespace EtgMultiplayer
                 projectile.specRigidbody.CollideWithTileMap = false;
                 projectile.specRigidbody.AddCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(
                     CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox));
-                projectile.specRigidbody.Velocity = state.velocity;
                 projectile.specRigidbody.Reinitialize();
                 ApplyProjectileVisual(state);
+                projectile.specRigidbody.Velocity = Vector2.zero;
                 return true;
             }
             catch (Exception e)
@@ -1171,8 +1196,8 @@ namespace EtgMultiplayer
             projectile.sprite.scale = new Vector3(state.scale.x, state.scale.y, 1f);
             projectile.sprite.FlipX = (state.flags & 4) != 0;
             projectile.sprite.FlipY = (state.flags & 8) != 0;
-            if ((state.flags & 1) != 0) projectile.BecomeBlackBullet();
-            else if (projectile.IsBlackBullet) projectile.ReturnFromBlackBullet();
+            if ((state.flags & 1) != 0 && !projectile.IsBlackBullet) projectile.BecomeBlackBullet();
+            else if ((state.flags & 1) == 0 && projectile.IsBlackBullet) projectile.ReturnFromBlackBullet();
         }
 
         private void HandleProjectileRemove(byte[] packet)

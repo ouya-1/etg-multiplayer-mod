@@ -1,7 +1,37 @@
 {
   "schema": 4,
   "status": "in-progress",
-  "protocol": 131,
+  "protocol": 132,
+  "protocolScope": "当前开发源码协议132；本轮没有升级协议。既有V47/protocol131发行与冻结证据保持原身份。",
+  "currentProjectileFocus": {
+    "updated": "2026-10-15",
+    "issue": 23,
+    "relatedIssues": [25, 14],
+    "goal": "让弹幕流畅一致、重压力不卡顿；每种特殊弹幕独立建Issue和专项测试，通过后关闭。",
+    "status": "implemented-partial-native-evidence-pressure-open",
+    "worker": "OMP",
+    "workerBoundary": "只读核实报告已收取并独立核对，终端已关闭；dsh不可用，不再排查。",
+    "deferredIssue": 17,
+    "deferredReason": "用户明确低优先级、暂缓；只做当前弹幕改动必需的兼容回归，不按历史待办自动恢复。",
+    "baseCommit": "3b206a9e1cf8bdd174e53685da9c11b0b9d9f110",
+    "sourceCount": 303,
+    "sourceDigest": "EB3D59A818C779BD2860F806319088C7BD6A133B54CF0B5288F584482F97FF46",
+    "candidateSha256": "4ED36C5B4107FDB3C00697D33B97BF7D7FC8C4FDBFBED3D0EC17E0AD025CF08C",
+    "deployed": false,
+    "implemented": "队友末态有效位置与零速度、池复用边界、四样本位置历史、敌弹BraveTime扫掠跟随、换帧Collider清理、热循环容器复用、UDP私有接收缓冲及保持布局的LE弹丸写包。",
+    "offline": "g68真实CLR UDP回环6/0；g71运动/写包18/1到g72的18/0；g72渲染25/0且10变异检出；g76必要反射兼容225/1到g77的225/0；g78玩家生产127/0。冻结47项未改、本轮未重跑。",
+    "native": "g63分析g57/g61的前24状态且截断轨迹，客机回退222到0、超额位移22到0，不是全弹幕或等负载性能。g73当前候选512弹压力峰A512/B511、客机p99 25.3564ms及2长帧，仍失败；g74在首层载入停滞，专项未开始。",
+    "inventory": "docs/current/projectile-inventory.json",
+    "inventoryBoundary": "55待调查分类、7源码确认行为及独立Issue/源码用例，5候选和6自编诊断不计确认分母。原生驱动尚未实现；完整游戏分母未知，原生/压力/完成均0。统计自测8/0，处理状态不减少确认分母。",
+    "itemsClosed": 0,
+    "evidence": "docs/current/issue23-projectile-motion-20261015.md",
+    "cleanup": "g72渲染654218到28606B；g73native24066686到5337754B；g74native21342327到3060638B。g76/g77各437045B生成物受local排除，g78的1344093B生成/复制文件被执行策略拒绝，均BLOCKED且未重试；必要输入、最小证据及存档备份保留，容量不含新增回执。",
+    "next": [
+      "先分析g58/g70/g74已有首层停滞证据，不原样反复实机或换后端凑性能通过。",
+      "定点测创建延迟、配额积压/删除相交及源端短寿命原因，保留512原断言。",
+      "继续原版实例与高级特效核实、独立原生和压力测试，满足整票条件后才关闭。"
+    ]
+  },
   "scope": "Implement and accept all player-visible synchronization, not only eight groups or a version milestone. V47 binds bounded current-product and native host-restart evidence. The semantic denominator remains unknown and no semantic item is closed. The user-authorized 14-path baseline reset exists only in the new audit; all other protection and all frozen failures remain intact.",
   "remainingCommon": [
     "Resolve the independent semantic denominator and exact per-item producer, transport, consumer, ownership, cleanup, resource and ten-fault mapping for all visible mechanisms.",

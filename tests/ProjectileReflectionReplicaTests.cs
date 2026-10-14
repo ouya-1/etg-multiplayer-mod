@@ -126,6 +126,7 @@ namespace EtgMultiplayer
             internal void Tick(float elapsed)
             {
                 Time.unscaledTime += elapsed;
+                BraveTime.DeltaTime = elapsed;
                 ReplicaIn(C, delegate { C.TickProjectileSync(elapsed); });
             }
         }
@@ -319,12 +320,22 @@ namespace EtgMultiplayer
                 ProjectileReflectionReplicaState snapshot = pair.Peek();
                 Require(snapshot.Lease.Version == 2 && snapshot.WorldSequence == 1, "Wrong completed lease or waterline.");
                 Require(pair.Apply(), "Known replica was retained.");
+                Vector3 committedPosition = pair.State.position;
                 pair.World(pair.birth); pair.Tick(0.1f);
                 Require(pair.Replica.baseData.damage == 90 && pair.Replica.damageTypes == CoreDamageTypes.Poison
                     && !pair.Replica.collidesWithPlayer && pair.Replica.sprite.spriteId == 3
-                    && pair.Replica.sprite.scale.x == 2 && pair.Replica.specRigidbody.Velocity.x < -24
+                    && pair.Replica.sprite.scale.x == 2 && pair.State.velocity.x == -25
                     && pair.State.sequence == 1 && pair.C.reflectionSnapshotsApplied == 1,
                     "A stale world sample overwrote the committed reflection.");
+                float x, y, z;
+                Require(pair.State.motion.Count == 1
+                    && pair.State.motion.TrySample(Time.unscaledTime + 0.5f, out x, out y, out z)
+                    && x == committedPosition.x && y == committedPosition.y && z == committedPosition.z,
+                    "A stale world sample changed the committed position history.");
+                Require(pair.Replica.specRigidbody.Velocity.sqrMagnitude == 0
+                    && pair.Replica.transform.position.x == committedPosition.x
+                    && pair.Replica.transform.position.y == committedPosition.y,
+                    "A replica without a newer position sample kept free-flying.");
             });
             Case("replica-newer-world-sample-is-not-rolled-back", delegate {
                 ReplicaPair pair = new ReplicaPair(); pair.Reflect(); pair.Publish(); pair.Deliver();

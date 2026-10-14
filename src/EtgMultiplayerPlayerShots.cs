@@ -118,6 +118,7 @@ namespace EtgMultiplayer
         {
             public PlayerShotOwnerLease ownerLease;
             public NetworkProjectile frame;
+            public ProjectileMotionHistory motion;
             public tk2dSprite visual;
             public float height;
             public Color32 color;
@@ -557,6 +558,7 @@ namespace EtgMultiplayer
             shot.height = BitConverter.ToSingle(packet, o + 44);
             shot.color = new Color32(packet[o + 48], packet[o + 49], packet[o + 50], packet[o + 51]);
             frame.sequence = sequence; frame.lastPacket = receivedAt; frame.owner = slot;
+            shot.motion.Add(frame.position.x, frame.position.y, frame.position.z, receivedAt, sequence);
         }
 
         private bool HandlePlayerShots(byte[] packet)
@@ -572,7 +574,7 @@ namespace EtgMultiplayer
             if (!ValidatePlayerShotFrames(packet, slot)) return false;
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) { shotHeaderRejected++; return false; }
-            float receivedAt = Time.unscaledTime;
+            float receivedAt = SampleArrivalTime();
             playerShotSnapshotsReceived++;
             for (int i = 0; i < packet[6]; i++)
             {
@@ -731,12 +733,12 @@ namespace EtgMultiplayer
             EnqueuePlayerShotRelay(canonical, lease, peer, ending, newEnds);
         }
 
-        private void ForgetLocalPlayerShot(Projectile projectile)
+        private void ForgetLocalPlayerShot(Projectile projectile, bool captureFinalPosition = true)
         {
             PlayerShot shot;
             if (!localPlayerShots.TryGetValue(projectile, out shot)) return;
             if (!PrepareLocalPlayerShotOwner() || !ReferenceEquals(shot.ownerLease, localPlayerShotOwner)) return;
-            EndPlayerShotProduction(shot);
+            EndPlayerShotProduction(shot, captureFinalPosition);
             localPlayerShots.Remove(projectile);
             playerShotTimer = 0f;
         }
@@ -825,6 +827,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (Time.unscaledTime - shot.frame.lastPacket > 0.75f) { DestroyTeammateShot(key, shot); return; }
+            bool refreshColliders = false;
             if (shot.visual == null)
             {
                 Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
@@ -846,26 +849,46 @@ namespace EtgMultiplayer
                     if (created != null) UnityEngine.Object.Destroy(created.gameObject);
                     return;
                 }
+                if (created == null) return;
                 shot.visual = created;
                 shot.visual.transform.position = shot.frame.position;
+                refreshColliders = true;
                 teammateShotsCreated++;
             }
             tk2dSprite sprite = shot.visual;
-            float age = Mathf.Min(0.1f, Time.unscaledTime - shot.frame.lastPacket);
-            Vector3 goal = shot.frame.position + (Vector3)(shot.frame.velocity * age);
-            sprite.transform.position = Vector3.Lerp(sprite.transform.position, goal, 1f - Mathf.Exp(-40f * dt));
+            float x, y, z;
+            sprite.transform.position = shot.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay, out x, out y, out z)
+                ? new Vector3(x, y, z) : shot.frame.position;
             sprite.transform.rotation = Quaternion.Euler(0f, 0f, shot.frame.angle);
-            if (shot.frame.spriteId < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(shot.frame.spriteId);
-            if (!PlayerShotRenderCurrent(key, shot)) return;
+            try
+            {
+                if (shot.frame.spriteId < sprite.Collection.spriteDefinitions.Length && sprite.spriteId != shot.frame.spriteId)
+                {
+                    refreshColliders = true;
+                    sprite.SetSprite(shot.frame.spriteId);
+                }
+            }
+            finally
+            {
+                // SetSprite can replace colliders, including before a callback throws.
+                if (refreshColliders && PlayerShotRenderCurrent(key, shot) && ReferenceEquals(shot.visual, sprite))
+                {
+                    colliders.Clear();
+                    sprite.GetComponents<Collider>(colliders);
+                    foreach (Collider collider in colliders)
+                    {
+                        if (!PlayerShotRenderCurrent(key, shot) || !ReferenceEquals(shot.visual, sprite)) break;
+                        if (collider != null) collider.enabled = false;
+                    }
+                }
+            }
+            if (!PlayerShotRenderCurrent(key, shot) || !ReferenceEquals(shot.visual, sprite)) return;
             sprite.scale = new Vector3(shot.frame.scale.x, shot.frame.scale.y, 1f);
             sprite.FlipX = (shot.frame.flags & 2) != 0; sprite.FlipY = (shot.frame.flags & 4) != 0;
             sprite.IsPerpendicular = (shot.frame.flags & 8) != 0;
             sprite.HeightOffGround = shot.height; sprite.color = shot.color;
             sprite.renderer.enabled = (shot.frame.flags & 1) != 0;
             sprite.UpdateZDepth();
-            colliders.Clear();
-            sprite.GetComponents<Collider>(colliders);
-            foreach (Collider collider in colliders) collider.enabled = false;
         }
 
         private void ClearPlayerShotState()

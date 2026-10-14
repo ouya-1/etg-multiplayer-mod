@@ -39,6 +39,10 @@ $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRe
     'EtgMultiplayerProjectileDescriptorWire.cs')) {
     Join-Path $Source $name
 })
+foreach ($name in @('EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjectileWire.cs')) {
+    $path = Join-Path $Source $name
+    if (Test-Path -LiteralPath $path) { $complete += $path }
+}
 $world = Join-Path $Source 'EtgMultiplayerProjectiles.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileReflectionNativeTests.cs'
 $callerFixture = Join-Path $PSScriptRoot 'ProjectileReflectionCallerTests.cs'
@@ -88,7 +92,7 @@ $result = [ordered]@{
     harmonyExecution=$(if ($InstallOnly) { $null } else { $false })
     pluginHookExecution=$(if ($InstallOnly) { $null } else { $false })
     executionUnknownReason=$(if ($InstallOnly) { 'Install-only diagnostic: hook installation is unproven until a PASS with INSTALLED=1 and exit 0 is verified.' } else { $null })
-    compilation='Seventeen complete product files and verbatim projectile registration, world snapshots, replica update, actor lookup, hook and cleanup members'
+    compilation='Complete reflection product files with available projectile motion/wire helpers and verbatim registration, world snapshots, replica update, actor lookup, hook and cleanup members'
     boundary='CLR reflection-body/caller-body/Unity/Agunim-scalar/actor-table fixtures; actual Harmony installers, caller scopes, codecs, authenticated handshake/delivery, lease lookup, snapshot publication/application, scalar access and world lifecycle; resource discovery, materialization, peer identities and the physical/world-envelope boundary are explicit stand-ins'
     inputBinding='Direct original inputs with before/after SHA256; only extracted members and executable generated'
     failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
@@ -128,11 +132,22 @@ try {
     foreach ($name in @('hostProjectiles', 'hostProjectileIds', 'remoteProjectiles', 'remoteProjectileIds',
         'pendingProjectiles', 'nextProjectileId', 'projectileSequence', 'ProjectileRecordSize',
         'MsgProjectileSnapshot', 'ProjectileSnapshotInterval')) { Append-Member $name 'field' }
+    foreach ($name in @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
+        'scratchRemoteProjectileStates', 'remoteProjectileTickActive')) {
+        if (@($root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+            $_.Declaration.Variables.Identifier.ValueText -contains $name
+        }).Count) { Append-Member $name 'field' }
+    }
     foreach ($name in @('InstallProjectileHooks', 'NetworkProjectileUpdate', 'NetworkProjectileReused',
         'RegisterHostProjectile', 'WatchProjectile', 'OnNetworkProjectileDestroyed', 'RemoveHostProjectile',
         'ReadHostProjectile', 'ClearProjectileState', 'TryFindEnemyActor', 'BroadcastProjectileChunk',
         'IsProjectileSampleNewer', 'HandleProjectileSnapshot', 'ApplyProjectileVisual',
         'TickProjectileSync', 'HandleProjectileRemove', 'DestroyRemoteProjectile')) { Append-Member $name 'method' }
+    if (@($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'TickRemoteProjectiles'
+    }).Count) { Append-Member 'TickRemoteProjectiles' 'method' }
     $null = $generated.Append("} }`n")
     $generatedPath = Join-Path $Out 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))

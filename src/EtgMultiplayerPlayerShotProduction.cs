@@ -324,11 +324,30 @@ namespace EtgMultiplayer
             }
         }
 
-        private void EndPlayerShotProduction(PlayerShot shot)
+        private void EndPlayerShotProduction(PlayerShot shot, bool captureFinalPosition = false)
         {
             PlayerShotProductionEntry entry;
             if (shot == null || !playerShotProduction.TryGetValue(PlayerShotKey(shot.ownerLease.slot, shot.frame.id), out entry)
                 || !ReferenceEquals(entry.local, shot) || !PlayerShotProductionEntryCurrent(entry) || entry.ended) return;
+            Projectile projectile = shot.frame.projectile;
+            if (captureFinalPosition && projectile != null && projectile.Owner == entry.context.player
+                && !PlayerShotTrackedByWorld(projectile))
+            {
+                try
+                {
+                    tk2dBaseSprite sprite = PlayerShotSprite(projectile);
+                    if (sprite != null)
+                    {
+                        Vector3 position = sprite.transform.position;
+                        if (IsFinite(position.x) && IsFinite(position.y) && IsFinite(position.z)
+                            && position.sqrMagnitude <= 1e10f) shot.frame.position = position;
+                    }
+                }
+                catch (Exception error) { ShotDropLog("terminal-position", error.Message); }
+                if (!PlayerShotProductionEntryCurrent(entry) || entry.ended) return;
+            }
+            // Repeated final poses must not restart the receiver's extrapolation.
+            shot.frame.velocity = Vector2.zero;
             entry.ended = true;
             entry.replayUntil = Time.unscaledTime + PlayerShotReplayWindow;
             shot.replayUntil = entry.replayUntil;

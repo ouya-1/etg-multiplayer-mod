@@ -1,0 +1,128 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [string]$Case,
+    [ValidateSet('Offline','Native')][string]$Mode = 'Offline',
+    [string]$Out,
+    [string]$ProductPath,
+    [ValidateRange(1,2048)][int]$Count = 48,
+    [ValidateRange(5,90)][int]$Seconds = 15,
+    [ValidateSet('Motion','Performance','Allocation')][string]$Measurement = 'Motion',
+    [switch]$List
+)
+$ErrorActionPreference = 'Stop'
+$project = Split-Path $PSScriptRoot -Parent
+$catalogPath = Join-Path $PSScriptRoot 'projectile-cases.json'
+$catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
+if ($catalog.schema -ne 1 -or @($catalog.cases.id | Select-Object -Unique).Count -ne $catalog.cases.Count) {
+    throw 'Invalid projectile case catalog.'
+}
+if ($List) { $catalog.cases | Format-Table id,issue,offlineCase,native -AutoSize; return }
+$selected = @($catalog.cases | Where-Object id -CEQ $Case)
+if ($selected.Count -ne 1) { throw 'Select exactly one known case with -Case; use -List.' }
+$selected = $selected[0]
+if (-not $Out) { throw 'A fresh build child is required with -Out.' }
+$Out = [IO.Path]::GetFullPath($Out)
+$build = [IO.Path]::GetFullPath((Join-Path $project 'build')) + '\'
+if (-not $Out.StartsWith($build, [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-Path -LiteralPath $Out)) { throw 'Output must be a fresh build child.' }
+$ancestor = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($Out))
+while ($null -ne $ancestor) {
+    if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Output has a reparse ancestor.'
+    }
+    $ancestor = $ancestor.Parent
+}
+$pwsh = 'C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe'
+if (-not (Test-Path -LiteralPath $pwsh -PathType Leaf)) { throw 'Verified PowerShell 7 is unavailable.' }
+$receipt = [ordered]@{
+    schema=1; case=$Case; issue=$selected.issue; mode=$Mode; status='INCOMPLETE'
+    catalogSha256=(Get-FileHash -LiteralPath $catalogPath).Hash
+    runnerSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
+    head=(git -C $project rev-parse HEAD); startedAt=(Get-Date).ToString('o')
+    nativeIsolationVerified=$false; issueClosureEligible=$false
+}
+if ($Mode -eq 'Offline') {
+    if (-not $selected.offlineCase) { throw 'This case requires native geometry evidence; no position-only substitute.' }
+    try {
+        & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test_projectile_motion.ps1') -Out $Out -Case $selected.offlineCase
+        $receipt.childExit = $LASTEXITCODE
+        $result = Get-Content -LiteralPath (Join-Path $Out 'result.json') -Raw | ConvertFrom-Json
+        $receipt.status = $result.status
+        $receipt.checks = $result.checks
+        if ($LASTEXITCODE -ne 0 -or $result.status -cne 'PASS_OFFLINE' -or $result.checks -ne 1) {
+            throw 'The selected independent motion case did not pass.'
+        }
+    } finally {
+        if (Test-Path -LiteralPath $Out) {
+            $childResultPath = Join-Path $Out 'result.json'
+            $receipt.cleanup = [ordered]@{status='UNVERIFIED';reason='Child cleanup receipt is missing; no retry attempted.'}
+            try {
+                if (Test-Path -LiteralPath $childResultPath -PathType Leaf) {
+                    $childResult = Get-Content -LiteralPath $childResultPath -Raw | ConvertFrom-Json
+                    # The child owns cleanup. A blocked attempt must not be retried by this wrapper.
+                    if ($null -ne $childResult.cleanup) { $receipt.cleanup = $childResult.cleanup }
+                }
+            } catch {
+                $receipt.cleanup.reason = 'Child cleanup receipt could not be read; no retry attempted.'
+                $receipt.cleanup.error = $_.Exception.Message
+            }
+            $receipt.completedAt = (Get-Date).ToString('o')
+            $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'case-result.json') -Encoding utf8NoBOM
+        }
+    }
+} else {
+    if (-not $selected.native -or -not $ProductPath) { throw 'Native case and source-bound ProductPath required.' }
+    if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing game; nothing launched.' }
+    $ProductPath = (Resolve-Path -LiteralPath $ProductPath).Path
+    $receipt.productPath = $ProductPath
+    $receipt.productSha256 = (Get-FileHash -LiteralPath $ProductPath).Hash
+    $manifestPath = Join-Path (Split-Path $ProductPath -Parent) 'result.json'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    if (-not $manifest.ok -or $manifest.stage -cne 'compiled' -or
+        $manifest.retained.state -cne 'RETAINED' -or $manifest.retained.path -ine $ProductPath -or
+        $manifest.retained.sha256 -cne $receipt.productSha256) {
+        throw 'ProductPath must match a successful source-bound private build manifest.'
+    }
+    $receipt.productManifest = @{path=$manifestPath;sha256=(Get-FileHash -LiteralPath $manifestPath).Hash
+        sources=$manifest.identityFence.sources.digest;sourceCount=$manifest.identityFence.sources.count}
+    $receipt.measurement = $Measurement
+    $receipt.count = $Count
+    $receipt.seconds = $Seconds
+    $null = New-Item -ItemType Directory -Path $Out
+    . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
+    . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
+    $formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
+    $backup = Join-Path $Out 'formal-save-backup'
+    $null = New-Item -ItemType Directory -Path $backup
+    $before = @(Get-ProbeSaveSnapshot -Directory $formal)
+    Copy-ProbeFullSaveBackup -Directory $formal -Before $before -Destination $backup
+    $before | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Out 'save-before.json') -Encoding utf8NoBOM
+    $native = Join-Path $Out 'native'
+    try {
+        $arguments = @('-NoProfile','-File',(Join-Path $PSScriptRoot 'run_real_play_probe.ps1'),
+            '-LaunchGame','-UserAuthorizedLive','-SaveProtectionWaived','-ProductPath',$ProductPath,
+            '-ProjectileCase',$Case,'-ProjectileCount',$Count,'-ProjectileSeconds',$Seconds,
+            '-ProjectileFrameRate',60,'-OutputDirectory',$native,'-RoleCount',2,'-DifferentCharacters',
+            '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
+            '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',300)
+        if ($Measurement -eq 'Motion') { $arguments += '-ProjectileMotionTrace' }
+        if ($Measurement -eq 'Allocation') { $arguments += '-ProjectileAllocationTrace' }
+        & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
+        $receipt.childExit = $LASTEXITCODE
+        $receipt.status = if ($LASTEXITCODE -eq 0) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } else { 'FAIL_NATIVE' }
+    } finally {
+        $audit = Get-ProbeSaveAudit -Directory $formal -Before $before
+        $audit | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'save-after-audit.json') -Encoding utf8NoBOM
+        $receipt.backup = $backup
+        $receipt.backupBytes = [long]((Get-ChildItem -LiteralPath $backup -Recurse -File | Measure-Object Length -Sum).Sum)
+        $receipt.saveAudit = $audit
+        $receipt.nativeRun = $native
+        $receipt.saveChangesAuthorized = $true
+        $receipt.remainingGamePids = @(Get-Process -Name EtG -ErrorAction SilentlyContinue | ForEach-Object Id)
+        $receipt.completedAt = (Get-Date).ToString('o')
+        $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'case-result.json') -Encoding utf8NoBOM
+    }
+    if ($receipt.childExit -ne 0) { throw 'Native case failed; inspect the independent receipt.' }
+}
+$receipt | ConvertTo-Json -Depth 8

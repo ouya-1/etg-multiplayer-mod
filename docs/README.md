@@ -7,6 +7,8 @@
 | --- | --- |
 | [项目状态](current/PROJECT_STATUS.md) | 整体分析、产品身份、能力、当前缺口与证据边界 |
 | [接续 Goal](current/NEXT_GOAL.md) | 下一会话的完整目标和执行规则 |
+| [弹幕实例台账](current/projectile-inventory.md) | 55项待调查分类、20字段、独立Issue/用例及覆盖统计口径 |
+| [#23 弹幕平滑](current/issue23-projectile-motion-20261015.md) | 队友回拉、客机阵列错位与密集弹幕性能的当前证据 |
 | [开发验证](current/DEVELOPMENT.md) | 构建、测试入口及本地依赖 |
 | [Gitea 协作](current/GITEA_WORKFLOW.md) | 每任务 Issue、提交、推送和回读 |
 | [迁移记录](current/MIGRATION_REPORT.md) | 本次实际删除、存储清理与远端核验 |

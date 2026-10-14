@@ -44,6 +44,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             throw new InvalidOperationException("Missing isolated probe ownership marker.");
         root = Path.GetFullPath(Arg("-etgm-real-root"));
         role = Arg("-etgm-tag");
+        projectileCaseName = Arg("-etgm-projectile-case");
         roles = (Arg("-etgm-real-roles") ?? "A,B").Split(',');
         try
         {
@@ -68,7 +69,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Foyer.DoIntroSequence = false;
         Application.runInBackground = true;
         QualitySettings.vSyncCount = 0;
-        Application.targetFrameRate = 30;
+        Application.targetFrameRate = ProjectileCaseMode
+            ? int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture) : 30;
         if (Arg("-etgm-gen-trace") == "true") DungeonGenerationTrace.Install(output);
         trace = new StreamWriter(Path.Combine(output, "realplay.log"));
         trace.AutoFlush = true;
@@ -77,6 +79,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallSteamRelayGuard();
         InstallCombatProbe();
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
+        InstallProjectileMotionTrace(observation);
+        InstallProjectileCaseDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
@@ -127,12 +131,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
         int gc0 = GC.CollectionCount(0);
         SampleProbeClock(DateTimeOffset.Now);
-        if (frameTiming != null && previousFrameTick != 0)
+        if (frameTiming != null && previousFrameTick != 0 && !ProjectileCaseMode)
             frameTiming.WriteLine(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture) + "	"
                 + (1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency).ToString("F3", CultureInfo.InvariantCulture)
                 + "	" + Time.frameCount + "	" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
                 + "	" + probeClockIso + "	" + probeClockText + "	" + gc0);
         previousFrameTick = tick;
+        ObserveProjectileCaseFrame(tick, gc0);
+        ObserveProjectileMotionFrame();
         SafeObserveResponseFrame();
         ObserveCombatResponseFrame();
         ObserveFullRunBossPresentation();
@@ -157,6 +163,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     }
     private void CloseProbeLogs()
     {
+        CloseProjectileMotionTrace();
         StopProbeClock();
         ClearFullRunBarrelObservation();
         StreamWriter log = trace, frames = frameTiming;
@@ -725,6 +732,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             yield return new WaitForSeconds(1f);
             yield return Barrier("checked" + floor);
             if (floor == 1) yield return CheckSteamRelayGate();
+            if (ProjectileCaseMode)
+            {
+                yield return ProjectileCaseChecks();
+                yield break;
+            }
             if (floor == 1 && Arg("-etgm-recovery-completion") == "true")
                 yield return RecoveryCompletionChecks();
             if (floor == 1 && RecoveryRestartMode)

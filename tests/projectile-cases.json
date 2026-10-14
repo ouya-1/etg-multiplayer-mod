@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "parentIssue": 23,
+  "cases": [
+    { "id": "enemy-scripted", "issue": 24, "offlineCase": "script-correction-velocity-is-not-extrapolated", "native": true },
+    { "id": "enemy-ring", "issue": 25, "offlineCase": "ring-spacing-independent-of-native-velocity", "native": true },
+    { "id": "enemy-stop-go", "issue": 26, "offlineCase": "stop-go-resumes-without-rewind", "native": true },
+    { "id": "enemy-accelerating", "issue": 27, "offlineCase": "accelerating-trajectory-follows-position-samples", "native": true },
+    { "id": "enemy-turning", "issue": 28, "offlineCase": "turning-trajectory-preserves-the-corner", "native": true },
+    { "id": "enemy-black", "issue": 29, "offlineCase": "black-bullet-transition-keeps-motion-and-damage", "native": true }
+  ]
+}

@@ -18,6 +18,7 @@ namespace UnityEngine
         public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
         public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
+        public static Vector2 operator /(Vector2 a, float b) { return new Vector2(a.x / b, a.y / b); }
         public float sqrMagnitude { get { return x * x + y * y; } }
         public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
         public static Vector2 ClampMagnitude(Vector2 value, float maximum)
@@ -52,6 +53,7 @@ namespace UnityEngine
         public static void Destroy(GameObject obj) { obj.activeInHierarchy = false; }
     }
 }
+public static class BraveTime { public static float DeltaTime = 1f / 60f; }
 public class GameActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
 public sealed partial class PlayerController : GameActor
 {
@@ -270,7 +272,7 @@ namespace EtgMultiplayer
             }
             return true;
         }
-        private void ForgetLocalPlayerShot(Projectile p) { }
+        private void ForgetLocalPlayerShot(Projectile p, bool captureFinalPosition = true) { }
         private void ForgetReusedPlayerMeshes(Projectile p) { }
         private void QueueProjectileContact(uint id) { }
         private void RetireMineFlayerTrail(uint id) { }

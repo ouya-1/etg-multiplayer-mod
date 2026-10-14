@@ -17,6 +17,13 @@
     [ValidateSet('native','room')][string]$CameraView = 'room',
     [ValidateSet('probe','product')][string]$ClockSource = 'probe',
     [ValidateSet('unity','desktop','window')][string]$ScreenshotCapture = 'unity',
+    [switch]$ProjectileMotionTrace,
+    [switch]$ProjectileAllocationTrace,
+    [string]$ProjectileCase,
+    [ValidateRange(1,2048)][int]$ProjectileCount = 48,
+    [ValidateRange(5,90)][int]$ProjectileSeconds = 15,
+    [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
+    [string]$OutputDirectory,
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath)
 $ErrorActionPreference = 'Stop'
@@ -62,6 +69,19 @@ if ($IsolationOnly -and ($Combat -or $Response -or $Round2 -or $Tables -or $Prep
 }
 if ($Combat -and ($Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 2)) { throw 'Combat is a distinct two-floor native gameplay mode.' }
 if ($Response -and $Combat) { throw 'Response observation is distinct from combat mode.' }
+if ($ProjectileAllocationTrace -and (-not $ProjectileCase -or $ProjectileMotionTrace)) {
+    throw 'Allocation observation requires a projectile case without per-projectile motion tracing.'
+}
+if ($ProjectileCase) {
+    $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'projectile-cases.json') -Raw | ConvertFrom-Json
+    $case = @($catalog.cases | Where-Object { $_.id -ceq $ProjectileCase -and $_.native })
+    if ($case.Count -ne 1) { throw 'Unknown native projectile case.' }
+    if ($Combat -or $FullRun -or $Round2 -or $Response -or $Tables -or $PreplacedTables -or
+        $IsolationOnly -or $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or
+        $RecoveryFault -ne 'None' -or $HostContinuationFault -or $HostRestart -or $RelayRoot -or $RoleCount -ne 2) {
+        throw 'ProjectileCase is an independent two-peer diagnostic, not a gameplay completion run.'
+    }
+}
 if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 5)) {
     throw 'FullRun is a distinct enhanced five-floor native gameplay mode.'
 }
@@ -70,6 +90,16 @@ $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
 $exe = (Resolve-Path -LiteralPath (Join-Path $game 'EtG.exe')).Path
 $run = Join-Path $project ('build\real-play-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if ($OutputDirectory) {
+    $run = [IO.Path]::GetFullPath($OutputDirectory)
+    if (-not $run.StartsWith((Join-Path $project 'build') + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        (Test-Path -LiteralPath $run)) { throw 'OutputDirectory must be a fresh build child.' }
+    $ancestor = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($run))
+    while ($null -ne $ancestor) {
+        if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse output ancestor.' }
+        $ancestor = $ancestor.Parent
+    }
+}
 $formal = Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
 $backup = Join-Path $run 'real-save-backup'
 $product = if ($ProductPath) { (Resolve-Path -LiteralPath $ProductPath).Path }
@@ -298,7 +328,7 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','projectile-cases.json','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
@@ -381,6 +411,9 @@ try {
         (Join-Path $inputs 'RealPlayCombatResponse.cs') `
         (Join-Path $inputs 'RealPlayCapture.cs') `
         (Join-Path $inputs 'RealPlayProjectileVisuals.cs') `
+        (Join-Path $inputs 'RealPlayProjectileMotion.cs') `
+        (Join-Path $inputs 'RealPlayProjectileCases.cs') `
+        (Join-Path $inputs 'RealPlayProjectileCaseDiagnostics.cs') `
         (Join-Path $inputs 'RealPlayEnemyVisuals.cs') `
         (Join-Path $inputs 'RealPlayExplosionTrace.cs') `
         (Join-Path $inputs 'RealPlayStatueVfxTrace.cs') `
@@ -495,6 +528,13 @@ try {
         $argsList += @('-etgm-graphics-backend',$GraphicsBackend)
         $argsList += @('-etgm-camera-view',$CameraView)
         $argsList += @('-etgm-clock-source',$ClockSource)
+        if ($ProjectileMotionTrace) { $argsList += @('-etgm-projectile-motion','true') }
+        if ($ProjectileAllocationTrace) { $argsList += @('-etgm-projectile-allocation','true') }
+        if ($ProjectileCase) {
+            $argsList += @('-etgm-projectile-case',$ProjectileCase,'-etgm-projectile-issue',$case[0].issue.ToString(),
+                '-etgm-projectile-count',$ProjectileCount.ToString(),'-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
+                '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
+        }
         $argsList += @('-etgm-screenshot-capture',$ScreenshotCapture)
         if ($PerfCounters) { $argsList += '-etgm-perf' }
         if ($GraphicsThreading -eq 'single') { $argsList += '-force-gfx-st' }
@@ -794,6 +834,10 @@ try {
                 graphicsBackend=$GraphicsBackend;
                 cameraView=$CameraView;
                 clockSource=$ClockSource;
+                projectileMotionTrace=[bool]$ProjectileMotionTrace;
+                projectileAllocationTrace=[bool]$ProjectileAllocationTrace;
+                projectileCase=$ProjectileCase; projectileCount=$ProjectileCount; projectileSeconds=$ProjectileSeconds;
+                projectileFrameRate=$ProjectileFrameRate;
                 perfCounters=[bool]$PerfCounters;
                 screenshotCapture=$ScreenshotCapture;
                 isolationOnly=[bool]$IsolationOnly; platformIsolationVersion=1;

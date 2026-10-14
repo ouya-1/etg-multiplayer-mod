@@ -119,6 +119,8 @@ namespace EtgMultiplayer
                 // The existing per-projectile 0x30 sequence gate rejects pre-reflection packets.
                 state.sequence = snapshot.WorldSequence;
                 state.lastPacket = Time.unscaledTime;
+                state.motion = new ProjectileMotionHistory();
+                state.motion.Add(state.position.x, state.position.y, state.position.z, state.lastPacket, state.sequence);
             }
             reflectionSnapshotsApplied++;
             ApplyProjectileVisual(state);

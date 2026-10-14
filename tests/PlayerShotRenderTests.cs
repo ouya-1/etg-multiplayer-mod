@@ -52,10 +52,10 @@ namespace UnityEngine
         public bool FlipX, FlipY, IsPerpendicular;
         public float HeightOffGround;
         public Color32 color;
-        public int spriteId, updates, gets;
+        public int spriteId, updates, gets, sets;
         public Action onSet;
         public readonly List<Collider> components = new List<Collider>();
-        public void SetSprite(int id) { spriteId = id; if (onSet != null) onSet(); }
+        public void SetSprite(int id) { spriteId = id; sets++; if (onSet != null) onSet(); }
         public void UpdateZDepth() { updates++; }
         public void GetComponents<T>(List<T> output) where T : class
         {
@@ -96,6 +96,7 @@ namespace EtgMultiplayer
             public float height;
             public Color32 color;
             public bool countedMissing;
+            public ProjectileMotionHistory motion;
         }
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
         private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
@@ -106,7 +107,9 @@ namespace EtgMultiplayer
         private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame)
         { if (onResolve != null) onResolve(); return prefab; }
         private static tk2dBaseSprite PlayerShotSprite(Projectile p) { return p.sprite; }
-        private static tk2dSprite CreateRocketSprite(tk2dBaseSprite s, string name) { return new tk2dSprite(); }
+        private static Func<tk2dSprite> createOverride;
+        private static tk2dSprite CreateRocketSprite(tk2dBaseSprite s, string name)
+        { return createOverride == null ? new tk2dSprite() : createOverride(); }
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason) { missing++; }
         private static int checks, failures;
         private static void Check(bool result, string name)
@@ -135,10 +138,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p=new EtgMultiplayerPlugin();
             PlayerShot shot=p.Add(1,true);
             p.TickTeammateShots(.025f);
-            float blend=1-Mathf.Exp(-1);
-            Check(Math.Abs(shot.visual.transform.position.x-2.5f*blend)<.00001f
-                && Math.Abs(shot.visual.transform.position.y-3.6f*blend)<.00001f,
-                "unchanged capped extrapolation and smoothing");
+            Check(shot.visual.transform.position.x==2 && shot.visual.transform.position.y==3,
+                "missing history holds authority instead of extrapolating velocity");
             Check(shot.visual.transform.rotation.angle==72 && shot.visual.spriteId==2
                 && shot.visual.scale.x==2 && shot.visual.scale.y==-3 && shot.visual.FlipX && shot.visual.FlipY
                 && shot.visual.IsPerpendicular && shot.visual.HeightOffGround==1.5f
@@ -147,11 +148,26 @@ namespace EtgMultiplayer
             Check(!shot.visual.components[0].enabled && p.ScratchReleased(), "colliders disabled and scratch released");
             Collider added=new Collider();
             shot.visual.onSet=delegate { if (shot.visual.components.Count==1) shot.visual.components.Add(added); };
+            shot.frame.spriteId=1;
             p.TickTeammateShots(0);
             Check(!added.enabled && shot.visual.gets==2, "new SetSprite collider disabled in same pass");
+            p.TickTeammateShots(0);
+            Check(shot.visual.sets==2 && shot.visual.gets==2,
+                "stable sprite skips SetSprite and collider scans");
+            shot.motion.Add(1,2,3,10,1);
+            shot.motion.Add(3,4,5,10.2f,2);
+            Time.unscaledTime=10.175f;
+            p.TickTeammateShots(0);
+            Check(Math.Abs(shot.visual.transform.position.x-2)<.0001f
+                && Math.Abs(shot.visual.transform.position.y-3)<.0001f,
+                "render uses delayed authoritative position history");
+            Time.unscaledTime=10.6f;
+            p.TickTeammateShots(.1f);
+            Check(shot.visual.transform.position.x==3 && shot.visual.transform.position.y==4,
+                "missing packets hold the last trajectory sample");
             shot.frame.spriteId=9; shot.frame.flags=0;
             p.TickTeammateShots(0);
-            Check(shot.visual.spriteId==2 && !shot.visual.FlipX && !shot.visual.FlipY
+            Check(shot.visual.spriteId==1 && !shot.visual.FlipX && !shot.visual.FlipY
                 && !shot.visual.IsPerpendicular && !shot.visual.renderer.enabled, "out of range sprite and cleared flags retained");
             GameObject expiredVisual=shot.visual.gameObject;
             Time.unscaledTime=10.75f;
@@ -174,6 +190,20 @@ namespace EtgMultiplayer
             p.TickTeammateShots(0); p.TickTeammateShots(0);
             Check(p.teammateShotsCreated==1 && shot.visual!=null && shot.visual.updates==2
                 && shot.visual.transform.position.x==2, "late resource creates and initializes only once");
+            p=new EtgMultiplayerPlugin(); shot=p.Add(1,false); shot.frame.spriteId=0;
+            tk2dSprite created=new tk2dSprite();
+            created.components.Add(new Collider());
+            createOverride=delegate { return created; };
+            p.TickTeammateShots(0); p.TickTeammateShots(0);
+            Check(!created.components[0].enabled && created.sets==0 && created.gets==1
+                && p.teammateShotsCreated==1 && p.ScratchReleased(),
+                "creation without sprite change disables colliders once");
+            createOverride=delegate { return null; };
+            p=new EtgMultiplayerPlugin(); shot=p.Add(1,false);
+            p.TickTeammateShots(0);
+            Check(shot.visual==null && p.teammateShotsCreated==0 && p.ScratchReleased(),
+                "missing creation is retryable without counting a visual");
+            createOverride=null;
         }
         private static void ReentryChecks()
         {
@@ -215,6 +245,22 @@ namespace EtgMultiplayer
             try { p.TickTeammateShots(0); } catch(Exception ex) { observed=ex; }
             Check(System.Object.ReferenceEquals(original,observed) && p.ScratchReleased(),
                 "resource exception preserved and scratch released");
+            p=new EtgMultiplayerPlugin(); first=p.Add(1,true);
+            Collider createdCollider=new Collider();
+            tk2dSprite failedSprite=first.visual;
+            first.visual.onSet=delegate { failedSprite.components.Add(createdCollider); throw original; };
+            observed=null;
+            try { p.TickTeammateShots(0); } catch(Exception ex) { observed=ex; }
+            Check(System.Object.ReferenceEquals(original,observed) && !createdCollider.enabled
+                && failedSprite.updates==0 && p.ScratchReleased(),
+                "throwing SetSprite still disables its new collider");
+            p=new EtgMultiplayerPlugin(); first=p.Add(1,true);
+            current=p;
+            tk2dSprite detached=first.visual;
+            detached.components[0].onDisabled=delegate { current.teammateShots.Clear(); };
+            p.TickTeammateShots(0);
+            Check(detached.updates==0 && p.teammateShots.Count==0 && p.ScratchReleased(),
+                "collider callback cannot update a detached visual");
             p=new EtgMultiplayerPlugin(); first=p.Add(1,true); second=p.Add(2,true);
             current=p;
             bool nestedFailed=false, outerLeaseRetained=false;

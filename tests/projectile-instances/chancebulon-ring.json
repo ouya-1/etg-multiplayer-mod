@@ -1,0 +1,12 @@
+{
+  "schema":1,
+  "projectile_id":"PRJ-ENEMY-CHANCEBULON-RING",
+  "issue_id":34,
+  "source_strings":["Chancebulon/BouncingRing1","bouncingRing"],
+  "source_members":[{"class":"BouncingRingBullet","method":"Top","calls":["Lerp","Cos","Abs","SmoothStep","Scale","UpdateVelocity","Wait","Vanish"],"numbers":[300,30,90,2.5,45,10,0.333],"for_loops":2}],
+  "source_creations":[{"type":"BouncingRingBullet","string_argument":"bouncingRing","count":3}],
+  "native_acceptance":["原版18环点加左右2点，bouncingRing共20发；mouth为独立兄弟实例","核30帧展开、垂直偏移[-2.5,0]及3次压缩/恢复，保留额外内层等待","验证真正起伏而非凭Bouncing名字推断碰墙反弹；核真实资源和碰撞"],
+  "performance_acceptance":["多组真实起伏与压缩弹，记录主客机排列和帧耗时","保留全部ring和mouth，不以缺部件降低压力"],
+  "closure_requires":["native","performance"],
+  "native_status":"not_implemented"
+}
