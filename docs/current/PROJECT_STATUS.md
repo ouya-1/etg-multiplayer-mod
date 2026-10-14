@@ -1,5 +1,24 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g14仅安装诊断通过，A五个测试载体归档为WIP
+
+从 `f172b2bae7a188da22afb3a2e546b7cadee7f3f0` 接续，#17评论831记录主审独立
+g14结果：`PASS_INSTALL_ONLY_DIAGNOSTIC`，compiler/fixture/runner均0、checks=null。
+真实InstallProjectileHooks在CLR替身上完成，75项输入重算无变化；不是业务0/0、
+游戏IL或Unity/Wwise原生验收。没有捕获异常，历史InvalidOperationException真实
+Message仍未知。g13正常client仍47/1，独立嵌套账目未修，完整Goal继续开放。
+
+本轮把五个A测试载体连同四份当前文档原样归档为WIP，精确字节/SHA及Git blob见
+主审独立记录。未改测试字节；独立native runner只过静态/语法门，捕获失败分支与
+正常client/native/retirement本轮均未运行。旧专项报告仍待审，无关工具不纳入。
+不重复外部a22的55路径，不重开已本人结算并保留的K2三Host。
+
+g14的真实Start/Complete已核同。既有runner即时清理排他Temp副本416517B到0B，
+主审核目录及两子进程均不存在；local保留6文件77103B到77103B，均为当前活跃
+诊断的结果、输入身份、两回执及最小日志，没有额外local删除或Prepare/Apply。
+下一步在该证据之上由原A继续真实Range/Gun形状及嵌套账目，候选先审再独立验证；
+冻结client47/0、native225/0、当前源码原3条退休反例的顺序和全部验收边界不变。
+
 ## 2026-10-14：已接收外部非A非K2的WIP归档
 
 用户通知的 `a22fceabdb01f1369e4d98fa63d57f8df324a187` 已fetch并核实

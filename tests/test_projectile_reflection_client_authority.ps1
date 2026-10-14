@@ -1,8 +1,15 @@
 param(
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
-    [switch]$ExpectFailure
+    [switch]$ExpectFailure,
+    [switch]$InstallOnly
 )
+# The install-only diagnostic is its own verdict. Combining it with the expected-failure
+# mode would let one mode's expectation cover the other's result, so the conflict is
+# refused before anything is generated.
+if ($InstallOnly -and $ExpectFailure) {
+    throw 'install-only cannot be combined with expected failure.'
+}
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -131,13 +138,25 @@ $identity = @(foreach ($path in $inputs) {
 })
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
+    # The diagnostic declares its own identity before anything can fail, so a compile
+    # failure, a timeout or an input hash failure still describes a diagnostic with no
+    # business checks instead of leaving a business checks=0 placeholder behind.
+    mode=$(if ($InstallOnly) { 'INSTALL_ONLY' } else { 'BUSINESS' })
+    diagnostic=$(if ($InstallOnly) { 'INSTALL_ONLY' } else { $null })
+    checks=$(if ($InstallOnly) { $null } else { 0 })
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
-    harmonyExecution=$true;pluginHookExecution=$true
+    # The install-only diagnostic has not proven any installation yet, so the initial
+    # value is unknown with its reason rather than a bare true that would claim execution
+    # before the compiler or the installer ever ran. Only a verified PASS with
+    # INSTALLED=1 and exit 0 may claim it.
+    harmonyExecution=$(if ($InstallOnly) { $null } else { $true })
+    pluginHookExecution=$(if ($InstallOnly) { $null } else { $true })
+    executionUnknownReason=$(if ($InstallOnly) { 'Install-only diagnostic: hook installation is unproven until a PASS with INSTALLED=1 and exit 0 is verified.' } else { $null })
     compilation='Seventeen complete product files plus the verbatim world registration, hook and cleanup members extracted from EtgMultiplayerProjectiles.cs'
     boundary='The client arbitration path (prefix -> BeforeProjectileReflection) runs against real product code under a real CLR Harmony patch; lease identities come from the product codec. The authenticated transport peer, the physical network, Unity and the native ReflectBullet body remain explicit stand-ins.'
     inputBinding='Direct original inputs with before/after SHA256; only extracted members and the executable are generated'
     scratchMode='exclusive GUID directory under the machine temp root, removed in finally; the workspace keeps only this receipt'
-    checks=0;failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
+    failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
 }
 $result.cscBinding = $cscBinding
 # Every child is a bounded process: registered by handle, PID and start time the
@@ -376,16 +395,158 @@ try {
     if (-not (Test-ProcessQuiescent $compiler)) {
         throw "The compiler did not close cleanly; refusing to run the fixture."
     }
-    $fixtureRun = Invoke-BoundedProcess $exe @($core) (Join-Path $work 'test.log') 600000
+    $fixtureArguments = @($core)
+    if ($InstallOnly) { $fixtureArguments += 'install-only' }
+    $fixtureRun = Invoke-BoundedProcess $exe $fixtureArguments (Join-Path $work 'test.log') 600000
     $result.fixtureProcess = Get-ProcessProjection $fixtureRun
     $result.testExit = $fixtureRun.exitCode
     if ($fixtureRun.timedOut) { throw "Fixture exceeded its bound: $work\test.log" }
     $lines = @(Get-Content -LiteralPath (Join-Path $work 'test.log'))
     $result.failures = @($lines | Where-Object { $_ -like 'FAIL *' })
     $summary = @($lines | Select-String '^REFLECTION_CLIENT_AUTHORITY_CHECKS=(\d+) FAIL=(\d+)$')
-    if ($summary.Count -ne 1) { throw 'Missing or ambiguous client-authority fixture summary.' }
-    $result.checks = [int]$summary[0].Matches[0].Groups[1].Value
-    $failed = [int]$summary[0].Matches[0].Groups[2].Value
+    # The capture entry reports a real failure field by field, because
+    # Exception.ToString() is exactly what breaks in this environment, and every field
+    # travels base64 so a multi-line message cannot be mispaired with its type. This runs
+    # before the summary check on purpose: a wrapped crash produces no summary, and the
+    # throw below must not be the first thing that reads the log. The raw lines and an
+    # incrementally filled structure are attached to the result before anything is
+    # validated, so a malformed field still leaves its evidence in result.json instead of
+    # being swallowed by that throw.
+    $captureRaw = @($lines | Where-Object { $_ -like 'CAPTURE_*' })
+    $capture = [ordered]@{
+        captured = $false
+        complete = $false
+        # No evidence yet: a missing or illegal truncated marker is unknown, not False.
+        truncated = $null
+        truncatedReason = $null
+        truncatedReasonDecoded = $false
+        truncatedReasonBase64 = $null
+        depth = 0
+        levels = @()
+        targetType = $null
+        targetMethod = $null
+        targetTailName = $null
+        unknownReason = 'The capture entry recorded no exception for this run.'
+        parseError = $null
+    }
+    $result.capture = $capture
+    $result.captureRaw = $captureRaw
+    if ($captureRaw.Count -gt 0) {
+        # A CAPTURE_* line without exactly one exception marker is not evidence of a clean
+        # run: the entry writes that marker whenever it captured, so a missing or repeated
+        # marker is a malformed record. It is reported as one, never read as "no
+        # exception". The same applies to the truncated marker, which must appear exactly
+        # once and be strictly True or False -- a missing marker is not False, and a
+        # repeated True is not accepted. The exception state and the truncated state are
+        # checked as two separate questions, so one being sound never covers the other.
+        $markerLines = @($lines | Where-Object { $_ -eq 'CAPTURE_EXCEPTION=True' })
+        $truncatedLines = @($lines | Where-Object { $_ -like 'CAPTURE_TRUNCATED=*' })
+        $reasonLines = @($lines | Where-Object { $_ -like 'CAPTURE_TRUNCATED_REASON=*' })
+        $faults = @()
+        $markerSound = $markerLines.Count -eq 1
+        if (-not $markerSound) {
+            $faults += "The capture exception marker is missing or ambiguous (found $($markerLines.Count))."
+        }
+        $truncatedValue = $null
+        if ($truncatedLines.Count -ne 1) {
+            $faults += "The capture truncated marker is missing or ambiguous (found $($truncatedLines.Count))."
+        } else {
+            $truncatedValue = $truncatedLines[0] -replace '^CAPTURE_TRUNCATED=', ''
+            if ($truncatedValue -cne 'True' -and $truncatedValue -cne 'False') {
+                $faults += 'The capture truncated marker is neither True nor False.'
+                $truncatedValue = $null
+            }
+        }
+        if ($markerSound) {
+            $capture.captured = $true
+            $capture.unknownReason = 'The entry wrapper only sees the exception. The guard type, method'
+            $capture.unknownReason += ' and tailName are locals inside the transpiler and are not'
+            $capture.unknownReason += ' reachable from outside it, so they stay unknown rather than guessed.'
+        }
+        if ($truncatedValue -ne $null) {
+            $capture.truncated = $truncatedValue -ceq 'True'
+        }
+        if ($capture.truncated -eq $true) {
+            if ($reasonLines.Count -eq 1) {
+                $reasonValue = $reasonLines[0] -replace '^CAPTURE_TRUNCATED_REASON=', ''
+                $capture.truncatedReasonBase64 = $reasonValue
+                try {
+                    $capture.truncatedReason = [Text.Encoding]::UTF8.GetString(
+                        [Convert]::FromBase64String($reasonValue))
+                    $capture.truncatedReasonDecoded = $true
+                } catch {
+                    # The raw base64 is preserved above and is not text. Presenting it as a
+                    # decoded reason would invent evidence, so the decode failure is stated.
+                    $capture.truncatedReason = $null
+                    $capture.truncatedReasonDecoded = $false
+                    $faults += 'The truncated reason is not valid base64; the raw value stays in truncatedReasonBase64.'
+                }
+            } else {
+                $faults += "A truncated capture must carry exactly one reason (found $($reasonLines.Count))."
+            }
+        }
+        $depthLines = @($lines | Where-Object { $_ -like 'CAPTURE_DEPTH=*' })
+        $levelCount = 0
+        for ($level = 0; $level -lt 8; $level++) {
+            $anyType = @($lines | Where-Object { $_ -like ("CAPTURE_{0}_TYPE=*" -f $level) })
+            $anyMessage = @($lines | Where-Object { $_ -like ("CAPTURE_{0}_MESSAGE=*" -f $level) })
+            if ($anyType.Count -gt 0 -or $anyMessage.Count -gt 0) { $levelCount++ }
+        }
+        if ($depthLines.Count -ne 1) {
+            $faults += 'The capture depth marker is missing or ambiguous.'
+        } else {
+            # Parsed, not cast: a non-numeric depth must be recorded as a fault instead of
+            # escaping and taking the whole capture down with it.
+            $depthText = $depthLines[0] -replace '^CAPTURE_DEPTH=', ''
+            $depthValue = 0
+            if (-not [int]::TryParse($depthText, [ref]$depthValue)) {
+                $faults += "The capture depth marker '$depthText' is not an integer."
+            } elseif ($depthValue -lt 1 -or $depthValue -gt 8) {
+                $faults += "The capture depth $depthValue is outside the recorded 1..8 range."
+            } elseif ($levelCount -ne $depthValue) {
+                $faults += "The capture recorded $levelCount level(s) but declared depth $depthValue."
+            } else {
+                $capture.depth = $depthValue
+            }
+        }
+        # Each level is attached as soon as it decodes, so a fault in a later level cannot
+        # discard the levels that were already proven.
+        for ($level = 0; $level -lt $levelCount; $level++) {
+            $typeLines = @($lines | Where-Object { $_ -like ("CAPTURE_{0}_TYPE=*" -f $level) })
+            $messageLines = @($lines | Where-Object { $_ -like ("CAPTURE_{0}_MESSAGE=*" -f $level) })
+            if ($typeLines.Count -ne 1 -or $messageLines.Count -ne 1) {
+                $faults += "The capture chain is malformed at level $level."
+                break
+            }
+            $typeText = $null
+            $messageText = $null
+            try {
+                $typeText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(
+                    ($typeLines[0] -replace ("^CAPTURE_{0}_TYPE=" -f $level), '')))
+                $messageText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(
+                    ($messageLines[0] -replace ("^CAPTURE_{0}_MESSAGE=" -f $level), '')))
+            } catch {
+                $faults += "The capture chain carries an invalid base64 field at level $level."
+                break
+            }
+            $capture.levels += [ordered]@{ index = $level; type = $typeText; message = $messageText }
+        }
+        if ($faults.Count -gt 0) {
+            # Any fault, including one in the markers themselves, states that the exception
+            # state is unproven. The raw lines and every decoded level are still kept.
+            $capture.parseError = $faults -join ' '
+            $capture.unknownReason = 'The capture record is malformed, so its exception state is unproven. '
+            $capture.unknownReason += 'Raw lines stay in captureRaw and decoded levels stay in levels.'
+        } elseif ($capture.truncated -eq $true) {
+            # A truncated chain is decoded evidence, never a complete chain.
+            $capture.complete = $false
+        } elseif ($capture.captured -and $capture.truncated -eq $false) {
+            $capture.complete = $true
+        }
+    }
+    # The common verification runs in both modes. The input fence and the generated
+    # members hash are not a business verdict, so the install-only diagnostic passes
+    # through exactly the same checks and any failure is still non-zero.
     foreach ($item in $identity) {
         if ((Get-FileHash -LiteralPath $item.path).Hash -ne $item.sha256) {
             throw "Input changed during test: $($item.path)"
@@ -394,11 +555,69 @@ try {
     if ((Get-FileHash -LiteralPath $generatedPath).Hash -ne $result.generatedSha256) {
         throw 'Generated product members changed during test.'
     }
-    if ($result.checks -lt 1 -or $failed -ne $result.failures.Count -or
-        ($result.testExit -eq 0) -ne ($failed -eq 0) -or $result.testExit -notin @(0, 1) -or
-        ([bool]$ExpectFailure -ne ($failed -gt 0))) { throw "Unexpected client-authority fixture outcome: $work\test.log" }
-    $result.status = if ($failed -eq 0) { 'PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY' }
-        else { 'FAIL_ACTUAL_PRODUCT_PATH' }
+    if ($InstallOnly) {
+        # The diagnostic answers one question and never reads a business summary. Its
+        # capture evidence was mounted and fully parsed above, before this point, so a
+        # missing or malformed install marker still leaves result.capture and captureRaw
+        # behind instead of vanishing with an early return.
+        $installLines = @($lines | Select-String '^REFLECTION_NATIVE_INSTALL_ONLY=(PASS|FAIL) INSTALLED=(0|1) DIAGNOSTIC=1 INSTALL_ONLY=1 CHECKS=0$')
+        $installFaults = @()
+        $installState = $null
+        $installInstalled = $null
+        if ($installLines.Count -ne 1) {
+            $installFaults += "The install-only marker is missing or ambiguous (found $($installLines.Count))."
+        } else {
+            $installState = $installLines[0].Matches[0].Groups[1].Value
+            $installInstalled = $installLines[0].Matches[0].Groups[2].Value
+            # Both fields answer together. A PASS that does not say INSTALLED=1, or a FAIL
+            # that does not say INSTALLED=0, contradicts itself and proves nothing.
+            if ($installState -ceq 'PASS' -and $installInstalled -cne '1') {
+                $installFaults += 'The install-only marker reports PASS without INSTALLED=1.'
+            }
+            if ($installState -ceq 'FAIL' -and $installInstalled -cne '0') {
+                $installFaults += 'The install-only marker reports FAIL without INSTALLED=0.'
+            }
+        }
+        $result.mode = 'INSTALL_ONLY'
+        $result.diagnostic = 'INSTALL_ONLY'
+        $result.checks = $null
+        $result.failures = @()
+        $result.installFaults = $installFaults
+        $result.installOnly = [ordered]@{
+            marker = if ($installLines.Count -eq 1) { $installLines[0].Line } else { $null }
+            state = $installState
+            installed = $installInstalled
+            exitCode = $fixtureRun.exitCode
+            # A rethrown install failure leaves through the capture wrapper as exit 70, so
+            # a non-zero exit alone is not a failed install, and a zero exit alone is not a
+            # passing one: only a consistent PASS with INSTALLED=1 next to exit 0 counts.
+            note = 'A real install writes PASS with INSTALLED=1 and exits 0; anything else is not a passing install.'
+        }
+        $installPassed = $installFaults.Count -eq 0 `
+            -and $installState -ceq 'PASS' `
+            -and $installInstalled -ceq '1' `
+            -and $fixtureRun.exitCode -eq 0
+        $result.status = if ($installPassed) { 'PASS_INSTALL_ONLY_DIAGNOSTIC' }
+            else { 'FAIL_INSTALL_ONLY_DIAGNOSTIC' }
+        if ($installPassed) {
+            # The real installer was verified to have returned, so the hooks really were
+            # installed. That is recorded only from this verified PASS with INSTALLED=1 and
+            # exit 0, and never guessed from a FAIL marker. Unity, native reflection and
+            # the network stay false: none of them is exercised by this diagnostic.
+            $result.harmonyExecution = $true
+            $result.pluginHookExecution = $true
+            $result.executionUnknownReason = $null
+        }
+    } else {
+        if ($summary.Count -ne 1) { throw 'Missing or ambiguous client-authority fixture summary.' }
+        $result.checks = [int]$summary[0].Matches[0].Groups[1].Value
+        $failed = [int]$summary[0].Matches[0].Groups[2].Value
+        if ($result.checks -lt 1 -or $failed -ne $result.failures.Count -or
+            ($result.testExit -eq 0) -ne ($failed -eq 0) -or $result.testExit -notin @(0, 1) -or
+            ([bool]$ExpectFailure -ne ($failed -gt 0))) { throw "Unexpected client-authority fixture outcome: $work\test.log" }
+        $result.status = if ($failed -eq 0) { 'PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY' }
+            else { 'FAIL_ACTUAL_PRODUCT_PATH' }
+    }
 }
 catch {
     $result.status = 'FAIL_EXECUTION_OR_VALIDATION'
@@ -595,11 +814,18 @@ finally {
     # computed above, and a run that never reached one is recorded as CANCELLED
     # instead of being silently dropped.
     if ($pruneRun) {
-        $pruneOutcome = if ($result.status -ceq 'PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY') { 'PASS' }
+        # A successful diagnostic is a real success of its own mode, so it closes the
+        # generation receipt as PASS too. Only the mapping is extended: the source and
+        # cleanup fences are untouched, and every failure still closes as FAIL.
+        $pruneOutcome = if ($result.status -ceq 'PASS_OFFLINE_CLIENT_ARBITRATION_NOT_UNITY' -or
+            $result.status -ceq 'PASS_INSTALL_ONLY_DIAGNOSTIC') { 'PASS' }
             elseif ($result.status -ceq 'INCOMPLETE') { 'CANCELLED' } else { 'FAIL' }
         $pruneCompleted = Complete-PruneOutputRun -Run $pruneRun -Outcome $pruneOutcome
         Write-Output ("PRUNE_RECEIPT=" + $pruneCompleted.path + " SHA256=" + $pruneCompleted.sha256)
     }
     Write-Output ("RECEIPT_VERIFIED=" + $result.receiptVerified + " SCRATCH_REMOVED=" + $scratch.removed)
+    # A diagnostic that did not prove its install exits non-zero on the same terms as a
+    # failed business run. The business modes keep their existing exit semantics.
+    if ($InstallOnly -and $result.status -cne 'PASS_INSTALL_ONLY_DIAGNOSTIC') { exit 1 }
     if (-not $intact -or -not $result.receiptVerified) { exit 1 }
 }

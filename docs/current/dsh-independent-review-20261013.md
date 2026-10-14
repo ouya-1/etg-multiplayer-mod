@@ -1,5 +1,90 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g14仅安装诊断、即时清理及A五载体WIP归档
+
+refs #17 refs #4。基线 `f172b2bae7a188da22afb3a2e546b7cadee7f3f0`，
+#17评论830为运行前登记，评论831为本轮结果/清理及归档范围。原A此前已停止
+编辑，主审没有自行修改产品、测试、冻结断言或清理围栏。
+
+主审实际命令：
+
+```powershell
+& 'C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe' -NoProfile -File 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\tests\test_projectile_reflection_client_authority.ps1' -Source 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\src' -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-install-main-20261014-g14-main-791120cf' -InstallOnly
+```
+
+运行前已核输出不存在，实际子PowerShell为指定路径7.6.5。结果为
+`PASS_INSTALL_ONLY_DIAGNOSTIC`，compiler=0、fixture=0、runner=0；唯一实标记为
+`REFLECTION_NATIVE_INSTALL_ONLY=PASS INSTALLED=1 DIAGNOSTIC=1 INSTALL_ONLY=1 CHECKS=0`。
+result的mode/diagnostic=INSTALL_ONLY、checks=null，Harmony和插件安装路径=true，
+Unity/nativeReflection/network=false。它只证明真实InstallProjectileHooks在CLR
+替身上的本次安装，不证明真实游戏IL、正常业务或Unity/Wwise原生。
+
+capture.captured=false、complete=false、truncated=null、depth=0、levels/captureRaw
+为空，targetType/targetMethod/targetTailName均unknown；原因为
+`The capture entry recorded no exception for this run.`。历史InvalidOperationException
+未重现，真实Message仍未知，没有故意改坏输入。捕获失败分支、独立native runner、
+正常client/native/retirement本轮均未运行。g13正常client仍47/1，不能销账。
+
+输出根为 `local/issue17-install-main-20261014-g14-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 57839 | E2F9A7D39FB17328513E5FE25C0767643C4BEF98ED28F5C0A2BD31D1C2CEE541 |
+| identity.json | 16959 | 25E070FE280C37D79EEC4EF141B43A77A6C2B2168219911727CE86FEE7635C20 |
+| test.log | 86 | 5850FF7DC161F3B477D60C58279298BE5301F9EA8B40B33A5BD244BB791E7242 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 829 | C4CBE3B7FD8646385D6D057717C0AAE7B4C0D02D9C0E7732094E51C28E5B5BD1 |
+| run-completed.json | 1390 | BDBDB224AF1A3817BE26DC43B6C0B9BCB3E344EB7233F61F18CAA2880FE56F6C |
+
+75项/75唯一路径的完整路径、字节、SHA在identity.json，主审全部独立重算无变化；
+sourceFence=75、mismatch=0、intact=true。identityVerified/receiptWritten/
+receiptCreatedExclusively/finalizedClean/processesExited=true，closingErrors为空。
+result没有receiptVerified字段，不把打印缺字段得到的null记成true。
+
+真实回执runId=`262690d3-dc52-461a-bc3d-7fe47320b4b1`，
+startedAtUtc=`2026-10-14T06:28:07.1857929Z`，
+completedAtUtc=`2026-10-14T06:28:10.6197396Z`、outcome=PASS；主审独立核runId、
+start字节/SHA及完成回执两输出均同，无补录。runner PID26460，
+start=`2026-10-14T06:28:06.7890728Z`。
+
+原runner按既有围栏立即清理
+`C:\Users\17559\AppData\Local\Temp\etg-reflection-f4572dddcad343818ba4bb884badf3d2`，
+416517B到0B，主审Test-Path=false。编译器PID12500/
+`2026-10-14T06:28:09.4474421Z`及夹具PID32936/
+`2026-10-14T06:28:09.6620467Z`均已不存在；两者exit0、未超时、stdout/stderr EOF/
+logVerified/quiescent均true。被清理exe为391168B/
+43B20306D58981B1F482450AA1B817B02EFC8D90F000372B9054E23B486947AA，
+提取cs为25263B/2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0。
+local保留6文件77103B到77103B，分别是活跃诊断结果、输入身份、两真实回执、86B
+实标记及0B编译日志；没有额外local删除、Prepare/Apply或旧目录操作。
+
+本轮审核后按现字节归档以下五个测试载体，连同四份当前文档共九路径。它们是
+工作检查点，不是业务通过；没有格式化Caller原有行尾，另用ignore-space-at-eol
+核对语义。旧Lease业务增量未据安装诊断接受；独立native runner只静态/语法门，
+不在g14实际输入内，不能声称被本轮执行。其他四载体均在g14输入清单且SHA相同。
+
+| 路径 | 字节 | SHA256 | Git blob |
+| --- | ---: | --- | --- |
+| tests/ProjectileReflectionCallerTests.cs | 38253 | 7EC8F21087743D2A6FC69DE1EBC33543040EF0FDED7CC59BEB1E8EE3E551093B | 7aca29a3d03a0afdabf2f58fc977b8519efa93f5 |
+| tests/ProjectileReflectionNativeTests.cs | 51350 | 3EF71D36A188D8894DB945D47D24A96D129ECB781BD37120B2E5FF2B0D6E35B2 | 3a07d61f016e9cf86a9715ff1aa169d05c3619c8 |
+| tests/ProjectileReflectionLeaseDiscoveryTests.cs | 42846 | 507481C72C5674FB075A025E9B5AD47E5F399C2A598ACB916FF680D6A0E6E035 | 22ed97c12d7d87c1657868c52492656593dbe103 |
+| tests/test_projectile_reflection_client_authority.ps1 | 49255 | 914E37BFD9C1317107CC4ECF05DC8B89C84553CBA3650D270A8A9799AACC21B0 | ab465b28b40d6d6866475fed40c233dd63eba3be |
+| tests/test_projectile_reflection_native.ps1 | 25416 | 64B6ECAB3F911C40EA2E7CC424DC522B60E55B94F3F7CCA79C9CE5FEFAC79303 | d89b6790fb6859d1ff436d4c9789e7d3018b7fbc |
+
+冻结 `tests/ProjectileReflectionClientAuthorityTests.cs` 仍169841B/
+9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32；
+`src/EtgMultiplayerProjectileReflectionCallers.cs` 仍70996B/
+4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7；
+`src/EtgMultiplayerProjectileReflectionNative.cs` 仍127634B/
+1606E1EBABEE166DCBE0B9ECD6C4E3602E7D245D45D9BB82C39ACCB6FB0BFFEC。
+未跟踪 `docs/current/issue17-dsh-authority-review-20261012.md` 是60195B/
+B5B62EF6808F79A606E5E53D7073EB42E927ABD22EADDF1009CA04E3BF6CC318的旧DSH报告，
+仍待独立审查，不混入此次九路径；无关工具不纳入，不重复外部a22的55路径。
+
+下一阶段由原A在g14真实证据之上继续Range/Gun实际形状及嵌套接触独立账目，
+先主审静态接受，再独立按client47/0、native225/0、当前源码原3条退休反例验证。
+K2已本人结算/保留和三Host接受不重开；本轮没有部署，完整Goal仍未完成。
+
 ## 2026-10-14：外部非A非K2归档的独立接收回执
 
 refs #4 refs #6 refs #8 refs #9 refs #11 refs #13 refs #14 refs #21 refs #22。

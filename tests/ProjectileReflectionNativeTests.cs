@@ -53,7 +53,14 @@ namespace UnityEngine
     }
 }
 public class GameActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
-public sealed class PlayerController : GameActor { }
+public sealed class PlayerController : GameActor
+{
+    // The shipped ReflectBulletsInRange tail calls this right after returning the
+    // projectile to the pool (IL_00E8). Fixture stand-in so the tail transpiler's
+    // shape check sees the shipped sequence in this compilation unit too.
+    public static int CustomPostProcessCalls;
+    public void CustomPostProcessProjectile(Projectile projectile) { CustomPostProcessCalls++; }
+}
 public sealed class AIActor : GameActor { }
 public sealed class GameManager
 {
@@ -67,7 +74,17 @@ public sealed class SpeculativeRigidbody
     public bool enabled = true;
     public Vector2 Velocity = new Vector2(10f, 0f);
     public int reinitialized;
-    public void Reinitialize() { reinitialized++; }
+    // The shipped collision handler reads the projectile off the rigidbody it
+    // was handed, so the stand-in keeps that same link.
+    public Projectile projectile;
+    // The shipped rigidbody is a Component, so the entry reaches the
+// projectile through GetComponent exactly as it does in the game.
+        public T GetComponent<T>() where T : class
+        {
+            if (typeof(T) == typeof(Projectile)) return projectile as T;
+            return null;
+        }
+        public void Reinitialize() { reinitialized++; }
 }
 public sealed class ProjectileData { public float damage = 1f; }
 [Flags] public enum CoreDamageTypes { None = 0, Poison = 1 }
@@ -79,7 +96,14 @@ public sealed class Sprite
     public SpriteCollection Collection = new SpriteCollection();
 }
 public sealed class SpriteCollection { public object[] spriteDefinitions = new object[16]; }
-public sealed class tk2dSpriteAnimator { public float OverrideTimeScale = -1f; }
+public sealed class tk2dSpriteAnimator
+{
+    public float OverrideTimeScale = -1f;
+    // The shipped no-argument guard query, on the stand-in the product's guard
+    // adaptation matches by declaring type.
+    public bool invulnerable;
+    public bool QueryInvulnerabilityFrame() { return invulnerable; }
+}
 public sealed class Projectile
 {
     public readonly GameObject gameObject = new GameObject();
@@ -96,6 +120,18 @@ public sealed class Projectile
     public CoreDamageTypes damageTypes;
     public bool enabled = true, collidesWithPlayer = true, collidesWithEnemies, collidesWithProjectiles;
     public bool IsBlackBullet;
+    // The shipped Projectile exposes the id of the sword slash that last reflected
+    // it as an Int32 property with a real get_/set_ accessor pair and no backing
+    // field of the same name. A plain field would let the stand-in compile while
+    // proving nothing about a transpiler that has to see the setter call, so the
+    // stand-in carries the property -- and the private backing field keeps the name
+    // different, exactly like the shipped type.
+    private int lastReflectedSlashId;
+    public int LastReflectedSlashId
+    {
+        get { return lastReflectedSlashId; }
+        set { lastReflectedSlashId = value; }
+    }
     public float AdditionalScaleMultiplier = 1f;
     private float speed = 10f;
     private Vector2 lastVelocity = new Vector2(10f, 0f);
@@ -296,6 +332,37 @@ namespace EtgMultiplayer
             if (a == null || b == null || a.Length != b.Length) return false;
             for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
             return true;
+        }
+        // The install-only diagnostic drives the real installer and then stops. It never
+        // calls RunNativeHookTests, never reports business checks, and never touches Unity
+        // or Wwise, so its only verdict is whether InstallProjectileHooks returned. It is
+        // routed from inside the ordinary entry so the capture wrapper wraps it exactly
+        // like a normal run.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static int RunNativeHookInstallOnly()
+        {
+            Harmony harmony = new Harmony("etgm.tests.projectile-reflection-install-only");
+            try
+            {
+                Plugin().InstallProjectileHooks(harmony);
+            }
+            catch (Exception installFailure)
+            {
+                // The failure keeps travelling. The outer capture is what records the real
+                // exception chain and its message, so swallowing it here would destroy
+                // exactly the evidence this diagnostic exists to collect. No substitute
+                // exception is created and nothing is reduced to a type name: the marker
+                // is written first, then the original exception is rethrown unchanged.
+                Console.WriteLine("REFLECTION_NATIVE_INSTALL_ONLY=FAIL INSTALLED=0"
+                    + " DIAGNOSTIC=1 INSTALL_ONLY=1 CHECKS=0");
+                Console.WriteLine("REFLECTION_NATIVE_INSTALL_ONLY_REASON="
+                    + System.Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+                        installFailure.GetType().FullName ?? "unknown")));
+                throw;
+            }
+            Console.WriteLine("REFLECTION_NATIVE_INSTALL_ONLY=PASS INSTALLED=1"
+                + " DIAGNOSTIC=1 INSTALL_ONLY=1 CHECKS=0");
+            return 0;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static int RunNativeHookTests(bool retirementReview = false)
@@ -731,6 +798,12 @@ public static class ReflectionNativeTestEntry
             string path = Path.Combine(args[0], new AssemblyName(e.Name).Name + ".dll");
             return File.Exists(path) ? Assembly.LoadFrom(path) : null;
         };
+        if (args.Length > 1 && args[1] == "install-only")
+        {
+            // Routed before the suite entry on purpose: the diagnostic must be unable to
+            // fall through into RunNativeHookTests.
+            return EtgMultiplayer.EtgMultiplayerPlugin.RunNativeHookInstallOnly();
+        }
         return EtgMultiplayer.EtgMultiplayerPlugin.RunNativeHookTests(
             args.Length > 1 && args[1] == "retirement-review");
     }

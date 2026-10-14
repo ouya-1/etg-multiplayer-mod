@@ -61,6 +61,12 @@ namespace EtgMultiplayer
             internal readonly PlayerController player;
             internal readonly uint id;
             internal bool blockClientSend;
+            // Fixture-side wire loss. A case can prove what the product does when
+            // a message never arrives, without pretending the product produced a
+            // state it did not.
+            internal int dropToHost, dropToClient;
+            // The enemy the client knows the host projection belongs to.
+            internal AIActor MirrorOwner;
             internal LeasePair()
             {
                 StaticReferenceManager.AllProjectiles.Clear();
@@ -89,8 +95,37 @@ namespace EtgMultiplayer
             internal Projectile Replica { get { return World.projectile; } }
             internal Projectile AddWorld()
             {
+                Projectile p = Shot();                H.enemyStates[42] = new EnemyState { actor = (AIActor)p.Owner, floor = H.hostFloorCounter };
+                // A real client learns the enemies through the world sync, so the
+                // stand-in knows the same enemy the projection belongs to. Without
+                // it the client cannot resolve the identity the host released and
+                // has to refuse the reflection instead of running it against a
+                // bullet that belongs to nobody.
+                MirrorOwner = new AIActor();
+                C.enemyStates[42] = new EnemyState { actor = MirrorOwner, floor = C.myFloor };
+                H.RegisterHostProjectile(p, 42, 0, 0, 0, 0);
+                byte[] birth = H.worldSnapshots[H.worldSnapshots.Count - 1];
+                ReplicaIn(C, delegate { C.HandleProjectileSnapshot(birth); });
+                return p;
+            }
+            // A second projection that belongs to the same enemy the first one already
+            // belongs to, on both ends. Two projections under one owner is what the
+            // client really resolves, so the second one is registered with the existing
+            // host owner and touches neither enemy table. Writing a fresh actor into the
+            // client's table would hand the client an object it never learned through the
+            // world sync, and taking the host's actor would hand it a host-side object.
+            internal Projectile AddSharedOwnerWorld()
+            {
                 Projectile p = Shot();
-                H.enemyStates[42] = new EnemyState { actor = (AIActor)p.Owner, floor = H.hostFloorCounter };
+                AIActor owner = (AIActor)H.enemyStates[42].actor;
+                p.Owner = owner;
+                // Shot() already pointed the shooter at the rigidbody of the enemy it
+                // made up, and that enemy is registered nowhere. Reusing the owner
+                // without reusing its rigidbody would leave the shooter describing a
+                // body the host never knew, so the released state would carry a shooter
+                // identity the client cannot resolve. Both ends have to describe the
+                // same registered enemy.
+                p.Shooter = owner.specRigidbody;
                 H.RegisterHostProjectile(p, 42, 0, 0, 0, 0);
                 byte[] birth = H.worldSnapshots[H.worldSnapshots.Count - 1];
                 ReplicaIn(C, delegate { C.HandleProjectileSnapshot(birth); });
@@ -115,13 +150,69 @@ namespace EtgMultiplayer
                     target.HandleProjectileReflectionTransport(datagram.bytes, datagram.sender == H ? Host : Client);
                 });
             }
+            // Wraps a product message in the real three layers -- MessageCodec, then
+            // DeliveryWire, then TransportWire -- and hands the outer frame straight to
+            // the receiving end's real transport entry, exactly as the socket would.
+            // The sending side's outbound validation is never consulted, which is what
+            // a stale, duplicate, foreign-owner or off-route peer actually looks like.
+            // The sequence is supplied by the caller so a delivery-layer sequence can
+            // never mask the business-level stale/duplicate distinction under test.
+            internal bool DeliverToHost(ProjectileReflectionMessage message, ulong sequence)
+            {
+                if (message == null) return false;
+                byte[] payload = ProjectileReflectionMessageCodec.Encode(message);
+                if (payload == null || payload.Length == 0) return false;
+                byte[] packet = ProjectileReflectionDeliveryWire.Encode(CP.delivery.Route,
+                    ProjectileReflectionDeliveryWire.Data, sequence,
+                    ProjectileReflectionObservationCodec.Hash(payload), payload);
+                if (packet == null || packet.Length == 0) return false;
+                byte[] bytes = ProjectileReflectionTransportWire.WrapDelivery(packet);
+                if (bytes == null || bytes.Length == 0) return false;
+                Receive(new LeaseDatagram { sender = C, bytes = bytes });
+                return true;
+            }
+
+            // The host's own delivery channel only accepts a Data frame whose sequence is
+            // exactly the one it is waiting for (`Receive`: `frame.Sequence != nextReceive`
+            // is a hard reject), so a sentinel number would be dropped by the delivery
+            // layer before arbitration ever saw it -- and `DeliverToHost` returning true
+            // would then prove nothing. This reads the real counter off the host's own
+            // channel, so the injected frame lands in the exact slot the host already
+            // consumed up to, and the business-level stale/duplicate distinction stays
+            // the thing under test. Nothing on the product side is changed or relaxed.
+            internal ulong NextHostInboundSequence()
+            {
+                const System.Reflection.BindingFlags Any =
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Public;
+                object peer = HP;
+                Require(peer != null, "The host has no peer record to read the inbound slot from.");
+                System.Reflection.FieldInfo deliveryField = peer.GetType().GetField("delivery", Any);
+                Require(deliveryField != null, "The host peer record has no delivery field.");
+                object delivery = deliveryField.GetValue(peer);
+                Require(delivery != null, "The host peer record has no delivery channel yet.");
+                // ProjectileReflectionMessageDelivery keeps its channel in a private
+                // readonly field, and nextReceive lives on that channel -- not on the
+                // wrapper -- so the read has to take both hops.
+                System.Reflection.FieldInfo channelField = delivery.GetType().GetField("channel", Any);
+                Require(channelField != null, "The host delivery wrapper has no channel field.");
+                object channel = channelField.GetValue(delivery);
+                Require(channel != null, "The host delivery wrapper has no channel yet.");
+                System.Reflection.FieldInfo field = channel.GetType().GetField("nextReceive", Any);
+                Require(field != null, "The host delivery channel has no receive counter to read.");
+                return (ulong)field.GetValue(channel);
+            }
+
             internal void Pump()
             {
                 int count = 0;
                 while (packets.Count != 0)
                 {
                     Require(++count <= 256, "Fixture packet pump exceeded its bound.");
-                    Receive(packets.Dequeue());
+                    LeaseDatagram datagram = packets.Dequeue();
+                    if (datagram.sender == C && dropToHost > 0) { dropToHost--; continue; }
+                    if (datagram.sender == H && dropToClient > 0) { dropToClient--; continue; }
+                    Receive(datagram);
                 }
             }
             internal void Query(float now)
@@ -140,6 +231,36 @@ namespace EtgMultiplayer
             { return ReplicaIn(H, delegate { return H.ReadHostProjectileReflectionLease(query, HP.delivery.Route); }); }
             internal ProjectileReflectionMessage PendingReply()
             { return Read(CP.leaseQueries[id].query); }
+            // Read-only observation of what a side actually put on the wire. It
+            // walks the captured outbound datagrams newest-first, unwraps each one
+            // through the product's own envelope reader, decodes the inner message
+            // with the product codec, and returns the most recent Request. Nothing
+            // is enqueued, consumed, acknowledged or synthesized: a frame that does
+            // not decode is simply skipped, so a missing Request reads as null
+            // rather than as an invented one.
+            internal ProjectileReflectionMessage Peek(bool host)
+            {
+                EtgMultiplayerPlugin side = host ? H : C;
+                for (int index = sent.Count - 1; index >= 0; index--)
+                {
+                    LeaseDatagram datagram = sent[index];
+                    if (datagram.sender != side || datagram.bytes == null) continue;
+                    ProjectileReflectionTransportWire.Frame frame;
+                    if (!ProjectileReflectionTransportWire.TryRead(datagram.bytes, out frame)) continue;
+                    if (frame.Kind != ProjectileReflectionTransportWire.Delivery || frame.Packet == null) continue;
+                    // The world envelope carries a delivery frame, and only that
+                    // frame carries the business message. Skipping this layer means
+                    // every real Request is silently passed over.
+                    ProjectileReflectionDeliveryWire.Frame delivery;
+                    if (!ProjectileReflectionDeliveryWire.TryRead(frame.Packet, out delivery)) continue;
+                    if (delivery.Kind != ProjectileReflectionDeliveryWire.Data || delivery.Payload == null) continue;
+                    ProjectileReflectionMessage message;
+                    if (!ProjectileReflectionMessageCodec.TryRead(delivery.Payload, out message) || message == null) continue;
+                    if (message.Kind != ProjectileReflectionMessageKind.Request) continue;
+                    return message;
+                }
+                return null;
+            }
             internal bool Apply(ProjectileReflectionLeaseLookup lookup)
             { return ReplicaIn(C, delegate { return C.ApplyProjectileReflectionLeaseReply(CP, lookup); }); }
             internal ProjectileReflectionReplicaState Snapshot(Projectile projectile)

@@ -1,5 +1,25 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：g14主审诊断已完成，原A下一阶段仍先审后测
+
+原A停止编辑后，主审从 `f172b2bae7a188da22afb3a2e546b7cadee7f3f0` 独立运行
+g14仅安装诊断，#17评论831记结果：真实InstallProjectileHooks的CLR替身安装通过，
+compiler/fixture/runner均0，checks=null。没有进入正常业务、退休或Unity原生；
+没有捕获异常，历史InvalidOperationException真实Message仍unknown，不能伪造。
+75输入、生成前/完成回执核同，排他Temp416517B到0B且已不存在；local6文件
+77103B保留当前最小证据，无额外local删除/Prepare/Apply。
+
+五个A测试载体本轮按原字节归档为WIP，精确身份见主审记录。Caller既有行尾保留，
+Lease旧业务增量不据诊断接受，独立native runner只静态审查、未执行；专项旧报告
+仍待独立审查。外部a22的55路径不重复，K2本人结算/保留及三Host接受不重开。
+
+接下去仍是原 `task_8b905dc42f9d` / `ctx_26247a4990b9`，
+终端 `term_0f70a2b2-104e-44d9-bc86-24cf9d631fa7`；新主真实身份和原Run不变。
+原A须等主审明确下一阶段窄授权，不以本段文档自行恢复自测或扩大文件范围。
+下一阶段是实际Range/Gun形状及嵌套接触独立账目，g13的47/1尚未修；候选先审，
+再主审按client47/0、native225/0、当前源码原3条退休反例独立运行。冻结客户端
+夹具不改，禁止自测/游戏/Unity-Wwise原生/部署/自行结算；完整Goal仍开放。
+
 ## 2026-10-14：外部非A非K2归档已核收
 
 用户通知的 `a22fceabdb01f1369e4d98fa63d57f8df324a187` 已重新fetch并核收，
