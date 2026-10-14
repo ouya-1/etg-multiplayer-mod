@@ -371,6 +371,23 @@ namespace EtgMultiplayer
                 framePhaseExclusive[i] = 0.0;
                 phaseDepth[i] = 0;
             }
+            // Re-arm the per-frame creation quota here, not only in EndFrame: the
+            // Update() frame in src/EtgMultiplayerMod.cs is not fenced, so a frame
+            // that ends early never reaches EndFrame, and its spent quota would be
+            // charged to the next frame.  See
+            // docs/current/issue8-dsh-clock-budget-review-20261013.md.
+            PublishCreatePeakAndRearm();
+        }
+
+        // Publishes the frame's creation peak and re-arms the quota.  EndFrame (the
+        // normal close) and BeginFrame (a frame that ended early) both call it.
+        private void PublishCreatePeakAndRearm()
+        {
+            for (int i = 0; i < CreateClassCount; i++)
+            {
+                if (createUsed[i] > createPeakPerFrame[i]) createPeakPerFrame[i] = createUsed[i];
+                createUsed[i] = 0;
+            }
         }
 
         public void Enter(int phase, double now)
@@ -437,11 +454,7 @@ namespace EtgMultiplayer
             }
             // The frame's creation usage is final here: publish the peak before the
             // counters are cleared for the next frame.
-            for (int i = 0; i < CreateClassCount; i++)
-            {
-                if (createUsed[i] > createPeakPerFrame[i]) createPeakPerFrame[i] = createUsed[i];
-                createUsed[i] = 0;
-            }
+            PublishCreatePeakAndRearm();
             // Bulk that was deferred and has now missed a whole service window is
             // starvation; the overdue rule inside TryReserveWork exists so this
             // counter stays at zero.

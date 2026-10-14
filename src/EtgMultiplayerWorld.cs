@@ -1053,7 +1053,7 @@ namespace EtgMultiplayer
                 // and is not deferred because a bulk transfer is in flight.
                 double terminalEstimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassControl);
                 if (!workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassControl, terminalEstimate,
-                    Time.realtimeSinceStartup * 1000.0))
+                    (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)))
                 {
                     workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassControl);
                     terminalReserveRefusals++;
@@ -1188,13 +1188,13 @@ namespace EtgMultiplayer
                 catalogBroadcastPending = false;
                 return;
             }
-            double now = Time.realtimeSinceStartup * 1000.0;
+            double now = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, now);
             while (catalogBroadcastCursor < descriptorCatalog.Count)
             {
                 double estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk);
                 if (!workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassBulk, estimate,
-                    Time.realtimeSinceStartup * 1000.0))
+                    (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)))
                 {
                     workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassBulk);
                     catalogBroadcastDeferred++;
@@ -1210,7 +1210,7 @@ namespace EtgMultiplayer
                 catalogBroadcastChunks++;
                 catalogBroadcastCursor += ProjectileDescriptorCatalog.MaxEntriesPerChunk;
             }
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             if (catalogBroadcastCursor >= descriptorCatalog.Count)
             {
                 catalogBroadcastPending = false;
@@ -1249,14 +1249,14 @@ namespace EtgMultiplayer
             // soft share while the frame headroom lasts.  A peer that stops asking
             // goes stale and stops outranking anyone (StreamStaleMs).
             int peerStream = connection.assignedSlot;
-            double requestNow = Time.realtimeSinceStartup * 1000.0;
+            double requestNow = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
             int cursor;
             catalogSendCursor.TryGetValue(connection.handle, out cursor);
             int start = cursor;
             int sentNow = 0;
             if (start < descriptorCatalog.Count)
                 workGovernor.NoteStreamWaiting(FrameWorkGovernor.WorkClassBulk, peerStream, requestNow);
-            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             while (start < descriptorCatalog.Count)
             {
                 // R6-P03: the catalog is bulk work like the goop baseline, so it
@@ -1267,10 +1267,10 @@ namespace EtgMultiplayer
                 // attempted first, so a fresh request always makes progress.
                 double chunkEstimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk);
                 if (sentNow > 0 && !workGovernor.TryReserveWorkFor(FrameWorkGovernor.WorkClassBulk,
-                    peerStream, chunkEstimate, Time.realtimeSinceStartup * 1000.0))
+                    peerStream, chunkEstimate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)))
                 {
                     workGovernor.NoteStreamDeferred(FrameWorkGovernor.WorkClassBulk, peerStream,
-                        Time.realtimeSinceStartup * 1000.0);
+                        (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
                     catalogSendDeferred++;
                     break;
                 }
@@ -1287,7 +1287,7 @@ namespace EtgMultiplayer
                     ProfileSeconds(profileClock.ElapsedTicks - chunkStarted) * 1000.0);
                 start += ProjectileDescriptorCatalog.MaxEntriesPerChunk;
             }
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             if (start >= descriptorCatalog.Count)
             {
                 catalogSendCursor.Remove(connection.handle);

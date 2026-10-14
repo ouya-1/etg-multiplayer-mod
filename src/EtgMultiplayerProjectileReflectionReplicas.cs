@@ -9,6 +9,9 @@ namespace EtgMultiplayer
         private long reflectionSnapshotsPublished, reflectionSnapshotsApplied, reflectionSnapshotsRejected;
         private long reflectionReplicaComponentsRestored, reflectionReplicaComponentsRejected;
         private long reflectionReplicaMotionRestored, reflectionReplicaMotionSkipped;
+        // How often the adopted collision bits had to be put back after the world
+        // layer rewrote the object from its own sample.
+        private long reflectionReplicaAuthorityReasserted;
 
         private void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery channel,
             Dictionary<uint, ulong> published)
@@ -135,11 +138,32 @@ namespace EtgMultiplayer
         private void ApplyProjectileReflectionComponents(NetworkProjectile state)
         {
             Projectile projectile = state.projectile;
-            if (state.reflection == null || ReferenceEquals(state.reflectionAppliedTo, projectile)
+            if (state.reflection == null
                 || !ReflectionReplicaCurrent(state, projectile) || projectile.specRigidbody == null) return;
             ProjectileReflectionObservation observation;
             ProjectileReflectionAgunimState agunim;
             if (!state.reflection.TryRead(out observation, out agunim)) return;
+            // The motion and the component block belong to the lease and are
+            // restored exactly once, but the world layer keeps rewriting this
+            // object from its own sample on every tick -- collision bits above
+            // all. An adopted reflection is the authoritative state until a newer
+            // world sample arrives, so the flags are re-asserted here on every
+            // pass. Restoring them only once let the very next world sample put
+            // the object back to its pre-reflection collision bits, and the two
+            // ends stopped agreeing on the state they had already closed a
+            // handoff around.
+            if (ReferenceEquals(state.reflectionAppliedTo, projectile))
+            {
+                if (!IsProjectileSampleNewer(state.sequence, state.reflection.WorldSequence))
+                {
+                    projectile.collidesWithPlayer = observation.PlayerCollision;
+                    projectile.collidesWithEnemies = observation.EnemyCollision;
+                    projectile.collidesWithProjectiles = observation.ProjectileCollision;
+                    projectile.IsBlackBullet = observation.Black;
+                    reflectionReplicaAuthorityReasserted++;
+                }
+                return;
+            }
             SpeculativeRigidbody body = projectile.specRigidbody;
             bool projectileEnabled = projectile.enabled, bodyEnabled = body.enabled;
             state.reflectionAppliedTo = projectile;
@@ -156,6 +180,10 @@ namespace EtgMultiplayer
                     projectile.LastVelocity = new Vector2(observation.LastVelocityX, observation.LastVelocityY);
                     projectile.AdditionalScaleMultiplier = observation.AdditionalScale;
                     body.Velocity = new Vector2(observation.VelocityX, observation.VelocityY);
+                    projectile.collidesWithPlayer = observation.PlayerCollision;
+                    projectile.collidesWithEnemies = observation.EnemyCollision;
+                    projectile.collidesWithProjectiles = observation.ProjectileCollision;
+                    projectile.IsBlackBullet = observation.Black;
                     state.reflectionMotionRestored = true;
                     reflectionReplicaMotionRestored++;
                 }

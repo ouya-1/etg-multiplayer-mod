@@ -494,7 +494,11 @@ namespace EtgMultiplayer
         // roster controls also carry their wire session.
         // 130: shrine reservations and completions carry the exact requester binding.
         // 131: recovery handshakes echo a per-attempt nonce, not only a process identity.
-        public const byte Revision = 131;
+        // 132: companion orbital definitions may carry an exact creator-slot suffix after the
+        //      4-byte item id (4..4+OrbitalVariantMax bytes).  A 131 peer rejects any defLength != 4
+        //      and drops the whole companion state packet when one record fails to parse, so the
+        //      two generations must never share a revision.
+        public const byte Revision = 132;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

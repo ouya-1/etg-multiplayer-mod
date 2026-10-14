@@ -88,6 +88,57 @@ namespace EtgMultiplayer
             public float nextScanAt;
         }
 
+        // =====================================================================
+        // ETGM-DEBUG-BLACK (用户 2026-10-12 主机进地图全黑) 临时取证
+        // ---------------------------------------------------------------------
+        // 只在收集 Pixelator 遮挡收敛后的静态证据，不改任何游戏状态。
+        // 输出节流：每 2s 一行，直到该行"黑格数+最黑房名"稳定。
+        private float occDiagNextAt;
+        private string occDiagLast = "";
+        private int occDiagStable;
+        private static long occDiagSamples;
+
+        // 由 `decompiled/Pixelator.cs` 在写 `cellData.occlusionData.cellOcclusion` 之前调用。
+        public static void DebugOcclusionApply(CellData cell, float targetOcclusion)
+        {
+            try
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.sessionStarted) return;
+                if (occDiagSamples++ % 64 != 0) return; // 抽样：每帧每 64 个格
+                CellOcclusionData o = cell.occlusionData;
+                plugin.NoteOcclusion(cell, targetOcclusion, o.cellOcclusion,
+                    o.cellVisibleTargetOcclusion, o.cellVisitedTargetOcclusion,
+                    o.cellRoomVisiblityCount, o.cellRoomVisitedCount);
+            }
+            catch (Exception) { }
+        }
+
+        public static void DebugOcclusionSample(CellData cell, CellData source, RoomHandler parentRoom, float preset)
+        {
+        }
+
+        private readonly Dictionary<string, int> occDiagByRoom = new Dictionary<string, int>();
+        private readonly Dictionary<string, float> occDiagMinTarget = new Dictionary<string, float>();
+        private int occDiagBlackCells;
+        private int occDiagTotalCells;
+
+        private void NoteOcclusion(CellData cell, float target, float current, float visible, float visited, int visCount, int visitedCount)
+        {
+            RoomHandler room = cell != null ? cell.parentRoom : null;
+            string name = room != null ? room.GetRoomName() : "(no-room)";
+            occDiagTotalCells++;
+            if (target <= 0.01f && visible <= 0.01f && visited <= 0.01f)
+            {
+                occDiagBlackCells++;
+                int c;
+                if (!occDiagByRoom.TryGetValue(name, out c)) c = 0;
+                occDiagByRoom[name] = c + 1;
+                float m;
+                if (!occDiagMinTarget.TryGetValue(name, out m) || target < m) occDiagMinTarget[name] = target;
+            }
+        }
+
         private readonly Dictionary<int, RoomWater> roomWaterHelpers = new Dictionary<int, RoomWater>();
         private readonly HashSet<string> roomEventsLogged = new HashSet<string>();
         private float roomPresentationTimer;
@@ -152,6 +203,38 @@ namespace EtgMultiplayer
             bool applied = entry != null && entry.helper != null
                 ? ReassertRoomWaterPresentation(entry, reflections) : false;
             LogRoomPresentation(room, bossRoom, reflections, entry, applied);
+            TickOcclusionDiagnostic(room);
+        }
+
+        // ETGM-DEBUG-BLACK：周期性把"哪些房是黑的 + 主机 CurrentRoom 名"落进日志。
+        private void TickOcclusionDiagnostic(RoomHandler room)
+        {
+            try
+            {
+                float now = Time.unscaledTime;
+                if (now < occDiagNextAt) return;
+                occDiagNextAt = now + 2f;
+                string owner = room != null ? room.GetRoomName() : "-";
+                // 找最黑的房
+                string worst = "-";
+                int worstCount = 0;
+                foreach (KeyValuePair<string, int> kv in occDiagByRoom)
+                {
+                    if (kv.Value > worstCount) { worstCount = kv.Value; worst = kv.Key; }
+                }
+                string line = "black=" + occDiagBlackCells + "/" + occDiagTotalCells
+                    + " rooms=" + occDiagByRoom.Count + " worst=" + worst + "x" + worstCount
+                    + " ownRoom=" + owner;
+                if (line == occDiagLast) { occDiagStable++; }
+                else { occDiagStable = 0; occDiagLast = line; }
+                LogBoth("[occ-diag] tag=- src="
+                    + (IsClient ? "client" : "host") + " " + line + " stable=" + occDiagStable);
+                occDiagBlackCells = 0;
+                occDiagTotalCells = 0;
+                occDiagByRoom.Clear();
+                occDiagMinTarget.Clear();
+            }
+            catch (Exception) { }
         }
 
         // 发现 helper：两条途经都走，顺序固定、主机与客户端完全一致、且**不依赖"此刻有活跃敌人"**。

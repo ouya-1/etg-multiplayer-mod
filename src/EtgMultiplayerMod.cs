@@ -1000,6 +1000,7 @@ namespace EtgMultiplayer
             chestCarryAuthorityEnabled = cfgChestCarryAuthority.Value;
 
             OpenFileLog();
+            InitRoomVisibilityDiagnostics();
             ParseArgs();
             InitializeParticipantIdentity();
             // Bind the socket before recovery so the port-derived identity
@@ -1429,7 +1430,7 @@ namespace EtgMultiplayer
             double profileFrameStart = Time.realtimeSinceStartup;
             // R6 (plan 9.4 step 1): the frame begins once and every phase below
             // charges the same budget; no Tick re-arms it.
-            workGovernor.BeginFrame(profileFrameStart * 1000.0);
+            workGovernor.BeginFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             // The frame delta IS the stutter signal the release gates talk
             // about; the plugin's own Update duration is a separate metric.
             ProfileBeginFrame(dt);
@@ -1440,9 +1441,9 @@ namespace EtgMultiplayer
             // 而 `Time.unscaledTime` 会被读表的时刻带着漂；tick 是这一局自己的时间轴。
             sessionTick++;
 
-            workGovernor.Enter(FrameWorkGovernor.PhaseOther, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseOther, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             EnforceWindowArrangement();
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("window");
             TickKeyConflictNotice();
             if (nativeRebindTarget < 0 && Input.GetKeyDown(cfgToggleKey.Value))
@@ -1462,12 +1463,12 @@ namespace EtgMultiplayer
             // Connecting 走到 Connected，把它放在泵后面就会永远等不到。
             TickSteamSocketsFlow();
             ProcessTransportRecovery();
-            workGovernor.Enter(FrameWorkGovernor.PhaseReceive, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseReceive, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             PumpReceive();
             ProcessTransportRecovery();
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("net");
-            workGovernor.Enter(FrameWorkGovernor.PhaseControl, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseControl, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             // 规格 B：原生"保存并退出"的检测与停发（必须排在 `TickSend` 之前），以及它的延迟清理。
             TickNativeSessionExit();
             TickNativeSessionExitTeardown();
@@ -1484,9 +1485,9 @@ namespace EtgMultiplayer
             TickGroundLootSweep();
             TickFoyerLobby(dt);
             TickFoyerGate(dt);
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("session");
-            workGovernor.Enter(FrameWorkGovernor.PhaseState, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseState, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickGhosts(dt);
             // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
             TickCompanions(dt);
@@ -1521,17 +1522,17 @@ namespace EtgMultiplayer
             // R5-P02/T03-02 assertions caught.
             RefreshResourceTelemetry();
             ProfileCombatMark(CombatProfilePart.Projectiles);
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
-            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerShots(dt);
             TickCatalogRequests(dt);
             ProfileCombatMark(CombatProfilePart.PlayerShots);
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
-            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerMeshes(dt);
             ProfileCombatMark(CombatProfilePart.PlayerMeshes);
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
-            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickRocketSync(dt);
             ProfileCombatMark(CombatProfilePart.Rockets);
             TickBossSync(dt);
@@ -1566,16 +1567,18 @@ namespace EtgMultiplayer
             TickStatueEyeGlow();
             TickGullOutro();
             ProfileCombatMark(CombatProfilePart.Telegraphs);
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("combat");
-            workGovernor.Enter(FrameWorkGovernor.PhaseState, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseState, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
             TickRemoteTargets(dt);
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
             TickNetworkRooms(dt);
+            // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
+            TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
             TickBossAssemblies(dt);
             // 用户 2026-09-20「为什么四个冰面不一样」：Gorgun(Meduzi) 房地面水层
@@ -1583,7 +1586,7 @@ namespace EtgMultiplayer
             // boss 房生效，选项已生效且四边形还在时一个字节都不写。见
             // `src/EtgMultiplayerRoomPresentation.cs`（含逐端读数与判据）。
             TickRoomPresentation(dt);
-            workGovernor.Enter(FrameWorkGovernor.PhaseIndex, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseIndex, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickEnvironment(dt);
             // P5-7/P5-8：神龛的每帧推进（主机裁决队列/超时重发；客户端重试与镜像收敛）。
             TickShrines(dt);
@@ -1598,8 +1601,8 @@ namespace EtgMultiplayer
             TickChestCarry(dt);
             // P5-19①（Revision 65）：地图点选传送的在途请求重发与超时放弃。
             TickMapTeleport(dt);
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
-            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickDeferredBlanks();
             // R9.2: a suppressed strike whose answer never came is retransmitted here, in the tick,
             // never from inside the item's own use call.
@@ -1614,9 +1617,9 @@ namespace EtgMultiplayer
             // created for which slot are still really there, and which ended (their own controller
             // destroys them: the turret's timed undeploy, its room-clear hook, or a floor change).
             TickSummonedEntities();
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             FlushSlowHandlerSamples();
-            workGovernor.Enter(FrameWorkGovernor.PhaseOther, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseOther, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickBlankRelay();
             TickSpectrePhase(dt);
             ProfileMark("world");
@@ -1645,11 +1648,11 @@ namespace EtgMultiplayer
             TickSettlement(dt);
             TickFlipMonitor();
             ProcessTransportRecovery();
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("tail");
             // R6 (plan 9.2.1/9.2.2): the frame closes with union, exclusive and
             // unknown times published next to the frame distribution.
-            workGovernor.EndFrame(Time.realtimeSinceStartup * 1000.0, dt * 1000.0);
+            workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);
             ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
             TickLog(dt);
         }
@@ -2318,7 +2321,7 @@ namespace EtgMultiplayer
                 }
             }
 
-            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             spawningDummy = true;
             GameObject go = null;
             try
@@ -2343,7 +2346,7 @@ namespace EtgMultiplayer
             finally { spawningDummy = false; }
             ProfileSpawn();
             PerfEnemyReplicaSpawn();
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             if (go == null) return;
             go.name = "EtgmEnemy_" + id;
             // P3-2：D 端残留的最后一处分岔 —— 这具复制体是**何时**被创建的（在移除之后创建 ⇒ id 复用/重建）。

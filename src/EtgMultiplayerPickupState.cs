@@ -136,6 +136,12 @@ namespace EtgMultiplayer
                         writer.Write((ushort)text.Length);
                         writer.Write(text);
                     }
+                    // A native serializer may push a null reference straight from
+                    // its field (BankBagItem.ID01..ID03 before StoreData, and the
+                    // chest teleporter's cached string).  Null is a value the
+                    // native deserialize contract accepts back, so it travels as
+                    // its own tag instead of failing the whole share.
+                    else if (value == null) { writer.Write((byte)5); }
                     else throw new InvalidDataException("Equipment state contains an unsupported primitive.");
                 }
                 if (stream.Length > MaxPickupStateBytes)
@@ -199,6 +205,7 @@ namespace EtgMultiplayer
                             if (size > 512 || size > stream.Length - stream.Position) return null;
                             state.extra.Add(new UTF8Encoding(false, true).GetString(reader.ReadBytes(size)));
                         }
+                        else if (tag == 5) state.extra.Add(null);
                         else return null;
                     }
                     return stream.Position == stream.Length ? state : null;

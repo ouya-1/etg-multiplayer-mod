@@ -95,6 +95,8 @@ namespace EtgMultiplayer
             public ulong opId;
             public uint tick;
             public uint sourceCauseId;
+            // The host's own `suppressSplashes` argument for this op (only Circle/Ring take one).
+            public bool suppressSplashes;
             public float ax, ay, bx, by, cx;
             public float recordedAt;
             public float lifespanSeconds;
@@ -151,6 +153,12 @@ namespace EtgMultiplayer
         private float goopBaselineProactiveAt = -1000f;
         private const float GoopBaselineProactiveSeconds = 2f;
         private long goopTransformUnknowns;
+        // Source causality (see GoopWire.CauseFormExact).  `goopSourceCauseZeroCaptured` counts a
+        // host cause that really was 0; `goopSourceCauseReplays` counts replayed adds that handed
+        // the native entry a known cause rather than the "no known cause" default;
+        // `goopCauseFormUnknowns` counts records whose form byte is neither legacy nor exact, which
+        // are read as legacy rather than guessed at.
+        private long goopSourceCauseZeroCaptured, goopSourceCauseReplays, goopCauseFormUnknowns;
         private struct GoopDefinitionKey : IEquatable<GoopDefinitionKey>
         {
             public readonly string Name;
@@ -686,7 +694,8 @@ namespace EtgMultiplayer
         }
 
         private static void GoopRecord(EtgMultiplayerPlugin plugin, DeadlyDeadlyGoopManager manager,
-            byte op, float ax, float ay, float bx, float by, float cx)
+            byte op, float ax, float ay, float bx, float by, float cx, int sourceCause,
+            bool suppressSplashes)
         {
             GoopDefinition def = manager.goopDefinition;
             if (def == null) return;
@@ -701,7 +710,22 @@ namespace EtgMultiplayer
             record.tick = plugin.goopHostTick;
             record.recordedAt = Time.unscaledTime;
             record.lifespanSeconds = def.usesLifespan ? def.lifespan + def.fadePeriod : float.MaxValue;
-            record.sourceCauseId = 0u;
+            // The native cause token, verbatim and signed - every int32, 0 included.
+            // What this fixes is a *dropped* non-zero cause, not a faked one: the replayed add used
+            // to be made through the two-argument AddGoopCircle/AddGoopRing overloads, whose native
+            // default is -1, so a host cause such as the random 1..999 of TimedAddGoopCircle_CR
+            // reached the receiver as "no known cause".  The native splash gate then took the
+            // *different* branch from the host: a second splash where the host suppressed one, and
+            // no suppression where the host suppressed.  The pre-fix capture also wrote 0 into the
+            // field, but 0 was inert - the old apply path never read it.  The marker byte in the
+            // record (GoopWire.CauseFormExact) is what lets a real 0 be told apart from that.
+            if (sourceCause == 0) plugin.goopSourceCauseZeroCaptured++;
+            record.sourceCauseId = GoopWire.EncodeSourceCause(sourceCause);
+            // The host's own splash suppression, carried verbatim: it is a real host-side argument,
+            // not a receiver choice.  SlaughterRoom passes true (IL_020D `ldc.i4.1`), and GoopDoer
+            // forwards its own serialized field, so a client that dropped this bit would splash
+            // where the host stayed silent.
+            record.suppressSplashes = suppressSplashes;
             record.ax = ax; record.ay = ay; record.bx = bx; record.by = by; record.cx = cx;
             plugin.goopBatch.Add(record);
             // Journaled the moment the id exists, not when its datagram happens to go out: the live
@@ -721,34 +745,40 @@ namespace EtgMultiplayer
         }
 
         public static void GoopCirclePostfix(DeadlyDeadlyGoopManager __instance,
-            Vector2 center, float radius)
+            Vector2 center, float radius, int sourceID, bool suppressSplashes)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
-            GoopRecord(plugin, __instance, GoopWire.OpCircle, center.x, center.y, radius, 0f, 0f);
+            GoopRecord(plugin, __instance, GoopWire.OpCircle, center.x, center.y, radius, 0f, 0f, sourceID,
+                suppressSplashes);
         }
 
         public static void GoopRingPostfix(DeadlyDeadlyGoopManager __instance,
-            Vector2 center, float minRadius, float maxRadius)
+            Vector2 center, float minRadius, float maxRadius, int sourceID, bool suppressSplashes)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
-            GoopRecord(plugin, __instance, GoopWire.OpRing, center.x, center.y, minRadius, maxRadius, 0f);
+            GoopRecord(plugin, __instance, GoopWire.OpRing, center.x, center.y, minRadius, maxRadius, 0f,
+                sourceID, suppressSplashes);
         }
 
+        // AddGoopLine/AddGoopRect have no source parameter at all: their bodies call
+        // AddGoopedPosition with the -1 literal (AddGoopLine IL_0203-0205, AddGoopRect
+        // IL_0070-0072), so "no known cause" is the host's real value and the only one a
+        // receiver may replay.  Recording anything else here would invent causality.
         public static void GoopLinePostfix(DeadlyDeadlyGoopManager __instance,
             Vector2 p1, Vector2 p2, float radius)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
-            GoopRecord(plugin, __instance, GoopWire.OpLine, p1.x, p1.y, p2.x, p2.y, radius);
+            GoopRecord(plugin, __instance, GoopWire.OpLine, p1.x, p1.y, p2.x, p2.y, radius, GoopWire.SourceCauseNone, false);
         }
 
         public static void GoopRectPostfix(DeadlyDeadlyGoopManager __instance, Vector2 min, Vector2 max)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
-            GoopRecord(plugin, __instance, GoopWire.OpRect, min.x, min.y, max.x, max.y, 0f);
+            GoopRecord(plugin, __instance, GoopWire.OpRect, min.x, min.y, max.x, max.y, 0f, GoopWire.SourceCauseNone, false);
         }
 
         public static void GoopRemoveCirclePostfix(DeadlyDeadlyGoopManager __instance,
@@ -756,7 +786,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
-            GoopRecord(plugin, __instance, GoopWire.OpRemoveCircle, center.x, center.y, radius, 0f, 0f);
+            GoopRecord(plugin, __instance, GoopWire.OpRemoveCircle, center.x, center.y, radius, 0f, 0f, GoopWire.SourceCauseNone, false);
         }
 
         // One postfix per shape for the six transformation entries: the method
@@ -773,7 +803,9 @@ namespace EtgMultiplayer
                 plugin.goopTransformUnknowns++;
                 return;
             }
-            GoopRecord(plugin, __instance, kind, center.x, center.y, radius, 0f, 0f);
+            // A transformation stamps neither lastSourceID nor frameGooped on the cells it
+            // converts (verified against the shipping IL), so it has no cause to carry.
+            GoopRecord(plugin, __instance, kind, center.x, center.y, radius, 0f, 0f, GoopWire.SourceCauseNone, false);
         }
 
         public static void GoopTransformLinePostfix(DeadlyDeadlyGoopManager __instance,
@@ -787,7 +819,7 @@ namespace EtgMultiplayer
                 plugin.goopTransformUnknowns++;
                 return;
             }
-            GoopRecord(plugin, __instance, kind, p1.x, p1.y, p2.x, p2.y, radius);
+            GoopRecord(plugin, __instance, kind, p1.x, p1.y, p2.x, p2.y, radius, GoopWire.SourceCauseNone, false);
         }
 
         private static bool GoopTransformKind(string name, out byte kind)
@@ -872,6 +904,7 @@ namespace EtgMultiplayer
                 entry.tick = op.tick;
                 entry.definitionIndex = op.definitionIndex;
                 entry.sourceCauseId = op.sourceCauseId;
+                entry.suppressSplashes = op.suppressSplashes;
                 entry.kind = op.op;
                 entry.ax = op.ax; entry.ay = op.ay; entry.bx = op.bx; entry.by = op.by; entry.cx = op.cx;
                 entry.remainingTicks = RemainingTicks(op.recordedAt, op.lifespanSeconds);
@@ -1116,8 +1149,20 @@ namespace EtgMultiplayer
             applyingNetworkGoop = true;
             try
             {
-                if (op.kind == GoopWire.OpCircle) manager.AddGoopCircle(new Vector2(op.ax, op.ay), op.bx);
-                else if (op.kind == GoopWire.OpRing) manager.AddGoopRing(new Vector2(op.ax, op.ay), op.bx, op.by);
+                // Replay the host's own cause token and its own `suppressSplashes`, signed and
+                // verbatim (int32, 0 included); only these two entries take either.  Line/Rect have
+                // no such parameter and the transformations stamp no causality, so sourcing them
+                // would invent it.  The frame argument is the native -1 sentinel, never the host's
+                // process-local frame number.
+                if (op.causeFormUnknown) goopCauseFormUnknowns++;
+                int sourceCause = unchecked((int)op.sourceCauseId);
+                if (sourceCause != GoopWire.SourceCauseNone) goopSourceCauseReplays++;
+                if (op.kind == GoopWire.OpCircle)
+                    manager.AddGoopCircle(new Vector2(op.ax, op.ay), op.bx, sourceCause,
+                        op.suppressSplashes, GoopWire.SourceFrameCountCurrent);
+                else if (op.kind == GoopWire.OpRing)
+                    manager.AddGoopRing(new Vector2(op.ax, op.ay), op.bx, op.by, sourceCause,
+                        op.suppressSplashes, GoopWire.SourceFrameCountCurrent);
                 else if (op.kind == GoopWire.OpLine)
                     manager.AddGoopLine(new Vector2(op.ax, op.ay), new Vector2(op.bx, op.by), op.cx);
                 else if (op.kind == GoopWire.OpRect) manager.AddGoopRect(new Vector2(op.ax, op.ay), new Vector2(op.bx, op.by));
@@ -1555,6 +1600,11 @@ namespace EtgMultiplayer
                 + ":gao" + goopReplayAgedOps + ":gac" + goopReplayAgedCells
                 + "/" + goopNativeAgeBoxSkips
                 + ":tu" + goopTransformUnknowns
+                // Source causality: `sc0` is a host cause that really was 0, `scr` is replayed adds
+                // that handed the native entry a known cause instead of its -1 default, `scu` is
+                // records whose form byte is an unknown format.
+                + ":sc0" + goopSourceCauseZeroCaptured + ":scr" + goopSourceCauseReplays
+                + ":scu" + goopCauseFormUnknowns
                 // Per-epoch attribution (user ruling): the cumulative numbers above cannot say which
                 // phase of a fight lost the ids.  `:epg` is the gap *of this epoch* and
                 // `:epl<peak>f<frames>` carries the receive-pump leftovers of the same epoch

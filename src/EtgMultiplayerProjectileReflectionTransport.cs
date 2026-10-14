@@ -217,11 +217,32 @@ namespace EtgMultiplayer
                     {
                         bool handled = inbound.message.Kind == ProjectileReflectionMessageKind.Snapshot
                             ? HandleProjectileReflectionSnapshot(peer, inbound.message.Snapshot)
-                            : HandleProjectileReflectionLeaseLookup(peer, inbound.message);
-                        if (!handled || !ConsumeProjectileReflectionMessage(inbound)) break;
+                            : HandleInboundProjectileReflection(peer, inbound.message);
+                        if (!handled)
+                        {
+                            // A snapshot or a lease query that was refused is left
+                            // where it is: the receiver may still want it once its
+                            // storage drains. Every authority frame -- request,
+                            // release, released, grant, applied, result, lease
+                            // reply -- is terminal instead: a refusal is final,
+                            // and leaving one at the head of the queue would wedge
+                            // the whole peer, because every later tick would peek
+                            // the very same frame again while the grant, the result
+                            // or the applied report behind it never got its turn.
+                            ProjectileReflectionMessageKind kind = inbound.message.Kind;
+                            if (kind == ProjectileReflectionMessageKind.Snapshot
+                                || kind == ProjectileReflectionMessageKind.LeaseQuery) break;
+                        }
+                        if (!ConsumeProjectileReflectionMessage(inbound)) break;
                         consumed++;
                     }
                     QueueProjectileReflectionLeaseQueries(peer, now);
+                    // Re-sending an unconfirmed report belongs to the client
+                    // half, which lives in the native unit; the transport layer
+                    // only offers the tick slot. A transport-only build leaves
+                    // the hook empty and keeps its own arbitration core.
+                    if (retryProjectileReflectionReports != null)
+                        retryProjectileReflectionReports(peer, now);
                     PublishProjectileReflectionSnapshots(channel, peer.publishedReflections);
                     channel.Flush(now, delegate(byte[] packet) {
                         return ReferenceEquals(peer.delivery, channel) && ReflectionTransportPeerCurrent(peer)
@@ -342,6 +363,61 @@ namespace EtgMultiplayer
         {
             return inbound != null && ReflectionTransportPeerCurrent(inbound.owner)
                 && ReferenceEquals(inbound.channel, inbound.owner.delivery) && inbound.channel.Consume(inbound.sequence);
+        }
+
+        // The authority half of the reflection protocol lives in the native
+        // compilation unit, which is the only place that owns the host
+        // projection table. It installs its own handlers here, so the routing in
+        // this file never has to know about host entries; a transport-only
+        // build can install its own arbitration core instead. A handler that
+        // does not recognize the message returns false and the message falls
+        // through to the lease lookup path.
+        private Func<ReflectionTransportPeer, ProjectileReflectionMessage, bool>
+            inboundProjectileReflectionAuthority;
+        private Func<ReflectionTransportPeer, ProjectileReflectionMessage, bool>
+            inboundProjectileReflectionGrant;
+        private Action<ReflectionTransportPeer, float> retryProjectileReflectionReports;
+
+        private bool HandleInboundProjectileReflection(ReflectionTransportPeer peer,
+            ProjectileReflectionMessage message)
+        {
+            if (message == null) return false;
+            if (inboundProjectileReflectionAuthority != null
+                && inboundProjectileReflectionAuthority(peer, message)) return true;
+            if (inboundProjectileReflectionGrant != null
+                && inboundProjectileReflectionGrant(peer, message)) return true;
+            return HandleProjectileReflectionLeaseLookup(peer, message);
+        }
+
+        // The arbitration core of the host half, kept free of Unity types so it
+        // can be exercised by the transport-only compilation unit. The caller
+        // supplies the capture of the stopped state, which is what actually
+        // takes the simulation away from the projectile before the lease moves.
+        internal static bool ArbitrateProjectileReflectionRequest(ProjectileReflectionHandoff authority,
+            ProjectileReflectionEndpoint endpoint, ProjectileReflectionRequest request,
+            ProjectileReflectionParticipant requester, Func<uint> captureStoppedState, bool callerPending,
+            out ProjectileReflectionGrant grant)
+        {
+            grant = null;
+            if (authority == null || endpoint == null || request == null || !request.IsValid
+                || captureStoppedState == null || !requester.IsValid) return false;
+            if (authority.Phase != ProjectileReflectionPhase.Stable
+                || endpoint.ExecutionState == TxnState.Executing) return false;
+            // A parent caller is still on the stack, so the projectile's state is
+            // not settled and the release capture would read a half-applied
+            // object. The request stays refused rather than released.
+            if (callerPending) return false;
+            TransactionReceiveResult received = authority.Receive(request, requester, Time.unscaledTime, true);
+            if (received.Outcome != ReceiveOutcome.AcceptedInOrder
+                || received.State == TxnState.Aborted) return false;
+            uint stoppedHash;
+            if (!endpoint.TryRelease(request, captureStoppedState, out stoppedHash)) return false;
+            // The authenticated source of the release is the participant that
+            // actually held the simulation -- the host -- never the requester.
+            // ConfirmReleased only promotes a release authenticated by the
+            // current holder.
+            ProjectileReflectionParticipant holder = authority.Holder;
+            return authority.ConfirmReleased(request, holder, stoppedHash, out grant) && grant != null;
         }
     }
 }

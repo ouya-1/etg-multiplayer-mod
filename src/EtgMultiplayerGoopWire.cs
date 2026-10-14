@@ -44,6 +44,48 @@ namespace EtgMultiplayer
         public const byte OpElectrifyLine = 10;
         public const byte OpKindMax = OpElectrifyLine;
 
+        // ---- op source causality --------------------------------------------
+        // `cause` is the native `sourceID` (not an owner).  The record's form byte at offset 43
+        // says how to read it: CauseFormLegacy (0x00) = pre-fix sender, reads as
+        // SourceCauseNone; CauseFormExact (0xA5) = the host's own int32; CauseFormSplashBit
+        // OR-ed in = the host suppressed this op's splash.  Any other format reads as legacy,
+        // never as exact, and is never a rejection.
+        // Contract, DLL gate evidence and the proof that offset 43 was free:
+        // docs/current/issue9-dsh-goop-review-20261013.md.
+        public const int SourceCauseNone = -1;
+        public const byte CauseFormLegacy = 0;
+        public const byte CauseFormExact = 0xA5;
+        public const byte CauseFormSplashBit = 0x40;
+        public const int OpCauseFormOffset = 43;
+        // Native sentinel for `sourceFrameCount`: frames are process-local, so a replay must let
+        // the receiver stamp its own Time.frameCount instead of moving the host's number.
+        public const int SourceFrameCountCurrent = -1;
+
+        // Native token -> cause word: two's complement, so all of int32 round-trips.
+        public static uint EncodeSourceCause(int sourceCause)
+        {
+            return unchecked((uint)sourceCause);
+        }
+
+        // The form byte and the two facts it carries, resolved once at decode.
+        public static bool CauseFormIsExact(byte form)
+        {
+            return (form & ~CauseFormSplashBit) == CauseFormExact;
+        }
+
+        public static uint DecodeSourceCauseWord(byte[] data, int at)
+        {
+            if (!CauseFormIsExact(data[at + OpCauseFormOffset])) return EncodeSourceCause(SourceCauseNone);
+            return ReadUInt32(data, at + 18);
+        }
+
+        // Only an exact form may carry the bit; legacy and unknown senders read as false.
+        public static bool DecodeSuppressSplashes(byte[] data, int at)
+        {
+            byte form = data[at + OpCauseFormOffset];
+            return CauseFormIsExact(form) && (form & CauseFormSplashBit) != 0;
+        }
+
         // Ops header: magic(4) type(1) revision(1) sequence(4) count(1) flags(1)
         //             hostTick(4)
         public const int OpsHeaderSize = 16;
@@ -334,6 +376,8 @@ namespace EtgMultiplayer
                 WriteUInt32(packet, at + 12, op.remainingTicks);
                 WriteUInt16(packet, at + 16, op.definitionIndex);
                 WriteUInt32(packet, at + 18, op.sourceCauseId);
+                packet[at + OpCauseFormOffset] = op.suppressSplashes
+                    ? (byte)(CauseFormExact | CauseFormSplashBit) : CauseFormExact;
                 packet[at + 22] = op.kind;
                 WriteSingle(packet, at + 23, op.ax);
                 WriteSingle(packet, at + 27, op.ay);
@@ -378,7 +422,9 @@ namespace EtgMultiplayer
                 WriteUInt32(packet, at + 8, hostTick);
                 WriteUInt32(packet, at + 12, MissingRemainingTicks);
                 WriteUInt16(packet, at + 16, 0);
-                WriteUInt32(packet, at + 18, 0u);
+                // A settle marker says so: native no-known-cause, read the same either way.
+                WriteUInt32(packet, at + 18, EncodeSourceCause(SourceCauseNone));
+                packet[at + OpCauseFormOffset] = CauseFormExact;
                 packet[at + 22] = OpCircle;
                 WriteSingle(packet, at + 23, 0f);
                 WriteSingle(packet, at + 27, 0f);
@@ -487,7 +533,10 @@ namespace EtgMultiplayer
                 op.tick = ReadUInt32(data, at + 8);
                 op.remainingTicks = ReadUInt32(data, at + 12);
                 op.definitionIndex = ReadUInt16(data, at + 16);
-                op.sourceCauseId = ReadUInt32(data, at + 18);
+                op.sourceCauseId = DecodeSourceCauseWord(data, at);
+                op.suppressSplashes = DecodeSuppressSplashes(data, at);
+                op.causeFormUnknown = data[at + OpCauseFormOffset] != CauseFormLegacy
+                    && !CauseFormIsExact(data[at + OpCauseFormOffset]);
                 op.kind = data[at + 22];
                 op.ax = ReadSingle(data, at + 23);
                 op.ay = ReadSingle(data, at + 27);
@@ -906,6 +955,9 @@ namespace EtgMultiplayer
         public uint remainingTicks;
         public ushort definitionIndex;
         public uint sourceCauseId;
+        // Both decoded from the record's form byte; neither is a separate wire field.
+        public bool suppressSplashes;
+        public bool causeFormUnknown;
         public byte kind;
         public float ax, ay, bx, by, cx;
 

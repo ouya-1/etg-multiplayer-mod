@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
@@ -635,6 +635,10 @@ namespace EtgMultiplayer
                 if (localProjectileContacts.Remove(id)) QueueProjectileContact(id);
                 removedProjectileIds.Add(id);
                 RetireMineFlayerTrail(id);
+                // Same boundary from the object's own destruction path: the
+                // reflection identity is retired while `projectile` and `id` are
+                // still paired, so a bare teardown can never re-localise it.
+                RememberClientReflectionProjection(projectile, id);
                 remoteProjectileIds.Remove(projectile);
                 remoteProjectiles.Remove(id);
             }
@@ -1064,7 +1068,7 @@ namespace EtgMultiplayer
             {
                 deadOwnerBulletSpawns++;
             }
-            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             GameObject go = SpawnManager.SpawnProjectile(prefab.gameObject, state.position,
                 Quaternion.Euler(0f, 0f, state.angle), true);
             Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
@@ -1081,6 +1085,12 @@ namespace EtgMultiplayer
             state.projectile = projectile;
             remoteProjectiles[state.id] = state;
             remoteProjectileIds[projectile] = state.id;
+            // The reflection layer's identity for this projection is established at
+            // the very moment the world's bidirectional mapping is. A projection
+            // that is later torn out of those tables therefore stays recognisable as
+            // one the host already told us about -- and so can never fall back to
+            // being locally authoritative just because its row disappeared.
+            RememberClientReflectionProjection(projectile, state.id);
             if (IsTrapOwner(state.owner))
             {
                 // 本端真的拿到了主机那份陷阱弹丸（可解析 + 已生成）⇒ 打开 fail-open 的抑制窗口：
@@ -1092,7 +1102,7 @@ namespace EtgMultiplayer
             {
                 if (state.receivedAt > 0f) PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
                 PerfRemoteProjectileSpawn();
-            workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
                 // F1: a dead owner provides neither an actor nor a rigidbody.
                 // The old code still read owner.actor.specRigidbody here and
                 // threw after the object already existed.  Owner-independent
@@ -1178,6 +1188,10 @@ namespace EtgMultiplayer
             NetworkProjectile state;
             if (!remoteProjectiles.TryGetValue(id, out state)) return;
             if (state.createdAt > 0f) PerfDangerTerminal((Time.unscaledTime - state.createdAt) * 1000.0);
+            // Retire the reflection identity while the mapping is still readable:
+            // the host did tell us about this projectile, so it must remain a
+            // retired projection instead of becoming locally authoritative.
+            RememberClientReflectionProjection(state.projectile, id);
             if (!ReferenceEquals(state.projectile, null)) remoteProjectileIds.Remove(state.projectile);
             if (state.projectile != null) UnityEngine.Object.Destroy(state.projectile.gameObject);
             remoteProjectiles.Remove(id);

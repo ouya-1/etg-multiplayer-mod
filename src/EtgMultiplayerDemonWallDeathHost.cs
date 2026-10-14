@@ -50,7 +50,7 @@ namespace EtgMultiplayer
                 demonWallSendOrder.Add(capture);
             }
             int slots = demonWallSendOrder.Count * 3, attempts = 0;
-            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             try
             {
                 // Service owned packets before another encoding spends the bulk share.
@@ -122,13 +122,13 @@ namespace EtgMultiplayer
             finally
             {
                 demonWallSendOrder.Clear();
-                workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+                workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             }
         }
 
         private bool ReserveDemonWallSendWork(out double estimate, out double start)
         {
-            start = Time.realtimeSinceStartup * 1000.0;
+            start = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
             estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk);
             if (workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassBulk, estimate, start)) return true;
             workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassBulk);
@@ -138,7 +138,7 @@ namespace EtgMultiplayer
         private void SettleDemonWallSendWork(double estimate, double start)
         {
             workGovernor.SettleWork(FrameWorkGovernor.WorkClassBulk, estimate,
-                Time.realtimeSinceStartup * 1000.0 - start);
+                (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency) - start);
         }
 
         private void DemonWallSendFailed(Exception error)

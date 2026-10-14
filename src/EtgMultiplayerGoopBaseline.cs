@@ -233,7 +233,7 @@ namespace EtgMultiplayer
         private void SendGoopBaseline(Peer peer, bool freshSnapshot)
         {
             if (!hosting) return;
-            BaselineTransfers().Expire(Time.realtimeSinceStartup);
+            BaselineTransfers().Expire((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency));
             if (!CanOpenBaselineTransfers(peer))
             {
                 goopFreshBaselineThrottled++;
@@ -585,7 +585,7 @@ namespace EtgMultiplayer
         {
             if (datagrams == null || datagrams.Count == 0) return 0;
             BaselineTransferTracker tracker = BaselineTransfers();
-            double trackerNow = Time.realtimeSinceStartup;
+            double trackerNow = (System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
             int opened = 0;
             if (requester != null)
             {
@@ -770,7 +770,7 @@ namespace EtgMultiplayer
                 return;
             }
             BaselineTransferTracker tracker = BaselineTransfers();
-            double now = Time.realtimeSinceStartup;
+            double now = (System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
             // A receiver that never confirms (its BaselineApplied was lost, or it left) must not hold
             // a peer's window forever: the retire window is the same 30s the reserve cache uses.
             tracker.Expire(now);
@@ -829,10 +829,10 @@ namespace EtgMultiplayer
                 workGovernor.NoteStreamWaiting(FrameWorkGovernor.WorkClassBaseline, streamPeer, now * 1000.0);
                 double estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBaseline);
                 if (!workGovernor.TryReserveWorkFor(FrameWorkGovernor.WorkClassBaseline, streamPeer,
-                    estimate, Time.realtimeSinceStartup * 1000.0))
+                    estimate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)))
                 {
                     workGovernor.NoteStreamDeferred(FrameWorkGovernor.WorkClassBaseline, streamPeer,
-                        Time.realtimeSinceStartup * 1000.0);
+                        (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
                     goopBaselineOutboxDeferred++;
                     stopped.Add(streamPeer);
                     continue;

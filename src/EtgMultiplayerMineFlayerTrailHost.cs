@@ -64,7 +64,7 @@ namespace EtgMultiplayer
             { ClearMineFlayerTrailSender(); return; }
             mineFlayerTrailSender.Expire(now);
             mineFlayerTrailQueued.Clear();
-            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             try
             {
                 bool pumped = false;
@@ -111,7 +111,7 @@ namespace EtgMultiplayer
             {
                 foreach (uint id in mineFlayerTrailQueued) mineFlayerTrailPending.Remove(id);
                 mineFlayerTrailQueued.Clear();
-                workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+                workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             }
         }
 
@@ -124,7 +124,7 @@ namespace EtgMultiplayer
 
         private bool ReserveMineFlayerTrailWork(out double estimate, out double start)
         {
-            start = Time.realtimeSinceStartup * 1000.0;
+            start = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
             estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk);
             if (workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassBulk, estimate, start)) return true;
             workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassBulk);
@@ -134,7 +134,7 @@ namespace EtgMultiplayer
         private void SettleMineFlayerTrailWork(double estimate, double start)
         {
             workGovernor.SettleWork(FrameWorkGovernor.WorkClassBulk, estimate,
-                Time.realtimeSinceStartup * 1000.0 - start);
+                (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency) - start);
         }
 
         private SendResult SendMineFlayerTrailPacket(PeerHandle peer, byte[] packet)

@@ -59,7 +59,7 @@ namespace EtgMultiplayer
             cannonbalrogSmokeSender.Expire(now);
             LogCannonbalrogSmokeHost(now);
             if (cannonbalrogSmokePeers.Count == 0) return;
-            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, Time.realtimeSinceStartup * 1000.0);
+            workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             try
             {
                 bool pumped = false;
@@ -98,7 +98,7 @@ namespace EtgMultiplayer
                 if (++cannonbalrogSmokeHostErrors <= 8)
                     try { LogBoth("Cannonbalrog smoke send failed: " + error); } catch { }
             }
-            finally { workGovernor.Exit(Time.realtimeSinceStartup * 1000.0); }
+            finally { workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)); }
         }
 
         private void PumpCannonbalrogSmokeSender(float now)
@@ -139,7 +139,7 @@ namespace EtgMultiplayer
 
         private bool ReserveCannonbalrogSmokeWork(out double estimate, out double start)
         {
-            start = Time.realtimeSinceStartup * 1000.0;
+            start = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
             estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk);
             if (workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassBulk, estimate, start)) return true;
             workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassBulk);
@@ -149,7 +149,7 @@ namespace EtgMultiplayer
         private void SettleCannonbalrogSmokeWork(double estimate, double start)
         {
             workGovernor.SettleWork(FrameWorkGovernor.WorkClassBulk, estimate,
-                Time.realtimeSinceStartup * 1000.0 - start);
+                (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency) - start);
         }
 
         private SendResult SendCannonbalrogSmokePacket(PeerHandle peer, byte[] packet)

@@ -209,6 +209,7 @@ namespace EtgMultiplayer
             new Dictionary<byte, ProjectileReflectionParticipant>();
         private ProjectileReflectionLease currentLease;
         private ProjectileReflectionParticipant holder;
+        private readonly ProjectileReflectionParticipant authority;
         private ProjectileReflectionPhase phase;
         private Record pending;
 
@@ -219,6 +220,7 @@ namespace EtgMultiplayer
                 throw new ArgumentException("Invalid reflection authority identity.");
             currentLease = initialLease;
             holder = initialHolder;
+            authority = initialHolder;
             participants.Add(initialHolder.Slot, initialHolder);
         }
 
@@ -362,6 +364,24 @@ namespace EtgMultiplayer
             RememberTerminal(record);
             pending = null;
             phase = ProjectileReflectionPhase.Stable;
+            return true;
+        }
+
+        // The authority takes its own simulation back after the participant it
+        // granted the lease to reported what that execution produced. The lease
+        // is not renumbered: the reflection really happened under the granted
+        // version, and every stream must keep counting from it. Until this runs
+        // the authority still names the granted participant as holder, so the
+        // projection would stay unowned and its owner would never publish it
+        // again.
+        public bool ResumeAuthority(ProjectileReflectionGrant grant,
+            ProjectileReflectionParticipant authenticatedSource)
+        {
+            Record record = grant == null ? null : Find(grant.Request);
+            if (record == null || record.Grant == null || !record.Grant.SameGrant(grant)
+                || phase != ProjectileReflectionPhase.Stable || !holder.Equals(authenticatedSource)
+                || !currentLease.Equals(grant.Lease)) return false;
+            holder = authority;
             return true;
         }
 
@@ -584,6 +604,64 @@ namespace EtgMultiplayer
             }
             inNativeCall = false;
             return executionState;
+        }
+
+        // The authority resumes its own simulation under the lease the grant
+        // created, after the granted participant reported the result of that
+        // execution. The version is never rolled back and the released version
+        // stays released, so a stale release can never be replayed. The adopted
+        // execution is recorded as this endpoint's own executed result, because
+        // the authority now simulates the state that execution produced.
+        public bool TryResumeAuthority(ProjectileReflectionGrant grant, uint resultHash)
+        {
+            if (closed || inNativeCall || inReleaseCall || grant == null || resultHash == 0u) return false;
+            // Only the participant that actually released this lease may take it
+            // back, and only under the very release the grant was issued for.
+            // Without this an endpoint could resume a lease another end
+            // released, or adopt a grant that belongs to a different release.
+            if (!grant.PreviousHolder.Equals(local)) return false;
+            if (releasedFor == null || !releasedFor.SameDelivery(grant.Request)) return false;
+            if (releasedHash == 0u || releasedHash != grant.ReleasedStateHash) return false;
+            ProjectileReflectionLease grantedLease = grant.Lease;
+            if (!grantedLease.IsValid || !grantedLease.SameProjectile(lease)
+                || grantedLease.Version < lease.Version) return false;
+            lease = grantedLease;
+            holder = local;
+            ownsSimulation = true;
+            releasedThrough = Math.Max(releasedThrough, grantedLease.Version);
+            execution = grant;
+            executionState = TxnState.Executed;
+            executionResultHash = resultHash;
+            expected = null;
+            return true;
+        }
+
+        // The granted window is over and the authority that released the lease
+        // takes the simulation back. This side must stop claiming the very same
+        // lease in the same breath, otherwise both ends would own one lease at
+        // once: the granted participant would keep simulating a projectile the
+        // authority already resumed, and the next release would be authenticated
+        // against two owners. The executed record is kept, so the endpoint still
+        // reports what it ran; only the ownership is handed back. The released
+        // version stays released, so the same grant can never execute twice.
+        public bool HandBackAuthority(ProjectileReflectionGrant grant)
+        {
+            if (closed || inNativeCall || inReleaseCall || grant == null || execution == null
+                || !execution.SameGrant(grant) || !lease.Equals(grant.Lease)) return false;
+            // The end that executed the granted work is the end that holds the
+            // simulation, and it may only give that ownership back for the very
+            // execution it recorded. Handing back on a grant it never ran, or
+            // before it finished running it, would drop the ownership while the
+            // execution was still open. The hand-back is complete only when the
+            // holder recorded here is the end the lease was taken from, so the
+            // lease can never look owned by both ends.
+            if (executionState != TxnState.Executed) return false;
+            if (!ownsSimulation) return false;
+            ownsSimulation = false;
+            holder = grant.PreviousHolder;
+            expected = null;
+            releasedThrough = Math.Max(releasedThrough, grant.Lease.Version);
+            return true;
         }
 
         public void Close()

@@ -726,7 +726,7 @@ namespace EtgMultiplayer
             // its blank answer is never starved by a baseline in flight.
             double estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassControl);
             if (!workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassControl, estimate,
-                Time.realtimeSinceStartup * 1000.0))
+                (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)))
             {
                 workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassControl);
                 blankAckReserveRefusals++;

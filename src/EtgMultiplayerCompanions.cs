@@ -66,15 +66,19 @@ namespace EtgMultiplayer
     //     16 种里所有存在的同伴最终都落在这个列表，`CompanionController.cs:152`），身份取
     //     `AIActor.EnemyGuid`（`AIActor.cs:78`）；接收端用 `EnemyDatabase.GetOrLoadByGuid` 还原
     //     —— 与游戏自己 `CompanionItem.cs:75` 完全同一个入口。
-    //   kind=2 环绕体：枚举 `PlayerController.orbitals`（`PlayerController.cs:177`），只接受
-    //     `PlayerOrbital` 且 `SourceItem != null`（`PlayerOrbital.cs:83`，由
-    //     `PlayerOrbitalItem.CreateOrbital` 回填），身份取物品 id ⇒ 接收端
-    //     `PickupObjectDatabase.GetById(id) as PlayerOrbitalItem` 的 `OrbitalPrefab`。
+    //   kind=2 环绕体：枚举 `PlayerController.orbitals`（`PlayerController.cs:177`），接受
+    //     `PlayerOrbital`；身份优先取 `SourceItem.PickupObjectId`（`PlayerOrbital.cs:83`，由
+    //     `PlayerOrbitalItem.CreateOrbital` 回填），`SourceItem == null` 时取**创建者物品**的 id
+    //     （`TryResolveSourceLessOrbitalOwner`）⇒ 接收端
+    //     `PickupObjectDatabase.GetById(id) as PlayerOrbitalItem` 的 `OrbitalPrefab`，
+    //     不命中时回退到该物品上的 `OrbitalSynergyProcessor.OrbitalPrefab`。
     //     9 种 Guon 全在此族内（含神龛发的 Glass Guon，id 565，走
     //     `ShrineBenefit.cs:156-157` → 物品 `Pickup` ⇒ `SourceItem` 一定非空）。
-    // 不在上述两类里的（`PlayerOrbitalFollower`、`HoveringGunController`、`SourceItem == null`
-    // 的环绕体、不入 `companions` 的裸召唤物如 MicroCucco）不重建、只计数
-    // （`skippedKind`/`skippedId`），原因见各自注释。
+    // 不在上述两类里的（`PlayerOrbitalFollower`、`HoveringGunController`、**连创建者都定不出来**的
+    // 环绕体、不入 `companions` 的裸召唤物如 MicroCucco）不重建、只计数（`skippedKind`/`skippedId`），
+    // 原因见各自注释。`SourceItem == null` **本身不是**跳过理由 —— 原生有两条合法链不写它
+    // （见 `TryResolveSourceLessOrbitalOwner`），它们按创建者 id 正常上线；诊断行里的
+    // `sourceLess=` 就是这条路径的实时计数。
     public partial class EtgMultiplayerPlugin
     {
         // ---- 线上布局（真源在 `CompanionsWire`，此处只做别名）----
@@ -88,21 +92,234 @@ namespace EtgMultiplayer
         {
             return kind == CompanionKindOrbital || kind == CompanionKindOrbitalUpgrade;
         }
+
+        // 环绕体身份的**变体标记**（ASCII，跟在 4 字节物品 id 之后上线，见
+        // `CompanionsWire.OrbitalVariantMax`）。它回答的是"这具环绕体由哪个创建点产出"：
+        // `"i"` = 物品自身的 `PlayerOrbitalItem` 预制体；`"p<N>"` = 该物品上第 N 个
+        // `OrbitalSynergyProcessor` 的 `OrbitalPrefab`。空串 = 旧语义（接收端按老规则回退）。
+        private const string CompanionVariantItem = "i";
+        private const string CompanionVariantProcessorPrefix = "p";
+        // 扩展变体形式的**放行开关**，由协议号派生（见下方赋值），**不是**固定默认关闭。
+        // 理由是一条用 HEAD 旧读入口实测出来的兼容边界：
+        //   旧端 `TryReadRecord` 对环绕体要求 `defLength == 4`（HEAD
+        //   `src/EtgMultiplayerCompanionsWire.cs:83`），而 `IsStateShape` 只要有一条记录读失败
+        //   就 `return false`（同文件 `:134-135`）⇒ 一条带变体的记录会让**旧端丢掉整包**同伴
+        //   状态，不是只丢那一条。
+        //   会话准入按协议号**完全相等**判定（`src/EtgMultiplayerSteamLobby.cs:231`
+        //   `if (Protocol != protocol || Recovery != recovery) return false;`，
+        //   `src/EtgMultiplayerSession.cs:149` 的提示是"Host protocol version differs"）
+        //   ⇒ 只要协议号没变，旧构建与新构建会被放进同一局。
+        // 131 的 `TryReadRecord` 是 `defLength != 4` 直接拒，而 `IsStateShape` **一条记录解析
+        // 失败就整包 return false** ⇒ 变体尾会让旧端丢掉**整个**同伴状态包，不是只丢那一条。
+        // 会话准入要求对端协议号**完全相等**，所以能进到这里并被接受的对端必然声明了 132 或
+        // 更高，扩展形式对它是可读的。这个开关只用于测试里模拟旧端；产品路径由协议号决定，
+        // **不是**一个可以长期默认关掉的闸。
+        private static bool companionExtendedVariantWireEnabled = ProtocolRevision >= CompanionVariantWireRevision;
+        private const byte CompanionVariantWireRevision = 132;
         private static readonly System.Reflection.FieldInfo companionOrbitalInstanceField =
             typeof(PlayerOrbitalItem).GetField("m_extantOrbital", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         private static readonly System.Reflection.FieldInfo companionOrbitalUpgradeField =
             typeof(PlayerOrbitalItem).GetField("m_synergyUpgradeActive", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        // `OrbitalSynergyProcessor.m_extantOrbital`（`decompiled/OrbitalSynergyProcessor.cs:19`）是
+        // 那条链留下的**唯一原生实例引用** —— 身份只能靠它与 orbital 的 `gameObject` 比对来定，
+        // 不靠名字相似、也不靠"就近认领一个主人"。
+        private static readonly System.Reflection.FieldInfo companionOrbitalProcessorField =
+            typeof(OrbitalSynergyProcessor).GetField("m_extantOrbital", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
+        // 只有**有来源物品**的 orbital 才谈得上 kind=2/3 之分（升级形态读的是
+        // `PlayerOrbitalItem.m_synergyUpgradeActive`，`decompiled/PlayerOrbitalItem.cs:34`）。
+        // `SourceItem == null` 是合法的（见 `TryResolveSourceLessOrbitalOwner`），那种情形恒为基础环绕。
         private byte CompanionOrbitalKind(PlayerOrbital orbital)
         {
+            PlayerOrbitalItem source = orbital.SourceItem;
+            int sourceId = source != null ? source.PickupObjectId : 0;
+            GameObject go = orbital.gameObject;
             for (int i = 0; i < companionLocalLive.Count; i++)
-                if (companionLocalLive[i].target == orbital
-                    && companionLocalLive[i].itemId == orbital.SourceItem.PickupObjectId)
-                    return companionLocalLive[i].kind;
+            {
+                LocalCompanion existing = companionLocalLive[i];
+                // 身份约束（**原样保留**）：只有同一个活对象 **且** 仍绑在同一件来源物品上，
+                // 才能沿用缓存 kind。少了 `itemId` 这一半，同一个 `PlayerOrbital` 组件被重新
+                // `Bind` 到另一件物品后会继续沿用旧的 kind/upgrade —— `m_synergyUpgradeActive`
+                // 是**物品侧**字段（`decompiled/PlayerOrbitalItem.cs:34`），重绑后它与旧 kind 不再对应。
+                if (existing.target != orbital) continue;
+                if (existing.itemId != sourceId) continue;
+                // 同活对象约束（新增）：`target` 是 `UnityEngine.Object`，已销毁/池化的实例在
+                // Unity 重载的 `==` 下与 null 相等，光靠它分不出"换了一个实例"。
+                // 再对齐一次 `gameObject` 引用，确认它还是当初那个活对象。
+                if (go == null || !ReferenceEquals(existing.target, orbital)) continue;
+                return existing.kind;
+            }
+            if (source == null || sourceId <= 0) return CompanionKindOrbital;
             if (companionOrbitalInstanceField == null || companionOrbitalUpgradeField == null) return 0;
-            if (companionOrbitalInstanceField.GetValue(orbital.SourceItem) as GameObject != orbital.gameObject) return 0;
-            return (bool)companionOrbitalUpgradeField.GetValue(orbital.SourceItem)
+            if (companionOrbitalInstanceField.GetValue(source) as GameObject != go) return 0;
+            return (bool)companionOrbitalUpgradeField.GetValue(source)
                 ? CompanionKindOrbitalUpgrade : CompanionKindOrbital;
+        }
+
+        // ── source-less orbital 的创建者判定 ───────────────────────────────
+        // `PlayerOrbital.SourceItem`（`decompiled/PlayerOrbital.cs:82-83`）全项目只被
+        // `decompiled/PlayerOrbitalItem.cs:43` 的 `component.SourceItem = sourceItem;` 写过，
+        // 而那个形参缺省就是 null（`decompiled/PlayerOrbitalItem.cs:36`）。于是**两条原生链**
+        // 产出的 orbital 永久 `SourceItem == null` 却完全合法：
+        //   A. `OrbitalSynergyProcessor.CreateOrbital`（`decompiled/OrbitalSynergyProcessor.cs:37-49`）
+        //      自己 Instantiate 后直接 `GetComponent<PlayerOrbital>().Initialize(owner)`，
+        //      压根没有写 SourceItem 这一步；激活条件是
+        //      `RequiresNoSynergy || HasActiveBonusSynergy(RequiredSynergy)`（:94）。
+        //   B. `CompanionItem.CreateCompanion` 的 Baby Good Mimic override 分支
+        //      （`decompiled/CompanionItem.cs:52-57`；由
+        //      `decompiled/CompanionController.cs:485-486` 置
+        //      `BabyGoodMimicOrbitalOverridden`/`OverridePlayerOrbitalItem`）只传三个参数。
+        // 两者都经 `PlayerOrbital.Initialize`（`decompiled/PlayerOrbital.cs:134`）进
+        // `owner.orbitals`，所以旧代码把它们整条丢掉 ⇒ 这些环绕体在别的端**永远不可见**。
+        // 身份取**创建者物品的 PickupObjectId**，接收端按同一个 id 还原：
+        //   · 链 B 的创建者就是 `OverridePlayerOrbitalItem`（本身是 `PlayerOrbitalItem`），
+        //     接收端 `GetById(id) as PlayerOrbitalItem` 直接命中它的 `OrbitalPrefab`；
+        //   · 链 A 的创建者是挂在枪/道具上的 `OrbitalSynergyProcessor`，接收端改读它的
+        //     `OrbitalPrefab` —— 与原生 `CreateOrbital` 用的是同一个字段。
+        // 判据一律是**原生实例引用**（`ExtantCompanion` / `m_extantOrbital` 对
+        // `orbital.gameObject`）；定不出创建者才是真的没有可上线身份。
+        private bool TryResolveSourceLessOrbitalOwner(PlayerController player, PlayerOrbital orbital, out int itemId,
+            out string variant)
+        {
+            itemId = 0;
+            variant = "";
+            // 认得出创建者、却证明不了"对端按旧 4 字节形式会解出同一具"的物品 id。必须在进入后面的
+            // processor 扫描**之前**存下来：那些扫描用 out 参数写 itemId，会把已认出的创建者抹成 0，
+            // 调用方就会把"认得出但不可上线"误记成"没认出创建者"，两种失败在账上分不开。
+            int recognizedUnpublishable = 0;
+            if (player == null || orbital == null) return false;
+            GameObject go = orbital.gameObject;
+            if (go == null) return false;
+            List<PassiveItem> passives = player.passiveItems;
+            if (passives != null)
+            {
+                for (int i = 0; i < passives.Count; i++)
+                {
+                    CompanionItem companion = passives[i] as CompanionItem;
+                    if (companion == null || !companion.BabyGoodMimicOrbitalOverridden) continue;
+                    PlayerOrbitalItem mimicked = companion.OverridePlayerOrbitalItem;
+                    if (mimicked == null || mimicked.PickupObjectId <= 0) continue;
+                    if (companion.ExtantCompanion != go) continue;
+                    itemId = mimicked.PickupObjectId;
+                    // 链 B 的创建者就是 `OverridePlayerOrbitalItem`（**本身是 `PlayerOrbitalItem`**），
+                    // 原生走的是它自己的 `OrbitalPrefab`。能不能上线由 `CompanionDecideVariant` 定：
+                    // 只有接收端的旧 4 字节路径在本机复算出**同一具**预制体时才发物品 id，
+                    // 否则宁可不发，也不让对端按老规则挑一个别的可见对象顶上。
+                    if (!CompanionDecideVariant(CompanionItemPrefab(mimicked, CompanionKindOrbital),
+                            CompanionLegacyTemplatePrefab(itemId, CompanionKindOrbital),
+                            CompanionVariantItem, out variant)) { recognizedUnpublishable = itemId; continue; }
+                    return true;
+                }
+                for (int i = 0; i < passives.Count; i++)
+                    if (TryResolveProcessorOwner(passives[i], go, out itemId, out variant)) return true;
+            }
+            GunInventory inventory = player.inventory;
+            if (inventory != null && inventory.AllGuns != null)
+                for (int i = 0; i < inventory.AllGuns.Count; i++)
+                    if (TryResolveProcessorOwner(inventory.AllGuns[i], go, out itemId, out variant)) return true;
+            // 走到这里说明没找到可用创建者；但若中途认出来过一个"证明不了可上线"的，要把 id 交回调用方，
+            // 让它记成 `unpublishable`（拒绝上线）而不是 `skippedUnidentified`（没看清）。
+            if (recognizedUnpublishable != 0) { itemId = recognizedUnpublishable; variant = ""; }
+            return false;
+        }
+
+        // 命中的是**哪一个** `OrbitalSynergyProcessor`：同一件物品可以挂多个、各带不同 `OrbitalPrefab`
+        // （`decompiled/OrbitalSynergyProcessor.cs:11`）。只回物品 id 的话接收端只能"挑第一个非空的"
+        // 来还原 —— 多 processor 时那一具真实可见的环绕体会被重建成**另一个预制体**，也就是把
+        // 错误实例同步了出去。索引取自 `GetComponents<OrbitalSynergyProcessor>()` 的顺序，与接收端
+        // 读数据库模板时的顺序同源（持有端实例是模板的克隆，组件顺序随预制体）⇒ 两端指同一个槽。
+        private static bool TryResolveProcessorOwner(PickupObject owner, GameObject go, out int itemId,
+            out string variant)
+        {
+            itemId = 0;
+            variant = "";
+            if (owner == null || owner.PickupObjectId <= 0 || companionOrbitalProcessorField == null) return false;
+            OrbitalSynergyProcessor[] processors = owner.GetComponents<OrbitalSynergyProcessor>();
+            if (processors == null) return false;
+            for (int i = 0; i < processors.Length; i++)
+            {
+                OrbitalSynergyProcessor processor = processors[i];
+                if (processor == null) continue;
+                if (companionOrbitalProcessorField.GetValue(processor) as GameObject != go) continue;
+                // 命中槽自己必须有 `OrbitalPrefab`：原生 `CreateOrbital` 在它为 null 时改走
+                // `OrbitalFollowerPrefab`（`decompiled/OrbitalSynergyProcessor.cs:39-48`），
+                // 那条链产出的是 `PlayerOrbitalFollower`，不进 `player.orbitals`。真在这里
+                // 命中一个没有 `OrbitalPrefab` 的槽，说明命中的不是同一个对象 —— 拒绝，不猜。
+                if (processor.OrbitalPrefab == null) return false;
+                int id = owner.PickupObjectId;
+                // 先把 id 落进 `out`：调用方靠它区分"认不出创建者"（itemId == 0）与"认得出、
+                // 但身份不可上线"（itemId != 0）。两种拒绝的排查方向完全不同，不能混成一个数。
+                itemId = id;
+                // 同源证明：**持有端实例**的 processor 槽必须与**数据库模板**逐槽一致。
+                // 本函数给出的索引是**实例**上的顺序位，接收端却是拿模板去数的；运行时增删、
+                // 重排、换 prefab 会让两端的"第 i 个"指向不同创建点，那时这个索引是个**假身份**。
+                // 证明不了就拒绝上线，不画错。
+                if (!CompanionProcessorSlotsMatch(processors, id)) return false;
+                string extended = CompanionVariantProcessorPrefix + i;
+                if (extended.Length > CompanionsWire.OrbitalVariantMax) return false;
+                if (!CompanionDecideVariant(processor.OrbitalPrefab.gameObject,
+                        CompanionLegacyTemplatePrefab(id, CompanionKindOrbital), extended, out variant)) return false;
+                return true;
+            }
+            return false;
+        }
+
+        // ── 身份能否上线：**唯一一处**打包决策 ────────────────────────────
+        // `nativePrefab` = 原生这条创建链实际 Instantiate 的那一具；
+        // `legacyPrefab` = 接收端在**旧 4 字节定义**下会在本机数据库模板上解出的那一具。
+        //   · 两者是同一个对象 ⇒ 发空变体（旧形式），**新旧两端都读得懂**，且解出的正是同一具。
+        //   · 不同 ⇒ 只有扩展形式能表达这个创建点，而扩展形式会让旧端整包丢弃同伴状态
+        //     （见 `companionExtendedVariantWireEnabled` 的注释）⇒ 放行开关没开就**拒绝上线**。
+        // 返回 false 表示"这条身份不可上线"：调用方计数后跳过，绝不退回旧形式赌一把。
+        private static bool CompanionDecideVariant(GameObject nativePrefab, GameObject legacyPrefab,
+            string extendedVariant, out string variant)
+        {
+            variant = "";
+            // 两端都解不出预制体（`UpgradeOrbitalPrefab` 为空就是这种情况）是**同一个结果**，
+            // 那也是一个可证明的身份，不该被当成"证明不了"而 withhold。
+            if (ReferenceEquals(nativePrefab, legacyPrefab)) return true;
+            if (!companionExtendedVariantWireEnabled) return false;
+            // `"i"` 只命名**创建槽**（物品本体），它**携带不了被替换过的预制体**：接收端拿到
+            // itemOwned 之后仍旧照 itemId 去数据库模板取那一具。原生那一具与模板那一具不同源时，
+            // 发 `"i"` 等于让远端画成另一个对象 —— 扩展形式在这里证明不了身份，只能 withhold。
+            // （`"p<N>"` 不在此列：processor 槽已有逐槽模板证明，见 `CompanionProcessorSlotsMatch`。）
+            if (extendedVariant == CompanionVariantItem) return false;
+            variant = extendedVariant;
+            return true;
+        }
+
+        // 接收端在**旧 4 字节定义**（variant == ""）下走的那条路，在本机的数据库模板上复算一遍。
+        // 必须与 `TryResolveCompanionPrefab` 的 `variant.Length == 0` 分支逐字对应：
+        // 模板是 `PlayerOrbitalItem` 就用它自己的预制体，否则取**第一个非空** `OrbitalPrefab`
+        // （`CompanionProcessorPrefab(itemId, -1)`）。发送端复算不出同一具，就没有资格只发物品 id。
+        private static GameObject CompanionLegacyTemplatePrefab(int itemId, byte kind)
+        {
+            if (itemId <= 0) return null;
+            PlayerOrbitalItem item = null;
+            try { item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem; } catch (Exception) { }
+            if (item != null) return CompanionItemPrefab(item, kind);
+            return CompanionProcessorPrefab(itemId, -1);
+        }
+
+        // 持有端实例与数据库模板的 processor 槽**同源证明**：数量一致，且逐槽两个 prefab
+        // 引用都相等。克隆自同一预制体时这些引用指向同一批资源对象；运行时增删/重排/换
+        // prefab 会让它不成立 —— 那时索引不构成精确身份，必须拒绝而不是画错。
+        private static bool CompanionProcessorSlotsMatch(OrbitalSynergyProcessor[] instanceProcessors, int itemId)
+        {
+            PickupObject template = null;
+            try { template = PickupObjectDatabase.GetById(itemId) as PickupObject; } catch (Exception) { }
+            if (template == null) return false;
+            OrbitalSynergyProcessor[] templateProcessors = template.GetComponents<OrbitalSynergyProcessor>();
+            if (templateProcessors == null || templateProcessors.Length != instanceProcessors.Length) return false;
+            for (int i = 0; i < instanceProcessors.Length; i++)
+            {
+                OrbitalSynergyProcessor a = instanceProcessors[i];
+                OrbitalSynergyProcessor b = templateProcessors[i];
+                if (a == null || b == null) return false;
+                if (!ReferenceEquals(a.OrbitalPrefab, b.OrbitalPrefab)) return false;
+                if (!ReferenceEquals(a.OrbitalFollowerPrefab, b.OrbitalFollowerPrefab)) return false;
+            }
+            return true;
         }
 
         private sealed class CompanionCursor
@@ -152,6 +369,9 @@ namespace EtgMultiplayer
             // 发送路径每 0.12s 走两遍（算长度 / 写），不缓存就是每拍两次小数组分配。
             public byte[] definition;
             public int definitionLength;
+            // 身份**不可上线**：变体取不出字节、又不能退回旧形式（见 `PrepareCompanionDefinition`）。
+            // 这种条目整条不发 —— 发出去就是把接收端引到一个猜出来的预制体上。
+            public bool definitionUnresolved;
         }
 
         private readonly List<LocalCompanion> companionLocalLive = new List<LocalCompanion>();
@@ -173,6 +393,10 @@ namespace EtgMultiplayer
             public byte kind;
             public string guid = "";
             public int itemId;
+            // 环绕体的**创建点变体**（`"i"` / `"p<N>"` / `""`=旧语义），与 `itemId` 一起构成身份。
+            // 只按 `itemId` 缓存预制体时，同一件物品的两个 processor 会共用同一个槽 ⇒ 后到的那具
+            // 环绕体会被画成前一具的预制体。
+            public string variant = "";
             public bool hasDefinition;
             public float nextBuildAt;
             public GameObject go;
@@ -227,6 +451,18 @@ namespace EtgMultiplayer
             companionEndsReceived, companionRelayed, companionSpawned, companionDestroyed, companionStateRejected,
             companionDefinitionPending, companionSkippedKind, companionSkippedUnidentified, companionEntryOverflow,
             companionPrefabUnresolved;
+        // `SourceItem == null` 但创建者判定成功的 orbital 数（累计观测，与 `skipped*` 同例）。
+        private long companionSourceLessOwned;
+        // 持有端**自己**判定身份不可上线而拒绝发送的次数（累计）。与 `companionVariantRejected`
+        // （接收端拒绝）对称：两边都必须能把"拒绝"看见，否则"一具环绕体没同步过去"就查不出原因。
+        private long companionVariantUnpublishable;
+        // 真正进得了这一拍状态包的条目（顺序 = `companionLocalLive` 的子序列）。
+        // 只发身份可上线的条目；不可上线的既不能退回旧形式、扩展形式又还没放行。
+        private readonly List<LocalCompanion> companionPublishable = new List<LocalCompanion>();
+        // 收到**不认识**的创建点变体而拒绝还原的次数（累计），以及为它去重的日志键。
+        // 它必须能被看见：拒绝 = 那一具环绕体在本端保持不可见，而不是被画成别的预制体。
+        private long companionVariantRejected;
+        private readonly HashSet<string> companionVariantLogged = new HashSet<string>();
         // 上面两个 skipped* 是**累计观测量**（每拍把同一个跳过的条目再数一次），不是"当前有几个"：
         // 与 `P5-5` 的 `*Ticks` 计数同例。诊断行里的 `local=`/`proxies=` 才是实时量。
         private int companionProxiesLive;
@@ -310,13 +546,38 @@ namespace EtgMultiplayer
                 }
                 if (orbital.SourceItem == null || orbital.SourceItem.PickupObjectId <= 0)
                 {
-                    // 没有来源物品就没有可上线的身份（接收端要按物品 id 找 `OrbitalPrefab`）。
-                    companionSkippedUnidentified++;
+                    // `SourceItem == null` 是两条原生出生链的**正常形态**（见
+                    // `TryResolveSourceLessOrbitalOwner`），不能一律当"没有身份"丢掉。
+                    int creatorId;
+                    string creatorVariant;
+                    if (!TryResolveSourceLessOrbitalOwner(player, orbital, out creatorId, out creatorVariant))
+                    {
+                        // `creatorId != 0` = 创建者**认出来了**，但它的身份不可上线
+                        // （`CompanionDecideVariant` 证明不了接收端会解出同一具预制体）。
+                        // 与"压根认不出创建者"分开计数：一个是同步能力问题，一个是识别问题。
+                        if (creatorId != 0) companionVariantUnpublishable++;
+                        else companionSkippedUnidentified++;
+                        continue;
+                    }
+                    companionSourceLessOwned++;
+                    MarkLocalCompanion(orbital, CompanionKindOrbital, creatorVariant, creatorId, stamp);
                     continue;
                 }
                 byte kind = CompanionOrbitalKind(orbital);
                 if (kind == 0) { companionSkippedUnidentified++; continue; }
-                MarkLocalCompanion(orbital, kind, "", orbital.SourceItem.PickupObjectId, stamp);
+                // 有来源物品 ⇒ 原生一定是 `PlayerOrbitalItem.CreateOrbital` 造的（`SourceItem` 只被它写）。
+                // 能不能只发物品 id 由 `CompanionDecideVariant` 定：接收端的旧 4 字节路径必须在
+                // 本机复算出**同一具**预制体。那条物品同时挂着 `OrbitalSynergyProcessor`、或
+                // 模板与实例不同源时它就不成立 —— 那时宁可不上线，也不赌"对端会按老规则猜对"。
+                int sourceId = orbital.SourceItem.PickupObjectId;
+                string sourceVariant;
+                if (!CompanionDecideVariant(CompanionItemPrefab(orbital.SourceItem, kind),
+                        CompanionLegacyTemplatePrefab(sourceId, kind), CompanionVariantItem, out sourceVariant))
+                {
+                    companionVariantUnpublishable++;
+                    continue;
+                }
+                MarkLocalCompanion(orbital, kind, sourceVariant, sourceId, stamp);
             }
 
             List<AIActor> companions = player.companions;
@@ -500,10 +761,27 @@ namespace EtgMultiplayer
         {
             if (IsCompanionOrbital(entry.kind))
             {
-                entry.definition = BitConverter.GetBytes(entry.itemId);
-                entry.definitionLength = 4;
+                // 4 字节 LE 物品 id + 可选 ASCII 变体标记（两者的唯一定义见 `CompanionsWire`）。
+                // 变体取不出合法字节（超长/非 ASCII）时，**整条不发**：绝不能退回 4 字节旧形式 ——
+                // 那等于告诉接收端"按老规则挑一个"，与接收端"不认识就拒绝"的合同正好相反，
+                // 会把一具真实可见的环绕体静默画成另一个预制体。宁可不上线，也要保持同一个判据。
+                int extra;
+                if (!TryCompanionOrbitalVariantBytes(entry.guid, out extra))
+                {
+                    entry.definition = null;
+                    entry.definitionLength = 0;
+                    entry.definitionUnresolved = true;
+                    return;
+                }
+                entry.definitionUnresolved = false;
+                byte[] orbitalBytes = new byte[4 + extra];
+                BitConverter.GetBytes(entry.itemId).CopyTo(orbitalBytes, 0);
+                for (int i = 0; i < extra; i++) orbitalBytes[4 + i] = (byte)entry.guid[i];
+                entry.definition = orbitalBytes;
+                entry.definitionLength = orbitalBytes.Length;
                 return;
             }
+            entry.definitionUnresolved = false;
             if (string.IsNullOrEmpty(entry.guid))
             {
                 entry.definition = null;
@@ -517,16 +795,44 @@ namespace EtgMultiplayer
             entry.definitionLength = count;
         }
 
+        // 变体标记能上线的字节数。空串 = 合法（旧 4 字节形式），返回 true 且 length = 0。
+        // 非空但超长、或含落在 `TryReadRecord` ASCII 闸门（0x20..0x7E）之外的字节 ⇒ **返回 false**：
+        // 这是"不可上线"，不是"退回旧形式"的理由。放行它还会让发送端发出一个自己的校验器
+        // 都会拒的记录，整包状态被对端丢掉。
+        private static bool TryCompanionOrbitalVariantBytes(string variant, out int length)
+        {
+            length = 0;
+            if (string.IsNullOrEmpty(variant)) return true;
+            if (variant.Length > CompanionsWire.OrbitalVariantMax) return false;
+            for (int i = 0; i < variant.Length; i++)
+            {
+                char c = variant[i];
+                if (c < (char)0x20 || c > (char)0x7E) return false;
+            }
+            length = variant.Length;
+            return true;
+        }
+
         private void SendCompanionState()
         {
-            int count = Math.Min(companionLocalLive.Count, CompanionsWire.MaxRecords);
-            if (count < companionLocalLive.Count) companionEntryOverflow++;
+            // 只发**身份可上线**的条目。不可上线的条目（`definitionUnresolved`）在这条链上
+            // 唯一正确的处置就是不发：退回旧形式 = 让对端去猜一个预制体，扩展开关没开 = 让
+            // 旧端整包丢状态。两者都比"这一具暂时不可见"更坏，且后者还会连累同包的其他同伴。
+            companionPublishable.Clear();
+            for (int i = 0; i < companionLocalLive.Count; i++)
+            {
+                LocalCompanion candidate = companionLocalLive[i];
+                if (candidate.definitionUnresolved) continue;
+                if (companionPublishable.Count >= CompanionsWire.MaxRecords) { companionEntryOverflow++; break; }
+                companionPublishable.Add(candidate);
+            }
+            int count = companionPublishable.Count;
             // 首两秒密集定义，此后每两秒补一份，允许迟加入/丢定义/身份过期后恢复。
             bool refreshDefinitions = Time.unscaledTime >= companionNextDefinitionAt;
             int size = CompanionsWire.StateHeader;
             for (int i = 0; i < count; i++)
             {
-                LocalCompanion entry = companionLocalLive[i];
+                LocalCompanion entry = companionPublishable[i];
                 bool wantDefinition = entry.definitionLength > 0
                     && (refreshDefinitions || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
                 size += CompanionsWire.RecordHeaderSize + (wantDefinition ? entry.definitionLength : 0);
@@ -543,7 +849,7 @@ namespace EtgMultiplayer
             int at = CompanionsWire.StateHeader;
             for (int i = 0; i < count; i++)
             {
-                LocalCompanion entry = companionLocalLive[i];
+                LocalCompanion entry = companionPublishable[i];
                 bool wantDefinition = entry.definitionLength > 0
                     && (refreshDefinitions || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
                 byte flags = entry.flags;
@@ -735,16 +1041,34 @@ namespace EtgMultiplayer
                 proxy.hasDefinition = false;
                 proxy.guid = "";
                 proxy.itemId = 0;
+                proxy.variant = "";
                 proxy.nextBuildAt = 0f;
             }
             if ((flags & CompanionsWire.FlagDefinition) != 0)
             {
                 string guid = kind == CompanionKindActor ? ReadAscii(data, defOffset, defLength) : "";
-                int itemId = kind == CompanionKindActor ? 0 : BitConverter.ToInt32(data, defOffset);
-                if (proxy.hasDefinition && (proxy.guid != guid || proxy.itemId != itemId))
+                int itemId;
+                string variant;
+                if (kind == CompanionKindActor)
+                {
+                    itemId = 0;
+                    variant = "";
+                }
+                else if (!CompanionsWire.OrbitalDefinition(data, defOffset, defLength, out itemId, out variant))
+                {
+                    // 环绕体定义自身不可解释（长度/物品 id/ASCII 已由 `TryReadRecord` 与它双重把关）。
+                    // 不能当成"没有身份"轻轻放过：整份状态下这一条无法还原成任何确定实例。
+                    companionStateRejected++;
+                    return;
+                }
+                // 变体也参与"身份变了"的判据：同一个 key 从 processor A 换成 processor B 时，
+                // 旧副本必须拆掉重建，否则会继续用旧预制体代表新的创建点。
+                if (proxy.hasDefinition && (proxy.guid != guid || proxy.itemId != itemId
+                    || proxy.variant != variant))
                     DestroyCompanionProxy(null, key, proxy, "definition changed");
                 proxy.guid = guid;
                 proxy.itemId = itemId;
+                proxy.variant = variant;
                 proxy.hasDefinition = true;
             }
             Vector2 anchor;
@@ -753,7 +1077,7 @@ namespace EtgMultiplayer
             {
                 proxy.nextBuildAt = Time.unscaledTime + 1f;
                 GameObject prefab;
-                if (TryResolveCompanionPrefab(kind, proxy.guid, proxy.itemId, out prefab)) BuildCompanionProxy(proxy, prefab);
+                if (TryResolveCompanionPrefab(kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)) BuildCompanionProxy(proxy, prefab);
                 else companionDefinitionPending++;
             }
             proxy.wireClip = (byte)clip;
@@ -799,10 +1123,49 @@ namespace EtgMultiplayer
         // ═══════════════════════════════════════════════════════════════════
         // 接收端：重建表现副本
         // ═══════════════════════════════════════════════════════════════════
-        private bool TryResolveCompanionPrefab(byte kind, string guid, int itemId, out GameObject prefab)
+        // 变体标记的解析（**判据只有一处**）：`"i"` = 物品本体；`"p<N>"` = 第 N 个 processor；
+        // `""` = 旧语义（由调用方走历史回退）。返回 false = **不认识这个创建点**。
+        // 不认识就绝不能"挑一个非空的顶上"——那正是把一具真实可见的环绕体同步成另一个预制体的路径。
+        private static bool TryParseCompanionVariant(string variant, out bool itemOwned, out int processorIndex)
+        {
+            itemOwned = false;
+            processorIndex = -1;
+            if (string.IsNullOrEmpty(variant)) return true;
+            if (variant == CompanionVariantItem)
+            {
+                itemOwned = true;
+                return true;
+            }
+            if (variant.Length < 2 || variant[0] != CompanionVariantProcessorPrefix[0]) return false;
+            int value = 0;
+            for (int i = 1; i < variant.Length; i++)
+            {
+                char c = variant[i];
+                if (c < '0' || c > '9') return false;
+                value = value * 10 + (c - '0');
+                if (value > 4096) return false;
+            }
+            processorIndex = value;
+            return true;
+        }
+
+        private static GameObject CompanionItemPrefab(PlayerOrbitalItem item, byte kind)
+        {
+            if (item == null) return null;
+            // `UpgradeOrbitalPrefab` 是 `GameObject`，`OrbitalPrefab` 是 `PlayerOrbital`
+            // （`decompiled/PlayerOrbitalItem.cs`），两者都要按原样取，不做转换。
+            if (kind == CompanionKindOrbitalUpgrade) return item.UpgradeOrbitalPrefab;
+            return item.OrbitalPrefab != null ? item.OrbitalPrefab.gameObject : null;
+        }
+
+        private bool TryResolveCompanionPrefab(byte kind, string guid, int itemId, string variant, out GameObject prefab)
         {
             prefab = null;
-            string identity = (kind == CompanionKindActor ? "actor:" + guid : "orbital:" + kind + ":" + itemId);
+            // 身份 = kind + 物品 id + **创建点变体**。少了最后一段，同一件物品上两个 processor
+            // 会共用同一个缓存槽，后到的那具环绕体直接被画成前一具的预制体。
+            string identity = (kind == CompanionKindActor
+                ? "actor:" + guid
+                : "orbital:" + kind + ":" + itemId + ":" + variant);
             if (companionPrefabs.TryGetValue(identity, out prefab) && prefab != null) return true;
             if (kind == CompanionKindActor)
             {
@@ -813,11 +1176,30 @@ namespace EtgMultiplayer
             }
             else
             {
+                bool itemOwned;
+                int processorIndex;
+                if (!TryParseCompanionVariant(variant, out itemOwned, out processorIndex))
+                {
+                    // 非法变体：**不猜**。旧回退（"物品是 PlayerOrbitalItem 就用它的，否则挑第一个
+                    // 非空的 processor"）在这里会静默换成一个不同的可见对象，比不可见更坏。
+                    companionVariantRejected++;
+                    LogCompanionVariantRejected(identity);
+                    return false;
+                }
                 PlayerOrbitalItem item = null;
-                try { item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem; } catch (Exception) { }
-                if (item != null)
-                    prefab = kind == CompanionKindOrbitalUpgrade ? item.UpgradeOrbitalPrefab
-                        : item.OrbitalPrefab != null ? item.OrbitalPrefab.gameObject : null;
+                if (variant.Length == 0 || itemOwned)
+                {
+                    try { item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem; } catch (Exception) { }
+                }
+                if (itemOwned)
+                    // 语义是"本体"，就只有本体；物品不是 `PlayerOrbitalItem` ⇒ 无预制体。
+                    // 这里**不回落**到 processor：那件物品同时挂着 processor 时正好就是错的那种。
+                    prefab = CompanionItemPrefab(item, kind);
+                else if (variant.Length == 0)
+                    prefab = item != null ? CompanionItemPrefab(item, kind) : CompanionProcessorPrefab(itemId, -1);
+                else
+                    // 精确槽位：只认持有端实际命中的那一个 `OrbitalSynergyProcessor`。
+                    prefab = CompanionProcessorPrefab(itemId, processorIndex);
             }
             if (prefab == null)
             {
@@ -833,6 +1215,38 @@ namespace EtgMultiplayer
             if (companionPrefabs.Count >= CompanionIdentityCapacity) companionPrefabs.Clear();
             companionPrefabs[identity] = prefab;
             return true;
+        }
+
+        private void LogCompanionVariantRejected(string identity)
+        {
+            if (companionVariantLogged.Count >= CompanionIdentityCapacity) return;
+            if (!companionVariantLogged.Add(identity)) return;
+            LogBoth("COMPANION: unknown creator variant " + identity
+                + " (refused instead of silently picking another prefab)");
+        }
+
+        private static GameObject CompanionProcessorPrefab(int itemId, int index)
+        {
+            PickupObject owner = null;
+            try { owner = PickupObjectDatabase.GetById(itemId) as PickupObject; } catch (Exception) { }
+            if (owner == null) return null;
+            OrbitalSynergyProcessor[] processors = owner.GetComponents<OrbitalSynergyProcessor>();
+            if (processors == null) return null;
+            if (index >= 0)
+            {
+                // 精确槽位：**只认这一个** processor。槽位不存在、或它没有 `OrbitalPrefab`
+                // （原生 `CreateOrbital` 那种情况会走 `OrbitalFollowerPrefab`，产出的不是
+                // `PlayerOrbital`，根本不会出现在持有端的 `orbitals` 里）⇒ 不还原。
+                // 这里绝不能回落到"挑一个非空的"：那会把创建点换成另一具可见对象。
+                if (index >= processors.Length) return null;
+                OrbitalSynergyProcessor exact = processors[index];
+                return exact != null && exact.OrbitalPrefab != null ? exact.OrbitalPrefab.gameObject : null;
+            }
+            // index < 0 = 旧语义回退（对端是旧发送端，只带了物品 id）。
+            for (int i = 0; i < processors.Length; i++)
+                if (processors[i] != null && processors[i].OrbitalPrefab != null)
+                    return processors[i].OrbitalPrefab.gameObject;
+            return null;
         }
 
         private void BuildCompanionProxy(CompanionProxy proxy, GameObject prefab)
@@ -1304,12 +1718,16 @@ namespace EtgMultiplayer
             if (dt > 0f && companionDiagnosticTimer > 0f) return;
             companionDiagnosticTimer = CompanionDiagnosticInterval;
             if (companionLocalLive.Count == 0 && companionProxiesLive == 0
-                && companionSpawned == companionDestroyed && companionPrefabUnresolved == 0) return;
+                && companionSpawned == companionDestroyed && companionPrefabUnresolved == 0
+                && companionVariantRejected == 0 && companionVariantUnpublishable == 0) return;
             LogBoth("COMPANION: local=" + companionLocalLive.Count + " proxies=" + companionProxiesLive
                 + " sent=" + companionStatesSent + "/" + companionEntriesSent + " received=" + companionStateReceived
                 + " ends=" + companionEndsSent + "/" + companionEndsReceived + " relayed=" + companionRelayed
                 + " spawned=" + companionSpawned + " destroyed=" + companionDestroyed
                 + " blocked=0 skippedKind=" + companionSkippedKind + " skippedId=" + companionSkippedUnidentified
+                + " sourceLess=" + companionSourceLessOwned
+                + " variantRejected=" + companionVariantRejected
+                + " unpublishable=" + companionVariantUnpublishable
                 + " unresolved=" + companionPrefabUnresolved + " rejected=" + companionStateRejected
                 + " pendingDef=" + companionDefinitionPending + " overflow=" + companionEntryOverflow
                 + " ready=" + (localReady ? 1 : 0) + " floor=" + companionFloor + " last=" + companionLastEvent);

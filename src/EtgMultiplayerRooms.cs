@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Reflection;
 using Dungeonator;
 using HarmonyLib;
@@ -88,6 +89,19 @@ namespace EtgMultiplayer
                     postfix: new HarmonyMethod(hooks.GetMethod("RemoteRoomOccupancyPostfix")));
             }
             catch (Exception e) { LogBoth("IsAnyPlayerInRoom hook failed: " + e.Message); }
+            // Issue #21 取证：房间处理 gate 的四个真实分支。
+            // HandleRoomProcessing 前/后记录"确实进入了原生房间处理"；但原生前门
+            // 的真实判定不是 CurrentLevelOverrideState，而是 BraveUtility.isLoadingLevel
+            // 与 GameManager.IsLoadingLevel 这两个加载态 —— 见 diagnostics partial 里
+            // 记录的 Cecil 事实。PlayerEnter/PlayerExit 的 prefix 只记录调用来源，
+            // 返回 void，不跳过原生方法体，也不改变其异常与返回值语义。
+            InstallRoomProcessingGateHooks(harmony);
+            try
+            {
+                PatchRoomHook(harmony, "PlayerEnter", "PlayerEnterTransitionPrefix");
+                PatchRoomHook(harmony, "PlayerExit", "PlayerExitTransitionPrefix");
+            }
+            catch (Exception e) { LogBoth("Room transition observation hook failed: " + e.Message); }
             try
             {
                 harmony.Patch(AccessTools.Method(typeof(RoomHandler), "HandleRoomAction"),
@@ -137,20 +151,125 @@ namespace EtgMultiplayer
         // build/next-round/r6-p13b-interactable-index-20260914/; the detach path therefore
         // keeps the walk and reports its real cost (rooms scanned / rooms avoided).
 
+        // Issue #21: HandleRoomProcessing 需要 prefix + postfix 成对安装，形状和
+        // PatchRoomHook 的单 prefix 不同，所以走独立入口 —— 但安装证据一视同仁，
+        // 两个 patch 都回读补丁表确认真的挂上去了才记录 OK。
+        private void InstallRoomProcessingGateHooks(Harmony harmony)
+        {
+            try
+            {
+                MethodInfo processing = AccessTools.Method(typeof(PlayerController), "HandleRoomProcessing");
+                if (processing == null)
+                {
+                    LogBoth("room hook installed: HandleRoomProcessing FAILED targetFound=false");
+                    return;
+                }
+                MethodInfo enter = typeof(EtgMultiplayerPlugin).GetMethod(
+                    "RoomProcessingEnterPrefix", RoomHookHandlerBinding);
+                MethodInfo exit = typeof(EtgMultiplayerPlugin).GetMethod(
+                    "RoomProcessingExitPostfix", RoomHookHandlerBinding);
+                MethodInfo fin = typeof(EtgMultiplayerPlugin).GetMethod(
+                    "RoomProcessingFinalizer", RoomHookHandlerBinding);
+                if (enter == null || exit == null || fin == null)
+                {
+                    LogBoth("room hook installed: HandleRoomProcessing FAILED prefixFound="
+                        + (enter != null) + " postfixFound=" + (exit != null)
+                        + " finalizerFound=" + (fin != null));
+                    return;
+                }
+                harmony.Patch(processing,
+                    prefix: new HarmonyMethod(enter),
+                    postfix: new HarmonyMethod(exit),
+                    finalizer: new HarmonyMethod(fin));
+                LogRoomHookInstalled(harmony, processing, enter, "prefix");
+                LogRoomHookInstalled(harmony, processing, exit, "postfix");
+                LogRoomHookInstalled(harmony, processing, fin, "finalizer");
+            }
+            catch (Exception e) { LogBoth("HandleRoomProcessing hook failed: " + e.Message); }
+        }
+
+        // Issue #21: Type.GetMethod(string) 的默认重载只匹配 public 实例/静态方法。
+        // 本 partial 里新增的四个取证 handler 全部是 internal static，用默认重载
+        // 会返回 null，补丁被下面这条 "target missing" 静默跳过 —— 那正是本轮要
+        // 修掉的假接线。这里显式绑定可见性，并且在安装后回读 Harmony 的补丁表，
+        // 把"handler 真的挂上去了"变成可观测事实而不是一次编译通过。
+        private const BindingFlags RoomHookHandlerBinding =
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+
         private void PatchRoomHook(Harmony harmony, string targetName, string handlerName)
         {
             try
             {
                 MethodInfo target = AccessTools.Method(typeof(RoomHandler), targetName);
-                MethodInfo handler = typeof(EtgMultiplayerPlugin).GetMethod(handlerName);
+                MethodInfo handler = typeof(EtgMultiplayerPlugin).GetMethod(handlerName, RoomHookHandlerBinding);
                 if (target == null || handler == null)
                 {
-                    LogBoth("Room hook " + targetName + " target missing");
+                    LogBoth("Room hook " + targetName + " target missing handler=" + handlerName
+                        + " targetFound=" + (target != null) + " handlerFound=" + (handler != null));
                     return;
                 }
                 harmony.Patch(target, prefix: new HarmonyMethod(handler));
+                LogRoomHookInstalled(harmony, target, handler, "prefix");
             }
             catch (Exception e) { LogBoth("Room hook " + targetName + " failed: " + e.Message); }
+        }
+
+        // 安装证据必须同时满足三条，缺一条都不算：
+        //   1) 补丁表里那一条的 owner 就是本次这个 Harmony 实例（不是别的 owner 装的）；
+        //   2) PatchMethod 的 DeclaringType 是 EtgMultiplayerPlugin（同名他者不算）；
+        //   3) PatchMethod 与解析到的 handler 元数据 token 一致（参数签名也同）。
+        // 只按方法名匹配会把"同名但来自别处/别人装的补丁"计成自己的安装证据。
+        private void LogRoomHookInstalled(Harmony harmony, MethodBase target, MethodInfo handler, string kind)
+        {
+            try
+            {
+                Patches info = Harmony.GetPatchInfo(target);
+                ReadOnlyCollection<Patch> list = null;
+                if (info != null)
+                {
+                    if (kind == "postfix") list = info.Postfixes;
+                    else if (kind == "finalizer") list = info.Finalizers;
+                    else list = info.Prefixes;
+                }
+                string owner = harmony == null ? null : harmony.Id;
+                int exact = 0;
+                int foreignSameName = 0;
+                int foreignOwner = 0;
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Patch patch = list[i];
+                        MethodInfo patchMethod = patch.PatchMethod;
+                        bool sameName = patchMethod != null && handler != null
+                            && patchMethod.Name == handler.Name;
+                        bool sameOwner = owner != null && patch.owner == owner;
+                        if (sameName && sameOwner && IsSameHandler(patchMethod, handler)) exact++;
+                        else if (sameName && !sameOwner) foreignOwner++;
+                        else if (sameName) foreignSameName++;
+                    }
+                }
+                LogBoth("room hook installed: " + target.Name + " " + kind + "=" + handler.Name
+                    + " exact=" + exact
+                    + " foreignSameName=" + foreignSameName
+                    + " foreignOwner=" + foreignOwner
+                    + " declared=" + ((list == null) ? 0 : list.Count));
+            }
+            catch (Exception e) { LogBoth("room hook readback failed: " + e.Message); }
+        }
+
+        private static bool IsSameHandler(MethodInfo a, MethodInfo b)
+        {
+            if (a == null || b == null) return false;
+            if (a.DeclaringType != typeof(EtgMultiplayerPlugin)) return false;
+            if (a.DeclaringType != b.DeclaringType) return false;
+            if (a.MetadataToken != b.MetadataToken) return false;
+            ParameterInfo[] pa = a.GetParameters();
+            ParameterInfo[] pb = b.GetParameters();
+            if (pa.Length != pb.Length) return false;
+            for (int i = 0; i < pa.Length; i++)
+                if (pa[i].ParameterType != pb[i].ParameterType) return false;
+            return true;
         }
 
         private static int NetworkRoomKey(IntVector2 origin)
@@ -192,20 +311,59 @@ namespace EtgMultiplayer
                 active = true;
         }
 
-        public static bool KeepOccupiedRoomVisible(RoomHandler __instance)
+        // Issue #21: 同一个 handler 装在 PlayerExit 与 OnBecameInvisible 两个目标上，
+        // 两者的原生语义并不相同 —— PlayerExit 本身不是 visibility setter。
+        // 所以这里只记「本 prefix 拦下了这次原生调用」，并按 __originalMethod
+        // 分开计数；不声称原生一定会把房间标成 VISITED。
+        public static bool KeepOccupiedRoomVisible(RoomHandler __instance, MethodBase __originalMethod)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return true;
             foreach (Peer peer in plugin.remotePlayers.Values)
-                if (plugin.ResolveRemoteRoom(peer) == __instance) return false;
+            {
+                if (plugin.ResolveRemoteRoom(peer) == __instance)
+                {
+                    NoteVisibilitySuppressed(plugin, __instance, peer.assignedSlot, __originalMethod);
+                    return false;
+                }
+            }
             return true;
+        }
+
+        // 诊断发射的守卫：把"计数 + 记录"整块包住，任何失败都不得传播到原生
+        // prefix 的返回值路径。这是产品代码，离线夹具会真调用它做正负控
+        // （注入 RecordRoomVisibility 失败，验原返回值/原异常不变）。
+        private static void NoteVisibilitySuppressed(EtgMultiplayerPlugin plugin, RoomHandler room,
+            int peerSlot, MethodBase original)
+        {
+            try
+            {
+                if (plugin == null || !plugin.RoomVisibilityDiagnosticsEnabled) return;
+                string target = original == null ? "unknown" : original.Name;
+                if (target == "PlayerExit") plugin.roomVisSuppressedOnPlayerExit++;
+                else if (target == "OnBecameInvisible") plugin.roomVisSuppressedOnInvisible++;
+                else plugin.roomVisSuppressedUnknownTarget++;
+                EtgMultiplayerPlugin.TryRecordRoomVisibility(plugin, "suppressed",
+                    "on=" + target + " room=" + SafeRoomName(room) + " peerSlot=" + peerSlot);
+            }
+            catch (Exception) { }
         }
 
         public static void RemoteRoomOccupancyPostfix(RoomHandler room, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (!__result && plugin != null && plugin.sessionStarted && !plugin.IsClient)
+            {
                 __result = plugin.occupiedNetworkRooms.Contains(room);
+                // IsAnyPlayerInRoom 是产品**主动谎报**"房里有玩家"的出口
+                // （HandleRoomProcessing 的 59 个调用点里 0 次调用它）。
+                if (__result && plugin.RoomVisibilityDiagnosticsEnabled)
+                {
+                    plugin.roomVisOccupancyForced++;
+                    EtgMultiplayerPlugin.TryRecordRoomVisibility(plugin, "occupancy-forced",
+                        "room=" + SafeRoomName(room) + " src=occupiedNetworkRooms");
+                }
+            }
         }
 
         // Clients freeze native AI, so a room's local activeEnemies list is

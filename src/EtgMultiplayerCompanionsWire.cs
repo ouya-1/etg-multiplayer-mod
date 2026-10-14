@@ -42,6 +42,16 @@ namespace EtgMultiplayer
         // 实测 `AIActor.EnemyGuid` 是 32 位十六进制文本，40 是留了余量的硬上限。
         public const int MaxRecords = 20;
         public const int ActorGuidMax = 40;
+        // 环绕体身份的**变体标记**最大长度（ASCII，跟在 4 字节物品 id 之后）。
+        // 原生有两条以上创建链会产出 `SourceItem == null` 的合法环绕体
+        // （`decompiled/OrbitalSynergyProcessor.cs:37-49` 与 `decompiled/CompanionItem.cs:52-57`），
+        // 而同一件物品上可以挂**多个** `OrbitalSynergyProcessor`、各带不同的 `OrbitalPrefab`（:11）。
+        // 只传物品 id 时接收端只能"挑第一个非空的"还原，多 processor 或"本体 + processor"并存时
+        // 会还原成另一个预制体 —— 那是把可见对象同步成了**错误实例**，不是同步。
+        // 变体标记把创建点本身带上线：`"i"` = 物品自身的 `PlayerOrbitalItem` 预制体；
+        // `"p<N>"` = 该物品上第 N 个 `OrbitalSynergyProcessor` 的 `OrbitalPrefab`。
+        // 空串保留旧语义（接收端按老规则回退），于是新旧发送端都能被同一个校验器接受。
+        public const int OrbitalVariantMax = 8;
         public const int EndsHeader = 20;
         public const byte MaxSlot = 3;
 
@@ -80,8 +90,14 @@ namespace EtgMultiplayer
                 if (defLength <= 0) return false;
                 if (kind == KindOrbital || kind == KindOrbitalUpgrade)
                 {
-                    if (defLength != 4) return false;
+                    // 4 字节 LE 物品 id（旧格式到此为止）+ 可选 ASCII 变体标记。
+                    if (defLength < 4 || defLength > 4 + OrbitalVariantMax) return false;
                     if (BitConverter.ToInt32(data, at + RecordHeaderSize) <= 0) return false;
+                    for (int i = 4; i < defLength; i++)
+                    {
+                        byte v = data[at + RecordHeaderSize + i];
+                        if (v < 0x20 || v > 0x7E) return false;
+                    }
                 }
                 else
                 {
@@ -115,6 +131,26 @@ namespace EtgMultiplayer
             if (definitionLength > 0 && definition != null)
                 Array.Copy(definition, 0, data, at + RecordHeaderSize, definitionLength);
             return at + RecordHeaderSize + definitionLength;
+        }
+
+        // 环绕体身份定义（kind=2/3）的唯一解码器：前 4 字节 LE 物品 id，其后是可选 ASCII 变体标记。
+        // 发送端组定义、接收端解身份、离线夹具断样本都走它，于是"写出去的变体"与"读回来的变体"
+        // 不可能像两套判据那样对不上。
+        public static bool OrbitalDefinition(byte[] data, int defOffset, int defLength, out int itemId,
+            out string variant)
+        {
+            itemId = 0;
+            variant = "";
+            if (data == null || defOffset < 0 || defLength < 4) return false;
+            if (defOffset > data.Length - defLength) return false;
+            itemId = BitConverter.ToInt32(data, defOffset);
+            if (itemId <= 0) return false;
+            int extra = defLength - 4;
+            if (extra <= 0) return true;
+            char[] characters = new char[extra];
+            for (int i = 0; i < extra; i++) characters[i] = (char)data[defOffset + 4 + i];
+            variant = new string(characters);
+            return true;
         }
 
         public static bool IsStateShape(byte[] data, byte revision)
@@ -281,8 +317,26 @@ namespace EtgMultiplayer
     // `WriteRecord`/`TryReadRecord`，不会出现"夹具断的格式与产品发的格式是两份"这种经典错位。
     public static class CompanionsForTest
     {
+        private static int VariantLength(string[] variants, int index)
+        {
+            if (variants == null || index < 0 || index >= variants.Length) return 0;
+            string variant = variants[index];
+            if (string.IsNullOrEmpty(variant)) return 0;
+            // **不截断**：夹具必须能造出越界/带控制字节的样本，让形状闸门自己去拒 —— 截断会把
+            // "闸门能不能挡住非法定义"这件事从夹具里抹掉。
+            return variant.Length;
+        }
+
         public static byte[] BuildStateForTest(int slot, byte revision, int count, uint[] keys, byte[] kinds,
             byte[] clips, byte[] frames, byte[] angles, bool[] withDefinition, string[] guids, int[] itemIds)
+        {
+            return BuildStateForTest(slot, revision, count, keys, kinds, clips, frames, angles, withDefinition, guids,
+                itemIds, null);
+        }
+
+        public static byte[] BuildStateForTest(int slot, byte revision, int count, uint[] keys, byte[] kinds,
+            byte[] clips, byte[] frames, byte[] angles, bool[] withDefinition, string[] guids, int[] itemIds,
+            string[] variants)
         {
             int size = CompanionsWire.StateHeader;
             for (int i = 0; i < count; i++)
@@ -290,7 +344,8 @@ namespace EtgMultiplayer
                 size += CompanionsWire.RecordHeaderSize;
                 if (withDefinition == null || !withDefinition[i]) continue;
                 if (kinds[i] == CompanionsWire.KindActor && guids != null && guids[i] != null) size += guids[i].Length;
-                else if (kinds[i] == CompanionsWire.KindOrbital || kinds[i] == CompanionsWire.KindOrbitalUpgrade) size += 4;
+                else if (kinds[i] == CompanionsWire.KindOrbital || kinds[i] == CompanionsWire.KindOrbitalUpgrade)
+                    size += 4 + VariantLength(variants, i);
             }
             byte[] data = new byte[size];
             data[4] = CompanionsWire.MsgState;
@@ -313,8 +368,12 @@ namespace EtgMultiplayer
                 }
                 else if (wants && (kinds[i] == CompanionsWire.KindOrbital || kinds[i] == CompanionsWire.KindOrbitalUpgrade))
                 {
-                    definitionLength = 4;
-                    definition = BitConverter.GetBytes(itemIds != null ? itemIds[i] : 0);
+                    int extra = VariantLength(variants, i);
+                    definitionLength = 4 + extra;
+                    definition = new byte[definitionLength];
+                    BitConverter.GetBytes(itemIds != null ? itemIds[i] : 0).CopyTo(definition, 0);
+                    if (extra > 0)
+                        for (int c = 0; c < extra; c++) definition[4 + c] = (byte)variants[i][c];
                 }
                 byte flags = (byte)(wants ? CompanionsWire.FlagDefinition : 0);
                 at = CompanionsWire.WriteRecord(data, at, keys[i], flags, kinds[i], clips[i], frames[i], angles[i],
@@ -347,7 +406,15 @@ namespace EtgMultiplayer
         public static bool StateEntry(byte[] state, int index, out uint key, out byte kind, out int clip, out int frame,
             out int angle, out string guid, out int itemId)
         {
-            key = 0; kind = 0; clip = 0; frame = 0; angle = 0; guid = ""; itemId = 0;
+            string variant;
+            return StateEntry(state, index, out key, out kind, out clip, out frame, out angle, out guid, out itemId,
+                out variant);
+        }
+
+        public static bool StateEntry(byte[] state, int index, out uint key, out byte kind, out int clip, out int frame,
+            out int angle, out string guid, out int itemId, out string variant)
+        {
+            key = 0; kind = 0; clip = 0; frame = 0; angle = 0; guid = ""; itemId = 0; variant = "";
             if (state == null || index < 0 || index >= state[6]) return false;
             int at = CompanionsWire.StateHeader;
             for (int i = 0; i <= index; i++)
@@ -365,7 +432,7 @@ namespace EtgMultiplayer
                     if ((flags & CompanionsWire.FlagDefinition) != 0)
                     {
                         if (recordKind == CompanionsWire.KindOrbital || recordKind == CompanionsWire.KindOrbitalUpgrade)
-                            itemId = BitConverter.ToInt32(state, defOffset);
+                            CompanionsWire.OrbitalDefinition(state, defOffset, defLength, out itemId, out variant);
                         else
                         {
                             char[] characters = new char[defLength];

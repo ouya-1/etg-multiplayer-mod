@@ -141,6 +141,22 @@ namespace EtgMultiplayer
         private const byte ActiveItemReasonAbsentUser = 3;
         private const byte ActiveItemReasonBusy = 4;
         private const byte ActiveItemReasonProfile = 5;
+        // R11 (result contract).  `Deferred` is not an outcome: the authority has not admitted the
+        // activation (its answer record is full, or the request contradicts a recorded one), so nothing
+        // was executed and nothing was lost - the initiator keeps its pending and retries, and the
+        // authority slow-resends the unconfirmed answers that hold the space.  `Indeterminate` is the
+        // terminal statement that the authority cannot stand behind the outcome (an effect that threw
+        // after part of its work): nothing is refunded and nothing is replayed.
+        private const byte ActiveItemReasonDeferred = 6;
+        private const byte ActiveItemReasonIndeterminate = 7;
+        // The receipt subtype on the *request* opcode: the initiator confirms it received the authority's
+        // result for one ordinal.  It reuses the accepted ordinal, so an authority that does not know the
+        // bit sees an ordinal at or below its watermark and only re-sends the recorded answer - never a
+        // second execution.
+        private const byte ActiveItemRequestFlagsReceipt = 0x80;
+        // The wait between slow re-sends of one unconfirmed answer while the record is under pressure:
+        // a recovery state machine, not a fast retry.
+        private const float ActiveItemAnswerResendInterval = 1f;
         // The owner's own cooldown is the real limit; this only bounds a client that reports uses
         // faster than any native cooldown could allow.
         private const float ActiveItemMinInterval = 0.2f;
@@ -153,6 +169,27 @@ namespace EtgMultiplayer
 
         private long activeItemUseSent, activeItemUseAccepted, activeItemUseRejected;
         private long activeItemUseExecuted, activeItemUseDuplicates, activeItemUseInvalid;
+        // R11/C10: the answer for an activation is recorded once and replayed verbatim, so a
+        // retransmission is answered with the authority's *applied* result (for profiles 7/9/10 the
+        // destination the authority itself resolved) instead of the request's own point.  The watermark
+        // alone is not evidence that an ordinal ran, so it is never used to answer "executed".
+        private long activeItemUseReplays, activeItemUseUnprovenReplay, activeItemUseMismatchedReplay;
+        private long activeItemUseUnknown, activeItemAnswerEvicted, activeItemAnswerSlotRebinds;
+        // The result contract's own bookkeeping: admissions refused before anything was executed, answers
+        // the initiator confirmed, slow re-sends under pressure, terminal unknowns, and requests that
+        // contradict a recorded activation.
+        private long activeItemUseDeferred, activeItemAnswerConfirmed, activeItemAnswerResends;
+        private long activeItemUseConflicts, activeItemUseIndeterminate, activeItemAnswerConfirmationsSent;
+        // The client's side of the same contract: answers that kept the pending (deferred) and answers
+        // that ended it as a genuine unknown.
+        private long activeItemUseDeferredAnswers, activeItemUseIndeterminateAnswers;
+        private long activeItemAnswerWouldBlock, activeItemAckRejected, activeItemAnswerAcknowledgements;
+        private long activeItemAnswerReacks, activeItemAckReclaims, activeItemUseUnresolved;
+        // A consumer slot whose bound connection is a *different* process now must not receive an old
+        // result, and a process that is not the bound consumer must not confirm one.
+        private long activeItemAnswerStaleIdentity, activeItemPresentationFailed;
+        private string activeItemUseLastReplay = "none";
+        private string activeItemUseLastUnknown = "none";
         private long activeItemStrikeSuppressed, activeItemPresentationPlayed, activeItemUseAbandoned;
         private long activeItemGoopCircleAccepted, activeItemGoopLineAccepted, activeItemStrikeAccepted;
         private long activeItemRadialControlAccepted, activeItemRadialControlTargets;
@@ -315,6 +352,64 @@ namespace EtgMultiplayer
         // assertion that sent the wrong profile's bytes 100 times and counted zero replays.
         private readonly byte[][] lastActiveItemRequestByProfile = new byte[16][];
         private readonly Dictionary<int, uint> activeItemWatermarks = new Dictionary<int, uint>();
+        // The recorded answer per (connection incarnation, ordinal).  Keyed by the incarnation and not
+        // by the slot alone: a slot can be granted again to another connection, and the new owner's
+        // ordinal 1 must never be answered with the previous owner's activation.  A record is released
+        // only after every authenticated consumer of its result has confirmed it (or left the session),
+        // so a full record defers the next activation instead of dropping a result nobody confirmed; an
+        // ordinal with no record is answered with nothing rather than a claim the authority cannot
+        // stand behind (that client has its own bounded retry).
+        private const int ActiveItemAnswerCapacityPerSlot = 32;
+        private readonly Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>> activeItemAnswers =
+            new Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>>();
+        private readonly Dictionary<Guid, Queue<uint>> activeItemAnswerOrder =
+            new Dictionary<Guid, Queue<uint>>();
+        private readonly Dictionary<int, Guid> activeItemAnswerIncarnation = new Dictionary<int, Guid>();
+        // The initiator's own copy of the receipts it sent, bounded per owner slot: an answer that is
+        // replayed after the pending was already retired (its first receipt was lost) is confirmed
+        // again from these exact bytes instead of being applied a second time or left unconfirmed.
+        private const int ActiveItemAckCapacityPerSlot = 32;
+        private readonly Dictionary<int, Dictionary<uint, byte[]>> activeItemAckPackets =
+            new Dictionary<int, Dictionary<uint, byte[]>>();
+        private readonly Dictionary<int, Queue<uint>> activeItemAckOrder = new Dictionary<int, Queue<uint>>();
+
+        private sealed class ActiveItemAnswer
+        {
+            // The exact bytes that went on the wire (null for a recorded unknown outcome, which is
+            // answered with the terminal `Indeterminate` rejection instead).
+            public byte[] packet;
+            public byte result;
+            public byte reason;
+            public int itemId;
+            public byte profile;
+            public bool unknown;
+            // The result contract's own state: what the *request* said (so a duplicate that contradicts
+            // it is recognised instead of being answered with the old result), which world generation the
+            // record describes, whether the initiator confirmed it (only confirmed records may be
+            // reclaimed), and when the authority may slow-resend it while it is under pressure.
+            public byte flags;
+            public Vector2 requestPoint;
+            public Vector2 appliedPoint;
+            public int generation;
+            public bool confirmed;
+            // Every authenticated slot that has to be able to see this result (captured when the
+            // activation was admitted), which of them already confirmed it, and whether the initiator
+            // itself confirmed - a result is settled only when all of them have, so a consumer whose
+            // first delivery was refused (`WouldBlock`) keeps the record alive for the slow re-send.
+            public readonly HashSet<int> consumers = new HashSet<int>();
+            public readonly HashSet<int> acked = new HashSet<int>();
+            // Who each consumer was when the result was admitted: a slot that changes hands is a different
+            // process, and only that provable rebind - never a temporary gap in the peer map - retires a
+            // consumer that has not confirmed yet.
+            public readonly Dictionary<int, Guid> consumerIncarnations = new Dictionary<int, Guid>();
+            public int ownerSlot;
+            public bool ownerAcked;
+            public bool unknownAcked;
+            public float nextResendAt;
+        }
+        // Every world/session generation has its own records: a record from the floor or session that
+        // produced it can never name a destination of the current one.
+        private int activeItemAnswerGeneration;
         // Keyed per (slot, item, profile): one native activation can submit two parts (a strike and
         // the goop that belongs to the same item), and a single per-slot interval rejected the second
         // part of the very same use - measured as "profile=2 item=443 ordinal=2 reason=4 [inside the
@@ -324,6 +419,257 @@ namespace EtgMultiplayer
         private static long ActiveItemRateKey(int slot, int itemId, byte profile)
         {
             return ((long)slot << 40) | ((long)(uint)itemId << 8) | profile;
+        }
+
+        // The answer table of one connection incarnation, rebound whenever a slot changes hands.
+        private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation)
+        {
+            Guid bound;
+            if (activeItemAnswerIncarnation.TryGetValue(slot, out bound) && bound != incarnation)
+            {
+                activeItemAnswers.Remove(bound);
+                activeItemAnswerOrder.Remove(bound);
+                // The watermark belongs to the connection that produced it.  Leaving it behind would
+                // make the new owner's ordinal one look like an old, already-reached ordinal - it would
+                // be answered (or, worse, deliberately silenced) as a retransmission of a stranger's
+                // activation instead of being executed.
+                activeItemWatermarks.Remove(slot);
+                activeItemAnswerSlotRebinds++;
+                LogBoth("Active-item answer cache rebound: slot " + slot
+                    + " changed connection, the previous incarnation's answers and watermark are dropped");
+            }
+            activeItemAnswerIncarnation[slot] = incarnation;
+            Dictionary<uint, ActiveItemAnswer> table;
+            if (!activeItemAnswers.TryGetValue(incarnation, out table))
+            {
+                table = new Dictionary<uint, ActiveItemAnswer>();
+                activeItemAnswers[incarnation] = table;
+            }
+            return table;
+        }
+
+        // The admission decision happens *before* anything is resolved or executed: a full record refuses
+        // the new activation (with a `Deferred` answer, so nothing is claimed and nothing is lost) instead
+        // of executing an effect whose result it could not then stand behind.  Only records the initiator
+        // confirmed may be reclaimed - an unconfirmed result never disappears to make room.
+        private bool EnsureActiveItemAnswerRoom(Guid incarnation, Dictionary<uint, ActiveItemAnswer> table)
+        {
+            if (table.Count < ActiveItemAnswerCapacityPerSlot) return true;
+            // Only a result some consumer has actually confirmed may be reclaimed.  The oldest ordinal is
+            // the oldest result: ordinals only ever grow for one connection, and a slot that changed
+            // hands starts a table of its own, so the smallest ordinal present is the right victim.  The
+            // order queue is only a hint and is allowed to hold stale keys.
+            uint victim = 0;
+            bool found = false;
+            foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
+            {
+                if (!pair.Value.confirmed) continue;
+                if (found && pair.Key >= victim) continue;
+                victim = pair.Key;
+                found = true;
+            }
+            if (!found) return false;
+            table.Remove(victim);
+            activeItemAnswerEvicted++;
+            LogBoth("Active-item answer record reclaimed: ordinal " + victim
+                + " was confirmed by its initiator");
+            return true;
+        }
+
+        // Under pressure the authority re-sends the outcomes nobody has confirmed yet, on a slow cadence
+        // and per consumer: an answer the transport refused (`WouldBlock`) or one that simply never
+        // arrived always has a next attempt, so nothing has to be dropped to make room.  An
+        // `Indeterminate` outcome is re-sent too - it is the terminal receipt that lets its record be
+        // released instead of filling the table forever.
+        private void ResendUnconfirmedActiveItemAnswers(Dictionary<uint, ActiveItemAnswer> table, float now)
+        {
+            foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
+            {
+                ActiveItemAnswer entry = pair.Value;
+                if (entry.confirmed || entry.packet == null) continue;
+                if (now < entry.nextResendAt) continue;
+                entry.nextResendAt = now + ActiveItemAnswerResendInterval;
+                activeItemAnswerResends++;
+                SendActiveItemAnswerToConsumers(entry, pair.Key);
+                LogBoth("Active-item unconfirmed answer re-sent under pressure: ordinal " + pair.Key);
+            }
+        }
+
+        private bool TryPeerBySlot(int slot, out Peer peer)
+        {
+            peer = null;
+            if (slot <= 0) return false;
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                if (pair.Value != null && pair.Value.assignedSlot == slot) { peer = pair.Value; return true; }
+            }
+            return false;
+        }
+
+        // One recorded outcome is delivered to every consumer that has not confirmed it yet.  A per-peer
+        // send is what makes a refused delivery recoverable: the refusal is counted, the record stays
+        // alive, and the slow re-send comes back to exactly the consumers that are still missing it.
+        private void SendActiveItemAnswerToConsumers(ActiveItemAnswer entry, uint ordinal)
+        {
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                Peer peer = pair.Value;
+                if (peer == null || peer.assignedSlot <= 0) continue;
+                if (!entry.consumers.Contains(peer.assignedSlot)) continue;
+                if (entry.acked.Contains(peer.assignedSlot)) continue;
+                // Delivery is bound to the identity that was recorded as this seat's consumer: a slot that
+                // now runs a different process must not receive the previous process's result at all.
+                Guid boundConsumer;
+                if (entry.consumerIncarnations.TryGetValue(peer.assignedSlot, out boundConsumer)
+                    && peer.incarnationId != boundConsumer)
+                {
+                    activeItemAnswerStaleIdentity++;
+                    LogBoth("Active-item answer for ordinal " + ordinal + " is not delivered to slot "
+                        + peer.assignedSlot + ": a different process holds that seat now");
+                    continue;
+                }
+                // An unknown outcome has no shared half: only its initiator is told about it.
+                if (entry.unknown && peer.assignedSlot != entry.ownerSlot) continue;
+                SendResult sent = TrySendWorldPacketToPeer(entry.packet, pair.Key);
+                if (sent == SendResult.Sent || sent == SendResult.BufferConsumed) continue;
+                activeItemAnswerWouldBlock++;
+                LogBoth("Active-item answer for ordinal " + ordinal + " was refused by the transport for slot "
+                    + peer.assignedSlot + " (" + sent + "); the record is kept and re-sent");
+            }
+        }
+
+        // A profile whose meaning includes a local half on processes other than the initiator.  The
+        // strike's presentation is the reason this is not just the heal: `HandleActiveItemUsed` builds the
+        // explosion effect on *every* receiver, so a filtered delivery that only reached the initiator
+        // would drop a player-visible effect that used to arrive by broadcast.
+        private static bool ActiveProfileHasSharedHalf(byte profile)
+        {
+            return profile == ActiveProfileHeal || profile == ActiveProfileStrike;
+        }
+
+        // Read-only view of the real session roster (`participants`, keyed by participant identity): an
+        // explicit `ReleaseDepartedSeat` removes the entry, while a peer that merely times out keeps its
+        // seat until the session ends.  This is what tells "temporarily disconnected" apart from
+        // "departed", instead of treating every missing peer as gone.
+        private bool ParticipantStillHoldsSlot(int slot)
+        {
+            foreach (KeyValuePair<Guid, Peer> pair in participants)
+            {
+                Peer seat = pair.Value;
+                if (seat != null && seat.assignedSlot == slot) return true;
+            }
+            return false;
+        }
+
+        // A result is settled once every consumer that still exists has confirmed it: the initiator's own
+        // receipt is not enough while another authenticated process still has to apply the shared half.
+        // A consumer is retired only when its slot is provably a different process now (its connection
+        // incarnation changed); a consumer that is merely missing from the peer map for the moment keeps
+        // its requirement, so a temporary disconnect is recovered instead of silently releasing the
+        // result.  Unknown outcomes have no shared half, so the initiator's terminal receipt releases them.
+        private bool IsActiveItemAnswerSettled(ActiveItemAnswer entry)
+        {
+            if (entry.unknown) return entry.unknownAcked;
+            if (!entry.ownerAcked) return false;
+            foreach (int slot in entry.consumers)
+            {
+                if (entry.acked.Contains(slot)) continue;
+                Peer peer;
+                Guid bound;
+                bool boundIdentity = entry.consumerIncarnations.TryGetValue(slot, out bound);
+                if (TryPeerBySlot(slot, out peer))
+                {
+                    // A slot that provably runs a different process now does not inherit the old effect.
+                    if (boundIdentity && peer.incarnationId != bound) continue;
+                    return false;
+                }
+                // No live connection for that seat: still a participant (a timed-out peer keeps its seat)
+                // means the result has to stay open for it; only a released seat retires the consumer.
+                if (ParticipantStillHoldsSlot(slot)) return false;
+            }
+            return true;
+        }
+
+        // Record the outcome of one activation.  The first recorded outcome of an ordinal is the truth
+        // and is never replaced: a later packet that reuses the ordinal cannot rewrite what was
+        // answered.  `unknown` records an outcome the authority cannot stand behind (its effect threw
+        // after possibly doing part of its work): it is remembered so a retransmission is not executed
+        // a second time, and it is answered with the terminal `Indeterminate` rejection, never with a
+        // claim the authority cannot support.
+        private void RememberActiveItemAnswer(int slot, Guid incarnation, int itemId, uint ordinal,
+            byte profile, byte flags, Vector2 requestPoint, Vector2 answerPoint, byte result, byte reason,
+            bool unknown)
+        {
+            Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(slot, incarnation);
+            if (table.ContainsKey(ordinal)) return;
+            ActiveItemAnswer answer = new ActiveItemAnswer();
+            answer.unknown = unknown;
+            answer.result = result;
+            answer.reason = reason;
+            answer.itemId = itemId;
+            answer.profile = profile;
+            answer.flags = flags;
+            answer.requestPoint = requestPoint;
+            answer.appliedPoint = answerPoint;
+            answer.ownerSlot = slot;
+            answer.generation = activeItemAnswerGeneration;
+            // An unknown outcome is recorded with the terminal `Indeterminate` bytes, so a retransmission
+            // replays exactly what was sent the first time instead of a claim the authority cannot back.
+            answer.packet = BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, answerPoint,
+                unknown ? ActiveItemResultRejected : result,
+                unknown ? ActiveItemReasonIndeterminate : reason);
+            // Every authenticated process that has to apply the shared half of this result.  A profile
+            // that reaches other processes has a local half on *every* process: the heal applies to each
+            // body (6), and the strike's explosion presentation is built locally by every receiver (1).
+            // For the profiles whose effect is replicated as world state instead (8/9) or that only move
+            // their own initiator (7/10) the initiator's receipt is the whole contract, and a consumer
+            // that will never apply anything must not keep a record alive.
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                Peer peer = pair.Value;
+                if (peer == null || peer.assignedSlot <= 0) continue;
+                if (peer.assignedSlot != slot && !ActiveProfileHasSharedHalf(profile)) continue;
+                answer.consumers.Add(peer.assignedSlot);
+                answer.consumerIncarnations[peer.assignedSlot] = peer.incarnationId;
+            }
+            // The initiator is always a consumer, even if the peer map has no live entry for it right now.
+            answer.consumers.Add(slot);
+            table[ordinal] = answer;
+            Queue<uint> order;
+            if (!activeItemAnswerOrder.TryGetValue(incarnation, out order))
+            {
+                order = new Queue<uint>();
+                activeItemAnswerOrder[incarnation] = order;
+            }
+            order.Enqueue(ordinal);
+        }
+
+        // Answer an activation: record the exact bytes first, then hand them to the tracked consumers.
+        private void AnswerActiveItemUse(int slot, Guid incarnation, int itemId, uint ordinal, byte profile,
+            byte flags, Vector2 requestPoint, Vector2 applied, byte result, byte reason)
+        {
+            RememberActiveItemAnswer(slot, incarnation, itemId, ordinal, profile, flags, requestPoint,
+                applied, result, reason, false);
+            Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(slot, incarnation);
+            ActiveItemAnswer entry;
+            if (table.TryGetValue(ordinal, out entry)) SendActiveItemAnswerToConsumers(entry, ordinal);
+        }
+
+        // The two answers that carry no outcome at all: `Deferred` (not admitted yet - keep the pending)
+        // and `Indeterminate` (the authority cannot stand behind what happened - terminal, no refund, no
+        // replay).  Neither is ever recorded as a result, and neither claims the world changed.
+        private void AnswerActiveItemDeferred(Peer connection, int itemId, uint ordinal, byte profile,
+            Vector2 requestPoint)
+        {
+            SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, requestPoint,
+                ActiveItemResultRejected, ActiveItemReasonDeferred);
+        }
+
+        private void AnswerActiveItemIndeterminate(Peer connection, int itemId, uint ordinal, byte profile,
+            Vector2 requestPoint)
+        {
+            SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, requestPoint,
+                ActiveItemResultRejected, ActiveItemReasonIndeterminate);
         }
 
         private sealed class PendingActiveItemRequest
@@ -337,6 +683,11 @@ namespace EtgMultiplayer
             public int attempts;
             public float nextAttemptAt;
             public float deadline;
+            // Set when the authority answered that it had not admitted the activation yet.  A deferral is
+            // backpressure, not an outcome: the item was already consumed natively on this machine, so the
+            // request keeps retrying until a real outcome (or the session ends) instead of expiring with
+            // its visible effect lost.
+            public bool deferred;
         }
 
         private readonly List<PendingActiveItemRequest> activeItemPending =
@@ -932,17 +1283,26 @@ namespace EtgMultiplayer
         // set come from the item's own fields (resolved against this process's database), and the heal
         // itself is the game's own ApplyHealing, so the maximum-health clamp stays the game's.  Only the
         // user's own body is a local act; every other body is this same call on that body's own process.
-        private void ApplyHealOnThisProcess(HealPlayerItem heal, int initiatorSlot, uint ordinal)
+        private bool ApplyHealOnThisProcess(HealPlayerItem heal, int initiatorSlot, uint ordinal)
         {
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
-            if (activeItemHealAppliedKeys.Contains(key)) return;
-            MarkActiveItemHealApplied(initiatorSlot, ordinal);
-            if (heal == null) return;
+            // This key records a *finished* local application; it is never a claim of intent.  It is
+            // added below, after the body really took the item's own effect, so a call that returns
+            // false (the item cannot be resolved here, or this process's body is not ready) leaves the
+            // result unproven and a retry still has to apply it.
+            if (activeItemHealAppliedKeys.Contains(key)) return true;
+            if (heal == null) return false;
             float amount = heal.healingAmount;
-            if (!(amount > 0f)) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
-            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return;
+            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
+            if (!(amount > 0f))
+            {
+                // Nothing to add is the item's own data saying "already whole": that is a completed
+                // local outcome, not an unproven one.
+                MarkActiveItemHealApplied(initiatorSlot, ordinal);
+                return true;
+            }
             if (heal.IsOrange)
             {
                 // The item's own "+1 maximum health" half, exactly as the native DoEffect applies it
@@ -957,10 +1317,12 @@ namespace EtgMultiplayer
                 local.stats.RecalculateStats(local);
             }
             local.healthHaver.ApplyHealing(amount);
+            MarkActiveItemHealApplied(initiatorSlot, ordinal);
             activeItemHealApplied++;
             activeItemHealAmountLast = amount;
             LogBoth("Authoritative heal " + heal.PickupObjectId + " from slot " + initiatorSlot + " ordinal "
                 + ordinal + " applied to this process's own body (+" + amount + ")");
+            return true;
         }
 
         // Retransmission is what makes the suppressed local effect safe: the owner consumed the item
@@ -1032,21 +1394,131 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        // The receipt the initiator sends back for an accepted result.  It reuses the request opcode and
+        // the accepted ordinal together with the receipt flag: an authority that does not know the flag
+        // sees an ordinal at or below its watermark and only re-sends the recorded answer, so a receipt
+        // can never be executed as a second activation.  `packet[6]` says what is being confirmed: 1 the
+        // shared result was applied here, 2 a terminal unknown was received (the record may be released
+        // only when its owner has said one of these; nothing is ever confirmed before it happened).
+        private void SendActiveItemReceipt(PendingActiveItemRequest pending, byte kind)
+        {
+            if (!IsClient || !HasManualPeer) return;
+            byte[] packet = BuildActiveItemRequest(pending);
+            packet[ActiveItemRequestFlagsOffset] = (byte)(pending.flags | ActiveItemRequestFlagsReceipt);
+            packet[6] = kind;
+            // Byte 25 names the result's owner.  A request never used it, so an authority that does not
+            // know the receipt flag reads exactly the request it always read.
+            packet[25] = (byte)mySlot;
+            if (!RememberActiveItemAck(mySlot, pending.ordinal, packet)) return;
+            SendWorldPacket(packet, manualPeer);
+            activeItemAnswerConfirmationsSent++;
+        }
+
+        // A process that has to apply the shared half of somebody else's result confirms that result too:
+        // the authority keeps the record until every consumer that still exists has confirmed, so a
+        // refused first delivery is recovered instead of the record being released too early.
+        private void SendActiveItemConsumerReceipt(PendingActiveItemRequest shared, int ownerSlot, byte kind)
+        {
+            if (!IsClient || !HasManualPeer) return;
+            byte[] packet = BuildActiveItemRequest(shared);
+            packet[ActiveItemRequestFlagsOffset] = (byte)(shared.flags | ActiveItemRequestFlagsReceipt);
+            packet[6] = kind;
+            packet[25] = (byte)ownerSlot;
+            if (!RememberActiveItemAck(ownerSlot, shared.ordinal, packet)) return;
+            SendWorldPacket(packet, manualPeer);
+            activeItemAnswerConfirmationsSent++;
+        }
+
+        // The receipts this process sent, keyed by the result's owner slot and ordinal: an answer that
+        // arrives again is confirmed from these bytes (for its owner) instead of being applied twice.
+        private byte[] ActiveItemAckLookup(int ownerSlot, uint ordinal)
+        {
+            Dictionary<uint, byte[]> table;
+            if (!activeItemAckPackets.TryGetValue(ownerSlot, out table)) return null;
+            byte[] packet;
+            return table.TryGetValue(ordinal, out packet) ? packet : null;
+        }
+
+        // The first receipt for an ordinal is the one repeated forever (the same bytes), and the ring is
+        // bounded per owner: a replay of a result that old cannot be produced by the authority either,
+        // because its own record of that ordinal is gone.
+        private bool RememberActiveItemAck(int ownerSlot, uint ordinal, byte[] packet)
+        {
+            Dictionary<uint, byte[]> table;
+            if (!activeItemAckPackets.TryGetValue(ownerSlot, out table))
+            {
+                table = new Dictionary<uint, byte[]>();
+                activeItemAckPackets[ownerSlot] = table;
+            }
+            if (table.ContainsKey(ordinal)) return false;
+            table[ordinal] = packet;
+            Queue<uint> order;
+            if (!activeItemAckOrder.TryGetValue(ownerSlot, out order))
+            {
+                order = new Queue<uint>();
+                activeItemAckOrder[ownerSlot] = order;
+            }
+            order.Enqueue(ordinal);
+            while (order.Count > ActiveItemAckCapacityPerSlot)
+            {
+                uint oldest = order.Dequeue();
+                table.Remove(oldest);
+                activeItemAckReclaims++;
+            }
+            return true;
+        }
+
         private void TickActiveItemRequests(float dt)
         {
+            // The authority's recovery half runs on the same per-frame tick: every recorded outcome that
+            // nobody has confirmed yet is re-sent on its own one-second cadence, so a refused delivery or
+            // a lost confirmation is recovered even when no new activation ever arrives.  The pressure
+            // path is only one shortcut into this same state machine, never the only one.
+            if (!IsClient)
+            {
+                if (activeItemPending.Count > 0) activeItemPending.Clear();
+                if (hosting)
+                {
+                    float hostNow = Time.unscaledTime;
+                    foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
+                        ResendUnconfirmedActiveItemAnswers(table, hostNow);
+                    // A consumer whose slot provably changed hands has retired its requirement; the record
+                    // is re-evaluated here so it can be reclaimed without waiting for another receipt.
+                    foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
+                    {
+                        foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
+                        {
+                            if (pair.Value.confirmed || !IsActiveItemAnswerSettled(pair.Value)) continue;
+                            pair.Value.confirmed = true;
+                            activeItemAnswerConfirmed++;
+                            LogBoth("Active-item result settled with no consumer left to confirm it: ordinal "
+                                + pair.Key);
+                        }
+                    }
+                }
+                return;
+            }
             if (activeItemPending.Count == 0) return;
-            if (!IsClient) { activeItemPending.Clear(); return; }
             float now = Time.unscaledTime;
             for (int i = activeItemPending.Count - 1; i >= 0; i--)
             {
                 PendingActiveItemRequest pending = activeItemPending[i];
-                if (now >= pending.deadline || pending.attempts >= ActiveItemMaxAttempts)
+                if (!pending.deferred
+                    && (now >= pending.deadline || pending.attempts >= ActiveItemMaxAttempts))
                 {
-                    activeItemUseAbandoned++;
-                    activeItemPending.RemoveAt(i);
-                    LogBoth("Active-item request abandoned profile=" + pending.profile + " item="
-                        + pending.itemId + " ordinal=" + pending.ordinal + " attempts=" + pending.attempts
-                        + " (the item's own consumption already happened locally)");
+                    // The item's own consumption already happened locally, so this request is never
+                    // dropped: the bounded fast retry is over and it goes on at the slow cadence until
+                    // the authority answers, the session ends, or the world generation is replaced.  No
+                    // TTL: a capacity wait longer than the fast budget must not lose the visible effect,
+                    // and there is no refund to fake.  Only a real outcome may end it.
+                    pending.deferred = true;
+                    pending.attempts = 0;
+                    pending.nextAttemptAt = now + ActiveItemAnswerResendInterval;
+                    pending.deadline = now + ActiveItemGiveUpSeconds;
+                    activeItemUseUnresolved++;
+                    LogBoth("Active-item request is unresolved after the fast retry budget profile="
+                        + pending.profile + " item=" + pending.itemId + " ordinal=" + pending.ordinal
+                        + " (kept pending; the native consumption already happened)");
                     continue;
                 }
                 if (now >= pending.nextAttemptAt) SendActiveItemRequest(pending);
@@ -1054,6 +1526,111 @@ namespace EtgMultiplayer
         }
 
         // ---- host side ----
+
+        // A receipt claims something about a *recorded* result, so it is verified before it releases
+        // anything.  It names the result's initiator (`packet[25]`), the kind of claim (`packet[6]`:
+        // 1 = the sender applied the shared result, 2 = the sender received the terminal unknown), and
+        // it has to agree with the record's item, profile, request point and request flags.  A receipt
+        // about another activation, an ordinal that was never recorded, a kind the record does not have,
+        // a stale world generation, or a sender that is not one of this activation's consumers can never
+        // confirm a legitimate result - each of those is counted as a rejected confirmation.
+        private void HandleActiveItemAnswerConfirmation(Peer connection, byte[] packet, int itemId,
+            uint ordinal, Vector2 point, byte profile, byte requestFlags)
+        {
+            int ownerSlot = packet[25];
+            Peer owner;
+            if (!TryPeerBySlot(ownerSlot, out owner))
+            {
+                activeItemAckRejected++;
+                return;
+            }
+            Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(ownerSlot, owner.incarnationId);
+            ActiveItemAnswer entry;
+            if (!table.TryGetValue(ordinal, out entry) || entry.generation != activeItemAnswerGeneration)
+            {
+                activeItemAckRejected++;
+                LogBoth("Active-item receipt rejected: ordinal " + ordinal
+                    + " is not a recorded result of slot " + ownerSlot);
+                return;
+            }
+            // A receipt echoes the fields it really saw: the initiator repeats its own request (the
+            // request point), a consumer only ever saw the answer (the applied point).  Both name this
+            // activation; anything else is a claim about a different one.
+            bool namesTheRequestPoint = entry.requestPoint.x == point.x && entry.requestPoint.y == point.y;
+            bool namesTheAppliedPoint = entry.appliedPoint.x == point.x && entry.appliedPoint.y == point.y;
+            if (entry.itemId != itemId || entry.profile != profile
+                || (!namesTheRequestPoint && !namesTheAppliedPoint)
+                || (entry.flags & ~ActiveItemRequestFlagsReceipt)
+                    != (requestFlags & ~ActiveItemRequestFlagsReceipt))
+            {
+                activeItemAckRejected++;
+                LogBoth("Active-item receipt rejected: it does not describe the recorded activation, ordinal "
+                    + ordinal + " slot " + ownerSlot);
+                return;
+            }
+            if (!entry.consumers.Contains(connection.assignedSlot))
+            {
+                activeItemAckRejected++;
+                LogBoth("Active-item receipt rejected: slot " + connection.assignedSlot
+                    + " is not a consumer of ordinal " + ordinal);
+                return;
+            }
+            // The receipt is only worth anything from the identity that was recorded as that seat's
+            // consumer: a replacement connection on the same slot cannot confirm the result the process
+            // before it was supposed to apply.
+            Guid boundConsumer;
+            if (entry.consumerIncarnations.TryGetValue(connection.assignedSlot, out boundConsumer)
+                && connection.incarnationId != boundConsumer)
+            {
+                activeItemAckRejected++;
+                LogBoth("Active-item receipt rejected: slot " + connection.assignedSlot
+                    + " is a different process than the one bound to ordinal " + ordinal);
+                return;
+            }
+            byte kind = packet[6];
+            if (kind == 2)
+            {
+                // "I received a terminal unknown."  Only the initiator can say this, and only about an
+                // outcome that really is unknown: it never claims the effect ran.
+                if (!entry.unknown || connection.assignedSlot != ownerSlot)
+                {
+                    activeItemAckRejected++;
+                    return;
+                }
+                if (entry.unknownAcked) return;
+                entry.unknownAcked = true;
+            }
+            else if (kind == 1)
+            {
+                if (entry.unknown)
+                {
+                    activeItemAckRejected++;
+                    return;
+                }
+                if (connection.assignedSlot == ownerSlot) entry.ownerAcked = true;
+                // A duplicate receipt is a no-op, not a second release.
+                if (!entry.acked.Add(connection.assignedSlot)) return;
+            }
+            else
+            {
+                // Only the two defined kinds may release anything: an unknown kind is a claim about
+                // nothing, so it is rejected instead of being read as "applied".
+                activeItemAckRejected++;
+                LogBoth("Active-item receipt rejected: unknown kind " + kind + " for ordinal " + ordinal);
+                return;
+            }
+            entry.nextResendAt = Time.unscaledTime + ActiveItemAnswerResendInterval;
+            activeItemAnswerAcknowledgements++;
+            LogBoth("Active-item result confirmed by slot " + connection.assignedSlot + " (kind=" + kind
+                + "): ordinal " + ordinal + " owner=" + ownerSlot);
+            if (!entry.confirmed && IsActiveItemAnswerSettled(entry))
+            {
+                entry.confirmed = true;
+                activeItemAnswerConfirmed++;
+                LogBoth("Active-item result settled and reclaimable: ordinal " + ordinal
+                    + " slot " + ownerSlot);
+            }
+        }
 
         private void HandleActiveItemUse(byte[] packet, PeerHandle source)
         {
@@ -1068,24 +1645,99 @@ namespace EtgMultiplayer
             // 发起端对"自己身上有没有这两个协同"的结论（只有 profile 11 读它，见
             // `ActiveItemRequestFlagsOffset`）。
             byte requestFlags = packet[ActiveItemRequestFlagsOffset];
-            uint watermark;
-            bool replayed = activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark)
-                && ordinal <= watermark;
-            if (replayed)
+            // The initiator's receipt for one result.  It reuses the accepted ordinal and this opcode, so
+            // it only confirms that result - nothing is resolved or executed here.
+            if ((requestFlags & ActiveItemRequestFlagsReceipt) != 0)
             {
-                // A retransmission answers with the same accepted point and never runs the effect
-                // again: the owner retries until it hears back, so at-least-once delivery becomes
-                // exactly-once execution.
+                HandleActiveItemAnswerConfirmation(connection, packet, itemId, ordinal, point, profile,
+                    requestFlags);
+                return;
+            }
+            // A retransmission is answered from the outcome actually recorded for this activation - the
+            // authority's applied result, byte for byte - and never runs the effect again.  The
+            // watermark is consulted only to recognise an ordinal this authority has no record of: it
+            // proves an ordinal was reached, not that it ran, and it carries no point at all, so such a
+            // request is answered with nothing rather than with a claim the authority cannot support.
+            Dictionary<uint, ActiveItemAnswer> answers = ActiveItemAnswerTable(connection.assignedSlot,
+                connection.incarnationId);
+            ActiveItemAnswer recorded;
+            if (answers.TryGetValue(ordinal, out recorded) && recorded.generation != activeItemAnswerGeneration)
+            {
+                // A record of a previous world generation is not a record of this one.
+                answers.Remove(ordinal);
+                recorded = null;
+            }
+            if (recorded != null)
+            {
+                if (recorded.unknown)
+                {
+                    // The authority cannot stand behind what happened: it says so, terminally, instead of
+                    // staying silent about a result it can neither produce nor replay.
+                    activeItemUseUnprovenReplay++;
+                    activeItemUseIndeterminate++;
+                    activeItemUseLastReplay = "indeterminate ordinal=" + ordinal + " slot="
+                        + connection.assignedSlot;
+                    LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
+                        + connection.assignedSlot + " is answered as indeterminate");
+                    SendActiveItemAnswerToConsumers(recorded, ordinal);
+                    return;
+                }
+                if (recorded.itemId != itemId || recorded.profile != profile
+                    || recorded.flags != requestFlags
+                    || recorded.requestPoint.x != point.x || recorded.requestPoint.y != point.y)
+                {
+                    // The same ordinal with a different activation is a contradiction, not a
+                    // retransmission: answering it with the recorded result would hand the initiator a
+                    // result of something it never asked for.  It is deferred instead, so the initiator's
+                    // legal pending keeps retrying its own unchanged request and converges on the record.
+                    activeItemUseConflicts++;
+                    activeItemUseLastReplay = "conflict ordinal=" + ordinal + " slot="
+                        + connection.assignedSlot;
+                    LogBoth("Active-item ordinal " + ordinal + " on slot " + connection.assignedSlot
+                        + " contradicts the recorded activation; deferred instead of answered");
+                    AnswerActiveItemDeferred(connection, itemId, ordinal, profile, point);
+                    return;
+                }
                 activeItemUseDuplicates++;
-                SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, point,
-                    ActiveItemResultExecuted, ActiveItemReasonNone);
+                activeItemUseReplays++;
+                activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + connection.assignedSlot
+                    + " result=" + recorded.result + " reason=" + recorded.reason
+                    + " item=" + recorded.itemId + " profile=" + recorded.profile;
+                SendActiveItemAnswerToConsumers(recorded, ordinal);
+                LogBoth("Active-item retransmission replayed from the recorded answer: "
+                    + activeItemUseLastReplay);
+                return;
+            }
+            uint watermark;
+            if (activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark)
+            {
+                activeItemUseUnprovenReplay++;
+                activeItemUseLastReplay = "unproven ordinal=" + ordinal + " slot=" + connection.assignedSlot;
+                LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
+                    + connection.assignedSlot + " is at or below the watermark but has no recorded outcome;"
+                    + " it is neither executed nor answered as executed");
                 return;
             }
             if (!IsFinite(point.x) || !IsFinite(point.y))
             {
                 activeItemUseInvalid++;
-                RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonRange,
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
                     "point is not finite");
+                return;
+            }
+            // Admission: the answer slot is reserved before any part of the activation is resolved (the
+            // escape pick consumes randomness) or executed.  A record full of unconfirmed results defers
+            // the activation instead of running an effect whose result could not be stood behind, and the
+            // authority slow-resends those unconfirmed answers so their initiators can confirm them.
+            if (!EnsureActiveItemAnswerRoom(connection.incarnationId, answers))
+            {
+                activeItemUseDeferred++;
+                activeItemUseLastReplay = "deferred-full ordinal=" + ordinal + " slot="
+                    + connection.assignedSlot;
+                LogBoth("Active-item activation deferred: the answer record of slot "
+                    + connection.assignedSlot + " is full of unconfirmed results");
+                ResendUnconfirmedActiveItemAnswers(answers, Time.unscaledTime);
+                AnswerActiveItemDeferred(connection, itemId, ordinal, profile, point);
                 return;
             }
             // The item has to exist in this build and really have the capability this profile is
@@ -1096,7 +1748,7 @@ namespace EtgMultiplayer
             if (item == null || !IsManagedActiveProfile(item, profile))
             {
                 activeItemUseRejected++;
-                RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonProfile,
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                     "item does not provide profile " + profile + " in this build");
                 return;
             }
@@ -1107,7 +1759,7 @@ namespace EtgMultiplayer
             if (!TryCoopPosition(connection.assignedSlot, out origin))
             {
                 activeItemUseRejected++;
-                RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonAbsentUser,
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonAbsentUser,
                     "the initiator has no replicated position");
                 return;
             }
@@ -1120,7 +1772,7 @@ namespace EtgMultiplayer
             if (reach >= 0f && distance > reach)
             {
                 activeItemUseRejected++;
-                RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonRange,
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
                     "distance=" + distance + " reach=" + reach);
                 return;
             }
@@ -1138,7 +1790,7 @@ namespace EtgMultiplayer
                 if (fromRoom == null || toRoom == null)
                 {
                     activeItemUseRejected++;
-                    RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonProfile,
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         fromRoom == null ? "the initiator is not in a resolvable room"
                             : "no legal destination room on this floor");
                     return;
@@ -1163,7 +1815,7 @@ namespace EtgMultiplayer
                 {
                     activeItemSummonRefused++;
                     activeItemUseRejected++;
-                    RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonProfile,
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         prefab == null ? "the item's own spawn prefab is not an entity in this build"
                             : "the initiator is not in a resolvable room");
                     return;
@@ -1173,7 +1825,7 @@ namespace EtgMultiplayer
                 {
                     activeItemSummonRefused++;
                     activeItemUseRejected++;
-                    RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonProfile,
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         "the initiator's room has no enemies and the item requires one");
                     return;
                 }
@@ -1195,7 +1847,7 @@ namespace EtgMultiplayer
                 {
                     activeItemRoomObjectRefused++;
                     activeItemUseRejected++;
-                    RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonProfile,
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         room == null ? "the initiator is not in a resolvable room"
                             : "the item's own placement rule finds no available cell at the reported point");
                     return;
@@ -1219,7 +1871,7 @@ namespace EtgMultiplayer
                 {
                     activeItemRopeRefused++;
                     activeItemUseRejected++;
-                    RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonProfile,
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         refusal != null ? refusal
                             : fromRoom == null ? "the initiator is not in a resolvable room"
                                 : "the item's own rule resolves no destination on this floor");
@@ -1234,7 +1886,7 @@ namespace EtgMultiplayer
                 && Time.unscaledTime < allowed)
             {
                 activeItemUseRejected++;
-                RejectActiveItemUse(connection, itemId, ordinal, profile, ActiveItemReasonBusy,
+                RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonBusy,
                     "inside the acceptance interval");
                 return;
             }
@@ -1245,27 +1897,69 @@ namespace EtgMultiplayer
             // damage path credits while this call runs belongs to the initiator's activation; the
             // over-time halves of a family (goop ticks, a summoned entity's shots) run outside it and
             // are not carried, which is stated rather than assumed.
-            // The reported point falls back to the requested one if the effect itself threw, so the
-            // answer still names where the authority was aiming rather than a zero vector.
-            Vector2 applied = point;
+            // The outcome is the answer only if the effect itself completed: a family that threw has
+            // performed a part of its work that this process cannot enumerate, so the activation is
+            // recorded as unknown and nothing is announced as executed.  It is not turned into a
+            // rejection either - the item really was spent and the damage it already dealt stays in
+            // the ledger - so no answer claims either outcome.  The client's own bounded retry ends
+            // without applying anything, and a retransmission is not executed a second time.
+            Vector2 applied;
+            bool appliedOk;
             try
             {
                 applied = ExecuteAuthoritativeActiveProfile(connection.assignedSlot, itemId, item, profile,
-                    point, origin, ordinal, requestFlags);
+                    point, origin, ordinal, requestFlags, out appliedOk);
             }
             catch (Exception error)
             {
-                // A family whose effect threw after it already dealt damage still owes its owners the
-                // cooldown that damage credited: the ledger already holds those events.
-                LogBoth("Active-item execution failed (the damage it already dealt is still credited): "
-                    + error.Message);
+                ReportActiveItemUnknown(connection, itemId, ordinal, profile, requestFlags, point,
+                    "error=" + error.Message);
+                return;
+            }
+            if (!appliedOk)
+            {
+                // The profile's own preflight refused (no destination room, no cell, no prefab, no
+                // direction) so nothing ran here: the request point must not be announced as the point
+                // an effect used.  The activation is spent natively on the initiator's own copy, so the
+                // outcome is indeterminate rather than a rejection - nothing is refunded and nothing is
+                // claimed.
+                ReportActiveItemUnknown(connection, itemId, ordinal, profile, requestFlags, point,
+                    "the effect was not applied at any point");
+                return;
             }
             activeItemUseExecuted++;
             activeItemUseLast = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " slot="
                 + connection.assignedSlot + " point=" + point + " applied=" + applied;
             LogBoth("Active-item use executed: " + activeItemUseLast);
-            SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, applied,
-                ActiveItemResultExecuted, ActiveItemReasonNone);
+            AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
+                requestFlags, point, applied, ActiveItemResultExecuted, ActiveItemReasonNone);
+        }
+
+        // One place decides what a spent activation with no provable outcome looks like: counted, recorded
+        // as a terminal unknown (so its retransmission is answered indeterminate instead of being run a
+        // second time), logged, and delivered through the tracked send so a refused datagram is recovered
+        // by the slow re-send.  Neither a success nor a rejection is invented for it.
+        private void ReportActiveItemUnknown(Peer connection, int itemId, uint ordinal, byte profile,
+            byte requestFlags, Vector2 point, string detail)
+        {
+            activeItemUseUnknown++;
+            activeItemUseIndeterminate++;
+            activeItemUseLastUnknown = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
+                + " slot=" + connection.assignedSlot + " " + detail;
+            RememberActiveItemAnswer(connection.assignedSlot, connection.incarnationId, itemId, ordinal,
+                profile, requestFlags, point, point, ActiveItemResultExecuted, ActiveItemReasonNone, true);
+            LogBoth("Active-item execution outcome is indeterminate (the damage it already dealt is still"
+                + " credited and no answer claims it ran): " + activeItemUseLastUnknown);
+            // The terminal unknown goes out through the same tracked delivery as every other outcome,
+            // so a refused send or a lost datagram is recovered by the slow re-send and the record is
+            // released as soon as its initiator confirms it received the unknown.
+            Dictionary<uint, ActiveItemAnswer> unknownTable =
+                ActiveItemAnswerTable(connection.assignedSlot, connection.incarnationId);
+            ActiveItemAnswer unknownEntry;
+            if (unknownTable.TryGetValue(ordinal, out unknownEntry))
+                SendActiveItemAnswerToConsumers(unknownEntry, ordinal);
+            else
+                AnswerActiveItemIndeterminate(connection, itemId, ordinal, profile, point);
         }
 
         // The item's own reach for the profile in question, read from the same fields the native code
@@ -1291,14 +1985,14 @@ namespace EtgMultiplayer
             return 2f;
         }
 
-        private void RejectActiveItemUse(Peer connection, int itemId, uint ordinal, byte profile, byte reason,
-            string detail)
+        private void RejectActiveItemUse(Peer connection, int itemId, uint ordinal, byte profile, byte flags,
+            Vector2 requestPoint, byte reason, string detail)
         {
             activeItemUseLastReject = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " reason=" + reason + " [" + detail + "]";
             LogBoth("Active-item use rejected: " + activeItemUseLastReject);
-            SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, Vector2.zero,
-                ActiveItemResultRejected, reason);
+            AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
+                flags, requestPoint, requestPoint, ActiveItemResultRejected, reason);
         }
 
         // 主机侧：把原生 `DoEffect` 的循环照做到**自己那份**注册表上（房间由发起者的复制位置解析），
@@ -1560,10 +2254,15 @@ namespace EtgMultiplayer
 
 
         // The authoritative gameplay: the item's own data and the game's own call, on the host, once
-        // per accepted use.  Returns the point the effect really used.
+        // per accepted use.  Returns the point the effect really used and reports through `applied`
+        // whether any effect ran at all: a preflight that refuses (no destination room, no cell, no
+        // prefab, no direction) has not applied anything, and neither has a family that threw.  The
+        // caller must not announce an outcome for a profile that did not apply - a refusal is not an
+        // "executed at the request point".
         private Vector2 ExecuteAuthoritativeActiveProfile(int slot, int itemId, PlayerItem item, byte profile,
-            Vector2 point, Vector2 origin, uint ordinal, byte requestFlags)
+            Vector2 point, Vector2 origin, uint ordinal, byte requestFlags, out bool applied)
         {
+            applied = true;
             // R11（计划 14.1）：这一整段就是"权威端替 slot 跑了一次激活"。同步产生的原生伤害
             // （爆炸、打击、护盾/补射……）因此有**显式因果**：`BeforeEnemyDamage` 先看这里，
             // 再退回那条"最近 4 秒谁按过 Blank"的窗口启发式。try/finally 保证异常路径也复位，
@@ -1606,6 +2305,7 @@ namespace EtgMultiplayer
                         activeItemUseInvalid++;
                         LogBoth("Authoritative goop line for " + itemId + " on slot " + slot
                             + " had no direction; not applied");
+                        applied = false;
                         return origin;
                     }
                     direction = direction / length;
@@ -1672,7 +2372,13 @@ namespace EtgMultiplayer
                 RoomHandler to = pendingEscapeTo;
                 pendingEscapeFrom = null;
                 pendingEscapeTo = null;
-                if (from == null || to == null) return origin;
+                if (from == null || to == null)
+                {
+                    LogBoth("Authoritative escape for " + itemId + " on slot " + slot
+                        + " has no destination room; not applied");
+                    applied = false;
+                    return origin;
+                }
                 activeItemEscapeAccepted++;
                 activeItemEscapeAuthorityRoom = new Vector2(to.area.basePosition.x, to.area.basePosition.y);
                 activeItemEscapeDestination = "slot=" + slot + " from=" + from.area.basePosition
@@ -1707,7 +2413,13 @@ namespace EtgMultiplayer
                 RoomHandler room = pendingSummonRoom;
                 pendingSummonPrefab = null;
                 pendingSummonRoom = null;
-                if (prefab == null || room == null) return origin;
+                if (prefab == null || room == null)
+                {
+                    LogBoth("Authoritative summon for " + itemId + " on slot " + slot
+                        + " has no prefab or room; not applied");
+                    applied = false;
+                    return origin;
+                }
                 Vector2 at = origin;
                 GameObject entity = UnityEngine.Object.Instantiate(prefab, at, Quaternion.identity);
                 AIActor actor = entity.GetComponent<AIActor>();
@@ -1748,13 +2460,20 @@ namespace EtgMultiplayer
                 FoldingTableItem folding = (FoldingTableItem)item;
                 Vector2? cell = pendingRoomObjectCell;
                 pendingRoomObjectCell = null;
-                if (!cell.HasValue || folding.TableToSpawn == null) return origin;
+                if (!cell.HasValue || folding.TableToSpawn == null)
+                {
+                    LogBoth("Authoritative room object for " + itemId + " on slot " + slot
+                        + " has no cell or prefab; not applied");
+                    applied = false;
+                    return origin;
+                }
                 FlippableCover cover = SpawnFoldingTableAuthoritative(cell.Value);
                 if (cover == null)
                 {
                     activeItemRoomObjectRefused++;
                     LogBoth("Authoritative room object for " + itemId + " on slot " + slot
                         + " could not be created at " + cell.Value);
+                    applied = false;
                     return origin;
                 }
                 activeItemRoomObjectAccepted++;
@@ -1778,7 +2497,13 @@ namespace EtgMultiplayer
                 RoomHandler to = pendingRopeTo;
                 pendingRopeFrom = null;
                 pendingRopeTo = null;
-                if (from == null || to == null) return origin;
+                if (from == null || to == null)
+                {
+                    LogBoth("Authoritative escape rope for " + itemId + " on slot " + slot
+                        + " has no destination room; not applied");
+                    applied = false;
+                    return origin;
+                }
                 activeItemRopeAccepted++;
                 activeItemRopeAuthorityRoom = new Vector2(to.area.basePosition.x, to.area.basePosition.y);
                 activeItemRopeDestination = "slot=" + slot + " from=" + from.area.basePosition
@@ -1812,6 +2537,7 @@ namespace EtgMultiplayer
             activeItemUseInvalid++;
             LogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
                 + " has no implementation");
+            applied = false;
             return origin;
             }
             catch (Exception error)
@@ -1819,6 +2545,7 @@ namespace EtgMultiplayer
                 activeItemUseInvalid++;
                 LogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
                     + " failed: " + error.Message);
+                applied = false;
                 return point;
             }
             finally
@@ -1913,16 +2640,15 @@ namespace EtgMultiplayer
         // The initiator's own body is the only body an escape moves (the item's own rule), so the
         // receiving end resolves the authority's destination room in its own dungeon and uses the same
         // native teleport the item's own code uses.
-        private void ApplyEscapeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
+        private bool ApplyEscapeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
         {
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
-            if (activeItemEscapeAppliedKeys.Contains(key)) return;
-            activeItemEscapeAppliedKeys.Add(key);
-            if (activeItemEscapeAppliedKeys.Count > ActiveItemHealKeyCapacity)
-                activeItemEscapeAppliedKeys.RemoveAt(0);
-            if (!IsClient || mySlot != initiatorSlot) return;
+            if (activeItemEscapeAppliedKeys.Contains(key)) return true;
+            if (!IsClient || mySlot != initiatorSlot) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            // Not-ready means exactly that: nothing was applied, so this call proves nothing and the
+            // key stays absent - the authority's re-send tries again once the world exists.
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
             IntVector2 wanted = new IntVector2(Mathf.RoundToInt(destinationBase.x),
                 Mathf.RoundToInt(destinationBase.y));
             RoomHandler room = null;
@@ -1940,18 +2666,25 @@ namespace EtgMultiplayer
             {
                 activeItemUseInvalid++;
                 LogBoth("Escape destination " + wanted + " from the authority is not a room in this dungeon");
-                return;
+                return false;
             }
             PlayerController local = gm.PrimaryPlayer;
-            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return;
+            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
             Vector2 target = room.area.basePosition.ToVector2();
             IntVector2? cell = room.GetRandomAvailableCell(new IntVector2(2, 2), CellTypes.FLOOR);
             if (cell.HasValue) target = cell.Value.ToCenterVector2();
             local.TeleportToPoint(target, true);
+            // The move really happened: only now is this activation recorded as applied here, and the
+            // count/capacity are maintained after the world action - so even a logging failure later
+            // cannot make a retry teleport the same body twice.
+            activeItemEscapeAppliedKeys.Add(key);
+            if (activeItemEscapeAppliedKeys.Count > ActiveItemHealKeyCapacity)
+                activeItemEscapeAppliedKeys.RemoveAt(0);
             activeItemEscapeAppliedRoom = new Vector2(room.area.basePosition.x, room.area.basePosition.y);
             activeItemEscapeApplied++;
             LogBoth("Authoritative escape applied to this process's own body: " + RoomName(room) + " at "
                 + target);
+            return true;
         }
 
         // The escape rope's own refusals, in the item's own order (`CanBeUsed` first, then `DoEffect`),
@@ -2067,16 +2800,13 @@ namespace EtgMultiplayer
         // process resolves the authority's destination room in its own dungeon and places its own body
         // where the item's own code places it: the target room's centred visible clear spot
         // (`HandleResetAndRespawn_CR`'s own placement call).  The world half stays the authority's.
-        private void ApplyEscapeRopeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
+        private bool ApplyEscapeRopeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
         {
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
-            if (activeItemRopeAppliedKeys.Contains(key)) return;
-            activeItemRopeAppliedKeys.Add(key);
-            if (activeItemRopeAppliedKeys.Count > ActiveItemHealKeyCapacity)
-                activeItemRopeAppliedKeys.RemoveAt(0);
-            if (!IsClient || mySlot != initiatorSlot) return;
+            if (activeItemRopeAppliedKeys.Contains(key)) return true;
+            if (!IsClient || mySlot != initiatorSlot) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
             IntVector2 wanted = new IntVector2(Mathf.RoundToInt(destinationBase.x),
                 Mathf.RoundToInt(destinationBase.y));
             RoomHandler room = null;
@@ -2095,16 +2825,20 @@ namespace EtgMultiplayer
                 activeItemUseInvalid++;
                 LogBoth("Escape-rope destination " + wanted + " from the authority is not a room in this"
                     + " dungeon");
-                return;
+                return false;
             }
             PlayerController local = gm.PrimaryPlayer;
-            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return;
+            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
             Vector2 target = room.GetCenteredVisibleClearSpot(3, 3).ToCenterVector2();
             local.TeleportToPoint(target, true);
+            activeItemRopeAppliedKeys.Add(key);
+            if (activeItemRopeAppliedKeys.Count > ActiveItemHealKeyCapacity)
+                activeItemRopeAppliedKeys.RemoveAt(0);
             activeItemRopeAppliedRoom = new Vector2(room.area.basePosition.x, room.area.basePosition.y);
             activeItemRopeApplied++;
             LogBoth("Authoritative escape rope applied to this process's own body: " + RoomName(room)
                 + " at " + target);
+            return true;
         }
 
         // The item's own programme, applied to the host's real enemy: this is the native
@@ -2142,6 +2876,14 @@ namespace EtgMultiplayer
         private void SendActiveItemUsed(int slot, int itemId, uint ordinal, byte profile, Vector2 point,
             byte result, byte reason)
         {
+            BroadcastWorldPacket(BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point, result, reason));
+        }
+
+        // One activation answer as bytes.  Recorded answers are replayed from these very bytes, so a
+        // retransmission cannot differ from the answer that was already sent.
+        private byte[] BuildActiveItemUsedPacket(int slot, int itemId, uint ordinal, byte profile, Vector2 point,
+            byte result, byte reason)
+        {
             byte[] packet = new byte[ActiveItemUseDatagramSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgActiveItemUsed;
@@ -2157,7 +2899,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(point.x), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(point.y), 0, packet, 20, 4);
             packet[ActiveItemProfileOffset] = profile;
-            BroadcastWorldPacket(packet);
+            return packet;
         }
 
         // R9.13 (plan 12.5, the damage half of the item's own cooldown rule).  A managed effect is
@@ -2345,16 +3087,140 @@ namespace EtgMultiplayer
             // peers really do both start at one - retired a request that had never been answered, so
             // an owner whose request was lost stopped retransmitting and its item was consumed with
             // no world effect at all.
+            // The confirmation this process owes for the result below is sent only after the result has
+            // really been dealt with locally: `ackFrom` is the request whose fields name it, and the
+            // label at the end of the apply section is where a receipt that says "applied" is allowed to
+            // exist.  A result this process cannot apply right now is simply never confirmed - the
+            // authority's own per-frame re-send is what brings it back.
+            bool ackPending = false;
+            PendingActiveItemRequest ackFrom = null;
+            int ackOwnerSlot = 0;
             if (IsClient)
             {
+                // A result this process already received, applied and confirmed - only its receipt was
+                // lost.  It is confirmed again from the recorded bytes and nothing is applied twice;
+                // this is what lets an authority release a record whose confirmation never arrived.  The
+                // recorded receipt is only repeated when the replayed packet really describes it: a
+                // reused ordinal carrying another activation is never confirmed from an old receipt.
+                if (packet[25] > 0)
+                {
+                    byte[] replayedReceipt = ActiveItemAckLookup(packet[25], ordinal);
+                    if (replayedReceipt != null)
+                    {
+                        byte expectedKind = packet[5] == ActiveItemResultExecuted ? (byte)1 : (byte)2;
+                        bool namesThisResult = BitConverter.ToInt32(replayedReceipt, 8) == itemId
+                            && replayedReceipt[ActiveItemProfileOffset] == profile
+                            && replayedReceipt[6] == expectedKind
+                            && replayedReceipt[25] == packet[25];
+                        if (namesThisResult)
+                        {
+                            if (HasManualPeer)
+                            {
+                                SendWorldPacket(replayedReceipt, manualPeer);
+                                activeItemAnswerReacks++;
+                                LogBoth("Active-item result of ordinal " + ordinal
+                                    + " was already confirmed; the receipt is sent again");
+                            }
+                            return;
+                        }
+                        LogBoth("Active-item answer reuses ordinal " + ordinal
+                            + " for a different activation; the recorded receipt is not repeated for it");
+                    }
+                }
                 for (int i = activeItemPending.Count - 1; i >= 0; i--)
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
                     if (pending.itemId != itemId || pending.ordinal != ordinal) continue;
                     if (packet[25] != (byte)mySlot) continue;
+                    // The result contract: `Deferred` is not an outcome - the authority has not admitted
+                    // the activation yet - so the pending stays and keeps retrying (the authority answers
+                    // again once the record has room).  `Indeterminate` is terminal: the authority cannot
+                    // stand behind what happened, so nothing is applied, nothing is refunded and the
+                    // request is never replayed.
+                    if (packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonDeferred)
+                    {
+                        // A deferral is backpressure, not an outcome: the activation was consumed natively
+                        // and must not be lost just because the answer record was busy for longer than the
+                        // ordinary abandon window.  The bounded retry restarts instead of expiring.
+                        pending.attempts = 0;
+                        pending.nextAttemptAt = Time.unscaledTime + ActiveItemRetryInterval;
+                        pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
+                        // A deferred request is never abandoned by the ordinary budget: only a real
+                        // outcome may end it, because the native consumption already happened here.
+                        pending.deferred = true;
+                        activeItemUseDeferredAnswers++;
+                        LogBoth("Active-item request deferred by the authority (kept pending) profile="
+                            + pending.profile + " item=" + itemId + " ordinal=" + ordinal);
+                        continue;
+                    }
+                    if (packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonIndeterminate)
+                    {
+                        activeItemUseIndeterminateAnswers++;
+                        LogBoth("Active-item request answered indeterminate profile=" + pending.profile
+                            + " item=" + itemId + " ordinal=" + ordinal
+                            + " (no application, no refund, no replay)");
+                    }
                     activeItemPending.RemoveAt(i);
                     LogBoth("Active-item request answered profile=" + pending.profile + " item=" + itemId
                         + " ordinal=" + ordinal + " result=" + packet[5] + " reason=" + packet[6]);
+                    // The owner confirms the outcome it really holds - after it has dealt with it below.
+                    // A terminal unknown has nothing to apply, so "I received the unknown" is the whole
+                    // confirmation and goes out here.
+                    if (packet[5] == ActiveItemResultExecuted)
+                    {
+                        ackPending = true;
+                        ackFrom = pending;
+                        ackOwnerSlot = mySlot;
+                    }
+                    else if (packet[5] == ActiveItemResultRejected
+                        && packet[6] == ActiveItemReasonIndeterminate)
+                        SendActiveItemReceipt(pending, 2);
+                }
+                // A first answer can also arrive after its pending was already abandoned; it is still
+                // applied below and confirmed here from the packet itself.
+                if (packet[25] == (byte)mySlot && HasManualPeer
+                    && ActiveItemAckLookup(mySlot, ordinal) == null
+                    && (packet[5] == ActiveItemResultExecuted
+                        || (packet[5] == ActiveItemResultRejected
+                            && packet[6] == ActiveItemReasonIndeterminate)))
+                {
+                    PendingActiveItemRequest late = new PendingActiveItemRequest();
+                    late.itemId = itemId;
+                    late.ordinal = ordinal;
+                    late.profile = profile;
+                    late.point = new Vector2(BitConverter.ToSingle(packet, 16),
+                        BitConverter.ToSingle(packet, 20));
+                    late.flags = (byte)(packet[ActiveItemRequestFlagsOffset]
+                        & ~ActiveItemRequestFlagsReceipt);
+                    if (packet[5] == ActiveItemResultExecuted)
+                    {
+                        ackPending = true;
+                        ackFrom = late;
+                        ackOwnerSlot = mySlot;
+                    }
+                    else
+                    {
+                        SendActiveItemReceipt(late, 2);
+                    }
+                }
+                // A shared result this process has to apply is confirmed as well: the authority keeps the
+                // record until every consumer that still exists has confirmed, so a consumer whose first
+                // delivery was refused is recovered instead of the record being released too early.
+                if (packet[25] != (byte)mySlot && packet[25] > 0 && HasManualPeer
+                    && packet[5] == ActiveItemResultExecuted && ActiveProfileHasSharedHalf(profile)
+                    && ActiveItemAckLookup(packet[25], ordinal) == null)
+                {
+                    PendingActiveItemRequest shared = new PendingActiveItemRequest();
+                    shared.itemId = itemId;
+                    shared.ordinal = ordinal;
+                    shared.profile = profile;
+                    shared.point = new Vector2(BitConverter.ToSingle(packet, 16),
+                        BitConverter.ToSingle(packet, 20));
+                    shared.flags = (byte)(packet[ActiveItemRequestFlagsOffset]
+                        & ~ActiveItemRequestFlagsReceipt);
+                    ackPending = true;
+                    ackFrom = shared;
+                    ackOwnerSlot = packet[25];
                 }
             }
             if (packet[5] != ActiveItemResultExecuted) return;
@@ -2371,15 +3237,29 @@ namespace EtgMultiplayer
                 HealPlayerItem heal = null;
                 try { heal = PickupObjectDatabase.GetById(itemId) as HealPlayerItem; }
                 catch (Exception) { heal = null; }
-                ApplyHealOnThisProcess(heal, initiatorSlot, ordinal);
-                return;
+                if (!ApplyHealOnThisProcess(heal, initiatorSlot, ordinal))
+                {
+                    // The item is not resolvable here, or this process's own body is not ready: the result
+                    // is *not* confirmed, so the authority's re-send brings it back once it can land.
+                    activeItemPresentationFailed++;
+                    LogBoth("Active-item heal result ordinal=" + ordinal + " item=" + itemId
+                        + " cannot be applied on this process yet; it stays unconfirmed");
+                    return;
+                }
+                goto applied;
             }
             // Profile 7: only the initiator moves (the item's own rule moves its user), and only to the
             // room the authority picked - the point fields carry that room's own base position.
             if (profile == ActiveProfileEscape)
             {
-                ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal);
-                return;
+                if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal))
+                {
+                    activeItemPresentationFailed++;
+                    LogBoth("Active-item escape result ordinal=" + ordinal
+                        + " cannot be applied on this process yet; it stays unconfirmed");
+                    return;
+                }
+                goto applied;
             }
             // Profile 8: nothing to construct here on purpose.  The entity is an ordinary world actor in
             // the authority's world, so it arrives - and disappears - through the same host->client
@@ -2389,7 +3269,7 @@ namespace EtgMultiplayer
             if (profile == ActiveProfileSummon)
             {
                 activeItemSummonAnnounced++;
-                return;
+                goto applied;
             }
             // Profile 9: nothing to construct here either, and for the same reason - the object is a room
             // object in the authority's world and arrives through the environment contract's own spawn
@@ -2398,27 +3278,47 @@ namespace EtgMultiplayer
             if (profile == ActiveProfileRoomObject)
             {
                 activeItemRoomObjectAnnounced++;
-                return;
+                goto applied;
             }
             // Profile 10: only the initiator moves, and only to the room the authority resolved (the
             // point fields carry that room's own base position).
             if (profile == ActiveProfileEscapeRope)
             {
-                ApplyEscapeRopeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal);
-                return;
+                if (!ApplyEscapeRopeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal))
+                {
+                    activeItemPresentationFailed++;
+                    LogBoth("Active-item rope result of ordinal " + ordinal
+                        + " cannot be applied on this process yet; it is left unconfirmed");
+                    return;
+                }
+                goto applied;
             }
             // Goop profiles need no presentation here: the cells are replicated as floor state by the
             // goop channel.  Only the strike profile owns a visual of its own.
-            if (profile != ActiveProfileStrike) return;
+            if (profile != ActiveProfileStrike) goto applied;
             TargetedAttackPlayerItem strike = null;
             try { strike = PickupObjectDatabase.GetById(itemId) as TargetedAttackPlayerItem; }
             catch (Exception) { strike = null; }
-            if (strike == null || strike.strikeExplosionData == null) return;
+            if (strike == null || strike.strikeExplosionData == null)
+            {
+                // The asset is not resolvable here and never will be: retrying cannot change that, so this
+                // is a semantic terminal rejection rather than a silent success.
+                activeItemStrikeSuppressed++;
+                LogBoth("Active-item strike presentation unavailable on this process for item=" + itemId
+                    + " ordinal=" + ordinal + " (no presentation asset); the strike result is closed here");
+                goto applied;
+            }
             // Pure presentation: the explosion's own effect object, with no gameplay behind it.  The
             // gameplay ran once, on the host, and its consequences arrive through the ordinary
             // replicated state.
             GameObject effect = strike.strikeExplosionData.effect;
-            if (effect == null) return;
+            if (effect == null)
+            {
+                activeItemStrikeSuppressed++;
+                LogBoth("Active-item strike presentation has no effect object for item=" + itemId
+                    + " ordinal=" + ordinal + "; the strike result is closed here");
+                goto applied;
+            }
             try
             {
                 UnityEngine.Object.Instantiate(effect, new Vector3(x, y, 0f), Quaternion.identity);
@@ -2426,7 +3326,23 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                LogBoth("Active-item presentation for " + itemId + " failed: " + error.Message);
+                // Creating the effect failed for a reason that may be transient (the scene is not ready):
+                // this is an unknown local result, so it is never confirmed as applied.  The authority
+                // re-sends and the presentation is retried - and the play counter above is only reached
+                // once it really exists, so a retry can never produce two effects.
+                activeItemPresentationFailed++;
+                LogBoth("Active-item presentation for " + itemId + " ordinal=" + ordinal
+                    + " failed and the result stays unconfirmed: " + error.Message);
+                return;
+            }
+        applied:
+            // Confirm only now: the result has been dealt with locally - applied, or legitimately nothing
+            // to do because its world half arrives through replication.  A result this process could not
+            // apply is never confirmed, and the authority's own per-frame re-send brings it back.
+            if (ackPending && ackFrom != null && HasManualPeer)
+            {
+                if (ackOwnerSlot == mySlot) SendActiveItemReceipt(ackFrom, 1);
+                else SendActiveItemConsumerReceipt(ackFrom, ackOwnerSlot, 1);
             }
         }
 
@@ -2434,6 +3350,20 @@ namespace EtgMultiplayer
         {
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
+            // Answers do not survive the floor/session they described: a replayed answer from a
+            // previous generation would name a destination that no longer exists.
+            activeItemAnswers.Clear();
+            activeItemAnswerOrder.Clear();
+            activeItemAnswerIncarnation.Clear();
+            // The initiator's own receipts describe answers of the world that just ended; they are dropped
+            // with it so an ordinal of the new generation can never be confirmed by an old claim.
+            activeItemAckPackets.Clear();
+            activeItemAckOrder.Clear();
+            // The generation moves with the world: a record that described the previous floor or session
+            // can never be mistaken for one of this generation (the watermark above moves with it too).
+            activeItemAnswerGeneration++;
+            activeItemUseLastReplay = "none";
+            activeItemUseLastUnknown = "none";
             activeItemNextAllowed.Clear();
             activeItemUseOrdinal = 0;
             activeItemUseLast = "none";
