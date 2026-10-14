@@ -1,5 +1,21 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-15：g42同单prefix源码正常native225/0
+
+基线d2abd55002bdf32e718980c515454a7bb5d48c02，#17评论986运行前、988结果，
+78输入完整身份见#982；未改源码/测试/runner，正常BUSINESS225/0，225 PASS。
+compiler=0/fixture=0/runner=0，无capture异常；CLR/Harmony及Unity/原生body替身。
+输出`local/issue17-native-20261015-g42-resume`，113记录/78唯一路径独立核同；
+35直接输入另与运行前依赖联合核验，不能借用client有界PID/EOF证明。
+真实Start/Complete同runId0720dbda-4230-4e10-b8c7-330bf53d8459/PASS，
+16:02:50.6405765Z至16:02:53.5224698Z；开始/生成物/producer/recorder身份一致，
+runner28940已退出，祖先无reparse、无可见消费者。
+8文件472453B到472453B，0删除；CS/exe433327B清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+其余39126B为必要结果/输入/成员跨度/最小日志/真实回执，未Prepare/Apply或绕过。
+result6139B/91C6C9B170060D848986CEE4B2803DDE5D9A42C94F2A7967D9FAD26B4D8E3C60，
+全部输出见#988。下一步当前原3反例，再原16父形状及栈平衡，g39仍未销账。
+完整Goal开放，无游戏/Unity/Wwise/部署，A/K2不重开。
+
 ## 2026-10-14：g41单prefix与早finalizer候选47/0
 
 基线0c1b7984e5ed07cfbe1d1df5cf00c12a08ff3f86；#17评论980范围、982输入、983结果。

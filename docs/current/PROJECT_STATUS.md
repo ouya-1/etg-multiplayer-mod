@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-15：g42单prefix同源码正常native225/0
+
+#17评论986/988：继g41正常47/0后，未改源码/测试/runner，正常native225/0，
+compiler=0/fixture=0/runner=0，无capture异常。113记录/78唯一路径独立核同。
+真实Start/Complete为PASS；CLR/Harmony和Unity替身，不是原生验收。
+8文件472453B未变，433327B生成CS/exe清理BLOCKED，其余39126B为必要记录，未绕过。
+下一步当前原3退休反例，再原16父形状及栈平衡；g39仍未销账，完整Goal开放，
+无游戏/Unity/Wwise/部署，A/K2不重开。
+
 ## 2026-10-14：g41单prefix候选正常客户端47/0
 
 #17评论980/982/983：移除额外观察prefix，原权限prefix建立记录，早取消由早finalizer
