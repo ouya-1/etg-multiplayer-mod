@@ -1,5 +1,53 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g28正常传输69/0，缺席与拒绝分开
+
+基线7fbc63967353fa8de069fb3d59a90f0c6fe250b1，#17评论908范围、909前置、910结果。
+`src/EtgMultiplayerProjectileReflectionTransport.cs`新增6行：业务消息在两个业务处理器
+都缺席时保留原队首；存在处理器后的明确拒绝仍是终态，不改变Grant预消费、
+共享8入站/8发送预算或Snapshot/LeaseQuery背压保留。文件27732B，
+SHA256为71CD2335BD14A97BBD2869404653505C72F23FD1A281EA93AB00AE1680970659。
+`tests/ProjectileReflectionTransportTests.cs`仅新增3项，54667B，
+SHA256为02876260DAE949BA8EA57F2EFD5FCBF258DBEF596F4FAE916E221B13887B9343。
+
+固定PS7、`-NoProfile -File tests/test_projectile_reflection_transport.ps1`，当前src，
+`-Out local/issue17-transport-main-20261014-g28-main-791120cf`，无ExpectFailure。
+3.59966秒，compiler=0/fixture=0/runner=0，PASS_OFFLINE_WORLD_TRANSPORT_NOT_NATIVE，
+69检查/0失败，69条PASS；原g27全部66个用例名在本轮PASS中逐项存在。
+新增三项为`transport-business-waits-for-handler-registration`、
+`transport-business-refusal-is-terminal`、`transport-handler-removal-retains-next-grant`。
+前两项分别遍历六类业务消息，第三项验证回调移除消费者后下一Grant仍保留。
+唯一摘要为`REFLECTION_TRANSPORT_CHECKS=69 FAIL=0 WORLD_ENVELOPE=1 PARENT_DISPATCH=0 UNITY=0 NETWORK=0 NATIVE_REFLECTION=0`；
+7项AST接线检查不代表父dispatcher实跑，Unity时钟和物理发送等边界仍为显式替身。
+
+22直接输入及g24持久75依赖清单按评论909明确替换传输源码这一项，共97条记录/
+81唯一路径逐条核验无漂移；未修改g24原始identity.json，其SHA仍为
+A80CBD2C600F45A3906650BEFA272D649593F978EB7FF6B7A98BAEEB459BF7FD。
+冻结客户端169841B/9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32未改。
+输出根`local/issue17-transport-main-20261014-g28-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| inputs.json | 5399 | E598247391CAA9552B3DE8CC35FB852E391C037C978DB692B55E9D4A1C94789A |
+| result.json | 3528 | 946A0570512DBEC5F3C90C96BF8A01DAE25EB82F13F0E3F41BA293A23ECD91A8 |
+| test.log | 3207 | 52A87B7014F133771B566460AED9F66E395C44978EFD60D9DF9F464C3D89DEEE |
+| spans.json | 3968 | AA66A0E939F53C8982627838540A05F0759DA489F9B11FCA6AD0E72BAD2B5B6A |
+| wiring.json | 2150 | 22BC3DF629D286E63CB9465190492DF6DD916E514912A906FC33D2071A4C2420 |
+| run-start.json | 874 | 300480DE6002F2250DDB41095661CC57849AE7DDD53AB3082105D7FD0A2A1F23 |
+| run-completed.json | 1449 | A50EDAA3E9D8BF5E54083A8719408DE55BE69213D568B05F813B970C2D825A82 |
+| ReflectionTransportWorldMembers.cs | 17303 | EA71649C4B7FF9421103685F2E5C693DEA937115812EB45F8CA8FDDCE951205B |
+| projectile-reflection-transport.exe | 135680 | E5754CA38663B706DD239C9CF0085DFB6BD7708FE2DAC6D801B4E6DBF9906A3A |
+
+真实Start/Complete同runIdb0cda524-6dfc-459b-983b-8ff3c4a6d431，
+10:16:05.6094602Z至10:16:08.8045565Z/PASS，开始回执SHA绑定核同。
+runner22360/start10:16:05.2699951Z已退出，输出范围无可见消费者，祖先无reparse；
+不借用client runner有界PID/EOF围栏，不将进程扫描当排他句柄证明。
+清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED：9文件173558B前后不变、删除0，
+临时CS/exe152983B仍在，其他7文件20575B保留结果、输入、日志、范围、接线及真实回执。
+无compile.log、Prepare/Apply、改名、移动或策略绕过。
+下一步新源码按47/0→225/0→当前原3退休反例复核，再继续A线剩余边界。
+本轮不执行Unity/Wwise、游戏或部署，不关闭#17或完整玩家可见同步Goal。
+
 ## 2026-10-14：g27传输66/1，保留原队首消费反例
 
 基线92b01c6a52dbe8a30f1bf234c934bc9b300b78f5，#17评论902范围、903前置、904结果。

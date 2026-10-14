@@ -679,6 +679,91 @@ namespace EtgMultiplayer
                 pair.C.Tick(0.3f);
                 Require(pair.C.snapshotsApplied == 1 && pair.Peek(false) == null, "Snapshot behind consumed grant was lost.");
             });
+            Check("transport-business-waits-for-handler-registration", delegate {
+                foreach (ProjectileReflectionMessageKind kind in new[] {
+                    ProjectileReflectionMessageKind.Request, ProjectileReflectionMessageKind.Release,
+                    ProjectileReflectionMessageKind.Released, ProjectileReflectionMessageKind.Grant,
+                    ProjectileReflectionMessageKind.Applied, ProjectileReflectionMessageKind.Result })
+                {
+                    Pair p = new Pair(); p.Start();
+                    bool host = kind == ProjectileReflectionMessageKind.Request
+                        || kind == ProjectileReflectionMessageKind.Released
+                        || kind == ProjectileReflectionMessageKind.Applied;
+                    EtgMultiplayerPlugin sender = host ? p.C : p.H;
+                    EtgMultiplayerPlugin receiver = host ? p.H : p.C;
+                    Require(p.Queue(!host, p.Message(kind, 3)), "No queued business message: " + kind);
+                    sender.Tick(0.1f); p.Pump(); receiver.Tick(0.2f);
+                    ReflectionTransportInbound head = p.Peek(host);
+                    Require(head != null && head.message.Kind == kind,
+                        "A missing consumer discarded the business head: " + kind);
+                    receiver.Tick(0.2f);
+                    Require(p.Peek(host) != null && p.Peek(host).sequence == head.sequence,
+                        "A later tick discarded the unowned head: " + kind);
+                    int handled = 0;
+                    Func<ReflectionTransportPeer, ProjectileReflectionMessage, bool> consumer =
+                        delegate(ReflectionTransportPeer peer, ProjectileReflectionMessage message) {
+                            Require(message.Kind == kind, "The late consumer received a different message.");
+                            handled++;
+                            return true;
+                        };
+                    if (host) receiver.inboundProjectileReflectionAuthority = consumer;
+                    else receiver.inboundProjectileReflectionGrant = consumer;
+                    receiver.Tick(0.3f);
+                    Require(handled == 1 && p.Peek(host) == null,
+                        "The late consumer did not receive the retained head exactly once: " + kind);
+                }
+            });
+            Check("transport-business-refusal-is-terminal", delegate {
+                foreach (ProjectileReflectionMessageKind kind in new[] {
+                    ProjectileReflectionMessageKind.Request, ProjectileReflectionMessageKind.Release,
+                    ProjectileReflectionMessageKind.Released, ProjectileReflectionMessageKind.Grant,
+                    ProjectileReflectionMessageKind.Applied, ProjectileReflectionMessageKind.Result })
+                {
+                    Pair p = new Pair(); p.Start();
+                    bool host = kind == ProjectileReflectionMessageKind.Request
+                        || kind == ProjectileReflectionMessageKind.Released
+                        || kind == ProjectileReflectionMessageKind.Applied;
+                    EtgMultiplayerPlugin sender = host ? p.C : p.H;
+                    EtgMultiplayerPlugin receiver = host ? p.H : p.C;
+                    int refused = 0;
+                    Func<ReflectionTransportPeer, ProjectileReflectionMessage, bool> consumer =
+                        delegate(ReflectionTransportPeer peer, ProjectileReflectionMessage message) {
+                            Require(message.Kind == kind, "The refusing consumer received a different message.");
+                            refused++;
+                            return false;
+                        };
+                    if (host) receiver.inboundProjectileReflectionAuthority = consumer;
+                    else receiver.inboundProjectileReflectionGrant = consumer;
+                    Require(p.Queue(!host, p.Message(kind, 3)) && p.Queue(!host, p.Message(kind, 3)),
+                        "No queued refusal controls: " + kind);
+                    sender.Tick(0.1f); p.Pump(); receiver.Tick(0.2f); receiver.Tick(0.3f);
+                    Require(refused == 2 && p.Peek(host) == null,
+                        "A refused business message wedged the queue or was repeated: " + kind);
+                }
+            });
+            Check("transport-handler-removal-retains-next-grant", delegate {
+                Pair p = new Pair(); p.Start();
+                Require(p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 3))
+                    && p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 3))
+                    && p.Queue(true, p.Message(ProjectileReflectionMessageKind.Snapshot, 0)),
+                    "No queued handler-removal controls.");
+                p.H.Tick(0.1f); p.Pump();
+                int handled = 0;
+                p.C.inboundProjectileReflectionGrant = delegate {
+                    handled++;
+                    p.C.inboundProjectileReflectionGrant = null;
+                    return true;
+                };
+                p.C.Tick(0.2f);
+                ReflectionTransportInbound head = p.Peek(false);
+                Require(handled == 1 && head != null && head.message.Kind == ProjectileReflectionMessageKind.Grant
+                    && p.C.snapshotsApplied == 0 && p.C.reflectionTransportPeers[p.Host].delivery.InboxCount == 2,
+                    "The tick discarded a grant after its consumer was removed.");
+                p.C.inboundProjectileReflectionGrant = delegate { handled++; return false; };
+                p.C.Tick(0.3f);
+                Require(handled == 2 && p.C.snapshotsApplied == 1 && p.Peek(false) == null,
+                    "A refused retained grant prevented the following snapshot from completing.");
+            });
             Check("transport-snapshot-stream-replacement-clears-publication-cache", delegate {
                 Pair pair = new Pair(); pair.Start();
                 ReflectionTransportPeer peer = pair.H.reflectionTransportPeers[pair.Client];

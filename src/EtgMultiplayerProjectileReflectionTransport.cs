@@ -240,6 +240,12 @@ namespace EtgMultiplayer
                     while (budget.consumed < 8 && PeekProjectileReflectionMessage(peer.handle, out inbound))
                     {
                         ProjectileReflectionMessageKind kind = inbound.message.Kind;
+                        bool requiresBusinessHandler = kind != ProjectileReflectionMessageKind.Snapshot
+                            && kind != ProjectileReflectionMessageKind.LeaseQuery
+                            && kind != ProjectileReflectionMessageKind.LeaseReply;
+                        // No installed consumer is not an authenticated business refusal.
+                        if (requiresBusinessHandler && inboundProjectileReflectionAuthority == null
+                            && inboundProjectileReflectionGrant == null) break;
                         bool grant = kind == ProjectileReflectionMessageKind.Grant;
                         // A Grant is terminal. Remove it before its body can drive a nested Tick.
                         if (grant && !ConsumeProjectileReflectionMessage(inbound)) break;
