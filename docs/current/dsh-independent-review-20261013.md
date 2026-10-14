@@ -1,5 +1,35 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-15：g46/g47 原生结果与 #23 用户反馈
+
+基线b68348831dc9077cbdf8c33dc359fb39f61c45ce。g46正常PrivateCompile/
+RetainCandidate编译通过，386实际输入核同，Temp3952521B即时清零；
+活跃候选3895296B/SHA256 950E043340AAC5FBCE529CA55B99FC7CF7BC5580FFF945A959519949373591D5，
+与438398B构建result同存local/issue4-20261015-003916295-15cb5ff1，总4333694B。
+
+g47运行前#17评论1012，结果/清理1016。00:42:52至00:45:59，
+指定PS7.6.5、原生Unity2017.4.27f1/Direct3D11/default multithreaded，
+四端不同角色、Combat两层请求、product时钟/native相机/Unity截图。
+实际runner和外层exit1：各端清4房，A倒地，B/C/D的recoveryOwner=true/
+overridden=true被正常伤害门拒绝，0楼层完成/0Boss/0换层。
+godMode/fixtureWarps/directFloorLoads均false或0；外层failure=null不是内层PASS。
+原exec59137终态确认，四GAME disposed、finalization无失败，无遗留EtG/捕获/转储/csc；
+faultCheckCompleted=true/error空，无WINDOWS_FAULT失败标签。
+四端DLL与g46一致、夹具26AB3D257C27BEE75825C9431740112027F8D8328F7B93D65DF9EAB0E2B8E5E8一致。
+60输入副本匹配manifest，59原输入匹配当前盘，另1为生成network-plan；
+386构建输入和冻结客户端核同。五项正式文件不变，正式插件仍0305E2F2…696293。
+存档内容changed=[]，新增12/缺失8/元数据3项均在Unity Analytics；保留原失败标签，
+不自动恢复、不宣称隔离。70文件16089684B正式存档备份仍有回退用途。
+
+用户新报[#23弹幕跳变](issue23-projectile-motion-20261015.md)成为当前优先项。
+g47固定范围清理计划97FC3C1D62B0D8FEFCE5ECED8D4C215C5507A630AFE1B0A7D9ECB6CB53CF9349，
+一次删除450可再生单文件67916038B，710文件83125533B -> 260文件15209495B。
+逐项确认删除不存在、全部保留哈希未变；未删目录、存档、配置或local，旧BLOCKED未重试。
+结果09DBD7BA25FC934E743F4F59B9E8873F6D32B83EB83ECC6ECD38BB5631D70F2E；
+控制台OrderedDictionary投影的null字段已从实际JSON/磁盘核正，不重试删除。
+保留107弹丸样本、12截图、时序/失败证据及配置/恢复状态，支持#23逐帧诊断；
+不将本轮随机截图或源码线索当根因/修复证明，#17和完整Goal均保持开放。
+
 ## 2026-10-15：g45 既有全量构建复核与实机授权
 
 从会话01a13abb-1899-7b41-8952-29fc455b361f接续，基线
