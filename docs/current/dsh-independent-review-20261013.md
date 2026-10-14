@@ -1,5 +1,26 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-15：g44原16父形状与调用栈平衡通过
+
+基线d63dbb9025f87c493f641454421ff5c214931cde；#17评论996运行前、998结果，
+完整78输入沿#982重核，未改源码/测试/runner。ReviewParentShapes，无ExpectFailure。
+完整16/0，compiler=0/fixture=0/runner=0，原15项逐条PASS，g39第16项在原断言下通过。
+真实after-owner晚finalizer：count1/outerCalls0/innerCalls1/finalizerCalls1，
+removed0/postprocessed0，取消外层不再借内层成功；并通过完整卸载后的空调用栈断言。
+元数据、安装、卸载及owner零残留成立，无capture异常；不改写g39/g40失败记录。
+
+输出`local/issue17-parent-shapes-20261015-g44-resume`，115记录/78唯一路径独立核同。
+真实Start/Complete同runId1ec8fe3f-52a2-45b3-8bf0-778d1c3a3a12/PASS，
+16:11:34.8061839Z至16:11:37.7949927Z；开始/生成物/producer/recorder身份一致。
+runner3880已退出，祖先无reparse、无可见消费者，不借用client有界PID/EOF证明。
+8文件501329B到501329B、0删除，464559B生成物清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+其余36770B为必要结果/输入/成员跨度/最小日志/真实回执，未Prepare/Apply或绕过。
+result10655B/235FD707548E5D93119BDC1478FDEC0622E6B953A0BB231714B6FB9021F1F41B，
+test.log4301B/D2A24F38FC75F6DC4F3087DCA4090F1B9689DEE07372A0BC79C9B2524278880D；
+完整16项和8输出身份见#998。g41至g44完成当前源码有界顺序复核；
+当前全量构建、更早第三方prefix重入、容量/终止及原生终验仍待覆盖，
+不外推完整A线或玩家可见Goal完成，无游戏/Unity/Wwise/部署，A/K2不重开。
+
 ## 2026-10-15：g43当前原3退休反例逐字核同
 
 基线de76d4693bc169cb9a3cdbc7fece8ff908ad4c18，#17评论991运行前、993结果，
