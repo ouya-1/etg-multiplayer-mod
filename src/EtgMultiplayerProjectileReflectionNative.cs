@@ -206,6 +206,14 @@ namespace EtgMultiplayer
             internal ProjectileReflectionMessage applied;
             internal float reportAt;
             internal bool confirmed;
+
+            internal ClientReflectionPending CreateReportTracker()
+            {
+                // Retiring transport state must not erase the invocation's evidence.
+                ClientReflectionPending tracker = (ClientReflectionPending)MemberwiseClone();
+                tracker.request = null;
+                return tracker;
+            }
         }
 
         // Wiring this instance's inbound reflection handlers. It is separate
@@ -929,6 +937,7 @@ namespace EtgMultiplayer
             // second legitimate reflection could never run.
             pending.granted = false;
             pending.consumed = false;
+            pending.bodyCompleted = false;
             pending.grant = null;
             pending.request = request;
             pending.lease = state.reflectionLease;
@@ -1284,7 +1293,6 @@ namespace EtgMultiplayer
                 ProjectileReflectionMessageKind.Applied, grant.Request, grant.PreviousHolder,
                 grant.ReleasedStateHash, resultHash, state, pending.invocation,
                 applied == null ? null : applied.encoded);
-            pending.request = null;
             if (message != null)
             {
                 // The report is kept, not just sent: the authority only becomes
@@ -1295,6 +1303,9 @@ namespace EtgMultiplayer
                 pending.reportAt = Time.unscaledTime;
                 if (QueueProjectileReflectionMessage(peer.handle, message)) clientReflectionReported++;
             }
+            int pendingIndex = clientReflectionPending.IndexOf(pending);
+            if (pendingIndex >= 0)
+                clientReflectionPending[pendingIndex] = pending.CreateReportTracker();
             if (state == TxnState.Executed) clientReflectionApplied++;
             else clientReflectionIndeterminate++;
         }

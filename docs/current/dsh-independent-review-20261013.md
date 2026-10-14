@@ -1,5 +1,45 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g23分离候选正常47/2，未接受
+
+基线2926b5f73db6b60dbf363aa2eae0790da04c9986，#17评论882前置、883结果。
+`src/EtgMultiplayerProjectileReflectionNative.cs`129166B/
+719D19EBB693271E3572B96121BDF0E1B463B1EFC413ABF962E5B5A7712A359B。
+CreateReportTracker保留完成调用记录并复制可变重传状态，新请求重置bodyCompleted。
+固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`、当前src，
+`-Out local/issue17-client-main-20261014-g23-main-791120cf`，正常模式，无观察器。
+3.8703529秒、compiler=0/fixture=1/runner=1，FAIL_EXECUTION_OR_VALIDATION，47/2，无CAPTURE。
+
+- `two-reflections-keep-their-own-adopted-results`：旧报告引用confirmed=False，虽然
+  confirmedCount/resultsSent/resultsSeen/cApplied/hGrants均2，adopted为
+  2:101382941,3746132308，trace=101382941:ok,3746132308:ok。完整失败原文在#17评论883。
+- `a-body-driven-nested-contact-keeps-its-own-account`：
+  `Both invocations carried the same transaction key.` 已越过request空引用和不同ProjectileId断言。
+
+连续反射还在复用旧report tracker，第二次复制后旧引用不再收到自己的确认；
+请求又把每投影sequence同时当transactionId，而TransactionKey不含ProjectileId。
+下一步新调用使用新账户、旧报告独立保留到确认；事务身份与每投影连续投递序号分开。
+不改冻结用例、确认清理行为或伪造返回，不因前一错误消失接受整个候选。
+
+输出根`local/issue17-client-main-20261014-g23-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 58343 | 3E35972CFB909F05519CFDDDF45896D98A7C76EC73CC2ED0C53B19BCB4A6FD8B |
+| identity.json | 16959 | 56F3CB3436C7E8C1A6A595A0F0F6F4BD1E6AC8674D644B3245145CFD22E19ECF |
+| test.log | 3192 | 487D75D582463A5D4C6695EF8F1572AACBEEF1C9437F1C2332F4C07E918ACF50 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 828 | E443FA26038C925D3A6C831412808CF28A12EA1A8EFA5B65A9F93492A4C697E0 |
+| run-completed.json | 1388 | 1D87AD561031B922FC334A6C84165ED05BB2E1DA2930FE90F17A1408A21169E4 |
+
+75输入独立0变化，compiler31840/start09:09:59.8925494Z、
+fixture7720/start09:10:00.106924Z已退出，源/进程/EOF/日志/关闭围栏完整。
+真实Start/Complete runId1f88071d-645f-42e7-9ef9-c45c622fb52a，
+09:09:57.8222356Z到09:10:01.2178692Z/FAIL。
+Temp`C:\Users\17559\AppData\Local\Temp\etg-reflection-3b17ca59c510454d9ff5a944e3f0f8ad`
+即时434983B到0B且不存在；local6文件80710B保留两个活跃失败与输入证据。
+无额外local删除/Prepare/Apply，不运行后两套、游戏/Unity-Wwise或部署。
+
 ## 2026-10-14：g22只读确认执行记录与重传收尾混用
 
 基线65017d183efa295324a9a178007557e820e374cb，#17评论877前置、878结果。
