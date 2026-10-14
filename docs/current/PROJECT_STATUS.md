@@ -1,5 +1,15 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g25正常native225/0，清理受策略排除
+
+#17评论892/893：继g24正常client47/0后，同源码正常native225/0，
+compiler=0/fixture=0/runner=0；补充首查时序断言实际通过，225计数未改。
+35直接输入及g24的75输入基线共110条/76唯一路径独立核同，冻结客户端未改。
+本轮local8文件471525B前后不变；其中CS/exe共432303B被现有
+ACTIVE_ISSUE17_EXCLUDED规则排除，清理记BLOCKED，没有Prepare/Apply或绕过删除。
+下一步当前原3退休反例，再独立Transport回归；native仍是CLR/Harmony替身，
+不是Unity原生或完整玩家可见同步验收，完整Goal保持开放。
+
 ## 2026-10-14：g24正常客户端47/0，继续native与退休门
 
 #17评论887前置、888结果：正常BUSINESS模式47/0，compiler=0/fixture=0/runner=0，

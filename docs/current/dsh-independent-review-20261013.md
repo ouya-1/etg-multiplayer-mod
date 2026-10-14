@@ -1,5 +1,51 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g25正常native225/0，临时产物清理BLOCKED
+
+基线27edcba022eae25d929c211709e9e6f8b0cb2cdd，#17评论892前置、893结果。
+本轮未改源码、夹具或runner。固定PS7、`-NoProfile -File tests/test_projectile_reflection_native.ps1`，
+当前src，`-Out local/issue17-native-main-20261014-g25-main-791120cf`，
+正常BUSINESS，无InstallOnly、ExpectFailure或ReviewRetirement。
+3.2537841秒，compiler=0/fixture=0/runner=0，PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY；
+225条PASS、0条FAIL，唯一摘要
+`REFLECTION_NATIVE_CHECKS=225 FAIL=0 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`。
+补充首查时序断言随既有`lease-discovery-first-query-is-not-execution`实际通过，未改变225计数。
+
+原runner35直接输入前后绑定；另以g24的75输入identity.json为完整编译依赖基线，
+两清单110条逐项独立核同，合计76唯一路径，没有以去重隐藏冲突。
+该基线16959B/A80CBD2C600F45A3906650BEFA272D649593F978EB7FF6B7A98BAEEB459BF7FD。
+冻结客户端及g24通过时的产品身份未改。原native runner没有client有界子进程
+PID/EOF围栏，本轮不能借用那些证据；直接同步csc/exe均实际返回0。
+
+输出根`local/issue17-native-main-20261014-g25-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| inputs.json | 8610 | 26F3EC6815866425B0B4B3D682CCF5B93D221A5C5FAF33E174AD7EB4F66DBAE4 |
+| result.json | 6175 | CD31892380C3681F9AD988D3E6163F61B5F5CAAEC9094A959EEB51B2394D8BE4 |
+| test.log | 11683 | DA06F409733C6DBD358CE66696B1ED516AE7F09D8C1E88848337B61101CABAB8 |
+| spans.json | 10460 | DE0B8E6146CCD90B0FA0E7AF417F7E91794F9E192F278E0AEABADEEC40D83DC7 |
+| run-start.json | 864 | AC1AD35713B2895055F55B16A504AA928C01F5EA7A1FAEE5551497A3764210B5 |
+| run-completed.json | 1430 | F04B12DE39BA11DB30E153A14D660B8779B40D566160477EFA73D7427838F997 |
+| ReflectionNativeProductMembers.cs | 25263 | 2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0 |
+| projectile-reflection-native.exe | 407040 | 214AB490DC57F9C3563671549FD213F4920EA93BCA0A638BF5C9EDF37EF94F0F |
+
+真实Start/Complete同runId7e98e3c0-17b0-49c6-8140-2fddcbfc4af5，
+09:37:16.0843129Z至09:37:18.8411585Z/PASS，开始回执SHA绑定核同。
+主runner18408/start09:37:15.7380745Z已退出；按输出绝对路径无可见消费者，
+祖先无reparse，但进程扫描不是完整消费者或句柄证明。
+
+清理范围是该根的提取CS与exe，共432303B。现有`tools/prune_local_admission.ps1:89`
+及`tools/prune_local_policy.json`明确排除local/issue17-*，因此清理记
+BLOCKED_ACTIVE_ISSUE17_EXCLUDED。没有对已知排除范围发Prepare/Apply，没有改规则、
+改名、移动或直接删除；8文件471525B前后不变，删除0。两个临时生成物仍在，
+不宣称已清理，也不把策略残留作为永久保留许可。其余6文件39222B保留当前结果、
+输入身份、成员范围、测试日志及真实回执；本轮未产生compile.log文件。
+
+正常client47/0与native225/0按序通过，下一步当前套件原3退休反例，
+然后新增Transport回归及其他未覆盖边界。只接受离线CLR/Harmony与协议范围，
+不等Unity/Wwise/实机或完整玩家可见同步验收，没有部署，完整Goal仍开放。
+
 ## 2026-10-14：g24正常客户端47/0，第一验收门通过
 
 基线84043c87c049527a05aa1e71043048001df9526a，#17评论887前置、888结果。
