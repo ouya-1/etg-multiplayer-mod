@@ -1,5 +1,34 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：A 单线优先，g13 第一项闭环与冻结验收
+
+最新用户指令覆盖下面历史推进口径：当前只处理 A 的崩溃消息和真实 Range/Gun
+夹具形状，不并列推进 K2、V04/S2 或其他候选。原 A 已完整读取
+msg_d86a39fbc262，当前只读等待主审窄授权；原 Run/Task/Dispatch 与 0/12
+确证余额门不变，无新增、重启、轮换、代结算或释放。
+
+#17 评论751/753：g13 第一项实跑 47 检查 / 1 失败，compiler0、fixture1、
+runner1，4.0734239秒。唯一红项为
+`a-body-driven-nested-contact-keeps-its-own-account`：
+`The nested contact did not open an account of its own.`；原四历史红例已绿，
+不代表整套通过。75项输入事前登记/记录/现盘一致，Temp417262→0B，
+local六文件79304B保留为活跃#17证据；真实Start/Complete及result身份已核，
+未改旧根或补录。g13 native/retirement未运行。
+
+客户端冻结 `tests/ProjectileReflectionClientAuthorityTests.cs`：
+169841B / `9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`。
+固定口径为client47/0、native225/0、retirement当前源码及原3历史反例，
+不得改期望、回退产品或固定修复前输入造红。顺序client→native→retirement，
+各用新local根，逐轮真实回执/result/清理/中文Issue/四文档及精审同步。
+
+先在可编辑夹具入口捕获实际异常类型、完整Message及目标类型/方法/tailName，
+写入test.log与result.json，再开正常轮次；不得以ToString失败或事件1026代替。
+目标为Callers的327方法，172方法及其211行DefineLabel修复不动。
+g12崩溃已由#17评论736及提交9a3d2b264df5053e7c1699aff8f88d4b89ffb728闭环，
+旧输入/输出保持。K2只保留#8评论752严格回执门BLOCKED快照，
+Cannon/Demon认可不动；不把旧Mine的功能/清理通过改写为新生成前回执达标。
+完整Goal仍开放。
+
 ## 2026-10-14：再次换会话，A 返回负控与 V04/S2 接入复核
 
 原Run/主协调代次5、原A/K2及0/12确证余额门不变，无新增或结算。

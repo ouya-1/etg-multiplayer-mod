@@ -1,5 +1,65 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g13A1实测闭环，冻结客户端与守卫捕获前置门
+
+对应#17评论751/753、#4评论754；此次只补四份当前文档，不修改产品/测试。
+g12三项崩溃已在#17评论736及提交
+`9a3d2b264df5053e7c1699aff8f88d4b89ffb728`闭环，仍未恢复实际守卫Message，
+不能把静态列出的四条throw或事件1026当成已命中证据。
+
+g13A1命令原文（#753显示时的换行不改变此路径）：
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_projectile_reflection_client_authority.ps1" -Out "G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g13-main-e487cdbd"
+```
+实测47/1，compiler0、fixture1、直接runner1，4.0734239秒，唯一失败：
+```text
+FAIL a-body-driven-nested-contact-keeps-its-own-account: The nested contact did not open an account of its own.
+```
+全部47检查名称及顺序保持；相对g11的parent-tail-before-grant、local-entry、
+Range real count三项转绿，nested仍失败。最初四历史红例均PASS，不算整套通过。
+
+75项事前输入清单在#751，全部与identity/sourceFence/现盘SHA和字节相同；
+当前关键身份：
+- `src/EtgMultiplayerProjectileReflectionCallers.cs`：70996B /
+  `4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7`。
+- `tests/ProjectileReflectionClientAuthorityTests.cs`：169841B /
+  `9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`，本轮完成前冻结。
+- `tests/ProjectileReflectionNativeTests.cs`：49245B /
+  `2D217DC35BE55828EE7252B526A4774707D9B79F94CBF12859F230BF042E2883`。
+- `tests/ProjectileReflectionCallerTests.cs`：33659B /
+  `737E45AFFA0EC46932B7BCB7DB105491F9AD6CB2DE7066150FE73BB83E9C5303`。
+- `tests/test_projectile_reflection_client_authority.ps1`：35757B /
+  `89B53730E283AE2648643076E73357CF31B098695A95D4980A4731D806130170`。
+
+runId=`72d598e3-84cb-443c-b068-9f3d547e1cd7`；producer6724，
+真实Start=`2026-10-14T02:59:04.9687805Z`，
+Complete=`2026-10-14T02:59:08.5492236Z`，outcome=FAIL、notProduced空。
+compiler17756与fixture19296均登记、退出、限定EOF、日志身份核同；
+identityVerified/sourceFenceIntact/processesExited/finalizedClean全真、closingErrors空。
+结果文件：
+`G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g13-main-e487cdbd\result.json`
+57252B / `95FF62119445DDD1EB84A479F09A82C1FA01624060290FC1AB454F754183EB30`；
+test.log2879B / `784BF8DF4DDDFD05F77ADAC1A8FA9E4ADC44722AC29EADF8A5242924508A7B9B`。
+run-start827B / `3F2DBE7576D47B5DC29F869A5F28E0604084494613D8423095893D464693C3E4`；
+run-completed1387B / `CA70092F74FFE10A74D876E85F8C86943798317D2D1E8C19D84DEDE39A65785A`。
+
+Temp `C:\Users\17559\AppData\Local\Temp\etg-reflection-b2886442c4be45f084e8e67faf1a5dd9`
+由当轮runner清理417262→0B，主审确认不存在。local六文件79304→79304B，
+按ACTIVE_ISSUE17_EXCLUDED保留为活跃失败证据；无消费者、子目录或重解析。
+未Prepare/Apply、删除local、补录或重试旧根；result.command空字段保持历史原样。
+
+最新用户验收为client47/0、native225/0、retirement当前源码和原3历史反例，
+按client→native→retirement；g13后两项尚未运行。先在非冻结夹具入口捕获完整
+异常链Message与类型，带目标类型/方法/tailName写入test.log及result.json，
+取得实际消息之前不得再开正常轮次。捕获必须跨越hook安装点，不能只包现有
+安装后的try；172方法的DefineLabel修复不动，只靶向327与真实Range/Gun形状。
+原A已读msg_d86a39fbc262，尚未开放实现；当前返回边证明未接受。
+
+只保留K2已完成复核快照#8评论752，不并列推进：固定Mine86D1/120364的既有
+721/0、247变异、runner0与CLEAR/DONE不改写；生成前落盘回执门缺失，
+收尾BLOCKED。Cannon/Demon认可不动、V04/S2停放，不补录旧目录或增加收尾代码。
+完整Goal、原Task结算及所有未验收合同仍开放。
+
 ## 2026-10-14：DB5F 返回负控及 V04/S2 移植接入缺口
 
 #17评论744绑定src/EtgMultiplayerProjectileReflectionCallers.cs，

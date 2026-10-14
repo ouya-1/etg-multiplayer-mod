@@ -1,5 +1,30 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-10-14：仅推进 A，先取得真实守卫消息
+
+最新用户冻结验收为client47/0、native225/0，退休复核使用当前源码和套件原3个
+历史反例；不再采用旧40/0、231/4或修复前输入方案。按client→native→retirement
+逐项在全新local根实跑，生成前/完成回执及result.json不可补录，逐轮同步#17、
+四份当前文档与审过路径，并核HEAD=origin/main。
+
+前轮记录已核：#17评论751/753的g13 client真实47/1、runner1，
+仅`a-body-driven-nested-contact-keeps-its-own-account`失败，原因是
+`The nested contact did not open an account of its own.`。
+Temp417262→0B，local79304B保留；g13后两项未跑。g12崩溃闭环见#17评论736
+及9a3d2b264df5053e7c1699aff8f88d4b89ffb728，不修改或自跑g12证据。
+
+正常复跑前必须从夹具入口把真实守卫消息写入test.log及result.json，
+包含异常类型和目标类型/方法/tailName，不调用Exception.ToString来代替字段。
+只解决327的ProjectileReflectionTailTranspiler及真实Range/Gun夹具形状，
+不能删hook、改期望或动172的ProjectileReflectionReflectTailTranspiler。
+客户端测试文件169841B /
+`9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`
+在本轮完成前冻结；实现仍交原A，主审核验和同步。
+
+K2/V04/S2及其他方向暂停推进，不撤回Cannon/Demon认可。#8评论752指出旧Mine
+缺真实生成前落盘回执，K2收尾仍BLOCKED；禁止补录或重试旧根。此处仅保留已知
+状态，不另开K2任务。完整Goal不因本轮、静态控制或单套件通过而完成。
+
 ## 2026-10-14：验证实际接入，不以 helper 比对替代正常入口
 
 原A继续#17评论744的单ret可达性修正：分支绕过count-copy不能被接受，

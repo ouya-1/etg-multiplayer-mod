@@ -1,5 +1,32 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g13 客户端实测47/1，A新口径生效
+
+#17评论751/753闭环g13第一项：47检查/1失败，compiler0、fixture1、runner1，
+耗时4.0734239秒；唯一失败为
+`a-body-driven-nested-contact-keeps-its-own-account`，
+`The nested contact did not open an account of its own.`。原四历史失败已绿，
+全部47名称/顺序不变，不能据此声称client47/0或完整父调用合同通过。
+75项输入身份核同；真实Start/Complete存在，Temp417262→0B，
+local六文件79304B保留，未Prepare/Apply、补录或重试旧根。后两项未运行。
+
+结果为 `local/issue17-client-main-20261014-g13-main-e487cdbd/result.json`，
+57252B / `95FF62119445DDD1EB84A479F09A82C1FA01624060290FC1AB454F754183EB30`。
+当前Callers70996B /
+`4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7`；
+返回边界证明仍未接受，功能计数不替代该审查。
+
+最新验收固定client47/0、native225/0、retirement当前源码及原3历史反例；
+冻结客户端文件169841B /
+`9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32`。
+只推进A：先从夹具入口捕获327方法的完整真实守卫消息到log/result，再正常复跑；
+172方法已修，不再修改。g12已于#17评论736/9a3d2b2闭环，旧证据保持。
+
+K2停放，#8评论752严格收尾为BLOCKED：旧Mine虽实测721/0、247变异符合预期、
+runner0与CLEAR/DONE，但缺真正生成前落盘回执，不可事后改名或补录。
+Cannon/Demon既有认可不变，V04/S2不是本次K2收尾门，当前不推进任何K2代码。
+无新DSH、原生游戏执行、部署或代结算，完整Goal继续开放。
+
 ## 2026-10-14：新候选静态进展与仍未闭合的真实调用
 
 #17评论744：DB5F/65828已拒绝旧覆写/两ret反例，但指定7.6.5
