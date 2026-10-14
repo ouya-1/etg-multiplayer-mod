@@ -1,5 +1,48 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g31当前原3退休反例精确匹配
+
+基线9cebb3cbc428a5dc872979e22721997b5a4d307e，#17评论924前置、925结果。
+本轮未改源码、夹具、runner或断言。固定PS7，
+`-NoProfile -File tests/test_projectile_reflection_native.ps1`，当前src，
+`-Out local/issue17-retirement-main-20261014-g31-main-791120cf -ReviewRetirement -ExpectFailure`。
+3.2614548秒，compiler=0/fixture=1/runner=0，FAIL_PROPOSED_RETIREMENT_SEQUENCE，
+231项/3条FAIL/228条PASS；唯一摘要为
+`REFLECTION_NATIVE_CHECKS=231 FAIL=3 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`。
+`PASS review-require-client-execution-waits-for-grant`出现一次，没有第4条失败。
+runner0只证明下列原3反例精确匹配，fixture1/result FAIL/完成回执FAIL均保留：
+
+- `FAIL review-require-registered-host-stopped: Network removal left the old native object active: updates=1, projectileEnabled=True, bodyEnabled=True.`
+- `FAIL review-require-retired-endpoint-gate-stays-closed: Closed endpoint was forgotten by the native Update gate: allowed=True, updates=1.`
+- `FAIL review-require-retired-object-cannot-register-again: The same live enemy-owned object acquired another world id: old=1, new=2, births=2.`
+
+35直接输入和g29的75完整依赖基线共110条记录/76唯一路径逐条独立核同，无漂移。
+g29持久identity.json为16959B/
+A6AD1D17D50C2A9ADDC6CD6D6B99EAC4D2E2BE163754F8FE2F3F7168A230AF0C，原清单未改。
+冻结客户端未动。输出根`local/issue17-retirement-main-20261014-g31-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| inputs.json | 8610 | 89454B76E18329AD9A1D35786701F544E4CB84B0CC08A2E5414059BD4F6E316E |
+| result.json | 6719 | 80702613A535D558CD9EA4094FDF0C3A9876C6EE36762AA308C2CEDAC09FE13F |
+| test.log | 12253 | 305B84886F6323D2FD45E812ED3751511CA89A090400A2393C30E3E8DA8903A0 |
+| spans.json | 10460 | DE0B8E6146CCD90B0FA0E7AF417F7E91794F9E192F278E0AEABADEEC40D83DC7 |
+| run-start.json | 867 | BBEFB2EFD38E6CF7FE69348DC315F2F8F5F8F047A020D337F9CE8131C97A8DBA |
+| run-completed.json | 1445 | B5891E755DC3E116FE99AA862FAB910B23B4B57C01BBB1036380C8DCCA477617 |
+| ReflectionNativeProductMembers.cs | 25263 | 2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0 |
+| projectile-reflection-native.exe | 407040 | D97D9619A9E61FB3BCCAC35CDE2A696BBE09616096FF831F4759E8DAE0FFEB27 |
+
+真实Start/Complete同runId0a680a32-5112-4429-a437-2fd7af12d40e，
+10:32:20.6849298Z至10:32:23.5146976Z/FAIL，开始回执SHA绑定核同。
+runner3136/start10:32:20.3232106Z已退出，范围无可见消费者、祖先无reparse；
+不借用client有界PID/EOF证明，不将进程扫描当排他文件句柄证明。
+清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED：8文件472657B前后不变、删除0，
+临时CS25263B/exe407040B共432303B仍在；其余6文件40354B保留输入、结果、日志、
+成员范围和真实回执。没有compile.log、Prepare/Apply、改名、移动或策略绕过。
+本次源码顺序门47/0、225/0、当前原3反例已复核，g28传输69/0仍有效；
+下一步继续Range/Gun真实夹具形状、账户容量与终止等边界，不以离线检查数替代
+完整玩家可见Goal。没有Unity/Wwise、游戏或部署，A/K2不重开。
+
 ## 2026-10-14：g30同源码正常native225/0
 
 基线4d5648d2522ca4245e64645f41e20f6a7105dd96，#17评论919前置、920结果。

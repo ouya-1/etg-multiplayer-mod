@@ -1,5 +1,15 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g31当前原3退休反例精确匹配
+
+#17评论924/925：同g29/g30源码退休审查231/3，228条PASS，原3条反例逐项核同，
+已修复的`review-require-client-execution-waits-for-grant`仍PASS。
+compiler=0/fixture=1/runner=0，result和真实完成回执仍FAIL，不称业务全绿。
+110条输入记录/76唯一路径核同；8文件472657B前后未变，临时CS/exe432303B
+清理BLOCKED，没有Prepare/Apply或绕过。g28传输69/0及g29正常47/0、g30正常225/0
+构成本次源码的离线回归证据，不是完整A线或玩家可见Goal完成。
+下一步继续Range/Gun真实夹具形状、账户容量与终止边界；不执行Unity/Wwise或部署。
+
 ## 2026-10-14：g30同源码正常native225/0
 
 #17评论919/920：继g29正常47/0后，正常native225/0，compiler=0/fixture=0/runner=0。
