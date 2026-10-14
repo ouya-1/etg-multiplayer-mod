@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -22,29 +23,80 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
+        public static Vector2 operator *(Vector2 a, float scale) { return new Vector2(a.x * scale, a.y * scale); }
+        public static Vector2 operator /(Vector2 a, float scale)
+        {
+            return new Vector2(scale == 0f ? 0f : a.x / scale, scale == 0f ? 0f : a.y / scale);
+        }
+        public IntVector2 ToIntVector2() { return new IntVector2((int)x, (int)y); }
+        public static Vector2 zero { get { return new Vector2(0f, 0f); } }
     }
     public struct Vector3
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static implicit operator Vector3(Vector2 v) { return new Vector3(v.x, v.y, 0f); }
+        public static implicit operator Vector2(Vector3 v) { return new Vector2(v.x, v.y); }
     }
     public struct Quaternion { public static Quaternion identity = new Quaternion(); }
     public class Object
     {
         // Presentation-only entry: recorded, never executed natively.
         public static int instantiations;
+        // A build whose scene cannot create the effect object right now: the presentation throws, and
+        // the product must treat that as "not applied yet" rather than confirming it.
+        public static bool failNextInstantiate;
         public static GameObject Instantiate(GameObject original, Vector3 position, Quaternion rotation)
         {
+            if (failNextInstantiate)
+            {
+                failNextInstantiate = false;
+                throw new InvalidOperationException("fixture-induced presentation failure");
+            }
             instantiations++;
             return original;
         }
     }
-    public class GameObject : Object { public string name = "effect"; }
+    public class GameObject : Object
+    {
+        public string name = "effect";
+        public Transform transform = new Transform();
+        public T GetComponent<T>() where T : class { return null; }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : class { return null; }
+    }
+    public class Transform
+    {
+        public Vector3 position;
+        public Transform parent;
+    }
+    // Native action boundaries for the authority's own profile branches: the explosion and the goop
+    // manager are the game's; the stand-ins only record that the product decided to run them.
+    public static class Exploder
+    {
+        public static int explosions;
+        public static void Explode(Vector3 point, ExplosionData data, Vector2 ignore) { explosions++; }
+    }
+    public class GoopDefinition { }
+    public class DeadlyDeadlyGoopManager
+    {
+        public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(GoopDefinition definition)
+        {
+            return new DeadlyDeadlyGoopManager();
+        }
+        public int circles, lines;
+        public void TimedAddGoopCircle(Vector2 center, float radius, float duration) { circles++; }
+        public void TimedAddGoopLine(Vector2 start, Vector2 end, float radius, float duration) { lines++; }
+    }
     public static class Time { public static float unscaledTime; public static int frameCount; }
+    // Deterministic stand-in for the shuffle inside the authority's own destination rule: returning
+    // the low bound makes the pass a fixed permutation, so a single eligible room is always the pick.
+    public static class Random { public static int Range(int min, int max) { return min; } }
 }
 
-public class PickupObject { public int PickupObjectId; }
+public class PickupObject { public int PickupObjectId; public string name = "item"; }
 public class PlayerItem : PickupObject { }
 public class HealPlayerItem : PlayerItem
 {
@@ -52,7 +104,13 @@ public class HealPlayerItem : PlayerItem
     public bool IsOrange;
 }
 public class ExplosionData { public GameObject effect = new GameObject(); }
-public class TargetedAttackPlayerItem : PlayerItem { public ExplosionData strikeExplosionData = new ExplosionData(); }
+public class TargetedAttackPlayerItem : PlayerItem
+{
+    public ExplosionData strikeExplosionData = new ExplosionData();
+    public bool doesGoop = true;
+    public GoopDefinition goopDefinition = new GoopDefinition();
+    public float goopRadius = 2f;
+}
 public static class PlayerStats
 {
     public enum StatType { Health, Damage }
@@ -69,6 +127,7 @@ public class HealthHaver
     public float Health;
     public float healed;
     public bool IsAlive = true;
+    public bool IsDead { get { return !IsAlive; } }
     public void ApplyHealing(float amount) { healed += amount; Health += amount; }
 }
 public class PlayerStatsComponent
@@ -82,12 +141,150 @@ public class PlayerController
     public List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
     public PlayerStatsComponent stats = new PlayerStatsComponent();
     public Vector2 CenterPosition;
+    // Native boundary: the real teleport is the game's; the stand-in only records that the product's
+    // own helper decided to move this body, and where.
+    public int teleports;
+    public Vector2 lastTeleport;
+    public void TeleportToPoint(Vector2 target, bool usePortal)
+    {
+        teleports++;
+        lastTeleport = target;
+    }
 }
 public class GameManager
 {
     public static GameManager Instance = new GameManager();
-    public static bool HasInstance { get { return true; } }
+    // The world the local body would be moved in: a delivery that arrives before it exists must be
+    // answered with "nothing was applied", never with an applied-key that freezes the result.
+    public static bool worldNotReadyOnce;
+    public static bool HasInstance
+    {
+        get
+        {
+            if (worldNotReadyOnce) { worldNotReadyOnce = false; return false; }
+            return true;
+        }
+    }
     public PlayerController PrimaryPlayer;
+    public Dungeon Dungeon = new Dungeon();
+}
+// --- C10 host-side boundaries: the dungeon/room surface the authority's own preflight reads -------
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int x, int y) { this.x = x; this.y = y; }
+    public static IntVector2 One { get { return new IntVector2(1, 1); } }
+    public Vector2 ToVector2() { return new Vector2(x, y); }
+    public Vector2 ToCenterVector2() { return new Vector2(x + 0.5f, y + 0.5f); }
+}
+public static class Mathf
+{
+    public static int RoundToInt(float value) { return (int)Math.Round(value); }
+}
+public static class CellTypes { public const int FLOOR = 1; }
+public static class PrototypeDungeonRoom
+{
+    public enum RoomCategory { NORMAL, REWARD }
+    public enum RoomNormalSubCategory { NORMAL, TRAP }
+}
+public class RoomArea
+{
+    public IntVector2 basePosition;
+    public string PrototypeRoomName = "room";
+    public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.NORMAL;
+    public PrototypeDungeonRoom.RoomNormalSubCategory PrototypeRoomNormalSubcategory =
+        PrototypeDungeonRoom.RoomNormalSubCategory.NORMAL;
+}
+public class RoomHandler
+{
+    public enum ActiveEnemyType { All, RoomClear }
+    public RoomArea area = new RoomArea();
+    public bool IsStandardRoom = true;
+    public bool EverHadEnemies = true;
+    public bool IsShop;
+    public int enemies;
+    public int resets;
+    public int GetActiveEnemiesCount(ActiveEnemyType type) { return enemies; }
+    public bool HasActiveEnemies(ActiveEnemyType type) { return enemies > 0; }
+    public IntVector2? GetNearestAvailableCell(Vector2 point, IntVector2 size, int cellTypes)
+    {
+        // The room's own placement rule resolves a nearby free cell; it is deliberately not the point
+        // that came in, so "the answer carries the placed cell, not the request" is observable.
+        return new IntVector2((int)point.x + 2, (int)point.y + 3);
+    }
+    // Native boundary for the local application halves: the real room picks the landing spot; the
+    // stand-in keeps the room's own base position so the applied room stays observable.
+    public IntVector2? GetRandomAvailableCell(IntVector2 size, int cellTypes)
+    {
+        return new IntVector2(area.basePosition.x, area.basePosition.y);
+    }
+    public IntVector2 GetCenteredVisibleClearSpot(int width, int height)
+    {
+        return new IntVector2(area.basePosition.x, area.basePosition.y);
+    }
+    public void ResetPredefinedRoomLikeDarkSouls() { resets++; }
+}
+public class DungeonData
+{
+    public List<RoomHandler> rooms = new List<RoomHandler>();
+    public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 p)
+    {
+        for (int i = 0; i < rooms.Count; i++)
+        {
+            RoomHandler room = rooms[i];
+            if (room == null || room.area == null) continue;
+            if (room.area.basePosition.x / 10 == p.x / 10 && room.area.basePosition.y / 10 == p.y / 10)
+                return room;
+        }
+        return rooms.Count > 0 ? rooms[0] : null;
+    }
+}
+public class Dungeon { public DungeonData data = new DungeonData(); }
+public class TeleporterPrototypeItem : PlayerItem { }
+public class SpawnObjectPlayerItem : PlayerItem
+{
+    public bool RequireEnemiesInRoom;
+    public string enemyGuidToSpawn = "enemy-guid";
+    public float tossForce = 1f;
+}
+public class AIActor
+{
+    public HealthHaver healthHaver = new HealthHaver();
+    public bool IsNormalEnemy = true;
+    public Vector2 CenterPosition;
+    public float LocalTimeScale = 1f;
+    public string EnemyGuid = "enemy-guid";
+}
+public class PortableTurretController { public float maxDuration = 5f; }
+public class EnemyState { public AIActor actor; public int floor; }
+public class SummonedEntity
+{
+    public GameObject entity;
+    public int slot;
+    public int itemId;
+    public uint ordinal;
+    public string guid;
+    public Vector2 at;
+    public int floor;
+    public float lifetime;
+}
+public class FlippableCover
+{
+    public string name = "cover";
+    public Transform transform = new Transform();
+}
+public class FoldingTableItem : PlayerItem { public GameObject TableToSpawn = new GameObject(); }
+public class RadialSlowItem : PlayerItem
+{
+    public float EffectRadius = 5f, InTime = 0.1f, HoldTime = 0.5f, OutTime = 0.1f, MaxTimeModifier = 0.5f;
+}
+public class ActiveShieldItem : PlayerItem { public float MaxShieldTime = 5f; }
+public class CorpseExplodeActiveItem : PlayerItem { public ExplosionData CorpseExplosionData = new ExplosionData(); }
+public class DirectionalAttackActiveItem : PlayerItem
+{
+    public bool doesGoop = true;
+    public GoopDefinition goopDefinition = new GoopDefinition();
+    public float startDistance = 1f, attackLength = 4f, barrageRadius = 2f;
 }
 public static class PickupObjectDatabase
 {
@@ -109,6 +306,18 @@ namespace EtgMultiplayer
         public PeerHandle(int id) { this.id = id; }
     }
 
+    // The transport's per-datagram outcome, reduced to the members the authority's per-consumer
+    // delivery reads (product: src/EtgMultiplayerTransport.cs).
+    public enum SendResult
+    {
+        Sent,
+        BufferConsumed,
+        WouldBlock,
+        NotConnected,
+        InvalidPacket,
+        Dropped
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         // --- fixture boundaries (Unity/native/session), never product logic ------------------
@@ -125,32 +334,157 @@ namespace EtgMultiplayer
         private bool HasManualPeer { get { return true; } }
         private bool IsClient { get { return clientMode; } }
         private readonly List<byte[]> sentWorldPackets = new List<byte[]>();
+        private readonly List<byte[]> sentReceipts = new List<byte[]>();
+        private readonly List<int> receiptWorldHalves = new List<int>();
         private readonly List<byte[]> broadcastAnswers = new List<byte[]>();
         private readonly List<string> fixtureLog = new List<string>();
-        private int escapeWorldHalves, ropeWorldHalves, escapeForeignCalls, ropeForeignCalls;
-        private Vector2 escapeDestination, ropeDestination;
-        private void SendWorldPacket(byte[] packet, PeerHandle target) { sentWorldPackets.Add(packet); }
-        private void BroadcastWorldPacket(byte[] packet) { broadcastAnswers.Add(packet); }
-        private void LogBoth(string message) { fixtureLog.Add(message); }
-        // The escape family's two world halves need a live dungeon and a real teleport; the stand-in
-        // keeps the one rule that decides *whose* body moves - the world half is the initiator's own
-        // act, so a foreign activation must not move this process's body.  This suite does not claim
-        // to exercise the native teleport itself (the runner records that boundary in its result).
-        private void ApplyEscapeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
+        private Vector2 lastAppliedDestination;
+        private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
-            escapeForeignCalls++;
-            if (initiatorSlot != mySlot) return;
-            escapeWorldHalves++;
-            escapeDestination = destinationBase;
+            // A receipt is the initiator confirming a result; it is not a request, and the index-based
+            // accessors below only ever mean "the n-th request this process sent".
+            if (packet != null && packet.Length > ActiveItemRequestFlagsOffset && packet[4] == MsgActiveItemUse
+                && (packet[ActiveItemRequestFlagsOffset] & 0x80) != 0)
+            {
+                sentReceipts.Add(packet);
+                receiptWorldHalves.Add((int)activeItemEscapeApplied + (int)activeItemHealApplied);
+                return;
+            }
+            sentWorldPackets.Add(packet);
         }
-        private void ApplyEscapeRopeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
+        private void BroadcastWorldPacket(byte[] packet) { broadcastAnswers.Add(packet); }
+        // C11: a recorded outcome is delivered per consumer, so this stub mirrors the product's per-peer
+        // send - it records the datagram (the index-based accessors count delivered answers, not attempts)
+        // and can refuse one slot on demand, which is the `WouldBlock` recovery case.
+        private readonly List<int> wouldBlockSlots = new List<int>();
+        private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target)
         {
-            ropeForeignCalls++;
-            if (initiatorSlot != mySlot) return;
-            ropeWorldHalves++;
-            ropeDestination = destinationBase;
+            Peer peer;
+            if (peers.TryGetValue(target, out peer) && peer != null
+                && wouldBlockSlots.Contains(peer.assignedSlot))
+            {
+                wouldBlockSlots.Remove(peer.assignedSlot);
+                return SendResult.WouldBlock;
+            }
+            broadcastAnswers.Add(packet);
+            return SendResult.Sent;
+        }
+        private void LogBoth(string message) { fixtureLog.Add(message); }
+        // C14: the escape and rope halves are the product's own helpers now (extracted, not stand-ins).
+        // The only seam left is the world they land in: "not ready" makes the next local application
+        // arrive before there is anywhere to move the body.
+
+        // --- C10 host-side fixture boundaries -------------------------------------------------
+        // The authority's own result path is the product's (`HandleActiveItemUse` -> real preflight ->
+        // the answer the product encodes); these are the session/native surfaces it reads.
+        private bool hosting = true;
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        // The real roster the product reads to tell "this seat is still held by a live participant" from
+        // "the connection is gone": an explicit departure removes the entry, a timed-out connection keeps
+        // it while the session runs (src/EtgMultiplayerSession.cs:891-896/1053 vs :871).
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+        private sealed class Peer
+        {
+            public int assignedSlot;
+            public Guid incarnationId;
+        }
+        private readonly Dictionary<int, Vector2> coopPositions = new Dictionary<int, Vector2>();
+        private bool TryCoopPosition(int slot, out Vector2 position)
+        {
+            return coopPositions.TryGetValue(slot, out position);
+        }
+        // The world half of an escape is a native coroutine (projectile clear + room reset); this suite
+        // does not claim to run it.  It is a boundary, and the failure seam below is how the "effect
+        // threw after doing part of its work" case is produced deterministically.
+        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        {
+            yield break;
+        }
+        private bool failNextExecution;
+        private void StartCoroutine(IEnumerator routine)
+        {
+            if (failNextExecution)
+            {
+                failNextExecution = false;
+                throw new InvalidOperationException("fixture-induced failure inside the authority's effect");
+            }
+        }
+        // ---- members the extracted authority method reads but that are declared in other partial
+        // files of the plugin.  They are state, not behaviour: nothing here decides anything.
+        private int applyingEffectSlot;
+        private string applyingEffectCause = "none";
+        private int effectCauseSlot;
+        private float effectCauseUntil;
+        private const float EffectCauseSeconds = 4f;
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private int hostFloorCounter;
+        private const string EnvironmentTableSpawn = "env-table";
+        private int corpseBlasts;
+        private int corpseBlastFx;
+        // ---- native world actions of the authority's own branches.  Creating the room object and
+        // exploding the corpses are the game's own work; this suite records that the decision was taken
+        // and returns a deterministic object, and says so instead of pretending they ran.
+        private int ExplodeCorpsesInRoom(CorpseExplodeActiveItem blast, Vector2 origin, int slot, byte requestFlags)
+        {
+            corpseBlasts++;
+            return 1;
+        }
+        private void SendCorpseBlastFx(int itemId) { corpseBlastFx++; }
+        private string TableId(FlippableCover cover) { return "table-" + cover.name; }
+        private FlippableCover SpawnFoldingTableAuthoritative(Vector2 cell)
+        {
+            FlippableCover cover = new FlippableCover();
+            cover.transform.position = new Vector3(cell.x, cell.y, 0f);
+            return cover;
+        }
+        private IEnumerator HostRadialControl(AIActor actor, float inTime, float holdTime, float outTime,
+            float maxTimeModifier)
+        {
+            yield break;
+        }
+        // The profile table and the reach rule are boundaries here: this suite drives profile 7, whose
+        // reach is "not part of its meaning" (the product returns ActiveItemNoReachCheck for it), so the
+        // real `IsManagedActiveProfile`/`ActiveItemReach` tables are not the members under test.
+        private bool IsManagedActiveProfile(PlayerItem item, byte profile)
+        {
+            return (item is TeleporterPrototypeItem && profile == ActiveProfileEscape)
+                || (item is HealPlayerItem && profile == ActiveProfileHeal)
+                // The strike's own half is pure presentation, and it is the one managed profile whose
+                // effect every receiving process shows locally (C13-A).
+                || (item is TargetedAttackPlayerItem && profile == ActiveProfileStrike)
+                || (item is TeleporterPrototypeItem && profile == ActiveProfileEscapeRope)
+                // Profile 9: the room object's own placement rule, run on the authority.
+                || (item is FoldingTableItem && profile == ActiveProfileRoomObject);
+        }
+        private const float ActiveItemNoReachCheck = -1f;
+        private float ActiveItemReach(PlayerItem item, byte profile) { return ActiveItemNoReachCheck; }
+        private string RopeRefusalReason(RoomHandler from) { return null; }
+        // Profile 10's own destination rule: this suite resolves it to the one other room on the
+        // fixture's floor, so the answer's point is the room's own base position and provably not the
+        // request's point (src line: the rope answer carries activeItemRopeAuthorityRoom).
+        private RoomHandler ResolveRopeDestination(GameManager gm, RoomHandler from)
+        {
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+            RoomHandler pick = null;
+            foreach (RoomHandler room in gm.Dungeon.data.rooms)
+            {
+                if (room == null || room == from) continue;
+                pick = room;
+            }
+            return pick;
         }
 
+
+
+        private IEnumerator HostRopeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        {
+            yield break;
+        }
+        public float TestRopeDestinationX { get { return activeItemRopeAppliedRoom.x; } }
+        public float TestRopeDestinationY { get { return activeItemRopeAppliedRoom.y; } }
+        // Profile 8's own spawn prefab comes from this process's copy of the item; this suite drives
+        // profile 7, and the profile-8 branch only has to compile and stay unreachable here.
+        private GameObject SummonEntityPrefab(SpawnObjectPlayerItem item) { return null; }
         // --- test seams (fixture side; the product members above stay untouched) --------------
         public void TestConfigureClient(int slot)
         {
@@ -200,9 +534,11 @@ namespace EtgMultiplayer
         }
         public long TestHealApplied { get { return activeItemHealApplied; } }
         public float TestHealAmountLast { get { return activeItemHealAmountLast; } }
-        public int TestEscapeWorldHalves { get { return escapeWorldHalves; } }
-        public int TestRopeWorldHalves { get { return ropeWorldHalves; } }
-        public int TestEscapeForeignCalls { get { return escapeForeignCalls; } }
+        public int TestEscapeWorldHalves { get { return (int)activeItemEscapeApplied; } }
+        public int TestRopeWorldHalves { get { return (int)activeItemRopeApplied; } }
+        public int TestTeleports { get { GameManager gm = GameManager.Instance; return gm != null && gm.PrimaryPlayer != null ? gm.PrimaryPlayer.teleports : 0; } }
+        public float TestLastTeleportX { get { GameManager gm = GameManager.Instance; return gm != null && gm.PrimaryPlayer != null ? gm.PrimaryPlayer.lastTeleport.x : 0f; } }
+        public float TestLastTeleportY { get { GameManager gm = GameManager.Instance; return gm != null && gm.PrimaryPlayer != null ? gm.PrimaryPlayer.lastTeleport.y : 0f; } }
         public string TestAccepted { get { return activeItemUseLastAccepted; } }
         public bool TestHasLog(string fragment)
         {
@@ -263,7 +599,211 @@ namespace EtgMultiplayer
         {
             return index >= 0 && index < sentWorldPackets.Count ? sentWorldPackets[index] : null;
         }
+        public long TestSentReceipts { get { return sentReceipts.Count; } }
+        public byte[] TestSentReceiptPacket(int index)
+        {
+            return index >= 0 && index < sentReceipts.Count ? sentReceipts[index] : null;
+        }
         public long TestHealAppliedKeys { get { return activeItemHealAppliedKeys.Count; } }
+
+        // --- C10 host-side seams --------------------------------------------------------------
+        public void TestConfigureHost(int slot, string incarnation)
+        {
+            hosting = true;
+            clientMode = false;
+            sessionStarted = true;
+            mySlot = 0;
+            peers.Clear();
+            Peer peer = new Peer();
+            peer.assignedSlot = slot;
+            peer.incarnationId = new Guid(incarnation);
+            peers[new PeerHandle(7)] = peer;
+            activeItemAnswers.Clear();
+            activeItemAnswerOrder.Clear();
+            activeItemAnswerIncarnation.Clear();
+            activeItemWatermarks.Clear();
+            activeItemNextAllowed.Clear();
+            pendingEscapeFrom = null;
+            pendingEscapeTo = null;
+        }
+        public void TestRebindHostSlot(string incarnation)
+        {
+            Peer peer = peers[new PeerHandle(7)];
+            peer.incarnationId = new Guid(incarnation);
+        }
+        public void TestCoopPosition(int slot, float x, float y) { coopPositions[slot] = new Vector2(x, y); }
+        // The real request packet goes into the real host-side handler; the return is how many answers
+        // the authority produced (zero means it answered nothing at all).
+        public int TestHostRequest(byte[] packet)
+        {
+            return TestHostRequestFrom(7, packet);
+        }
+        // A receipt from a shared consumer arrives on that consumer's own connection, so the sender's
+        // slot comes from the transport peer, never from the claim inside the packet.
+        public int TestHostRequestFrom(int handle, byte[] packet)
+        {
+            if (packet == null) return 0;
+            int before = broadcastAnswers.Count;
+            HandleActiveItemUse(packet, new PeerHandle(handle));
+            return broadcastAnswers.Count - before;
+        }
+        public byte[] TestAnswerAt(int index)
+        {
+            return index >= 0 && index < broadcastAnswers.Count ? broadcastAnswers[index] : null;
+        }
+        public void TestFailNextExecution() { failNextExecution = true; }
+        // The answer record is scoped to the world it describes: the product drops it in
+        // ClearActiveItemState (pinned by the runner against the product source), and this seam clears
+        // exactly the answer tables so that scope rule can be exercised without dragging the whole
+        // state reset - and every field it touches - into the fixture.
+        public void TestClearAnswerRecord()
+        {
+            activeItemAnswers.Clear();
+            activeItemAnswerOrder.Clear();
+            activeItemAnswerIncarnation.Clear();
+            // ClearActiveItemState (pinned by the runner) drops the watermark with the records and moves
+            // the generation; the seam mirrors that so a post-change request is a new activation.
+            activeItemWatermarks.Clear();
+            activeItemAnswerGeneration++;
+        }
+        public long TestReplays { get { return activeItemUseReplays; } }
+        public long TestUnprovenReplay { get { return activeItemUseUnprovenReplay; } }
+        public long TestMismatchedReplay { get { return activeItemUseMismatchedReplay; } }
+        public long TestUnknown { get { return activeItemUseUnknown; } }
+        // R11 result contract.
+        public long TestDeferred { get { return activeItemUseDeferred; } }
+        public long TestDeferredAnswers { get { return activeItemUseDeferredAnswers; } }
+        public long TestIndeterminate { get { return activeItemUseIndeterminate; } }
+        public long TestIndeterminateAnswers { get { return activeItemUseIndeterminateAnswers; } }
+        public long TestConflicts { get { return activeItemUseConflicts; } }
+        public long TestConfirmed { get { return activeItemAnswerConfirmed; } }
+        public long TestResends { get { return activeItemAnswerResends; } }
+        public long TestConfirmationsSent { get { return activeItemAnswerConfirmationsSent; } }
+        // C11: the delivery/confirmation half of the result contract.
+        public long TestAnswerWouldBlock { get { return activeItemAnswerWouldBlock; } }
+        public long TestAckRejected { get { return activeItemAckRejected; } }
+        public long TestAcknowledgements { get { return activeItemAnswerAcknowledgements; } }
+        public long TestReacks { get { return activeItemAnswerReacks; } }
+        public long TestAckReclaims { get { return activeItemAckReclaims; } }
+        public void TestWouldBlockSlotOnce(int slot) { wouldBlockSlots.Add(slot); }
+        public void TestAddConsumerPeer(int handle, int slot, string incarnation)
+        {
+            Peer peer = new Peer();
+            peer.assignedSlot = slot;
+            peer.incarnationId = new Guid(incarnation);
+            peers[new PeerHandle(handle)] = peer;
+        }
+        // The initiator's receipt ring moves with the world, exactly like the authority's records.
+        public void TestClearAckRing()
+        {
+            activeItemAckPackets.Clear();
+            activeItemAckOrder.Clear();
+        }
+        // C12: the real host tick (TickActiveItemRequests) is the recovery driver, and the receipts this
+        // process sends are stamped with how much local world work had already happened at that moment.
+        public void TestHostTick() { TickActiveItemRequests(0.016f); }
+        public void TestRemoveConsumerPeer(int handle) { peers.Remove(new PeerHandle(handle)); }
+        // A seat that is still held (a live participant) but whose socket dropped: the roster keeps it.
+        public void TestSeatHoldsSlot(int slot, string incarnation)
+        {
+            Peer seat = new Peer();
+            seat.assignedSlot = slot;
+            seat.incarnationId = new Guid(incarnation);
+            participants[new Guid(incarnation)] = seat;
+        }
+        // An explicit departure: the roster entry goes away, so the seat is provably gone for good.
+        public void TestReleaseSeat(int slot)
+        {
+            List<Guid> dropped = new List<Guid>();
+            foreach (KeyValuePair<Guid, Peer> pair in participants)
+            {
+                if (pair.Value != null && pair.Value.assignedSlot == slot) dropped.Add(pair.Key);
+            }
+            foreach (Guid identity in dropped) participants.Remove(identity);
+            List<PeerHandle> gone = new List<PeerHandle>();
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                if (pair.Value != null && pair.Value.assignedSlot == slot) gone.Add(pair.Key);
+            }
+            foreach (PeerHandle handle in gone) peers.Remove(handle);
+        }
+        public int TestParticipantCount { get { return participants.Count; } }
+        public long TestPresentationPlayed { get { return activeItemPresentationPlayed; } }
+        public long TestPresentationFailed { get { return activeItemPresentationFailed; } }
+        public long TestStrikeSuppressed { get { return activeItemStrikeSuppressed; } }
+        public long TestUnresolved { get { return activeItemUseUnresolved; } }
+        public long TestStaleIdentity { get { return activeItemAnswerStaleIdentity; } }
+        public int TestInstantiations { get { return UnityEngine.Object.instantiations; } }
+        public void TestWorldNotReadyOnce() { GameManager.worldNotReadyOnce = true; }
+        
+        public void TestFailNextInstantiate() { UnityEngine.Object.failNextInstantiate = true; }
+        // A build in which this item's presentation asset cannot exist on this process: the result is
+        // then a semantic terminal rather than something a retry could ever land.
+        public void TestClearStrikeAsset(int itemId)
+        {
+            foreach (PickupObject entry in PickupObjectDatabase.Items.Values)
+            {
+                TargetedAttackPlayerItem strike = entry as TargetedAttackPlayerItem;
+                if (strike != null && strike.PickupObjectId == itemId) strike.strikeExplosionData = null;
+            }
+        }
+        public void TestRebindConsumer(int handle, string incarnation)
+        {
+            Peer peer = peers[new PeerHandle(handle)];
+            peer.incarnationId = new Guid(incarnation);
+        }
+        public int TestAnswerCountFor(uint ordinal)
+        {
+            int count = 0;
+            foreach (byte[] answer in broadcastAnswers)
+            {
+                if (answer != null && answer.Length > 20 && BitConverter.ToUInt32(answer, 12) == ordinal)
+                    count++;
+            }
+            return count;
+        }
+        public int TestReceiptWorldHalves(int index)
+        {
+            return index >= 0 && index < receiptWorldHalves.Count ? receiptWorldHalves[index] : -1;
+        }
+        public int TestAnswerConsumers(int index)
+        {
+            ActiveItemAnswer entry;
+            return broadcastAnswers.Count > 0 && TryLastRecordedAnswer(index, out entry)
+                ? entry.consumers.Count : -1;
+        }
+        private bool TryLastRecordedAnswer(int index, out ActiveItemAnswer entry)
+        {
+            entry = null;
+            foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
+            {
+                foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
+                {
+                    if (index-- == 0) { entry = pair.Value; return true; }
+                }
+            }
+            return false;
+        }
+        public long TestAnswerEvicted { get { return activeItemAnswerEvicted; } }
+        public long TestSlotRebinds { get { return activeItemAnswerSlotRebinds; } }
+        public long TestExecutedCount { get { return activeItemUseExecuted; } }
+        public long TestAcceptedCount { get { return activeItemUseAccepted; } }
+        public long TestInvalid { get { return activeItemUseInvalid; } }
+        public string TestLastReject { get { return activeItemUseLastReject; } }
+        public long TestEscAcceptedCount { get { return activeItemEscapeAccepted; } }
+        public int TestAnswerCacheSize
+        {
+            get
+            {
+                int count = 0;
+                foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values) count += table.Count;
+                return count;
+            }
+        }
+        public float TestEscapeAuthorityX { get { return activeItemEscapeAuthorityRoom.x; } }
+        public float TestEscapeAuthorityY { get { return activeItemEscapeAuthorityRoom.y; } }
+        public float TestEscapeDestinationX { get { return activeItemEscapeAppliedRoom.x; } }
+        public float TestEscapeDestinationY { get { return activeItemEscapeAppliedRoom.y; } }
     }
 }
 
@@ -272,6 +812,8 @@ public static class ActiveItemAuthorityTest
     private static int checks;
     private static int failures;
     private static readonly List<string> failedNames = new List<string>();
+
+    private static void Diag(string text) { Console.WriteLine("DIAG " + text); }
 
     private static void Check(string name, bool ok)
     {
@@ -296,6 +838,15 @@ public static class ActiveItemAuthorityTest
         TargetedAttackPlayerItem strike = new TargetedAttackPlayerItem();
         strike.PickupObjectId = 449;
         PickupObjectDatabase.Items[449] = strike;
+        // Profile 9 in both shapes: one whose own prefab can be placed, and one whose prefab field is
+        // empty in this build (the authority's own branch refuses it after the preflight accepted).
+        FoldingTableItem table = new FoldingTableItem();
+        table.PickupObjectId = 451;
+        PickupObjectDatabase.Items[451] = table;
+        FoldingTableItem emptyTable = new FoldingTableItem();
+        emptyTable.PickupObjectId = 452;
+        emptyTable.TableToSpawn = null;
+        PickupObjectDatabase.Items[452] = emptyTable;
         GameManager.Instance = new GameManager();
         GameManager.Instance.PrimaryPlayer = new PlayerController();
         GameManager.Instance.PrimaryPlayer.healthHaver.Health = 0f;
@@ -413,11 +964,15 @@ public static class ActiveItemAuthorityTest
     private static void EscapeProfilesKeepTheirOwnAnswerSemantics()
     {
         EtgMultiplayer.EtgMultiplayerPlugin plugin = NewClient(2);
+        // The escape's local half is a real teleport now: it needs a dungeon the destination room
+        // belongs to, so the world is set up before the answer is delivered.
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
         plugin.TestQueuePending(449, 4, 7, 5f, 6f);
         plugin.TestDeliverExecutedAnswer(3, 449, 4, 7, 100f, 200f);
         Check("other-slot-escape-answer-keeps-pending", plugin.TestPendingCount == 1);
         Check("other-slot-escape-answer-still-moves-nobody-locally",
-            plugin.TestEscapeWorldHalves == 0 && plugin.TestEscapeForeignCalls == 1);
+            plugin.TestEscapeWorldHalves == 0 && plugin.TestTeleports == 0);
         plugin.TestDeliverExecutedAnswer(2, 449, 4, 7, 100f, 200f);
         Check("own-slot-escape-answer-clears-pending", plugin.TestPendingCount == 0);
         Check("own-slot-escape-answer-runs-the-world-half-once", plugin.TestEscapeWorldHalves == 1);
@@ -493,13 +1048,1025 @@ public static class ActiveItemAuthorityTest
             plugin.TestHealApplied == 23 && plugin.TestHealAppliedKeys == 23);
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // C10: the authority's answer is the recorded outcome of the activation, not the request's point,
+    // and the watermark is never evidence that an ordinal ran.
+    // ---------------------------------------------------------------------------------------------
+    private static void SetupEscapeFloor(int destinationX, int destinationY)
+    {
+        GameManager.Instance = new GameManager();
+        GameManager.Instance.PrimaryPlayer = new PlayerController();
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        data.rooms.Clear();
+        RoomHandler start = new RoomHandler();
+        start.area.basePosition = new IntVector2(10, 10);
+        // Only the far room is eligible, so the authority's own pick is deterministic and provably not
+        // the room the initiator is standing in (and not the point the request carried).
+        start.IsStandardRoom = false;
+        start.EverHadEnemies = false;
+        RoomHandler far = new RoomHandler();
+        far.area.basePosition = new IntVector2(destinationX, destinationY);
+        data.rooms.Add(start);
+        data.rooms.Add(far);
+    }
+
+    private static void AddTeleporter()
+    {
+        TeleporterPrototypeItem tele = new TeleporterPrototypeItem();
+        tele.PickupObjectId = 450;
+        PickupObjectDatabase.Items[450] = tele;
+    }
+
+    private static bool AnswerExistsFor(EtgMultiplayer.EtgMultiplayerPlugin host, uint ordinal)
+    {
+        for (int i = 0; ; i++)
+        {
+            byte[] answer = host.TestAnswerAt(i);
+            if (answer == null) return false;
+            if (BitConverter.ToUInt32(answer, 12) == ordinal && answer[5] == 1) return true;
+        }
+    }
+
+    private static byte[] WithOrdinal(byte[] template, uint ordinal)
+    {
+        byte[] copy = (byte[])template.Clone();
+        BitConverter.GetBytes(ordinal).CopyTo(copy, 12);
+        return copy;
+    }
+
+    private static void AuthorityAnswersCarryTheAppliedResultAndReplayVerbatim()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "11111111-1111-1111-1111-111111111111");
+        host.TestCoopPosition(2, 10f, 10f);
+        uint ordinal = client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        Check("c10-client-sends-the-real-request-packet", ordinal == 1 && client.TestSentRequests == 1);
+        byte[] request = client.TestLastRequestBytes;
+        Check("c10-host-accepts-the-wire-request-with-one-answer", host.TestHostRequest(request) == 1);
+        byte[] first = host.TestAnswerAt(0);
+        Check("c10-answer-is-the-executed-result-for-this-slot",
+            first != null && first[4] == 0x5E && first[5] == 1 && first[25] == 2
+            && BitConverter.ToUInt32(first, 12) == ordinal && first[24] == 7);
+        Check("c10-answer-carries-the-authoritys-own-destination",
+            first != null && Math.Abs(BitConverter.ToSingle(first, 16) - 100f) < 0.001f
+            && Math.Abs(BitConverter.ToSingle(first, 20) - 200f) < 0.001f);
+        Check("c10-answer-is-not-the-requests-point",
+            first != null && Math.Abs(BitConverter.ToSingle(first, 16) - 12f) > 0.5f);
+        client.TestTickRequests(0.2f, 10.2f);
+        byte[] retransmit = client.TestSentRequestPacket(1);
+        Check("c10-retransmission-repeats-the-request-bytes", SameBytes(request, retransmit));
+        Check("c10-host-replays-the-recorded-answer",
+            host.TestHostRequest(retransmit) == 1 && host.TestReplays == 1);
+        Check("c10-replayed-answer-is-byte-identical", SameBytes(first, host.TestAnswerAt(1)));
+        Check("c10-retransmission-does-not-run-the-effect-again",
+            host.TestExecutedCount == 1 && host.TestEscAcceptedCount == 1);
+        byte[] replay = host.TestAnswerAt(1);
+        if (replay != null) client.TestReceive(replay);
+        Check("c10-client-applies-the-answer-once", client.TestPendingCount == 0
+            && client.TestEscapeWorldHalves == 1);
+        Check("c10-client-destination-is-the-applied-point-not-the-request",
+            Math.Abs(client.TestEscapeDestinationX - 100f) < 0.001f
+            && Math.Abs(client.TestEscapeDestinationY - 200f) < 0.001f);
+        Time.unscaledTime = 0.5f;
+        GameManager.Instance.Dungeon.data.rooms[1].area.basePosition = new IntVector2(300, 400);
+        uint second = client.TestQueuePendingViaRealSend(450, 2, 7, 12f, 10f);
+        byte[] request2 = client.TestLastRequestBytes;
+        Check("c10-second-activation-is-answered", second == 2 && host.TestHostRequest(request2) == 1);
+        byte[] answer2 = host.TestAnswerAt(2);
+        Check("c10-second-answer-carries-its-own-destination",
+            answer2 != null && Math.Abs(BitConverter.ToSingle(answer2, 16) - 300f) < 0.001f
+            && Math.Abs(BitConverter.ToSingle(answer2, 20) - 400f) < 0.001f);
+        if (answer2 != null) client.TestReceive(answer2);
+        Check("c10-two-consecutive-activations-both-complete",
+            client.TestPendingCount == 0 && client.TestEscapeWorldHalves == 2
+            && Math.Abs(client.TestEscapeDestinationX - 300f) < 0.001f && host.TestExecutedCount == 2);
+    }
+
+    private static void UnrecordedAndFailedOutcomesAreNeverAnnouncedAsExecuted()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "22222222-2222-2222-2222-222222222222");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        byte[] first = client.TestLastRequestBytes;
+        host.TestHostRequest(first);
+        byte[] recorded = host.TestAnswerAt(0);
+        Time.unscaledTime = 0.5f;
+        client.TestQueuePendingViaRealSend(450, 3, 7, 12f, 10f);
+        byte[] third = client.TestLastRequestBytes;
+        host.TestHostRequest(third);
+        int answersBefore = host.TestBroadcastAnswers;
+        // Ordinal 2 never reached the authority: it is at or below the watermark but has no recorded
+        // outcome, so it is neither run now nor answered as executed.
+        Check("c10-unrecorded-old-ordinal-produces-no-answer",
+            host.TestHostRequest(WithOrdinal(first, 2u)) == 0 && host.TestBroadcastAnswers == answersBefore);
+        Check("c10-unrecorded-old-ordinal-is-counted-as-unproven", host.TestUnprovenReplay == 1);
+        Check("c10-unrecorded-old-ordinal-is-not-executed", host.TestExecutedCount == 2);
+        Check("c10-no-executed-answer-ever-names-the-unrecorded-ordinal", !AnswerExistsFor(host, 2u));
+        // The same ordinal rewritten with another item is a contradiction, not a retransmission: the
+        // authority never hands it the result of an activation it never asked for, and the recorded bytes
+        // stay exactly what they were.
+        byte[] rewritten = (byte[])first.Clone();
+        BitConverter.GetBytes(451).CopyTo(rewritten, 8);
+        Check("c10-rewritten-ordinal-is-answered-with-nothing-it-could-claim",
+            host.TestHostRequest(rewritten) == 1 && host.TestAnswerAt(host.TestBroadcastAnswers - 1)[5] == 0
+            && host.TestAnswerAt(host.TestBroadcastAnswers - 1)[6] == 6);
+        Check("c10-rewritten-ordinal-is-counted-as-a-conflict", host.TestConflicts == 1);
+        host.TestHostRequest(first);
+        Check("c10-the-recorded-bytes-still-replay-unchanged",
+            SameBytes(recorded, host.TestAnswerAt(host.TestBroadcastAnswers - 1)));
+        // The effect itself throws after doing part of its work: nothing may be announced as executed,
+        // and the part that really happened stays a recorded fact.
+        Time.unscaledTime = 1.0f;
+        client.TestQueuePendingViaRealSend(450, 4, 7, 12f, 10f);
+        byte[] fourth = client.TestLastRequestBytes;
+        host.TestFailNextExecution();
+        answersBefore = host.TestBroadcastAnswers;
+        Check("c10-failed-execution-is-answered-as-terminal-indeterminate",
+            host.TestHostRequest(fourth) == 1 && host.TestBroadcastAnswers == answersBefore + 1
+            && host.TestAnswerAt(answersBefore)[5] == 0 && host.TestAnswerAt(answersBefore)[6] == 7);
+        Check("c10-failed-execution-is-recorded-as-unknown", host.TestUnknown == 1);
+        Check("c10-failed-execution-keeps-the-partial-work-fact",
+            host.TestEscAcceptedCount == 3 && Math.Abs(host.TestEscapeAuthorityX - 100f) < 0.001f);
+        client.TestTickRequests(0.2f, 11.2f);
+        // The client still has earlier pendings (1 and 3) it never saw answered, so the tick retransmits
+        // several requests: take the one that really carries the unknown ordinal.
+        byte[] fourthAgain = null;
+        for (int i = 0; i < client.TestSentRequests; i++)
+        {
+            byte[] candidate = client.TestSentRequestPacket(i);
+            if (candidate != null && BitConverter.ToUInt32(candidate, 12) == 4u) fourthAgain = candidate;
+        }
+        Check("c10-unknown-ordinal-is-retransmitted", fourthAgain != null);
+        Check("c10-unknown-ordinal-retransmit-is-answered-indeterminate",
+            host.TestHostRequest(fourthAgain) == 1
+            && host.TestAnswerAt(host.TestBroadcastAnswers - 1)[6] == 7);
+        Check("c10-unknown-ordinal-is-not-executed-again",
+            host.TestEscAcceptedCount == 3 && host.TestExecutedCount == 2);
+    }
+
+    private static void TheAnswerRecordIsBoundedAndBoundToTheConnection()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "33333333-3333-3333-3333-333333333333");
+        host.TestCoopPosition(2, 10f, 10f);
+        for (int i = 0; i < 40; i++)
+        {
+            Time.unscaledTime = i * 0.5f;
+            client.TestQueuePendingViaRealSend(450, (uint)(1 + i), 7, 12f, 10f);
+            host.TestHostRequest(client.TestLastRequestBytes);
+        }
+        // Nobody confirmed a single result, so only the thirty-two that fit were executed: the overflow is
+        // deferred (no effect ran, no record was dropped), never silently forgotten.
+        Check("c10-thirty-two-activations-are-executed-without-any-confirmation",
+            host.TestExecutedCount == 32 && host.TestEscAcceptedCount == 32);
+        Check("c10-answer-record-is-bounded", host.TestAnswerCacheSize == 32);
+        Check("c10-no-unconfirmed-result-was-ever-dropped", host.TestAnswerEvicted == 0);
+        Check("c10-the-overflow-is-deferred-not-lost", host.TestDeferred == 8);
+        Check("c10-pressure-re-sends-unconfirmed-results", host.TestResends >= 1);
+        bool deferredAnnouncedAsExecuted = false;
+        for (int i = 0; i < host.TestBroadcastAnswers; i++)
+        {
+            byte[] answer = host.TestAnswerAt(i);
+            if (answer[5] == 1 && BitConverter.ToUInt32(answer, 12) > 32u) deferredAnnouncedAsExecuted = true;
+        }
+        Check("c10-no-deferred-ordinal-is-ever-announced-as-executed", !deferredAnnouncedAsExecuted);
+        // The initiator confirms one result; that frees exactly that slot and admits the next activation.
+        byte[] ownAnswer = null;
+        for (int i = 0; i < host.TestBroadcastAnswers; i++)
+        {
+            byte[] answer = host.TestAnswerAt(i);
+            if (answer[5] == 1 && BitConverter.ToUInt32(answer, 12) == 1u) ownAnswer = answer;
+        }
+        if (ownAnswer != null) client.TestReceive(ownAnswer);
+        byte[] receipt = client.TestSentReceiptPacket(0);
+        Check("c10-the-initiator-confirms-the-result-it-received",
+            receipt != null && (receipt[26] & 0x80) != 0 && BitConverter.ToUInt32(receipt, 12) == 1u);
+        int beforeReceipt = host.TestBroadcastAnswers;
+        Check("c10-a-receipt-confirms-instead-of-executing",
+            receipt != null && host.TestHostRequest(receipt) == 0
+            && host.TestBroadcastAnswers == beforeReceipt && host.TestConfirmed == 1);
+        Time.unscaledTime = 100f;
+        client.TestQueuePendingViaRealSend(450, 41, 7, 12f, 10f);
+        Check("c10-a-confirmed-result-frees-space-for-the-next-activation",
+            host.TestHostRequest(client.TestLastRequestBytes) == 1 && host.TestExecutedCount == 33
+            && host.TestAnswerEvicted == 1);
+        host.TestRebindHostSlot("44444444-4444-4444-4444-444444444444");
+        Time.unscaledTime = 101f;
+        client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        Check("c10-rebound-connection-treats-its-ordinal-as-new",
+            host.TestHostRequest(client.TestLastRequestBytes) == 1 && host.TestSlotRebinds == 1
+            && host.TestExecutedCount == 34);
+        host.TestClearAnswerRecord();
+        Check("c10-session-change-clears-the-record", host.TestAnswerCacheSize == 0);
+        client.TestQueuePendingViaRealSend(450, 42, 7, 12f, 10f);
+        Check("c10-after-a-session-change-the-same-shape-request-is-new",
+            host.TestHostRequest(client.TestLastRequestBytes) == 1 && host.TestReplays == 0);
+    }
+
+    // The result contract (R11): a result slot is reserved before anything is resolved or executed; a full
+    // record defers the activation instead of executing an effect whose result it could not stand behind;
+    // unconfirmed results are never dropped (the authority slow-resends them so their initiator can
+    // confirm and free the space); an effect that threw is answered as a terminal indeterminate instead of
+    // silence; a contradicting duplicate is never answered with the recorded result; and a slot that
+    // changes connection does not inherit the previous connection's watermark.
+    private static void ResultsAreAdmittedConfirmedAndNeverLost()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "22222222-2222-2222-2222-222222222222");
+        host.TestCoopPosition(2, 10f, 10f);
+        // The client's own setup resets this process's item database and world, so the item and the floor
+        // come after it - the same order the earlier suites use.
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+
+        // Thirty-two accepted activations whose results nobody confirms: the answers are only sent out, no
+        // receipt comes back for them.
+        for (uint ordinal = 1; ordinal <= 32u; ordinal++)
+        {
+            Time.unscaledTime = ordinal * 0.5f;
+            client.TestQueuePendingViaRealSend(450, ordinal, 7, 12f, 10f);
+            int accepted = host.TestHostRequest(client.TestLastRequestBytes);
+            if (ordinal == 1) Check("r11-activations-are-accepted-with-one-answer-each", accepted == 1);
+        }
+        Check("r11-thirty-two-results-are-recorded", host.TestAnswerCacheSize == 32);
+        Check("r11-no-unconfirmed-result-was-ever-dropped",
+            host.TestAnswerEvicted == 0 && host.TestConfirmed == 0);
+
+        // The thirty-third activation finds the record full of results nobody confirmed.
+        client.TestQueuePendingViaRealSend(450, 33u, 7, 12f, 10f);
+        byte[] request33 = client.TestLastRequestBytes;
+        int broadcastsBefore = host.TestBroadcastAnswers;
+        host.TestHostRequest(request33);
+        byte[] deferredAnswer = null;
+        byte[] reSentAnswer = null;
+        for (int i = broadcastsBefore; i < host.TestBroadcastAnswers; i++)
+        {
+            byte[] answer = host.TestAnswerAt(i);
+            if (answer[5] == 0 && answer[6] == 6) deferredAnswer = answer;
+            if (answer[5] == 1) reSentAnswer = answer;
+        }
+        Check("r11-a-full-record-defers-instead-of-executing",
+            host.TestDeferred == 1 && host.TestExecutedCount == 32 && host.TestEscAcceptedCount == 32);
+        Check("r11-the-deferred-answer-claims-nothing",
+            deferredAnswer != null && BitConverter.ToUInt32(deferredAnswer, 12) == 33u);
+        Check("r11-pressure-re-sends-unconfirmed-results",
+            reSentAnswer != null && host.TestResends == 32);
+        int resendsAfterFirstPressure = (int)host.TestResends;
+        host.TestHostRequest(request33);
+        Check("r11-the-re-send-cadence-is-a-state-machine-not-a-fast-retry",
+            host.TestResends == resendsAfterFirstPressure);
+        Check("r11-nothing-was-reclaimed-to-make-room", host.TestAnswerEvicted == 0);
+
+        // The initiator receives one of those re-sent results (its own first activation) and confirms it.
+        byte[] ownAnswer = null;
+        for (int i = broadcastsBefore; i < host.TestBroadcastAnswers; i++)
+        {
+            byte[] answer = host.TestAnswerAt(i);
+            if (answer[5] == 1 && answer[25] == 2 && BitConverter.ToUInt32(answer, 12) == 1u) ownAnswer = answer;
+        }
+        Check("r11-the-re-sent-result-reaches-its-initiator", ownAnswer != null);
+        long pendingsBefore = client.TestPendingCount;
+        Diag("r11-receipt pendingsBefore=" + pendingsBefore + " receipts=" + client.TestSentReceipts
+            + " confirmationsSent=" + client.TestConfirmationsSent
+            + " ownAnswer=" + (ownAnswer == null ? "null" : (ownAnswer[5] + "/" + ownAnswer[25] + "/"
+                + BitConverter.ToUInt32(ownAnswer, 12))));
+        if (ownAnswer != null) client.TestReceive(ownAnswer);
+        Diag("r11-receipt after pendings=" + client.TestPendingCount + " receipts=" + client.TestSentReceipts
+            + " confirmationsSent=" + client.TestConfirmationsSent
+            + " worldHalves=" + client.TestEscapeWorldHalves + " reacks=" + client.TestReacks);
+        Check("r11-receiving-a-result-sends-a-receipt",
+            client.TestPendingCount == pendingsBefore - 1 && client.TestConfirmationsSent == 1);
+        byte[] receipt = client.TestSentReceiptPacket(0);
+        byte[] firstRequest = client.TestSentRequestPacket(0);
+        Check("r11-the-receipt-reuses-the-request-with-the-receipt-flag",
+            receipt != null && firstRequest != null && (receipt[26] & 0x80) != 0
+            && BitConverter.ToUInt32(receipt, 12) == 1u && receipt[8] == firstRequest[8]
+            && receipt[24] == firstRequest[24]);
+        int broadcastsBeforeReceipt = host.TestBroadcastAnswers;
+        Check("r11-a-receipt-confirms-instead-of-executing",
+            receipt != null && host.TestHostRequest(receipt) == 0
+            && host.TestBroadcastAnswers == broadcastsBeforeReceipt
+            && host.TestExecutedCount == 32 && host.TestConfirmed == 1);
+        Check("r11-the-confirmed-result-stays-until-space-is-needed", host.TestAnswerCacheSize == 32);
+        Time.unscaledTime = 40f;
+        Check("r11-the-deferred-activation-is-admitted-once-space-exists",
+            host.TestHostRequest(request33) == 1 && host.TestExecutedCount == 33
+            && host.TestEscAcceptedCount == 33 && host.TestAnswerEvicted == 1);
+
+        // The terminal and conflict/rebind half runs on a fresh authority: the record above is deliberately
+        // full of unconfirmed results, which is the state that was under test.
+        EtgMultiplayer.EtgMultiplayerPlugin host2 = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host2.TestConfigureHost(2, "55555555-5555-5555-5555-555555555555");
+        host2.TestCoopPosition(2, 10f, 10f);
+        EtgMultiplayer.EtgMultiplayerPlugin client2 = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin other2 = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 50f;
+        client2.TestQueuePendingViaRealSend(450, 1u, 7, 12f, 10f);
+        byte[] first2 = client2.TestLastRequestBytes;
+        Check("r11-the-fresh-authority-accepts-its-first-activation",
+            host2.TestHostRequest(first2) == 1 && host2.TestExecutedCount == 1);
+
+        // The same ordinal with a different activation is a contradiction: it is never answered with the
+        // recorded result, and the initiator's legal request still converges on that record.
+        byte[] conflict = (byte[])first2.Clone();
+        BitConverter.GetBytes(99f).CopyTo(conflict, 16);
+        long conflictsBefore = host2.TestConflicts;
+        int beforeConflict = host2.TestBroadcastAnswers;
+        host2.TestHostRequest(conflict);
+        Check("r11-a-contradicting-duplicate-is-never-answered-with-the-recorded-result",
+            host2.TestConflicts == conflictsBefore + 1 && host2.TestAnswerAt(beforeConflict)[5] == 0
+            && host2.TestAnswerAt(beforeConflict)[6] == 6);
+        long replaysBeforeOriginal = host2.TestReplays;
+        host2.TestHostRequest(first2);
+        Check("r11-the-original-request-still-converges-on-its-recorded-result",
+            host2.TestReplays == replaysBeforeOriginal + 1 && host2.TestExecutedCount == 1);
+
+        // An effect that threw after part of its work is a terminal statement, not silence.
+        Time.unscaledTime = 51f;
+        client2.TestQueuePendingViaRealSend(450, 2u, 7, 12f, 10f);
+        byte[] request2 = client2.TestLastRequestBytes;
+        host2.TestFailNextExecution();
+        int beforeIndeterminate = host2.TestBroadcastAnswers;
+        host2.TestHostRequest(request2);
+        byte[] indeterminate = host2.TestAnswerAt(beforeIndeterminate);
+        Check("r11-an-effect-that-threw-is-answered-as-a-terminal-indeterminate",
+            indeterminate != null && indeterminate[5] == 0 && indeterminate[6] == 7
+            && host2.TestIndeterminate == 1 && host2.TestExecutedCount == 1);
+        long replaysBefore = host2.TestReplays;
+        host2.TestHostRequest(request2);
+        Check("r11-an-indeterminate-result-is-never-replayed-as-executed",
+            host2.TestReplays == replaysBefore && host2.TestExecutedCount == 1
+            && host2.TestAnswerAt(host2.TestBroadcastAnswers - 1)[6] == 7);
+        long pendingsBeforeAnswer = client2.TestPendingCount;
+        if (indeterminate != null) client2.TestReceive(indeterminate);
+        Check("r11-the-client-ends-an-indeterminate-request-without-applying",
+            client2.TestPendingCount == pendingsBeforeAnswer - 1
+            && client2.TestIndeterminateAnswers == 1);
+
+        // The slot changes hands: the new connection's ordinal one is a new activation, not the previous
+        // owner's retransmission - the previous owner's watermark must not survive the rebind.
+        host2.TestRebindHostSlot("44444444-4444-4444-4444-444444444444");
+        Time.unscaledTime = 52f;
+        other2.TestQueuePendingViaRealSend(450, 1u, 7, 12f, 10f);
+        int rebindBefore = host2.TestBroadcastAnswers;
+        host2.TestHostRequest(other2.TestLastRequestBytes);
+        byte[] reboundAnswer = host2.TestAnswerAt(rebindBefore);
+        Check("r11-a-rebound-slot-executes-its-new-ordinal-one",
+            host2.TestExecutedCount == 2 && reboundAnswer != null && reboundAnswer[5] == 1
+            && host2.TestSlotRebinds == 1);
+    }
+
+    // ---- C11: confirmation, shared consumers and terminal unknowns ---------------------------
+    // P1.1: the first receipt is lost.  The authority keeps the record (its initiator never confirmed),
+    // the pressure path re-sends it, and the initiator confirms again from its own recorded bytes -
+    // without applying the shared result a second time - which frees the record.
+    private static void ALostReceiptIsConfirmedAgainWithoutApplyingTwice()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "aaaa1111-1111-1111-1111-111111111111");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] first = host.TestAnswerAt(0);
+        if (first != null) client.TestReceive(first);
+        Check("c11-the-initiator-applies-and-confirms-but-the-host-heard-nothing",
+            client.TestEscapeWorldHalves == 1 && client.TestSentReceipts == 1
+            && host.TestConfirmed == 0 && host.TestAcknowledgements == 0);
+        // The receipt is lost (it is never fed to the host).  Thirty-one more unconfirmed activations
+        // fill the record exactly; the next one is deferred and the authority re-sends what nobody
+        // confirmed.
+        int answersBefore = host.TestBroadcastAnswers;
+        for (int i = 0; i < 31; i++)
+        {
+            Time.unscaledTime = 0.5f + i * 0.5f;
+            client.TestQueuePendingViaRealSend(450, (uint)(i + 2), 7, 12f, 10f);
+            host.TestHostRequest(client.TestLastRequestBytes);
+            byte[] answer = host.TestAnswerAt(answersBefore + i);
+            if (answer != null) client.TestReceive(answer);
+        }
+        int halvesBefore = client.TestEscapeWorldHalves;
+        long deferredBefore = host.TestDeferred;
+        long resendsBefore = host.TestResends;
+        long reacksBefore = client.TestReacks;
+        long executedBefore = host.TestExecutedCount;
+        Time.unscaledTime = 20f;
+        client.TestQueuePendingViaRealSend(450, 40u, 7, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        Check("c11-a-full-record-defers-instead-of-dropping-an-unconfirmed-result",
+            host.TestDeferred == deferredBefore + 1);
+        Check("c11-the-deferral-re-sends-the-unconfirmed-results", host.TestResends > resendsBefore);
+        byte[] replay = null;
+        for (int i = answersBefore + 31; i < host.TestBroadcastAnswers; i++)
+        {
+            byte[] candidate = host.TestAnswerAt(i);
+            if (candidate != null && candidate[5] == 1 && BitConverter.ToUInt32(candidate, 12) == 1u)
+            {
+                replay = candidate;
+                break;
+            }
+        }
+        Check("c11-the-lost-result-is-re-sent-under-pressure", replay != null);
+        if (replay != null) client.TestReceive(replay);
+        Check("c11-the-replay-is-confirmed-again", client.TestReacks == reacksBefore + 1);
+        Check("c11-the-replay-applies-nothing-a-second-time",
+            client.TestEscapeWorldHalves == halvesBefore);
+        byte[] repeatedReceipt = client.TestSentReceiptPacket(0);
+        Check("c11-the-repeated-receipt-names-its-owner-and-is-kind-one",
+            repeatedReceipt != null && repeatedReceipt[25] == 2 && repeatedReceipt[6] == 1);
+        long acksBefore = host.TestAcknowledgements;
+        Check("c11-the-repeated-receipt-is-not-an-answer",
+            repeatedReceipt != null && host.TestHostRequest(repeatedReceipt) == 0);
+        Check("c11-the-repeated-receipt-releases-the-record",
+            host.TestConfirmed == 1 && host.TestAcknowledgements == acksBefore + 1);
+        Time.unscaledTime = 21f;
+        client.TestQueuePendingViaRealSend(450, 41u, 7, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        Check("c11-the-freed-record-admits-the-next-activation",
+            host.TestExecutedCount == executedBefore + 1 && host.TestDeferred == deferredBefore + 1);
+    }
+
+    // P1.2: the initiator confirmed, but another authenticated process still has to apply the shared
+    // half of the result and its first delivery was refused.  The record must not be released yet, the
+    // slow re-send must reach the consumer, and the shared effect must happen exactly once.
+    private static void ASharedConsumerRefusalIsRecoveredExactlyOnce()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin other = new EtgMultiplayer.EtgMultiplayerPlugin();
+        other.TestConfigureClient(3);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "bbbb2222-2222-2222-2222-222222222222");
+        host.TestAddConsumerPeer(8, 3, "cccc3333-3333-3333-3333-333333333333");
+        host.TestCoopPosition(2, 10f, 10f);
+        host.TestWouldBlockSlotOnce(3);
+        client.TestQueuePendingViaRealSend(447, 1, 6, 5f, 5f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] answer = host.TestAnswerAt(0);
+        Check("c11-the-refused-shared-delivery-is-counted", host.TestAnswerWouldBlock == 1);
+        if (answer != null)
+        {
+            client.TestReceive(answer);
+            other.TestReceive(answer);
+        }
+        Check("c11-the-consumer-that-received-the-result-applies-it-once-and-confirms",
+            other.TestHealApplied == 1 && other.TestSentReceipts == 1 && client.TestHealApplied == 1);
+        byte[] ownerReceipt = client.TestSentReceiptPacket(0);
+        Check("c11-the-owners-receipt-does-not-release-while-a-consumer-is-missing",
+            ownerReceipt != null && host.TestHostRequest(ownerReceipt) == 0
+            && host.TestConfirmed == 0 && host.TestAcknowledgements == 1);
+        // Fill the record so the pressure path re-sends the unconfirmed result to the missing consumer.
+        int answersBefore = host.TestBroadcastAnswers;
+        for (int i = 0; i < 32; i++)
+        {
+            Time.unscaledTime = 0.5f + i * 0.5f;
+            client.TestQueuePendingViaRealSend(447, (uint)(i + 2), 6, 5f, 5f);
+            host.TestHostRequest(client.TestLastRequestBytes);
+            byte[] extra = host.TestAnswerAt(answersBefore + i);
+            if (extra != null) client.TestReceive(extra);
+        }
+        byte[] replay = null;
+        for (int i = answersBefore + 32; i < host.TestBroadcastAnswers; i++)
+        {
+            byte[] candidate = host.TestAnswerAt(i);
+            if (candidate != null && candidate[5] == 1 && BitConverter.ToUInt32(candidate, 12) == 1u)
+            {
+                replay = candidate;
+                break;
+            }
+        }
+        Check("c11-the-refused-consumer-is-re-sent-under-pressure", replay != null && host.TestResends >= 1);
+        if (replay != null) other.TestReceive(replay);
+        Check("c11-the-consumer-confirms-again-without-healing-twice",
+            other.TestReacks == 1 && other.TestHealApplied == 1 && other.TestSentReceipts == 2);
+        byte[] consumerReceipt = other.TestSentReceiptPacket(1);
+        Check("c11-the-consumer-receipt-settles-the-record",
+            consumerReceipt != null && host.TestHostRequestFrom(8, consumerReceipt) == 0
+            && host.TestConfirmed == 1);
+    }
+
+    // P1.3/P1.4: an effect that threw is a terminal unknown - observable, confirmable and releasable,
+    // never announced as executed - and a receipt that does not describe the record cannot release it.
+    private static void ATerminalUnknownIsConfirmedAndMismatchedReceiptsAreRejected()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "dddd4444-4444-4444-4444-444444444444");
+        host.TestCoopPosition(2, 10f, 10f);
+        host.TestFailNextExecution();
+        client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] unknown = host.TestAnswerAt(0);
+        Check("c11-a-failed-effect-is-an-observable-terminal-unknown",
+            host.TestUnknown == 1 && unknown != null && unknown[4] == 0x5E && unknown[5] == 0
+            && unknown[6] == 7 && unknown[25] == 2);
+        // A claim about a different activation never releases this one.
+        byte[] forged = (byte[])unknown.Clone();
+        forged[4] = 0x5B;
+        forged[6] = 1;
+        forged[26] = 0x80;
+        BitConverter.GetBytes(451).CopyTo(forged, 8);
+        host.TestHostRequest(forged);
+        Check("c11-a-receipt-that-describes-another-activation-is-rejected",
+            host.TestAckRejected == 1 && host.TestConfirmed == 0);
+        // The initiator's own terminal receipt says "I received the unknown" and releases the record.
+        if (unknown != null) client.TestReceive(unknown);
+        byte[] receipt = client.TestSentReceiptPacket(0);
+        Check("c11-the-terminal-unknown-is-confirmed-with-kind-two",
+            receipt != null && receipt[6] == 2 && receipt[25] == 2
+            && host.TestHostRequest(receipt) == 0 && host.TestConfirmed == 1
+            && client.TestEscapeWorldHalves == 0);
+    }
+
+    // ---- C12: recovery driven by the host tick, confirmation only after applying ----------------
+    // A: the owner's receipt arrives, a shared consumer's delivery was refused, and no new activation
+    // ever comes.  The host's own per-frame tick must re-send on its one-second cadence and the result
+    // must settle only when the consumer confirms - exactly once.
+    private static void TheHostTickRecoversARefusedConsumer()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin other = new EtgMultiplayer.EtgMultiplayerPlugin();
+        other.TestConfigureClient(3);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "eeee5555-5555-5555-5555-555555555555");
+        host.TestAddConsumerPeer(8, 3, "ffff6666-6666-6666-6666-666666666666");
+        host.TestCoopPosition(2, 10f, 10f);
+        host.TestWouldBlockSlotOnce(3);
+        client.TestQueuePendingViaRealSend(447, 1, 6, 5f, 5f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] answer = host.TestAnswerAt(0);
+        Check("c12-the-refused-consumer-delivery-is-counted", host.TestAnswerWouldBlock == 1);
+        if (answer != null)
+        {
+            client.TestReceive(answer);
+            other.TestReceive(answer);
+        }
+        Check("c12-the-receipt-is-sent-only-after-the-world-half-ran",
+            client.TestSentReceipts == 1 && client.TestReceiptWorldHalves(0) == 1
+            && client.TestHealApplied == 1 && other.TestHealApplied == 1);
+        byte[] ownerReceipt = client.TestSentReceiptPacket(0);
+        host.TestHostRequest(ownerReceipt);
+        Check("c12-the-owners-receipt-alone-does-not-settle-the-result",
+            host.TestConfirmed == 0 && host.TestAcknowledgements == 1);
+        int sendsBefore = host.TestAnswerCountFor(1u);
+        Time.unscaledTime = 0.5f;
+        host.TestHostTick();
+        Check("c12-the-tick-does-not-re-send-inside-the-cadence",
+            host.TestAnswerCountFor(1u) == sendsBefore);
+        Time.unscaledTime = 1.2f;
+        host.TestHostTick();
+        Check("c12-the-host-tick-re-sends-without-any-new-activation",
+            host.TestAnswerCountFor(1u) == sendsBefore + 1 && host.TestResends >= 1);
+        byte[] replay = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        if (replay != null) other.TestReceive(replay);
+        Check("c12-the-consumer-re-confirms-the-re-sent-result", other.TestReacks == 1);
+        Check("c12-the-shared-heal-still-happened-exactly-once", other.TestHealApplied == 1);
+        Check("c12-the-consumer-repeated-its-own-receipt-bytes", other.TestSentReceipts == 2);
+        byte[] consumerReceipt = other.TestSentReceiptPacket(1);
+        host.TestHostRequestFrom(8, consumerReceipt);
+        Check("c12-the-result-settles-only-when-its-consumer-confirms", host.TestConfirmed == 1);
+        Check("c12-the-owner-still-counts-as-a-consumer",
+            host.TestAcknowledgements == 2);
+    }
+
+    // C: a consumer that is merely missing from the peer map keeps its requirement; only a provable
+    // rebind (a different connection incarnation on that slot) retires it.
+    private static void AConsumerIsRetiredOnlyByAProvableRebind()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        Time.unscaledTime = 0f;
+        host.TestConfigureHost(2, "aaaa7777-7777-7777-7777-777777777777");
+        host.TestAddConsumerPeer(8, 3, "bbbb8888-8888-8888-8888-888888888888");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(447, 1, 6, 5f, 5f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] answer = host.TestAnswerAt(0);
+        if (answer != null) client.TestReceive(answer);
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        Check("c12-a-missing-consumer-keeps-the-result-unconfirmed",
+            host.TestConfirmed == 0);
+        // The consumer's connection is provably a different process now: the requirement retires.
+        host.TestAddConsumerPeer(8, 3, "cccc9999-9999-9999-9999-999999999999");
+        Time.unscaledTime = 2f;
+        host.TestHostTick();
+        Check("c12-a-provably-rebound-consumer-retires-and-settles-the-result",
+            host.TestConfirmed == 1);
+    }
+
+    // B/D: an answer this process cannot apply yet is never confirmed, and a deferred activation
+    // survives a capacity wait far past the ordinary abandon window instead of being dropped.
+    private static void UnappliableResultsWaitAndDeferralsDoNotExpire()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "dddd1111-1111-1111-1111-111111111111");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] answer = host.TestAnswerAt(0);
+        // A malformed answer (non-finite point) is never applied, so it is never confirmed.
+        byte[] malformed = (byte[])answer.Clone();
+        BitConverter.GetBytes(float.NaN).CopyTo(malformed, 16);
+        long receiptsBefore = client.TestSentReceipts;
+        client.TestReceive(malformed);
+        Check("c12-an-answer-that-cannot-be-applied-is-not-confirmed",
+            client.TestSentReceipts == receiptsBefore && client.TestEscapeWorldHalves == 0);
+        // A receipt with an undefined kind claims nothing and releases nothing.
+        if (answer != null) client.TestReceive(answer);
+        byte[] receipt = client.TestSentReceiptPacket(0);
+        byte[] undefinedKind = (byte[])receipt.Clone();
+        undefinedKind[6] = 3;
+        long rejectedBefore = host.TestAckRejected;
+        host.TestHostRequest(undefinedKind);
+        Check("c12-an-undefined-receipt-kind-is-rejected",
+            host.TestAckRejected == rejectedBefore + 1 && host.TestConfirmed == 0);
+        Check("c12-the-real-receipt-still-confirms", host.TestHostRequest(receipt) == 0
+            && host.TestConfirmed == 1);
+        // D: thirty-two unconfirmed results fill the record; the next activation is deferred, and it is
+        // still retrying long after the ordinary six-second window - and completes once space exists.
+        int answersBefore = host.TestBroadcastAnswers;
+        for (int i = 0; i < 32; i++)
+        {
+            Time.unscaledTime = 1f + i * 0.5f;
+            client.TestQueuePendingViaRealSend(450, (uint)(i + 2), 7, 12f, 10f);
+            int answersWas = host.TestBroadcastAnswers;
+            host.TestHostRequest(client.TestLastRequestBytes);
+            // Answers are broadcast, so the initiator really learns what the authority decided - including
+            // the deferral that tells it to keep waiting instead of giving up.
+            for (int a = answersWas; a < host.TestBroadcastAnswers; a++)
+                client.TestReceive(host.TestAnswerAt(a));
+        }
+        Time.unscaledTime = 20f;
+        long deferredBefore = host.TestDeferred;
+        long executedBefore = host.TestExecutedCount;
+        client.TestQueuePendingViaRealSend(450, 40u, 7, 12f, 10f);
+        int before40 = host.TestBroadcastAnswers;
+        host.TestHostRequest(client.TestLastRequestBytes);
+        for (int a = before40; a < host.TestBroadcastAnswers; a++)
+            client.TestReceive(host.TestAnswerAt(a));
+        Check("c12-a-full-record-defers-the-next-activation", host.TestDeferred == deferredBefore + 1);
+        int requestsBefore = client.TestSentRequests;
+        client.TestTickRequests(0.2f, 32f);
+        Check("c12-the-deferred-activation-is-still-retrying-after-six-seconds",
+            client.TestPendingCount >= 1 && client.TestSentRequests > requestsBefore);
+        // Space is made the only legitimate way - the initiator confirms a result it really holds - and
+        // the retransmitted deferral is admitted instead of expiring with the native consumption lost.
+        long confirmedBefore = host.TestConfirmed;
+        // A receipt for a result that is still held by the authority confirms it - and a confirmed record
+        // is the only thing the authority may reclaim to make room.
+        host.TestHostRequest(client.TestSentReceiptPacket((int)client.TestSentReceipts - 1));
+        int sentBefore = client.TestSentRequests;
+        client.TestTickRequests(0.2f, 33f);
+        for (int i = sentBefore; i < client.TestSentRequests; i++)
+            host.TestHostRequest(client.TestSentRequestPacket(i));
+        Check("c12-the-capacity-wait-is-recovered-not-dropped",
+            host.TestExecutedCount > executedBefore && host.TestConfirmed > confirmedBefore);
+        Diag("c12-D4 executed=" + host.TestExecutedCount + "/" + executedBefore
+            + " confirmed=" + host.TestConfirmed + "/" + confirmedBefore
+            + " deferred=" + host.TestDeferred + " evicted=" + host.TestAnswerEvicted
+            + " fed=" + (client.TestSentRequests - sentBefore) + " pending=" + client.TestPendingCount
+            + " deferredAnswers=" + client.TestDeferredAnswers
+            + " conflicts=" + host.TestConflicts + " unknown=" + host.TestUnknown
+            + " lastReject=" + host.TestLastReject + " accepted=" + host.TestAcceptedCount
+            + " sentReceipts=" + client.TestSentReceipts);
+        Diag("c12-D executed=" + host.TestExecutedCount + "/" + executedBefore
+            + " confirmed=" + host.TestConfirmed + "/" + confirmedBefore
+            + " deferred=" + host.TestDeferred + " sent=" + client.TestSentRequests + "/" + sentBefore
+            + " pending=" + client.TestPendingCount + " resends=" + host.TestResends);
+    }
+
+    // C13-A: the strike's local presentation is a shared half of the result - every process that can
+    // show it is a consumer - and a refused delivery or a lost receipt is repeated without the effect
+    // ever being presented twice.
+    private static void SharedPresentationConsumersReceiveTheResultExactlyOnce()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin other = new EtgMultiplayer.EtgMultiplayerPlugin();
+        other.TestConfigureClient(3);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "31313131-3131-3131-3131-313131313131");
+        host.TestAddConsumerPeer(8, 3, "32323232-3232-3232-3232-323232323232");
+        host.TestCoopPosition(2, 10f, 10f);
+        int vfxBefore = client.TestInstantiations;
+        host.TestWouldBlockSlotOnce(3);
+        client.TestQueuePendingViaRealSend(449, 1, 1, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        Check("c13-every-presenting-process-is-a-consumer-of-the-strike-result",
+            host.TestAnswerConsumers(0) == 2);
+        Check("c13-the-refused-presentation-delivery-is-counted", host.TestAnswerWouldBlock == 1);
+        byte[] answer = host.TestAnswerAt(0);
+        if (answer != null) client.TestReceive(answer);
+        Check("c13-the-initiator-presents-its-own-strike-once",
+            client.TestInstantiations == vfxBefore + 1 && client.TestPresentationPlayed == 1);
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        Check("c13-the-owners-receipt-alone-does-not-settle-the-strike", host.TestConfirmed == 0);
+        int sendsBefore = host.TestAnswerCountFor(1u);
+        Time.unscaledTime = 1.2f;
+        host.TestHostTick();
+        Check("c13-the-tick-re-sends-the-strike-to-the-process-that-missed-it",
+            host.TestAnswerCountFor(1u) == sendsBefore + 1);
+        byte[] replay = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        if (replay != null) other.TestReceive(replay);
+        Check("c13-the-consumer-presents-the-strike-once",
+            other.TestInstantiations == vfxBefore + 2 && other.TestPresentationPlayed == 1);
+        if (replay != null) other.TestReceive(replay);
+        Check("c13-a-repeated-delivery-never-presents-the-effect-twice",
+            other.TestInstantiations == vfxBefore + 2 && other.TestReacks >= 1);
+        host.TestHostRequestFrom(8, other.TestSentReceiptPacket((int)other.TestSentReceipts - 1));
+        Check("c13-the-strike-result-settles-when-every-presenting-process-confirmed",
+            host.TestConfirmed == 1);
+    }
+
+    // C13-B: a seat that changed hands is a different process, so neither the recorded result nor a
+    // receipt that describes it may be accepted from the new identity.
+    private static void StaleIdentityDeliveriesAndConfirmationsAreRefused()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "41414141-4141-4141-4141-414141414141");
+        host.TestAddConsumerPeer(8, 3, "42424242-4242-4242-4242-424242424242");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(447, 1, 6, 5f, 5f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] answer = host.TestAnswerAt(0);
+        if (answer != null) client.TestReceive(answer);
+        byte[] ownerReceipt = client.TestSentReceiptPacket(0);
+        // The owner's own confirmation is legitimate and is accepted first; the consumer is still bound
+        // and has not confirmed, so nothing is settled yet.
+        host.TestHostRequest(ownerReceipt);
+        Check("c13-the-owners-receipt-is-accepted-while-a-consumer-is-missing",
+            host.TestConfirmed == 0 && host.TestAcknowledgements == 1);
+        // The seat is now held by a different process: its old-effect requirement retires, and a receipt
+        // that arrives on that new connection cannot release a record that belongs to the old identity.
+        host.TestRebindConsumer(8, "43434343-4343-4343-4343-434343434343");
+        host.TestHostRequestFrom(8, ownerReceipt);
+        Check("c13-a-receipt-from-a-stale-identity-is-rejected", host.TestAckRejected >= 1);
+        int sendsBefore = host.TestAnswerCountFor(1u);
+        Time.unscaledTime = 1.2f;
+        host.TestHostTick();
+        Check("c13-a-stale-identity-is-not-delivered-the-old-result",
+            host.TestAnswerCountFor(1u) == sendsBefore && host.TestStaleIdentity >= 1);
+        Check("c13-the-provably-rebound-consumer-retires-and-settles-the-result",
+            host.TestConfirmed == 1);
+    }
+
+    // C13-C: only the real roster can retire a consumer.  A dropped socket keeps the seat (the
+    // participant is still there), while an explicit departure proves the seat is gone.
+    private static void ASeatIsRetiredOnlyByAProvableDeparture()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "61616161-6161-6161-6161-616161616161");
+        host.TestAddConsumerPeer(8, 3, "62626262-6262-6262-6262-626262626262");
+        host.TestSeatHoldsSlot(3, "62626262-6262-6262-6262-626262626262");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(447, 1, 6, 5f, 5f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] answer = host.TestAnswerAt(0);
+        if (answer != null) client.TestReceive(answer);
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        // The consumer's socket dropped, but the roster still seats it: nothing may be assumed.
+        host.TestRemoveConsumerPeer(8);
+        Time.unscaledTime = 1.2f;
+        host.TestHostTick();
+        Check("c13-a-dropped-socket-keeps-the-seat-and-the-result-unsettled",
+            host.TestParticipantCount == 1 && host.TestConfirmed == 0);
+        // The participant left for good: the seat is provably gone and only now does it retire.
+        host.TestReleaseSeat(3);
+        Time.unscaledTime = 2.4f;
+        host.TestHostTick();
+        Check("c13-an-explicit-departure-retires-the-seat-and-settles-the-result",
+            host.TestParticipantCount == 0 && host.TestConfirmed == 1);
+    }
+
+    // C13-D: an activation whose answer never arrived keeps retrying after the fast budget runs out -
+    // the native consumption already happened, so it is never dropped and never refunded.
+    private static void UnresolvedRequestsKeepRetryingInsteadOfExpiring()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        // The bounded fast retry is spent: every tick re-sends until the attempt budget runs out.
+        for (int i = 1; i <= 9; i++)
+        {
+            Time.unscaledTime = 0.2f * i;
+            client.TestTickRequests(0.016f, 0.2f * i);
+        }
+        int sentBefore = client.TestSentRequests;
+        Check("c13-a-request-past-the-fast-budget-stays-pending",
+            client.TestPendingCount == 1 && client.TestUnresolved >= 1);
+        Time.unscaledTime = 2.4f;
+        client.TestTickRequests(0.016f, 2.4f);
+        Check("c13-the-unresolved-request-is-not-dropped-by-the-tick",
+            client.TestSentRequests == sentBefore && client.TestPendingCount == 1);
+        Time.unscaledTime = 2.8f;
+        client.TestTickRequests(0.016f, 2.8f);
+        Check("c13-the-unresolved-request-goes-on-retrying",
+            client.TestPendingCount == 1 && client.TestSentRequests > sentBefore);
+        // A real outcome still ends it: the authority answers and the request retires normally.
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "71717171-7171-7171-7171-717171717171");
+        host.TestCoopPosition(2, 10f, 10f);
+        host.TestHostRequest(client.TestSentRequestPacket(client.TestSentRequests - 1));
+        byte[] answer = host.TestAnswerAt(0);
+        if (answer != null) client.TestReceive(answer);
+        Check("c13-the-real-outcome-still-ends-the-unresolved-request",
+            client.TestPendingCount == 0 && client.TestEscapeWorldHalves == 1);
+    }
+
+    // C13-E: the local half reports whether it really dealt with the result.  A process that could not
+    // apply it does not confirm; the authority's re-send lands it exactly once; a result whose asset
+    // cannot exist on this process is closed as a semantic terminal instead of retrying forever.
+    private static void LocalOutcomesGateTheirOwnConfirmation()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "81818181-8181-8181-8181-818181818181");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(450, 1, 7, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] answer = host.TestAnswerAt(0);
+        client.TestWorldNotReadyOnce();
+        if (answer != null) client.TestReceive(answer);
+        Check("c13-an-outcome-that-could-not-be-applied-is-not-confirmed",
+            client.TestSentReceipts == 0 && client.TestPresentationFailed == 1
+            && client.TestEscapeWorldHalves == 0);
+        if (answer != null) client.TestReceive(answer);
+        Check("c13-the-re-sent-outcome-is-applied-exactly-once-on-retry",
+            client.TestEscapeWorldHalves == 1 && client.TestPresentationFailed == 1);
+        Check("c13-the-retried-outcome-is-confirmed-only-then", client.TestSentReceipts == 1);
+        // A presentation that could not be created here is not confirmed; the authority's re-send lands
+        // it once, and only then is it confirmed.
+        int presentsBefore = client.TestInstantiations;
+        client.TestFailNextInstantiate();
+        client.TestQueuePendingViaRealSend(449, 2, 1, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] strikeAnswer = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        if (strikeAnswer != null) client.TestReceive(strikeAnswer);
+        Check("c13-a-presentation-that-could-not-be-created-is-not-confirmed",
+            client.TestPresentationFailed >= 1 && client.TestInstantiations == presentsBefore
+            && client.TestSentReceipts == 1);
+        if (strikeAnswer != null) client.TestReceive(strikeAnswer);
+        Check("c13-the-re-sent-strike-is-presented-once-and-confirmed",
+            client.TestInstantiations == presentsBefore + 1 && client.TestSentReceipts == 2);
+        // A result whose presentation asset does not exist on this process can never be applied here:
+        // it is a semantic terminal (counted, closed) rather than an unbounded retry.  The authority
+        // executed it while the asset still existed, so only this process's half is missing.
+        // The authority executed it while the asset still existed, so only this process's half is
+        // missing; the acceptance interval has to have passed for the next activation to be admitted.
+        Time.unscaledTime = 2f;
+        client.TestQueuePendingViaRealSend(449, 3, 1, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] assetlessAnswer = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        client.TestClearStrikeAsset(449);
+        if (assetlessAnswer != null) client.TestReceive(assetlessAnswer);
+        Check("c13-a-missing-presentation-asset-is-a-terminal-not-a-retry",
+            client.TestStrikeSuppressed >= 1 && client.TestInstantiations == presentsBefore + 1
+            && client.TestSentReceipts == 3);
+    }
+
+    // C13-E (profile 10): the second profile whose answer carries a destination the authority resolved
+    // itself.  The request's own point is provably not the applied point, a repeated request replays the
+    // recorded bytes, and the world half runs exactly once per recorded outcome.
+    private static void TheRopeResultCarriesItsResolvedDestinationAndReplaysVerbatim()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(300, 400);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91919191-9191-9191-9191-919191919191");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(450, 1, 10, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] first = host.TestAnswerAt(0);
+        Check("c13-the-rope-answer-is-the-executed-result-for-its-owner",
+            first != null && first[5] == 1 && first[25] == 2 && first[24] == 10);
+        Check("c13-the-rope-answer-carries-the-resolved-room-not-the-request-point",
+            first != null && BitConverter.ToSingle(first, 16) == 300f
+            && BitConverter.ToSingle(first, 20) == 400f && host.TestExecutedCount == 1);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] replay = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        Check("c13-the-repeated-rope-request-replays-the-recorded-bytes",
+            replay != null && first != null && SameBytes(first, replay));
+        Check("c13-the-repeated-rope-request-never-runs-the-world-half-again",
+            host.TestExecutedCount == 1 && host.TestAnswerCountFor(1u) == 2);
+        if (first != null) client.TestReceive(first);
+        Check("c13-the-rope-moves-the-initiator-to-the-resolved-room",
+            client.TestRopeWorldHalves == 1 && client.TestRopeDestinationX == 300f
+            && client.TestRopeDestinationY == 400f && client.TestSentReceipts == 1);
+    }
+
+    // C14: the authoritative entry point reports whether any effect ran, so a profile whose own
+    // preflight refused is never announced as "executed at the request point"; and profile 9, which no
+    // earlier round drove, runs its real branch on the authority - the answer carries the object's own
+    // position (not the request's), a repeat replays the recorded bytes, and a delivered outcome is
+    // applied on this process exactly once.
+    private static void TheAuthorityOnlyAnnouncesWhatItApplied()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(300, 400);
+        Time.unscaledTime = 0f;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(451, 1, 9, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] placed = host.TestAnswerAt(0);
+        Check("c14-the-room-object-answer-is-the-executed-result",
+            placed != null && placed[5] == 1 && placed[24] == 9 && placed[25] == 2);
+        Check("c14-the-room-object-answer-carries-the-placed-cells-position",
+            placed != null && BitConverter.ToSingle(placed, 16) == 14f
+            && BitConverter.ToSingle(placed, 20) == 13f && host.TestExecutedCount == 1);
+        Check("c14-the-room-object-answer-is-not-the-request-point",
+            placed != null && (BitConverter.ToSingle(placed, 16) != 12f
+            || BitConverter.ToSingle(placed, 20) != 10f));
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] placedReplay = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        Check("c14-the-repeated-room-object-request-replays-the-recorded-bytes",
+            placed != null && placedReplay != null && SameBytes(placed, placedReplay));
+        Check("c14-the-repeated-room-object-request-creates-no-second-object",
+            host.TestExecutedCount == 1);
+        if (placed != null) client.TestReceive(placed);
+        Check("c14-the-room-object-outcome-applies-nothing-to-a-body",
+            client.TestTeleports == 0 && client.TestSentReceipts == 1);
+        // A replay of an outcome this process already applied is answered from the recorded receipt
+        // bytes instead of applying anything a second time.
+        if (placed != null) client.TestReceive(placed);
+        Check("c14-a-completed-outcome-is-never-applied-twice",
+            client.TestTeleports == 0 && client.TestSentReceipts == 2 && client.TestReacks == 1);
+        // The escape profile is the one whose local half moves a body: applied once, and a repeat of the
+        // recorded bytes is not a second teleport.
+        Time.unscaledTime = 2f;
+        client.TestQueuePendingViaRealSend(450, 3, 7, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] escape = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        if (escape != null) client.TestReceive(escape);
+        Check("c14-the-escape-outcome-teleports-the-initiator-once",
+            client.TestTeleports == 1 && client.TestSentReceipts == 3);
+        if (escape != null) client.TestReceive(escape);
+        Check("c14-a-completed-escape-is-not-teleported-twice",
+            client.TestTeleports == 1 && client.TestSentReceipts == 4);
+        // An item whose own prefab field is empty in this build: the preflight accepts it (the cell
+        // exists), the effect applies nothing, and no answer may claim the request point ran.
+        Time.unscaledTime = 2f;
+        client.TestQueuePendingViaRealSend(452, 4, 9, 12f, 10f);
+        int answersBefore = host.TestBroadcastAnswers;
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] refused = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        Check("c14-a-refused-room-object-is-not-announced-as-executed",
+            host.TestBroadcastAnswers == answersBefore + 1 && refused != null && refused[5] == 0
+            && refused[6] == 7);
+        Check("c14-the-refusal-is-recorded-as-unknown-and-never-executed",
+            host.TestUnknown == 1 && host.TestExecutedCount == 2);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        Check("c14-the-refused-ordinal-replays-its-terminal-unknown",
+            host.TestExecutedCount == 2 && host.TestUnknown == 1
+            && host.TestAnswerAt(host.TestBroadcastAnswers - 1)[6] == 7);
+    }
+
     public static int Main(string[] args)
     {
         try
         {
             Console.WriteLine("ACTIVE_ITEM_AUTHORITY_START");
-            Console.Out.Flush();
-            OtherSlotAnswerMustNotClearThisPending();
+            Console.Out.Flush();            OtherSlotAnswerMustNotClearThisPending();
             OtherItemAnswerMustNotClearThisPending();
             OwnSlotAnswerClearsThisPendingExactlyOnce();
             HealStillAppliesOncePerActivationOnEveryProcess();
@@ -509,6 +2076,23 @@ public static class ActiveItemAuthorityTest
             RealSendIsRetransmittedWhenTheRequestIsLost();
             ForeignAnswerThenTheRealTickStillRetransmits();
             RepeatedAndGlobalHealAnswersAreNotWronglyLimited();
+            AuthorityAnswersCarryTheAppliedResultAndReplayVerbatim();
+            UnrecordedAndFailedOutcomesAreNeverAnnouncedAsExecuted();
+            TheAnswerRecordIsBoundedAndBoundToTheConnection();
+            ResultsAreAdmittedConfirmedAndNeverLost();
+            ALostReceiptIsConfirmedAgainWithoutApplyingTwice();
+            ASharedConsumerRefusalIsRecoveredExactlyOnce();
+            ATerminalUnknownIsConfirmedAndMismatchedReceiptsAreRejected();
+            TheHostTickRecoversARefusedConsumer();
+            AConsumerIsRetiredOnlyByAProvableRebind();
+            UnappliableResultsWaitAndDeferralsDoNotExpire();
+            SharedPresentationConsumersReceiveTheResultExactlyOnce();
+            StaleIdentityDeliveriesAndConfirmationsAreRefused();
+            ASeatIsRetiredOnlyByAProvableDeparture();
+            UnresolvedRequestsKeepRetryingInsteadOfExpiring();
+            LocalOutcomesGateTheirOwnConfirmation();
+            TheRopeResultCarriesItsResolvedDestinationAndReplaysVerbatim();
+            TheAuthorityOnlyAnnouncesWhatItApplied();
         }
         catch (Exception exception)
         {

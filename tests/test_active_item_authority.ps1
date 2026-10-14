@@ -83,7 +83,7 @@ $pins = $null
 $pinProblems = @()
 $childBaseline = @()
 $current = $null
-$mutation = $null
+$mutations = @()
 $failure = $null
 $result = $null
 $resultWrite = [ordered]@{ ok = $false; error = '未写入' }
@@ -673,9 +673,71 @@ try {
                 'activeItemHealApplied', 'activeItemHealAmountLast', 'activeItemSummonAnnounced',
                 'activeItemRoomObjectAnnounced',
                 'lastActiveItemRequestPacket', 'lastActiveItemRequestByProfile',
-                'PendingActiveItemRequest', 'HandleActiveItemUsed', 'SendActiveItemUsed',
+                'PendingActiveItemRequest', 'HandleActiveItemUse', 'HandleActiveItemUsed', 'SendActiveItemUsed',
                 'SendActiveItemRequest', 'BuildActiveItemRequest', 'TickActiveItemRequests',
-                'ApplyHealOnThisProcess', 'MarkActiveItemHealApplied', 'ActiveItemHealKey')
+                'ApplyHealOnThisProcess', 'MarkActiveItemHealApplied', 'ActiveItemHealKey',
+                # The answer record: the outcome of an activation, keyed by the connection incarnation.
+                # Only the first name of each multi-variable declaration is listed - the extractor takes
+                # the whole declaration node, and listing a second name of the same line would emit the
+                # line twice and fail with CS0102 (measured in C4).
+                'activeItemEscapeAccepted', 'activeItemEscapeAuthorityRoom', 'activeItemEscapeDestination',
+                'activeItemWatermarks', 'activeItemNextAllowed',
+                'activeItemUseReplays', 'activeItemUseUnknown',
+                'activeItemUseLastReplay', 'activeItemUseLastUnknown',
+                'ActiveItemAnswerCapacityPerSlot', 'activeItemAnswers', 'activeItemAnswerOrder',
+                'activeItemAnswerIncarnation', 'ActiveItemAnswer', 'ActiveItemAnswerTable',
+                'RememberActiveItemAnswer', 'AnswerActiveItemUse', 'BuildActiveItemUsedPacket',
+                'RejectActiveItemUse',
+                # The authority's preflight state the real handler resolves before it accepts a use: the
+                # escape destination is picked once (the pick consumes randomness), and the profile-8/9/10
+                # sites are resolved from the authority's own world.  The world halves themselves stay
+                # fixture stand-ins (recorded as a boundary in the result).
+                'pendingEscapeFrom', 'pendingEscapeTo', 'pendingSummonPrefab', 'pendingSummonRoom',
+                'activeItemSummonAccepted', 'pendingRoomObjectCell', 'activeItemRopeAccepted',
+                'pendingRopeFrom', 'pendingRopeTo', 'PickEscapeDestination', 'RoomName',
+                'ActiveItemReasonRange', 'ActiveItemReasonAbsentUser', 'ActiveItemReasonBusy',
+                'ActiveItemReasonProfile', 'ActiveItemMinInterval', 'ActiveItemRateKey', 'activeItemRopeRule',
+                # R11 result contract: the two non-outcome answers, the receipt subtype, the generation
+                # counter, and the admission / re-send / receipt members.
+                'ActiveItemReasonDeferred', 'ActiveItemReasonIndeterminate', 'ActiveItemRequestFlagsReceipt',
+                'ActiveItemAnswerResendInterval', 'activeItemUseDeferred', 'activeItemUseConflicts',
+                'activeItemUseDeferredAnswers',
+                'activeItemAnswerGeneration', 'EnsureActiveItemAnswerRoom',
+                'ResendUnconfirmedActiveItemAnswers', 'AnswerActiveItemDeferred',
+                'AnswerActiveItemIndeterminate', 'SendActiveItemReceipt',
+                # C11 delivery/confirmation contract: a recorded outcome is delivered per consumer, its
+                # confirmation is verified against the record and only releases it when every consumer
+                # that still exists has confirmed, and the initiator keeps its own receipts so a lost one
+                # can be repeated without applying anything twice.
+                'HandleActiveItemAnswerConfirmation', 'SendActiveItemAnswerToConsumers',
+                'IsActiveItemAnswerSettled', 'TryPeerBySlot', 'ActiveItemAckCapacityPerSlot',
+                'activeItemAckPackets', 'activeItemAckOrder', 'ActiveItemAckLookup',
+                'RememberActiveItemAck', 'SendActiveItemConsumerReceipt', 'activeItemAnswerWouldBlock',
+                'activeItemAnswerReacks',
+                # C13: the shared half of a profile (heal and the strike's local presentation), the real
+                # roster the retirement rule reads, and the counters that prove stale-identity deliveries
+                # and failed local applications are recorded rather than silently confirmed.
+                'ActiveProfileHasSharedHalf', 'ParticipantStillHoldsSlot', 'activeItemAnswerStaleIdentity',
+                # C14: the three local application halves are run *for real* (no constant stand-in), and
+                # so is the authority's own execution entry point - the fixture only stands in for the
+                # native actions they call (TeleportToPoint, the cover spawn, the world halves).  Only the
+                # first name of each declaration line is listed: the extractor takes the whole node.
+                'ApplyEscapeOnThisProcess', 'ApplyEscapeRopeOnThisProcess', 'ExecuteAuthoritativeActiveProfile',
+                'activeItemEscapeAppliedRoom', 'activeItemEscapeAppliedKeys',
+                'activeItemRopeAppliedKeys', 'activeItemRopeAppliedRoom', 'activeItemRopeDestination',
+                'activeItemRopeAuthorityRoom',
+                'activeItemRoomObjectSlot', 'activeItemRoomObjectAt', 'activeItemRoomObjectFacts',
+                # The real execution entry point touches every profile's own bookkeeping, so the state it
+                # reads is extracted too (one name per declaration line again).
+                'ActiveProfileGoopCircle', 'ActiveProfileGoopLine', 'ActiveProfileRadialControl',
+                'ActiveProfileShield', 'ActiveProfileCorpseBlast',
+                'activeItemGoopCircleAccepted', 'activeItemRadialControlAccepted', 'activeItemShieldAccepted',
+                'activeItemCorpseBlastAccepted', 'activeItemShieldUntil',
+                'activeItemSummonGuid', 'activeItemSummonAt', 'activeItemSummonSlot',
+                'activeItemSummonLifetime', 'summonedEntities',
+                # C14: one place reports a spent activation that applied nothing, and the authority's own
+                # execution entry point tells the caller whether any effect ran at all (`out bool applied`).
+                'ReportActiveItemUnknown')
             'EtgMultiplayerMod.cs' = @('Magic')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
         }
@@ -692,6 +754,9 @@ try {
         $protocolText = [IO.File]::ReadAllText($protocolSource)
         $identityText = [IO.File]::ReadAllText($identitySource)
         $modText = [IO.File]::ReadAllText($modSource)
+        $admissionIndex = $memberText.IndexOf('EnsureActiveItemAnswerRoom(connection.incarnationId, answers)')
+        $executionIndex = $memberText.IndexOf('ExecuteAuthoritativeActiveProfile(connection.assignedSlot')
+        $admissionBeforeExecution = [bool]($admissionIndex -ge 0 -and $executionIndex -gt $admissionIndex)
         $pins = [ordered]@{
             msgActiveItemUsed = if ($productText -match 'const byte MsgActiveItemUsed = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
             msgActiveItemUse = if ($productText -match 'const byte MsgActiveItemUse = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
@@ -713,6 +778,97 @@ try {
             # is the product's own BuildActiveItemRequest output.
             fixtureDrivesRealSend = [bool]($fixtureText -match 'TestQueuePendingViaRealSend[\s\S]{0,900}SendActiveItemRequest\(pending\)')
             fixtureDrivesRealTick = [bool]($fixtureText -match 'TickActiveItemRequests\(')
+            # C10: the answer is the outcome the authority actually recorded - its own applied point,
+            # replayed byte for byte - and a watermark never stands in for an outcome that was not
+            # recorded.  A failed execution is recorded as unknown and is never announced as executed.
+            answerReplaysTheRecordedBytes = [bool]($memberText -match 'SendActiveItemAnswerToConsumers\(recorded, ordinal\);')
+            answerCarriesTheAppliedPoint = [bool]($memberText -match 'applied, ActiveItemResultExecuted, ActiveItemReasonNone\);')
+            unrecordedOrdinalIsNeverAnswered = [bool]($memberText -match 'ordinal <= watermark' -and
+                $memberText -match 'activeItemUseUnprovenReplay\+\+')
+            failedExecutionIsNeverAnnounced = [bool]($memberText -match 'if \(!appliedOk\)[\s\S]{0,1200}ReportActiveItemUnknown\(' -and
+                $memberText -match 'ActiveItemResultExecuted, ActiveItemReasonNone, true\)')
+            answerCapacity = if ($productText -match 'const int ActiveItemAnswerCapacityPerSlot = (\d+)') { [int]$Matches[1] } else { -1 }
+            answerCapacityIsEnforcedAtAdmission = [bool]($memberText -match 'table\.Count < ActiveItemAnswerCapacityPerSlot')
+            answerRecordIsKeyedByIncarnation = [bool]($memberText -match 'Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>>' -and
+                $memberText -match 'activeItemAnswerIncarnation')
+            answerRecordIsClearedWithTheWorld = [bool]($productText -match 'private void ClearActiveItemState\(\)[\s\S]{0,400}activeItemAnswers\.Clear\(\);')
+            fixtureDrivesTheRealAuthorityHandler = [bool]($fixtureText -match 'TestHostRequest[\s\S]{0,400}HandleActiveItemUse\(packet, new PeerHandle\(handle\)\)')
+            # R11 result contract: a result slot is reserved before anything is resolved or executed, a
+            # receipt only confirms, a full record defers instead of executing, an unconfirmed result is
+            # never reclaimed, an unknown outcome is answered terminally, and a rebind drops the watermark.
+            admissionReservesBeforeExecuting = $admissionBeforeExecution
+            # C12: the oldest *confirmed* record is the only thing that may be reclaimed - an unconfirmed
+            # or terminal-unknown result is never dropped to make room.
+            onlyConfirmedRecordsAreReclaimed = [bool]($memberText -match 'if \(!pair\.Value\.confirmed\) continue;' -and
+                $memberText -match 'activeItemAnswerEvicted\+\+')
+            receiptOnlyConfirms = [bool]($memberText -match 'ActiveItemRequestFlagsReceipt\) != 0[\s\S]{0,700}return;')
+            deferredIsNotAnOutcome = [bool]($memberText -match 'ActiveItemReasonDeferred' -and
+                $memberText -match 'packet\[6\] == ActiveItemReasonDeferred')
+            unknownIsAnsweredTerminally = [bool]($memberText -match 'activeItemUseUnknown\+\+[\s\S]{0,1800}AnswerActiveItemIndeterminate\(')
+            # C14: a profile whose own preflight refused applied nothing, and the caller must not announce
+            # the request point as the point an effect used.  The entry point reports it through `out
+            # applied`; the refusal sites set it false, and the caller routes that to the unknown contract.
+            refusalIsNotAnExecutedAnswer = [bool]($memberText -match 'out bool applied' -and
+                $memberText -match 'applied = false;' -and
+                $memberText -match 'if \(!appliedOk\)')
+            indeterminateIsTerminalForTheClient = [bool]($memberText -match 'packet\[6\] == ActiveItemReasonIndeterminate' -and
+                $memberText -match 'activeItemUseIndeterminateAnswers\+\+')
+            rebindDropsTheWatermark = [bool]($memberText -match 'activeItemWatermarks\.Remove\(slot\);')
+            worldGenerationGuardsTheRecords = [bool]($productText -match 'activeItemAnswerGeneration\+\+' -and
+                $memberText -match 'recorded\.generation != activeItemAnswerGeneration')
+            # C11 delivery/confirmation contract: a recorded outcome is delivered to every consumer that
+            # has not confirmed it, a receipt names the result's owner and is verified against the record
+            # before it releases anything, a result is settled only when every consumer that still exists
+            # has confirmed, a refused delivery is counted and recovered, and the initiator repeats its own
+            # recorded receipt bytes - before anything is confirmed, since nothing may be confirmed early.
+            receiptNamesTheResultOwner = [bool]($memberText -match 'packet\[25\] = \(byte\)mySlot;')
+            answerGoesToEveryUnconfirmedConsumer = [bool]($memberText -match 'TrySendWorldPacketToPeer\(entry\.packet, pair\.Key\)' -and
+                $memberText -match 'entry\.acked\.Contains\(peer\.assignedSlot\)')
+            settledNeedsEveryExistingConsumer = [bool]($memberText -match 'foreach \(int slot in entry\.consumers\)' -and
+                $memberText -match 'if \(TryPeerBySlot\(slot, out peer\)\)' -and
+                $memberText -match 'peer\.incarnationId != bound' -and
+                $memberText -match 'if \(ParticipantStillHoldsSlot\(slot\)\) return false;')
+            receiptIsVerifiedBeforeItReleases = [bool]($memberText -match 'entry\.itemId != itemId' -and
+                $memberText -match 'activeItemAckRejected\+\+')
+            refusedDeliveryIsRecoverable = [bool]($memberText -match 'activeItemAnswerWouldBlock\+\+')
+            lostReceiptIsRepeatedFromTheInitiatorsOwnBytes = [bool]($memberText -match 'activeItemAnswerReacks\+\+')
+            unknownIsConfirmedTerminally = [bool]($memberText -match 'SendActiveItemReceipt\(pending, 2\);')
+            # C12: the same per-frame tick drives the recovery (no pressure path required), a result is
+            # confirmed only after the apply section dealt with it, a deferral restarts the bounded retry
+            # instead of expiring, and only the two defined receipt kinds may release anything.
+            hostTickDrivesTheRecovery = [bool]($memberText -match 'ResendUnconfirmedActiveItemAnswers\(table, hostNow\);')
+            confirmationFollowsApplication = [bool]($memberText -match 'applied:' -and
+                $memberText -match 'if \(ackPending && ackFrom != null && HasManualPeer\)')
+            deferralRestartsTheBoundedRetry = [bool]($memberText -match 'pending\.deadline = Time\.unscaledTime \+ ActiveItemGiveUpSeconds;')
+            # C12-D: a deferral is backpressure, not an outcome - the request must outlive the ordinary
+            # abandon window instead of expiring with the native consumption lost.
+            deferralOutlivesTheAbandonWindow = [bool]($memberText -match 'if \(!pending\.deferred' -and
+                $memberText -match 'pending\.deferred = true;')
+            onlyDefinedReceiptKindsRelease = [bool]($memberText -match 'unknown kind ' -and
+                $memberText -match 'else if \(kind == 1\)')
+            # C13-A: every profile with a local presentation half on the receiving processes is a consumer
+            # of the result - the heal's own body change and the strike's local VFX - so filtering by the
+            # owner alone (or by heal alone) would drop the strike presentation on every non-owner.
+            sharedHalfIncludesTheStrikePresentation = [bool]($memberText -match 'profile == ActiveProfileHeal \|\| profile == ActiveProfileStrike' -and
+                $memberText -match '!ActiveProfileHasSharedHalf\(profile\)')
+            # C13-B: delivery and confirmation both verify the consumer's bound process incarnation, so a
+            # process that reuses the seat cannot receive or confirm a result that belongs to the old one.
+            deliveryIsBoundToTheConsumerIdentity = [bool]($memberText -match 'consumerIncarnations\.TryGetValue\(peer\.assignedSlot, out boundConsumer\)' -and
+                $memberText -match 'peer\.incarnationId != boundConsumer' -and
+                $memberText -match 'activeItemAnswerStaleIdentity\+\+')
+            confirmationIsBoundToTheConsumerIdentity = [bool]($memberText -match 'consumerIncarnations\.TryGetValue\(connection\.assignedSlot, out boundConsumer\)' -and
+                $memberText -match 'connection\.incarnationId != boundConsumer')
+            # C13-C: a seat is only retired when the real roster proves the participant is gone - a socket
+            # that dropped while the participant is still seated keeps the result unsettled.
+            retirementNeedsAProvableDeparture = [bool]($memberText -match 'if \(ParticipantStillHoldsSlot\(slot\)\) return false;')
+            # C13-D: an accepted activation whose answer never arrived is not silently dropped once the
+            # fast retry budget runs out: it keeps retrying slowly instead of expiring.
+            unresolvedRequestOutlivesTheFastBudget = [bool]($memberText -match 'activeItemUseUnresolved\+\+' -and
+                $memberText -match 'kept pending')
+            # C13-E: the local apply half reports whether it really dealt with the result, and a process
+            # that could not do so refuses to confirm (so the authority's re-send tries again).
+            applicationResultGatesConfirmation = [bool]($memberText -match 'if \(!ApplyHealOnThisProcess\(' -and
+                $memberText -match 'activeItemPresentationFailed\+\+')
         }
         $pinProblems = @()
         if ($pins.msgActiveItemUsed -ne '0x5E') { $pinProblems += 'MsgActiveItemUsed' }
@@ -728,6 +884,42 @@ try {
         if (-not $pins.ownerSlotIsWrittenFromTheActivationSlot) { $pinProblems += 'packet[25]-writer' }
         if (-not $pins.fixtureDrivesRealSend) { $pinProblems += 'fixture-real-send' }
         if (-not $pins.fixtureDrivesRealTick) { $pinProblems += 'fixture-real-tick' }
+        if (-not $pins.answerReplaysTheRecordedBytes) { $pinProblems += 'answer-replays-recorded-bytes' }
+        if (-not $pins.answerCarriesTheAppliedPoint) { $pinProblems += 'answer-carries-applied-point' }
+        if (-not $pins.unrecordedOrdinalIsNeverAnswered) { $pinProblems += 'unrecorded-ordinal-silence' }
+        if (-not $pins.failedExecutionIsNeverAnnounced) { $pinProblems += 'failed-execution-unknown' }
+        if ($pins.answerCapacity -ne 32) { $pinProblems += 'ActiveItemAnswerCapacityPerSlot' }
+        if (-not $pins.answerCapacityIsEnforcedAtAdmission) { $pinProblems += 'answer-capacity-admission' }
+        if (-not $pins.answerRecordIsKeyedByIncarnation) { $pinProblems += 'answer-keyed-by-incarnation' }
+        if (-not $pins.answerRecordIsClearedWithTheWorld) { $pinProblems += 'answer-cleared-with-world' }
+        if (-not $pins.fixtureDrivesTheRealAuthorityHandler) { $pinProblems += 'fixture-real-handler' }
+        if (-not $pins.admissionReservesBeforeExecuting) { $pinProblems += 'admission-before-execution' }
+        if (-not $pins.onlyConfirmedRecordsAreReclaimed) { $pinProblems += 'confirmed-only-reclaim' }
+        if (-not $pins.receiptOnlyConfirms) { $pinProblems += 'receipt-only-confirms' }
+        if (-not $pins.deferredIsNotAnOutcome) { $pinProblems += 'deferred-is-not-an-outcome' }
+        if (-not $pins.unknownIsAnsweredTerminally) { $pinProblems += 'unknown-answered-terminally' }
+        if (-not $pins.refusalIsNotAnExecutedAnswer) { $pinProblems += 'refusal-is-not-an-executed-answer' }
+        if (-not $pins.indeterminateIsTerminalForTheClient) { $pinProblems += 'indeterminate-terminal' }
+        if (-not $pins.rebindDropsTheWatermark) { $pinProblems += 'rebind-drops-watermark' }
+        if (-not $pins.worldGenerationGuardsTheRecords) { $pinProblems += 'world-generation-guard' }
+        if (-not $pins.receiptNamesTheResultOwner) { $pinProblems += 'receipt-names-the-owner' }
+        if (-not $pins.answerGoesToEveryUnconfirmedConsumer) { $pinProblems += 'answer-per-consumer' }
+        if (-not $pins.settledNeedsEveryExistingConsumer) { $pinProblems += 'settled-needs-consumers' }
+        if (-not $pins.receiptIsVerifiedBeforeItReleases) { $pinProblems += 'receipt-verified' }
+        if (-not $pins.refusedDeliveryIsRecoverable) { $pinProblems += 'refused-delivery-recoverable' }
+        if (-not $pins.lostReceiptIsRepeatedFromTheInitiatorsOwnBytes) { $pinProblems += 'lost-receipt-repeated' }
+        if (-not $pins.unknownIsConfirmedTerminally) { $pinProblems += 'unknown-confirmed-terminally' }
+        if (-not $pins.hostTickDrivesTheRecovery) { $pinProblems += 'host-tick-drives-recovery' }
+        if (-not $pins.confirmationFollowsApplication) { $pinProblems += 'confirmation-after-application' }
+        if (-not $pins.deferralRestartsTheBoundedRetry) { $pinProblems += 'deferral-restarts-retry' }
+        if (-not $pins.deferralOutlivesTheAbandonWindow) { $pinProblems += 'deferral-outlives-abandon-window' }
+        if (-not $pins.onlyDefinedReceiptKindsRelease) { $pinProblems += 'defined-receipt-kinds' }
+        if (-not $pins.sharedHalfIncludesTheStrikePresentation) { $pinProblems += 'shared-half-strike' }
+        if (-not $pins.deliveryIsBoundToTheConsumerIdentity) { $pinProblems += 'delivery-bound-identity' }
+        if (-not $pins.confirmationIsBoundToTheConsumerIdentity) { $pinProblems += 'confirmation-bound-identity' }
+        if (-not $pins.retirementNeedsAProvableDeparture) { $pinProblems += 'provable-departure' }
+        if (-not $pins.unresolvedRequestOutlivesTheFastBudget) { $pinProblems += 'unresolved-outlives-budget' }
+        if (-not $pins.applicationResultGatesConfirmation) { $pinProblems += 'application-gates-confirmation' }
         if ($pinProblems.Count -gt 0) {
             throw ('WIRE_PIN: the fixture no longer describes the product wire: ' + ($pinProblems -join ', '))
         }
@@ -767,17 +959,120 @@ try {
 
         $current = Build-And-Run 'current' $members
 
-        # ---- the mutation control: the same members with the ownership check reverted ----------
-        # Only meaningful once the current tree compiles and the fix is present; the pre-fix phase is
-        # itself the red evidence, so it does not need a second build.
-        if (-not $NoMutation -and -not $ExpectRed -and $current.compileExit -eq 0) {
-            $mutant = Join-Path $buildRoot 'active-item.ProductMembers.reverted.cs'
-            $reverted = $memberText -replace 'packet\[25\] != \(byte\)mySlot', 'false'
-            if ($reverted -eq $memberText) {
-                throw 'MUTATION: the ownership check was not found in the extracted members; nothing to revert.'
+        # ---- mutation controls: each one reinstates one pre-fix behaviour in the extracted members ---
+        # Two fixes are protected this way: the ownership gate (every answer must name this process's own
+        # slot) and the recorded answer (the outcome the authority really produced, replayed byte for
+        # byte).  A literal pre-fix tree cannot host this fixture - the extractor takes members by name and
+        # the pre-fix sources do not declare the C10 members at all, which is a compile error rather than
+        # the behavioural red this runner requires - so the pre-fix behaviour is reinstated line by line
+        # inside the extracted tree, and the named cases have to fail on it.
+        $mutationDefs = @(
+            [ordered]@{
+                name = 'reverted-ownership-check'
+                from = [regex]::Escape('packet[25] != (byte)mySlot')
+                to = 'false'
+                targets = @('other-slot-answer-keeps-this-pending', 'other-slot-answer-keeps-retransmitting',
+                    'other-slot-rejection-keeps-pending', 'other-slot-rejection-keeps-retransmitting',
+                    'real-tick-still-retransmits-after-a-foreign-answer')
             }
-            [IO.File]::WriteAllText($mutant, $reverted, [Text.UTF8Encoding]::new($false))
-            $mutation = Build-And-Run 'reverted-ownership-check' $mutant
+            [ordered]@{
+                name = 'reverted-recorded-replay'
+                from = [regex]::Escape('SendActiveItemAnswerToConsumers(recorded, ordinal);')
+                to = 'SendActiveItemUsed(connection.assignedSlot, itemId, ordinal, profile, point, ActiveItemResultExecuted, ActiveItemReasonNone);'
+                targets = @('c10-replayed-answer-is-byte-identical',
+                    'c10-client-destination-is-the-applied-point-not-the-request')
+            }
+            [ordered]@{
+                name = 'reverted-unproven-silence'
+                from = 'answered as executed"\);\s*return;'
+                to = 'answered as executed"); AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile, requestFlags, point, point, ActiveItemResultExecuted, ActiveItemReasonNone); return;'
+                targets = @('c10-unrecorded-old-ordinal-produces-no-answer',
+                    'c10-no-executed-answer-ever-names-the-unrecorded-ordinal')
+            }
+            [ordered]@{
+                name = 'reverted-indeterminate-claim'
+                from = 'unknown \? ActiveItemResultRejected : result,\s*unknown \? ActiveItemReasonIndeterminate : reason\)'
+                to = 'ActiveItemResultExecuted, ActiveItemReasonNone)'
+                targets = @('c10-failed-execution-is-answered-as-terminal-indeterminate',
+                    'c10-unknown-ordinal-retransmit-is-answered-indeterminate',
+                    'r11-an-effect-that-threw-is-answered-as-a-terminal-indeterminate')
+            }
+            [ordered]@{
+                name = 'reverted-unconfirmed-reclaim'
+                from = [regex]::Escape('if (!pair.Value.confirmed) continue;')
+                to = 'if (false) continue;'
+                targets = @('c10-no-unconfirmed-result-was-ever-dropped',
+                    'r11-nothing-was-reclaimed-to-make-room',
+                    'r11-a-full-record-defers-instead-of-executing')
+            }
+            # C13-A: the shared half is what makes a profile's result matter to processes other than its
+            # initiator; reverting to "heal only" drops the strike's local presentation on every other
+            # process even though each of them shows it natively.
+            [ordered]@{
+                name = 'reverted-shared-half-consumer'
+                from = [regex]::Escape('!ActiveProfileHasSharedHalf(profile)')
+                to = 'profile != ActiveProfileHeal'
+                targets = @('c13-every-presenting-process-is-a-consumer-of-the-strike-result',
+                    'c13-the-refused-presentation-delivery-is-counted',
+                    'c13-the-owners-receipt-alone-does-not-settle-the-strike',
+                    'c13-the-tick-re-sends-the-strike-to-the-process-that-missed-it')
+            }
+            # C13-B: delivery verifies the consumer's bound process incarnation; without it a process
+            # that reused the seat receives an effect that belongs to the process before it.
+            [ordered]@{
+                name = 'reverted-stale-identity-delivery'
+                from = [regex]::Escape('peer.incarnationId != boundConsumer')
+                to = 'false'
+                targets = @('c13-a-stale-identity-is-not-delivered-the-old-result')
+            }
+            # C13-D: an activation whose answer never arrived must outlive the fast retry budget; the
+            # reverted form drops it, losing an effect the item already consumed natively.
+            [ordered]@{
+                name = 'reverted-unresolved-drop'
+                from = [regex]::Escape('activeItemUseUnresolved++;')
+                to = 'activeItemPending.RemoveAt(i);'
+                targets = @('c13-a-request-past-the-fast-budget-stays-pending',
+                    'c13-the-unresolved-request-goes-on-retrying')
+            }
+            # C13-E: the local half gates the confirmation; without that gate a process that could not
+            # apply the outcome confirms it anyway and the authority stops re-sending it.
+            [ordered]@{
+                name = 'reverted-application-gate'
+                from = [regex]::Escape('if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal))')
+                to = 'if (false)'
+                targets = @('c13-an-outcome-that-could-not-be-applied-is-not-confirmed',
+                    'c13-the-re-sent-outcome-is-applied-exactly-once-on-retry')
+            }
+            # C14: the authority's own entry point reports whether any effect ran; a profile whose
+            # preflight refused applied nothing, and reverting that report announces the request point
+            # as if an effect had used it.
+            [ordered]@{
+                name = 'reverted-refusal-is-announced'
+                from = 'has no cell or prefab; not applied"\);\s*applied = false;'
+                to = 'has no cell or prefab; not applied");'
+                targets = @('c14-a-refused-room-object-is-not-announced-as-executed',
+                    'c14-the-refusal-is-recorded-as-unknown-and-never-executed')
+            }
+        )
+        $mutations = @()
+        if (-not $NoMutation -and -not $ExpectRed -and $current.compileExit -eq 0) {
+            foreach ($definition in $mutationDefs) {
+                $mutant = Join-Path $buildRoot ('active-item.ProductMembers.' + $definition.name + '.cs')
+                $reverted = $memberText -replace $definition.from, $definition.to
+                if ($reverted -ceq $memberText) {
+                    throw ('MUTATION: the ' + $definition.name + ' pattern was not found in the extracted members; nothing to revert.')
+                }
+                [IO.File]::WriteAllText($mutant, $reverted, [Text.UTF8Encoding]::new($false))
+                $built = Build-And-Run $definition.name $mutant
+                $killed = ($built.compileExit -eq 0) -and $built.completed -and ($built.runExit -ne 0) -and
+                    (@($definition.targets | Where-Object { $built.failedCases -contains $_ }).Count -eq $definition.targets.Count)
+                if (-not $killed) {
+                    $detail = "compileExit=$($built.compileExit) runExit=$($built.runExit) completed=$($built.completed) failed=$($built.failedCases -join ',')"
+                    throw ("MUTATION: reverting $($definition.name) did not reproduce the failure ($detail).")
+                }
+                Write-Host ('[mutation] {0} failed on {1} behavioural cases' -f $definition.name, $built.failedCases.Count)
+                $mutations += [ordered]@{ name = $definition.name; targets = $definition.targets; build = $built }
+            }
         }
 
         # ---- expectations ---------------------------------------------------------------------
@@ -800,15 +1095,6 @@ try {
             if (-not $pins.clientRetiresOnlyOwnAnswers) {
                 throw 'PIN: the ownership check is not present in the extracted product members; the green run would not prove it.'
             }
-            if ($null -ne $mutation) {
-                $killed = ($mutation.compileExit -eq 0) -and $mutation.completed -and ($mutation.runExit -ne 0) -and
-                    (@($targetCases | Where-Object { $mutation.failedCases -contains $_ }).Count -eq $targetCases.Count)
-                if (-not $killed) {
-                    $detail = "compileExit=$($mutation.compileExit) runExit=$($mutation.runExit) completed=$($mutation.completed) failed=$($mutation.failedCases -join ',')"
-                    throw ("MUTATION: reverting the ownership check did not reproduce the failure ($detail).")
-                }
-                Write-Host ('[mutation] reverted check failed on {0} behavioural cases' -f $mutation.failedCases.Count)
-            }
         }
 
         $cases += [ordered]@{
@@ -816,11 +1102,12 @@ try {
             compileExit = $current.compileExit; runExit = $current.runExit; completed = $current.completed
             summary = $current.summary; failedCases = $current.failedCases; command = $current.command
         }
-        if ($null -ne $mutation) {
+        foreach ($entry in $mutations) {
             $cases += [ordered]@{
-                name = 'reverted-ownership-check'; expectPass = $false
-                compileExit = $mutation.compileExit; runExit = $mutation.runExit; completed = $mutation.completed
-                summary = $mutation.summary; failedCases = $mutation.failedCases; command = $mutation.command
+                name = $entry.name; expectPass = $false; targets = $entry.targets
+                compileExit = $entry.build.compileExit; runExit = $entry.build.runExit
+                completed = $entry.build.completed; summary = $entry.build.summary
+                failedCases = $entry.build.failedCases; command = $entry.build.command
             }
         }
     }
@@ -954,7 +1241,10 @@ finally {
             baselineChildren = $childBaseline
             controls = $controls
             cases = $cases
-            mutation = $mutation
+            mutation = @($mutations | ForEach-Object {
+                [ordered]@{ name = $_.name; targets = $_.targets; compileExit = $_.build.compileExit
+                    runExit = $_.build.runExit; completed = $_.build.completed
+                    summary = $_.build.summary; failedCases = $_.build.failedCases } })
             cleanup = $cleanup
             output = [ordered]@{
                 planned = $(if ($null -ne $outInfo) { $outInfo.planned } else { $null })
@@ -964,8 +1254,10 @@ finally {
             exitPolicy = $disposition
             coverageGaps = @(
                 'SubmitActiveProfile 有三个同名重载，共享抽取器按名字提取会拒绝（found 3）；夹具改用 TestQueuePendingViaRealSend 供 ordinal，首包/重传/答案/治疗都走产品成员，但本回归不覆盖该入口的 ordinal 分配与提交前校验。'
-                '原生 Unity/ETG 世界半场是夹具桩：没有执行任何原生 body，也没有跑游戏内场景。'
-                'profile 7/9/10 的主机重传响应点与"从未执行过的 ordinal"语义见证据文档 §12，尚未实施。'
+                '原生 Unity/ETG 世界半场是夹具桩：没有执行任何原生 body，也没有跑游戏内场景。但权威入口本身是真实成员：真实 ExecuteAuthoritativeActiveProfile 在进程内执行（profile 7 与 9 的真实分支），它调用的原生动作由桩替代（TeleportToPoint、Exploder/DeadlyDeadlyGoopManager、SpawnFoldingTableAuthoritative、ExplodeCorpsesInRoom、两个 Host*WorldHalf 协程），PickEscapeDestination 亦为真实成员（洗牌由夹具 Random.Range 固定）。'
+                'ClearActiveItemState 引用大量与答案无关的字段，未被抽取执行：夹具以 TestClearAnswerRecord 清答案三表，runner 另以源码钉证明产品的 ClearActiveItemState 确实清空 activeItemAnswers。'
+                '本轮实跑 profile 7（Escape）与 9（RoomObject）的真实权威分支与全部 profile 共用的应答/重传机制；profile 10（EscapeRope）只走同一答案路径的源码钉与既有控制，profile 1-6/8/11 的 applied 语义未逐 profile 实跑（其分支在抽取树里编译通过、原生动作由桩替代）。'
+                '三个本地应用 helper（heal/escape/rope）与权威入口都是抽取的真实成员，不ready→重播→ready 的恰一次、失败前不确认、已完成后重播不二次应用、未应用即不宣告均由真实代码判定；未注入真实 UDP 丢包，"首答不下发"仍由测试侧不投递复现。'
             )
             outcome = $outcome
             failure = if ($null -ne $failure) { $failure.Exception.Message } else { $null }

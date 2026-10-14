@@ -194,14 +194,19 @@ namespace EtgMultiplayer
         }
 
         // One product outbox tick. `TickGoopBaselineOutbox` has no clock parameter - it reads
-        // `Time.realtimeSinceStartup` - so the frame is opened on the governor with the same stamp.
+        // `Time.realtimeSinceStartup` - and the product converts that fixture clock to
+        // MILLISECONDS (`Time.realtimeSinceStartup * 1000.0`) for every governor/stream API.
+        // The frame therefore opens and closes on the SAME millisecond instant as the stream
+        // registration, while the tracker/transfer APIs called from this fixture stay in
+        // seconds and keep receiving nowSeconds unchanged.
         internal int V04Tick(double nowSeconds)
         {
             Time.realtimeSinceStartup = (float)nowSeconds;
-            workGovernor.BeginFrame(nowSeconds);
+            double nowMs = nowSeconds * 1000.0;
+            workGovernor.BeginFrame(nowMs);
             int before = v04Transport.SendCalls;
             TickGoopBaselineOutbox();
-            workGovernor.EndFrame(nowSeconds, 16.0);
+            workGovernor.EndFrame(nowMs, 16.0);
             return v04Transport.SendCalls - before;
         }
 
@@ -336,8 +341,19 @@ namespace EtgMultiplayer
             BaselineTransferTracker tracker = baselineTransfers;
             BaselineTransferTracker.Transfer transfer;
             BaselineTransferTracker.Verdict verdict = tracker.Peek(peer.Slot, out transfer);
+            // One shared query instant for BOTH controls, in the governor's own
+            // millisecond domain and inside its stream-staleness window:
+            //   * V04Tick(100.0) reads the fixture clock as 100.0 s, so the
+            //     product's registration site writes 100000 ms into the governor;
+            //   * StreamLive requires now - streamLastSeenMs <= StreamStaleMs
+            //     (= 2000.0 ms), otherwise StreamWaitMs returns 0;
+            //   * so the query instant is 100000 + 500 ms: a healthy stream has
+            //     accrued 500 ms of wait (> 0) while a suspended one must be 0.
+            // A raw 110.0 (seconds) produced 110 - 100000 = -99890 ms, and a raw
+            // 110000 ms landed 10000 ms after the stamp, i.e. outside the window.
+            double controlNowMs = (100.0 * 1000.0) + 500.0;
             double waitAfterSuspend = v04Governor.StreamWaitMs(
-                FrameWorkGovernor.WorkClassBaseline, peer.Slot, 110.0);
+                FrameWorkGovernor.WorkClassBaseline, peer.Slot, controlNowMs);
             V04Record("P03 suspend sends=" + suspendedTick + " cursor=" + transfer.cursor
                 + " accepted=" + transfer.bytesAccepted + " remaining=" + transfer.bytesRemaining
                 + " acceptedPlusRemaining=" + (transfer.bytesAccepted + transfer.bytesRemaining)
@@ -360,8 +376,12 @@ namespace EtgMultiplayer
             control.V04Reset();
             OutboxPeer controlPeer = control.V04AddPeer(1, 4013u, V04Datagrams(32, 250), 100.0);
             control.V04Tick(100.0);
+            // Same single millisecond instant as the suspension query above: the
+            // control's stream was registered by V04Tick(100.0) at 100000 ms, and
+            // controlNowMs keeps it inside the 2000 ms staleness window, so the
+            // healthy stream must accrue 500 ms of wait.
             double controlWait = control.v04Governor.StreamWaitMs(
-                FrameWorkGovernor.WorkClassBaseline, controlPeer.Slot, 110.0);
+                FrameWorkGovernor.WorkClassBaseline, controlPeer.Slot, controlNowMs);
             V04Record("P03 control healthyStream governorWaitMs=" + controlWait
                 + " baselineGrants=" + control.v04Governor.StreamGrants(
                     FrameWorkGovernor.WorkClassBaseline, controlPeer.Slot));

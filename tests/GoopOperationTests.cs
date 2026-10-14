@@ -26,8 +26,12 @@ public class DeadlyDeadlyGoopManager
         if (kind == EtgMultiplayer.GoopWire.OpCircle) Exists = true;
         if (kind == EtgMultiplayer.GoopWire.OpRemoveCircle) Exists = false;
     }
-    public void AddGoopCircle(Vector2 a, float b) { Enter(EtgMultiplayer.GoopWire.OpCircle); }
-    public void AddGoopRing(Vector2 a, float b, float c) { Enter(EtgMultiplayer.GoopWire.OpRing); }
+    // Signatures mirror the shipping Assembly-CSharp, optional parameters included, so the
+    // extracted product members bind exactly as they do against the real type.
+    public void AddGoopCircle(Vector2 a, float b, int sourceID = -1, bool suppressSplashes = false,
+        int sourceFrameCount = -1) { Enter(EtgMultiplayer.GoopWire.OpCircle); }
+    public void AddGoopRing(Vector2 a, float b, float c, int sourceID = -1, bool suppressSplashes = false,
+        int sourceFrameCount = -1) { Enter(EtgMultiplayer.GoopWire.OpRing); }
     public void AddGoopLine(Vector2 a, Vector2 b, float c) { Enter(EtgMultiplayer.GoopWire.OpLine); }
     public void AddGoopRect(Vector2 a, Vector2 b) { Enter(EtgMultiplayer.GoopWire.OpRect); }
     public void RemoveGoopCircle(Vector2 a, float b) { Enter(EtgMultiplayer.GoopWire.OpRemoveCircle); }
@@ -61,6 +65,7 @@ namespace EtgMultiplayer
             goopUnknownDefinitions, goopOpsDeferredWhileLoading, goopMissingManagerRejects, goopUnknownOpKindRejects,
             goopReplayAgedCells, goopReplayAgedOps, goopExpiredReplaySettled, goopRepairRearms, goopUnresolvedDropped;
         bool goopDeferredPrompt, goopRepairExhausted, goopRepairPending, goopBaselineRequested;
+        long goopSourceCauseZeroCaptured, goopSourceCauseReplays, goopCauseFormUnknowns;
         string goopRepairReason;
         List<byte[]> sent = new List<byte[]>();
         int baselines;
@@ -172,7 +177,8 @@ namespace EtgMultiplayer
             Check(Math.Abs(m.Age - 3) < .01f, "replay uses remaining lifetime instead of restarting");
 
             p = Client(); m = DeadlyDeadlyGoopManager.Current; p.hosting = true;
-            for (int i = 0; i < 700; i++) GoopRecord(p, m, GoopWire.OpCircle, 1, 1, 2, 0, 0);
+            for (int i = 0; i < 700; i++)
+                GoopRecord(p, m, GoopWire.OpCircle, 1, 1, 2, 0, 0, GoopWire.SourceCauseNone, false);
             Check(p.goopJournal.Count <= GoopJournalCapacity + GoopJournalPruneSlack && p.sent.Count == 0,
                 "capture immediately journals before paced send");
             p.TickGoop();

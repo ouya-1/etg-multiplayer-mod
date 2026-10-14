@@ -52,6 +52,32 @@ namespace EtgMultiplayer
             internal int environmentInFlight;
             internal readonly List<int> blankLedger = new List<int>();
             internal readonly List<int> environmentLedger = new List<int>();
+            // K2: the extracted session-teardown body writes these product fields
+            // (src/EtgMultiplayerSession.cs:782 clears connection.layoutJudgedFloor,
+            // src/EtgMultiplayerMod.cs:270 declares it as `public int`), so the S2
+            // partial declares them with the product's real types:
+            //   loadedFloor / layoutFloor / layoutJudgedFloor -> int
+            //   layoutHash -> uint (compared against 0u in the product)
+            //   genAuthoritySend -> EtgMultiplayerPlugin.GenAuthoritySendState
+            internal int loadedFloor;
+            internal int layoutFloor;
+            internal uint layoutHash;
+            internal int layoutJudgedFloor;
+            internal GenAuthoritySendState genAuthoritySend;
+        }
+
+        // Fixture-side mirror of the product's private nested send-state class
+        // (src/EtgMultiplayerGenerationAuthority.cs:124-130 declares snapshot /
+        // incarnation / cursor / retryAt).  The S2 extracted body only assigns
+        // `connection.genAuthoritySend = null`, so this mirror keeps the product
+        // contract and its field set visible instead of hiding it behind an empty
+        // stub.
+        internal sealed class GenAuthoritySendState
+        {
+            internal byte[] snapshot;
+            internal Guid incarnation;
+            internal int cursor;
+            internal float retryAt;
         }
 
         private void ResetLobbyReadiness() { }
@@ -65,6 +91,15 @@ namespace EtgMultiplayer
         private void ForgetDeathAckForSlot(int slot) { }
         private void ReleasePeerOrigin(Peer peer) { }
         private void ReleasePeerPoseNamespace(Peer peer) { }
+        // K2 boundary: the extracted session teardown calls the product's private
+        // ClearPlayerShotState (src/EtgMultiplayerPlayerShots.cs:871; also called
+        // from src/EtgMultiplayerProjectiles.cs:1294 and
+        // src/EtgMultiplayerSession.cs:858).  S2 asserts nothing about player-shot
+        // state, so this observable spy records the call instead of faking product
+        // behaviour; if an assertion ever depends on the real state, extract the
+        // real helper rather than extending this spy.
+        internal int clearPlayerShotStateCalls;
+        private void ClearPlayerShotState() { clearPlayerShotStateCalls++; }
         private void NoteLobbyEvent(string text) { }
         private void SendLobbyState() { }
         private static string MenuText(string english, string chinese) { return english; }
@@ -91,10 +126,17 @@ namespace EtgMultiplayer
         }
         private static void Tick(BoundaryScene scene, float now)
         {
+            // The fixture clock stays in SECONDS (`Time.realtimeSinceStartup`,
+            // `Time.unscaledTime`, `scene.ClockSeconds`), and the transfer/tracker
+            // APIs keep receiving seconds.  The governor/stream APIs are the
+            // millisecond ones: the product reads this fixture clock as
+            // `Time.realtimeSinceStartup * 1000.0`, so the frame must open on the
+            // same millisecond instant, not on the raw seconds value.
+            double nowMs = now * 1000.0;
             Time.realtimeSinceStartup = now;
             Time.unscaledTime = now;
             scene.ClockSeconds = now;
-            scene.Plugin.workGovernor.BeginFrame(now);
+            scene.Plugin.workGovernor.BeginFrame(nowMs);
             scene.Plugin.TickGoopBaselineOutbox();
         }
 

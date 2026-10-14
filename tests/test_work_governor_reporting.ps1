@@ -1,7 +1,23 @@
+[CmdletBinding()]
+param([string]$OutputRoot = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path $PSScriptRoot -Parent
-$run = Join-Path $project ('build/work-governor-reporting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$outRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) { Join-Path $project 'build' } else { [IO.Path]::GetFullPath($OutputRoot) }
+$run = Join-Path $outRoot ('work-governor-reporting-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$script:outcome = 'ERROR'
+$script:errorText = ''
+$script:cscPath = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$script:cscBefore = ''
+$script:cscAfter = ''
+$script:resultPath = Join-Path $run 'result.json'
+function Write-NewJson([string]$Path, $Value) {
+    $json = $Value | ConvertTo-Json -Depth 8
+    $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+}
+try {
 $null = New-Item -ItemType Directory -Path $run
 $files = @('src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProfiler.cs', 'src/EtgMultiplayerWorkScheduler.cs',
     'tests/WorkGovernorReportingTests.cs', 'tests/test_work_governor_reporting.ps1')
@@ -12,6 +28,7 @@ $manifest = foreach ($file in $files) {
     [pscustomobject]@{ source=$source; snapshot=$target; sha256=(Get-FileHash -LiteralPath $target).Hash }
 }
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8
+$script:cscBefore = (Get-FileHash -LiteralPath $script:cscPath).Hash
 $mod = [IO.File]::ReadAllText((Join-Path $run 'EtgMultiplayerMod.cs'))
 $profiler = [IO.File]::ReadAllText((Join-Path $run 'EtgMultiplayerProfiler.cs'))
 $governor = [IO.File]::ReadAllText((Join-Path $run 'EtgMultiplayerWorkScheduler.cs'))
@@ -89,7 +106,7 @@ function Once([string]$Text, [string]$From, [string]$To) {
     if ([regex]::Matches($Text, [regex]::Escape($From)).Count -ne 1) { throw "Nonunique mutation anchor: $From" }
     return $Text.Replace($From, $To)
 }
-$endFrame = 'workGovernor.EndFrame(Time.realtimeSinceStartup * 1000.0, dt * 1000.0);'
+$endFrame = 'workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);'
 $profile = 'ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);'
 $report = 'line.Append(" | ").Append(workGovernor.ReportLine());'
 $mutations = @(
@@ -126,10 +143,45 @@ foreach ($entry in $manifest) {
         if ((Get-FileHash -LiteralPath $path).Hash -ne $entry.sha256) { throw "Input drift: $path" }
     }
 }
-[ordered]@{passed=$true; checks=$baseline.checks; mutants=@($results); wiring=$wiring;
+$reportPayload = [ordered]@{passed=$true; checks=$baseline.checks; mutants=@($results); wiring=$wiring;
     generatedSha256=(Get-FileHash -LiteralPath (Join-Path $run 'baseline.cs')).Hash;
     instrumentedGovernorSha256=(Get-FileHash -LiteralPath $instrumentedPath).Hash;
     nativeUnityExecution=$false; productBuilt=$false;
-    formalPluginDeployed=$false; evidence=$run} | ConvertTo-Json |
-    Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
+    formalPluginDeployed=$false; evidence=$run}
+Write-NewJson (Join-Path $run 'result.json') $reportPayload
 Write-Host "GOVERNOR-REPORT PASS $($baseline.checks) checks / $(@($results).Count) mutants / $($wiring.Count) wiring $run"
+$script:outcome = 'PASS'
+}
+catch {
+    $script:errorText = ($_ | Out-String).Trim()
+    Write-Host ("REPORT-ERROR " + $script:errorText)
+}
+finally {
+    $script:cscAfter = if (Test-Path -LiteralPath $script:cscPath) { (Get-FileHash -LiteralPath $script:cscPath).Hash } else { '' }
+    $drift = @()
+    foreach ($entry in $manifest) {
+        foreach ($p in @($entry.source, $entry.snapshot)) {
+            if (-not (Test-Path -LiteralPath $p)) { $drift += "missing: $p"; continue }
+            if ((Get-FileHash -LiteralPath $p).Hash -ne $entry.sha256) { $drift += "drift: $p" }
+        }
+    }
+    if ($script:cscAfter -ne $script:cscBefore) { $drift += "drift: $script:cscPath" }
+    if ($drift.Count -ne 0) {
+        $script:outcome = 'FAIL'
+        $script:errorText = (@($script:errorText) + @($drift -join '; ') | Where-Object { $_ }) -join ' | '
+    }
+    if (-not (Test-Path -LiteralPath $script:resultPath)) {
+        try {
+            Write-NewJson $script:resultPath ([ordered]@{ schema='issue8-dsh-workgovernor-reporting-result-v1'
+                status=$script:outcome; error=$script:errorText; run=$run; cscBefore=$script:cscBefore
+                cscAfter=$script:cscAfter; finalizedBy='finally'; finalizedAtUtc=[DateTime]::UtcNow.ToString('o') })
+        } catch { Write-Host ('REPORT-RESULT-WRITE-ERROR ' + ($_ | Out-String).Trim()) }
+    }
+    try {
+        Write-NewJson (Join-Path $run 'cleanup.json') ([ordered]@{ schema='issue8-dsh-workgovernor-reporting-cleanup-v1'
+            run=$run; outcome=$script:outcome; inputDrift=$drift; cscDrift=($script:cscAfter -ne $script:cscBefore)
+            resultWritten=(Test-Path -LiteralPath $script:resultPath); finalizedAtUtc=[DateTime]::UtcNow.ToString('o') })
+    } catch { Write-Host ('REPORT-CLEANUP-WRITE-ERROR ' + ($_ | Out-String).Trim()) }
+    Write-Host ("REPORT-SUMMARY outcome=" + $script:outcome + " run=" + $run)
+    if ($script:outcome -ne 'PASS') { exit 1 }
+}
