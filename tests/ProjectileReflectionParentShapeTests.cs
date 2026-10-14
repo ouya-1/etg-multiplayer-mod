@@ -147,6 +147,8 @@ namespace EtgMultiplayer
         private static Projectile parentShapeCancelled;
         private static Action parentShapeBeforeCancel;
         private static int parentShapeSuppressed;
+        private static Projectile parentShapeFinalizerNested;
+        private static int parentShapeLateFinalizerCalls;
 
         private static string ShapeTypeName(Type type)
         {
@@ -243,6 +245,8 @@ namespace EtgMultiplayer
             parentShapeCancelled = null;
             parentShapeBeforeCancel = null;
             parentShapeSuppressed = 0;
+            parentShapeFinalizerNested = null;
+            parentShapeLateFinalizerCalls = 0;
             StaticReferenceManager.AllProjectiles.Clear();
             PassiveReflectItem.InRange.Clear();
             PassiveReflectItem.ReflectBulletsInRangeCalls = 0;
@@ -297,6 +301,17 @@ namespace EtgMultiplayer
                 || __exception.Message != "parent-shape-body-failure") return __exception;
             parentShapeSuppressed++;
             return null;
+        }
+
+        private static Exception ParentShapeLateReflectionFinalizer(Projectile p, Exception __exception)
+        {
+            if (ReferenceEquals(p, parentShapeCancelled) && parentShapeFinalizerNested != null)
+            {
+                parentShapeLateFinalizerCalls++;
+                PassiveReflectItem.ReflectBullet(parentShapeFinalizerNested, true,
+                    GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, 0f);
+            }
+            return __exception;
         }
 
         private static void ParentShapeObserve(string stage, LeasePair pair)
@@ -667,6 +682,38 @@ namespace EtgMultiplayer
                             "A swallowed body failure borrowed its nested completed body.");
                     }
                     finally { suppression.UnpatchSelf(); }
+                });
+                ParentShapeCase("parent-shape-late-finalizer-cannot-lend-cancelled-outer-tail", delegate {
+                    Plugin().IsClient = true;
+                    Projectile outer = ParentShapeShot(new AIActor());
+                    Projectile inner = ParentShapeShot(new AIActor());
+                    parentShapeCancelled = outer;
+                    parentShapeFinalizerNested = inner;
+                    ParentShapeSetWorld(outer);
+                    ParentShapeWithCancellation(Priority.First, delegate {
+                        Harmony late = new Harmony("etgm.tests.parent-shape-late-finalizer");
+                        try
+                        {
+                            late.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                                    "ParentShapeLateReflectionFinalizer") {
+                                        priority = Priority.Last, after = new[] { harmony.Id }
+                                    });
+                            int count = PassiveReflectItem.ReflectBulletsInRange(
+                                Vector2.zero, 2f, true, GameManager.Instance.PrimaryPlayer, 2f, 1f, 1f, true);
+                            Console.WriteLine("PARENT_SHAPE_LATE_FINALIZER=count:" + count
+                                + " outerCalls:" + outer.calls + " innerCalls:" + inner.calls
+                                + " finalizerCalls:" + parentShapeLateFinalizerCalls
+                                + " removed:" + ParentShapeProbe.removed.Count
+                                + " postprocessed:" + ParentShapeProbe.postprocessed.Count);
+                            Require(count == 1 && outer.calls == 0 && inner.calls == 1
+                                && parentShapeLateFinalizerCalls == 1,
+                                "The late-finalizer nested control did not execute exactly once.");
+                            Require(ParentShapeProbe.removed.Count == 0 && ParentShapeProbe.postprocessed.Count == 0,
+                                "The cancelled outer tail borrowed a later finalizer's nested result.");
+                        }
+                        finally { late.UnpatchSelf(); }
+                    });
                 });
             }
             finally

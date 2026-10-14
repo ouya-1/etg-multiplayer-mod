@@ -1,5 +1,29 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g39真实after-owner晚finalizer重入16/1
+
+基线2a8ad082c575ca5389fa8c2d025064cfc31d9522；#17评论968范围、970输入、971结果。
+仅ParentShapeTests新增1反例及probe，原15断言/产品/冻结47项/runner未改；
+夹具45535B/FDF740C642A28E46EEF2C920221B212A25466F94CFAC732FF0E2FA6DAB01CADE。
+固定PS7.6.7，ReviewParentShapes，新输出`local/issue17-parent-shapes-20261014-g39-resume`，
+3.3047669秒；compiler=0/fixture=1/runner=1，16/1、原15条PASS逐条核同。
+新用例以真实Harmony after=产品owner保证晚finalizer顺序，外层早prefix取消；
+count1/outerCalls0/innerCalls1/finalizerCalls1，却removed1/postprocessed1。
+唯一失败为`parent-shape-late-finalizer-cannot-lend-cancelled-outer-tail`：
+`The cancelled outer tail borrowed a later finalizer's nested result.`，FAIL_PARENT_SHAPES。
+安装/卸载完整，无capture异常，不改写g38有界15/0。
+
+115输入记录/78唯一路径独立核同；真实Start/Complete同runId
+26ff34a9-27bd-4858-b2f4-900b014e8d78，15:33:01.1395624Z至15:33:03.9949427Z/FAIL。
+开始SHA及生成物核同，runner28520已退出，祖先无reparse、无可见消费者。
+8文件501086B到501086B、0删除；464047B生成物清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+其余37039B为必要记录；不借用client围栏，不Prepare/Apply、改名、移动或重试旧拒绝。
+result.json10818B/8C052BDF06299371FDC54E91B6B67A1309CF3A5E1DB7989E7D2B59F841E1EC5B，
+test.log4405B/8D0C696430FBC6C9AA94BB7708748A3266B7C94107F8480272490B17377A729C；
+全部输出身份见#971。下一步入口绑定独立记录、逐线程栈与父scope单次消费，
+补平衡检查；修后重新47/0→225/0→原3反例→16项，不靠收尾优先级假装独立。
+无游戏/Unity/Wwise/部署，A/K2不重开，完整Goal开放。
+
 ## 2026-10-14：g38独立父形状原9加6全部通过
 
 基线662568f632ef0d3dfd87df312099638f7bf4941c；#17评论963前置、965结果。

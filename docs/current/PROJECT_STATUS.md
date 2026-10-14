@@ -1,5 +1,16 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g39晚finalizer重入反例16/1
+
+#17评论968/970/971：只加一条after-owner晚finalizer直接反射反例，产品及原15断言不改。
+原15项保持PASS；新增失败，compiler=0/fixture=1/runner=1，完整16/1。
+外层body0、内层body1、晚finalizer1次，外层却执行remove/postprocess各1；
+父scope收尾发布槽被后续内层成功覆盖已实测，不能仅靠Priority.Last保证调用归属。
+安装/卸载完整，无capture异常；78唯一路径核同，8输出501086B未变，
+464047B生成物清理BLOCKED，未绕过。下一步入口绑定独立调用并用逐线程栈保留嵌套身份，
+父scope只消费自己的记录；修后重新执行固定顺序门和原16项。
+完整Goal开放，无游戏/Unity/Wwise/部署，A/K2不重开。
+
 ## 2026-10-14：g38独立父形状15/0，原两条失败已覆盖
 
 #17评论963/965：原9用例与新增6对照全部通过，compiler=0/fixture=0/runner=0。
