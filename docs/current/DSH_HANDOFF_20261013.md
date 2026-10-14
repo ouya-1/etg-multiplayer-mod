@@ -1,5 +1,14 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：g26原3反例符合预期，不改写FAIL
+
+#17评论897/898记录231/3、228条PASS；三个历史反例精确匹配，
+修复项client-execution-waits-for-grant仍PASS，compiler=0/fixture=1/runner=0。
+35直接输入及75完整依赖基线全部核同，76唯一路径无变化。
+8文件472659B前后不变，临时CS/exe432303B清理BLOCKED，未Prepare/Apply或绕过。
+正常47/0、225/0及当前原3反例已按顺序执行，不代表A线或完整Goal完成。
+主审继续补既有Transport runner的真实回执，再执行重入回归和剩余边界审查；不重开A/K2。
+
 ## 2026-10-14：g25正常native225/0，主审继续后续门
 
 #17评论892/893：同g24源码正常native225/0，compiler=0/fixture=0/runner=0，

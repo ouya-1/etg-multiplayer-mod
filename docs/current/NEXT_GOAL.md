@@ -1,5 +1,15 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-10-14：三阶段离线门完成，转向传输和剩余边界
+
+g26/#17评论898：当前退休套件231/3，失败恰为原3条，
+client-execution-waits-for-grant保持PASS；compiler=0/fixture=1/runner=0，
+result与完成回执仍FAIL，不是业务全绿。此前正常47/0、225/0不变。
+主审下一步先为既有Transport runner接入生成前/完成回执，再运行新增3个重入回归，
+不改断言或现有业务边界；后续继续容量、终止清理及真实Range/Gun形状审查。
+g26的76唯一路径核同，8文件472659B未删，CS/exe432303B清理受策略排除记BLOCKED。
+不改前缀规避、不重开A/K2、不部署或执行Unity/Wwise；完整玩家可见Goal继续。
+
 ## 2026-10-14：正常47/0及225/0已过，继续原3退休反例
 
 g25/#17评论893为正常native225/0，compiler=0/fixture=0/runner=0，

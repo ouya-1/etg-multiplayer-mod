@@ -1,5 +1,51 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g26恰好原3退休反例，保持真实FAIL
+
+基线e8132697267c82f9f70debc7d734ecc52a3eef12，#17评论897前置、898结果。
+未改源码、夹具或runner。固定PS7、`-NoProfile -File tests/test_projectile_reflection_native.ps1`，
+当前src，`-Out local/issue17-retirement-main-20261014-g26-main-791120cf`，
+`-ReviewRetirement -ExpectFailure`，没有InstallOnly或修复前输入。
+3.2170801秒，compiler=0/fixture=1/runner=0，FAIL_PROPOSED_RETIREMENT_SEQUENCE，
+231检查/3失败、228条PASS。唯一摘要为
+`REFLECTION_NATIVE_CHECKS=231 FAIL=3 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0`。
+`PASS review-require-client-execution-waits-for-grant`明确存在，不恢复旧231/4。
+
+三个失败及原文如下；没有第四项，也不把预期反例改写成业务PASS：
+
+- `review-require-registered-host-stopped`：`Network removal left the old native object active: updates=1, projectileEnabled=True, bodyEnabled=True.`
+- `review-require-retired-endpoint-gate-stays-closed`：`Closed endpoint was forgotten by the native Update gate: allowed=True, updates=1.`
+- `review-require-retired-object-cannot-register-again`：`The same live enemy-owned object acquired another world id: old=1, new=2, births=2.`
+
+35直接输入及g24完整75依赖基线共110条逐项独立核同，76唯一路径无变化。
+冻结客户端及先前47/0、225/0的产品身份保持不变。
+输出根`local/issue17-retirement-main-20261014-g26-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| inputs.json | 8610 | 26F3EC6815866425B0B4B3D682CCF5B93D221A5C5FAF33E174AD7EB4F66DBAE4 |
+| result.json | 6719 | 36A6BA207C8863DCBBA3BCD52D816C4736C3E6ABD6A24B311B8F5C1C364814AF |
+| test.log | 12253 | 305B84886F6323D2FD45E812ED3751511CA89A090400A2393C30E3E8DA8903A0 |
+| spans.json | 10460 | DE0B8E6146CCD90B0FA0E7AF417F7E91794F9E192F278E0AEABADEEC40D83DC7 |
+| run-start.json | 868 | 856600C296A29FC8C550D20FB6433B82FB2BCCF5CB6BEB4C68DF577AC2E240D3 |
+| run-completed.json | 1446 | 6BCCA90098608AD8A39E34619DAEB6596CC8100CADAA305624784342360B2786 |
+| ReflectionNativeProductMembers.cs | 25263 | 2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0 |
+| projectile-reflection-native.exe | 407040 | CB6E53EC5CAAEDD2C6E30701BAF54AE9C2C9208D6FDC9C25C68D23A1F48690B6 |
+
+真实Start/Complete同runId539613a0-991c-480b-aa58-f007ccb8dabe，
+09:43:15.9366198Z至09:43:18.6578509Z，完成回执保留FAIL，开始SHA绑定核同。
+主runner35284/start09:43:15.5911012Z已退出；输出范围无可见消费者，祖先无reparse。
+不将进程扫描冒充排他句柄证明，不借用client runner的有界子进程PID/EOF围栏。
+
+清理仍BLOCKED_ACTIVE_ISSUE17_EXCLUDED：8文件472659B前后不变、删除0，
+临时CS25263B及exe407040B共432303B仍在。其余6文件40356B保留结果、日志、
+输入、成员范围及真实回执；本轮没有compile.log。没有Prepare/Apply、旧策略重试、
+改名、移动或替代删除方式，没有改写输入、结果或原始FAIL。
+
+47/0→225/0→当前原3退休反例已按序完成对应离线门。下一步给既有Transport runner
+补齐生成前/完成回执，再运行新增3个重入回归，并继续容量、终止和真实父方法语义审查。
+不等整个A线、#17或完整玩家可见Goal验收；未运行Unity/Wwise/游戏或部署。
+
 ## 2026-10-14：g25正常native225/0，临时产物清理BLOCKED
 
 基线27edcba022eae25d929c211709e9e6f8b0cb2cdd，#17评论892前置、893结果。
