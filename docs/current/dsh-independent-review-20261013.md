@@ -1,5 +1,35 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：DB5F 返回负控及 V04/S2 移植接入缺口
+
+#17评论744绑定src/EtgMultiplayerProjectileReflectionCallers.cs，
+65828B / `DB5F6448931BBB98E2B2140318F083524518501C2D69B7AE4061EA2DA1E67430`。
+指定pwsh7.6.5零文件同语义控制确认直接count/V8临时量通过，
+旧覆写及两ret不可达反例现已拒绝；新增形状仍误接受：
+`ldc.i4.0; stloc.s V8; br.s Lret; [不可达ldloc.0; stloc.s V8]; Lret: ldloc.s V8; ret`。
+492-500只按文字向前找store，未证明可达；实际返回0而retCount=countedRets=1。
+这不是执行产品或Harmony的证明。msg_da84c7b31f83交原A窄修真实标签路径，
+保留计数/tail/断言/优化参数及全部负控；没有主审产品编辑或正常套件。
+
+#8评论745绑定tests/test_v04_producers.ps1，
+77006B / `9C6112CC70C8F964A07D174C2B7539A869E491BD1D2D2BD137C01E52D038ABAE`，
+及tests/test_s2_integration.ps1，
+76509B / `64F556BCBF6BA2579F25E8400053846511FDA051E27AC73203DBCC5ED56DF28A`。
+19个安全函数的AST文本SHA与Cannon全部相同，两文件parse0，三Host身份未变。
+但S2 1128/1136调用只给Path及compile/run字面量，缺真实输出/Role/Source；
+AST与7.6.5参数绑定控制一致。V04 1168把string[]交给[string]也会折叠日志行，
+日志来源还需真实childId。V04 1186/S2 1142的Export-Csv未登记生成。
+V04 885的baseline在本runner未赋值，StrictMode抛错后903吞掉失败result；
+S2同源trap丢统计，成功checks还固定null，而夹具实际输出pass/fail摘要。
+V04 646-649/S2 638-641递归删除目录不符本次边界；两success的
+realApiCompile=true没有真实游戏API编译支撑，不能扩大执行来填字段。
+派生输入还须关联已读原/冻结源及抽取/clock账；日志消费区分内存和读盘。
+
+msg_54849942aa4a已发原K2，完整消息和后续实际读码活动已核；
+delivery_82888235b4c8处理后已ack，无本人结算或释放。
+两runner仍由原K2修，三Host/fixture/src保持；未正常运行、生成输出或删除，
+0→0B，无Prepare/Apply、补录或旧根重试。三Host通过不撤回，完整Goal不缩减。
+
 ## 2026-10-14：g12 第三项失败闭环及 K2 原 Task 范围复核
 
 按#17评论735登记75输入，实际命令：
