@@ -159,6 +159,13 @@ try {
     $lines = @(Get-Content -LiteralPath (Join-Path $Out 'test.log'))
     if ($ReviewParentShapes) {
         $result.parentShapes.raw = @($lines | Where-Object { $_ -like 'PARENT_SHAPE_*' })
+        $shapeMetadata = @($lines | Where-Object { $_ -match '^PARENT_SHAPE_METADATA=VERIFIED RANGE_REFLECT=\d+ RANGE_REMOVE=\d+ RANGE_POST=\d+ GUN_REFLECT=\d+ GUN_SLASH=\d+$' })
+        $result.parentShapes.metadataVerified = $shapeMetadata.Count -eq 1
+        $result.parentShapes.phases = @($lines | Where-Object { $_ -like 'PARENT_SHAPE_PHASE=*' })
+        $result.parentShapes.installCompleted = @($lines | Where-Object { $_ -ceq 'PARENT_SHAPE_PHASE=INSTALL_DONE' }).Count -eq 1
+        $result.parentShapes.unpatchCompleted = @($lines | Where-Object { $_ -ceq 'PARENT_SHAPE_PHASE=UNPATCH_PRODUCT_DONE' }).Count -eq 1
+        $result.harmonyExecution = $result.parentShapes.installCompleted
+        $result.pluginHookExecution = $result.parentShapes.installCompleted
     }
     $result.failures = @($lines | Where-Object { $_ -like 'FAIL *' })
     $summary = @($lines | Select-String '^REFLECTION_NATIVE_CHECKS=(\d+) FAIL=(\d+) HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0$')
@@ -368,7 +375,6 @@ try {
         }
     } elseif ($ReviewParentShapes) {
         $shapeSummary = @($lines | Select-String '^REFLECTION_PARENT_SHAPES_CHECKS=(\d+) FAIL=(\d+) SHIPPED_METADATA=1 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0$')
-        $shapeMetadata = @($lines | Where-Object { $_ -match '^PARENT_SHAPE_METADATA=VERIFIED RANGE_REFLECT=\d+ RANGE_REMOVE=\d+ RANGE_POST=\d+ GUN_REFLECT=\d+ GUN_SLASH=\d+$' })
         if ($shapeSummary.Count -ne 1 -or $shapeMetadata.Count -ne 1 -or $summary.Count -ne 0) {
             throw 'Missing, ambiguous or mixed parent-shape review evidence.'
         }

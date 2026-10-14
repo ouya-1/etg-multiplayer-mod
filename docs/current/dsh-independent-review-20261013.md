@@ -1,5 +1,42 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g33账户和卸载阶段的独立取证
+
+基线3fa01b07473b33cde263bd0967a2bfaae0e18ac5；#17评论937运行前78输入、938结果。
+仅ParentShapeTests增加只读状态/阶段，native runner在摘要验证前保全原文并独立解析
+metadataVerified/installCompleted/unpatchCompleted；产品、冻结47项和原9项断言不改。
+固定PS7.6.7，`-NoProfile -File tests/test_projectile_reflection_native.ps1
+-Out local/issue17-parent-shapes-20261014-g33-resume -ReviewParentShapes`。
+3.3787346秒，compiler=0/fixture=70/runner=1，FAIL_EXECUTION_OR_VALIDATION；
+6条PASS、原3条FAIL后缺完整摘要，checks=null，不写成完整9/3或业务通过。
+
+Range/Sword各2 pending、2 forwarded、0 rejected；settle后hostInbox=2/clientInbox=0，
+所有grant/consumed/bodyCompleted/scopeCompleted=false，尚未进入已授权尾部。
+取消用例count=2/cancelledCalls=0/localCalls=1，却removed=2/postprocessed=2。
+INSTALL_DONE及UNPATCH_CANCEL_DONE存在，只有UNPATCH_PRODUCT_BEGIN、没有DONE。
+完整4层capture前三层HarmonyException/IL Compile Error，末层System.Exception/
+`Parameter __runOriginal does not contain a valid index`；确认在产品卸载阶段，
+不是历史安装异常重现。具体异常targetType/method/tailName仍unknown，不补猜测。
+metadataVerified/installCompleted=true，unpatchCompleted=false；原文保存在parentShapes.raw。
+
+| 本轮两测试输入 | 字节 | SHA256 |
+| --- | ---: | --- |
+| tests/ProjectileReflectionParentShapeTests.cs | 31053 | CA4932A9252849B5DBBB606B70BE79D7EBA761D2B0C819B2225ED74951FFE3DD |
+| tests/test_projectile_reflection_native.ps1 | 29090 | ADF073FF12DB2FCD496B85E774783F5ADBFEFB26B72E1805CFD734E271855374 |
+
+当前78输入与runner37直接输入共115条/78唯一路径独立核同，未改旧环境清单。
+真实Start/Complete同runId e59d9d71-81f9-488e-8158-8e5d572f2f4f，
+14:19:58.1163622Z至14:20:00.9562257Z/FAIL；开始SHA及生成文件身份核同。
+result.json为12414B/3BB51571C07C61549E56171CDCE0A51CFF659AF03D658F8DD9DDC4B58AF83427，
+test.log为4467B/96127BE4EB3A24121C4E6F461E8EE3B17C053B6444B6F63B51E90A1DA5EB3226。
+全部8文件身份见#938；runner11804已退出，祖先无reparse、无可见运行消费者。
+即时清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，492504B到492504B、0删除；
+生成CS/exe453807B受阻，其余38697B保留结果、输入、阶段异常和真实回执。
+没有Prepare/Apply、改名、搬移或绕过，不把进程扫描当排他句柄证明。
+下一步核对并修正LeasePair的业务处理器接线及既有Finalizer优先卸载顺序，
+再验证实际授权尾部，不把静态0f线索当两个批量失败的已证根因。
+无游戏/Unity/Wwise或部署；A/K2不重开，完整Goal开放。
+
 ## 2026-10-14：接管 g32 失败 WIP 与环境身份差异
 
 从指定Codex会话`01a135a4-ef82-78d0-ab37-1f11094644c3`恢复任务，

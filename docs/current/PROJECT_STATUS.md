@@ -1,5 +1,17 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g33拆分授权、取消尾部与卸载失败
+
+#17评论937/938：仅两测试文件加只读账户和阶段取证，产品及原9项断言不改。
+compiler=0/fixture=70/runner=1；观察6 PASS、3 FAIL后卸载异常，checks=null。
+Range/Sword各2请求停在hostInbox，grant/consumed/bodyCompleted均false，尚未进入授权尾部；
+取消用例反射本体0次，却执行池移除及后处理，尾部门禁缺口已实测。
+安装和取消钩子卸载均完成；产品卸载仅BEGIN，完整异常末层仍为
+`Parameter __runOriginal does not contain a valid index`，不是安装异常重现。
+78唯一路径当前输入独立核同；清理BLOCKED，8文件492504B未变，其中生成CS/exe453807B。
+下一步先修夹具业务处理器接线和依赖卸载顺序，再验证实际授权尾部；冻结47项不改。
+主审继续，不重开A/K2，不执行游戏/Unity/Wwise或部署，完整Goal开放。
+
 ## 2026-10-14：新会话接管 g32 失败检查点
 
 已读取指定会话 `01a135a4-ef82-78d0-ab37-1f11094644c3`，并以实时远端及

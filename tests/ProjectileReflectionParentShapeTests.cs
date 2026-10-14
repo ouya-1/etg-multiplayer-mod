@@ -269,6 +269,38 @@ namespace EtgMultiplayer
         private static bool ParentShapeReflectionPrefix(Projectile p)
         { return !ReferenceEquals(p, parentShapeCancelled); }
 
+        private static void ParentShapeObserve(string stage, LeasePair pair)
+        {
+            Console.WriteLine("PARENT_SHAPE_STATE=" + stage
+                + " pending=" + pair.C.clientReflectionPending.Count
+                + " deferred=" + pair.C.clientReflectionDeferredCalls.Count
+                + " forwarded=" + pair.C.clientReflectionForwarded
+                + " rejected=" + pair.C.clientReflectionRejected
+                + " applied=" + pair.C.clientReflectionApplied
+                + " indeterminate=" + pair.C.clientReflectionIndeterminate
+                + " removed=" + ParentShapeProbe.removed.Count
+                + " postprocessed=" + ParentShapeProbe.postprocessed.Count
+                + " outside=" + ParentShapeProbe.swordOutsideCalls
+                + " hostInbox=" + pair.HP.delivery.InboxCount
+                + " clientInbox=" + pair.CP.delivery.InboxCount);
+            foreach (ClientReflectionPending pending in pair.C.clientReflectionPending)
+            {
+                NativeReflectionDeferredCall deferred = pending.deferred;
+                NativeReflectionCallerScope scope = deferred == null ? null : deferred.scope;
+                Console.WriteLine("PARENT_SHAPE_ACCOUNT=" + stage + " id=" + pending.id
+                    + " calls=" + (pending.projectile == null ? -1 : pending.projectile.calls)
+                    + " slash=" + (pending.projectile == null ? -1 : pending.projectile.LastReflectedSlashId)
+                    + " request=" + (pending.request != null) + " grant=" + (pending.grant != null)
+                    + " consumed=" + pending.consumed + " bodyCompleted=" + pending.bodyCompleted
+                    + " confirmed=" + pending.confirmed + " tracker=" + pending.reportTracker
+                    + " method=" + (deferred == null || deferred.method == null ? "unknown" : deferred.method.Name)
+                    + " waiting=" + (deferred != null && deferred.waiting)
+                    + " wholeEntry=" + (deferred != null && deferred.wholeEntry)
+                    + " scopeCompleted=" + (scope != null && scope.completed)
+                    + " scopeFailed=" + (scope != null && scope.failed));
+            }
+        }
+
         private static void ParentShapeSettle(LeasePair pair)
         {
             pair.Tick(pair.C, 10.2f); pair.Pump();
@@ -283,7 +315,9 @@ namespace EtgMultiplayer
         {
             VerifyParentShapeMetadata(gameAssembly);
             Harmony harmony = new Harmony("etgm.tests.projectile-reflection-parent-shapes");
+            Console.WriteLine("PARENT_SHAPE_PHASE=INSTALL_BEGIN");
             Plugin().InstallProjectileHooks(harmony);
+            Console.WriteLine("PARENT_SHAPE_PHASE=INSTALL_DONE");
             try
             {
                 ParentShapeCase("parent-shape-real-installer-owns-both-tail-transpilers", delegate {
@@ -360,7 +394,9 @@ namespace EtgMultiplayer
                     Require(count == 3 && pair.Replica.calls == 0 && second.calls == 0 && local.calls == 1
                         && ParentShapeProbe.postprocessed.Count == 1 && ParentShapeProbe.removed.Count == 1,
                         "The initial sweep lost its count/local body or ran a projection tail before its grant.");
+                    ParentShapeObserve("range-before-grants", pair);
                     ParentShapeSettle(pair);
+                    ParentShapeObserve("range-after-grants", pair);
                     Require(pair.Replica.calls == 1 && second.calls == 1 && local.calls == 1
                         && ParentShapeProbe.removed.Count == 3 && ParentShapeProbe.postprocessed.Count == 3,
                         "Granted range bodies and tails did not execute exactly once per shot.");
@@ -421,7 +457,9 @@ namespace EtgMultiplayer
                         && second.calls == 0 && second.LastReflectedSlashId == 0
                         && hit.Count == 1 && ParentShapeProbe.swordOutsideCalls == 1,
                         "The sword borrowed another shot's tail or repeated outside work before a grant.");
+                    ParentShapeObserve("sword-before-grants", pair);
                     ParentShapeSettle(pair);
+                    ParentShapeObserve("sword-after-grants", pair);
                     Require(pair.Replica.calls == 1 && second.calls == 1
                         && pair.Replica.LastReflectedSlashId == 73 && second.LastReflectedSlashId == 73
                         && hit.Count == 1 && ParentShapeProbe.swordOutsideCalls == 1,
@@ -443,6 +481,10 @@ namespace EtgMultiplayer
                             prefix, null, null, null, null);
                         int count = PassiveReflectItem.ReflectBulletsInRange(
                             Vector2.zero, 2f, true, new PlayerController(), 2f, 1f, 1f, true);
+                        Console.WriteLine("PARENT_SHAPE_CANCEL=count:" + count
+                            + " cancelledCalls:" + cancelled.calls + " localCalls:" + local.calls
+                            + " removed:" + ParentShapeProbe.removed.Count
+                            + " postprocessed:" + ParentShapeProbe.postprocessed.Count);
                         Require(count == 2 && cancelled.calls == 0 && local.calls == 1,
                             "Cancellation changed the parent count or the next reflection body.");
                         Require(ParentShapeProbe.removed.Count == 1
@@ -450,12 +492,18 @@ namespace EtgMultiplayer
                             && ParentShapeProbe.postprocessed.Count == 1
                             && ReferenceEquals(ParentShapeProbe.postprocessed[0].Item1, local),
                             "A cancelled reflection borrowed a tail from its neighbour.");
-                    } finally { cancellation.UnpatchSelf(); }
+                    } finally {
+                        Console.WriteLine("PARENT_SHAPE_PHASE=UNPATCH_CANCEL_BEGIN");
+                        cancellation.UnpatchSelf();
+                        Console.WriteLine("PARENT_SHAPE_PHASE=UNPATCH_CANCEL_DONE");
+                    }
                 });
             }
             finally
             {
+                Console.WriteLine("PARENT_SHAPE_PHASE=UNPATCH_PRODUCT_BEGIN");
                 harmony.UnpatchSelf();
+                Console.WriteLine("PARENT_SHAPE_PHASE=UNPATCH_PRODUCT_DONE");
                 Instance = null;
                 StaticReferenceManager.AllProjectiles.Clear();
             }
