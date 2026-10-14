@@ -53,15 +53,13 @@ namespace UnityEngine
     }
 }
 public class GameActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
-public sealed class PlayerController : GameActor
+public sealed partial class PlayerController : GameActor
 {
-    // The shipped ReflectBulletsInRange tail calls this right after returning the
-    // projectile to the pool (IL_00E8). Fixture stand-in so the tail transpiler's
-    // shape check sees the shipped sequence in this compilation unit too.
+    // Legacy helper for the compatibility profile, not the shipped two-argument API.
     public static int CustomPostProcessCalls;
     public void CustomPostProcessProjectile(Projectile projectile) { CustomPostProcessCalls++; }
 }
-public sealed class AIActor : GameActor { }
+public sealed partial class AIActor : GameActor { }
 public sealed class GameManager
 {
     public static GameManager Instance;
@@ -88,7 +86,7 @@ public sealed class SpeculativeRigidbody
 }
 public sealed class ProjectileData { public float damage = 1f; }
 [Flags] public enum CoreDamageTypes { None = 0, Poison = 1 }
-public sealed class Sprite
+public sealed partial class Sprite
 {
     public Vector3 scale = Vector3.one;
     public int spriteId;
@@ -104,7 +102,7 @@ public sealed class tk2dSpriteAnimator
     public bool invulnerable;
     public bool QueryInvulnerabilityFrame() { return invulnerable; }
 }
-public sealed class Projectile
+public sealed partial class Projectile
 {
     public readonly GameObject gameObject = new GameObject();
     public readonly Transform transform = new Transform();
@@ -798,6 +796,11 @@ public static class ReflectionNativeTestEntry
             string path = Path.Combine(args[0], new AssemblyName(e.Name).Name + ".dll");
             return File.Exists(path) ? Assembly.LoadFrom(path) : null;
         };
+#if REFLECTION_PARENT_SHAPES
+        if (args.Length != 3 || args[1] != "parent-shapes")
+            throw new InvalidOperationException("The parent-shape profile cannot run a compatibility suite.");
+        return EtgMultiplayer.EtgMultiplayerPlugin.RunParentShapeReview(args[2]);
+#else
         if (args.Length > 1 && args[1] == "install-only")
         {
             // Routed before the suite entry on purpose: the diagnostic must be unable to
@@ -806,5 +809,6 @@ public static class ReflectionNativeTestEntry
         }
         return EtgMultiplayer.EtgMultiplayerPlugin.RunNativeHookTests(
             args.Length > 1 && args[1] == "retirement-review");
+#endif
     }
 }

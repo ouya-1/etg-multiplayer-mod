@@ -1,5 +1,26 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：新会话接管 g32 失败检查点
+
+已读取指定会话 `01a135a4-ef82-78d0-ab37-1f11094644c3`，并以实时远端及
+#17 评论932接续。g32四测试与四文档先按失败WIP归档；8输出483637B与#931全数核同。
+冻结客户端及仓库源码未变；#930的78输入有40项Windows .NET编译器/框架身份不同，
+其余38项核同，原因与变化时点未知。当前PowerShell为7.6.7；历史清单不改写，
+新轮次须重绑当前环境。此轮未测试或删除，新增输出0B到0B，旧清理BLOCKED保持。
+主审按#846授权继续父形状失败诊断，不重开A/K2、不执行游戏/Unity/Wwise或部署。
+
+## 2026-10-14：g32父方法形状发现新失败，候选未接受
+
+#17评论929/930/931：新增独立ReviewParentShapes模式，普通兼容夹具和冻结47项不改。
+Cecil只读当前游戏Range/Gun签名、计数、池/后处理和SlashId尾通过，真实产品钩子已安装；
+观察到6条PASS、3条FAIL，随后卸载抛异常，无完整摘要，checks=null。
+compiler=0/fixture=70/runner=1；4层真实异常链末层为
+`System.Exception: Parameter __runOriginal does not contain a valid index`，前三层为
+`HarmonyLib.HarmonyException: IL Compile Error (unknown location)`，不是历史安装异常重现。
+两批量授权尾部及取消反射用例失败，先补阶段/状态取证，不凭笼统失败直接改产品。
+37直接输入与运行前78输入联合115条/78唯一路径核同；清理BLOCKED，8文件483637B未变，
+临时CS/exe451247B仍在，未Prepare/Apply或绕过。完整Goal开放，无游戏/Unity/Wwise/部署。
+
 ## 2026-10-14：g31当前原3退休反例精确匹配
 
 #17评论924/925：同g29/g30源码退休审查231/3，228条PASS，原3条反例逐项核同，

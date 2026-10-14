@@ -1,0 +1,469 @@
+#if REFLECTION_PARENT_SHAPES
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using UnityEngine;
+
+// Independent CLR contract models for the reflection slices. The game assembly is
+// read as metadata only; Unity object lifetime and non-reflection sword work are probes.
+public static class ParentShapeProbe
+{
+    public static readonly List<Transform> removed = new List<Transform>();
+    public static readonly List<Tuple<Projectile, float>> postprocessed =
+        new List<Tuple<Projectile, float>>();
+    public static Action<Projectile, float> postprocess;
+    public static Action outsideSwordReflection;
+    public static int swordOutsideCalls, blankBranchCalls;
+
+    public static void Reset()
+    {
+        removed.Clear();
+        postprocessed.Clear();
+        postprocess = null;
+        outsideSwordReflection = null;
+        swordOutsideCalls = blankBranchCalls = 0;
+    }
+}
+
+namespace PathologicalGames
+{
+    public sealed class SpawnPool
+    {
+        public void Remove(Transform instance) { ParentShapeProbe.removed.Add(instance); }
+    }
+}
+
+public static class SpawnManager
+{
+    private static readonly PathologicalGames.SpawnPool pool = new PathologicalGames.SpawnPool();
+    public static PathologicalGames.SpawnPool PoolManager { get { return pool; } }
+}
+
+public sealed partial class PlayerController
+{
+    public void CustomPostProcessProjectile(Projectile projectile, float effectChanceScalar)
+    {
+        CustomPostProcessCalls++;
+        ParentShapeProbe.postprocessed.Add(Tuple.Create(projectile, effectChanceScalar));
+        if (ParentShapeProbe.postprocess != null)
+            ParentShapeProbe.postprocess(projectile, effectChanceScalar);
+    }
+}
+
+public sealed partial class AIActor { public bool IsNormalEnemy = true; }
+public sealed partial class Sprite { public Vector2 WorldCenter; }
+public sealed partial class Projectile { public bool IsReflectedBySword = true; }
+
+public partial class PassiveReflectItem
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int ReflectBulletsInRange(Vector2 center, float radius, bool retarget, GameActor owner,
+        float speed, float scale = 1f, float damage = 1f, bool postprocess = false)
+    {
+        int reflected = 0;
+        float squared = radius * radius;
+        ReadOnlyCollection<Projectile> projectiles = StaticReferenceManager.AllProjectiles.AsReadOnly();
+        ReflectBulletsInRangeCalls++;
+        for (int i = 0; i < projectiles.Count; i++)
+        {
+            Projectile p = projectiles[i];
+            if (p == null || p.Owner is PlayerController || p.specRigidbody == null || p.sprite == null)
+                continue;
+            if ((p.sprite.WorldCenter - center).sqrMagnitude > squared) continue;
+            ReflectBulletCallsInsideRange++;
+            ReflectBullet(p, retarget, owner, speed, scale, damage, 0f);
+            reflected++;
+            if (postprocess && owner is PlayerController)
+            {
+                SpawnManager.PoolManager.Remove(p.transform);
+                ((PlayerController)owner).CustomPostProcessProjectile(p, 1f);
+            }
+        }
+        return reflected;
+    }
+}
+
+public partial class Gun
+{
+    public bool HeroSwordDoesntBlank = true;
+    public readonly Transform m_casingLaunchAttachPoint =
+        new Transform { position = new Vector3(2f, 0f, 0f) };
+    public readonly Transform PrimaryHandAttachPoint = new Transform();
+    public float CurrentAngle;
+
+    private static float ShapeDeltaAngle(float current, float target)
+    {
+        float delta = Mathf.Repeat(target - current, 360f);
+        return delta > 180f ? delta - 360f : delta;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    protected void HandleHeroSwordSlash(List<SpeculativeRigidbody> hit, Vector2 origin, int slashId)
+    {
+        float radius = ((Vector2)m_casingLaunchAttachPoint.position
+            - (Vector2)PrimaryHandAttachPoint.position).magnitude * 1.85f;
+        float squared = radius * radius;
+        if (HeroSwordDoesntBlank)
+        {
+            ReadOnlyCollection<Projectile> projectiles = StaticReferenceManager.AllProjectiles.AsReadOnly();
+            for (int i = projectiles.Count - 1; i >= 0; i--)
+            {
+                Projectile p = projectiles[i];
+                if (p == null || p.Owner is PlayerController || !p.IsReflectedBySword
+                    || p.LastReflectedSlashId == slashId) continue;
+                AIActor enemy = p.Owner as AIActor;
+                if (enemy != null && !enemy.IsNormalEnemy) continue;
+                Vector2 offset = p.sprite.WorldCenter - origin;
+                if (offset.sqrMagnitude >= squared) continue;
+                float angle = (float)(Math.Atan2(offset.y, offset.x) * 180.0 / Math.PI);
+                if (ShapeDeltaAngle(CurrentAngle, angle) >= 45f) continue;
+                PassiveReflectItem.ReflectBullet(p, true, m_owner, 2f, 1f, 1f, 0f);
+                p.LastReflectedSlashId = slashId;
+            }
+        }
+        else ParentShapeProbe.blankBranchCalls++;
+        // The game's damage, breakables and already-hit processing are outside the
+        // adapted slice. This probe detects accidental replay/skipping, not their semantics.
+        ParentShapeProbe.swordOutsideCalls++;
+        if (ParentShapeProbe.outsideSwordReflection != null)
+            ParentShapeProbe.outsideSwordReflection();
+    }
+
+    public void TestShapeSlash(List<SpeculativeRigidbody> hit, Vector2 origin, int slashId)
+    { HandleHeroSwordSlash(hit, origin, slashId); }
+}
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static int parentShapeChecks, parentShapeFailures;
+        private static Projectile parentShapeCancelled;
+
+        private static string ShapeTypeName(Type type)
+        {
+            if (!type.IsGenericType) return type.FullName;
+            return type.GetGenericTypeDefinition().FullName + "<"
+                + string.Join(",", type.GetGenericArguments().Select(ShapeTypeName).ToArray()) + ">";
+        }
+
+        private static MethodDefinition ShapeMethod(ModuleDefinition game, Type fixture, string name)
+        {
+            TypeDefinition type = game.Types.Single(t => t.FullName == fixture.FullName);
+            MethodDefinition method = type.Methods.Single(m => m.Name == name);
+            MethodInfo model = fixture.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static);
+            Require(model != null && method.IsStatic == model.IsStatic
+                && method.ReturnType.FullName == ShapeTypeName(model.ReturnType)
+                && method.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(
+                    model.GetParameters().Select(p => ShapeTypeName(p.ParameterType))),
+                "The game and CLR parent signatures differ: " + name);
+            return method;
+        }
+
+        private static Instruction ShapeCall(MethodDefinition method, string owner, string name)
+        {
+            return method.Body.Instructions.Single(i => {
+                MethodReference call = i.Operand as MethodReference;
+                return call != null && call.DeclaringType.FullName == owner && call.Name == name;
+            });
+        }
+
+        private static void VerifyParentShapeMetadata(string gameAssembly)
+        {
+            using (ModuleDefinition game = ModuleDefinition.ReadModule(gameAssembly))
+            {
+                MethodDefinition range = ShapeMethod(game, typeof(PassiveReflectItem), "ReflectBulletsInRange");
+                Instruction reflection = ShapeCall(range, "PassiveReflectItem", "ReflectBullet");
+                Require(reflection.Next.OpCode.Code == Code.Ldloc_0
+                    && reflection.Next.Next.OpCode.Code == Code.Ldc_I4_1
+                    && reflection.Next.Next.Next.OpCode.Code == Code.Add
+                    && reflection.Next.Next.Next.Next.OpCode.Code == Code.Stloc_0
+                    && range.Body.Instructions[range.Body.Instructions.Count - 2].OpCode.Code == Code.Ldloc_0
+                    && range.Body.Instructions.Last().OpCode.Code == Code.Ret,
+                    "The game range no longer returns its post-reflection counter.");
+                Instruction remove = ShapeCall(range, "PathologicalGames.SpawnPool", "Remove");
+                Instruction post = ShapeCall(range, "PlayerController", "CustomPostProcessProjectile");
+                MethodReference removeMethod = (MethodReference)remove.Operand;
+                MethodReference postMethod = (MethodReference)post.Operand;
+                Require(removeMethod.ReturnType.FullName == "System.Void"
+                    && removeMethod.Parameters.Count == 1
+                    && removeMethod.Parameters[0].ParameterType.FullName == "UnityEngine.Transform"
+                    && postMethod.ReturnType.FullName == "System.Void"
+                    && postMethod.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(
+                        new[] { "Projectile", "System.Single" })
+                    && post.Previous.OpCode.Code == Code.Ldc_R4 && (float)post.Previous.Operand == 1f
+                    && reflection.Offset < remove.Offset && remove.Offset < post.Offset,
+                    "The game range pool/postprocess contract changed.");
+                ShapeCall(range, "StaticReferenceManager", "get_AllProjectiles");
+                ShapeCall(range, "SpawnManager", "get_PoolManager");
+
+                MethodDefinition sword = ShapeMethod(game, typeof(Gun), "HandleHeroSwordSlash");
+                Instruction swordReflection = ShapeCall(sword, "PassiveReflectItem", "ReflectBullet");
+                Instruction slashWrite = ShapeCall(sword, "Projectile", "set_LastReflectedSlashId");
+                Require(swordReflection.Next.Next.OpCode.Code == Code.Ldarg_3
+                    && ReferenceEquals(swordReflection.Next.Next.Next, slashWrite)
+                    && swordReflection.Previous.OpCode.Code == Code.Ldc_R4
+                    && (float)swordReflection.Previous.Operand == 0f
+                    && (float)swordReflection.Previous.Previous.Operand == 1f
+                    && (float)swordReflection.Previous.Previous.Previous.Operand == 1f
+                    && (float)swordReflection.Previous.Previous.Previous.Previous.Operand == 2f,
+                    "The game sword reflection parameters or slash tail changed.");
+                ShapeCall(sword, "Projectile", "get_IsReflectedBySword");
+                ShapeCall(sword, "Projectile", "get_LastReflectedSlashId");
+                Require(sword.Body.Instructions.Any(i => {
+                    FieldReference field = i.Operand as FieldReference;
+                    return field != null && field.DeclaringType.FullName == "AIActor"
+                        && field.Name == "IsNormalEnemy";
+                }), "The game sword enemy filter changed.");
+                Require(sword.Body.Instructions.Any(i => {
+                    MethodReference call = i.Operand as MethodReference;
+                    return i.Offset < swordReflection.Offset && call != null
+                        && call.DeclaringType.FullName == "StaticReferenceManager"
+                        && call.Name == "get_AllProjectiles";
+                }), "The sword reflection no longer reads the global projectile collection.");
+                Console.WriteLine("PARENT_SHAPE_METADATA=VERIFIED RANGE_REFLECT=" + reflection.Offset
+                    + " RANGE_REMOVE=" + remove.Offset + " RANGE_POST=" + post.Offset
+                    + " GUN_REFLECT=" + swordReflection.Offset + " GUN_SLASH=" + slashWrite.Offset);
+            }
+        }
+
+        private static void ParentShapeCase(string name, Action body)
+        {
+            parentShapeChecks++;
+            Instance = null;
+            parentShapeCancelled = null;
+            StaticReferenceManager.AllProjectiles.Clear();
+            PassiveReflectItem.InRange.Clear();
+            PassiveReflectItem.ReflectBulletsInRangeCalls = 0;
+            PassiveReflectItem.ReflectBulletCallsInsideRange = 0;
+            ReflectionCallerFixture.body = null;
+            ParentShapeProbe.Reset();
+            try { body(); Console.WriteLine("PASS " + name); }
+            catch (Exception e) {
+                parentShapeFailures++;
+                Console.WriteLine("FAIL " + name + ": " + e.GetType().FullName + ": " + e.Message);
+            }
+        }
+
+        private static Projectile ParentShapeShot(GameActor owner, float x = 0.5f, float y = 0f)
+        {
+            Projectile p = new Projectile { Owner = owner, Shooter = owner == null ? null : owner.specRigidbody };
+            p.specRigidbody.projectile = p;
+            p.sprite.WorldCenter = new Vector2(x, y);
+            return p;
+        }
+
+        private static void ParentShapeSetWorld(params Projectile[] shots)
+        {
+            StaticReferenceManager.AllProjectiles.Clear();
+            StaticReferenceManager.AllProjectiles.AddRange(shots);
+        }
+
+        private static bool ParentShapeReflectionPrefix(Projectile p)
+        { return !ReferenceEquals(p, parentShapeCancelled); }
+
+        private static void ParentShapeSettle(LeasePair pair)
+        {
+            pair.Tick(pair.C, 10.2f); pair.Pump();
+            pair.Tick(pair.H, 10.2f); pair.Pump();
+            pair.Tick(pair.C, 10.21f); pair.Pump();
+            pair.Tick(pair.H, 10.22f); pair.Pump();
+            pair.Tick(pair.C, 10.23f); pair.Pump();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static int RunParentShapeReview(string gameAssembly)
+        {
+            VerifyParentShapeMetadata(gameAssembly);
+            Harmony harmony = new Harmony("etgm.tests.projectile-reflection-parent-shapes");
+            Plugin().InstallProjectileHooks(harmony);
+            try
+            {
+                ParentShapeCase("parent-shape-real-installer-owns-both-tail-transpilers", delegate {
+                    foreach (int caller in new[] { 1, 6 })
+                    {
+                        Patches patches = Harmony.GetPatchInfo(CallerMethod(caller));
+                        Require(patches != null && patches.Transpilers.Any(p => p.owner == harmony.Id
+                            && p.PatchMethod.Name == "ProjectileReflectionTailTranspiler"),
+                            "The product tail transpiler was not installed on parent " + caller);
+                    }
+                });
+                ParentShapeCase("parent-shape-range-filters-and-returned-counter", delegate {
+                    Projectile near = ParentShapeShot(new AIActor());
+                    near.transform.position = new Vector3(500f, 500f, 0f);
+                    Projectile ownerless = ParentShapeShot(null, 2f);
+                    Projectile playerOwned = ParentShapeShot(new PlayerController());
+                    Projectile far = ParentShapeShot(new AIActor(), 20f);
+                    Projectile noBody = ParentShapeShot(new AIActor()); noBody.specRigidbody = null;
+                    Projectile noSprite = ParentShapeShot(new AIActor()); noSprite.sprite = null;
+                    ParentShapeSetWorld(near, ownerless, playerOwned, far, noBody, noSprite);
+                    int count = PassiveReflectItem.ReflectBulletsInRange(
+                        Vector2.zero, 2f, false, new PlayerController(), 7f, 1.5f, 2f, false);
+                    Require(count == 2 && near.calls == 1 && ownerless.calls == 1,
+                        "Range must use sprite center, include the edge/ownerless shot, and return its counter.");
+                    Require(playerOwned.calls == 0 && far.calls == 0 && noBody.calls == 0 && noSprite.calls == 0,
+                        "A range eligibility control reached the reflection.");
+                    Require(!near.receivedRetarget && near.receivedMinimum == 7f
+                        && near.receivedScale == 1.5f && near.receivedDamage == 2f && near.receivedSpread == 0f,
+                        "The range changed the declared reflection arguments.");
+                    Require(ParentShapeProbe.removed.Count == 0 && ParentShapeProbe.postprocessed.Count == 0,
+                        "Disabled range postprocess still ran.");
+                });
+                ParentShapeCase("parent-shape-range-player-tail-order-and-scalar", delegate {
+                    Projectile p = ParentShapeShot(new AIActor());
+                    ParentShapeSetWorld(p);
+                    ParentShapeProbe.postprocess = delegate(Projectile shot, float factor) {
+                        Require(ParentShapeProbe.removed.Count == 1
+                            && ReferenceEquals(ParentShapeProbe.removed[0], shot.transform),
+                            "Postprocess ran before the pool removal for this shot.");
+                        shot.baseData.damage += factor * 7f;
+                    };
+                    Require(PassiveReflectItem.ReflectBulletsInRange(
+                        Vector2.zero, 2f, true, new PlayerController(), 2f, 1f, 1f, true) == 1,
+                        "Range did not return its own count.");
+                    Require(ParentShapeProbe.postprocessed.Count == 1
+                        && ParentShapeProbe.postprocessed[0].Item2 == 1f && p.baseData.damage == 97f,
+                        "The range tail changed the game's postprocess scalar.");
+                });
+                ParentShapeCase("parent-shape-range-nonplayer-owner-skips-whole-tail", delegate {
+                    Projectile p = ParentShapeShot(new AIActor());
+                    ParentShapeSetWorld(p);
+                    Require(PassiveReflectItem.ReflectBulletsInRange(
+                        Vector2.zero, 2f, true, new AIActor(), 2f, 1f, 1f, true) == 1 && p.calls == 1,
+                        "The non-player reflection body was skipped.");
+                    Require(ParentShapeProbe.removed.Count == 0 && ParentShapeProbe.postprocessed.Count == 0,
+                        "The non-player branch removed or postprocessed a shot.");
+                });
+                ParentShapeCase("parent-shape-range-client-batch-grants-own-complete-tails", delegate {
+                    LeasePair pair = new LeasePair(); pair.Discover();
+                    Projectile secondHost = pair.AddSharedOwnerWorld();
+                    uint secondId = pair.H.hostProjectileIds[secondHost];
+                    pair.Query(10.15f); pair.Reply(10.15f); pair.Tick(pair.C, 10.15f); pair.Pump();
+                    Projectile second = pair.C.remoteProjectiles[secondId].projectile;
+                    Projectile local = ParentShapeShot(new AIActor());
+                    ParentShapeSetWorld(pair.Replica, local, second);
+                    ParentShapeProbe.postprocess = delegate(Projectile shot, float factor) {
+                        shot.baseData.damage += factor * 7f;
+                    };
+                    int count = -1;
+                    ReplicaIn(pair.C, delegate {
+                        count = PassiveReflectItem.ReflectBulletsInRange(
+                            Vector2.zero, 2f, true, pair.player, 2f, 1f, 1f, true);
+                    });
+                    Require(count == 3 && pair.Replica.calls == 0 && second.calls == 0 && local.calls == 1
+                        && ParentShapeProbe.postprocessed.Count == 1 && ParentShapeProbe.removed.Count == 1,
+                        "The initial sweep lost its count/local body or ran a projection tail before its grant.");
+                    ParentShapeSettle(pair);
+                    Require(pair.Replica.calls == 1 && second.calls == 1 && local.calls == 1
+                        && ParentShapeProbe.removed.Count == 3 && ParentShapeProbe.postprocessed.Count == 3,
+                        "Granted range bodies and tails did not execute exactly once per shot.");
+                    Require(ParentShapeProbe.postprocessed.All(p => p.Item2 == 1f)
+                        && pair.Replica.baseData.damage == 97f && second.baseData.damage == 97f
+                        && pair.original.baseData.damage == 97f && secondHost.baseData.damage == 97f,
+                        "Granted range tails or host adoption changed the shipped scalar/final damage.");
+                    Require(PassiveReflectItem.ReflectBulletsInRangeCalls == 1,
+                        "A grant replayed the whole range sweep.");
+                });
+                ParentShapeCase("parent-shape-gun-global-reverse-sweep-and-eligibility", delegate {
+                    Projectile first = ParentShapeShot(new AIActor());
+                    Projectile last = ParentShapeShot(null, 0f, -1f);
+                    Projectile player = ParentShapeShot(new PlayerController());
+                    Projectile immune = ParentShapeShot(new AIActor()); immune.IsReflectedBySword = false;
+                    Projectile sameSlash = ParentShapeShot(new AIActor()); sameSlash.LastReflectedSlashId = 41;
+                    Projectile specialEnemy = ParentShapeShot(new AIActor { IsNormalEnemy = false });
+                    Projectile edge = ParentShapeShot(new AIActor(), 3.7f);
+                    Projectile angleEdge = ParentShapeShot(new AIActor(), 1f, 1f);
+                    List<Projectile> order = new List<Projectile>();
+                    first.reflected = order.Add; last.reflected = order.Add;
+                    ParentShapeSetWorld(first, player, immune, sameSlash, specialEnemy, edge, angleEdge, last);
+                    new Gun { m_owner = new PlayerController() }.TestShapeSlash(
+                        new List<SpeculativeRigidbody>(), Vector2.zero, 41);
+                    Require(order.Count == 2 && ReferenceEquals(order[0], last) && ReferenceEquals(order[1], first),
+                        "Sword did not use the reverse global sweep and signed angle test.");
+                    Require(first.LastReflectedSlashId == 41 && last.LastReflectedSlashId == 41
+                        && first.receivedMinimum == 2f && first.receivedRetarget
+                        && first.receivedScale == 1f && first.receivedDamage == 1f && first.receivedSpread == 0f,
+                        "Sword reflection parameters or slash ids changed.");
+                    Require(player.calls == 0 && immune.calls == 0 && sameSlash.calls == 0
+                        && specialEnemy.calls == 0 && edge.calls == 0 && angleEdge.calls == 0,
+                        "A sword eligibility control reached the reflection.");
+                    Require(ParentShapeProbe.swordOutsideCalls == 1, "Sword work outside reflection did not run once.");
+                });
+                ParentShapeCase("parent-shape-gun-blank-branch-keeps-outside-work", delegate {
+                    Projectile p = ParentShapeShot(new AIActor()); ParentShapeSetWorld(p);
+                    new Gun { m_owner = new PlayerController(), HeroSwordDoesntBlank = false }
+                        .TestShapeSlash(new List<SpeculativeRigidbody>(), Vector2.zero, 42);
+                    Require(p.calls == 0 && p.LastReflectedSlashId == 0
+                        && ParentShapeProbe.blankBranchCalls == 1 && ParentShapeProbe.swordOutsideCalls == 1,
+                        "The reflection hook changed a branch outside the adapted reflection slice.");
+                });
+                ParentShapeCase("parent-shape-gun-client-batch-does-not-replay-outside-work", delegate {
+                    LeasePair pair = new LeasePair(); pair.Discover();
+                    Projectile secondHost = pair.AddSharedOwnerWorld();
+                    uint secondId = pair.H.hostProjectileIds[secondHost];
+                    pair.Query(10.15f); pair.Reply(10.15f); pair.Tick(pair.C, 10.15f); pair.Pump();
+                    Projectile second = pair.C.remoteProjectiles[secondId].projectile;
+                    Projectile local = ParentShapeShot(new AIActor());
+                    ParentShapeSetWorld(pair.Replica, local, second);
+                    Gun gun = new Gun { m_owner = pair.player };
+                    List<SpeculativeRigidbody> hit = new List<SpeculativeRigidbody>();
+                    ParentShapeProbe.outsideSwordReflection = delegate { hit.Add(new SpeculativeRigidbody()); };
+                    ReplicaIn(pair.C, delegate { gun.TestShapeSlash(hit, Vector2.zero, 73); });
+                    Require(local.calls == 1 && local.LastReflectedSlashId == 73
+                        && pair.Replica.calls == 0 && pair.Replica.LastReflectedSlashId == 0
+                        && second.calls == 0 && second.LastReflectedSlashId == 0
+                        && hit.Count == 1 && ParentShapeProbe.swordOutsideCalls == 1,
+                        "The sword borrowed another shot's tail or repeated outside work before a grant.");
+                    ParentShapeSettle(pair);
+                    Require(pair.Replica.calls == 1 && second.calls == 1
+                        && pair.Replica.LastReflectedSlashId == 73 && second.LastReflectedSlashId == 73
+                        && hit.Count == 1 && ParentShapeProbe.swordOutsideCalls == 1,
+                        "Granted sword tails were missing or replayed the whole parent.");
+                    Require(pair.C.clientReflectionApplied == 2,
+                        "Both sword projection accounts did not complete independently.");
+                });
+                ParentShapeCase("parent-shape-range-cancelled-body-cannot-borrow-next-tail", delegate {
+                    EtgMultiplayerPlugin plugin = Plugin(); plugin.IsClient = true;
+                    Projectile cancelled = ParentShapeShot(new AIActor());
+                    Projectile local = ParentShapeShot(new AIActor());
+                    ParentShapeSetWorld(cancelled, local);
+                    parentShapeCancelled = cancelled;
+                    Harmony cancellation = new Harmony("etgm.tests.parent-shape-cancel");
+                    try {
+                        HarmonyMethod prefix = new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                            "ParentShapeReflectionPrefix") { priority = Priority.Last };
+                        cancellation.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                            prefix, null, null, null, null);
+                        int count = PassiveReflectItem.ReflectBulletsInRange(
+                            Vector2.zero, 2f, true, new PlayerController(), 2f, 1f, 1f, true);
+                        Require(count == 2 && cancelled.calls == 0 && local.calls == 1,
+                            "Cancellation changed the parent count or the next reflection body.");
+                        Require(ParentShapeProbe.removed.Count == 1
+                            && ReferenceEquals(ParentShapeProbe.removed[0], local.transform)
+                            && ParentShapeProbe.postprocessed.Count == 1
+                            && ReferenceEquals(ParentShapeProbe.postprocessed[0].Item1, local),
+                            "A cancelled reflection borrowed a tail from its neighbour.");
+                    } finally { cancellation.UnpatchSelf(); }
+                });
+            }
+            finally
+            {
+                harmony.UnpatchSelf();
+                Instance = null;
+                StaticReferenceManager.AllProjectiles.Clear();
+            }
+            Console.WriteLine("REFLECTION_PARENT_SHAPES_CHECKS=" + parentShapeChecks
+                + " FAIL=" + parentShapeFailures
+                + " SHIPPED_METADATA=1 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0");
+            return parentShapeFailures == 0 ? 0 : 1;
+        }
+    }
+}
+#endif

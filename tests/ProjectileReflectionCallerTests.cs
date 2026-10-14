@@ -139,14 +139,13 @@ public partial class PassiveReflectItem
         body.projectile = p;
         OnPreCollision(null, null, body, null);
     }
-    // The shipped entry's shape, kept faithful on purpose. The returned value is
-    // NOT the collection size: the IL keeps a counter in local 0, increments it
-    // right after each ReflectBullet (IL_00B4-00B7) and returns that counter
-    // (IL_00FD-00FE). A stub returning InRange.Count would count bullets that
-    // failed the distance test or the eligibility checks.
+    // Compatibility model for the frozen client suite. Its eligibility and helper
+    // signatures are not the game's; the separate parent-shape profile checks those.
+    // Both profiles return the loop counter, never the collection size.
     public static readonly List<Projectile> InRange = new List<Projectile>();
     public static int ReflectBulletsInRangeCalls;
     public static int ReflectBulletCallsInsideRange;
+#if !REFLECTION_PARENT_SHAPES
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int ReflectBulletsInRange(Vector2 center, float radius, bool retarget, GameActor owner,
         float speed, float scale = 1f, float damage = 1f, bool postprocess = false)
@@ -181,6 +180,7 @@ public partial class PassiveReflectItem
         }
         return reflected;                                                           // IL_00FD-00FE
     }
+#endif
 }
 // The pool the shipped tail touches: IL_00CA reads SpawnManager.PoolManager and
 // IL_00D6 calls Remove(transform) on it. Stand-in kept in this compilation unit only.
@@ -228,12 +228,16 @@ public partial class AgunimReflectProjectile
             ReflectionCallerFixture.Invoke(); }
     public void TestCollision() { OnPreRigidbodyCollision(null, null, null, null); }
 }
-public class Gun
+public partial class Gun
 {
+#if REFLECTION_PARENT_SHAPES
+    public GameActor m_owner;
+#else
     public PlayerController m_owner;
-    // The shipped entry reflects inside its sweep loop (IL_0131) and writes the
-    // slash id back onto the projectile right after (IL_0139). The stub keeps both
-    // so the caller scope sees a real inner reflection and a real dependent tail.
+#endif
+    // Compatibility driver, not the shipped global-projectile sweep. The
+    // parent-shape profile supplies that reflection slice separately.
+#if !REFLECTION_PARENT_SHAPES
     [MethodImpl(MethodImplOptions.NoInlining)]
     protected void HandleHeroSwordSlash(List<SpeculativeRigidbody> hit, Vector2 origin, int slashId)
     {
@@ -246,6 +250,7 @@ public class Gun
                 body.projectile.LastReflectedSlashId = slashId;                                    // IL_0139
             }
     }
+#endif
     public void TestSlash() { HandleHeroSwordSlash(new List<SpeculativeRigidbody>(), Vector2.zero, 29); }
 }
 public static class SilencerInstance

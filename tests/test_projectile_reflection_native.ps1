@@ -3,13 +3,17 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [switch]$ExpectFailure,
     [switch]$ReviewRetirement,
-    [switch]$InstallOnly
+    [switch]$InstallOnly,
+    [switch]$ReviewParentShapes
 )
 # The install-only diagnostic is its own verdict. Combining it with the business modes
 # would let one mode's expectation cover the other's result, so the conflict is refused
 # before anything is generated.
 if ($InstallOnly -and ($ExpectFailure -or $ReviewRetirement)) {
     throw 'install-only cannot be combined with expected failure or retirement review.'
+}
+if ($ReviewParentShapes -and ($InstallOnly -or $ExpectFailure -or $ReviewRetirement)) {
+    throw 'parent-shape review cannot be combined with install-only, expected failure or retirement review.'
 }
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -47,6 +51,12 @@ $leaseFixture = Join-Path $PSScriptRoot 'ProjectileReflectionLeaseDiscoveryTests
 # ReflectionClientAuthorityBody, and the client-authority cases drive that same
 # patched entry. The two fixtures are a matched pair and must compile together.
 $clientFixture = Join-Path $PSScriptRoot 'ProjectileReflectionClientAuthorityTests.cs'
+$parentShapeInputs = @()
+if ($ReviewParentShapes) {
+    $parentShapeFixture = Join-Path $PSScriptRoot 'ProjectileReflectionParentShapeTests.cs'
+    $gameAssembly = Join-Path (Split-Path -Parent $project) 'EtG_Data/Managed/Assembly-CSharp.dll'
+    $parentShapeInputs = @($parentShapeFixture, $gameAssembly)
+}
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
     Join-Path $core $name
@@ -56,7 +66,7 @@ $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalys
     Join-Path $parser "$name.dll"
 })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $replicaFixture, $leaseFixture, $clientFixture, $PSCommandPath, $pruneRecorder, $csc) + $libraries + $parsers) {
+$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $replicaFixture, $leaseFixture, $clientFixture, $PSCommandPath, $pruneRecorder, $csc) + $libraries + $parsers + $parentShapeInputs) {
     $item = Get-Item -LiteralPath $path
     [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
 })
@@ -67,9 +77,9 @@ $result = [ordered]@{
     # The diagnostic declares its own identity before anything can fail, so a compile
     # failure, a timeout or an input hash failure still describes a diagnostic with no
     # business checks instead of leaving a business checks=0 placeholder behind.
-    mode=$(if ($InstallOnly) { 'INSTALL_ONLY' } else { 'BUSINESS' })
-    diagnostic=$(if ($InstallOnly) { 'INSTALL_ONLY' } else { $null })
-    checks=$(if ($InstallOnly) { $null } else { 0 })
+    mode=$(if ($InstallOnly) { 'INSTALL_ONLY' } elseif ($ReviewParentShapes) { 'PARENT_SHAPES' } else { 'BUSINESS' })
+    diagnostic=$(if ($InstallOnly) { 'INSTALL_ONLY' } elseif ($ReviewParentShapes) { 'PARENT_SHAPES' } else { $null })
+    checks=$(if ($InstallOnly -or $ReviewParentShapes) { $null } else { 0 })
     retirementProposalReview=[bool]$ReviewRetirement
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     # The install-only diagnostic has not proven any installation yet, so the initial
@@ -82,6 +92,13 @@ $result = [ordered]@{
     boundary='CLR reflection-body/caller-body/Unity/Agunim-scalar/actor-table fixtures; actual Harmony installers, caller scopes, codecs, authenticated handshake/delivery, lease lookup, snapshot publication/application, scalar access and world lifecycle; resource discovery, materialization, peer identities and the physical/world-envelope boundary are explicit stand-ins'
     inputBinding='Direct original inputs with before/after SHA256; only extracted members and executable generated'
     failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
+}
+if ($ReviewParentShapes) {
+    $result.parentShapes = [ordered]@{
+        requested=$true;profile='REFLECTION_PARENT_SHAPES';gameAssembly=$gameAssembly
+        metadataVerified=$false;raw=@()
+        boundary='Cecil metadata only; independent CLR reflection-slice models; Unity object truthiness, world collection storage, blanking/damage/breakables and outside-sword work remain explicit probes. The frozen 47 and compatibility 225 suites are not run in this profile.'
+    }
 }
 try {
     foreach ($path in $parsers) { Add-Type -Path $path }
@@ -126,6 +143,9 @@ try {
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe',
         '/main:ReflectionNativeCaptureEntry', "/out:$exe") +
         @($libraries | ForEach-Object { "/r:$_" }) + $complete + @($generatedPath, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $replicaFixture, $leaseFixture, $clientFixture)
+    if ($ReviewParentShapes) {
+        $arguments += @('/define:REFLECTION_PARENT_SHAPES', $parentShapeFixture)
+    }
     $result.compileCommand = @($csc) + $arguments
     & $csc @arguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
@@ -133,9 +153,13 @@ try {
     $testArguments = @($core)
     if ($ReviewRetirement) { $testArguments += 'retirement-review' }
     if ($InstallOnly) { $testArguments += 'install-only' }
+    if ($ReviewParentShapes) { $testArguments += @('parent-shapes', $gameAssembly) }
     & $exe @testArguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
     $result.testExit = $LASTEXITCODE
     $lines = @(Get-Content -LiteralPath (Join-Path $Out 'test.log'))
+    if ($ReviewParentShapes) {
+        $result.parentShapes.raw = @($lines | Where-Object { $_ -like 'PARENT_SHAPE_*' })
+    }
     $result.failures = @($lines | Where-Object { $_ -like 'FAIL *' })
     $summary = @($lines | Select-String '^REFLECTION_NATIVE_CHECKS=(\d+) FAIL=(\d+) HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0$')
     # The capture entry reports a real failure field by field, because
@@ -342,6 +366,25 @@ try {
             $result.pluginHookExecution = $true
             $result.executionUnknownReason = $null
         }
+    } elseif ($ReviewParentShapes) {
+        $shapeSummary = @($lines | Select-String '^REFLECTION_PARENT_SHAPES_CHECKS=(\d+) FAIL=(\d+) SHIPPED_METADATA=1 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0$')
+        $shapeMetadata = @($lines | Where-Object { $_ -match '^PARENT_SHAPE_METADATA=VERIFIED RANGE_REFLECT=\d+ RANGE_REMOVE=\d+ RANGE_POST=\d+ GUN_REFLECT=\d+ GUN_SLASH=\d+$' })
+        if ($shapeSummary.Count -ne 1 -or $shapeMetadata.Count -ne 1 -or $summary.Count -ne 0) {
+            throw 'Missing, ambiguous or mixed parent-shape review evidence.'
+        }
+        $result.checks = [int]$shapeSummary[0].Matches[0].Groups[1].Value
+        $shapeFailures = [int]$shapeSummary[0].Matches[0].Groups[2].Value
+        $result.parentShapes.metadataVerified = $true
+        $result.harmonyExecution = $true
+        $result.pluginHookExecution = $true
+        $shapePassedLines = @($lines | Where-Object { $_ -like 'PASS *' }).Count
+        if ($result.checks -lt 1 -or $shapeFailures -ne $result.failures.Count -or
+            $shapePassedLines + $shapeFailures -ne $result.checks -or
+            $result.testExit -notin @(0, 1) -or ($result.testExit -eq 0) -ne ($shapeFailures -eq 0)) {
+            throw 'Inconsistent parent-shape checks, failure lines or exit code.'
+        }
+        $result.status = if ($shapeFailures -eq 0) { 'PASS_OFFLINE_PARENT_SHAPES_NOT_UNITY' }
+            else { 'FAIL_PARENT_SHAPES' }
     } else {
     if ($summary.Count -ne 1) { throw 'Missing or ambiguous native-hook fixture summary.' }
     $result.harmonyExecution = $true
@@ -391,10 +434,12 @@ finally {
 # receipt as PASS too. Only the mapping is extended: the source and cleanup fences are
 # untouched, and every failure still closes as FAIL.
 $outcome = if ($result.status -ceq 'PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY' -or
-    $result.status -ceq 'PASS_INSTALL_ONLY_DIAGNOSTIC') { 'PASS' } else { 'FAIL' }
+    $result.status -ceq 'PASS_INSTALL_ONLY_DIAGNOSTIC' -or
+    $result.status -ceq 'PASS_OFFLINE_PARENT_SHAPES_NOT_UNITY') { 'PASS' } else { 'FAIL' }
     $null = Complete-PruneOutputRun -Run $pruneRun -Outcome $outcome
 }
 $result | ConvertTo-Json -Depth 8
 # A diagnostic that did not prove its install exits non-zero on the same terms as a
 # failed business run. The business modes keep their existing exit semantics untouched.
 if ($InstallOnly -and $result.status -cne 'PASS_INSTALL_ONLY_DIAGNOSTIC') { exit 1 }
+if ($ReviewParentShapes -and $result.status -cne 'PASS_OFFLINE_PARENT_SHAPES_NOT_UNITY') { exit 1 }

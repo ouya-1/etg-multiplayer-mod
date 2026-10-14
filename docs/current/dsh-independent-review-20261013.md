@@ -1,5 +1,88 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：接管 g32 失败 WIP 与环境身份差异
+
+从指定Codex会话`01a135a4-ef82-78d0-ab37-1f11094644c3`恢复任务，
+已读取原提示词、后续实时#17/#4/#8评论、开放Issue/里程碑/提交及origin/main当前文档。
+接管HEAD=origin/main=`ff8bbccfbf77ef0277593e08b4adba2b7cf72340`，索引为空；
+当前g32四测试、四文档未提交，其余无关WIP不纳入。#17评论932登记本次范围。
+
+对#931八输出独立重算字节/SHA256全部一致，共483637B；结果仍FAIL、fixture70、
+runner1、checks=null，三失败和四层异常不改写。冻结客户端169841B/
+9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32不变。
+对#930的78个输入复核，38项（含仓库源码/测试、游戏与Harmony依赖）核同；
+40项Windows .NET编译器/框架文件不同，不声称历史身份在当前机器仍完整可重放。
+具体新旧40项身份已写入#932；原因/变化时点未经证明，不推测系统更新。
+
+| 当前环境代表输入 | 字节 | SHA256 |
+| --- | ---: | --- |
+| C:/WINDOWS/Microsoft.NET/Framework64/v4.0.30319/csc.exe | 2569576 | ECA02E6B15CDE93009A59A3D129D5A77FB5008F2E1CF62CF573B6737C747ECC3 |
+| C:/WINDOWS/Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll | 5495096 | 94715F6991E2B9DC7481532C05AA99E74A5FFF4EE147BE541BCA27F99E003FC7 |
+
+当前固定PowerShell入口实测7.6.7，禁Profile；新测试重新绑定实际输入。
+先提交四测试及四文档作为未接受检查点，再补实际账户/尾部和卸载证据。
+没有运行旧g32、补录或删除；新增测试输出0B到0B，既有483637B保持，
+清理仍BLOCKED_ACTIVE_ISSUE17_EXCLUDED，无Prepare/Apply或绕过。
+本次静态diff检查及仓库检查通过。原A/K2不重开，主审直接继续，完整目标未完成。
+
+## 2026-10-14：g32真实父形状门与三失败、卸载异常
+
+基线ff8bbccfbf77ef0277593e08b4adba2b7cf72340；#17评论929范围、930运行前78输入、931结果。
+本轮仅四个测试文件：新增独立REFLECTION_PARENT_SHAPES配置、Cecil只读游戏签名和尾部形状门、
+CLR反射切片及9个用例、native runner独立ReviewParentShapes模式。默认兼容方法体不变，
+冻结客户端169841B/9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32核同。
+Unity生存语义、集合存储、Gun的blank/伤害/可破坏物等仍是明确探针，不称全游戏方法复现。
+
+| 本轮输入 | 字节 | SHA256 |
+| --- | ---: | --- |
+| tests/ProjectileReflectionCallerTests.cs | 61939 | 8135BB36D723117A2854DD50C5FBB9A4A8F0267D5D03532F0AC6D354E2CA84FF |
+| tests/ProjectileReflectionNativeTests.cs | 51522 | 1A534A59486962647D684A43AC121455F4DCE6646F9DE34AEEE0A2B00DFE87AB |
+| tests/ProjectileReflectionParentShapeTests.cs | 27734 | 87ABD8B478E995B4D6D45BF6DDECB23657A5E04C9DC9ED20FDB0B35029A868DB |
+| tests/test_projectile_reflection_native.ps1 | 28497 | DD0336BB4CF23E5F65F1F054FE1FEF6EF9446875C3AA16DF42D6CDDF134BF7F0 |
+| ../EtG_Data/Managed/Assembly-CSharp.dll | 7888896 | C6C0ECA9747651BBE3EEACEAB5E9F391C89E2A7DFB22A0D20F7034A42A9845C3 |
+
+产品未改：Callers70996B/4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7，
+Native130863B/76E4AA5ED2A8DA48351FF3F2D01CC54E76BD3B706176724C1AE1CA612179A02B。
+固定PS7 `-NoProfile -File tests/test_projectile_reflection_native.ps1`，当前src，
+`-Out local/issue17-parent-shapes-main-20261014-g32-main-791120cf -ReviewParentShapes`。
+3.2149902秒，compiler=0/fixture=70/runner=1，FAIL_EXECUTION_OR_VALIDATION，checks=null。
+元数据真实标记`PARENT_SHAPE_METADATA=VERIFIED RANGE_REFLECT=175 RANGE_REMOVE=214 RANGE_POST=232 GUN_REFLECT=305 GUN_SLASH=313`，
+两个父方法均有真实产品TailTranspiler。观察到6 PASS、以下3 FAIL，然后卸载抛异常，没有完整套件摘要：
+
+- `FAIL parent-shape-range-client-batch-grants-own-complete-tails: System.InvalidOperationException: Granted range bodies and tails did not execute exactly once per shot.`
+- `FAIL parent-shape-gun-client-batch-does-not-replay-outside-work: System.InvalidOperationException: Granted sword tails were missing or replayed the whole parent.`
+- `FAIL parent-shape-range-cancelled-body-cannot-borrow-next-tail: System.InvalidOperationException: A cancelled reflection borrowed a tail from its neighbour.`
+
+4层异常capture完整、truncated=false：前三层`HarmonyLib.HarmonyException`/
+`IL Compile Error (unknown location)`，末层`System.Exception`/
+`Parameter __runOriginal does not contain a valid index`。targetType/method/tailName缺直接证据仍unknown。
+runner错误`Missing, ambiguous or mixed parent-shape review evidence.`不覆盖原capture。
+metadataVerified=false是未到摘要分支的初值，raw已经证明元数据门执行，下一轮修正独立事实的记录时机。
+不是历史InvalidOperationException重现；先补阶段/账户状态取证，不根据0f静态线索直接判定唯一根因。
+
+37直接输入与#930实际78输入清单共115记录/78唯一路径逐条核同。
+#930预计112是37+75口径，实际检查含新增3条独立输入，不改g29原始identity。
+输出根`local/issue17-parent-shapes-main-20261014-g32-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| inputs.json | 9087 | 6C80189C890700A9D883A1C8ED947AADA5E87F572EFE1CF0AC0AB7D46E1EB4DE |
+| result.json | 9008 | AFD06162BC2573E6FE4D33AE7BF074B4B5A2DF0CA1310DCB593F5E64A430B0AD |
+| test.log | 1506 | 294D1255C1975816D5FC91AEDBDC291200F76D345B4C6C9EBB6DA6FF91E9F340 |
+| spans.json | 10460 | DE0B8E6146CCD90B0FA0E7AF417F7E91794F9E192F278E0AEABADEEC40D83DC7 |
+| run-start.json | 871 | D71F54F53F0B70EDCB1465FE3411DC52BA80A7F64481ED0A11148E4C6E87ECBE |
+| run-completed.json | 1458 | C5F35C462697949699DEF8BB283A4903CD1947A38E0A80F594C7157D36A0FC07 |
+| ReflectionNativeProductMembers.cs | 25263 | 2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0 |
+| projectile-reflection-native.exe | 425984 | 352EBB6B65F1AE2832061A8481112415B20A3A7ED11082469AB2862D12BB3C2F |
+
+真实Start/Complete：042ee905-79c6-48cf-8217-96201fc46315，
+2026-10-14T10:51:45.7520024Z至10:51:48.4802697Z/FAIL，start SHA绑定核同。
+runner35032/start10:51:45.3778352Z已退出，范围无可见消费者、祖先无reparse；
+不借用client有界PID/EOF围栏。即时清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+8文件483637B到483637B，删除0；临时CS/exe451247B仍在，其余6文件32390B为活跃证据。
+没有compile.log、Prepare/Apply、改名、移动或绕过；无游戏/Unity/Wwise/部署。
+下一步定位实际失败，不能删卸载、改旧断言或缩小完整Goal。A/K2不重开。
+
 ## 2026-10-14：g31当前原3退休反例精确匹配
 
 基线9cebb3cbc428a5dc872979e22721997b5a4d307e，#17评论924前置、925结果。
