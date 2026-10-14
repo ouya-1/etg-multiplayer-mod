@@ -910,7 +910,11 @@ namespace EtgMultiplayer
             // while a grant is in flight but not yet executed. A spent transaction is
             // not in flight -- the next legitimate reflection has to be able to start,
             // which is what a blanket "already granted" refusal broke.
-            if (clientReflectionReplayInProgress) return false;
+            // The refusal is bound to this account, not to the process: a different
+            // projectile that touches down inside that replay is its own contact and has
+            // to earn its own account, and a global refusal would silently drop it.
+            if (clientReflectionReplayInProgress
+                && ReferenceEquals(pending.deferred, clientReflectionReplaying)) return false;
             if (pending.granted && !pending.consumed) return false;
             ProjectileReflectionEndpoint endpoint = new ProjectileReflectionEndpoint(
                 state.reflectionLease.Lease, peer.delivery.Route.Remote, requester);
@@ -1803,7 +1807,16 @@ namespace EtgMultiplayer
             if (scope == null || deferred == null || deferred.method == null) return false;
             // Inside the granted replay the entry is running for a contact that is
             // already over: it must run its body, not defer itself a second time.
-            if (clientReflectionReplaying != null) return false;
+            // The refusal names that one entry -- method, instance and contact arguments --
+            // so a second, different projectile that touches down while the replay is still
+            // on the stack still defers and opens an account of its own.
+            NativeReflectionDeferredCall replayingEntry = clientReflectionReplaying;
+            if (replayingEntry != null
+                && SameReflectionMethod(replayingEntry.method, deferred.method)
+                && ReferenceEquals(replayingEntry.instance, deferred.instance)
+                && SameReflectionArguments(
+                    replayingEntry.method, replayingEntry.arguments, deferred.arguments))
+                return false;
             MethodInfo method = deferred.method as MethodInfo;
             if (method == null || method.Name != "OnPreCollision") return false;
             Type declaring = method.DeclaringType;

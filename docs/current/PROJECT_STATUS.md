@@ -1,5 +1,24 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-14：g15正常client仍47/1，双门候选未解决独立嵌套账目
+
+从 `324a07dd7337f43b2857b1c623fc604ad61c1e6d` 接续，#17评论837/838分别为
+运行前登记和主审结果。原A仅改Native中两处全局replay拒绝，主审独立正常client
+得到47/1，compiler=0、fixture=1、runner=1。唯一失败仍是
+`The nested contact did not open an account of its own.`，test.log与g13逐字节相同。
+本轮不能接受为修复，也不推进native或retirement；g14仅安装通过的边界不扩大。
+
+75项输入独立重算无变化，冻结客户端及五个归档测试未改。候选Native为128616B/
+47DEC394782CCDBB4745C19B99FBEA4B2D405289D0B356067B765552813C2DF2，
+本轮与四份当前文档原样归档为失败WIP，不代表业务验收。capture无异常，历史
+InvalidOperationException真实Message仍未知；具体结果及身份见主审独立记录。
+
+真实Start/Complete核同，原runner即时清理排他Temp419310B到0B，目录及两子进程
+均已不存在；local保留6文件79829B到79829B，用于当前失败、输入、回执及最小日志。
+没有额外local删除、Prepare/Apply、游戏/Unity-Wwise执行或部署。原A继续在同
+Task/Dispatch定位第二颗投影创建pending前的实际拒绝点，候选先审后测；K2不重开，
+外部a22不重复归档，完整玩家可见同步Goal仍开放。
+
 ## 2026-10-14：g14仅安装诊断通过，A五个测试载体归档为WIP
 
 从 `f172b2bae7a188da22afb3a2e546b7cadee7f3f0` 接续，#17评论831记录主审独立

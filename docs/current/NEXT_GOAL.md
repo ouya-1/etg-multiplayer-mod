@@ -1,5 +1,21 @@
 # 每个新会话通用的开发 Goal
 
+## 2026-10-14：g15未修嵌套账目，继续定位创建pending之前的真实拒绝点
+
+#17评论838为最新正常client证据：47/1，compiler=0、fixture=1、runner=1，
+仍失败于 `a-body-driven-nested-contact-keeps-its-own-account`。不能将两处
+全局replay门收窄视为根因已解决，也不能靠改冻结输入或期望推进后两套。
+Native候选及失败身份按WIP归档；主审没有实现产品或修改测试。
+
+下一步仍交原A同Task/Dispatch，先审清第二颗投影的租约、接触入口与请求创建链；
+若需新增只读诊断接线，先交确切路径及取证方案审核，不自扩权限或自测。
+保留同调用/租约/generation/token/endpoint及外层恢复保护，不盲删门凑绿。
+先静态候选，再主审client47/0、native225/0、当前源码原3条退休反例，顺序不变。
+
+g15的75输入及真实回执已核同；Temp419310B到0B，local6文件79829B保留为活跃
+失败证据，无额外local删除。历史安装异常未重现、Message仍unknown；g14仅安装
+通过不扩大为业务或原生接受。K2不重开，外部a22只追加接续，完整Goal继续开放。
+
 ## 2026-10-14：g14没有重现安装异常，继续原A真实账目修复
 
 #17评论831及主审独立记录为最新证据：g14仅安装诊断通过，compiler/fixture/runner

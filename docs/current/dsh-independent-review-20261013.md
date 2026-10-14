@@ -1,5 +1,79 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g15双门候选正常client仍47/1，失败WIP归档
+
+refs #17 refs #4。基线 `324a07dd7337f43b2857b1c623fc604ad61c1e6d`；
+#17评论836登记原A两产品文件窄恢复，评论837为运行前登记，评论838为本轮结果。
+原A仅改Native：ForwardClientReflectionRequest只拒同deferred的在途replay，
+TryDeferProjectionEntry只拒method/instance/args同原replay的入口。候选先静态审查，
+限定diff检查通过；原A停止后主审独立运行，未修改产品、测试、断言或清理围栏。
+
+实际命令，不带InstallOnly或ExpectFailure：
+
+```powershell
+& 'C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe' -NoProfile -File 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\tests\test_projectile_reflection_client_authority.ps1' -Source 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\src' -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue17-client-main-20261014-g15-main-791120cf'
+```
+
+结果 `FAIL_EXECUTION_OR_VALIDATION`，mode=BUSINESS、checks=47、failures=1，
+compiler=0、fixture=1、runner=1。唯一失败：
+
+```text
+FAIL a-body-driven-nested-contact-keeps-its-own-account: The nested contact did not open an account of its own.
+REFLECTION_CLIENT_AUTHORITY_CHECKS=47 FAIL=1
+```
+
+test.log与g13同字节/SHA，两个门收窄尚未解决问题；其余46项绿不等于47/0。
+不推进native/retirement。本轮capture.captured=false、complete=false、
+truncated=null、depth=0、levels/captureRaw为空，目标字段均unknown，原因为
+`The capture entry recorded no exception for this run.`。这不是安装崩溃重现，
+历史InvalidOperationException真实Message仍未知。g14仅安装通过结论不扩大。
+
+本轮实际Native输入及拟WIP归档身份：
+`src/EtgMultiplayerProjectileReflectionNative.cs` 128616B/
+47DEC394782CCDBB4745C19B99FBEA4B2D405289D0B356067B765552813C2DF2，
+Git blob `7d4608ee403864e97d8cc724a2612b4c43e75162`。
+`src/EtgMultiplayerProjectileReflectionCallers.cs` 70996B/
+4B2AF2F2F32A5A7946E210ABCE4959F6A93E22B7A846335162F36D427C5192B7及冻结
+`tests/ProjectileReflectionClientAuthorityTests.cs` 169841B/
+9BF7756310570593C92C52D2F5AEE49041916EDD24698E35D0284BDBA164FA32未变；
+五个归档测试也未变。只将Native失败候选和四份当前文档共五个路径归档为WIP，
+不是业务接受；旧专项报告及无关工具不纳入，不重复外部a22的55路径。
+
+输出根 `local/issue17-client-main-20261014-g15-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 57775 | 25C7320BF7FA3CC0071776B5486E00877E16CB5D7A501A1CE5A6982A12BD700B |
+| identity.json | 16959 | 4E14B293BFD6CB8E5D84C4AE57B164F3D546C5A4CB584D401AC649BE03EE7D0F |
+| test.log | 2879 | 784BF8DF4DDDFD05F77ADAC1A8FA9E4ADC44722AC29EADF8A5242924508A7B9B |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 828 | 503CB8383242A9F7EA5B9CCF664F4A75079F55F795C49599295DE514EBA40F0B |
+| run-completed.json | 1388 | B8F243608C82155BB4328E1D776C0698D9CA34A650CCF96D6EE775E18DF8D843 |
+
+75项/75唯一路径的路径、字节、SHA在identity.json，主审全部重算零变化；
+sourceFence=75/intact=true，identityVerified/processesExited/receiptWritten/
+receiptCreatedExclusively/finalizedClean=true，closingErrors为空。
+result.invocation.command为空，实际命令以上述工具调用为准，不补写旧result。
+真实Start/Complete的runId=`6217afba-655b-40cc-8b91-74871866bab0`，
+startedAtUtc=`2026-10-14T06:53:19.6619407Z`，
+completedAtUtc=`2026-10-14T06:53:23.057422Z`，outcome=FAIL；runId、start及完成
+输出的字节/SHA均独立核同。runner PID30532/start=`2026-10-14T06:53:19.296708Z`。
+
+原runner按既有围栏即时删除
+`C:\Users\17559\AppData\Local\Temp\etg-reflection-548465f55e8a44a587bdbbf44bd751f1`，
+419310B到0B，主审Test-Path=false。compiler PID34900/
+`2026-10-14T06:53:21.7318443Z`及fixture PID15208/
+`2026-10-14T06:53:21.9409826Z`均已不存在；exit分别0/1、未超时、
+stdout/stderr EOF/logVerified/quiescent均true。清理前exe391168B/
+A5F07F90948095EEB5CA468E2418202955F5DE016789FDCD2AD0B97A13B8B25F，
+提取cs25263B/2EA88CBC0737FCEAA60033DFCAE57E03A94915DFAEC3FE9FBE12B43FEC2CFBE0，
+日志合2879B。local保留6文件79829B到79829B，为本轮活跃失败结果、输入、两真实
+回执和最小日志；没有额外local删除、Prepare/Apply、旧目录操作或部署。
+
+下一步原A先定位第二颗投影在创建pending前的实际拒绝点，必要诊断方案先审，
+不改冻结期望或盲删保护。主审仍按client47/0、native225/0、当前原3退休反例
+依次验证；K2三Host及本人结算不重开，完整玩家可见同步Goal仍未完成。
+
 ## 2026-10-14：g14仅安装诊断、即时清理及A五载体WIP归档
 
 refs #17 refs #4。基线 `f172b2bae7a188da22afb3a2e546b7cadee7f3f0`，

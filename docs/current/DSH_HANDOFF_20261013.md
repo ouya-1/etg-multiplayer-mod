@@ -1,5 +1,27 @@
 # 四个 DSH 接续提示词
 
+## 2026-10-14：原A双门静态候选经g15验证仍47/1
+
+原A `task_8b905dc42f9d` / `ctx_26247a4990b9` 在#17评论836及
+`msg_8ef69ddf009c` 的两产品文件窄授权下，只改
+`src/EtgMultiplayerProjectileReflectionNative.cs` 两处replay拒绝。
+主审收到停止编辑报告后，以 `msg_d0863d0e843d` 通知独立运行g15；
+候选身份128616B/47DEC394782CCDBB4745C19B99FBEA4B2D405289D0B356067B765552813C2DF2。
+Callers、冻结客户端、五测试及runner均未变。
+
+#17评论837/838记录g15正常client：47/1、compiler/fixture/runner=0/1/1，
+唯一失败仍为独立嵌套未创建自己的账目，test.log与g13相同。两处静态修改未解决
+失败，不把候选接受为修复。native/retirement本轮未运行；历史安装异常无新捕获。
+
+75输入及真实Start/Complete核同，Temp419310B到0B且原目录/两子进程已不存在；
+local6文件79829B保留当前最小证据，无额外local删除/Prepare/Apply。失败候选
+连同四份当前文档及时归档为WIP，不冒充验收或完整备份。
+
+接续仍原终端 `term_0f70a2b2-104e-44d9-bc86-24cf9d631fa7`，未本人结算。
+下一步先定位第二颗投影的实际拒绝点；如需诊断接线先提方案，不自测或扩大范围。
+冻结client47/0、native225/0、当前原3退休反例不变，主审仍只调度/审查/独立验证/
+文档/同步。K2已结算保留不重开；完整Goal、原生及最终发布门仍开放。
+
 ## 2026-10-14：g14主审诊断已完成，原A下一阶段仍先审后测
 
 原A停止编辑后，主审从 `f172b2bae7a188da22afb3a2e546b7cadee7f3f0` 独立运行
