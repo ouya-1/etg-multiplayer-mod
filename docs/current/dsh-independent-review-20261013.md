@@ -1,5 +1,57 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：按用户调整硬门确认K2三Host收尾完成
+
+对应#8评论760。最新用户明确接受Mine第三轮清理前/清理后两张真实回执，
+作为该轮生成前证据的等效凭据；缺失“独立生成前落盘回执”如实记为格式缺口，
+不因此扣留通过。评论752严格BLOCKED及下面同口径记录已被本次接受覆盖，
+仅保留历史，不改写旧回执、时间、结果或目录，也不外推其他轮次豁免。
+
+本次只读取已有评论及复核三个runner现盘字节/SHA，没有重跑、补录、清理、
+产品或测试修改。接受的既有三轮：
+
+| Host及轮次 | 检查/失败 | 变异全部符合预期 | runner退出 | 输入/子进程/删除项 | 证据 |
+| --- | --- | --- | --- | --- | --- |
+| Cannon第六轮 | 611/0 | 254 | 0 | 77/511/1043 | #8评论708/709 |
+| Demon第三轮 | 564/0 | 256 | 0 | 74/515/1048 | #8评论693/696 |
+| Mine第三轮 | 721/0 | 247 | 0 | 77/497/1014 | #8评论721/729/752 |
+
+三轮PASS/CLEAR/DONE成立；Cannon/Demon认可不动。当前runner身份均与接受时一致：
+- `tests/test_cannonbalrog_smoke.ps1`：115401B /
+  `F8D2A42E3BB8D67FC4B1FD3E1BE645E026051A56096A681440BF0F560320095B`。
+- `tests/test_demon_wall_death.ps1`：119689B /
+  `7606456BCFC8DFEB48284F417AEB67B742C1D150D9A3260F2A348D01C4EAA767`。
+- `tests/test_mine_flayer_trails.ps1`：120364B /
+  `86D1EE5D0C5ECEBED7A619EEA4C9FDC58334BFA49D1C04D0A69EBB9CD7120287`。
+
+Mine既有完整命令如下，仅记录历史命令，此次没有执行：
+```powershell
+& "C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe" -NoProfile -File ".\tests\test_mine_flayer_trails.ps1" -OutputDirectory "C:\Users\17559\AppData\Local\Temp\etgm-k2-mf-c99d3406b17945ac8fee4c4e4a1f41d3"
+```
+runId=`201ee320920d45a5acbad37caad40acc`，直接runner0，159.8721082秒。
+77项输入、497个子进程和1014项删除凭据核验一致，247变异全部checks721、
+exit1、failures>0，无FAIL-UNEXPECTED；基线0失败来自当轮stdout，不从缺失字段推定。
+原结果：
+`C:\Users\17559\AppData\Local\Temp\etgm-k2-mf-c99d3406b17945ac8fee4c4e4a1f41d3\result.json`
+173514B / `67D112FAF831E2F2184BFF73FED39B738FC3C9DE0BE3F6ABB90A8F2D5A685B29`。
+
+格式缺口的真实时间不变：adapter完成于`2026-10-14T01:40:04.6916156Z`，
+清理前回执写于`2026-10-14T01:42:39.5234222Z`，不能称其独立落盘早于生成。
+当时adapter的249项消费者包含248次编译及清理前最终报告读取，
+最终result使用已读缓存；生成、用途、身份、删除的已有核验仍有效。
+此次仅依据用户明确授权接受两张回执等效证明，不伪造新的生成前记录。
+
+历史清理账保持：1050文件50597960B，加pre回执5333840B，删除1014文件
+48678574B，余37文件7253226B；再加post回执8052563B和result173514B，
+最终39文件15479303B。这里只引用原轮结果，没有重新测量或续删；
+先前失败、UNKNOWN及所有旧目录不动。
+
+结论：K2三Host收尾完成。范围是离线功能、真实API仅编译及输入/子进程/
+报告消费/清理证据闭环，不等于整个#8、原生验收或完整Goal完成。
+V04/S2仍为未验收WIP，不属于此次门槛；无原K2本人worker_done的新证据，
+此次不代结算、不释放终端。A的真实异常捕获与47/225/当前3验收保持。
+只将#8及四份当前文档按同一结论精审同步，并另核HEAD=origin/main。
+
 ## 2026-10-14：g13A1实测闭环，冻结客户端与守卫捕获前置门
 
 对应#17评论751/753、#4评论754；此次只补四份当前文档，不修改产品/测试。
