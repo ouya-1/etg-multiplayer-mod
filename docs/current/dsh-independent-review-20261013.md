@@ -1,5 +1,37 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-15：g45 既有全量构建复核与实机授权
+
+从会话01a13abb-1899-7b41-8952-29fc455b361f接续，基线
+df9b7e72393a3aeeb2ed372ee786f850e5a067f6，#17评论1003/1004为运行前，
+1005为本会话独立核验。原会话最后编译已完成，compiler/wrapper退出0，
+没有仍需等待的编译进程；本会话未重复编译。
+
+正常PrivateCompile，非PlanOnly/非Synthetic，301源码7999122B、63PNG、17引用。
+compiler23828于00:22:25.2285425+08:00启动，EXITED/exit0/drained=true；
+错误诊断0，未统计warning，不写0警告。候选3895296B，
+SHA256 D21FECEC70325ED3F64FDD9E5CB7F809A727FD4BD5B0FAD61A4EDC255B9E7384。
+
+#1003预登记shell是外层WindowsApps PS7.6.7，301360B/
+FA2C8BB1E35CDD62AD15CD06A1D8F2C5961E9725A9BFA1E7CFD2C322F49E9619；
+实际显式子进程为指定cache路径PS7.6.5，301368B/
+362A356CE7F0940EC74F73A8FC2C990A2CC24A38A11C90BBD8ECA947110AD139。
+前/后/fence的实际shell及其余385输入与当前盘全部核同；
+仅其余385项与预登记完全一致，不把预登记差异静默归一或改写历史result。
+
+输出`local/issue4-20261015-002224744-80748bff/result.json`为438111B，
+SHA256 A264FBC521689FC56E8A90D0FE690CB8F1DEBE48BDFA18D475A60C166D425D40。
+原runner即时删除Temp/issue4-candidate-build-94bf416569d345a2b10fd7228bef7646，
+4文件3952521B到0B；本会话只读确认根不存在，local仅上述结果438111B未变，
+候选DLL未保留，没有新增删除或旧BLOCKED重试。共享build DLL/RSP及正式插件与#1003核同。
+本结果只证明全量编译，尚未实机运行。
+
+用户随后授予本项目所有Issue及后续会话按需实机的长期授权，原话及边界见
+[实机测试授权](NATIVE_TEST_AUTHORIZATION.md)。旧禁止游戏/Unity/Wwise及逐轮申请限制
+不再生效；备份/审计、存档豁免、进程归属和即时清理保持。下一步生成活跃私有候选，
+核当前多端原生运行，再推进#17反射实际场景及早prefix/容量/终止。
+不重开A/K2，不以构建或启动成功接受完整A线或玩家可见Goal。
+
 ## 2026-10-15：g44原16父形状与调用栈平衡通过
 
 基线d63dbb9025f87c493f641454421ff5c214931cde；#17评论996运行前、998结果，
