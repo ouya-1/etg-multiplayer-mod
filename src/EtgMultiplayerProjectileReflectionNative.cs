@@ -85,8 +85,12 @@ namespace EtgMultiplayer
         {
             public NativeReflectionCall call;
             public NativeReflectionCallerScope caller;
+            public NativeReflectionInvocation previous;
             public bool bodyCompleted;
         }
+
+        [ThreadStatic]
+        private static NativeReflectionInvocation nativeReflectionInvocation;
 
         private sealed class NativeReflectionQuarantine
         {
@@ -257,6 +261,8 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionFinalizer"))
                     { priority = Priority.First });
             harmony.Patch(method,
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionObservePrefix"))
+                    { priority = int.MaxValue },
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionTailFinalizer"))
                     { priority = Priority.Last });
             MethodInfo spawned = AccessTools.DeclaredMethod(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
@@ -329,18 +335,28 @@ namespace EtgMultiplayer
             return __exception;
         }
 
+        public static void ProjectileReflectionObservePrefix()
+        {
+            // A void prefix with no ref/out parameters also runs after a veto.
+            NativeReflectionCallerScope caller = Instance == null ? null : Instance.nativeReflectionCaller;
+            NativeReflectionInvocation invocation = new NativeReflectionInvocation {
+                caller = caller, previous = nativeReflectionInvocation
+            };
+            nativeReflectionInvocation = invocation;
+            // The parent keeps its first unconsumed call, including through later
+            // finalizers. Nested direct calls cannot replace that binding.
+            if (caller != null && caller.tailInvocation == null) caller.tailInvocation = invocation;
+        }
+
         public static bool ProjectileReflectionPrefix(Projectile p, bool retargetReflectedBullet,
             GameActor newOwner, float minReflectedBulletSpeed, float scaleModifier, float damageModifier,
             float spread, bool __runOriginal, ref object __state)
         {
-            __state = null;
+            NativeReflectionInvocation invocation = nativeReflectionInvocation;
+            __state = invocation;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !__runOriginal) return true;
-            // Host permits may cover several calls; the tail outcome never does.
-            NativeReflectionInvocation invocation = new NativeReflectionInvocation {
-                caller = plugin.nativeReflectionCaller
-            };
-            __state = invocation;
+            if (invocation == null) return false;
             NativeReflectionCall call;
             bool run = plugin.BeforeProjectileReflection(p, retargetReflectedBullet, newOwner,
                 minReflectedBulletSpeed, scaleModifier, damageModifier, spread, out call);
@@ -351,7 +367,8 @@ namespace EtgMultiplayer
         public static Exception ProjectileReflectionFinalizer(Exception __exception, object __state,
             bool __runOriginal)
         {
-            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation;
+            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation
+                ?? nativeReflectionInvocation;
             NativeReflectionCall call = invocation == null ? null : invocation.call;
             if (invocation != null)
                 invocation.bodyCompleted = __runOriginal && __exception == null;
@@ -367,15 +384,15 @@ namespace EtgMultiplayer
         public static Exception ProjectileReflectionTailFinalizer(Exception __exception, object __state,
             bool __runOriginal)
         {
-            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation;
+            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation
+                ?? nativeReflectionInvocation;
             if (invocation != null)
+            {
                 invocation.bodyCompleted &= __runOriginal && __exception == null;
-            // Publish after other finalizers, retaining a failure they swallowed.
-            // A prefix cancelled before ours has no record and must clear any
-            // nested/previous result instead of borrowing its completed body.
-            NativeReflectionCallerScope caller = invocation != null ? invocation.caller
-                : Instance == null ? null : Instance.nativeReflectionCaller;
-            if (caller != null) caller.tailInvocation = invocation;
+                if (ReferenceEquals(nativeReflectionInvocation, invocation))
+                    nativeReflectionInvocation = invocation.previous;
+                invocation.previous = null;
+            }
             return __exception;
         }
 

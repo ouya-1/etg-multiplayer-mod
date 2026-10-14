@@ -731,6 +731,8 @@ namespace EtgMultiplayer
                 Instance = null;
                 StaticReferenceManager.AllProjectiles.Clear();
             }
+            Require(nativeReflectionInvocation == null,
+                "A reflection observer left a call on its thread's invocation stack.");
             Console.WriteLine("REFLECTION_PARENT_SHAPES_CHECKS=" + parentShapeChecks
                 + " FAIL=" + parentShapeFailures
                 + " SHIPPED_METADATA=1 HARMONY=1 UNITY=0 NATIVE_REFLECTION=0 NETWORK=0");

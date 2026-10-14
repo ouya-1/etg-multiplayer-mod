@@ -1,5 +1,28 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g40正常客户端47/1，额外prefix违反冻结合同
+
+基线dfe0abff234823040fc3f20d9bf4ee0eb3c92200；#17评论974范围、976输入、977结果。
+Native候选133491B/4606BF045C2FD9652859EE07B6E64FAD4F9E247EAF8A2DD2BCCB0C76411DC43D；
+ParentShapeTests45679B/A201DFE59C4657CED2555C749374B45E87A8E628780146FAE06C47C20F8E5B03，
+后者只补平衡断言，本轮未执行；冻结客户端169841B/9BF77563...A164FA32未变。
+输出`local/issue17-client-authority-20261014-g40-resume`，正常BUSINESS，无诊断/预期失败。
+compiler=0/fixture=1/runner=1，47/1，唯一失败
+`client-parent-entry-earns-one-authorized-native-execution`：
+`ReflectBullet carries 2 copies of the product prefix.`。
+该用例在计数处提前退出，不以其他46项PASS补造其业务结果；g39反例未复跑。
+
+153输入记录/78唯一路径独立核同，75项实际依赖及3额外只读输入均匹配运行前身份。
+真实Start/Complete同runId f368b251-34d2-4364-a2f4-3e2b74a6905e/FAIL，
+15:48:18.5870634Z至15:48:22.1961895Z；开始及生成输出身份核同。
+compiler30620、fixture11076已退出，EOF、源围栏、关闭及身份检查完整，无capture异常。
+Temp436205B到0B，独立确认原根不存在；local六文件80017B到80017B、无CS/exe残留。
+保留输入、结果、两回执、2878B失败日志及0B编译日志，均为当前最小失败证据；
+未执行local删除，旧BLOCKED不重试。result57975B/54AF8FEF224D396D8BC22136C8E38DB5D5CD619A50A9A2D83454C7126F1B3C6E。
+本候选失败留档，不接受、不跳后续门；下一步单prefix逐调用归属，
+不改冻结断言、不换owner隐藏额外观察prefix、不改已修尾部transpiler凑绿。
+无游戏/Unity/Wwise/部署，A/K2不重开，完整Goal开放。
+
 ## 2026-10-14：g39真实after-owner晚finalizer重入16/1
 
 基线2a8ad082c575ca5389fa8c2d025064cfc31d9522；#17评论968范围、970输入、971结果。
