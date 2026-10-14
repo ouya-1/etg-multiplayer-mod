@@ -59,6 +59,7 @@ namespace EtgMultiplayer
         private readonly List<uint> scratchExpiredProjectileIds = new List<uint>();
         private readonly List<NetworkProjectile> scratchRemoteProjectileStates = new List<NetworkProjectile>();
         private bool remoteProjectileTickActive;
+        private Comparison<uint> pendingProjectileOrder;
         private uint nextProjectileId;
         private uint projectileSequence;
         private float projectileSendTimer;
@@ -714,6 +715,16 @@ namespace EtgMultiplayer
             else if (IsClient) TickRemoteProjectiles();
         }
 
+        private int ComparePendingProjectiles(uint left, uint right)
+        {
+            NetworkProjectile a, b;
+            bool hasA = pendingProjectiles.TryGetValue(left, out a);
+            bool hasB = pendingProjectiles.TryGetValue(right, out b);
+            if (!hasA || !hasB) return hasA ? -1 : hasB ? 1 : left.CompareTo(right);
+            int order = a.receivedAt.CompareTo(b.receivedAt);
+            return order != 0 ? order : left.CompareTo(right);
+        }
+
         private void TickRemoteProjectiles()
         {
             if (!CanCreateEnemyDummies() || remoteProjectileTickActive) return;
@@ -722,7 +733,12 @@ namespace EtgMultiplayer
             {
                 List<uint> queued = scratchPendingProjectileIds;
                 foreach (uint id in pendingProjectiles.Keys) queued.Add(id);
-                for (int i = 0; i < queued.Count && i < 24; i++)
+                if (queued.Count > 1)
+                {
+                    if (pendingProjectileOrder == null) pendingProjectileOrder = ComparePendingProjectiles;
+                    queued.Sort(pendingProjectileOrder);
+                }
+                for (int i = 0; i < queued.Count && i < PendingProjectilePolicy.PendingCapacity; i++)
                 {
                     NetworkProjectile state;
                     if (!pendingProjectiles.TryGetValue(queued[i], out state)) continue;
@@ -732,7 +748,11 @@ namespace EtgMultiplayer
                     // window is measured from the first sighting and ends with
                     // an explicit record, so no invisible dangerous bullet can
                     // stay pending forever.
-                    bool templateResolved = ResolveProjectilePrefab(state, null) != null;
+                    EnemyState owner;
+                    enemyStates.TryGetValue(state.owner, out owner);
+                    bool templateResolved = ResolveProjectilePrefab(state, owner) != null;
+                    if (!templateResolved && owner != null && owner.actor != null)
+                        templateResolved = ResolveProjectilePrefab(state, null) != null;
                     PendingProjectilePolicy.Decision decision = PendingProjectilePolicy.Decide(templateResolved,
                         Time.unscaledTime - state.receivedAt, pendingProjectiles.Count);
                     if (decision == PendingProjectilePolicy.Decision.DropTemplateMissing)
@@ -752,11 +772,8 @@ namespace EtgMultiplayer
                         continue;
                     }
                     if (!templateResolved) { pendingProjectileTemplateRetries++; continue; }
-                    // R6 (plan 9.3 Materialization): the frame's projectile quota is
-                    // consumed at the single materialization point (CreateRemoteProjectile),
-                    // so every path into a replica - the pending drain and the direct
-                    // snapshot path - is bounded by the same counter.  A refusal leaves the
-                    // state pending with its original receivedAt.
+                    // Unresolved templates spend no native creation slot. Refusal
+                    // preserves the original arrival time and the latest sample.
                     if (CreateRemoteProjectile(state)) pendingProjectiles.Remove(state.id);
                 }
                 List<uint> expired = scratchExpiredProjectileIds;
@@ -886,11 +903,7 @@ namespace EtgMultiplayer
                 state.sequence = sequence;
                 state.lastPacket = SampleArrivalTime();
                 state.motion.Add(position.x, position.y, position.z, state.lastPacket, sequence);
-                if (state.projectile == null)
-                {
-                    pendingProjectiles[id] = state;
-                    if (CanCreateEnemyDummies() && CreateRemoteProjectile(state)) pendingProjectiles.Remove(id);
-                }
+                if (state.projectile == null) pendingProjectiles[id] = state;
                 else remoteProjectiles[id] = state;
             }
         }
@@ -1033,16 +1046,6 @@ namespace EtgMultiplayer
         private bool CreateRemoteProjectile(NetworkProjectile state)
         {
             if (removedProjectileIds.Contains(state.id)) return true;
-            if (remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
-            // R6 (plan 9.3 Materialization / 9.4 step 5): one replica per granted slot.
-            // The measured burst showed the direct snapshot path could create twelve
-            // replicas in one frame while the pending drain stayed inside the quota, so
-            // the counter lives here, where every path meets.
-            if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile))
-            {
-                workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
-                return false;
-            }
             // Alive-set convergence (plan V-6 / user ruling #7) does not change this path,
             // and must not: the bullet's own snapshot carries everything that decides
             // whether it can hit a player - damage, damageTypes and the collidesWithPlayer
@@ -1063,6 +1066,7 @@ namespace EtgMultiplayer
             EnemyState owner;
             bool liveOwner = enemyStates.TryGetValue(state.owner, out owner) && owner.actor != null;
             Projectile prefab = null;
+            bool fromTerminalCache = false;
             if (liveOwner) prefab = ResolveProjectilePrefab(state, owner);
             if (prefab == null)
             {
@@ -1084,50 +1088,46 @@ namespace EtgMultiplayer
                     else missingEnemyIds.Add(state.owner);
                     return false;
                 }
-                deadOwnerBulletSpawns++;
+                fromTerminalCache = true;
             }
-            else if (!liveOwner)
+            double createStarted = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, createStarted))
             {
-                deadOwnerBulletSpawns++;
-            }
-            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            float spawnX, spawnY, spawnZ;
-            Vector3 spawnPosition = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay,
-                out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
-            GameObject go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
-                Quaternion.Euler(0f, 0f, state.angle), true);
-            Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
-            if (projectile == null)
-            {
-                if (go != null) UnityEngine.Object.Destroy(go);
+                workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
                 return false;
             }
-            RememberBulletTemplate(state, prefab);
-            // Register before the native initialisation runs: if it throws, the
-            // object is still findable and gets destroyed instead of lingering
-            // as an unregistered bullet (F1).
-            state.createdAt = Time.unscaledTime;
-            state.projectile = projectile;
-            remoteProjectiles[state.id] = state;
-            remoteProjectileIds[projectile] = state.id;
-            // The reflection layer's identity for this projection is established at
-            // the very moment the world's bidirectional mapping is. A projection
-            // that is later torn out of those tables therefore stays recognisable as
-            // one the host already told us about -- and so can never fall back to
-            // being locally authoritative just because its row disappeared.
-            RememberClientReflectionProjection(projectile, state.id);
-            if (IsTrapOwner(state.owner))
-            {
-                // 本端真的拿到了主机那份陷阱弹丸（可解析 + 已生成）⇒ 打开 fail-open 的抑制窗口：
-                // 从现在起本端不再自己开火，只重放主机这一份。
-                trapAuthoritySeenAt = Time.unscaledTime;
-                clientTrapReplicas++;
-            }
+            if (fromTerminalCache || !liveOwner) deadOwnerBulletSpawns++;
+            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, createStarted);
+            GameObject go = null;
             try
             {
+                if (remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
+                float spawnX, spawnY, spawnZ;
+                Vector3 spawnPosition = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay,
+                    out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
+                go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
+                    Quaternion.Euler(0f, 0f, state.angle), true);
+                Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
+                if (projectile == null)
+                {
+                    if (go != null) UnityEngine.Object.Destroy(go);
+                    return false;
+                }
+                RememberBulletTemplate(state, prefab);
+                // Register before native initialization, so failure can retire the
+                // exact projection rather than leave an untracked dangerous object.
+                state.createdAt = Time.unscaledTime;
+                state.projectile = projectile;
+                remoteProjectiles[state.id] = state;
+                remoteProjectileIds[projectile] = state.id;
+                RememberClientReflectionProjection(projectile, state.id);
+                if (IsTrapOwner(state.owner))
+                {
+                    trapAuthoritySeenAt = Time.unscaledTime;
+                    clientTrapReplicas++;
+                }
                 if (state.receivedAt > 0f) PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
                 PerfRemoteProjectileSpawn();
-            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
                 // F1: a dead owner provides neither an actor nor a rigidbody.
                 // The old code still read owner.actor.specRigidbody here and
                 // threw after the object already existed.  Owner-independent
@@ -1171,8 +1171,17 @@ namespace EtgMultiplayer
                 projectileCreationFailures++;
                 LogBoth("Remote projectile " + state.id + " initialisation failed; destroying the half-created object: "
                     + e.GetType().Name + " " + e.Message);
-                DestroyRemoteProjectile(state.id, false);
+                NetworkProjectile current;
+                if (remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state))
+                    DestroyRemoteProjectile(state.id, false);
+                else if (go != null) UnityEngine.Object.Destroy(go);
                 return false;
+            }
+            finally
+            {
+                double finished = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                workGovernor.Exit(finished);
+                workGovernor.SettleProjectileCreate(finished - createStarted);
             }
         }
 

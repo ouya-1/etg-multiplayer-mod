@@ -105,7 +105,7 @@ namespace EtgMultiplayer
                 C.enemyStates[42] = new EnemyState { actor = MirrorOwner, floor = C.myFloor };
                 H.RegisterHostProjectile(p, 42, 0, 0, 0, 0);
                 byte[] birth = H.worldSnapshots[H.worldSnapshots.Count - 1];
-                ReplicaIn(C, delegate { C.HandleProjectileSnapshot(birth); });
+                ReplicaWorldFrame(C, birth);
                 return p;
             }
             // A second projection that belongs to the same enemy the first one already
@@ -128,7 +128,7 @@ namespace EtgMultiplayer
                 p.Shooter = owner.specRigidbody;
                 H.RegisterHostProjectile(p, 42, 0, 0, 0, 0);
                 byte[] birth = H.worldSnapshots[H.worldSnapshots.Count - 1];
-                ReplicaIn(C, delegate { C.HandleProjectileSnapshot(birth); });
+                ReplicaWorldFrame(C, birth);
                 return p;
             }
             private SendResult Send(EtgMultiplayerPlugin sender, byte[] packet, PeerHandle target)
@@ -526,7 +526,7 @@ namespace EtgMultiplayer
                 pair.Query(10.1f); pair.Reply(10.1f); pair.Tick(pair.C, 10.15f); pair.Pump();
                 Require(pair.Cached() != null && pair.C.reflectionSnapshotsApplied == 0,
                     "Missing world metadata blocked the following correlated lease reply.");
-                ReplicaIn(pair.C, delegate { pair.C.HandleProjectileSnapshot(birth); });
+                ReplicaWorldFrame(pair.C, birth);
                 pair.Tick(pair.C, 10.2f);
                 Require(pair.C.remoteProjectiles[laterId].reflection != null
                     && pair.C.remoteProjectiles[laterId].reflection.Lease.Version == 2
@@ -549,7 +549,7 @@ namespace EtgMultiplayer
                     && pair.CP.pendingReflections[pair.id].Same(latest)
                     && pair.C.reflectionSnapshotsRejected == 2 && pair.C.reflectionSnapshotsApplied == 0,
                     "Deferred state accepted a regression, conflicting version, or premature application.");
-                ReplicaIn(pair.C, delegate { pair.C.HandleProjectileSnapshot(birth); });
+                ReplicaWorldFrame(pair.C, birth);
                 pair.Tick(pair.C, 10.1f);
                 Require(pair.CP.pendingReflections.Count == 0 && pair.World.reflection.Same(latest)
                     && pair.C.reflectionSnapshotsApplied == 1 && pair.Replica.calls == 0,

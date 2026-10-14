@@ -2481,7 +2481,7 @@ public static class R4GoopContractTests
         // The next frame restores the quota; the previous frame's usage does not leak.
         governor.BeginFrame(1016.0);
         bool nextFrameFresh = governor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy);
-        for (int i = 0; i < 8; i++) governor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile);
+        for (int i = 0; i < projectileQuota; i++) governor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile);
         bool projectileRefused = !governor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile);
         governor.EndFrame(1017.0, 16.7);
 

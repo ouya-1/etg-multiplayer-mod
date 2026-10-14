@@ -53,6 +53,15 @@ namespace EtgMultiplayer
         private static void ReplicaIn(EtgMultiplayerPlugin plugin, Action action)
         { ReplicaIn(plugin, delegate { action(); return true; }); }
 
+        private static void ReplicaWorldFrame(EtgMultiplayerPlugin plugin, byte[] packet)
+        {
+            ReplicaIn(plugin, delegate {
+                plugin.HandleProjectileSnapshot(packet);
+                // Reception only queues births; the product frame drains them.
+                plugin.TickRemoteProjectiles();
+            });
+        }
+
         private sealed class ReplicaPair
         {
             internal readonly EtgMultiplayerPlugin H, C;
@@ -89,7 +98,7 @@ namespace EtgMultiplayer
 
             internal NetworkProjectile State { get { return C.remoteProjectiles[id]; } }
             internal Projectile Replica { get { return State.projectile; } }
-            internal void World(byte[] packet) { ReplicaIn(C, delegate { C.HandleProjectileSnapshot(packet); }); }
+            internal void World(byte[] packet) { ReplicaWorldFrame(C, packet); }
             internal void Reflect()
             { ReplicaIn(H, delegate { EtgMultiplayerPlugin.Reflect(original, player); }); }
             internal void Publish()

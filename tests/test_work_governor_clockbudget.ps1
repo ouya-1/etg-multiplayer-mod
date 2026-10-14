@@ -426,7 +426,7 @@ try {
         frameUnfenced = ($fenceHits.Count -eq 0)
         frameFenceHits = $fenceHits.ToArray()
         enemyConsumerLines = @(Get-MatchingLines $modLines 'TryConsumeCreate\(FrameWorkGovernor\.CreateClassEnemy\)')
-        projectileConsumerLines = @(Get-MatchingLines $projLines 'TryConsumeCreate\(FrameWorkGovernor\.CreateClassProjectile\)')
+        projectileConsumerLines = @(Get-MatchingLines $projLines 'TryConsumeCreate\(FrameWorkGovernor\.CreateClassProjectile(?:,\s*createStarted)?\)')
         beginFrameRearm = $beginFrameRearm
         outsideFrameRefusals = @(Get-MatchingLines $govLines '^\s*if \(!frameOpen\) return false;\s*$').Count
         enabledToggles = @(Get-MatchingLines $modLines 'workGovernor\.Enabled\s*=').Count

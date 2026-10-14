@@ -101,6 +101,8 @@ namespace EtgMultiplayer
         private long trapBulletIndexMisses;
         private double currentDatagramQueueDelay;
         private readonly HashSet<int> missingEnemyIds = new HashSet<int>();
+        private sealed class EnemyState { public object actor; }
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private static int checks, failures;
         private static string selectedCase = "all";
         private static bool listCases;

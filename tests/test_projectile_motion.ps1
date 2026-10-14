@@ -44,7 +44,8 @@ try {
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
         'BroadcastProjectileChunk')
     $optional = @('TickRemoteProjectiles', 'scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
-        'scratchRemoteProjectileStates', 'remoteProjectileTickActive')
+        'scratchRemoteProjectileStates', 'remoteProjectileTickActive',
+        'pendingProjectileOrder', 'ComparePendingProjectiles')
     $spans = [Collections.Generic.List[object]]::new()
     $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     foreach ($name in $names + $optional) {

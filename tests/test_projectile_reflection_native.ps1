@@ -133,7 +133,7 @@ try {
         'pendingProjectiles', 'nextProjectileId', 'projectileSequence', 'ProjectileRecordSize',
         'MsgProjectileSnapshot', 'ProjectileSnapshotInterval')) { Append-Member $name 'field' }
     foreach ($name in @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
-        'scratchRemoteProjectileStates', 'remoteProjectileTickActive')) {
+        'scratchRemoteProjectileStates', 'remoteProjectileTickActive', 'pendingProjectileOrder')) {
         if (@($root.DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
             $_.Declaration.Variables.Identifier.ValueText -contains $name
@@ -144,10 +144,12 @@ try {
         'ReadHostProjectile', 'ClearProjectileState', 'TryFindEnemyActor', 'BroadcastProjectileChunk',
         'IsProjectileSampleNewer', 'HandleProjectileSnapshot', 'ApplyProjectileVisual',
         'TickProjectileSync', 'HandleProjectileRemove', 'DestroyRemoteProjectile')) { Append-Member $name 'method' }
-    if (@($root.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
-        $_.Identifier.ValueText -ceq 'TickRemoteProjectiles'
-    }).Count) { Append-Member 'TickRemoteProjectiles' 'method' }
+    foreach ($name in @('TickRemoteProjectiles', 'ComparePendingProjectiles')) {
+        if (@($root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq $name
+        }).Count) { Append-Member $name 'method' }
+    }
     $null = $generated.Append("} }`n")
     $generatedPath = Join-Path $Out 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))

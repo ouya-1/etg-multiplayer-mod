@@ -96,20 +96,18 @@ namespace EtgMultiplayer
         private string lastOverBudgetPhase = "";
         private double lastOverBudgetMs;
 
-        // R6 (plan 9.3 "Materialization", 9.4 step 5): a per-frame creation quota.
-        // The plan starts at 2 enemies and 8 projectile replicas per frame and
-        // requires the numbers to be measured, not asserted as final.  A creation
-        // that does not fit keeps its place in the product's own pending path
-        // (with its original arrival time), so the deferral is visible in the
-        // spawn->ready metric instead of being hidden.
+        // Enemy creation keeps its existing quota. Projectile bursts use measured
+        // frame headroom; this count is only the zero-cost/faulty-clock guard.
+        // g73's fixed eight replicas/frame delayed a 512-shot wave by one second.
         public const int CreateClassEnemy = 0;
         public const int CreateClassProjectile = 1;
         public const int CreateClassCount = 2;
-        private static readonly int[] CreateQuota = new int[] { 2, 8 };
+        private static readonly int[] CreateQuota = new int[] { 2, 128 };
         private readonly int[] createUsed = new int[CreateClassCount];
         private readonly int[] createPeakPerFrame = new int[CreateClassCount];
         private readonly long[] createGranted = new long[CreateClassCount];
         private readonly long[] createDeferredItems = new long[CreateClassCount];
+        private double projectileCreateEstimateMs = 0.10;
 
         // R6-P03 (plan 9.3 "Control/terminal fence" + "Bulk baseline", 9.4 step
         // 2/4/5): the reserve shares above were published but nothing could
@@ -281,6 +279,7 @@ namespace EtgMultiplayer
             frameOpen = false;
             frameTopUnionMs = 0.0;
             frameNestedTotalMs = 0.0;
+            projectileCreateEstimateMs = 0.10;
             frameRealMs = 0.0;
             frames = 0;
             overBudgetFrames = 0;
@@ -1082,6 +1081,23 @@ namespace EtgMultiplayer
             createUsed[createClass]++;
             createGranted[createClass]++;
             return true;
+        }
+
+        public bool TryConsumeCreate(int createClass, double now)
+        {
+            if (createClass == CreateClassProjectile &&
+                (double.IsNaN(now) || double.IsInfinity(now) ||
+                RemainingMsAt(now) < projectileCreateEstimateMs)) return false;
+            return TryConsumeCreate(createClass);
+        }
+
+        public void SettleProjectileCreate(double elapsedMs)
+        {
+            if (double.IsNaN(elapsedMs) || double.IsInfinity(elapsedMs) || elapsedMs < 0.0) return;
+            // A cold native call cannot be interrupted. Charge its full duration
+            // through PhaseCreate, but do not let one stall poison future estimates.
+            double sample = Math.Max(WorkEstimateFloorMs, Math.Min(BurstBudgetMs, elapsedMs));
+            projectileCreateEstimateMs += (sample - projectileCreateEstimateMs) * 0.25;
         }
 
         public void NoteCreateDeferred(int createClass)

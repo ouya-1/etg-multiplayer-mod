@@ -153,7 +153,7 @@ public static partial class WorkGovernorClockBudgetTests
                 governor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
         }
         int projectileGranted = 0;
-        for (int i = 0; i < 32; i++)
+        for (int i = 0; i <= projectileQuota; i++)
         {
             if (!governor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile)) break;
             projectileGranted++;
@@ -174,7 +174,7 @@ public static partial class WorkGovernorClockBudgetTests
             }
             // Hard upper bound: this loop is not allowed to depend on the governor
             // refusing, because a negative control removes exactly that refusal.
-            for (int i = 0; i < 32; i++)
+            for (int i = 0; i <= projectileQuota; i++)
             {
                 if (!governor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile)) break;
                 projectilePerFrame[frame]++;
@@ -217,7 +217,7 @@ public static partial class WorkGovernorClockBudgetTests
                 if (!governor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy)) break;
                 perFrame[frame]++;
             }
-            for (int i = 0; i < 32; i++)
+            for (int i = 0; i <= projectileQuota; i++)
             {
                 if (!governor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile)) break;
             }
@@ -259,7 +259,7 @@ public static partial class WorkGovernorClockBudgetTests
                     governor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
             }
             int projectiles = 0;
-            for (int i = 0; i < 32; i++)
+            for (int i = 0; i <= projectileQuota; i++)
             {
                 if (!governor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile)) break;
                 projectiles++;
