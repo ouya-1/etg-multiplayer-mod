@@ -634,13 +634,14 @@ namespace EtgMultiplayer
             private static readonly List<Projectile> contacts = new List<Projectile>();
             private static readonly List<ClientReflectionPending> replays = new List<ClientReflectionPending>();
             private static Harmony owner;
-            private static bool active, truncated;
+            private static bool active, truncated, readingException;
             private static int sequence;
 
             private sealed class Scope : IDisposable
             {
                 public void Dispose()
                 {
+                    AppDomain.CurrentDomain.FirstChanceException -= FirstChance;
                     try { if (owner != null) owner.UnpatchSelf(); }
                     catch (Exception error) { Fault("unpatch", error); }
                     Write("ENTRY_TRACE_END|truncated=" + truncated + "|records=" + sequence
@@ -714,7 +715,10 @@ namespace EtgMultiplayer
                     + "|removed=" + plugin.removedProjectileIds.Contains(id) + "|quarantined=" + quarantined
                     + "|" + lease + "|pending=" + Ref(pending)
                     + (pending == null ? "" : "|pendingId=" + pending.id + "|pendingGranted=" + pending.granted
-                        + "|pendingConsumed=" + pending.consumed + "|pendingDeferred=" + Ref(pending.deferred))
+                        + "|pendingConsumed=" + pending.consumed + "|pendingDeferred=" + Ref(pending.deferred)
+                        + "|bodyCompleted=" + pending.bodyCompleted + "|request=" + Ref(pending.request)
+                        + "|grant=" + Ref(pending.grant) + "|applied=" + Ref(pending.applied)
+                        + "|confirmed=" + pending.confirmed)
                     + "|caller=" + Ref(plugin.nativeReflectionCaller)
                     + "|replayActive=" + clientReflectionReplayInProgress
                     + "|replaying=" + Entry(plugin.clientReflectionReplaying);
@@ -751,8 +755,43 @@ namespace EtgMultiplayer
 
             private static void CasePostfix()
             {
+                if (active)
+                {
+                    try
+                    {
+                        foreach (object value in new List<object>(references))
+                        {
+                            EtgMultiplayerPlugin plugin = value as EtgMultiplayerPlugin;
+                            if (plugin == null || !plugin.IsClient) continue;
+                            foreach (ClientReflectionPending pending in
+                                new List<ClientReflectionPending>(plugin.clientReflectionPending))
+                                Record("CaseAccountEnd", "observed", plugin, pending.projectile, null);
+                        }
+                    }
+                    catch (Exception error) { Fault("CaseAccountEnd", error); }
+                }
                 Record("CaseEnd", "observed", Instance, null, null);
                 active = false;
+            }
+
+            private static void FirstChance(object sender,
+                System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs args)
+            {
+                if (!active || readingException) return;
+                readingException = true;
+                try
+                {
+                    Exception error = args.Exception;
+                    MethodBase target = error.TargetSite;
+                    Record("FirstChanceException", error.GetType().FullName, Instance, null,
+                        "messageBase64=" + Convert.ToBase64String(
+                            System.Text.Encoding.UTF8.GetBytes(error.Message ?? string.Empty))
+                        + "|exceptionTargetType=" + (target == null || target.DeclaringType == null
+                            ? "unknown-no-target-type" : target.DeclaringType.FullName)
+                        + "|exceptionTargetMethod=" + (target == null ? "unknown-no-target-method" : target.Name));
+                }
+                catch (Exception error) { Fault("FirstChanceException", error); }
+                finally { readingException = false; }
             }
 
             private static void ContactPrefix(Projectile projectile)
@@ -960,11 +999,12 @@ namespace EtgMultiplayer
             public static IDisposable Observe()
             {
                 owner = new Harmony("etgm.trace.entry.readonly");
-                active = truncated = false;
+                active = truncated = readingException = false;
                 sequence = 0;
                 contacts.Clear();
                 replays.Clear();
                 references.Clear();
+                AppDomain.CurrentDomain.FirstChanceException += FirstChance;
                 Type plugin = typeof(EtgMultiplayerPlugin);
                 Patch(plugin, "ClientCase", "CasePrefix", "CasePostfix", null);
                 Patch(typeof(CollisionLifecycle), "Contact", "ContactPrefix", null, "ContactFinalizer");

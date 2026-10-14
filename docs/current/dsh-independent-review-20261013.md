@@ -1,5 +1,44 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g22只读确认执行记录与重传收尾混用
+
+基线65017d183efa295324a9a178007557e820e374cb，#17评论877前置、878结果。
+仅`tests/ProjectileReflectionCallerTests.cs`增目标用例FirstChance只读TargetSite与
+账户收尾字段，62020B/DC593D071A025EA309C27274B8F0CBEC1D33AA41592A3841637E7A5D53E05EFB。
+runner仍53393B/08D16FE46364CE0A35EB06751652A73062319C226F28EB347708F98C666195E0。
+固定PS7、`-NoProfile -File tests/test_projectile_reflection_client_authority.ps1`、当前src，
+`-Out local/issue17-entry-main-20261014-g22-main-791120cf -TraceEntry`。
+4.2207175秒，compiler=0、fixture=1、runner=1，FAIL_ENTRY_TRACE_DIAGNOSTIC、47/1；
+原PASS/FAIL/摘要48行与g21按序逐字相同，仍是原空引用失败，不是正常通过。
+
+12挂点、55观察，faults=[]、truncated=false、complete=true仅证协议闭合。
+seq30/40进入外/内层replay，seq42/43两个bodyCompleted=true；
+seq52真实System.NullReferenceException，Message“未将对象引用设置到对象的实例。”，
+TargetSite为EtgMultiplayer.EtgMultiplayerPlugin::<RunClientAuthorityTests>b__2ca。
+seq53/54两个账户consumed/bodyCompleted/confirmed=true、grant各自不同，
+request/applied均为空。结合执行结束清request、确认清applied及冻结用例读取请求身份，
+确认执行记录和可变重传状态混用。无ToString/StackTrace、异常改写或历史安装异常重现。
+下一步分离记录，既保留调用自身证据，也保持真实确认清理重试状态的行为；冻结输入不改。
+
+输出根`local/issue17-entry-main-20261014-g22-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| result.json | 108437 | 5ECF0A580AD673F91AAFB9216408A7D949831684D309775A1DAA816F9F3AB329 |
+| identity.json | 16959 | E134E70E05EFBDD0CDA428AD38D1FF33609F138E63D804D740614790F9BB0586 |
+| test.log | 51817 | 0A3F620FE4D51ED252C539B55417995F678ABF7822A52359990DEAB61C92E3E0 |
+| compile.log | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| run-start.json | 827 | A57EB8947FFCB32EFE0D34F10FD3C2924F9BBB6334A5F695468461E6CE4F5163 |
+| run-completed.json | 1385 | 5EE477FE65D5E979DEEA996DEA517A6955C5903E69F05F7BD2F6B84547B6850E |
+
+75输入独立0变化，compiler27504/start08:59:30.2352784Z、
+fixture23352/start08:59:30.4457993Z已退出，源/进程/EOF/日志及关闭围栏完整。
+真实Start/Complete runId6d2b3da5-a815-434f-9de7-be394a51c461，
+08:59:27.9858066Z到08:59:31.7267763Z/FAIL。
+Temp`C:\Users\17559\AppData\Local\Temp\etg-reflection-adcab47ccbbf455492fa1810fb4792b2`
+即时483608B到0B且不存在；local6文件179425B保留活跃异常及调用记录证据。
+无额外local删除/Prepare/Apply；后两套及独立Transport新增回归未运行，无原生/部署。
+
 ## 2026-10-14：g21有界重入候选出现未定位的空引用失败
 
 基线b3bf39cb151b899bb7d809b8de7a2f60c38abcd7，#17评论872前置、873结果。
