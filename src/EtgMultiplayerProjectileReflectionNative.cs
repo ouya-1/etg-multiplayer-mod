@@ -261,8 +261,6 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionFinalizer"))
                     { priority = Priority.First });
             harmony.Patch(method,
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionObservePrefix"))
-                    { priority = int.MaxValue },
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileReflectionTailFinalizer"))
                     { priority = Priority.Last });
             MethodInfo spawned = AccessTools.DeclaredMethod(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
@@ -335,9 +333,8 @@ namespace EtgMultiplayer
             return __exception;
         }
 
-        public static void ProjectileReflectionObservePrefix()
+        private static NativeReflectionInvocation BeginNativeReflectionInvocation()
         {
-            // A void prefix with no ref/out parameters also runs after a veto.
             NativeReflectionCallerScope caller = Instance == null ? null : Instance.nativeReflectionCaller;
             NativeReflectionInvocation invocation = new NativeReflectionInvocation {
                 caller = caller, previous = nativeReflectionInvocation
@@ -346,17 +343,17 @@ namespace EtgMultiplayer
             // The parent keeps its first unconsumed call, including through later
             // finalizers. Nested direct calls cannot replace that binding.
             if (caller != null && caller.tailInvocation == null) caller.tailInvocation = invocation;
+            return invocation;
         }
 
         public static bool ProjectileReflectionPrefix(Projectile p, bool retargetReflectedBullet,
             GameActor newOwner, float minReflectedBulletSpeed, float scaleModifier, float damageModifier,
             float spread, bool __runOriginal, ref object __state)
         {
-            NativeReflectionInvocation invocation = nativeReflectionInvocation;
+            NativeReflectionInvocation invocation = BeginNativeReflectionInvocation();
             __state = invocation;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !__runOriginal) return true;
-            if (invocation == null) return false;
             NativeReflectionCall call;
             bool run = plugin.BeforeProjectileReflection(p, retargetReflectedBullet, newOwner,
                 minReflectedBulletSpeed, scaleModifier, damageModifier, spread, out call);
@@ -364,14 +361,19 @@ namespace EtgMultiplayer
             return run;
         }
 
-        public static Exception ProjectileReflectionFinalizer(Exception __exception, object __state,
+        public static Exception ProjectileReflectionFinalizer(Exception __exception, ref object __state,
             bool __runOriginal)
         {
-            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation
-                ?? nativeReflectionInvocation;
-            NativeReflectionCall call = invocation == null ? null : invocation.call;
-            if (invocation != null)
-                invocation.bodyCompleted = __runOriginal && __exception == null;
+            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation;
+            if (invocation == null)
+            {
+                // An earlier veto can skip our prefix. Keep its failed outcome in
+                // this call's state before later finalizers can enter another call.
+                invocation = BeginNativeReflectionInvocation();
+                __state = invocation;
+            }
+            NativeReflectionCall call = invocation.call;
+            invocation.bodyCompleted = __runOriginal && __exception == null;
             if (call != null) call.plugin.CompleteProjectileReflection(call, __exception, __runOriginal);
             // Per-invocation binding. The identity travels in __state, which Harmony
             // threads per call, so no global slot is consulted and a nested or
@@ -384,8 +386,7 @@ namespace EtgMultiplayer
         public static Exception ProjectileReflectionTailFinalizer(Exception __exception, object __state,
             bool __runOriginal)
         {
-            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation
-                ?? nativeReflectionInvocation;
+            NativeReflectionInvocation invocation = __state as NativeReflectionInvocation;
             if (invocation != null)
             {
                 invocation.bodyCompleted &= __runOriginal && __exception == null;

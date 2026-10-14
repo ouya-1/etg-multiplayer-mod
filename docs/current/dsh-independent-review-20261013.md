@@ -1,5 +1,23 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g41单prefix与早finalizer候选47/0
+
+基线0c1b7984e5ed07cfbe1d1df5cf00c12a08ff3f86；#17评论980范围、982输入、983结果。
+仅Native产品调整，133430B/A87EC03A753B3B50FB98FDA5E06F4D25D070129DA0BD1E8D4C5766CC865625CB。
+额外观察prefix已移除，原权限prefix保留Priority.Last；早取消的独立记录由早finalizer
+写回ref __state，晚finalizer不以栈顶回退推断身份。冻结47项及其原断言不改。
+正常BUSINESS47/0，compiler=0/fixture=0/runner=0；单prefix及主授权用例恢复通过。
+输出`local/issue17-client-authority-20261014-g41-resume`；
+153记录/78唯一路径核同，75实际依赖与3额外只读输入匹配，所有关闭围栏完整。
+真实Start/Complete同runId607e3731-9594-4382-a540-1acbabba4495/PASS，
+15:57:04.6139816Z至15:57:08.2586658Z；compiler34740、fixture31448已退出且EOF完整。
+Temp436150B到0B并独立确认根不存在；local四文件76504B到76504B，无CS/exe。
+成功日志全文已删除，只保留身份；result57701B/2254FEF42145CD88F61D7EFADB103CC9B72F5AB2DDA7852E07D7A1917E7B3CA3。
+输入及全部输出身份见#983；无需local删除，旧BLOCKED不重试。
+g40失败不改写；g39父形状尚未复跑，任意更早第三方prefix重入不在本轮已证范围。
+下一步同源码正常225/0、原3反例、原16父形状及栈平衡。
+无游戏/Unity/Wwise/部署，A/K2不重开，完整Goal开放。
+
 ## 2026-10-14：g40正常客户端47/1，额外prefix违反冻结合同
 
 基线dfe0abff234823040fc3f20d9bf4ee0eb3c92200；#17评论974范围、976输入、977结果。
