@@ -1,5 +1,22 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g36同尾部源码正常native225/0
+
+基线58129784348d2c65911c0df2017f36063b82df47；#17评论953前置、955结果。
+未改源码/夹具/runner，固定PS7.6.7，正常native runner输出
+`local/issue17-native-20261014-g36-resume`；3.4661131秒，compiler=0/fixture=0/runner=0。
+225条PASS及唯一225/0摘要，PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY，无capture异常。
+75依赖加35直接输入共110记录/76唯一路径独立核同，冻结客户端未动。
+真实Start/Complete同runId cfeea14f-c6fc-4db3-b190-cf8cf09367ab，
+15:05:57.8155888Z至15:06:00.7701194Z/PASS，开始SHA及生成物核同；
+runner30588已退出，祖先无reparse、无可见消费者，不借用client的PID/EOF围栏。
+8文件471941B到471941B、0删除，生成CS/exe432815B清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED，
+其余39126B为必要记录；没有Prepare/Apply、改名、移动或重试旧拒绝。
+result.json6139B/C4D76F878A0EADEDC4B07CC00B36A1B58A55EE531F64DE9A0BF6E39CD1E5CBA2，
+test.log11683B/DA06F409733C6DBD358CE66696B1ED516AE7F09D8C1E88848337B61101CABAB8；
+全部输出身份见#955。g35正常47/0有效，下一步当前原3退休反例，再独立父形状原9+6。
+本轮仍为CLR/Harmony/Unity替身，不是Unity/Wwise原生或完整Goal验收；无游戏或部署。
+
 ## 2026-10-14：g35逐调用尾部候选正常客户端47/0
 
 基线09ffc6ec411b992d02d25e5e11c929a6cb4cabc1；#17评论947范围、949输入、950结果。
