@@ -1,5 +1,48 @@
 # 四个 DSH 的主审独立记录
 
+## 2026-10-14：g27传输66/1，保留原队首消费反例
+
+基线92b01c6a52dbe8a30f1bf234c934bc9b300b78f5，#17评论902范围、903前置、904结果。
+仅`tests/test_projectile_reflection_transport.ps1`接入真实Start/Complete，
+记录器加入输入清单，未修改产品、业务入口或断言。runner11237B，
+SHA256为F5BFEAD2C0411EFBE8B191C090BE0CD1AEC548C612DE5D868352E1487C2798DC。
+固定PS7、`-NoProfile -File tests/test_projectile_reflection_transport.ps1`，
+当前src，`-Out local/issue17-transport-main-20261014-g27-main-791120cf`，无ExpectFailure。
+3.7388848秒，compiler=0/fixture=1/runner=1，FAIL_EXECUTION_OR_VALIDATION，
+66检查/1失败、65条PASS，7项AST接线检查不是父dispatcher实跑。
+唯一摘要为`REFLECTION_TRANSPORT_CHECKS=66 FAIL=1 WORLD_ENVELOPE=1 PARENT_DISPATCH=0 UNITY=0 NETWORK=0 NATIVE_REFLECTION=0`。
+
+唯一失败原文：`FAIL transport-snapshot-does-not-consume-executable-head: Snapshot consumer discarded an executable transaction.`。
+新增`transport-grant-reentry-shares-inbox-and-send-budgets`、
+`transport-nongrant-callback-cannot-reenter-tick`、
+`transport-grant-exception-restores-root-tick`均PASS；不等完整传输候选接受。
+静态复核该失败用例没有安装业务处理器，Grant仍被消费，下一步区分缺席与明确拒绝。
+result的worldEnvelopeExecution/transportAdapterExecution仍是成功分支未到达时的默认false，
+不能用来否认日志已记录的执行；不改原结果来掩饰这个报告字段边界。
+
+22直接输入及g24保留的75完整依赖基线共97条，81唯一路径逐条独立核同。
+产品及冻结客户端身份未变。输出根`local/issue17-transport-main-20261014-g27-main-791120cf`：
+
+| 文件 | 字节 | SHA256 |
+| --- | ---: | --- |
+| inputs.json | 5399 | 7638D2A111E543944851CB290A435D18D3C160536EAB7778C061FD774A1B913A |
+| result.json | 3839 | C3B1737D8D7A44BFFC0B943AD27C35F56EB9D60252C66E45DED5CF210413CB0A |
+| test.log | 3111 | C43079DAE98A942B88E3F1392DD2CC2F2CCB87D67DB878440DDCD45222F0ABAB |
+| spans.json | 3968 | AA66A0E939F53C8982627838540A05F0759DA489F9B11FCA6AD0E72BAD2B5B6A |
+| wiring.json | 2150 | 22BC3DF629D286E63CB9465190492DF6DD916E514912A906FC33D2071A4C2420 |
+| run-start.json | 873 | EC07E5415F197D84662A0251273EB1FFD09D050EE63AD19F6B559EAC9A45F516 |
+| run-completed.json | 1448 | 2049C89AE62D1C9ABD7886EE534B11CB43869FA26D5019A5C60C3113E93CC531 |
+| ReflectionTransportWorldMembers.cs | 17303 | EA71649C4B7FF9421103685F2E5C693DEA937115812EB45F8CA8FDDCE951205B |
+| projectile-reflection-transport.exe | 131584 | A04F57519A4CB9D530EF12AA1D603609FF2B622D28BA8F571F02B8ED69723B11 |
+
+真实Start/Complete同runIdce1fecc1-1a93-49a7-b6cf-220fd4737bfa，
+09:57:29.4523113Z至09:57:32.6465429Z/FAIL；runner1092/start09:57:29.1092940Z已退出。
+范围内无可见消费者、祖先无reparse；不借用client runner的有界PID/EOF围栏。
+清理BLOCKED_ACTIVE_ISSUE17_EXCLUDED：9文件169675B前后未变、删除0，
+临时CS17303B与exe131584B共148887B仍在；其余7文件20788B保留失败、输入、
+成员范围、接线及真实回执。没有compile.log，没有Prepare/Apply、改名、移位或策略绕过。
+不执行Unity/Wwise、游戏或部署；先归档本轮失败再修复，不关闭#17或完整Goal。
+
 ## 2026-10-14：g26恰好原3退休反例，保持真实FAIL
 
 基线e8132697267c82f9f70debc7d734ecc52a3eef12，#17评论897前置、898结果。

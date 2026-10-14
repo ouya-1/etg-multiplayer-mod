@@ -12,7 +12,10 @@ $Out = [IO.Path]::GetFullPath($Out)
 if (-not $Out.StartsWith($project + [IO.Path]::DirectorySeparatorChar,
     [StringComparison]::OrdinalIgnoreCase)) { throw 'Test output must stay within the workspace.' }
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
-$null = New-Item -ItemType Directory -Path $Out
+$pruneRecorder = Join-Path $project 'tools/prune_local_outputs.ps1'
+. $pruneRecorder
+$pruneRun = Start-PruneOutputRun -Output $Out -Producer $PSCommandPath -GeneratedNames @(
+    'ReflectionTransportWorldMembers.cs', 'projectile-reflection-transport.exe')
 $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs', 'EtgMultiplayerProjectileReflectionHandoff.cs',
     'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionReplicaState.cs',
@@ -27,12 +30,6 @@ $parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Join-Path $parser "$name.dll"
 })
-$manifest = @(foreach ($path in $complete + $members + @($fixture, $PSCommandPath, $csc) + $parsers) {
-    $item = Get-Item -LiteralPath $path
-    [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
-})
-$manifest | ConvertTo-Json -Depth 5 |
-    Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
@@ -43,6 +40,12 @@ $result = [ordered]@{
     checks=0;wiringChecks=0;failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
 }
 try {
+    $manifest = @(foreach ($path in $complete + $members + @($fixture, $PSCommandPath, $pruneRecorder, $csc) + $parsers) {
+        $item = Get-Item -LiteralPath $path
+        [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
+    })
+    $manifest | ConvertTo-Json -Depth 5 |
+        Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
     foreach ($path in $parsers) { Add-Type -Path $path }
     $parsed = @{}
     foreach ($path in $members) {
@@ -164,5 +167,7 @@ catch {
 finally {
     $result | ConvertTo-Json -Depth 8 |
         Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
+    $outcome = if ($result.status -ceq 'PASS_OFFLINE_WORLD_TRANSPORT_NOT_NATIVE') { 'PASS' } else { 'FAIL' }
+    $null = Complete-PruneOutputRun -Run $pruneRun -Outcome $outcome
 }
 $result | ConvertTo-Json -Depth 8
