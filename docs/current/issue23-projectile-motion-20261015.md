@@ -19,7 +19,7 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 当前身份
 
-- 当前g138起接续基线：`1c2f1653b6d346224f072406d8d5e1fb0d034493`，已包含
+- 当前g158起接续基线：`6bbe0fe19fdf7591a5a5d013591a099091f5aed1`，已包含
   接收和四处空态分配优化。本阶段只改专项测试/观察器及记录，protocol132不变；
   V47/protocol131历史证据不改写。
 - 当前303源、63PNG、17引用全量编译通过；源码集合digest
@@ -32,7 +32,7 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   383项源码/资源/引用及入口、工具、runner、编译器、PS共388项独立核同；
   前/后/最终围栏一致，源码集合未变，相对g128仅四份产品源不同。
   compiler/wrapper均0，子进程EXITED/drained，唯一Temp3956319B已清零。
-  候选和必要身份4339360B保留；已用于g143/g144/g149/g151/g155，未永久部署。
+  候选和必要身份4339360B保留；已用于g143/g144/g149/g151/g155/g161，未永久部署。
 - g134实机仍绑定g128对照候选：
   `17C1DEC638214844864BC3802562F69288477C3D49EF1EC79D7337C68F65FDCE`；
   `local/issue4-20261015-131127089-d83a8418/EtgMultiplayerMod.dll`。
@@ -42,6 +42,113 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 - 正式插件仍为
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
+
+## g158至g162：观察边界核定，长帧与压力口径仍未解决
+
+### 观察器的已接受范围
+
+g158的公开peer替身及未调用真实解析器的负控未整体接受。g159使用真正private
+嵌套peer形状、真实DeclaredNestedType/DeclaredMethod及精确重载/缺失签名负控。
+人工public-only变异失败只证明负控检出，不能倒推旧AccessTools.all有缺陷。
+g160再纠正两处IsNestedPrivate和错误注释，主审在全新
+`build/issue25-observation-g160-review/` 独立23用例/394断言/0失败、compiler/test0。
+结果SHA256 `73EDDC6056004AB9A6B6DBCA3FAD2C4476653241FFB1D3298A619397FEBD2EB7`。
+原14列后追加prefixTick/finalTick/prefixMs/tailMs；两个transport点只时间/GC，
+heapSampled=false、delta=NA，没有新增GetTotalMemory。真实抽取方法与Harmony安装，
+产品业务、Unity和网络仍替身，不扩展为#17业务通过。
+
+g162只把tail三行注释改成“既有heap/GC/frame读取区间”，明确不含后续容量检查、
+Add、finally中的nesting恢复和Harmony包装。主审比较g161冻结源与当前源，
+2804个Roslyn可执行token的SHA256均为
+`632785F8423922F0E9668AC464DBA98317C68DF02F5352FDD471A1D82113BF5D`，
+只此注释差异，不为纯注释重复原生。g159/g160/g162已结算关闭；
+g162 `ctx_d6ef97133e21` release返回closed_agent_terminal且Delivery已ack。
+
+### g161原生数据及剩余空白
+
+输出 `build/issue25-native-g161-observer-boundaries/`。g137、DirectUDP双端，
+enemy-ring、512弹乘5波、请求15秒、100血、single/Allocation，正常伤害/碰撞/视觉不改。
+childExit0，外层NATIVE_OBSERVED_REVIEW_REQUIRED，默认Performance/关闭资格false。
+
+| 指标 | A | B |
+| --- | ---: | ---: |
+| 实际峰值 | 512 | 512 |
+| 全帧连续行数 | 2816 | 2565 |
+| phase2帧数（endPhase=2） | 1868 | 1729 |
+| p99毫秒 | 16.2179 | 16.9126 |
+| 最大帧毫秒 | 84.9653 | 103.9686 |
+| 超过50毫秒 | 3 | 2 |
+| phase2 GC0增量 | 1 | 1 |
+| heap行数 | 53641 | 61732 |
+
+主审从TSV按endPhase筛选及QPC连续性独立复算，边界次序错误/drop均0。
+实际transport全表最大3.8831/2.1945ms，B的phase2最大是1.4981ms；
+send最大0.2505/0.3834ms，均无GC、无堆值，不能混用全表与phase2。
+
+- A5024：Pump.finalTick=804278705024，Sync.prefixTick=804279447746，
+  空白74.2722ms；外层Update为75.3336ms且GC+1。旧Sync.end至Refresh.start
+  仅0.3573ms，不能把新的空白仍说成位于反射transport。
+- B3756：整帧103.9686ms，Pump 95.0114ms跨GC，仍不是单独的GC暂停计时。
+- A5587/B4151：QPC窗口重叠、GC均未增长；帧起点至Update.prefix分别
+  75.8566/76.3454ms，而Update仅6.9962/1.9519ms。未记录的引擎/调度区间、
+  观察包装和其他工作不能归入弹丸方法，也不能仅据此排除产品的影响。
+
+### 两个不能忽略的夹具缺口
+
+g144的wave=2直到12.01720秒/frame5624才结束，而wave=3在11.92738秒/frame5623
+已开始（wave从0计数），实际峰1021；g161逐波先结束再发下一波，峰512。
+两轮都请求512乘5波不意味着实际压力相同，不能用最大帧变化宣称性能改善。
+`RealPlayProjectileCases.cs:220` 按实时3.25秒排下一波，而`:288`的寿命按180个脚本
+Wait(1)，实际时域不同；下一轮必须显式保证并记录重叠，而非碰运气。
+
+g161 B事件为snapshot_received/remove_received各2560ID、replica_created只有2557。
+19/403/1939无创建事件；403/1939源寿命均1帧，19却是369帧/3.23521秒，
+不能统一解释为源端短命。B2847的phase1 heap包含九次HandleProjectileSnapshot及九次
+CreateRemoteProjectile调用（首个5.0927ms），该帧从phase1收于phase2、worldProjectiles=1。
+`RealPlayProjectileCaseDiagnostics.cs:215`与`:255`只在phase>=2记录创建事件；
+`RealPlayProjectileCases.cs:198`的idle barrier之后各端自行进入phase2，A即可开始发弹。
+这证明事件门存在可漏采区间，但heap没有ID，不把该成功对象未经证明就绑定为19。
+应以真实驱动专项验证双方已进入phase2才发弹及首个可见帧，不能靠取消门或改计数凑通过。
+
+### astra首单独立接受与四路新监督
+
+首单目录 `local/astra-issue25-g144-20261015-192335/`，19:27:07至19:34:58，
+exit0、470.3686秒。stdout中文乱码，session的完整text保留；不读取或引用隐藏推理。
+主协调再次核11输入与真实TSV，按“astra + 主协调独立核验”只接受：
+A5626的666518260116至666518963550=70.3434ms；
+B3907的666488558648至666489319602=76.0954ms。
+两帧只有外层Update覆盖该空白且GC各+1，邻接两方法GC0；
+内层并集0.0893/0.6418ms，B简单求和1.0011ms重复计入0.3593ms。
+产品`:1516/1517/1523`与冻结观察器边界吻合；没有接受“72ms GC暂停”、根因或通过。
+三项低开销观察建议只是候选，g161也未覆盖完整观察器尾部。
+首单工具自动写入Temp的53136B日志属于越界，不能声称严格零目录外写入。
+主审已核绝对路径、非重解析点、所属pi进程0及无后续依赖后单文件删除，
+53136到0B；原日志SHA256
+`D57ED0E4651BEB3AD795417A2A27DF96C021CDE979B6471351990940837D83DE`，
+回执为首单目录的`cleanup-temp-result.json`。原TSV/源输入和会话保留，未删local文件。
+
+原#33 pi在20:05:59迁移为真实Orca TUI，但进程参数变成
+`--tools "read grep find ls powershell"`，只返回PARTIAL，未进行TSV复算。
+旧headless的44条high demand不等于额度耗尽，也不能证明迁移后工具可用。
+已捕获原session/final text及tui-before/after-exit回执，旧终端关闭、所属pi进程0；
+旧out.txt为0B，不能改写为已捕获实时输出。
+用户最新要求一个dsh监督四个pi：#33同session续接（20:52:59原截止）、
+夹具真实性、20字段待核源码、六个诊断用例覆盖。监督任务
+`task_1d71f25c4f3b / ctx_e52881e82dea`、目录
+`local/astra-controller-20261015-202100/`。主协调继续主线，全部报告仅候选。
+
+### 身份、清理与下一步
+
+g161 case-result SHA256
+`EFE1819CC9F2377D5413B2F0234C52CF04D11E7DC4BECD3542415D927A741CCB`；
+cleanup-result SHA256
+`875DA7B3223C8ECBF39176D19A996A667D751A1BE2DF4BA0F4F149B0F15F7E1B`。
+66冻结输入、正式5文件均已核同，游戏退出。单次清理246文件39006594B到90文件19979385B，
+156删除目标不存在、90保留项独立核同；Analytics差异及16089684B恢复备份继续保留，
+不称隔离成立。g160六生成物146468到33185B，含回执41418B；旧local/BLOCKED不重试。
+本次后续复算只在内存读取既有日志，没有再次运行游戏或改变压力结果。
+下一步固定实际重叠负载和phase2握手，收窄Pump至Sync及观察器尾部边界；
+#33继续几何/原版压力证据审核。#17保持暂缓，#23/#25/#33和Goal均开放。
 
 ## g148至g157：原版WaveBullet源端观察成立，几何与压力待核
 

@@ -25,6 +25,10 @@ public sealed partial class RealPlayProbe
     {
         public int method, phase, gc, depth, startFrame, spawnFlag;
         public long bytes, tick;
+        // Observer-own pre-tick boundary, taken after the scope is accepted and before the
+        // existing heap read: prefixTick..tick is the observer's own pre-tick cost, not the
+        // labelled method's work. Zero on a rejected scope.
+        public long prefixTick;
         public bool active, heapSampled;
     }
     // The published columns keep their meaning; start/end frame and tick, depth and the
@@ -36,6 +40,10 @@ public sealed partial class RealPlayProbe
         public int method, phase, frame, gc, startFrame, endFrame, depth, spawnFlag;
         public bool exception, heapSampled;
         public long delta, startTick, endTick;
+        // Observer-own boundaries around the existing heap read only: prefixTick..startTick
+        // head and endTick..finalTick tail. They exclude the earlier gate and GC count and all
+        // later capacity/Add or Harmony overhead, and carry no label cost of their own.
+        public long prefixTick, finalTick;
         public double ms;
     }
     private Dictionary<uint, int> caseEventMask;
@@ -110,6 +118,44 @@ public sealed partial class RealPlayProbe
         ObserveCaseHeapMethod(observation, DeclaredMethod(typeof(PathologicalGames.PrefabPool), "SpawnNew",
             new Type[] { typeof(UnityEngine.Vector3), typeof(UnityEngine.Quaternion) }),
             "PrefabPool.SpawnNew", false, "CaseHeapBefore");
+        // The reflection transport that really runs between the end of TickProjectileSync and
+        // the start of RefreshResourceTelemetry. Both are private exact declared members
+        // resolved by signature: a missing or ambiguous one fails loudly instead of being
+        // guessed. They are timing and GC-boundary recorders only (heapSampled=false, delta
+        // NA) and read no live-heap number, so this names the interval without claiming a
+        // cost-free call, a thread allocation or a GC pause. SendReflectionTransportPacket is
+        // one shared send entry reached by the Hello, Offer, Accept and ACK paths; installing
+        // it does not make Flush a unique send path and does not re-scope the #17 business.
+        ObserveCaseHeapMethod(observation, DeclaredMethod(product, "TickProjectileReflectionTransport", Type.EmptyTypes),
+            "TickProjectileReflectionTransport", false, "CaseHeapBefore");
+        ObserveCaseHeapMethod(observation, DeclaredMethod(product, "SendReflectionTransportPacket",
+            new Type[] { DeclaredNestedType(product, "ReflectionTransportPeer"), typeof(byte[]) }),
+            "SendReflectionTransportPacket", false, "CaseHeapBefore");
+    }
+
+    // The transport peer is a real private nested type of the product, so it is resolved as
+    // that declared nested type by name and never copied from whichever overload is found
+    // first. Zero or several declarations are refused, so an added same-name overload with a
+    // different first parameter cannot be silently observed instead of the real member.
+    // The lookup asks for public and non-public nested types explicitly: a public-only or
+    // non-public-only query would each miss a real declaration. GetNestedTypes returns only
+    // the nested types this type declares, so Public | NonPublic is the clear, complete
+    // enumeration of them and needs no wider binding-flag set.
+    private static Type DeclaredNestedType(Type owner, string name)
+    {
+        Type match = null;
+        foreach (Type nested in owner.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (nested.Name != name) continue;
+            if (match != null)
+                throw new AmbiguousMatchException("Projectile allocation observer: nested type "
+                    + owner.FullName + "." + name);
+            match = nested;
+        }
+        if (match == null)
+            throw new MissingMethodException("Projectile allocation observer: nested type "
+                + owner.FullName + "." + name);
+        return match;
     }
 
     // Exact declared-signature lookup for a native creation point: zero or several matches
@@ -251,6 +297,9 @@ public sealed partial class RealPlayProbe
             __state.depth = probe.caseHeapNesting;
             __state.startFrame = UnityEngine.Time.frameCount;
             __state.gc = GC.CollectionCount(0);
+            // Taken only once this scope is accepted, before the existing live-heap read, so a
+            // rejected or detached call never reads the new clock either.
+            __state.prefixTick = Stopwatch.GetTimestamp();
             // The process-wide live-heap read stays on the high-level methods. The native
             // creation points are timing and GC-boundary recorders: they never call
             // GC.GetTotalMemory, so their delta stays unpublished instead of a fake zero.
@@ -311,10 +360,15 @@ public sealed partial class RealPlayProbe
         long tick = Stopwatch.GetTimestamp(), bytes = 0;
         if (scope.heapSampled) bytes = GC.GetTotalMemory(false);
         int gc = GC.CollectionCount(0), endFrame = UnityEngine.Time.frameCount;
+        // Observer-own read span, not its whole settlement cost: tick precedes the existing heap
+        // read, finalTick follows the GC count and frame read, so the span covers just those reads
+        // and not the later capacity check, the Add, the finally nesting restore or the Harmony wrapper.
+        long finalTick = Stopwatch.GetTimestamp();
         if (caseHeapSamples.Count >= caseHeapSamples.Capacity) { caseHeapDrops++; return; }
         caseHeapSamples.Add(new CaseHeapSample { method = scope.method, phase = scope.phase,
             frame = endFrame, startFrame = scope.startFrame, endFrame = endFrame, depth = scope.depth,
-            exception = exception, startTick = scope.tick, endTick = tick,
+            exception = exception, startTick = scope.tick, endTick = tick, prefixTick = scope.prefixTick,
+            finalTick = finalTick,
             delta = scope.heapSampled ? bytes - scope.bytes : 0, heapSampled = scope.heapSampled,
             spawnFlag = scope.spawnFlag, gc = gc - scope.gc,
             ms = (tick - scope.tick) * 1000.0 / Stopwatch.Frequency });
@@ -338,9 +392,15 @@ public sealed partial class RealPlayProbe
             // finalizer, so it also covers nested calls and other patches' postfixes. The
             // appending columns say whether that delta is a real sample at all and, for the
             // native creation entry, its typed ignoresPools value, so an unsampled row
-            // publishes NA instead of a zero that would read as measured allocations.
+            // publishes NA instead of a zero that would read as measured allocations. The
+            // last four columns are appended after the original 14, whose semantics and order
+            // are unchanged: prefixTick/finalTick are the observer's own pre/post boundaries
+            // on the same Stopwatch clock as startTick/endTick, and the two derived
+            // milliseconds name the observer's own untimed head and tail. They are observer
+            // overhead, not thread allocation, not the labelled method's cost and not GC pause.
             writer.WriteLine("frame\tphase\tmethod\telapsedMs\tliveHeapDeltaBytes\tgcDelta"
-                + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception\theapSampled\tignoresPools");
+                + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception\theapSampled\tignoresPools"
+                + "\tprefixTick\tfinalTick\tprefixMs\ttailMs");
             foreach (CaseHeapSample row in caseHeapSamples)
                 writer.WriteLine(row.frame + "\t" + row.phase + "\t" + caseHeapNames[row.method] + "\t"
                     + row.ms.ToString("F5", CultureInfo.InvariantCulture) + "\t"
@@ -348,7 +408,12 @@ public sealed partial class RealPlayProbe
                     + "\t" + row.startFrame + "\t" + row.endFrame + "\t" + row.startTick + "\t" + row.endTick
                     + "\t" + row.depth + "\t" + (row.exception ? "True" : "False")
                     + "\t" + (row.heapSampled ? "true" : "false")
-                    + "\t" + (row.spawnFlag == 2 ? "true" : row.spawnFlag == 1 ? "false" : "unknown"));
+                    + "\t" + (row.spawnFlag == 2 ? "true" : row.spawnFlag == 1 ? "false" : "unknown")
+                    + "\t" + row.prefixTick + "\t" + row.finalTick + "\t"
+                    + ((row.startTick - row.prefixTick) * 1000.0 / Stopwatch.Frequency)
+                        .ToString("F5", CultureInfo.InvariantCulture) + "\t"
+                    + ((row.finalTick - row.endTick) * 1000.0 / Stopwatch.Frequency)
+                        .ToString("F5", CultureInfo.InvariantCulture));
         }
     }
 }

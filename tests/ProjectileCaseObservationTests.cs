@@ -144,7 +144,16 @@ namespace EtgMultiplayer
     public sealed class NetworkProjectile { public Projectile projectile; }
     public sealed class EtgMultiplayerPlugin
     {
+        // The product declares its reflection transport peer as a private nested type of the
+        // plugin, so the stand-in mirrors that exact shape: only the declaring type, the name
+        // and the send entry's parameter type matter to the observer installer. It stays
+        // private here on purpose: the observer must resolve it through the non-public nested
+        // type flags, and a public stand-in would let a broken resolver pass unnoticed.
+        private sealed class ReflectionTransportPeer { }
         public static Action updateBody, tickRemoteBody;
+        public static Action reflectionTransportBody, reflectionHelloBody;
+        public static Exception reflectionTransportFault;
+        public static int reflectionTransportCalls, reflectionSendCalls;
         public static Exception snapshotFault;
         public static Projectile remote = new Projectile();
         public static int tickRemoteCalls;
@@ -194,6 +203,37 @@ namespace EtgMultiplayer
         private void TickStatueEyeGlow() { }
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void TickGullOutro() { }
+        // The real reflection transport the product runs between TickProjectileSync and
+        // RefreshResourceTelemetry. Both members are private, exactly as the product declares
+        // them, and the send entry takes a typed peer plus its packet. These are explicit
+        // test stand-ins, not a native business acceptance of the #17 reflection protocol:
+        // they exist so the observer's installation and its call records can be executed.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickProjectileReflectionTransport()
+        {
+            reflectionTransportCalls++;
+            if (reflectionTransportFault != null) throw reflectionTransportFault;
+            if (reflectionTransportBody != null) reflectionTransportBody();
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool SendReflectionTransportPacket(ReflectionTransportPeer peer, byte[] packet)
+        {
+            reflectionSendCalls++;
+            return peer != null && packet != null;
+        }
+        // Unpatched drivers for the transport entry and its four real send routes: a Hello, an
+        // Offer, an Accept and a storage ACK. They are the routes the send entry is reached
+        // through; the driver is not itself observed, so only the shared entry records.
+        public void RunTickProjectileReflectionTransport() { TickProjectileReflectionTransport(); }
+        public void RunReflectionHello()
+        {
+            ReflectionTransportPeer peer = new ReflectionTransportPeer();
+            SendReflectionTransportPacket(peer, new byte[] { 1 });
+            if (reflectionHelloBody != null) reflectionHelloBody();
+        }
+        public void RunReflectionOffer() { SendReflectionTransportPacket(new ReflectionTransportPeer(), new byte[] { 2 }); }
+        public void RunReflectionAccept() { SendReflectionTransportPacket(new ReflectionTransportPeer(), new byte[] { 3 }); }
+        public void RunReflectionAck() { SendReflectionTransportPacket(new ReflectionTransportPeer(), new byte[] { 4 }); }
         [MethodImpl(MethodImplOptions.NoInlining)]
         private bool BroadcastWorldPacket(byte[] packet) { return true; }
         // Unpatched drivers: these names are not part of the observed set, so they add no
@@ -252,6 +292,13 @@ public sealed partial class RealPlayProbe
     private static readonly string[] LowLevelNames = {
         "SpawnManager.Spawn", "PrefabPool.SpawnInstance", "PrefabPool.SpawnNew"
     };
+    // The reflection transport the product really runs inside the window between the end of
+    // TickProjectileSync and the start of RefreshResourceTelemetry. It is registered after
+    // the low-level creation points and is timing/GC only (heapSampled=false, delta NA):
+    // naming that interval never claims a cost-free call, a thread allocation or a GC pause.
+    private static readonly string[] TransportNames = {
+        "TickProjectileReflectionTransport", "SendReflectionTransportPacket"
+    };
     private static readonly string[] CaseNames = {
         "allocation-off-records-no-heap-sample", "allocation-on-observes-exact-method-set",
         "one-audit-sample-per-observed-call", "nested-calls-report-depth-and-restore-nesting",
@@ -263,14 +310,18 @@ public sealed partial class RealPlayProbe
         "detached-probe-records-nothing",
         "phase-switch-keeps-the-boundary-interval", "phase-zero-restart-arms-a-new-baseline",
         "frame-capacity-overflow-advances-the-baseline", "unarmed-series-publishes-no-interval",
-        "first-gc-window-opens-at-the-switch-baseline"
+        "first-gc-window-opens-at-the-switch-baseline",
+        "reflection-transport-is-observed-by-exact-private-signature",
+        "reflection-send-routes-settle-once-each",
+        "observer-own-boundaries-contain-the-heap-samples"
     };
     private static readonly Action[] CaseBodies = {
         AllocationOff, AllocationOn, SampleShape, Nested,
         LowLevelNesting, LowLevelSpawnFlags, LowLevelCapacity, LowLevelPhaseGate,
         NativeException, ObserverFailure,
         CrossFrame, HeapCapacity, PhaseGate, FrameSamples, DetachedProbe,
-        PhaseSwitchBoundary, PhaseZeroRestart, FrameCapacityBaseline, UnarmedSeriesStart, FirstGcWindow
+        PhaseSwitchBoundary, PhaseZeroRestart, FrameCapacityBaseline, UnarmedSeriesStart, FirstGcWindow,
+        ReflectionTransportExact, ReflectionSendRoutes, ObserverOwnBoundaries
     };
 
     private string Arg(string name)
@@ -328,6 +379,11 @@ public sealed partial class RealPlayProbe
     private static MethodInfo PluginMethod(string name)
     { return AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), name); }
 
+    // One real send made from inside the transport tick body, so the tick's own record can be
+    // checked for the nesting and containment of the sends it really makes.
+    private void pluginAccessorSend()
+    { plugin.RunReflectionOffer(); }
+
     private static MethodInfo BankMethod()
     { return AccessTools.Method(typeof(AIBulletBank), "BulletSpawnedHandler"); }
 
@@ -361,10 +417,122 @@ public sealed partial class RealPlayProbe
 
     private static string[] AllObservedNames()
     {
-        string[] names = new string[ObservedNames.Length + LowLevelNames.Length];
+        string[] names = new string[ObservedNames.Length + LowLevelNames.Length + TransportNames.Length];
         ObservedNames.CopyTo(names, 0);
         LowLevelNames.CopyTo(names, ObservedNames.Length);
+        TransportNames.CopyTo(names, ObservedNames.Length + LowLevelNames.Length);
         return names;
+    }
+
+    // The exact private reflection-transport declarations by their real signature: a
+    // zero-parameter tick and a send entry that takes the private nested peer type. Both are
+    // resolved through the extracted DeclaredMethod and the private nested peer is resolved
+    // through the extracted DeclaredNestedType, so a renamed declaration or an added overload
+    // fails loudly instead of being picked by discovery order. No local name-only fallback
+    // stands in for the observer's own resolution.
+    private static MethodInfo ReflectionSendMethod()
+    {
+        return DeclaredMethod(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "SendReflectionTransportPacket",
+            new Type[] { DeclaredNestedType(typeof(EtgMultiplayer.EtgMultiplayerPlugin),
+                "ReflectionTransportPeer"), typeof(byte[]) });
+    }
+
+    // The two fixture owners the real resolvers are pointed at. WithOverloads declares one
+    // private nested Peer and two same-name Send overloads, so the peer type must be found and
+    // the peer-typed overload must be the one selected. WrongOnly declares the same private
+    // nested Peer but only the object-typed overload, so the exact peer-typed signature is
+    // genuinely absent and must be refused instead of answered with the overload that exists.
+    private sealed class WithOverloads
+    {
+        private sealed class Peer { }
+        private bool Send(Peer peer, byte[] packet) { return peer != null && packet != null; }
+        private bool Send(object peer, byte[] packet) { return peer != null && packet != null; }
+    }
+
+    private sealed class WrongOnly
+    {
+        private sealed class Peer { }
+        private bool Send(object peer, byte[] packet) { return peer != null && packet != null; }
+    }
+
+    // The resolver must refuse a name that is not declared and must not quietly return some
+    // other type. These negative controls drive the extracted DeclaredNestedType and
+    // DeclaredMethod themselves: both are declared in this same partial class, so they are
+    // called directly and no local mirror of the resolution logic stands in for them.
+    private static void RequireResolutionNegatives()
+    {
+        Type owner = typeof(EtgMultiplayer.EtgMultiplayerPlugin);
+        // Positive control: the real private nested peer resolves through the real resolver.
+        // The declaration is private, so a lookup that missed non-public nested types would
+        // fail here instead of passing on a public stand-in.
+        Type peer = DeclaredNestedType(owner, "ReflectionTransportPeer");
+        Require(peer != null && peer.IsNested && peer.DeclaringType == owner && peer.IsNestedPrivate,
+            "the transport peer resolves as the product's own declared private nested type");
+        // A nested type the product does not declare must be refused, not silently skipped.
+        bool missingThrown = false;
+        try { DeclaredNestedType(owner, "AbsentTransportPeer"); }
+        catch (MissingMethodException) { missingThrown = true; }
+        Require(missingThrown, "a nested type the product does not declare is refused by the resolver");
+        // The send entry binds the declared peer type by its exact signature.
+        MethodInfo send = DeclaredMethod(owner, "SendReflectionTransportPacket",
+            new Type[] { peer, typeof(byte[]) });
+        Require(send != null && send.GetParameters()[0].ParameterType == peer,
+            "the send entry's first parameter is that declared nested peer type, not another type");
+        // A wrong first parameter must not resolve to the real entry: the exact-signature
+        // lookup refuses it instead of returning whichever two-parameter overload exists.
+        bool wrongThrown = false;
+        try {
+            DeclaredMethod(owner, "SendReflectionTransportPacket",
+                new Type[] { typeof(object), typeof(byte[]) });
+        }
+        catch (MissingMethodException) { wrongThrown = true; }
+        Require(wrongThrown,
+            "a same-name overload with a different first parameter is not resolved by the exact signature");
+        // On fixture metadata that declares a same-name overload set, the private nested Peer
+        // is still found and its peer-typed Send is the one selected out of the two overloads.
+        Type fixturePeer = DeclaredNestedType(typeof(WithOverloads), "Peer");
+        Require(fixturePeer != null && fixturePeer.IsNested && fixturePeer.IsNestedPrivate,
+            "a private nested peer is found on an owner that also declares a same-name overload set");
+        MethodInfo typed = DeclaredMethod(typeof(WithOverloads), "Send",
+            new Type[] { fixturePeer, typeof(byte[]) });
+        Require(typed != null && typed.GetParameters()[0].ParameterType == fixturePeer
+            && typed.GetParameters()[1].ParameterType == typeof(byte[]),
+            "the exact peer-typed overload is selected instead of the object-typed same-name overload");
+        // The absent exact signature must raise, so an overload that exists but does not match
+        // is never handed back as if it were the requested member.
+        bool absentThrown = false;
+        try {
+            DeclaredMethod(typeof(WrongOnly), "Send",
+                new Type[] { DeclaredNestedType(typeof(WrongOnly), "Peer"), typeof(byte[]) });
+        }
+        catch (MissingMethodException) { absentThrown = true; }
+        Require(absentThrown,
+            "an owner that only declares the object-typed overload refuses the absent peer-typed signature");
+        // A nested name the owner does not declare at all must raise on the fixture owner too.
+        bool absentNested = false;
+        try { DeclaredNestedType(typeof(WrongOnly), "AbsentPeer"); }
+        catch (MissingMethodException) { absentNested = true; }
+        Require(absentNested,
+            "the fixture owner refuses a nested name it does not declare instead of returning another type");
+        // NOT COVERED: a same-name nested-type ambiguity (the AmbiguousMatchException branch of
+        // DeclaredNestedType). C# cannot declare two same-name types in one scope (CS0102), so
+        // this fixture cannot construct that metadata; the branch is unexercised here and is
+        // reported as such rather than claimed as covered.
+    }
+
+    private static void RequireTransportSignature()
+    {
+        MethodInfo tick = PluginMethod("TickProjectileReflectionTransport");
+        Require(tick != null && !tick.IsStatic && !tick.IsPublic && tick.GetParameters().Length == 0,
+            "the reflection transport tick is one private zero-parameter instance member");
+        MethodInfo send = ReflectionSendMethod();
+        Require(send != null && !send.IsStatic && !send.IsPublic,
+            "the reflection send entry resolves once by its exact private signature");
+        ParameterInfo[] parameters = send.GetParameters();
+        Require(parameters[0].ParameterType == DeclaredNestedType(typeof(EtgMultiplayer.EtgMultiplayerPlugin),
+                "ReflectionTransportPeer")
+            && parameters[1].ParameterType == typeof(byte[]),
+            "the send entry takes the typed transport peer and its packet, not an object[]");
     }
 
     private static void RequireExactSignature(MethodInfo method, string name, Type[] signature)
@@ -439,6 +607,11 @@ public sealed partial class RealPlayProbe
         EtgMultiplayer.EtgMultiplayerPlugin.tickRemoteBody = null;
         EtgMultiplayer.EtgMultiplayerPlugin.snapshotFault = null;
         EtgMultiplayer.EtgMultiplayerPlugin.tickRemoteCalls = 0;
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportBody = null;
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionHelloBody = null;
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportFault = null;
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportCalls = 0;
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionSendCalls = 0;
         Time.frameCountFault = false;
         instance = probe;
         return probe;
@@ -469,6 +642,13 @@ public sealed partial class RealPlayProbe
         pool.despawned.Add(new Transform());
         pool.SpawnInstance(default(Vector3), default(Quaternion));
         pool.SpawnNew(default(Vector3), default(Quaternion));
+        // The real transport tick, then one call through each of the four routes the shared
+        // send entry is reached through: Hello, Offer, Accept and a storage ACK.
+        plugin.RunTickProjectileReflectionTransport();
+        plugin.RunReflectionHello();
+        plugin.RunReflectionOffer();
+        plugin.RunReflectionAccept();
+        plugin.RunReflectionAck();
     }
 
     private static void ResetSamples(RealPlayProbe probe)
@@ -590,7 +770,12 @@ public sealed partial class RealPlayProbe
         ResetSamples(probe);
         Time.frameCount = 100;
         DriveObserved();
-        Require(probe.caseHeapSamples.Count == AllObservedNames().Length,
+        // The high-level set and the low-level creation points are each called once by
+        // DriveObserved, and the transport contributes one tick record plus one record per
+        // real send route, so the two transport names are counted through those calls rather
+        // than as extra single calls.
+        int expected = ObservedNames.Length + LowLevelNames.Length + 1 + 4;
+        Require(probe.caseHeapSamples.Count == expected,
             "one heap sample per observed call, got " + probe.caseHeapSamples.Count);
         Require(probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
             "no heap sample was dropped and nesting was restored");
@@ -609,35 +794,88 @@ public sealed partial class RealPlayProbe
             Require(!probe.caseHeapSamples[ObservedNames.Length + i].heapSampled
                 && probe.caseHeapSamples[ObservedNames.Length + i].spawnFlag == (i == 0 ? 1 : 0),
                 "the low-level row " + LowLevelNames[i] + " is a timing/GC record only");
-        Require(String.Join(",", seen.ToArray()) == String.Join(",", AllObservedNames()),
-            "the recorded coverage is exactly the observed set in call order");
+        for (int i = 0; i < TransportNames.Length; i++)
+            Require(!probe.caseHeapSamples[ObservedNames.Length + LowLevelNames.Length + i].heapSampled
+                && probe.caseHeapSamples[ObservedNames.Length + LowLevelNames.Length + i].spawnFlag == 0,
+                "the reflection transport row " + TransportNames[i] + " is a timing/GC record only");
+        for (int i = 0; i < probe.caseHeapSamples.Count; i++)
+        {
+            CaseHeapSample sample = probe.caseHeapSamples[i];
+            Require(sample.prefixTick != 0 && sample.finalTick != 0,
+                "every settled row carries both observer-own boundaries: " + probe.caseHeapNames[sample.method]);
+        }
+        // The first rows are exactly the high-level set in call order followed by the three
+        // low-level creation points; the transport rows then close the table.
+        string[] observedPrefix = new string[ObservedNames.Length + LowLevelNames.Length];
+        Array.Copy(ObservedNames, 0, observedPrefix, 0, ObservedNames.Length);
+        LowLevelNames.CopyTo(observedPrefix, ObservedNames.Length);
+        Require(String.Join(",", seen.GetRange(0, observedPrefix.Length).ToArray())
+            == String.Join(",", observedPrefix),
+            "the recorded coverage opens with exactly the observed set in call order");
+        Require(seen.GetRange(observedPrefix.Length, seen.Count - observedPrefix.Length)
+                .TrueForAll(delegate(string name) {
+                    return name == "SendReflectionTransportPacket" || name == "TickProjectileReflectionTransport"; }),
+            "every row after the observed set is a reflection transport row");
         probe.WriteProjectileCaseDiagnostics();
         string[] rows = File.ReadAllLines(Path.Combine(scratch, "projectile-case-heap.tsv"));
-        Require(rows.Length == AllObservedNames().Length + 1, "the heap table has one row per recorded sample");
+        Require(rows.Length == expected + 1, "the heap table has one row per recorded sample");
         Require(rows[0] == "frame\tphase\tmethod\telapsedMs\tliveHeapDeltaBytes\tgcDelta"
-            + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception\theapSampled\tignoresPools",
+            + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception\theapSampled\tignoresPools"
+            + "\tprefixTick\tfinalTick\tprefixMs\ttailMs",
             "the heap table keeps its published columns and appends the audit columns");
         long startTick, endTick, bankDelta;
-        string[] cells = rows[rows.Length - 4].Split('\t');
-        Require(cells.Length == 14 && cells[0] == "100" && cells[2] == "AIBulletBank.BulletSpawnedHandler"
+        // Rows are located by their published method name: the table closes with the transport
+        // rows, and a nested send settles before the tick that contains it, so a fixed offset
+        // from the end would silently drift if that nesting changed.
+        string[] cells = RowNamed(rows, "AIBulletBank.BulletSpawnedHandler");
+        Require(cells.Length == 18 && cells[0] == "100" && cells[2] == "AIBulletBank.BulletSpawnedHandler"
             && cells[6] == "100" && cells[7] == "100" && cells[10] == "0" && cells[11] == "False"
             && cells[12] == "true" && cells[13] == "unknown" && Int64.TryParse(cells[4], out bankDelta)
             && Int64.TryParse(cells[8], out startTick) && Int64.TryParse(cells[9], out endTick)
             && endTick >= startTick,
             "the native bank row carries its real frame, both ticks, depth, exception marker and a sampled delta");
-        string[] entryRow = rows[rows.Length - 3].Split('\t');
-        Require(entryRow.Length == 14 && entryRow[2] == "SpawnManager.Spawn" && entryRow[4] == "NA"
+        string[] entryRow = RowNamed(rows, "SpawnManager.Spawn");
+        Require(entryRow.Length == 18 && entryRow[2] == "SpawnManager.Spawn" && entryRow[4] == "NA"
             && entryRow[12] == "false" && entryRow[13] == "false",
             "the native entry row publishes its typed ignoresPools=false and never a fake allocation number");
-        string[] borrowRow = rows[rows.Length - 2].Split('\t');
-        Require(borrowRow.Length == 14 && borrowRow[2] == "PrefabPool.SpawnInstance" && borrowRow[4] == "NA"
+        string[] borrowRow = RowNamed(rows, "PrefabPool.SpawnInstance");
+        Require(borrowRow.Length == 18 && borrowRow[2] == "PrefabPool.SpawnInstance" && borrowRow[4] == "NA"
             && borrowRow[12] == "false" && borrowRow[13] == "unknown",
             "the borrow row is timing/GC only and leaves the typed flag unknown");
-        string[] freshRow = rows[rows.Length - 1].Split('\t');
-        Require(freshRow.Length == 14 && freshRow[2] == "PrefabPool.SpawnNew" && freshRow[4] == "NA"
+        string[] freshRow = RowNamed(rows, "PrefabPool.SpawnNew");
+        Require(freshRow.Length == 18 && freshRow[2] == "PrefabPool.SpawnNew" && freshRow[4] == "NA"
             && freshRow[12] == "false" && freshRow[13] == "unknown" && freshRow[10] == "0"
             && freshRow[11] == "False" && freshRow[7] == "100",
             "the fresh-instance row publishes heapSampled=false, NA, its depth and its own frame");
+        string[] transportRow = RowNamed(rows, "TickProjectileReflectionTransport");
+        Require(transportRow.Length == 18 && transportRow[2] == "TickProjectileReflectionTransport"
+            && transportRow[4] == "NA" && transportRow[12] == "false" && transportRow[13] == "unknown",
+            "the reflection transport tick is published as a timing/GC record with an NA delta");
+        List<string[]> sendRows = RowsNamed(rows, "SendReflectionTransportPacket");
+        Require(sendRows.Count == 4, "four real send routes each published one send row, got " + sendRows.Count);
+        foreach (string[] sendRow in sendRows)
+            Require(sendRow.Length == 18 && sendRow[2] == "SendReflectionTransportPacket" && sendRow[4] == "NA"
+                && sendRow[12] == "false" && sendRow[13] == "unknown",
+                "the shared reflection send entry is published as a timing/GC record with an NA delta");
+    }
+
+    // The published row for one method name; zero or several matches is a fixture failure.
+    private static string[] RowNamed(string[] rows, string name)
+    {
+        List<string[]> found = RowsNamed(rows, name);
+        Require(found.Count == 1, "exactly one published row for " + name + ", got " + found.Count);
+        return found[0];
+    }
+
+    private static List<string[]> RowsNamed(string[] rows, string name)
+    {
+        List<string[]> found = new List<string[]>();
+        for (int i = 1; i < rows.Length; i++)
+        {
+            string[] cells = rows[i].Split('\t');
+            if (cells.Length > 2 && cells[2] == name) found.Add(cells);
+        }
+        return found;
     }
 
     private static void Nested()
@@ -791,7 +1029,7 @@ public sealed partial class RealPlayProbe
         string[] pooled = rows[1].Split('\t'), survival = rows[2].Split('\t');
         string[] parentedRow = rows[3].Split('\t'), freshRow = rows[4].Split('\t');
         double elapsedMs;
-        Require(pooled.Length == 14 && pooled[2] == "SpawnManager.Spawn" && pooled[13] == "false"
+        Require(pooled.Length == 18 && pooled[2] == "SpawnManager.Spawn" && pooled[13] == "false"
             && pooled[12] == "false" && pooled[4] == "NA"
             && double.TryParse(pooled[3], NumberStyles.Float, CultureInfo.InvariantCulture, out elapsedMs)
             && elapsedMs >= 0,
@@ -1224,5 +1462,194 @@ public sealed partial class RealPlayProbe
         Require(evidence.Contains("\"frames\":2"),
             "the active distribution covers the switch interval and the first full phase-2 interval");
         Require(evidence.Contains("\"framesOver50\":0"), "short offline intervals are not reported as long frames");
+    }
+
+    // The reflection transport the product really runs between the end of TickProjectileSync
+    // and the start of RefreshResourceTelemetry: one private zero-parameter tick and one
+    // shared send entry whose first parameter is the private nested peer type. Both are
+    // resolved by their exact declared signature, installed once each with the single shared
+    // finalizer, and registered as timing/GC-only rows. This is an explicit offline stand-in:
+    // it says nothing about a native reflection business run.
+    private static void ReflectionTransportExact()
+    {
+        RealPlayProbe probe = Fresh(true);
+        harmony = new Harmony("etgm.tests.projectile-case-observation.transport");
+        probe.InstallProjectileCaseDiagnostics(harmony);
+        probe.PrepareProjectileCaseDiagnostics(4, 5);
+        RequireTransportSignature();
+        RequireResolutionNegatives();
+        Require(probe.caseHeapNames[ObservedNames.Length + LowLevelNames.Length]
+                == "TickProjectileReflectionTransport"
+            && probe.caseHeapNames[ObservedNames.Length + LowLevelNames.Length + 1]
+                == "SendReflectionTransportPacket",
+            "the reflection transport is registered after the low-level creation points");
+        Require(!probe.caseHeapSampled[ObservedNames.Length + LowLevelNames.Length]
+            && !probe.caseHeapSampled[ObservedNames.Length + LowLevelNames.Length + 1],
+            "both reflection transport members record the clock and the GC boundary only");
+        MethodInfo tick = PluginMethod("TickProjectileReflectionTransport");
+        MethodInfo send = ReflectionSendMethod();
+        Require(probe.caseHeapMethods.ContainsKey(tick) && probe.caseHeapMethods.ContainsKey(send),
+            "both exact reflection transport members are registered by their own MethodInfo");
+        Require(HasPatch(tick, "CaseHeapBefore", HarmonyPatchType.Prefix, harmony.Id)
+            && OwnedHandlerCount(tick, "CaseHeapBefore", HarmonyPatchType.Prefix, harmony.Id) == 1
+            && OwnedHandlerCount(tick, "CaseHeapFinally", HarmonyPatchType.Finalizer, harmony.Id) == 1,
+            "the transport tick carries exactly one prefix and one settlement finalizer");
+        Require(HasPatch(send, "CaseHeapBefore", HarmonyPatchType.Prefix, harmony.Id)
+            && OwnedHandlerCount(send, "CaseHeapBefore", HarmonyPatchType.Prefix, harmony.Id) == 1
+            && OwnedHandlerCount(send, "CaseHeapFinally", HarmonyPatchType.Finalizer, harmony.Id) == 1,
+            "the shared send entry carries exactly one prefix and one settlement finalizer");
+        Require(OwnedHandlerCount(tick, "CaseHeapSpawnBefore", HarmonyPatchType.Prefix, harmony.Id) == 0
+            && OwnedHandlerCount(send, "CaseHeapSpawnBefore", HarmonyPatchType.Prefix, harmony.Id) == 0,
+            "the typed spawn prefix is not bound onto a member that does not declare that parameter");
+        Require(OwnedPatchCount(tick, HarmonyPatchType.Postfix, harmony.Id) == 0
+            && OwnedPatchCount(send, HarmonyPatchType.Postfix, harmony.Id) == 0,
+            "the reflection transport observer installs no postfix");
+        // Allocation off installs neither transport hook.
+        RealPlayProbe off = Fresh(false);
+        Harmony offHarmony = new Harmony("etgm.tests.projectile-case-observation.transport-off");
+        off.InstallProjectileCaseDiagnostics(offHarmony);
+        Require(OwnedPatchCount(tick, HarmonyPatchType.Prefix, offHarmony.Id) == 0
+            && OwnedPatchCount(tick, HarmonyPatchType.Finalizer, offHarmony.Id) == 0
+            && OwnedPatchCount(send, HarmonyPatchType.Prefix, offHarmony.Id) == 0
+            && OwnedPatchCount(send, HarmonyPatchType.Finalizer, offHarmony.Id) == 0,
+            "allocation off installs no reflection transport hook");
+        offHarmony.UnpatchSelf();
+        harmony.UnpatchSelf();
+    }
+
+    // The four real send routes the shared entry is reached through. The entry is measured
+    // once per real send regardless of which route called it, and the route that deliberately
+    // faults still settles its own record and propagates its own exception object.
+    private static void ReflectionSendRoutes()
+    {
+        RealPlayProbe probe = Fresh(true);
+        harmony = new Harmony("etgm.tests.projectile-case-observation.transport-routes");
+        probe.InstallProjectileCaseDiagnostics(harmony);
+        probe.PrepareProjectileCaseDiagnostics(4, 5);
+        probe.projectileCasePhase = 2;
+        ResetSamples(probe);
+        Time.frameCount = 1600;
+        plugin.RunReflectionHello();
+        plugin.RunReflectionOffer();
+        plugin.RunReflectionAccept();
+        plugin.RunReflectionAck();
+        Require(EtgMultiplayer.EtgMultiplayerPlugin.reflectionSendCalls == 4,
+            "the four real routes reached the shared send entry once each");
+        Require(probe.caseHeapSamples.Count == 4 && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
+            "each real send settled exactly one record, got " + probe.caseHeapSamples.Count);
+        foreach (CaseHeapSample sample in probe.caseHeapSamples)
+        {
+            Require(probe.caseHeapNames[sample.method] == "SendReflectionTransportPacket"
+                && !sample.heapSampled && !sample.exception && sample.depth == 0 && sample.frame == 1600,
+                "every route's send is one timing/GC record with no live-heap number");
+        }
+        // The tick itself is one record, plus one record for the single send it really makes.
+        int beforeTick = probe.caseHeapSamples.Count;
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportBody = delegate {
+            instance.pluginAccessorSend();
+        };
+        plugin.RunTickProjectileReflectionTransport();
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportBody = null;
+        Require(probe.caseHeapSamples.Count == beforeTick + 2 && probe.caseHeapDrops == 0,
+            "the tick plus the one send it made settle two records, got "
+                + (probe.caseHeapSamples.Count - beforeTick));
+        Require(probe.caseHeapNames[probe.caseHeapSamples[beforeTick].method] == "SendReflectionTransportPacket"
+            && probe.caseHeapSamples[beforeTick].depth == 1
+            && probe.caseHeapNames[probe.caseHeapSamples[beforeTick + 1].method] == "TickProjectileReflectionTransport"
+            && probe.caseHeapSamples[beforeTick + 1].depth == 0,
+            "the send made inside the tick is nested one level below it");
+        CaseHeapSample outer = probe.caseHeapSamples[beforeTick + 1];
+        Require(probe.caseHeapSamples[beforeTick].startTick >= outer.startTick
+            && probe.caseHeapSamples[beforeTick].endTick <= outer.endTick,
+            "the transport tick interval contains the send it really made");
+        // A faulting transport still settles its own record and keeps its exception object.
+        Exception fault = new InvalidOperationException("offline reflection transport failure");
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportFault = fault;
+        int beforeFault = probe.caseHeapSamples.Count;
+        bool propagated = false;
+        try { plugin.RunTickProjectileReflectionTransport(); }
+        catch (InvalidOperationException error) { propagated = ReferenceEquals(error, fault); }
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportFault = null;
+        Require(propagated, "the transport fault object propagates unchanged through prefix and finalizer");
+        Require(probe.caseHeapSamples.Count == beforeFault + 1 && probe.caseHeapSamples[beforeFault].exception
+            && probe.caseHeapNames[probe.caseHeapSamples[beforeFault].method] == "TickProjectileReflectionTransport"
+            && probe.caseHeapNesting == 0,
+            "the unwinding transport call is one marked record and nesting is restored");
+        // Phase gate: outside the active phases the transport records nothing at all.
+        probe.projectileCasePhase = 3;
+        int offline = probe.caseHeapSamples.Count;
+        plugin.RunTickProjectileReflectionTransport();
+        plugin.RunReflectionHello();
+        Require(probe.caseHeapSamples.Count == offline && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
+            "outside the active phases the reflection transport records nothing and drops nothing");
+        // Capacity: overflow of the bounded buffer is counted, never a silent loss.
+        probe.projectileCasePhase = 2;
+        probe.caseHeapSamples = new List<CaseHeapSample>(1);
+        probe.caseHeapDrops = 0;
+        plugin.RunReflectionHello();
+        plugin.RunReflectionOffer();
+        Require(probe.caseHeapSamples.Count == 1 && probe.caseHeapDrops == 1 && probe.caseHeapNesting == 0,
+            "the bounded buffer keeps one send record and counts the overflow as a drop");
+        probe.WriteProjectileCaseDiagnostics();
+        harmony.UnpatchSelf();
+    }
+
+    // The observer's own two previously untimed regions: the head a prefix spends before it
+    // publishes its start tick and the tail a finalizer spends after it captures the end
+    // tick, both on the same Stopwatch clock. Containment is asserted, so a boundary that
+    // drifted outside its own row could not pass.
+    private static void ObserverOwnBoundaries()
+    {
+        RealPlayProbe probe = Fresh(true);
+        harmony = new Harmony("etgm.tests.projectile-case-observation.boundaries");
+        probe.InstallProjectileCaseDiagnostics(harmony);
+        probe.PrepareProjectileCaseDiagnostics(4, 5);
+        probe.projectileCasePhase = 2;
+        ResetSamples(probe);
+        Time.frameCount = 1700;
+        DriveObserved();
+        int expected = ObservedNames.Length + LowLevelNames.Length + 1 + 4;
+        Require(probe.caseHeapSamples.Count == expected && probe.caseHeapDrops == 0,
+            "every observed call settled exactly one row for the boundary check, got "
+                + probe.caseHeapSamples.Count);
+        foreach (CaseHeapSample sample in probe.caseHeapSamples)
+        {
+            string name = probe.caseHeapNames[sample.method];
+            Require(sample.prefixTick <= sample.startTick && sample.startTick <= sample.endTick
+                && sample.endTick <= sample.finalTick,
+                "the observer-own boundaries frame the recorded interval exactly for " + name);
+            Require(sample.startTick - sample.prefixTick >= 0 && sample.finalTick - sample.endTick >= 0,
+                "the observer-own head and tail are both non-negative for " + name);
+        }
+        // Containment across nesting: an inner row's whole boundary span is inside its caller's.
+        ResetSamples(probe);
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportBody = delegate {
+            instance.pluginAccessorSend();
+        };
+        plugin.RunTickProjectileReflectionTransport();
+        EtgMultiplayer.EtgMultiplayerPlugin.reflectionTransportBody = null;
+        Require(probe.caseHeapSamples.Count == 2, "the nested transport series settled two rows");
+        CaseHeapSample inner = probe.caseHeapSamples[0];
+        CaseHeapSample outer = probe.caseHeapSamples[1];
+        Require(inner.prefixTick >= outer.prefixTick && outer.finalTick >= inner.finalTick,
+            "the outer row's observer-own boundaries contain the nested row's boundaries");
+        // The published table carries the same boundaries, with the original 14 columns first.
+        probe.WriteProjectileCaseDiagnostics();
+        string[] rows = File.ReadAllLines(Path.Combine(scratch, "projectile-case-heap.tsv"));
+        Require(rows.Length == 3, "the boundary table holds a header plus the two nested rows");
+        string[] outerCells = rows[2].Split('\t');
+        Require(outerCells.Length == 18
+            && outerCells[2] == "TickProjectileReflectionTransport"
+            && outerCells[9] == outer.endTick.ToString(CultureInfo.InvariantCulture)
+            && outerCells[14] == outer.prefixTick.ToString(CultureInfo.InvariantCulture)
+            && outerCells[15] == outer.finalTick.ToString(CultureInfo.InvariantCulture),
+            "the published row names the same end tick and both observer-own boundaries");
+        double prefixMs, tailMs, elapsedMs;
+        Require(double.TryParse(outerCells[3], NumberStyles.Float, CultureInfo.InvariantCulture, out elapsedMs)
+            && double.TryParse(outerCells[16], NumberStyles.Float, CultureInfo.InvariantCulture, out prefixMs)
+            && double.TryParse(outerCells[17], NumberStyles.Float, CultureInfo.InvariantCulture, out tailMs)
+            && prefixMs >= 0 && tailMs >= 0 && elapsedMs >= 0,
+            "the published head, body and tail are all published as real non-negative milliseconds");
+        harmony.UnpatchSelf();
     }
 }
