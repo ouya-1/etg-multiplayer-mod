@@ -44,6 +44,7 @@ namespace UnityEngine
     public sealed class Transform
     {
         public Vector3 position, eulerAngles;
+        public object parent;
         public Quaternion rotation { set { eulerAngles = value.angles; } }
     }
     public class MonoBehaviour { public bool enabled = true; }
@@ -52,14 +53,20 @@ namespace UnityEngine
         public bool activeInHierarchy = true;
         public Projectile projectile;
         public readonly MonoBehaviour other = new MonoBehaviour();
+        // A component the prefab ships *already disabled*: the mod never switches it on and
+        // must leave it off when the object is parked.  Shipping state, not mod state.
+        public readonly MonoBehaviour preDisabled = new MonoBehaviour { enabled = false };
         public T GetComponent<T>() where T : class { return projectile as T; }
         public T[] GetComponentsInChildren<T>(bool inactive) where T : class
-        { return (T[])(object)new MonoBehaviour[] { projectile, projectile.specRigidbody, projectile.sprite, other }; }
+        {
+            return (T[])(object)new MonoBehaviour[]
+            { projectile, projectile.specRigidbody, projectile.sprite, other, preDisabled };
+        }
     }
     public static class Object
     {
         public static int destroyed;
-        public static void Destroy(GameObject value) { value.activeInHierarchy = false; destroyed++; }
+        public static void Destroy(GameObject value) { if (!value.activeInHierarchy) return; value.activeInHierarchy = false; destroyed++; }
     }
     public static class Time { public static float unscaledTime; }
 }
@@ -97,7 +104,7 @@ public sealed class Projectile : MonoBehaviour
     public object Owner, Shooter;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer, collidesWithEnemies = true, collidesWithProjectiles = true;
-    public int collisionMaskUpdates, starts;
+    public int collisionMaskUpdates, starts, despawns;
     public Projectile() { gameObject = new GameObject { projectile = this }; }
     public void Start()
     {
@@ -107,24 +114,93 @@ public sealed class Projectile : MonoBehaviour
     public void UpdateCollisionMask() { collisionMaskUpdates++; }
     public void BecomeBlackBullet() { IsBlackBullet = true; }
     public void ReturnFromBlackBullet() { IsBlackBullet = false; }
+    // The native despawn event (`Projectile.OnDespawned` -> `Cleanup`): the pool
+    // broadcasts it, and the fixture mirrors it so the reuse path exercises a real
+    // despawn rather than a bare deactivation.
+    public void OnDespawned() { despawns++; }
+    // A component this mod disables on a borrowed replica; it must be restored before
+    // the object is re-issued, otherwise "reuse" would leak the previous shot's state.
+    public sealed class SuppressedBehaviour : MonoBehaviour { }
 }
 public sealed class AIActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
+// The native pool authority is what tells a borrowed object from a fresh one
+// (`SpawnManager.LastPrefabPool`, set by `PrefabPool.SpawnInstance:209`). The fixture
+// mirrors only the shape the product reads: a spawn pool with a group transform.
+namespace PathologicalGames
+{
+    public sealed class SpawnPool
+    {
+        public Transform group;
+    }
+}
+// Models the native pool boundary: `SpawnProjectile(..., ignoresPools: false)` borrows
+// through the pool (`SpawnManager.SpawnProjectile` -> `PoolManager.Spawn`,
+// decompiled/SpawnManager.cs:233) and `SpawnManager.Despawn` returns an object the same
+// pool despawned. Anything the pool never saw stays on the real creation/destroy path.
 public static class SpawnManager
 {
     public static int mode;
     public static double costMs = .05;
     public static readonly List<Projectile> spawned = new List<Projectile>();
+    public static readonly List<Projectile> despawned = new List<Projectile>();
+    public static readonly List<Projectile> freshCreated = new List<Projectile>();
+    // Mirrors the native `LastPrefabPool` (`PrefabPool`): its `spawnPool` names the pool
+    // the borrow came from, and `spawnPool.group` is the transform despawned objects are
+    // parked under (`decompiled/PathologicalGames/PrefabPool.cs:209`).
+    public sealed class PooledPrefab
+    {
+        public PathologicalGames.SpawnPool spawnPool;
+    }
+    public static readonly PooledPrefab LastPrefabPool = new PooledPrefab
+    { spawnPool = new PathologicalGames.SpawnPool { group = new Transform() } };
     public static GameObject SpawnProjectile(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools)
     {
         System.Diagnostics.Stopwatch.Advance(costMs);
         if (mode == 1) return null;
         if (mode == 2) throw new InvalidOperationException("native spawn fixture failure");
-        Projectile projectile = new Projectile();
+        Projectile projectile = null;
+        if (!ignoresPools)
+        {
+            // The pool only hands back objects it previously despawned, and it
+            // re-activates/repositions them while keeping the pool group as parent
+            // (`PrefabPool.SpawnInstance`).
+            for (int i = 0; i < despawned.Count; i++)
+            {
+                Projectile candidate = despawned[i];
+                if (candidate.gameObject.activeInHierarchy) continue;
+                if (!object.ReferenceEquals(candidate.transform.parent, LastPrefabPool.spawnPool.group)) continue;
+                projectile = candidate;
+                despawned.RemoveAt(i);
+                projectile.transform.rotation = rotation;
+                projectile.gameObject.activeInHierarchy = true;
+                break;
+            }
+        }
+        if (projectile == null)
+        {
+            projectile = new Projectile();
+            freshCreated.Add(projectile);
+        }
         projectile.transform.position = position;
         projectile.transform.rotation = rotation;
         spawned.Add(projectile);
         return projectile.gameObject;
     }
+    public static bool Despawn(GameObject instance)
+    {
+        Projectile projectile = instance.projectile;
+        // `SpawnManager.Despawn` returns false (and the caller destroys) for an object
+        // the pool never tracked: `freshCreated` membership is that boundary.
+        if (projectile == null || !freshCreated.Contains(projectile) || instance.activeInHierarchy == false) return false;
+        instance.activeInHierarchy = false;
+        // The pool parks the object under its own group (`PrefabPool.DespawnInstance`).
+        projectile.transform.parent = LastPrefabPool.spawnPool.group;
+        descriptorBroadcast(instance);
+        despawned.Add(projectile);
+        return true;
+    }
+    // A pool authority broadcasts `OnDespawned` (`PrefabPool.DespawnInstance:154`).
+    public static Action<GameObject> descriptorBroadcast;
 }
 namespace EtgMultiplayer
 {
@@ -174,6 +250,13 @@ namespace EtgMultiplayer
             SpawnManager.mode = 0;
             SpawnManager.costMs = .05;
             SpawnManager.spawned.Clear();
+            SpawnManager.despawned.Clear();
+            SpawnManager.freshCreated.Clear();
+            // The native pool broadcasts OnDespawned to the object it parks
+            // (decompiled/PathologicalGames/PrefabPool.cs:154): the fixture delivers the
+            // same event so the despawn half of the lifecycle is real.
+            SpawnManager.descriptorBroadcast = delegate(GameObject go)
+            { if (go.projectile != null) go.projectile.OnDespawned(); };
             UnityEngine.Object.destroyed = 0;
             System.Diagnostics.Stopwatch.Ticks = 10000000;
             Time.unscaledTime = 10;
@@ -434,6 +517,101 @@ namespace EtgMultiplayer
                 p.TickRemoteProjectiles();
                 Require(SpawnManager.spawned.Count == limit && p.pendingProjectiles.Count == 3,
                     "a repeated drain obtained a second quota in the same frame");
+            });
+            Check("normal-replica-lifecycle-reuses-pooled-object", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                p.Begin(0);
+                NetworkProjectile first = p.State(1);
+                first.flags = 15;
+                first.spriteId = 3;
+                Require(p.CreateRemoteProjectile(first), "first replica not created");
+                Projectile pooled = first.projectile;
+                Require(SpawnManager.freshCreated.Count == 1,
+                    "first replica was not a genuine fresh creation");
+                // The mod disables the component it wants off, and leaves the component the
+                // prefab already shipped disabled alone.
+                Require(!pooled.gameObject.other.enabled && !pooled.gameObject.preDisabled.enabled,
+                    "create did not leave exactly the mod-owned component disabled");
+                // Retire the id: the object must go back to the pool alive-and-parked,
+                // not through Object.Destroy.
+                p.DestroyRemoteProjectile(1, true);
+                Require(SpawnManager.despawned.Count == 1 && ReferenceEquals(SpawnManager.despawned[0], pooled)
+                    && !pooled.gameObject.activeInHierarchy && UnityEngine.Object.destroyed == 0,
+                    "retired replica was destroyed instead of returned to the pool");
+                Require(p.remoteProjectiles.Count == 0 && p.remoteProjectileIds.Count == 0,
+                    "retired replica left a live mapping behind");
+                // Parked shape: the mod's component is back on, the prefab's own disabled
+                // component was never ours to switch on and is still off.
+                Require(pooled.gameObject.other.enabled && !pooled.gameObject.preDisabled.enabled,
+                    "parked object did not keep the prefab's own disabled components off");
+                // A new network id for the same prefab must borrow the pooled object.
+                p.worldReady = true;
+                p.Begin(1);
+                NetworkProjectile second = p.State(2);
+                second.flags = 2;
+                second.spriteId = 5;
+                second.damage = 11;
+                Require(p.CreateRemoteProjectile(second), "second replica not created");
+                Require(ReferenceEquals(second.projectile, pooled)
+                    && SpawnManager.freshCreated.Count == 1,
+                    "the second id did not reuse the pooled object");
+                Require(pooled.gameObject.activeInHierarchy && pooled.starts == 2,
+                    "reused object was not re-activated and re-started");
+                // The new shot owns the object: new damage, new visual, and no stale
+                // mapping from the previous id.
+                Require(pooled.baseData.damage == 11 && pooled.sprite.spriteId == 5
+                    && pooled.collidesWithPlayer && !pooled.collidesWithEnemies
+                    && pooled.specRigidbody.enabled && pooled.specRigidbody.reinitializations == 2
+                    && !pooled.gameObject.other.enabled && !pooled.gameObject.preDisabled.enabled,
+                    "reused object kept the previous shot's damage/collision/visual state");
+                Require(p.remoteProjectileIds[pooled] == 2 && p.remoteProjectiles.ContainsKey(2)
+                    && !p.remoteProjectiles.ContainsKey(1),
+                    "reused object kept the retired network id mapping");
+            });
+            Check("suppressed-component-state-restored-on-reuse", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                p.Begin(0);
+                NetworkProjectile first = p.State(1);
+                Require(p.CreateRemoteProjectile(first), "first replica not created");
+                Projectile pooled = first.projectile;
+                // Two components, two origins: `other` ships enabled and is ours to switch
+                // off; `preDisabled` ships off and is not ours at all.
+                Require(!pooled.gameObject.other.enabled && !pooled.gameObject.preDisabled.enabled,
+                    "create did not leave exactly the mod-owned component disabled");
+                p.DestroyRemoteProjectile(1, true);
+                // The object is parked with only the mod's own change put back: restoring
+                // "every disabled component" would wrongly switch the prefab's off component
+                // on, which is the defect this check exists to catch.
+                Require(pooled.gameObject.other.enabled,
+                    "mod-written disabled state was parked with the pooled object");
+                Require(!pooled.gameObject.preDisabled.enabled,
+                    "parked object had a prefab-disabled component switched on");
+                p.worldReady = true;
+                p.Begin(1);
+                Require(p.CreateRemoteProjectile(p.State(2)), "second replica not created");
+                Require(!pooled.gameObject.other.enabled && !pooled.gameObject.preDisabled.enabled,
+                    "reused object leaked the previous disabled state into native consumers");
+                // And the second retire must restore the same set again, so the tracking is
+                // re-established per borrow rather than consumed once.
+                p.DestroyRemoteProjectile(2, true);
+                Require(pooled.gameObject.other.enabled && !pooled.gameObject.preDisabled.enabled,
+                    "second park did not restore exactly the mod-owned component");
+            });
+            Check("unpooled-resource-keeps-real-create-and-destroy", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                p.Begin(0);
+                NetworkProjectile first = p.State(1);
+                Require(p.CreateRemoteProjectile(first), "first replica not created");
+                Projectile orphan = first.projectile;
+                // A resource the engine pool never saw: the fixture refuses the despawn,
+                // so the product must fall back to the real Destroy rather than assume
+                // reuse happened.
+                SpawnManager.freshCreated.Remove(orphan);
+                p.DestroyRemoteProjectile(1, true);
+                Require(UnityEngine.Object.destroyed == 1 && !orphan.gameObject.activeInHierarchy
+                    && SpawnManager.despawned.Count == 0,
+                    "unpooled replica was not destroyed on retire");
+                Require(orphan.despawns == 0, "unpooled path claimed a pool despawn event");
             });
             Console.WriteLine("PROJECTILE_CREATION checks=" + checks + " failures=" + failures);
             return checks == 0 || failures != 0 ? 1 : 0;

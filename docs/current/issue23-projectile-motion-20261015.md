@@ -19,6 +19,22 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 当前身份
 
+- 本轮同步前基线`889101053b8c2cb65b7c991f4777d05e9be3b387`，新增普通客机副本池化，
+  protocol132不变；未更改预算、正式角色、伤害、碰撞或特效。
+- g179当前候选：3900416B，SHA256
+  `327D4EED873AD13489B1B3B9E79C6E907135D5B7C2E05D0B0ED2A37CF8C5AC42`，
+  `local/issue4-20261016-041652853-6b3535e5/EtgMultiplayerMod.dll`。
+  同目录构建result SHA256
+  `7DAF5EF992353232CD0D8277314CF22022AA53A84FD73BE7C97E2A6C2A353C69`。
+- 主协调独立`tools/build_review_candidate.ps1 -RetainCandidate`通过：
+  304源/8019148B、63PNG、17真实引用；源码digest
+  `69FDC6E349733D488526C5144123F48EEC6A1AC819A59EAF73FFD6D5EC50365F`。
+  前/后/最终围栏无漂移，唯一Temp3957964B/4文件已清零，编译进程EXITED；
+  候选及manifest作为当前输入保留。已用于g180，不是永久部署或整票通过。
+- g137保留为g177改动前对照。正式插件仍为下面记录的`0305E2F2...F696293`。
+
+## g137及此前身份（保留检查点）
+
 - 当前g158起接续基线：`6bbe0fe19fdf7591a5a5d013591a099091f5aed1`，已包含
   接收和四处空态分配优化。本阶段只改专项测试/观察器及记录，protocol132不变；
   V47/protocol131历史证据不改写。
@@ -42,6 +58,106 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 - 正式插件仍为
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
+
+## g177至g180：池化主路径已接通
+
+### 实现与独立回归
+
+主协调核实`decompiled/SpawnManager.cs:233`第四参为`ignoresPools`。
+g178/g179将`src/EtgMultiplayerProjectiles.cs:1115`借出改为false，
+`DestroyRemoteProjectile`在普通归还时恢复本次关闭的组件，再调用原生Despawn；
+引擎拒收、半初始化失败及清场仍有真实Destroy路径。
+`src/EtgMultiplayerProjectilePooling.cs:91`只恢复记账组件，不打开预设原本禁用项；
+没有推测复用计数或每秒池日志。不扩展#17或特殊组件矩阵。
+组件列表按借出重建，不接受工作者报告中“每对象只分配一次”的说法，也不声称零分配。
+
+主协调独立运行：
+
+| 入口及输出 | 结果 | 输入稳定 | 生成物清理 |
+| --- | --- | --- | --- |
+| `tests/test_projectile_creation.ps1 -Out build/issue25-pooling-g179-coordinator-20261016` | 23/0，PASS_OFFLINE | 10项一致 | 90931到8132B，2生成物已删 |
+| `tests/test_projectile_motion.ps1 -Out build/issue25-pooling-g179-motion-coordinator-20261016` | 18/0，PASS_OFFLINE | 9项一致 | 58902到6778B，2生成物已删 |
+
+清理数字不含结果回执；含回执实际分别9449/8224B。两份结果SHA256分别为
+`F44244600B82A9D28805092F3E3B7B2B4ECF149AFAE86ECB6C72572EB1A23281`、
+`E32CB2BE8D89DAC2A6F9EA95816A968469E0B898573F3263C8D8215EA64B58E8`。
+独立抽取产品成员SHA为`53C44D29E25AE36E9447E61B5822BAB90EC15E9AEEC37DDD16DCEEF270E42AD5`，
+与工作者最终run3一致；离线原生对象仍为替身，不计实机或FPS。
+
+g179 `task_9fdf7f021bcf / ctx_a41e743d47e8`已worker_done并结算，
+release=`closed_agent_terminal`；终端`term_05aab357-2696-48d2-87e9-9a6137369927`
+独立wait为exited，exitCode1/operator_close是关闭状态，不是测试失败码。
+`delivery_63bd6bdc705c`已ack，当前Run的reclaimable为0；用户拥有的旧终端未干预。
+g178报告已原样移至`local/issue25-pooling-g178-zcode-20261016/report-g178.md`，
+SHA仍`6676108B791EFB245B2E3B27E8142AE65F6E84407AA531E5E4914BFF39AD03F5`。
+g178曾Bash/rm删除run1至5、越界写报告和共享BuildOnly产物，旧失败原件已丢失，
+不補造或把其共享DLL当当前候选。g179报告及所留正/负控是工作者证据，不替代上述独立回归。
+
+### 同配置原生与真实复用
+
+g177目录`build/issue25-native-g177-single-motion-baseline-20261016`绑定g137；
+g180目录`build/issue25-native-g180-single-motion-pooling-20261016`绑定g179。
+两轮均运行`tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native
+-Count 512 -Seconds 15 -Measurement Motion -GraphicsThreading single
+-WaveMode script-overlap`，各自指定上述候选及全新Out。
+这是测试编写的圆环轨迹，不是某个原版Boss具名攻击的验收。
+100HP仅测试夹具，正常伤害、碰撞及视觉保留。
+
+g180 A/B进程21988/26988均已结束，childExit0、native PASS、外层
+NATIVE_OBSERVED_REVIEW_REQUIRED；五波共2560目标，4次实际重叠，双端load-complete
+均记录waves5/dispatched2560，双方排空。不是默认性能或整票通过。
+
+直接对两轮`native/B/projectile-motion.tsv`按active=1、channel=world、
+非零objectId及A端source_created目标ID分组：g177采样47对象、0个跨网络ID复用；
+g180采样28对象、19个跨ID复用。每端轨迹均100000行封顶，以上是观察下限，不是全量复用率。
+例如g180 `native/B/projectile-motion.tsv:443`的对象-108838对应网络ID24，
+持续到第63754行/frame1171；第63796行/frame1172起同对象对应ID336。
+这已经证明普通真实借出/归还/再借出，不能用传false或离线绿色替代，也不需另建观察器。
+两轮B轨迹SHA256分别为
+`52DB399921AE13E39B01DCF35930466E398060F4F3993782D7585614766DDC4E`、
+`D025CE1F1AF1CE94E0D0E68D48294D41E8E1C861F7AF5D255CBB000E7B16B400`。
+
+### 创建延迟与帧耗时
+
+两轮均由`tests/analyze_projectile_creation.ps1`和
+`tests/analyze_projectile_motion.ps1`生成各外层`creation-review.json`、`motion-review.json`；
+主协调另对原始事件、帧及objectId复算，不仅采用汇总JSON。
+时间分位按最近秩，帧选`projectile-case-frames.tsv`中endPhase=2，
+秒数为首startTick至末endTick的QPC差/10000000，不用旧summary的phase2Seconds字段。
+
+| 原生轮次 | A/B帧数 | A/B QPC秒 | A/B峰在场 | A/B p99毫秒 | A/B最大毫秒 | A/B超过50ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| g177，改动前 | 861/897 | 15.047719/15.0331033 | 1534/1024 | 88.8330/25.8010 | 103.9682/80.9899 | 11/4 |
+| g180，池化 | 867/898 | 15.0482034/15.0485021 | 1534/1090 | 77.5545/26.5166 | 143.8340/78.4189 | 9/4 |
+
+| 创建事件口径 | g177 | g180 |
+| --- | --- | --- |
+| 目标发射数 | 2560 | 2560 |
+| 已创建目标/未创建目标 | 2171/389 | 2218/342 |
+| 接收ID/创建ID（含非目标19） | 2561/2172 | 2561/2219 |
+| 收包至创建p50/p99/最大毫秒 | 336.37/3904.79/3908.98 | 262.62/3743.69/3753.23 |
+| 第0/1/2波创建p99毫秒 | 3908.95/2208.15/505.14 | 3752.90/2287.53/438.86 |
+| 第3/4波创建p99毫秒 | 118.09/171.05 | 20.10/70.04 |
+
+创建事件不是首次渲染帧，也不测跨进程网络传输耗时。两轮lifecycleViolations为0；
+未创建目标不能全部归因于池化，最初几波的长等待仍待处理。
+g180 A/B motion omittedStates为760505/45185，每阶段最多24状态；
+已采样的worldSyncPositionWrites为0不代表完整轨迹或阵列通过。
+本轮只接受“普通客机对象池复用已存在”，不接受“延迟或卡顿已解决”。
+先处理已有证据中的创建等待，不在池化上继续追加边界或恢复#17。
+
+### 即时清理与边界
+
+g177 native74796159到55537375B，g180 native75082195到55825527B；
+均删除160项、保留97项，主协调逐项核验删除不存在、保留SHA一致，无游戏进程。
+保留两轮当前对照轨迹、身份、实际完成交换及冻结RedShotgun共享输入；
+删除可再生运行程序集、临时副本、缓存及冗余派生输出，不删目录、不触碰local或正式文件。
+g180删除19256668B，case-result SHA256为
+`5AAA348B678996CF32DF1C8DCD0634B229AFF1FD621DFE88758CE73A90D786B9`，
+cleanup-result为`A13C46011905CA406C3F2A1E3E752550D7558668ED35BAFC19420FA81500EBF6`。
+正式5文件前后SHA相同；存档审计缺失8项、新增8项、元数据差异3项均在Unity Analytics，
+外层16089685B恢复备份保留，不称隔离成立。g177外层16088513B对照备份仍保留。
+实例台账原生/压力/完成数不增加，#23/#25及Goal保持开放。
 
 ## g176：默认性能入口未进入测量
 

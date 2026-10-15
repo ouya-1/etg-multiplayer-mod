@@ -18,6 +18,13 @@
 
 ## 已登记实例
 
+#25通用圆环的g180已实机证实普通客机对象池复用：采样中19个对象ID跨网络ID复用，
+但2560目标仍有342发未创建，创建p99约3743.69ms且仍有长帧。
+这是共享产品能力的进展，不是下面任一原版具名实例的验收；
+不增加7个源码用例的资源、原生、压力或完成数。
+当前候选`327D4EED...F8C5AC42`未永久部署，详见
+[g177至g180记录](issue23-projectile-motion-20261015.md#g177至g180池化主路径已接通)。
+
 | Issue | 唯一ID | 独立行为 | 记录类型 | g65源码检查 |
 | --- | --- | --- | --- | --- |
 | [#30](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/30) | PRJ-BOSS-BULLETKING-HOMING-RING | Bullet King / HomingRing1 / SmokeBullet | 弹体 | 22/0 |

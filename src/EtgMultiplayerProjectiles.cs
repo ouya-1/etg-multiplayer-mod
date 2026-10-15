@@ -1105,14 +1105,25 @@ namespace EtgMultiplayer
                 float spawnX, spawnY, spawnZ;
                 Vector3 spawnPosition = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay,
                     out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
+                // Issue #25 / g178: the fourth argument is `ignoresPools`
+                // (decompiled/SpawnManager.cs:233).  Passing `true` forced a raw
+                // Instantiate for every replica, which is the per-bullet allocation the
+                // dense-barrage budget could not absorb.  `false` routes the borrow
+                // through the pool the game already owns; a resource the engine never
+                // pooled still gets a real creation, so this is reuse where reuse
+                // exists rather than a claim that `false` alone pools anything.
                 go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
-                    Quaternion.Euler(0f, 0f, state.angle), true);
+                    Quaternion.Euler(0f, 0f, state.angle), false);
                 Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
                 if (projectile == null)
                 {
                     if (go != null) UnityEngine.Object.Destroy(go);
                     return false;
                 }
+                // A re-issued object may still carry the previous network id's identity
+                // (mapping and reflection projection), so retire that before native
+                // consumers see it and the new shot keeps its own initialization contract.
+                ForgetReusedProjectileIdentity(projectile, state.id);
                 RememberBulletTemplate(state, prefab);
                 // Register before native initialization, so failure can retire the
                 // exact projection rather than leave an untracked dangerous object.
@@ -1153,9 +1164,19 @@ namespace EtgMultiplayer
                 projectile.collidesWithProjectiles = false;
                 WatchProjectile(projectile);
                 projectile.Start();
+                // g179: record exactly the components this replica turns off, so the retire
+                // path can restore only those.  A component the prefab ships disabled is
+                // skipped and never listed, so a parked object keeps the shape it was
+                // borrowed in instead of having every disabled component switched on.  The
+                // enumeration array from GetComponentsInChildren is reused, not re-allocated.
+                List<MonoBehaviour> disabled = BeginDisabledComponentTracking(projectile);
                 foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
-                    if (!(behavior is Projectile) && !(behavior is SpeculativeRigidbody) && !(behavior is tk2dBaseSprite))
+                    if (!(behavior is Projectile) && !(behavior is SpeculativeRigidbody)
+                        && !(behavior is tk2dBaseSprite) && behavior.enabled)
+                    {
                         behavior.enabled = false;
+                        if (disabled != null) disabled.Add(behavior);
+                    }
                 projectile.UpdateCollisionMask();
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;
@@ -1173,7 +1194,20 @@ namespace EtgMultiplayer
                     + e.GetType().Name + " " + e.Message);
                 NetworkProjectile current;
                 if (remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state))
-                    DestroyRemoteProjectile(state.id, false);
+                {
+                    // A half-initialised object must never go back to the pool: its native
+                    // state is unknown (Start already threw), so it is destroyed rather
+                    // than parked for a later borrow.  This is the one retire path that
+                    // deliberately bypasses the pool.
+                    if (!ReferenceEquals(state.projectile, null))
+                    {
+                        remoteProjectileIds.Remove(state.projectile);
+                        ForgetPooledProjectileState(state.projectile);
+                    }
+                    remoteProjectiles.Remove(state.id);
+                    if (!ReferenceEquals(state.projectile, null))
+                        UnityEngine.Object.Destroy(state.projectile.gameObject);
+                }
                 else if (go != null) UnityEngine.Object.Destroy(go);
                 return false;
             }
@@ -1227,7 +1261,18 @@ namespace EtgMultiplayer
             // retired projection instead of becoming locally authoritative.
             RememberClientReflectionProjection(state.projectile, id);
             if (!ReferenceEquals(state.projectile, null)) remoteProjectileIds.Remove(state.projectile);
-            if (state.projectile != null) UnityEngine.Object.Destroy(state.projectile.gameObject);
+            // Issue #25 / g178: hand the object back to the engine pool instead of
+            // destroying it.  SpawnManager.Despawn broadcasts OnDespawned (so the native
+            // Projectile.OnDespawned -> Cleanup runs and the object is deactivated and
+            // parked) and returns false for anything the engine never pooled, in which
+            // case the real Destroy below still runs unchanged.
+            // The disabled-component state this mod wrote is put back *before* the object
+            // is parked, so the pool only ever holds a clean object and the next borrow
+            // starts from the prefab's own state rather than the previous shot's.
+            Projectile retired = state.projectile;
+            RestoreReusedComponentState(retired);
+            if (retired != null && !TryReturnProjectileToPool(retired))
+                UnityEngine.Object.Destroy(retired.gameObject);
             remoteProjectiles.Remove(id);
         }
 
@@ -1352,6 +1397,7 @@ namespace EtgMultiplayer
                 if (state.projectile != null) UnityEngine.Object.Destroy(state.projectile.gameObject);
             remoteProjectiles.Clear();
             remoteProjectileIds.Clear();
+            ClearPooledProjectileState();
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
             pendingProjectiles.Clear();

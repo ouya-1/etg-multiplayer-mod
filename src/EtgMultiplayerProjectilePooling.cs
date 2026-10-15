@@ -1,0 +1,132 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // Issue #25 / g178 + g179: the client replica path used to hand a *new* native object
+    // to every network id and to `Destroy` the object when the id retired.  The fourth
+    // argument of `SpawnManager.SpawnProjectile` is `ignoresPools`
+    // (decompiled/SpawnManager.cs:233), so passing `true` asked the engine for a raw
+    // `Instantiate` on every bullet - which is exactly the per-bullet allocation the
+    // dense-barrage frame budget cannot absorb.
+    //
+    // This file routes the ordinary replica through the pool the game already owns
+    // (SpawnManager's own `PathologicalGames.PoolManager` pool, the same boundary
+    // `Projectile.DestroyMode.Destroy` uses at decompiled/Projectile.cs:1492) instead of
+    // writing a second object pool:
+    //
+    //   * Normal borrow: `SpawnManager.SpawnProjectile(prefab, pos, rot, false)`.
+    //   * Normal retire: `SpawnManager.Despawn` (which broadcasts `OnDespawned`, so the
+    //     native `Projectile.OnDespawned` -> `Cleanup` runs and the object is deactivated
+    //     and parked), falling back to `Destroy` only when the engine refuses.
+    //   * New network id on a re-issued object: the previous id's mapping and reflection
+    //     projection are retired before the native consumer sees the object, and the
+    //     component state this mod switched off is put back, so the new shot keeps its
+    //     damage, collision and native initialization.
+    //
+    // g179 correction: this file no longer carries a speculative "was this a reuse?"
+    // counter or log.  `parent == pool.group` does not prove a reuse, and dropping the id
+    // record on return made it unable to name the previous id either, so both were
+    // removed.  Real reuse is proved from the coordinator's existing
+    // projectile-motion.tsv (objectId + network id); no observer is built here and no
+    // allocation sampling is added.
+
+    public partial class EtgMultiplayerPlugin
+    {
+        // The exact components this mod disabled on each live replica.  Tracking exists
+        // only while a replica is live: the retire path restores the list and drops the
+        // entry, so nothing is retained across a pool return and a re-borrowed object
+        // re-collects its own list.  Kept here because the engine's Projectile cannot
+        // gain a field.
+        private readonly Dictionary<Projectile, List<MonoBehaviour>> pooledDisabledComponents =
+            new Dictionary<Projectile, List<MonoBehaviour>>();
+
+        // Collect the components this replica disables.  The caller fills the returned list
+        // while switching components off, so the restore side can put back exactly those
+        // and leave a component the prefab ships disabled alone.
+        internal List<MonoBehaviour> BeginDisabledComponentTracking(Projectile projectile)
+        {
+            if (projectile == null) return null;
+            List<MonoBehaviour> disabled;
+            if (!pooledDisabledComponents.TryGetValue(projectile, out disabled))
+            {
+                disabled = new List<MonoBehaviour>();
+                pooledDisabledComponents[projectile] = disabled;
+            }
+            disabled.Clear();
+            return disabled;
+        }
+
+        // Retire the identity the previous network id put on this object before the new
+        // shot owns it: the mapping, and the reflection projection.  The mapping removal
+        // is what makes the reuse correct: without it the new id would resolve to the old
+        // state.  (This reads the authoritative live map, so it needs no side record of
+        // "which id was this object's last one".)
+        internal void ForgetReusedProjectileIdentity(Projectile projectile, uint newId)
+        {
+            if (projectile == null) return;
+            uint previous;
+            if (remoteProjectileIds.TryGetValue(projectile, out previous) && previous != newId)
+            {
+                remoteProjectileIds.Remove(projectile);
+                NetworkProjectile stale;
+                if (remoteProjectiles.TryGetValue(previous, out stale)
+                    && ReferenceEquals(stale.projectile, projectile))
+                {
+                    // The object is being re-issued, not deleted: drop the live entry
+                    // without tombstoning the id, and retire its trail/reflection
+                    // identity the same way an explicit removal would.
+                    RetireMineFlayerTrail(previous);
+                    RememberClientReflectionProjection(projectile, previous);
+                    remoteProjectiles.Remove(previous);
+                }
+            }
+        }
+
+        // Put back only the components this mod disabled on this replica.  A component the
+        // prefab ships disabled was never listed, so it stays disabled: the object is
+        // parked with every prefab-shipped state untouched and only the mod's own change
+        // undone.
+        internal void RestoreReusedComponentState(Projectile projectile)
+        {
+            if (projectile == null) return;
+            List<MonoBehaviour> disabled;
+            if (pooledDisabledComponents.TryGetValue(projectile, out disabled))
+            {
+                for (int i = 0; i < disabled.Count; i++)
+                    if (disabled[i] != null) disabled[i].enabled = true;
+                disabled.Clear();
+                pooledDisabledComponents.Remove(projectile);
+            }
+        }
+
+        // Hand the retired object back to the engine pool instead of destroying it.
+        // Returns true when a pool took it (the object survives, deactivated and parked)
+        // and false when the engine refused, in which case the caller destroys it exactly
+        // as before - an unpooled resource keeps its real teardown.
+        internal bool TryReturnProjectileToPool(Projectile projectile)
+        {
+            if (projectile == null) return false;
+            try
+            {
+                if (SpawnManager.Despawn(projectile.gameObject)) return true;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        // Drop the component tracking for an object that is leaving this mod's ownership
+        // entirely (destroyed, half-created, or swept at a clear face).
+        internal void ForgetPooledProjectileState(Projectile projectile)
+        {
+            if (projectile == null) return;
+            pooledDisabledComponents.Remove(projectile);
+        }
+
+        internal void ClearPooledProjectileState()
+        {
+            pooledDisabledComponents.Clear();
+        }
+    }
+}

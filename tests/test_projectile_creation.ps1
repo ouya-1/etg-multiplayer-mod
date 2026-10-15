@@ -14,6 +14,10 @@ while ($null -ne $ancestor) {
     $ancestor = $ancestor.Parent
 }
 $source = Join-Path $project 'src/EtgMultiplayerProjectiles.cs'
+# The pooling seam lives in its own product file (issue #25 / g178); its members are
+# extracted with the same AST rule so the offline regression exercises the unchanged
+# product bookkeeping, not a fixture copy.
+$poolingSource = Join-Path $project 'src/EtgMultiplayerProjectilePooling.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileCreationTests.cs'
 $fullSources = @('EtgMultiplayerWorkScheduler.cs', 'EtgMultiplayerProjectileMotion.cs',
     'EtgMultiplayerProjectileDescriptorWire.cs') | ForEach-Object { Join-Path $project "src/$_" }
@@ -21,7 +25,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $parser $_ }
-$inputs = @(@($source, $fixture, $PSCommandPath, $csc) + $fullSources + $parsers | ForEach-Object {
+$inputs = @(@($source, $poolingSource, $fixture, $PSCommandPath, $csc) + $fullSources + $parsers | ForEach-Object {
     [ordered]@{path=$_;bytes=(Get-Item -LiteralPath $_).Length;sha256=(Get-FileHash -LiteralPath $_).Hash}
 })
 $null = New-Item -ItemType Directory -Path $Out
@@ -40,22 +44,33 @@ try {
         'TickRemoteProjectiles', 'CreateRemoteProjectile', 'DestroyRemoteProjectile',
         'ApplyProjectileVisual', 'IsTrapOwner')
     $optional = @('pendingProjectileOrder', 'ComparePendingProjectiles')
+    # Pulled from src/EtgMultiplayerProjectilePooling.cs: the borrow, the retired-identity
+    # cleanup, the disabled-component tracking/restore and the pool return, compiled
+    # unchanged beside the main members.
+    $poolNames = @('pooledDisabledComponents', 'BeginDisabledComponentTracking',
+        'ForgetReusedProjectileIdentity', 'RestoreReusedComponentState',
+        'TryReturnProjectileToPool', 'ForgetPooledProjectileState', 'ClearPooledProjectileState')
     $spans = [Collections.Generic.List[object]]::new()
     $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
-    foreach ($name in $names + $optional) {
-        $nodes = @($root.DescendantNodes() | Where-Object {
-            if ($_.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { return $false }
-            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-                return $_.Declaration.Variables.Identifier.ValueText -ccontains $name
-            }
-            return $_.Identifier.ValueText -ceq $name
-        })
-        if ($nodes.Count -eq 0 -and $name -cin $optional) { continue }
-        if ($nodes.Count -ne 1) { throw "Expected one member: $name" }
-        $node = $nodes[0]
-        $spans.Add([ordered]@{member=$name;start=$node.Span.Start;length=$node.Span.Length
-            sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1})
-        $null = $generated.Append($text.Substring($node.Span.Start, $node.Span.Length)).Append("`n")
+    foreach ($entry in @(@{path=$source;names=$names;optional=$optional}, @{path=$poolingSource;names=$poolNames;optional=@()})) {
+        $entryText = [IO.File]::ReadAllText($entry.path)
+        $entryName = Split-Path $entry.path -Leaf
+        $entryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($entryText).GetRoot()
+        foreach ($name in $entry.names + $entry.optional) {
+            $nodes = @($entryRoot.DescendantNodes() | Where-Object {
+                if ($_.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { return $false }
+                if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                    return $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+                }
+                return $_.Identifier.ValueText -ceq $name
+            })
+            if ($nodes.Count -eq 0 -and ($entry.optional -contains $name)) { continue }
+            if ($nodes.Count -ne 1) { throw "Expected one member: $name" }
+            $node = $nodes[0]
+            $spans.Add([ordered]@{member=$name;file=$entryName;start=$node.Span.Start;length=$node.Span.Length
+                sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1})
+            $null = $generated.Append($entryText.Substring($node.Span.Start, $node.Span.Length)).Append("`n")
+        }
     }
     $null = $generated.Append("} }`n")
     $generatedPath = Join-Path $Out 'ProjectileCreationMembers.cs'
