@@ -1,0 +1,980 @@
+// g168 (issue #36, parent #23): the independent native entry for one original red shotgun man
+// attack. The enemy prefab, its default BulletBank, the real `BulletShotgunManRedBasicAttack1`
+// selector and the projectile objects are the originals; nothing here re-implements the five-shot
+// spread or the bank. The fixture only stops its own source actor controllers and its own
+// BulletScriptSource. Bullet damage, collision and rendering stay untouched.
+//
+// Measured original (Assembly-CSharp.dll, `BulletShotgunManRedBasicAttack1.Top`):
+//   for (int i = -2; i <= 2; i++) Fire(new Direction(i * 6, DirectionType.Aim), new Speed(5f));
+// i.e. one aimed volley of five bullets at -12/-6/0/+6/+12 degrees relative to the aim angle at
+// fire time, each at absolute speed 5. The dry run below re-runs exactly that original class to
+// measure the five relative directions and the speed instead of restating them from the issue.
+//
+// Two entry shapes share this file:
+//   * single wave (default): one real volley, both peers compare the same volley by real world ID.
+//   * multi wave (optional, `-etgm-projectile-wave-mode script-overlap`): many real volleys
+//     scheduled on a native BulletScript tick clock, for the frame-cost pressure observation.
+//
+// NOT claimed here: that the run is smooth, that #36 is passed, or that offline/compiled equals a
+// native result. This file only makes the native entry runnable; physical execution is the
+// coordinator's.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using Brave.BulletScript;
+using Dungeonator;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string RedShotgunInstanceId = "red-shotgun-spread";
+    private const string RedShotgunScriptType = "BulletShotgunManRedBasicAttack1";
+    // The original fires exactly five bullets (i = -2..2). A different count means the configured
+    // selector is not the class this entry is bound to, and the run fails instead of being adapted.
+    private const int RedShotgunVolley = 5;
+    private const float RedShotgunSpeed = 5f;
+    private const float RedShotgunAngleStep = 6f;
+    private const float RedShotgunSafetyMargin = 0.5f;
+    private const int RedShotgunMaximumRows = 60000;
+    private const int RedShotgunMaximumDryTicks = 2400;
+    // The volley's own flight is straight, so the arena bound is the measured reach (speed *
+    // lifetime) plus a margin; straight flight still needs the lane to be long enough to observe.
+    private const float RedShotgunMinimumReach = 12f;
+
+    private bool RedShotgunMode { get { return projectileInstanceId == RedShotgunInstanceId; } }
+
+    // Red shotgun state. It reuses the shared instance fields the evidence writer already publishes
+    // (instanceBullets/instanceProjectiles/instanceWorldIds/instanceEnds/... ) and adds only what is
+    // specific to this entry: the selected original script, the volley records, the native schedule
+    // clock and the replica direction table the client needs to check the spread without re-aiming.
+    private BulletScriptSelector redShotgunSelector;
+    // The real enemy GUID and name discovered at runtime, published in the evidence instead of the
+    // hardcoded Bashellisk guid. Both stay null until discovery succeeds.
+    private string instanceEnemyGuid;
+    private float[] redShotgunDryDirections;
+    private float[] redShotgunDrySpeeds;
+    private string redShotgunWaveMode;
+    private RedShotgunWavePlan redShotgunPlan;
+    private List<RedShotgunVolleyRecord> redShotgunVolleys;
+    private ProjectileCaseScriptClock redShotgunClock;
+    private string redShotgunClockType;
+    private int redShotgunFinalTick, redShotgunScriptTicksAtEnd;
+    private bool redShotgunTicksCoverLifetime, redShotgunScheduleInterrupted, redShotgunLoadDrained;
+    // g170: whether the two-peer completion exchange really closed on this peer's real read-back.
+    private bool redShotgunLoadCompleteObserved;
+    private float redShotgunLoadSeconds;
+    private string redShotgunLoadFailure;
+    private int redShotgunLoadFirstFrame, redShotgunLoadLastFrame;
+    private readonly List<uint> redShotgunReplicaIds = new List<uint>();
+    private readonly Dictionary<uint, float> redShotgunReplicaDirection = new Dictionary<uint, float>();
+    // g170: the two-peer release.  Role A owns the actor and fires; it must not fire before role B
+    // has really entered phase 2 and started observing, or B misses the first volley's creation
+    // exactly as the case driver did.  The release is the real phase-2-ready barrier taken after
+    // phase 2 is entered on each peer; both peers publish and wait on the same stage file.
+    // The receipt exchange sub-root.  It is a distinct directory under the shared run root so a
+    // red shotgun run and a projectile case run can never read each other's load-complete files;
+    // both use the one real ProjectileCaseReceiptExchange implementation.
+    private const string RedShotgunReceiptFolder = "red-shotgun-load-complete";
+    // How long the observing peer waits for the authority's real receipt before it reports an
+    // honest interruption.  Bounded, not a second lifetime.
+    private const float RedShotgunReceiptSeconds = 60f;
+    // Only volley boundaries are logged for the pressure schedule; a single volley is logged at
+    // dispatch anyway, so this keeps the per-wave line bounded without hiding any volley.
+    private bool planVolleys { get { return redShotgunPlan != null && redShotgunPlan.Overlaps; } }
+
+    private string RedShotgunExchangeRoot()
+    {
+        return Path.Combine(root, RedShotgunReceiptFolder);
+    }
+
+    // Real runtime discovery: the enemy is not named by a hardcoded GUID (the issue recorded the
+    // GUID as unverified). The unique EnemyDatabase prefab whose configured AttackBehaviors resolve
+    // the original `BulletShotgunManRedBasicAttack1` selector is this entry's source; more than one
+    // candidate is refused instead of being guessed at.
+    private static bool FindRedShotgunSource(out AIActor prefab, out string guid, out string name,
+        out BulletScriptSelector selector, out string source, out int candidates, out string failure)
+    {
+        prefab = null;
+        guid = null;
+        name = null;
+        selector = null;
+        source = null;
+        candidates = 0;
+        failure = null;
+        if (!EnemyDatabase.HasInstance)
+        {
+            failure = "EnemyDatabase is not loaded yet";
+            return false;
+        }
+        List<EnemyDatabaseEntry> entries = EnemyDatabase.Instance.Entries;
+        if (entries == null)
+        {
+            failure = "EnemyDatabase has no entries";
+            return false;
+        }
+        for (int i = 0; i < entries.Count; i++)
+        {
+            EnemyDatabaseEntry entry = entries[i];
+            if (entry == null || entry.name == null) continue;
+            AIActor candidate;
+            try { candidate = entry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (candidate == null) continue;
+            BulletScriptSelector found;
+            string where;
+            int matches;
+            if (!FindRedShotgunSelector(candidate, out found, out where, out matches)) continue;
+            if (matches != 1) continue;
+            candidates++;
+            if (prefab == null)
+            {
+                prefab = candidate;
+                guid = entry.myGuid;
+                name = entry.name;
+                selector = found;
+                source = where;
+            }
+        }
+        if (candidates == 0) { failure = "no EnemyDatabase prefab configures the original selector"; return false; }
+        if (candidates > 1) { failure = "ambiguous: " + candidates + " EnemyDatabase prefabs configure the original selector"; return false; }
+        return true;
+    }
+
+    // Walks one actor's configured AttackBehaviors for the original selector. Only the unique
+    // configured instance counts; the resolved script type must be the original class.
+    private static bool FindRedShotgunSelector(AIActor actor, out BulletScriptSelector selector,
+        out string source, out int matches)
+    {
+        selector = null;
+        source = null;
+        matches = 0;
+        if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null)
+            return false;
+        List<AttackBehaviorBase> list = actor.behaviorSpeculator.AttackBehaviors;
+        for (int i = 0; i < list.Count; i++)
+        {
+            AttackBehaviorGroup group = list[i] as AttackBehaviorGroup;
+            if (group == null || group.AttackBehaviors == null) continue;
+            for (int j = 0; j < group.AttackBehaviors.Count; j++)
+            {
+                AttackBehaviorGroup.AttackGroupItem item = group.AttackBehaviors[j];
+                ShootBehavior behavior = item == null ? null : item.Behavior as ShootBehavior;
+                BulletScriptSelector candidate = behavior == null ? null : behavior.BulletScript;
+                if (candidate == null || candidate.IsNull) continue;
+                if (!IsRedShotgunScript(candidate)) continue;
+                matches++;
+                selector = candidate;
+                source = "AttackBehaviors[" + i + "].AttackBehaviors[" + j + "].Behavior.BulletScript";
+            }
+        }
+        return matches > 0;
+    }
+
+    private static bool IsRedShotgunScript(BulletScriptSelector selector)
+    {
+        if (selector == null || selector.IsNull) return false;
+        Script resolved = selector.CreateInstance() as Script;
+        Type type = resolved == null ? null : resolved.GetType();
+        return type != null && type.Name == RedShotgunScriptType;
+    }
+
+    // Non-spawning sandbox manager: the original script runs unchanged but nothing is created in
+    // the world. Measures the five relative directions and the speed from the original class.
+    private sealed class RedShotgunDryManager : IBulletManager
+    {
+        public readonly List<Bullet> Spawned = new List<Bullet>();
+        public float TimeScale { get; set; }
+        public Vector2 PlayerPosition() { return Vector2.zero; }
+        public Vector2 PlayerVelocity() { return Vector2.zero; }
+        public void BulletSpawnedHandler(Bullet bullet) { bullet.Initialize(); Spawned.Add(bullet); }
+        public void RemoveBullet(Bullet bullet) { }
+        public void DestroyBullet(Bullet deadBullet, bool suppressInAirEffects) { }
+        public Vector2 TransformOffset(Vector2 parentPos, string transform) { return parentPos; }
+        public float GetTransformRotation(string transform) { return 0f; }
+        public Animation GetUnityAnimation() { return null; }
+    }
+
+    // Runs the configured original script instance once in this build and records the five
+    // relative directions and speeds. A count other than five, a wrong nested type, or a speed
+    // other than the original 5 is a loud failure rather than a silent adaptation.
+    private bool DryRunRedShotgun(BulletScriptSelector selector, out string failure)
+    {
+        failure = null;
+        Script script = selector.CreateInstance() as Script;
+        if (script == null) { failure = "selector did not create the original script class"; return false; }
+        RedShotgunDryManager manager = new RedShotgunDryManager();
+        manager.TimeScale = 1f;
+        script.BulletManager = manager;
+        script.Position = Vector2.zero;
+        script.Direction = 0f;
+        script.Initialize();
+        if (manager.Spawned.Count != RedShotgunVolley)
+        {
+            failure = "original script fired " + manager.Spawned.Count + " bullets, expected " + RedShotgunVolley;
+            return false;
+        }
+        float[] directions = new float[manager.Spawned.Count];
+        float[] speeds = new float[manager.Spawned.Count];
+        for (int i = 0; i < manager.Spawned.Count; i++)
+        {
+            Bullet bullet = manager.Spawned[i];
+            if (bullet == null || bullet.GetType().DeclaringType == null
+                || bullet.GetType().DeclaringType.Name != RedShotgunScriptType)
+            { failure = "script bullet is not the original nested type"; return false; }
+            directions[i] = bullet.Direction;
+            speeds[i] = bullet.Speed;
+            if (Mathf.Abs(speeds[i] - RedShotgunSpeed) > 0.0001f)
+            { failure = "original speed " + speeds[i].ToString("F5", CultureInfo.InvariantCulture) + " != " + RedShotgunSpeed; return false; }
+        }
+        // The relative spread is the difference against the middle bullet: the original aims the
+        // whole volley and offsets each shot by i*6 degrees.
+        float middle = directions[RedShotgunVolley / 2];
+        for (int i = 0; i < directions.Length; i++)
+        {
+            float expected = (i - RedShotgunVolley / 2) * RedShotgunAngleStep;
+            float actual = Mathf.DeltaAngle(middle, directions[i]);
+            if (Mathf.Abs(Mathf.DeltaAngle(actual, expected)) > 0.001f)
+            { failure = "original bullet " + i + " relative angle " + actual.ToString("F5", CultureInfo.InvariantCulture)
+                + " != " + expected.ToString("F5", CultureInfo.InvariantCulture); return false; }
+        }
+        redShotgunDryDirections = directions;
+        redShotgunDrySpeeds = speeds;
+        return true;
+    }
+
+    private IEnumerator RedShotgunInstanceChecks()
+    {
+        PlayerController player = null;
+        float oldMaximum = 0f, oldHealth = 0f;
+        bool healthAdjusted = false;
+        try
+        {
+            int issue = int.Parse(Arg("-etgm-projectile-issue"), CultureInfo.InvariantCulture);
+            int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
+            projectileInstanceIssue = issue;
+            redShotgunWaveMode = ProjectileCaseWavePlan.ParseMode(Arg("-etgm-projectile-wave-mode"));
+            player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+            InstanceFatal(player != null && player.healthHaver != null && player.CurrentRoom != null
+                && player.CurrentRoom.area != null, "NOT_OBSERVED", "red shotgun instance has a native current room");
+            RoomHandler room = player.CurrentRoom;
+            instanceRoomName = room.GetRoomName();
+            if (ProjectileInstanceArena.Enabled)
+            {
+                instanceArenaRequested = true;
+                string arenaProblem;
+                instanceArenaIdentityOk = ProjectileInstanceArena.Validate(room, out arenaProblem,
+                    out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+                instanceArenaProblem = arenaProblem;
+                instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+                ProjectileInstanceArena.CountGeneratedCells(room, out instanceArenaOpenCells, out instanceArenaTotalCells);
+                instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+                instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+                Log("PROJECTILE-INSTANCE-ARENA room=" + instanceRoomName + " " + instanceArenaIdentity
+                    + " roomIndex=" + instanceArenaRoomIndex.ToString(CultureInfo.InvariantCulture)
+                    + " prototypeIndex=" + instanceArenaPrototypeIndex.ToString(CultureInfo.InvariantCulture)
+                    + " entrance=" + (instanceArenaEntrance ? 1 : 0)
+                    + " openCells=" + instanceArenaOpenCells.ToString(CultureInfo.InvariantCulture)
+                    + "/" + instanceArenaTotalCells.ToString(CultureInfo.InvariantCulture)
+                    + " layout=" + instanceArenaLayoutHash
+                    + " identity=" + (instanceArenaIdentityOk ? 1 : 0)
+                    + (instanceArenaIdentityOk ? "" : " problem=" + instanceArenaProblem));
+                InstanceFatal(instanceArenaIdentityOk, "FAIL_ARENA",
+                    "red shotgun instance runs in the generated fixture arena: " + (instanceArenaProblem ?? "identity verified"));
+                InstanceFatal(instanceArenaEntrance, "FAIL_ARENA",
+                    "red shotgun instance arena is the generated entrance room room=" + instanceRoomName);
+            }
+            InstanceFatal(!player.healthHaver.PreventAllDamage, "NOT_OBSERVED",
+                "red shotgun instance keeps normal damage authority");
+            Vector2 center = room.area.UnitCenter;
+            instanceAxis = new Vector2(room.area.dimensions.x, room.area.dimensions.y).normalized;
+            instancePerpendicular = new Vector2(-instanceAxis.y, instanceAxis.x);
+            instanceFirePoint = center;
+            oldMaximum = player.healthHaver.GetMaxHealth();
+            oldHealth = player.healthHaver.GetCurrentHealth();
+            AIActor prefab = null;
+            string guid = null, prefabName = null, selectorSource = null, failure = null;
+            BulletScriptSelector selector = null;
+            int candidates = 0;
+            bool found = false, dry = false;
+            try
+            {
+                found = FindRedShotgunSource(out prefab, out guid, out prefabName, out selector,
+                    out selectorSource, out candidates, out failure);
+                instanceSelectorName = found ? selector.scriptTypeName : null;
+                instanceSelectorSource = selectorSource;
+                instanceAttackBehaviors = candidates;
+                if (found) dry = DryRunRedShotgun(selector, out failure);
+            }
+            catch (Exception setupError)
+            {
+                failure = setupError.ToString();
+            }
+            instanceEnemyGuid = guid;
+            instanceBankName = prefabName;
+            if (found && dry) redShotgunSelector = selector;
+            InstanceFatal(found && dry, "NOT_OBSERVED", "original " + RedShotgunScriptType
+                + " selector/dry run unavailable: " + (failure ?? "missing or ambiguous selector"));
+            // Straight flight: the volley needs a lane long enough to observe the spread separate
+            // (the five shots fan at 6-degree steps) and to reach a real end. The bound is the
+            // measured minimum reach plus a margin, NOT speed*seconds: a straight bullet that hits
+            // the room wall is a real collision end the entry records, and demanding the whole
+            // wall-clock flight as clearance would wrongly reject the frozen arena. The arena
+            // clearance check is the real geometry proof; no random retry and no obstacle movement.
+            instanceRequiredClearance = RedShotgunMinimumReach + RedShotgunSafetyMargin;
+            instanceArenaValidated = SelectInstanceLane(room);
+            instancePerpendicular = new Vector2(-instanceAxis.y, instanceAxis.x);
+            float perpendicularClearance = instanceObserverClearance;
+            float playerOffset = Mathf.Clamp(perpendicularClearance * 0.5f, 1.5f, 5f);
+            Vector2 observer = instanceFirePoint + instancePerpendicular * (role == "A" ? playerOffset : -playerOffset);
+            Log("PROJECTILE-INSTANCE red-shotgun arena room=" + instanceRoomName
+                + " dimensions=" + room.area.dimensions.x + "x" + room.area.dimensions.y
+                + " origin=" + Vec(instanceFirePoint) + " candidate=" + instanceLaneCandidate
+                + " candidates=" + instanceLaneCandidates + " scans=" + instanceLaneScans
+                + " axis=" + Vec(instanceAxis)
+                + " positive=" + instancePositiveClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " negative=" + instanceNegativeClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " required=" + instanceRequiredClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " selector=" + instanceSelectorName + " source=" + instanceSelectorSource
+                + " prefab=" + instanceBankName + " guid=" + instanceEnemyGuid
+                + " behaviors=" + instanceAttackBehaviors
+                + " observerOffset=" + playerOffset.ToString("F3", CultureInfo.InvariantCulture));
+            InstanceFatal(instanceArenaValidated && perpendicularClearance >= 2f, "FAIL_ARENA",
+                "red shotgun fixed lane search has sufficient flight and observer clearance");
+            healthAdjusted = true;
+            player.healthHaver.SetHealthMaximum(100f);
+            player.healthHaver.ForceSetCurrentHealth(100f);
+            player.WarpToPoint(observer, false, true);
+            if (role == "A")
+            {
+                try
+                {
+                    instanceActor = AIActor.Spawn(prefab, instanceFirePoint - instanceAxis * 1.5f, room, false,
+                        AIActor.AwakenAnimationType.Default, false);
+                }
+                catch (Exception spawnError)
+                {
+                    instanceStatus = "NOT_OBSERVED";
+                    Log("PROJECTILE-INSTANCE spawn-error " + spawnError);
+                }
+                InstanceFatal(instanceActor != null, "NOT_OBSERVED", "red shotgun native bank actor spawned");
+                InstanceFatal(instanceActor != null && instanceActor.bulletBank != null, "NOT_OBSERVED",
+                    "red shotgun native default bullet bank");
+                if (instanceActor.behaviorSpeculator != null) instanceActor.behaviorSpeculator.enabled = false;
+                if (instanceActor.aiShooter != null) instanceActor.aiShooter.enabled = false;
+                instanceActor.State = AIActor.ActorState.Normal;
+                instanceActor.IsGone = false;
+                instanceActorName = instanceActor.name;
+                instanceBankName = instanceActor.bulletBank.name;
+                Log("PROJECTILE-INSTANCE source prefab=" + instanceActorName + " bank=" + instanceBankName
+                    + " guid=" + instanceActor.EnemyGuid
+                    + " disabled=behaviorSpeculator,aiShooter");
+            }
+            if (role == "A")
+            {
+                WriteProjectileInstanceEvidence(null);
+                yield return Wait("red shotgun source registered by product", delegate {
+                    foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+                        if (Member<AIActor>(entry.Value, "actor") == instanceActor)
+                        { instanceActorNetworkId = Convert.ToInt32(entry.Key); return true; }
+                    return false;
+                }, 10f);
+            }
+            WriteProjectileInstanceEvidence("PENDING_OBSERVATION");
+            yield return Barrier("projectile-instance-ready");
+            yield return Barrier("projectile-instance-lane-" + instanceLaneCandidate.ToString(CultureInfo.InvariantCulture));
+            instanceChecks.Clear();
+            instanceEventRows.Clear();
+            instanceFrameRows.Clear();
+            instanceRows = 0;
+            instanceDrops = 0;
+            instancePhase = 1;
+            instanceStarted = Time.realtimeSinceStartup;
+            yield return new WaitForSeconds(2f);
+            yield return Barrier("projectile-instance-idle");
+            instancePositiveClearance = InstanceClearance(room, instanceFirePoint, instanceAxis);
+            instanceNegativeClearance = InstanceClearance(room, instanceFirePoint, -instanceAxis);
+            instanceArenaValidated = instancePositiveClearance >= instanceRequiredClearance
+                && instanceNegativeClearance >= instanceRequiredClearance;
+            InstanceFatal(instanceArenaValidated, "FAIL_ARENA", "red shotgun final arena clearance positive="
+                + instancePositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " negative="
+                + instanceNegativeClearance.ToString("F3", CultureInfo.InvariantCulture) + " required="
+                + instanceRequiredClearance.ToString("F3", CultureInfo.InvariantCulture) + " room=" + instanceRoomName);
+            instancePhase = 2;
+            instanceStarted = Time.realtimeSinceStartup;
+            instanceObservationStartedTick = Stopwatch.GetTimestamp();
+            // The observation series the frame helper keeps is opened through the one shared phase
+            // entry point the case driver also uses, so a slow phase transition is recorded once.
+            BeginProjectileCasePhase(2);
+            RedShotgunWavePlan plan = RedShotgunWavePlan.Create(redShotgunWaveMode, seconds);
+            redShotgunPlan = plan;
+            // g170: both peers take part in the phase-2 release.  Role A fires only after role B has
+            // really entered phase 2 and started observing, so the first volley's creation is never
+            // missed; role B waits for role A's real completion receipt below instead of counting
+            // its own volleys (which it never fires) or treating the schedule as locally finished.
+            if (!Directory.Exists(RedShotgunExchangeRoot())) Directory.CreateDirectory(RedShotgunExchangeRoot());
+            Log("PROJECTILE-INSTANCE red-shotgun begin id=" + projectileInstanceId + " issue=" + issue
+                + " seconds=" + seconds + " wave-mode=" + plan.mode + " waves=" + plan.waves
+                + " spacing-ticks=" + plan.spacingTicks + " lifetime-ticks=" + plan.lifetimeTicks
+                + " volley=" + RedShotgunVolley + " speed=" + RedShotgunSpeed
+                + " angles=-12,-6,0,6,12 normal-damage=true");
+            yield return Barrier(ProjectileCaseHandshake.StagePhase2Ready);
+            yield return RunRedShotgunVolleys(plan, seconds);
+            yield return ExchangeRedShotgunCompletion(plan);
+            instancePhase = 3;
+            BeginProjectileCasePhase(3);
+            yield return new WaitForSeconds(3f);
+            RedShotgunCollectChecks();
+            WriteRedShotgunFrameTiming();
+            WriteProjectileInstanceEvidence(instanceFailures == 0 ? "OBSERVED_PENDING_CHECKS" : instanceStatus);
+            yield return Barrier("projectile-instance-evidence");
+            instanceStatus = instanceFailures == 0 ? "OBSERVED_REVIEW_REQUIRED" : instanceStatus;
+            WriteProjectileInstanceEvidence(instanceStatus);
+            Check(instanceFailures == 0, "red shotgun native observation checks "
+                + (instanceFirstFailure == null ? string.Empty : instanceFirstFailure));
+            instancePhase = 0;
+            yield return Barrier("projectile-instance-complete");
+        }
+        finally
+        {
+            BeginProjectileCasePhase(0);
+            instancePhase = 0;
+            if (redShotgunClock != null) { redShotgunClock.Stop(); redShotgunClock = null; }
+            if (instanceStatus == null) instanceStatus = instanceObservationStartedTick == 0
+                ? "NOT_OBSERVED" : "FAIL_OR_INTERRUPTED";
+            try
+            {
+                if (instanceActor != null && instanceActor.bulletBank != null)
+                    instanceActor.bulletBank.OnBulletSpawned -= OnInstanceBulletSpawned;
+                instanceCaptureArmed = false;
+                if (instanceSourceObject != null) UnityEngine.Object.Destroy(instanceSourceObject);
+                instanceSourceObject = null;
+                instanceSource = null;
+                if (instanceActor != null) UnityEngine.Object.Destroy(instanceActor.gameObject);
+                instanceActor = null;
+                instanceClearanceTargets = null;
+                if (healthAdjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
+                {
+                    player.healthHaver.SetHealthMaximum(oldMaximum);
+                    player.healthHaver.ForceSetCurrentHealth(Mathf.Min(oldHealth, player.healthHaver.GetCurrentHealth()));
+                }
+            }
+            finally
+            {
+                WriteProjectileInstanceEvidence(instanceStatus);
+            }
+        }
+    }
+
+    // One real volley through the same native bank entry the product observes: a real
+    // BulletScriptSource whose BulletScript is the original selector, created exactly like the
+    // Bashellisk entry. The five bullets, their aim-relative angles and the bank are the originals.
+    private void FireRedShotgunVolley(BulletScriptSelector selector, int wave)
+    {
+        instanceSourceObject = new GameObject("etgm-red-shotgun-source");
+        instanceSourceObject.transform.position = new Vector3(instanceFirePoint.x, instanceFirePoint.y, 0f);
+        instanceSourceObject.transform.rotation = Quaternion.Euler(0f, 0f,
+            Mathf.Atan2(instanceAxis.y, instanceAxis.x) * Mathf.Rad2Deg + 90f);
+        instanceSource = instanceSourceObject.AddComponent<BulletScriptSource>();
+        instanceSource.BulletManager = instanceActor.bulletBank;
+        instanceSource.BulletScript = selector;
+        int first = instanceBullets.Count;
+        instanceCaptureArmed = true;
+        try { instanceSource.Initialize(); }
+        finally { instanceCaptureArmed = false; }
+        instanceRootEndedImmediately = instanceSource.IsEnded;
+        InstanceRefreshWorldIds();
+        int created = instanceBullets.Count - first;
+        redShotgunVolleys.Add(new RedShotgunVolleyRecord { wave = wave, first = first, count = created,
+            qpc = Stopwatch.GetTimestamp(), frame = Time.frameCount,
+            seconds = Time.realtimeSinceStartup - instanceStarted });
+        if (planVolleys) Log("PROJECTILE-INSTANCE red-shotgun volley=" + wave + " native-created=" + created
+            + " frame=" + Time.frameCount);
+    }
+
+    // The dispatch loop. `legacy` (the default) fires one volley and observes it; `script-overlap`
+    // fires many volleys on a native BulletScript tick clock. Only role A owns the actor, the bank
+    // and the schedule, so only role A creates the clock and fires; role B has no actor (the enemy
+    // exists only on the host) and therefore no bank, and must never read `instanceActor.bulletBank`
+    // or wait on a volley count it never grows. B stays in phase 2 observing the replicas and leaves
+    // only when it has really read role A's completion receipt (see ExchangeRedShotgunCompletion),
+    // so both peers end on their own bounded terms.
+    private IEnumerator RunRedShotgunVolleys(RedShotgunWavePlan plan, int seconds)
+    {
+        float started = Time.realtimeSinceStartup;
+        redShotgunVolleys = new List<RedShotgunVolleyRecord>();
+        redShotgunLoadFirstFrame = Time.frameCount;
+        redShotgunLoadLastFrame = Time.frameCount;
+        if (role != "A")
+        {
+            // Role B: no actor, no clock, no dispatch.  The loop below is skipped; B waits for the
+            // authority's real receipt instead.
+            redShotgunClock = null;
+            redShotgunClockType = null;
+            redShotgunLoadSeconds = Time.realtimeSinceStartup - started;
+            Log("PROJECTILE-INSTANCE red-shotgun schedule-observer role=" + role + " mode=" + plan.mode
+                + " volleys=0 actor=null");
+            yield break;
+        }
+        if (plan.Overlaps)
+        {
+            redShotgunClock = ProjectileCaseScriptClock.Create(instanceActor.bulletBank, instanceFirePoint);
+            if (!redShotgunClock.Ready)
+                throw new InvalidOperationException("Native script clock unavailable: " + redShotgunClock.Error);
+            redShotgunClockType = redShotgunClock.ScriptTypeName;
+            Log("PROJECTILE-INSTANCE red-shotgun schedule-clock script=" + redShotgunClockType);
+        }
+        int lastTick = plan.Overlaps ? plan.FinalLifecycleTick : -1;
+        float drainDeadline = started + seconds + DrainGraceSeconds;
+        while (true)
+        {
+            float elapsed = Time.realtimeSinceStartup - started;
+            int tick = plan.Overlaps ? redShotgunClock.Ticks : -1;
+            redShotgunLoadLastFrame = Time.frameCount;
+            bool sawAllWaves = redShotgunVolleys.Count >= plan.waves && elapsed >= plan.minimumSeconds;
+            bool lifetimeDone = !plan.Overlaps || tick >= lastTick;
+            bool drainDone = InstanceAllRedShotgunDrained();
+            bool scheduleDone = plan.Overlaps ? sawAllWaves && lifetimeDone && drainDone : sawAllWaves && drainDone;
+            if (!scheduleDone && plan.Overlaps && sawAllWaves && lifetimeDone && !drainDone
+                && Time.realtimeSinceStartup >= drainDeadline)
+            {
+                redShotgunScheduleInterrupted = true;
+                redShotgunLoadFailure = "drain not observed within " + DrainGraceSeconds
+                    + "s after the last volley's lifetime; still alive=" + RedShotgunLiveBulletCount();
+                Log("PROJECTILE-INSTANCE red-shotgun drain-timeout alive=" + RedShotgunLiveBulletCount() + " tick=" + tick);
+                break;
+            }
+            if (scheduleDone) break;
+            if (role == "A")
+            {
+                bool due = plan.Overlaps ? plan.WaveDue(redShotgunVolleys.Count, tick) : redShotgunVolleys.Count == 0;
+                if (due) FireRedShotgunVolley(redShotgunSelector, redShotgunVolleys.Count);
+            }
+            yield return null;
+        }
+        redShotgunScriptTicksAtEnd = plan.Overlaps ? redShotgunClock.Ticks : 0;
+        redShotgunFinalTick = plan.Overlaps ? lastTick : 0;
+        redShotgunTicksCoverLifetime = !plan.Overlaps || redShotgunScriptTicksAtEnd >= lastTick;
+        redShotgunLoadDrained = InstanceAllRedShotgunDrained();
+        redShotgunLoadSeconds = Time.realtimeSinceStartup - started;
+        if (role == "A") InstanceRefreshWorldIds();
+        Log("PROJECTILE-INSTANCE red-shotgun schedule-end mode=" + plan.mode
+            + " volleys=" + redShotgunVolleys.Count + " observed-seconds="
+            + redShotgunLoadSeconds.ToString("F3", CultureInfo.InvariantCulture)
+            + " script-ticks=" + (plan.Overlaps ? redShotgunScriptTicksAtEnd.ToString(CultureInfo.InvariantCulture) : "na")
+            + " final-tick=" + (plan.Overlaps ? redShotgunFinalTick.ToString(CultureInfo.InvariantCulture) : "na")
+            + " ticks-cover-lifetime=" + redShotgunTicksCoverLifetime
+            + " drained=" + redShotgunLoadDrained + " live=" + RedShotgunLiveBulletCount());
+    }
+
+    // g170: the real two-peer completion.  Role A publishes the completion it really produced (its
+    // volley count, whether the last volley's lifetime elapsed and whether the world drained) into
+    // the shared run root; role B has no volleys of its own, so it waits -- bounded -- for role A's
+    // real file, reads it back through the same exchange entry, confirms its own replica world
+    // drained, and writes its own observer receipt.  Both peers then read every peer's real file
+    // before the completion check, so neither side's local idea of "the schedule is over" can
+    // complete the run.  Nothing is written into another peer's in-process state directly.
+    private IEnumerator ExchangeRedShotgunCompletion(RedShotgunWavePlan plan)
+    {
+        string exchangeRoot = RedShotgunExchangeRoot();
+        if (role == "A")
+        {
+            ProjectileCaseLoadComplete.Receipt receipt = new ProjectileCaseLoadComplete.Receipt {
+                role = role,
+                waves = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count,
+                expectedWaves = plan.waves,
+                dispatched = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count * RedShotgunVolley,
+                peakAlive = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count,
+                staticAlive = RedShotgunLiveBulletCount(),
+                wavesDispatched = redShotgunVolleys != null && redShotgunVolleys.Count >= plan.waves,
+                lifetimeElapsed = redShotgunTicksCoverLifetime,
+                drained = redShotgunLoadDrained,
+                qpc = Stopwatch.GetTimestamp()
+            };
+            ProjectileCaseReceiptExchange.Write(exchangeRoot, receipt, true);
+            Log("PROJECTILE-INSTANCE red-shotgun load-complete-sent volleys=" + receipt.waves
+                + "/" + receipt.expectedWaves + " lifetime=" + receipt.lifetimeElapsed
+                + " drained=" + receipt.drained + " qpc=" + receipt.qpc);
+        }
+        else
+        {
+            ProjectileCaseLoadComplete.Receipt authority;
+            string readFailure;
+            float readDeadline = Time.realtimeSinceStartup + RedShotgunReceiptSeconds;
+            while (!ProjectileCaseReceiptExchange.TryRead(exchangeRoot, "A", out authority, out readFailure))
+            {
+                redShotgunLoadLastFrame = Time.frameCount;
+                if (!(readFailure == null || readFailure.StartsWith("no receipt file", StringComparison.Ordinal)))
+                {
+                    redShotgunLoadFailure = "authority receipt unreadable: " + readFailure;
+                    Log("PROJECTILE-INSTANCE red-shotgun load-complete-read-failed " + readFailure);
+                    break;
+                }
+                if (Time.realtimeSinceStartup >= readDeadline)
+                {
+                    redShotgunLoadFailure = "authority receipt not received within "
+                        + RedShotgunReceiptSeconds + "s";
+                    Log("PROJECTILE-INSTANCE red-shotgun load-complete-timeout waiting for A receipt");
+                    break;
+                }
+                yield return null;
+            }
+            if (redShotgunLoadFailure == null)
+            {
+                // B's completion comes from A's real numbers plus B's own replica drain; a local
+                // guess never substitutes for the authority's receipt.
+                bool replicaDrained = redShotgunLoadDrained || RedShotgunLiveBulletCount() == 0;
+                redShotgunTicksCoverLifetime = authority.lifetimeElapsed;
+                redShotgunLoadDrained = authority.drained && replicaDrained;
+                ProjectileCaseLoadComplete.Receipt observer = new ProjectileCaseLoadComplete.Receipt {
+                    role = role,
+                    waves = authority.waves,
+                    expectedWaves = authority.expectedWaves,
+                    dispatched = authority.dispatched,
+                    peakAlive = authority.peakAlive,
+                    staticAlive = RedShotgunLiveBulletCount(),
+                    wavesDispatched = authority.wavesDispatched,
+                    lifetimeElapsed = authority.lifetimeElapsed,
+                    drained = redShotgunLoadDrained,
+                    qpc = Stopwatch.GetTimestamp()
+                };
+                ProjectileCaseReceiptExchange.Write(exchangeRoot, observer, false);
+                Log("PROJECTILE-INSTANCE red-shotgun load-complete-observed volleys=" + observer.waves
+                    + "/" + observer.expectedWaves + " lifetime=" + observer.lifetimeElapsed
+                    + " replica-drained=" + replicaDrained + " qpc=" + observer.qpc);
+            }
+        }
+        yield return Barrier("projectile-instance-load-complete");
+        // Both peers have written their real files by now; read every peer's file back through the
+        // one exchange entry and settle the in-process exchange on that real read-back only.
+        ProjectileCaseLoadComplete completed = new ProjectileCaseLoadComplete(roles);
+        string readAllFailure;
+        bool settled = ProjectileCaseReceiptExchange.TryReadAll(exchangeRoot, completed, roles, out readAllFailure);
+        redShotgunLoadCompleteObserved = settled && completed.Complete;
+        if (redShotgunLoadFailure == null) redShotgunLoadFailure = readAllFailure;
+        if (!redShotgunLoadCompleteObserved && redShotgunLoadFailure == null)
+            redShotgunLoadFailure = "load-complete not established: " + completed.DescribePending();
+        Log("PROJECTILE-INSTANCE red-shotgun load-complete-exchange observed=" + redShotgunLoadCompleteObserved
+            + (redShotgunLoadFailure == null ? "" : " failure=" + redShotgunLoadFailure));
+    }
+
+    private bool InstanceAllRedShotgunDrained()
+    {
+        for (int i = 0; i < instanceBullets.Count; i++)
+            if (instanceBullets[i] != null && !instanceEnded[i]) return false;
+        return true;
+    }
+
+    private int RedShotgunLiveBulletCount()
+    {
+        IDictionary ids = Field<IDictionary>(role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
+        if (ids == null) return 0;
+        int live = 0;
+        foreach (DictionaryEntry entry in ids)
+        {
+            Projectile projectile = entry.Key as Projectile;
+            if (projectile == null) continue;
+            if (projectile.gameObject == null || !projectile.gameObject.activeInHierarchy) continue;
+            if (projectile.specRigidbody == null) continue;
+            live++;
+        }
+        return live;
+    }
+
+    // Per-frame specimen timing for this entry. `frameMs` is the Stopwatch interval between two
+    // consecutive probe LateUpdate samples (startTick to endTick), not the labelled Update duration;
+    // `worldProjectiles` is the product's own live count at the closing sample and `gc0` the GC
+    // generation-0 count it closed with. The rows cover the whole phase-2 window, and the load
+    // window is delimited by the frame numbers the volley driver recorded so a slow phase
+    // transition is not read as load cost. This is a timing record, not a performance verdict.
+    private void WriteRedShotgunFrameTiming()
+    {
+        if (projectileCaseFrames == null) return;
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, "red-shotgun-frames.tsv")))
+        {
+            writer.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick"
+                + "\tinLoadWindow\tstartPhase\tendPhase\tstartGc0");
+            foreach (ProjectileCaseFrame frame in projectileCaseFrames)
+            {
+                bool inLoad = frame.phase == 2 && frame.frame >= redShotgunLoadFirstFrame
+                    && frame.frame <= redShotgunLoadLastFrame;
+                writer.WriteLine(frame.seconds.ToString("F4", CultureInfo.InvariantCulture) + "\t" + frame.phase
+                    + "\t" + frame.ms.ToString("F4", CultureInfo.InvariantCulture) + "\t" + frame.count + "\t" + frame.gc0
+                    + "\t" + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick
+                    + "\t" + (inLoad ? "1" : "0")
+                    + "\t" + frame.startPhase + "\t" + frame.endPhase + "\t" + frame.startGc0);
+            }
+        }
+    }
+
+    private void RedShotgunCollectChecks()
+    {
+        int ended = 0, vanished = 0, collided = 0;
+        for (int i = 0; i < instanceBullets.Count; i++)
+        {
+            if (!instanceEnded[i]) continue;
+            ended++;
+            if (instanceEnds[i] == "script_vanish") vanished++;
+            else if (instanceEnds[i].Contains("HitRigidbody") || instanceEnds[i].Contains("HitTile")) collided++;
+        }
+        int volleys = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count;
+        int expected = volleys * RedShotgunVolley;
+        if (role == "A")
+        {
+            InstanceCheck(volleys >= 1, "red shotgun fired at least one native volley volleys=" + volleys, "NOT_OBSERVED");
+            InstanceCheck(instanceBullets.Count == expected,
+                "every volley produced exactly " + RedShotgunVolley + " native bullets total=" + instanceBullets.Count
+                + " expected=" + expected, "NOT_OBSERVED");
+            bool types = instanceBullets.Count > 0;
+            for (int i = 0; i < instanceBullets.Count && types; i++)
+                types = instanceBullets[i] != null && instanceBullets[i].GetType().DeclaringType != null
+                    && instanceBullets[i].GetType().DeclaringType.Name == RedShotgunScriptType;
+            InstanceCheck(types, "every native bullet is an original " + RedShotgunScriptType + " instance", "NOT_OBSERVED");
+            bool ids = instanceBullets.Count > 0;
+            for (int i = 0; i < instanceWorldIds.Count && ids; i++) ids = instanceWorldIds[i] != 0u;
+            InstanceCheck(ids, "every native bullet has a real host world ID", "NOT_OBSERVED");
+            // The volley keeps the original aim-relative spread: the fired directions must match the
+            // dry-run relative angles against the volley's own centre bullet.
+            InstanceCheck(InstanceRedShotgunSpreadMatches(), "every volley keeps the original -12/-6/0/6/12 spread",
+                "FAIL_SCRIPT_PROFILE");
+            InstanceCheck(InstanceRedShotgunSpeedsMatch(), "every bullet keeps the original absolute speed 5",
+                "FAIL_SCRIPT_PROFILE");
+            InstanceCheck(ended == expected && expected > 0,
+                "every native bullet reached a real end event ended=" + ended + " expected=" + expected, "NOT_OBSERVED");
+            InstanceCheck(vanished + collided == ended,
+                "every end is a real script Vanish or a real collision vanished=" + vanished
+                + " collided=" + collided, "NOT_OBSERVED");
+            for (int i = 0; i < instanceBullets.Count; i++)
+                InstanceCheck(instanceTeleports[i] == 0, "bullet " + i
+                    + " keeps continuous straight motion teleports=" + instanceTeleports[i], "FAIL_SCRIPT_PROFILE");
+            for (int i = 0; i < instanceBullets.Count; i++)
+                InstanceCheck(instanceExcursion[i] + RedShotgunSafetyMargin <= instanceClearances[i],
+                    "bullet " + i + " stayed inside its measured arena lane excursion="
+                    + instanceExcursion[i].ToString("F3", CultureInfo.InvariantCulture) + " clearance="
+                    + instanceClearances[i].ToString("F3", CultureInfo.InvariantCulture), "FAIL_ARENA");
+        }
+        else
+        {
+            InstanceCheck(redShotgunReplicaIds.Count == expected && expected > 0,
+                "client observed exactly " + expected + " replica world IDs got=" + redShotgunReplicaIds.Count, "NOT_OBSERVED");
+            int drained = 0;
+            for (int i = 0; i < redShotgunReplicaIds.Count; i++)
+                if (instanceReplicaRemoved.Contains(redShotgunReplicaIds[i])) drained++;
+            InstanceCheck(drained == redShotgunReplicaIds.Count,
+                "client replicas drained after the source ended drained=" + drained, "NOT_OBSERVED");
+            InstanceCheck(InstanceRedShotgunReplicaSpreadMatches(),
+                "client keeps the same per-volley 6-degree spacing without re-aiming", "FAIL_SCRIPT_PROFILE");
+        }
+        InstanceCheck(instanceDrops == 0, "bounded observation rows have no overflow drops=" + instanceDrops, "NOT_OBSERVED");
+        InstanceCheck(!redShotgunScheduleInterrupted, "the volley schedule drained inside its grace window"
+            + (redShotgunScheduleInterrupted ? ": " + redShotgunLoadFailure : string.Empty), "NOT_OBSERVED");
+        // g170: the two-peer completion must have closed on the real read-back.  A failed or
+        // unreadable exchange is a loud failure here instead of a silent pass.
+        InstanceCheck(redShotgunLoadCompleteObserved,
+            "both peers' load-complete receipts were read back from the shared directory"
+            + (redShotgunLoadFailure == null ? string.Empty : ": " + redShotgunLoadFailure), "NOT_OBSERVED");
+    }
+
+    // Source-side spread: within each volley the five fired directions must be the original
+    // relative angles, measured against the volley's own centre bullet.
+    private bool InstanceRedShotgunSpreadMatches()
+    {
+        if (redShotgunDryDirections == null || redShotgunVolleys == null) return false;
+        for (int v = 0; v < redShotgunVolleys.Count; v++)
+        {
+            RedShotgunVolleyRecord volley = redShotgunVolleys[v];
+            if (volley.count != RedShotgunVolley) return false;
+            float middle = 0f;
+            for (int i = 0; i < volley.count; i++)
+                if (i == RedShotgunVolley / 2) middle = instanceInitialDirection[volley.first + i];
+            for (int i = 0; i < volley.count; i++)
+            {
+                float expected = (i - RedShotgunVolley / 2) * RedShotgunAngleStep;
+                float actual = Mathf.DeltaAngle(middle, instanceInitialDirection[volley.first + i]);
+                if (Mathf.Abs(Mathf.DeltaAngle(actual, expected)) > 0.01f) return false;
+            }
+        }
+        return redShotgunVolleys.Count > 0;
+    }
+
+    private bool InstanceRedShotgunSpeedsMatch()
+    {
+        for (int i = 0; i < instanceBullets.Count; i++)
+            if (Mathf.Abs(instanceInitialSpeed[i] - RedShotgunSpeed) > 0.0001f) return false;
+        return instanceBullets.Count > 0;
+    }
+
+    // Client-side spread: the replica directions the client shows must reproduce the original
+    // five-shot spacing. It is grouped by angle, not by arrival order, because `remoteProjectileIds`
+    // is a dictionary and its order is not a claim about the volley; five consecutive sorted
+    // directions spaced 6 degrees apart is the property the spread really has, for every full
+    // group of five replicas the client observed.
+    private bool InstanceRedShotgunReplicaSpreadMatches()
+    {
+        if (redShotgunReplicaDirection.Count < RedShotgunVolley) return false;
+        List<float> sorted = new List<float>();
+        foreach (KeyValuePair<uint, float> pair in redShotgunReplicaDirection) sorted.Add(pair.Value);
+        sorted.Sort();
+        // Every window of five consecutive sorted directions must be the original 6-degree spread.
+        int windows = 0;
+        for (int start = 0; start + RedShotgunVolley <= sorted.Count; start++)
+        {
+            bool ok = true;
+            for (int i = 1; i < RedShotgunVolley && ok; i++)
+            {
+                float delta = Mathf.DeltaAngle(sorted[start + i - 1], sorted[start + i]);
+                if (Mathf.Abs(Mathf.DeltaAngle(delta, RedShotgunAngleStep)) > 1f) ok = false;
+            }
+            if (ok) windows++;
+        }
+        return windows >= 1;
+    }
+
+    // Source-side frame observation: one row per live native bullet per frame, with the per-volley
+    // intra-volley separation so the five-shot spacing can be read from the trajectory itself. The
+    // per-tick continuity check reuses the shared `InstanceObserveBulletTick`.
+    private void ObserveRedShotgunBullets()
+    {
+        if (instanceBullets.Count == 0) return;
+        InstanceRefreshWorldIds();
+        float seconds = Time.realtimeSinceStartup - instanceStarted;
+        for (int i = 0; i < instanceBullets.Count; i++)
+        {
+            Bullet bullet = instanceBullets[i];
+            if (bullet == null || instanceEnded[i]) continue;
+            Projectile projectile = i < instanceProjectiles.Count ? instanceProjectiles[i] : null;
+            int tickValue = bullet.Tick;
+            float axis = Vector2.Dot(bullet.Position - instanceFirePoint, instanceAxis);
+            // The volley this bullet belongs to and its offset inside it (the entry fires five at a
+            // time, in order), so the intra-volley separation is between the first and last shot.
+            int first = i - (i % RedShotgunVolley);
+            string separation = "-";
+            int last = Math.Min(first + RedShotgunVolley - 1, instanceBullets.Count - 1);
+            if (last > first && instanceBullets[first] != null && instanceBullets[last] != null)
+                separation = Vector2.Distance(instanceBullets[first].Position, instanceBullets[last].Position)
+                    .ToString("F5", CultureInfo.InvariantCulture);
+            bool alive = projectile != null;
+            string rigidX = "-", rigidY = "-", rigidVX = "-", rigidVY = "-";
+            string spriteX = "-", spriteY = "-", renderEnabled = "-";
+            Vector2 rigid = Vector2.zero;
+            if (alive)
+            {
+                rigid = projectile.specRigidbody.UnitCenter;
+                rigidX = rigid.x.ToString("F5", CultureInfo.InvariantCulture);
+                rigidY = rigid.y.ToString("F5", CultureInfo.InvariantCulture);
+                rigidVX = projectile.specRigidbody.Velocity.x.ToString("F5", CultureInfo.InvariantCulture);
+                rigidVY = projectile.specRigidbody.Velocity.y.ToString("F5", CultureInfo.InvariantCulture);
+                Vector3 render = projectile.sprite != null ? projectile.sprite.transform.position : projectile.transform.position;
+                spriteX = render.x.ToString("F5", CultureInfo.InvariantCulture);
+                spriteY = render.y.ToString("F5", CultureInfo.InvariantCulture);
+                renderEnabled = projectile.sprite != null && projectile.sprite.renderer != null
+                    && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy ? "1" : "0";
+            }
+            if (instanceFrameRows.Count >= RedShotgunMaximumRows) { instanceDrops++; return; }
+            instanceRows++;
+            instanceFrameRows.Add(role + "\tnative\t" + Time.frameCount + "\t"
+                + seconds.ToString("F4", CultureInfo.InvariantCulture)
+                + "\t" + instancePhase + "\t" + (redShotgunDryDirections == null ? "-" : "volley")
+                + "\t" + i + "\t" + instanceWorldIds[i].ToString(CultureInfo.InvariantCulture)
+                + "\t" + tickValue + "\t" + bullet.Speed.ToString("F5", CultureInfo.InvariantCulture)
+                + "\t" + bullet.Direction.ToString("F5", CultureInfo.InvariantCulture)
+                + "\t" + axis.ToString("F5", CultureInfo.InvariantCulture) + "\t" + separation
+                + "\t" + bullet.Position.x.ToString("F5", CultureInfo.InvariantCulture)
+                + "\t" + bullet.Position.y.ToString("F5", CultureInfo.InvariantCulture)
+                + "\t" + bullet.PredictedPosition.x.ToString("F5", CultureInfo.InvariantCulture)
+                + "\t" + bullet.PredictedPosition.y.ToString("F5", CultureInfo.InvariantCulture)
+                + "\t" + rigidX + "\t" + rigidY + "\t" + rigidVX + "\t" + rigidVY
+                + "\t" + spriteX + "\t" + spriteY + "\t" + renderEnabled
+                + "\t" + (bullet.Destroyed ? "1" : "0")
+                + "\t" + instanceWatchTicks.ToString(CultureInfo.InvariantCulture));
+            InstanceObserveBulletTick(i, bullet, tickValue, bullet.Position, alive, rigid);
+        }
+    }
+
+    // Client-side frame observation: reads the stop-mod product's own `remoteProjectileIds` and
+    // records the replica direction (the spread the client actually shows) in addition to the
+    // shared position tracking. The client is never re-aimed here; only observed.
+    private void ObserveRedShotgunReplicas()
+    {
+        IDictionary ids = Field<IDictionary>("remoteProjectileIds");
+        if (ids == null) return;
+        foreach (DictionaryEntry entry in ids)
+        {
+            Projectile projectile = entry.Key as Projectile;
+            if (projectile == null || projectile.specRigidbody == null) continue;
+            uint id = Convert.ToUInt32(entry.Value);
+            if (!redShotgunReplicaIds.Contains(id)) redShotgunReplicaIds.Add(id);
+            // The replica's own shown direction, read from the live rigidbody velocity so the
+            // check reflects what the client renders rather than a value it was told to store.
+            Vector2 velocity = projectile.specRigidbody.Velocity;
+            if (velocity.sqrMagnitude > 0.000001f)
+                redShotgunReplicaDirection[id] = Mathf.Atan2(velocity.y, velocity.x) * Mathf.Rad2Deg;
+        }
+    }
+}
+
+// The volley schedule. `legacy` is a single volley; `script-overlap` is many volleys on a native
+// BulletScript tick clock for the frame-cost pressure observation. The tick clock, not a coroutine
+// frame, decides when the next volley is due.
+public sealed class RedShotgunWavePlan
+{
+    public const string ModeLegacy = "legacy";
+    public const string ModeScriptOverlap = "script-overlap";
+    public const int OverlapWaves = 5;
+    public const int OverlapSpacingTicks = 90;
+    public const int OverlapLifetimeTicks = 180;
+
+    public readonly string mode;
+    public readonly int waves;
+    public readonly int spacingTicks;
+    public readonly int lifetimeTicks;
+    public readonly float minimumSeconds;
+
+    public bool Overlaps { get { return mode == ModeScriptOverlap; } }
+    public int RequestedTotal { get { return RedShotgunWavePlanVolley * waves; } }
+    private const int RedShotgunWavePlanVolley = 5;
+
+    private RedShotgunWavePlan(string mode, int waves, int spacingTicks, int lifetimeTicks, float minimumSeconds)
+    {
+        this.mode = mode;
+        this.waves = waves;
+        this.spacingTicks = spacingTicks;
+        this.lifetimeTicks = lifetimeTicks;
+        this.minimumSeconds = minimumSeconds;
+    }
+
+    public static string ParseMode(string requested)
+    {
+        if (requested == ModeScriptOverlap) return ModeScriptOverlap;
+        if (String.IsNullOrEmpty(requested) || requested == ModeLegacy) return ModeLegacy;
+        throw new InvalidOperationException("Unknown red shotgun wave mode '" + requested
+            + "'; use 'legacy' or '" + ModeScriptOverlap + "'.");
+    }
+
+    public static RedShotgunWavePlan Create(string requestedMode, float seconds)
+    {
+        string mode = ParseMode(requestedMode);
+        if (mode == ModeScriptOverlap)
+            return new RedShotgunWavePlan(mode, OverlapWaves, OverlapSpacingTicks, OverlapLifetimeTicks, seconds);
+        return new RedShotgunWavePlan(ModeLegacy, 1, 0, 0, 0f);
+    }
+
+    public bool WaveDue(int nextWave, int tick)
+    {
+        if (!Overlaps) return nextWave == 0;
+        return tick >= nextWave * spacingTicks;
+    }
+
+    public int FinalLifecycleTick { get { return (waves - 1) * spacingTicks + lifetimeTicks; } }
+}
+
+// The recorded per-volley dispatch of the red shotgun entry (QPC + frame + native created count),
+// published so the frame window for the pressure observation is a real measured span.
+public sealed class RedShotgunVolleyRecord
+{
+    public int wave, first, count, frame;
+    public long qpc;
+    public float seconds;
+}

@@ -199,7 +199,17 @@ public sealed partial class RealPlayProbe
 
     private void PrepareProjectileCaseDiagnostics(int count, int seconds)
     {
-        caseIdentityCapacity = count * ((int)Math.Ceiling(seconds / 3.25) + 1) + 256;
+        // The identity capacity has to cover the load that really runs.  The legacy schedule
+        // fits count * (seconds/3.25 + 1) waves; the deterministic overlap schedule always
+        // dispatches its fixed wave count regardless of the wall-clock seconds, so deriving
+        // the capacity from seconds alone would under-size it and turn a real run's events
+        // into counted drops.  The plan is asked for its own total in both modes.
+        ProjectileCaseWavePlan plan = ProjectileCaseWavePlan.Create(waveMode, count, seconds);
+        long waves = plan.Overlaps ? plan.waves : (long)Math.Ceiling(seconds / 3.25) + 1;
+        long expected = (long)count * waves;
+        if (expected < 0 || expected > int.MaxValue - 256)
+            throw new InvalidOperationException("Projectile case identity capacity overflow.");
+        caseIdentityCapacity = (int)expected + 256;
         caseEventMask = new Dictionary<uint, int>(caseIdentityCapacity);
         caseEvents = new List<CaseEvent>(caseIdentityCapacity * CaseEventNames.Length);
         caseObjectIds = Field<IDictionary<Projectile, uint>>(role == "A" ? "hostProjectileIds" : "remoteProjectileIds");

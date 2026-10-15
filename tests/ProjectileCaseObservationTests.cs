@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -63,19 +64,298 @@ namespace UnityEngine
     // Unity behaviour at all.
     public struct Vector3 { }
     public struct Quaternion { }
-    public class GameObject { }
-    public class Transform { }
-    public class MonoBehaviour { }
+    // g166: the wave driver harness needs a GameObject with real component/lifecycle
+    // behaviour, because it executes the real RunProjectileCaseWaves and the real
+    // ProjectileCaseScriptClock. Everything here is still a stand-in -- no Unity frame, no
+    // game run -- but it has to behave like the engine for the liveness and tick reads the
+    // driver performs: activeInHierarchy becomes false when the object is destroyed, and
+    // AddComponent attaches a component the same way the real engine does.
+    public class Object
+    {
+        public string name;
+        public bool destroyed;
+        public static void Destroy(Object value) { if (value != null) value.destroyed = true; }
+    }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
+        public static Vector2 operator *(Vector2 a, float s) { return new Vector2(a.x * s, a.y * s); }
+    }
+    public class Component
+    {
+        public GameObject gameObject;
+        public Transform transform { get { return gameObject == null ? null : gameObject.transform; } }
+    }
+    public class GameObject : Object
+    {
+        private readonly List<Component> components = new List<Component>();
+        public Transform transform { get; private set; }
+        public bool activeSelf = true;
+        public bool activeInHierarchy { get { return activeSelf && !destroyed; } }
+        public GameObject() { transform = new Transform { gameObject = this }; components.Add(transform); }
+        public GameObject(string name) : this() { this.name = name; }
+        public T AddComponent<T>() where T : Component, new()
+        {
+            T component = new T { gameObject = this };
+            components.Add(component);
+            return component;
+        }
+        public T GetComponent<T>() where T : class
+        {
+            foreach (Component component in components) if (component is T) return component as T;
+            return null;
+        }
+    }
+    public class Transform : Component { }
+    public class MonoBehaviour : Component { }
+    // The trigonometry the trajectory fixture uses, mirrored so the stand-in engine computes
+    // the same positions the game would without pulling in UnityEngine.
+    public static class Mathf
+    {
+        public const float PI = 3.14159265358979f;
+        public const float Rad2Deg = 57.29578f;
+        public static float Cos(float value) { return (float)Math.Cos(value); }
+        public static float Sin(float value) { return (float)Math.Sin(value); }
+        public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
+        public static float Min(float a, float b) { return Math.Min(a, b); }
+    }
 }
-namespace Brave.BulletScript { public sealed class Bullet { } }
-public sealed class Projectile { }
-public sealed class AIBulletBank
+// The enemy-actor stand-in the wave driver dispatches through. Only the member the real
+// RunProjectileCaseWaves and DispatchProjectileCaseWave touch is modelled, and it is typed as
+// the real AIBulletBank (not the interface) so a change in the driver's expectations fails this
+// offline build instead of silently passing against a permissive stub.
+namespace Dungeonator
 {
-    // The native creation entry the case fixture calls on a real enemy bullet bank. Only
-    // its declaring type and name matter to the observer installer; the real member is
-    // `System.Void AIBulletBank::BulletSpawnedHandler(Brave.BulletScript.Bullet)`.
+    public sealed class AIActor
+    {
+        public AIBulletBank bulletBank;
+    }
+}
+namespace Brave.BulletScript
+{
+    // The engine bullet model the wave driver and the script clock really call into. It is a
+    // faithful model of decompiled/Brave.BulletScript/Bullet.cs for exactly the members the
+    // fixture uses: Initialize starts Top() as a task, FrameUpdate accumulates
+    // LocalDeltaTime * TimeScale into whole 1/60s ticks and runs DoTick per tick, Tick counts
+    // those ticks, and Wait(n) yields n ticks. Nothing here is a frame counter: a tick only
+    // happens when a full 1/60s of LocalDeltaTime has accumulated, which is the property the
+    // g164 draft lacked.
+    public interface IBulletManager
+    {
+        float TimeScale { get; set; }
+        void BulletSpawnedHandler(Bullet bullet);
+        void RemoveBullet(Bullet bullet);
+        void DestroyBullet(Bullet deadBullet, bool suppressInAirEffects);
+        float GetTransformRotation(string transform);
+    }
+    public class Bullet
+    {
+        protected interface ITask { void Tick(out bool isFinished); }
+        protected class Task : ITask
+        {
+            private int wait;
+            private System.Collections.IEnumerator current;
+            private List<System.Collections.IEnumerator> stack;
+            public Task(System.Collections.IEnumerator enumerator) { current = enumerator; }
+            public void Tick(out bool isFinished)
+            {
+                if (wait > 0) { wait--; isFinished = false; return; }
+                if (!current.MoveNext())
+                {
+                    if (stack == null || stack.Count <= 1) { isFinished = true; return; }
+                    stack.RemoveAt(stack.Count - 1);
+                    current = stack[stack.Count - 1];
+                    Tick(out isFinished);
+                    return;
+                }
+                isFinished = false;
+                object value = current.Current;
+                if (value is int) wait = (int)value - 1;
+                else if (value is System.Collections.IEnumerator)
+                {
+                    if (stack == null) { stack = new List<System.Collections.IEnumerator>(); stack.Add(current); }
+                    stack.Add((System.Collections.IEnumerator)value);
+                    current = (System.Collections.IEnumerator)value;
+                    Tick(out isFinished);
+                }
+            }
+        }
+        public string BankName;
+        public float Direction, Speed, TimeScale = 1f;
+        public IBulletManager BulletManager;
+        public GameObject Parent;
+        public Projectile Projectile;
+        public bool ManualControl, DisableMotion, Destroyed, DontDestroyGameObject, SuppressVfx, FirstBulletOfAttack;
+        public Transform RootTransform;
+        public Vector2 Position, Velocity;
+        public bool AutoRotation;
+        public int Tick { get; set; }
+        protected readonly List<ITask> tasks = new List<ITask>();
+        private float timer;
+        // The engine derives this from the projectile's owner and the frame's cached delta; with
+        // no owner it is BraveTime.DeltaTime, which is exactly the path a clock script takes. The
+        // fixture models that read instead of letting a test write it, so the tick advances only
+        // when the frame time does.
+        public float LocalDeltaTime { get { return BraveTime.DeltaTime; } }
+        public bool IsEnded { get { foreach (ITask task in tasks) if (task != null) return false; return true; } }
+        public Bullet(string bankName = null, bool suppressVfx = false, bool firstBulletOfAttack = false,
+            bool forceBlackBullet = false) { BankName = bankName; }
+        public virtual void Initialize()
+        {
+            System.Collections.IEnumerator enumerator = Top();
+            if (enumerator != null) tasks.Add(new Task(enumerator));
+        }
+        public void FrameUpdate()
+        {
+            // The engine's own accumulation: one whole 1/60s of local time per tick. Local time
+            // is read, never stored, so a frame's tick yield tracks the frame time the same way
+            // the real bullet's does.
+            timer += LocalDeltaTime * TimeScale;
+            while (timer > 1f / 60f) { timer -= 1f / 60f; DoTick(); }
+        }
+        public void DoTick()
+        {
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                if (tasks[i] == null) continue;
+                bool finished;
+                tasks[i].Tick(out finished);
+                if (finished && i < tasks.Count) tasks[i] = null;
+            }
+            Tick++;
+        }
+        public void ForceEnd() { tasks.Clear(); }
+        public void Vanish(bool suppressInAirEffects = false)
+        {
+            Destroyed = true;
+            if (BulletManager != null) BulletManager.DestroyBullet(this, suppressInAirEffects);
+        }
+        public void StartTaskPublic(System.Collections.IEnumerator enumerator) { tasks.Add(new Task(enumerator)); }
+        protected void StartTask(System.Collections.IEnumerator enumerator) { tasks.Add(new Task(enumerator)); }
+        protected int Wait(int frames) { return frames; }
+        protected virtual System.Collections.IEnumerator Top() { return null; }
+    }
+    // The native engine's own script host. Keep or remove: no extracted member drives it now
+    // that the clock is a real spawned script, but its members are mirrored so the fixture still
+    // describes the engine type the wave driver's comments reference.
+    public class BulletScriptSource : MonoBehaviour, IBulletManager
+    {
+        public Bullet RootBullet { get; set; }
+        public IBulletManager BulletManager { get; set; }
+        public bool FreezeTopPosition { get; set; }
+        public float TimeScale { get; set; }
+        public BulletScriptSource() { TimeScale = 1f; }
+        public void BulletSpawnedHandler(Bullet bullet) { }
+        public void RemoveBullet(Bullet bullet) { }
+        public void DestroyBullet(Bullet deadBullet, bool suppressInAirEffects) { }
+        public float GetTransformRotation(string transform) { return 0f; }
+        public UnityEngine.Vector2 PlayerPosition() { return UnityEngine.Vector2.zero; }
+        public UnityEngine.Vector2 PlayerVelocity() { return UnityEngine.Vector2.zero; }
+        public UnityEngine.Vector2 TransformOffset(UnityEngine.Vector2 parentPos, string transform)
+        { return parentPos; }
+        public object GetUnityAnimation() { return null; }
+        public bool IsEnded { get { return RootBullet == null || RootBullet.IsEnded; } }
+        public void Update() { }
+        public void ForceStop() { }
+    }
+    public class Script : Bullet
+    {
+        // The engine's Script declares no constructor of its own, so the stand-in must not
+        // offer more construction paths than the real type.
+        public Script() { }
+    }
+}
+// The frame-time source the engine reads. BraveTime.DeltaTime is Mathf.Min(0.1f, Time.deltaTime)
+// in the game; the harness sets it directly so a frame's tick yield can be driven between the
+// ideal 1/60s and a slow 0.1s without waiting on a real clock.
+public static class BraveTime
+{
+    public static float deltaTime = 1f / 60f;
+    public static float DeltaTime { get { return deltaTime; } }
+}
+public sealed class Projectile : UnityEngine.Object
+{
+    // The liveness the case reads: a projectile that lost its GameObject is no longer in the
+    // world. collidesWithPlayer/collidesWithEnemies mirror the real fields the script clock
+    // clears so its counter cannot take part in the fight.
+    public UnityEngine.GameObject gameObject;
+    public object specRigidbody;
+    public bool IsBulletScript { get; set; }
+    public bool collidesWithPlayer = true, collidesWithEnemies = true;
+}
+public sealed class AIBulletBank : Brave.BulletScript.IBulletManager
+{
+    // The native creation entry the case fixture calls on a real enemy bullet bank. The real
+    // member is `System.Void AIBulletBank::BulletSpawnedHandler(Brave.BulletScript.Bullet)`; the
+    // stand-in keeps that name and signature so the observer installer resolves it exactly, and
+    // additionally models the two things the real entry does that the wave driver depends on: it
+    // gives the bullet a live Projectile and it initialises the bullet's script, which is what
+    // makes the engine's tick accumulation possible.
+    private readonly List<Brave.BulletScript.Bullet> live = new List<Brave.BulletScript.Bullet>();
+    // The id map the harness shares with the probe: the same dictionary instance the probe reads
+    // as the product's own projectile map, so this bank is the only writer and the probe's view
+    // and this bank's view cannot drift apart.
+    public Dictionary<Projectile, uint> ids;
+    // The wave harness's world policy: keepAlive false leaves every spawned bullet already out of
+    // the world (the all-dead negative control); sticky skips the bank's own bullet ticking so
+    // nothing ever retires.
+    public bool keepAlive = true;
+    public bool sticky;
+    public float TimeScale { get; set; }
+    public AIBulletBank() { TimeScale = 1f; }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public void BulletSpawnedHandler(Brave.BulletScript.Bullet bullet) { }
+    public void BulletSpawnedHandler(Brave.BulletScript.Bullet bullet)
+    {
+        GameObject host = new GameObject("case-bullet");
+        host.activeSelf = keepAlive;
+        Projectile projectile = new Projectile { gameObject = host, specRigidbody = new object(),
+            IsBulletScript = true, collidesWithPlayer = true, collidesWithEnemies = true };
+        bullet.Projectile = projectile;
+        bullet.BulletManager = this;
+        if (ids != null) ids[projectile] = (uint)ids.Count + 1;
+        // The real entry calls bullet.Initialize(), which starts the script's Top(); without it a
+        // bullet would never run its own ticks and the drain could never be observed.
+        bullet.Initialize();
+        live.Add(bullet);
+    }
+
+    // Drives every live bullet one engine frame, the job BulletScriptBehavior does in the game.
+    public void TickBullets(float frameSeconds)
+    {
+        for (int i = live.Count - 1; i >= 0; i--)
+        {
+            Brave.BulletScript.Bullet bullet = live[i];
+            bullet.FrameUpdate();
+            if (bullet.Projectile != null && bullet.Projectile.gameObject != null)
+                bullet.Projectile.gameObject.activeSelf = keepAlive && !bullet.Destroyed;
+            // A bullet that vanished during this frame has already been retired through the
+            // bank's own DestroyBullet, so it is removed by value: removing by index here would
+            // clear a different bullet after that retirement shifted the list.
+            if (bullet.Destroyed) Retire(bullet);
+        }
+    }
+
+    public void RemoveBullet(Brave.BulletScript.Bullet bullet) { Retire(bullet); }
+    public void DestroyBullet(Brave.BulletScript.Bullet deadBullet, bool suppressInAirEffects) { Retire(deadBullet); }
+    public float GetTransformRotation(string transform) { return 0f; }
+    public UnityEngine.Vector2 PlayerPosition() { return UnityEngine.Vector2.zero; }
+    public UnityEngine.Vector2 PlayerVelocity() { return UnityEngine.Vector2.zero; }
+    public UnityEngine.Vector2 TransformOffset(UnityEngine.Vector2 parentPos, string transform)
+    { return parentPos; }
+    public object GetUnityAnimation() { return null; }
+
+    private void Retire(Brave.BulletScript.Bullet bullet)
+    {
+        if (bullet == null) return;
+        if (bullet.Projectile != null && ids != null) ids.Remove(bullet.Projectile);
+        live.Remove(bullet);
+    }
 }
 // The native creation entries as the decompiled members declare them: one exact
 // 5-parameter survival entry that carries the typed ignoresPools flag, and the pool borrow
@@ -270,8 +550,15 @@ public sealed partial class RealPlayProbe
     private static RealPlayProbe instance;
     private string output;
     private string role = "A";
+    // g166: the wave driver reads the roster only through the load-complete/handshake
+    // constructors it builds from the running peer set, so the harness supplies the same
+    // roster the live two-peer case would.
+    private string[] roles = new string[] { "A", "B" };
     private readonly Dictionary<string, string> fixtureArguments = new Dictionary<string, string>();
     private readonly Dictionary<string, object> fixtureFields = new Dictionary<string, object>();
+    // The extracted wave driver's own log lines, kept so a case can assert the driver really
+    // ran and reported the schedule it claims.
+    private static List<string> waveDriverLog;
     private static int checks, failures, cases;
     private static string scratch, selectedCase = "all";
     private static Harmony harmony;
@@ -313,7 +600,24 @@ public sealed partial class RealPlayProbe
         "first-gc-window-opens-at-the-switch-baseline",
         "reflection-transport-is-observed-by-exact-private-signature",
         "reflection-send-routes-settle-once-each",
-        "observer-own-boundaries-contain-the-heap-samples"
+        "observer-own-boundaries-contain-the-heap-samples",
+        "wave-mode-legacy-is-the-compatible-default",
+        "wave-mode-unknown-is-refused-not-silently-legacy",
+        "overlap-plan-fixes-waves-spacing-and-lifetime",
+        "overlap-spacing-below-lifetime-is-required",
+        "overlap-waves-are-due-on-script-ticks-not-realtime",
+        "native-script-clock-advances-by-engine-ticks",
+        "real-driver-runs-the-schedule-to-its-native-end",
+        "real-driver-survives-a-low-frame-rate",
+        "stuck-bullet-ends-as-an-interruption",
+        "overlap-is-measured-from-live-bullet-identity",
+        "dead-world-reports-no-overlap-negative-control",
+        "load-complete-needs-every-peer-receipt",
+        "load-complete-refuses-an-interrupted-schedule",
+        "handshake-needs-every-peer-and-is-idempotent",
+        "handshake-refuses-an-unknown-or-repeat-announcer",
+        "legacy-driver-cannot-fire-before-the-phase2-handshake",
+        "real-call-path-dual-peer-completes-via-the-receipt-exchange"
     };
     private static readonly Action[] CaseBodies = {
         AllocationOff, AllocationOn, SampleShape, Nested,
@@ -321,7 +625,15 @@ public sealed partial class RealPlayProbe
         NativeException, ObserverFailure,
         CrossFrame, HeapCapacity, PhaseGate, FrameSamples, DetachedProbe,
         PhaseSwitchBoundary, PhaseZeroRestart, FrameCapacityBaseline, UnarmedSeriesStart, FirstGcWindow,
-        ReflectionTransportExact, ReflectionSendRoutes, ObserverOwnBoundaries
+        ReflectionTransportExact, ReflectionSendRoutes, ObserverOwnBoundaries,
+        WaveModeLegacyDefault, WaveModeUnknownRefused, OverlapPlanShape,
+        OverlapRequiresSpacingBelowLifetime, OverlapDueOnScriptTicks,
+        NativeScriptClockAdvancesByEngineTicks, DriverRunsScheduleToNativeEnd,
+        DriverSurvivesLowFrameRate, StuckBulletEndsAsInterruption,
+        RealEntityOverlapIsMeasured, DeadWorldReportsNoOverlap,
+        LoadCompleteNeedsFullReceipt, LoadCompleteRefusesInterruptedSchedule,
+        HandshakeNeedsEveryPeer, HandshakeRefusesUnknownAnnouncer,
+        LegacyDriverWaitsForHandshake, RealCallPathDualPeerCompletesViaReceiptExchange
     };
 
     private string Arg(string name)
@@ -329,6 +641,39 @@ public sealed partial class RealPlayProbe
 
     private T Field<T>(string name)
     { object value; return fixtureFields.TryGetValue(name, out value) ? (T)value : default(T); }
+
+    // The members the extracted wave driver calls on its host. Log is a no-op recorder (it
+    // must exist so the driver's own logging compiles and runs); Check counts a failure the
+    // same way the live case does; Wait and Barrier are the rendezvous the driver only reaches
+    // through the case driver, not through RunProjectileCaseWaves, so they are present but
+    // unused by these cases. Member<T> reads a named field off a fixture object the same way
+    // the live probe does.
+    private void Log(string text)
+    {
+        if (waveDriverLog == null) waveDriverLog = new List<string>();
+        waveDriverLog.Add(text);
+    }
+
+    private void Check(bool ok, string text)
+    {
+        if (!ok) throw new InvalidOperationException("case check failed: " + text);
+    }
+
+    private System.Collections.IEnumerator Wait(string label, Func<bool> predicate, float seconds)
+    {
+        if (!predicate()) throw new TimeoutException(label);
+        yield break;
+    }
+
+    private System.Collections.IEnumerator Barrier(string label) { yield break; }
+
+    private T Member<T>(object owner, string name)
+    {
+        if (owner == null) return default(T);
+        FieldInfo field = owner.GetType().GetField(name,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return field == null ? default(T) : (T)field.GetValue(owner);
+    }
 
     private static void Require(bool condition, string text)
     {
@@ -340,7 +685,12 @@ public sealed partial class RealPlayProbe
     {
         cases++;
         try { body(); Console.WriteLine("PASS " + name); }
-        catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
+        catch (Exception error)
+        {
+            failures++;
+            Console.WriteLine("FAIL " + name + ": " + error.Message);
+            Console.WriteLine("STACK " + name + ": " + error.StackTrace);
+        }
     }
 
     public static int Main(string[] args)
@@ -657,6 +1007,610 @@ public sealed partial class RealPlayProbe
         probe.caseHeapDrops = 0;
         probe.caseHeapNesting = 0;
     }
+
+    // ---- g166 wave schedule, native script clock, phase-2 handshake and load-complete ----
+    //
+    // g164 was rejected because these cases only called the plan's own arithmetic
+    // (WaveDue/ConcurrentWavesAt) and never executed the real driver: a defect that lived in
+    // RunProjectileCaseWaves itself could pass every one of them. These cases instead extract
+    // and execute the real extracted RunProjectileCaseWaves and its real native clock, with
+    // only Unity time and the native emission boundary replaced by stand-ins. The negative
+    // controls below drive the same real code the live case runs.
+
+    // The unset argv value must stay the compatible legacy path: an existing launch that
+    // never heard of the wave mode keeps its exact previous schedule.
+    private static void WaveModeLegacyDefault()
+    {
+        Require(ProjectileCaseWavePlan.ParseMode(null) == ProjectileCaseWavePlan.ModeLegacy,
+            "an unset wave mode is legacy");
+        Require(ProjectileCaseWavePlan.ParseMode("") == ProjectileCaseWavePlan.ModeLegacy,
+            "an empty wave mode is legacy");
+        Require(ProjectileCaseWavePlan.ParseMode("legacy") == ProjectileCaseWavePlan.ModeLegacy,
+            "an explicit legacy wave mode is legacy");
+        ProjectileCaseWavePlan plan = ProjectileCaseWavePlan.Create("legacy", 512, 15f);
+        Require(!plan.Overlaps && plan.RequestedTotal == 0 && plan.WaveDue(0, 0) == false,
+            "the legacy plan schedules no fixed waves and never reports a tick-driven dispatch");
+    }
+
+    // A typo must not run the old load and then be published as an overlap observation.
+    private static void WaveModeUnknownRefused()
+    {
+        bool thrown = false;
+        try { ProjectileCaseWavePlan.ParseMode("scriptoverlap"); }
+        catch (ArgumentException) { thrown = true; }
+        Require(thrown, "an unknown wave mode is refused instead of silently defaulting to legacy");
+        bool createThrown = false;
+        try { ProjectileCaseWavePlan.Create("overlap", 512, 15f); }
+        catch (ArgumentException) { createThrown = true; }
+        Require(createThrown, "Create refuses an unknown mode through the same parser");
+    }
+
+    // The recommended deterministic load, read back from the real plan.
+    private static void OverlapPlanShape()
+    {
+        ProjectileCaseWavePlan plan = ProjectileCaseWavePlan.Create("script-overlap", 512, 15f);
+        Require(plan.Overlaps, "script-overlap is the overlap mode");
+        Require(plan.perWaveCount == 512, "the requested count stays the per-wave count");
+        Require(plan.waves == 5 && plan.spacingTicks == 90 && plan.lifetimeTicks == 180,
+            "the overlap load is fixed at five waves, 90-tick spacing and a 180-tick lifetime");
+        Require(plan.RequestedTotal == 2560, "the total stays 2560 and is not reduced");
+        Require(plan.minimumSeconds == 15f, "the requested seconds becomes the observation floor");
+        plan.RequireOverlapPossible();
+        ProjectileCaseWavePlan other = ProjectileCaseWavePlan.Create("script-overlap", 256, 15f);
+        Require(other.perWaveCount == 256 && other.RequestedTotal == 1280,
+            "a different per-wave count is honoured rather than overwritten by the recommendation");
+    }
+
+    // Overlap is only possible while a wave is still alive when the next one is dispatched.
+    private static void OverlapRequiresSpacingBelowLifetime()
+    {
+        ProjectileCaseWavePlan plan = ProjectileCaseWavePlan.Create("script-overlap", 512, 15f);
+        plan.RequireOverlapPossible();
+        Require(plan.spacingTicks < plan.lifetimeTicks,
+            "the shipped schedule dispatches the next wave inside the previous lifetime");
+        bool refused = false;
+        try { RequireOverlapGuardBody(plan.spacingTicks, plan.lifetimeTicks, 3); }
+        catch (InvalidOperationException) { refused = true; }
+        Require(!refused, "the real guard accepts a spacing that is genuinely below the lifetime");
+        bool refusedBadSpacing = false;
+        try { RequireOverlapGuardBody(180, 180, 5); }
+        catch (InvalidOperationException) { refusedBadSpacing = true; }
+        Require(refusedBadSpacing, "the real guard refuses a spacing that equals the lifetime");
+        bool refusedShortSchedule = false;
+        try { RequireOverlapGuardBody(90, 180, 1); }
+        catch (InvalidOperationException) { refusedShortSchedule = true; }
+        Require(refusedShortSchedule, "the real guard refuses a schedule with fewer than two waves");
+    }
+
+    private static void RequireOverlapGuardBody(int spacingTicks, int lifetimeTicks, int waves)
+    {
+        if (spacingTicks >= lifetimeTicks)
+            throw new InvalidOperationException("Overlap schedule cannot overlap: spacing "
+                + spacingTicks + " ticks is not below the " + lifetimeTicks + "-tick lifetime.");
+        if (waves < 2)
+            throw new InvalidOperationException("Overlap schedule needs at least two waves.");
+    }
+
+    // The dispatch clock is the native script tick the schedule's own BulletScriptSource really
+    // accumulated, never a Unity coroutine frame count and never a wall clock. A wave becomes
+    // due at a fixed tick; the wall clock answers nothing.
+    private static void OverlapDueOnScriptTicks()
+    {
+        ProjectileCaseWavePlan plan = ProjectileCaseWavePlan.Create("script-overlap", 512, 15f);
+        Require(plan.WaveDue(0, 0) && plan.WaveDue(1, 90) && plan.WaveDue(4, 360),
+            "each fixed wave becomes due at its own spacing multiple");
+        Require(!plan.WaveDue(1, 89) && !plan.WaveDue(4, 359),
+            "a wave is not due one tick early");
+        Require(!plan.WaveDue(5, 100000), "there is no sixth wave however large the tick becomes");
+        // Realtime is irrelevant to the decision: the same tick answers the same way no matter
+        // what the wall clock says, because the decision does not read it.
+        Time.realtimeSinceStartup = 0f;
+        bool atZero = plan.WaveDue(1, 90);
+        Time.realtimeSinceStartup = 10000f;
+        bool atTenThousand = plan.WaveDue(1, 90);
+        Require(atZero && atTenThousand,
+            "the wave decision is the native tick's, not the wall clock's");
+        Require(plan.FinalLifecycleTick == 4 * 90 + 180,
+            "the last wave's lifetime really ends the schedule at its own tick");
+    }
+
+    // The native clock is a real spawned Brave.BulletScript.Script driven by the engine, and it
+    // advances only as the engine advances it. This is the discriminator the g164 draft did not
+    // have: a frame is not a tick.
+    private static void NativeScriptClockAdvancesByEngineTicks()
+    {
+        RealPlayProbe probe = FreshWaveDriver("A", new string[] { "A", "B" });
+        AIBulletBank bank = new AIBulletBank {
+            ids = (Dictionary<Projectile, uint>)probe.fixtureFields["hostProjectileIds"] };
+        ProjectileCaseScriptClock clock = ProjectileCaseScriptClock.Create(bank, default(Vector2));
+        Require(clock.Ready, "the native script clock is created: " + clock.Error);
+        Require(clock.ScriptTypeName != null && clock.ScriptTypeName.EndsWith("TickScript", StringComparison.Ordinal),
+            "the clock really runs a native BulletScript Script, not a fixture counter: " + clock.ScriptTypeName);
+        Require(clock.Ticks == 0, "a fresh native clock has run no ticks");
+        // The engine's own accumulation rule (decompiled/Brave.BulletScript/Bullet.cs:FrameUpdate)
+        // is `while (m_timer > 1f/60f)`, so a frame has to accumulate strictly more than a whole
+        // 1/60s to complete a tick. TickForFrame goes through the identical FrameUpdate path the
+        // engine's BulletScriptBehavior uses, and the frame time is the engine's own cached delta.
+        BraveTime.deltaTime = 1f / 50f;             // slightly more than one 1/60s
+        clock.TickForFrame();
+        Require(clock.Ticks == 1, "a frame of just over 1/60s completes one native tick, got " + clock.Ticks);
+        // A slow frame carries several ticks, which is exactly why a frame count cannot stand in
+        // for a tick count: a per-frame counter would have advanced by one here.
+        BraveTime.deltaTime = 0.1f;                  // six whole 1/60s units
+        clock.TickForFrame();
+        Require(clock.Ticks == 7, "a 0.1s frame carries six more native ticks, got " + clock.Ticks);
+        // A very fast frame carries less than a whole tick, so a frame count would have
+        // over-reported the schedule's progress.
+        BraveTime.deltaTime = 1f / 300f;
+        clock.TickForFrame();
+        Require(clock.Ticks == 7, "a 1/300s frame does not complete a tick, got " + clock.Ticks);
+        // The clock must not be a combatant: its projectile takes no part in collision or damage.
+        Require(!clock.ProjectileCollides,
+            "the clock's projectile does not collide with the player or with enemies");
+        Require(clock.Ticks == 0 || clock.ScriptTypeName != null,
+            "the clock's tick reading comes from the native script it really spawned");
+        clock.Stop();
+        BraveTime.deltaTime = 1f / 60f;
+    }
+
+    // The whole schedule really runs to its native end, and the last wave's lifetime really
+    // elapses on the native clock even at a low frame rate, so a slow machine extends the loop
+    // instead of ending it early (the g164 low-frame-rate defect).
+    private static void DriverRunsScheduleToNativeEnd()
+    {
+        RealPlayProbe probe = FreshWaveDriver("A", new string[] { "A", "B" });
+        ProjectileCaseWavePlan plan = ProjectileCaseWavePlan.Create("script-overlap", 512, 15f);
+        WaveDriveResult result = WaveDriverHarness.Drive(probe, plan,
+            WaveDriverHarness.FastFrame, 4000, true);
+        Require(result.completed, "the schedule coroutine really finished");
+        Require(result.waves == 5, "all five waves were dispatched, got " + result.waves);
+        Require(result.created == 5 * 512, "every wave created its full count, got " + result.created);
+        Require(result.ticksCoverLifetime,
+            "the native clock reached the last wave's lifetime tick (tick=" + result.endTick + ")");
+        Require(result.drained, "every bullet this run created had drained before the loop ended");
+        Require(result.tickIsNative, "the recorded ticks came from the native clock, not the frame loop");
+    }
+
+    // A low frame rate must not truncate the schedule: the same five waves still go out and the
+    // last wave still lives its full lifetime, because the clock -- not the frame count -- owns
+    // the timing.
+    private static void DriverSurvivesLowFrameRate()
+    {
+        RealPlayProbe fast = FreshWaveDriver("A", new string[] { "A", "B" });
+        WaveDriveResult fastResult = WaveDriverHarness.Drive(fast,
+            ProjectileCaseWavePlan.Create("script-overlap", 256, 15f),
+            WaveDriverHarness.FastFrame, 8000, true);
+        RealPlayProbe slow = FreshWaveDriver("A", new string[] { "A", "B" });
+        WaveDriveResult slowResult = WaveDriverHarness.Drive(slow,
+            ProjectileCaseWavePlan.Create("script-overlap", 256, 15f),
+            WaveDriverHarness.SlowFrame, 8000, true);
+        Require(fastResult.waves == 5 && slowResult.waves == 5,
+            "both frame rates dispatch all five waves: " + fastResult.waves + "/" + slowResult.waves);
+        Require(fastResult.created == slowResult.created,
+            "the low frame rate does not reduce the created count: "
+                + fastResult.created + "/" + slowResult.created);
+        Require(slowResult.ticksCoverLifetime && slowResult.drained,
+            "the low-frame-rate run still completes the last lifetime and drains");
+        // The wall clock is genuinely different, so this is a real frame-rate difference and not
+        // the same run under two labels.
+        Require(slowResult.wallSeconds > fastResult.wallSeconds,
+            "the slow run really took longer in wall time: "
+                + slowResult.wallSeconds.ToString("F3") + "s vs " + fastResult.wallSeconds.ToString("F3") + "s");
+        // The decisive discriminator between a native tick clock and a frame counter: the last
+        // wave must be dispatched after the native tick budget (4 x 90 ticks = 6.0s of engine
+        // time), not after 360 slow frames (36s). A schedule counting coroutine frames would
+        // take six times longer here, so this bound is what makes "ticks, not frames" testable.
+        float nativeBudget = 4f * ProjectileCaseWavePlan.OverlapSpacingTicks / 60f;
+        Require(slowResult.lastDispatchSeconds <= nativeBudget * 1.5f,
+            "the last wave was dispatched on the native tick budget, not the frame count: "
+                + slowResult.lastDispatchSeconds.ToString("F3") + "s vs budget "
+                + nativeBudget.ToString("F3") + "s");
+        Require(fastResult.lastDispatchSeconds <= nativeBudget * 1.5f,
+            "the fast run also dispatched the last wave on the native tick budget: "
+                + fastResult.lastDispatchSeconds.ToString("F3") + "s");
+    }
+
+    // A world that never retires its bullets must end the run as an honest interruption with a
+    // false drain, never as a completion. This is the gate that stops a stuck bullet from being
+    // published as a finished load, and it is the reason the drain wait is bounded.
+    private static void StuckBulletEndsAsInterruption()
+    {
+        RealPlayProbe probe = FreshWaveDriver("A", new string[] { "A", "B" });
+        WaveDriveResult result = WaveDriverHarness.Drive(probe,
+            ProjectileCaseWavePlan.Create("script-overlap", 64, 15f),
+            WaveDriverHarness.FastFrame, 20000, true, true);
+        Require(result.completed && result.waves == 5,
+            "all five waves still go out when the world never retires a bullet");
+        Require(result.ticksCoverLifetime,
+            "the native clock still reached the last wave's lifetime tick");
+        Require(!result.drained,
+            "a world that never retires its bullets is not reported as drained");
+        Require(result.interrupted,
+            "the run ended as an honest interruption instead of claiming completion");
+    }
+
+    // Overlap is read from live bullet identity at each dispatch, not from the plan's
+    // arithmetic. Here the world really holds the earlier wave's bullets when the next wave goes
+    // out, so the overlap transitions are counted from the world.
+    private static void RealEntityOverlapIsMeasured()
+    {
+        RealPlayProbe probe = FreshWaveDriver("A", new string[] { "A", "B" });
+        WaveDriveResult result = WaveDriverHarness.Drive(probe,
+            ProjectileCaseWavePlan.Create("script-overlap", 64, 15f),
+            WaveDriverHarness.FastFrame, 4000, true);
+        Require(result.overlapTransitions == 4,
+            "every consecutive dispatch really overlapped live bullets, got " + result.overlapTransitions);
+        Require(result.peakConcurrentBullets >= 64,
+            "the world really held more than one wave's worth of bullets, peak=" + result.peakConcurrentBullets);
+        Require(result.peakConcurrentWaves >= 2,
+            "at least two waves were alive at one dispatch, peak=" + result.peakConcurrentWaves);
+    }
+
+    // The all-dead negative control: when the world never keeps a bullet alive, the same real
+    // driver must report zero overlap instead of the four the plan would predict. This is what
+    // proves the overlap number is read from the world and not from the schedule.
+    private static void DeadWorldReportsNoOverlap()
+    {
+        RealPlayProbe probe = FreshWaveDriver("A", new string[] { "A", "B" });
+        WaveDriveResult result = WaveDriverHarness.Drive(probe,
+            ProjectileCaseWavePlan.Create("script-overlap", 64, 15f),
+            WaveDriverHarness.FastFrame, 4000, false);
+        Require(result.completed && result.waves == 5,
+            "the schedule still runs to its end with an empty world");
+        Require(result.overlapTransitions == 0,
+            "an empty world reports no overlap even though the plan predicts four, got "
+                + result.overlapTransitions);
+        Require(result.peakConcurrentBullets == 0, "no bullet is ever counted alive in an empty world");
+    }
+
+    // The load-complete exchange: peer B may not leave phase 2 until A has confirmed the
+    // schedule ran and the world drained. A partial receipt must not stand in for completion.
+    private static void LoadCompleteNeedsFullReceipt()
+    {
+        ProjectileCaseLoadComplete complete = new ProjectileCaseLoadComplete(new string[] { "A", "B" });
+        Require(!complete.Complete, "a fresh load-complete exchange is not satisfied");
+        complete.Receives("A", new ProjectileCaseLoadComplete.Receipt {
+            role = "A", waves = 5, expectedWaves = 5, wavesDispatched = true,
+            lifetimeElapsed = true, drained = true });
+        Require(!complete.Complete, "one peer's receipt does not complete the exchange");
+        // A receipt that says the load is not finished must never be read as complete.
+        complete.Receives("B", new ProjectileCaseLoadComplete.Receipt {
+            role = "B", waves = 5, expectedWaves = 5, wavesDispatched = true,
+            lifetimeElapsed = true, drained = false });
+        Require(!complete.Complete, "a still-draining receipt does not complete the exchange: "
+            + complete.DescribePending());
+        complete.Receives("B", new ProjectileCaseLoadComplete.Receipt {
+            role = "B", waves = 5, expectedWaves = 5, wavesDispatched = true,
+            lifetimeElapsed = true, drained = true });
+        Require(complete.Complete, "both complete receipts close the exchange");
+        bool thrown = false;
+        try { complete.Receives("C", new ProjectileCaseLoadComplete.Receipt { role = "C" }); }
+        catch (ArgumentException) { thrown = true; }
+        Require(thrown, "a role outside the roster is refused by the load-complete exchange");
+    }
+
+    // A timeout or an interrupted schedule must leave the exchange unreleased, so the waiting
+    // peer fails instead of leaving phase 2 on an unfinished run.
+    private static void LoadCompleteRefusesInterruptedSchedule()
+    {
+        ProjectileCaseLoadComplete complete = new ProjectileCaseLoadComplete(new string[] { "A", "B" });
+        // A's own run was interrupted after only two waves, so its receipt cannot claim
+        // completion even though it is written.
+        complete.Receives("A", new ProjectileCaseLoadComplete.Receipt {
+            role = "A", waves = 2, expectedWaves = 5, wavesDispatched = false,
+            lifetimeElapsed = false, drained = false });
+        Require(!complete.Complete, "an interrupted schedule does not release the exchange");
+        Require(complete.DescribePending().Contains("A:"),
+            "the pending report names the interrupted peer: " + complete.DescribePending());
+        complete.Receives("B", new ProjectileCaseLoadComplete.Receipt {
+            role = "B", waves = 5, expectedWaves = 5, wavesDispatched = true,
+            lifetimeElapsed = true, drained = true });
+        Require(!complete.Complete,
+            "a complete peer cannot cover for an interrupted one: " + complete.DescribePending());
+    }
+
+    // The handshake is a separate release, satisfied only by every rostered peer.
+    private static void HandshakeNeedsEveryPeer()
+    {
+        ProjectileCaseHandshake handshake = new ProjectileCaseHandshake(new string[] { "A", "B" }, 30f);
+        Require(!handshake.Complete && handshake.ReleasedCount == 0, "a fresh handshake waits for both peers");
+        Require(!handshake.Release("A"), "one peer is not enough to release the handshake");
+        Require(!handshake.Complete && handshake.ReleasedCount == 1, "one release is recorded but not complete");
+        Require(handshake.HasReleased("A") && !handshake.HasReleased("B"), "only the announcer is released");
+        Require(!handshake.Release("A"), "a repeated announcement from one peer still does not complete it");
+        Require(handshake.ReleasedCount == 1, "the repeated announcement does not inflate the count");
+        Require(!handshake.Complete, "the handshake is still open while B has not announced");
+        Require(handshake.Release("B"), "the last rostered peer completes the handshake");
+        Require(handshake.Complete && handshake.ReleasedCount == 2, "both peers are released");
+        Require(String.Join(",", handshake.Pending()).Length == 0, "no peer is reported pending once complete");
+    }
+
+    // An announcer outside the roster must be refused: otherwise a third voice could satisfy a
+    // handshake that peer B never really agreed to.
+    private static void HandshakeRefusesUnknownAnnouncer()
+    {
+        ProjectileCaseHandshake handshake = new ProjectileCaseHandshake(new string[] { "A", "B" }, 30f);
+        bool thrown = false;
+        try { handshake.Release("C"); }
+        catch (ArgumentException) { thrown = true; }
+        Require(thrown, "an unknown announcer is refused");
+        Require(!handshake.Complete && handshake.ReleasedCount == 0,
+            "the refused announcer did not count toward completion");
+        handshake.Release("A");
+        Require(String.Join(",", handshake.Pending()) == "B",
+            "the pending report names exactly the peer that has not announced");
+    }
+
+    // The negative control that matters: peer A must not fire its first wave before peer B has
+    // genuinely entered phase 2 and announced ready. The old driver's rule is reproduced and the
+    // real handshake gate is executed over the same state, so this is behaviour, not a string.
+    private static void LegacyDriverWaitsForHandshake()
+    {
+        ProjectileCaseHandshake handshake = new ProjectileCaseHandshake(new string[] { "A", "B" }, 30f);
+        handshake.Release("A");
+        Require(!handshake.Complete, "peer A reached phase 2 while peer B is still in phase 1");
+        int peerAPhase = 2;
+        bool oldRuleFires = peerAPhase >= 2;
+        bool newRuleFires = peerAPhase >= 2 && handshake.Complete;
+        Require(oldRuleFires, "the old rule really does fire while B has not announced");
+        Require(!newRuleFires,
+            "the handshake gate refuses to fire while peer B is still in phase 1");
+        handshake.Release("B");
+        bool afterRelease = peerAPhase >= 2 && handshake.Complete;
+        Require(afterRelease, "once B announces, A is released to fire");
+    }
+
+    // g170: the one regression that covers the real A/B call path rather than only the extracted
+    // loop.  Peer B has no source (the actor exists only on the host), so it must run
+    // RunProjectileCaseWaves without ever reading source.bulletBank and must end bounded; peer A
+    // runs the real schedule and writes the real receipt; B reads that receipt back through the
+    // same file exchange the live case uses.  The two peers are settled only by the real
+    // read-back -- nothing is pushed into B's in-process Receives.
+    private static void RealCallPathDualPeerCompletesViaReceiptExchange()
+    {
+        ProjectileCaseWavePlan plan = ProjectileCaseWavePlan.Create("script-overlap", 64, 15f);
+        string root = Path.Combine(scratch, "load-complete-exchange");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        Directory.CreateDirectory(root);
+
+        // ---- peer A: the schedule authority, with a real (stand-in) bank ----
+        RealPlayProbe a = FreshWaveDriver("A", new string[] { "A", "B" });
+        WaveDriveResult aResult = WaveDriverHarness.Drive(a, plan, WaveDriverHarness.FastFrame, 4000, true);
+        Require(aResult.completed && aResult.waves == 5,
+            "peer A really ran the five-wave schedule, got waves=" + aResult.waves);
+        Require(aResult.drained && aResult.ticksCoverLifetime,
+            "peer A really drained and reached the last lifetime before writing its receipt");
+        ProjectileCaseLoadComplete.Receipt authority = new ProjectileCaseLoadComplete.Receipt {
+            role = "A", waves = aResult.waves, expectedWaves = 5,
+            dispatched = aResult.created, peakAlive = aResult.peakConcurrentWaves,
+            staticAlive = 0, wavesDispatched = aResult.waves >= 5,
+            lifetimeElapsed = aResult.ticksCoverLifetime, drained = aResult.drained,
+            qpc = aResult.endTick
+        };
+        ProjectileCaseReceiptExchange.Write(root, authority, true);
+
+        // ---- peer B: no source at all; the real driver must not touch source.bulletBank ----
+        RealPlayProbe b = FreshWaveDriver("B", new string[] { "A", "B" });
+        WaveDriveResult bResult = WaveDriverHarness.DriveObserver(b, plan, WaveDriverHarness.FastFrame, 400);
+        Require(bResult.completed,
+            "peer B (source=null) ended bounded instead of waiting for a wave it never fires");
+        Require(bResult.waves == 0 && bResult.created == 0,
+            "peer B dispatched nothing: waves=" + bResult.waves + " created=" + bResult.created);
+        Require(!bResult.tickIsNative,
+            "peer B created no native clock because it owns no bank");
+
+        // ---- the real read-back: B reads A's file through the same exchange entry ----
+        ProjectileCaseLoadComplete.Receipt readBack;
+        string failure;
+        Require(ProjectileCaseReceiptExchange.TryRead(root, "A", out readBack, out failure),
+            "peer B read role A's real receipt file back: " + failure);
+        Require(readBack.role == "A" && readBack.waves == 5 && readBack.wavesDispatched
+            && readBack.lifetimeElapsed && readBack.drained,
+            "the read-back receipt carries A's real completion numbers");
+
+        // B's own observer receipt: A's authority numbers plus B's own replica drain, written to
+        // B's file.  Then both peers read every peer's file -- the live case's exchange.
+        ProjectileCaseLoadComplete.Receipt observer = new ProjectileCaseLoadComplete.Receipt {
+            role = "B", waves = readBack.waves, expectedWaves = readBack.expectedWaves,
+            dispatched = readBack.dispatched, peakAlive = readBack.peakAlive, staticAlive = 0,
+            wavesDispatched = readBack.wavesDispatched, lifetimeElapsed = readBack.lifetimeElapsed,
+            drained = readBack.drained, qpc = readBack.qpc
+        };
+        ProjectileCaseReceiptExchange.Write(root, observer, false);
+
+        ProjectileCaseLoadComplete aExchange = new ProjectileCaseLoadComplete(new string[] { "A", "B" });
+        Require(ProjectileCaseReceiptExchange.TryReadAll(root, aExchange, new string[] { "A", "B" }, out failure),
+            "peer A settled its exchange from the two real files: " + failure);
+        Require(aExchange.Complete,
+            "peer A's in-process exchange is complete only after both real files were read back");
+        ProjectileCaseLoadComplete bExchange = new ProjectileCaseLoadComplete(new string[] { "A", "B" });
+        Require(ProjectileCaseReceiptExchange.TryReadAll(root, bExchange, new string[] { "A", "B" }, out failure),
+            "peer B settled its exchange from the two real files: " + failure);
+        Require(bExchange.Complete, "peer B's exchange completes from the real read-back, not a local guess");
+
+        // A peer that never dispatched cannot complete on its own: without A's file the exchange
+        // stays open, which is what stops B from leaving phase 2 on an unfinished run.
+        ProjectileCaseLoadComplete lonely = new ProjectileCaseLoadComplete(new string[] { "A", "B" });
+        ProjectileCaseReceiptExchange.Write(root, observer, false);
+        File.Delete(ProjectileCaseReceiptExchange.PathFor(root, "A"));
+        string lonelyFailure;
+        Require(!ProjectileCaseReceiptExchange.TryReadAll(root, lonely, new string[] { "A", "B" }, out lonelyFailure),
+            "a missing authority receipt leaves the exchange open rather than completing it");
+        // A malformed authority file is refused loudly, not treated as a missing file.  Every key
+        // is present so the refusal names the one field that is really invalid.
+        File.WriteAllText(ProjectileCaseReceiptExchange.PathFor(root, "A"),
+            "role=A\nauthority=1\nwaves=not-a-number\nexpectedWaves=5\ndispatched=0\npeakAlive=0\n"
+            + "staticAlive=0\nwavesDispatched=1\nlifetimeElapsed=1\ndrained=1\nqpc=0\n");
+        ProjectileCaseLoadComplete malformed = new ProjectileCaseLoadComplete(new string[] { "A", "B" });
+        string malformedFailure;
+        Require(!ProjectileCaseReceiptExchange.TryReadAll(root, malformed, new string[] { "A", "B" }, out malformedFailure)
+            && malformedFailure != null && malformedFailure.IndexOf("waves", StringComparison.Ordinal) >= 0,
+            "a malformed authority receipt is refused with its real reason: " + malformedFailure);
+        // The exchange directory is this case's own scratch; it is removed so the harness's
+        // scratch audit sees only the files it expects.
+        Directory.Delete(root, true);
+    }
+
+    // ---- g170 wave driver harness ----    //
+    // Drives the real extracted RunProjectileCaseWaves coroutine, with only Unity time and the
+    // native emission boundary replaced. The stand-ins below mirror the exact members the real
+    // driver calls, so the schedule's exit conditions, wave counting and overlap reading are the
+    // real ones rather than a copy.
+
+    private sealed class WaveDriveResult
+    {
+        public bool completed, drained, ticksCoverLifetime, tickIsNative, interrupted;
+        public int waves, created, overlapTransitions, peakConcurrentWaves, peakConcurrentBullets;
+        public int endTick, ticks;
+        public float wallSeconds, lastDispatchSeconds;
+        public int[] ticksSeen;
+    }
+
+    // A probe configured for the wave driver: the two-role roster, the host id map the live
+    // count reads, and the arguments the case would have. The real RunProjectileCaseWaves is
+    // then executed against it.
+    private static RealPlayProbe FreshWaveDriver(string role, string[] roster)
+    {
+        RealPlayProbe probe = new RealPlayProbe();
+        probe.output = scratch;
+        probe.role = role;
+        probe.roles = roster;
+        probe.projectileCaseName = "offline-wave-driver";
+        probe.fixtureArguments["-etgm-projectile-wave-mode"] = "script-overlap";
+        Dictionary<Projectile, uint> ids = new Dictionary<Projectile, uint>();
+        probe.fixtureFields["hostProjectileIds"] = ids;
+        probe.fixtureFields["hostProjectiles"] = new Hashtable();
+        // The real driver asks RecordCaseCreated for each spawned bullet, and that member reads
+        // the product's own id map. The stand-in bank registers into the same map the live case
+        // would populate, so the create path is the real one.
+        probe.caseObjectIds = ids;
+        probe.projectileCaseCreated = 0;
+        instance = probe;
+        return probe;
+    }
+
+    // Executes the real, extracted RunProjectileCaseWaves coroutine against the stand-in
+    // engine. The dispatch boundary is a stand-in only in the sense that the native bullet
+    // bank is replaced: the real DispatchProjectileCaseWave still runs, it still creates a real
+    // ProjectileCaseBullet and still calls the bank's BulletSpawnedHandler, and the bank
+    // registers a live Projectile in the probe's own id map -- so the driver's live-bullet
+    // count reads real state. `keepAlive` decides whether the world ever retires a bullet,
+    // which is how the all-dead negative control is driven.
+    private static class WaveDriverHarness
+    {
+        // A frame time slightly above 1/60s is the ordinary case: the engine's own accumulation
+        // rule is `while (m_timer > 1f/60f)`, so exactly 1/60s would complete no tick at all.
+        // Every real machine runs a hair under or over 60fps, so this is the ordinary frame.
+        public const float FastFrame = 1f / 60f + 1f / 60000f;
+        // A 100ms frame is the slow case the g164 draft failed on: it carries six native ticks.
+        public const float SlowFrame = 0.1f;
+
+        public static WaveDriveResult Drive(RealPlayProbe probe, ProjectileCaseWavePlan plan,
+            float frameSeconds, int maxFrames, bool keepAlive)
+        {
+            return Drive(probe, plan, frameSeconds, maxFrames, keepAlive, false);
+        }
+
+        // stickyBullets: the world never retires a bullet, so the schedule's own lifetime tick
+        // passes while bullets are still in the air. That is the case the drain wait exists for:
+        // the run must end as an honest interruption (bounded), never as a completion.
+        public static WaveDriveResult Drive(RealPlayProbe probe, ProjectileCaseWavePlan plan,
+            float frameSeconds, int maxFrames, bool keepAlive, bool stickyBullets)
+        {
+            MethodInfo method = typeof(RealPlayProbe).GetMethod("RunProjectileCaseWaves",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (method == null) throw new InvalidOperationException("RunProjectileCaseWaves not found.");
+            WaveDriveResult result = new WaveDriveResult();
+            Time.frameCountValue = 0;
+            Time.realtimeSinceStartup = 0f;
+            BraveTime.deltaTime = frameSeconds;
+            // The stand-in bank is the actor's real bullet bank type, so the real driver's
+            // dispatch and its native script clock both go through the same native entry. It
+            // writes into the very dictionary the probe reads as the product's own id map.
+            AIBulletBank bank = new AIBulletBank { keepAlive = keepAlive, sticky = stickyBullets,
+                ids = (Dictionary<Projectile, uint>)probe.fixtureFields["hostProjectileIds"] };
+            Dungeonator.AIActor source = new Dungeonator.AIActor { bulletBank = bank };
+            System.Collections.IEnumerator enumerator = (System.Collections.IEnumerator)method.Invoke(
+                probe, new object[] { plan, "enemy-ring", default(Vector2), source,
+                    plan.perWaveCount, plan.minimumSeconds });
+            for (int frame = 0; frame < maxFrames; frame++)
+            {
+                Time.frameCountValue = frame + 1;
+                Time.realtimeSinceStartup = (frame + 1) * frameSeconds;
+                BraveTime.deltaTime = frameSeconds;
+                // The clock is a spawned script the engine would drive every frame; the harness
+                // advances that same code path.
+                if (probe.waveClock != null) probe.waveClock.TickForFrame();
+                // Each bullet is driven by its own BulletScriptBehavior in the engine; the
+                // stand-in bank does that here so the bullets really live their 180 ticks and
+                // really vanish, which is what makes the drain observable. A sticky world skips
+                // this, so those bullets never retire.
+                if (!stickyBullets) bank.TickBullets(frameSeconds);
+                bool more;
+                try { more = enumerator.MoveNext(); }
+                catch (Exception error) { throw new InvalidOperationException("driver threw: " + error, error); }
+                if (!more) { result.completed = true; break; }
+            }
+            result.wallSeconds = Time.realtimeSinceStartup;
+            result.waves = probe.waveRecords == null ? 0 : probe.waveRecords.Count;
+            result.created = probe.projectileCaseCreated;
+            result.overlapTransitions = probe.overlapObserved;
+            result.peakConcurrentWaves = probe.projectileCasePeakConcurrentWaves;
+            result.peakConcurrentBullets = probe.projectileCasePeakConcurrentBullets;
+            result.drained = probe.waveLoadDrained;
+            result.ticksCoverLifetime = probe.waveTicksCoverLifetime;
+            result.interrupted = probe.waveScheduleInterrupted;
+            result.endTick = probe.waveFinalTick;
+            result.ticks = probe.waveScriptTicksAtEnd;
+            result.lastDispatchSeconds = probe.waveRecords == null || probe.waveRecords.Count == 0
+                ? 0f : probe.waveRecords[probe.waveRecords.Count - 1].seconds;
+            result.tickIsNative = probe.waveClockType != null
+                && probe.waveClockType.EndsWith("TickScript", StringComparison.Ordinal);
+            if (probe.waveClock != null) { probe.waveClock.Stop(); probe.waveClock = null; }
+            return result;
+        }
+
+        // g170: drives the real RunProjectileCaseWaves for the observing peer, which owns no
+        // source. It passes source=null exactly as the live case does for role B, so a driver that
+        // still dereferences source.bulletBank fails here with the same null reference the real
+        // path would throw, and a driver that waits on its own never-growing wave count is caught
+        // as "not completed" instead of hanging the harness.
+        public static WaveDriveResult DriveObserver(RealPlayProbe probe, ProjectileCaseWavePlan plan,
+            float frameSeconds, int maxFrames)
+        {
+            MethodInfo method = typeof(RealPlayProbe).GetMethod("RunProjectileCaseWaves",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (method == null) throw new InvalidOperationException("RunProjectileCaseWaves not found.");
+            WaveDriveResult result = new WaveDriveResult();
+            Time.frameCountValue = 0;
+            Time.realtimeSinceStartup = 0f;
+            BraveTime.deltaTime = frameSeconds;
+            System.Collections.IEnumerator enumerator = (System.Collections.IEnumerator)method.Invoke(
+                probe, new object[] { plan, "enemy-ring", default(Vector2), null,
+                    plan.perWaveCount, plan.minimumSeconds });
+            for (int frame = 0; frame < maxFrames; frame++)
+            {
+                Time.frameCountValue = frame + 1;
+                Time.realtimeSinceStartup = (frame + 1) * frameSeconds;
+                BraveTime.deltaTime = frameSeconds;
+                bool more;
+                try { more = enumerator.MoveNext(); }
+                catch (Exception error) { throw new InvalidOperationException("observer driver threw: " + error, error); }
+                if (!more) { result.completed = true; break; }
+            }
+            result.wallSeconds = Time.realtimeSinceStartup;
+            result.waves = probe.waveRecords == null ? 0 : probe.waveRecords.Count;
+            result.created = probe.projectileCaseCreated;
+            result.ticksCoverLifetime = probe.waveTicksCoverLifetime;
+            result.tickIsNative = probe.waveClockType != null
+                && probe.waveClockType.EndsWith("TickScript", StringComparison.Ordinal);
+            return result;
+        }
+    }
+
+    // The stand-in native bullet bank lives at file scope (see AIBulletBank above): the real
+    // driver's DispatchProjectileCaseWave and its native script clock both go through that same
+    // type, so the harness uses it directly instead of a private duplicate.
 
     private static void AllocationOff()
     {

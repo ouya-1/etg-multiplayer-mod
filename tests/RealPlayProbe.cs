@@ -114,6 +114,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
         InstallProjectileMotionTrace(observation);
         InstallProjectileCaseDiagnostics(observation);
+        InstallProjectilePacketObservation(observation);
         InstallProjectileInstanceDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
@@ -569,6 +570,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void Finish(string result)
     {
         FinishProbeRoomCamera();
+        // g165: the packet observer writes its own receipt only when it was really
+        // installed, and an observer failure is converted into a non-PASS verdict
+        // here instead of being left as a silent pass.
+        if (packetObservationFailed) result = "FAIL packet-observation " + packetObservationFailure;
+        WriteProjectilePacketObservation();
         File.WriteAllText(Path.Combine(output, "capture-summary.json"), "{\"schema\":1,\"mode\":\""
             + (Arg("-etgm-screenshot-capture") ?? "unity") + "\",\"requested\":" + captureSequence + "}");
         result = RecordSteamRelayGuard(result);

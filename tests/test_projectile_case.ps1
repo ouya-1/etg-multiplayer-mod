@@ -9,9 +9,23 @@ param(
     [ValidateRange(5,90)][int]$Seconds = 15,
     [ValidateSet('Motion','Performance','Allocation')][string]$Measurement = 'Motion',
     [ValidateSet('default','single')][string]$GraphicsThreading = 'default',
+    [ValidateSet('legacy','script-overlap')][string]$WaveMode = 'legacy',
+    # g166/g167 fixed integration interface: the packet observer's own bound, forwarded to the
+    # native runner and on to the game argv. Default 8192 and the 16..65536 range are the
+    # agreed contract; this wrapper only forwards the request.
+    [ValidateRange(16,65536)][int]$PacketObservationCapacity = 8192,
     [switch]$List
 )
 $ErrorActionPreference = 'Stop'
+# g166: the overlap schedule is a real two-peer native load, so it is observed on the same
+# measurement paths as the rest of the native case -- including the default-thread Performance
+# run.  g164 wrongly refused Performance here; the only remaining overlap admission is that it
+# is Native-only, because there is no offline substitute for a native script-tick load.  The
+# request/actual mode and the defaultPerformanceEligible=false boundary on the receipt are
+# unchanged, so an overlap run is still not published as a performance acceptance.
+if ($WaveMode -ne 'legacy' -and $Mode -eq 'Offline') {
+    throw 'WaveMode script-overlap is a Native-only load; there is no offline substitute.'
+}
 # Single-variable graphics-threading diagnostic admission. The default path is unchanged; a
 # non-default request is only a bounded Native single-threaded diagnostic and must be rejected
 # before any output directory or save backup is created.
@@ -51,6 +65,9 @@ $receipt = [ordered]@{
     runnerSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
     head=(git -C $project rev-parse HEAD); startedAt=(Get-Date).ToString('o')
     requestedGraphicsThreading=$GraphicsThreading
+    requestedWaveMode=$WaveMode
+    requestedPacketObservationCapacity=$PacketObservationCapacity
+    actualWaveMode=$null
     defaultPerformanceEligible=$false
     nativeIsolationVerified=$false; issueClosureEligible=$false
 }
@@ -121,12 +138,24 @@ if ($Mode -eq 'Offline') {
             '-ProjectileCase',$Case,'-ProjectileCount',$Count,'-ProjectileSeconds',$Seconds,
             '-ProjectileFrameRate',60,'-OutputDirectory',$native,'-RoleCount',2,'-DifferentCharacters',
             '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
-            '-GraphicsThreading',$GraphicsThreading,'-ScreenshotCapture','unity','-TimeoutSeconds',300)
+            '-GraphicsThreading',$GraphicsThreading,'-ProjectileWaveMode',$WaveMode,
+            '-PacketObservationCapacity',$PacketObservationCapacity,
+            '-ScreenshotCapture','unity','-TimeoutSeconds',300)
         if ($Measurement -eq 'Motion') { $arguments += '-ProjectileMotionTrace' }
         if ($Measurement -eq 'Allocation') { $arguments += '-ProjectileAllocationTrace' }
         & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
         $receipt.childExit = $LASTEXITCODE
         $receipt.status = if ($LASTEXITCODE -eq 0) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } else { 'FAIL_NATIVE' }
+        # The mode that really ran is read back from the product's own evidence, not restated
+        # from the request: a run that silently fell back to legacy must not be published as
+        # an overlap observation.
+        $evidence = @(Get-ChildItem -LiteralPath $native -Filter 'projectile-case.json' -Recurse -File)
+        if ($evidence.Count -eq 2) {
+            $modes = @($evidence | ForEach-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).waveMode } |
+                Sort-Object -Unique)
+            if ($modes.Count -eq 1) { $receipt.actualWaveMode = $modes[0] }
+            else { $receipt.actualWaveMode = 'MIXED:' + ($modes -join '|') }
+        }
     } finally {
         $audit = Get-ProbeSaveAudit -Directory $formal -Before $before
         $audit | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'save-after-audit.json') -Encoding utf8NoBOM

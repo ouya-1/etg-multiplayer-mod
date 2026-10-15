@@ -43,6 +43,132 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
 
+## g170至g175：真实重叠与C1内容已取得，#36尚未进入测量
+
+本轮起始同步基线`5e1635dcd2bd88708ddbaf55898b342dcf22bb6c`，保留另一会话
+`2aa26be2`的40票探索。产品仍g137，未改src、未永久部署；用户的防钻牛角尖要求
+已原文进入AGENTS.md，后续实现使用zcode，不恢复dsh/OMP/pi或#17边界任务。
+
+### 双端入口和独立编译
+
+g170把A发弹/B观察分开，并通过真实文件交换完成收据；不再让B读取空source或等待
+本地永不增长的波数。主协调独立完整probe编译42源/18引用通过，结果
+`build/issue25-client-compile-main-g170-20261016-r1/result.json`，SHA256
+`DCA97A563C53234B8BF10AA4C4F041FE78BDD6FE610AC6345F9A4C34FFEFC299`。
+现有观察回归独立40用例/483检查/0失败，输入稳定，结果
+`build/issue25-client-main-g170-20261016-r1/result.json`，SHA256
+`1D9A0C1BD9608B1E6C046657EDE345B92A2D632A59A16D5E2B1F922ABCF5769C`。
+后者6个生成物211419B已删，4份必要文件62360B保留。编译仅留23194B结果。
+g170已worker_done、release=`closed_agent_terminal`，同终端退出及delivery均已核。
+
+### g171确定重叠原生
+
+命令为`tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native -Count 512
+-Seconds 15 -Measurement Allocation -GraphicsThreading single -WaveMode script-overlap`
+加g137源码绑定候选及全新输出
+`build/issue25-native-g171-overlap-c1-20261016`。100血仅夹具，伤害/碰撞/视觉未取消。
+childExit0、外层NATIVE_OBSERVED_REVIEW_REQUIRED；A/B实际退出，正常完成交换和排空。
+
+A日志116至122行实录5波2560发，原生tick为0/90/180/270/360；
+后四波发射前已有510/1021/512/1023个存活弹体，四次真实重叠。
+此压力不同于g161的峰512，也不同于g144；不能直接把最大帧变化说成性能改善。
+
+主协调从原TSV按endPhase=2、最近秩分位数及QPC独立复算：
+
+| 指标 | A | B |
+| --- | ---: | ---: |
+| 全部连续帧 | 1228 | 1230 |
+| phase2帧 | 893 | 900 |
+| phase2 QPC秒 | 15.0480091 | 15.0466330 |
+| 实际峰值 | 1536 | 1211 |
+| p95毫秒 | 22.1397 | 19.8677 |
+| p99毫秒 | 43.2594 | 25.8709 |
+| 最大毫秒 | 91.7673 | 86.2414 |
+| 超过50毫秒 | 6 | 1 |
+| GC0增量 | 1 | 1 |
+
+帧号/QPC连续性错误、区间换算错误均0。上述是带分配观察、single诊断，
+不是默认Performance通过。summary的phase2Seconds包含不同起点，B的loadSeconds
+约0.000093秒不能表示实际负载时长；按记录帧界的load窗口为892/899帧、
+15.0333707/15.0291998秒。这里直接使用原始时间，不为修summary字段扩展任务。
+B发布值p99=25.8790使用不同索引口径，本表明确采用最近秩，不混用。
+
+A的1799/1893/1987/2079帧各生成512发、帧耗时71.1574/67.6023/66.3053/53.3371ms，
+均无GC增长；另1988帧60.4840ms、2207帧91.7673ms。B1626帧86.2414ms。
+最后两端长帧各跨一次GC，但对应Update仅0.8579/2.7509ms且区间GC0，
+不能把整帧说成某个弹丸方法或GC暂停的耗时。
+
+### 包内容及可见生成延迟
+
+原始outer表A/B为4576/4553行，各有2265个Data和2265个ACK，其他46/23为握手类。
+每端4530次成功解码对应2265个唯一`projectileId/lookupNonce`，两端键集合完全相同；
+A全为LeaseQuery，B为LeaseReply，其中2260组Available、5组Unavailable。
+每组每端一次解码位于外层包调用内、一次位于其外；不能把解码次数当网络包数，
+也不能把成功解码当业务接受或授权。
+
+外层内的2265条逐项核对outerId/reflectionId、父ID及QPC包含关系，失败0；
+另外2265条outerId/reflectionId均0且callerPending=0，单独计数。
+首次复算误将这类外层之外的行当关联失败，R1保留；R2已按实际字段分开，
+不是修补原TSV或观察器。drop/栈/关联/观察异常计数均0。
+七个长帧中C1外层调用区间并集A为0至0.4173ms，B为0.3485ms；
+当前证据不支持把这些整帧停滞直接归因于C1解码，仍不排除累积分配等未测影响。
+
+现有`tests/analyze_projectile_creation.ps1`独立复算：
+source_created为2560个，客户端received为2561、created为2560。
+其中ID19不在本轮source_created集合，ID404源端只活1帧约54ms，收到移除但未创建；
+不能写成“本轮2560个源对象全部可见”。全部源ID均有收包、生命周期次序违规0、末尾待生成0。
+收包至创建2560个样本（含ID19）p50=85.41ms、p99=169.34ms、最大184.74ms；
+对应p99为10帧、最大11帧，待生成峰458。下一步优先这条与客机阵列直接相关的
+可见生成主路径，再分别测轨迹与不带分配观察的性能；不追加反射边界矩阵。
+
+复算脚本及16份原始输入身份在`local/issue25-g171-review-20261016/`，
+R2结果SHA256 `4929D8A5F220C41D46C6A63BAD785A648644D4A147847A61D640D53208A82BAA`，
+输入前后稳定。原目录`creation-review.json`的SHA256为
+`0D44A7712829C7A462EF9B4D8DA6A90AD78B81A2DE4FA0ADF657A35744894E5A`。
+case-result为`A71760139F65EE7BF0A16160AE1769E0AF2D9FCA784A90D0EBC0454A2AB9BBD0`；
+cleanup-result为`88FC92A5EE5938A2012A78C0B33DFB4604CAF1145E425E6DF712E92C8BBCAFD7`。
+native目录263文件39441599B到103文件20181865B，160项19259734B已删并核无；
+必要完成收据与冻结RedShotgun源保留。正式5文件不变，Analytics差异及外层
+16089685B恢复备份保留，不称隔离成立。复算另留69239B脚本/结果与8452B创建分析，
+没有新增运行副本或二进制。
+
+### #36入口修复与两次真实失败
+
+g172目录`build/issue36-native-g172-single-20261016`中runner原始错误为
+`Missing an argument for parameter 'ProjectileCount'`：wrapper未给外层VolleySize赋值。
+childExit1，没有native目录、没有游戏启动，旧49项options绿色未覆盖真实argv。
+g173从已校验实例配置取发数供argv和身份核对共用；初始化修复接受。
+其新增回归手工注入发数、误用大小写和bool数组Count，不能防漏赋值；
+g175仅修这一段，执行真实初始化和argv，并在内存去掉初始化后确认同一检查失败。
+主协调独立`test_red_shotgun_spread_options.ps1`为60/0，四输入稳定，
+`build/issue36-g175-main-options-20261016/result.json`的SHA256为
+`DB9018F50F89955F5CA6CD382B810CFE405F5EB14C274D7AEB5C3D56CDB393F7`，
+两份必要文件4952B。g173/g175均已结算释放、同终端退出及delivery已核，不再拥有文件。
+其旧回归错误不倒推为产品失败，也不再追加边界。
+
+g174以新目录`build/issue36-native-g174-single-20261016`实际运行单波/Motion/single/15秒。
+真实runner收据ProjectileCount=5、输入匹配、两进程已启动，但A在
+`WAIT native floor 1`后FRAME_HEARTBEAT_STALLED；两端都未到五发测量。
+主协调只记录加载阶段失败，不把启动当原生通过，也不让此项阻塞#25。
+诊断退出A24404/B26112均0，最终无游戏进程；外层/runner仍FAIL_NATIVE/FAIL、childExit1。
+正式5文件不变，存档审计缺失8项/元数据差异3项全在Analytics，
+16089685B恢复备份保留；不称完整隔离。
+
+g174清理已独立逐项核对：native208文件22639816B到80文件3744171B，
+删除128项18895645B；80保留项SHA均同，128删除项不存在。
+保留两份stall.dmp、阶段日志、冻结实例源码及必要身份。
+case-result SHA256 `FFFA9AEC6A9678083299D37277ED339FE1E146C537ADC902CECD23379CCC232C`；
+cleanup-result SHA256 `424C62051CD361549CA69D68E7C16E60A129EB47D995A23DE05B770F246F04A3`。
+
+g172的无用备份70文件16089685B，受检删除命令被工具策略拒绝，BLOCKED且未换方式重试。
+原74文件16285950B未删，另留清理回执；残留不是继续开发输入或回退需求。
+g173报告提及任务目录外`/tmp/negctl.ps1`，位置/残留未独立核实，不宣称工作者零外写。
+g175自报15177到13339B与实测不符，也无prune回执，不采用其清理数字；
+当前g173/g175任务目录实测6文件15463B/5文件21393B，保留报告及复现输入，
+不把工作者自述冒充主协调清理通过。用户原有未跟踪工具和旧BLOCKED均未处理。
+
+#23/#25/#36及Goal保持开放；没有新增原生、压力或完成数量。
+
 ## g158至g162：观察边界核定，长帧与压力口径仍未解决
 
 ### 观察器的已接受范围

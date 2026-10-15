@@ -51,6 +51,12 @@ public static class ProjectileInstanceArenaPlan
     // The one admitted instance (tests/projectile-instances/bashellisk-side-wave.json). Any other
     // instance id is refused, never silently served by this arena.
     public const string InstanceId = "bashellisk-side-wave";
+    // g168: the same frozen empty arena also serves the red shotgun spread (issue #36, parent #23).
+    // Both entries need the same property: a deterministic, decoration-free room both peers generate
+    // identically, so the same volley can be compared head to head. The geometry is shared and the
+    // g138 identity is unchanged; only the admitted id set grows, and every other id is still
+    // refused (see Admitted/MatchesInstance).
+    public const string RedShotgunInstanceId = "red-shotgun-spread";
     // Explicit launch surface: the arena is off unless the runner sets this for that instance.
     public const string RequestArgument = "-etgm-projectile-arena";
     public const string RequestedValue = "true";
@@ -116,7 +122,9 @@ public static class ProjectileInstanceArenaPlan
 
     public static bool MatchesInstance(string instanceId)
     {
-        return string.Equals(instanceId, InstanceId, StringComparison.Ordinal);
+        // g168: two entries share this arena; both are compared ordinal and nothing else matches.
+        return string.Equals(instanceId, InstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, RedShotgunInstanceId, StringComparison.Ordinal);
     }
 
     // The only gate that turns the arena on: the explicit argument AND the admitted instance.

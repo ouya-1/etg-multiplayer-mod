@@ -4,8 +4,27 @@
   "issue_id":36,
   "source_strings":["BulletShotgunMan/RedBasicAttack1"],
   "source_members":[{"class":"BulletShotgunManRedBasicAttack1","method":"Top","calls":["Fire"],"numbers":[-2,2,6,5],"for_loops":1}],
+  "native_entry":{
+    "admitted":true,
+    "issue_id":36,
+    "mode_parameter":"-ProjectileInstance",
+    "runner":"tests/run_real_play_probe.ps1",
+    "wrapper":"tests/test_red_shotgun_spread_native.ps1",
+    "options_test":"tests/test_red_shotgun_spread_options.ps1",
+    "source":"tests/RealPlayRedShotgunInstance.cs",
+    "roles":2,
+    "volley_size":5,
+    "aimed_relative_angles_degrees":[-12,-6,0,6,12],
+    "aimed_speed":5,
+    "status":"entry_added_not_run",
+    "latest_result":null,
+    "latest_result_sha256":null,
+    "boundary":"g168 只补可运行的原生入口：真实红霰弹人Prefab（运行时从EnemyDatabase按唯一解析BulletShotgunManRedBasicAttack1的具名选择器发现，不硬编码GUID）、真实默认BulletBank、真实选择器，一次原版攻击五发，相对发射时瞄准角-12/-6/0/6/12度、速度5；单波运动观察及可选多波压力输入（script-overlap，原生tick时钟）。未运行游戏、未构建产品候选、未永久部署；离线/编译不等于原生或性能通过。"
+  },
   "native_acceptance":["运行红霰弹人真实默认弹，绑定实际Prefab与组件","一波5发，发射时瞄准，角偏移-12/-6/0/6/12度，速度5","主客机比较同一波与目标；客机不得重新瞄准；核正常命中和消失"],
   "performance_acceptance":["大量真实5发波次，记录实际在场数、间距、p95/p99与长帧","单独测量，不把5发普通散射当全部特殊弹幕覆盖"],
   "closure_requires":["native","performance"],
-  "native_status":"not_implemented"
+  "native_status":"not_run",
+  "performance_status":"not_run",
+  "close_eligible":false
 }

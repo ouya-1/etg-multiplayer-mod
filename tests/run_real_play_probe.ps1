@@ -25,6 +25,8 @@
     [ValidateRange(1,2048)][int]$ProjectileCount = 48,
     [ValidateRange(5,90)][int]$ProjectileSeconds = 15,
     [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
+    [ValidateSet('legacy','script-overlap')][string]$ProjectileWaveMode = 'legacy',
+    [ValidateRange(16,65536)][int]$PacketObservationCapacity = 8192,
     [string]$OutputDirectory,
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath)
@@ -84,13 +86,27 @@ if ($ProjectileCase) {
         throw 'ProjectileCase is an independent two-peer diagnostic, not a gameplay completion run.'
     }
 }
+# g164: the deterministic overlap load is a two-peer native projectile-case observation.  It is
+# refused everywhere else before any output directory, save backup or process exists, so it
+# cannot be smuggled into a gameplay run or compared against a different entry.
+# g169 (#36): the red shotgun instance runs its own real volleys through the same native tick
+# clock, so script-overlap is admitted for that one instance as well; every other instance still
+# refuses it, because only an entry whose driver consumes the mode may be scheduled with it.
+if ($ProjectileWaveMode -ne 'legacy' -and
+    -not ($ProjectileCase -and -not $ProjectileInstance) -and
+    $ProjectileInstance -cne 'red-shotgun-spread') {
+    throw 'ProjectileWaveMode script-overlap is admitted only for a native ProjectileCase two-peer run or the red-shotgun-spread instance.'
+}
 if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 5)) {
     throw 'FullRun is a distinct enhanced five-floor native gameplay mode.'
 }
 # Single-instance native observation: one admitted instance, two roles, and no other mode.
 # This gate runs before any output directory, save backup or process is created.
-if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave') {
-    throw 'The deterministic fixture arena is admitted only for the bashellisk-side-wave instance.'
+# g169 (#36): the same frozen empty arena serves the red shotgun spread as well as the bashellisk
+# side wave; both entries need the peer-identical room, and every other instance is still refused.
+if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
+    $ProjectileInstance -cne 'red-shotgun-spread') {
+    throw 'The deterministic fixture arena is admitted only for the bashellisk-side-wave and red-shotgun-spread instances.'
 }
 if ($ProjectileInstance) {
     if ($ProjectileInstance -cnotmatch '^[a-z0-9\-]{1,64}$') { throw 'Unknown native projectile instance.' }
@@ -355,7 +371,7 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
@@ -450,8 +466,11 @@ try {
         (Join-Path $inputs 'RealPlayProjectileMotion.cs') `
         (Join-Path $inputs 'RealPlayProjectileCases.cs') `
         (Join-Path $inputs 'RealPlayProjectileCaseDiagnostics.cs') `
+        (Join-Path $inputs 'ProjectileCaseWave.cs') `
+        (Join-Path $inputs 'RealPlayProjectilePacketObservation.cs') `
         (Join-Path $inputs 'RealPlayProjectileInstance.cs') `
         (Join-Path $inputs 'RealPlayProjectileInstanceArena.cs') `
+        (Join-Path $inputs 'RealPlayRedShotgunInstance.cs') `
         (Join-Path $inputs 'RealPlayEnemyVisuals.cs') `
         (Join-Path $inputs 'RealPlayExplosionTrace.cs') `
         (Join-Path $inputs 'RealPlayStatueVfxTrace.cs') `
@@ -571,12 +590,21 @@ try {
         if ($ProjectileCase) {
             $argsList += @('-etgm-projectile-case',$ProjectileCase,'-etgm-projectile-issue',$case[0].issue.ToString(),
                 '-etgm-projectile-count',$ProjectileCount.ToString(),'-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
-                '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
+                '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),
+                '-etgm-projectile-wave-mode',$ProjectileWaveMode,'-etgm-godmode','false')
+            # g166/g167 fixed integration interface: the packet observer's own bound is carried
+            # on the argv so the product and the observer agree on one capacity.  It is passed
+            # only under the existing allocation switch -- detailed packet observation is an
+            # Allocation-mode capability, and Performance must not enable it by the back door.
+            if ($ProjectileAllocationTrace) {
+                $argsList += @('-etgm-packet-observation-capacity',$PacketObservationCapacity.ToString())
+            }
         }
         if ($ProjectileInstance) {
             if ($ProjectileInstanceArena) { $argsList += @('-etgm-projectile-arena','true') }
             $argsList += @('-etgm-projectile-instance',$ProjectileInstance,'-etgm-projectile-issue',$instanceCase.issue_id.ToString(),
                 '-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
+                '-etgm-projectile-wave-mode',$ProjectileWaveMode,
                 '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
         }
         $argsList += @('-etgm-screenshot-capture',$ScreenshotCapture)
@@ -882,6 +910,7 @@ try {
                 projectileAllocationTrace=[bool]$ProjectileAllocationTrace;
                 projectileCase=$ProjectileCase; projectileCount=$ProjectileCount; projectileSeconds=$ProjectileSeconds;
                 projectileFrameRate=$ProjectileFrameRate;
+                projectileWaveMode=$ProjectileWaveMode;
                 projectileInstance=$ProjectileInstance;
                 projectileInstanceArena=[bool]$ProjectileInstanceArena;
                 projectileInstanceIssue=$(if ($ProjectileInstance) { $instanceCase.issue_id } else { 0 });

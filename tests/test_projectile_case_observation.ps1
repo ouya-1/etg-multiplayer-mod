@@ -148,13 +148,59 @@ function Test-ProbeWiring([string]$CasesSource, [string]$HostSource) {
             throw "The case driver never enters phase $phase through BeginProjectileCasePhase."
         }
     }
+    # g164: the driver must enter phase 2 and then wait on the phase-2-ready barrier before it
+    # runs any wave, so peer A cannot fire while peer B is still in phase 1. This is checked by
+    # source position rather than by text search: the barrier argument must be the handshake's
+    # own stage constant, it must appear after the phase-2 entry and before the wave runner call.
+    $phase2Calls = @($phaseCalls | Where-Object {
+        $_.ArgumentList.Arguments[0].Expression.ToString() -ceq '2'
+    })
+    if ($phase2Calls.Count -lt 1) { throw 'The case driver never enters phase 2.' }
+    $firstPhase2 = ($phase2Calls | Sort-Object { $_.SpanStart } | Select-Object -First 1).SpanStart
+    $waveCalls = @($driver[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -and
+        $_.Expression.Identifier.ValueText -ceq 'RunProjectileCaseWaves'
+    })
+    if ($waveCalls.Count -ne 1) {
+        throw "Expected exactly one RunProjectileCaseWaves call in the case driver (found $($waveCalls.Count))."
+    }
+    $waveStart = $waveCalls[0].SpanStart
+    # The phase2-ready barrier: a Barrier(...) call whose single argument names the handshake
+    # stage constant. Matched by identifier so a renamed constant still has to be routed through
+    # the handshake type rather than pasted as a bare string.
+    $readyBarriers = @($driver[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -and
+        $_.Expression.Identifier.ValueText -ceq 'Barrier' -and
+        $_.ArgumentList.Arguments.Count -eq 1 -and
+        $_.ArgumentList.Arguments[0].Expression.ToString() -ceq 'ProjectileCaseHandshake.StagePhase2Ready'
+    })
+    if ($readyBarriers.Count -ne 1) {
+        throw ('The case driver must wait on the ProjectileCaseHandshake.StagePhase2Ready ' +
+            "barrier exactly once (found $($readyBarriers.Count)).")
+    }
+    $readyStart = $readyBarriers[0].SpanStart
+    if ($readyStart -le $firstPhase2) {
+        throw 'The phase-2-ready handshake must come after the driver enters phase 2, not before.'
+    }
+    if ($readyStart -ge $waveStart) {
+        throw 'The phase-2-ready handshake must gate the wave runner, not follow it.'
+    }
     return [ordered]@{sampler='ObserveProjectileCaseFrame'; callSite=$enclosing
         tickArgument=$parameters[0].Identifier.ValueText; gcArgument=$parameters[1].Identifier.ValueText
         phasesEntered=@($phases | Sort-Object -Unique); seriesStateWriters=$phaseWriters
-        driverCalls=$phaseCalls.Count}
+        driverCalls=$phaseCalls.Count
+        phase2Handshake='ProjectileCaseHandshake.StagePhase2Ready'
+        handshakeAfterPhase2=($readyStart -gt $firstPhase2)
+        handshakeBeforeWaves=($readyStart -lt $waveStart)}
 }
 $casesFile = Join-Path $PSScriptRoot 'RealPlayProjectileCases.cs'
 $diagnosticsFile = Join-Path $PSScriptRoot 'RealPlayProjectileCaseDiagnostics.cs'
+# g164: the wave planner, the phase-2 handshake and the wave record are real fixture members
+# declared in their own file. They are extracted verbatim like the rest, so the offline cases
+# below drive the real scheduling code instead of a copy of it.
+$waveFile = Join-Path $PSScriptRoot 'ProjectileCaseWave.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileCaseObservationTests.cs'
 $probeHost = Join-Path $PSScriptRoot 'RealPlayProbe.cs'
 $game = Split-Path $project -Parent
@@ -173,9 +219,13 @@ foreach ($path in @($csc, $probeHost) + $libraries + $parsers) {
     }
 }
 # The fixture runs every case; a suite that silently skipped cases must not read as a pass.
-$expectedCases = 23
+# g166 raised this from 32: the plan-only wave cases were replaced by cases that really execute
+# the extracted wave driver and native script clock, so the count grew accordingly.
+# g170 raised it to 40: the real A/B call path is covered by one dual-peer case that runs the
+# real wave driver for both roles and completes both peers through the real receipt exchange.
+$expectedCases = 40
 $scratch = Join-Path $Out 'scratch'
-$paths = @($casesFile, $diagnosticsFile, $fixture, $probeHost, $PSCommandPath, $csc) + $libraries + $parsers
+$paths = @($casesFile, $diagnosticsFile, $waveFile, $fixture, $probeHost, $PSCommandPath, $csc) + $libraries + $parsers
 $inputs = @($paths | ForEach-Object {
     [ordered]@{path=$_;bytes=(Get-Item -LiteralPath $_).Length;sha256=(Get-FileHash -LiteralPath $_).Hash}
 })
@@ -194,7 +244,11 @@ try {
     $generated = [Text.StringBuilder]::new()
     $null = $generated.Append("using System;`nusing System.Collections;`nusing System.Collections.Generic;`n")
     $null = $generated.Append("using System.Diagnostics;`nusing System.Globalization;`nusing System.IO;`n")
-    $null = $generated.Append("using System.Reflection;`nusing EtgMultiplayer;`nusing HarmonyLib;`nusing UnityEngine;`n")
+    $null = $generated.Append("using System.Reflection;`nusing System.Text;`nusing EtgMultiplayer;`nusing HarmonyLib;`nusing UnityEngine;`n")
+    # g166: the extracted wave driver and script clock declare Brave.BulletScript and
+    # Dungeonator types, exactly as the real sources do, so the generated translation unit
+    # carries the same using directives they carry.
+    $null = $generated.Append("using Brave.BulletScript;`nusing Dungeonator;`n")
     $null = $generated.Append("public sealed partial class RealPlayProbe {`n")
     # A declaration may carry several field names: each name keeps its own audit row, and
     # the declaration itself is emitted once, keyed by source path plus span.
@@ -226,10 +280,18 @@ try {
         }
     }
     Add-ProbeMembers $casesFile @('ProjectileCaseFrame', 'ProjectileCaseEvidence', 'projectileCaseName',
-        'projectileCaseFrames', 'projectileCaseMap', 'projectileCasePreviousTick', 'projectileCaseHasBaseline',
-        'projectileCasePreviousGc0', 'projectileCaseIntervalPhase', 'projectileCasePhase',
+        'projectileCaseFrames', 'projectileCaseMap', 'projectileCasePreviousTick', 'projectileCaseHasBaseline',        'projectileCasePreviousGc0', 'projectileCaseIntervalPhase', 'projectileCasePhase',
         'projectileCaseCreated', 'projectileCaseFrameDrops', 'projectileCaseStarted', 'ProjectileCaseMode',
+        'waveMode', 'waveHandshake', 'waveLoadComplete', 'waveRecords', 'overlapObserved', 'activePlan',
+        'projectileCasePeakConcurrentWaves', 'projectileCasePeakConcurrentBullets',
+        'waveClock', 'waveClockType', 'waveFinalTick', 'waveScriptTicksAtEnd', 'waveTicksCoverLifetime',
+        'waveScheduleInterrupted', 'waveLoadDrained', 'waveLoadCompleteObserved', 'waveLoadCompleteShared',
+        'waveLoadCompletePending', 'waveLoadCompleteFailure',
+        'wavePhase2FirstFrame', 'wavePhase2LastFrame', 'waveLoadFirstFrame', 'waveLoadLastFrame',
+        'wavePhase2Seconds', 'waveLoadSeconds', 'DrainGraceSeconds', 'waveOwnBullets',
+        'LoadCompleteReceiptSeconds',
         'BeginProjectileCasePhase', 'ObserveProjectileCaseFrame', 'ProjectileCasePercentile',
+        'ProjectileCaseLiveBulletCount', 'DispatchProjectileCaseWave', 'RunProjectileCaseWaves',
         'WriteProjectileCaseEvidence')
     Add-ProbeMembers $diagnosticsFile @('CaseEventNames', 'CaseEvent', 'CaseHeapScope', 'CaseHeapSample',
         'caseEventMask', 'caseEvents', 'caseHeapSamples', 'caseHeapMethods', 'caseHeapNames', 'caseHeapSampled',
@@ -242,6 +304,38 @@ try {
         'CaseHeapBefore', 'CaseHeapSpawnBefore', 'CaseHeapFinally', 'RecordCaseHeapSample',
         'WriteProjectileCaseDiagnostics', 'DeclaredNestedType')
     $null = $generated.Append("}`n")
+    # g164: the wave planner, the phase-2 handshake and the wave record are top-level types
+    # declared in ProjectileCaseWave.cs (not partials of RealPlayProbe), so they are extracted
+    # by exact type name. A type that is missing or declared twice fails here instead of
+    # silently falling back to the fixture's own model of the schedule.
+    function Add-TopLevelTypes([string]$source, [string[]]$names) {
+        $text = [IO.File]::ReadAllText($source)
+        $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+        $hash = (Get-FileHash -LiteralPath $source).Hash
+        foreach ($name in $names) {
+            $nodes = @($root.DescendantNodes() | Where-Object {
+                $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax] -and
+                $_.Identifier.ValueText -ceq $name
+            })
+            if ($nodes.Count -ne 1) {
+                throw "Expected exactly one top-level type named '$name' in $source (found $($nodes.Count))."
+            }
+            $node = $nodes[0]
+            $key = '{0}|{1}|{2}' -f $source, $node.Span.Start, $node.Span.Length
+            if (-not $emitted.Add($key)) { continue }
+            $spans.Add([ordered]@{source=$source;sha256=$hash;member=$name;kind=$node.Kind().ToString()
+                start=$node.Span.Start;length=$node.Span.Length;declarationKey=$key;emitted=$true
+                sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1})
+            $null = $generated.Append($text.Substring($node.Span.Start, $node.Span.Length)).Append("`n")
+        }
+    }
+    Add-TopLevelTypes $waveFile @('ProjectileCaseWavePlan', 'ProjectileCaseScriptClock',
+        'ProjectileCaseHandshake', 'ProjectileCaseLoadComplete', 'ProjectileCaseReceiptExchange',
+        'ProjectileCaseWaveRecord')
+    # g166: the wave driver really creates these bullets, so the authored trajectory type is
+    # extracted verbatim too -- a driver test that ran against a stand-in bullet would not be
+    # executing the real emission path.
+    Add-TopLevelTypes $casesFile @('ProjectileCaseBullet')
     $generatedPath = Join-Path $Out 'ProjectileCaseObservationMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
     $spans | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'spans.json') -Encoding utf8NoBOM

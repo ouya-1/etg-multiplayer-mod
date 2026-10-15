@@ -582,6 +582,15 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator ProjectileInstanceChecks()
     {
+        // g168: the red shotgun entry is a separate admitted instance with its own native
+        // observation loop. It is dispatched before this method's own try block because C# 5
+        // forbids `yield return` inside a try with a catch, and the red shotgun coroutine owns
+        // its own setup/finally; this method's Bashellisk body stays exactly as it was.
+        if (RedShotgunMode)
+        {
+            yield return RedShotgunInstanceChecks();
+            yield break;
+        }
         PlayerController player = null;
         float oldMaximum = 0f, oldHealth = 0f;
         bool healthAdjusted = false;
@@ -883,8 +892,19 @@ public sealed partial class RealPlayProbe
         instanceWatchTicks = Stopwatch.GetTimestamp();
         try
         {
-            if (role == "A") ObserveInstanceBullets();
-            else ObserveInstanceReplicas();
+            // g168: the red shotgun entry needs the replica direction (its spread) alongside the
+            // shared position tracking, so it has its own observer pair; every other admitted
+            // instance keeps the shared Bashellisk observers untouched.
+            if (role == "A")
+            {
+                if (RedShotgunMode) ObserveRedShotgunBullets();
+                else ObserveInstanceBullets();
+            }
+            else
+            {
+                ObserveInstanceReplicas();
+                if (RedShotgunMode) ObserveRedShotgunReplicas();
+            }
         }
         catch (Exception error)
         {
@@ -1215,6 +1235,19 @@ public sealed partial class RealPlayProbe
         public float[] axis = new float[2];
         public float[] firePoint = new float[2];
         public bool arenaValidated, rootEndedImmediately;
+        // g168 red shotgun: the real volley schedule this run produced, its native tick clock and
+        // the aimed/relative geometry measured from the original class, plus the load-window frame
+        // span the pressure observation really covered. All of these are null/zero for instances
+        // that do not use them, so the shared evidence contract is unchanged for Bashellisk.
+        public string waveMode, scheduleClock, waveSchedule;
+        public int volleyCount, volleysDispatched, volleySize, waveSpacingTicks, waveLifetimeTicks;
+        public int scheduleFinalTick, scheduleScriptTicksAtEnd;
+        public bool scheduleTicksCoverLifetime, scheduleDrained, scheduleInterrupted;
+        public float scheduleLoadSeconds;
+        public string scheduleFailure;
+        public int scheduleLoadFirstFrame, scheduleLoadLastFrame;
+        public float[] aimedRelativeAnglesDegrees;
+        public float aimedSpeed;
         // g138 fixture arena: requested by this launch, the generated room is this fixture's own
         // prototype and the floor's entrance, and the peers agree on prototype identity/index/layout.
         public bool arenaRequested, arenaIdentityOk, arenaEntrance;
@@ -1250,7 +1283,7 @@ public sealed partial class RealPlayProbe
         evidence.room = instanceRoomName;
         evidence.selector = instanceSelectorName;
         evidence.selectorSource = instanceSelectorSource;
-        evidence.enemyGuid = InstanceEnemyGuid;
+        evidence.enemyGuid = RedShotgunMode ? instanceEnemyGuid : InstanceEnemyGuid;
         evidence.sourcePrefab = instanceActorName;
         evidence.bankName = instanceBankName;
         evidence.actorNetworkId = instanceActorNetworkId;
@@ -1288,6 +1321,31 @@ public sealed partial class RealPlayProbe
         evidence.arenaPrototypeIndex = instanceArenaPrototypeIndex;
         evidence.arenaOpenCells = instanceArenaOpenCells;
         evidence.arenaTotalCells = instanceArenaTotalCells;
+        // g168: the red shotgun schedule identity. These stay null/zero for Bashellisk, so the
+        // shared evidence shape is unchanged for the accepted instance.
+        if (RedShotgunMode)
+        {
+            evidence.waveMode = redShotgunWaveMode;
+            evidence.scheduleClock = redShotgunClockType;
+            evidence.waveSchedule = redShotgunPlan == null ? null : (redShotgunPlan.mode + ";" + redShotgunPlan.waves
+                + "volleys;" + redShotgunPlan.spacingTicks + "tickSpacing;" + redShotgunPlan.lifetimeTicks + "tickLifetime");
+            evidence.volleyCount = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count;
+            evidence.volleysDispatched = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count;
+            evidence.volleySize = RedShotgunVolley;
+            evidence.waveSpacingTicks = redShotgunPlan == null ? 0 : redShotgunPlan.spacingTicks;
+            evidence.waveLifetimeTicks = redShotgunPlan == null ? 0 : redShotgunPlan.lifetimeTicks;
+            evidence.scheduleFinalTick = redShotgunFinalTick;
+            evidence.scheduleScriptTicksAtEnd = redShotgunScriptTicksAtEnd;
+            evidence.scheduleTicksCoverLifetime = redShotgunTicksCoverLifetime;
+            evidence.scheduleDrained = redShotgunLoadDrained;
+            evidence.scheduleInterrupted = redShotgunScheduleInterrupted;
+            evidence.scheduleLoadSeconds = redShotgunLoadSeconds;
+            evidence.scheduleFailure = redShotgunLoadFailure;
+            evidence.scheduleLoadFirstFrame = redShotgunLoadFirstFrame;
+            evidence.scheduleLoadLastFrame = redShotgunLoadLastFrame;
+            evidence.aimedRelativeAnglesDegrees = redShotgunDryDirections;
+            evidence.aimedSpeed = RedShotgunSpeed;
+        }
         evidence.arenaOwnership = "prototype+flow are allocated by the fixture arena helper and released by "
             + "ProjectileInstanceArena.Uninstall() from RealPlayProbe.Finish; no native asset is destroyed or "
             + "modified; this is not a product or Unity generation claim.";
