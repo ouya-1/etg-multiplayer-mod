@@ -3,7 +3,10 @@
 # extracted verbatim from tests/RealPlayProjectileCases.cs and
 # tests/RealPlayProjectileCaseDiagnostics.cs, and the real Harmony library installs the real
 # prefix/finalizer pair on fixture members. No Unity frame, game run or native execution
-# happens here.
+# happens here. The runner also reads tests/RealPlayProbe.cs, the real probe host, to check
+# the real wiring by syntax tree: exactly one sample call, taken from LateUpdate with the
+# sampler's own tick/gc0 pair, and every case phase entered through the one real phase entry
+# point, so the interval that contains a phase switch cannot silently start being dropped.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
@@ -42,9 +45,118 @@ function Get-DirectFileBytes([string]$Root) {
     if (-not (Test-Path -LiteralPath $Root)) { return [long]0 }
     return [long]((Get-ChildItem -LiteralPath $Root -File -Force | Measure-Object Length -Sum).Sum)
 }
+
+# Real call wiring, read only and by syntax tree: text search would not tell an extracted
+# member from a local reimplementation of it. The interval under test must be the probe
+# host's own LateUpdate sample pair, the sampler must be the one declared in the real case
+# fixture, and every case phase must be entered through the real phase entry point while no
+# other member writes the observation series state: that is what keeps the interval which
+# contains a phase switch published instead of dropped.
+function Test-ProbeWiring([string]$CasesSource, [string]$HostSource) {
+    function Get-RealPlayProbeMethod([Microsoft.CodeAnalysis.SyntaxNode]$Root, [string]$Name) {
+        return @($Root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq $Name -and
+            $_.Parent.Identifier.ValueText -ceq 'RealPlayProbe'
+        })
+    }
+    function Get-IdentifierCalls([Microsoft.CodeAnalysis.SyntaxNode]$Root, [string]$Name) {
+        return @($Root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+            $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -and
+            $_.Expression.Identifier.ValueText -ceq $Name
+        })
+    }
+    function Get-EnclosingMethodName([Microsoft.CodeAnalysis.SyntaxNode]$Node) {
+        $owners = @($Node.Ancestors() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+        })
+        if ($owners.Count -lt 1) { return $null }
+        return $owners[0].Identifier.ValueText
+    }
+    $casesRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+        [IO.File]::ReadAllText($CasesSource)).GetRoot()
+    $hostRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+        [IO.File]::ReadAllText($HostSource)).GetRoot()
+    $sampler = Get-RealPlayProbeMethod $casesRoot 'ObserveProjectileCaseFrame'
+    if ($sampler.Count -ne 1) {
+        throw "Expected exactly one RealPlayProbe.ObserveProjectileCaseFrame declaration (found $($sampler.Count))."
+    }
+    $parameters = @($sampler[0].ParameterList.Parameters)
+    if ($parameters.Count -ne 2 -or $parameters[0].Type.ToString() -cne 'long' -or
+        $parameters[1].Type.ToString() -cne 'int') {
+        throw 'The sampled interval is no longer closed by a (long tick, int gc0) pair.'
+    }
+    $calls = Get-IdentifierCalls $hostRoot 'ObserveProjectileCaseFrame'
+    if ($calls.Count -ne 1) {
+        throw "Expected exactly one ObserveProjectileCaseFrame call site in the probe host (found $($calls.Count))."
+    }
+    $arguments = @($calls[0].ArgumentList.Arguments)
+    if ($arguments.Count -ne 2 -or
+        $arguments[0].Expression.ToString() -cne $parameters[0].Identifier.ValueText -or
+        $arguments[1].Expression.ToString() -cne $parameters[1].Identifier.ValueText) {
+        throw ('The probe host must close the interval with its own sampled ' +
+            "$($parameters[0].Identifier.ValueText)/$($parameters[1].Identifier.ValueText) pair.")
+    }
+    $enclosing = Get-EnclosingMethodName $calls[0]
+    if ($enclosing -cne 'LateUpdate') {
+        throw "The single sample must be taken from the probe host LateUpdate, not from '$enclosing'."
+    }
+    $phaseMethod = Get-RealPlayProbeMethod $casesRoot 'BeginProjectileCasePhase'
+    if ($phaseMethod.Count -ne 1) {
+        throw "Expected exactly one RealPlayProbe.BeginProjectileCasePhase declaration (found $($phaseMethod.Count))."
+    }
+    $phaseWriters = @('BeginProjectileCasePhase', 'ObserveProjectileCaseFrame')
+    $assignments = @($casesRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and
+        $_.Left -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]
+    })
+    $guarded = @('projectileCasePhase', 'projectileCasePreviousTick', 'projectileCasePreviousGc0',
+        'projectileCaseHasBaseline', 'projectileCaseIntervalPhase')
+    $written = @()
+    foreach ($assignment in $assignments) {
+        $name = $assignment.Left.Identifier.ValueText
+        if ($guarded -notcontains $name) { continue }
+        $owner = Get-EnclosingMethodName $assignment
+        if ($null -eq $owner) { throw "$name is assigned outside every method." }
+        $allowed = if ($name -ceq 'projectileCasePhase') { @('BeginProjectileCasePhase') } else { $phaseWriters }
+        if ($allowed -notcontains $owner) {
+            throw "$name is assigned in ${owner}: only $($allowed -join ', ') may write the observation series state."
+        }
+        if ($written -notcontains $name) { $written += $name }
+    }
+    $missed = @($guarded | Where-Object { $written -notcontains $_ })
+    if ($missed.Count -gt 0) {
+        throw "The observation series state is not written where it is declared to be: $($missed -join ', ')."
+    }
+    $driver = Get-RealPlayProbeMethod $casesRoot 'ProjectileCaseChecks'
+    if ($driver.Count -ne 1) {
+        throw "Expected exactly one RealPlayProbe.ProjectileCaseChecks declaration (found $($driver.Count))."
+    }
+    $phaseCalls = @($driver[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -and
+        $_.Expression.Identifier.ValueText -ceq 'BeginProjectileCasePhase'
+    })
+    if ($phaseCalls.Count -lt 4) {
+        throw ('The case driver must enter every phase through BeginProjectileCasePhase ' +
+            "(found $($phaseCalls.Count) calls).")
+    }
+    $phases = @($phaseCalls | ForEach-Object { $_.ArgumentList.Arguments[0].Expression.ToString() })
+    foreach ($phase in @('0', '1', '2', '3')) {
+        if ($phases -notcontains $phase) {
+            throw "The case driver never enters phase $phase through BeginProjectileCasePhase."
+        }
+    }
+    return [ordered]@{sampler='ObserveProjectileCaseFrame'; callSite=$enclosing
+        tickArgument=$parameters[0].Identifier.ValueText; gcArgument=$parameters[1].Identifier.ValueText
+        phasesEntered=@($phases | Sort-Object -Unique); seriesStateWriters=$phaseWriters
+        driverCalls=$phaseCalls.Count}
+}
 $casesFile = Join-Path $PSScriptRoot 'RealPlayProjectileCases.cs'
 $diagnosticsFile = Join-Path $PSScriptRoot 'RealPlayProjectileCaseDiagnostics.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileCaseObservationTests.cs'
+$probeHost = Join-Path $PSScriptRoot 'RealPlayProbe.cs'
 $game = Split-Path $project -Parent
 $core = Join-Path $game 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
@@ -55,15 +167,15 @@ $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAn
     Join-Path $parserRoot $name
 })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-foreach ($path in @($csc) + $libraries + $parsers) {
+foreach ($path in @($csc, $probeHost) + $libraries + $parsers) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Required offline input is missing: $path"
     }
 }
 # The fixture runs every case; a suite that silently skipped cases must not read as a pass.
-$expectedCases = 11
+$expectedCases = 16
 $scratch = Join-Path $Out 'scratch'
-$paths = @($casesFile, $diagnosticsFile, $fixture, $PSCommandPath, $csc) + $libraries + $parsers
+$paths = @($casesFile, $diagnosticsFile, $fixture, $probeHost, $PSCommandPath, $csc) + $libraries + $parsers
 $inputs = @($paths | ForEach-Object {
     [ordered]@{path=$_;bytes=(Get-Item -LiteralPath $_).Length;sha256=(Get-FileHash -LiteralPath $_).Hash}
 })
@@ -71,12 +183,13 @@ $inputs | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'in
 $result = [ordered]@{
     status='INCOMPLETE';case=$Case;expectedCases=$expectedCases;cases=0;checks=0
     fixtureChecks=0;fixtureFailures=0;failures=@();summary=@();scratchArtifacts=@()
-    harmonyExecution=$false;unityExecution=$false;nativeExecution=$false
-    boundary='The observed probe members are extracted verbatim and the real Harmony library installs the patches, but the patched members, the probe host, Unity time/JSON and the native bullet bank are fixtures. No Unity frame, game run or native execution: this proves the emitted frame/heap table schemas, nesting, cross-frame, exception, observer-failure, capacity, phase and allocation-off behaviour only.'
+    harmonyExecution=$false;unityExecution=$false;nativeExecution=$false;wiring=$null
+    boundary='The observed probe members are extracted verbatim and the real Harmony library installs the patches, but the patched members, the probe host, Unity time/JSON and the native bullet bank are fixtures. No Unity frame, game run or native execution: this proves the emitted frame/heap table schemas, nesting, cross-frame, exception, observer-failure, capacity, phase-switch, GC-window and allocation-off behaviour only, and it checks the real wiring by syntax tree: the probe host takes its single sample from LateUpdate with the sampler''s own tick/gc0 pair and the real case driver enters every phase through the one real phase entry point.'
     powerShell=$PSVersionTable.PSVersion.ToString();compilerExit=$null;testExit=$null
 }
 try {
     foreach ($path in $parsers) { Add-Type -Path $path }
+    $result.wiring = Test-ProbeWiring -CasesSource $casesFile -HostSource $probeHost
     $spans = [Collections.Generic.List[object]]::new()
     $generated = [Text.StringBuilder]::new()
     $null = $generated.Append("using System;`nusing System.Collections;`nusing System.Collections.Generic;`n")
@@ -113,9 +226,11 @@ try {
         }
     }
     Add-ProbeMembers $casesFile @('ProjectileCaseFrame', 'ProjectileCaseEvidence', 'projectileCaseName',
-        'projectileCaseFrames', 'projectileCaseMap', 'projectileCasePreviousTick', 'projectileCasePhase',
+        'projectileCaseFrames', 'projectileCaseMap', 'projectileCasePreviousTick', 'projectileCaseHasBaseline',
+        'projectileCasePreviousGc0', 'projectileCaseIntervalPhase', 'projectileCasePhase',
         'projectileCaseCreated', 'projectileCaseFrameDrops', 'projectileCaseStarted', 'ProjectileCaseMode',
-        'ObserveProjectileCaseFrame', 'ProjectileCasePercentile', 'WriteProjectileCaseEvidence')
+        'BeginProjectileCasePhase', 'ObserveProjectileCaseFrame', 'ProjectileCasePercentile',
+        'WriteProjectileCaseEvidence')
     Add-ProbeMembers $diagnosticsFile @('CaseEventNames', 'CaseEvent', 'CaseHeapScope', 'CaseHeapSample',
         'caseEventMask', 'caseEvents', 'caseHeapSamples', 'caseHeapMethods', 'caseHeapNames', 'caseObjectIds',
         'caseStateProjectile', 'caseHeapEnabled', 'caseIdentityCapacity', 'caseEventDrops', 'caseHeapDrops',

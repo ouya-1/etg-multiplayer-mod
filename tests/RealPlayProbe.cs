@@ -45,6 +45,16 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         root = Path.GetFullPath(Arg("-etgm-real-root"));
         role = Arg("-etgm-tag");
         projectileCaseName = Arg("-etgm-projectile-case");
+        projectileInstanceId = Arg("-etgm-projectile-instance");
+        if (!String.IsNullOrEmpty(projectileCaseName) && !String.IsNullOrEmpty(projectileInstanceId))
+        {
+            // The case table and the single-instance observation are separate entries; a
+            // mixed launch is rejected before any probe work starts.
+            File.WriteAllText(Path.Combine(output, "instance-startup-failure.txt"),
+                "Projectile case and projectile instance observation are separate entries.");
+            Environment.Exit(86);
+            return;
+        }
         roles = (Arg("-etgm-real-roles") ?? "A,B").Split(',');
         try
         {
@@ -69,7 +79,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Foyer.DoIntroSequence = false;
         Application.runInBackground = true;
         QualitySettings.vSyncCount = 0;
-        Application.targetFrameRate = ProjectileCaseMode
+        Application.targetFrameRate = ProjectileCaseMode || ProjectileInstanceMode
             ? int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture) : 30;
         if (Arg("-etgm-gen-trace") == "true") DungeonGenerationTrace.Install(output);
         trace = new StreamWriter(Path.Combine(output, "realplay.log"));
@@ -81,6 +91,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
         InstallProjectileMotionTrace(observation);
         InstallProjectileCaseDiagnostics(observation);
+        InstallProjectileInstanceDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
@@ -138,6 +149,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + "	" + probeClockIso + "	" + probeClockText + "	" + gc0);
         previousFrameTick = tick;
         ObserveProjectileCaseFrame(tick, gc0);
+        ObserveProjectileInstanceFrame();
         ObserveProjectileMotionFrame();
         SafeObserveResponseFrame();
         ObserveCombatResponseFrame();
@@ -735,6 +747,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             if (ProjectileCaseMode)
             {
                 yield return ProjectileCaseChecks();
+                yield break;
+            }
+            if (ProjectileInstanceMode)
+            {
+                yield return ProjectileInstanceChecks();
                 yield break;
             }
             if (floor == 1 && Arg("-etgm-recovery-completion") == "true")

@@ -152,11 +152,15 @@ public sealed partial class RealPlayProbe
         "native-exception-propagates-and-is-marked", "observer-failure-is-a-visible-drop",
         "cross-frame-interval-keeps-its-own-frames", "heap-capacity-drops-are-counted",
         "phase-gate-stops-recording-without-silence", "frame-table-keeps-columns-and-counts-overflow",
-        "detached-probe-records-nothing"
+        "detached-probe-records-nothing",
+        "phase-switch-keeps-the-boundary-interval", "phase-zero-restart-arms-a-new-baseline",
+        "frame-capacity-overflow-advances-the-baseline", "unarmed-series-publishes-no-interval",
+        "first-gc-window-opens-at-the-switch-baseline"
     };
     private static readonly Action[] CaseBodies = {
         AllocationOff, AllocationOn, SampleShape, Nested, NativeException, ObserverFailure,
-        CrossFrame, HeapCapacity, PhaseGate, FrameSamples, DetachedProbe
+        CrossFrame, HeapCapacity, PhaseGate, FrameSamples, DetachedProbe,
+        PhaseSwitchBoundary, PhaseZeroRestart, FrameCapacityBaseline, UnarmedSeriesStart, FirstGcWindow
     };
 
     private string Arg(string name)
@@ -578,12 +582,15 @@ public sealed partial class RealPlayProbe
     private static void FrameSamples()
     {
         RealPlayProbe probe = instance;
-        probe.projectileCasePhase = 2;
         probe.projectileCaseFrames = new List<ProjectileCaseFrame>(3);
         probe.projectileCaseFrameDrops = 0;
-        probe.projectileCasePreviousTick = 0;
         probe.projectileCaseStarted = 0f;
         probe.projectileCaseCreated = 4;
+        // The real phase entry point arms the series: phase 0 closes whatever ran before, and
+        // the switch into phase 2 keeps the still unarmed baseline, so the first sample below
+        // arms it without publishing a fabricated interval.
+        probe.BeginProjectileCasePhase(0);
+        probe.BeginProjectileCasePhase(2);
         Time.realtimeSinceStartup = 1f;
         for (int i = 1; i <= 6; i++)
         {
@@ -594,16 +601,19 @@ public sealed partial class RealPlayProbe
             "the bounded frame buffer keeps three samples and counts two drops");
         ProjectileCaseFrame row = probe.projectileCaseFrames[0];
         Require(row.frame == 702 && row.startTick == 1000 && row.endTick == 2000 && row.gc0 == 702
-            && row.phase == 2 && Math.Abs(row.ms - (float)(1000.0 * 1000.0 / System.Diagnostics.Stopwatch.Frequency)) < .001f,
-            "the first kept sample carries its real frame and its own tick interval");
+            && row.phase == 2 && row.startPhase == 2 && row.endPhase == 2 && row.startGc0 == 701
+            && Math.Abs(row.ms - (float)(1000.0 * 1000.0 / System.Diagnostics.Stopwatch.Frequency)) < .001f,
+            "the first kept sample carries its real frame, its own tick interval, both phases and the GC baseline");
         probe.WriteProjectileCaseEvidence("OBSERVED_OFFLINE", "offline-frames", 4, 25);
         string[] rows = File.ReadAllLines(Path.Combine(scratch, "projectile-case-frames.tsv"));
         Require(rows.Length == 4, "the frame table has a header plus the three kept samples");
-        Require(rows[0] == "seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick",
-            "the frame table keeps its published columns and appends frame/startTick/endTick");
+        Require(rows[0] == "seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick"
+            + "\tstartPhase\tendPhase\tstartGc0",
+            "the frame table keeps its published columns and appends the phase and GC-baseline audit columns");
         string[] cells = rows[1].Split('\t');
-        Require(cells.Length == 8 && cells[5] == "702" && cells[6] == "1000" && cells[7] == "2000",
-            "the frame row carries the real frame and both ticks");
+        Require(cells.Length == 11 && cells[5] == "702" && cells[6] == "1000" && cells[7] == "2000"
+            && cells[8] == "2" && cells[9] == "2" && cells[10] == "701",
+            "the frame row carries the real frame, both ticks, both phases and the GC baseline");
         string evidence = File.ReadAllText(Path.Combine(scratch, "projectile-case.json"));
         Require(evidence.Contains("\"frameObservationDrops\":2")
             && evidence.Contains("\"caseId\":\"offline-frames\"")
@@ -623,5 +633,177 @@ public sealed partial class RealPlayProbe
         instance = probe;
         Require(probe.caseHeapSamples.Count == 0 && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
             "without an active probe the observed methods record nothing");
+    }
+
+    // The same real sequence the case driver runs: close whatever series was active, arm a
+    // fresh one through the real phase entry point and re-point the bounded buffer the driver
+    // allocates. Nothing here reimplements the sampler: every row below is written by it.
+    private static RealPlayProbe FreshFrameSeries(int capacity)
+    {
+        RealPlayProbe probe = Fresh(false);
+        probe.BeginProjectileCasePhase(0);
+        probe.projectileCaseFrames = new List<ProjectileCaseFrame>(capacity);
+        probe.projectileCaseFrameDrops = 0;
+        probe.projectileCaseStarted = 0f;
+        probe.BeginProjectileCasePhase(1);
+        return probe;
+    }
+
+    private static void PhaseSwitchBoundary()
+    {
+        RealPlayProbe probe = FreshFrameSeries(16);
+        Time.realtimeSinceStartup = 1f;
+        Time.frameCount = 900;
+        probe.ObserveProjectileCaseFrame(1000L, 70);
+        Require(probe.projectileCaseFrames.Count == 0 && probe.projectileCaseFrameDrops == 0,
+            "the first sample of a series only arms its baseline");
+        Time.frameCount = 901;
+        probe.ObserveProjectileCaseFrame(2000L, 70);
+        probe.BeginProjectileCasePhase(2);
+        Time.frameCount = 902;
+        probe.ObserveProjectileCaseFrame(3000L, 71);
+        Time.frameCount = 903;
+        probe.ObserveProjectileCaseFrame(4000L, 71);
+        probe.BeginProjectileCasePhase(3);
+        Time.frameCount = 904;
+        probe.ObserveProjectileCaseFrame(5000L, 72);
+        Require(probe.projectileCaseFrames.Count == 4 && probe.projectileCaseFrameDrops == 0,
+            "every interval of the series is published once, got " + probe.projectileCaseFrames.Count);
+        for (int i = 1; i < probe.projectileCaseFrames.Count; i++)
+            Require(probe.projectileCaseFrames[i - 1].endTick == probe.projectileCaseFrames[i].startTick,
+                "consecutive intervals keep the real LateUpdate ticks across a phase switch");
+        ProjectileCaseFrame before = probe.projectileCaseFrames[0];
+        ProjectileCaseFrame atSwitch = probe.projectileCaseFrames[1];
+        ProjectileCaseFrame afterSwitch = probe.projectileCaseFrames[2];
+        ProjectileCaseFrame tail = probe.projectileCaseFrames[3];
+        Require(before.startPhase == 1 && before.endPhase == 1 && before.phase == 1
+            && before.startGc0 == 70 && before.gc0 == 70 && before.frame == 901,
+            "the interval before the switch names phase 1 as both of its phases");
+        Require(atSwitch.startPhase == 1 && atSwitch.endPhase == 2 && atSwitch.phase == 2
+            && atSwitch.startTick == 2000 && atSwitch.endTick == 3000 && atSwitch.startGc0 == 70
+            && atSwitch.gc0 == 71 && atSwitch.frame == 902,
+            "the interval that contains the switch keeps its ticks, its own frame, both real phases and its GC baseline");
+        Require(afterSwitch.startPhase == 2 && afterSwitch.endPhase == 2 && afterSwitch.phase == 2
+            && afterSwitch.startTick == 3000 && afterSwitch.endTick == 4000 && afterSwitch.startGc0 == 71,
+            "the first full phase-2 interval starts where the switch interval ended");
+        Require(tail.startPhase == 2 && tail.endPhase == 3 && tail.phase == 3
+            && tail.startTick == 4000 && tail.endTick == 5000 && tail.startGc0 == 71 && tail.gc0 == 72,
+            "the interval that leaves phase 2 is published with phase 2 as its start phase");
+        probe.WriteProjectileCaseEvidence("OBSERVED_OFFLINE", "offline-phase-switch", 4, 25);
+        string[] rows = File.ReadAllLines(Path.Combine(scratch, "projectile-case-frames.tsv"));
+        Require(rows.Length == 5, "the frame table holds a header plus the four published intervals");
+        string[] cells = rows[2].Split('\t');
+        Require(cells.Length == 11 && cells[1] == "2" && cells[5] == "902" && cells[6] == "2000"
+            && cells[7] == "3000" && cells[8] == "1" && cells[9] == "2" && cells[10] == "70",
+            "the switch row carries its real frame, both ticks, both phases and its GC baseline");
+        string evidence = File.ReadAllText(Path.Combine(scratch, "projectile-case.json"));
+        Require(evidence.Contains("\"frames\":2") && evidence.Contains("\"gc0\":1"),
+            "the switch interval counts as an active frame and opens the GC window: " + evidence);
+    }
+
+    private static void PhaseZeroRestart()
+    {
+        RealPlayProbe probe = FreshFrameSeries(8);
+        Time.realtimeSinceStartup = 1f;
+        Time.frameCount = 970;
+        probe.ObserveProjectileCaseFrame(1000L, 70);
+        probe.ObserveProjectileCaseFrame(2000L, 70);
+        Require(probe.projectileCaseFrames.Count == 1 && probe.projectileCaseFrames[0].startTick == 1000,
+            "the first series published its own interval");
+        probe.BeginProjectileCasePhase(0);
+        Time.frameCount = 971;
+        probe.ObserveProjectileCaseFrame(9000L, 70);
+        Require(probe.projectileCaseFrames.Count == 1 && probe.projectileCaseFrameDrops == 0,
+            "phase zero publishes nothing and drops nothing");
+        probe.projectileCaseFrames.Clear();
+        probe.projectileCaseFrameDrops = 0;
+        Time.realtimeSinceStartup = 6f;
+        probe.projectileCaseStarted = 5f;
+        probe.BeginProjectileCasePhase(1);
+        probe.ObserveProjectileCaseFrame(20000L, 80);
+        Require(probe.projectileCaseFrames.Count == 0, "the restarted series arms a baseline of its own");
+        probe.ObserveProjectileCaseFrame(21000L, 81);
+        Require(probe.projectileCaseFrames.Count == 1, "the restarted series publishes its own first interval");
+        ProjectileCaseFrame row = probe.projectileCaseFrames[0];
+        Require(row.startTick == 20000 && row.endTick == 21000 && row.startGc0 == 80 && row.gc0 == 81
+            && row.seconds == 1f && row.startPhase == 1 && row.endPhase == 1,
+            "the restarted interval starts at the new series' first sample, never at the closed series' tick");
+    }
+
+    private static void FrameCapacityBaseline()
+    {
+        RealPlayProbe probe = FreshFrameSeries(2);
+        Time.realtimeSinceStartup = 1f;
+        for (int i = 1; i <= 4; i++)
+        {
+            Time.frameCount = 960 + i;
+            probe.ObserveProjectileCaseFrame(1000L * i, 70 + i);
+        }
+        Require(probe.projectileCaseFrames.Count == 2 && probe.projectileCaseFrameDrops == 1,
+            "the bounded frame buffer keeps two intervals and counts the overflow");
+        Require(probe.projectileCaseFrames[0].startTick == 1000 && probe.projectileCaseFrames[1].endTick == 3000,
+            "the kept intervals are the first ones in tick order");
+        // Only the buffer is bounded: the baseline advanced with the dropped sample, so the
+        // next kept interval starts where the drop ended instead of being stretched over it.
+        probe.projectileCaseFrames = new List<ProjectileCaseFrame>(4);
+        probe.ObserveProjectileCaseFrame(5000L, 75);
+        Require(probe.projectileCaseFrames.Count == 1 && probe.projectileCaseFrameDrops == 1,
+            "the first interval after the overflow is kept without another drop");
+        ProjectileCaseFrame row = probe.projectileCaseFrames[0];
+        Require(row.startTick == 4000 && row.endTick == 5000 && row.startGc0 == 74 && row.gc0 == 75
+            && row.startPhase == 1 && row.endPhase == 1,
+            "the interval after an overflow starts at the dropped sample's tick and GC baseline");
+    }
+
+    private static void UnarmedSeriesStart()
+    {
+        RealPlayProbe probe = FreshFrameSeries(4);
+        Time.realtimeSinceStartup = 1f;
+        Time.frameCount = 950;
+        probe.ObserveProjectileCaseFrame(1000L, 70);
+        Require(probe.projectileCaseFrames.Count == 0 && probe.projectileCaseFrameDrops == 0,
+            "an unarmed series publishes no interval instead of a fabricated start tick");
+        // A tick the probe really reported as zero is a real sample value: it arms the
+        // baseline and the next interval is published from it, so an interval is never lost
+        // to the sentinel the baseline used to be compared against.
+        probe.BeginProjectileCasePhase(0);
+        probe.BeginProjectileCasePhase(1);
+        probe.ObserveProjectileCaseFrame(0L, 71);
+        Require(probe.projectileCaseFrames.Count == 0, "a zero tick arms the baseline without publishing a row");
+        probe.ObserveProjectileCaseFrame(1500L, 71);
+        Require(probe.projectileCaseFrames.Count == 1, "the interval that opens on a real zero tick is published");
+        ProjectileCaseFrame row = probe.projectileCaseFrames[0];
+        Require(row.startTick == 0 && row.endTick == 1500 && row.gc0 == 71 && row.ms > 0f
+            && row.startPhase == 1 && row.endPhase == 1,
+            "the published interval carries the sampled ticks and never a fabricated one");
+    }
+
+    private static void FirstGcWindow()
+    {
+        RealPlayProbe probe = FreshFrameSeries(8);
+        Time.realtimeSinceStartup = 1f;
+        probe.ObserveProjectileCaseFrame(1000L, 40);
+        probe.ObserveProjectileCaseFrame(2000L, 41);
+        probe.BeginProjectileCasePhase(2);
+        probe.ObserveProjectileCaseFrame(3000L, 42);
+        probe.ObserveProjectileCaseFrame(4000L, 43);
+        probe.BeginProjectileCasePhase(3);
+        probe.ObserveProjectileCaseFrame(5000L, 44);
+        probe.WriteProjectileCaseEvidence("OBSERVED_OFFLINE", "offline-first-gc-window", 4, 25);
+        string[] rows = File.ReadAllLines(Path.Combine(scratch, "projectile-case-frames.tsv"));
+        Require(rows.Length == 5,
+            "the table holds the phase-1 interval, the switch interval, the phase-2 interval and the phase-3 tail");
+        string[] switchCells = rows[2].Split('\t');
+        Require(switchCells[8] == "1" && switchCells[9] == "2",
+            "the switch interval names phase 1 as its start and phase 2 as its end");
+        Require(rows[4].Split('\t')[8] == "2" && rows[4].Split('\t')[9] == "3",
+            "the tail row leaves phase 2 visibly instead of being dropped or mislabelled");
+        string evidence = File.ReadAllText(Path.Combine(scratch, "projectile-case.json"));
+        Require(evidence.Contains("\"gc0\":2"),
+            "the GC window opens at the baseline of the interval that contains the switch and closes on the last"
+                + " phase-2 interval, so the collection inside the switch interval counts and the tail does not: " + evidence);
+        Require(evidence.Contains("\"frames\":2"),
+            "the active distribution covers the switch interval and the first full phase-2 interval");
+        Require(evidence.Contains("\"framesOver50\":0"), "short offline intervals are not reported as long frames");
     }
 }

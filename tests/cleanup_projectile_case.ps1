@@ -14,8 +14,20 @@ $outer = Split-Path $Run -Parent
 $casePath = Join-Path $outer 'case-result.json'
 $case = Get-Content -LiteralPath $casePath -Raw | ConvertFrom-Json
 $native = Get-Content -LiteralPath (Join-Path $Run 'result.json') -Raw | ConvertFrom-Json
+$nativeEntry = $null
+$nativeKind = $null
+if ($case.instance) {
+    if ($case.instance -cne $case.case) { throw 'Instance receipt binds two different identities.' }
+    if (-not $native.projectileInstance) { throw 'Instance receipt has no native projectileInstance entry.' }
+    $nativeEntry = $native.projectileInstance
+    $nativeKind = 'Instance'
+} elseif ($case.case) {
+    if (-not $native.projectileCase) { throw 'Case receipt has no native projectileCase entry.' }
+    $nativeEntry = $native.projectileCase
+    $nativeKind = 'Case'
+}
 if ($case.nativeRun -ine $Run -or $case.mode -cne 'Native' -or $case.remainingGamePids.Count -ne 0 -or
-    -not $native.projectileCase -or $native.projectileCase -cne $case.case) {
+    -not $nativeKind -or $nativeEntry -cne $case.case) {
     throw 'Independent native case ownership or completion is not established.'
 }
 $planPath = Join-Path $outer 'cleanup-plan.json'
@@ -51,7 +63,7 @@ if (-not $Apply) {
         $null = Get-CheckedFile $file.FullName
         $relative = [IO.Path]::GetRelativePath($Run, $file.FullName)
         $keep = $relative -match '^[^\\]+\.json$|^[AB]-floor1\.tsv$|^[AB]\\save(?:-legacy)?\\|^[AB]\\BepInEx\\config\\|^[AB]\\BepInEx\\LogOutput\.log$|^[AB]\\[^\\]+\.(json|log|tsv|txt|png)$|^[AB]\\projectile-visuals\\|^experience-[^\\]+\\(report\.md|summary\.json|inputs\.csv)$'
-        $keep = $keep -or $relative -match '^inputs\\(network-plan\.json|RealPlayProjectileCases\.cs|RealPlayProjectileCaseDiagnostics\.cs|RealPlayProjectileMotion\.cs|RealPlayProbe\.cs|run_real_play_probe\.ps1|projectile-cases\.json)$'
+        $keep = $keep -or $relative -match '^inputs\\(network-plan\.json|RealPlayProjectileCases\.cs|RealPlayProjectileCaseDiagnostics\.cs|RealPlayProjectileInstance\.cs|RealPlayProjectileMotion\.cs|RealPlayProbe\.cs|run_real_play_probe\.ps1|projectile-cases\.json|projectile-instance\.json)$'
         $keep = $keep -or ($native.status -cne 'PASS' -and $relative -match '^[AB]\\stall\.dmp$')
         [pscustomobject][ordered]@{path=$file.FullName;relative=$relative;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName).Hash
             action=$(if ($keep) {'keep'} else {'delete'})

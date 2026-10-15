@@ -194,13 +194,14 @@
         {"kind":"original_resource","path":"../EtG_Data/globalgamemanagers.assets","bytes":2645820,"sha256":"D781E9B557D82704FE13622D5BD7CBBA2643CF3888FA7FD17CCE2BA543CDBE45","locator":"上述MonoBehaviour的m_Script PPtr解析所用MonoScript类名"}
       ],
       "issue_id":33,
-      "status":"source_confirmed",
-      "confidence":{"level":"high","scope":"原版源码行为与三份精确资源身份、bigBullet实际PPtr/Prefab组件/精灵/单攻击配置已确认；未执行原生、伤害碰撞、派生VFX或性能，不代表同数组其他攻击已核实"},
+      "status":"in_progress",
+      "confidence":{"level":"high","scope":"原版源码行为与三份精确资源身份、bigBullet实际PPtr/Prefab组件/精灵/单攻击配置已确认。g121双端启动但场地预检失败、0发弹；原生运动、伤害碰撞、派生VFX和性能待核实，不代表同数组其他攻击已核实"},
       "record_kind":"projectile",
       "classification_ids":["P-BOSS-002"],
       "implementation_status":"not_verified",
       "test_case":"tests/projectile-instances/bashellisk-side-wave.json",
-      "verification":{"source":"pass_source_only","resources":"pass_resource_only","native":"not_run","performance":"not_run"},
+      "verification":{"source":"pass_source_only","resources":"pass_resource_only","native":"fail","performance":"not_run"},
+      "native_result":{"run":"g121","path":"build/issue33-native-g121-lane/case-result.json","sha256":"6DDA2A0ED14B3AF28A6C1BB9B475F4427351BBD988C5F5EB3D669F531707745A","status":"FAIL_NATIVE","child_exit":1,"stage":"arena_preflight","source_created":0,"rows":0,"issue_closure_eligible":false,"input_case_sha256":"40EECBDFAF3B2817130EFFA5F1EBB8C578D7F29FA8F8A28EDB51DD184E28A0D6","boundary":"原生probe编译及双端启动完成；有限2916候选/50物理扫描均未通过11.9166565净空要求，尚无实际弹体观察。当前实例记录后补运行状态，不改写冻结输入。"},
       "resource_result":{"run":"g102","projectile_id":"PRJ-BOSS-BASHELLISK-SIDE-WAVE","issue_id":33,"status":"PASS_RESOURCE_ONLY","runner":"tests/projectile-instances/test_bashellisk_side_wave_resources.py","runner_sha256":"D92BC1A92D90BE5C467CD752FE548459410ED96248BD080DEAC6CB911BBCEBEC","normal_exit":0,"missing_root_exit":1,"resources_checked":3,"issue_closure_eligible":false,"output":"stdout_only","stdout_bytes":5055,"stdout_sha256":"872CE76E16713C9FB55850CF958D0B71CBB75200641B9AED127D7527984D5648","artifact_bytes":0,"native":"not_run","performance":"not_run"},
       "source_result":{"run":"g65","path":"build/issue33-source-g65/result.json","sha256":"0C5C7DB8E8D8BECF1A42133BCE7EE8BBA1EA44BF35E218CEF1B0D4759AB04CF3","checks":26,"failed":0,"status":"PASS_SOURCE_ONLY"}
     },

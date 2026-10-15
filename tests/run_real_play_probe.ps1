@@ -20,6 +20,7 @@
     [switch]$ProjectileMotionTrace,
     [switch]$ProjectileAllocationTrace,
     [string]$ProjectileCase,
+    [string]$ProjectileInstance,
     [ValidateRange(1,2048)][int]$ProjectileCount = 48,
     [ValidateRange(5,90)][int]$ProjectileSeconds = 15,
     [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
@@ -84,6 +85,28 @@ if ($ProjectileCase) {
 }
 if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 5)) {
     throw 'FullRun is a distinct enhanced five-floor native gameplay mode.'
+}
+# Single-instance native observation: one admitted instance, two roles, and no other mode.
+# This gate runs before any output directory, save backup or process is created.
+if ($ProjectileInstance) {
+    if ($ProjectileInstance -cnotmatch '^[a-z0-9\-]{1,64}$') { throw 'Unknown native projectile instance.' }
+    $instancePath = Join-Path $PSScriptRoot "projectile-instances\$ProjectileInstance.json"
+    if (-not (Test-Path -LiteralPath $instancePath -PathType Leaf)) { throw 'Unknown native projectile instance.' }
+    $instanceCaseStartSha256 = (Get-FileHash -LiteralPath $instancePath).Hash
+    $instanceCase = Get-Content -LiteralPath $instancePath -Raw | ConvertFrom-Json
+    if ((Get-FileHash -LiteralPath $instancePath).Hash -cne $instanceCaseStartSha256) {
+        throw 'Native projectile instance changed while reading admission.'
+    }
+    if ($instanceCase.schema -ne 1 -or $instanceCase.issue_id -lt 1 -or -not $instanceCase.native_entry -or
+        $instanceCase.native_entry.admitted -ne $true) {
+        throw 'Native projectile instance is not admitted by its instance record.'
+    }
+    if ($ProjectileCase -or $ProjectileMotionTrace -or $ProjectileAllocationTrace -or $Combat -or $FullRun -or
+        $Round2 -or $Response -or $CombatResponse -or $Tables -or $PreplacedTables -or $IsolationOnly -or
+        $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or
+        $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2) {
+        throw 'ProjectileInstance is an independent two-peer native observation, not a gameplay completion run.'
+    }
 }
 if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing EtG detected; nothing stopped or launched.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -314,7 +337,7 @@ try {
     $formalFilesBefore | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'formal-files-before.json') -Encoding UTF8
     $managed = Join-Path $game 'EtG_Data\Managed'
     $refs = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll','PlayMaker.dll',
-        'UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll',
+        'UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll','UnityEngine.AnimationModule.dll',
         'UnityEngine.ScreenCaptureModule.dll','UnityEngine.JSONSerializeModule.dll',
         'UnityEngine.IMGUIModule.dll','UnityEngine.TextRenderingModule.dll') | ForEach-Object { "-r:$managed\$_" }
     $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll")
@@ -328,12 +351,21 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','projectile-cases.json','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','RealPlayProjectileInstance.cs','projectile-cases.json','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
+    }
+    if ($ProjectileInstance) {
+        $instanceFrozenPath = Join-Path $inputs 'projectile-instance.json'
+        Copy-Item -LiteralPath $instancePath -Destination $instanceFrozenPath
+        $sourceHashes['projectile-instance.json'] = (Get-FileHash -LiteralPath $instanceFrozenPath).Hash
+        if ($sourceHashes['projectile-instance.json'] -cne $instanceCaseStartSha256) {
+            throw 'Native projectile instance changed before input freeze.'
+        }
+        $instanceCase = Get-Content -LiteralPath $instanceFrozenPath -Raw | ConvertFrom-Json
     }
     $legacyGoal = Join-Path $PSScriptRoot 'fixtures/legacy-goal-20261008'
     foreach ($name in @('GOAL.md','GOAL_HISTORY_2026-10-06_before_priority_cleanup.md')) {
@@ -414,6 +446,7 @@ try {
         (Join-Path $inputs 'RealPlayProjectileMotion.cs') `
         (Join-Path $inputs 'RealPlayProjectileCases.cs') `
         (Join-Path $inputs 'RealPlayProjectileCaseDiagnostics.cs') `
+        (Join-Path $inputs 'RealPlayProjectileInstance.cs') `
         (Join-Path $inputs 'RealPlayEnemyVisuals.cs') `
         (Join-Path $inputs 'RealPlayExplosionTrace.cs') `
         (Join-Path $inputs 'RealPlayStatueVfxTrace.cs') `
@@ -533,6 +566,11 @@ try {
         if ($ProjectileCase) {
             $argsList += @('-etgm-projectile-case',$ProjectileCase,'-etgm-projectile-issue',$case[0].issue.ToString(),
                 '-etgm-projectile-count',$ProjectileCount.ToString(),'-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
+                '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
+        }
+        if ($ProjectileInstance) {
+            $argsList += @('-etgm-projectile-instance',$ProjectileInstance,'-etgm-projectile-issue',$instanceCase.issue_id.ToString(),
+                '-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
                 '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
         }
         $argsList += @('-etgm-screenshot-capture',$ScreenshotCapture)
@@ -838,6 +876,11 @@ try {
                 projectileAllocationTrace=[bool]$ProjectileAllocationTrace;
                 projectileCase=$ProjectileCase; projectileCount=$ProjectileCount; projectileSeconds=$ProjectileSeconds;
                 projectileFrameRate=$ProjectileFrameRate;
+                projectileInstance=$ProjectileInstance;
+                projectileInstanceIssue=$(if ($ProjectileInstance) { $instanceCase.issue_id } else { 0 });
+                projectileInstanceCase=$(if ($ProjectileInstance) { $instancePath } else { $null });
+                projectileInstanceCaseSha256=$(if ($ProjectileInstance) { $instanceCaseStartSha256 } else { $null });
+                projectileInstanceFrozenCase=$(if ($ProjectileInstance) { $instanceFrozenPath } else { $null });
                 perfCounters=[bool]$PerfCounters;
                 screenshotCapture=$ScreenshotCapture;
                 isolationOnly=[bool]$IsolationOnly; platformIsolationVersion=1;
