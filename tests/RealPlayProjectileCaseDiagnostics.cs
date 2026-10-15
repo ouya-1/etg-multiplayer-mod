@@ -19,16 +19,21 @@ public sealed partial class RealPlayProbe
         public int stage, frame, wave, ordinal;
         public float seconds;
     }
+    // Struct state, no allocation on the observed path: the prefix fills it and the
+    // finalizer is the single settlement point for that invocation (no postfix exists).
     public struct CaseHeapScope
     {
-        public int method, phase, gc;
+        public int method, phase, gc, depth, startFrame;
         public long bytes, tick;
         public bool active;
     }
+    // The published columns keep their meaning; start/end frame and tick, depth and the
+    // exception marker are the audit fields for that boundary.
     private struct CaseHeapSample
     {
-        public int method, phase, frame, gc;
-        public long delta;
+        public int method, phase, frame, gc, startFrame, endFrame, depth;
+        public bool exception;
+        public long delta, startTick, endTick;
         public double ms;
     }
     private Dictionary<uint, int> caseEventMask;
@@ -39,7 +44,7 @@ public sealed partial class RealPlayProbe
     private IDictionary<Projectile, uint> caseObjectIds;
     private FieldInfo caseStateProjectile;
     private bool caseHeapEnabled;
-    private int caseIdentityCapacity, caseEventDrops, caseHeapDrops;
+    private int caseIdentityCapacity, caseEventDrops, caseHeapDrops, caseHeapNesting;
 
     private void InstallProjectileCaseDiagnostics(Harmony observation)
     {
@@ -59,16 +64,38 @@ public sealed partial class RealPlayProbe
         caseHeapEnabled = Arg("-etgm-projectile-allocation") == "true";
         if (!caseHeapEnabled) return;
         foreach (string name in new string[] { "Update", "PumpReceive", "TickProjectileSync",
-            "HandleProjectileSnapshot", "CreateRemoteProjectile", "TickTeammateShots", "RefreshResourceTelemetry" })
+            "HandleProjectileSnapshot", "CreateRemoteProjectile", "TickTeammateShots", "RefreshResourceTelemetry",
+            "RegisterHostProjectile", "OnNetworkProjectileDestroyed", "RemoveHostProjectile",
+            "TickRemoteProjectiles", "HandleProjectileRemove", "DestroyRemoteProjectile" })
         {
             MethodInfo method = AccessTools.Method(product, name);
             if (method == null) throw new MissingMethodException("Projectile allocation observer: " + name);
-            caseHeapMethods.Add(method, caseHeapNames.Count);
-            caseHeapNames.Add(name);
-            observation.Patch(method,
-                prefix: new HarmonyMethod(typeof(RealPlayProbe), "CaseHeapBefore"),
-                postfix: new HarmonyMethod(typeof(RealPlayProbe), "CaseHeapAfter"));
+            ObserveCaseHeapMethod(observation, method, name);
         }
+        // Native bullet creation entry: the product only calls it. Declared methods only,
+        // and an ambiguous name is refused instead of patching an arbitrary overload.
+        MethodInfo spawned = null;
+        foreach (MethodInfo candidate in AccessTools.GetDeclaredMethods(typeof(AIBulletBank)))
+        {
+            if (candidate.Name != "BulletSpawnedHandler") continue;
+            if (spawned != null)
+                throw new AmbiguousMatchException("Projectile allocation observer: AIBulletBank.BulletSpawnedHandler");
+            spawned = candidate;
+        }
+        if (spawned == null)
+            throw new MissingMethodException("Projectile allocation observer: AIBulletBank.BulletSpawnedHandler");
+        ObserveCaseHeapMethod(observation, spawned, "AIBulletBank.BulletSpawnedHandler");
+    }
+
+    // One prefix and one finalizer per observed method, and no postfix: the finalizer is
+    // the only place that settles an interval, so no invocation can be recorded twice.
+    private void ObserveCaseHeapMethod(Harmony observation, MethodInfo method, string name)
+    {
+        caseHeapMethods.Add(method, caseHeapNames.Count);
+        caseHeapNames.Add(name);
+        observation.Patch(method,
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "CaseHeapBefore"),
+            finalizer: new HarmonyMethod(typeof(RealPlayProbe), "CaseHeapFinally"));
     }
 
     private void PrepareProjectileCaseDiagnostics(int count, int seconds)
@@ -77,7 +104,11 @@ public sealed partial class RealPlayProbe
         caseEventMask = new Dictionary<uint, int>(caseIdentityCapacity);
         caseEvents = new List<CaseEvent>(caseIdentityCapacity * CaseEventNames.Length);
         caseObjectIds = Field<IDictionary<Projectile, uint>>(role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (caseHeapEnabled) caseHeapSamples = new List<CaseHeapSample>(200000);
+        caseEventDrops = 0; caseHeapDrops = 0; caseHeapNesting = 0;
+        if (!caseHeapEnabled) return;
+        // Bounded preallocation: overflow of this list is counted in heapObservationDrops,
+        // never silently dropped.
+        caseHeapSamples = new List<CaseHeapSample>(200000);
     }
 
     private bool CaseDiagnosticsActive
@@ -152,30 +183,71 @@ public sealed partial class RealPlayProbe
 
     public static void CaseHeapBefore(MethodBase __originalMethod, out CaseHeapScope __state)
     {
+        // Struct state, no allocation on the observed path. Nothing is settled here: the
+        // finalizer of this same invocation records the interval exactly once.
         __state = new CaseHeapScope();
         RealPlayProbe probe = instance;
-        int method;
-        if (probe == null || probe.caseHeapSamples == null || probe.projectileCasePhase < 1
-            || probe.projectileCasePhase > 2 || !probe.caseHeapMethods.TryGetValue(__originalMethod, out method)) return;
-        __state.method = method;
-        __state.phase = probe.projectileCasePhase;
-        __state.gc = GC.CollectionCount(0);
-        __state.bytes = GC.GetTotalMemory(false);
-        __state.tick = Stopwatch.GetTimestamp();
-        __state.active = true;
+        if (probe == null || probe.caseHeapSamples == null
+            || probe.projectileCasePhase < 1 || probe.projectileCasePhase > 2) return;
+        try
+        {
+            int method;
+            if (!probe.caseHeapMethods.TryGetValue(__originalMethod, out method)) return;
+            __state.method = method;
+            __state.phase = probe.projectileCasePhase;
+            __state.depth = probe.caseHeapNesting;
+            __state.startFrame = UnityEngine.Time.frameCount;
+            __state.gc = GC.CollectionCount(0);
+            __state.bytes = GC.GetTotalMemory(false);
+            __state.tick = Stopwatch.GetTimestamp();
+            // Advanced only once the state is complete, so a failure above leaves nothing to
+            // restore and no active state for the finalizer.
+            __state.active = true;
+            probe.caseHeapNesting++;
+        }
+        catch (Exception)
+        {
+            probe.caseHeapDrops++;
+            __state.active = false;
+        }
     }
 
-    public static void CaseHeapAfter(CaseHeapScope __state)
+    public static Exception CaseHeapFinally(CaseHeapScope __state, Exception __exception)
     {
-        if (!__state.active) return;
-        long tick = Stopwatch.GetTimestamp(), bytes = GC.GetTotalMemory(false);
-        int gc = GC.CollectionCount(0);
+        if (!__state.active) return __exception;
         RealPlayProbe probe = instance;
-        if (probe == null || probe.projectileCasePhase != __state.phase) return;
-        if (probe.caseHeapSamples.Count >= probe.caseHeapSamples.Capacity) { probe.caseHeapDrops++; return; }
-        probe.caseHeapSamples.Add(new CaseHeapSample { method = __state.method, phase = __state.phase,
-            frame = UnityEngine.Time.frameCount, delta = bytes - __state.bytes, gc = gc - __state.gc,
-            ms = (tick - __state.tick) * 1000.0 / Stopwatch.Frequency });
+        if (probe == null) return __exception;
+        try
+        {
+            // Single settlement point: this call's own postfixes and any other patch's have
+            // run, and the sample carries the exception marker when the call is unwinding.
+            probe.RecordCaseHeapSample(__state, __exception != null);
+        }
+        catch (Exception)
+        {
+            // An observer failure must not replace the native exception: count a drop.
+            probe.caseHeapDrops++;
+        }
+        finally
+        {
+            probe.caseHeapNesting = __state.depth;
+        }
+        return __exception;
+    }
+
+    private void RecordCaseHeapSample(CaseHeapScope scope, bool exception)
+    {
+        // An active scope whose buffer is gone is a drop, never a silent loss, and this
+        // guard also keeps an observer failure from masking the native exception.
+        if (caseHeapSamples == null) { caseHeapDrops++; return; }
+        if (projectileCasePhase != scope.phase) { caseHeapDrops++; return; }
+        long tick = Stopwatch.GetTimestamp(), bytes = GC.GetTotalMemory(false);
+        int gc = GC.CollectionCount(0), endFrame = UnityEngine.Time.frameCount;
+        if (caseHeapSamples.Count >= caseHeapSamples.Capacity) { caseHeapDrops++; return; }
+        caseHeapSamples.Add(new CaseHeapSample { method = scope.method, phase = scope.phase,
+            frame = endFrame, startFrame = scope.startFrame, endFrame = endFrame, depth = scope.depth,
+            exception = exception, startTick = scope.tick, endTick = tick, delta = bytes - scope.bytes,
+            gc = gc - scope.gc, ms = (tick - scope.tick) * 1000.0 / Stopwatch.Frequency });
     }
 
     private void WriteProjectileCaseDiagnostics()
@@ -191,12 +263,16 @@ public sealed partial class RealPlayProbe
         if (caseHeapSamples == null) return;
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "projectile-case-heap.tsv")))
         {
-            // Inclusive process-wide live-heap deltas, not thread allocation bytes.
-            // GC-crossing intervals and nested methods must not be summed as allocations.
-            writer.WriteLine("frame\tphase\tmethod\telapsedMs\tliveHeapDeltaBytes\tgcDelta");
+            // Inclusive process-wide live-heap deltas, not thread allocation bytes and not
+            // the labelled method's own cost: a row is settled by that invocation's
+            // finalizer, so it also covers nested calls and other patches' postfixes.
+            writer.WriteLine("frame\tphase\tmethod\telapsedMs\tliveHeapDeltaBytes\tgcDelta"
+                + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception");
             foreach (CaseHeapSample row in caseHeapSamples)
                 writer.WriteLine(row.frame + "\t" + row.phase + "\t" + caseHeapNames[row.method] + "\t"
-                    + row.ms.ToString("F5", CultureInfo.InvariantCulture) + "\t" + row.delta + "\t" + row.gc);
+                    + row.ms.ToString("F5", CultureInfo.InvariantCulture) + "\t" + row.delta + "\t" + row.gc
+                    + "\t" + row.startFrame + "\t" + row.endFrame + "\t" + row.startTick + "\t" + row.endTick
+                    + "\t" + row.depth + "\t" + (row.exception ? "True" : "False"));
         }
     }
 }

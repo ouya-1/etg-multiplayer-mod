@@ -19,7 +19,7 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 当前身份
 
-- 接续基线：`fa528b216d7eeec5e292f863051143b49934efee`，已包含创建调度修改；
+- g103至g110接续基线：`5dd3888aae3c7bb556bf6d5848ca503e3a749847`，已包含创建调度修改；
   g95构建来源仍是d430a921加当时的创建修改。本轮只改测试与台账，产品protocol132不变，
   V47发行protocol131的历史证据不改写。
 - 当前303源、63PNG、17引用全量编译通过；源码集合digest
@@ -34,6 +34,34 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 - 正式插件仍为
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
+
+## g105至g110精确观察器
+
+#25评论1139、1141至1143绑定本阶段。g105原报告已结算但runner未被接受；
+同一终端g107修复入口类型、按源路径/Span去重、fixture命名空间、空buffer的drop
+与PS单一清理所有者后结算释放。主协调随后独立测试，未启动游戏或永久部署。
+
+- 帧TSV保留旧列并追加真实`frame/startTick/endTick`；帧耗时是两次LateUpdate采样间隔，
+  不是标签所指Update自身耗时，容量耗尽显式计数。
+- heap只在Allocation开启；覆盖原7方法、产品注册/移除/销毁等6方法及原生
+  `AIBulletBank.BulletSpawnedHandler`。struct状态与唯一finalizer每调用结算一次，
+  起止帧/tick、depth、exception和drop可审查；原异常返回、嵌套计数恢复。
+  包含式live-heap/进程GC仍不能相加为分配或等同于GC停顿时长。
+- g108实际11用例/88断言/1失败；g109将包ID改非零仍88/1，
+  因此“ID零被观察器拒绝”的初步判断撤回，源码没有此拒绝。
+  仅对被拦截的CLR测试替身加NoInlining后，g110为11用例/89断言/0失败，
+  compiler/test/wrapper均0。观察器原文未因失败而改宽；11输入当前核同，
+  47成员审核行实际发射42声明。仍非Unity、原生弹幕或性能验收。
+
+结果分别为`build/issue25-observation-g108/result.json`、
+`build/issue25-observation-g109/result.json`、`build/issue25-observation-g110/result.json`。
+三轮各删除6个明确可再生文件，逐项回查不存在：
+88594 -> 28156B、88615 -> 28177B、88538 -> 28100B；
+加最终回执实占34836/34878/34607B。只保留身份/跨度/日志/结果，空scratch目录保留，
+没有生成物残留、没有清理旧local或旧BLOCKED。
+
+g106的#33原版专项仍未结算，不纳入本次观察器提交。其源码/原生门禁停止编辑并审查后，
+再用全新输出运行固定压力诊断及原版两发专项。#23/#25/#33与Goal仍开放。
 
 ## 已实现与回归
 

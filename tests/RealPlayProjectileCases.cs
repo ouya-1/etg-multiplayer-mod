@@ -13,33 +13,45 @@ public sealed partial class RealPlayProbe
     private bool ProjectileCaseMode { get { return !String.IsNullOrEmpty(projectileCaseName); } }
     private struct ProjectileCaseFrame
     {
+        // ms is the Stopwatch interval between two consecutive LateUpdate probe samples
+        // (startTick to endTick), not the labelled Update's own duration.
         public float seconds, ms;
-        public int count, gc0, phase;
+        public int count, gc0, phase, frame;
+        public long startTick, endTick;
     }
     [Serializable]
     private sealed class ProjectileCaseEvidence
     {
         public string caseId, role, status, boundary;
         public int issue, requestedCount, sourceCreated, peakCount, targetFps, frames, gc0, framesOver50, framesOver100;
-        public int uniqueWorldIds, lifecycleObservationDrops, heapObservationDrops;
+        // frameObservationDrops: bounded frame-buffer overflow. heapObservationDrops:
+        // heap intervals not recorded (capacity, phase ended, or observer failure).
+        public int uniqueWorldIds, lifecycleObservationDrops, heapObservationDrops, frameObservationDrops;
         public float seconds, p50Ms, p95Ms, p99Ms, maximumMs, idleP95Ms, fixtureHealth;
         public bool motionTrace, allocationTrace, nativeBulletScript, collisionAndDamageUnmodified;
     }
     private List<ProjectileCaseFrame> projectileCaseFrames;
     private IDictionary projectileCaseMap;
     private long projectileCasePreviousTick;
-    private int projectileCasePhase, projectileCaseCreated;
+    private int projectileCasePhase, projectileCaseCreated, projectileCaseFrameDrops;
     private float projectileCaseStarted;
 
     private void ObserveProjectileCaseFrame(long tick, int gc0)
     {
         if (projectileCasePhase == 0) return;
-        if (projectileCasePreviousTick != 0 && projectileCaseFrames.Count < 20000)
-            projectileCaseFrames.Add(new ProjectileCaseFrame {
-                seconds = Time.realtimeSinceStartup - projectileCaseStarted,
-                ms = (float)((tick - projectileCasePreviousTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency),
-                count = projectileCaseMap == null ? 0 : projectileCaseMap.Count, gc0 = gc0, phase = projectileCasePhase
-            });
+        if (projectileCasePreviousTick != 0)
+        {
+            // Spans the previous and the current probe sample, so frameMs covers everything
+            // between them. Overflow is counted, never a silent drop.
+            if (projectileCaseFrames.Count < projectileCaseFrames.Capacity)
+                projectileCaseFrames.Add(new ProjectileCaseFrame {
+                    seconds = Time.realtimeSinceStartup - projectileCaseStarted,
+                    ms = (float)((tick - projectileCasePreviousTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency),
+                    count = projectileCaseMap == null ? 0 : projectileCaseMap.Count, gc0 = gc0, phase = projectileCasePhase,
+                    frame = Time.frameCount, startTick = projectileCasePreviousTick, endTick = tick
+                });
+            else projectileCaseFrameDrops++;
+        }
         projectileCasePreviousTick = tick;
     }
 
@@ -56,11 +68,14 @@ public sealed partial class RealPlayProbe
         int peak = 0, over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "projectile-case-frames.tsv")))
         {
-            writer.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0");
+            // frameMs is the Stopwatch interval between consecutive probe samples (startTick
+            // to endTick); frame is the closing sample's real Time.frameCount.
+            writer.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick");
             foreach (ProjectileCaseFrame frame in projectileCaseFrames)
             {
                 writer.WriteLine(frame.seconds.ToString("F4", CultureInfo.InvariantCulture) + "\t" + frame.phase
-                    + "\t" + frame.ms.ToString("F4", CultureInfo.InvariantCulture) + "\t" + frame.count + "\t" + frame.gc0);
+                    + "\t" + frame.ms.ToString("F4", CultureInfo.InvariantCulture) + "\t" + frame.count + "\t" + frame.gc0
+                    + "\t" + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick);
                 if (frame.phase == 1) idle.Add(frame.ms);
                 if (frame.phase != 2) continue;
                 active.Add(frame.ms);
@@ -83,8 +98,9 @@ public sealed partial class RealPlayProbe
             fixtureHealth = 100, motionTrace = Arg("-etgm-projectile-motion") == "true",
             allocationTrace = caseHeapEnabled, uniqueWorldIds = caseEventMask == null ? 0 : caseEventMask.Count,
             lifecycleObservationDrops = caseEventDrops, heapObservationDrops = caseHeapDrops,
+            frameObservationDrops = projectileCaseFrameDrops,
             nativeBulletScript = true, collisionAndDamageUnmodified = true,
-            boundary = "Native AIBulletBank/BulletScriptBehavior/physics/rendering; deterministic test-authored trajectory, not an authored boss attack. Motion/allocation observation is not a performance qualification. Heap deltas are inclusive process-wide live bytes; GC-crossing intervals are not allocation counts."
+            boundary = "Native AIBulletBank/BulletScriptBehavior/physics/rendering; deterministic test-authored trajectory, not an authored boss attack. Motion/allocation observation is not a performance qualification. frameMs/startTick/endTick are LateUpdate-to-LateUpdate probe sample intervals, not the labelled Update duration, and frameObservationDrops counts samples the bounded buffer could not keep. Heap deltas are inclusive process-wide live bytes; GC-crossing intervals are not allocation counts. Every heap row is settled by that invocation's finalizer, so elapsedMs covers the call, its nested calls and every other patch's postfix work rather than the labelled method's own cost, and heapObservationDrops counts heap intervals that were not recorded."
         };
         File.WriteAllText(Path.Combine(output, "projectile-case.json"), JsonUtility.ToJson(evidence, true));
     }
@@ -127,6 +143,7 @@ public sealed partial class RealPlayProbe
             }
             yield return Barrier("projectile-case-ready");
             projectileCaseFrames.Clear();
+            projectileCaseFrameDrops = 0;
             projectileCaseStarted = Time.realtimeSinceStartup;
             projectileCasePreviousTick = 0;
             projectileCasePhase = 1;
@@ -166,7 +183,8 @@ public sealed partial class RealPlayProbe
             WriteProjectileCaseEvidence(peak < count || projectileCaseMap.Count != 0
                 ? "FAIL_COUNTS" : "OBSERVED_PENDING_CHECKS", name, count, issue);
             yield return Barrier("projectile-case-evidence");
-            Check(caseEventDrops == 0 && caseHeapDrops == 0, "bounded case observations have no overflow");
+            Check(caseEventDrops == 0 && caseHeapDrops == 0 && projectileCaseFrameDrops == 0,
+                "bounded case observations have no overflow");
             Check(peak >= count, "every requested projectile reached the native world channel peak=" + peak);
             Check(projectileCaseMap.Count == 0, "native projectile endings drained without stale replicas");
             WriteProjectileCaseEvidence("OBSERVED_REVIEW_REQUIRED", name, count, issue);
