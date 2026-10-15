@@ -59,6 +59,107 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
 
+## g182/g183：缓冲采样交付与原生对照
+
+### g182交付与结算
+
+同步基线`0c25a627e095864762acdfc799fc84e23ca01fdc`上仅改三个测试文件：
+`tests/RealPlayProjectileMotion.cs`、`tests/ProjectileMotionTraceTests.cs`、
+`tests/test_projectile_motion_trace.ps1`。启用Motion时预分配100000行数值快照，
+在现有结束路径导出；41列固定合同、每阶段24状态、90秒限制保持。
+超过24状态时按集合Count计遗漏并停止枚举，不改产品或测试负载。
+
+主协调独立命令`tests/test_projectile_motion_trace.ps1 -Out
+build/issue25-motion-buffer-g182-coordinator-20261016-r1`：
+188检查/0失败、9输入不变；结果SHA256
+`4FE9CC9F981C71AA02975211EB3003E1E5CE92F48E04D5095197A54387E86F59`。
+12份必要结果34201B保留，无生成程序集/临时源；本次继续前九项输入再次核同。
+Motion源SHA256为`DD793FC3BF627DBD2256DDE169A5AE109D87594548DF1C657C7AC2ED0B0AEDDD`，
+fixture为`59841DEF7A0516DE40462A6B7C652C29262A760DF6DEB471DCF4934AAD75ECCB`，
+runner为`A7A6B273809CDF9C95EDA97017ADE340108C5AA22416401856BD286B2B6073A0`。
+工作者独立编译脚本只取Roslyn diagnostics；真正probe编译由g183原生runner完成。
+
+g182 `task_949441992902 / ctx_8131392469f0`已worker_done并结算，
+release=`closed_agent_terminal`；原终端`term_3603df63-03a8-4d13-9a0a-e70d10b4cc4c`
+确认为exited，`delivery_306c44f85d6c`已ack。本次Orca回读仍为completed/released/exited。
+工作者早期rm删除`*-zcode-1`、`*-zcode-compile1`及三个local诊断脚本，
+原始失败已丢失、不补造；报告中“自建local脚本无需prune”的解释不接受。
+不因这一记录继续扩展采样器边界审查。
+
+### g183原生结果
+
+命令`tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native -Count 512
+-Seconds 15 -Measurement Motion -GraphicsThreading single -WaveMode script-overlap`，
+指定当前g179 ProductPath，输出`build/issue25-native-g183-single-motion-buffered-20261016`。
+2026-10-16 05:07:40至05:08:43，A/B进程42300/11524均退出，childExit0，
+native PASS、外层NATIVE_OBSERVED_REVIEW_REQUIRED。100HP只在夹具，
+未改正常伤害、碰撞、视觉或产品预算，未永久部署。
+
+两端各100000行、failed=false、exportRows=100000、exportComplete=true、stop=row-limit。
+A端`native/A/realplay.log:117`至121记录五波原生tick0/90/180/270/361；
+`:122`记录四次实际重叠及排空，`:123`记录完成发送，双端完成收据保留。
+主协调按原始事件的source_created/snapshot_received/replica_created复算：
+目标2559/2560创建，ID404在源端1510创建、1511原生销毁，寿命65.94ms；
+客机收到删除而未创建。另有非目标ID19，不能把总createdIds=2560当目标全部创建。
+
+| 口径 | g180旧采样 | g183缓冲采样 |
+| --- | --- | --- |
+| 目标创建 / 请求 | 2218 / 2560 | 2559 / 2560 |
+| 收包至创建p50毫秒 | 262.62 | 35.03 |
+| 收包至创建p99毫秒 | 3743.69 | 402.07 |
+| 收包至创建最大毫秒 | 3753.23 | 406.64 |
+
+g183第0至4波p99分别218.37/406.62/82.33/19.55/34.52ms。
+这是创建事件而非首渲染帧或跨进程网络耗时；采样干扰明显降低，
+但剩余数百毫秒等待仍在，不能据此宣称产品流畅或默认性能通过。
+
+原始`projectile-case-frames.tsv`按endPhase=2，直接以10000000Hz QPC复算：
+
+| 口径 | A | B |
+| --- | --- | --- |
+| phase2帧 / QPC秒 | 884 / 15.0490586 | 901 / 15.049874 |
+| 峰在场 | 1534 | 1526 |
+| p99 / 最大毫秒 | 44.2458 / 158.7449 | 26.2670 / 82.6874 |
+| 超过50ms帧 | 6 | 1 |
+
+不采用summary中旧phase2Seconds作为QPC时长。Motion分析在采样范围内两端
+worldSyncPositionWrites=0，不是完整几何或队友通过。两端轨迹SHA256：
+A=`7DDA6AA3AEF84320DE8D64C27939F6193B1987753D71FC7A9E9CA5FA6DEDBABB`，
+B=`EB073572B7615D66D35237FF1A08A9E83563AFCFFC555DC6B8E9F9E85EBF623F`。
+creation-review SHA256=`3E903D10FF30E234FED0FF54B2F5DC94A7657910B26860C75C363C5C3E768BD3`；
+motion-review SHA256=`02ABEB0F3550C5B3B6FC2ECEFC4206F6565868D96E17D7FA1CDEE6C75B2E790C`。
+
+### 清理与阵列分析接续
+
+已审计划SHA256=`03CE52A4F88D0829A510E554C36ADF0890A44AFC0368019AB298EAD9D06409EA`，
+调用`tests/cleanup_projectile_case.ps1 -Run <g183/native> -Apply -ApprovePlanSha256 <该SHA>`。
+native257文件75273093B到97文件56001675B，160项19271418B已删；
+全部删除不存在、保留长度/SHA256一致，无EtG进程。
+保留当前轨迹/事件/帧表、双端完成收据、源码身份和必要共享fixture；
+删除运行程序集、重复输入与缓存，没有删除目录或local。
+case-result SHA256=`46573E583093595C37012AC5AB5020F72FACFF9C0EDF8D56F42F55802C99A5FA`；
+cleanup-result SHA256=`263378686A5ADAC8A26A25CA2863430C9CEA606911484289EBB318479B1E361E`。
+本轮formal-files-before/after五项SHA一致，且已对当前正式文件再核同；
+saveAudit缺8/增8/元数据3均属Unity Analytics，changed为空。
+16089685B恢复备份仍有审计/恢复用途，保留且不称隔离成立。
+
+旧`tests/analyze_projectile_ring.ps1`最初因OutputPath不在native中拒绝，未写文件；
+改为本轮native/ring-review.json后在第80行报
+`Not enough circular source frames to identify the fixture center.`，仍未生成结果。
+直接查看原始目标late行发现A每帧倒序、B正序，旧邻接代码只查先出现的id-1，
+且拟合混入非本轮source_created的ID19。
+主协调只在内存按真实source_created筛选后，A得到7015条目标late行、305有效圆帧，
+圆心中位(174.99999641741343,20.99997273112322)、半径中位2.8000763257370394。
+这改变下一步：修分析器目标筛选及同帧邻接，不重跑游戏、不继续改采样器。
+
+g184任务书`local/issue25-ring-g184-zcode-20261016/task.md`，
+SHA256=`F6A73AF31A9083DB31BD53C66C607759203E34548FD1334B1CB5EA4075CF6C3B`。
+zcode `task_ce83407d60b3 / ctx_dd8ee80c64a0`，终端
+`term_fd51287f-2b02-473b-8585-2846c703865a`，requested/effective均zcode，
+已实际读分析脚本及原始事件；初始Bash路由偏差已发`msg_d401b05c37de`纠正。
+仅允许修改圆环分析脚本及其现有自测，g183原件只读，主协调独占正式分析/文档/Issue。
+尚未交付验收；不扩大异常或链式矩阵，#23/#25/Goal和特殊实例保持开放。
+
 ## g181：观察模式对照与Motion热路径
 
 同步基线`302793f0d09db3071c4927482ee3b0ec5516957c`，产品仍g179。
@@ -122,7 +223,8 @@ zcode `task_949441992902 / ctx_8131392469f0`，终端
 及新增聚焦回归，数值快照/结束导出保持全部列与时间/采样上限，
 不改产品、不以少采或少发弹凑绿，不扩展异常矩阵。
 初始Bash只读路由偏差已发`msg_f05a9ae5a734`要求改回PS7无profile。
-交付前不是主协调接受；原生和最终记录由主协调独占，#23/#25/Goal仍开放。
+本段为派单时记录；现已交付、独立验证、结算退出并用于g183，见上节。
+原生和最终记录由主协调独占，#23/#25/Goal仍开放。
 
 ## g177至g180：池化主路径已接通
 
