@@ -59,6 +59,71 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
 
+## g181：观察模式对照与Motion热路径
+
+同步基线`302793f0d09db3071c4927482ee3b0ec5516957c`，产品仍g179。
+实际命令为`tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native
+-Count 512 -Seconds 15 -Measurement Allocation -GraphicsThreading single
+-WaveMode script-overlap`，使用当前g179 ProductPath，输出
+`build/issue25-native-g181-single-allocation-pooling-20261016`。
+2026-10-16 04:34:37至04:35:42，A/B17696/35420均退出，
+childExit0、native PASS、外层NATIVE_OBSERVED_REVIEW_REQUIRED。
+100HP只在夹具，伤害、碰撞、视觉与产品预算均未改。
+
+`native/A/realplay.log:116`至120记录原生tick0/90/180/270/360五波，
+`:121`记录四次实际重叠；双端`:122`分别记录完成收据发送与观察，
+waves5/5、lifetime=True、drained=True。各端生命周期、heap、frame drop均0。
+主协调直接解析原始事件及endPhase=2帧表，按最近秩/QPC复算：
+
+| 口径 | A | B |
+| --- | --- | --- |
+| phase2帧 / QPC秒 | 892 / 15.0476235 | 899 / 15.0486333 |
+| 峰在场 | 1536 | 1308 |
+| p99 / 最大毫秒 | 44.8483 / 90.7834 | 27.0135 / 97.7391 |
+| 超过50ms帧 | 5 | 1 |
+
+QPC频率10000000，时长取首startTick至末endTick，不采用summary旧phase2Seconds。
+2560目标中创建2559、未创建1；ID404源端仅1帧63.24ms、收到移除但未创建。
+另有非目标ID19，不能把总createdIds=2560当目标全部可见。
+目标收包到创建p50=67.52ms、p99=170.95ms、最大186.01ms；
+含ID19的分析器p50为67.51ms，口径差异明确保留。
+第0至4波创建p99分别185.77/150.20/88.66/85.81/68.36ms。
+这是创建事件，不是首次渲染帧或跨进程传输耗时。
+
+g180客机Motion原始100000行的末行frame1254、
+phase=HandleProjectileSnapshot-before。before/after包采集分别41980/41967行，
+其余late与Tick前后各约5350行；frame1255起创建数7/9/22/28/36，
+与观察停止相邻。原`tests/RealPlayProjectileMotion.cs:230`在产品调用内逐字段取值、
+数字格式化并写TSV，`:206`在24状态之后仍枚举余项计omitted。
+同候选g181不写Motion后等待大幅缩短，足以先处理采样干扰；
+但观察模式不同，不能当严格因果实验或默认性能通过，不把数秒等待直接归因于产品调度。
+
+g181 `creation-review.json` SHA256
+`09CCF1ACDE2AF2B3319E28CDA5445B656EEE4E7D4722EB318C354089C31B4C44`；
+A/B事件SHA分别`D099273CAB6F6EB00925A8B32B5DDFA0882E3041688CE3B989D3E599A6C35AB6`、
+`AD63D9B5EF874D00297DA2F99B4FBB8B44ACB9323CD81B1A8E7485AD5A14554A`；
+A/B帧表SHA分别`0280B410F87D2410FD0131320581EB8E482AA8738685017EBFE30D9111F1A262`、
+`8C3BCB8C346877622D7EA52719A0C369480DAD3FEBFBFBB9910F3D06A5D9F360`。
+
+即时清理native263文件39591606B到103文件20325411B，160项19266195B已删，
+全部删除不存在、保留SHA一致；无EtG进程。保留原始帧/事件/分配对照、完成收据、
+当前输入身份及冻结共享测试源，删除运行程序集/重复副本/缓存，不删目录或local。
+case-result SHA为`43BB6DA124B36AF3DAF17FFBB9BB2CB404D7945F5D6DDC964376268636A2CE5A`；
+cleanup-result SHA为`F4B8E9CB4BC8C2C83A751F780A775A714A20271407761459444F0367086BFF7C`。
+正式5文件前后SHA不变，存档审计缺8/增8/元数据3均属Unity Analytics，
+外层16089685B恢复备份保留，不称隔离成立。
+
+### g182派单
+
+zcode `task_949441992902 / ctx_8131392469f0`，终端
+`term_3603df63-03a8-4d13-9a0a-e70d10b4cc4c`，requested/effective均zcode；
+已见实际测试读源与CodeGraph，不仅是input_accepted。
+任务书`local/issue25-motion-buffer-g182-zcode-20261016/task.md`明确只改Motion
+及新增聚焦回归，数值快照/结束导出保持全部列与时间/采样上限，
+不改产品、不以少采或少发弹凑绿，不扩展异常矩阵。
+初始Bash只读路由偏差已发`msg_f05a9ae5a734`要求改回PS7无profile。
+交付前不是主协调接受；原生和最终记录由主协调独占，#23/#25/Goal仍开放。
+
 ## g177至g180：池化主路径已接通
 
 ### 实现与独立回归
