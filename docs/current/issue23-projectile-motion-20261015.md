@@ -43,6 +43,30 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
 
+## g176：默认性能入口未进入测量
+
+起始HEAD为`7337b2e265afae1da9d1708909d7241744d928ad`，产品仍为上节g137，
+未修改产品或永久部署，未新派工作者。运行命令为
+`tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native -Count 512 -Seconds 15
+-Measurement Performance -GraphicsThreading default -WaveMode script-overlap`，
+另指定g137的ProductPath及`build/issue25-native-g176-default-performance-20261016`输出。
+
+2026-10-16 03:37:10至03:38:00，A/B进程36040/13500实际启动，
+各自`native/A/realplay.log:70`、`native/B/realplay.log:70`停在`WAIT native floor 1`。
+runner报`FRAME_HEARTBEAT_STALLED A`，case为FAIL_NATIVE、childExit1；
+两个frame-times.tsv均只有表头，没有phase2或负载样本，不能作g171的性能对照。
+runner中两端DIAGNOSTIC_EXIT均0，process-finalization失败数组为空，
+收尾独立进程检查无EtG残留。不重复相同失败启动，不恢复#17或隔离研究。
+
+按现有cleanup入口审阅计划，保留冻结RedShotgun输入及加载失败证据后执行：
+native从207文件22164673B到79文件3349150B，删除128项18815523B；
+207项独立核验无失败，删除项不存在、保留项SHA256稳定，没有删除目录或触碰local。
+正式5文件SHA256不变。存档审计仅Analytics三处元数据变化，
+FORMAL_SAVE_METADATA_CHANGED照实保留；外层16088513B恢复备份暂留，不声称隔离成立。
+case-result.json SHA256为`882EC942A113AC454C7E0FC2E1BE7093A4BC670A0AB02FE0F5C420791671932A`，
+cleanup-result.json为`90D418236DFC78DD4B12A9522D22AC3F38142F145D585099D824A318972B202F`。
+#23/#25及Goal仍开放；用户防钻牛角尖原话已在AGENTS.md，本轮不追加边界条件。
+
 ## g170至g175：真实重叠与C1内容已取得，#36尚未进入测量
 
 本轮起始同步基线`5e1635dcd2bd88708ddbaf55898b342dcf22bb6c`，保留另一会话
