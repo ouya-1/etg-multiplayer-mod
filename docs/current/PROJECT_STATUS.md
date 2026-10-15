@@ -1,5 +1,18 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-16：g164 已关闭，交付未通过主审
+
+g164 已结算、release=`closed_agent_terminal`，同句柄 exit wait 确认 exited，
+`exitCode=1/operator_close` 是终端关闭状态，不是测试失败码，Delivery 已 ack。
+其 32 用例/439 断言中的新增波次部分只覆盖计划对象及 AST 接线，
+不证明真实驱动成立；既有观察器回归保持原接受范围。
+主审按声明抽取真实 RunProjectileCaseWaves，以 C#5 内存编译两端各推进1200次：
+A均完成5波2560，B在19.983334/119.9模拟秒后仍未结束；输入前后核同。
+Unity帧直接当script tick、计划寿命当实际重叠、B缺load-complete等结论明确拒收，
+不得以该草稿进入原生。复现是普通CLR控制流证据，不是原生/FPS通过。
+详见[g164主审与清理边界](issue25-g164-review-20261016.md)。
+g165仍在原包观察任务；等其结算关闭后，后续修正用zcode，不再新开dsh或恢复pi。
+
 ## 2026-10-16：现有 dsh 完成后改用 zcode
 
 用户最新要求现有几个 dsh 完成后换成 zcode；不再新开 dsh，也不打断当前任务。

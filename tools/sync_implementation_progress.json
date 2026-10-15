@@ -4,16 +4,16 @@
   "protocol": 132,
   "protocolScope": "当前开发源码协议132；本轮没有升级协议。既有V47/protocol131发行与冻结证据保持原身份。",
   "currentProjectileFocus": {
-    "updated": "2026-10-15",
+    "updated": "2026-10-16",
     "issue": 23,
     "relatedIssues": [25, 33, 14],
     "goal": "让弹幕流畅一致、重压力不卡顿；每种特殊弹幕独立建Issue和专项测试，通过后关闭。",
-    "status": "g161-long-frames-remain-load-and-event-observation-gaps-confirmed",
-    "worker": "dsh",
-    "workerBoundary": "实现使用dsh及其dsh-ops，不再新启OMP。g159/g160/g162已结算关闭；用户最新要求一个专职dsh监督四个真正Orca交互pi，只读核#33证据、夹具真实性、20字段源码待核项、六诊断用例覆盖，主协调继续主线。监督task_1d71f25c4f3b/ctx_e52881e82dea已实际开工，回执在local/astra-controller-20261015-202100；所有pi结果只是候选，须主协调独立复核后才采纳。首单astra+主协调独立核验仅接受g144精确空白/嵌套/静态边界，不接受GC暂停或根因；旧#33工具参数错误的PARTIAL不算通过或耗尽。只有实际Budget pool错误算额度耗尽，迁移不重置60分钟。旧失败与越界记录不改写，用完及时关闭。",
+    "status": "g164-real-driver-rejected-g165-packet-observation-in-progress",
+    "worker": "dsh-finishing-then-zcode",
+    "workerBoundary": "2026-10-16用户要求现有dsh完成后改用zcode，不再新开dsh/OMP。g164(task_9f748ae1770a/ctx_ca0179ab3a18)已结算、释放closed_agent_terminal、exit wait确认exited/operator_close、Delivery已ack，但主审拒收其真实tick/重叠/完成及驱动验收结论。g165(task_ecb054072aac/ctx_b795aec2a902)仅继续原包观察任务，完成结算关闭后，后续修正交zcode。dsh-ops只适用于现有dsh收尾；pi/astra本轮停用，不轮询或干预旧监督任务。新工作仍需核实际开工证据和主协调独立验收，启动失败不回退或重复创建。",
     "deferredIssue": 17,
     "deferredReason": "用户明确低优先级、暂缓；只做当前弹幕改动必需的兼容回归，不按历史待办自动恢复。",
-    "baseCommit": "6bbe0fe19fdf7591a5a5d013591a099091f5aed1",
+    "baseCommit": "d178a9adb0f865ba0c294cc079b2586820ca6c53",
     "buildProvenance": "产品仍g137，基于aecf6ec加四处空态Count守卫构建，303源/8009227B、63PNG/17引用，共388项独立核同。活跃候选local/issue4-20261015-142001018-f89dd048/EtgMultiplayerMod.dll已用于g143/g144/g149/g151/g155/g161，未永久部署。本阶段只改测试/观察器和记录，不将g134旧g128结果覆盖成g137结果。",
     "sourceCount": 303,
     "sourceDigest": "52A8B3BAFED1D6AB7329A824D54E7D94A7247FE56E26480222486D96D362CB26",
@@ -22,6 +22,7 @@
     "implemented": "本轮四个Count守卫：爆炸视图空时在脉冲/日志后返回；轨迹pending空仅跳过快照，replay仍执行；音频清理空表返回，非空ToArray/重入/重试不变；inbox空时false/null，非空排序/独立Clone不变。保留此前0x30形状无复制、GUID无临时数组、handler独立复制、末态冻结、四样本历史、BraveTime扫掠、Collider清理、容器/UDP复用、LE写包、统一首次收到排序创建、活owner模板/资源回退及共享4ms预算/128硬限；不开池，不改协议/运动/伤害/碰撞/视觉/删除。",
     "offline": "g132原17/5仅作OMP回执，replay重复测量原未执行。主审补测/收紧ExpectFailure/重传哨兵后，g135旧17/5，普通入口wrapper1；g136相同fixture/runner17/0，19输入仅四产品源不同，compiler/test/wrapper0。5000次CLR：空爆炸客户端/主机各200000到0B、空trail/仅replay各200000到0B、音频drain120000到0B、inbox400000到0B；其余12项含校准/行为检查，replay绘制5128次。真实runner AST门8个内存正负控拒绝行为/混合/错用例/不完整失败，0B输出。不等于Mono/FPS收益。既有g127接收19/0、g129非0x30兼容78/0及负控、g92/g93/g94/g88不重跑，冻结47项未改，#17不扩展。",
     "testEntry": "g160主审真实观察成员/Harmony离线23用例/394断言/0失败，两个transport只时间/GC、heapSampled=false/delta=NA；原14列后追加prefixTick/finalTick/prefixMs/tailMs，无新GetTotalMemory。g162仅三行注释，2804个Roslyn可执行token与g161冻结源完全相同；tail只覆盖既有heap/GC/frame读取，不含容量/Add/nesting/Harmony。g158公开peer/假负控未整体接受；g159真实private/精确解析负控不能倒推旧AccessTools.all有缺陷。既有g148/g150场地、g154真实运动观察和g157状态门保持原接受范围，不用替身或断言数计原生通过。",
+    "pendingFixtureReview": "docs/current/issue25-g164-review-20261016.md：g164自报32用例/439断言及8变异，其中新增波次部分仅计划对象/AST接线，真实RunProjectileCaseWaves未覆盖，既有观察器回归保持原接受范围。主审从实际源码抽取该方法及计划类，C#5内存编译，输入前后核同；两组各1200次推进，A均5波2560后结束，B在19.983334/119.9模拟秒后仍未结束。Unity帧直接作script tick、计划寿命作实际存活、B无load-complete等拒收；不得进入原生或计FPS通过。结果F8742CAC51F0F3257CCEDFF488EA67F60518ADD6540E0266AB134E478A021285，主审只保留22057B脚本/结果，无磁盘程序集和临时源。g164六声明删除项已核不存在，r8/mut-r5现留121317B；整个build的粗略1.2G到961M未独立采纳，已删失败原始输出不补造。",
     "native": "最新g161仍g137、512弹乘5波single/Allocation：实际峰512/512，phase2帧1868/1729，p99=16.2179/16.9126ms、max84.9653/103.9686ms，超过50ms仍3/2帧、GC各1；全2816/2565帧连续、heap53641/61732、边界错误/drop0。transport全表max3.8831/2.1945ms，B的phase2最大1.4981ms；无GC。A5024有Pump.final到Sync.prefix的74.2722ms空白、Update75.3336ms跨GC；B3756的Pump95.0114ms跨GC，不是GC暂停时长。A5587/B4151同QPC附近无GC长帧主要在Update前。g144峰1021/849有波次重叠，而g161无重叠，不能作同负载因果对照。B无创建事件19/403/1939中19源活3.23521秒，phase1已有九次创建调用而事件门要求phase>=2，存在采样缺口但没有ID关联证明。g155原版WaveBullet源端/对称性及同时间探索不改为几何/伤害/压力通过；g149/g151失败保留，默认Performance/关闭资格false。",
     "stallEvidence": "g97现有转储显示A的D3D11 Map经AMD等待、B的D3D11/DXGI Present等待，122线程有栈，不是根因或B独立死锁证明。g98确认floor截图在g96停滞阶段之后。g100一次single成功不是默认线程修复，不以换线程凑性能通过或重采FullMemory为前提。",
     "inventory": "docs/current/projectile-inventory.json",
@@ -30,7 +31,7 @@
     "evidence": "docs/current/issue23-projectile-motion-20261015.md",
     "cleanup": "g161 native39006594到19979385B，156删除/90保留再次逐项核同，66冻结输入/正式5文件核同、游戏退出；Analytics差异及16089684B恢复备份保留，不称隔离成立。g160六生成物146468到33185B，含回执41418B。g144/g149/g151/g155等旧逐轮清理与失败保持原记录；旧local/BLOCKED不重试。astra首单目录外53136B重复日志经身份/进程/依赖审查单文件删除至0B，原TSV/会话保留，回执在该目录cleanup-temp-result.json；不能改写成零越界写入。四路监督产物与失败另记回执，不把日志壳当真实pi或缺失的stdout/退出码补造为成功。",
     "next": [
-      "确定性覆盖双方进入phase2后再发弹及实际重叠负载，记录观察漏采与源短寿命的区别，不以512乘5请求当相同实际压力；不原样重复实机。",
+      "g165原包观察任务结算关闭后，由zcode修正g164拒收项并补真实驱动回归：双方phase2-ready、独立原生Script tick、实际存活实体重叠、load-complete与末波寿命；保留默认线程Performance及runner编码/行尾。主审通过后才运行源绑定原生，不以512乘5请求或计划对象绿测当实际压力。",
       "针对g161的Pump至Sync和已记录Update前区间区分产品调用、观察器尾部及引擎/调度，不泛加GetTotalMemory，不把跨GC区间当暂停；默认线程独立Performance仍开放。",
       "#33结合现有g155同QPC探索及astra候选证据独立核实，之后安排真实WaveBullet压力和高级特效；不重做场地、不降低碰撞/伤害，不恢复#17，满足整票条件才关闭。"
     ]
