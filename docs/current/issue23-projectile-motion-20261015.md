@@ -19,8 +19,8 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 当前身份
 
-- g131起接续基线：`aecf6ecad0d4e96abacc3183348762c9b17047dc`，已包含接收分配优化。
-  本轮只改四处空态守卫、专项测试/观察器及记录，protocol132不变；
+- 当前g138起接续基线：`1c2f1653b6d346224f072406d8d5e1fb0d034493`，已包含
+  接收和四处空态分配优化。本阶段只改专项测试/观察器及记录，protocol132不变；
   V47/protocol131历史证据不改写。
 - 当前303源、63PNG、17引用全量编译通过；源码集合digest
   `52A8B3BAFED1D6AB7329A824D54E7D94A7247FE56E26480222486D96D362CB26`，8009227B。
@@ -32,7 +32,7 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   383项源码/资源/引用及入口、工具、runner、编译器、PS共388项独立核同；
   前/后/最终围栏一致，源码集合未变，相对g128仅四份产品源不同。
   compiler/wrapper均0，子进程EXITED/drained，唯一Temp3956319B已清零。
-  候选和必要身份4339360B保留；只编译，未实机运行。
+  候选和必要身份4339360B保留；已用于g143/g144/g149/g151/g155，未永久部署。
 - g134实机仍绑定g128对照候选：
   `17C1DEC638214844864BC3802562F69288477C3D49EF1EC79D7337C68F65FDCE`；
   `local/issue4-20261015-131127089-d83a8418/EtgMultiplayerMod.dll`。
@@ -42,6 +42,210 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 - 正式插件仍为
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
+
+## g148至g157：原版WaveBullet源端观察成立，几何与压力待核
+
+产品未改，仍g137。#33评论1205至1214记录以下失败、修复和原生结果；
+#25当前压力仍为下节g144，不把观察器修正当产品卡顿优化。
+
+### 场地取证及私有方法解析
+
+g146/g147已结算，release返回retained/user_takeover后按用户授权关闭，均ptyKilled=true。
+g146/g146a真实125/0，分别774097到29113B、774098到29114B，各13删除项已不存在，
+含回执59686/59727B。其自行删除baseline回执10文件33477B及临时16文件1225722B的
+事前数仅为工作者报告；主审只核当前不存在，无法补造baseline/56项失败，报告标题130不采纳。
+主审评论1205实际内存反例证明空原型重复清理仍可沿用旧捕获，exit1、0B文件输出。
+
+随后仅修三个arena文件：空原型清理带实际Dungeon/data，同一Dungeon或data作废旧捕获；
+真正无关floor仍忽略，不写回原型、不跳原生清理。g148真实C#5合同132/0，
+正常exit0、九负控exit1，9输入核同；15生成物清理905177到33710B，含回执66081B。
+结果`build/issue33-arena-g148-review/result.json`，
+SHA256 `CBEE2AFC1AE976F829A6D492280964B53E850539A2BB4061AF0A8861A1130F72`。
+
+g149原生probe编译通过，但A在Awake报MissingMethodException：
+`Dungeon.PostDungeonGenerationCleanup()`为private instance，原公共方法查找无法解析。
+B未启动、0发弹、FAIL_NATIVE/childExit1。原生清理方法存在，不是需要跳过的原生障碍。
+g150共用`ResolveCleanupMethod(Type)`，Instance/Public/NonPublic、无参、IEnumerator、
+非泛型均验证；真实解析/不提前推进迭代器/错误签名等146/0、十一负控exit1。
+9输入核同，19生成物清理1212554到43291B，含回执80306B；结果
+`build/issue33-arena-g150-method-review/result.json`，
+SHA256 `F3A53A847807376553A151F478AA159FF8DC50BBEE584CFCD9CFF00CA22659AE`。
+
+### 起飞报警与观察器修正
+
+g151首次真实发出world IDs1/2，两弹到tick212、各713条profile、0速度不符、
+各2真正反向阶段，均script_vanish，无碰撞终止。A/B帧表1424/1469、drop0。
+但两弹各teleports=1，保留FAIL_NATIVE/childExit1。唯一候选为frame4240/tick1：
+脚本位置未变，刚体从(31,46)到(31.1875,46.125)及镜像，
+位移0.22534695超过原bound0.20000002。不是反向拐点，不能直接当网络回拉。
+
+主审复核`Bullet.PredictedPosition/FrameUpdate`、`Position.UnitX/Y`、
+`SpeculativeRigidbody.UnitCenter`、`BulletScriptBehavior.Update`及`PhysicsEngine.LateUpdate`。
+重算全部1424行，1422个相邻同弹对均满足当前rigid=上一观测PredictedPosition逐轴取整
+到1/16，0不符，未取整最大欧氏误差0.0390240042。脚本60Hz与LateUpdate物理追赶
+不能硬套同tick刚体位移上限。
+
+只修`InstanceObserveBulletTick`：脚本0.05余量不变，预测位移限最大速度的一tick；
+本弹固定中心刚体须在当前或前次合法预测的逐轴半像素+0.0001浮点余量内。
+缺PhysicsEngine或PPU非正则观察失败，真正反向/profile/死亡处理保持。
+不泛化为所有弹种物理模型，不修改产品或碰撞/伤害/视觉。
+
+新增`ProjectileInstanceMotionObservationTests.cs`及独立PS入口，Roslyn抽取真实方法/字段，
+C#5/PS7 CLR内存执行，Vector2/Mathf/Bullet/PhysicsEngine为显式替身。
+g151录制只重放源端位置，不把重放当新原生、速度profile或客机几何通过。
+
+| 输出目录（build/issue33-motion-observer-） | 检查/失败 | 必要实占B |
+| --- | --- | --- |
+| g153-red（初始纯量化提案） | 34/8 | 5617 |
+| g153a-prediction-red | 38/12 | 6355 |
+| g154-green | 38/0 | 6467 |
+| g154-legacy | 38/9 | 6670 |
+| g154-ignore-rigid | 38/7 | 6607 |
+| g154-widen-script | 38/3 | 6611 |
+
+每轮只有输入/跨度/结果三个JSON，无CS/EXE运行副本，清理前后实占相同。
+g153a到g154七输入仅实际观察源变化；三个AST变异均真实exit1，正常exit0。
+g151重放候选1/1到0/0不改写其原生失败。g154结果SHA256
+`5D91303C37D4286F9783E554125AE2B641799FF0687BA5D5573227DBC3206611`；
+观察源81760B/SHA256 `0BD9F214579F44CF0D376C9C452050A317C1BB93C992BDC2BFCB16F729218142`。
+
+dsh g152/g156已结算并释放关闭，当前无活跃工作者。g156
+task_df83cb1c6fd1/ctx_73c21b531803，只接受主审复算的上一预测取整关系；
+不接受同tick最多一像素、按tick归并即可或将MoveProxy的Random.Range当物理积分。
+它违反只读边界，用bash写删至少Temp/g156verify.ps1、g156v2.ps1并有语法失败；
+主审当前核无残留，事前字节未知，不记0生成/0峰值，不补造回执。
+
+### g155新原生及g157状态门
+
+`build/issue33-native-g155-prediction`，g137、single/Motion、15秒、100血夹具。
+双端正常生成40x30入口、1200地板、layout64540A3B，room/prototype index均0；
+保留原同房观察位调整、正常原生清理/伤害/碰撞/视觉和净空门。
+真实selector/bank/WaveBullet两发IDs1/2，各到tick212、667条profile、
+0速度不符/0源端跳变候选、各2真正反向阶段，均script_vanish、无碰撞终止。
+A/B帧表1332/1387、drop0；B同ID均观察并删除，各4次方向符号切换包含反向再回正，
+不能当额外回拉。Owner读取Bashellisk(Clone)；Shooter、实际伤害/派生VFX仍待核实。
+
+外层NATIVE_OBSERVED_REVIEW_REQUIRED、childExit0，peerIdMatch/arenaIdentityMatch=true；
+defaultPerformanceEligible/issueClosureEligible=false。尚未同时间主客机几何比较，
+也未跑本弹压力。先分析现有轨迹，再决定新实机，不再重跑场地。
+结果SHA256 `A8B18AFA2287E3D560D86C73A0FA7030DC2315D265F2614B623CADCDDCF74626`；
+A/B实例JSON SHA256分别
+`C6C4E0D0522FF1197B4DAE8CB6BEA27EE1A7DB7904F46F8A3AEC1826962F952C`、
+`7CC777267946F2DA9C663412122928E86616DE62F0E564C797C0CA6A2840BF7B`。
+冻结用例仍`CCE5C4AFD6CF817BB885450F461D7CF8D1309349882D5E159E3CF1779DAEBCFD`，
+后补native=review_required的当前JSON不是同一身份。
+
+g157元数据自测16/0、原生options216/0，纯内存0文件写入/0子进程；
+拒绝缺回执、提前关闭或review增加完成统计。源码26/0、六输入独立核同，
+`build/issue33-source-g157-review-status/result.json`仅4578B、无可删运行副本，
+SHA256 `C8DA2D0ED01A6372D6A206392C65DC1DBB4DF85FE257AC2225A622E870D09336`。
+55待核分类、7源码确认/源码检查、资源1、原生/压力/完成0，不按观察行数加完成率。
+
+### 每轮原生即时清理
+
+| 轮次 | native字节前后 | 删除/保留文件 | 必要恢复备份B |
+| --- | --- | --- | --- |
+| g149 | 20467761 -> 1977484 | 122/48 | 16089685 |
+| g151 | 22683266 -> 3617459 | 157/87 | 16089685 |
+| g155 | 22586991 -> 3544572 | 158/89 | 16089099 |
+
+各轮67冻结输入及5正式文件前/后/当时当前核同，游戏退出，单次精确SHA计划执行、
+删除项不存在/保留项字节与SHA逐项核同。g149存档审计无差异；
+g151 changed0/missing8/added4/metadata3，g155 changed0/missing4/added8/metadata3
+均Analytics，保留真实失败标签和恢复备份，不称隔离成立。旧local/BLOCKED未重试。
+g155计划SHA256 `176D4DDD736E3A51D4AC32D0F5C793F7D0D1F89FE2685396F15FE452EEF6EEEF`，
+cleanup-result SHA256 `40A21CCEF75CE24BEF2E42DB17672CA294917E91A117D28B2348665089C38C9C`。
+
+下一优先#25的g144未覆盖transport/观察器区间及首次/重叠创建，只做针对性计时，
+不泛加heap采样、不恢复#17完整反射任务。#23/#25/#33和Goal保持开放。
+
+## g138至g147：原生创建观察与确定性场地（历史检查点）
+
+g138/g139原OMP任务均已结算释放，后续按用户最新要求只用dsh。
+g140/g145只读任务已结算；先release得到`retained/user_takeover`，再按用户要求
+关闭对应完成终端，Orca均确认`ptyKilled=true`。不关闭活跃或无关终端。
+g138/g139先前有复用输出目录和覆盖失败回执，最终报告不能补成完整失败历史。
+
+### g141及g142独立复测
+
+g141新增三个精确声明签名：`SpawnManager.Spawn(GameObject,Vector3,Quaternion,Transform,bool)`、
+`PrefabPool.SpawnInstance(Vector3,Quaternion)`、`SpawnNew(Vector3,Quaternion)`。
+仅Allocation启用，新点无`GetTotalMemory`，输出`heapSampled=false`、delta=`NA`；
+typed `__4`记录ignoresPools，不用每调用反射或`object[] __args`。
+保留struct/finalizer单次结算、深度、异常及容量/drop。CLR/Harmony独立20用例/245断言/0失败，
+12输入核同；结果`build/issue25-observation-g141-review/result.json`，
+SHA256 `ABB5E6D52C3E6ADD06C827EE2AA6717669D7CDD0562EBF9983696862BF32C187`。
+六生成物即时清理126038到32470B，含回执40151B。
+
+g142主审发现包装器将缺失/null/string/fractional索引转换后放行，
+同一套83检查红16到g142a绿0；缺字段、错误JSON类型、空白身份和非法layout均拒绝。
+9输入仅包装器变化，原五变异负控保持；两轮八生成物分别349283/350215到12192B，
+含回执35944/33451B，删除独立回查。g142a结果SHA256
+`68DBC88D3A317CEF92F863377F6033569289F74AFBCAF7C70F86D2F83EEA5DDE`。
+原生options216/0及六个实际状态表达式内存正负控通过，0文件产物。
+
+### g143场地失败
+
+`build/issue33-native-g143-arena`，g137、双端、single/Motion、原版两发、
+请求15秒和夹具100血。真实生成40x30入口T00ARENA33，全floor1200/1200，
+两端layout64540A3B，A捕获、B重放；不是强制readiness或跨房传送。
+原实例夹具已有同房观察位`WarpToPoint`仍存在，不声称整个专项无位置调整。
+
+测量时`area.prototypeRoom`已null，严格引用检查拒绝，索引-1，
+外层FAIL_NATIVE/childExit1，实际0发弹/0dry ticks，尚未增血或创建源actor。
+case-result SHA256 `145D02838E5AFA06D6E78E753ED364007F94CA7F8F5681882C71DDA3790822B1`，
+冻结用例SHA256 `CCE5C4AFD6CF817BB885450F461D7CF8D1309349882D5E159E3CF1779DAEBCFD`。
+67冻结输入及正式五文件前/后/当时当前核同，游戏退出、finalization无失败。
+清理21579073到2743001B，148删除/89保留逐项核同；计划
+`34435F73DEBC9EC5D588DEF8AF58FCC5FF04882301295A079F999B9CD15EA50D`只执行一次。
+
+g145主审只读Cecil复核原版程序集
+`C6C0ECA9747651BBE3EEACEAB5E9F391C89E2A7DFB22A0D20F7034A42A9845C3`：
+`Dungeon.PostDungeonGenerationCleanup`返回迭代器，其MoveNext在IL00CA调用
+`RoomHandler.PostGenerationCleanup`，后者IL0102-0109清原型。
+Regenerate依次Apply IL03BD、PlacePlayerInRoom IL065C、清理IL070C；
+不是Apply自身清除，旧注释只是粗略时序边界。g146只改三个arena文件，
+清理前只读捕获、测量时核对同一Dungeon/data/room/area及first-seen索引。
+主审发现第二次原型已空的清理会走Ignore而保留旧捕获，已要求补真实路由负控；
+当时未接受修复完成；后续结算、主审反例及g148修复见上节，g146不再运行。
+
+### g144压力仍有长帧
+
+`build/issue25-native-g144-pool-focus`，g137、512弹乘5波、single/Allocation、
+请求15秒、双端DirectUDP、夹具100血，正常伤害/碰撞/视觉，无详细运动trace。
+相对g134产品及观察输入均变，不能作单变量性能因果对照。
+
+| 端 | phase2帧数 | p95/p99/max ms | >50ms / >100ms | GC0 | 峰值 |
+| --- | --- | --- | --- | --- | --- |
+| A | 1765 | 10.6496 / 16.2969 / 139.8263 | 3 / 1 | 2 | 1021 |
+| B | 1758 | 10.7487 / 16.2980 / 83.4022 | 1 / 0 | 1 | 849 |
+
+全帧2626/2565连续gap0，heap47490/53495，帧/heap/事件drop0。
+JSON按endPhase2，尾段仅TSV；内层PASS、外层REVIEW_REQUIRED，
+defaultPerformanceEligible和issueClosureEligible均false。
+
+- A4428首波512创建131.7686ms，含注册85.0388ms；其中单注册72.0647ms跨GC。
+  同帧SpawnManager513次42.9516ms、SpawnNew513次36.0229ms均不跨GC。
+- A5623第四波整帧61.8710ms，无GC；512创建53.3919ms，含SpawnManager512次
+  38.7674ms、SpawnNew510次31.9763ms、注册11.3304ms。
+  包含区间不相加，同帧调用数不证明每次具体Prefab或成功复用。
+- phase2 A的SpawnManager4627次均ignoresPools=false，SpawnInstance4627次、
+  SpawnNew1536次；B的2560次均ignoresPools=true，无已记录池调用。
+  新低层均无异常/GC交叉，delta未采样；不是线程分配或零观察成本。
+- A5626整帧82.4972ms、Update70.9393ms跨GC；B3907整帧83.4022ms、
+  Update77.4020ms跨GC。TickProjectileSync末至RefreshResourceTelemetry起点
+  空白70.3434/76.0954ms，包含反射传输及观察器边界，尚不能定根因。
+  g147只读复算并提出有区别的低开销观察，不恢复#17完整任务。
+- 客机接收/成功创建/删除各2560唯一ID，CreateRemoteProjectile9570调用不等于
+  9570成功创建；没有详细运动，不能接受阵列、首帧可见或高级特效。
+
+66冻结输入和正式五文件核同、游戏退出、finalization无失败。
+即时清理32578404到13585353B，156删除/90保留逐项核同；计划
+`D4B503CC90933A1940F95B60A8554E7E97425BD04F6F0C074D1A47532429851C`只执行一次，
+cleanup SHA256 `79212673193B0C440377A1847424B5C9C833D33B37C6DEE22B42DD8D19261DC6`。
+case-result SHA256 `53AB101E5FDEA2A0697876B185298A11D13A611E053323B5A46514071CAE41E5`。
+g143/g144各保留16089685B恢复备份，Analytics changed0/missing8/added8/metadata3；
+不是隔离证明。旧local/BLOCKED未动，原版原生/压力/完成覆盖仍0，所有Issue保持开放。
 
 ## g131至g137：空态分配修复，长帧仍开放
 

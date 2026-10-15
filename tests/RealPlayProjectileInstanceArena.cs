@@ -1,0 +1,1059 @@
+// g138 (issue #33): the empty arena for the single-instance native entry
+// (tests/projectile-instances/bashellisk-side-wave.json), so the entry stops scanning the
+// naturally generated entry room for a lane (g117/g121: 2916 bounded candidates, 50 real physics
+// scans, best 7.5/12.37 units against a required 11.9166565, 0 bullets fired).
+//
+// Boundaries this file keeps, and the ones it does not claim:
+//   * separate helper, not the R1 factory: `TestDungeonFactory.BuildRoom` documents the
+//     `PrototypeDungeonRoom` field contract, but the factory also carries `TestDungeonAssets` +
+//     `rooms.manifest.json`, `TestRoomManifest`, `TestFlowTopology` and the 14-room layouts; the
+//     probe build freezes an explicit source list (`tests/run_real_play_probe.ps1`). This file
+//     repeats the minimal prototype/flow construction with the same field contract and nothing else.
+//   * the product (src/) and the shared native generator/builder are never modified, and no native
+//     asset is mutated: the native flow is only read for its room tables and its native EXIT room,
+//     and the arena's own flow goes through the generator's public `AssignFlow`.
+//   * no shortcut to "pass": no teleport into the room, no collision/damage/seal change, no client
+//     branch and no forced readiness. The party reaches the arena as the floor's generated start
+//     room, and a scene/resource failure still fails the run.
+//   * NOT verified here: that the native generator accepts a two-node floor of this shape and that
+//     the client resolves the prototype from its own memory. Only the two-peer native run can show
+//     that; the offline checks below only pin the plan, the wiring time and the ownership contract.
+//
+// Timing: the prototype exists and the hook is installed in probe `Awake()` (before any floor
+// generation); the flow is assigned from the `LoopDungeonGenerator(Dungeon,int)` ctor postfix
+// (before the builder, and therefore before the product's layout capture/replay); the product
+// layout then carries the arena by GUID+name+size on both ends.
+// Measurement timing (g143/g146): the native cleanup runs after the floor is assembled and nulls
+// `area.prototypeRoom`, so the arena's identity is captured read-only at that exact moment and the
+// later measurement only proves that the same room/area/room-list/entrance is still there. See the
+// g143/g146 block above `#if !ETGM_ARENA_PLAN_ONLY` for the measured IL this relies on.
+// Ownership: every Unity object this file allocates is registered in `owned` the moment it is
+// created (so a later failure cannot lose it), is destroyed only by `Uninstall()`, and `Uninstall`
+// detaches only this helper's own Harmony owner and is idempotent (called from
+// `RealPlayProbe.Finish`). Native assets are never destroyed.
+// The plan half is plain managed code so tests/test_projectile_instance_arena.ps1 can compile this
+// real source with `-define:ETGM_ARENA_PLAN_ONLY` and run tests/ProjectileInstanceArenaTests.cs.
+#if !ETGM_ARENA_PLAN_ONLY
+using Dungeonator;
+using HarmonyLib;
+using System.IO;
+using UnityEngine;
+#endif
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+
+public static class ProjectileInstanceArenaPlan
+{
+    // The one admitted instance (tests/projectile-instances/bashellisk-side-wave.json). Any other
+    // instance id is refused, never silently served by this arena.
+    public const string InstanceId = "bashellisk-side-wave";
+    // Explicit launch surface: the arena is off unless the runner sets this for that instance.
+    public const string RequestArgument = "-etgm-projectile-arena";
+    public const string RequestedValue = "true";
+
+    // Frozen arena geometry. 1 cell = 1 world unit (`CellArea.UnitBottomLeft/UnitTopRight`); the
+    // measured original requirement is `instanceDryExcursion + InstanceSafetyMargin`
+    // (11.4166565 + 0.5 = 11.9166565 units in g117/g121) and `CenterLaneClearance()` below is the
+    // exact bound the fixture's own `InstanceBoundsClearance` formula gives for this size.
+    // These are `static readonly`, not `const`, so the self-check below stays a real runtime check
+    // instead of a branch the compiler folds away.
+    public const string RoomName = "T00ARENA33";
+    public static readonly int RoomWidth = 40;
+    public static readonly int RoomHeight = 30;
+    // A native room never defines a 1-cell exit (`TestDungeonFactory` measured this), so the arena
+    // uses the same 2-cell south exit the R1 hand-built rooms use: one connection for the single
+    // flow child (the native EXIT room) that makes the native generator finish the floor.
+    public static readonly int ExitCount = 1;
+    public static readonly int ExitCellCount = 2;
+    public static readonly int ExitCellY = 0;
+    public static readonly int ExitCellX0 = 19;
+    public static readonly int ExitCellX1 = 20;
+    // Mirrors `RealPlayProbe.InstanceWallInset` / `InstanceMaximumScanDistance`: the fixture's
+    // clearance scan stops `WallInset` inside the room rectangle and is clamped to 40 units.
+    public static readonly float WallInset = 1f;
+    public static readonly float MaximumScanDistance = 40f;
+    // The arena must keep a real margin over the measured requirement instead of just matching it.
+    public static readonly float RequiredClearanceFloor = 12f;
+
+    private const string GuidPrefix = "etgm-arena33-g138-";
+    private const string IdentityNamespace = "etgm-arena33";
+
+    // FNV-1a over UTF-8: the same text gives the same identity on every peer and every build.
+    public static ulong Hash64(string text)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(text ?? string.Empty);
+        ulong hash = 14695981039346656037UL;
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            hash ^= bytes[i];
+            hash *= 1099511628211UL;
+        }
+        return hash;
+    }
+
+    // Deterministic prototype identity: `DungeonLayoutCodec.PrototypeKey` is
+    // GUID + "\n" + name + "\n" + Width + "x" + Height, so both ends resolving the same key is what
+    // makes the client's layout replay consume the same room the host generated.
+    public static string GuidText()
+    {
+        return GuidPrefix + Hash64(IdentityNamespace + "/guid/" + RoomName + "/" + RoomWidth + "x" + RoomHeight)
+            .ToString("x16", CultureInfo.InvariantCulture);
+    }
+
+    public static int RoomId()
+    {
+        return 1900000000 + (int)(Hash64(IdentityNamespace + "/roomid/" + RoomName) % 900000UL);
+    }
+
+    public static bool IsRequested(string value)
+    {
+        return string.Equals(value, RequestedValue, StringComparison.Ordinal);
+    }
+
+    public static bool MatchesInstance(string instanceId)
+    {
+        return string.Equals(instanceId, InstanceId, StringComparison.Ordinal);
+    }
+
+    // The only gate that turns the arena on: the explicit argument AND the admitted instance.
+    public static bool Admitted(string value, string instanceId)
+    {
+        return IsRequested(value) && MatchesInstance(instanceId);
+    }
+
+    public static int CellCount()
+    {
+        return RoomWidth * RoomHeight;
+    }
+
+    // Every cell of the arena is plain open floor: no pit, no wall, no decoration override. The
+    // exits are the only special cells, and they are floor cells on the room border.
+    public static bool CellIsFloor(int x, int y)
+    {
+        return x >= 0 && y >= 0 && x < RoomWidth && y < RoomHeight;
+    }
+
+    public static bool IsExitCell(int x, int y)
+    {
+        return y == ExitCellY && (x == ExitCellX0 || x == ExitCellX1);
+    }
+
+    public static int FloorCellCount()
+    {
+        int cells = 0;
+        for (int x = 0; x < RoomWidth; x++)
+            for (int y = 0; y < RoomHeight; y++)
+                if (CellIsFloor(x, y)) cells++;
+        return cells;
+    }
+
+    // Same bound the fixture's `InstanceBoundsClearance` computes from the room centre along the
+    // room diagonal: the four inset rectangle edges are`WallInset` inside the room rectangle, and
+    // the lane stops at the nearest one. For 40x30 with inset 1 the y edges are nearer than the x
+    // edges (min(19/0.8, 14/0.6) = 23.333333), so a half-diagonal-minus-inset shortcut would be
+    // wrong; this method walks the four directions exactly like the fixture does.
+    public static float CenterLaneClearance()
+    {
+        double length = Math.Sqrt((double)RoomWidth * RoomWidth + (double)RoomHeight * RoomHeight);
+        double ax = RoomWidth / length, ay = RoomHeight / length;
+        double x = 0.5 * RoomWidth, y = 0.5 * RoomHeight;
+        double minX = WallInset, maxX = RoomWidth - WallInset, minY = WallInset, maxY = RoomHeight - WallInset;
+        double distance = double.MaxValue;
+        if (ax > 0.000001) distance = Math.Min(distance, (maxX - x) / ax);
+        if (ax < -0.000001) distance = Math.Min(distance, (minX - x) / ax);
+        if (ay > 0.000001) distance = Math.Min(distance, (maxY - y) / ay);
+        if (ay < -0.000001) distance = Math.Min(distance, (minY - y) / ay);
+        return (float)Math.Min(distance, MaximumScanDistance);
+    }
+
+    public static string IdentityLine()
+    {
+        return "name=" + RoomName + " guid=" + GuidText() + " roomId=" + RoomId().ToString(CultureInfo.InvariantCulture)
+            + " size=" + RoomWidth.ToString(CultureInfo.InvariantCulture) + "x" + RoomHeight.ToString(CultureInfo.InvariantCulture)
+            + " category=ENTRANCE exits=" + ExitCount.ToString(CultureInfo.InvariantCulture) + "x" + ExitCellCount.ToString(CultureInfo.InvariantCulture)
+            + " cells=" + FloorCellCount().ToString(CultureInfo.InvariantCulture)
+            + " clearance=" + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture)
+            + " decorations=none";
+    }
+
+    // Structural self-check of the frozen plan. Runs on both ends before the arena is enabled and
+    // again in the offline contract entry, so a wrong size/exit/gate can never be "fixed" by a
+    // silent fallback to the natural room.
+    public static bool Validate(out string failure)
+    {
+        failure = null;
+        if (RoomWidth <= 0 || RoomHeight <= 0) { failure = "arena size " + RoomWidth + "x" + RoomHeight; return false; }
+        if (ExitCellY != 0 || ExitCellX0 < 0 || ExitCellX1 != ExitCellX0 + 1 || ExitCellX1 >= RoomWidth)
+        { failure = "arena exit cells " + ExitCellX0 + "," + ExitCellX1 + "," + ExitCellY; return false; }
+        int cells = 0;
+        for (int x = 0; x < RoomWidth; x++)
+            for (int y = 0; y < RoomHeight; y++)
+            {
+                if (!CellIsFloor(x, y)) { failure = "arena cell " + x + "," + y + " is not open floor"; return false; }
+                cells++;
+            }
+        if (cells != CellCount()) { failure = "arena cell count " + cells + " != " + CellCount(); return false; }
+        if (CenterLaneClearance() < RequiredClearanceFloor)
+        { failure = "arena lane clearance " + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture); return false; }
+        if (!MatchesInstance(InstanceId)) { failure = "arena instance binding " + InstanceId; return false; }
+        if (GuidText().Length < GuidPrefix.Length + 16) { failure = "arena guid " + GuidText(); return false; }
+        if (RoomId() <= 0) { failure = "arena room id " + RoomId(); return false; }
+        return true;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// g143/g146: the arena's identity is a *time-dependent* fact.
+//
+// Measured native timing (Assembly-CSharp.dll
+// C6C0ECA9747651BBE3EEACEAB5E9F391C89E2A7DFB22A0D20F7034A42A9845C3):
+//   * `Dungeon.PostDungeonGenerationCleanup()` is a 15-byte compiler-generated iterator stub
+//     (`newobj <PostDungeonGenerationCleanup>c__Iterator4` + `$this`), it does no work itself.
+//   * `Dungeon+<Regenerate>c__Iterator1.MoveNext` calls `DungeonData.Apply` at IL03bd,
+//     `Dungeon.PlacePlayerInRoom` at IL065c and then `Dungeon.PostDungeonGenerationCleanup` at
+//     IL070c; the returned enumerator is only advanced afterwards (IL073c).
+//   * `Dungeon+<PostDungeonGenerationCleanup>c__Iterator4.MoveNext` walks `data.rooms` and calls
+//     `RoomHandler.PostGenerationCleanup` at IL00ca; that method sets `area.prototypeRoom` to null
+//     at IL0102-IL0109.
+// So the g138 measurement point (long after generation) always found the area's prototype already
+// removed, and refused the room even though the floor really was T00ARENA33 on both ends. The fix
+// is not to relax the identity check but to observe it at the only moment it is still live: a
+// postfix on the stub, which runs after `Apply`/`PlacePlayerInRoom` and strictly before the nulling.
+//
+// This half is plain managed code with no Unity/game types, so the offline harness compiles the
+// very same source into a normal CLR executable and runs the real capture/validation state machine
+// instead of reading its wiring. The Unity half only reads live objects into an observation.
+public sealed class ProjectileInstanceArenaObservation
+{
+    // Identity carriers, compared by reference only.
+    public object Dungeon;
+    public object Data;
+    public object Room;
+    public object Area;
+    public object Prototype;
+    public object Entrance;
+    public object AreaLivePrototype;   // the area's prototype at observation time
+    public string FloorName;
+
+    public int RoomIndex = -1;         // the arena room's index in data.rooms
+    public int PrototypeIndex = -1;    // its first-seen index in the layout prototype order
+
+    public object[] Rooms;             // data.rooms, in order
+    public object[] RoomPrototypes;    // aligned with Rooms: each room's prototype, or null
+    public object[] Prototypes;        // first-seen prototype order, as DungeonLayoutCodec writes it
+
+    // Frozen fields, read at observation time so later drift is detectable.
+    public string PrototypeName;
+    public string PrototypeGuid;
+    public int PrototypeRoomId = int.MinValue;
+    public int PrototypeWidth;
+    public int PrototypeHeight;
+    public int PrototypeCategory = int.MinValue;
+    public string AreaName;
+    public int AreaWidth;
+    public int AreaHeight;
+    public int AreaCategory = int.MinValue;
+
+    // Set only when the observation itself is unusable; a snapshot with a failure is never stored.
+    public string Failure;
+}
+
+// The whole decision surface of the measurement gate. It holds at most one captured identity and
+// answers one question: is the room measured now still the exact object the native cleanup saw,
+// with nothing about the floor changed in between? It never writes to the game.
+public static class ProjectileInstanceArenaCleanupContract
+{
+    // Mirrors `PrototypeDungeonRoom.RoomCategory.ENTRANCE`. The fixture re-checks the live enum
+    // against this before installing, so a renumbered game enum fails loudly instead of quietly
+    // matching some other category.
+    public const int EntranceCategory = 7;
+
+    public const string NoCapture = "no-cleanup-capture";
+    public const string Active = "cleanup-capture-active";
+
+    private static ProjectileInstanceArenaObservation capture;
+
+    public static string State = NoCapture;
+    public static int Ignored;      // cleanups on floors the fixture flow never reached
+    public static int Captures;     // cleanups that did carry the arena prototype
+    public static int Superseded;   // earlier captures dropped by a later cleanup
+
+    public static ProjectileInstanceArenaObservation Capture { get { return capture; } }
+
+    public static MethodInfo ResolveCleanupMethod(Type dungeonType)
+    {
+        if (dungeonType == null) throw new ArgumentNullException("dungeonType");
+        MethodInfo method = dungeonType.GetMethod("PostDungeonGenerationCleanup",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            null, Type.EmptyTypes, null);
+        if (method == null || method.ReturnType != typeof(IEnumerator) || method.ContainsGenericParameters)
+            throw new MissingMethodException(dungeonType.FullName, "IEnumerator PostDungeonGenerationCleanup()");
+        return method;
+    }
+
+    // Called from the fixture at Request/Install, at Uninstall, and whenever this helper builds a
+    // new flow: no upper layer may inherit a previous floor's success.
+    public static void Reset()
+    {
+        capture = null;
+        State = NoCapture;
+        Ignored = 0;
+        Captures = 0;
+        Superseded = 0;
+    }
+
+    // An empty cleanup can be unrelated, or a repeat after native code already removed the
+    // captured floor's prototypes. Only the unrelated cleanup may preserve an active capture.
+    public static void IgnoreCleanup(object dungeon, object data)
+    {
+        ProjectileInstanceArenaObservation current = capture;
+        if (current != null
+            && ((dungeon != null && object.ReferenceEquals(current.Dungeon, dungeon))
+                || (data != null && object.ReferenceEquals(current.Data, data))))
+        {
+            Superseded++;
+            Invalidate("repeated-cleanup-without-prototype");
+            return;
+        }
+        Ignored++;
+    }
+
+    // The fixture could not read the live objects at all. Stays invalid until the next Reset.
+    public static void Fail(string reason)
+    {
+        Invalidate(reason == null ? "cleanup-observation-failed" : reason);
+    }
+
+    public static void Observe(ProjectileInstanceArenaObservation observation)
+    {
+        if (observation == null) { Invalidate("cleanup-observation-missing"); return; }
+        // Defensive: a snapshot that names no room cannot prove anything about a room.
+        if (observation.Room == null) { Invalidate("cleanup-observation-without-room"); return; }
+        Captures++;
+        if (observation.Failure != null) { Invalidate(observation.Failure); return; }
+        if (State == NoCapture)
+        {
+            capture = observation;
+            State = Active;
+            return;
+        }
+        // A second cleanup that still carries the arena prototype. The earlier identity is dropped
+        // explicitly and the state stays invalid, so a stale capture can never satisfy a later
+        // measurement and a re-entrant cleanup cannot be mistaken for success.
+        capture = null;
+        Superseded++;
+        Invalidate("repeated-cleanup:" + Captures.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void Invalidate(string reason)
+    {
+        capture = null;
+        if (State != null && State.StartsWith("invalid:", StringComparison.Ordinal)) return;
+        State = "invalid:" + (reason == null ? "unspecified" : reason);
+    }
+
+    public static string Describe()
+    {
+        StringBuilder text = new StringBuilder();
+        text.Append("state=").Append(State == null ? "<none>" : State)
+            .Append(" captures=").Append(Captures.ToString(CultureInfo.InvariantCulture))
+            .Append(" ignored=").Append(Ignored.ToString(CultureInfo.InvariantCulture))
+            .Append(" superseded=").Append(Superseded.ToString(CultureInfo.InvariantCulture));
+        ProjectileInstanceArenaObservation current = capture;
+        if (current == null) return text.ToString();
+        return text.Append(" floor=").Append(current.FloorName == null ? "<none>" : current.FloorName)
+            .Append(" roomIndex=").Append(current.RoomIndex.ToString(CultureInfo.InvariantCulture))
+            .Append(" prototypeIndex=").Append(current.PrototypeIndex.ToString(CultureInfo.InvariantCulture))
+            .Append(" rooms=").Append(current.Rooms == null ? 0 : current.Rooms.Length)
+            .ToString();
+    }
+
+    // Both the captured and the measured side must still carry the frozen arena identity: a wrong
+    // prototype object, a renamed same-shaped fake, or a drifted area all fail here.
+    private static string FrozenIdentity(ProjectileInstanceArenaObservation observation, string side)
+    {
+        if (!string.Equals(observation.PrototypeName, ProjectileInstanceArenaPlan.RoomName, StringComparison.Ordinal))
+            return side + " prototype name " + (observation.PrototypeName == null ? "<none>" : observation.PrototypeName);
+        if (!string.Equals(observation.PrototypeGuid, ProjectileInstanceArenaPlan.GuidText(), StringComparison.Ordinal))
+            return side + " prototype guid " + (observation.PrototypeGuid == null ? "<none>" : observation.PrototypeGuid);
+        if (observation.PrototypeRoomId != ProjectileInstanceArenaPlan.RoomId())
+            return side + " prototype roomId " + observation.PrototypeRoomId.ToString(CultureInfo.InvariantCulture);
+        if (observation.PrototypeWidth != ProjectileInstanceArenaPlan.RoomWidth
+            || observation.PrototypeHeight != ProjectileInstanceArenaPlan.RoomHeight)
+            return side + " prototype size " + observation.PrototypeWidth.ToString(CultureInfo.InvariantCulture)
+                + "x" + observation.PrototypeHeight.ToString(CultureInfo.InvariantCulture);
+        if (observation.PrototypeCategory != EntranceCategory)
+            return side + " prototype category " + observation.PrototypeCategory.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(observation.AreaName, ProjectileInstanceArenaPlan.RoomName, StringComparison.Ordinal))
+            return side + " area name " + (observation.AreaName == null ? "<none>" : observation.AreaName);
+        if (observation.AreaWidth != ProjectileInstanceArenaPlan.RoomWidth
+            || observation.AreaHeight != ProjectileInstanceArenaPlan.RoomHeight)
+            return side + " area size " + observation.AreaWidth.ToString(CultureInfo.InvariantCulture)
+                + "x" + observation.AreaHeight.ToString(CultureInfo.InvariantCulture);
+        if (observation.AreaCategory != EntranceCategory)
+            return side + " area category " + observation.AreaCategory.ToString(CultureInfo.InvariantCulture);
+        return null;
+    }
+
+    // The measurement gate. `live` is the current floor read the same way the capture was, and
+    // `fixturePrototype` is the object this fixture built. A live `area.prototypeRoom` that the
+    // native cleanup already nulled is the expected state and can never satisfy this on its own:
+    // without a capture the gate fails before it looks at anything else.
+    public static bool Evaluate(ProjectileInstanceArenaObservation live, object fixturePrototype,
+        out string failure, out int roomIndex, out int prototypeIndex)
+    {
+        failure = null;
+        roomIndex = -1;
+        prototypeIndex = -1;
+        ProjectileInstanceArenaObservation captured = capture;
+        if (State != Active || captured == null) { failure = Describe(); return false; }
+        if (fixturePrototype == null) { failure = "arena prototype missing"; return false; }
+        if (!object.ReferenceEquals(captured.Prototype, fixturePrototype))
+        { failure = "the cleanup capture belongs to a different prototype object"; return false; }
+        if (!object.ReferenceEquals(captured.AreaLivePrototype, captured.Prototype))
+        { failure = "the cleanup capture did not see the fixture prototype on the area itself"; return false; }
+        string frozen = FrozenIdentity(captured, "captured");
+        if (frozen != null) { failure = frozen; return false; }
+        if (live == null) { failure = "no live dungeon observation"; return false; }
+        string drifted = FrozenIdentity(live, "live");
+        if (drifted != null) { failure = drifted; return false; }
+        if (!object.ReferenceEquals(live.Dungeon, captured.Dungeon))
+        { failure = "the dungeon instance changed since the native cleanup"; return false; }
+        if (!object.ReferenceEquals(live.Data, captured.Data))
+        { failure = "the generated dungeon data changed since the native cleanup"; return false; }
+        if (!string.Equals(live.FloorName, captured.FloorName, StringComparison.Ordinal))
+        { failure = "the floor prefab changed since the native cleanup (" + (live.FloorName == null ? "<none>" : live.FloorName)
+            + " != " + (captured.FloorName == null ? "<none>" : captured.FloorName) + ")"; return false; }
+        if (live.Room == null || !object.ReferenceEquals(live.Room, captured.Room))
+        { failure = "the measured room is not the room the native cleanup captured"; return false; }
+        if (live.Area == null || !object.ReferenceEquals(live.Area, captured.Area))
+        { failure = "the measured cell area is not the area the native cleanup captured"; return false; }
+        if (!object.ReferenceEquals(live.Entrance, captured.Entrance) || !object.ReferenceEquals(live.Entrance, live.Room))
+        { failure = "the arena room is no longer the generated entrance"; return false; }
+        if (captured.Rooms == null || live.Rooms == null || live.Rooms.Length != captured.Rooms.Length)
+        { failure = "the generated room list changed since the native cleanup"; return false; }
+        for (int i = 0; i < live.Rooms.Length; i++)
+            if (!object.ReferenceEquals(live.Rooms[i], captured.Rooms[i]))
+            { failure = "generated room " + i.ToString(CultureInfo.InvariantCulture) + " is not the room the native cleanup captured"; return false; }
+        if (captured.RoomIndex < 0 || captured.RoomIndex >= captured.Rooms.Length
+            || !object.ReferenceEquals(captured.Rooms[captured.RoomIndex], captured.Room))
+        { failure = "the captured room index is inconsistent with the captured room list"; return false; }
+        if (captured.RoomPrototypes == null || live.RoomPrototypes == null
+            || live.RoomPrototypes.Length != captured.RoomPrototypes.Length)
+        { failure = "the generated room prototype snapshot is incomplete"; return false; }
+        for (int i = 0; i < live.RoomPrototypes.Length; i++)
+            if (live.RoomPrototypes[i] != null && !object.ReferenceEquals(live.RoomPrototypes[i], captured.RoomPrototypes[i]))
+            { failure = "generated room " + i.ToString(CultureInfo.InvariantCulture) + " now carries a different prototype"; return false; }
+        if (captured.Prototypes == null || captured.PrototypeIndex < 0
+            || captured.PrototypeIndex >= captured.Prototypes.Length
+            || !object.ReferenceEquals(captured.Prototypes[captured.PrototypeIndex], captured.Prototype))
+        { failure = "the captured first-seen prototype index is inconsistent"; return false; }
+        if (live.AreaLivePrototype != null && !object.ReferenceEquals(live.AreaLivePrototype, captured.Prototype))
+        { failure = "the measured area carries a prototype the native cleanup did not capture"; return false; }
+        roomIndex = captured.RoomIndex;
+        prototypeIndex = captured.PrototypeIndex;
+        return true;
+    }
+}
+
+#if !ETGM_ARENA_PLAN_ONLY
+// The Unity half: builds the prototype, builds a fresh flow around it and owns the generator hook.
+// Nothing here allocates per frame; it runs once at probe startup plus once per castle generation.
+public static class ProjectileInstanceArena
+{
+    // Only this helper's own owner may be detached by `Uninstall`; the fixture never unpatches
+    // somebody else's Harmony owner (nor the product's).
+    public const string HookOwner = "com.local.etg.realplay.arena33";
+    public const string FlowName = "etgm_arena33_flow";
+    private const string FloorPrefabCastle = "base_castle";
+    private const string FloorPrefabGungeon = "base_gungeon";
+
+    public static bool Enabled;
+    public static string LastResult = "not-requested";
+    public static int Installations;
+
+    private static Action<string> sink;
+    private static Harmony hooks;
+    private static PrototypeDungeonRoom prototype;
+    private static DungeonFlow assignedFlow;
+    // Every Unity object this helper allocates is registered here at creation time: a flow that is
+    // never assigned (BuildFlow failure), a flow replaced by a later generation, and the prototype
+    // all stay reachable until Uninstall destroys them.
+    private static readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
+
+    public static PrototypeDungeonRoom Prototype { get { return prototype; } }
+
+    // `value` is the raw launch argument: anything that is not the admitted value keeps the arena
+    // off (default off), and the admitted value with any other instance id is refused here as well
+    // as at the probe's startup boundary.
+    public static bool Request(string value, string instanceId, Action<string> log)
+    {
+        sink = log;
+        // Every request starts from a clean identity: a capture from an earlier launch or floor must
+        // never be inherited by this one.
+        ProjectileInstanceArenaCleanupContract.Reset();
+        if (!ProjectileInstanceArenaPlan.IsRequested(value))
+        {
+            Enabled = false;
+            LastResult = "not-requested:" + (value == null ? "<none>" : value);
+            return false;
+        }
+        if (!ProjectileInstanceArenaPlan.Admitted(value, instanceId))
+        {
+            // A wrong instance must fail loudly upstream; this helper must never widen the arena to
+            // another entry.
+            Enabled = false;
+            LastResult = "refused-instance:" + (instanceId == null ? "<none>" : instanceId);
+            Report("PROJECTILE-INSTANCE-ARENA refused instance=" + (instanceId == null ? "<none>" : instanceId)
+                + " admitted=" + ProjectileInstanceArenaPlan.InstanceId);
+            return false;
+        }
+        string failure;
+        if (!ProjectileInstanceArenaPlan.Validate(out failure))
+        {
+            Enabled = false;
+            LastResult = "invalid-plan:" + failure;
+            Report("PROJECTILE-INSTANCE-ARENA invalid-plan " + failure);
+            return false;
+        }
+        Enabled = true;
+        return Install();
+    }
+
+    private static bool Install()
+    {
+        if (hooks != null)
+        {
+            Installations++;
+            LastResult = "already-installed";
+            return true;
+        }
+        try
+        {
+            // The plain-CLR contract carries `RoomCategory.ENTRANCE` as a numeric constant, so the
+            // live enum is re-checked here: a renumbered game enum must fail the install instead of
+            // quietly matching some other category.
+            int entranceCategory = (int)PrototypeDungeonRoom.RoomCategory.ENTRANCE;
+            if (entranceCategory != ProjectileInstanceArenaCleanupContract.EntranceCategory)
+                throw new InvalidDataException("PrototypeDungeonRoom.RoomCategory.ENTRANCE is "
+                    + entranceCategory.ToString(CultureInfo.InvariantCulture));
+            ProjectileInstanceArenaCleanupContract.Reset();
+            prototype = BuildPrototype();
+            hooks = new Harmony(HookOwner);
+            ConstructorInfo ctor = typeof(LoopDungeonGenerator).GetConstructor(new Type[] { typeof(Dungeon), typeof(int) });
+            if (ctor == null) throw new MissingMethodException("LoopDungeonGenerator(Dungeon,int)");
+            hooks.Patch(ctor, null, new HarmonyMethod(typeof(ProjectileInstanceArena).GetMethod("Postfix")), null);
+            // The identity capture. `PostDungeonGenerationCleanup` is the last moment the generated
+            // rooms still carry their prototypes, and the hook only reads them.
+            MethodInfo cleanup = ProjectileInstanceArenaCleanupContract.ResolveCleanupMethod(typeof(Dungeon));
+            hooks.Patch(cleanup, null, new HarmonyMethod(typeof(ProjectileInstanceArena).GetMethod("CleanupPostfix")), null);
+            Installations++;
+            LastResult = "installed";
+            Report("PROJECTILE-INSTANCE-ARENA installed " + ProjectileInstanceArenaPlan.IdentityLine()
+                + " owner=" + HookOwner
+                + " scope=" + FloorPrefabCastle + "/" + FloorPrefabGungeon + " non-foyer generation only"
+                + " cleanupHook=" + cleanup.Name + "() capturesIdentityAtNativeCleanup");
+            Report("PROJECTILE-INSTANCE-ARENA prototype " + DescribePrototype(prototype));
+            return true;
+        }
+        catch (Exception error)
+        {
+            LastResult = "install-failed:" + error.GetType().Name + ":" + error.Message;
+            Report("PROJECTILE-INSTANCE-ARENA install-failed " + error);
+            Uninstall();
+            Enabled = false;
+            return false;
+        }
+    }
+
+    // Release is called exactly once from `RealPlayProbe.Finish` after the run result is known and
+    // before the probe quits; it must never throw there, so each step is reported instead. Every
+    // object this fixture allocated lives in `owned` from the moment it was created, so repeated
+    // generation, an overwritten `assignedFlow` and a half-built flow can never leave an orphan.
+    public static void Uninstall()
+    {
+        string released = "prototype=" + (prototype == null ? "none" : prototype.name)
+            + " flow=" + (assignedFlow == null ? "none" : assignedFlow.name)
+            + " owned=" + owned.Count;
+        if (hooks != null)
+        {
+            try { hooks.UnpatchSelf(); }
+            catch (Exception error) { Report("PROJECTILE-INSTANCE-ARENA unpatch-failed " + error.GetType().Name); }
+            hooks = null;
+        }
+        prototype = null;
+        assignedFlow = null;
+        // Release clears the captured identity as well: a later measurement may not inherit this
+        // run's successful capture.
+        ProjectileInstanceArenaCleanupContract.Reset();
+        for (int i = 0; i < owned.Count; i++)
+        {
+            UnityEngine.Object item = owned[i];
+            if (item == null) continue;
+            try { UnityEngine.Object.Destroy(item); }
+            catch (Exception error) { Report("PROJECTILE-INSTANCE-ARENA destroy-failed " + error.GetType().Name); }
+        }
+        owned.Clear();
+        Enabled = false;
+        if (Installations > 0) Report("PROJECTILE-INSTANCE-ARENA released owner=" + HookOwner + " " + released);
+    }
+
+    // The measurement room must be exactly the arena this fixture built, and it must be the floor's
+    // generated entrance (the party's normal start position). No silent fall back to a natural room.
+    //
+    // The identity is not read from the live room here, because the native
+    // `Dungeon.PostDungeonGenerationCleanup` iterator has already nulled `area.prototypeRoom` by the
+    // time this runs. It comes from the read-only capture the cleanup hook took while it was live,
+    // and this call only proves that nothing about that room, its index, its floor or its area has
+    // changed since. A missing capture therefore fails even when the live room looks right.
+    public static bool Validate(RoomHandler room, out string failure, out int roomIndex, out int prototypeIndex)
+    {
+        failure = null;
+        roomIndex = -1;
+        prototypeIndex = -1;
+        if (!Enabled) { failure = "arena was not requested by this launch"; return false; }
+        if (prototype == null) { failure = "arena prototype missing"; return false; }
+        int entranceCategory = (int)PrototypeDungeonRoom.RoomCategory.ENTRANCE;
+        if (entranceCategory != ProjectileInstanceArenaCleanupContract.EntranceCategory)
+        {
+            failure = "game entrance category " + entranceCategory.ToString(CultureInfo.InvariantCulture)
+                + " != plan " + ProjectileInstanceArenaCleanupContract.EntranceCategory.ToString(CultureInfo.InvariantCulture);
+            return false;
+        }
+        if (room == null || room.area == null) { failure = "no current room"; return false; }
+        ProjectileInstanceArenaObservation live = LiveObservation(room);
+        bool ok = ProjectileInstanceArenaCleanupContract.Evaluate(live, prototype, out failure, out roomIndex, out prototypeIndex);
+        Report("PROJECTILE-INSTANCE-ARENA measure " + ProjectileInstanceArenaCleanupContract.Describe()
+            + " livePrototype=" + (live.AreaLivePrototype == null ? "null" : "set")
+            + " ok=" + (ok ? 1 : 0));
+        return ok;
+    }
+
+    // Exactly the first-seen order `DungeonLayoutCodec.Prototypes` writes into the layout index.
+    // Only meaningful while the prototypes are still live, i.e. at the cleanup capture.
+    private static int PrototypeIndex(DungeonData data, PrototypeDungeonRoom room)
+    {
+        List<PrototypeDungeonRoom> seen = new List<PrototypeDungeonRoom>();
+        foreach (RoomHandler candidate in data.rooms)
+        {
+            PrototypeDungeonRoom candidateRoom = candidate == null || candidate.area == null
+                ? null : candidate.area.prototypeRoom;
+            if (candidateRoom == null || seen.Contains(candidateRoom)) continue;
+            if (object.ReferenceEquals(candidateRoom, room)) return seen.Count;
+            seen.Add(candidateRoom);
+        }
+        return -1;
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Read-only observation of the live floor. Every method below only reads game state; nothing
+    // here writes a prototype back, resumes a coroutine, or reorders native generation.
+    private static void FillPrototype(ProjectileInstanceArenaObservation observation)
+    {
+        observation.Prototype = prototype;
+        observation.PrototypeName = prototype.name;
+        observation.PrototypeGuid = prototype.GUID;
+        observation.PrototypeRoomId = prototype.RoomId;
+        observation.PrototypeWidth = prototype.Width;
+        observation.PrototypeHeight = prototype.Height;
+        observation.PrototypeCategory = (int)prototype.category;
+    }
+
+    // The generated room list, in order, with each room's prototype as it stands right now. After
+    // the native cleanup every entry here is null, and that is exactly the expected state; what
+    // matters is that no entry has been replaced by a *different* object.
+    private static void FillRoomList(ProjectileInstanceArenaObservation observation, DungeonData data)
+    {
+        List<RoomHandler> rooms = data.rooms;
+        observation.Rooms = new object[rooms.Count];
+        observation.RoomPrototypes = new object[rooms.Count];
+        List<object> order = new List<object>();
+        for (int i = 0; i < rooms.Count; i++)
+        {
+            RoomHandler candidate = rooms[i];
+            PrototypeDungeonRoom live = candidate == null || candidate.area == null
+                ? null : candidate.area.prototypeRoom;
+            observation.Rooms[i] = candidate;
+            observation.RoomPrototypes[i] = live;
+            if (live == null) continue;
+            bool seen = false;
+            for (int j = 0; j < order.Count; j++)
+                if (object.ReferenceEquals(order[j], live)) { seen = true; break; }
+            if (!seen) order.Add(live);
+        }
+        observation.Prototypes = order.ToArray();
+        observation.Entrance = data.Entrance;
+    }
+
+    private static void FillArea(ProjectileInstanceArenaObservation observation, RoomHandler room)
+    {
+        if (room == null || room.area == null) return;
+        observation.Room = room;
+        observation.Area = room.area;
+        observation.AreaLivePrototype = room.area.prototypeRoom;
+        observation.AreaName = room.area.PrototypeRoomName;
+        observation.AreaWidth = room.area.dimensions.x;
+        observation.AreaHeight = room.area.dimensions.y;
+        observation.AreaCategory = (int)room.area.PrototypeRoomCategory;
+    }
+
+    // The live side of the comparison: the same fields, read at measurement time. The prototype
+    // index is deliberately left as captured, because the native cleanup has already removed the
+    // references the first-seen order is computed from.
+    private static ProjectileInstanceArenaObservation LiveObservation(RoomHandler room)
+    {
+        Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+        DungeonData data = dungeon == null ? null : dungeon.data;
+        ProjectileInstanceArenaObservation observation = new ProjectileInstanceArenaObservation();
+        observation.Dungeon = dungeon;
+        observation.FloorName = dungeon == null ? null : dungeon.name;
+        observation.Data = data;
+        FillPrototype(observation);
+        if (data == null || data.rooms == null)
+        {
+            observation.Rooms = new object[0];
+            observation.RoomPrototypes = new object[0];
+            observation.Prototypes = new object[0];
+        }
+        else
+        {
+            FillRoomList(observation, data);
+        }
+        FillArea(observation, room);
+        observation.RoomIndex = data == null || data.rooms == null || room == null ? -1 : data.rooms.IndexOf(room);
+        observation.Entrance = data == null ? null : data.Entrance;
+        return observation;
+    }
+
+    // The exact native timing this fixture depends on. `Dungeon.PostDungeonGenerationCleanup()` is
+    // a compiler-generated iterator stub: it runs after `DungeonData.Apply` and
+    // `Dungeon.PlacePlayerInRoom`, it does no work itself, and the enumerator it returns is only
+    // advanced afterwards. It is that later advancement which walks `data.rooms` and calls
+    // `RoomHandler.PostGenerationCleanup`, whose IL0102-IL0109 nulls `area.prototypeRoom`. A
+    // postfix on the stub therefore still sees the live identity, and it only reads.
+    public static void CleanupPostfix(Dungeon __instance)
+    {
+        if (!Enabled || prototype == null) return;
+        CaptureAtCleanup(__instance);
+    }
+
+    // Never throws into native generation, and never lets a half-read observation look like a
+    // successful one: an exception invalidates the capture instead of leaving the previous state.
+    private static void CaptureAtCleanup(Dungeon dungeon)
+    {
+        try
+        {
+            DungeonData data = dungeon == null ? null : dungeon.data;
+            if (data == null || data.rooms == null)
+            {
+                ProjectileInstanceArenaCleanupContract.IgnoreCleanup(dungeon, data);
+                return;
+            }
+            ProjectileInstanceArenaObservation observation = new ProjectileInstanceArenaObservation();
+            observation.Dungeon = dungeon;
+            observation.FloorName = dungeon.name;
+            observation.Data = data;
+            FillPrototype(observation);
+            FillRoomList(observation, data);
+            int matches = 0, index = -1;
+            for (int i = 0; i < observation.Rooms.Length; i++)
+            {
+                if (!object.ReferenceEquals(observation.RoomPrototypes[i], prototype)) continue;
+                matches++;
+                if (index < 0) index = i;
+            }
+            // A repeated cleanup of the captured floor has no prototypes left. Pass its actual
+            // identity so it cannot be mistaken for an unrelated floor.
+            if (matches == 0)
+            {
+                ProjectileInstanceArenaCleanupContract.IgnoreCleanup(dungeon, data);
+                return;
+            }
+            FillArea(observation, (RoomHandler)observation.Rooms[index]);
+            observation.RoomIndex = index;
+            observation.PrototypeIndex = PrototypeIndex(data, prototype);
+            if (!object.ReferenceEquals(observation.AreaLivePrototype, prototype))
+                observation.Failure = "the arena room does not carry the fixture prototype at the native cleanup";
+            else if (matches > 1)
+                observation.Failure = "the arena prototype is bound to " + matches.ToString(CultureInfo.InvariantCulture)
+                    + " generated rooms at the native cleanup";
+            else if (!object.ReferenceEquals(observation.Entrance, observation.Room))
+                observation.Failure = "the arena room is not the generated entrance at the native cleanup";
+            else if (observation.PrototypeIndex < 0)
+                observation.Failure = "the arena prototype is not in the layout prototype index at the native cleanup";
+            ProjectileInstanceArenaCleanupContract.Observe(observation);
+            Report("PROJECTILE-INSTANCE-ARENA cleanup-captured " + ProjectileInstanceArenaCleanupContract.Describe()
+                + (observation.Failure == null ? "" : " failure=" + observation.Failure));
+        }
+        catch (Exception error)
+        {
+            ProjectileInstanceArenaCleanupContract.Fail("cleanup-capture-exception:" + error.GetType().Name);
+            Report("PROJECTILE-INSTANCE-ARENA cleanup-capture-failed " + error);
+        }
+    }
+
+    public static bool IsGeneratedEntrance(RoomHandler room)
+    {
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        return data != null && room != null && object.ReferenceEquals(data.Entrance, room);
+    }
+
+    // Counts the generated floor's real cells inside the arena rectangle: recorded proof of "open
+    // floor" for the room the native assembler produced (the prototype's own cells are all floor by
+    // construction). Geometry stays guarded by the fixture's own native clearance pre-checks.
+    public static void CountGeneratedCells(RoomHandler room, out int openCells, out int totalCells)
+    {
+        openCells = 0;
+        totalCells = 0;
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        if (data == null || room == null || room.area == null) return;
+        IntVector2 origin = room.area.basePosition;
+        for (int x = origin.x; x < origin.x + room.area.dimensions.x; x++)
+            for (int y = origin.y; y < origin.y + room.area.dimensions.y; y++)
+            {
+                totalCells++;
+                if (x < 0 || y < 0 || x >= data.Width || y >= data.Height) continue;
+                CellData cell = data.cellData[x][y];
+                if (cell != null && cell.type == CellType.FLOOR) openCells++;
+            }
+    }
+
+    public static string DescribePrototype(PrototypeDungeonRoom room)
+    {
+        if (room == null) return "<none>";
+        int floor = 0, cells = 0;
+        PrototypeDungeonRoomCellData[] data = room.FullCellData;
+        if (data != null)
+            foreach (PrototypeDungeonRoomCellData cell in data)
+            {
+                cells++;
+                if (cell != null && cell.state == CellType.FLOOR) floor++;
+            }
+        int exits = room.exitData == null || room.exitData.exits == null ? 0 : room.exitData.exits.Count;
+        return room.name + " guid=" + (room.GUID == null ? "none" : room.GUID) + " roomId="
+            + room.RoomId.ToString(CultureInfo.InvariantCulture) + " " + room.Width + "x" + room.Height
+            + " category=" + room.category + " floorCells=" + floor + "/" + cells + " exits=" + exits
+            + " floorDecoration=" + (room.allowFloorDecoration ? "on" : "off")
+            + " wallDecoration=" + (room.allowWallDecoration ? "on" : "off");
+    }
+
+    // Same field contract `TestDungeonFactory.BuildRoom` documents (a hand-built prototype has no
+    // serialized asset behind it, so every reference field the native builder touches is
+    // initialised here), reduced to what an empty, decoration-free entrance room needs.
+    private static PrototypeDungeonRoom BuildPrototype()
+    {
+        PrototypeDungeonRoom room = ScriptableObject.CreateInstance<PrototypeDungeonRoom>();
+        // Registered before any throw-prone step so a half-built prototype cannot be orphaned.
+        owned.Add(room);
+        room.name = ProjectileInstanceArenaPlan.RoomName;
+        room.GUID = ProjectileInstanceArenaPlan.GuidText();
+        room.category = PrototypeDungeonRoom.RoomCategory.ENTRANCE;
+        room.Width = ProjectileInstanceArenaPlan.RoomWidth;
+        room.Height = ProjectileInstanceArenaPlan.RoomHeight;
+        room.RoomId = ProjectileInstanceArenaPlan.RoomId();
+        // The arena exists to be empty: no floor/wall decoration is allowed to appear in it.
+        room.allowFloorDecoration = false;
+        room.allowWallDecoration = false;
+        room.pits = new List<PrototypeRoomPitEntry>();
+        room.placedObjects = new List<PrototypePlacedObjectData>();
+        room.placedObjectPositions = new List<Vector2>();
+        room.eventTriggerAreas = new List<PrototypeEventTriggerArea>();
+        room.prerequisites = new List<DungeonPrerequisite>();
+        room.excludedOtherRooms = new List<PrototypeDungeonRoom>();
+        room.injectionFlags = new RuntimeInjectionFlags();
+        room.additionalObjectLayers = new List<PrototypeRoomObjectLayer>();
+        room.paths = new List<SerializedPath>();
+        room.rectangularFeatures = new List<PrototypeRectangularFeature>();
+        PrototypeDungeonRoomCellData[] cells = new PrototypeDungeonRoomCellData[ProjectileInstanceArenaPlan.CellCount()];
+        for (int y = 0; y < room.Height; y++)
+            for (int x = 0; x < room.Width; x++)
+            {
+                if (!ProjectileInstanceArenaPlan.CellIsFloor(x, y))
+                    throw new InvalidOperationException("arena cell " + x + "," + y + " is not open floor");
+                PrototypeDungeonRoomCellData cell = new PrototypeDungeonRoomCellData(string.Empty, CellType.FLOOR);
+                cell.appearance = new PrototypeDungeonRoomCellAppearance
+                {
+                    OverrideFloorType = CellVisualData.CellFloorType.Stone
+                };
+                cells[y * room.Width + x] = cell;
+            }
+        room.FullCellData = cells;
+        room.exitData = new PrototypeRoomExitData { exits = new List<PrototypeRoomExit>() };
+        for (int i = 0; i < ProjectileInstanceArenaPlan.ExitCellCount; i++)
+        {
+            // `AddExitPosition` takes the room-space floor cell that touches the border and derives
+            // the outward exit direction itself.
+            int x = ProjectileInstanceArenaPlan.ExitCellX0 + i;
+            if (!ProjectileInstanceArenaPlan.IsExitCell(x, ProjectileInstanceArenaPlan.ExitCellY))
+                throw new InvalidOperationException("arena exit cell " + x + "," + ProjectileInstanceArenaPlan.ExitCellY + " is not declared");
+            room.exitData.AddExitPosition(x, ProjectileInstanceArenaPlan.ExitCellY, room);
+        }
+        // No room events: nothing seals the arena (no enemies, no combat), so the party can stand
+        // and be observed without any door/uncollision trick.
+        room.roomEvents = new List<RoomEventDefinition>();
+        // Native precalculation reseeds the global Unity RNG and shuffles the cell list. The fixture
+        // must not perturb the game's random stream, so the state is restored around it.
+        UnityEngine.Random.State random = UnityEngine.Random.state;
+        try { room.UpdatePrecalculatedData(); }
+        finally { UnityEngine.Random.state = random; }
+        if (room.exitData.exits.Count != ProjectileInstanceArenaPlan.ExitCount)
+            throw new InvalidOperationException("arena exits " + room.exitData.exits.Count
+                + " != " + ProjectileInstanceArenaPlan.ExitCount);
+        return room;
+    }
+
+    // Assigned from the generator's own constructor postfix, i.e. before the builder runs and long
+    // before the product captures (host) or replays (client) the floor layout.
+    public static void Postfix(LoopDungeonGenerator __instance, Dungeon __0)
+    {
+        if (!Enabled || __instance == null || prototype == null) return;
+        GameManager gm = GameManager.Instance;
+        if (__0 == null || __0.name.IndexOf("foyer", StringComparison.OrdinalIgnoreCase) >= 0
+            || (gm != null && GameManager.IsReturningToFoyerWithPlayer))
+        {
+            LastResult = "skipped-foyer";
+            return;
+        }
+        if (__0.name.IndexOf(FloorPrefabCastle, StringComparison.OrdinalIgnoreCase) < 0
+            && __0.name.IndexOf(FloorPrefabGungeon, StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            LastResult = "skipped-prefab:" + __0.name;
+            return;
+        }
+        try
+        {
+            DungeonFlow native = __0.PatternSettings == null || __0.PatternSettings.flows == null
+                ? null : (__0.PatternSettings.flows.Count > 0 ? __0.PatternSettings.flows[0] : null);
+            if (native == null) { LastResult = "invalid:no-native-flow"; Report("PROJECTILE-INSTANCE-ARENA invalid:no-native-flow"); return; }
+            // A rebuilt flow means a new generation is starting: the previous floor's captured
+            // identity is dropped here, so no upper layer's success can be carried into this one.
+            ProjectileInstanceArenaCleanupContract.Reset();
+            DungeonFlow flow = BuildFlow(native);
+            assignedFlow = flow;
+            __instance.AssignFlow(flow);
+            LastResult = "assigned";
+            Report("PROJECTILE-INSTANCE-ARENA flow-assigned prefab=" + __0.name + " flow=" + flow.name
+                + " nodes=" + (flow.AllNodes == null ? 0 : flow.AllNodes.Count)
+                + " entrance=" + DescribePrototype(prototype)
+                + " exitRoom=" + DescribePrototype(ExitRoomOf(flow)));
+        }
+        catch (Exception error)
+        {
+            LastResult = "invalid-exception:" + error.GetType().Name;
+            Report("PROJECTILE-INSTANCE-ARENA flow-assign-failed " + error);
+        }
+    }
+
+    private static PrototypeDungeonRoom ExitRoomOf(DungeonFlow flow)
+    {
+        if (flow == null || flow.AllNodes == null) return null;
+        foreach (DungeonFlowNode node in flow.AllNodes)
+            if (node != null && node.overrideExactRoom != null
+                && node.overrideExactRoom.category == PrototypeDungeonRoom.RoomCategory.EXIT)
+                return node.overrideExactRoom;
+        return null;
+    }
+
+    // The smallest flow the native generator accepts: the arena as the entrance/start room and the
+    // game's own EXIT room as its single child (a floor whose flow never reaches a real EXIT room
+    // never finishes generating). Room tables come from the native flow this build already loaded;
+    // the native assets themselves are only read.
+    private static DungeonFlow BuildFlow(DungeonFlow native)
+    {
+        DungeonFlow flow = ScriptableObject.CreateInstance<DungeonFlow>();
+        // Registered here, i.e. before the native EXIT room is resolved and before the node work, so
+        // a flow built for a generation that then fails is still owned and destroyed by Uninstall.
+        owned.Add(flow);
+        flow.name = FlowName;
+        flow.subtypeRestrictions = new List<DungeonFlowSubtypeRestriction>();
+        flow.flowInjectionData = new List<ProceduralFlowModifierData>();
+        flow.sharedInjectionData = new List<SharedInjectionData>();
+        flow.fallbackRoomTable = native.fallbackRoomTable;
+        flow.evolvedRoomTable = native.evolvedRoomTable != null ? native.evolvedRoomTable : native.fallbackRoomTable;
+        flow.phantomRoomTable = native.phantomRoomTable != null ? native.phantomRoomTable : native.fallbackRoomTable;
+        flow.Initialize();
+        PrototypeDungeonRoom exitRoom = ResolveExitRoom(flow, native);
+        if (exitRoom == null) throw new InvalidDataException("native EXIT room asset is unavailable");
+        DungeonFlowNode entrance = Node(flow, prototype);
+        entrance.roomCategory = PrototypeDungeonRoom.RoomCategory.ENTRANCE;
+        flow.AddNodeToFlow(entrance, null);
+        flow.FirstNode = entrance;
+        DungeonFlowNode exit = Node(flow, exitRoom);
+        exit.roomCategory = exitRoom.category;
+        flow.AddNodeToFlow(exit, entrance);
+        DeclareChildren(entrance, 1);
+        DeclareChildren(exit, 0);
+        return flow;
+    }
+
+    private static DungeonFlowNode Node(DungeonFlow flow, PrototypeDungeonRoom room)
+    {
+        DungeonFlowNode node = new DungeonFlowNode(flow) { overrideExactRoom = room };
+        byte[] identity = System.Security.Cryptography.SHA256.Create()
+            .ComputeHash(Encoding.UTF8.GetBytes(FlowName + "/" + room.name));
+        byte[] guid = new byte[16];
+        Array.Copy(identity, guid, guid.Length);
+        node.guidAsString = new Guid(guid).ToString();
+        node.roomCategory = room.category;
+        return node;
+    }
+
+    // The flow builder only builds as many children as `maxChildrenToBuild` allows; a leaf must
+    // declare none or the builder keeps trying to attach a room to it.
+    private static void DeclareChildren(DungeonFlowNode node, int childCount)
+    {
+        node.minChildrenToBuild = childCount;
+        node.maxChildrenToBuild = childCount;
+    }
+
+    // The native EXIT room is resolved exactly like the R1 factory resolves it: a real asset of this
+    // build, never invented by the fixture.
+    private static PrototypeDungeonRoom ResolveExitRoom(DungeonFlow flow, DungeonFlow native)
+    {
+        PrototypeDungeonRoom best = ResolveNativeRoom("exit_room", "basic");
+        if (best == null) best = ResolveNativeRoom("exit_room");
+        if (best == null) best = FindCategoryRoom(native, PrototypeDungeonRoom.RoomCategory.EXIT);
+        if (best == null) best = FindCategoryRoom(flow, PrototypeDungeonRoom.RoomCategory.EXIT);
+        return best;
+    }
+
+    private static PrototypeDungeonRoom ResolveNativeRoom(params string[] nameFragments)
+    {
+        PrototypeDungeonRoom best = null;
+        PrototypeDungeonRoom[] loaded = Resources.FindObjectsOfTypeAll<PrototypeDungeonRoom>();
+        foreach (PrototypeDungeonRoom room in loaded)
+        {
+            if (room == null || string.IsNullOrEmpty(room.name) || room.category != PrototypeDungeonRoom.RoomCategory.EXIT) continue;
+            string lower = room.name.ToLowerInvariant();
+            bool match = true;
+            foreach (string fragment in nameFragments)
+                if (lower.IndexOf(fragment, StringComparison.Ordinal) < 0) match = false;
+            if (!match) continue;
+            if (best == null || room.name.Length < best.name.Length) best = room;
+        }
+        return best;
+    }
+
+    private static PrototypeDungeonRoom FindCategoryRoom(DungeonFlow flow, PrototypeDungeonRoom.RoomCategory category)
+    {
+        if (flow == null || flow.AllNodes == null) return null;
+        foreach (DungeonFlowNode node in flow.AllNodes)
+            if (node != null && node.overrideExactRoom != null && node.overrideExactRoom.category == category)
+                return node.overrideExactRoom;
+        return null;
+    }
+
+    // One bounded line per reported transition; the probe's log is the only sink.
+    private static void Report(string line)
+    {
+        Action<string> target = sink;
+        if (target != null) target(line);
+    }
+}
+#endif

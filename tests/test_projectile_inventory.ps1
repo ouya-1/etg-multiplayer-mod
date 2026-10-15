@@ -39,8 +39,15 @@ function Find-Problems($Inventory) {
             $instance.verification.source -cnotin @('not_run','fail','pass_source_only') -or
             ($null -ne $instance.verification.resources -and
                 $instance.verification.resources -cnotin @('not_run','fail','pass_resource_only')) -or
-            $instance.verification.native -cnotin @('not_run','fail','pass') -or
+            $instance.verification.native -cnotin @('not_run','fail','review_required','pass') -or
             $instance.verification.performance -cnotin @('not_run','fail','pass')) { $errors.Add("$id status") }
+        if ($instance.verification.native -ceq 'review_required') {
+            $native = $instance.native_result
+            if (-not $native -or $native.status -cne 'NATIVE_OBSERVED_REVIEW_REQUIRED' -or
+                $native.child_exit -ne 0 -or $native.source_created -lt 1 -or
+                $native.issue_closure_eligible -cne $false -or -not $native.path -or
+                $native.sha256 -cnotmatch '^[A-F0-9]{64}$') { $errors.Add("$id native-review-result") }
+        }
         if ($instance.verification.source -ceq 'pass_source_only' -and
             (-not $instance.source_result -or $instance.source_result.status -cne 'PASS_SOURCE_ONLY' -or
                 $instance.source_result.failed -ne 0 -or $instance.source_result.checks -lt 1 -or
@@ -147,6 +154,7 @@ if ($SelfTest) {
     if ($counts.confirmedSourceInstances -ne @($data.instances).Count) {
         throw 'Processing status reduced the confirmed instance denominator.'
     }
+    $selfTests = 8
     $resourceInstance = @($data.instances | Where-Object { $_.verification.resources -ceq 'pass_resource_only' })
     if ($resourceInstance.Count) {
         $resourceId = $resourceInstance[0].projectile_id
@@ -165,8 +173,28 @@ if ($SelfTest) {
         $item = $bad.instances | Where-Object projectile_id -CEQ $resourceId
         ($item.evidence | Where-Object kind -CEQ original_resource | Select-Object -First 1).PSObject.Properties.Remove('locator')
         if (@(@(Find-Problems $bad) -like '*resource-locator*').Count -eq 0) { throw 'Resource-locator negative control failed.' }
-        Write-Output 'PROJECTILE-INVENTORY self-test=12/0'
-    } else { Write-Output 'PROJECTILE-INVENTORY self-test=8/0' }
+        $selfTests += 4
+    }
+    $reviewInstance = @($data.instances | Where-Object { $_.verification.native -ceq 'review_required' })
+    if ($reviewInstance.Count) {
+        $reviewId = $reviewInstance[0].projectile_id
+        $counts = Measure-Instances $data
+        $withoutReview = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $withoutReview.instances = @($withoutReview.instances | Where-Object projectile_id -CNE $reviewId)
+        if ($counts.nativePassed -ne (Measure-Instances $withoutReview).nativePassed -or
+            $counts.complete -ne (Measure-Instances $withoutReview).complete) { throw 'Review-only result increased completion counts.' }
+        $bad = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        ($bad.instances | Where-Object projectile_id -CEQ $reviewId).status = 'complete'
+        if (@(@(Find-Problems $bad) -like '*premature-completion*').Count -eq 0) { throw 'Review-only closure negative control failed.' }
+        $bad = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        ($bad.instances | Where-Object projectile_id -CEQ $reviewId).native_result.issue_closure_eligible = $true
+        if (@(@(Find-Problems $bad) -like '*native-review-result*').Count -eq 0) { throw 'Review-result eligibility negative control failed.' }
+        $bad = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        ($bad.instances | Where-Object projectile_id -CEQ $reviewId).PSObject.Properties.Remove('native_result')
+        if (@(@(Find-Problems $bad) -like '*native-review-result*').Count -eq 0) { throw 'Missing-review-result negative control failed.' }
+        $selfTests += 4
+    }
+    Write-Output "PROJECTILE-INVENTORY self-test=$selfTests/0"
     return
 }
 $covered = @($data.instances.classification_ids | Select-Object -Unique)

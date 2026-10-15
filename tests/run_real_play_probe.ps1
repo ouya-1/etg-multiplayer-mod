@@ -21,6 +21,7 @@
     [switch]$ProjectileAllocationTrace,
     [string]$ProjectileCase,
     [string]$ProjectileInstance,
+    [switch]$ProjectileInstanceArena,
     [ValidateRange(1,2048)][int]$ProjectileCount = 48,
     [ValidateRange(5,90)][int]$ProjectileSeconds = 15,
     [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
@@ -88,6 +89,9 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 }
 # Single-instance native observation: one admitted instance, two roles, and no other mode.
 # This gate runs before any output directory, save backup or process is created.
+if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave') {
+    throw 'The deterministic fixture arena is admitted only for the bashellisk-side-wave instance.'
+}
 if ($ProjectileInstance) {
     if ($ProjectileInstance -cnotmatch '^[a-z0-9\-]{1,64}$') { throw 'Unknown native projectile instance.' }
     $instancePath = Join-Path $PSScriptRoot "projectile-instances\$ProjectileInstance.json"
@@ -351,7 +355,7 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','RealPlayProjectileInstance.cs','projectile-cases.json','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
@@ -447,6 +451,7 @@ try {
         (Join-Path $inputs 'RealPlayProjectileCases.cs') `
         (Join-Path $inputs 'RealPlayProjectileCaseDiagnostics.cs') `
         (Join-Path $inputs 'RealPlayProjectileInstance.cs') `
+        (Join-Path $inputs 'RealPlayProjectileInstanceArena.cs') `
         (Join-Path $inputs 'RealPlayEnemyVisuals.cs') `
         (Join-Path $inputs 'RealPlayExplosionTrace.cs') `
         (Join-Path $inputs 'RealPlayStatueVfxTrace.cs') `
@@ -569,6 +574,7 @@ try {
                 '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
         }
         if ($ProjectileInstance) {
+            if ($ProjectileInstanceArena) { $argsList += @('-etgm-projectile-arena','true') }
             $argsList += @('-etgm-projectile-instance',$ProjectileInstance,'-etgm-projectile-issue',$instanceCase.issue_id.ToString(),
                 '-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
                 '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
@@ -877,6 +883,7 @@ try {
                 projectileCase=$ProjectileCase; projectileCount=$ProjectileCount; projectileSeconds=$ProjectileSeconds;
                 projectileFrameRate=$ProjectileFrameRate;
                 projectileInstance=$ProjectileInstance;
+                projectileInstanceArena=[bool]$ProjectileInstanceArena;
                 projectileInstanceIssue=$(if ($ProjectileInstance) { $instanceCase.issue_id } else { 0 });
                 projectileInstanceCase=$(if ($ProjectileInstance) { $instancePath } else { $null });
                 projectileInstanceCaseSha256=$(if ($ProjectileInstance) { $instanceCaseStartSha256 } else { $null });

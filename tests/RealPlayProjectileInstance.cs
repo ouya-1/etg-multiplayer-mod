@@ -45,6 +45,7 @@ public sealed partial class RealPlayProbe
     private readonly List<int> instancePreviousTick = new List<int>();
     private readonly List<Vector2> instancePreviousPosition = new List<Vector2>();
     private readonly List<Vector2> instancePreviousRigid = new List<Vector2>();
+    private readonly List<Vector2> instancePreviousPredicted = new List<Vector2>();
     private readonly List<int> instanceSpeedSign = new List<int>();
     private readonly List<float> instanceExcursion = new List<float>();
     private readonly List<int> instanceProfileRows = new List<int>();
@@ -100,6 +101,13 @@ public sealed partial class RealPlayProbe
     private string instanceRoomName, instanceActorName, instanceBankName;
     private int instanceActorNetworkId;
     private bool instanceRootEndedImmediately, instanceCaptureArmed, instanceArenaValidated;
+    // g138 fixture arena identity (only meaningful when the launch requested the arena): the
+    // generated room must be this fixture's own prototype and the floor's entrance, and both peers
+    // must report the same prototype identity and layout index.
+    private string projectileArenaArgument, instanceArenaIdentity, instanceArenaProblem, instanceArenaLayoutHash;
+    private bool instanceArenaRequested, instanceArenaIdentityOk, instanceArenaEntrance;
+    private int instanceArenaRoomIndex = -1, instanceArenaPrototypeIndex = -1;
+    private int instanceArenaOpenCells, instanceArenaTotalCells;
     private int instancePhase, instanceRows, instanceDrops, instanceFailures;
     private int instanceLaneCandidate = -1, instanceLaneCandidates, instanceLaneScans;
     private IDictionary<int, SpeculativeRigidbody> instanceClearanceTargets;
@@ -217,6 +225,7 @@ public sealed partial class RealPlayProbe
         instancePreviousTick.Add(-1);
         instancePreviousPosition.Add(Vector2.zero);
         instancePreviousRigid.Add(Vector2.zero);
+        instancePreviousPredicted.Add(Vector2.zero);
         instanceSpeedSign.Add(bullet.Speed < 0f ? -1 : 1);
         instanceExcursion.Add(0f);
         instanceProfileRows.Add(0);
@@ -586,6 +595,36 @@ public sealed partial class RealPlayProbe
                 && player.CurrentRoom.area != null, "NOT_OBSERVED", "projectile instance has a native current room");
             RoomHandler room = player.CurrentRoom;
             instanceRoomName = room.GetRoomName();
+            if (ProjectileInstanceArena.Enabled)
+            {
+                // g138: the measurement room must be exactly the fixture arena the native generator
+                // was told to build, and it must be the floor's entrance (the party's normal
+                // generated start position). A mismatch is FAIL_ARENA: this entry never falls back
+                // to scanning a natural room for a lane.
+                instanceArenaRequested = true;
+                string arenaProblem;
+                instanceArenaIdentityOk = ProjectileInstanceArena.Validate(room, out arenaProblem,
+                    out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+                instanceArenaProblem = arenaProblem;
+                instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+                ProjectileInstanceArena.CountGeneratedCells(room, out instanceArenaOpenCells, out instanceArenaTotalCells);
+                instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+                instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+                Log("PROJECTILE-INSTANCE-ARENA room=" + instanceRoomName + " " + instanceArenaIdentity
+                    + " roomIndex=" + instanceArenaRoomIndex.ToString(CultureInfo.InvariantCulture)
+                    + " prototypeIndex=" + instanceArenaPrototypeIndex.ToString(CultureInfo.InvariantCulture)
+                    + " entrance=" + (instanceArenaEntrance ? 1 : 0)
+                    + " openCells=" + instanceArenaOpenCells.ToString(CultureInfo.InvariantCulture)
+                    + "/" + instanceArenaTotalCells.ToString(CultureInfo.InvariantCulture)
+                    + " layout=" + instanceArenaLayoutHash
+                    + " identity=" + (instanceArenaIdentityOk ? 1 : 0)
+                    + (instanceArenaIdentityOk ? "" : " problem=" + instanceArenaProblem));
+                InstanceFatal(instanceArenaIdentityOk, "FAIL_ARENA",
+                    "projectile instance runs in the generated fixture arena: " + (instanceArenaProblem ?? "identity verified"));
+                InstanceFatal(instanceArenaEntrance, "FAIL_ARENA",
+                    "projectile instance arena is the generated entrance room (normal generation start position) room="
+                    + instanceRoomName);
+            }
             InstanceFatal(!player.healthHaver.PreventAllDamage, "NOT_OBSERVED",
                 "projectile instance keeps normal damage authority");
             Vector2 center = room.area.UnitCenter;
@@ -934,15 +973,38 @@ public sealed partial class RealPlayProbe
             instancePreviousTick[index] = tickValue;
             instancePreviousPosition[index] = position;
             instancePreviousRigid[index] = rigid;
+            instancePreviousPredicted[index] = bullet.PredictedPosition;
             return;
         }
         int advanced = Mathf.Max(0, tickValue - instancePreviousTick[index]);
-        // 允许的位移上限来自原始脚本自身的最大速度；超过即为瞬移候选。
-        float bound = instanceDryMaximumSpeed * (advanced + 1f) / 60f + 0.05f;
+        float travelBound = instanceDryMaximumSpeed * (advanced + 1f) / 60f;
+        float scriptBound = travelBound + 0.05f;
         float moved = Vector2.Distance(position, instancePreviousPosition[index]);
-        float rigidMoved = alive ? Vector2.Distance(rigid, instancePreviousRigid[index]) : 0f;
-        if (moved > bound || rigidMoved > bound) instanceTeleports[index]++;
+        Vector2 predicted = bullet.PredictedPosition;
+        float predictionBound = instanceDryMaximumSpeed / 60f + 0.0001f;
+        bool predictionJump = Vector2.Distance(predicted, position) > predictionBound;
+        bool rigidJump = false;
+        if (alive)
+        {
+            PhysicsEngine physics = PhysicsEngine.Instance;
+            if (physics == null || physics.PixelsPerUnit <= 0)
+                throw new InvalidOperationException("WaveBullet observation requires a valid physics pixel scale.");
+            // 原版物理积分与观察均在 LateUpdate；本弹固定中心按预测位置取整，
+            // 不把追赶上一帧预测位置的位移误套为当前脚本 tick 的位移。
+            float pixelTolerance = 0.5f / physics.PixelsPerUnit + 0.0001f;
+            Vector2 previousPredicted = instancePreviousPredicted[index];
+            bool previousValid = Vector2.Distance(previousPredicted, instancePreviousPosition[index]) <= predictionBound;
+            bool rigidAtPrevious = previousValid
+                && Mathf.Abs(rigid.x - previousPredicted.x) <= pixelTolerance
+                && Mathf.Abs(rigid.y - previousPredicted.y) <= pixelTolerance;
+            bool rigidAtCurrent = !predictionJump
+                && Mathf.Abs(rigid.x - predicted.x) <= pixelTolerance
+                && Mathf.Abs(rigid.y - predicted.y) <= pixelTolerance;
+            rigidJump = !rigidAtPrevious && !rigidAtCurrent;
+        }
+        if (moved > scriptBound || predictionJump || rigidJump) instanceTeleports[index]++;
         instancePreviousPosition[index] = position;
+        instancePreviousPredicted[index] = predicted;
         if (alive) instancePreviousRigid[index] = rigid;
         instancePreviousTick[index] = tickValue;
     }
@@ -1153,6 +1215,12 @@ public sealed partial class RealPlayProbe
         public float[] axis = new float[2];
         public float[] firePoint = new float[2];
         public bool arenaValidated, rootEndedImmediately;
+        // g138 fixture arena: requested by this launch, the generated room is this fixture's own
+        // prototype and the floor's entrance, and the peers agree on prototype identity/index/layout.
+        public bool arenaRequested, arenaIdentityOk, arenaEntrance;
+        public string arenaIdentity, arenaProblem, arenaLayoutHash;
+        public int arenaRoomIndex, arenaPrototypeIndex, arenaOpenCells, arenaTotalCells;
+        public string arenaOwnership;
         public ProjectileInstanceBullet[] bullets;
         public ProjectileInstanceReplica[] replicas;
         public ProjectileInstanceCheck[] checks;
@@ -1210,6 +1278,19 @@ public sealed partial class RealPlayProbe
         evidence.firePoint[1] = instanceFirePoint.y;
         evidence.arenaValidated = instanceArenaValidated;
         evidence.rootEndedImmediately = instanceRootEndedImmediately;
+        evidence.arenaRequested = instanceArenaRequested;
+        evidence.arenaIdentityOk = instanceArenaIdentityOk;
+        evidence.arenaEntrance = instanceArenaEntrance;
+        evidence.arenaIdentity = instanceArenaIdentity;
+        evidence.arenaProblem = instanceArenaProblem;
+        evidence.arenaLayoutHash = instanceArenaLayoutHash;
+        evidence.arenaRoomIndex = instanceArenaRoomIndex;
+        evidence.arenaPrototypeIndex = instanceArenaPrototypeIndex;
+        evidence.arenaOpenCells = instanceArenaOpenCells;
+        evidence.arenaTotalCells = instanceArenaTotalCells;
+        evidence.arenaOwnership = "prototype+flow are allocated by the fixture arena helper and released by "
+            + "ProjectileInstanceArena.Uninstall() from RealPlayProbe.Finish; no native asset is destroyed or "
+            + "modified; this is not a product or Unity generation claim.";
         evidence.rows = instanceRows;
         evidence.drops = instanceDrops;
         evidence.failures = instanceFailures;
@@ -1272,9 +1353,11 @@ public sealed partial class RealPlayProbe
             + "the real AttackBehaviors selector and observes the native projectile objects with normal damage, collision and rendering; role B runs the "
             + "stop-mod product path and only observes the replicated bullets by their real world IDs. The fixture only stops its own source actor "
             + "controllers and its own BulletScriptSource. The requirement comes from a non-spawning dry run of the configured original script instance; "
-            + "it is an arena geometry bound, not an accepted pass threshold. Root IsEnded is recorded but never used as script completion. Collision-free "
-            + "completion is required: a real HitRigidbody/HitTile end is FAIL_ARENA. This observation is not a performance qualification and does not "
-            + "close the issue by itself.";
+            + "it is an arena geometry bound, not an accepted pass threshold. When the launch requests it, the measurement room is the empty prototype this "
+            + "fixture gave the native generator as the floor's entrance room: the prototype identity and layout index are reported per end and a room that "
+            + "is not that prototype fails the run instead of falling back to a natural room. Root IsEnded is recorded but never used as script completion. "
+            + "Collision-free completion is required: a real HitRigidbody/HitTile end is FAIL_ARENA. This observation is not a performance qualification and "
+            + "does not close the issue by itself.";
         fsData serialized;
         new fsSerializer().TrySerialize(evidence, out serialized).AssertSuccess();
         File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(serialized));

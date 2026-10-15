@@ -173,7 +173,7 @@ foreach ($path in @($csc, $probeHost) + $libraries + $parsers) {
     }
 }
 # The fixture runs every case; a suite that silently skipped cases must not read as a pass.
-$expectedCases = 16
+$expectedCases = 20
 $scratch = Join-Path $Out 'scratch'
 $paths = @($casesFile, $diagnosticsFile, $fixture, $probeHost, $PSCommandPath, $csc) + $libraries + $parsers
 $inputs = @($paths | ForEach-Object {
@@ -184,7 +184,7 @@ $result = [ordered]@{
     status='INCOMPLETE';case=$Case;expectedCases=$expectedCases;cases=0;checks=0
     fixtureChecks=0;fixtureFailures=0;failures=@();summary=@();scratchArtifacts=@()
     harmonyExecution=$false;unityExecution=$false;nativeExecution=$false;wiring=$null
-    boundary='The observed probe members are extracted verbatim and the real Harmony library installs the patches, but the patched members, the probe host, Unity time/JSON and the native bullet bank are fixtures. No Unity frame, game run or native execution: this proves the emitted frame/heap table schemas, nesting, cross-frame, exception, observer-failure, capacity, phase-switch, GC-window and allocation-off behaviour only, and it checks the real wiring by syntax tree: the probe host takes its single sample from LateUpdate with the sampler''s own tick/gc0 pair and the real case driver enters every phase through the one real phase entry point.'
+    boundary='The observed probe members are extracted verbatim and the real Harmony library installs the patches, but the patched members, the probe host, Unity time/JSON, the native bullet bank and the three low-level native creation entries (SpawnManager.Spawn, PrefabPool.SpawnInstance, PrefabPool.SpawnNew) are fixtures. No Unity frame, game run or native execution: this proves the emitted frame/heap table schemas, the exact-overload installation of the three low-level creation points and their call records (nesting read from the recorded call interval, typed ignoresPools, heapSampled=false with an NA delta instead of a zero allocation, and these low-level rows are call records rather than an overhead, GC-pause or fix measurement), and the nesting, cross-frame, exception, observer-failure, capacity, phase-switch, GC-window and allocation-off behaviour of the observation members only, and it checks the real wiring by syntax tree: the probe host takes its single sample from LateUpdate with the sampler''s own tick/gc0 pair and the real case driver enters every phase through the one real phase entry point.'
     powerShell=$PSVersionTable.PSVersion.ToString();compilerExit=$null;testExit=$null
 }
 try {
@@ -232,13 +232,15 @@ try {
         'BeginProjectileCasePhase', 'ObserveProjectileCaseFrame', 'ProjectileCasePercentile',
         'WriteProjectileCaseEvidence')
     Add-ProbeMembers $diagnosticsFile @('CaseEventNames', 'CaseEvent', 'CaseHeapScope', 'CaseHeapSample',
-        'caseEventMask', 'caseEvents', 'caseHeapSamples', 'caseHeapMethods', 'caseHeapNames', 'caseObjectIds',
-        'caseStateProjectile', 'caseHeapEnabled', 'caseIdentityCapacity', 'caseEventDrops', 'caseHeapDrops',
-        'caseHeapNesting',
-        'InstallProjectileCaseDiagnostics', 'ObserveCaseHeapMethod', 'PrepareProjectileCaseDiagnostics',
+        'caseEventMask', 'caseEvents', 'caseHeapSamples', 'caseHeapMethods', 'caseHeapNames', 'caseHeapSampled',
+        'caseObjectIds', 'caseStateProjectile', 'caseHeapEnabled', 'caseIdentityCapacity', 'caseEventDrops',
+        'caseHeapDrops', 'caseHeapNesting',
+        'InstallProjectileCaseDiagnostics', 'ObserveCaseHeapMethod', 'DeclaredMethod',
+        'PrepareProjectileCaseDiagnostics',
         'CaseDiagnosticsActive', 'RecordCaseEvent', 'RecordCaseCreated', 'RecordCasePacket', 'CaseSnapshotSent',
         'CaseSnapshotReceived', 'CaseReplicaCreated', 'CaseNativeDestruction', 'CaseScriptVanish', 'CaseRemoteRemove',
-        'CaseHeapBefore', 'CaseHeapFinally', 'RecordCaseHeapSample', 'WriteProjectileCaseDiagnostics')
+        'CaseHeapBefore', 'CaseHeapSpawnBefore', 'CaseHeapFinally', 'RecordCaseHeapSample',
+        'WriteProjectileCaseDiagnostics')
     $null = $generated.Append("}`n")
     $generatedPath = Join-Path $Out 'ProjectileCaseObservationMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))

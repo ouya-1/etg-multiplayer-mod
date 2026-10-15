@@ -404,7 +404,7 @@ Assert-True ($fixtureText -match 'new fsSerializer\(\)\.TrySerialize\(evidence, 
     'static wiring: structured instance arrays use the game serializer with explicit failure'
 $instanceRecord = [IO.File]::ReadAllText($instanceRecordPath) | ConvertFrom-Json
 Assert-True ($instanceRecord.native_entry.admitted -eq $true -and
-    $instanceRecord.native_entry.status -cin @('not_run','fail','pass') -and
+    $instanceRecord.native_entry.status -cin @('not_run','fail','review_required','pass') -and
     $instanceRecord.native_entry.status -ceq $instanceRecord.native_status) `
     'static wiring: the instance entry and recorded native status agree'
 
@@ -545,6 +545,7 @@ $keepBlock = [scriptblock]::Create($cleanupKeep[0].Extent.Text + '; $keep')
 foreach ($pathCase in @(
     @{path='inputs\projectile-instance.json';keep=$true},
     @{path='inputs\RealPlayProjectileInstance.cs';keep=$true},
+    @{path='inputs\RealPlayProjectileInstanceArena.cs';keep=$true},
     @{path='inputs\EtgMultiplayerMod.dll';keep=$false}
 )) {
     $relative = $pathCase.path

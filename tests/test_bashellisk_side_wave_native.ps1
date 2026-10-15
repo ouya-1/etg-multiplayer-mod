@@ -62,6 +62,8 @@ $receipt = [ordered]@{
     } else { 'motion-observation; not a performance qualification and not issue closure' }
     defaultPerformanceEligible=$false
     nativeIsolationVerified=$false; issueClosureEligible=$false; peerIdMatch=$false
+    # g138: this wrapper always asks for the deterministic fixture arena; both ends must prove it.
+    arenaRequested=$false; arenaIdentityMatch=$false
 }
 if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing game; nothing launched.' }
 if (-not $ProductPath) { throw 'A source-bound -ProductPath is required.' }
@@ -132,10 +134,94 @@ function Assert-NativePeerIdentity {
     }
 }
 
+# g138 场地身份核对：这个包装器**总是**为 bashellisk-side-wave 申请确定性空场地，所以两端都必须
+# 自证"测量房就是夹具自己造的原型，且它就是本层真实生成的入口房（正常起始位置）"，并给出同一个
+# 布局索引。缺字段/为假一律判红，绝不当成"跳过检查"。
+function Assert-NativeArenaIdentity {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Native, [Parameter(Mandatory)][string]$Instance,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Receipt)
+    $Receipt.arenaRequested = $false
+    $Receipt.arenaIdentityMatch = $false
+    try {
+        $hostEvidence = Get-Content -LiteralPath (Join-Path $Native 'A\projectile-instance.json') -Raw | ConvertFrom-Json
+        $clientEvidence = Get-Content -LiteralPath (Join-Path $Native 'B\projectile-instance.json') -Raw | ConvertFrom-Json
+        foreach ($peer in @($hostEvidence, $clientEvidence)) {
+            if ($peer.instanceId -cne $Instance) {
+                throw 'Native instance evidence does not belong to the admitted instance.'
+            }
+            foreach ($name in @('arenaRequested', 'arenaIdentityOk', 'arenaEntrance')) {
+                $field = $peer.PSObject.Properties[$name]
+                if ($null -eq $field -or $field.Value -isnot [bool]) {
+                    throw "Native arena field '$name' must be a JSON boolean."
+                }
+            }
+            foreach ($name in @('arenaRoomIndex', 'arenaPrototypeIndex', 'arenaOpenCells', 'arenaTotalCells')) {
+                $field = $peer.PSObject.Properties[$name]
+                if ($null -eq $field -or
+                    ($field.Value -isnot [int] -and $field.Value -isnot [long]) -or
+                    $field.Value -lt 0 -or $field.Value -gt [int]::MaxValue) {
+                    throw "Native arena field '$name' must be a nonnegative JSON integer."
+                }
+            }
+            if ($peer.arenaRequested -ne $true) {
+                throw 'Native instance evidence does not report the requested deterministic fixture arena.'
+            }
+            if ($peer.arenaIdentityOk -ne $true -or $peer.arenaEntrance -ne $true) {
+                throw ("Native instance evidence reports a room that is not the fixture arena entrance " `
+                    + "(role=$($peer.role) arenaIdentityOk=$($peer.arenaIdentityOk) arenaEntrance=$($peer.arenaEntrance) " `
+                    + "problem=$($peer.arenaProblem)).")
+            }
+            if ($peer.arenaIdentity -isnot [string] -or [string]::IsNullOrWhiteSpace($peer.arenaIdentity) -or
+                $peer.arenaLayoutHash -isnot [string] -or $peer.arenaLayoutHash -cnotmatch '^[0-9A-F]{8}$' -or
+                $peer.arenaLayoutHash -ceq '00000000') {
+                throw ("Native instance evidence has no fixture arena identity or layout index " `
+                    + "(role=$($peer.role) identity=$($peer.arenaIdentity) layout=$($peer.arenaLayoutHash)).")
+            }
+            if ([int]$peer.arenaRoomIndex -lt 0 -or [int]$peer.arenaPrototypeIndex -lt 0 -or
+                [int]$peer.arenaOpenCells -le 0 -or [int]$peer.arenaTotalCells -le 0) {
+                throw ("Native instance evidence has no layout index for the fixture arena " `
+                    + "(role=$($peer.role) roomIndex=$($peer.arenaRoomIndex) prototypeIndex=$($peer.arenaPrototypeIndex) " `
+                    + "openCells=$($peer.arenaOpenCells)/$($peer.arenaTotalCells)).")
+            }
+        }
+        $pairs = @(
+            @{ name = 'arenaIdentity'; host = $hostEvidence.arenaIdentity; client = $clientEvidence.arenaIdentity },
+            @{ name = 'arenaLayoutHash'; host = $hostEvidence.arenaLayoutHash; client = $clientEvidence.arenaLayoutHash },
+            @{ name = 'arenaRoomIndex'; host = [int]$hostEvidence.arenaRoomIndex; client = [int]$clientEvidence.arenaRoomIndex },
+            @{ name = 'arenaPrototypeIndex'; host = [int]$hostEvidence.arenaPrototypeIndex; client = [int]$clientEvidence.arenaPrototypeIndex },
+            @{ name = 'arenaOpenCells'; host = [int]$hostEvidence.arenaOpenCells; client = [int]$clientEvidence.arenaOpenCells },
+            @{ name = 'arenaTotalCells'; host = [int]$hostEvidence.arenaTotalCells; client = [int]$clientEvidence.arenaTotalCells }
+        )
+        foreach ($pair in $pairs) {
+            if ($pair.host -cne $pair.client) {
+                throw ("Native fixture arena $($pair.name) differs between peers: A=$($pair.host) B=$($pair.client)")
+            }
+        }
+        if ($hostEvidence.arenaOpenCells -ne $hostEvidence.arenaTotalCells) {
+            # 房间矩形内不是全开：真障碍由夹具自己的原生净空预检判红，这里只如实记账。
+            Write-Output ("ARENA-FLOOR-NOTE the generated fixture arena is not fully open on both ends: openCells=" `
+                + "$($hostEvidence.arenaOpenCells)/$($hostEvidence.arenaTotalCells) (geometry is judged by the fixture's own native clearance pre-checks)")
+        }
+        $Receipt.arenaRequested = $true
+        $Receipt.arenaIdentity = $hostEvidence.arenaIdentity
+        $Receipt.arenaLayoutHash = $hostEvidence.arenaLayoutHash
+        $Receipt.arenaRoomIndex = [int]$hostEvidence.arenaRoomIndex
+        $Receipt.arenaPrototypeIndex = [int]$hostEvidence.arenaPrototypeIndex
+        $Receipt.arenaOpenCells = [int]$hostEvidence.arenaOpenCells
+        $Receipt.arenaTotalCells = [int]$hostEvidence.arenaTotalCells
+        $Receipt.arenaIdentityMatch = $true
+    } catch {
+        $Receipt.status = 'FAIL_ARENA_IDENTITY'
+        $Receipt.arenaIdentityError = $_.Exception.Message
+        throw
+    }
+}
+
 try {
     $arguments = @('-NoProfile','-File',(Join-Path $PSScriptRoot 'run_real_play_probe.ps1'),
         '-LaunchGame','-UserAuthorizedLive','-SaveProtectionWaived','-ProductPath',$ProductPath,
-        '-ProjectileInstance',$Instance,'-ProjectileSeconds',$Seconds,
+        '-ProjectileInstance',$Instance,'-ProjectileInstanceArena','-ProjectileSeconds',$Seconds,
         '-ProjectileCount',2,'-ProjectileFrameRate',60,'-OutputDirectory',$native,'-RoleCount',2,'-DifferentCharacters',
         '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
         '-GraphicsThreading',$GraphicsThreading,'-ScreenshotCapture','unity','-TimeoutSeconds',300)
@@ -150,6 +236,7 @@ try {
     }
     if ($receipt.childExit -eq 0) {
         Assert-NativePeerIdentity -Native $native -Instance $Instance -Issue $instanceCase.issue_id -Receipt $receipt
+        Assert-NativeArenaIdentity -Native $native -Instance $Instance -Receipt $receipt
     }
 } catch {
     if ($receipt.status -in @('INCOMPLETE','NATIVE_OBSERVED_REVIEW_REQUIRED')) { $receipt.status = 'FAIL_WRAPPER' }

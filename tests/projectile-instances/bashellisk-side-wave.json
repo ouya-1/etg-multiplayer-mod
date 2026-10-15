@@ -19,13 +19,14 @@
     "options_test":"tests/test_bashellisk_side_wave_native_options.ps1",
     "roles":2,
     "bullets":2,
-    "status":"fail",
-    "latest_result":"build/issue33-native-g121-lane/case-result.json",
-    "latest_result_sha256":"6DDA2A0ED14B3AF28A6C1BB9B475F4427351BBD988C5F5EB3D669F531707745A",
-    "boundary":"g121已编译并双端启动，场地预检FAIL_ARENA、0发弹；未增血、未创建源actor、未永久部署。2916个有界候选未找到合格路径，不等于全房间穷举。原生通过仍需真实发弹、逐tick反向轨迹对照和独立性能测量。"
+    "status":"review_required",
+    "latest_result":"build/issue33-native-g155-prediction/case-result.json",
+    "latest_result_sha256":"A8B18AFA2287E3D560D86C73A0FA7030DC2315D265F2614B623CADCDDCF74626",
+    "observer_regression":"tests/test_projectile_instance_motion_observation.ps1",
+    "boundary":"g155已在确定性40x30原生入口实际发出两发WaveBullet；两弹均到tick212、0速度不符/0源端跳变候选、各2反向阶段，主客机ID及场地身份相符。single/Motion、100血夹具；未永久部署。客机同时间几何及独立压力仍待审核，不是原生通过或关闭资格。g121/g149/g151原失败不改写。"
   },
   "native_acceptance":["原版bigBullet两发，相对方向正负90度","初等20帧后两轮变速9到-2再到9，逐阶段对照源端真实反向运动","零速附近和反向拐点不瞬移；不能以禁止反向或零反向计数作通过条件"],
   "performance_acceptance":["重复真实WaveBullet组并保持原动画、尺寸与碰撞","分离运动详细记录和低开销帧耗时测量"],
   "closure_requires":["native","performance"],
-  "native_status":"fail"
+  "native_status":"review_required"
 }

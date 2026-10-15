@@ -63,7 +63,7 @@ if (-not $Apply) {
         $null = Get-CheckedFile $file.FullName
         $relative = [IO.Path]::GetRelativePath($Run, $file.FullName)
         $keep = $relative -match '^[^\\]+\.json$|^[AB]-floor1\.tsv$|^[AB]\\save(?:-legacy)?\\|^[AB]\\BepInEx\\config\\|^[AB]\\BepInEx\\LogOutput\.log$|^[AB]\\[^\\]+\.(json|log|tsv|txt|png)$|^[AB]\\projectile-visuals\\|^experience-[^\\]+\\(report\.md|summary\.json|inputs\.csv)$'
-        $keep = $keep -or $relative -match '^inputs\\(network-plan\.json|RealPlayProjectileCases\.cs|RealPlayProjectileCaseDiagnostics\.cs|RealPlayProjectileInstance\.cs|RealPlayProjectileMotion\.cs|RealPlayProbe\.cs|run_real_play_probe\.ps1|projectile-cases\.json|projectile-instance\.json)$'
+        $keep = $keep -or $relative -match '^inputs\\(network-plan\.json|RealPlayProjectileCases\.cs|RealPlayProjectileCaseDiagnostics\.cs|RealPlayProjectileInstance\.cs|RealPlayProjectileInstanceArena\.cs|RealPlayProjectileMotion\.cs|RealPlayProbe\.cs|run_real_play_probe\.ps1|projectile-cases\.json|projectile-instance\.json)$'
         $keep = $keep -or ($native.status -cne 'PASS' -and $relative -match '^[AB]\\stall\.dmp$')
         [pscustomobject][ordered]@{path=$file.FullName;relative=$relative;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName).Hash
             action=$(if ($keep) {'keep'} else {'delete'})

@@ -46,12 +46,24 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         role = Arg("-etgm-tag");
         projectileCaseName = Arg("-etgm-projectile-case");
         projectileInstanceId = Arg("-etgm-projectile-instance");
+        projectileArenaArgument = Arg(ProjectileInstanceArenaPlan.RequestArgument);
         if (!String.IsNullOrEmpty(projectileCaseName) && !String.IsNullOrEmpty(projectileInstanceId))
         {
             // The case table and the single-instance observation are separate entries; a
             // mixed launch is rejected before any probe work starts.
             File.WriteAllText(Path.Combine(output, "instance-startup-failure.txt"),
                 "Projectile case and projectile instance observation are separate entries.");
+            Environment.Exit(86);
+            return;
+        }
+        if (ProjectileInstanceArenaPlan.IsRequested(projectileArenaArgument)
+            && !ProjectileInstanceArenaPlan.MatchesInstance(projectileInstanceId))
+        {
+            // The deterministic fixture arena belongs to exactly one admitted instance; asking for
+            // it from any other entry is refused instead of being ignored.
+            File.WriteAllText(Path.Combine(output, "instance-startup-failure.txt"),
+                "The deterministic fixture arena is admitted only for instance '"
+                + ProjectileInstanceArenaPlan.InstanceId + "', not '" + (projectileInstanceId ?? "<none>") + "'.");
             Environment.Exit(86);
             return;
         }
@@ -86,6 +98,17 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         trace.AutoFlush = true;
         frameTiming = new StreamWriter(Path.Combine(output, "frame-times.tsv"));
         frameTiming.WriteLine("seconds	deltaMs	frame	loading	wallClock	clockText	gc0");
+        if (ProjectileInstanceArenaPlan.IsRequested(projectileArenaArgument)
+            && !ProjectileInstanceArena.Request(projectileArenaArgument, projectileInstanceId, new Action<string>(Log)))
+        {
+            // A requested arena that cannot be installed must fail here: continuing would silently
+            // fall back to scanning a natural room, which is exactly what this entry replaces.
+            Log("PROJECTILE-INSTANCE-ARENA startup-failure " + ProjectileInstanceArena.LastResult);
+            File.WriteAllText(Path.Combine(output, "instance-startup-failure.txt"),
+                "The deterministic fixture arena could not be installed: " + ProjectileInstanceArena.LastResult);
+            Environment.Exit(86);
+            return;
+        }
         InstallSteamRelayGuard();
         InstallCombatProbe();
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
@@ -553,6 +576,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         result = RecordCombatEvidence(result);
         result = RecordResponseEvidence(result);
         ProbePlatformIsolation.Record(output);
+        // Fixture-owned arena (prototype + flow + this helper's own Harmony owner) is released here,
+        // after the run is decided and before the probe quits. Native assets are never destroyed.
+        if (ProjectileInstanceArena.Enabled) ProjectileInstanceArena.Uninstall();
         Log(result);
         CloseProbeLogs();
         File.WriteAllText(Path.Combine(output, "done.txt"), result);

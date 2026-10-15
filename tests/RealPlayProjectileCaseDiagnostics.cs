@@ -23,16 +23,18 @@ public sealed partial class RealPlayProbe
     // finalizer is the single settlement point for that invocation (no postfix exists).
     public struct CaseHeapScope
     {
-        public int method, phase, gc, depth, startFrame;
+        public int method, phase, gc, depth, startFrame, spawnFlag;
         public long bytes, tick;
-        public bool active;
+        public bool active, heapSampled;
     }
     // The published columns keep their meaning; start/end frame and tick, depth and the
-    // exception marker are the audit fields for that boundary.
+    // exception marker are the audit fields for that boundary. heapSampled says whether
+    // the live-heap delta is a real sample at all, and spawnFlag carries the native
+    // creation entry's own typed ignoresPools value (0: not that entry).
     private struct CaseHeapSample
     {
-        public int method, phase, frame, gc, startFrame, endFrame, depth;
-        public bool exception;
+        public int method, phase, frame, gc, startFrame, endFrame, depth, spawnFlag;
+        public bool exception, heapSampled;
         public long delta, startTick, endTick;
         public double ms;
     }
@@ -41,6 +43,9 @@ public sealed partial class RealPlayProbe
     private List<CaseHeapSample> caseHeapSamples;
     private readonly Dictionary<MethodBase, int> caseHeapMethods = new Dictionary<MethodBase, int>();
     private readonly List<string> caseHeapNames = new List<string>();
+    // true: the interval also carries a live-heap delta. false: the native creation
+    // points keep the clock and the GC boundary only and publish no allocation number.
+    private readonly List<bool> caseHeapSampled = new List<bool>();
     private IDictionary<Projectile, uint> caseObjectIds;
     private FieldInfo caseStateProjectile;
     private bool caseHeapEnabled;
@@ -72,7 +77,7 @@ public sealed partial class RealPlayProbe
         {
             MethodInfo method = AccessTools.Method(product, name);
             if (method == null) throw new MissingMethodException("Projectile allocation observer: " + name);
-            ObserveCaseHeapMethod(observation, method, name);
+            ObserveCaseHeapMethod(observation, method, name, true, "CaseHeapBefore");
         }
         // Native bullet creation entry: the product only calls it. Declared methods only,
         // and an ambiguous name is refused instead of patching an arbitrary overload.
@@ -86,17 +91,63 @@ public sealed partial class RealPlayProbe
         }
         if (spawned == null)
             throw new MissingMethodException("Projectile allocation observer: AIBulletBank.BulletSpawnedHandler");
-        ObserveCaseHeapMethod(observation, spawned, "AIBulletBank.BulletSpawnedHandler");
+        ObserveCaseHeapMethod(observation, spawned, "AIBulletBank.BulletSpawnedHandler", true, "CaseHeapBefore");
+        // Low-level native creation points, resolved by their exact declared signature so a
+        // missing or ambiguous overload fails loudly instead of being guessed by name.
+        // These three keep the clock and the GC boundary and read no live-heap number: a
+        // pooled borrow and a fresh instance are told apart by their recorded call
+        // interval, not by reading a pool counter, and a call that returns nothing is still
+        // exactly one call record. An unsampled interval is published as NA, never as a
+        // zero that would read as measured allocations. The rows are call records: they
+        // claim neither cost-free observation, nor a GC pause, nor a fix.
+        ObserveCaseHeapMethod(observation, DeclaredMethod(typeof(SpawnManager), "Spawn", new Type[] {
+            typeof(UnityEngine.GameObject), typeof(UnityEngine.Vector3), typeof(UnityEngine.Quaternion),
+            typeof(UnityEngine.Transform), typeof(bool) }),
+            "SpawnManager.Spawn", false, "CaseHeapSpawnBefore");
+        ObserveCaseHeapMethod(observation, DeclaredMethod(typeof(PathologicalGames.PrefabPool), "SpawnInstance",
+            new Type[] { typeof(UnityEngine.Vector3), typeof(UnityEngine.Quaternion) }),
+            "PrefabPool.SpawnInstance", false, "CaseHeapBefore");
+        ObserveCaseHeapMethod(observation, DeclaredMethod(typeof(PathologicalGames.PrefabPool), "SpawnNew",
+            new Type[] { typeof(UnityEngine.Vector3), typeof(UnityEngine.Quaternion) }),
+            "PrefabPool.SpawnNew", false, "CaseHeapBefore");
+    }
+
+    // Exact declared-signature lookup for a native creation point: zero or several matches
+    // are refused, and no overload is picked by name or by order of discovery.
+    private static MethodInfo DeclaredMethod(Type type, string name, Type[] signature)
+    {
+        MethodInfo match = null;
+        foreach (MethodInfo candidate in AccessTools.GetDeclaredMethods(type))
+        {
+            if (candidate.Name != name) continue;
+            ParameterInfo[] parameters = candidate.GetParameters();
+            if (parameters.Length != signature.Length) continue;
+            bool exact = true;
+            for (int i = 0; i < signature.Length; i++)
+                if (parameters[i].ParameterType != signature[i]) { exact = false; break; }
+            if (!exact) continue;
+            if (match != null)
+                throw new AmbiguousMatchException("Projectile allocation observer: " + type.FullName + "." + name);
+            match = candidate;
+        }
+        if (match == null)
+            throw new MissingMethodException("Projectile allocation observer: " + type.FullName + "." + name);
+        return match;
     }
 
     // One prefix and one finalizer per observed method, and no postfix: the finalizer is
-    // the only place that settles an interval, so no invocation can be recorded twice.
-    private void ObserveCaseHeapMethod(Harmony observation, MethodInfo method, string name)
+    // the only place that settles an interval, so no invocation can be recorded twice. The
+    // native creation entry keeps that same settlement point but needs its own prefix: the
+    // typed ignoresPools argument exists only on that one signature, and a parameter the
+    // other observed methods do not declare would fail to bind on them.
+    private void ObserveCaseHeapMethod(Harmony observation, MethodInfo method, string name, bool heapSampled,
+        string prefix)
     {
         caseHeapMethods.Add(method, caseHeapNames.Count);
         caseHeapNames.Add(name);
+        caseHeapSampled.Add(heapSampled);
         observation.Patch(method,
-            prefix: new HarmonyMethod(typeof(RealPlayProbe), "CaseHeapBefore"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), prefix),
             finalizer: new HarmonyMethod(typeof(RealPlayProbe), "CaseHeapFinally"));
     }
 
@@ -200,7 +251,11 @@ public sealed partial class RealPlayProbe
             __state.depth = probe.caseHeapNesting;
             __state.startFrame = UnityEngine.Time.frameCount;
             __state.gc = GC.CollectionCount(0);
-            __state.bytes = GC.GetTotalMemory(false);
+            // The process-wide live-heap read stays on the high-level methods. The native
+            // creation points are timing and GC-boundary recorders: they never call
+            // GC.GetTotalMemory, so their delta stays unpublished instead of a fake zero.
+            __state.heapSampled = probe.caseHeapSampled[method];
+            if (__state.heapSampled) __state.bytes = GC.GetTotalMemory(false);
             __state.tick = Stopwatch.GetTimestamp();
             // Advanced only once the state is complete, so a failure above leaves nothing to
             // restore and no active state for the finalizer.
@@ -212,6 +267,16 @@ public sealed partial class RealPlayProbe
             probe.caseHeapDrops++;
             __state.active = false;
         }
+    }
+
+    // The one native creation entry whose own typed argument selects the route: false is
+    // the pooled borrow, true is the survival path that ignores the pools. It is bound by
+    // index (__4) so a future rename of that parameter in the game assembly cannot silently
+    // drop the flag, and it is still settled by the shared, single finalizer.
+    public static void CaseHeapSpawnBefore(MethodBase __originalMethod, bool __4, out CaseHeapScope __state)
+    {
+        CaseHeapBefore(__originalMethod, out __state);
+        if (__state.active) __state.spawnFlag = __4 ? 2 : 1;
     }
 
     public static Exception CaseHeapFinally(CaseHeapScope __state, Exception __exception)
@@ -243,13 +308,16 @@ public sealed partial class RealPlayProbe
         // guard also keeps an observer failure from masking the native exception.
         if (caseHeapSamples == null) { caseHeapDrops++; return; }
         if (projectileCasePhase != scope.phase) { caseHeapDrops++; return; }
-        long tick = Stopwatch.GetTimestamp(), bytes = GC.GetTotalMemory(false);
+        long tick = Stopwatch.GetTimestamp(), bytes = 0;
+        if (scope.heapSampled) bytes = GC.GetTotalMemory(false);
         int gc = GC.CollectionCount(0), endFrame = UnityEngine.Time.frameCount;
         if (caseHeapSamples.Count >= caseHeapSamples.Capacity) { caseHeapDrops++; return; }
         caseHeapSamples.Add(new CaseHeapSample { method = scope.method, phase = scope.phase,
             frame = endFrame, startFrame = scope.startFrame, endFrame = endFrame, depth = scope.depth,
-            exception = exception, startTick = scope.tick, endTick = tick, delta = bytes - scope.bytes,
-            gc = gc - scope.gc, ms = (tick - scope.tick) * 1000.0 / Stopwatch.Frequency });
+            exception = exception, startTick = scope.tick, endTick = tick,
+            delta = scope.heapSampled ? bytes - scope.bytes : 0, heapSampled = scope.heapSampled,
+            spawnFlag = scope.spawnFlag, gc = gc - scope.gc,
+            ms = (tick - scope.tick) * 1000.0 / Stopwatch.Frequency });
     }
 
     private void WriteProjectileCaseDiagnostics()
@@ -267,14 +335,20 @@ public sealed partial class RealPlayProbe
         {
             // Inclusive process-wide live-heap deltas, not thread allocation bytes and not
             // the labelled method's own cost: a row is settled by that invocation's
-            // finalizer, so it also covers nested calls and other patches' postfixes.
+            // finalizer, so it also covers nested calls and other patches' postfixes. The
+            // appending columns say whether that delta is a real sample at all and, for the
+            // native creation entry, its typed ignoresPools value, so an unsampled row
+            // publishes NA instead of a zero that would read as measured allocations.
             writer.WriteLine("frame\tphase\tmethod\telapsedMs\tliveHeapDeltaBytes\tgcDelta"
-                + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception");
+                + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception\theapSampled\tignoresPools");
             foreach (CaseHeapSample row in caseHeapSamples)
                 writer.WriteLine(row.frame + "\t" + row.phase + "\t" + caseHeapNames[row.method] + "\t"
-                    + row.ms.ToString("F5", CultureInfo.InvariantCulture) + "\t" + row.delta + "\t" + row.gc
+                    + row.ms.ToString("F5", CultureInfo.InvariantCulture) + "\t"
+                    + (row.heapSampled ? row.delta.ToString(CultureInfo.InvariantCulture) : "NA") + "\t" + row.gc
                     + "\t" + row.startFrame + "\t" + row.endFrame + "\t" + row.startTick + "\t" + row.endTick
-                    + "\t" + row.depth + "\t" + (row.exception ? "True" : "False"));
+                    + "\t" + row.depth + "\t" + (row.exception ? "True" : "False")
+                    + "\t" + (row.heapSampled ? "true" : "false")
+                    + "\t" + (row.spawnFlag == 2 ? "true" : row.spawnFlag == 1 ? "false" : "unknown"));
         }
     }
 }

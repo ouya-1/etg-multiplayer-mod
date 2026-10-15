@@ -58,6 +58,14 @@ namespace UnityEngine
             return text.Append('}').ToString();
         }
     }
+    // Stand-ins for the native types the observed creation points declare. The observer
+    // resolves them by exact signature only and never calls into them, so these carry no
+    // Unity behaviour at all.
+    public struct Vector3 { }
+    public struct Quaternion { }
+    public class GameObject { }
+    public class Transform { }
+    public class MonoBehaviour { }
 }
 namespace Brave.BulletScript { public sealed class Bullet { } }
 public sealed class Projectile { }
@@ -68,6 +76,68 @@ public sealed class AIBulletBank
     // `System.Void AIBulletBank::BulletSpawnedHandler(Brave.BulletScript.Bullet)`.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void BulletSpawnedHandler(Brave.BulletScript.Bullet bullet) { }
+}
+// The native creation entries as the decompiled members declare them: one exact
+// 5-parameter survival entry that carries the typed ignoresPools flag, and the pool borrow
+// that only creates a fresh instance when it has none despawned. Only the declaring types,
+// the exact signatures and the call shapes matter to the observer here.
+public class SpawnManager : MonoBehaviour
+{
+    public static Action spawnBody;
+    public static GameObject lastSpawned;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static GameObject Spawn(GameObject prefab, Transform parent, bool ignoresPools)
+    { return Spawn(prefab, default(Vector3), default(Quaternion), parent, ignoresPools); }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static GameObject Spawn(GameObject prefab, Vector3 position, Quaternion rotation, Transform parent,
+        bool ignoresPools)
+    {
+        if (spawnBody != null) spawnBody();
+        lastSpawned = new GameObject();
+        return lastSpawned;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static GameObject RunSpawn(GameObject prefab, bool ignoresPools)
+    { return Spawn(prefab, default(Vector3), default(Quaternion), null, ignoresPools); }
+    // The other overload is not observed: a call through it still routes into the exact
+    // entry, which is what the record then names.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static GameObject RunParentedSpawn(GameObject prefab, bool ignoresPools)
+    { return Spawn(prefab, null, ignoresPools); }
+}
+namespace PathologicalGames
+{
+    public class PrefabPool
+    {
+        public readonly List<Transform> despawned = new List<Transform>();
+        public readonly List<Transform> spawned = new List<Transform>();
+        public static Exception spawnNewFault;
+        public static bool spawnNewNull;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public Transform SpawnNew() { return SpawnNew(default(Vector3), default(Quaternion)); }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public Transform SpawnNew(Vector3 pos, Quaternion rot)
+        {
+            if (spawnNewFault != null) throw spawnNewFault;
+            if (spawnNewNull) return null;
+            Transform transform = new Transform();
+            spawned.Add(transform);
+            return transform;
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal Transform SpawnInstance(Vector3 pos, Quaternion rot)
+        {
+            Transform transform;
+            if (despawned.Count == 0) transform = SpawnNew(pos, rot);
+            else
+            {
+                transform = despawned[0];
+                despawned.RemoveAt(0);
+                spawned.Add(transform);
+            }
+            return transform;
+        }
+    }
 }
 namespace EtgMultiplayer
 {
@@ -175,9 +245,18 @@ public sealed partial class RealPlayProbe
         "TickEnemyExplosionVisuals", "TickAuthoredAudioTransport", "TickStatueEyeGlow", "TickGullOutro",
         "AIBulletBank.BulletSpawnedHandler"
     };
+    // The low-level native creation points: one exact native entry that carries the typed
+    // ignoresPools flag, and the two pool members that show whether a borrow created a
+    // fresh instance. They are registered after the high-level set, and they are the only
+    // records that stay timing/GC only: heapSampled is false for them.
+    private static readonly string[] LowLevelNames = {
+        "SpawnManager.Spawn", "PrefabPool.SpawnInstance", "PrefabPool.SpawnNew"
+    };
     private static readonly string[] CaseNames = {
         "allocation-off-records-no-heap-sample", "allocation-on-observes-exact-method-set",
         "one-audit-sample-per-observed-call", "nested-calls-report-depth-and-restore-nesting",
+        "low-level-creation-points-record-nesting", "low-level-spawn-flags-are-typed-and-published",
+        "low-level-creation-capacity-is-counted", "low-level-creation-phase-gate-drops-clearly",
         "native-exception-propagates-and-is-marked", "observer-failure-is-a-visible-drop",
         "cross-frame-interval-keeps-its-own-frames", "heap-capacity-drops-are-counted",
         "phase-gate-stops-recording-without-silence", "frame-table-keeps-columns-and-counts-overflow",
@@ -187,7 +266,9 @@ public sealed partial class RealPlayProbe
         "first-gc-window-opens-at-the-switch-baseline"
     };
     private static readonly Action[] CaseBodies = {
-        AllocationOff, AllocationOn, SampleShape, Nested, NativeException, ObserverFailure,
+        AllocationOff, AllocationOn, SampleShape, Nested,
+        LowLevelNesting, LowLevelSpawnFlags, LowLevelCapacity, LowLevelPhaseGate,
+        NativeException, ObserverFailure,
         CrossFrame, HeapCapacity, PhaseGate, FrameSamples, DetachedProbe,
         PhaseSwitchBoundary, PhaseZeroRestart, FrameCapacityBaseline, UnarmedSeriesStart, FirstGcWindow
     };
@@ -250,6 +331,52 @@ public sealed partial class RealPlayProbe
     private static MethodInfo BankMethod()
     { return AccessTools.Method(typeof(AIBulletBank), "BulletSpawnedHandler"); }
 
+    // The exact low-level creation members by signature, plus the wrong overloads the
+    // installer has to leave untouched.
+    private static MethodInfo LowLevelMethod(string name)
+    {
+        if (name == "SpawnManager.Spawn")
+            return AccessTools.Method(typeof(SpawnManager), "Spawn", new Type[] {
+                typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(Transform), typeof(bool) });
+        if (name == "PrefabPool.SpawnInstance")
+            return AccessTools.Method(typeof(PathologicalGames.PrefabPool), "SpawnInstance",
+                new Type[] { typeof(Vector3), typeof(Quaternion) });
+        return AccessTools.Method(typeof(PathologicalGames.PrefabPool), "SpawnNew",
+            new Type[] { typeof(Vector3), typeof(Quaternion) });
+    }
+
+    private static MethodInfo ParentedSpawnMethod()
+    { return AccessTools.Method(typeof(SpawnManager), "Spawn", new Type[] { typeof(GameObject), typeof(Transform), typeof(bool) }); }
+
+    private static MethodInfo ZeroArgumentSpawnNewMethod()
+    { return AccessTools.Method(typeof(PathologicalGames.PrefabPool), "SpawnNew", new Type[0]); }
+
+    private static MethodInfo ObservedMethod(string name)
+    {
+        if (name == "AIBulletBank.BulletSpawnedHandler") return BankMethod();
+        if (name == "SpawnManager.Spawn" || name == "PrefabPool.SpawnInstance" || name == "PrefabPool.SpawnNew")
+            return LowLevelMethod(name);
+        return PluginMethod(name);
+    }
+
+    private static string[] AllObservedNames()
+    {
+        string[] names = new string[ObservedNames.Length + LowLevelNames.Length];
+        ObservedNames.CopyTo(names, 0);
+        LowLevelNames.CopyTo(names, ObservedNames.Length);
+        return names;
+    }
+
+    private static void RequireExactSignature(MethodInfo method, string name, Type[] signature)
+    {
+        Require(method != null, "the exact overload " + name + " resolves");
+        ParameterInfo[] parameters = method.GetParameters();
+        Require(parameters.Length == signature.Length, name + " takes " + signature.Length + " parameters");
+        for (int i = 0; i < signature.Length; i++)
+            Require(parameters[i].ParameterType == signature[i],
+                name + " parameter " + i + " is " + parameters[i].ParameterType.Name + ", not " + signature[i].Name);
+    }
+
     private static bool HasPatch(MethodBase method, string handler, HarmonyPatchType type, string owner)
     {
         Patches patches = Harmony.GetPatchInfo(method);
@@ -265,6 +392,20 @@ public sealed partial class RealPlayProbe
         if (patches == null) return 0;
         int count = 0;
         foreach (Patch patch in PatchSide(patches, type)) if (patch.owner == owner) count++;
+        return count;
+    }
+
+    // The heap prefix is not the only prefix an observed method can carry: the lifecycle
+    // observer shares HandleProjectileSnapshot, OnNetworkProjectileDestroyed and
+    // DestroyRemoteProjectile. The heap prefix and its settlement finalizer are therefore
+    // counted by their own handler names instead of by owner alone.
+    private static int OwnedHandlerCount(MethodBase method, string handler, HarmonyPatchType type, string owner)
+    {
+        Patches patches = Harmony.GetPatchInfo(method);
+        if (patches == null) return 0;
+        int count = 0;
+        foreach (Patch patch in PatchSide(patches, type))
+            if (patch.owner == owner && patch.PatchMethod.Name == handler) count++;
         return count;
     }
 
@@ -320,6 +461,14 @@ public sealed partial class RealPlayProbe
         plugin.RunDestroyRemoteProjectile(8, true);
         plugin.RunTelegraphs();
         new AIBulletBank().BulletSpawnedHandler(new Brave.BulletScript.Bullet());
+        // One real call of each low-level creation point, each one exactly one interval: the
+        // exact survival entry, a borrow that already has a despawned instance (so it
+        // creates nothing) and a direct fresh-instance call.
+        SpawnManager.RunSpawn(new GameObject(), false);
+        PathologicalGames.PrefabPool pool = new PathologicalGames.PrefabPool();
+        pool.despawned.Add(new Transform());
+        pool.SpawnInstance(default(Vector3), default(Quaternion));
+        pool.SpawnNew(default(Vector3), default(Quaternion));
     }
 
     private static void ResetSamples(RealPlayProbe probe)
@@ -343,6 +492,13 @@ public sealed partial class RealPlayProbe
             && OwnedPatchCount(PluginMethod("TickRemoteProjectiles"), HarmonyPatchType.Prefix, harmony.Id) == 0
             && OwnedPatchCount(BankMethod(), HarmonyPatchType.Finalizer, harmony.Id) == 0,
             "allocation off installs no heap patch on the observed methods");
+        Require(OwnedPatchCount(LowLevelMethod("SpawnManager.Spawn"), HarmonyPatchType.Prefix, harmony.Id) == 0
+            && OwnedPatchCount(LowLevelMethod("SpawnManager.Spawn"), HarmonyPatchType.Finalizer, harmony.Id) == 0
+            && OwnedPatchCount(LowLevelMethod("PrefabPool.SpawnInstance"), HarmonyPatchType.Prefix, harmony.Id) == 0
+            && OwnedPatchCount(LowLevelMethod("PrefabPool.SpawnInstance"), HarmonyPatchType.Finalizer, harmony.Id) == 0
+            && OwnedPatchCount(LowLevelMethod("PrefabPool.SpawnNew"), HarmonyPatchType.Prefix, harmony.Id) == 0
+            && OwnedPatchCount(LowLevelMethod("PrefabPool.SpawnNew"), HarmonyPatchType.Finalizer, harmony.Id) == 0,
+            "allocation off installs no heap patch on the low-level creation points");
         Require(HasPatch(PluginMethod("OnNetworkProjectileDestroyed"), "CaseNativeDestruction",
                 HarmonyPatchType.Prefix, harmony.Id)
             && HasPatch(PluginMethod("CreateRemoteProjectile"), "CaseReplicaCreated",
@@ -357,6 +513,9 @@ public sealed partial class RealPlayProbe
         plugin.RunTelegraphs();
         plugin.RunHandleProjectileSnapshot(Packet(1));
         new AIBulletBank().BulletSpawnedHandler(new Brave.BulletScript.Bullet());
+        SpawnManager.RunSpawn(new GameObject(), false);
+        PathologicalGames.PrefabPool offPool = new PathologicalGames.PrefabPool();
+        offPool.SpawnInstance(default(Vector3), default(Quaternion));
         Require(probe.caseHeapSamples == null && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
             "allocation off records no heap sample for observed methods");
         Require(probe.caseEventMask.Count == 1 && probe.caseEventMask.ContainsKey(1u),
@@ -377,18 +536,44 @@ public sealed partial class RealPlayProbe
         Require(typeof(CaseHeapScope).IsValueType, "the heap scope is a non-allocating struct");
         Require(probe.caseHeapEnabled && probe.caseHeapSamples != null && probe.caseHeapSamples.Capacity == 200000,
             "allocation on preallocates the bounded sample list");
-        Require(String.Join(",", probe.caseHeapNames.ToArray()) == String.Join(",", ObservedNames),
-            "the observed method set is exactly " + String.Join(",", probe.caseHeapNames.ToArray()));
-        Require(probe.caseHeapMethods.Count == ObservedNames.Length, "every observed method has an index");
-        foreach (string name in ObservedNames)
+        Require(String.Join(",", probe.caseHeapNames.ToArray()) == String.Join(",", AllObservedNames()),
+            "the observed method set is exactly " + String.Join(",", AllObservedNames()));
+        Require(probe.caseHeapMethods.Count == AllObservedNames().Length, "every observed method has an index");
+        Require(probe.caseHeapSampled.Count == AllObservedNames().Length,
+            "every observed method carries its sampling flag");
+        for (int i = 0; i < ObservedNames.Length; i++)
+            Require(probe.caseHeapSampled[i],
+                "the high-level method " + ObservedNames[i] + " keeps its live-heap sample");
+        for (int i = 0; i < LowLevelNames.Length; i++)
+            Require(!probe.caseHeapSampled[ObservedNames.Length + i],
+                "the low-level creation point " + LowLevelNames[i] + " reads no live-heap number");
+        RequireExactSignature(LowLevelMethod("SpawnManager.Spawn"), "SpawnManager.Spawn", new Type[] {
+            typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(Transform), typeof(bool) });
+        RequireExactSignature(LowLevelMethod("PrefabPool.SpawnInstance"), "PrefabPool.SpawnInstance",
+            new Type[] { typeof(Vector3), typeof(Quaternion) });
+        RequireExactSignature(LowLevelMethod("PrefabPool.SpawnNew"), "PrefabPool.SpawnNew",
+            new Type[] { typeof(Vector3), typeof(Quaternion) });
+        foreach (string name in AllObservedNames())
         {
-            MethodInfo method = name.StartsWith("AIBulletBank.", StringComparison.Ordinal)
-                ? BankMethod() : PluginMethod(name);
-            Require(HasPatch(method, "CaseHeapBefore", HarmonyPatchType.Prefix, harmony.Id)
+            MethodInfo method = ObservedMethod(name);
+            string prefix = name == "SpawnManager.Spawn" ? "CaseHeapSpawnBefore" : "CaseHeapBefore";
+            Require(HasPatch(method, prefix, HarmonyPatchType.Prefix, harmony.Id)
+                && OwnedHandlerCount(method, prefix, HarmonyPatchType.Prefix, harmony.Id) == 1
                 && HasPatch(method, "CaseHeapFinally", HarmonyPatchType.Finalizer, harmony.Id)
-                && OwnedPatchCount(method, HarmonyPatchType.Finalizer, harmony.Id) == 1,
+                && OwnedHandlerCount(method, "CaseHeapFinally", HarmonyPatchType.Finalizer, harmony.Id) == 1,
                 "one heap prefix and exactly one settlement finalizer installed on " + name);
         }
+        Require(probe.caseHeapMethods.ContainsKey(LowLevelMethod("SpawnManager.Spawn"))
+            && probe.caseHeapMethods.ContainsKey(LowLevelMethod("PrefabPool.SpawnInstance"))
+            && probe.caseHeapMethods.ContainsKey(LowLevelMethod("PrefabPool.SpawnNew"))
+            && !probe.caseHeapMethods.ContainsKey(ParentedSpawnMethod())
+            && !probe.caseHeapMethods.ContainsKey(ZeroArgumentSpawnNewMethod()),
+            "the exact overloads are registered and the other overloads are not");
+        Require(OwnedPatchCount(ParentedSpawnMethod(), HarmonyPatchType.Prefix, harmony.Id) == 0
+            && OwnedPatchCount(ParentedSpawnMethod(), HarmonyPatchType.Finalizer, harmony.Id) == 0
+            && OwnedPatchCount(ZeroArgumentSpawnNewMethod(), HarmonyPatchType.Prefix, harmony.Id) == 0
+            && OwnedPatchCount(ZeroArgumentSpawnNewMethod(), HarmonyPatchType.Finalizer, harmony.Id) == 0,
+            "the wrong overloads are left untouched");
         Require(OwnedPatchCount(PluginMethod("Update"), HarmonyPatchType.Postfix, harmony.Id) == 0
             && OwnedPatchCount(PluginMethod("TickRemoteProjectiles"), HarmonyPatchType.Postfix, harmony.Id) == 0
             && OwnedPatchCount(PluginMethod("HandleProjectileSnapshot"), HarmonyPatchType.Postfix, harmony.Id) == 0
@@ -405,7 +590,7 @@ public sealed partial class RealPlayProbe
         ResetSamples(probe);
         Time.frameCount = 100;
         DriveObserved();
-        Require(probe.caseHeapSamples.Count == ObservedNames.Length,
+        Require(probe.caseHeapSamples.Count == AllObservedNames().Length,
             "one heap sample per observed call, got " + probe.caseHeapSamples.Count);
         Require(probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
             "no heap sample was dropped and nesting was restored");
@@ -417,21 +602,42 @@ public sealed partial class RealPlayProbe
                 && sample.frame == 100 && sample.endTick >= sample.startTick && sample.ms >= 0,
                 "audit fields of the sample for " + probe.caseHeapNames[sample.method]);
         }
-        Require(String.Join(",", seen.ToArray()) == String.Join(",", ObservedNames),
+        for (int i = 0; i < ObservedNames.Length; i++)
+            Require(probe.caseHeapSamples[i].heapSampled,
+                "the high-level row " + ObservedNames[i] + " keeps its live-heap sample");
+        for (int i = 0; i < LowLevelNames.Length; i++)
+            Require(!probe.caseHeapSamples[ObservedNames.Length + i].heapSampled
+                && probe.caseHeapSamples[ObservedNames.Length + i].spawnFlag == (i == 0 ? 1 : 0),
+                "the low-level row " + LowLevelNames[i] + " is a timing/GC record only");
+        Require(String.Join(",", seen.ToArray()) == String.Join(",", AllObservedNames()),
             "the recorded coverage is exactly the observed set in call order");
         probe.WriteProjectileCaseDiagnostics();
         string[] rows = File.ReadAllLines(Path.Combine(scratch, "projectile-case-heap.tsv"));
-        Require(rows.Length == ObservedNames.Length + 1, "the heap table has one row per recorded sample");
+        Require(rows.Length == AllObservedNames().Length + 1, "the heap table has one row per recorded sample");
         Require(rows[0] == "frame\tphase\tmethod\telapsedMs\tliveHeapDeltaBytes\tgcDelta"
-            + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception",
+            + "\tstartFrame\tendFrame\tstartTick\tendTick\tdepth\texception\theapSampled\tignoresPools",
             "the heap table keeps its published columns and appends the audit columns");
-        string[] cells = rows[rows.Length - 1].Split('\t');
-        long startTick, endTick;
-        Require(cells.Length == 12 && cells[0] == "100" && cells[2] == "AIBulletBank.BulletSpawnedHandler"
+        long startTick, endTick, bankDelta;
+        string[] cells = rows[rows.Length - 4].Split('\t');
+        Require(cells.Length == 14 && cells[0] == "100" && cells[2] == "AIBulletBank.BulletSpawnedHandler"
             && cells[6] == "100" && cells[7] == "100" && cells[10] == "0" && cells[11] == "False"
+            && cells[12] == "true" && cells[13] == "unknown" && Int64.TryParse(cells[4], out bankDelta)
             && Int64.TryParse(cells[8], out startTick) && Int64.TryParse(cells[9], out endTick)
             && endTick >= startTick,
-            "the native bank row carries its real frame, both ticks, depth and exception marker");
+            "the native bank row carries its real frame, both ticks, depth, exception marker and a sampled delta");
+        string[] entryRow = rows[rows.Length - 3].Split('\t');
+        Require(entryRow.Length == 14 && entryRow[2] == "SpawnManager.Spawn" && entryRow[4] == "NA"
+            && entryRow[12] == "false" && entryRow[13] == "false",
+            "the native entry row publishes its typed ignoresPools=false and never a fake allocation number");
+        string[] borrowRow = rows[rows.Length - 2].Split('\t');
+        Require(borrowRow.Length == 14 && borrowRow[2] == "PrefabPool.SpawnInstance" && borrowRow[4] == "NA"
+            && borrowRow[12] == "false" && borrowRow[13] == "unknown",
+            "the borrow row is timing/GC only and leaves the typed flag unknown");
+        string[] freshRow = rows[rows.Length - 1].Split('\t');
+        Require(freshRow.Length == 14 && freshRow[2] == "PrefabPool.SpawnNew" && freshRow[4] == "NA"
+            && freshRow[12] == "false" && freshRow[13] == "unknown" && freshRow[10] == "0"
+            && freshRow[11] == "False" && freshRow[7] == "100",
+            "the fresh-instance row publishes heapSampled=false, NA, its depth and its own frame");
     }
 
     private static void Nested()
@@ -465,6 +671,188 @@ public sealed partial class RealPlayProbe
             && inner.endTick <= middle.endTick && middle.endTick <= outer.endTick,
             "each nested interval is contained in the interval that called it");
         Require(probe.caseHeapNesting == 0, "nesting counter is restored after nested calls");
+    }
+
+    // The low-level points as the native code really nests them: the exact survival entry,
+    // the borrow inside it and the creation inside the borrow. Whether a borrow created a
+    // fresh instance is read from the recorded call intervals, never from a pool counter,
+    // and the two unwinding scopes of a failing creation carry the marker themselves.
+    private static void LowLevelNesting()
+    {
+        RealPlayProbe probe = instance;
+        probe.projectileCasePhase = 2;
+        ResetSamples(probe);
+        Time.frameCount = 1200;
+        PathologicalGames.PrefabPool pool = new PathologicalGames.PrefabPool();
+        Transform borrowed = pool.SpawnInstance(default(Vector3), default(Quaternion));
+        Require(probe.caseHeapSamples.Count == 2 && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
+            "an empty borrow records the borrow and the creation it made, got " + probe.caseHeapSamples.Count);
+        CaseHeapSample created = probe.caseHeapSamples[0], borrow = probe.caseHeapSamples[1];
+        Require(probe.caseHeapNames[created.method] == "PrefabPool.SpawnNew" && created.depth == 1
+            && probe.caseHeapNames[borrow.method] == "PrefabPool.SpawnInstance" && borrow.depth == 0,
+            "the creation is one level inside the borrow that made it");
+        Require(created.startTick >= borrow.startTick && created.endTick <= borrow.endTick,
+            "the creation interval is contained in the borrow interval that contains it");
+        Require(borrowed != null && ReferenceEquals(borrowed, pool.spawned[pool.spawned.Count - 1]),
+            "the borrow still returns the real object it created, unchanged by the observer");
+        pool.despawned.Add(new Transform());
+        int settled = probe.caseHeapSamples.Count;
+        pool.SpawnInstance(default(Vector3), default(Quaternion));
+        Require(probe.caseHeapSamples.Count == settled + 1 && probe.caseHeapDrops == 0,
+            "a borrow that reused an instance records exactly its own call, got "
+                + (probe.caseHeapSamples.Count - settled));
+        CaseHeapSample recycled = probe.caseHeapSamples[settled];
+        Require(probe.caseHeapNames[recycled.method] == "PrefabPool.SpawnInstance" && recycled.depth == 0
+            && !recycled.exception,
+            "no creation interval exists inside a borrow that reused an instance");
+        PathologicalGames.PrefabPool chain = new PathologicalGames.PrefabPool();
+        SpawnManager.spawnBody = delegate { chain.SpawnInstance(default(Vector3), default(Quaternion)); };
+        GameObject spawned = SpawnManager.RunSpawn(new GameObject(), false);
+        SpawnManager.spawnBody = null;
+        Require(spawned != null && ReferenceEquals(spawned, SpawnManager.lastSpawned),
+            "the survival entry still returns what it really spawned");
+        Require(probe.caseHeapSamples.Count == settled + 4 && probe.caseHeapNesting == 0,
+            "the three-level chain settles exactly three intervals");
+        CaseHeapSample deepest = probe.caseHeapSamples[settled + 1];
+        CaseHeapSample middle = probe.caseHeapSamples[settled + 2];
+        CaseHeapSample outermost = probe.caseHeapSamples[settled + 3];
+        Require(probe.caseHeapNames[deepest.method] == "PrefabPool.SpawnNew" && deepest.depth == 2
+            && probe.caseHeapNames[middle.method] == "PrefabPool.SpawnInstance" && middle.depth == 1
+            && probe.caseHeapNames[outermost.method] == "SpawnManager.Spawn" && outermost.depth == 0,
+            "the chain records one unified depth per level");
+        Require(outermost.startTick <= middle.startTick && middle.startTick <= deepest.startTick
+            && deepest.endTick <= middle.endTick && middle.endTick <= outermost.endTick,
+            "every creation interval is contained in the borrow interval that contains it");
+        Require(outermost.spawnFlag == 1 && middle.spawnFlag == 0 && deepest.spawnFlag == 0,
+            "only the native entry carries the typed ignoresPools value");
+        Exception fault = new InvalidOperationException("offline native creation failure");
+        PathologicalGames.PrefabPool failing = new PathologicalGames.PrefabPool();
+        PathologicalGames.PrefabPool.spawnNewFault = fault;
+        int beforeFault = probe.caseHeapSamples.Count;
+        bool propagated = false;
+        try { failing.SpawnInstance(default(Vector3), default(Quaternion)); }
+        catch (InvalidOperationException error) { propagated = ReferenceEquals(error, fault); }
+        Require(propagated, "the creation failure object propagates unchanged through the borrow");
+        Require(probe.caseHeapSamples.Count == beforeFault + 2 && probe.caseHeapNesting == 0,
+            "both scopes of the failing creation settle once and nesting is restored");
+        Require(probe.caseHeapSamples[beforeFault].exception
+            && probe.caseHeapSamples[beforeFault].depth == 1
+            && probe.caseHeapSamples[beforeFault + 1].exception
+            && probe.caseHeapSamples[beforeFault + 1].depth == 0,
+            "the creation and the borrow it unwound are both marked, deepest first");
+        SpawnManager.spawnBody = delegate {
+            try { failing.SpawnInstance(default(Vector3), default(Quaternion)); }
+            catch (InvalidOperationException) { }
+        };
+        int handled = probe.caseHeapSamples.Count;
+        SpawnManager.RunSpawn(new GameObject(), true);
+        SpawnManager.spawnBody = null;
+        PathologicalGames.PrefabPool.spawnNewFault = null;
+        Require(probe.caseHeapSamples.Count == handled + 3 && probe.caseHeapNesting == 0,
+            "the handled failure still records the three real intervals once");
+        Require(probe.caseHeapSamples[handled].exception && probe.caseHeapSamples[handled + 1].exception
+            && !probe.caseHeapSamples[handled + 2].exception && probe.caseHeapSamples[handled + 2].depth == 0,
+            "only the scopes that unwound carry the exception marker");
+        Require(probe.caseHeapSamples[handled + 2].spawnFlag == 2,
+            "the survival entry recorded its typed ignoresPools=true independent of the failure");
+    }
+
+    // The typed ignoresPools value, the two wrong overloads and an honest null result: a
+    // recorded call is a call, not a claim that the pool reused or created anything.
+    private static void LowLevelSpawnFlags()
+    {
+        RealPlayProbe probe = instance;
+        probe.projectileCasePhase = 2;
+        ResetSamples(probe);
+        Time.frameCount = 1300;
+        SpawnManager.RunSpawn(new GameObject(), false);
+        SpawnManager.RunSpawn(new GameObject(), true);
+        // The parented overload is not observed itself; the real one routes into the exact
+        // entry, so a call through it is one record of the exact entry, not two.
+        GameObject parented = SpawnManager.RunParentedSpawn(new GameObject(), false);
+        PathologicalGames.PrefabPool direct = new PathologicalGames.PrefabPool();
+        Transform fresh = direct.SpawnNew();
+        Require(parented != null && fresh != null && direct.spawned.Count == 1,
+            "the wrong overloads still behave as the native members do");
+        Require(probe.caseHeapSamples.Count == 4 && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
+            "the observed entry records one interval per real call, got " + probe.caseHeapSamples.Count);
+        Require(probe.caseHeapNames[probe.caseHeapSamples[0].method] == "SpawnManager.Spawn"
+            && probe.caseHeapSamples[0].spawnFlag == 1
+            && probe.caseHeapNames[probe.caseHeapSamples[1].method] == "SpawnManager.Spawn"
+            && probe.caseHeapSamples[1].spawnFlag == 2
+            && probe.caseHeapNames[probe.caseHeapSamples[2].method] == "SpawnManager.Spawn"
+            && probe.caseHeapSamples[2].spawnFlag == 1
+            && probe.caseHeapNames[probe.caseHeapSamples[3].method] == "PrefabPool.SpawnNew"
+            && probe.caseHeapSamples[3].spawnFlag == 0,
+            "the typed ignoresPools value is recorded per call and stays unknown elsewhere");
+        probe.WriteProjectileCaseDiagnostics();
+        string[] rows = File.ReadAllLines(Path.Combine(scratch, "projectile-case-heap.tsv"));
+        Require(rows.Length == 5, "the heap table has the header plus the four real call records");
+        string[] pooled = rows[1].Split('\t'), survival = rows[2].Split('\t');
+        string[] parentedRow = rows[3].Split('\t'), freshRow = rows[4].Split('\t');
+        double elapsedMs;
+        Require(pooled.Length == 14 && pooled[2] == "SpawnManager.Spawn" && pooled[13] == "false"
+            && pooled[12] == "false" && pooled[4] == "NA"
+            && double.TryParse(pooled[3], NumberStyles.Float, CultureInfo.InvariantCulture, out elapsedMs)
+            && elapsedMs >= 0,
+            "the pooled call publishes ignoresPools=false, heapSampled=false, NA and its own clock");
+        Require(survival[13] == "true" && parentedRow[13] == "false" && freshRow[13] == "unknown"
+            && freshRow[12] == "false",
+            "the survival call publishes true, the parented route its own value and the pool member stays unknown");
+        PathologicalGames.PrefabPool.spawnNewNull = true;
+        int nulled = probe.caseHeapSamples.Count;
+        Transform missing = new PathologicalGames.PrefabPool().SpawnInstance(default(Vector3), default(Quaternion));
+        PathologicalGames.PrefabPool.spawnNewNull = false;
+        Require(missing == null && probe.caseHeapSamples.Count == nulled + 2 && probe.caseHeapDrops == 0,
+            "a borrow that returns nothing records its own call and the creation call it made");
+        Require(probe.caseHeapNames[probe.caseHeapSamples[nulled].method] == "PrefabPool.SpawnNew"
+            && probe.caseHeapSamples[nulled].depth == 1
+            && probe.caseHeapNames[probe.caseHeapSamples[nulled + 1].method] == "PrefabPool.SpawnInstance"
+            && !probe.caseHeapSamples[nulled + 1].exception,
+            "the null-returning creation is one interval inside the borrow interval, not a reuse record");
+    }
+
+    // Capacity of the appended records: overflow is counted, never a silent loss, and it
+    // never displaces an already kept record.
+    private static void LowLevelCapacity()
+    {
+        RealPlayProbe probe = instance;
+        probe.projectileCasePhase = 2;
+        ResetSamples(probe);
+        probe.caseHeapSamples = new List<CaseHeapSample>(1);
+        Time.frameCount = 1400;
+        PathologicalGames.PrefabPool pool = new PathologicalGames.PrefabPool();
+        pool.SpawnInstance(default(Vector3), default(Quaternion));
+        Require(probe.caseHeapSamples.Count == 1 && probe.caseHeapDrops == 1 && probe.caseHeapNesting == 0,
+            "the bounded buffer keeps the first settled creation record and counts the borrow as a drop");
+        Require(probe.caseHeapNames[probe.caseHeapSamples[0].method] == "PrefabPool.SpawnNew",
+            "the kept record is the creation interval that settled first");
+        pool.SpawnInstance(default(Vector3), default(Quaternion));
+        Require(probe.caseHeapSamples.Count == 1 && probe.caseHeapDrops == 3 && probe.caseHeapNesting == 0,
+            "later creation intervals are counted as drops instead of displacing the kept record");
+    }
+
+    // Phase gate for the low-level prefix: outside the active phases nothing is recorded
+    // and nothing is dropped, and an interval that closes after the phase ended is a drop.
+    private static void LowLevelPhaseGate()
+    {
+        RealPlayProbe probe = instance;
+        ResetSamples(probe);
+        probe.projectileCasePhase = 3;
+        PathologicalGames.PrefabPool offPool = new PathologicalGames.PrefabPool();
+        offPool.SpawnInstance(default(Vector3), default(Quaternion));
+        SpawnManager.RunSpawn(new GameObject(), true);
+        Require(probe.caseHeapSamples.Count == 0 && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,
+            "outside the active phases the creation points record nothing and drop nothing");
+        probe.projectileCasePhase = 2;
+        CaseHeapScope scope;
+        CaseHeapSpawnBefore(LowLevelMethod("SpawnManager.Spawn"), false, out scope);
+        Require(scope.active && scope.spawnFlag == 1 && probe.caseHeapNesting == 1,
+            "the spawn prefix returns an active scope with its typed flag inside the active phase");
+        probe.projectileCasePhase = 3;
+        CaseHeapFinally(scope, null);
+        Require(probe.caseHeapSamples.Count == 0 && probe.caseHeapDrops == 1 && probe.caseHeapNesting == 0,
+            "a creation interval that closes after the phase ended is a visible drop");
     }
 
     private static void NativeException()
