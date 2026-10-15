@@ -19,29 +19,34 @@
 这覆盖下方旧接续及g166/g167原派单中自行扩大的边界清单；先收束必要主路径，
 不为填平旧清单继续深挖。未覆盖如实记录，不冒充通过。
 
-## 已转向缺失能力：#36 红霰弹人
+## 当前接续：g170 修复双端后直接原生
 
-zcode g168（task_e8ffb6b06bd3/ctx_105ac9d6cfb0，
-term_f9badde7-8089-4606-8974-09b824021092）已实际读取Instance/Arena/Probe并开始实现
-`red-shotgun-spread`原生入口和可选多波输入。任务书在
-`local/issue36-native-g168-zcode-20261016/task.md`；只补真实五发散射主路径，
-保持伤害/碰撞/视觉，复用#33场地，不再补一整套特殊边界。
-g166仍独占runner；其交付后再向g168明确移交必要接线，禁止同时修改。
-新入口交付前不计原生/压力通过；双方稳定后再组合编译、源绑定实机。
+当前HEAD/origin/main/Gitea main=`2aa26be2ecbd14bd03a6a836fce863e79f4f70a8`加未提交测试；
+产品仍g137。g169已接好#36的真实runner清单/场地准入/参数，
+主协调独立选项检查49/0、三个绑定true；工作者报告的完整编译待最终输入稳定后独立复跑。
+不要按下方旧段重新派g166/g167/g168或重新调查#33场地。
 
-## 本轮主路径验证断点
+先处理已核的真实调用缺口：#25的B没有source，却进入A波次循环；收据未跨进程传递，
+Barrier只有ready文件。#36同样让B等待不增长的本地波数，overlap还会读取空actor。
+原作者同一zcode现为g170：`task_6353b8db7eb0/ctx_6ac3e267506e`，
+终端`term_f9badde7-8089-4606-8974-09b824021092`，实际Cases/Wave/fixture读源已核。
+任务书`local/issue25-client-path-g170-zcode-20261016/task.md`及补充msg_16dded8d225a
+明确Cases/Wave/回归、必要Probe和RedShotgun文件所有权；主协调不交叉编辑。
+只补真实A发弹/B观察/完成交换，加一条正常双端回归，不追加边界矩阵。
+交付后主协调独立完整编译，直接运行#25确定重叠+C1观察，再运行#36单波。
+保留碰撞/伤害/视觉，100血仅夹具；25发多波不算大量压力验收，整票满足才关闭。
 
-g167正常C1观察已由主协调独立复跑20/0，接受离线范围，不再追加边界要求。
-结果 `build/issue25-packet-main-g167-20261016-r1/result.json`，输入未漂移；
-3生成物227494B已清并回查，必要12文件65622B保留。
-联合compile checker的41源/18引用只剩Wave四处API错误（旧行156/196/206/394），
-sourceStable=true，结果 `build/issue25-probe-main-g166-g167-20261016-r1/result.json`
-21492B；包观察器已无编译错误。g166先修这四处并收束主路径，再做实机。
-g166目前Orca标为retained/user_takeover，仍在原任务；不擅自强关。
-g167已正式worker_done并读过报告；release返回retained/user_takeover、
-processAction=none，终端保留，delivery_19e62eb40dd6已ack。不重复派发或强关。
-不得为未覆盖项继续扩大派单；
-下方“g165原12错误”是旧交付失败，不是当前观察器仍有12错误。
+## 离线结论更正与结算
+
+g166最终R2仍39用例/470检查/0失败，输入稳定，但抽取循环绿色未覆盖上述真实调用；
+此前“双端离线主路径接受”过宽，现更正，旧结果不改写。
+R2六生成物196127B已清并核无，四必要文件61220B；详情见
+[主审更正](issue25-g165-review-20261016.md#g166最终输入复跑与双端入口更正)。
+g167正常C1离线20/0/1未覆盖接受，仍非原生/性能。
+g166/g167均已worker_done、release=retained/user_takeover/processAction=none，
+Delivery均ack，保留用户拥有终端、不强关。g169已settled并复用给g170，
+delivery_bb901548eb15已ack，实际报告`build/issue36-g169-probe/report.md`。
+不得恢复旧边界清单；#23/#25/#36与Goal开放。
 
 ## 最新断点：两路 dsh 已关闭，zcode g166/g167 实际开工
 
