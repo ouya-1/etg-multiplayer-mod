@@ -19,28 +19,34 @@
 这覆盖下方旧接续及g166/g167原派单中自行扩大的边界清单；先收束必要主路径，
 不为填平旧清单继续深挖。未覆盖如实记录，不冒充通过。
 
-## g186 接续：先补红霰弹选择器，旧阵列分析已结束
+## g189 接续：默认线程加载主路径仍阻塞性能采样
 
-g184已独立自测10/0并成功分析原g183，已结算释放、原终端exited、delivery已ack。
-不要重新派发或继续改采样器。已有部分轨迹A/B相邻对6710/2970，B在frame1164
-仍有23次偏大步进，最大0.273436单位/约13.4ms；不称流畅、整环或默认性能通过。
-新`native/ring-review.json`为清理后必要派生产物，原失败和清理回执不改写。
+当前产品仍g179，304源、DLL SHA256
+`327D4EED873AD13489B1B3B9E79C6E907135D5B7C2E05D0B0ED2A37CF8C5AC42`，
+未永久部署。g186/g187已独立回归19项检查/6用例/1对照/0失败、options60/0，
+六输入稳定；已结算释放，原终端exited，两delivery已ack，没有本轮活跃工作者。
+不重做默认Bullet、选择器或旧g184阵列分析，不再细分那23次偏大步进。
 
-g185用当前g179、default/Motion、legacy、15秒，已进入T00ARENA33；
-双端明确失败于`no EnemyDatabase prefab configures the original selector`，
-不是层加载失败，尚未发出五发。外层FAIL_NATIVE/childExit1，两端已退出。
-native21619546到2666455B，148删除/92保留逐项核同；正式5文件不变，
-Analytics差异及16089685B恢复备份保留，不称隔离成立。
+g188已实际找到普通红霰弹的顶层ShootGunBehavior选择器并生成actor/bank，
+但目标弹观测0/5，B无副本，完成交换失败，FAIL_NATIVE/childExit1。
+请求15秒不等于有效观察15秒；A约0.05秒内已有完成收据。
+先放下该发射入口下一层，保留失败，不再追加特殊情况或审查矩阵。
 
-唯一实现派单为zcode g186 `task_7e44132688a8 / ctx_da1c5efc6a07`，
-终端`term_b07841e4-f215-408c-8c83-19dde9ea3c47`，已有实际读源/CodeGraph证据。
-任务书`local/issue36-selector-g186-zcode-20261016/task.md`，SHA256
-`4A8BFD2D07F14D59CE2F0FC98D45146E3BD1F7D2668DC3C86F68265277A8FC3E`。
-只改RedShotgun选择器发现及新增聚焦回归；主协调独占原生、文档和Issue。
-交付后独立跑正常回归，再由现有runner真实编译/单波实机；
-不追加任意嵌套、二次/链式矩阵，不回头调查场地，不在工作者改输入时启动原生。
-产品仍g179未永久部署，#23/#25/#36及Goal开放，#17继续暂缓。
-详见[g184/g185记录](issue23-projectile-motion-20261015.md#g184g185阵列分析结算与红霰弹选择器缺口)。
+g189已按现有入口执行当前g179的default/Performance、512乘5波、
+15秒script-overlap；B在WAIT native floor 1后FRAME_HEARTBEAT_STALLED。
+双端帧表0行、没有projectile-case结果或phase2，默认重压力样本仍不存在。
+两端已退出，不重复原命令、不切single冒充默认性能。
+下一步使用`build/issue25-native-g189-default-performance-20261016/native`的
+A/B加载日志和小型stall.dmp，选择能改变这一实际加载路径的修复交zcode；
+不再向采样、选择器或#17扩展。没有新证据前不再启动同样测试。
+
+两轮原生已即时清理：g188 21934815到2936166B、160删除/94保留；
+g189 22395011到3417367B、131删除/79保留，逐项核同，正式5文件不变。
+Analytics实际差异及两轮恢复备份保留，不称隔离成立。
+g186/g187四个离线目录的20份重复源94702B删除被策略拒绝，
+28文件99289B均仍在，BLOCKED、不重试、不换删除方式。
+详见[g186至g189记录](issue23-projectile-motion-20261015.md#g186至g189正常选择器结算与默认性能加载失败)。
+后续只派zcode，主协调独立核实和同步；#23/#25/#36及Goal开放，#17暂缓。
 
 ## g183 检查点：已有轨迹，不再打磨采样器
 

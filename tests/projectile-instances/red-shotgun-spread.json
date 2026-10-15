@@ -16,15 +16,15 @@
     "volley_size":5,
     "aimed_relative_angles_degrees":[-12,-6,0,6,12],
     "aimed_speed":5,
-    "status":"entry_added_not_run",
-    "latest_result":null,
-    "latest_result_sha256":null,
-    "boundary":"g168 只补可运行的原生入口：真实红霰弹人Prefab（运行时从EnemyDatabase按唯一解析BulletShotgunManRedBasicAttack1的具名选择器发现，不硬编码GUID）、真实默认BulletBank、真实选择器，一次原版攻击五发，相对发射时瞄准角-12/-6/0/6/12度、速度5；单波运动观察及可选多波压力输入（script-overlap，原生tick时钟）。未运行游戏、未构建产品候选、未永久部署；离线/编译不等于原生或性能通过。"
+    "status":"native_failed",
+    "latest_result":"build/issue36-native-g188-default-20261016/case-result.json",
+    "latest_result_sha256":"51BEDAE890A0FA54141D9467F4B8970EC963FBBC89DB0E31998A08B73131156D",
+    "boundary":"原生入口从EnemyDatabase绑定普通红霰弹BulletShotgunMan/128db2f0781141bcb505d8f00f9e4d47，读取实际顶层ShootGunBehavior上的BulletShotgunManRedBasicAttack1选择器，不将共用脚本的Pirate/Titan当本实例。g188实际解析选择器并生成actor/bank，但目标弹观测0/5、B无副本、完成交换失败；FAIL_NATIVE，未区分未发射或未捕获，请求15秒不等于有效观察15秒。五发几何、命中消失与压力均未通过，未永久部署。当前回执为冻结输入D3035BF5C2FC5E0D69BCAA6D049D1CE612646A57657F5F65A3A9C36774332557运行结果，本次只补状态，不改写冻结输入。"
   },
   "native_acceptance":["运行红霰弹人真实默认弹，绑定实际Prefab与组件","一波5发，发射时瞄准，角偏移-12/-6/0/6/12度，速度5","主客机比较同一波与目标；客机不得重新瞄准；核正常命中和消失"],
   "performance_acceptance":["大量真实5发波次，记录实际在场数、间距、p95/p99与长帧","单独测量，不把5发普通散射当全部特殊弹幕覆盖"],
   "closure_requires":["native","performance"],
-  "native_status":"not_run",
+  "native_status":"failed",
   "performance_status":"not_run",
   "close_eligible":false
 }

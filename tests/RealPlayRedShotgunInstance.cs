@@ -32,6 +32,14 @@ public sealed partial class RealPlayProbe
 {
     private const string RedShotgunInstanceId = "red-shotgun-spread";
     private const string RedShotgunScriptType = "BulletShotgunManRedBasicAttack1";
+    // The verified source identity, read from the shipped EnemyDatabase asset
+    // (EtG_Data/StreamingAssets/Assets/enemies_base_001): the normal (red) shotgun man entry is
+    // named `BulletShotgunMan` (path Assets/Data/Enemies/BulletShotgunMan.prefab) and carries the
+    // enemy GUID 128db2f0781141bcb505d8f00f9e4d47. `BulletShotgunMan_Pirate` and `BulletmanTitan`
+    // configure the same original script and are not this instance's source, so the lookup binds
+    // this verified name+GUID pair instead of accepting any prefab that resolves the script.
+    private const string RedShotgunPrefabName = "BulletShotgunMan";
+    private const string RedShotgunEnemyGuid = "128db2f0781141bcb505d8f00f9e4d47";
     // The original fires exactly five bullets (i = -2..2). A different count means the configured
     // selector is not the class this entry is bound to, and the run fails instead of being adapted.
     private const int RedShotgunVolley = 5;
@@ -90,10 +98,10 @@ public sealed partial class RealPlayProbe
         return Path.Combine(root, RedShotgunReceiptFolder);
     }
 
-    // Real runtime discovery: the enemy is not named by a hardcoded GUID (the issue recorded the
-    // GUID as unverified). The unique EnemyDatabase prefab whose configured AttackBehaviors resolve
-    // the original `BulletShotgunManRedBasicAttack1` selector is this entry's source; more than one
-    // candidate is refused instead of being guessed at.
+    // Real runtime discovery: the source is the EnemyDatabase entry that carries the verified red
+    // shotgun man identity (name + GUID above), not any prefab that happens to resolve the same
+    // script. The variants that share the script are therefore never mistaken for this instance.
+    // The entry's real GUID and name are returned and published; neither is guessed.
     private static bool FindRedShotgunSource(out AIActor prefab, out string guid, out string name,
         out BulletScriptSelector selector, out string source, out int candidates, out string failure)
     {
@@ -115,36 +123,74 @@ public sealed partial class RealPlayProbe
             failure = "EnemyDatabase has no entries";
             return false;
         }
+        int named = 0;
+        int identity = 0;
+        string guidMismatch = null;
         for (int i = 0; i < entries.Count; i++)
         {
             EnemyDatabaseEntry entry = entries[i];
-            if (entry == null || entry.name == null) continue;
+            if (entry == null || entry.name == null || entry.name != RedShotgunPrefabName) continue;
+            named++;
+            if (entry.myGuid != RedShotgunEnemyGuid)
+            {
+                guidMismatch = entry.name + " guid=" + entry.myGuid;
+                continue;
+            }
+            identity++;
             AIActor candidate;
             try { candidate = entry.GetPrefab<AIActor>(); }
-            catch (Exception) { continue; }
-            if (candidate == null) continue;
+            catch (Exception) { candidate = null; }
+            if (candidate == null)
+            {
+                failure = "the verified red shotgun man entry " + entry.name + " has no AIActor prefab";
+                return false;
+            }
             BulletScriptSelector found;
             string where;
             int matches;
-            if (!FindRedShotgunSelector(candidate, out found, out where, out matches)) continue;
-            if (matches != 1) continue;
-            candidates++;
-            if (prefab == null)
+            if (!FindRedShotgunSelector(candidate, out found, out where, out matches))
             {
-                prefab = candidate;
-                guid = entry.myGuid;
-                name = entry.name;
-                selector = found;
-                source = where;
+                failure = "the verified red shotgun man prefab " + entry.name
+                    + " configures no original " + RedShotgunScriptType + " selector";
+                return false;
             }
+            if (matches != 1)
+            {
+                failure = "the verified red shotgun man prefab " + entry.name
+                    + " configures the original selector " + matches + " times";
+                return false;
+            }
+            prefab = candidate;
+            guid = entry.myGuid;
+            name = entry.name;
+            selector = found;
+            source = where;
+            // The published count keeps the sibling entry's meaning: how many original selectors the
+            // source prefab configures, which the unique-configured-instance rule pins to one.
+            candidates = matches;
         }
-        if (candidates == 0) { failure = "no EnemyDatabase prefab configures the original selector"; return false; }
-        if (candidates > 1) { failure = "ambiguous: " + candidates + " EnemyDatabase prefabs configure the original selector"; return false; }
+        if (identity == 0)
+        {
+            failure = "no EnemyDatabase entry matches the verified red shotgun man identity "
+                + RedShotgunPrefabName + "/" + RedShotgunEnemyGuid
+                + (named == 0 ? " (no entry is named " + RedShotgunPrefabName + ")"
+                    : " (the named entry is " + guidMismatch + ")");
+            return false;
+        }
+        if (identity > 1)
+        {
+            failure = "ambiguous: " + identity
+                + " EnemyDatabase entries match the verified red shotgun man identity";
+            return false;
+        }
         return true;
     }
 
-    // Walks one actor's configured AttackBehaviors for the original selector. Only the unique
-    // configured instance counts; the resolved script type must be the original class.
+    // Walks one actor's configured AttackBehaviors for the original selector. The shipped
+    // BulletShotgunMan prefab carries it directly on a top-level ShootGunBehavior; the grouped
+    // shape that nests the same kind of behavior one level deep in an AttackBehaviorGroup is
+    // walked as before. Only the unique configured instance counts; the resolved script type must
+    // be the original class.
     private static bool FindRedShotgunSelector(AIActor actor, out BulletScriptSelector selector,
         out string source, out int matches)
     {
@@ -156,21 +202,41 @@ public sealed partial class RealPlayProbe
         List<AttackBehaviorBase> list = actor.behaviorSpeculator.AttackBehaviors;
         for (int i = 0; i < list.Count; i++)
         {
-            AttackBehaviorGroup group = list[i] as AttackBehaviorGroup;
+            AttackBehaviorBase behavior = list[i];
+            // The directly configured shape: the selector sits on the top-level behavior itself.
+            BulletScriptSelector direct = ConfiguredSelector(behavior);
+            if (direct != null && IsRedShotgunScript(direct))
+            {
+                matches++;
+                selector = direct;
+                source = "AttackBehaviors[" + i + "].BulletScript";
+            }
+            // The grouped shape, unchanged: one level of AttackBehaviorGroup items.
+            AttackBehaviorGroup group = behavior as AttackBehaviorGroup;
             if (group == null || group.AttackBehaviors == null) continue;
             for (int j = 0; j < group.AttackBehaviors.Count; j++)
             {
                 AttackBehaviorGroup.AttackGroupItem item = group.AttackBehaviors[j];
-                ShootBehavior behavior = item == null ? null : item.Behavior as ShootBehavior;
-                BulletScriptSelector candidate = behavior == null ? null : behavior.BulletScript;
-                if (candidate == null || candidate.IsNull) continue;
-                if (!IsRedShotgunScript(candidate)) continue;
+                BulletScriptSelector nested = ConfiguredSelector(item == null ? null : item.Behavior);
+                if (nested == null || !IsRedShotgunScript(nested)) continue;
                 matches++;
-                selector = candidate;
+                selector = nested;
                 source = "AttackBehaviors[" + i + "].AttackBehaviors[" + j + "].Behavior.BulletScript";
             }
         }
         return matches > 0;
+    }
+
+    // The selector one configured attack behavior carries. The shipped red shotgun man prefab uses
+    // ShootGunBehavior (WeaponType = BulletScript); ShootBehavior is the sibling class the grouped
+    // shape uses. Both declare the same BulletScript field; no other type is consulted and no
+    // selector is synthesized here.
+    private static BulletScriptSelector ConfiguredSelector(AttackBehaviorBase behavior)
+    {
+        ShootBehavior shoot = behavior as ShootBehavior;
+        if (shoot != null) return shoot.BulletScript;
+        ShootGunBehavior shootGun = behavior as ShootGunBehavior;
+        return shootGun == null ? null : shootGun.BulletScript;
     }
 
     private static bool IsRedShotgunScript(BulletScriptSelector selector)
@@ -179,6 +245,17 @@ public sealed partial class RealPlayProbe
         Script resolved = selector.CreateInstance() as Script;
         Type type = resolved == null ? null : resolved.GetType();
         return type != null && type.Name == RedShotgunScriptType;
+    }
+
+    // The original class fires the engine default bullet: `Top` calls
+    // `Fire(new Direction(i * 6, Aim), new Speed(5f))` without a bullet type, and `Bullet.Fire`
+    // then creates `new Bullet()` itself (measured in Assembly-CSharp.dll, `Brave.BulletScript.Bullet`).
+    // That class is namespace-level, so a fired bullet's own type is exactly `Brave.BulletScript.Bullet`
+    // rather than a nested class declared inside the script. The dry run and the native collection
+    // check share this one judgment; a different bullet type is still refused.
+    private static bool IsOriginalRedShotgunBullet(Bullet bullet)
+    {
+        return bullet != null && bullet.GetType() == typeof(Bullet);
     }
 
     // Non-spawning sandbox manager: the original script runs unchanged but nothing is created in
@@ -221,9 +298,8 @@ public sealed partial class RealPlayProbe
         for (int i = 0; i < manager.Spawned.Count; i++)
         {
             Bullet bullet = manager.Spawned[i];
-            if (bullet == null || bullet.GetType().DeclaringType == null
-                || bullet.GetType().DeclaringType.Name != RedShotgunScriptType)
-            { failure = "script bullet is not the original nested type"; return false; }
+            if (!IsOriginalRedShotgunBullet(bullet))
+            { failure = "script bullet is not the original default " + typeof(Bullet).FullName; return false; }
             directions[i] = bullet.Direction;
             speeds[i] = bullet.Speed;
             if (Mathf.Abs(speeds[i] - RedShotgunSpeed) > 0.0001f)
@@ -729,9 +805,9 @@ public sealed partial class RealPlayProbe
                 + " expected=" + expected, "NOT_OBSERVED");
             bool types = instanceBullets.Count > 0;
             for (int i = 0; i < instanceBullets.Count && types; i++)
-                types = instanceBullets[i] != null && instanceBullets[i].GetType().DeclaringType != null
-                    && instanceBullets[i].GetType().DeclaringType.Name == RedShotgunScriptType;
-            InstanceCheck(types, "every native bullet is an original " + RedShotgunScriptType + " instance", "NOT_OBSERVED");
+                types = IsOriginalRedShotgunBullet(instanceBullets[i]);
+            InstanceCheck(types, "every native bullet is the original default " + typeof(Bullet).FullName,
+                "NOT_OBSERVED");
             bool ids = instanceBullets.Count > 0;
             for (int i = 0; i < instanceWorldIds.Count && ids; i++) ids = instanceWorldIds[i] != 0u;
             InstanceCheck(ids, "every native bullet has a real host world ID", "NOT_OBSERVED");

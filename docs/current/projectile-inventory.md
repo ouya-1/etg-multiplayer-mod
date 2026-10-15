@@ -38,7 +38,7 @@
 每项有独立的 `tests/projectile-instances/*.json`，绑定唯一ID、Issue、源码身份、
 原生验收条件和压力验收条件。通用独立入口执行源码身份与语法检查；
 #33原生驱动已实际发出两发原版WaveBullet，源端观察成立，客机几何与压力待审核。
-#36已接独立原生入口，g185已进入场地但未找到原版选择器，尚未取得五发测量；
+#36已接独立原生入口，g188已找到原版选择器但观测到0/5目标弹，尚无有效五发测量；
 其余五项原生驱动尚未接入，不能把用例定义或源码参数存在写成原生行为通过。
 g65结果路径、SHA256及实际检查数绑定在各实例的 `source_result`，Gitea评论1094至1100。
 检查时的台账输入与后来补结果后的台账身份不同；旧结果不改写。
@@ -50,13 +50,20 @@ RedBasicAttack1五发驱动，支持legacy单波和script-overlap多波输入。
 g170修正A发弹/B观察/真实完成交换；g172曾漏传ProjectileCount，未启动游戏。
 g173补配置发数初始化；g175仅修复该真实初始化的回归，主协调独立options60/0。
 
-最新g185以g179、default/Motion、legacy单波、15秒实跑，双端场地身份已成立，
-随后均因`no EnemyDatabase prefab configures the original selector`失败，
-未发出目标五发。childExit1、双端已退出，native21619546到2666455B、
-148删除/92保留逐项核同；冻结RedShotgun源和最小失败仍有用途，正式5文件不变。
-zcode g186只补选择器发现主路径及聚焦回归，未交付验收；不扩展场地或嵌套矩阵。
-详见[g184/g185记录](issue23-projectile-motion-20261015.md#g184g185阵列分析结算与红霰弹选择器缺口)。
+g185的选择器查找失败保留；g186/g187已补普通红霰弹name/GUID、
+顶层ShootGunBehavior及默认Bullet检查，主协调19检查/6用例/1对照/0失败、
+options60/0，工作者已结算释放并确认退出。
+最新g188同g179、default/Motion、legacy单波实际找到原版选择器并生成actor/bank，
+但目标弹观测0/5、B无副本、完成交换失败；请求15秒不等于有效观察15秒。
+FAIL_NATIVE/childExit1，双端已退出；native21934815到2936166B，
+160删除/94保留逐项核同，正式5文件不变，Analytics差异与恢复备份保留。
+先放下发射入口下一层，不再追加选择器/嵌套矩阵。
+详见[g186至g189记录](issue23-projectile-motion-20261015.md#g186至g189正常选择器结算与默认性能加载失败)。
 资源、原生、压力及完成计数不变，机器台账仍不将失败启动计为通过。
+
+#25通用圆环g189默认Performance也已尝试，但在加载阶段FRAME_HEARTBEAT_STALLED，
+没有phase2、负载或帧耗时样本，不计本页任一原版实例通过。已即时清理并保留
+当前g179身份、加载日志及小型dump，下一步处理默认加载主路径，不原样重跑。
 
 g174源绑定g137，单波/Motion/single/15秒，runner确实接到Count=5。
 A在`WAIT native floor 1`后FRAME_HEARTBEAT_STALLED，两端退出，未到实例测量。

@@ -33,6 +33,96 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   候选及manifest作为当前输入保留。已用于g180，不是永久部署或整票通过。
 - g137保留为g177改动前对照。正式插件仍为下面记录的`0305E2F2...F696293`。
 
+## g186至g189：正常选择器结算与默认性能加载失败
+
+本轮基线`234be5be67d722632fefe9b3658afa043cf4301a`，产品仍为上述g179；
+启动g189前304份源SHA及数量独立核同，未改产品、未永久部署。
+防钻牛角尖原话继续保存在AGENTS及两份current，不因局部失败恢复旧扩展清单。
+
+### g186/g187已结算
+
+普通红霰弹绑定`BulletShotgunMan/128db2f0781141bcb505d8f00f9e4d47`及实际顶层
+ShootGunBehavior，不把共用脚本的Pirate/Titan当本实例。原版发出默认Bullet，
+两处判断不再要求嵌套类；只改夹具及聚焦回归，没有改产品。
+主协调独立`test_red_shotgun_selector.ps1`为19项检查、6用例、1 fail-first、0失败，
+现有`test_red_shotgun_spread_options.ps1`为60/0，六输入SHA前后稳定。
+结果`build/issue36-selector-g187-coordinator-20261016/result.json`，
+SHA256 `8214F725023A73D702195481B692C3833FEC689DD903826BF12D7EF237AE01C8`；
+受检TEMP根的六生成文件已删，临时文件数0。这不是原生/性能通过。
+
+| 最终实现输入 | SHA256 |
+| --- | --- |
+| tests/RealPlayRedShotgunInstance.cs | AAFB61FEFECB04EE13FE4D61CD572E1E396A3BBF3FA19EFE17D8A476C2AC1218 |
+| tests/RedShotgunSelectorTests.cs | 6F49343011AE851AACA63CB67DF44A551393F1F407EB494A70DEAD11D27E2264 |
+| tests/test_red_shotgun_selector.ps1 | D02890BF348E7D7994F190F7CF97251CA957626F365F14A5FCE4E3B06F698201 |
+
+g186 `task_7e44132688a8/ctx_da1c5efc6a07`和g187
+`task_1dd872fb0ae2/ctx_0672c6fe2e9a`已结算。原终端
+`term_b07841e4-f215-408c-8c83-19dde9ea3c47`已release=closed_agent_terminal，
+wait确认exited/operator_close；delivery_17ebef03cae0和delivery_a0946b3ff996均ack。
+当前无本轮工作者，不追加边界审查。g187首轮清理字符串拼接失败的原BLOCKED回执保留。
+
+另四个已结束离线目录的20份重复源94702B删除，在CreateProcess阶段被
+`rejected: blocked by policy`拒绝，未执行、未换Shell或删除方式重试。
+独立回查28文件99289B不变、20目标SHA均核同；保留8份结果/身份/失败记录4587B。
+计划`build/issue36-selector-g186-g187-cleanup-20261016.json`，SHA256
+`0BBD400A1BA233F8D1EE51148F5117D145D1DC6AA4C294301359806156011330`；
+同名前缀的`cleanup-result-20261016.json`明确是主协调接续及只读回查记录，不冒充子进程输出。
+
+### g188真实五发观察失败
+
+命令`tests/test_red_shotgun_spread_native.ps1 -Instance red-shotgun-spread
+-Measurement Motion -Seconds 15 -GraphicsThreading default -WaveMode legacy
+-ProductPath <g179> -Out build/issue36-native-g188-default-20261016`。
+06:09:05.666至06:09:48.596，真实Probe编译及A/B33068/14452启动成功，均已退出。
+fixture SHA256=`3E46E5E78EF152EA19CE4598FA01079C6519B4830654E724C1DA94CD4DD2ADDF`；
+冻结实例输入SHA256=`D3035BF5C2FC5E0D69BCAA6D049D1CE612646A57657F5F65A3A9C36774332557`。
+当前用例后来补失败回执，不改写本冻结输入或g187回归身份。
+
+`native/A/realplay.log:107`、`B/realplay.log:115`记录上述name/GUID及
+`source=AttackBehaviors[0].BulletScript`，A`:108`记录真实actor/bank生成。
+A`:126`仍为`every volley produced exactly 5 native bullets total=0 expected=5`，
+B无副本，完成交换失败`B:1/1-draining`；FAIL_NATIVE/childExit1。
+A`:118`在30.19秒开始，`:121`/`:122`在30.24秒已有schedule-end/完成收据，
+observed-seconds=0.010。请求15秒不是有效观察15秒，也未确定未发射还是未捕获。
+先放下这个入口的下一层，不继续追加边界或新派单。
+
+native21934815到2936166B，160项18998649B已一次清理，94保留项长度/SHA核同。
+计划SHA256=`F5F810CFD01284C875567468518396EC01B8A435D8CEAF4E7DAC1DEC8B284476`；
+case-result SHA256=`51BEDAE890A0FA54141D9467F4B8970EC963FBBC89DB0E31998A08B73131156D`；
+cleanup-result SHA256=`385ABC92C723D27DBE76D7BEF854E9016E8E84792340F78C17140924621F1451`。
+保留62016B冻结RedShotgun源、两份red-shotgun-load-complete收据及最小失败证据；
+正式5文件前后与当前SHA不变。Analytics缺4/增8/元数据3、changed0，
+16089099B恢复备份保留，不称隔离成立。
+
+### g189默认性能入口仍未进入负载
+
+命令`tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native -Count 512
+-Seconds 15 -Measurement Performance -GraphicsThreading default -WaveMode script-overlap
+-ProductPath <g179> -Out build/issue25-native-g189-default-performance-20261016`。
+范围已写#25评论1798；06:18:59.296至06:19:47.637，A/B22636/25044均已退出。
+fixture SHA256=`0540D3935D5F3403B72EF0A837E4D0988E13F06158E153649A7DC83DF89F08F7`；
+原生回执确认default/native图形、product时钟、Motion/Allocation均false。
+
+`native/A/realplay.log:70`、`B/realplay.log:70`均停在WAIT native floor 1；
+A`:71`/`:72`随后有生成673对象和FLOOR_INTRO，外层仍因
+`FRAME_HEARTBEAT_STALLED B`失败，childExit1。
+A/B frame-times.tsv各只有55B表头、数据0行，没有projectile-case.json或专项帧表。
+未进入phase2，没有实际512乘5波负载、QPC时长或帧耗时分位数，不作性能对照或通过。
+不是旧g176的候选，亦未证明两轮根因相同；不原样重跑、不切single凑通过。
+
+native22395011到3417367B，131项18977644B已一次清理，79保留项长度/SHA核同。
+计划SHA256=`4965E320D74BE494B26C601F7DC2EE3E7DF065C0CFDFC637D03B7D7B77631937`；
+case-result SHA256=`FB90933CC6D557E0010AED0CE976F3A3165A337BE446A0E0A120A75206FA2B96`；
+cleanup-result SHA256=`E4440FD984CADD278E6785D66E0F356BD8DB3949AC8A569C9F3D72D5CA505446`。
+保留双端加载日志、stall-threads.tsv及730184/663332B小型stall.dmp、必要输入/恢复证据。
+正式5文件前后与当前SHA不变；Analytics缺8/增0/元数据3、changed0，
+16089685B恢复备份保留，不称隔离成立。两轮清理均未删目录、local或正式文件。
+
+当前基础缺口是默认线程加载主路径阻塞性能采样；下一步基于g189现有证据选择
+能改变结果的修复交zcode，不再细分g183的23次步进，不扩展#36入口或#17。
+#23/#25/#36与Goal开放，不增加原版实例的资源、原生、压力或完成数。
+
 ## g137及此前身份（保留检查点）
 
 - 当前g158起接续基线：`6bbe0fe19fdf7591a5a5d013591a099091f5aed1`，已包含
@@ -131,13 +221,28 @@ cleanup-result SHA256=`DE6E9460256BD2500456202D195DF947293AB43F2EE9DA542AC402E53
 
 ### g186接续范围
 
+以下为派单及g187接续时记录；两任务现已完成独立回归、结算和释放，见上节，
+不按下段重新派发、等待或恢复文件所有权。
+
 zcode `task_7e44132688a8/ctx_da1c5efc6a07`，
 终端`term_b07841e4-f215-408c-8c83-19dde9ea3c47`，已实际读源与CodeGraph。
 任务书`local/issue36-selector-g186-zcode-20261016/task.md`，SHA256
 `4A8BFD2D07F14D59CE2F0FC98D45146E3BD1F7D2668DC3C86F68265277A8FC3E`。
 只拥有RedShotgun选择器及新聚焦回归，补正常Prefab配置入口；
 主协调独占游戏、文档、Issue与清理，不在工作者改输入时运行原生。
-早期直接Bash已发msg_fab5edb0b5be纠正，尚未交付验收。
+早期直接Bash已发msg_fab5edb0b5be纠正。
+g186后续已worker_done，修改后源SHA256
+`3DC5AD2587459BE06406E10A1A37C7C62EC5C74A095DDEB1DD4F53CC037C132B`；
+新增回归自报16项/0失败及42源/18引用编译门，主协调未独立运行旧的未受检递归清理，
+不将自报提升为通过。普通红霰弹资源为BulletShotgunMan、
+`128db2f0781141bcb505d8f00f9e4d47`，直接配置ShootGunBehavior；
+选择器修复保留，实际原生确认仍待运行。
+此前msg_5e865324b580/26fa88a4879d要求的默认Bullet正常检查及TEMP删除校验未落实。
+两处DeclaringType检查会拒绝原版Top实际产生的默认Bullet，故不启动必败原生。
+同一终端已复用给g187 `task_1dd872fb0ae2/ctx_0672c6fe2e9a`，只收束这两项，
+任务书`local/issue36-default-bullet-g187-zcode-20261016/task.md`，
+SHA256 `C7BFD2FBA0F2EA0DA5E16BE8F0568769347A39939BA81D7B166B14033A89A613`。
+g186原报告不改写，delivery_17ebef03cae0已ack；没有额外创建终端。
 不新增任意嵌套/链式矩阵，不把边界细节升级成任务，#17继续暂缓。
 
 ## g182/g183：缓冲采样交付与原生对照
