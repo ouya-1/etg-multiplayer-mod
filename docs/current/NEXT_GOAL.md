@@ -10,6 +10,30 @@
 这覆盖下方旧接续及g166/g167原派单中自行扩大的边界清单；先收束必要主路径，
 不为填平旧清单继续深挖。未覆盖如实记录，不冒充通过。
 
+## 已转向缺失能力：#36 红霰弹人
+
+zcode g168（task_e8ffb6b06bd3/ctx_105ac9d6cfb0，
+term_f9badde7-8089-4606-8974-09b824021092）已实际读取Instance/Arena/Probe并开始实现
+`red-shotgun-spread`原生入口和可选多波输入。任务书在
+`local/issue36-native-g168-zcode-20261016/task.md`；只补真实五发散射主路径，
+保持伤害/碰撞/视觉，复用#33场地，不再补一整套特殊边界。
+g166仍独占runner；其交付后再向g168明确移交必要接线，禁止同时修改。
+新入口交付前不计原生/压力通过；双方稳定后再组合编译、源绑定实机。
+
+## 本轮主路径验证断点
+
+g167正常C1观察已由主协调独立复跑20/0，接受离线范围，不再追加边界要求。
+结果 `build/issue25-packet-main-g167-20261016-r1/result.json`，输入未漂移；
+3生成物227494B已清并回查，必要12文件65622B保留。
+联合compile checker的41源/18引用只剩Wave四处API错误（旧行156/196/206/394），
+sourceStable=true，结果 `build/issue25-probe-main-g166-g167-20261016-r1/result.json`
+21492B；包观察器已无编译错误。g166先修这四处并收束主路径，再做实机。
+g166目前Orca标为retained/user_takeover，仍在原任务；不擅自强关。
+g167已正式worker_done并读过报告；release返回retained/user_takeover、
+processAction=none，终端保留，delivery_19e62eb40dd6已ack。不重复派发或强关。
+不得为未覆盖项继续扩大派单；
+下方“g165原12错误”是旧交付失败，不是当前观察器仍有12错误。
+
 ## 最新断点：两路 dsh 已关闭，zcode g166/g167 实际开工
 
 g164/g165均已结算、release及独立确认exited，Delivery均已ack；
