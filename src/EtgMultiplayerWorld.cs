@@ -449,6 +449,13 @@ namespace EtgMultiplayer
             // A pose rides the same envelope but is not a world payload: the
             // envelope gate, not this completeness check, decides its legality.
             if (!IsWorldPayload(innerType) && innerType != MsgPlayerState) return false;
+            // Validate the hot snapshot in place. Dispatch still owns its copy;
+            // keep the same magic, count cap and trailing-byte rule as the bare packet.
+            if (innerType == MsgProjectileSnapshot)
+                return envelope.InnerLength >= 12
+                    && BitConverter.ToUInt32(data, WorldEnvelopeSize) == Magic
+                    && data[WorldEnvelopeSize + 6] <= 24
+                    && envelope.InnerLength >= 12 + data[WorldEnvelopeSize + 6] * ProjectileRecordSize;
             byte[] inner = new byte[data.Length - WorldEnvelopeSize];
             Array.Copy(data, WorldEnvelopeSize, inner, 0, inner.Length);
             return IsCompletePacket(inner);

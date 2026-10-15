@@ -878,9 +878,10 @@ namespace EtgMultiplayer
         }
         public static Guid ReadGuid(byte[] data, int offset)
         {
-            byte[] value = new byte[16];
-            Array.Copy(data, offset, value, 0, value.Length);
-            return new Guid(value);
+            return new Guid(BitConverter.ToInt32(data, offset),
+                BitConverter.ToInt16(data, offset + 4), BitConverter.ToInt16(data, offset + 6),
+                data[offset + 8], data[offset + 9], data[offset + 10], data[offset + 11],
+                data[offset + 12], data[offset + 13], data[offset + 14], data[offset + 15]);
         }
         public static byte[] Write(byte[] inner, byte scope, ushort floor, uint sessionEpoch,
             Guid wireSessionId, uint originBindingId)

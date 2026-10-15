@@ -19,21 +19,120 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 当前身份
 
-- g111起接续基线：`83b91ace41f76a5a1fbc73615e3bdbc26cd11d96`，已包含创建调度及g110观察器；
-  g95构建来源仍是d430a921加当时的创建修改。本轮只改测试与台账，产品protocol132不变，
-  V47发行protocol131的历史证据不改写。
+- g126起接续基线：`5c981102526e4597e6ffba1f0720e61166e63f39`，已包含创建调度和连续phase观察器。
+  本轮只改两处产品分配、专项测试及记录，protocol132不变，V47/protocol131历史证据不改写。
 - 当前303源、63PNG、17引用全量编译通过；源码集合digest
-  `F77A75C515CD4158FCBDC37723EA97B516A9828C5C442B10495076E82AB8D5F4`，8008274B。
-- g95活跃私有候选：3898880B，
-  `BEAFD48AC8264EC7F8DC7F631FBA8153548ACBA6D73681603B28381BEC83E573`；
-  `local/issue4-20261015-064020537-f921d6a1/EtgMultiplayerMod.dll`。
+  `D5F33640B572879F3DD4EDA2EFA26B4B5E49972D26EE993FC52375F8C35F585B`，8008997B。
+- g128活跃私有候选：3898880B，
+  `17C1DEC638214844864BC3802562F69288477C3D49EF1EC79D7337C68F65FDCE`；
+  `local/issue4-20261015-131127089-d83a8418/EtgMultiplayerMod.dll`。
   同目录构建result SHA256
-  `C9BB78E1FEA4A055453C73AE4493EC7F3919CBAAB67E3598333290D0D751FD88`。
-  g96使用该候选但未进入专项；g100单线程诊断已进入并结束，不能代替默认线程性能。
-  收尾303份活源逐文件核同，编译Temp3956319B已清零。
+  `931BCCB08E06772D604D5E27B22E48B864CBBE4D331E8E2EAE9DD917FB2CED78`。
+  383项源码/资源/引用独立核同；编译Temp3956319B已清零，候选与必要身份实占4339360B。
+  g95的`BEAFD48A...83E573`仅保留为必要对照；g123及此前结果仍绑定旧候选，不覆盖成新结果。
 - 正式插件仍为
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
+
+## g126至g130：接收分配优化，卡顿仍在
+
+#25评论1169至1173记录预登记、红绿及原生结果。OMP g125
+`task_60d8d1c7eb48/ctx_9fa0c0be2720`已结算、释放及ack，无活跃编辑任务。
+只接受其静态复制/字节序/测试耦合线索；不接受live-heap残差归因、4KiB误差界、
+排除观察器主导、暂停发包或未知归属scratch复用建议。报告交付不等于结论全被接受。
+
+产品仅两处改动：
+
+- `IsCompleteWorldEnvelope`直接在0x30内层偏移校验魔数、长度、最多24条及原宽松包尾规则，
+  不再为形状检查复制一次完整inner；其他类型仍走原验证器。
+- `EnvelopeCodec.ReadGuid`按原字段字节序构造Guid，不创建16B临时数组。
+  `HandleWorldEnvelope`自己的独立副本、身份/来源/楼层门、线格式、运动、创建预算、
+  碰撞、伤害和视觉不变。
+
+新增`tests/test_projectile_envelope.ps1 -Out <全新build子目录>`及
+`ProjectileEnvelopeTests.cs`，提取完整验证/身份处理成员、实际裸包shape分支，
+编译完整Protocol/ReliableStream；Peer、其他类型白名单及分发终点仍为替身。
+g126首轮runner误读AST的default标签，0用例、未编译，保留失败。
+修runner后g126a旧产品19用例/3失败，16行为用例通过，三失败均为分配目标；
+g127同断言19/0、compiler/test均0、13输入核同。
+
+| 5000次普通CLR线程分配 | g126a旧产品 | g127新产品 |
+| --- | --- | --- |
+| GUID读取 | 200000B | 0B |
+| snapshot形状验证 | 6160000B | 0B |
+| 形状加身份handler | 12320000B | 5960000B |
+
+单份dispatch复制参照也是5960000B。有限路径约减51.6%，不是全接收路径、
+Mono/Unity线程分配或实机帧率收益。g126a/g127的result SHA256分别为
+`75D2FEFF06D56E66A509C6BF6D94F93014D2605B1FB0E795786303C75DB648BB`、
+`5DCE2D99D54FBFCEB5F3ADAF4290EA5E11FF84A27C4E7C3B73B016B61312D554`。
+
+g129用g128实际候选执行既有`test_gull_outro_ingress.ps1 -Dll <候选>`，78/0；
+missing-whitelist和skip-inner-validation两个Cecil负控均按原断言检出。
+只运行编译后的编码/封包/静态入口，不调用Unity或扩展#17。
+输出`build/gull-outro-ingress-20261015-131835-554`，result SHA256
+`584D8AFD941FAE914951431BE6D477AFADC62E7026E052A452002F7C9F656EB5`；
+6输入与84元数据依赖核同。
+
+### g130原生观察
+
+13:20:30至13:21:36，输出`build/issue25-native-g130-envelope`。新候选运行
+512弹乘5波/请求15秒、single/Allocation、双端DirectUDP、100夹具血量，
+正常伤害/碰撞/视觉保留，无详细运动trace。与g123的65项冻结输入对照，
+只有产品DLL不同；实际峰A1022/B821仍有波次重叠，不是严格性能因果试验。
+内层PASS/childExit0，外层`NATIVE_OBSERVED_REVIEW_REQUIRED`；
+默认Performance及关闭资格均false，60FPS仍只是请求设置。
+
+| 端 | phase2帧数 | p95/p99/max ms | >50ms / >100ms | GC0 |
+| --- | --- | --- | --- | --- |
+| A | 1725 | 10.8556 / 16.3711 / 132.1077 | 3 / 1 | 2 |
+| B | 1692 | 11.1066 / 16.9245 / 83.9873 | 1 / 0 | 1 |
+
+A/B帧表2603/2493行，起止tick与帧号连续gap0，帧/heap/事件drop均0。
+首个1到2区间A4445完整记录132.1077ms、GC73到74；B2968为5.9193ms。
+2到3尾段A9.4992/B8.9482ms有TSV行，仍不计入按endPhase2的JSON聚合。
+heap A19598/B35044行，方法异常和跨帧0。
+
+- A首波512次创建121.5186ms，含512注册11.9582ms，逐项核实唯一父区间，不相加。
+  单次创建69.3583ms跨GC；后四波创建12.7685/12.0193/52.4609/12.5431ms。
+  第四波A5605长帧59.7562ms、峰1022，无跨GC；首波和重叠波次创建成本仍在。
+- A5620长帧86.2656ms，Update76.7018ms跨GC，PumpReceive0.2636ms未跨GC。
+- B3788长帧83.9873ms，Update76.3438ms跨GC，PumpReceive仅0.4086ms且未跨GC；
+  本轮phase2的1692个接收调用max1.4312ms、跨GC0。已观测子方法不足以定位
+  Update剩余区间，不能由包含式heap残差排除观察器或把整段时长当GC停顿。
+- 主机source_created/snapshot_sent/native_destruction各2560唯一ID；
+  客机snapshot_received/replica_created/remove_received也各2560。
+  这次没有已收到却未创建的ID，不代表首帧可见、轨迹、阵列或删除语义全部验收。
+
+相较g123，客机>50ms帧从2变1，p99并未降低，峰值负载也不同；
+只接受分配专项的确定结论，不把单轮长帧数或GC次数变化全归因产品修复。
+下一步定向拆分未覆盖的Update阶段与首次/重叠波次原生创建，显式考虑观察开销；
+不原样重复本轮，不继续把剩余长帧一概归到PumpReceive。
+默认线程、当前全量队友/敌弹几何、高级特效及#33仍开放。
+
+g130外层result SHA256
+`6C28A49EA2314C1009DACFC5ACC2486112F97F7053C27822B7E7CCC364804262`；
+A/B弹幕结果分别为`B9D93BE3EA59016CA82D77DDDF5E529F9AF2325E10D026AF25B2538F5A077CB1`、
+`FC64FD1D65F77B5D8FDC428E2604F522CD803A902D6D676E11E5E96106137597`。
+65冻结输入已核同，两个GAME disposed、finalization无失败、当前无游戏；
+5正式文件前/后/当前一致。存档changed0/missing8/added8/metadata3均Analytics，
+保留真实失败标签和16089685B必要恢复备份，不称隔离成立。
+
+### 逐轮清理
+
+| 轮次与范围 | 清理前后 | 删除及必要保留 |
+| --- | --- | --- |
+| g126 `build/issue25-envelope-g126-before` | 2990 -> 2990B | AST失败，未生成CS/EXE |
+| g126a `build/issue25-envelope-g126a-before` | 57597 -> 7199B | 2生成物已删，容量不含最终result |
+| g127 `build/issue25-envelope-g127-after` | 57954 -> 7037B | 2生成物已删，含最终result实占8953B |
+| g128唯一Temp | 3956319 -> 0B | 4临时文件；活跃候选和manifest另4339360B |
+| g129兼容目录 | 12215448 -> 23593B | 9副本/程序已删，5证据核同；含清理回执实占29415B |
+| g130 native | 27231331 -> 8304066B | 156删除项不存在，89保留项字节/哈希核同 |
+
+g130计划`69FB5BC7620320700BAEF20399A1A72EBF086AFA8D8D892208DE15175305E63B`
+仅Apply一次，删除18927265B。保留帧/方法/事件、关键输入、配置及恢复状态；
+g129只留manifest、结果与轻量日志，原失败不改写。旧local/BLOCKED未动。
+#23/#25及Goal保持开放，#17继续低优先级暂缓。
 
 ## g120采样回归与g123原生补测
 
