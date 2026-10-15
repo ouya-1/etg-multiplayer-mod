@@ -23,6 +23,29 @@
 g65结果路径、SHA256及实际检查数绑定在各实例的 `source_result`，Gitea评论1094至1100。
 检查时的台账输入与后来补结果后的台账身份不同；旧结果不改写。
 
+## #33资源核实
+
+g101 OMP报告由主审独立复核；g102为#33绑定独立
+`tests/projectile-instances/test_bashellisk_side_wave_resources.py`。
+只读取三份精确SHA256/字节绑定的原版资源，不导出或提交资源/反编译代码：
+
+- Bashellisk的bigBullet实际PPtr指向`10x10_enemy_projectile_dark`。
+- Prefab基础damage0.5/speed7/range1000/force10；弹库保存speed9/range100，
+  但`OverrideProjectile=0`，不能把保存值当生效覆盖，脚本发射速度9另算。
+- 根Projectile/SpeculativeRigidbody，唯一Sprite子物体，EnemyProjectile_Collection[433]、
+  `10x10_projectile_dark_001`、material4及碰撞配置已解析。
+- 只确认BashelliskShootBehavior到BashelliskSideWave1这一攻击配置，
+  不外推同数组其余攻击、运行时Owner/Shooter、实际伤害或派生VFX。
+
+正常exit0/PASS_RESOURCE_ONLY，缺game-root负控exit1且stdout为空；实际跨资源指针、
+已加载文件范围、解析前后身份均核验。测试SHA256为
+`D92BC1A92D90BE5C467CD752FE548459410ED96248BD080DEAC6CB911BBCEBEC`，
+stdout只在内存，身份与结果绑定在`resource_result`；测试产物0B，无pycache。
+修改后原源码用例26/0，唯一结果
+`build/issue33-source-g102-resource-binding/result.json`为4578B，SHA256
+`ABBD35C2BFBA940154360984A97A1BFB6714D1007FF115726EB9F956CF65422B`，
+没有可删生成物。源码与资源通过不关闭#33，原生和压力仍未运行。
+
 ## 指标与状态
 
 各实例及Issue正文均包含用户要求的20字段：
@@ -38,6 +61,8 @@ g65结果路径、SHA256及实际检查数绑定在各实例的 `source_result`�
 
 - `source_confirmed`：已确认独立源码行为，不能关闭Issue。
 - `verification.source=pass_source_only`：绑定源码的身份/语法检查通过，不证明运行语义。
+- `verification.resources=pass_resource_only`：该实例的有界资源专项通过，单独计数，
+  不增加实例分母或原生完成数；缺省不算资源通过。二进制证据使用容器定位符，不伪造源码行号。
 - `verification.native`、`verification.performance`：独立记录未运行、失败或通过。
 - `complete`：实现、原生和压力证据齐全，20字段没有待核实项，再由主审关闭对应Issue。
 
@@ -47,15 +72,18 @@ g65结果路径、SHA256及实际检查数绑定在各实例的 `source_result`�
 
 ## 当前统计
 
-g79台账校验 `PASS_SCHEMA`；修复处理状态推进导致确认分母减少的计数问题后，
-正控、六项负控及状态推进计数回归合计8/0。既有覆盖报告
+g102台账校验 `PASS_SCHEMA`，12/0：保留g79八项，新增缺资源回执、资源误给关闭资格、
+测试身份漂移和缺二进制定位符负控。纯内存报告不写重复输出；当前台账SHA256
+`C12EFCFCE5F8F3E6B00F79F9EA6FDDD7B2E3151541038330C8F1110A3E453F59`。
+确认分母不会随处理状态推进减少。
+
+g79旧8/0及既有覆盖报告保留：
 `build/projectile-coverage-g79.json`，18968B，SHA256
 `769AB26B9F74FE9E0BB9C597FCCD64A31B76C90311745F69B61F8ED92AF4A3D1`。
-当前数据未推进状态，修后纯内存报告与该报告完全相同，没有重写历史结果或生成重复副本。
-g68的7/0为旧校验器记录，不改写为新8/0。
+该旧报告没有g102资源计数，不能声称与当前报告相同；g68旧7/0也不改写。
 
 - 55个待调查分类；12个暂有已发现例子，**0个已完整盘点**。
-- 7个源码确认记录，7个源码检查通过；原生通过0、压力通过0、完成0。
+- 7个源码确认记录，7个源码检查通过，1个资源专项通过；原生通过0、压力通过0、完成0。
 - 5个玩家武器候选仅来自测试清单，尚不计入已确认实例。
 - #24至#29的6个自编诊断夹具排除在原版实例分母之外。
 - 完整游戏实例总数未知，不报告全游戏覆盖率；字段无未知标记的数量也不是语义完成率。
@@ -66,8 +94,10 @@ g68的7/0为旧校验器记录，不改写为新8/0。
 .\tests\test_projectile_inventory.ps1 -SelfTest
 .\tests\test_projectile_inventory.ps1 -Out "$PWD\build\projectile-coverage-new.json"
 .\tests\test_projectile_instance.ps1 -ProjectileId PRJ-BOSS-BULLETKING-HOMING-RING -Out "$PWD\build\issue30-source-new"
+py -3.13 -B tests/projectile-instances/test_bashellisk_side_wave_resources.py
 ```
 
-输出须全新；源码用例只保留轻量结果，不生成反编译源码副本或二进制。
+指定的文件输出须全新；源码用例只保留轻量结果，资源用例仅stdout，
+依赖本机UnityPy（g102实际1.25.4），不生成反编译源码副本或二进制。
 实机按长期授权直接诊断，不要求通关，保留正常碰撞伤害；罕见场景用专项脚本。
 每轮立即清理，逐票记录输出、身份、前后占用及必要保留项。

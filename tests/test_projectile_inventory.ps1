@@ -37,6 +37,8 @@ function Find-Problems($Inventory) {
         if ($instance.issue_id -lt 1) { $errors.Add("$id issue") }
         if ($instance.status -cnotin @('source_confirmed','in_progress','complete') -or
             $instance.verification.source -cnotin @('not_run','fail','pass_source_only') -or
+            ($null -ne $instance.verification.resources -and
+                $instance.verification.resources -cnotin @('not_run','fail','pass_resource_only')) -or
             $instance.verification.native -cnotin @('not_run','fail','pass') -or
             $instance.verification.performance -cnotin @('not_run','fail','pass')) { $errors.Add("$id status") }
         if ($instance.verification.source -ceq 'pass_source_only' -and
@@ -58,9 +60,12 @@ function Find-Problems($Inventory) {
         }
         if (@($instance.evidence).Count -eq 0) { $errors.Add("$id evidence") }
         foreach ($evidence in $instance.evidence) {
-            if ($evidence.sha256 -notmatch '^[A-F0-9]{64}$' -or $evidence.line -lt 1 -or -not $evidence.path) {
+            if ($evidence.sha256 -notmatch '^[A-F0-9]{64}$' -or -not $evidence.path) {
                 $errors.Add("$id evidence-identity")
             }
+            if ($evidence.kind -ceq 'original_resource') {
+                if ($evidence.bytes -lt 1 -or -not $evidence.locator) { $errors.Add("$id resource-locator") }
+            } elseif ($evidence.line -lt 1) { $errors.Add("$id evidence-line") }
         }
         if ($instance.status -ceq 'complete' -and
             ($instance.verification.native -cne 'pass' -or $instance.verification.performance -cne 'pass' -or
@@ -76,6 +81,26 @@ function Find-Problems($Inventory) {
         if ($case.projectile_id -cne $id -or $case.issue_id -ne $instance.issue_id -or
             $case.closure_requires -cnotcontains 'native' -or $case.closure_requires -cnotcontains 'performance' -or
             -not $case.native_acceptance -or -not $case.performance_acceptance) { $errors.Add("$id test-contract") }
+        if ($instance.verification.resources -ceq 'pass_resource_only') {
+            $resource = $instance.resource_result
+            if (-not $resource -or $resource.status -cne 'PASS_RESOURCE_ONLY' -or
+                $resource.projectile_id -cne $id -or $resource.issue_id -ne $instance.issue_id -or
+                $resource.normal_exit -ne 0 -or $resource.missing_root_exit -ne 1 -or
+                $resource.resources_checked -lt 1 -or $resource.issue_closure_eligible -cne $false -or
+                $resource.resources_checked -ne @($instance.evidence | Where-Object kind -CEQ original_resource).Count -or
+                $resource.runner_sha256 -cnotmatch '^[A-F0-9]{64}$' -or
+                -not $case.resource_test -or -not $case.resource_command -or
+                -not $case.resource_acceptance -or $resource.runner -cne $case.resource_test) {
+                $errors.Add("$id resource-result")
+            } else {
+                $runner = [IO.Path]::GetFullPath((Join-Path $project $case.resource_test))
+                if (-not $runner.StartsWith($PSScriptRoot + '\projectile-instances\', [StringComparison]::OrdinalIgnoreCase) -or
+                    -not (Test-Path -LiteralPath $runner -PathType Leaf) -or
+                    (Get-FileHash -LiteralPath $runner).Hash -cne $resource.runner_sha256) {
+                    $errors.Add("$id resource-runner")
+                }
+            }
+        }
     }
     return $errors.ToArray()
 }
@@ -84,6 +109,7 @@ function Measure-Instances($Inventory) {
     return [ordered]@{
         confirmedSourceInstances=@($Inventory.instances).Count
         sourceChecksPassed=@($Inventory.instances | Where-Object { $_.verification.source -ceq 'pass_source_only' }).Count
+        resourceChecksPassed=@($Inventory.instances | Where-Object { $_.verification.resources -ceq 'pass_resource_only' }).Count
         implementedInstances=@($Inventory.instances | Where-Object implementation_status -CEQ implemented).Count
         nativePassed=@($Inventory.instances | Where-Object { $_.verification.native -ceq 'pass' }).Count
         performancePassed=@($Inventory.instances | Where-Object { $_.verification.performance -ceq 'pass' }).Count
@@ -121,7 +147,26 @@ if ($SelfTest) {
     if ($counts.confirmedSourceInstances -ne @($data.instances).Count) {
         throw 'Processing status reduced the confirmed instance denominator.'
     }
-    Write-Output 'PROJECTILE-INVENTORY self-test=8/0'
+    $resourceInstance = @($data.instances | Where-Object { $_.verification.resources -ceq 'pass_resource_only' })
+    if ($resourceInstance.Count) {
+        $resourceId = $resourceInstance[0].projectile_id
+        $bad = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        ($bad.instances | Where-Object projectile_id -CEQ $resourceId).PSObject.Properties.Remove('resource_result')
+        if (@(@(Find-Problems $bad) -like '*resource-result*').Count -eq 0) { throw 'Missing-resource-result negative control failed.' }
+        $bad = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $item = $bad.instances | Where-Object projectile_id -CEQ $resourceId
+        $item.resource_result.issue_closure_eligible = $true
+        if (@(@(Find-Problems $bad) -like '*resource-result*').Count -eq 0) { throw 'Resource-only closure negative control failed.' }
+        $bad = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $item = $bad.instances | Where-Object projectile_id -CEQ $resourceId
+        $item.resource_result.runner_sha256 = '0' * 64
+        if (@(@(Find-Problems $bad) -like '*resource-runner*').Count -eq 0) { throw 'Resource-runner drift negative control failed.' }
+        $bad = $data | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $item = $bad.instances | Where-Object projectile_id -CEQ $resourceId
+        ($item.evidence | Where-Object kind -CEQ original_resource | Select-Object -First 1).PSObject.Properties.Remove('locator')
+        if (@(@(Find-Problems $bad) -like '*resource-locator*').Count -eq 0) { throw 'Resource-locator negative control failed.' }
+        Write-Output 'PROJECTILE-INVENTORY self-test=12/0'
+    } else { Write-Output 'PROJECTILE-INVENTORY self-test=8/0' }
     return
 }
 $covered = @($data.instances.classification_ids | Select-Object -Unique)
@@ -129,6 +174,7 @@ $classificationProgress = @(foreach ($classification in $data.classifications) {
     $instances = @($data.instances | Where-Object { $_.classification_ids -ccontains $classification.id })
     [ordered]@{classification_id=$classification.id;discoveredExamples=$instances.Count
         sourceChecksPassed=@($instances | Where-Object { $_.verification.source -ceq 'pass_source_only' }).Count
+        resourceChecksPassed=@($instances | Where-Object { $_.verification.resources -ceq 'pass_resource_only' }).Count
         nativePassed=@($instances | Where-Object { $_.verification.native -ceq 'pass' }).Count
         performancePassed=@($instances | Where-Object { $_.verification.performance -ceq 'pass' }).Count
         status=$(if ($instances.Count) {'partial_inventory'} else {'uninvestigated'})
@@ -147,11 +193,12 @@ $report = [ordered]@{schema=1;status=$(if ($problems.Count) {'FAIL_SCHEMA'} else
     classifications=55;classificationsWithDiscoveredExamples=$covered.Count;classificationsFullyInventoried=0
     classificationsPending=@($expected | Where-Object { $_ -cnotin $covered });classificationProgress=$classificationProgress
     confirmedSourceInstances=$counts.confirmedSourceInstances
-    sourceChecksPassed=$counts.sourceChecksPassed;implementedInstances=$counts.implementedInstances
+    sourceChecksPassed=$counts.sourceChecksPassed;resourceChecksPassed=$counts.resourceChecksPassed
+    implementedInstances=$counts.implementedInstances
     nativePassed=$counts.nativePassed;performancePassed=$counts.performancePassed;complete=$counts.complete
     unverifiedCandidates=$data.unverified_candidates.Count;syntheticDiagnosticsExcluded=$data.diagnostic_cases.Count
     fieldCompleteness=$completeFields;fullGameDenominatorKnown=$data.classification_complete
-    boundary='Counts describe this partial inventory only. Classification assignments remain provisional. A class with one discovered example is not fully inventoried. Field marker counts are not semantic verification. Source identity/syntax checks cannot close native/performance issues.'}
+    boundary='Counts describe this partial inventory only. Classification assignments remain provisional. A class with one discovered example is not fully inventoried. Field marker counts are not semantic verification. Source identity/syntax and resource-only checks cannot close native/performance issues.'}
 if ($Out) {
     $outPath = [IO.Path]::GetFullPath($Out)
     if (-not $outPath.StartsWith((Join-Path $project 'build') + '\', [StringComparison]::OrdinalIgnoreCase) -or

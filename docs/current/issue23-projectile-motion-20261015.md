@@ -19,8 +19,9 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 当前身份
 
-- 开发基线：`d430a9217a234125183619c67d2de174bdcf72cb`加本轮创建调度修改，
-  当前protocol132；此处不是一次协议升级，V47发行protocol131的历史证据不改写。
+- 接续基线：`fa528b216d7eeec5e292f863051143b49934efee`，已包含创建调度修改；
+  g95构建来源仍是d430a921加当时的创建修改。本轮只改测试与台账，产品protocol132不变，
+  V47发行protocol131的历史证据不改写。
 - 当前303源、63PNG、17引用全量编译通过；源码集合digest
   `F77A75C515CD4158FCBDC37723EA97B516A9828C5C442B10495076E82AB8D5F4`，8008274B。
 - g95活跃私有候选：3898880B，
@@ -28,7 +29,8 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   `local/issue4-20261015-064020537-f921d6a1/EtgMultiplayerMod.dll`。
   同目录构建result SHA256
   `C9BB78E1FEA4A055453C73AE4493EC7F3919CBAAB67E3598333290D0D751FD88`。
-  g96使用该候选，但未进入弹幕专项；收尾303份活源逐文件核同，编译Temp3956319B已清零。
+  g96使用该候选但未进入专项；g100单线程诊断已进入并结束，不能代替默认线程性能。
+  收尾303份活源逐文件核同，编译Temp3956319B已清零。
 - 正式插件仍为
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
@@ -164,6 +166,74 @@ B报告SHA256 `AC55016849869F9D7A1160900688DCA9C85B8F489348F6BA5495D2A796AA6D8E`
 g96原74个保留文件再次核同，没有重试旧清理计划。游戏及CDB进程均已退出，
 没有产品或正式文件变化。#25评论1124保留纠正过程，原生流畅与压力验收仍未完成。
 
+## g98至g100单变量实机诊断
+
+g98核对现有截图路径：专项floor截图在native floor就绪后，g96尚未走到此处，
+没有证据将该截图调用定为载入根因；也不能由托管源码没有ReadPixels就排除Unity内部Map。
+g99/g99a只扩展专项入口的`GraphicsThreading=default|single`，默认不变；
+single仅准Native的Motion/Allocation，在创建输出或备份前拒绝Offline/Performance。
+实际childExit非0仍FAIL_NATIVE，单线程回执不可用于默认Performance或关闭Issue。
+主审发现并修正大小写敏感门禁及手写回执测试不足；真实回执测试首轮因作用域失败，
+改点源后通过，失败过程保留。指定PS7.6.5独立选项回归67/0、既有清理回执5/0，
+三个脚本语法无错，测试产物0B。
+
+g100于07:52:08至07:53:11结束，两游戏PID4964/396退出；与g96同一g95候选、
+D3D11/原生相机/product时钟、双端60FPS/Direct UDP、512弹每波乘5波、15秒Allocation，
+正常碰撞伤害/特效和夹具100血，仅改single。两端运行时确认Unity2017.4.27f1、
+RX9070XT、Direct3D11、multithreaded=false；未复现首层停滞。
+内层PASS/childExit0，外层仍`NATIVE_OBSERVED_REVIEW_REQUIRED`，
+`nativeDiagnostic=true`、`defaultPerformanceEligible=false`、`issueClosureEligible=false`。
+一次非默认线程运行不是默认线程修复或驱动根因证明。
+
+| 指标 | g100实际观察 |
+| --- | --- |
+| 源/客机收到/客机创建ID | 2560 / 2560 / 2557 |
+| 收到至创建p50 / p95 / p99 / max | 55.19 / 133.27 / 136.50 / 137.61ms |
+| 收到至创建p95 / max帧数 | 8 / 8 |
+| 超过75ms / 150ms | 1066 / 0颗 |
+| 末尾观测积压 / 生命周期顺序违规 | 0 / 0 |
+| 实际峰值A / B | 1021 / 738，有波次重叠 |
+| A帧耗时p95 / p99 / max | 21.7531 / 32.9771 / 87.9760ms |
+| B帧耗时p95 / p99 / max | 20.4810 / 25.7787 / 74.7117ms |
+| A / B超过50ms帧、GC0增量 | 3 / 2帧，1 / 2次 |
+
+g73旧候选的p95=1000.46ms/60帧仅作参照，线程与实际峰值负载不同，不能把降幅
+全归因创建代码，也不是严格性能对照或首个可见帧延迟。g100未启用详细Motion，
+没有新增当前候选全量阵列/轨迹接受结论。源未创建ID403/1421/2445寿命1/1/4帧，
+三者都收到删除，无源ID漏收；具体源销毁原因仍未知，不补建已死亡弹或降低512门。
+
+保留heap/frames的后续只读关联显示B两长帧均跨GC；A的Update frame1730为70.8202ms
+并跨GC。B Update最大9.6855ms、CreateRemoteProjectile最大4.615ms。
+这些是含观察开销的包含式区间，不能相加成分配字节、直接归因为某个方法或充当独立Performance。
+
+64份冻结输入、两端候选和fixture核同，fixture为
+`821802F47CDCF1EAA9150BD5F8F8EB0E05BCB834F20FF6A03C2C114B9EA2FB47`。
+5正式文件前/后/当前一致；存档changed/missing=0、added8/metadataChanged3均在Analytics，
+真实审计失败标签与16088513B恢复备份保留，不称隔离成立。
+结果位于`build/issue25-native-g100-single`；case-result SHA256
+`1BCC749CDE2EDAAACDDEC6F3C8C7B2DE0E50FD161617E54A172A0F7C2C1A2822`。
+创建分析8270B，SHA256 `FF9278EBFF45BE19715944F901996B45AD28E9067D2D64F34710E5C652DA40B7`。
+#25评论1128至1130记录入口、预登记、实际结果及清理。
+
+## g101至g102原版资源专项
+
+OMP只核实#33 BashelliskSideWave1，主审独立复跑资源测试，并补实际跨资源PPtr解析、
+加载范围和解析前后身份检查。bigBullet确实指向`10x10_enemy_projectile_dark`；
+Prefab基础speed7/range1000，弹库保存speed9/range100但`OverrideProjectile=0`，
+不能将保存值写成生效覆盖，脚本发射速度9另算。
+三份资源、组件、精灵和单攻击配置写入[20字段台账](projectile-inventory.json)，
+其余攻击、运行时碰撞/伤害、派生VFX和性能仍待核实。
+
+g102资源正常exit0/PASS_RESOURCE_ONLY，缺game-root负控exit1且stdout为空；
+正常stdout5055B只在内存，SHA256
+`872CE76E16713C9FB55850CF958D0B71CBB75200641B9AED127D7527984D5648`。
+资源测试22034B，SHA256 `D92BC1A92D90BE5C467CD752FE548459410ED96248BD080DEAC6CB911BBCEBEC`。
+更新后源码接线26/0，唯一4578B结果为
+`build/issue33-source-g102-resource-binding/result.json`，SHA256
+`ABBD35C2BFBA940154360984A97A1BFB6714D1007FF115726EB9F956CF65422B`；
+g65历史结果不改写。统计自测12/0、PASS_SCHEMA，资源核实1、原生/压力/完成仍0。
+当前Run `run_a5c1301bff29`六个OMP Dispatch均已结算、释放及ack；报告交付不替代主审接受。
+
 ## g73压力诊断与g74启动失败（旧候选）
 
 g73/g74使用g72构建的旧候选
@@ -228,6 +298,11 @@ g73/g74目录为 `build/issue25-native-g73-allocation`、
 | g95编译Temp | 3956319 | 0 | 4临时文件已删，候选3898880B及result440480B保留 |
 | g96原生native | 21322961 | 3047927 | 一次清理128文件18275034B，74保留项哈希不变 |
 | g97离线栈报告 | 182091 | 182091 | 两必要报告保留；越界临时文本已不存在，峰值未记录，不计入此口径 |
+| g99/g99a选项与回执测试 | 0 | 0 | 纯内存，无测试文件产物 |
+| g100原生native | 23257174 | 4533002 | 一次清理156文件18724172B；88保留项核同 |
+| g100创建分析 | 0 | 8270 | 仅保留轻量结果，无临时副本 |
+| g102资源/台账测试 | 0 | 0 | stdout/内存结果，无缓存或资源副本 |
+| g102源码接线 | 0 | 4578 | 唯一源绑定结果，无可删生成物 |
 
 容量均沿用运行时口径，不含其后新增回执；不把不同目录或共享候选重复相加。
 g76/g77受ACTIVE_ISSUE17_EXCLUDED排除，未Prepare/Apply；g78删除命令在创建进程前
@@ -247,22 +322,29 @@ claim逐项DELETED_VERIFIED，两个目标收尾回查不存在；六份必要�
 一次Apply，128删除目标不存在、74保留文件完整SHA256核同。
 保留两端小型stall.dmp和启动日志；外层16088513B备份、活跃候选与旧BLOCKED不动。
 
+g100计划 `041293320D037B9C8E7041E584C67C9BFDA3858B812EF0F9473827B03398046D`
+已一次Apply，不可重试；156删除目标不存在，88保留项哈希核同。
+cleanup-result SHA256 `1843C3C01A32E8C2F8571A209AA0A620BE79783224057BD3028D6C7D6C54EF64`。
+保留逐ID/heap/帧耗时、最小日志、真实结果、必要夹具/配置/恢复状态；
+外层备份及local活跃候选仍有用途，旧BLOCKED未动。
+
 同步前去掉专项Offline外层的重复删除：清理由子测试负责，外层只转录其回执；
 缺失/损坏记UNVERIFIED，不覆盖原测试失败，也不重试BLOCKED。
 `tests/test_projectile_case_receipt.ps1`提取实际finally块，纯内存五场景5/0；
-当前统计自测8/0、圆环分析器自测4/0，13份相关PowerShell语法检查无错误。
+该阶段统计自测8/0、圆环分析器自测4/0，13份相关PowerShell语法检查无错误。
 这批收尾检查输出0B -> 0B，没有生成副本、缓存或子进程，没有清理旧目录。
 
 ## 原版实例与下一步
 
 见[弹幕实例台账](projectile-inventory.md)：55分类待调查，7源码确认记录分别绑定#30至#36、
-20字段及独立源码用例；原生驱动尚未实现。源码检查通过不等于完整行为或原生压力通过。
+20字段及独立源码用例；#33另有独立资源用例，原生驱动仍未实现。
+源码/资源检查通过不等于完整行为或原生压力通过。
 5玩家候选、6自编诊断不计原版确认分母，完整游戏分母未知，完成数仍0。
 
-下一步沿g97已确认的Map/Present等待链，限定首层载入、图形资源更新及截图调用取证，
-不把无栈、缺调试器或先抓完整内存作为前置条件；改进专项入口后再测同负载收到到创建延迟、
-首帧可见时机、源端销毁原因及独立Performance，不原样重跑；
-并补原版特殊弹和高级特效的独立原生/压力用例。仅用OMP核实，不再排查dsh。
+下一步利用g100已有heap/frames缩小剩余GC长帧及创建成本范围，补源端短寿命终止原因
+与首帧可见的定向观察；默认线程Map/Present等待和独立Performance仍是缺口，
+不把single成功当修复、不原样重跑碰运气。#33资源接线已确认，继续直接执行原版
+WaveBullet的原生/压力驱动，并逐项扩展其他特殊弹和高级特效。仅用OMP，不恢复#17。
 
 ## 历史诊断身份
 

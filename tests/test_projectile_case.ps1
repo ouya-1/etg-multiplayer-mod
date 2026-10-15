@@ -8,9 +8,19 @@ param(
     [ValidateRange(1,2048)][int]$Count = 48,
     [ValidateRange(5,90)][int]$Seconds = 15,
     [ValidateSet('Motion','Performance','Allocation')][string]$Measurement = 'Motion',
+    [ValidateSet('default','single')][string]$GraphicsThreading = 'default',
     [switch]$List
 )
 $ErrorActionPreference = 'Stop'
+# Single-variable graphics-threading diagnostic admission. The default path is unchanged; a
+# non-default request is only a bounded Native single-threaded diagnostic and must be rejected
+# before any output directory or save backup is created.
+if ($GraphicsThreading -ne 'default') {
+    if ($Mode -ne 'Native') { throw 'GraphicsThreading single is a Native-only diagnostic, not an offline substitute.' }
+    if ($Measurement -ne 'Motion' -and $Measurement -ne 'Allocation') {
+        throw 'GraphicsThreading single is admitted only for Motion or Allocation observation, never Performance.'
+    }
+}
 $project = Split-Path $PSScriptRoot -Parent
 $catalogPath = Join-Path $PSScriptRoot 'projectile-cases.json'
 $catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
@@ -40,6 +50,8 @@ $receipt = [ordered]@{
     catalogSha256=(Get-FileHash -LiteralPath $catalogPath).Hash
     runnerSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
     head=(git -C $project rev-parse HEAD); startedAt=(Get-Date).ToString('o')
+    requestedGraphicsThreading=$GraphicsThreading
+    defaultPerformanceEligible=$false
     nativeIsolationVerified=$false; issueClosureEligible=$false
 }
 if ($Mode -eq 'Offline') {
@@ -89,6 +101,10 @@ if ($Mode -eq 'Offline') {
     $receipt.measurement = $Measurement
     $receipt.count = $Count
     $receipt.seconds = $Seconds
+    $receipt.nativeDiagnostic = ($GraphicsThreading -ne 'default')
+    $receipt.diagnosticScope = if ($GraphicsThreading -ne 'default') {
+        'single-variable-graphics-threading-observation; not a default-performance acceptance label'
+    } else { 'default-graphics-threading-observation' }
     $null = New-Item -ItemType Directory -Path $Out
     . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
     . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
@@ -105,7 +121,7 @@ if ($Mode -eq 'Offline') {
             '-ProjectileCase',$Case,'-ProjectileCount',$Count,'-ProjectileSeconds',$Seconds,
             '-ProjectileFrameRate',60,'-OutputDirectory',$native,'-RoleCount',2,'-DifferentCharacters',
             '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
-            '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',300)
+            '-GraphicsThreading',$GraphicsThreading,'-ScreenshotCapture','unity','-TimeoutSeconds',300)
         if ($Measurement -eq 'Motion') { $arguments += '-ProjectileMotionTrace' }
         if ($Measurement -eq 'Allocation') { $arguments += '-ProjectileAllocationTrace' }
         & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
