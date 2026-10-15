@@ -60,7 +60,7 @@ namespace EtgMultiplayer
 
         private void DrainAuthoredAudioPlaybackCleanup()
         {
-            if (authoredAudioPlaybackBusy || authoredAudioPlaybackCleaning) return;
+            if (authoredAudioPlaybackBusy || authoredAudioPlaybackCleaning || authoredAudioPlaybackCleanup.Count == 0) return;
             authoredAudioPlaybackCleaning = true;
             try
             {

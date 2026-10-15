@@ -109,6 +109,22 @@ namespace EtgMultiplayer
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void DestroyRemoteProjectile(uint id, bool tombstone) { }
         [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickEnemyLaserSights(float dt) { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickMimicBeams(float dt) { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickDaggerReticles(float dt) { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickBeholsterCharge(float dt) { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickEnemyExplosionVisuals() { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickAuthoredAudioTransport() { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickStatueEyeGlow() { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TickGullOutro() { }
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private bool BroadcastWorldPacket(byte[] packet) { return true; }
         // Unpatched drivers: these names are not part of the observed set, so they add no
         // sample of their own and only the patched member they call is measured.
@@ -126,6 +142,17 @@ namespace EtgMultiplayer
         public void RunTickRemoteProjectiles() { TickRemoteProjectiles(); }
         public void RunHandleProjectileRemove(byte[] packet) { HandleProjectileRemove(packet); }
         public void RunDestroyRemoteProjectile(uint id, bool tombstone) { DestroyRemoteProjectile(id, tombstone); }
+        public void RunTelegraphs()
+        {
+            TickEnemyLaserSights(1f / 60f);
+            TickMimicBeams(1f / 60f);
+            TickDaggerReticles(1f / 60f);
+            TickBeholsterCharge(1f / 60f);
+            TickEnemyExplosionVisuals();
+            TickAuthoredAudioTransport();
+            TickStatueEyeGlow();
+            TickGullOutro();
+        }
     }
 }
 public sealed partial class RealPlayProbe
@@ -144,6 +171,8 @@ public sealed partial class RealPlayProbe
         "CreateRemoteProjectile", "TickTeammateShots", "RefreshResourceTelemetry",
         "RegisterHostProjectile", "OnNetworkProjectileDestroyed", "RemoveHostProjectile",
         "TickRemoteProjectiles", "HandleProjectileRemove", "DestroyRemoteProjectile",
+        "TickEnemyLaserSights", "TickMimicBeams", "TickDaggerReticles", "TickBeholsterCharge",
+        "TickEnemyExplosionVisuals", "TickAuthoredAudioTransport", "TickStatueEyeGlow", "TickGullOutro",
         "AIBulletBank.BulletSpawnedHandler"
     };
     private static readonly string[] CaseNames = {
@@ -289,6 +318,7 @@ public sealed partial class RealPlayProbe
         plugin.RunTickRemoteProjectiles();
         plugin.RunHandleProjectileRemove(Packet(0));
         plugin.RunDestroyRemoteProjectile(8, true);
+        plugin.RunTelegraphs();
         new AIBulletBank().BulletSpawnedHandler(new Brave.BulletScript.Bullet());
     }
 
@@ -324,6 +354,7 @@ public sealed partial class RealPlayProbe
         plugin.RunUpdate();
         plugin.RunTickRemoteProjectiles();
         plugin.RunRefreshResourceTelemetry();
+        plugin.RunTelegraphs();
         plugin.RunHandleProjectileSnapshot(Packet(1));
         new AIBulletBank().BulletSpawnedHandler(new Brave.BulletScript.Bullet());
         Require(probe.caseHeapSamples == null && probe.caseHeapDrops == 0 && probe.caseHeapNesting == 0,

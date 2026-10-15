@@ -66,7 +66,9 @@ public sealed partial class RealPlayProbe
         foreach (string name in new string[] { "Update", "PumpReceive", "TickProjectileSync",
             "HandleProjectileSnapshot", "CreateRemoteProjectile", "TickTeammateShots", "RefreshResourceTelemetry",
             "RegisterHostProjectile", "OnNetworkProjectileDestroyed", "RemoveHostProjectile",
-            "TickRemoteProjectiles", "HandleProjectileRemove", "DestroyRemoteProjectile" })
+            "TickRemoteProjectiles", "HandleProjectileRemove", "DestroyRemoteProjectile",
+            "TickEnemyLaserSights", "TickMimicBeams", "TickDaggerReticles", "TickBeholsterCharge",
+            "TickEnemyExplosionVisuals", "TickAuthoredAudioTransport", "TickStatueEyeGlow", "TickGullOutro" })
         {
             MethodInfo method = AccessTools.Method(product, name);
             if (method == null) throw new MissingMethodException("Projectile allocation observer: " + name);

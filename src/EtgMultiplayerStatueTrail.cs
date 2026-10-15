@@ -104,9 +104,12 @@ namespace EtgMultiplayer
 
         private void TickStatueTrailClient(float now, RoomHandler room)
         {
-            foreach (ushort id in new List<ushort>(statueTrailPending.Keys))
-                if (IsEnemyTombstoned(id) || !StatueTrailWire.Fresh(statueTrailPending[id].startedAt, now))
-                    statueTrailPending.Remove(id);
+            if (statueTrailPending.Count > 0)
+            {
+                foreach (ushort id in new List<ushort>(statueTrailPending.Keys))
+                    if (IsEnemyTombstoned(id) || !StatueTrailWire.Fresh(statueTrailPending[id].startedAt, now))
+                        statueTrailPending.Remove(id);
+            }
             foreach (KeyValuePair<ushort, StatueTrailWire.Replay.Entry> pair in statueTrailReplay)
             {
                 EnemyState state;

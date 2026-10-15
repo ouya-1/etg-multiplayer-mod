@@ -242,6 +242,7 @@ namespace EtgMultiplayer
         internal bool TryPeek(out byte[] packet)
         {
             packet = null;
+            if (packets.Count == 0) return false;
             foreach (byte[] value in packets.Values) { packet = (byte[])value.Clone(); return true; }
             return false;
         }

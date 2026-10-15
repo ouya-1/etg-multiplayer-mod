@@ -62,6 +62,7 @@ namespace EtgMultiplayer
                     + " resourceMissing=" + explosionResourceMissing + " observerErrors=" + explosionObservationErrors
                     + " overflow=" + explosionSendOverflow + " views=" + explosionViews.Count);
             }
+            if (explosionViews.Count == 0) return;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             Dungeonator.RoomHandler room = player == null ? null : player.CurrentRoom;
             foreach (uint id in new List<uint>(explosionViews.Keys))

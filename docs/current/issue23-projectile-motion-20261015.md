@@ -19,20 +19,154 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 当前身份
 
-- g126起接续基线：`5c981102526e4597e6ffba1f0720e61166e63f39`，已包含创建调度和连续phase观察器。
-  本轮只改两处产品分配、专项测试及记录，protocol132不变，V47/protocol131历史证据不改写。
+- g131起接续基线：`aecf6ecad0d4e96abacc3183348762c9b17047dc`，已包含接收分配优化。
+  本轮只改四处空态守卫、专项测试/观察器及记录，protocol132不变；
+  V47/protocol131历史证据不改写。
 - 当前303源、63PNG、17引用全量编译通过；源码集合digest
-  `D5F33640B572879F3DD4EDA2EFA26B4B5E49972D26EE993FC52375F8C35F585B`，8008997B。
-- g128活跃私有候选：3898880B，
+  `52A8B3BAFED1D6AB7329A824D54E7D94A7247FE56E26480222486D96D362CB26`，8009227B。
+- g137活跃私有候选：3898880B，
+  `10C46F061C14C4F5512A9A2CDF08C087CA86618F2AE8AC515E8CA129D4C10ACF`；
+  `local/issue4-20261015-142001018-f89dd048/EtgMultiplayerMod.dll`。
+  同目录构建result SHA256
+  `09A4F689D41BA8417D4556108FCCC48C0A79D8EB1EC26D94AE3452F2AE4126EF`。
+  383项源码/资源/引用及入口、工具、runner、编译器、PS共388项独立核同；
+  前/后/最终围栏一致，源码集合未变，相对g128仅四份产品源不同。
+  compiler/wrapper均0，子进程EXITED/drained，唯一Temp3956319B已清零。
+  候选和必要身份4339360B保留；只编译，未实机运行。
+- g134实机仍绑定g128对照候选：
   `17C1DEC638214844864BC3802562F69288477C3D49EF1EC79D7337C68F65FDCE`；
   `local/issue4-20261015-131127089-d83a8418/EtgMultiplayerMod.dll`。
-  同目录构建result SHA256
-  `931BCCB08E06772D604D5E27B22E48B864CBBE4D331E8E2EAE9DD917FB2CED78`。
-  383项源码/资源/引用独立核同；编译Temp3956319B已清零，候选与必要身份实占4339360B。
-  g95的`BEAFD48A...83E573`仅保留为必要对照；g123及此前结果仍绑定旧候选，不覆盖成新结果。
+  源码8008997B/digest `D5F33640B572879F3DD4EDA2EFA26B4B5E49972D26EE993FC52375F8C35F585B`，
+  构建result SHA256 `931BCCB08E06772D604D5E27B22E48B864CBBE4D331E8E2EAE9DD917FB2CED78`。
+  不将g134或g123等旧结果覆盖成g137结果。
 - 正式插件仍为
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
+
+## g131至g137：空态分配修复，长帧仍开放
+
+#25评论1180至1185记录核实、观察器、原生诊断和红绿测试。
+OMP g131 `task_aaf1abe7be37/ctx_586f536c0bae`、
+g132 `task_df5e7a8dacd1/ctx_c610904d60f3`均已结算、释放及ack；
+本Run无待结算或活跃编辑工作者，原两个保留终端未操作。
+
+g131接受g130的B3788精确帧对应：Telegraphs日志max74.844ms/peakFrame3788，
+在Update76.3438ms内；未有内层GC边界，不能由此认定特效GC源。
+报告的空表证明、14对象/约0.5KB每帧、52分钟堆积及首波全在插件外均不接受。
+原版`tk2dBaseSprite.scale`已有相等值守卫，未因逐帧赋值修改渲染。
+
+g133仅为Allocation观察器增加八个Telegraphs成员，保留精确帧/tick、
+struct/finalizer、嵌套/异常身份及有界drop记录；Motion/Performance不启用这些heap钩子。
+独立16用例/136断言/0失败，compiler/test/wrapper0，12输入核同。
+结果`build/issue25-observation-g133-telegraphs/result.json`：
+`97B2FD5DF61F769ABB74E7F293182CE1EEF241D1C9A4EE8E10AD616754649142`。
+这仍是CLR/Harmony与Unity/产品替身，新增观察开销不得当成产品收益。
+
+### g134同产品定向观察
+
+14:04:23至14:05:28，`build/issue25-native-g134-telegraph-focus`。
+g128产品、512弹乘5波/请求15秒、single/Allocation、双端DirectUDP、100夹具血量，
+伤害/碰撞/视觉正常，无详细运动trace。65冻结输入相对g130仅观察器不同且逐项核同。
+内层PASS/childExit0、外层`NATIVE_OBSERVED_REVIEW_REQUIRED`，
+默认Performance与关闭资格false。实际峰A1021/B817，仍有波次重叠。
+
+| 端 | phase2帧数 | p95/p99/max ms | >50ms / >100ms | GC0 |
+| --- | --- | --- | --- | --- |
+| A | 1662 | 11.8000 / 18.1038 / 145.8836 | 4 / 1 | 2 |
+| B | 1667 | 11.3566 / 17.4388 / 92.0042 | 1 / 0 | 1 |
+
+全部帧表A2558/B2507行连续gap0，帧/heap/事件drop0；heap35569/51450行。
+JSON仍按endPhase2聚合，尾段在TSV不等于计入分位数，60FPS是请求值。
+两端八段各2027/1979次记录均不跨GC，最大均低于0.105ms；
+没有复现g130的Telegraphs长区间，不证明这些功能没有长期分配。
+
+- B3760整帧`[609017306515,609018226557)`92.0042ms，GC71到72。
+  已记录Update`[609018116285,609018219015)`10.273ms、不跨GC；
+  帧起点到该Update起点80.977ms尚未定位，全B heap没有跨GC记录。
+  这不是插件外证明，也不能排除观察器或其他未覆盖产品钩子。
+- A4409首波512创建138.1762ms，包含512注册89.1032ms，不能相加。
+  单次注册74.7861ms跨GC，包含于创建74.9059ms。
+  后四波创建12.3525/12.1249/54.2863/12.4382ms；
+  第四波A5528整帧62.8184ms、无跨GC，注册11.9291ms已包含。
+- A5549整帧90.7358ms，Update81.3345ms包含PumpReceive78.5399ms并跨GC；
+  A4769另有50.8568ms，Update仅5.8289ms、不跨GC，未定位剩余区间。
+  不将任何完整调用时长当成GC停顿或从live-heap残差推线程分配。
+- 主机source_created/snapshot_sent/native_destruction及客机
+  snapshot_received/replica_created/remove_received各2560唯一ID；
+  不是首帧可见、轨迹或阵列验收。该轮也不是g137修复后的结果。
+
+g134外层result SHA256
+`8EFB087B1835AE130D60E555458A8CE7126122F23F8CDCEC6EF38518379F36AF`；
+A/B弹幕结果分别为
+`009E713675E1C116611C9F0AAB3B7C154A19B867C4D6196D89F5CC0833D6BEC1`、
+`F58EC1990485FCBCDF27B0F3F63858F52B524335141DC339FD3578BD90AD5F39`。
+两GAME disposed、finalization无失败、当前无游戏；五正式文件前/后/当前一致。
+存档changed0/missing8/added8/metadata3均Analytics，保留真实
+FORMAL_SAVE_MISSING/SAVE_FILE_SET_CHANGED/FORMAL_SAVE_METADATA_CHANGED标签，
+必要恢复备份16089684B，不称隔离成立。
+
+### 四处空态守卫与独立回归
+
+OMP g132交付`tests/TelegraphIdleTests.cs`及`tests/test_telegraph_idle.ps1`。
+Roslyn唯一成员匹配抽取19个真实跨度，并编译真实纯托管协议/音频投递/爆炸/
+轨迹wire/tombstone源；Unity、Wwise、绘制终点及权限门仍是替身。
+g132回执17/5，包含12项校准/行为PASS；首次编译失败及普通入口控制的临时子目录
+已由OMP删除，其原始回执未保留，不作为主审通过证据。
+其“replay测5128次0B”未接受：当时分支被前面的分配失败退出，结果无该PERF行。
+
+主审先将replay测量移到失败断言前，取消BCL空枚举必须分配的假设，
+用SentMs哨兵加强重传检查，并限制ExpectFailure只允许指定用例的非零分配失败。
+g135旧产品独立17/5，compiler0/test1/wrapper0；普通入口同17/5且wrapper1，
+真实失败未记PASS。随后只加四个Count守卫：
+
+- 爆炸视图空表在脉冲/日志之后返回，不跳过主机发送或诊断。
+- pending空只跳过键快照，轨迹replay继续绘制/清理。
+- 音频清理空列表返回，非空ToArray、重入追加、失败保留所有权及重试不变。
+- inbox空表返回false/null，非空排序和独立Clone不变。
+
+g136使用相同fixture/runner，19输入相对g135仅四产品源不同；
+17/0，compiler/test/wrapper全0，正常路径、过期/房间/权限、音频重入重试、
+有序收包及独立复制保持。真实runner AST门另作8个纯内存正负控，
+行为/混合/错用例/不完整结果均拒绝，0B输出。
+
+| 5000次普通CLR线程分配 | g135旧产品 | g136新产品 |
+| --- | --- | --- |
+| 空爆炸视图，客户端/主机 | 各200000B | 各0B |
+| 空pending与空replay | 200000B | 0B |
+| 空pending与有效replay | 200000B | 0B |
+| 空音频清理列表 | 120000B | 0B |
+| 空音频inbox | 400000B | 0B |
+
+replay实际绘制5128次（含128次预热）；主机分配测量中脉冲/日志尚未到期，
+到期发送和日志由独立行为用例验证。有限CLR测量不是Mono或帧率收益。
+g135/red、normal-red、g136/green结果SHA256依次为：
+`1AC33D1BB8323F541B363AEE36D737DE95F8C1655AD473E6558E659031C3D7AF`、
+`858F1397461C27120ABB121408419BC66649DFBF02D13C1F29B88A65ABAD4133`、
+`92721C9C9855B237F431416179337B53F0362ECDA4120C1A56B2A558099A53EE`。
+g137完整构建身份见上节，未永久部署、未实机运行；g134长帧不能由此销账。
+
+### 逐轮清理与下一步
+
+| 轮次与范围 | 清理前后 | 删除及必要保留 |
+| --- | --- | --- |
+| g132最终红测 | 96153 -> 11480B | 2生成物已删，保留原始红测/输入/跨度；非独立接受 |
+| g133观察器 | 104791 -> 30654B | 6生成物已删，含最终回执37920B |
+| g134 native | 29949493 -> 11021614B | 156删除项不存在，89保留项字节/哈希核同 |
+| g135红测/普通红测各 | 96259 -> 11586B | 各2生成物已删，含回执15575/15659B |
+| g136绿测 | 96083 -> 11230B | 2生成物已删，含回执14561B |
+| g137唯一Temp | 3956319 -> 0B | 4临时文件，候选和身份另4339360B保留 |
+
+g134计划`83AD703076EADB8B893FACCEC9AC3EAAEF0CC7FE0AA3D217614F846F84572EFB`
+只执行一次，删除18927879B，清理result SHA256
+`69681E08D9BDE18C3A51339D5E5673A27FD3ED71707DBDD296C146C38F7D43C4`。
+保留帧/heap/事件、关键输入、角色配置/恢复状态；新候选、g128实机对照及
+必要备份继续使用，旧local/BLOCKED未动，不在Git提交原始运行数据。
+
+不原样重复八段观察或把小额空态分配当成卡顿根因；下一步定位首次/重叠创建、
+尚未覆盖的长区间及观察开销，再设计有区别的原生诊断。
+默认线程等待/独立Performance、完整队友/敌弹几何与高级特效仍开放。
+#33仍是g121场地失败0发弹，未重跑，原版原生/压力/完成覆盖仍0；
+确定空场地须先核双端原型/布局。#17暂缓，#23/#25/Goal不关闭。
 
 ## g126至g130：接收分配优化，卡顿仍在
 
