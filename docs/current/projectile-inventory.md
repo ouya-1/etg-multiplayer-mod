@@ -3,8 +3,18 @@
 主线：[#23](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23)。
 当前机器可读台账：[projectile-inventory.json](projectile-inventory.json)。
 用户给出的55项是待调查分类，不是原版Prefab清单，也不是55个Issue的固定分母。
-按用户最新要求，核实工作只用dsh，结算后释放并确认关闭，不再新启OMP。
+代理选择、结算和文件所有权以 [AGENTS.md](../../AGENTS.md) 及两份 current 入口为准，
+不沿用旧“只用dsh”排期。
 #17低优先级、暂缓，不自动恢复。
+
+## 2026-10-16 独立探索补票
+
+源码探索另补40张开放票 #37-#76：28个具名弹体/攻击/模式，12个具体组件的资源待核线索。
+见[发现索引与逐票链接](issue23-source-discovery-20261016.md)及
+[源码身份与测试设计](issue23-source-discovery-20261016.json)。
+这些条目尚未实现可执行用例，未并入本页 `projectile-inventory.json` 的7个源码用例；
+不增加资源、原生、压力或完成数，不把网上分类或人工核读当测试通过。
+本会话未改产品/测试、未运行游戏，不改变 #25 当前主线或 #17 暂缓状态。
 
 ## 已登记实例
 
