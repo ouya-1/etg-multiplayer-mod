@@ -25,6 +25,14 @@
 当前候选`327D4EED...F8C5AC42`未永久部署，详见
 [g177至g180记录](issue23-projectile-motion-20261015.md#g177至g180池化主路径已接通)。
 
+g190已接通#25显式FixtureArena，g191同g179/default/Performance在实际T00ARENA33
+完成512乘5波及四次重叠；原始phase2为900/902帧、15.0486114/15.0482658秒，
+峰1536/1262、最近秩p99=40.8897/23.6206ms，仍6/1帧超过50ms。
+客机2559/2560目标创建、收包至创建p99=133.05ms，不是全几何或不卡顿通过。
+双端退出，native22521437到3493694B、163删除/90保留已核；
+详见[g190/g191记录](issue23-projectile-motion-20261015.md#g190g191确定性场地接线与默认性能样本)。
+这是通用自编圆环的默认性能样本，不冒充下表原版实例，所有通过计数不变。
+
 | Issue | 唯一ID | 独立行为 | 记录类型 | g65源码检查 |
 | --- | --- | --- | --- | --- |
 | [#30](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/30) | PRJ-BOSS-BULLETKING-HOMING-RING | Bullet King / HomingRing1 / SmokeBullet | 弹体 | 22/0 |
@@ -63,7 +71,9 @@ FAIL_NATIVE/childExit1，双端已退出；native21934815到2936166B，
 
 #25通用圆环g189默认Performance也已尝试，但在加载阶段FRAME_HEARTBEAT_STALLED，
 没有phase2、负载或帧耗时样本，不计本页任一原版实例通过。已即时清理并保留
-当前g179身份、加载日志及小型dump，下一步处理默认加载主路径，不原样重跑。
+当前g179身份、加载日志及小型dump，不原样重跑。
+后续g190/g191通过既有确定性场地取得默认性能样本，见上节；
+不把它称为自然层加载修复，也不再把加载内部调查当本页的前置。
 
 g174源绑定g137，单波/Motion/single/15秒，runner确实接到Count=5。
 A在`WAIT native floor 1`后FRAME_HEARTBEAT_STALLED，两端退出，未到实例测量。

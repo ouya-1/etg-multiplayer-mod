@@ -22,6 +22,7 @@
     [string]$ProjectileCase,
     [string]$ProjectileInstance,
     [switch]$ProjectileInstanceArena,
+    [switch]$ProjectileCaseArena,
     [ValidateRange(1,2048)][int]$ProjectileCount = 48,
     [ValidateRange(5,90)][int]$ProjectileSeconds = 15,
     [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
@@ -107,6 +108,12 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
     $ProjectileInstance -cne 'red-shotgun-spread') {
     throw 'The deterministic fixture arena is admitted only for the bashellisk-side-wave and red-shotgun-spread instances.'
+}
+# g190 (#25): the heavy-pressure projectile case may request the same deterministic empty arena
+# through its own explicit switch. It is admitted only for that one case, and the gate runs before
+# any output directory, save backup or process exists.
+if ($ProjectileCaseArena -and $ProjectileCase -cne 'enemy-ring') {
+    throw 'The deterministic fixture arena is admitted only for the enemy-ring projectile case.'
 }
 if ($ProjectileInstance) {
     if ($ProjectileInstance -cnotmatch '^[a-z0-9\-]{1,64}$') { throw 'Unknown native projectile instance.' }
@@ -599,6 +606,10 @@ try {
             if ($ProjectileAllocationTrace) {
                 $argsList += @('-etgm-packet-observation-capacity',$PacketObservationCapacity.ToString())
             }
+            # g190: the deterministic fixture arena is requested only through the switch, and the
+            # gate above admits that switch for the enemy-ring case alone. The default case launch
+            # therefore carries exactly the arguments it carried before.
+            if ($ProjectileCaseArena) { $argsList += @('-etgm-projectile-arena','true') }
         }
         if ($ProjectileInstance) {
             if ($ProjectileInstanceArena) { $argsList += @('-etgm-projectile-arena','true') }
@@ -911,6 +922,7 @@ try {
                 projectileCase=$ProjectileCase; projectileCount=$ProjectileCount; projectileSeconds=$ProjectileSeconds;
                 projectileFrameRate=$ProjectileFrameRate;
                 projectileWaveMode=$ProjectileWaveMode;
+                projectileCaseArena=[bool]$ProjectileCaseArena;
                 projectileInstance=$ProjectileInstance;
                 projectileInstanceArena=[bool]$ProjectileInstanceArena;
                 projectileInstanceIssue=$(if ($ProjectileInstance) { $instanceCase.issue_id } else { 0 });

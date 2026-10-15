@@ -30,8 +30,138 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   304源/8019148B、63PNG、17真实引用；源码digest
   `69FDC6E349733D488526C5144123F48EEC6A1AC819A59EAF73FFD6D5EC50365F`。
   前/后/最终围栏无漂移，唯一Temp3957964B/4文件已清零，编译进程EXITED；
-  候选及manifest作为当前输入保留。已用于g180，不是永久部署或整票通过。
+  候选及manifest作为当前输入保留。已用于g191，与g180等先前诊断同候选，
+  不是永久部署或整票通过。
 - g137保留为g177改动前对照。正式插件仍为下面记录的`0305E2F2...F696293`。
+
+## g190/g191：确定性场地接线与默认性能样本
+
+本轮基线`e18292f570a14290468b12aa619924119e628f52`，产品仍为上述g179。
+防钻牛角尖原话已保存在AGENTS及两份current，不再重复确认或追g189驱动内部。
+g189自然层加载失败原样保留；本次补的是#25到已有确定性场地的入口，不是修复自然层。
+范围与启动命令见#25评论1812、1813。
+
+### g190独立核验及结算
+
+wrapper新增默认关闭、仅enemy-ring/Native的`-FixtureArena`，经runner的
+`-ProjectileCaseArena`和实际argv接到既有ProjectileInstanceArena。
+实例与用例分别准入，保留#33/#36原入口；实际用例房间经已有Validate判定，
+两端结果分别记录requested、validated、identity及roomName，外层读回核对。
+没有复制场地、改产品、减负载、改图形线程或削弱正常伤害碰撞。
+
+主协调独立运行：
+
+- `tests/test_projectile_case_arena_options.ps1`：92检查/0失败；真实参数、门和计划方法
+  在内存执行，静态接线检查另列，不把字符串或负控计数当原生证据。
+  原始输出`build/issue25-arena-g190-options-coordinator-20261016.log`。
+- `tests/test_bashellisk_side_wave_native_options.ps1`：216/0，原始输出
+  `build/issue25-arena-g190-instance-options-coordinator-20261016.log`。
+- `tests/test_projectile_case_observation.ps1 -Out
+  build/issue25-arena-g190-observation-coordinator-20261016`：40用例、483检查、0失败，
+  真实Harmony执行、Unity/native为false；结果SHA256
+  `43DAB19C37AEC16B4F5300585FB097DE9CE59D83AE2F08E8DFF3DE99E7BCA167`。
+  6个生成物214519B即时删除并核无，268445到53926B为回执写入前口径；
+  输入身份、抽取跨度、编译/测试日志和最终结果保留。
+
+| 交付输入 | SHA256 |
+| --- | --- |
+| tests/test_projectile_case.ps1 | 92030A45D7EEF931CFD66CDD0C6AA41EB978D50BA31B2EE56EC030733562C54F |
+| tests/run_real_play_probe.ps1 | 455EB98136B9B354D0D211DFFCE1BAE84933BBD8BBCB37C7443B6FCF3A80A3AC |
+| tests/RealPlayProbe.cs | 52E61BD99FB32B05E2A44992836B8B0BEFD3DF34AF8EECB94ED011C40569649E |
+| tests/RealPlayProjectileCases.cs | 60968898D67CEEC911646B559A09A10998C50F86BD05EE0A3074684C8F5A2C4B |
+| tests/RealPlayProjectileInstanceArena.cs | D1BA1285820297542196A2A42A03B6811C8682F4AC954688A5BDE912934787D6 |
+| tests/test_projectile_case_arena_options.ps1 | 029B112B7FC986CDFCA120A0AF36DA006C359C172257E5E04136BC5B36E90F27 |
+
+六输入在独立回归后及原生启动前均核同，Probe原有混合换行保留。
+工作者自报#33合同118检查/2失败；主协调只读独立比较HEAD与当前，证实
+`runner-arena-wrong-instance-rejected`的单实例旧文本均不存在，
+`runner-arena-argument-gated`的旧位置关系均为false，保留既有失败，不追加修票。
+工作者compile-only使用`build/EtgMultiplayerMod.dll`，不是当前g179；
+不接受其夹具hash为本轮候选验证，当前候选由g191真实runner重新编译验证。
+
+`task_26255983ada6/ctx_bc48b5538a64`已worker_done；
+主协调接受接线后release=`closed_agent_terminal`，原终端
+`term_5fb0b007-c2a3-4b19-823b-abf79f3dd80a`确认exited/operator_close，
+delivery_4ad9db718e4b已ack，reclaimable为空，不重新派发。
+报告`local/issue25-arena-g190-zcode-20261016/report.md`，
+SHA256=`C38655679370DC98E507EC2CEFE722049CCCD9DFC45784A8443030E7DD15E3BF`。
+
+工作者多次直接Bash业务命令、在任务目录外生成build输出的偏差保留，不因绿色抹去。
+主协调已核其五个build目录当前不存在，但删除前容量仅有工作者回报，不冒充独立测量。
+local任务目录31文件292745B保留，用于交付、旧失败与混合换行核对；
+报告中的“T00ARENA32”为笔误，实际源码/实机均为T00ARENA33。
+报告所称scratch脚本“可随时prune”不成立：`.ps1`/`.bin`不在schema3执行范围，
+本轮未删local、不补来源或改扩展名绕过；旧BLOCKED未重试。
+
+### g191原生主路径
+
+```powershell
+tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native -Count 512 -Seconds 15 `
+  -Measurement Performance -GraphicsThreading default -WaveMode script-overlap -FixtureArena `
+  -ProductPath local/issue4-20261016-041652853-6b3535e5/EtgMultiplayerMod.dll `
+  -Out build/issue25-native-g191-default-arena-performance-20261016
+```
+
+07:04:55.238至07:05:53.930；A/B40268/22764已退出，childExit0，内层PASS、
+外层NATIVE_OBSERVED_REVIEW_REQUIRED。304份产品源及候选SHA启动前逐项核同；
+本轮真实夹具SHA256=`61E54155ECB15443521A0D4DC2B8E697F1618FCBC032AC96AE3ECF8A82F74F19`。
+原生result确认default/native图形、product时钟、60FPS，Motion/Allocation均false。
+100血仅夹具，正常伤害/碰撞保留，不是正常难度验收或永久部署。
+
+`native/A/realplay.log:107`和`B/realplay.log:115`均记录实际T00ARENA33、
+GUID `etgm-arena33-g138-77c98dcc6f820dcc`、roomId1900348985、40x30、
+room/prototype索引0、identity=1，外层两端读回一致。
+`A:122`至`:126`逐波记录512发，tick1/90/180/270/360，总2560；
+`:127`记录四次实际重叠、峰3波、原生tick863覆盖540生命周期。
+`A:128`与`B:128`记录完成收据发送/观察，两端`:136`确认交换闭合并排空。
+客机不发源弹，故其waveCount=0不当缺五波；负载由A源与B实际副本分别证明。
+
+### 原始帧及创建复算
+
+直接解析两端`projectile-case-frames.tsv`，取`phase=2`，
+以`(最后endTick-最初startTick)/10000000`算时长；
+分位数使用排序后`ceil(p*n)-1`最近秩，不沿用摘要秒数或不同分位口径。
+
+| 角色 | phase2帧 | QPC秒 | 峰弹数 | p50 ms | p95 ms | p99 ms | 最大ms | >50ms | >100ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | 900 | 15.0486114 | 1536 | 16.6102 | 20.2121 | 40.8897 | 77.4805 | 6 | 0 |
+| B | 902 | 15.0482658 | 1262 | 16.6628 | 19.4886 | 23.6206 | 73.9394 | 1 | 0 |
+
+全表1232/1237行；phase2帧1269至2168/788至1689，QPC与帧号连续gap0，
+frameObservationDrops均0。原摘要A p99=43.7154ms及phase2Seconds等字段保留原样，
+不据此把观察时长写成20秒，也不为摘要偏差再扩展采样器任务。
+
+按A端`source_created`筛2560个目标，再用B端同ID的`snapshot_received`及
+`replica_created`复算：2560目标均收到、2559目标创建，ID386未创建。
+匹配2559组同端时间差，p50=37.04、p95=119.77、p99=133.05、最大135.49ms，
+负时间差0；另一个非目标副本不计入目标创建数。
+本轮只有Performance与生命周期事件，没有Motion逐帧几何或队友轨迹；
+不追ID386下一层，不称全部阵列一致、无卡顿或整票通过。
+
+| 原始证据 | SHA256 |
+| --- | --- |
+| native/A/projectile-case-frames.tsv | B995B67FE4C490B730430059523B93FA450E44C4DF6A479A1B4907DEC47A4D6B |
+| native/B/projectile-case-frames.tsv | 555034A17271B4E0A158C43480425889774BD4BBF34DD41D6BFCFA5613593EA8 |
+| native/A/projectile-case-events.tsv | BF3182D96F23E6C220346C5C3D14E71ECFF2D1D906FB9DFCE6D06A4995DF1DC6 |
+| native/B/projectile-case-events.tsv | E3C91B889B70EE0D9B2F854640C60060DA6E6BB3C5E77A2A93A4303E694CCB19 |
+
+### g191即时清理与后续
+
+native22521437到3493694B，163项19027743B一次删除；
+90保留项长度/SHA逐项核同，删除目标均不存在。
+保留帧/事件、实际场地与运行日志、关键夹具输入、配置及恢复证据；
+临时完成收据与重复运行输入已退役，完成交换原始日志仍在。
+正式5文件运行前/后及当前SHA均一致；存档changed0/missing0、
+Analytics新增8条（含目录）及元数据3条变化，16088513B必要恢复备份保留，
+不称隔离成立，不自动恢复或删除正式存档。
+
+- case-result SHA256：`35C688D8EDCA476F6DB4DA8D5D0530AE8CF8317552A78628B2414A14F4DF4DC5`。
+- cleanup-plan SHA256：`2949A679C29B6505F7146DA33FF6C029C3A13289A3CA7D8B0BAC35F16AED6CD2`。
+- cleanup-result SHA256：`0E5BF945CCA8339F1171EEF3F659215B7B07D1C5481CD99F49AD4D6A4C0A1D63`。
+
+接线与默认线程重压力采样入口已成立；长帧仍存在，#23/#25及Goal开放。
+下一步用已存在的同场地default/Motion入口补双方轨迹，不再打磨场地或加载内部。
+未启动下一轮、未增加原版具名实例的资源/原生/压力/完成计数，#17继续暂缓。
 
 ## g186至g189：正常选择器结算与默认性能加载失败
 

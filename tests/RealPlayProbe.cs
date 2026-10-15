@@ -44,7 +44,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             throw new InvalidOperationException("Missing isolated probe ownership marker.");
         root = Path.GetFullPath(Arg("-etgm-real-root"));
         role = Arg("-etgm-tag");
-        projectileCaseName = Arg("-etgm-projectile-case");
+        projectileCaseName = Arg(ProjectileInstanceArenaPlan.CaseArgument);
         projectileInstanceId = Arg("-etgm-projectile-instance");
         projectileArenaArgument = Arg(ProjectileInstanceArenaPlan.RequestArgument);
         if (!String.IsNullOrEmpty(projectileCaseName) && !String.IsNullOrEmpty(projectileInstanceId))
@@ -57,13 +57,16 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             return;
         }
         if (ProjectileInstanceArenaPlan.IsRequested(projectileArenaArgument)
-            && !ProjectileInstanceArenaPlan.MatchesInstance(projectileInstanceId))
+            && !ProjectileInstanceArenaPlan.AdmitsRequest(projectileArenaArgument, projectileInstanceId, projectileCaseName))
         {
-            // The deterministic fixture arena belongs to exactly one admitted instance; asking for
-            // it from any other entry is refused instead of being ignored.
+            // The deterministic fixture arena belongs to exactly the entries it was frozen for (the
+            // two admitted instances and g190's heavy-pressure case); asking for it from any other
+            // entry, or with an identity of the other kind, is refused instead of being ignored.
             File.WriteAllText(Path.Combine(output, "instance-startup-failure.txt"),
                 "The deterministic fixture arena is admitted only for instance '"
-                + ProjectileInstanceArenaPlan.InstanceId + "', not '" + (projectileInstanceId ?? "<none>") + "'.");
+                + ProjectileInstanceArenaPlan.InstanceId + "', '" + ProjectileInstanceArenaPlan.RedShotgunInstanceId
+                + "' or case '" + ProjectileInstanceArenaPlan.HeavyPressureCaseId + "', not instance '"
+                + (projectileInstanceId ?? "<none>") + "' / case '" + (projectileCaseName ?? "<none>") + "'.");
             Environment.Exit(86);
             return;
         }

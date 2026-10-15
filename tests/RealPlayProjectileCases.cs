@@ -69,6 +69,15 @@ public sealed partial class RealPlayProbe
         // peer sent, so a timeout or interruption is visible instead of a fabricated exit.
         public bool loadCompleteObserved, loadCompleteShared, loadDrained, scheduleInterrupted;
         public string loadCompletePending, loadCompleteFailure;
+        // g190: which venue this run really measured in, per peer. arenaRequested is the launch's own
+        // request (the argument the fixture arena was installed from); arenaValidated and the
+        // identity/index fields come from the fixture arena's real identity check at the case room;
+        // roomName is the room the case actually used either way. Requested and really used are
+        // separate fields, so an arena request that was not established on this peer cannot be read
+        // as a natural-room pass, and a natural-room run cannot borrow an arena identity.
+        public bool arenaRequested, arenaValidated;
+        public string arenaIdentity, arenaProblem, roomName;
+        public int arenaRoomIndex, arenaPrototypeIndex;
     }
     private List<ProjectileCaseFrame> projectileCaseFrames;
     private IDictionary projectileCaseMap;
@@ -112,6 +121,13 @@ public sealed partial class RealPlayProbe
     // g166: the bullets this run itself created, so the live count and the drain describe this
     // case's load rather than every projectile that happens to be in the session.
     private HashSet<Projectile> waveOwnBullets;
+    // g190: the venue this case really measured in. caseArenaRequested is the launch's own arena
+    // request (the fixture arena was installed before Awake returned, or the probe exited instead);
+    // the remaining fields are the fixture's real identity check at the case room, kept so the
+    // requested venue and the really used venue are both published and never the same field.
+    private bool caseArenaRequested, caseArenaValidated;
+    private string caseArenaIdentity, caseArenaProblem, caseArenaRoomName;
+    private int caseArenaRoomIndex = -1, caseArenaPrototypeIndex = -1;
 
     // The one place a case phase begins, shared by the live case driver and the offline
     // observation fixture.  A switch between the phases 1/2/3 keeps the observation series
@@ -379,7 +395,12 @@ public sealed partial class RealPlayProbe
         if (waveClock != null) { waveClock.Stop(); waveClock = null; }
     }
 
-    private void WriteProjectileCaseEvidence(string status, string name, int count, int issue)
+    // g190: the venue facts are optional parameters whose defaults mean "no fixture arena", so the
+    // offline observation suite keeps driving this same writer for its stand-in runs and still gets
+    // the record it always got, without inventing a venue it never measured in.
+    private void WriteProjectileCaseEvidence(string status, string name, int count, int issue,
+        bool arenaRequested = false, bool arenaValidated = false, string arenaIdentity = null,
+        string arenaProblem = null, string roomName = null, int arenaRoomIndex = -1, int arenaPrototypeIndex = -1)
     {
         WriteProjectileCaseDiagnostics();
         // Two distinguishable observation windows, kept apart so a slow phase-2 transition is
@@ -480,9 +501,21 @@ public sealed partial class RealPlayProbe
             loadCompleteObserved = waveLoadCompleteObserved, loadCompleteShared = waveLoadCompleteShared,
             loadDrained = waveLoadDrained, scheduleInterrupted = waveScheduleInterrupted,
             loadCompletePending = waveLoadCompletePending, loadCompleteFailure = waveLoadCompleteFailure,
-            boundary = "Native AIBulletBank/BulletScriptBehavior/physics/rendering; deterministic test-authored trajectory, not an authored boss attack. Motion/allocation observation is not a performance qualification. frameMs/startTick/endTick are LateUpdate-to-LateUpdate probe sample intervals, not the labelled Update duration, and frameObservationDrops counts samples the bounded buffer could not keep. Each frame row names the phase its interval opened in and the phase it closed in, plus the GC baseline it opened with: a switch between the case phases keeps the open interval, so the frame that carries the switch is published instead of dropped. The phase2* fields and percentiles describe the whole phase-2 observation span, and the load* fields and percentiles describe only the schedule's load window; the two are published separately and must not be compared across windows. scriptTicks* are native BulletScript ticks read from the scheduler script's Bullet.Tick, not a coroutine-frame or wall-clock count, and overlapTransitions/peakConcurrent* come from live bullet identity at each dispatch, not from the plan. Heap deltas are inclusive process-wide live bytes; GC-crossing intervals are not allocation counts. Every heap row is settled by that invocation's finalizer, so elapsedMs covers the call, its nested calls and every other patch's postfix work rather than the labelled method's own cost, and heapObservationDrops counts heap intervals that were not recorded."
+            arenaRequested = arenaRequested, arenaValidated = arenaValidated, arenaIdentity = arenaIdentity,
+            arenaProblem = arenaProblem, roomName = roomName, arenaRoomIndex = arenaRoomIndex,
+            arenaPrototypeIndex = arenaPrototypeIndex,
+            boundary = "Native AIBulletBank/BulletScriptBehavior/physics/rendering; deterministic test-authored trajectory, not an authored boss attack. Motion/allocation observation is not a performance qualification. frameMs/startTick/endTick are LateUpdate-to-LateUpdate probe sample intervals, not the labelled Update duration, and frameObservationDrops counts samples the bounded buffer could not keep. Each frame row names the phase its interval opened in and the phase it closed in, plus the GC baseline it opened with: a switch between the case phases keeps the open interval, so the frame that carries the switch is published instead of dropped. The phase2* fields and percentiles describe the whole phase-2 observation span, and the load* fields and percentiles describe only the schedule's load window; the two are published separately and must not be compared across windows. scriptTicks* are native BulletScript ticks read from the scheduler script's Bullet.Tick, not a coroutine-frame or wall-clock count, and overlapTransitions/peakConcurrent* come from live bullet identity at each dispatch, not from the plan. Heap deltas are inclusive process-wide live bytes; GC-crossing intervals are not allocation counts. Every heap row is settled by that invocation's finalizer, so elapsedMs covers the call, its nested calls and every other patch's postfix work rather than the labelled method's own cost, and heapObservationDrops counts heap intervals that were not recorded. arenaRequested is the launch's own arena request, while arenaValidated/arenaIdentity/arenaRoomIndex/arenaPrototypeIndex/roomName are the fixture arena's real identity check at the case room: the requested venue and the really used venue are separate facts, and neither is a claim that the ring trajectory, the frame distribution or the arena itself passed."
         };
         File.WriteAllText(Path.Combine(output, "projectile-case.json"), JsonUtility.ToJson(evidence, true));
+    }
+
+    // g190: every case evidence write (including the finally's FAIL_OR_INTERRUPTED record) goes
+    // through here with the same venue facts this run recorded, so both the requested and the really
+    // used venue are published in each record.
+    private void WriteProjectileCaseEvidenceForCase(string status, string name, int count, int issue)
+    {
+        WriteProjectileCaseEvidence(status, name, count, issue, caseArenaRequested, caseArenaValidated,
+            caseArenaIdentity, caseArenaProblem, caseArenaRoomName, caseArenaRoomIndex, caseArenaPrototypeIndex);
     }
 
     private IEnumerator ProjectileCaseChecks()
@@ -498,8 +531,33 @@ public sealed partial class RealPlayProbe
         requestedPlan.RequireOverlapPossible();
         PlayerController player = GameManager.Instance.PrimaryPlayer;
         RoomHandler room = player.CurrentRoom;
+        caseArenaRoomName = room.GetRoomName();
+        // g190: when this launch requested the deterministic fixture arena, the case must measure in
+        // exactly that arena -- the arena's own real identity check at the case room answers it, and a
+        // mismatch fails the case here instead of silently measuring in a natural room. Without the
+        // request the case's original bounded-room rule stands unchanged.
+        caseArenaRequested = ProjectileInstanceArena.Enabled;
+        if (caseArenaRequested)
+        {
+            string arenaProblem;
+            caseArenaValidated = ProjectileInstanceArena.Validate(room, out arenaProblem,
+                out caseArenaRoomIndex, out caseArenaPrototypeIndex);
+            caseArenaProblem = arenaProblem;
+            caseArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            Log("PROJECTILE-CASE-ARENA room=" + caseArenaRoomName + " " + caseArenaIdentity
+                + " roomIndex=" + caseArenaRoomIndex.ToString(CultureInfo.InvariantCulture)
+                + " prototypeIndex=" + caseArenaPrototypeIndex.ToString(CultureInfo.InvariantCulture)
+                + " identity=" + (caseArenaValidated ? 1 : 0)
+                + (caseArenaValidated ? "" : " problem=" + caseArenaProblem));
+        }
         Vector2 center = room.area.UnitCenter;
-        Check(room.area.dimensions.x >= 9 && room.area.dimensions.y >= 9, "projectile case room has a clear bounded arena");
+        string roomFailure;
+        bool roomAccepted = ProjectileInstanceArenaPlan.CaseRoomAccepted(caseArenaRequested,
+            caseArenaValidated, room.area.dimensions.x, room.area.dimensions.y, out roomFailure);
+        Check(roomAccepted, "projectile case room " + room.area.dimensions.x.ToString(CultureInfo.InvariantCulture)
+            + "x" + room.area.dimensions.y.ToString(CultureInfo.InvariantCulture)
+            + (caseArenaRequested ? " is the requested fixture arena" : " has a clear bounded arena")
+            + (roomFailure == null ? "" : ": " + roomFailure));
         Check(!player.healthHaver.PreventAllDamage, "projectile case keeps normal damage authority");
         float oldMaximum = player.healthHaver.GetMaxHealth(), oldHealth = player.healthHaver.GetCurrentHealth();
         AIActor source = null;
@@ -685,7 +743,7 @@ public sealed partial class RealPlayProbe
             int peak = 0;
             foreach (ProjectileCaseFrame frame in projectileCaseFrames)
                 if (frame.phase == 2) peak = Math.Max(peak, frame.count);
-            WriteProjectileCaseEvidence(peak < count || projectileCaseMap.Count != 0
+            WriteProjectileCaseEvidenceForCase(peak < count || projectileCaseMap.Count != 0
                 ? "FAIL_COUNTS" : "OBSERVED_PENDING_CHECKS", name, count, issue);
             yield return Barrier("projectile-case-evidence");
             Check(caseEventDrops == 0 && caseHeapDrops == 0 && projectileCaseFrameDrops == 0,
@@ -694,7 +752,7 @@ public sealed partial class RealPlayProbe
             Check(projectileCaseMap.Count == 0, "native projectile endings drained without stale replicas");
             Check(waveLoadCompleteObserved || !plan.Overlaps,
                 "the load-complete exchange closed on both peers: " + waveLoadCompletePending);
-            WriteProjectileCaseEvidence("OBSERVED_REVIEW_REQUIRED", name, count, issue);
+            WriteProjectileCaseEvidenceForCase("OBSERVED_REVIEW_REQUIRED", name, count, issue);
             yield return Barrier("projectile-case-complete");
         }
         finally
@@ -704,7 +762,7 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(0);
             if (waveClock != null) { waveClock.Stop(); waveClock = null; }
             if (!File.Exists(Path.Combine(output, "projectile-case.json")))
-                WriteProjectileCaseEvidence("FAIL_OR_INTERRUPTED", name, count, issue);
+                WriteProjectileCaseEvidenceForCase("FAIL_OR_INTERRUPTED", name, count, issue);
             if (source != null) UnityEngine.Object.Destroy(source.gameObject);
             if (player != null && player.healthHaver != null && player.healthHaver.IsAlive)
             {

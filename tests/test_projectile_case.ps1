@@ -10,6 +10,11 @@ param(
     [ValidateSet('Motion','Performance','Allocation')][string]$Measurement = 'Motion',
     [ValidateSet('default','single')][string]$GraphicsThreading = 'default',
     [ValidateSet('legacy','script-overlap')][string]$WaveMode = 'legacy',
+    # g190 (#25): explicit request for the existing deterministic native fixture arena (T00ARENA33)
+    # instead of the naturally generated start room. Off by default, Native-only, and admitted for
+    # the enemy-ring case alone; the requested and the really used venue are published separately in
+    # the receipt, and an arena request that the product did not really establish fails.
+    [switch]$FixtureArena,
     # g166/g167 fixed integration interface: the packet observer's own bound, forwarded to the
     # native runner and on to the game argv. Default 8192 and the 16..65536 range are the
     # agreed contract; this wrapper only forwards the request.
@@ -35,6 +40,11 @@ if ($GraphicsThreading -ne 'default') {
         throw 'GraphicsThreading single is admitted only for Motion or Allocation observation, never Performance.'
     }
 }
+# g190: the deterministic fixture arena is a native room the game itself generates, so it is only a
+# Native request; an offline run has no arena to measure in and must not silently drop the option.
+if ($FixtureArena -and $Mode -ne 'Native') {
+    throw 'FixtureArena is a Native-only request; there is no offline substitute for the native arena.'
+}
 $project = Split-Path $PSScriptRoot -Parent
 $catalogPath = Join-Path $PSScriptRoot 'projectile-cases.json'
 $catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
@@ -45,6 +55,12 @@ if ($List) { $catalog.cases | Format-Table id,issue,offlineCase,native -AutoSize
 $selected = @($catalog.cases | Where-Object id -CEQ $Case)
 if ($selected.Count -ne 1) { throw 'Select exactly one known case with -Case; use -List.' }
 $selected = $selected[0]
+# g190: only the #25 heavy-pressure case is admitted to the deterministic fixture arena. The id is
+# the same literal the fixture plan binds (ProjectileInstanceArenaPlan.HeavyPressureCaseId) and the
+# same one the runner gate checks, so no other case, and no unknown case, can request it.
+if ($FixtureArena -and $selected.id -cne 'enemy-ring') {
+    throw 'FixtureArena is admitted only for the enemy-ring projectile case.'
+}
 if (-not $Out) { throw 'A fresh build child is required with -Out.' }
 $Out = [IO.Path]::GetFullPath($Out)
 $build = [IO.Path]::GetFullPath((Join-Path $project 'build')) + '\'
@@ -67,6 +83,11 @@ $receipt = [ordered]@{
     requestedGraphicsThreading=$GraphicsThreading
     requestedWaveMode=$WaveMode
     requestedPacketObservationCapacity=$PacketObservationCapacity
+    # g190: the venue request and the venue the product really reported are separate fields; the
+    # read-back below fills actualArena from the peers' own case evidence, never from this request.
+    requestedFixtureArena=[bool]$FixtureArena
+    actualArena=$null
+    arenaEvidenceByRole=$null
     actualWaveMode=$null
     defaultPerformanceEligible=$false
     nativeIsolationVerified=$false; issueClosureEligible=$false
@@ -143,6 +164,11 @@ if ($Mode -eq 'Offline') {
             '-ScreenshotCapture','unity','-TimeoutSeconds',300)
         if ($Measurement -eq 'Motion') { $arguments += '-ProjectileMotionTrace' }
         if ($Measurement -eq 'Allocation') { $arguments += '-ProjectileAllocationTrace' }
+        # g190: the arena request is forwarded as its own runner switch, which the runner admits for
+        # the enemy-ring case alone before it creates any output; the runner turns it into the
+        # product's -etgm-projectile-arena argument. With the switch off, the runner is invoked with
+        # exactly the arguments this wrapper passed before.
+        if ($FixtureArena) { $arguments += '-ProjectileCaseArena' }
         & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
         $receipt.childExit = $LASTEXITCODE
         $receipt.status = if ($LASTEXITCODE -eq 0) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } else { 'FAIL_NATIVE' }
@@ -155,6 +181,41 @@ if ($Mode -eq 'Offline') {
                 Sort-Object -Unique)
             if ($modes.Count -eq 1) { $receipt.actualWaveMode = $modes[0] }
             else { $receipt.actualWaveMode = 'MIXED:' + ($modes -join '|') }
+            # g190: the venue each peer really measured in, read back from that peer's own evidence.
+            # requested/validated/identity/roomName are the product's own fields, so a run that
+            # measured somewhere else cannot be published as an arena run (and vice versa), and an
+            # arena request that never became an established fixture arena fails instead of passing
+            # as a natural-room observation.
+            $arenaRecords = @($evidence | ForEach-Object {
+                $record = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
+                [ordered]@{ peer=(Split-Path (Split-Path $_.FullName -Parent) -Leaf)
+                    requested=[bool]$record.arenaRequested; validated=[bool]$record.arenaValidated
+                    identity=$record.arenaIdentity; problem=$record.arenaProblem; roomName=$record.roomName
+                    roomIndex=$record.arenaRoomIndex; prototypeIndex=$record.arenaPrototypeIndex } })
+            $receipt.arenaEvidenceByRole = $arenaRecords
+            $identities = @($arenaRecords | ForEach-Object { $_.identity } | Sort-Object -Unique)
+            $rooms = @($arenaRecords | ForEach-Object { $_.roomName } | Sort-Object -Unique)
+            $receipt.actualArena = if (@($arenaRecords | Where-Object { $_.requested }).Count -eq 0) {
+                'natural:' + ($rooms -join '|') }
+                elseif (@($arenaRecords | Where-Object { -not $_.validated }).Count -eq 0 -and
+                    $identities.Count -eq 1 -and $identities[0]) { 'fixture:' + $identities[0] }
+                else { 'MIXED' }
+            if ($receipt.childExit -eq 0) {
+                if (@($arenaRecords | Where-Object { $_.requested -ne [bool]$FixtureArena }).Count -ne 0) {
+                    $receipt.status = 'FAIL_ARENA_VENUE'
+                    throw ('The product evidence does not match the requested venue: requestedFixtureArena=' +
+                        [bool]$FixtureArena + ' evidence=' + ($arenaRecords | ConvertTo-Json -Compress))
+                }
+                if ($FixtureArena -and (@($arenaRecords | Where-Object { -not $_.validated }).Count -ne 0 -or
+                    $identities.Count -ne 1 -or -not $identities[0])) {
+                    $receipt.status = 'FAIL_ARENA_VENUE'
+                    throw ('The requested fixture arena was not established on both peers: ' +
+                        ($arenaRecords | ConvertTo-Json -Compress))
+                }
+            }
+        } elseif ($FixtureArena -and $receipt.childExit -eq 0) {
+            $receipt.status = 'FAIL_ARENA_VENUE'
+            throw 'The requested fixture arena has no case evidence to verify it against.'
         }
     } finally {
         $audit = Get-ProbeSaveAudit -Directory $formal -Before $before

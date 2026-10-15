@@ -57,7 +57,13 @@ public static class ProjectileInstanceArenaPlan
     // g138 identity is unchanged; only the admitted id set grows, and every other id is still
     // refused (see Admitted/MatchesInstance).
     public const string RedShotgunInstanceId = "red-shotgun-spread";
-    // Explicit launch surface: the arena is off unless the runner sets this for that instance.
+    // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
+    // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
+    // decoration-free room exactly like the two single-instance entries. The id is admitted as a
+    // *case* and never as an instance -- MatchesInstance still refuses "enemy-ring" -- so the case
+    // entry cannot impersonate the named instances, and no instance id passes in the case slot.
+    public const string HeavyPressureCaseId = "enemy-ring";
+    // Explicit launch surface: the arena is off unless the runner sets this for an admitted entry.
     public const string RequestArgument = "-etgm-projectile-arena";
     public const string RequestedValue = "true";
 
@@ -127,10 +133,81 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, RedShotgunInstanceId, StringComparison.Ordinal);
     }
 
-    // The only gate that turns the arena on: the explicit argument AND the admitted instance.
+    // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.
     public static bool Admitted(string value, string instanceId)
     {
         return IsRequested(value) && MatchesInstance(instanceId);
+    }
+
+    // g190: the heavy-pressure case is admitted by its own kind, compared ordinal like the
+    // instances, so neither kind's id can satisfy the other's gate.
+    public static bool MatchesCase(string caseId)
+    {
+        return string.Equals(caseId, HeavyPressureCaseId, StringComparison.Ordinal);
+    }
+
+    public static bool AdmittedCase(string value, string caseId)
+    {
+        return IsRequested(value) && MatchesCase(caseId);
+    }
+
+    // The one gate the probe's startup boundary and the fixture's install path share: a request is
+    // admitted for exactly the entries this arena was frozen for, each judged by its own kind gate.
+    public static bool AdmitsRequest(string value, string instanceId, string caseId)
+    {
+        return Admitted(value, instanceId) || AdmittedCase(value, caseId);
+    }
+
+    // g190: the case entry's identity as this launch carries it. The instance entries' request
+    // signature is frozen by the #33 contract, so the case identity cannot be threaded through that
+    // call; instead the arena's own gate reads it from the same launch argument the probe read. Both
+    // sides use the one key below, and the scan is pure managed code so the offline regression runs
+    // it against real argument arrays instead of restating it.
+    public const string CaseArgument = "-etgm-projectile-case";
+
+    public static string CaseArgumentValue(string[] arguments)
+    {
+        if (arguments == null) return null;
+        for (int i = 0; i + 1 < arguments.Length; i++)
+            if (string.Equals(arguments[i], CaseArgument, StringComparison.Ordinal)) return arguments[i + 1];
+        return null;
+    }
+
+    // The install gate as this launch really is: an admitted instance id handed over by the probe,
+    // or the admitted case this launch's own arguments name. A launch that names no case falls back
+    // to the instance gate alone, i.e. the #33/#36 behaviour is unchanged.
+    public static bool AdmitsLaunchRequest(string value, string instanceId, string[] arguments)
+    {
+        return AdmitsRequest(value, instanceId, CaseArgumentValue(arguments));
+    }
+
+    // g190: the case room decision, spelled here so the live case driver and the offline regression
+    // execute the same rule instead of restating it. An arena launch may only measure in the arena it
+    // requested -- a case room that is not the fixture arena fails instead of quietly becoming a
+    // natural-room observation. A launch without the request keeps the case's original rule.
+    public static readonly int MinimumRoomDimension = 9;
+
+    public static bool CaseRoomAccepted(bool arenaRequested, bool arenaValidated, int width, int height,
+        out string failure)
+    {
+        failure = null;
+        if (arenaRequested)
+        {
+            if (!arenaValidated)
+            {
+                failure = "fixture arena requested but not established for the case room";
+                return false;
+            }
+            return true;
+        }
+        if (width < MinimumRoomDimension || height < MinimumRoomDimension)
+        {
+            failure = "room " + width.ToString(CultureInfo.InvariantCulture) + "x"
+                + height.ToString(CultureInfo.InvariantCulture) + " is below the case's bounded arena minimum "
+                + MinimumRoomDimension.ToString(CultureInfo.InvariantCulture);
+            return false;
+        }
+        return true;
     }
 
     public static int CellCount()
@@ -207,7 +284,8 @@ public static class ProjectileInstanceArenaPlan
         if (cells != CellCount()) { failure = "arena cell count " + cells + " != " + CellCount(); return false; }
         if (CenterLaneClearance() < RequiredClearanceFloor)
         { failure = "arena lane clearance " + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture); return false; }
-        if (!MatchesInstance(InstanceId)) { failure = "arena instance binding " + InstanceId; return false; }
+        if (!MatchesInstance(InstanceId) || !MatchesCase(HeavyPressureCaseId))
+        { failure = "arena entry binding " + InstanceId + "/" + HeavyPressureCaseId; return false; }
         if (GuidText().Length < GuidPrefix.Length + 16) { failure = "arena guid " + GuidText(); return false; }
         if (RoomId() <= 0) { failure = "arena room id " + RoomId(); return false; }
         return true;
@@ -496,8 +574,11 @@ public static class ProjectileInstanceArena
     public static PrototypeDungeonRoom Prototype { get { return prototype; } }
 
     // `value` is the raw launch argument: anything that is not the admitted value keeps the arena
-    // off (default off), and the admitted value with any other instance id is refused here as well
-    // as at the probe's startup boundary.
+    // off (default off), and the admitted value handed over for an identity this arena was not
+    // frozen for is refused here as well as at the probe's startup boundary. The request signature
+    // itself is the frozen #33/#36 one; g190's heavy-pressure case is admitted through the case
+    // argument this same launch carries (the probe read the identical key), so an instance id can
+    // never be smuggled in as a case and a case id can never pass as an instance.
     public static bool Request(string value, string instanceId, Action<string> log)
     {
         sink = log;
@@ -510,14 +591,20 @@ public static class ProjectileInstanceArena
             LastResult = "not-requested:" + (value == null ? "<none>" : value);
             return false;
         }
-        if (!ProjectileInstanceArenaPlan.Admitted(value, instanceId))
+        string[] launchArguments = Environment.GetCommandLineArgs();
+        string launchCase = ProjectileInstanceArenaPlan.CaseArgumentValue(launchArguments);
+        if (!ProjectileInstanceArenaPlan.AdmitsLaunchRequest(value, instanceId, launchArguments))
         {
-            // A wrong instance must fail loudly upstream; this helper must never widen the arena to
-            // another entry.
+            // A wrong entry must fail loudly upstream; this helper must never widen the arena to
+            // another entry, whichever kind the identity was passed in.
             Enabled = false;
-            LastResult = "refused-instance:" + (instanceId == null ? "<none>" : instanceId);
-            Report("PROJECTILE-INSTANCE-ARENA refused instance=" + (instanceId == null ? "<none>" : instanceId)
-                + " admitted=" + ProjectileInstanceArenaPlan.InstanceId);
+            LastResult = "refused-entry:" + (instanceId == null ? "<none>" : instanceId)
+                + "/" + (launchCase == null ? "<none>" : launchCase);
+            Report("PROJECTILE-INSTANCE-ARENA refused entry instance=" + (instanceId == null ? "<none>" : instanceId)
+                + " launch-case=" + (launchCase == null ? "<none>" : launchCase)
+                + " admitted=" + ProjectileInstanceArenaPlan.InstanceId + ","
+                + ProjectileInstanceArenaPlan.RedShotgunInstanceId + ","
+                + ProjectileInstanceArenaPlan.HeavyPressureCaseId);
             return false;
         }
         string failure;
