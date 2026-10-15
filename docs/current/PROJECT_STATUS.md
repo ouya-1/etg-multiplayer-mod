@@ -1,5 +1,37 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-16：现有 dsh 完成后改用 zcode
+
+用户最新要求现有几个 dsh 完成后换成 zcode；不再新开 dsh，也不打断当前任务。
+主线 Run `run_4214eb90d043` 的 g164/g165 仍在执行，保留既有文件所有权，
+独立核验、结算并释放后核对终端退出；之后的新实现与核实分派用 zcode。
+本机入口 `G:\ZCODETUI\bin\zcode.cmd`，`zcode --help` 返回版本 `0.16.9`；
+只完成入口查询，尚未启动或派发 zcode，不能据此宣称开工或交付。
+旧“只用 dsh/OMP”段仅保留历史事实，`dsh-ops` 只适用于现有 dsh 收尾。
+pi/astra 本轮仍停用，不因切换代理恢复旧监督任务；#23/#25 主线和验收边界不变。
+
+## 2026-10-16：g164/g165 接续在审，pi/astra 本轮停用
+
+本轮重新读取 Gitea 开放 Issue、相关评论、里程碑、最新提交及 origin/main current，
+HEAD/origin/main/Gitea main 仍为 `5c87aa30f1b35031de26e267b4a608b920fa4bb3`。
+产品 303 源/8009227B 与 g137 逐项核同，候选 `10C46F06...D4C10ACF` 未永久部署。
+用户明确 pi/astra 额度已耗尽，本轮不启动、不派单、不轮询旧监督任务，也不等待其结果。
+下方四路监督段保留历史事实，不作为本轮继续启动或干预的指令。
+
+仅原 dsh g164（`task_9f748ae1770a / ctx_ca0179ab3a18`）实现双端 phase2-ready
+和可选 script-overlap；g165（`task_ecb054072aac / ctx_b795aec2a902`）实现
+真实 HandlePacket/反射 transport/MessageCodec.TryRead 的同次包内容观察。
+均已核实实际读源/日志开工，尚未结算或通过主审，文件所有权分离。
+g164 初稿的 Unity 协程帧映射、计划寿命推算重叠和 B 端终止条件已由主审退回；
+必须以独立原生 Script 的 tick 调度五波、核实际存活重叠及 load-complete 握手，
+不能以理论计划或离线替身替代现场负载。Count 保持每波数量，Seconds 仅为最低
+墙钟观察时间，不裁剪五波；全 phase2 与实际负载窗口须分别分析。
+
+g163 的 11 输入身份、17 检查已独立核实；合成 LeaseReply 的 5000 次完整
+transport-decode/Receive/Peek/Consume 为 25560000B（5112B/次），仅普通 CLR
+窄路径，不是 g161 慢包内容、Mono/FPS 或根因证明。四份必要输入/结果共28184B，
+本轮只读无新增副本。#23/#25/#33 及 Goal 保持开放，#17 继续暂缓。
+
 ## 2026-10-15：新增 astra 外部只读复核
 
 pi/astra 是慢且限额的临时只读复核通道，不替代 dsh 实现、不阻塞主线。
