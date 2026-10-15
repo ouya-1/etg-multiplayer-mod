@@ -59,6 +59,87 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   `0305E2F29D0D5BC2D56F48C287A15E9AF8AE3047823432C82F38023DBF696293`；
   本轮未永久部署候选，原始用户观察尚未绑定到某份DLL。
 
+## g184/g185：阵列分析结算与红霰弹选择器缺口
+
+同步基线`7043c4f0d03ea8ae242680f06fa3cda895b89614`，产品仍g179，
+SHA256 `327D4EED873AD13489B1B3B9E79C6E907135D5B7C2E05D0B0ED2A37CF8C5AC42`。
+本段只接受分析器修复及原生失败位置，不增加原版实例的原生/压力/完成数。
+
+### g184主协调独立验收
+
+`tests/analyze_projectile_ring.ps1`现在先按A端事件表的source_created筛目标，
+同帧收齐后按真实wave/ordinal配相邻弹，保留原阈值与部分采样边界。
+主协调命令`tests/analyze_projectile_ring.ps1 -SelfTest`输出
+`RING-ANALYZER self-test=10/0`；随后以原g183/native为Run、全新
+`native/ring-review.json`为OutputPath，成功而未改动原始轨迹。
+脚本SHA256=`B6CDF6742AFD1B8C1A6E3C392A991CFA27C636CEBB028AAFD88C73F42395A6AB`，
+结果SHA256=`30EDA25DD060370CFA2239BE5D69F7BC1FEB2C0A7D59BB26DAC6B395FE877DDA`。
+
+源事件2560目标、305有效圆帧、69源端确认ID；圆心
+`174.99999641741343/20.99997273112322`，半径中位`2.8000763257370394`。
+
+| 部分轨迹指标 | A | B |
+| --- | --- | --- |
+| 目标ID / 位置行 | 69 / 7015 | 23 / 3105 |
+| 相邻对 | 6710 | 2970 |
+| 半径误差p95 / 最大 | 0.00004880 / 0.00006561 | 0.00036721 / 0.00159543 |
+| 相邻间距误差p95 | 0.00006453 | 0.00005465 |
+| 反向步 / 偏大步 | 0 / 0 | 0 / 23 |
+| 最大位移步长 | 0.14004355 | 0.27343598 |
+
+B的23次偏大步集中于frame1164，约13.4ms内移动0.2734单位。
+这不是整环、同步同时间相位、队友或默认性能通过；不修改阈值掩盖残余跳变。
+两端仍为每阶段前24状态、100000行截断。新结果为清理后的必要派生输入，
+不把它计入或重写g183旧清理回执。
+
+`task_ce83407d60b3/ctx_dd8ee80c64a0`已worker_done并结算，
+release=closed_agent_terminal，原终端`term_fd51287f-2b02-473b-8585-2846c703865a`
+经wait确认为exited/operator_close，delivery_1005db5b2ba3已ack。
+工作者误写根目录report.md，主协调核SHA后原样移回
+`local/issue25-ring-g184-zcode-20261016/report.md`，SHA256
+`92284BA2433880791E09D6AC53B3D0C4D58E6280C0843B7B6683CEE317774A50`。
+早期直接Bash及末尾Bash调用偏差不抹去，不声称全程合规。
+工作者自报复制输入52727324B后清除；当前独立盘点其build目录仅保留
+`native/analysis-ring.json`4070B、六份副本已不在，不将自报清理前占用当独立实测。
+
+### g185真实失败与即时清理
+
+命令`tests/test_red_shotgun_spread_native.ps1 -Instance red-shotgun-spread
+-Measurement Motion -Seconds 15 -GraphicsThreading default -WaveMode legacy
+-ProductPath <当前g179> -Out build/issue36-native-g185-default-20261016`。
+2026-10-16 05:32:17至05:32:55，A/B36288/44136均退出；
+wrapper/native均失败、childExit1、实例输入身份相符。
+`native/A/realplay.log:106`及`B/realplay.log:114`已记录场地身份成立，
+两端随后`:107`/`:115`报
+`original BulletShotgunManRedBasicAttack1 selector/dry run unavailable:
+no EnemyDatabase prefab configures the original selector`。
+未发出目标五发，未进入有效运动/压力测量；不回去重做加载或场地。
+
+主协调审清理计划后保留冻结`inputs/RealPlayRedShotgunInstance.cs`58094B，
+SHA256 `FA28ADC34092FEC1451DE96F1F7B7051A18B2DAE5A8FB1AA70888FD9F0E8DBF8`。
+调用既有`tests/cleanup_projectile_case.ps1 -Run <g185/native> -Apply
+-ApprovePlanSha256 E4A6FE8CFABC824AE7E34DD3B7E2FF64B4688F78FD098E771238B217DA8C34D9`；
+240文件21619546B到92文件2666455B，148项18953091B已删。
+全部删除项不存在，92保留项长度/SHA核同，无EtG进程；没有删目录或local。
+保留最小失败日志、源码与输入身份、角色配置/存档和恢复审计，
+删除生成运行程序集、重复输入与缓存，不降低验收。
+
+case-result SHA256=`485257BD4F148D62A755A37F660EA73478FBFB5C03C855D5FBC25D42E8DD93FB`，
+cleanup-result SHA256=`DE6E9460256BD2500456202D195DF947293AB43F2EE9DA542AC402E53C794CE3`。
+正式5文件前后及当前SHA均核同；Analytics缺8/增4/元数据3，changed为空。
+16089685B恢复备份保留用于该实际差异的恢复/审计，不称隔离成立或永久部署。
+
+### g186接续范围
+
+zcode `task_7e44132688a8/ctx_da1c5efc6a07`，
+终端`term_b07841e4-f215-408c-8c83-19dde9ea3c47`，已实际读源与CodeGraph。
+任务书`local/issue36-selector-g186-zcode-20261016/task.md`，SHA256
+`4A8BFD2D07F14D59CE2F0FC98D45146E3BD1F7D2668DC3C86F68265277A8FC3E`。
+只拥有RedShotgun选择器及新聚焦回归，补正常Prefab配置入口；
+主协调独占游戏、文档、Issue与清理，不在工作者改输入时运行原生。
+早期直接Bash已发msg_fab5edb0b5be纠正，尚未交付验收。
+不新增任意嵌套/链式矩阵，不把边界细节升级成任务，#17继续暂缓。
+
 ## g182/g183：缓冲采样交付与原生对照
 
 ### g182交付与结算

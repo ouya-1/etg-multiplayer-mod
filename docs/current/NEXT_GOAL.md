@@ -19,7 +19,30 @@
 这覆盖下方旧接续及g166/g167原派单中自行扩大的边界清单；先收束必要主路径，
 不为填平旧清单继续深挖。未覆盖如实记录，不冒充通过。
 
-## g183 接续：使用已有阵列轨迹，不再打磨采样器
+## g186 接续：先补红霰弹选择器，旧阵列分析已结束
+
+g184已独立自测10/0并成功分析原g183，已结算释放、原终端exited、delivery已ack。
+不要重新派发或继续改采样器。已有部分轨迹A/B相邻对6710/2970，B在frame1164
+仍有23次偏大步进，最大0.273436单位/约13.4ms；不称流畅、整环或默认性能通过。
+新`native/ring-review.json`为清理后必要派生产物，原失败和清理回执不改写。
+
+g185用当前g179、default/Motion、legacy、15秒，已进入T00ARENA33；
+双端明确失败于`no EnemyDatabase prefab configures the original selector`，
+不是层加载失败，尚未发出五发。外层FAIL_NATIVE/childExit1，两端已退出。
+native21619546到2666455B，148删除/92保留逐项核同；正式5文件不变，
+Analytics差异及16089685B恢复备份保留，不称隔离成立。
+
+唯一实现派单为zcode g186 `task_7e44132688a8 / ctx_da1c5efc6a07`，
+终端`term_b07841e4-f215-408c-8c83-19dde9ea3c47`，已有实际读源/CodeGraph证据。
+任务书`local/issue36-selector-g186-zcode-20261016/task.md`，SHA256
+`4A8BFD2D07F14D59CE2F0FC98D45146E3BD1F7D2668DC3C86F68265277A8FC3E`。
+只改RedShotgun选择器发现及新增聚焦回归；主协调独占原生、文档和Issue。
+交付后独立跑正常回归，再由现有runner真实编译/单波实机；
+不追加任意嵌套、二次/链式矩阵，不回头调查场地，不在工作者改输入时启动原生。
+产品仍g179未永久部署，#23/#25/#36及Goal开放，#17继续暂缓。
+详见[g184/g185记录](issue23-projectile-motion-20261015.md#g184g185阵列分析结算与红霰弹选择器缺口)。
+
+## g183 检查点：已有轨迹，不再打磨采样器
 
 g182已独立回归188/0、结算释放并确认原终端退出；不重新派发。
 g183同g179候选、single/Motion、512乘5波、15秒script-overlap实跑结束，
@@ -28,13 +51,9 @@ g183同g179候选、single/Motion、512乘5波、15秒script-overlap实跑结束
 A/B长帧仍6/1，最大158.7449/82.6874ms，不是流畅或默认性能通过。
 产品仍g179/`327D4EED...F8C5AC42`、未永久部署。
 
-现在唯一实现派单为zcode g184 `task_ce83407d60b3 / ctx_dd8ee80c64a0`，
-终端`term_fd51287f-2b02-473b-8585-2846c703865a`，已实际读分析器/事件。
-任务书`local/issue25-ring-g184-zcode-20261016/task.md`，只拥有
-`tests/analyze_projectile_ring.ps1`：先按A端source_created筛目标，再拟合；
-相邻间距按真实wave/ordinal，不能依赖A倒序/B正序枚举。未交付验收。
-主协调已证实非目标ID19污染旧拟合；筛选后305有效圆帧、圆心约(175,21)。
-交付后独立自测，再对g183写全新的native/ring-review.json，原失败不改写。
+当时派出的g184现已交付并独立验收、释放，详见上节，不再按旧派单等待或重做。
+非目标ID19已从拟合中筛除，305有效圆帧、圆心约(175,21)；
+相邻间距已按真实wave/ordinal配对，成功结果写入全新的native/ring-review.json。
 不扩大采样、池化、异常链式边界，不恢复#17。
 
 g183清理native75273093到56001675B，160删除/97保留逐项核同；
