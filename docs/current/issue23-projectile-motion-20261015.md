@@ -30,9 +30,98 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   304源/8019148B、63PNG、17真实引用；源码digest
   `69FDC6E349733D488526C5144123F48EEC6A1AC819A59EAF73FFD6D5EC50365F`。
   前/后/最终围栏无漂移，唯一Temp3957964B/4文件已清零，编译进程EXITED；
-  候选及manifest作为当前输入保留。已用于g191，与g180等先前诊断同候选，
+  候选及manifest作为当前输入保留。已用于g191/g192，与g180等先前诊断同候选，
   不是永久部署或整票通过。
 - g137保留为g177改动前对照。正式插件仍为下面记录的`0305E2F2...F696293`。
+
+## g192：同场地默认线程圆环轨迹
+
+基线`ceee87c870872c8092657f1d961a359a5f640e16`，#25范围评论1821。
+304源SHA/长度与数量启动前逐项核同，产品仍g179，没有实现工作者或产品改动。
+本轮只补同场地轨迹，不深挖g191单目标、旧摘要字段或加载驱动。
+
+```powershell
+tests/test_projectile_case.ps1 -Case enemy-ring -Mode Native -Count 512 -Seconds 15 `
+  -Measurement Motion -GraphicsThreading default -WaveMode script-overlap -FixtureArena `
+  -ProductPath local/issue4-20261016-041652853-6b3535e5/EtgMultiplayerMod.dll `
+  -Out build/issue25-native-g192-default-arena-motion-20261016
+tests/analyze_projectile_ring.ps1 `
+  -Run build/issue25-native-g192-default-arena-motion-20261016/native `
+  -OutputPath build/issue25-native-g192-default-arena-motion-20261016/native/ring-analysis.json
+```
+
+07:25:47.205至07:26:45.514，A/B46964/30784已退出，childExit0；
+内层PASS、外层NATIVE_OBSERVED_REVIEW_REQUIRED，不是流畅或整票通过。
+本轮真实夹具SHA256=`07A7B923713EC755405D695BDD8C6EB2B211DC8BB48EA451910D6B9407336480`。
+原生result为default/native/product、60FPS，Motion=true、Allocation=false。
+100血仅夹具，正常伤害/碰撞不改，未永久部署。
+
+### 实际负载与抽样几何
+
+原始目录均为上述输出的`native/`：
+`A/realplay.log:108`和`B/realplay.log:116`核同真实T00ARENA33身份；
+`A:123`至`:127`五波各512发，真实tick1/91/180/270/360，累计2560。
+`A:128`四次实际重叠、峰3波，tick861覆盖540生命周期；
+双方`:129`及`:137`记录完成交换闭合，`:136`确认排空。
+
+两端Motion均完整导出100000行后row-limit停止，每阶段最多24状态；
+omittedStates A/B=763980/1982504，不能外推完整圆环或全时段。
+既有分析器不改动，SHA256=`B6CDF6742AFD1B8C1A6E3C392A991CFA27C636CEBB028AAFD88C73F42395A6AB`。
+按A/source_created识别2560目标，302源圆环帧，中心约(31.0000084,46.0000134)，
+源半径中位2.799957676；A确认69个圆环ID，B实际覆盖其中23个。
+
+| 角色 | 位置数 | 半径误差p95 | 最大半径误差 | 邻接对数 | 间距误差p95 | 反向步进 | 偏大步进 | 最大步长 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | 6946 | 0.00001981 | 0.00002370 | 6644 | 0.00000828 | 0 | 0 | 0.13999710 |
+| B | 3082 | 0.00040385 | 0.00120665 | 2948 | 0.00001057 | 0 | 23 | 0.18663902 |
+
+仅为源确认ID的部分几何诊断，不是同时间全阵列或跨机器时钟验收。
+保留23次偏大步进，不逐个追加调查、边界或退回条件；主路径已有足够证据继续补缺失能力。
+
+### 原始帧与创建延迟
+
+沿用g191原始TSV/phase2/QPC与最近秩口径，未改写旧摘要秒数字段。
+
+| 角色 | phase2帧 | QPC秒 | 峰弹数 | p50 ms | p95 ms | p99 ms | 最大ms | >50ms | >100ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | 890 | 15.0491790 | 1535 | 16.5701 | 21.8511 | 42.5473 | 159.3773 | 6 | 2 |
+| B | 902 | 15.0489417 | 1454 | 16.6875 | 19.5774 | 23.6189 | 76.7069 | 2 | 0 |
+
+全表1222/1233帧，phase2帧1295至2184/785至1686，帧号/QPC gap0、drop0。
+2560目标均收包，2559创建；同端首个snapshot_received到replica_created的2559组：
+p50=20.42、p95=251.53、p99=267.63、max=268.78ms，负值0。ID386未创建如实保留。
+Motion有观察开销，不当g191无Motion性能对照；长帧未解决，也没有队友轨迹样本。
+
+| 原始/派生证据 | SHA256 |
+| --- | --- |
+| A/projectile-motion.tsv | 5A231EDF949AE93004ED5D0AFA8D480DD4F12E01814AA8B6777A4494C18483EE |
+| B/projectile-motion.tsv | 5CCF94CC77061E142245696B2DF32C2CF9173EB83DA83E4B2826F4E773ED7986 |
+| A/projectile-case-frames.tsv | 7B6A2709D25B01B999620D5879841CE0DA52CF0011030A2315990234F0277750 |
+| B/projectile-case-frames.tsv | F080B0348D76EF2610CAF7B292E1C8D5C7A5B46C65D5C05A24DEC9924CA04F54 |
+| A/projectile-case-events.tsv | BD2E59A4E58D7B8281F06F35FB28F3CDF1D576FB28919D88561D247BB3096342 |
+| B/projectile-case-events.tsv | C31FA9B1A2A6E23A4224E6E8A9F36F0C2DAA29FD6E5D11681A169031C48C659D |
+| ring-analysis.json | A88AFDDFB6DB7A0967FA9293BB2E9C6597E5122310DA6A6F18A096426AD672F2 |
+
+### 即时清理与后续
+
+原生结束后先运行`cleanup_projectile_case.ps1 -Run <native>`生成计划，
+核绝对范围、无活跃进程、分析器所需输入均保留，再用该计划精确SHA一次Apply。
+native73929519到54903124B，163删除项均不存在、94保留项长度/SHA逐项核同。
+随后只新增4080B的ring-analysis.json；清理回执不追改。
+保留双端轨迹/帧表/生命周期/场地日志、关键夹具输入、配置与恢复证据；
+已退役重复运行副本、缓存和临时完成收据，完成交换原始日志仍在。
+
+正式5文件前/后及当前SHA均一致；存档内容changed0，
+Analytics缺8/增8条（含目录）及元数据3条变化，16089685B必要恢复备份保留。
+不称隔离成立，不恢复已退役隔离研究，不删除正式存档，不重试旧BLOCKED。
+
+- case-result SHA256：`F5B130E66825334B145FB844D6FD6B981922A4D99C5AF35C6E8EFCC5FC229030`。
+- cleanup-plan SHA256：`04B3FBB108FD3B15D2EC0A1E971D4F0FAE2864527C44B788ECC447C16ABA5C67`。
+- cleanup-result SHA256：`077AAC358003BDE6F4AA0579ACB0C554656A519F751DF4812422F6C537F5D447`。
+
+下一步补可重复的队友弹幕实机主路径，复用真实玩家发射与既有Motion队友通道；
+需要独立驱动时交zcode，不改采样器、不以敌弹世界通道替代玩家弹。
+本轮未派新工作者，未增加原版实例资源/原生/压力/完成计数，#23/#25/Goal开放、#17暂缓。
 
 ## g190/g191：确定性场地接线与默认性能样本
 
