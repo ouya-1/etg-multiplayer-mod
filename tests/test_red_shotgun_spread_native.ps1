@@ -3,11 +3,11 @@
 # g168: the red shotgun entry (issue #36, parent #23). It keeps the same safety gates as the
 # bashellisk wrapper: private source-bound manifest, formal save backup plus after-audit, real child
 # exit code, remaining process receipt, and a two-peer world-ID/identity check. The graphics-threading
-# switch is a motion diagnostic only and can never be a performance label.
+# single-thread switch remains a motion diagnostic only.
 #
-# The single volley (default) and the optional multi-volley pressure run (WaveMode script-overlap)
-# both go through this one entry; the pressure run still needs a separate performance acceptance and
-# is not implied by this wrapper's Motion mode.
+# The single volley (default) and the full 64-volley pressure run (WaveMode script-overlap)
+# both use this entry; Performance omits detailed trajectory rows on both peers and never reduces
+# the original five-shot volleys or normal damage/collision/effects.
 [CmdletBinding()]
 param(
     [ValidateSet('red-shotgun-spread')][string]$Instance = 'red-shotgun-spread',
@@ -19,8 +19,8 @@ param(
     [ValidateSet('legacy','script-overlap')][string]$WaveMode = 'legacy'
 )
 $ErrorActionPreference = 'Stop'
-if ($Measurement -ne 'Motion') {
-    throw 'This wrapper is a motion observation entry; a performance label is not accepted.'
+if ($Measurement -eq 'Performance' -and $WaveMode -ne 'script-overlap') {
+    throw 'Performance requires the real overlapping 64-volley load.'
 }
 if ($GraphicsThreading -ne 'default' -and $Measurement -ne 'Motion') {
     throw 'GraphicsThreading single is admitted only as a motion diagnostic.'
@@ -59,6 +59,9 @@ while ($null -ne $ancestor) {
 }
 $pwsh = 'C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe'
 if (-not (Test-Path -LiteralPath $pwsh -PathType Leaf)) { throw 'Verified PowerShell 7 is unavailable.' }
+foreach ($name in @('GIT_CONFIG_KEY_0','GIT_CONFIG_VALUE_0','GIT_CONFIG_COUNT')) {
+    [Environment]::SetEnvironmentVariable($name,$null,'Process')
+}
 $receipt = [ordered]@{
     schema=1; instance=$Instance; case=$Instance; issue=$instanceCase.issue_id; mode='Native'; status='INCOMPLETE'
     instanceCase=$instancePath; instanceCaseSha256=$instanceCaseSha256
@@ -71,8 +74,8 @@ $receipt = [ordered]@{
     nativeDiagnostic=($GraphicsThreading -ne 'default')
     diagnosticScope=if ($GraphicsThreading -ne 'default') {
         'single-variable-graphics-threading-motion-observation; not a default-performance acceptance label'
-    } else { 'motion-observation; not a performance qualification and not issue closure' }
-    defaultPerformanceEligible=$false
+    } else { 'original red shotgun observation; final issue verdict requires all ticket evidence' }
+    defaultPerformanceEligible=($Measurement -eq 'Performance' -and $GraphicsThreading -eq 'default')
     nativeIsolationVerified=$false; issueClosureEligible=$false; peerIdMatch=$false
     # g168: this wrapper always asks for the deterministic fixture arena; both ends must prove it.
     arenaRequested=$false; arenaIdentityMatch=$false
@@ -251,7 +254,7 @@ try {
     $arguments = @('-NoProfile','-File',(Join-Path $PSScriptRoot 'run_real_play_probe.ps1'),
         '-LaunchGame','-UserAuthorizedLive','-SaveProtectionWaived','-ProductPath',$ProductPath,
         '-ProjectileInstance',$Instance,'-ProjectileInstanceArena','-ProjectileSeconds',$Seconds,
-        '-ProjectileWaveMode',$WaveMode,
+        '-ProjectileWaveMode',$WaveMode,'-ProjectileObservation',$Measurement,
         '-ProjectileCount',$volleySize,'-ProjectileFrameRate',60,'-OutputDirectory',$native,'-RoleCount',2,'-DifferentCharacters',
         '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
         '-GraphicsThreading',$GraphicsThreading,'-ScreenshotCapture','unity','-TimeoutSeconds',300)
@@ -265,6 +268,16 @@ try {
         throw 'Native instance input differs from wrapper admission.'
     }
     if ($receipt.childExit -eq 0) {
+        foreach ($peerRole in @('A','B')) {
+            $summary = Get-Content -LiteralPath (Join-Path $native "$peerRole\red-shotgun-summary.json") -Raw | ConvertFrom-Json
+            if ($summary.issue -ne 36 -or $summary.role -cne $peerRole -or $summary.instanceId -cne $Instance -or
+                $summary.measurement -cne $Measurement -or $summary.capturedCount -ne $summary.requestedCount) {
+                throw 'Red shotgun measurement identity or captured load differs.'
+            }
+            if ($Measurement -eq 'Performance' -and ($summary.requestedCount -ne 320 -or $summary.trajectoryRows -ne 0)) {
+                throw 'Performance must retain all 320 native bullets without detailed trajectory rows.'
+            }
+        }
         Assert-NativePeerIdentity -Native $native -Instance $Instance -Issue $instanceCase.issue_id `
             -VolleySize $volleySize -Receipt $receipt
         Assert-NativeArenaIdentity -Native $native -Instance $Instance -Receipt $receipt

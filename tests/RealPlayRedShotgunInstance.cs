@@ -26,6 +26,7 @@ using System.Globalization;
 using System.IO;
 using Brave.BulletScript;
 using Dungeonator;
+using FullSerializer;
 using UnityEngine;
 
 public sealed partial class RealPlayProbe
@@ -65,9 +66,13 @@ public sealed partial class RealPlayProbe
     private float[] redShotgunDryDirections;
     private float[] redShotgunDrySpeeds;
     private string redShotgunWaveMode;
+    private bool redShotgunMotion;
+    private int redShotgunAuthorityVolleys, redShotgunPeakAlive;
+    private readonly Dictionary<Transform, RedShotgunVolleyRecord> redShotgunSources = new Dictionary<Transform, RedShotgunVolleyRecord>();
+    private readonly List<GameObject> redShotgunSourceObjects = new List<GameObject>();
     private RedShotgunWavePlan redShotgunPlan;
     private List<RedShotgunVolleyRecord> redShotgunVolleys;
-    private ProjectileCaseScriptClock redShotgunClock;
+    private RedShotgunScriptClock redShotgunClock;
     private string redShotgunClockType;
     private int redShotgunFinalTick, redShotgunScriptTicksAtEnd;
     private bool redShotgunTicksCoverLifetime, redShotgunScheduleInterrupted, redShotgunLoadDrained;
@@ -332,6 +337,10 @@ public sealed partial class RealPlayProbe
             int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
             projectileInstanceIssue = issue;
             redShotgunWaveMode = ProjectileCaseWavePlan.ParseMode(Arg("-etgm-projectile-wave-mode"));
+            redShotgunMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
+            instanceDryMaximumSpeed = RedShotgunSpeed;
+            instanceDrySpeeds = new float[RedShotgunMaximumDryTicks];
+            for (int i = 0; i < instanceDrySpeeds.Length; i++) instanceDrySpeeds[i] = RedShotgunSpeed;
             player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
             InstanceFatal(player != null && player.healthHaver != null && player.CurrentRoom != null
                 && player.CurrentRoom.area != null, "NOT_OBSERVED", "red shotgun instance has a native current room");
@@ -444,6 +453,7 @@ public sealed partial class RealPlayProbe
                 instanceActor.IsGone = false;
                 instanceActorName = instanceActor.name;
                 instanceBankName = instanceActor.bulletBank.name;
+                BindRedShotgunBank(instanceActor.bulletBank);
                 Log("PROJECTILE-INSTANCE source prefab=" + instanceActorName + " bank=" + instanceBankName
                     + " guid=" + instanceActor.EnemyGuid
                     + " disabled=behaviorSpeculator,aiShooter");
@@ -523,9 +533,12 @@ public sealed partial class RealPlayProbe
             try
             {
                 if (instanceActor != null && instanceActor.bulletBank != null)
-                    instanceActor.bulletBank.OnBulletSpawned -= OnInstanceBulletSpawned;
+                    UnbindRedShotgunBank(instanceActor.bulletBank);
                 instanceCaptureArmed = false;
-                if (instanceSourceObject != null) UnityEngine.Object.Destroy(instanceSourceObject);
+                foreach (GameObject sourceObject in redShotgunSourceObjects)
+                    if (sourceObject != null) UnityEngine.Object.Destroy(sourceObject);
+                redShotgunSourceObjects.Clear();
+                redShotgunSources.Clear();
                 instanceSourceObject = null;
                 instanceSource = null;
                 if (instanceActor != null) UnityEngine.Object.Destroy(instanceActor.gameObject);
@@ -547,6 +560,16 @@ public sealed partial class RealPlayProbe
     // One real volley through the same native bank entry the product observes: a real
     // BulletScriptSource whose BulletScript is the original selector, created exactly like the
     // Bashellisk entry. The five bullets, their aim-relative angles and the bank are the originals.
+    private void BindRedShotgunBank(AIBulletBank bank)
+    {
+        bank.OnBulletSpawned += OnRedShotgunBulletSpawned;
+    }
+
+    private void UnbindRedShotgunBank(AIBulletBank bank)
+    {
+        bank.OnBulletSpawned -= OnRedShotgunBulletSpawned;
+    }
+
     private void FireRedShotgunVolley(BulletScriptSelector selector, int wave)
     {
         instanceSourceObject = new GameObject("etgm-red-shotgun-source");
@@ -556,18 +579,48 @@ public sealed partial class RealPlayProbe
         instanceSource = instanceSourceObject.AddComponent<BulletScriptSource>();
         instanceSource.BulletManager = instanceActor.bulletBank;
         instanceSource.BulletScript = selector;
-        int first = instanceBullets.Count;
-        instanceCaptureArmed = true;
-        try { instanceSource.Initialize(); }
-        finally { instanceCaptureArmed = false; }
+        RedShotgunVolleyRecord record = new RedShotgunVolleyRecord { wave = wave, first = -1,
+            qpc = Stopwatch.GetTimestamp(), frame = Time.frameCount,
+            seconds = Time.realtimeSinceStartup - instanceStarted };
+        redShotgunVolleys.Add(record);
+        redShotgunSources.Add(instanceSourceObject.transform, record);
+        redShotgunSourceObjects.Add(instanceSourceObject);
+        // Initialize may execute Top immediately or on the next native Update. Bind the source
+        // before either path; the bank callback below stays installed for the whole load window.
+        instanceSource.Initialize();
         instanceRootEndedImmediately = instanceSource.IsEnded;
         InstanceRefreshWorldIds();
-        int created = instanceBullets.Count - first;
-        redShotgunVolleys.Add(new RedShotgunVolleyRecord { wave = wave, first = first, count = created,
-            qpc = Stopwatch.GetTimestamp(), frame = Time.frameCount,
-            seconds = Time.realtimeSinceStartup - instanceStarted });
-        if (planVolleys) Log("PROJECTILE-INSTANCE red-shotgun volley=" + wave + " native-created=" + created
+        if (planVolleys) Log("PROJECTILE-INSTANCE red-shotgun volley=" + wave + " native-created=" + record.count
             + " frame=" + Time.frameCount);
+    }
+
+    private void OnRedShotgunBulletSpawned(Bullet bullet, Projectile projectile)
+    {
+        RedShotgunVolleyRecord record;
+        if (instancePhase != 2 || bullet == null || projectile == null || bullet.RootTransform == null
+            || !redShotgunSources.TryGetValue(bullet.RootTransform, out record)) return;
+        int index = instanceBullets.Count;
+        instanceCaptureArmed = true;
+        try { OnInstanceBulletSpawned(bullet, projectile); }
+        finally { instanceCaptureArmed = false; }
+        if (instanceBullets.Count != index + 1) return;
+        if (record.first < 0) record.first = index;
+        record.count++;
+        RoomHandler room = GameManager.Instance.PrimaryPlayer.CurrentRoom;
+        instanceClearances[index] = InstanceClearance(room, instanceFirePoint, instanceFlights[index]);
+        if (planVolleys && record.count == RedShotgunVolley)
+            Log("PROJECTILE-INSTANCE red-shotgun captured-volley=" + record.wave + " native-created=" + record.count);
+    }
+
+    private bool RedShotgunRootsEnded()
+    {
+        foreach (GameObject sourceObject in redShotgunSourceObjects)
+        {
+            if (sourceObject == null) continue;
+            BulletScriptSource source = sourceObject.GetComponent<BulletScriptSource>();
+            if (source != null && !source.IsEnded) return false;
+        }
+        return true;
     }
 
     // The dispatch loop. `legacy` (the default) fires one volley and observes it; `script-overlap`
@@ -596,7 +649,7 @@ public sealed partial class RealPlayProbe
         }
         if (plan.Overlaps)
         {
-            redShotgunClock = ProjectileCaseScriptClock.Create(instanceActor.bulletBank, instanceFirePoint);
+            redShotgunClock = RedShotgunScriptClock.Create(instanceActor.bulletBank, instanceFirePoint);
             if (!redShotgunClock.Ready)
                 throw new InvalidOperationException("Native script clock unavailable: " + redShotgunClock.Error);
             redShotgunClockType = redShotgunClock.ScriptTypeName;
@@ -612,13 +665,15 @@ public sealed partial class RealPlayProbe
             bool sawAllWaves = redShotgunVolleys.Count >= plan.waves && elapsed >= plan.minimumSeconds;
             bool lifetimeDone = !plan.Overlaps || tick >= lastTick;
             bool drainDone = InstanceAllRedShotgunDrained();
-            bool scheduleDone = plan.Overlaps ? sawAllWaves && lifetimeDone && drainDone : sawAllWaves && drainDone;
-            if (!scheduleDone && plan.Overlaps && sawAllWaves && lifetimeDone && !drainDone
-                && Time.realtimeSinceStartup >= drainDeadline)
+            bool emitted = instanceBullets.Count == plan.RequestedTotal && RedShotgunRootsEnded();
+            bool scheduleDone = sawAllWaves && lifetimeDone && emitted && drainDone;
+            redShotgunPeakAlive = Mathf.Max(redShotgunPeakAlive, RedShotgunLiveBulletCount());
+            if (!scheduleDone && Time.realtimeSinceStartup >= drainDeadline)
             {
                 redShotgunScheduleInterrupted = true;
-                redShotgunLoadFailure = "drain not observed within " + DrainGraceSeconds
-                    + "s after the last volley's lifetime; still alive=" + RedShotgunLiveBulletCount();
+                redShotgunLoadFailure = "native emission/end/drain incomplete after observation plus " + DrainGraceSeconds
+                    + "s; captured=" + instanceBullets.Count + "/" + plan.RequestedTotal
+                    + " still alive=" + RedShotgunLiveBulletCount();
                 Log("PROJECTILE-INSTANCE red-shotgun drain-timeout alive=" + RedShotgunLiveBulletCount() + " tick=" + tick);
                 break;
             }
@@ -662,7 +717,7 @@ public sealed partial class RealPlayProbe
                 waves = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count,
                 expectedWaves = plan.waves,
                 dispatched = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count * RedShotgunVolley,
-                peakAlive = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count,
+                peakAlive = redShotgunPeakAlive,
                 staticAlive = RedShotgunLiveBulletCount(),
                 wavesDispatched = redShotgunVolleys != null && redShotgunVolleys.Count >= plan.waves,
                 lifetimeElapsed = redShotgunTicksCoverLifetime,
@@ -699,9 +754,10 @@ public sealed partial class RealPlayProbe
             }
             if (redShotgunLoadFailure == null)
             {
-                // B's completion comes from A's real numbers plus B's own replica drain; a local
-                // guess never substitutes for the authority's receipt.
-                bool replicaDrained = redShotgunLoadDrained || RedShotgunLiveBulletCount() == 0;
+                // B keeps its own seen-ID/end counters; the authority's receipt supplies the
+                // number of volleys B never fires, not a fabricated local volley list.
+                redShotgunAuthorityVolleys = authority.waves;
+                bool replicaDrained = RedShotgunLiveBulletCount() == 0;
                 redShotgunTicksCoverLifetime = authority.lifetimeElapsed;
                 redShotgunLoadDrained = authority.drained && replicaDrained;
                 ProjectileCaseLoadComplete.Receipt observer = new ProjectileCaseLoadComplete.Receipt {
@@ -768,6 +824,9 @@ public sealed partial class RealPlayProbe
     private void WriteRedShotgunFrameTiming()
     {
         if (projectileCaseFrames == null) return;
+        List<float> measured = new List<float>();
+        int over50 = 0, over100 = 0, peak = 0;
+        long first = 0, last = 0;
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "red-shotgun-frames.tsv")))
         {
             writer.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick"
@@ -776,6 +835,15 @@ public sealed partial class RealPlayProbe
             {
                 bool inLoad = frame.phase == 2 && frame.frame >= redShotgunLoadFirstFrame
                     && frame.frame <= redShotgunLoadLastFrame;
+                if (inLoad)
+                {
+                    measured.Add(frame.ms);
+                    if (frame.ms > 50f) over50++;
+                    if (frame.ms > 100f) over100++;
+                    peak = Math.Max(peak, frame.count);
+                    if (first == 0 || frame.startTick < first) first = frame.startTick;
+                    last = Math.Max(last, frame.endTick);
+                }
                 writer.WriteLine(frame.seconds.ToString("F4", CultureInfo.InvariantCulture) + "\t" + frame.phase
                     + "\t" + frame.ms.ToString("F4", CultureInfo.InvariantCulture) + "\t" + frame.count + "\t" + frame.gc0
                     + "\t" + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick
@@ -783,6 +851,30 @@ public sealed partial class RealPlayProbe
                     + "\t" + frame.startPhase + "\t" + frame.endPhase + "\t" + frame.startGc0);
             }
         }
+        measured.Sort();
+        Dictionary<string, object> evidence = new Dictionary<string, object> {
+            { "issue", 36 }, { "instanceId", RedShotgunInstanceId }, { "role", role },
+            { "measurement", redShotgunMotion ? "Motion" : "Performance" },
+            { "volleyCount", role == "A" ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys },
+            { "requestedCount", redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal },
+            { "capturedCount", role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count },
+            { "trajectoryRows", instanceRows }, { "peakAlive", peak },
+            { "remainingWorld", RedShotgunLiveBulletCount() },
+            { "missingCount", (redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal)
+                - (role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count) },
+            { "frames", measured.Count }, { "sampleSeconds", first == 0 ? 0d : (last - first) / (double)Stopwatch.Frequency },
+            { "p50Ms", ProjectileCasePercentile(measured, .5f) },
+            { "p95Ms", ProjectileCasePercentile(measured, .95f) },
+            { "p99Ms", ProjectileCasePercentile(measured, .99f) },
+            { "maximumMs", measured.Count == 0 ? 0f : measured[measured.Count - 1] },
+            { "framesOver50", over50 }, { "framesOver100", over100 },
+            { "gc0", GC.CollectionCount(0) },
+            { "healthMaximum", 100f }, { "healthScope", "fixture primary on each peer; original maximum restored in finally when alive" },
+            { "volleys", redShotgunVolleys == null ? new RedShotgunVolleyRecord[0] : redShotgunVolleys.ToArray() }
+        };
+        fsData serialized;
+        new fsSerializer().TrySerialize(evidence, out serialized).AssertSuccess();
+        File.WriteAllText(Path.Combine(output, "red-shotgun-summary.json"), fsJsonPrinter.PrettyJson(serialized));
     }
 
     private void RedShotgunCollectChecks()
@@ -795,7 +887,7 @@ public sealed partial class RealPlayProbe
             if (instanceEnds[i] == "script_vanish") vanished++;
             else if (instanceEnds[i].Contains("HitRigidbody") || instanceEnds[i].Contains("HitTile")) collided++;
         }
-        int volleys = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count;
+        int volleys = role == "A" ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys;
         int expected = volleys * RedShotgunVolley;
         if (role == "A")
         {
@@ -915,6 +1007,7 @@ public sealed partial class RealPlayProbe
     {
         if (instanceBullets.Count == 0) return;
         InstanceRefreshWorldIds();
+        if (!redShotgunMotion) return;
         float seconds = Time.realtimeSinceStartup - instanceStarted;
         for (int i = 0; i < instanceBullets.Count; i++)
         {
@@ -982,12 +1075,74 @@ public sealed partial class RealPlayProbe
             if (projectile == null || projectile.specRigidbody == null) continue;
             uint id = Convert.ToUInt32(entry.Value);
             if (!redShotgunReplicaIds.Contains(id)) redShotgunReplicaIds.Add(id);
+            if (!redShotgunMotion)
+            {
+                if (!instanceReplicaFirstFrame.ContainsKey(id))
+                {
+                    instanceReplicaOrder.Add(id);
+                    instanceReplicaFirstFrame[id] = Time.frameCount;
+                    instanceReplicaRows[id] = 0;
+                    instanceReplicaReversals[id] = 0;
+                    instanceReplicaPreviousAxis[id] = 0f;
+                    instanceReplicaDirection[id] = 0;
+                    instanceReplicaMinimumAxis[id] = 0f;
+                    instanceReplicaMaximumAxis[id] = 0f;
+                }
+                instanceReplicaLastFrame[id] = Time.frameCount;
+                instanceReplicaLastPosition[id] = projectile.specRigidbody.UnitCenter;
+            }
             // The replica's own shown direction, read from the live rigidbody velocity so the
             // check reflects what the client renders rather than a value it was told to store.
             Vector2 velocity = projectile.specRigidbody.Velocity;
             if (velocity.sqrMagnitude > 0.000001f)
                 redShotgunReplicaDirection[id] = Mathf.Atan2(velocity.y, velocity.x) * Mathf.Rad2Deg;
         }
+        if (!redShotgunMotion)
+            foreach (uint id in instanceReplicaOrder)
+                if (instanceReplicaLastFrame[id] != Time.frameCount) instanceReplicaRemoved.Add(id);
+    }
+}
+
+// A source-root clock is engine-ticked but never emits a combat projectile or a world ID.
+public sealed class RedShotgunClockScript : Script
+{
+    protected override IEnumerator Top()
+    {
+        while (true) yield return Wait(1);
+    }
+}
+
+public sealed class RedShotgunScriptClock
+{
+    private GameObject sourceObject;
+    private BulletScriptSource source;
+    public bool Ready { get { return source != null && source.RootBullet != null; } }
+    public string Error { get; private set; }
+    public string ScriptTypeName { get { return typeof(RedShotgunClockScript).FullName; } }
+    public int Ticks { get { return Ready ? source.RootBullet.Tick : 0; } }
+
+    public static RedShotgunScriptClock Create(AIBulletBank bank, Vector2 position)
+    {
+        RedShotgunScriptClock clock = new RedShotgunScriptClock();
+        try
+        {
+            clock.sourceObject = new GameObject("etgm-red-shotgun-clock");
+            clock.sourceObject.transform.position = new Vector3(position.x, position.y, 0f);
+            clock.source = clock.sourceObject.AddComponent<BulletScriptSource>();
+            clock.source.BulletManager = bank;
+            clock.source.BulletScript = new BulletScriptSelector { scriptTypeName = typeof(RedShotgunClockScript).AssemblyQualifiedName };
+            clock.source.Initialize();
+        }
+        catch (Exception error) { clock.Error = error.ToString(); }
+        return clock;
+    }
+
+    public void Stop()
+    {
+        if (source != null) source.ForceStop();
+        if (sourceObject != null) UnityEngine.Object.Destroy(sourceObject);
+        source = null;
+        sourceObject = null;
     }
 }
 
@@ -998,8 +1153,8 @@ public sealed class RedShotgunWavePlan
 {
     public const string ModeLegacy = "legacy";
     public const string ModeScriptOverlap = "script-overlap";
-    public const int OverlapWaves = 5;
-    public const int OverlapSpacingTicks = 90;
+    public const int OverlapWaves = 64;
+    public const int OverlapSpacingTicks = 6;
     public const int OverlapLifetimeTicks = 180;
 
     public readonly string mode;
@@ -1034,7 +1189,7 @@ public sealed class RedShotgunWavePlan
         string mode = ParseMode(requestedMode);
         if (mode == ModeScriptOverlap)
             return new RedShotgunWavePlan(mode, OverlapWaves, OverlapSpacingTicks, OverlapLifetimeTicks, seconds);
-        return new RedShotgunWavePlan(ModeLegacy, 1, 0, 0, 0f);
+        return new RedShotgunWavePlan(ModeLegacy, 1, 0, 0, seconds);
     }
 
     public bool WaveDue(int nextWave, int tick)

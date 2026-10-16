@@ -948,7 +948,7 @@ public sealed partial class RealPlayProbe
                 if (BashelliskPressureMode) ObserveBashelliskPressureFrame();
                 else
                 {
-                    ObserveInstanceReplicas();
+                    if (!RedShotgunMode || redShotgunMotion) ObserveInstanceReplicas();
                     if (RedShotgunMode) ObserveRedShotgunReplicas();
                 }
             }

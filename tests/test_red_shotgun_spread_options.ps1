@@ -4,7 +4,7 @@
 #
 # g168 (issue #36, parent #23). This file checks the launch surface and the admission contract
 # without launching a game, starting a child process, creating a backup or writing a temp file:
-#   * the wrapper admits exactly the red-shotgun-spread instance and only Motion, default graphics;
+#   * the wrapper admits only red-shotgun-spread; Performance requires the real overlap load;
 #   * the wave-mode switch admits 'legacy' and 'script-overlap' only, and the default is the single
 #     volley;
 #   * the instance record really admits a native entry bound to issue #36 with the original five
@@ -14,7 +14,7 @@
 #   * the entry source is present and bound in the runner's frozen source list (checked as a fact
 #     and reported; the runner itself is coordinator-owned).
 [CmdletBinding()]
-param()
+param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $script:checks = 0
@@ -50,7 +50,7 @@ $entryText = [string](Get-Content -LiteralPath $sourcePath -Raw)
 $wrapperText = [string](Get-Content -LiteralPath $wrapperPath -Raw)
 $runnerText = [string](Get-Content -LiteralPath $runnerPath -Raw)
 
-# --- 1. Wrapper parameter surface: one admitted instance, motion only, default graphics, two modes.
+# --- 1. Wrapper parameter surface: one admitted instance, split measurement, two wave modes.
 $parameters = $wrapperAst.ParamBlock.Parameters
 $instanceParam = @($parameters | Where-Object { $_.Name.VariablePath.UserPath -ceq 'Instance' })
 Assert-True ($instanceParam.Count -eq 1) 'wrapper declares exactly one Instance parameter'
@@ -61,7 +61,7 @@ Assert-True ($instanceParam[0].DefaultValue.SafeGetValue() -ceq 'red-shotgun-spr
 $measurementParam = @($parameters | Where-Object { $_.Name.VariablePath.UserPath -ceq 'Measurement' })[0]
 $measurementSet = @($measurementParam.Attributes | Where-Object { $_.TypeName.Name -ceq 'ValidateSet' } |
     ForEach-Object { $_.PositionalArguments | ForEach-Object { $_.Value } })
-Assert-True (($measurementSet -join ',') -ceq 'Motion,Performance') 'Measurement admits Motion and Performance for explicit rejection'
+Assert-True (($measurementSet -join ',') -ceq 'Motion,Performance') 'Measurement admits distinct Motion and Performance runs'
 Assert-True ($measurementParam.DefaultValue.SafeGetValue() -ceq 'Motion') 'Measurement defaults to Motion'
 $graphicsParam = @($parameters | Where-Object { $_.Name.VariablePath.UserPath -ceq 'GraphicsThreading' })[0]
 $graphicsSet = @($graphicsParam.Attributes | Where-Object { $_.TypeName.Name -ceq 'ValidateSet' } |
@@ -92,10 +92,10 @@ foreach ($bad in @(
     Assert-True $rejected "invalid binding is rejected: $($bad.name)"
 }
 
-# --- 2. Wrapper admission gates: performance label rejected, single only as a motion diagnostic,
+# --- 2. Wrapper admission gates: full pressure load required, single only as a motion diagnostic,
 #        and the always-requested fixture arena plus the two-peer spread check must be wired.
-Assert-True ($wrapperText -match "if \(\`$Measurement -ne 'Motion'\) \{" -and
-    $wrapperText -match 'a performance label is not accepted') 'wrapper rejects a performance label'
+Assert-True ($wrapperText -match 'Performance requires the real overlapping 64-volley load') `
+    'wrapper requires the original pressure load for Performance'
 Assert-True ($wrapperText -match "-ProjectileInstanceArena'\s*," -or $wrapperText -match "-ProjectileInstanceArena'\s*$") `
     'wrapper always requests the fixture arena'
 Assert-True ($wrapperText -match 'Assert-NativePeerIdentity -Native \$native' -and
@@ -106,10 +106,10 @@ Assert-True ($wrapperText -match 'function Assert-NativePeerIdentity' -and
 $labelGate = @($wrapperAst.FindAll({
     param($node)
     $node -is [Management.Automation.Language.IfStatementAst] -and
-        $node.Extent.Text -match [regex]::Escape('$Measurement -ne') -and
-        $node.Extent.Text -match [regex]::Escape('Motion') -and $node.Extent.Text -match '\bthrow\b'
+        $node.Extent.Text -match [regex]::Escape("`$Measurement -eq 'Performance'") -and
+        $node.Extent.Text -match [regex]::Escape("`$WaveMode -ne 'script-overlap'") -and $node.Extent.Text -match '\bthrow\b'
 }, $true))
-Assert-True ($labelGate.Count -ge 1) 'the performance-label gate is a real throw'
+Assert-True ($labelGate.Count -ge 1) 'the pressure admission gate is a real throw'
 
 # The instance record is read here because the argv regression below needs its admitted volley size.
 $record = Get-Content -LiteralPath $instanceRecordPath -Raw | ConvertFrom-Json
@@ -153,7 +153,7 @@ $feedText = $volleyFeed[0].Extent.Text
 # $instanceCase is the admitted record itself - the same object the wrapper reads from disk - so the
 # volley count flows from the record into the argv and is never supplied here.
 $argvRunner = [scriptblock]::Create(@"
-param(`$Instance, `$instanceCase, `$WaveMode, `$Seconds, `$ProductPath, `$native, `$pwsh, `$GraphicsThreading, `$PSScriptRoot)
+param(`$Instance, `$instanceCase, `$WaveMode, `$Seconds, `$ProductPath, `$native, `$pwsh, `$GraphicsThreading, `$PSScriptRoot, `$Measurement = 'Motion')
 $feedText
 `$arguments = $argvText
 `$arguments
@@ -204,7 +204,8 @@ Assert-True ($record.native_entry.volley_size -eq 5) 'native entry declares a fi
 $angles = @($record.native_entry.aimed_relative_angles_degrees)
 Assert-True (($angles -join ',') -ceq '-12,-6,0,6,12') 'native entry declares the original relative angles'
 Assert-True ([double]$record.native_entry.aimed_speed -eq 5) 'native entry declares the original speed 5'
-Assert-True ($record.native_status -cne 'review_required') 'the entry has not been run: no native pass is claimed yet'
+Assert-True ($record.native_status -ceq 'failed' -and -not $record.close_eligible) `
+    'the prior native failure is preserved; this development edit claims no native pass'
 
 # --- 4. The schedule class runs as real code: extract the plain managed class and execute it.
 $scheduleStart = $entryText.IndexOf('public sealed class RedShotgunWavePlan', [StringComparison]::Ordinal)
@@ -231,13 +232,13 @@ public static class RedShotgunScheduleProbe {
         Check(rejected, "parse-refuses-unknown");
         RedShotgunWavePlan single = RedShotgunWavePlan.Create(null, 15f);
         Check(single.mode == RedShotgunWavePlan.ModeLegacy && single.waves == 1 && !single.Overlaps
-            && single.RequestedTotal == 5, "single-is-one-volley");
+            && single.RequestedTotal == 5 && single.minimumSeconds == 15f, "single-is-one-volley-and-full-observation");
         Check(single.WaveDue(0, 0) && !single.WaveDue(1, 100000), "single-fires-once");
         RedShotgunWavePlan overlap = RedShotgunWavePlan.Create("script-overlap", 15f);
-        Check(overlap.Overlaps && overlap.waves == 5 && overlap.RequestedTotal == 25, "overlap-is-five-volleys");
+        Check(overlap.Overlaps && overlap.waves == 64 && overlap.RequestedTotal == 320, "overlap-is-64-original-volleys");
         Check(!overlap.WaveDue(1, 0) && overlap.WaveDue(1, overlap.spacingTicks)
             && overlap.WaveDue(4, overlap.FinalLifecycleTick), "overlap-schedule-is-tick-based");
-        Check(overlap.FinalLifecycleTick == 4 * overlap.spacingTicks + overlap.lifetimeTicks,
+        Check(overlap.FinalLifecycleTick == 63 * overlap.spacingTicks + overlap.lifetimeTicks,
             "overlap-final-tick-covers-the-last-lifetime");
         Check(overlap.spacingTicks < overlap.lifetimeTicks, "overlap-waves-really-overlap");
         Console.WriteLine("SCHEDULE-CONTRACT checks=" + checks + " failures=" + failures);
@@ -245,7 +246,12 @@ public static class RedShotgunScheduleProbe {
     }
 }
 '@
-$runRoot = Join-Path ([IO.Path]::GetTempPath()) ('red-shotgun-options-' + [Guid]::NewGuid().ToString('N'))
+$Out = [IO.Path]::GetFullPath($Out)
+$buildRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../build')) + '\'
+if (-not $Out.StartsWith($buildRoot,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)) {
+    throw 'Out must be a fresh build child.'
+}
+$runRoot = $Out
 $null = New-Item -ItemType Directory -Path $runRoot
 try {
     $scheduleFile = Join-Path $runRoot 'RedShotgunWavePlan.cs'
@@ -267,7 +273,13 @@ try {
     }
 }
 finally {
-    if (Test-Path -LiteralPath $runRoot) { Remove-Item -LiteralPath $runRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    $generated = @($scheduleFile,$harnessFile,$exe) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+    $bytes = [long](($generated | Get-Item | Measure-Object Length -Sum).Sum)
+    foreach ($path in $generated) {
+        if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Generated output is a reparse point.' }
+        Remove-Item -LiteralPath $path -Force
+    }
+    Write-Output "CLEANUP generatedBytes=$bytes -> 0; evidence root=$runRoot"
 }
 
 # --- 5. The entry source is bound to the instance and its volley geometry in the real source.
