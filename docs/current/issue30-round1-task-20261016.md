@@ -6,6 +6,10 @@
 
 ## 冻结身份
 
+- **独立冻结测试工作树**：`G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-frozen-issue30-20261016-155800`，detached HEAD 固定在下列已提交源码；该树的源码/夹具/必要输入不可变。主工作区 `multiplayer_mod` 可继续下一票，不是本票原生输入。执行所有三条命令时 cwd 必须是该冻结树。
+- 冻结树为同一仓库的已注册 linked worktree（Orca 实例 `16cc2d26-71cf-4f84-8ead-f97ce08e6e5e`），不在里面提交/fetch/reset/rebase或同步 HEAD；其 HEAD 有意固定，不要求跟随之后的 origin/main。只有主工作区负责提交同步。
+- 必要输入 `decompiled/BulletKingHomingRing1.cs` 和两个 Roslyn DLL 已逐文件 SHA 核验后复制到冻结树；来源/哈希/字节在主工作区 `build/issue30-frozen-fixture-20261016/identity.json`，共3文件/26117393B。它们只作为本轮测试输入，不入 Git。
+- 冻结树的 current 文档是旧提交原件，不代表新排期。先读**主工作区** `docs/current/PROJECT_STATUS.md`、`docs/current/NEXT_GOAL.md` 顶部与本交单；本票新 Dispatch 发出后即可执行，不能因旧文档写着 #28/#29 在测再等待。CodeGraph 如需查询，在主工作区执行，不为冻结树重建索引。
 - 产品及接线源码：`98fb2d44075d96adc07d0202b50e9aa9d6407a63`。
 - `-ProductPath 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261016-154134818-1241e735\EtgMultiplayerMod.dll'`
 - DLL SHA256 `2046CE2697BB34322C56EE2B7A3E33C1451BB50319319257E02BCD89ABC7982E`；同目录 source-bound `result.json`。
@@ -19,15 +23,15 @@
 
 ## 票面独立命令
 
-**当前 #29 在测，本备单不得自行启动。** 获本票新建 Dispatch 后本票独占跑测位，直接依次跑以下三条命令，分别保留独立结果，不用 Source-only 代替 Native：
+**备单本身不占跑测位；主控只在上一票定状态后派发。** 获本票新建 Dispatch 即本票独占跑测位，直接在上述冻结工作树依次跑以下三条命令，分别保留独立结果，不用 Source-only 代替 Native：
 
 ```powershell
-./tests/test_projectile_instance.ps1 -ProjectileId PRJ-BOSS-BULLETKING-HOMING-RING -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\build\issue30-round1-20261016-154134-source'
-./tests/test_bulletking_homing_ring_native.ps1 -Measurement Motion -Groups 1 -Seconds 20 -ProductPath 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261016-154134818-1241e735\EtgMultiplayerMod.dll' -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\build\issue30-round1-20261016-154134-motion'
-./tests/test_bulletking_homing_ring_native.ps1 -Measurement Performance -Groups 8 -Seconds 20 -ProductPath 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261016-154134818-1241e735\EtgMultiplayerMod.dll' -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\build\issue30-round1-20261016-154134-performance'
+./tests/test_projectile_instance.ps1 -ProjectileId PRJ-BOSS-BULLETKING-HOMING-RING -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-frozen-issue30-20261016-155800\build\issue30-round1-20261016-154134-source'
+./tests/test_bulletking_homing_ring_native.ps1 -Measurement Motion -Groups 1 -Seconds 20 -ProductPath 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261016-154134818-1241e735\EtgMultiplayerMod.dll' -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-frozen-issue30-20261016-155800\build\issue30-round1-20261016-154134-motion'
+./tests/test_bulletking_homing_ring_native.ps1 -Measurement Performance -Groups 8 -Seconds 20 -ProductPath 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\local\issue4-20261016-154134818-1241e735\EtgMultiplayerMod.dll' -Out 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-frozen-issue30-20261016-155800\build\issue30-round1-20261016-154134-performance'
 ```
 
-Motion 一组真实24发，Performance 八组真实24发（192发），后者关闭逐逻辑帧轨迹，不删弹、不隐藏效果。原版脚本45逻辑帧间隔发组，不自造环形轨迹。夹具本轮 primary player 最大血量1000、finally恢复；强制移动输入走原角色普通移动，保留伤害/碰撞/权限。用户授权该增血诊断等价正常难度验收，允许倒地，不改正式角色配置。实际结果、负载、样本与未覆盖由跑测者记录，不在此预判。
+Motion 一组真实24发，Performance 八组真实24发（192发），后者关闭逐逻辑帧轨迹，不删弹、不隐藏效果。多组在同一引擎帧启动各自的原版根脚本，每个根脚本自身 Wait(45) 后结束；不声称组间隔45帧，不自造环形轨迹。夹具本轮 primary player 最大血量1000、finally恢复；强制移动输入走原角色普通移动，保留伤害/碰撞/权限。用户授权该增血诊断等价正常难度验收，允许倒地，不改正式角色配置。实际结果、负载、样本与未覆盖由跑测者记录，不在此预判。
 
 ## 跑测方仅两件事
 
@@ -40,6 +44,6 @@ Motion 一组真实24发，Performance 八组真实24发（192发），后者关
 - `CHANGES_REQUIRED / 退回修正`：明确实现缺口/修正点，保持 open。
 - `BLOCKED / 卡住了`：写缺失的必要业务决策/资料/外部条件，保持 open。
 
-每个原生小测试结束立即清理，不等三条全跑完；只管理本轮所有进程/输出。留必要输入、最小证据/轻量结果，删运行副本/重复缓存。核绝对路径/重解析点/依赖，记录字节；`local/` 不动，必须清时仅 `tools/prune_local.ps1`，受阻记 BLOCKED/残留，不绕过。
+每个原生小测试结束立即清理，不等三条全跑完；只管理本轮所有进程/输出。留必要输入、最小证据/轻量结果，删运行副本/重复缓存。核绝对路径/重解析点/依赖，记录字节；`local/` 不动，必须清时仅 `tools/prune_local.ps1`，受阻记 BLOCKED/残留，不绕过。测试完成保留清理后的上述 build 三个结果目录与身份，不自行删除整个冻结工作树；主控在你结算、退出后将必要结果迁入主工作区 `build/issue30-round1-20261016-154134-evidence/`、保留逐文件身份/路径映射，再移除本轮可再生冻结树和3份重复输入。票面记录原输出路径及这个后续证据归档位置；归档不是额外审计。
 
 **详细结果只写 Gitea，不回传主控。** 最后按注入 preamble 发一次 `worker_done`，transport仅评论链接与生成的最小回执路径，不承接新任务；主控轮次边界结算后释放、关闭并核退出，不复用。

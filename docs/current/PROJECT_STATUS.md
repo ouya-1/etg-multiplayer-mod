@@ -1,15 +1,14 @@
 # 当前项目状态与整体进度分析
 
-## 最新执行点（2026-10-16 本轮接线完成）
+## 最新执行点（2026-10-16 首批五张已定状态）
 
-- 当前用户规则：每张票/每次重测均新开独立 zcode；完成并结算后释放、关闭、核对退出。不复用别的任务实例，不设主控审计轮，结果只按 Gitea 贴纸机械跟进。
-- #24、#26、#27、#28 已由独立跑测方贴「通过」并关票：评论 [1848](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/24#issuecomment-1848)、[1845](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/26#issuecomment-1845)、[1861](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/27#issuecomment-1861)、[1865](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/28#issuecomment-1865)。本批累计 4 张定状态；不追加复核。
-- #28 新 zcode `task_716277339e2b / ctx_0857a29227c3` 已完成结算、释放并关闭；终端 `term_339c8e97-b6bc-424e-837c-197105f9f5b7` 已核 `exited`。唯一在测 #29：新建 `task_5a26698fa676 / ctx_a9db8e32d8e5`，终端 `term_ceb5479b-54eb-4027-a33f-5f881d3372c3`（`issue29-round1-native-new-zcode`），实际读任务书开工已核，结果直接交 Gitea，不守候。
-- #29 实际派单：`docs/current/issue29-round1-candidate2-task-20261016.md`。冻结源码 `98fb2d44075d96adc07d0202b50e9aa9d6407a63`，DLL `2046CE2697BB34322C56EE2B7A3E33C1451BB50319319257E02BCD89ABC7982E`，`local/issue4-20261016-154134818-1241e735/EtgMultiplayerMod.dll`。旧备单未执行，不算通过。
-- #29 旧备单未派单/未执行，输入原样冻结于 `build/issue29-prepared-v1-inputs-20261016-153600/`（9源文件408992B、identity.json）；旧 DLL/manifest 不改。共享源码下一候选的接线完成后，为 #29 另建新任务书与全新 build 输出，不把旧未执行备单算通过。
-- #30 `PRJ-BOSS-BULLETKING-HOMING-RING` 已新增并接入原版 `BulletKingHomingRing1`/真实 `homingRing` 的 Motion、Performance 驱动与独立原生入口（源码、实例分派、生命周期、原有 arena 入场与 runner 编译/参数接线）。本轮只编译，不原生跑测、不计通过；备单 `docs/current/issue30-round1-task-20261016.md` 已备，待 #29 位释放后交新的独立 zcode。当前主控下一张 #31 从票面判型，只补该票缺失基础。
-- 共享编译接线原有未提交的 #33 压力依赖须一并保留入库，未新改其行为、未重跑 #33、未恢复停止任务或改其结论。
-- #30 开发编译输出 `build/issue30-implcompile-20261016/`；上一轮已删本轮未被加载的生成 guard/DLL，904765B→0B；仅留编译脚本与原始编译日志。正式原生入口尚未执行，不计通过。
+- 当前用户规则：每张票/每次重测均新开独立 zcode；完成并结算后立即释放、关闭、核对退出。不复用实例，不设主控审计轮，不新增关闭条件，结果按 Gitea 跑测贴纸机械跟进。
+- #24/#26/#27/#28/#29 均由跑测方直接「通过」并关闭。完整身份、回执指针、未覆盖见 [批次01](batch-specialists-20261016-01.md)，评论1848/1845/1861/1865/1875。只结这五张专项，不宣布 #23 整体通过。
+- #29 `task_5a26698fa676 / ctx_a9db8e32d8e5` 已 succeeded/completed/settled，release=`released/closed_agent_terminal`；终端 `term_ceb5479b-54eb-4027-a33f-5f881d3372c3` 已核 `exited`。此前 #26/#27/#28 本轮终端也已关闭，不复用。
+- #29 旧候选一从未执行；已退役9份复制输入408992B，目录412941B→3949B原身份记录（另保留轻量退役回执），见 `build/issue29-prepared-v1-inputs-20261016-153600/retirement.json`。实际通过的是候选二，不把旧备单补记通过；未动 `local/`。
+- 下一跑测票 **#30**，只欠跑测：[精确交单](issue30-round1-task-20261016.md)。已创建同仓库的独立冻结 linked worktree `G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-frozen-issue30-20261016-155800`，HEAD 固定 `98fb2d44075d96adc07d0202b50e9aa9d6407a63`。原版/Roslyn必要输入3份26117393B已核 SHA，来源 `build/issue30-frozen-fixture-20261016/identity.json`。备单本身不占跑测位，派发后只核开工；原生输入不再与主控后续实现共用可变文件。
+- #30 产品 DLL `2046CE2697BB34322C56EE2B7A3E33C1451BB50319319257E02BCD89ABC7982E`，`local/issue4-20261016-154134818-1241e735/EtgMultiplayerMod.dll`，source-bound commit 同上。原版 SmokeBullet Motion24发/Performance192发，均未执行；多根同引擎帧启动，各根独自 Wait(45)，不是每45帧发下一组。#33 旧编译依赖保留不等于恢复其任务/验收。
+- 当前唯一在改 **#31**，票型还欠实现：已补自身原版根脚本/相位/偏移/45逻辑帧与真实 ForceBlank 的独立观测文件、独立命令，尚欠共享接线；新模块开发编译 exit=0、PS解析0错误，不记原生通过。输出 `build/issue31-implcompile-20261016/`，生成 guard/DLL922685B→0B，仅留脚本/原始编译日志。接好即冻结交下一轮，不增边界。
 
 下方保留旧执行记录；与本节冲突时以本节、最新用户指令和实时 Gitea 为准。
 
