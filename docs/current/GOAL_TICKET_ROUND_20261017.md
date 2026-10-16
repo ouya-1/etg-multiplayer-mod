@@ -252,3 +252,22 @@ worktree 未删除，恢复可直接用：`.claude/worktrees/<同一目录名>`�
 - #38/#39/#40/#41/#43 未合并、未冻结、未跑测；票面一律保持 open，无新贴纸。
 - #36 仍待用户决定（`rigidJump` 共享判据），未动。
 - 主检出未改：`git status` 仍只有 #33 WIP 三件 + 既有未跟踪 docs/tools。
+
+### 8.4 #37 根因补全（第 3 轮开始前已确证，2026-10-17 01:5x）
+
+第 2 轮日志 `native/A/realplay.log:106` 明写 **`charged=True`**：Glaive 的模块 shootStyle 是
+`ProjectileModule.ShootStyle.Charged`。原版充能枪是三段式，单帧脉冲必然产不出弹体：
+
+| 段 | 引擎路径 | 位置 | 该帧是否生成弹体 |
+| --- | --- | --- | --- |
+| 按下 | `Attack()` -> `HandleInitialGunShoot` 充能分支：`chargeTime=0`、`chargeFired=false`、`return true` | `decompiled/Gun.cs:3962-3976` | **否** |
+| 按住 | `HandleSpecificContinueGunShoot` 充能分支：`chargeTime += BraveTime.DeltaTime * ChargeAmountMultiplier` | `decompiled/Gun.cs:4120-4183` | 否 |
+| 松手 | `CeaseAttack` -> `HandleSpecificEndGunShoot` 充能分支：`GetChargeProjectile(chargeTime)`，非空且 `canAttack && !IsGunBlocked` 时 `ShootSingleProjectile` | `decompiled/Gun.cs:4281-4360` | **是** |
+
+另有独立缺陷：`DispatchBoomerang`（`tests/RealPlayBoomerangInstance.cs:905-921`）在**同一次同步调用内**
+设 true 又立刻翻成 `forceFireUp=true`，而 `PlayerController` 每帧只在 `HandleGunFiringInternal`
+读一次这些字段（`decompiled/PlayerController.cs:8434/8456/8481/8491`）—— 脉冲根本没到引擎。
+
+**结论**：`created=0` 不是产品缺陷，是夹具用单帧脉冲驱动一把充能枪。修法是在夹具里改成
+跨帧的「按下 -> 按住到真实充能 -> 松手」阶段机，充能时长取自模块自身的 `chargeProjectiles` /
+`LongestChargeTime`，并保留全部既有 `BoomerangCheck` 与证据键不 weakening。
