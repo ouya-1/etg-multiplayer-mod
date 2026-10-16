@@ -75,13 +75,95 @@
 3. **队列里混入已关票**：#31/#32/#35 早已 `closed`，本轮空跑。
 4. **`gitea_api.ps1` 返回已解析对象**（`Invoke-RestMethod`），不能再 `ConvertFrom-Json`；且 `-Method` 只支持 `GET/POST/PATCH`，**没有 PUT** ⇒ 打标签必须自建 PUT 调用。
 
-## 五、下一步（真正待办）
+## 五、下一步（真正待办）—— 已核实：**没有通用通路，73 张各欠一个驱动**
 
 `卡住了` 的 17 张**不自动恢复**，只能等你表态。
-真正能推进的是 **#49–#121 的 73 张**：每张已有 `test_id`，但**没有原生驱动**。
-它们多数形如 `[弹幕实例] <Boss> / <Attack> / <Bullet>`，与既有**通用** `RealPlayProjectileInstance.cs`
-+ `tests/projectile-instances/<id>.json` 同构 —— 待核这一条通用通路能否直接承接，
-若可则 28 张实例票不必各写驱动。**本轮未动手**。
+真正待办是 **#49–#121 的 73 张**。我先核了「能不能一条通用通路全部承接」——**结论是不能**。
+
+### 5.1 「通用 instance 通路」名不副实
+
+票面把 `tests/RealPlayProjectileInstance.cs` + `tests/projectile-instances/<id>.json` 写成通用入口。
+实际：
+
+| 事实 | 证据 |
+| --- | --- |
+| 通用体**只服务一个具名脚本** | `tests/RealPlayProjectileInstance.cs:22` `const string InstanceScriptType = "BashelliskSideWave1"`；`:476`/`:518` 都拿它比对 |
+| **不读实例 JSON** | 候选 `tests/*.cs` 里 **0 处**读 `projectile-instances/`；JSON 只被**离线** `test_projectile_instance.ps1` 与 runner 取 `issue_id` 用 |
+| 分派是**硬编码 if 链** | `tests/RealPlayProbe.cs:820-833`：`RobotechMode → … → else ProjectileInstanceChecks()` |
+
+⇒ 为 #33 写的那套（`RealPlayBashelliskPressure.cs`、`test_bashellisk_side_wave_pressure.ps1`）
+**不是通用框架，是单实例专用驱动**。给 #49 用不了。
+
+### 5.1b 已落地驱动之间**零复用**（这是单价高的根因）
+
+拿两份已落地的驱动逐方法比签名：
+
+| 驱动 | 私有方法数 |
+| --- | ---: |
+| `RealPlayRedShotgunInstance.cs` | 24 |
+| `RealPlayGrenadeInstance.cs` | 18 |
+| **同名（=可共用骨架）** | **0** |
+
+⇒ 现有做法是**每票从头写一份**，没有抽出任何可复用层。
+再叠加**每票一个独立 worktree**的编辑规则 ⇒ 73 票 = 73 棵 worktree × 约 1200 行新代码。
+
+这是本轮最该被看见的数字：**不是 73 张「再跑一次」，是 73 份新驱动。**
+
+### 5.2 单张实例票的驱动成本（以已落地的 red-shotgun 为样板）
+
+改动落在 **8 个文件**，其中新写 C# 驱动 **1235 行**：
+
+```
+docs/current/projectile-inventory.json          (登记)
+tests/RealPlayProbe.cs                          (Mode 判定 + 分派)
+tests/RealPlayProjectileInstanceArena.cs        (InstanceId 常量 + 准入)
+tests/RealPlay<Name>Instance.cs                 (新驱动，约 1.2k 行)
+tests/run_real_play_probe.ps1                   (参数透传 + 准入名单)
+tests/test_<name>_native.ps1                    (312 行原生入口)
+tests/test_<name>_options.ps1                   (344 行静态接线测试)
+tests/projectile-instances/<id>.json            (native_entry)
+```
+
+⇒ **48 张**（#49–#76 共 28 张 + #77–#121 共 45 张中至少 20 张缺#23 追踪的）
+按此单价不是一轮能收的，**更不能并发编辑**（规则：编辑阶段每票一个独立 worktree）。
+
+### 5.3 73 张票的既有层（**逐张核过**）
+
+| 层 | 有 | 缺 |
+| --- | ---: | ---: |
+| `decompiled/<脚本>.cs` 源码（人工核读已做） | **73** | 0 |
+| `projectile-inventory.json` 登记 | **0** | 73 |
+| `tests/projectile-instances/<id>.json` | **0** | 73 |
+| **原生驱动 / wrapper** | **0** | **73** |
+
+> 对照：`projectile-inventory.json` 只有 **7 个实例**，服务 **#30–#36**。
+> #49–#76 的 28 张**一张都没登记**（票面 `<!-- projectile-instance:PRJ-… -->` 标记写了，但 inventory 里没有对应条目）。
+
+⇒ **73 张都有源码依据（所以票面「已人工核读」是真的），
+但 73 张都没有任何可执行的验收驱动，也没有一张进过 inventory。**
+
+### 5.4 我停在这里的理由
+
+「每票一个编辑器、独立 worktree、以已确认候选为基线」这条规则，
+在 73 张 × 8 文件的规模下意味着 **73 个编辑器 × 8 文件 ≈ 584 处改动**，
+且每处都要新写千行级 C# 针对性驱动。座位是够的，**但这是「给 73 个 Boss 演出各写一个探针」的工程量**，
+不是「把 scope 往更严推」能解决的，也不是我在不问你一句的情况下应当自行铺开的口径。
+
+⇒ **73 张的欠账性质已查清并落到 §5.1–5.3**；继续推进需要你定一件事（见 §5.5）。
+
+### 5.5 需要你定的一件事
+
+73 张驱动的**归属与成交口径**，二选一或多选：
+
+- **(A) 批量驱动**：授权按 boss 家族批量建驱动（如「一层 Boss」一组共用一套房间/相机/收尾），
+  每票仍独立 ID、独立结果，但共享脚手架 ⇒ 单价从 1235 行降到约 200–300 行/票。**推荐**。
+- **(B) 逐票独立**：坚持每票独立驱动、独立脚手架 ⇒ 单价 ~1235 行/票，73 票。
+- **(C) 先收有源码可核的**：73 张全部有源码，可先各补 offline `test_projectile_instance.ps1`
+  级别的 source-only 入口 + inventory 登记（**不关闭本票**，只是把「零驱动」变成「至少可复现」），
+  再按家族补原生。
+- **(D) 降级收口**：把 #49–#121 的关闭条件改为「源码 + 离线」即可关闭（改`关闭标准`，不动产品）。
+
+不论选哪个，**「已核清 73 张各欠什么」这件事本身已经完成并落档**；下面不再空转等指令。
 
 ## 六、收口进度（两版口径，第一版有错）
 
