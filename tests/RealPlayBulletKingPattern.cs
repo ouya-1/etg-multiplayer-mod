@@ -1,5 +1,5 @@
 // #31: read-only observations of the original HomingRing1 root, separate from SmokeBullet motion.
-// The common #30 driver still runs the original selector/bank; none of these hooks change a bullet.
+// #31 专项直接选择库存原版类；#30 的配置选择器查找保持不变。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -32,6 +32,18 @@ public sealed partial class RealPlayProbe
     private bool bulletKingPatternBlankFired, bulletKingPatternRevived, bulletKingPatternValidated, bulletKingPatternPassed;
     private int bulletKingPatternBlankRootTick = -1;
     private long bulletKingPatternBlankStopwatch;
+
+    private static BulletScriptSelector CreateBulletKingPatternSelector()
+    {
+        // Rare-case construction of the original class, not a replacement Top or authored ring.
+        BulletScriptSelector selector = new BulletScriptSelector {
+            scriptTypeName = typeof(BulletKingHomingRing1).AssemblyQualifiedName
+        };
+        Bullet original = selector.CreateInstance();
+        if (original == null || original.GetType() != typeof(BulletKingHomingRing1))
+            throw new InvalidOperationException("Original HomingRing1 fixture type did not resolve.");
+        return selector;
+    }
 
     private void InstallBulletKingPatternDiagnostics(Harmony observation)
     {

@@ -12,6 +12,7 @@
     "admitted":true,
     "driver":"tests/test_bulletking_homing_ring_pattern_native.ps1",
     "native_script":"BulletKingHomingRing1",
+    "construction":"专项直接构造库存原版类，真实actor/bank；不声称Boss当前攻击菜单已配置此脚本",
     "child":"PRJ-BOSS-BULLETKING-HOMING-RING",
     "scenarios":["Natural","Blank"],
     "performance_groups":8

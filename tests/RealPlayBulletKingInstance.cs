@@ -278,7 +278,13 @@ public sealed partial class RealPlayProbe
                         if (Member<AIActor>(entry.Value, "actor") == bulletKingActor) return true;
                     return false;
                 }, 10f);
-                if (!FindBulletKingSelector(bulletKingActor, out selector, out bulletKingSelectorPath))
+                if (BulletKingPatternMode)
+                {
+                    selector = CreateBulletKingPatternSelector();
+                    bulletKingSelectorPath = "fixture-stock-type:" + selector.scriptTypeName
+                        + ";native-actor-bank;not-a-configured-attack-claim";
+                }
+                else if (!FindBulletKingSelector(bulletKingActor, out selector, out bulletKingSelectorPath))
                     throw new InvalidOperationException("Original BulletKing HomingRing1 configured selector was not found: "
                         + bulletKingSelectorPath);
             }
