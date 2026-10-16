@@ -26,6 +26,37 @@ public sealed partial class RealPlayProbe
         public readonly List<float> angles = new List<float>();
         public readonly List<Vector2> offsets = new List<Vector2>();
     }
+    [Serializable]
+    private sealed class BulletKingPatternChildEvidence
+    {
+        public int index, endTick;
+        public float angle, offsetX, offsetY;
+        public uint worldId;
+        public string termination;
+    }
+
+    [Serializable]
+    private sealed class BulletKingPatternRootEvidence
+    {
+        public int group, emissionTick, rawEndTick, endLogicalTick, childAliveAtRootEnd;
+        public string type;
+        public bool forced, capturedEnd;
+        public long endStopwatch;
+        public float rootX, rootY;
+        public List<BulletKingPatternChildEvidence> children;
+    }
+
+    [Serializable]
+    private sealed class BulletKingPatternEvidence
+    {
+        public int schema, issue, blankRootTick, unboundChildren, localRootExecutions, groups;
+        public string instanceId, role, scenario, waveSchedule, boundary;
+        public bool validated, passed, nativeBlankInvoked, worldReappearedInBlankTail;
+        public long blankStopwatch;
+        public List<BulletKingPatternRootEvidence> roots;
+        public List<uint> childWorldIds;
+    }
+
     private readonly Dictionary<Bullet, BulletKingRootObservation> bulletKingPatternRoots = new Dictionary<Bullet, BulletKingRootObservation>();
     private readonly Dictionary<Transform, BulletKingRootObservation> bulletKingPatternTransforms = new Dictionary<Transform, BulletKingRootObservation>();
     private int bulletKingPatternUnbound;
@@ -48,18 +79,29 @@ public sealed partial class RealPlayProbe
     private void InstallBulletKingPatternDiagnostics(Harmony observation)
     {
         if (!BulletKingPatternMode) return;
+        observation.Patch(AccessTools.Method(typeof(BulletScriptSource), "Update"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "BulletKingPatternBeforeSourceUpdate"));
         observation.Patch(AccessTools.Method(typeof(Bullet), "DoTick"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "BulletKingPatternAfterRootTick"));
         observation.Patch(AccessTools.Method(typeof(Bullet), "ForceEnd"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "BulletKingPatternBeforeForceEnd"));
     }
 
+    public static void BulletKingPatternBeforeSourceUpdate(BulletScriptSource __instance)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.bulletKingRunning || !probe.BulletKingPatternMode || __instance == null ||
+            !probe.bulletKingSources.Contains(__instance.gameObject)) return;
+        probe.RegisterBulletKingPatternRoot(__instance);
+    }
+
     private void RegisterBulletKingPatternRoot(BulletScriptSource source)
     {
-        if (!BulletKingPatternMode || source == null || source.RootBullet == null) return;
+        if (!BulletKingPatternMode || source == null || source.RootBullet == null ||
+            bulletKingPatternRoots.ContainsKey(source.RootBullet)) return;
         BulletKingRootObservation entry = new BulletKingRootObservation {
             group = bulletKingPatternRoots.Count, root = source.RootBullet,
-            transform = source.transform, position = source.RootBullet.Position
+            transform = source.RootBullet.RootTransform, position = source.RootBullet.Position
         };
         bulletKingPatternRoots.Add(entry.root, entry);
         bulletKingPatternTransforms.Add(entry.transform, entry);
@@ -175,26 +217,26 @@ public sealed partial class RealPlayProbe
     private void WriteBulletKingPatternEvidence()
     {
         if (!BulletKingPatternMode) return;
-        List<object> roots = new List<object>();
+        List<BulletKingPatternRootEvidence> roots = new List<BulletKingPatternRootEvidence>();
         foreach (BulletKingRootObservation entry in bulletKingPatternRoots.Values)
         {
-            List<object> children = new List<object>();
+            List<BulletKingPatternChildEvidence> children = new List<BulletKingPatternChildEvidence>();
             for (int i = 0; i < entry.children.Count; i++)
             {
                 BulletKingShot shot;
                 if (!bulletKingShots.TryGetValue(entry.children[i], out shot)) continue;
                 RefreshBulletKingId(shot);
-                children.Add(new { index = i, angle = entry.angles[i], offsetX = entry.offsets[i].x,
+                children.Add(new BulletKingPatternChildEvidence { index = i, angle = entry.angles[i], offsetX = entry.offsets[i].x,
                     offsetY = entry.offsets[i].y, worldId = shot.worldId, endTick = shot.endTick,
                     termination = shot.termination });
             }
-            roots.Add(new { group = entry.group, type = entry.root.GetType().FullName,
+            roots.Add(new BulletKingPatternRootEvidence { group = entry.group, type = entry.root.GetType().FullName,
                 emissionTick = entry.emissionTick, rawEndTick = entry.rawEndTick, endLogicalTick = entry.endLogicalTick,
                 forced = entry.forced, capturedEnd = entry.capturedEnd, endStopwatch = entry.endStopwatch,
                 childAliveAtRootEnd = entry.liveChildrenAtEnd, rootX = entry.position.x, rootY = entry.position.y,
                 children = children });
         }
-        object evidence = new { schema = 1, issue = 31, instanceId = "PATTERN-BOSS-BULLETKING-HOMING-RING",
+        BulletKingPatternEvidence evidence = new BulletKingPatternEvidence { schema = 1, issue = 31, instanceId = "PATTERN-BOSS-BULLETKING-HOMING-RING",
             role = role, scenario = BulletKingPatternBlank ? "Blank" : "Natural", validated = bulletKingPatternValidated,
             passed = bulletKingPatternPassed, nativeBlankInvoked = bulletKingPatternBlankFired,
             blankRootTick = bulletKingPatternBlankRootTick, blankStopwatch = bulletKingPatternBlankStopwatch,
