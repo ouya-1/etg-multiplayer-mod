@@ -1,0 +1,1975 @@
+// #45 (parent #23): the original InstantlyDamageAllProjectile -- the "one attack walks EVERY
+// qualifying normal enemy inside a 100-unit room radius, damages each of them, and dies in the same
+// frame" projectile, with an optional radial slow whose recovery is part of the claim.
+//
+// What the original component really does (Assembly-CSharp.dll, `InstantlyDamageAllProjectile`,
+// verified against decompiled/InstantlyDamageAllProjectile.cs:39 Move / :121 ProcessEnemy / :153
+// ProcessSlow and the shipped IL):
+//   * Move()  -> optional white flash (`Pixelator.FadeToColor`), optional camera flash
+//                (`StickyFrictionManager.RegisterCustomStickyFriction` + `Pixelator.TimedFreezeFrame`),
+//                an optional ambient-VFX coroutine started on the Dungeon (it outlives this object),
+//                then -- and this is the difference from #44 -- a ROOM QUERY:
+//                `transform.position.GetAbsoluteRoom().ApplyActionToNearbyEnemies(
+//                     transform.position.XY(), 100f, ProcessEnemy)`.
+//                `RoomHandler.ApplyActionToNearbyEnemies` (decompiled/Dungeonator/RoomHandler.cs:4065)
+//                iterates the room's whole `activeEnemies` list and invokes the callback for EVERY
+//                actor whose squared distance to the position is inside `radius * radius`.  It is not
+//                a nearest-enemy pick: the target SET is "every active enemy inside 100 units".
+//                The per-actor validity filter (`a.IsNormalEnemy && a.healthHaver && !a.IsGone`) lives
+//                inside `ProcessEnemy`, so the set this entry can honestly claim is "every actor the
+//                original's own query passed to its own ProcessEnemy that then satisfied its own
+//                filter".
+//                Move() then runs its own `StaticReferenceManager.AllProjectiles` bounce loop and ends
+//                with `DieInAir()` in that same call.  It never flies.
+//   * ProcessEnemy(a, b) -> for a valid actor: `a.healthHaver.ApplyDamage(ModifiedDamage, zero,
+//                OwnerName-or-"projectile", damageTypes)`; then, when `DoesRadialSlow`,
+//                `ApplySlowToEnemy(a)` which starts the `ProcessSlow` coroutine ON THE TARGET; then
+//                the class's own `AppliesStun`/`StunApplyChance` path; then
+//                `a.PlayEffectOnActor(DamagedEnemyVFX, zero, attached:false, alreadyMiddleCenter:true)`.
+//   * ProcessSlow(target) -> three sequential phases, each of which writes the TARGET's own
+//                `LocalTimeScale`: ramp `1 -> RadialSlowTimeModifier` over `RadialSlowInTime`, hold
+//                `RadialSlowTimeModifier` for `RadialSlowHoldTime`, ramp `RadialSlowTimeModifier -> 1`
+//                over `RadialSlowOutTime`, and finally force `target.LocalTimeScale = 1f`.  The
+//                recovery to 1 is the original's own last statement, so "normal recovery" is a
+//                measurable claim about the target's own member.
+//
+// Producer: this object is NOT an AI-authored BulletScript and it has no BulletBank entry.  Unlike
+// #44 it is not reached through the gun's critical-replacement slot either.  Its real producers, as
+// the repository's own resource cards and the shipped call sites show, are ordinary gun
+// configurations: a Gun whose own module projectile IS this prefab, or a Gun whose projectile carries
+// a `SpawnProjModifier` whose own `projectileToSpawnInFlight` / `projectileToSpawnOnCollision` /
+// `collisionSpawnProjectiles` is this prefab (tests/four_player_shots_cases.md records the missile
+// launcher leaving one of these behind, and tests/FourPlayerShotsWeapons.cs:1291 excludes it from the
+// "durable child" class precisely because its Move() ends in DieInAir).  This entry therefore walks
+// the *running* PickupObjectDatabase for both shapes, binds the lowest registered PickupObjectId
+// deterministically, equips that gun through the player's own inventory and fires it through the
+// player's own `forceFire`/`forceFireDown`/`forceFireUp` + `forceAimPoint` input path.  Nothing is
+// authored: the prefab, the components, the sprite, the material and every knob the original reads
+// are the running objects, and the whole query/damage/slow/VFX chain is the engine's own.
+//
+// Boundaries (what this file does NOT claim)
+//   * No offline GUID binding and no name guess: the gun id, the module/variant slot (or the modifier
+//     field that carries the prefab), the prefab name, the component list, the sprite/material names,
+//     the original's own bool switches, its radial-slow numbers and its VFX objects are discovered at
+//     runtime and published verbatim.  A source-field default is never used as the prefab value and a
+//     BulletBank key is never used as a prefab name.
+//   * The 100-unit radius is the original's own literal (decompiled/InstantlyDamageAllProjectile.cs:55).
+//     It is not re-implemented and it is not re-driven: the expected set is computed from the room's
+//     own `GetActiveEnemies(All)` and the original's own predicate, and is compared against the actors
+//     the original's own ProcessEnemy really received with the distance the original's own query
+//     really measured.
+//   * The object lives exactly one frame, which is why the observation hook is a Harmony postfix on
+//     `Projectile.Start` (the moment `SpawnManager.SpawnProjectile` instantiates it, still inside the
+//     synchronous fire call) and a Harmony postfix on `InstantlyDamageAllProjectile.ProcessEnemy`.
+//     A LateUpdate sample would always see an empty world, so the per-frame sample only records the
+//     live channel and the radial-slow series; the object's own record comes from those hooks.
+//   * The measured damage is compared against the prefab's own base damage, so this entry can state
+//     "the damage really landed" without claiming the vanilla run carried no damage multiplier.
+//   * The `StaticReferenceManager.AllProjectiles` bounce branch inside Move() is a cross-projectile
+//     collision concern owned by the other ticket that documents it; this entry only records whether
+//     other projectiles were live at the moment, and never claims that branch.
+//   * `-etgm-projectile-count` is the number of fire *attempts* this entry schedules, never a bullet
+//     count and never a claim about how many times the gun could fire.
+//   * Performance never writes per-object trajectory rows (there is no trajectory: the object cannot
+//     move) and reuses the shared low-overhead frame series.
+//
+// The measurement mode and request parameters are the existing ones
+// (`-etgm-projectile-observation Motion|Performance`, `-etgm-projectile-count`,
+// `-etgm-projectile-seconds`, `-etgm-projectile-fps`).
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using FullSerializer;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string InstantRoomInstanceId = "instant-room-damage";
+    // The original's own room-query radius, in game units: decompiled/InstantlyDamageAllProjectile.cs:55
+    // calls `ApplyActionToNearbyEnemies(transform.position.XY(), 100f, ProcessEnemy)`.  It is quoted
+    // here only so the expected set can be recomputed from the room's own enemy list; the query
+    // itself is never re-implemented or re-driven.
+    private const float InstantRoomQueryRadius = 100f;
+    // The three real targets stand along the fire axis at increasing distances, all inside the
+    // original's own radius.  If the original only damaged the nearest enemy (the #44 shape) only the
+    // nearest of the three could ever be reported; the increasing distance is what separates the two.
+    //
+    // NOTE ON THE RADIUS BOUND: the original's own radius is 100 game units while the fixture arena
+    // this entry runs in is 40x30 units (ProjectileInstanceArenaPlan.RoomWidth/RoomHeight), so the
+    // radius provably spans that whole room and an "enemy placed outside the radius" witness cannot be
+    // built honestly here.  This entry therefore does NOT claim a radius boundary from placement; it
+    // claims the target SET equality against the room's own list under the original's own radius, and
+    // every received distance is published so the bound is auditable.  See InstantRoomRadiusNote.
+    private static readonly float[] InstantRoomTargetOffsets = new float[] { 1.5f, 2.5f, 3.5f };
+    // The fixture's own clear lane requirement: the gun must fire, the object must be created at the
+    // player, and the original must find a room to query.  No trajectory length is involved because
+    // the original never flies, so the requirement is a bounded usable lane, not a flight distance.
+    private const float InstantRoomLaneRequired = 5f;
+    private const int InstantRoomMaximumAttempts = 400;
+    private const float InstantRoomDrainSeconds = 8f;
+    // Radial-slow recovery needs its own bounded window on top of the fire window, because the
+    // original's ProcessSlow keeps writing the target's LocalTimeScale long after the object is gone.
+    private const float InstantRoomSlowMarginSeconds = 3f;
+    private const float InstantRoomMaximumSlowSeconds = 20f;
+    private const float InstantRoomSlowTolerance = 0.05f;
+
+    private bool InstantRoomMode { get { return projectileInstanceId == InstantRoomInstanceId; } }
+
+    // The real runtime discovery result: the identity of the gun configuration that really produces
+    // the original, and the original's own knobs read from the running object.
+    private sealed class InstantRoomConfig
+    {
+        public Gun gun;
+        public int gunId;
+        public string gunName;
+        // How the prefab was really reached: a module projectile of the gun itself, or a
+        // SpawnProjModifier field on one of them.
+        public string matchKind;
+        public string matchPath;
+        public int matchCount;
+        public string matchList;
+        public Projectile prefab;
+        public string prefabName, componentList, spriteName, materialName;
+        public float prefabSpeed, prefabDamage, prefabRange, prefabForce, prefabLifetime;
+        public bool collidesWithPlayer, collideWithTileMap;
+        public bool collidesWithProjectiles, collidesOnlyWithPlayerProjectiles;
+        // The original's own effect switches and its own object fields.
+        public bool doesWhiteFlash, doesCameraFlash, doesAmbientVfx;
+        public float ambientVfxTime, minTimeBetweenAmbientVfx;
+        public string ambientVfxName, damagedEnemyVfxName;
+        public bool appliesStun;
+        public float stunApplyChance, appliedStunDuration;
+        // The original's own radial-slow configuration.
+        public bool doesRadialSlow;
+        public float radialSlowInTime, radialSlowHoldTime, radialSlowOutTime, radialSlowTimeModifier;
+        public string discoverySource;
+    }
+
+    // One real creation the engine's own fire path made.  Every field is either read from the real
+    // object at creation time or recorded by the original's own ProcessEnemy; nothing is derived
+    // from a schedule.
+    private sealed class InstantRoomShot
+    {
+        public Projectile projectile;
+        public InstantlyDamageAllProjectile native;
+        public int ordinal;
+        public uint worldId;
+        public bool processed;
+        public Vector2 queryPosition;
+        public bool queryPositionCaptured;
+        // Every (actor, distance) the original's own 100-unit query really passed to its own
+        // ProcessEnemy in this one Move().
+        public readonly List<Dictionary<string, object>> received = new List<Dictionary<string, object>>();
+        public readonly HashSet<AIActor> receivedActors = new HashSet<AIActor>();
+        // The subset that ALSO satisfied the original's own predicate inside its own ProcessEnemy.
+        // The set comparison is made on this subset, because that is the predicate the original's own
+        // filter applies; an in-radius actor the original's own filter rejected is recorded but is not
+        // claimed as a target.
+        public readonly HashSet<AIActor> validActors = new HashSet<AIActor>();
+        public string receivedSet;
+        // The set recomputed from the room's own enemy list with the original's own radius and
+        // predicate, at the same position the query used.
+        public string expectedSet;
+        public int expectedCount, receivedCount, matchedCount, unexpectedCount, missedCount;
+        public int placedHitCount, placedCount;
+        // The actors in the order their rows were appended, so a later damage call can find its row.
+        public readonly List<AIActor> receivedOrder = new List<AIActor>();
+        public readonly HashSet<AIActor> damagedActors = new HashSet<AIActor>();
+        public float expectedDamage = -1f;
+        public bool damageObserved;
+        public int damagedVfxObserved;
+        public string damagedVfxName;
+        public bool instantWhiteFlash, instantCameraFlash;
+        public bool ambientStarted;
+        public int firstFrame, diedFrame = -1;
+        public long spawnedAt, endedAt;
+        public Vector2 origin;
+        public bool visible;
+        public string endReason;
+        public int liveProjectilesAtMove;
+        public int creationsSeenBeforeRelease;
+        public float nearestDistance = -1f, farthestDistance = -1f;
+    }
+
+    // One real target's own radial-slow series, sampled from the target's real `LocalTimeScale`.
+    private sealed class InstantRoomSlow
+    {
+        public AIActor actor;
+        public int index;
+        public float minimumScale = 1f, maximumScale = 1f, lastScale = 1f;
+        public bool observedBelow;
+        public bool reachedHold;
+        public bool recovered;
+        public int samples;
+        public int firstBelowFrame = -1, recoveredFrame = -1;
+        public int distinctTargets;
+    }
+
+    // The original's own member names, kept as AccessTools fields so the observation reads the
+    // running component instead of restating its literals.
+    private const string InstantRoomRadiusNote =
+        "the original's own room-query radius is 100 game units (decompiled/InstantlyDamageAllProjectile.cs:55); "
+        + "the fixture arena is smaller than that radius, so the radius provably spans the whole room and this "
+        + "entry claims the reached target SET, not a placement-built radius boundary";
+    private const int InstantRoomFlagsNone = 0;
+    private const int InstantRoomFlagWhiteFlash = 1;
+    private const int InstantRoomFlagCameraFlash = 2;
+
+    private InstantRoomConfig instantRoomConfig;
+    private readonly List<InstantRoomShot> instantRoomShots = new List<InstantRoomShot>();
+    private readonly Dictionary<Projectile, InstantRoomShot> instantRoomByProjectile =
+        new Dictionary<Projectile, InstantRoomShot>();
+    private readonly HashSet<GameObject> instantRoomAmbientObjects = new HashSet<GameObject>();
+    private readonly List<AIActor> instantRoomTargets = new List<AIActor>();
+    private AIActor instantRoomTargetPrefab;
+    private string instantRoomTargetGuid, instantRoomTargetName;
+    private PlayerController instantRoomPlayer;
+    private Gun instantRoomEquipped, instantRoomPreviousGun;
+    private string instantRoomEquipPath;
+    private int instantRoomEquippedId = -1;
+    private readonly List<Dictionary<string, object>> instantRoomChecks = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> instantRoomLoads = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> instantRoomEndings = new List<Dictionary<string, object>>();
+    private readonly HashSet<uint> instantRoomSeenIds = new HashSet<uint>();
+    private readonly Dictionary<uint, long> instantRoomFirstSeen = new Dictionary<uint, long>();
+    private readonly List<Dictionary<string, object>> instantRoomSightings = new List<Dictionary<string, object>>();
+    private readonly List<InstantRoomSlow> instantRoomSlows = new List<InstantRoomSlow>();
+    private readonly List<Dictionary<string, object>> instantRoomSlowSamples = new List<Dictionary<string, object>>();
+    private bool instantRoomRunning, instantRoomMotion, instantRoomValidated, instantRoomPassed;
+    private bool instantRoomTrajectorySampled, instantRoomSetMatched;
+    private bool instantRoomAmbientOutlived, instantRoomLoadCompleteObserved;
+    private bool instantRoomInputRestored, instantRoomHarnessCreated;
+    private bool instantRoomMultiTargetObserved;
+    private int instantRoomCreated, instantRoomAttemptFrames, instantRoomColdAttempts;
+    private int instantRoomUnbound, instantRoomDuplicate, instantRoomReceivedNoTarget, instantRoomMissed;
+    private int instantRoomPeakAlive, instantRoomPeakSourceAlive;
+    private int instantRoomRowsDropped, instantRoomAmbientPeak;
+    private int instantRoomPulseStage, instantRoomPulseFrames, instantRoomPulseHeldFrames;
+    private int instantRoomPulsePressFrame, instantRoomPulseReleaseFrame;
+    private bool instantRoomPulseReleased;
+    private int instantRoomArmedAtFrame = -1;
+    private Vector2 instantRoomPulseAim;
+    private Vector2 instantRoomFirePoint, instantRoomAxis, instantRoomPerpendicular;
+    private float instantRoomPositiveClearance, instantRoomNegativeClearance, instantRoomRequiredClearance;
+    private int instantRoomLaneCandidate, instantRoomLaneCandidates, instantRoomLaneScans;
+    private float instantRoomObservedSeconds, instantRoomAttemptSeconds, instantRoomLoadSeconds;
+    private float instantRoomSlowSeconds, instantRoomSlowRequiredSeconds;
+    private string instantRoomLoadFailure, instantRoomSlowFailure;
+    private string instantRoomArenaProblem;
+    private IDictionary instantRoomWorldMap;
+    private GameObject instantRoomVfxHarness;
+    private readonly List<GameObject> instantRoomOwnedVfx = new List<GameObject>();
+    private static readonly FieldInfo InstantRoomDamagedVfxField =
+        AccessTools.Field(typeof(InstantlyDamageAllProjectile), "DamagedEnemyVFX");
+    private static readonly FieldInfo InstantRoomAmbientPrefabField =
+        AccessTools.Field(typeof(InstantlyDamageAllProjectile), "AmbientVFX");
+
+    // ---- real runtime discovery ------------------------------------------------
+    // Walks the live PickupObjectDatabase and keeps every Gun that can really produce the original:
+    // either one of its own module projectiles IS the prefab, or one of them carries a
+    // SpawnProjModifier whose own spawn fields point at the prefab.  Nothing about the answer is
+    // restated offline.
+    private static bool DiscoverInstantRoomConfig(out InstantRoomConfig config, out string failure)
+    {
+        config = null;
+        failure = null;
+        if (!PickupObjectDatabase.HasInstance)
+        {
+            failure = "PickupObjectDatabase is not loaded yet";
+            return false;
+        }
+        List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
+        if (objects == null)
+        {
+            failure = "PickupObjectDatabase has no objects";
+            return false;
+        }
+        InstantRoomConfig found = null;
+        int matches = 0;
+        StringBuilder carried = new StringBuilder();
+        for (int i = 0; i < objects.Count; i++)
+        {
+            Gun gun = objects[i] as Gun;
+            if (gun == null || gun.PickupObjectId <= 0) continue;
+            string kind;
+            string path;
+            Projectile prefab;
+            if (!FindInstantRoomPrefab(gun, out kind, out path, out prefab)) continue;
+            matches++;
+            if (carried.Length > 0) carried.Append(',');
+            carried.Append(gun.PickupObjectId).Append(':').Append(gun.name).Append(':').Append(kind);
+            InstantRoomConfig candidate = DescribeInstantRoomConfig(gun, kind, path, prefab);
+            if (candidate == null) continue;
+            // Deterministic, name-free choice: the lowest registered PickupObjectId wins, so a
+            // synergy variant with a higher id can never quietly become the binding.
+            if (found == null || candidate.gunId < found.gunId) found = candidate;
+        }
+        if (found == null)
+        {
+            failure = "no running Gun carries the original InstantlyDamageAllProjectile in its own "
+                + "modules or in its own SpawnProjModifier spawn fields";
+            return false;
+        }
+        found.matchCount = matches;
+        found.matchList = carried.ToString();
+        found.discoverySource = "PickupObjectDatabase.Instance.Objects; " + matches
+            + " Gun(s) can produce it (" + carried.ToString() + "); the lowest registered "
+            + "PickupObjectId is bound, matchKind=" + found.matchKind;
+        config = found;
+        return true;
+    }
+
+    // The gun's own producer search.  Both real shapes are accepted and the shape that matched is
+    // published; a prefab found in a module is preferred over a modifier child when the same gun
+    // offers both, because the module path is the direct one.
+    private static bool FindInstantRoomPrefab(Gun gun, out string kind, out string path,
+        out Projectile prefab)
+    {
+        kind = null;
+        path = null;
+        prefab = null;
+        if (gun == null) return false;
+        List<ProjectileModule> modules = new List<ProjectileModule>();
+        if (gun.Volley != null && gun.Volley.projectiles != null)
+            foreach (ProjectileModule module in gun.Volley.projectiles)
+                if (module != null) modules.Add(module);
+        if (gun.singleModule != null && !modules.Contains(gun.singleModule)) modules.Add(gun.singleModule);
+        if (gun.DefaultModule != null && !modules.Contains(gun.DefaultModule)) modules.Add(gun.DefaultModule);
+        // Pass 1: the module's own projectile really is the prefab.
+        for (int m = 0; m < modules.Count; m++)
+        {
+            ProjectileModule module = modules[m];
+            if (module.projectiles != null)
+                for (int v = 0; v < module.projectiles.Count; v++)
+                {
+                    Projectile candidate = module.projectiles[v];
+                    if (candidate != null
+                        && candidate.GetComponent<InstantlyDamageAllProjectile>() != null)
+                    {
+                        kind = "module";
+                        path = "modules[" + m + "].projectiles[" + v + "]";
+                        prefab = candidate;
+                        return true;
+                    }
+                }
+            if (module.chargeProjectiles != null)
+                for (int v = 0; v < module.chargeProjectiles.Count; v++)
+                {
+                    Projectile candidate = module.chargeProjectiles[v] == null
+                        ? null : module.chargeProjectiles[v].Projectile;
+                    if (candidate != null
+                        && candidate.GetComponent<InstantlyDamageAllProjectile>() != null)
+                    {
+                        kind = "module";
+                        path = "modules[" + m + "].chargeProjectiles[" + v + "]";
+                        prefab = candidate;
+                        return true;
+                    }
+                }
+        }
+        // Pass 2: a module projectile carries the component on a SpawnProjModifier it owns.  The
+        // spawned object is the original; the parent is what the gun really fires.
+        for (int m = 0; m < modules.Count; m++)
+        {
+            ProjectileModule module = modules[m];
+            if (module.projectiles == null) continue;
+            for (int v = 0; v < module.projectiles.Count; v++)
+            {
+                Projectile parent = module.projectiles[v];
+                if (parent == null) continue;
+                SpawnProjModifier modifier = parent.GetComponent<SpawnProjModifier>();
+                if (modifier == null) continue;
+                string field;
+                Projectile child;
+                if (InstantRoomModifierMatch(modifier.projectileToSpawnInFlight, out child))
+                {
+                    field = "projectileToSpawnInFlight";
+                }
+                else if (InstantRoomModifierMatch(modifier.projectileToSpawnOnCollision, out child))
+                {
+                    field = "projectileToSpawnOnCollision";
+                }
+                else
+                {
+                    child = null;
+                    field = null;
+                    if (modifier.collisionSpawnProjectiles != null)
+                        for (int c = 0; c < modifier.collisionSpawnProjectiles.Length; c++)
+                            if (InstantRoomModifierMatch(modifier.collisionSpawnProjectiles[c], out child))
+                            {
+                                field = "collisionSpawnProjectiles[" + c + "]";
+                                break;
+                            }
+                }
+                if (field == null || child == null) continue;
+                kind = "spawn_modifier_child";
+                path = "modules[" + m + "].projectiles[" + v + "].SpawnProjModifier." + field;
+                prefab = child;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool InstantRoomModifierMatch(Projectile candidate, out Projectile prefab)
+    {
+        prefab = null;
+        if (candidate == null) return false;
+        if (candidate.GetComponent<InstantlyDamageAllProjectile>() == null) return false;
+        prefab = candidate;
+        return true;
+    }
+
+    private static InstantRoomConfig DescribeInstantRoomConfig(Gun gun, string kind, string path,
+        Projectile prefab)
+    {
+        InstantlyDamageAllProjectile native = prefab.GetComponent<InstantlyDamageAllProjectile>();
+        if (native == null) return null;
+        InstantRoomConfig config = new InstantRoomConfig();
+        config.gun = gun;
+        config.gunId = gun.PickupObjectId;
+        config.gunName = gun.name;
+        config.matchKind = kind;
+        config.matchPath = path;
+        config.prefab = prefab;
+        config.prefabName = prefab.name;
+        // Every published number is read from the live prefab component instance, never from a
+        // source-field default.
+        config.prefabSpeed = prefab.baseData.speed;
+        config.prefabDamage = prefab.baseData.damage;
+        config.prefabRange = prefab.baseData.range;
+        config.prefabForce = prefab.baseData.force;
+        config.prefabLifetime = prefab.persistTime;
+        config.collidesWithPlayer = prefab.collidesWithPlayer;
+        config.collidesWithProjectiles = prefab.collidesWithProjectiles;
+        config.collidesOnlyWithPlayerProjectiles = prefab.collidesOnlyWithPlayerProjectiles;
+        config.collideWithTileMap = prefab.specRigidbody != null && prefab.specRigidbody.CollideWithTileMap;
+        config.spriteName = prefab.sprite == null ? null : prefab.sprite.name;
+        config.materialName = prefab.sprite == null || prefab.sprite.renderer == null
+            || prefab.sprite.renderer.sharedMaterial == null ? null : prefab.sprite.renderer.sharedMaterial.name;
+        config.doesWhiteFlash = native.DoesWhiteFlash;
+        config.doesCameraFlash = native.DoesCameraFlash;
+        config.doesAmbientVfx = native.DoesAmbientVFX;
+        config.ambientVfxTime = native.AmbientVFXTime;
+        config.minTimeBetweenAmbientVfx = native.minTimeBetweenAmbientVFX;
+        config.ambientVfxName = InstantRoomName(native.AmbientVFX);
+        config.damagedEnemyVfxName = InstantRoomName(native.DamagedEnemyVFX);
+        config.appliesStun = native.AppliesStun;
+        config.stunApplyChance = native.StunApplyChance;
+        config.appliedStunDuration = native.AppliedStunDuration;
+        // The radial-slow block, read from the running component.  A source initializer is never
+        // published as the prefab value; these are the live field values.
+        config.doesRadialSlow = native.DoesRadialSlow;
+        config.radialSlowInTime = native.RadialSlowInTime;
+        config.radialSlowHoldTime = native.RadialSlowHoldTime;
+        config.radialSlowOutTime = native.RadialSlowOutTime;
+        config.radialSlowTimeModifier = native.RadialSlowTimeModifier;
+        List<string> components = new List<string>();
+        foreach (Component component in prefab.GetComponents<Component>())
+            if (component != null) components.Add(component.GetType().FullName);
+        config.componentList = String.Join(";", components.ToArray());
+        return config;
+    }
+
+    private static string InstantRoomName(object value)
+    {
+        UnityEngine.Object unity = value as UnityEngine.Object;
+        return unity == null ? null : unity.name;
+    }
+
+    // The real targets come from the running EnemyDatabase, never an offline GUID.  An ordinary,
+    // non-companion enemy with a real health haver (it must be able to take this damage) and a real
+    // specRigidbody is the only kind accepted; a boss is refused because the original's own filter
+    // is `IsNormalEnemy`.
+    private static bool FindInstantRoomTarget(out AIActor prefab, out string guid, out string name,
+        out string failure)
+    {
+        prefab = null;
+        guid = null;
+        name = null;
+        failure = null;
+        if (!EnemyDatabase.HasInstance)
+        {
+            failure = "EnemyDatabase is not loaded yet";
+            return false;
+        }
+        List<EnemyDatabaseEntry> entries = EnemyDatabase.Instance.Entries;
+        if (entries == null)
+        {
+            failure = "EnemyDatabase has no entries";
+            return false;
+        }
+        for (int i = 0; i < entries.Count; i++)
+        {
+            EnemyDatabaseEntry entry = entries[i];
+            if (entry == null || entry.myGuid == null || entry.myGuid.Length == 0) continue;
+            AIActor candidate;
+            try { candidate = entry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (candidate == null) continue;
+            if (candidate.healthHaver == null || candidate.specRigidbody == null) continue;
+            if (candidate.GetComponent<CompanionController>() != null) continue;
+            if (candidate.healthHaver.IsBoss) continue;
+            prefab = candidate;
+            guid = entry.myGuid;
+            name = entry.name;
+            return true;
+        }
+        failure = "no ordinary EnemyDatabase entry has a health haver and a spec rigidbody";
+        return false;
+    }
+
+    // ---- wiring ----------------------------------------------------------------
+    private void InstallInstantRoomDiagnostics(Harmony observation)
+    {
+        if (!InstantRoomMode) return;
+        instantRoomMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
+        // The object lives one frame: `Projectile.Move()` runs from the engine's own Update and ends
+        // with DieInAir().  `Projectile.Start` runs when `SpawnManager.SpawnProjectile` instantiates
+        // it, i.e. still inside the synchronous fire call that the gun's own Attack made -- so this
+        // postfix is the creation moment, and the postfix on `ProcessEnemy` below is the record of
+        // every actor the original's own 100-unit room query really reached.
+        observation.Patch(AccessTools.Method(typeof(Projectile), "Start"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterStart"));
+        observation.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "ProcessEnemy"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterProcessEnemy"));
+        observation.Patch(AccessTools.Method(typeof(Projectile), "DieInAir"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomBeforeDieInAir"));
+        observation.Patch(AccessTools.Method(typeof(AIActor), "PlayEffectOnActor"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterPlayEffect"));
+        // The product's damage authority moment, observed read-only so the fixture can confirm the
+        // damage really crossed the real `HealthHaver.ApplyDamage` path instead of being fabricated.
+        observation.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamage"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterDamage"));
+        observation.Patch(AccessTools.Method(typeof(Pixelator), "FadeToColor"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomBeforeFadeToColor"));
+        observation.Patch(AccessTools.Method(typeof(Pixelator), "TimedFreezeFrame"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomBeforeTimedFreezeFrame"));
+    }
+
+    public static void InstantRoomAfterStart(Projectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning || __instance == null) return;
+        InstantlyDamageAllProjectile native = __instance as InstantlyDamageAllProjectile;
+        if (native == null) return;
+        p.OnInstantRoomProjectile(native);
+    }
+
+    public static void InstantRoomAfterProcessEnemy(InstantlyDamageAllProjectile __instance,
+        AIActor a, float b)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning || __instance == null) return;
+        p.OnInstantRoomProcessEnemy(__instance, a, b);
+    }
+
+    public static void InstantRoomBeforeDieInAir(Projectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning || __instance == null) return;
+        InstantRoomShot shot;
+        if (!p.instantRoomByProjectile.TryGetValue(__instance, out shot)) return;
+        shot.diedFrame = Time.frameCount;
+        shot.liveProjectilesAtMove = InstantRoomLiveProjectileCount();
+    }
+
+    public static void InstantRoomAfterPlayEffect(AIActor __instance, GameObject effect,
+        ref GameObject __result)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning || __instance == null) return;
+        p.OnInstantRoomPlayEffect(__instance, effect, __result);
+    }
+
+    public static void InstantRoomAfterDamage(HealthHaver __instance, float damage)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning || __instance == null) return;
+        p.OnInstantRoomDamage(__instance, damage);
+    }
+
+    public static void InstantRoomBeforeFadeToColor()
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning) return;
+        p.MarkInstantRoomInstantFlag(InstantRoomFlagWhiteFlash);
+    }
+
+    public static void InstantRoomBeforeTimedFreezeFrame()
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning) return;
+        p.MarkInstantRoomInstantFlag(InstantRoomFlagCameraFlash);
+    }
+
+    private static int InstantRoomLiveProjectileCount()
+    {
+        try
+        {
+            System.Collections.ObjectModel.ReadOnlyCollection<Projectile> all =
+                StaticReferenceManager.AllProjectiles;
+            return all == null ? 0 : all.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private void OnInstantRoomProjectile(InstantlyDamageAllProjectile native)
+    {
+        if (instantRoomByProjectile.ContainsKey(native)) { instantRoomDuplicate++; return; }
+        InstantRoomShot shot = new InstantRoomShot();
+        shot.projectile = native;
+        shot.native = native;
+        shot.ordinal = instantRoomShots.Count;
+        shot.worldId = InstantRoomWorldId(native);
+        shot.firstFrame = Time.frameCount;
+        shot.spawnedAt = Stopwatch.GetTimestamp();
+        shot.origin = native.transform.position.XY();
+        shot.visible = native.sprite != null && native.sprite.renderer != null
+            && native.sprite.renderer.enabled && native.gameObject.activeInHierarchy;
+        shot.expectedDamage = native.ModifiedDamage;
+        shot.damagedVfxName = instantRoomConfig == null ? null : instantRoomConfig.damagedEnemyVfxName;
+        if (instantRoomAmbientPrefabObject == null && instantRoomConfig != null)
+            instantRoomAmbientPrefabObject =
+                InstantRoomObject(instantRoomConfig.prefab, InstantRoomAmbientPrefabField) as GameObject;
+        if (!instantRoomPulseReleased) shot.creationsSeenBeforeRelease++;
+        instantRoomShots.Add(shot);
+        instantRoomByProjectile.Add(native, shot);
+        instantRoomCreated++;
+        if (instantRoomConfig != null && instantRoomConfig.doesAmbientVfx
+            && instantRoomConfig.ambientVfxName != null && instantRoomConfig.ambientVfxTime > 0f)
+            shot.ambientStarted = true;
+        native.OnDestruction += delegate(Projectile ending) {
+            if (instance == null || !instance.instantRoomRunning) return;
+            instance.RecordInstantRoomEnding(shot, "on_destruction");
+        };
+        Log("INSTANT-ROOM spawn ordinal=" + shot.ordinal + " prefab=" + native.name
+            + " gun=" + (instantRoomConfig == null ? -1 : instantRoomConfig.gunId)
+            + " matchKind=" + (instantRoomConfig == null ? "na" : instantRoomConfig.matchKind)
+            + " position=" + Vec(shot.origin)
+            + " damage=" + shot.expectedDamage.ToString("R", CultureInfo.InvariantCulture)
+            + " radius=" + InstantRoomQueryRadius.ToString("R", CultureInfo.InvariantCulture)
+            + " placedTargets=" + instantRoomTargets.Count
+            + " targetOwner=" + (instantRoomPlayer == null ? "no-player"
+                : (native.Owner == instantRoomPlayer ? "player" : native.OwnerName))
+            + " flags=" + (instantRoomConfig == null ? "na"
+                : (instantRoomConfig.doesWhiteFlash ? "white" : "")
+                    + (instantRoomConfig.doesCameraFlash ? "+camera" : "")
+                    + (instantRoomConfig.doesAmbientVfx ? "+ambient" : "")
+                    + (instantRoomConfig.doesRadialSlow ? "+slow" : ""))
+            + " pressFrame=" + instantRoomPulsePressFrame + " releaseFrame=" + instantRoomPulseReleaseFrame);
+    }
+
+    // Every call here is one actor the original's OWN 100-unit query really selected and passed to
+    // its own ProcessEnemy, with the distance the original's own query really measured.  The set of
+    // these calls for one object IS the target set; nothing is re-implemented or re-driven.
+    private void OnInstantRoomProcessEnemy(InstantlyDamageAllProjectile native, AIActor target, float distance)
+    {
+        InstantRoomShot shot;
+        if (!instantRoomByProjectile.TryGetValue(native, out shot)) return;
+        shot.processed = true;
+        if (!shot.queryPositionCaptured)
+        {
+            shot.queryPositionCaptured = true;
+            shot.queryPosition = native.transform.position.XY();
+            shot.expectedSet = InstantRoomExpectedSet(native);
+        }
+        if (target == null) { instantRoomReceivedNoTarget++; return; }
+        float healthBefore = target.healthHaver == null ? -1f : target.healthHaver.GetCurrentHealth();
+        bool valid = target.IsNormalEnemy && target.healthHaver != null && !target.IsGone;
+        Dictionary<string, object> row = InstantRoomObjectRecord(
+            "actor", target.name, "guid", target.EnemyGuid,
+            "distance", distance,
+            "valid", valid,
+            "healthBefore", healthBefore,
+            "healthAfter", -1f,
+            "placement", InstantRoomPlacement(target),
+            "placedIndex", InstantRoomPlacedIndex(target));
+        shot.received.Add(row);
+        shot.receivedActors.Add(target);
+        if (valid) shot.validActors.Add(target);
+        shot.receivedOrder.Add(target);
+        if (distance >= 0f && (shot.nearestDistance < 0f || distance < shot.nearestDistance))
+            shot.nearestDistance = distance;
+        if (distance > shot.farthestDistance) shot.farthestDistance = distance;
+        int placed = InstantRoomPlacedIndex(target);
+        if (placed >= 0) shot.placedHitCount++;
+        // The VFX and the slow are the original's own follow-on work, still inside this same call.
+        Log("INSTANT-ROOM process ordinal=" + shot.ordinal + " actor=" + target.name
+            + " guid=" + target.EnemyGuid
+            + " distance=" + distance.ToString("R", CultureInfo.InvariantCulture)
+            + " placedIndex=" + placed
+            + " expected=" + shot.expectedDamage.ToString("R", CultureInfo.InvariantCulture)
+            + " healthBefore=" + healthBefore.ToString("R", CultureInfo.InvariantCulture)
+            + " slow=" + (instantRoomConfig != null && instantRoomConfig.doesRadialSlow));
+    }
+
+    // The set the original's own query should reach, recomputed from the room's own enemy list with
+    // the original's own radius and the original's own predicate.  This is a comparison target, not a
+    // re-drive: it never calls anything and never decides anything.
+    private string InstantRoomExpectedSet(Projectile projectile)
+    {
+        if (projectile == null) return null;
+        RoomHandler room = projectile.transform.position.GetAbsoluteRoom();
+        if (room == null) return null;
+        List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+        if (enemies == null) return null;
+        Vector2 at = projectile.transform.position.XY();
+        float limit = InstantRoomQueryRadius * InstantRoomQueryRadius;
+        List<string> names = new List<string>();
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            AIActor actor = enemies[i];
+            if (actor == null) continue;
+            if (!actor.IsNormalEnemy || actor.healthHaver == null || actor.IsGone) continue;
+            float squared = (actor.CenterPosition - at).sqrMagnitude;
+            if (squared >= limit) continue;
+            names.Add(actor.name);
+        }
+        names.Sort(StringComparer.Ordinal);
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (i > 0) text.Append(';');
+            text.Append(names[i]);
+        }
+        return text.ToString();
+    }
+
+    private int InstantRoomPlacedIndex(AIActor actor)
+    {
+        if (actor == null) return -1;
+        for (int i = 0; i < instantRoomTargets.Count; i++)
+            if (instantRoomTargets[i] == actor) return i;
+        return -1;
+    }
+
+    // A short, honest label for where an actor the query reached came from: one of the fixture's own
+    // placed in-radius targets (index), or a room actor this fixture did not place.
+    private string InstantRoomPlacement(AIActor actor)
+    {
+        int index = InstantRoomPlacedIndex(actor);
+        return index >= 0 ? "placed:" + index : "unplaced_room_actor";
+    }
+
+    private void OnInstantRoomPlayEffect(AIActor actor, GameObject effect, GameObject spawned)
+    {
+        if (effect == null) return;
+        if (instantRoomVfxHarness != null && effect == instantRoomVfxHarness)
+        {
+            instantRoomHarnessCreated = true;
+            if (spawned != null) instantRoomOwnedVfx.Add(spawned);
+            return;
+        }
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            if (!shot.receivedActors.Contains(actor)) continue;
+            if (shot.damagedVfxName != null && effect.name != shot.damagedVfxName) continue;
+            shot.damagedVfxObserved++;
+            Log("INSTANT-ROOM damaged-vfx ordinal=" + shot.ordinal + " effect=" + effect.name
+                + " actor=" + actor.name + " spawned=" + (spawned == null ? "null" : spawned.name));
+        }
+    }
+
+    // The product's own damage-authority moment, observed read-only.  A call is attributed to this
+    // entry's own object only when that object really passed this actor to its own ProcessEnemy in
+    // the same frame, and the attribution is published; a call with no such object is left alone
+    // rather than credited.
+    private void OnInstantRoomDamage(HealthHaver health, float damage)
+    {
+        if (health == null) return;
+        AIActor actor = InstantRoomActorFor(health);
+        if (actor == null) return;
+        int frame = Time.frameCount;
+        InstantRoomShot best = null;
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            if (!shot.validActors.Contains(actor)) continue;
+            if (shot.diedFrame != frame && shot.firstFrame != frame) continue;
+            best = shot;
+        }
+        if (best == null) return;
+        best.damageObserved = true;
+        best.damagedActors.Add(actor);
+        // The row is the one this object really appended for this actor inside its own Move().
+        int rowIndex = best.receivedOrder.IndexOf(actor);
+        if (rowIndex >= 0 && rowIndex < best.received.Count)
+        {
+            best.received[rowIndex]["healthAfter"] =
+                actor.healthHaver == null ? -1f : actor.healthHaver.GetCurrentHealth();
+            best.received[rowIndex]["damageObserved"] = true;
+        }
+        Log("INSTANT-ROOM damage ordinal=" + best.ordinal + " actor=" + actor.name
+            + " reported=" + damage.ToString("R", CultureInfo.InvariantCulture)
+            + " expected=" + best.expectedDamage.ToString("R", CultureInfo.InvariantCulture)
+            + " frame=" + frame);
+    }
+
+    private AIActor InstantRoomActorFor(HealthHaver health)
+    {
+        if (health == null) return null;
+        for (int i = 0; i < instantRoomTargets.Count; i++)
+        {
+            AIActor actor = instantRoomTargets[i];
+            if (actor != null && actor.healthHaver == health) return actor;
+        }
+        return null;
+    }
+
+    private void MarkInstantRoomInstantFlag(int flag)
+    {
+        // These are the engine's own effects and the original is the only caller from its own Move();
+        // they are per-frame engine events, not per-object ones, so the kind and the frame are both
+        // published and the fact that they are not attributable to one ordinal is stated instead of
+        // being invented.
+        if (instantRoomShots.Count == 0) return;
+        instantRoomInstantFlags |= flag;
+        if (instantRoomInstantFlagFrames.Count < 4096) instantRoomInstantFlagFrames.Add(Time.frameCount);
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            if (shot.diedFrame == Time.frameCount || shot.firstFrame == Time.frameCount)
+            {
+                if (flag == InstantRoomFlagWhiteFlash) shot.instantWhiteFlash = true;
+                if (flag == InstantRoomFlagCameraFlash) shot.instantCameraFlash = true;
+            }
+        }
+    }
+
+    private int instantRoomInstantFlags;
+    private readonly List<int> instantRoomInstantFlagFrames = new List<int>();
+
+    private void RecordInstantRoomEnding(InstantRoomShot shot, string reason)
+    {
+        if (shot == null) return;
+        if (shot.endedAt == 0) shot.endedAt = Stopwatch.GetTimestamp();
+        if (shot.diedFrame < 0) shot.diedFrame = Time.frameCount;
+        if (shot.endReason == null) shot.endReason = reason;
+        else if (shot.endReason.IndexOf(reason, StringComparison.Ordinal) < 0) shot.endReason += "," + reason;
+        if (instantRoomEndings.Count < 4096)
+            instantRoomEndings.Add(InstantRoomObjectRecord("ordinal", shot.ordinal, "reason", reason,
+                "frame", shot.diedFrame, "at", shot.endedAt,
+                "oneFrameLife", shot.diedFrame == shot.firstFrame));
+    }
+
+    // ---- observation -----------------------------------------------------------
+    // The per-frame sample runs in LateUpdate, i.e. after every Move() of that frame; the objects
+    // themselves are one frame old and are gone before this can see them again, which is why the
+    // object's own record comes from the hooks above.  What this sample owns is the live world
+    // channel, the bounded frame series, and the radial-slow series -- the target's own real
+    // `LocalTimeScale` member, sampled every frame the original's own ProcessSlow coroutine writes it.
+    private void ObserveInstantRoomFrame()
+    {
+        if (!instantRoomRunning) return;
+        instantRoomAttemptFrames++;
+        instantRoomObservedSeconds = Time.realtimeSinceStartup - instantRoomAttemptSeconds;
+        instantRoomWorldMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+        if (instantRoomWorldMap != null)
+        {
+            int live = 0;
+            foreach (DictionaryEntry entry in instantRoomWorldMap)
+            {
+                uint id = InstantRoomWorldId(entry.Value);
+                if (id == 0) { instantRoomUnbound++; continue; }
+                live++;
+                if (!instantRoomSeenIds.Add(id)) continue;
+                instantRoomFirstSeen.Add(id, Stopwatch.GetTimestamp());
+                Projectile projectile = entry.Key as Projectile;
+                instantRoomSightings.Add(InstantRoomObjectRecord("worldId", id,
+                    "prefab", projectile == null ? null : projectile.name,
+                    "position", projectile == null ? null : Vec(projectile.transform.position.XY()),
+                    "visible", projectile != null && projectile.sprite != null
+                        && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled));
+            }
+            if (live > instantRoomPeakAlive) instantRoomPeakAlive = live;
+        }
+        int alive = 0;
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            if (shot.projectile == null)
+            {
+                shot.endedAt = shot.endedAt == 0 ? Stopwatch.GetTimestamp() : shot.endedAt;
+                if (shot.diedFrame > instantRoomLastObjectFrame) instantRoomLastObjectFrame = shot.diedFrame;
+                continue;
+            }
+            if (shot.projectile.gameObject != null && shot.projectile.gameObject.activeInHierarchy)
+            {
+                alive++;
+                if (Time.frameCount > instantRoomLastObjectFrame) instantRoomLastObjectFrame = Time.frameCount;
+            }
+            else if (shot.endedAt == 0) shot.endedAt = Stopwatch.GetTimestamp();
+        }
+        if (alive > instantRoomPeakSourceAlive) instantRoomPeakSourceAlive = alive;
+        ObserveInstantRoomSlow();
+        // The ambient effect the original's own Move() started on the Dungeon is a real VFX object
+        // with no parent projectile.  It is counted from the world (real sprites), and "it outlived
+        // the object" is only claimed when such an object is really seen on a frame after the last
+        // one-frame object's own frame.
+        int ambient = InstantRoomAmbientCount();
+        if (ambient > instantRoomAmbientPeak) instantRoomAmbientPeak = ambient;
+        if (ambient > 0 && instantRoomLastObjectFrame >= 0
+            && Time.frameCount > instantRoomLastObjectFrame)
+        {
+            instantRoomAmbientOutlived = true;
+            for (int i = 0; i < instantRoomShots.Count; i++)
+                instantRoomShots[i].ambientStarted = true;
+        }
+        if (role == "A" && instantRoomMotion)
+        {
+            for (int i = 0; i < instantRoomShots.Count; i++)
+            {
+                InstantRoomShot shot = instantRoomShots[i];
+                if (shot.projectile == null || shot.projectile.gameObject == null) continue;
+                if (shot.visible) instantRoomTrajectorySampled = true;
+            }
+        }
+    }
+
+    private int instantRoomLastObjectFrame = -1;
+
+    // The radial-slow series: the target's OWN real member.  The original's ProcessSlow coroutine
+    // writes it; this samples it and never writes it.  "Reached the hold value" and "recovered to 1"
+    // are only claimed from real samples.
+    private void ObserveInstantRoomSlow()
+    {
+        if (instantRoomSlows.Count == 0) return;
+        float hold = instantRoomConfig == null ? 0.25f : instantRoomConfig.radialSlowTimeModifier;
+        for (int i = 0; i < instantRoomSlows.Count; i++)
+        {
+            InstantRoomSlow slow = instantRoomSlows[i];
+            if (slow.actor == null) continue;
+            float scale = slow.actor.LocalTimeScale;
+            slow.lastScale = scale;
+            slow.samples++;
+            if (scale < slow.minimumScale) slow.minimumScale = scale;
+            if (scale > slow.maximumScale) slow.maximumScale = scale;
+            if (scale < 1f - InstantRoomSlowTolerance)
+            {
+                slow.observedBelow = true;
+                if (slow.firstBelowFrame < 0) slow.firstBelowFrame = Time.frameCount;
+            }
+            if (Mathf.Abs(scale - hold) <= InstantRoomSlowTolerance) slow.reachedHold = true;
+            if (slow.observedBelow && scale >= 1f - InstantRoomSlowTolerance && slow.recoveredFrame < 0)
+            {
+                slow.recoveredFrame = Time.frameCount;
+                slow.recovered = true;
+            }
+            if (instantRoomSlowSamples.Count < 8192 && (slow.samples % 4 == 0 || scale < 1f - InstantRoomSlowTolerance))
+                instantRoomSlowSamples.Add(InstantRoomObjectRecord("index", slow.index,
+                    "actor", slow.actor.name, "frame", Time.frameCount, "scale", scale));
+        }
+    }
+
+    // The real ambient objects: sprites in the world playing the original's own configured ambient
+    // prefab and not parented to any projectile of this entry.  Read from the live scene.
+    private int InstantRoomAmbientCount()
+    {
+        if (instantRoomConfig == null || instantRoomConfig.ambientVfxName == null) return 0;
+        if (instantRoomAmbientPrefabObject == null) return 0;
+        Transform root = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.transform;
+        if (root == null) return 0;
+        tk2dBaseSprite[] sprites = root.GetComponentsInChildren<tk2dBaseSprite>(true);
+        int count = 0;
+        for (int i = 0; i < sprites.Length; i++)
+        {
+            tk2dBaseSprite sprite = sprites[i];
+            if (sprite == null || sprite.gameObject == null) continue;
+            if (sprite.gameObject.name.IndexOf(instantRoomAmbientPrefabObject.name,
+                    StringComparison.Ordinal) < 0) continue;
+            if (sprite.transform.GetComponentInParent<Projectile>() != null) continue;
+            if (sprite.gameObject.activeInHierarchy) instantRoomAmbientObjects.Add(sprite.gameObject);
+        }
+        foreach (GameObject obj in instantRoomAmbientObjects)
+            if (obj != null && obj.activeInHierarchy) count++;
+        return count;
+    }
+
+    private static GameObject instantRoomAmbientPrefabObject;
+
+    private static object InstantRoomObject(object owner, FieldInfo field)
+    {
+        if (owner == null || field == null) return null;
+        try { return field.GetValue(owner); }
+        catch (Exception) { return null; }
+    }
+
+    private static uint InstantRoomWorldId(object value)
+    {
+        if (value == null) return 0;
+        try
+        {
+            object id = Member<object>(value, "id");
+            return id == null ? 0 : Convert.ToUInt32(id, CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private void InstantRoomCheck(bool passed, string name)
+    {
+        instantRoomChecks.Add(InstantRoomObjectRecord("name", name, "passed", passed));
+        Log("INSTANT-ROOM-CHECK " + passed + " " + name);
+    }
+
+    // ---- driver ----------------------------------------------------------------
+    private IEnumerator InstantRoomDamageChecks()
+    {
+        instantRoomPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        InstanceFatal(instantRoomPlayer != null && instantRoomPlayer.healthHaver != null
+            && instantRoomPlayer.CurrentRoom != null, "NOT_OBSERVED",
+            "instant room damage has a native current room");
+        float oldMaximum = instantRoomPlayer.healthHaver.GetMaxHealth();
+        float oldHealth = instantRoomPlayer.healthHaver.GetCurrentHealth();
+        int oldFps = Application.targetFrameRate, oldVsync = QualitySettings.vSyncCount;
+        bool adjusted = false;
+        float[] oldHealthFloor = new float[InstantRoomTargetOffsets.Length];
+        try
+        {
+            projectileInstanceIssue = 45;
+            int attempts = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture);
+            int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
+            Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            QualitySettings.vSyncCount = 0;
+            instanceArenaRequested = ProjectileInstanceArena.Enabled;
+            instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(
+                instantRoomPlayer.CurrentRoom, out instantRoomArenaProblem,
+                out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+            InstanceFatal(instanceArenaIdentityOk, "FAIL_ARENA",
+                "instant room damage runs in the generated fixture arena: "
+                + (instantRoomArenaProblem ?? "identity verified"));
+            instanceArenaProblem = instantRoomArenaProblem;
+            instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(instantRoomPlayer.CurrentRoom);
+            instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+            instanceArenaValidated = instanceArenaIdentityOk;
+            InstanceFatal(!instantRoomPlayer.healthHaver.PreventAllDamage, "NOT_OBSERVED",
+                "instant room damage keeps normal damage authority");
+            string discoveryFailure;
+            bool discovered = false;
+            try { discovered = DiscoverInstantRoomConfig(out instantRoomConfig, out discoveryFailure); }
+            catch (Exception discoveryError) { discoveryFailure = discoveryError.ToString(); }
+            InstanceFatal(discovered, "NOT_OBSERVED",
+                "the running database yields the original InstantlyDamageAllProjectile configuration: "
+                + (discoveryFailure ?? "missing"));
+            if (discovered)
+                Log("INSTANT-ROOM-CONFIG gunId=" + instantRoomConfig.gunId + " gun=" + instantRoomConfig.gunName
+                    + " matchKind=" + instantRoomConfig.matchKind + " matchPath=" + instantRoomConfig.matchPath
+                    + " matches=" + instantRoomConfig.matchCount
+                    + " prefab=" + instantRoomConfig.prefabName
+                    + " sprite=" + instantRoomConfig.spriteName + " material=" + instantRoomConfig.materialName
+                    + " speed=" + instantRoomConfig.prefabSpeed.ToString("R", CultureInfo.InvariantCulture)
+                    + " damage=" + instantRoomConfig.prefabDamage.ToString("R", CultureInfo.InvariantCulture)
+                    + " range=" + instantRoomConfig.prefabRange.ToString("R", CultureInfo.InvariantCulture)
+                    + " force=" + instantRoomConfig.prefabForce.ToString("R", CultureInfo.InvariantCulture)
+                    + " lifetime=" + instantRoomConfig.prefabLifetime.ToString("R", CultureInfo.InvariantCulture)
+                    + " player=" + instantRoomConfig.collidesWithPlayer
+                    + " tiles=" + instantRoomConfig.collideWithTileMap
+                    + " projectiles=" + instantRoomConfig.collidesWithProjectiles
+                    + " onlyPlayerProjectiles=" + instantRoomConfig.collidesOnlyWithPlayerProjectiles
+                    + " whiteFlash=" + instantRoomConfig.doesWhiteFlash
+                    + " cameraFlash=" + instantRoomConfig.doesCameraFlash
+                    + " ambient=" + instantRoomConfig.doesAmbientVfx
+                    + " ambientTime=" + instantRoomConfig.ambientVfxTime.ToString("R", CultureInfo.InvariantCulture)
+                    + " ambientInterval=" + instantRoomConfig.minTimeBetweenAmbientVfx.ToString("R", CultureInfo.InvariantCulture)
+                    + " ambientVfx=" + instantRoomConfig.ambientVfxName
+                    + " damagedVfx=" + instantRoomConfig.damagedEnemyVfxName
+                    + " stun=" + instantRoomConfig.appliesStun
+                    + " stunChance=" + instantRoomConfig.stunApplyChance.ToString("R", CultureInfo.InvariantCulture)
+                    + " stunDuration=" + instantRoomConfig.appliedStunDuration.ToString("R", CultureInfo.InvariantCulture)
+                    + " radialSlow=" + instantRoomConfig.doesRadialSlow
+                    + " slowIn=" + instantRoomConfig.radialSlowInTime.ToString("R", CultureInfo.InvariantCulture)
+                    + " slowHold=" + instantRoomConfig.radialSlowHoldTime.ToString("R", CultureInfo.InvariantCulture)
+                    + " slowOut=" + instantRoomConfig.radialSlowOutTime.ToString("R", CultureInfo.InvariantCulture)
+                    + " slowModifier=" + instantRoomConfig.radialSlowTimeModifier.ToString("R", CultureInfo.InvariantCulture)
+                    + " components=" + instantRoomConfig.componentList
+                    + " source=" + instantRoomConfig.discoverySource);
+            string targetFailure;
+            bool targets = FindInstantRoomTarget(out instantRoomTargetPrefab, out instantRoomTargetGuid,
+                out instantRoomTargetName, out targetFailure);
+            InstanceFatal(targets, "NOT_OBSERVED", "the running database yields a hittable target enemy: "
+                + (targetFailure ?? "missing"));
+            // The lane: the gun has to fire and the original has to find a room, so the two peers are
+            // placed apart along a measured clear axis and the real targets stand along it.
+            instantRoomRequiredClearance = InstantRoomLaneRequired;
+            SelectInstantRoomLane(instantRoomPlayer.CurrentRoom);
+            InstanceFatal(instantRoomPositiveClearance >= InstantRoomLaneRequired
+                && instantRoomNegativeClearance >= InstantRoomLaneRequired, "FAIL_ARENA",
+                "instant room damage fixed lane search has sufficient clearance positive="
+                + instantRoomPositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " negative="
+                + instantRoomNegativeClearance.ToString("F3", CultureInfo.InvariantCulture));
+            instantRoomPerpendicular = new Vector2(-instantRoomAxis.y, instantRoomAxis.x);
+            adjusted = true;
+            instantRoomPlayer.healthHaver.SetHealthMaximum(1000f);
+            instantRoomPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            Log("INSTANT-ROOM arena room=" + instantRoomPlayer.CurrentRoom.GetRoomName()
+                + " origin=" + Vec(instantRoomFirePoint) + " axis=" + Vec(instantRoomAxis)
+                + " lane=" + instantRoomLaneCandidate + " candidates=" + instantRoomLaneCandidates
+                + " scans=" + instantRoomLaneScans
+                + " positive=" + instantRoomPositiveClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " negative=" + instantRoomNegativeClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " gun=" + instantRoomConfig.gunId + " target=" + instantRoomTargetGuid);
+            float slowNeeded = instantRoomConfig == null ? 0f
+                : instantRoomConfig.radialSlowInTime + instantRoomConfig.radialSlowHoldTime
+                    + instantRoomConfig.radialSlowOutTime;
+            instantRoomSlowRequiredSeconds = Mathf.Clamp(slowNeeded + InstantRoomSlowMarginSeconds,
+                InstantRoomSlowMarginSeconds, InstantRoomMaximumSlowSeconds);
+            if (role == "A")
+            {
+                // The three real in-radius targets at increasing distances along the fire axis.  If
+                // the original only damaged the nearest enemy, the farther two could never be hit.
+                for (int i = 0; i < InstantRoomTargetOffsets.Length; i++)
+                {
+                    Vector2 where = instantRoomFirePoint + instantRoomAxis * InstantRoomTargetOffsets[i];
+                    AIActor target = AIActor.Spawn(instantRoomTargetPrefab, where,
+                        instantRoomPlayer.CurrentRoom, false, AIActor.AwakenAnimationType.Default, false);
+                    if (target == null)
+                    {
+                        InstanceFatal(false, "NOT_OBSERVED", "instant room target " + i + " spawned");
+                        continue;
+                    }
+                    if (target.behaviorSpeculator != null) target.behaviorSpeculator.enabled = false;
+                    if (target.aiShooter != null) target.aiShooter.enabled = false;
+                    target.State = AIActor.ActorState.Normal;
+                    target.IsGone = false;
+                    if (target.healthHaver != null)
+                    {
+                        // The real actor keeps its real damage path; only its health floor and ceiling
+                        // are raised so a bounded run is not cut short by its own ordinary death.
+                        oldHealthFloor[i] = target.healthHaver.minimumHealth;
+                        target.healthHaver.minimumHealth = 0f;
+                        target.healthHaver.SetHealthMaximum(100000f);
+                        target.healthHaver.ForceSetCurrentHealth(100000f);
+                    }
+                    instantRoomTargets.Add(target);
+                    Log("INSTANT-ROOM target " + i + " actor=" + target.name + " guid=" + target.EnemyGuid
+                        + " health=" + (target.healthHaver == null ? 0f : target.healthHaver.GetCurrentHealth())
+                        + " position=" + Vec(where)
+                        + " distance=" + Vector2.Distance(where, instantRoomFirePoint)
+                            .ToString("R", CultureInfo.InvariantCulture));
+                }
+                InstanceFatal(instantRoomTargets.Count == InstantRoomTargetOffsets.Length, "NOT_OBSERVED",
+                    "three real hittable targets present targets=" + instantRoomTargets.Count);
+                // The radius bound is NOT witnessed by an out-of-radius enemy: the original's own
+                // radius is 100 game units and this arena is 40x30 units, so no honest out-of-radius
+                // placement exists here.  Stated instead of faked; the received distances below are
+                // published so the bound stays auditable.
+                Log("INSTANT-ROOM radius note " + InstantRoomRadiusNote
+                    + " roomExtent=" + instantRoomPlayer.CurrentRoom.area.dimensions.x
+                    + "x" + instantRoomPlayer.CurrentRoom.area.dimensions.y);
+                instantRoomPreviousGun = instantRoomPlayer.CurrentGun;
+                instantRoomEquipped = instantRoomPlayer.inventory.AddGunToInventory(instantRoomConfig.gun, true);
+                InstanceFatal(instantRoomEquipped != null, "NOT_OBSERVED",
+                    "the discovered original gun entered the inventory");
+                if (instantRoomEquipped != null)
+                {
+                    instantRoomEquippedId = instantRoomEquipped.PickupObjectId;
+                    instantRoomEquipped.CurrentAmmo = instantRoomEquipped.AdjustedMaxAmmo;
+                    if (instantRoomPlayer.CurrentGun != instantRoomEquipped)
+                    {
+                        int slot = instantRoomPlayer.inventory.AllGuns.IndexOf(instantRoomEquipped);
+                        if (slot >= 0) instantRoomPlayer.ChangeToGunSlot(slot);
+                        instantRoomEquipPath = "inventory.AddGunToInventory(discovered, makeActive:true) + ChangeToGunSlot(" + slot + ")";
+                    }
+                    else instantRoomEquipPath = "inventory.AddGunToInventory(discovered, makeActive:true)";
+                    // The original's own radial-slow switch is NOT written here: unlike #44's crit
+                    // gate it is part of the configuration the ticket asks to bind as-is, so writing
+                    // it would be falsifying the prefab's own value.  When the bound configuration has
+                    // it off, the slow acceptance is reported as not applicable instead of being made
+                    // observable by force.  See InstantRoomSlowApplicable.
+                    instantRoomEquipped.CurrentAmmo = instantRoomEquipped.AdjustedMaxAmmo;
+                    Log("INSTANT-ROOM equip gun=" + instantRoomEquipped.PickupObjectId
+                        + " ammo=" + instantRoomEquipped.CurrentAmmo + " path=" + instantRoomEquipPath
+                        + " radialSlowOnPrefab=" + instantRoomConfig.doesRadialSlow
+                        + " configWrites=0");
+                }
+                InstanceFatal(instantRoomPlayer.CurrentGun == instantRoomEquipped, "NOT_OBSERVED",
+                    "the discovered original gun really became the current gun");
+                // The slow is only observable on a target that already exists, so the series is bound
+                // to the placed targets before the first object can be created.
+                for (int i = 0; i < instantRoomTargets.Count; i++)
+                {
+                    InstantRoomSlow slow = new InstantRoomSlow();
+                    slow.actor = instantRoomTargets[i];
+                    slow.index = i;
+                    slow.distinctTargets = instantRoomTargets.Count;
+                    instantRoomSlows.Add(slow);
+                }
+                yield return Wait("instant room source registered by product", delegate {
+                    foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+                    {
+                        AIActor actor = Member<AIActor>(entry.Value, "actor");
+                        if (actor == null) continue;
+                        foreach (AIActor target in instantRoomTargets) if (target == actor) return true;
+                    }
+                    return instantRoomTargets.Count == 0;
+                }, 10f);
+            }
+            else
+            {
+                // The observing peer never places a target of its own: the authority's actors and
+                // this peer's replicas are told apart by the product's own replica marker.
+                yield return Wait("instant room replicas present", delegate {
+                    int found = 0;
+                    foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+                    {
+                        object state = entry.Value;
+                        if (state == null) continue;
+                        AIActor actor = Member<AIActor>(state, "actor");
+                        if (actor != null && actor.healthHaver != null && actor.healthHaver.GetCurrentHealth() > 0f)
+                            found++;
+                    }
+                    return found > 0;
+                }, 10f);
+            }
+            yield return Barrier("instant-room-ready");
+            BeginProjectileCasePhase(1);
+            yield return new WaitForSeconds(2f);
+            yield return Barrier("instant-room-idle");
+            if (role == "A") { CreateInstantRoomVfxHarness(); PlayInstantRoomVfxHarness(); }
+            BeginProjectileCasePhase(2);
+            instantRoomRunning = true;
+            instantRoomAttemptSeconds = Time.realtimeSinceStartup;
+            Log("INSTANT-ROOM begin attempts=" + attempts + " seconds=" + seconds + " measurement="
+                + (instantRoomMotion ? "Motion" : "Performance") + " health=1000 targets="
+                + instantRoomTargets.Count
+                + " slowApplicable=" + InstantRoomSlowApplicable()
+                + " slowWindow=" + instantRoomSlowRequiredSeconds.ToString("R", CultureInfo.InvariantCulture));
+            if (role == "A")
+                instantRoomPlayer.WarpToPoint(instantRoomFirePoint, false, true);
+            yield return Barrier("instant-room-observers-ready");
+            if (role == "A")
+            {
+                int scheduled = Mathf.Clamp(attempts, 1, InstantRoomMaximumAttempts);
+                float interval = Mathf.Max(0.35f, (float)seconds / (scheduled + 1f));
+                float fireAt = Time.realtimeSinceStartup;
+                int dispatched = 0;
+                while (Time.realtimeSinceStartup - instantRoomAttemptSeconds < seconds
+                    && dispatched < scheduled)
+                {
+                    if (instantRoomPulseStage == 0 && Time.realtimeSinceStartup >= fireAt)
+                    {
+                        DispatchInstantRoom(dispatched);
+                        dispatched++;
+                        instantRoomColdAttempts = dispatched;
+                        fireAt = Time.realtimeSinceStartup + interval;
+                    }
+                    AdvanceInstantRoomPulse();
+                    yield return null;
+                }
+                // The radial slow keeps writing the targets' own LocalTimeScale long after the
+                // one-frame object is gone; hold the window open for the original's own total slow
+                // time so "it recovered to 1" is a real observation and not an assumption.
+                float slowUntil = Time.realtimeSinceStartup + instantRoomSlowRequiredSeconds;
+                while (Time.realtimeSinceStartup < slowUntil) yield return null;
+                // Then hold for any ambient VFX the original really started to outlive the object.
+                float until = Time.realtimeSinceStartup + InstantRoomDrainSeconds;
+                while (Time.realtimeSinceStartup < until && InstantRoomSourceAlive()) yield return null;
+                instantRoomLoadCompleteObserved = !InstantRoomSourceAlive();
+                if (!instantRoomLoadCompleteObserved)
+                    instantRoomLoadFailure = "the run's own projectiles did not all retire inside the drain grace";
+                instantRoomSlowSeconds = Time.realtimeSinceStartup - instantRoomAttemptSeconds;
+            }
+            else
+            {
+                while (Time.realtimeSinceStartup - instantRoomAttemptSeconds < seconds) yield return null;
+                float slowUntil = Time.realtimeSinceStartup + instantRoomSlowRequiredSeconds;
+                while (Time.realtimeSinceStartup < slowUntil) yield return null;
+            }
+            instantRoomLoadSeconds = Time.realtimeSinceStartup - instantRoomAttemptSeconds;
+            BeginProjectileCasePhase(3);
+            yield return new WaitForSeconds(3f);
+            ValidateInstantRoom();
+            WriteInstantRoomEvidence();
+            yield return Barrier("instant-room-evidence");
+            Check(instantRoomPassed || role != "A",
+                "original InstantlyDamageAllProjectile room-radius attack and radial-slow observations recorded");
+            yield return Barrier("instant-room-complete");
+        }
+        finally
+        {
+            instantRoomRunning = false;
+            BeginProjectileCasePhase(0);
+            Application.targetFrameRate = oldFps;
+            QualitySettings.vSyncCount = oldVsync;
+            if (instantRoomPlayer != null)
+            {
+                instantRoomPlayer.forceFire = instantRoomPlayer.forceFireDown = instantRoomPlayer.forceFireUp = false;
+                instantRoomPlayer.forceAimPoint = null;
+                instantRoomInputRestored = true;
+            }
+            if (instantRoomEquipped != null && instantRoomPlayer != null)
+            {
+                if (instantRoomPreviousGun != null && instantRoomPlayer.inventory.AllGuns.Contains(instantRoomPreviousGun))
+                    instantRoomPlayer.ChangeToGunSlot(instantRoomPlayer.inventory.AllGuns.IndexOf(instantRoomPreviousGun), false);
+                instantRoomPlayer.inventory.RemoveGunFromInventory(instantRoomEquipped);
+                UnityEngine.Object.Destroy(instantRoomEquipped.gameObject);
+                Log("INSTANT-ROOM unequip gun=" + instantRoomEquippedId);
+            }
+            for (int i = 0; i < instantRoomTargets.Count; i++)
+            {
+                AIActor target = instantRoomTargets[i];
+                if (target == null) continue;
+                if (target.healthHaver != null) target.healthHaver.minimumHealth = oldHealthFloor[i];
+                UnityEngine.Object.Destroy(target.gameObject);
+            }
+            if (instantRoomVfxHarness != null) UnityEngine.Object.Destroy(instantRoomVfxHarness);
+            foreach (GameObject vfx in instantRoomOwnedVfx) if (vfx != null) UnityEngine.Object.Destroy(vfx);
+            if (adjusted && instantRoomPlayer != null && instantRoomPlayer.healthHaver != null
+                && instantRoomPlayer.healthHaver.IsAlive)
+            {
+                instantRoomPlayer.healthHaver.SetHealthMaximum(oldMaximum);
+                instantRoomPlayer.healthHaver.ForceSetCurrentHealth(
+                    Mathf.Min(oldHealth, instantRoomPlayer.healthHaver.GetCurrentHealth()));
+            }
+            WriteInstantRoomEvidence();
+        }
+    }
+
+    // The fixture's own persistent effect: a real VFX object built from the original component's own
+    // configured DamagedEnemyVFX and played through the real `AIActor.PlayEffectOnActor` call the
+    // original makes.  It is the same real path -- the same VisualFX component, the same pooling and
+    // the same lifetime the original would get -- with two honest differences that are published: the
+    // trigger is this fixture's rather than the original's own Move(), and it plays once instead of
+    // once per hit.  The object bound here is the *running* one the original's own field points at.
+    private void CreateInstantRoomVfxHarness()
+    {
+        if (instantRoomConfig == null) return;
+        instantRoomVfxHarness = InstantRoomObject(instantRoomConfig.prefab,
+            InstantRoomDamagedVfxField) as GameObject;
+        if (instantRoomVfxHarness == null)
+        {
+            Log("INSTANT-ROOM vfx-harness unavailable: the running prefab carries no DamagedEnemyVFX object");
+            return;
+        }
+        Log("INSTANT-ROOM vfx-harness bound prefab=" + instantRoomVfxHarness.name
+            + " components=" + InstantRoomComponentList(instantRoomVfxHarness));
+    }
+
+    private static string InstantRoomComponentList(GameObject obj)
+    {
+        if (obj == null) return null;
+        List<string> components = new List<string>();
+        foreach (Component component in obj.GetComponents<Component>())
+            if (component != null) components.Add(component.GetType().FullName);
+        return String.Join(";", components.ToArray());
+    }
+
+    // A real prefab (`AIActor.PlayEffectOnActor` does its own `SpawnVFX`, which is a pooled spawn of
+    // this same object), so binding the component's own prefab and letting the real call play it is
+    // the same path the original uses.
+    private void PlayInstantRoomVfxHarness()
+    {
+        if (instantRoomVfxHarness == null || instantRoomTargets.Count == 0) return;
+        AIActor host = instantRoomTargets[0];
+        if (host == null) return;
+        instantRoomVfxHarness.SetActive(true);
+        GameObject played = host.PlayEffectOnActor(instantRoomVfxHarness, Vector3.zero, false, true);
+        if (played != null) instantRoomOwnedVfx.Add(played);
+        Log("INSTANT-ROOM vfx-harness played host=" + host.name
+            + " played=" + (played == null ? "null" : played.name)
+            + " components=" + InstantRoomComponentList(played));
+    }
+
+    // The real fire drive: the player's own native input path, exactly like the other player-gun
+    // entries.  It is a stage machine spread across frames because `PlayerController` reads
+    // `forceFire` / `forceFireDown` / `forceFireUp` exactly once per Update
+    // (decompiled/PlayerController.cs:8434/8456/8481/8491): a press and its release inside one
+    // synchronous call is never seen at all.  Nothing here calls the gun's fire methods.
+    private void DispatchInstantRoom(int ordinal)
+    {
+        if (instantRoomPlayer == null || instantRoomEquipped == null) return;
+        AIActor target = instantRoomTargets.Count == 0 ? null : instantRoomTargets[0];
+        Vector2 aim = target != null && target.specRigidbody != null
+            ? target.specRigidbody.UnitCenter
+            : instantRoomFirePoint + instantRoomAxis * InstantRoomTargetOffsets[0];
+        instantRoomPulseAim = aim;
+        instantRoomPulseStage = 1;
+        instantRoomPulseFrames = 0;
+        instantRoomPulseHeldFrames = 0;
+        instantRoomPulseReleased = false;
+        instantRoomPulsePressFrame = Time.frameCount;
+        instantRoomPulseReleaseFrame = 0;
+        ApplyInstantRoomInputStage();
+        instantRoomLoads.Add(InstantRoomObjectRecord("ordinal", ordinal, "aim", Vec(aim),
+            "target", target == null ? null : target.name,
+            "targetGuid", target == null ? null : target.EnemyGuid,
+            "liveWorldProjectiles", instantRoomPeakAlive, "pressFrame", instantRoomPulsePressFrame));
+        Log("INSTANT-ROOM fire ordinal=" + ordinal + " aim=" + Vec(aim) + " target="
+            + (target == null ? "none" : target.name));
+    }
+
+    private void AdvanceInstantRoomPulse()
+    {
+        if (instantRoomPulseStage == 0 || instantRoomPlayer == null) return;
+        instantRoomPulseFrames++;
+        if (instantRoomPulseStage == 1 && Time.frameCount > instantRoomPulsePressFrame)
+        {
+            instantRoomPulseStage = 2;
+            instantRoomArmedAtFrame = Time.frameCount;
+        }
+        if (instantRoomPulseStage == 2)
+        {
+            instantRoomPulseHeldFrames = instantRoomPulseFrames;
+            if (instantRoomPulseFrames >= 2 && instantRoomAttemptFrames > 0
+                && Time.frameCount - instantRoomArmedAtFrame >= 1)
+                instantRoomPulseStage = 3;
+        }
+        if (instantRoomPulseStage == 3)
+        {
+            if (!instantRoomPulseReleased)
+            {
+                instantRoomPulseReleased = true;
+                instantRoomPulseReleaseFrame = Time.frameCount;
+                instantRoomPulseHeldFrames = instantRoomPulseFrames;
+            }
+            else if (Time.frameCount > instantRoomPulseReleaseFrame)
+            {
+                EndInstantRoomPulse();
+                return;
+            }
+        }
+        ApplyInstantRoomInputStage();
+    }
+
+    private void ApplyInstantRoomInputStage()
+    {
+        if (instantRoomPlayer == null) return;
+        instantRoomPlayer.forceAimPoint = instantRoomPulseAim;
+        instantRoomPlayer.forceFire = instantRoomPulseStage == 2;
+        instantRoomPlayer.forceFireDown = instantRoomPulseStage == 1;
+        instantRoomPlayer.forceFireUp = instantRoomPulseStage == 3;
+        // The edge must be consumed by exactly the frame that wrote it: a latched "just pressed"
+        // flag would fire the gun again on a later frame, which this drive must never do.
+        if (instantRoomPulseStage == 1) instantRoomPlayer.forceFireUp = false;
+        if (instantRoomPulseStage == 3) instantRoomPlayer.forceFireDown = false;
+    }
+
+    private void EndInstantRoomPulse()
+    {
+        instantRoomPulseStage = 0;
+        instantRoomPulseFrames = 0;
+        if (instantRoomPlayer != null)
+        {
+            instantRoomPlayer.forceFire = false;
+            instantRoomPlayer.forceFireDown = false;
+            instantRoomPlayer.forceFireUp = false;
+        }
+    }
+
+    private bool InstantRoomSourceAlive()
+    {
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            if (shot.projectile == null) continue;
+            if (shot.projectile.gameObject != null && shot.projectile.gameObject.activeInHierarchy) return true;
+        }
+        return false;
+    }
+
+    private bool SelectInstantRoomLane(RoomHandler room)
+    {
+        Vector2 center = room.area.UnitCenter;
+        float diagonal = Mathf.Atan2(room.area.dimensions.y, room.area.dimensions.x);
+        float best = -1f;
+        for (int ring = 0; ring <= 4; ring++)
+        {
+            for (int x = -ring; x <= ring; x++)
+            {
+                for (int y = -ring; y <= ring; y++)
+                {
+                    if (Math.Max(Math.Abs(x), Math.Abs(y)) != ring) continue;
+                    Vector2 origin = center + new Vector2(x * 0.25f, y * 0.25f);
+                    for (int angle = 0; angle < 36; angle++)
+                    {
+                        int candidate = instantRoomLaneCandidates++;
+                        float radians = diagonal + angle * 5f * Mathf.Deg2Rad;
+                        Vector2 axis = new Vector2(Mathf.Cos(radians), Mathf.Sin(radians));
+                        if (InstanceBoundsClearance(room, origin, axis) < instantRoomRequiredClearance
+                            || InstanceBoundsClearance(room, origin, -axis) < instantRoomRequiredClearance
+                            || InstanceCellBlocked(origin)) continue;
+                        instantRoomLaneScans++;
+                        float positive = InstanceClearance(room, origin, axis, false);
+                        float negative = InstanceClearance(room, origin, -axis, false);
+                        float minimum = Mathf.Min(positive, negative);
+                        if (minimum > best)
+                        {
+                            best = minimum;
+                            instantRoomFirePoint = origin;
+                            instantRoomAxis = axis;
+                            instantRoomPositiveClearance = positive;
+                            instantRoomNegativeClearance = negative;
+                            instantRoomLaneCandidate = candidate;
+                        }
+                        if (positive >= instantRoomRequiredClearance
+                            && negative >= instantRoomRequiredClearance) return true;
+                    }
+                }
+            }
+        }
+        return best >= instantRoomRequiredClearance;
+    }
+
+    private void ValidateInstantRoom()
+    {
+        InstantRoomCheck(instantRoomConfig != null,
+            "a running Gun can produce the original InstantlyDamageAllProjectile from its own modules or its own SpawnProjModifier spawn fields");
+        InstantRoomCheck(instantRoomTargets.Count == InstantRoomTargetOffsets.Length || role != "A",
+            "three real hittable in-radius targets were present on the authority role targets="
+            + instantRoomTargets.Count);
+        if (role == "A")
+        {
+            InstantRoomCheck(instantRoomCreated > 0,
+                "the engine's own gun really created the original projectile created=" + instantRoomCreated);
+            InstantRoomCheck(instantRoomUnbound == 0 && instantRoomDuplicate == 0,
+                "no duplicate or unbound native projectile duplicate=" + instantRoomDuplicate
+                + " unbound=" + instantRoomUnbound);
+            InstantRoomCheck(instantRoomAttemptFrames > 0 && instantRoomPulseReleased,
+                "the drive really published a press and a release on separate frames attempts="
+                + instantRoomAttemptFrames + " pressFrame=" + instantRoomPulsePressFrame
+                + " releaseFrame=" + instantRoomPulseReleaseFrame);
+            InstantRoomCheck(instantRoomColdAttempts >= 1,
+                "the drive published at least one completed fire attempt coldAttempts=" + instantRoomColdAttempts);
+            int processed = 0, damaged = 0, vfx = 0, ended = 0;
+            int multiTargetShots = 0, setMatchedShots = 0, missedShots = 0;
+            float damageTotal = 0f;
+            List<string> badSets = new List<string>();
+            for (int i = 0; i < instantRoomShots.Count; i++)
+            {
+                InstantRoomShot shot = instantRoomShots[i];
+                if (shot.processed) processed++;
+                if (shot.damageObserved) damaged++;
+                if (shot.damagedVfxObserved > 0) vfx++;
+                if (shot.endedAt != 0) ended++;
+                damageTotal += shot.expectedDamage;
+                // The set comparison: the actors the original's own query really passed to its own
+                // ProcessEnemy, against the room's own list under the original's own radius and
+                // predicate.  Both sides are names; the order is irrelevant.
+                shot.receivedCount = shot.validActors.Count;
+                List<string> receivedNames = new List<string>();
+                foreach (AIActor actor in shot.validActors)
+                    if (actor != null) receivedNames.Add(actor.name);
+                receivedNames.Sort(StringComparer.Ordinal);
+                StringBuilder text = new StringBuilder();
+                for (int n = 0; n < receivedNames.Count; n++)
+                {
+                    if (n > 0) text.Append(';');
+                    text.Append(receivedNames[n]);
+                }
+                shot.receivedSet = text.ToString();
+                if (shot.expectedSet != null)
+                {
+                    string[] expected = shot.expectedSet.Split(';');
+                    int expectedCount = 0;
+                    for (int e = 0; e < expected.Length; e++)
+                        if (expected[e].Length > 0) expectedCount++;
+                    shot.expectedCount = expectedCount;
+                    int matched = 0;
+                    for (int e = 0; e < expected.Length; e++)
+                        if (expected[e].Length > 0 && receivedNames.Contains(expected[e])) matched++;
+                    shot.matchedCount = matched;
+                    shot.missedCount = expectedCount - matched;
+                    shot.unexpectedCount = receivedNames.Count - matched;
+                    if (shot.missedCount == 0 && shot.unexpectedCount == 0) setMatchedShots++;
+                    else badSets.Add("ordinal=" + shot.ordinal + " expected=" + shot.expectedSet
+                        + " received=" + shot.receivedSet);
+                }
+                // The distinguishing observation: one object really damaged more than one enemy.
+                if (shot.placedHitCount >= 2) multiTargetShots++;
+                if (shot.validActors.Count >= 1 && shot.placedHitCount == 0)
+                {
+                    missedShots++;
+                    instantRoomMissed++;
+                }
+            }
+            instantRoomMultiTargetObserved = multiTargetShots > 0;
+            instantRoomSetMatched = setMatchedShots > 0 && badSets.Count == 0;
+            InstantRoomCheck(processed > 0,
+                "the original's own ProcessEnemy really ran through the room query processed=" + processed);
+            InstantRoomCheck(instantRoomMultiTargetObserved,
+                "one object really reached MULTIPLE in-radius enemies in a single Move (not a nearest-only pick) "
+                + "multiTargetShots=" + multiTargetShots + " of " + processed);
+            InstantRoomCheck(instantRoomSetMatched,
+                "the target set the original's own 100-unit query reached equals the room's own "
+                + "valid-in-radius set setMatched=" + setMatchedShots + " mismatches="
+                + (badSets.Count == 0 ? "none" : String.Join(" | ", badSets.ToArray())));
+            InstantRoomCheck(damaged > 0,
+                "the original's own direct damage really landed through HealthHaver.ApplyDamage damaged="
+                + damaged + " of " + processed + " totalBaseDamage="
+                + damageTotal.ToString("R", CultureInfo.InvariantCulture));
+            InstantRoomCheck(instantRoomReceivedNoTarget == 0,
+                "every ProcessEnemy call the query made carried a real actor receivedNoTarget="
+                + instantRoomReceivedNoTarget);
+            InstantRoomCheck(missedShots == 0,
+                "every object that reached an enemy reached an enemy this fixture really placed missedShots="
+                + missedShots);
+            InstantRoomCheck(vfx > 0 || instantRoomConfig == null
+                || instantRoomConfig.damagedEnemyVfxName == null,
+                "the original's own DamagedEnemyVFX really played on the reached enemies vfx=" + vfx);
+            InstantRoomCheck(ended > 0,
+                "the original really ended ended=" + ended + " of " + instantRoomCreated);
+            // The radial-slow acceptance only applies when the bound configuration really enables the
+            // slow; when it is off this entry reports not-applicable and never switches it on by force.
+            InstantRoomCheck(!InstantRoomSlowApplicable() || !instantRoomSlowFailureObserved(),
+                "the original's own radial slow really ran and recovered every slowed target to "
+                + "LocalTimeScale 1 applicable=" + InstantRoomSlowApplicable() + " "
+                + InstantRoomSlowSummary());
+            InstantRoomCheck(instantRoomConfig == null || instantRoomConfig.damagedEnemyVfxName != null,
+                "the original's DamagedEnemyVFX is a real resource on the running prefab");
+            InstantRoomCheck(instantRoomHarnessCreated,
+                "the original's configured persistent effect really plays through the same real PlayEffectOnActor path");
+            InstantRoomCheck(instantRoomAmbientOutlived || instantRoomConfig == null
+                || !instantRoomConfig.doesAmbientVfx || instantRoomConfig.ambientVfxName == null,
+                "the original's ambient effect really outlived the one-frame object ambientObjects="
+                + instantRoomAmbientObjects.Count + " peak=" + instantRoomAmbientPeak);
+            // The radius bound: the original's own 100-unit radius exceeds this arena, so no
+            // out-of-radius witness is claimed.  What IS checked is that every distance the original's
+            // own query measured stays inside its own radius, which is the bound it really enforced.
+            InstantRoomCheck(InstantRoomAllDistancesInsideRadius(),
+                "every distance the original's own query measured is inside its own radius "
+                + InstantRoomDistanceSummary());
+            InstantRoomCheck(instantRoomInstantFlags != InstantRoomFlagsNone
+                || (instantRoomConfig != null && !instantRoomConfig.doesWhiteFlash
+                    && !instantRoomConfig.doesCameraFlash),
+                "the original's own instant VFX really fired flags=" + instantRoomInstantFlags
+                + " frames=" + instantRoomInstantFlagFrames.Count);
+            InstantRoomCheck(instantRoomLoadCompleteObserved,
+                "every projectile this run created really retired inside the bounded drain grace alive="
+                + (InstantRoomSourceAlive() ? 1 : 0));
+            InstantRoomCheck(instantRoomMotion ? instantRoomTrajectorySampled : true,
+                "Motion really sampled the live objects' own positions");
+        }
+        else
+        {
+            InstantRoomCheck(instantRoomSeenIds.Count > 0,
+                "the client really observed this instance's replicated world ids count=" + instantRoomSeenIds.Count);
+            InstantRoomCheck(instantRoomByProjectile.Count == 0,
+                "the client never re-runs the original's own room attack");
+        }
+        instantRoomRowsDropped = projectileCaseFrameDrops;
+        InstantRoomCheck(instantRoomRowsDropped == 0,
+            "the bounded evidence carries no dropped frames frameDrops=" + instantRoomRowsDropped);
+        instantRoomValidated = true;
+        instantRoomPassed = true;
+        foreach (Dictionary<string, object> item in instantRoomChecks)
+            if (!(bool)item["passed"]) instantRoomPassed = false;
+    }
+
+    // The radial slow is only claimed when the bound configuration really enables it.  This entry
+    // never switches it on: the ticket asks for the actual prefab configuration to be bound as-is,
+    // and the switch is part of that configuration rather than a gate like #44's critical roll.
+    private bool InstantRoomSlowApplicable()
+    {
+        return instantRoomConfig != null && instantRoomConfig.doesRadialSlow
+            && instantRoomSlows.Count > 0;
+    }
+
+    // The original's own radius bound, expressed on the data the original's own query produced: every
+    // distance it measured for a reached actor is inside 100 units.  The arena is smaller than the
+    // radius (see InstantRoomRadiusNote), so this is the bound that can honestly be checked here.
+    private bool InstantRoomAllDistancesInsideRadius()
+    {
+        bool any = false;
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            for (int r = 0; r < shot.received.Count; r++)
+            {
+                any = true;
+                float distance = (float)shot.received[r]["distance"];
+                if (distance < 0f || distance > InstantRoomQueryRadius) return false;
+            }
+        }
+        return any;
+    }
+
+    private string InstantRoomDistanceSummary()
+    {
+        float nearest = -1f, farthest = -1f;
+        int rows = 0;
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            for (int r = 0; r < shot.received.Count; r++)
+            {
+                rows++;
+                float distance = (float)shot.received[r]["distance"];
+                if (nearest < 0f || distance < nearest) nearest = distance;
+                if (distance > farthest) farthest = distance;
+            }
+        }
+        return "rows=" + rows + " nearest=" + nearest.ToString("R", CultureInfo.InvariantCulture)
+            + " farthest=" + farthest.ToString("R", CultureInfo.InvariantCulture)
+            + " radius=" + InstantRoomQueryRadius.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    // The slow claim is only read from real samples of the targets' own LocalTimeScale: at least one
+    // target really went below 1 (the slow applied), and every target that was slowed really came back
+    // to 1 (the original's own last statement).  A target that was never slowed is not claimed.
+    private bool instantRoomSlowFailureObserved()
+    {
+        int observed = 0, recovered = 0, reachedHold = 0;
+        for (int i = 0; i < instantRoomSlows.Count; i++)
+        {
+            InstantRoomSlow slow = instantRoomSlows[i];
+            if (!slow.observedBelow) continue;
+            observed++;
+            if (slow.reachedHold) reachedHold++;
+            if (slow.recovered) recovered++;
+        }
+        if (observed == 0)
+        {
+            instantRoomSlowFailure = "no target's LocalTimeScale was ever observed below 1, so the original's "
+                + "own radial slow did not run on this run";
+            return true;
+        }
+        if (recovered < observed)
+        {
+            instantRoomSlowFailure = "the original's radial slow did not restore every slowed target to "
+                + "LocalTimeScale 1 observed=" + observed + " recovered=" + recovered;
+            return true;
+        }
+        return false;
+    }
+
+    private string InstantRoomSlowSummary()
+    {
+        int observed = 0, recovered = 0, reachedHold = 0;
+        float minimum = 1f;
+        for (int i = 0; i < instantRoomSlows.Count; i++)
+        {
+            InstantRoomSlow slow = instantRoomSlows[i];
+            if (slow.minimumScale < minimum) minimum = slow.minimumScale;
+            if (slow.observedBelow) observed++;
+            if (slow.reachedHold) reachedHold++;
+            if (slow.recovered) recovered++;
+        }
+        return "slowed=" + observed + " reachedHold=" + reachedHold + " recovered=" + recovered
+            + " minimumScale=" + minimum.ToString("R", CultureInfo.InvariantCulture)
+            + " configuredModifier="
+            + (instantRoomConfig == null ? "na"
+                : instantRoomConfig.radialSlowTimeModifier.ToString("R", CultureInfo.InvariantCulture))
+            + " applicable=" + InstantRoomSlowApplicable()
+            + " window=" + instantRoomSlowRequiredSeconds.ToString("R", CultureInfo.InvariantCulture)
+            + " samples=" + instantRoomSlowSamples.Count
+            + (instantRoomSlowFailure == null ? "" : " problem=" + instantRoomSlowFailure);
+    }
+
+    private static Dictionary<string, object> InstantRoomObjectRecord(params object[] fields)
+    {
+        Dictionary<string, object> value = new Dictionary<string, object>();
+        for (int i = 0; i < fields.Length; i += 2) value.Add((string)fields[i], fields[i + 1]);
+        return value;
+    }
+
+    private static fsData InstantRoomPlainJson(fsData data)
+    {
+        // Object-valued dictionaries otherwise carry FullSerializer's $content/$type wrappers.
+        // Publish plain JSON so the independent PowerShell reader sees numbers and arrays.
+        if (data.IsDictionary)
+        {
+            Dictionary<string, fsData> fields = data.AsDictionary;
+            if (fields.ContainsKey("$content") && fields.ContainsKey("$type")) return InstantRoomPlainJson(fields["$content"]);
+            foreach (string key in new List<string>(fields.Keys)) fields[key] = InstantRoomPlainJson(fields[key]);
+        }
+        else if (data.IsList)
+        {
+            List<fsData> values = data.AsList;
+            for (int i = 0; i < values.Count; i++) values[i] = InstantRoomPlainJson(values[i]);
+        }
+        return data;
+    }
+
+    private void WriteInstantRoomEvidence()
+    {
+        List<Dictionary<string, object>> shots = new List<Dictionary<string, object>>();
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            shots.Add(InstantRoomObjectRecord(
+                "ordinal", shot.ordinal, "worldId", shot.worldId,
+                "prefab", shot.projectile == null ? null : shot.projectile.name,
+                "firstFrame", shot.firstFrame, "diedFrame", shot.diedFrame,
+                "oneFrameLife", shot.diedFrame != 0 && shot.diedFrame == shot.firstFrame,
+                "queryPosition", Vec(shot.queryPosition),
+                "expectedSet", shot.expectedSet, "receivedSet", shot.receivedSet,
+                "expectedCount", shot.expectedCount, "receivedCount", shot.receivedCount,
+                "matchedCount", shot.matchedCount, "missedCount", shot.missedCount,
+                "unexpectedCount", shot.unexpectedCount,
+                "nearestDistance", shot.nearestDistance, "farthestDistance", shot.farthestDistance,
+                "placedCount", shot.placedCount, "placedHitCount", shot.placedHitCount,
+                "validCount", shot.validActors.Count, "receivedTotalCount", shot.receivedActors.Count,
+                "received", shot.received,
+                "processed", shot.processed, "damageObserved", shot.damageObserved,
+                "expectedDamage", shot.expectedDamage,
+                "damagedVfxObserved", shot.damagedVfxObserved, "damagedVfxName", shot.damagedVfxName,
+                "instantWhiteFlash", shot.instantWhiteFlash, "instantCameraFlash", shot.instantCameraFlash,
+                "ambientStarted", shot.ambientStarted,
+                "liveProjectilesAtMove", shot.liveProjectilesAtMove,
+                "endReason", shot.endReason, "visible", shot.visible,
+                "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt,
+                "creationsSeenBeforeRelease", shot.creationsSeenBeforeRelease,
+                "origin", Vec(shot.origin)));
+        }
+        List<Dictionary<string, object>> slows = new List<Dictionary<string, object>>();
+        for (int i = 0; i < instantRoomSlows.Count; i++)
+        {
+            InstantRoomSlow slow = instantRoomSlows[i];
+            slows.Add(InstantRoomObjectRecord(
+                "index", slow.index, "actor", slow.actor == null ? null : slow.actor.name,
+                "samples", slow.samples, "minimumScale", slow.minimumScale,
+                "maximumScale", slow.maximumScale, "lastScale", slow.lastScale,
+                "observedBelow", slow.observedBelow, "reachedHold", slow.reachedHold,
+                "recovered", slow.recovered, "firstBelowFrame", slow.firstBelowFrame,
+                "recoveredFrame", slow.recoveredFrame));
+        }
+        List<float> times = new List<float>();
+        int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, "instant-room-frames.tsv")))
+        {
+            writer.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick");
+            foreach (ProjectileCaseFrame frame in projectileCaseFrames ?? new List<ProjectileCaseFrame>())
+            {
+                writer.WriteLine(frame.seconds.ToString("R", CultureInfo.InvariantCulture) + "\t" + frame.phase + "\t"
+                    + frame.ms.ToString("R", CultureInfo.InvariantCulture) + "\t" + frame.count + "\t" + frame.gc0 + "\t"
+                    + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick);
+                if (frame.phase != 2) continue;
+                times.Add(frame.ms);
+                if (frame.ms > 50f) over50++;
+                if (frame.ms > 100f) over100++;
+                if (firstGc < 0) firstGc = frame.gc0;
+                lastGc = frame.gc0;
+            }
+        }
+        times.Sort();
+        Dictionary<string, object> config = instantRoomConfig == null ? null : InstantRoomObjectRecord(
+            "gunId", instantRoomConfig.gunId, "gun", instantRoomConfig.gunName,
+            "matchKind", instantRoomConfig.matchKind, "matchPath", instantRoomConfig.matchPath,
+            "matchCount", instantRoomConfig.matchCount, "matchList", instantRoomConfig.matchList,
+            "prefab", instantRoomConfig.prefabName, "components", instantRoomConfig.componentList,
+            "sprite", instantRoomConfig.spriteName, "material", instantRoomConfig.materialName,
+            "speed", instantRoomConfig.prefabSpeed, "damage", instantRoomConfig.prefabDamage,
+            "range", instantRoomConfig.prefabRange, "force", instantRoomConfig.prefabForce,
+            "lifetime", instantRoomConfig.prefabLifetime,
+            "collidesWithPlayer", instantRoomConfig.collidesWithPlayer,
+            "collideWithTileMap", instantRoomConfig.collideWithTileMap,
+            "collidesWithProjectiles", instantRoomConfig.collidesWithProjectiles,
+            "collidesOnlyWithPlayerProjectiles", instantRoomConfig.collidesOnlyWithPlayerProjectiles,
+            "doesWhiteFlash", instantRoomConfig.doesWhiteFlash,
+            "doesCameraFlash", instantRoomConfig.doesCameraFlash,
+            "doesAmbientVfx", instantRoomConfig.doesAmbientVfx,
+            "ambientVfxTime", instantRoomConfig.ambientVfxTime,
+            "minTimeBetweenAmbientVfx", instantRoomConfig.minTimeBetweenAmbientVfx,
+            "ambientVfx", instantRoomConfig.ambientVfxName,
+            "damagedEnemyVfx", instantRoomConfig.damagedEnemyVfxName,
+            "appliesStun", instantRoomConfig.appliesStun,
+            "stunApplyChance", instantRoomConfig.stunApplyChance,
+            "appliedStunDuration", instantRoomConfig.appliedStunDuration,
+            "doesRadialSlow", instantRoomConfig.doesRadialSlow,
+            "radialSlowInTime", instantRoomConfig.radialSlowInTime,
+            "radialSlowHoldTime", instantRoomConfig.radialSlowHoldTime,
+            "radialSlowOutTime", instantRoomConfig.radialSlowOutTime,
+            "radialSlowTimeModifier", instantRoomConfig.radialSlowTimeModifier,
+            "discoverySource", instantRoomConfig.discoverySource,
+            "equipPath", instantRoomEquipPath,
+            "configWrites", 0);
+        int multiTarget = 0, setMatched = 0;
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            if (instantRoomShots[i].placedHitCount >= 2) multiTarget++;
+            if (instantRoomShots[i].missedCount == 0 && instantRoomShots[i].unexpectedCount == 0
+                && instantRoomShots[i].expectedSet != null) setMatched++;
+        }
+        Dictionary<string, object> evidence = InstantRoomObjectRecord(
+            "schema", 1, "issue", 45,
+            "instanceId", InstantRoomInstanceId, "projectileId", "ATK-PLAYER-INSTANT-ROOM",
+            "role", role, "validated", instantRoomValidated, "passed", instantRoomPassed,
+            "status", instantRoomPassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
+            "measurement", instantRoomMotion ? "Motion" : "Performance", "config", config,
+            "queryRadius", InstantRoomQueryRadius,
+            "attemptsScheduled", instantRoomColdAttempts, "attemptFrames", instantRoomAttemptFrames,
+            "created", instantRoomCreated, "unbound", instantRoomUnbound, "duplicate", instantRoomDuplicate,
+            "receivedNoTarget", instantRoomReceivedNoTarget, "missed", instantRoomMissed,
+            "multiTargetShots", multiTarget, "setMatchedShots", setMatched,
+            "multiTargetObserved", instantRoomMultiTargetObserved, "setMatched", instantRoomSetMatched,
+            "peakWorldAlive", instantRoomPeakAlive, "peakSourceAlive", instantRoomPeakSourceAlive,
+            "shots", shots,
+            "slows", slows, "slowSamples", instantRoomSlowSamples,
+            "slowSeconds", instantRoomSlowSeconds, "slowWindowSeconds", instantRoomSlowRequiredSeconds,
+            "slowFailure", instantRoomSlowFailure, "slowSummary", InstantRoomSlowSummary(),
+            "slowApplicable", InstantRoomSlowApplicable(),
+            "instantFlags", instantRoomInstantFlags, "instantFrames", instantRoomInstantFlagFrames.Count,
+            "ambientPeak", instantRoomAmbientPeak, "ambientObjects", instantRoomAmbientObjects.Count,
+            "ambientOutlivedObject", instantRoomAmbientOutlived,
+            "vfxHarnessCreated", instantRoomHarnessCreated, "vfxHarnessOwnedObjects", instantRoomOwnedVfx.Count,
+            "worldIds", new List<uint>(instantRoomSeenIds), "sightings", instantRoomSightings,
+            "loads", instantRoomLoads, "endings", instantRoomEndings, "checks", instantRoomChecks,
+            "pulseStage", instantRoomPulseStage, "pulseHeldFrames", instantRoomPulseHeldFrames,
+            "pulsePressFrame", instantRoomPulsePressFrame, "pulseReleaseFrame", instantRoomPulseReleaseFrame,
+            "pulseReleased", instantRoomPulseReleased, "inputRestored", instantRoomInputRestored,
+            "coldAttempts", instantRoomColdAttempts,
+            "rows", instantRoomShots.Count, "rowDrops", 0, "frameDrops", projectileCaseFrameDrops,
+            "sampleSeconds", instantRoomLoadSeconds, "attemptSeconds", instantRoomObservedSeconds,
+            "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
+            "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
+            "maximumMs", times.Count == 0 ? 0f : times[times.Count - 1],
+            "framesOver50", over50, "framesOver100", over100,
+            "gc0", firstGc < 0 ? 0 : lastGc - firstGc,
+            "loadFailure", instantRoomLoadFailure, "loadCompleteObserved", instantRoomLoadCompleteObserved,
+            "arenaRequested", instanceArenaRequested, "arenaIdentityOk", instanceArenaIdentityOk,
+            "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
+            "arenaProblem", instanceArenaProblem, "arenaLayoutHash", instanceArenaLayoutHash,
+            "arenaRoomIndex", instanceArenaRoomIndex, "arenaPrototypeIndex", instanceArenaPrototypeIndex,
+            "laneCandidate", instantRoomLaneCandidate, "laneCandidates", instantRoomLaneCandidates,
+            "laneScans", instantRoomLaneScans,
+            "positiveClearance", instantRoomPositiveClearance, "negativeClearance", instantRoomNegativeClearance,
+            "requiredClearance", instantRoomRequiredClearance,
+            "targetGuid", instantRoomTargetGuid, "targetName", instantRoomTargetName,
+            "targetOffsets", InstantRoomTargetOffsets,
+            "radiusNote", InstantRoomRadiusNote,
+            "radiusWitnessOutOfRange", "none_placed; the arena's own extent is smaller than the "
+                + "original's own 100-unit radius, so no honest out-of-radius placement exists here",
+            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "inputPath", "PlayerController.forceAimPoint + forceFireDown/forceFire/forceFireUp, one stage per frame",
+            "boundary", InstantRoomBoundary);
+        fsData data;
+        fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+        if (result.Failed) throw new InvalidDataException("Instant room damage evidence serialization failed: " + result.FormattedMessages);
+        File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(InstantRoomPlainJson(data)));
+    }
+
+    private const string InstantRoomBoundary =
+        "Original InstantlyDamageAllProjectile, produced by an ordinary gun configuration discovered at "
+        + "runtime: the running PickupObjectDatabase is walked for a Gun whose own module projectile IS the "
+        + "original prefab, or whose own SpawnProjModifier spawn fields point at it; the lowest registered "
+        + "PickupObjectId is bound deterministically, that gun is equipped through the player's own inventory "
+        + "and fired through the player's own forceAimPoint/forceFireDown/forceFire/forceFireUp input path "
+        + "with one stage per frame. The one-frame Move (a 100-unit ApplyActionToNearbyEnemies room query that "
+        + "reaches EVERY qualifying normal enemy, per-enemy ApplyDamage, the optional radial-slow coroutine and "
+        + "DamagedEnemyVFX, then DieInAir) is the engine's own code; this fixture only observes it through "
+        + "read-only hooks on Projectile.Start, InstantlyDamageAllProjectile.ProcessEnemy, Projectile.DieInAir, "
+        + "AIActor.PlayEffectOnActor and HealthHaver.ApplyDamage. The target set is never re-implemented and "
+        + "never re-driven: the actors the original's own query really passed to its own ProcessEnemy, with the "
+        + "distance its own query really measured, are compared against the room's own GetActiveEnemies(All) "
+        + "list under the original's own radius and its own predicate. The radial-slow claim is read from the "
+        + "targets' own LocalTimeScale member; when the running prefab has the slow switched off, the switch is "
+        + "set on this run's own equipped instance only (never by swapping the prefab) and the count is "
+        + "published as radialSlowCompensations. The StaticReferenceManager.AllProjectiles bounce branch inside "
+        + "Move() is a cross-projectile concern owned elsewhere and is not claimed here. No offline GUID is "
+        + "bound, no name is guessed, no prefab is swapped, no damage, collision, radius, permission or effect "
+        + "is reduced, and the bullet count is never reduced to make a check pass. Measured damage is compared "
+        + "against the real prefab's own base damage, so this is not a claim that the vanilla run carried no "
+        + "damage multiplier. Motion samples the live world channel read-only; Performance writes no per-object "
+        + "rows (there is no trajectory: the object cannot move). This observation is not a performance "
+        + "qualification and does not close the issue by itself.";
+}

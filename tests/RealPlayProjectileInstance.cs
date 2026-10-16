@@ -1295,6 +1295,12 @@ public sealed partial class RealPlayProbe
         public int scheduleLoadFirstFrame, scheduleLoadLastFrame;
         public float[] aimedRelativeAnglesDegrees;
         public float aimedSpeed;
+        // #36 diagnosis: the entries' own self-spawn census -- how many projectiles the fixture's
+        // own source really made the engine create, counted at the fixture's native creation
+        // callback and independent of the network side. It is a diagnostic published BESIDE the
+        // network-side count, never a pass condition and never a fail condition; it stays 0 for
+        // every entry that does not fill it, so the shared contract is unchanged elsewhere.
+        public int instanceSelfSpawned;
         // g197 (#33) pressure entry: what the repeated-volley load really produced on this peer. The
         // per-bullet IDs live in `bullets`/`replicas`; these fields are the load-level numbers and
         // the load-window frame distribution of the shared low-overhead probe series. They stay
@@ -1400,6 +1406,10 @@ public sealed partial class RealPlayProbe
             evidence.scheduleLoadLastFrame = redShotgunLoadLastFrame;
             evidence.aimedRelativeAnglesDegrees = redShotgunDryDirections;
             evidence.aimedSpeed = RedShotgunSpeed;
+            // #36 diagnosis: the fixture's own self-spawn census, published beside the network-side
+            // count so 0/5 can be read without conflating "the fixture never fired" (harness) with
+            // "the product did not deliver/capture" (product). Diagnostic only.
+            evidence.instanceSelfSpawned = instanceSelfSpawned;
         }
         // g197: the pressure entry's load identity. It reuses the schedule field group the red
         // shotgun entry added (which stays null/zero for every other entry) and adds the load-level
@@ -1508,8 +1518,10 @@ public sealed partial class RealPlayProbe
                 + "volley schedule is counted in native BulletScript ticks read from a real scheduler script's Bullet.Tick (never a coroutine frame or a "
                 + "wall-clock count) and its spacing is below the lifetime the non-spawning dry run of the configured original script measured, so consecutive "
                 + "volleys really overlap; every bullet must end through the real script Vanish, and a real HitRigidbody/HitTile end is FAIL_ARENA. The motion "
-                + "measurement writes per-bullet trajectory rows for a deterministic sample of volleys whose stride is derived from the measured lifetime and a "
-                + "fixed row budget, and it is not a complete per-bullet trajectory record of the whole load; the performance measurement writes no per-bullet "
+                + "measurement writes per-bullet trajectory rows for a deterministic sample keyed by the real world ID (worldId % stride == 0, the same key on "
+                + "both peers) whose stride is derived from the measured lifetime and a fixed row budget; the host writes at most one row per native tick per "
+                + "sampled bullet and the client stops admitting new sampled replicas at half of its bounded row series, so it is not a complete per-bullet "
+                + "trajectory record of the whole load; the performance measurement writes no per-bullet "
                 + "trajectory rows and no per-bullet resource identity at all and reuses the shared per-frame probe series, whose load window is delimited by the "
                 + "dispatch loop's own frames. Root IsEnded is recorded but never used as script completion. This observation is not a performance qualification, "
                 + "does not close issue #33 by itself and does not claim the load is smooth."

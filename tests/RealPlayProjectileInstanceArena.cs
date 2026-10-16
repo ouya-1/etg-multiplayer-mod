@@ -84,6 +84,7 @@ public static class ProjectileInstanceArenaPlan
     // must measure in the same peer-identical, decoration-free room.  It is admitted as a named
     // instance exactly like the others and every other id is still refused.
     public const string GrenadeInstanceId = "grenade-height-bounce";
+    public const string InstantRoomInstanceId = "instant-room-damage";
     public const string TachyonInstanceId = "tachyon-endpoint-reverse";
     public const string InstantSingleInstanceId = "instant-single-target";
     public const string RaidenBeamInstanceId = "raiden-multitarget-beam";
@@ -178,6 +179,7 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, InputGuidedInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, RobotechInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, GrenadeInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, InstantRoomInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, TachyonInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, InstantSingleInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, RaidenBeamInstanceId, StringComparison.Ordinal)

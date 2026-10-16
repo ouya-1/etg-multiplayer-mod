@@ -126,6 +126,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBoomerangDiagnostics(observation);
         InstallInputGuidedDiagnostics(observation);
         InstallRobotechDiagnostics(observation);
+        InstallInstantRoomDiagnostics(observation);
         InstallGrenadeDiagnostics(observation);
         InstallTachyonDiagnostics(observation);
         InstallInstantSingleDiagnostics(observation);
@@ -194,6 +195,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ObserveBoomerangFrame();
         ObserveInputGuidedFrame();
         ObserveRobotechFrame();
+        ObserveInstantRoomFrame();
         ObserveGrenadeFrame();
         ObserveTachyonFrame();
         ObserveInstantSingleFrame();
@@ -821,6 +823,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (BoomerangMode) yield return BoomerangReturnChecks();
                 else if (InputGuidedMode) yield return InputGuidedOwnerAimChecks();
                 else if (GrenadeMode) yield return GrenadeHeightBounceChecks();
+                else if (InstantRoomMode) yield return InstantRoomDamageChecks();
                 else if (ChancebulonMouthMode) yield return ChancebulonMouthChecks();
                 else if (TachyonMode) yield return TachyonEndpointReverseChecks();
                 else if (InstantSingleMode) yield return InstantSingleTargetChecks();

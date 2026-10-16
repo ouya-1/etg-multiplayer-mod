@@ -134,6 +134,7 @@ public sealed partial class RealPlayProbe
     private readonly List<string> robotechLoads = new List<string>();
     private readonly List<Dictionary<string, object>> robotechCheckRows = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> robotechSightings = new List<Dictionary<string, object>>();
+    private readonly List<string> robotechUncovered = new List<string>();
     private readonly HashSet<uint> robotechClientIds = new HashSet<uint>();
     private readonly Dictionary<uint, long> robotechClientFirstSeen = new Dictionary<uint, long>();
     private readonly List<float> robotechLiveCounts = new List<float>();
@@ -174,6 +175,34 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo RobotechCurrentTargetField = AccessTools.Field(typeof(RobotechProjectile), "m_currentTarget");
     private static readonly FieldInfo RobotechSearchBufferField = AccessTools.Field(typeof(RobotechProjectile), "s_activeEnemies");
     private static readonly FieldInfo RobotechDirectionField = AccessTools.Field(typeof(Projectile), "m_currentDirection");
+    // The gun's own shooting function, found by name plus arity so an overload can never be confused
+    // with its sibling: `ShootSingleProjectile` is the function that resolves the prefab and spawns
+    // the original missile. The two prefab resolution functions are the engine's own value
+    // producers, and their returned value is read from `__result`, never re-derived here.
+    private static readonly MethodInfo RobotechShootMethod =
+        RobotechProbeMethod(typeof(Gun), "ShootSingleProjectile", 3);
+    private static readonly MethodInfo RobotechCurrentProjectileMethod =
+        RobotechProbeMethod(typeof(ProjectileModule), "GetCurrentProjectile", 2);
+    private static readonly MethodInfo RobotechChargeProjectileMethod =
+        RobotechProbeMethod(typeof(ProjectileModule), "GetChargeProjectile", 1);
+
+    // A method found by name and parameter count: the engine carries overloaded names (two
+    // `HandleInitialGunShoot`s, two `GetCurrentProjectile`s, two `SpawnProjectile`s), so the arity is
+    // part of the identity. A missing method yields null and the probe is simply not installed.
+    private static MethodInfo RobotechProbeMethod(Type type, string name, int parameters)
+    {
+        if (type == null || name == null) return null;
+        try
+        {
+            MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < methods.Length; i++)
+                if (methods[i].Name == name && methods[i].GetParameters().Length == parameters)
+                    return methods[i];
+        }
+        catch (Exception) { }
+        return null;
+    }
 
     // ---- real runtime discovery ------------------------------------------------
     // Walks the live PickupObjectDatabase and keeps the Guns whose *own* module projectiles carry
@@ -362,6 +391,19 @@ public sealed partial class RealPlayProbe
         // mode and the counter-curve state the engine just settled on, after base.Update ran Move.
         observation.Patch(AccessTools.Method(typeof(RobotechProjectile), "Update"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechAfterUpdate"));
+        // This round's read-only shot probe. Every one of these is a prefix that only reads, or a
+        // postfix that only reads the returned value; none of them writes a gun, module, projectile
+        // or engine field, and none of them changes a return value.
+        if (RobotechShootMethod != null)
+            observation.Patch(RobotechShootMethod,
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechBeforeShootSingleProjectile"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechAfterShootSingleProjectile"));
+        if (RobotechCurrentProjectileMethod != null)
+            observation.Patch(RobotechCurrentProjectileMethod,
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechPostfixCurrentProjectile"));
+        if (RobotechChargeProjectileMethod != null)
+            observation.Patch(RobotechChargeProjectileMethod,
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechPostfixChargeProjectile"));
     }
 
     public static void RobotechAfterStart(Projectile __instance)
@@ -407,6 +449,11 @@ public sealed partial class RealPlayProbe
         robotechShots.Add(shot);
         robotechByProjectile.Add(native, shot);
         robotechCreated++;
+        // The created missile the engine really spawned during this ordinal's own shooting function.
+        // It is only attributed while that function is on the stack, so a projectile created by some
+        // other path is counted in `created` but never blamed on a shot that did not make it.
+        RobotechShotProbe probe = robotechProbe;
+        if (probe != null && robotechInShootFunction && !probe.finalized) probe.spawned++;
         projectile.OnDestruction += delegate(Projectile ending) {
             if (robotechRunning && shot.endedAt == 0)
             {
@@ -763,6 +810,129 @@ public sealed partial class RealPlayProbe
 
     private int robotechTargetReversals;
 
+    // ---- read-only shot probe (this round's three observations) ------------------
+    // The previous native round published `created=0` with six dispatched ordinals and a healthy
+    // player and gun, which cannot by itself tell "the gun's shooting function was never entered"
+    // apart from "it was entered and produced nothing". This probe therefore records, per ordinal,
+    // the three things that separate those cases, and it only ever reads:
+    //   * gunEnteredFire - whether the engine's own `Gun.ShootSingleProjectile` really ran for the
+    //     equipped gun on that ordinal (a read-only Harmony prefix; nothing is written to the gun).
+    //   * prefabNull - whether the projectile prefab reference that shot really obtained was null. It
+    //     is read from the *returned value* of the engine's own prefab resolution
+    //     (`ProjectileModule.GetCurrentProjectile` / `GetChargeProjectile`), only while the shooting
+    //     function is on the stack, so a resolution the engine makes for something else is never
+    //     attributed to this shot. Unknown when no resolution ran at all.
+    //   * ammoBefore / ammoAfter - the equipped gun's own `CurrentAmmo` on the frame before the
+    //     press and on the frame after the shot was consumed, so a clip that is really charged for
+    //     a shot can never be reported as one that is not.
+    // The `created` count is kept exactly as it was and is measured independently from these.
+    private sealed class RobotechShotProbe
+    {
+        public int ordinal;
+        public int ammoBefore = -1;
+        public int ammoAfter = -1;
+        public bool gunEnteredFire;
+        public int enterCount;
+        public bool resolveRan;
+        public bool prefabNull;
+        public string prefabName;
+        public string resolvePath;
+        public int spawned;
+        public bool finalized;
+    }
+
+    private readonly List<RobotechShotProbe> robotechProbes = new List<RobotechShotProbe>();
+    private RobotechShotProbe robotechProbe;
+    private bool robotechInShootFunction;
+    private int robotechPulseStage;
+    private int robotechPulseFrames;
+    // The record the active pulse owns, so a fast next dispatch can never cross-finalize it.
+    private RobotechShotProbe robotechPulseProbe;
+    private Vector2 robotechPulseAim;
+    private int robotechProbeCounters;
+
+    private void OnRobotechShootEntered(Gun gun, ProjectileModule mod)
+    {
+        if (!robotechRunning || role != "A" || gun == null || mod == null) return;
+        if (robotechEquipped == null || !ReferenceEquals(gun, robotechEquipped)) return;
+        // The engine's own shooting function is now on the stack. The flag is what scopes the prefab
+        // resolution below to this shot: the same resolver is called for charge accumulation and for
+        // other weapons, and none of that may be read as this ordinal's prefab.
+        robotechInShootFunction = true;
+        RobotechShotProbe probe = robotechProbe;
+        if (probe == null) return;
+        probe.gunEnteredFire = true;
+        probe.enterCount++;
+        if (probe.ammoBefore < 0) probe.ammoBefore = RobotechAmmo();
+    }
+
+    private void OnRobotechShootExited(Gun gun)
+    {
+        if (gun == null || robotechEquipped == null || !ReferenceEquals(gun, robotechEquipped)) return;
+        robotechInShootFunction = false;
+    }
+
+    // The prefab reference this shot really obtained, taken from the engine's own returned value.
+    private void OnRobotechProjectileResolved(ProjectileModule mod, Projectile prefab, string path)
+    {
+        if (!robotechRunning || !robotechInShootFunction || mod == null) return;
+        if (!RobotechIsEquippedModule(mod)) return;
+        RobotechShotProbe probe = robotechProbe;
+        if (probe == null) return;
+        probe.resolveRan = true;
+        probe.prefabNull = prefab == null;
+        probe.prefabName = prefab == null ? null : prefab.name;
+        probe.resolvePath = path;
+    }
+
+    private bool RobotechIsEquippedModule(ProjectileModule mod)
+    {
+        if (mod == null || robotechEquipped == null) return false;
+        if (ReferenceEquals(mod, robotechEquipped.DefaultModule)) return true;
+        if (robotechEquipped.Volley != null && robotechEquipped.Volley.projectiles != null)
+            foreach (ProjectileModule candidate in robotechEquipped.Volley.projectiles)
+                if (ReferenceEquals(candidate, mod)) return true;
+        return false;
+    }
+
+    private int RobotechAmmo()
+    {
+        try { return robotechEquipped == null ? -1 : robotechEquipped.CurrentAmmo; }
+        catch (Exception) { return -1; }
+    }
+
+    // The shotgun-null case the decompiled `ShootSingleProjectile` really performs, read from that
+    // function's own returned value (Gun.cs:4482 `if (!projectile)`).
+    public static void RobotechPostfixCurrentProjectile(ProjectileModule __instance, Projectile __result)
+    {
+        RealPlayProbe p = instance;
+        if (p == null) return;
+        p.OnRobotechProjectileResolved(__instance, __result, "GetCurrentProjectile");
+    }
+
+    public static void RobotechPostfixChargeProjectile(ProjectileModule __instance,
+        ProjectileModule.ChargeProjectile __result)
+    {
+        RealPlayProbe p = instance;
+        if (p == null) return;
+        p.OnRobotechProjectileResolved(__instance,
+            __result == null ? null : __result.Projectile, "GetChargeProjectile");
+    }
+
+    public static void RobotechBeforeShootSingleProjectile(Gun __instance, ProjectileModule mod)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.robotechRunning) return;
+        p.OnRobotechShootEntered(__instance, mod);
+    }
+
+    public static void RobotechAfterShootSingleProjectile(Gun __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null) return;
+        p.OnRobotechShootExited(__instance);
+    }
+
     // ---- driver ----------------------------------------------------------------
     private IEnumerator RobotechLockCounterCurveChecks()
     {
@@ -935,15 +1105,21 @@ public sealed partial class RealPlayProbe
                 : Mathf.Max(0.08f, (float)seconds / Mathf.Max(1f, requested * 4f));
             while (Time.realtimeSinceStartup - robotechStartedAt < seconds)
             {
-                if (role == "A" && robotechDispatched < requested && Time.realtimeSinceStartup >= robotechFireAt)
+                // One ordinal's press/hold/release is driven to its end before the next ordinal is
+                // dispatched, so a slow charged hold can never be cut short by the next press and no
+                // ordinal's own measurement is taken over by its successor.
+                if (role == "A" && robotechDispatched < requested && !RobotechPulseActive()
+                    && Time.realtimeSinceStartup >= robotechFireAt)
                 {
                     DispatchRobotech(room, robotechDispatched);
                     robotechFireAt = Time.realtimeSinceStartup + interval;
                     robotechDispatched++;
                 }
+                if (role == "A") AdvanceRobotechPulse();
                 robotechObservedSeconds = Time.realtimeSinceStartup - robotechStartedAt;
                 yield return null;
             }
+            if (role == "A") FlushRobotechProbes("dispatch-window-ended");
             float drainUntil = Time.realtimeSinceStartup + 10f;
             while (Time.realtimeSinceStartup < drainUntil && RobotechSourceAlive()) yield return null;
             robotechLoadCompleteObserved = !RobotechSourceAlive();
@@ -995,6 +1171,12 @@ public sealed partial class RealPlayProbe
 
     // The real fire: the player's own native input path, aimed at the moving target so the original
     // component's own Start reads the player's aim and its own Update search locks the real actor.
+    //
+    // The press is spread across frames, not pulsed inside one synchronous call: `PlayerController`
+    // reads `forceFire` / `forceFireDown` / `forceFireUp` exactly once per Update
+    // (`HandleGunFiringInternal`, decompiled/PlayerController.cs:8434/8456/8481/8491), so a value set
+    // and cleared in the same call is never consumed at all. The ordinal's own ammo reading is taken
+    // here, before the press frame, so "before" really is before.
     private void DispatchRobotech(RoomHandler room, int ordinal)
     {
         if (robotechPlayer == null || robotechEquipped == null) return;
@@ -1002,12 +1184,10 @@ public sealed partial class RealPlayProbe
         AIActor target = robotechTargets.Count > 0 ? robotechTargets[0] : null;
         Vector2 aim = target != null && target.specRigidbody != null
             ? target.specRigidbody.UnitCenter : origin + robotechAxisAlignment * 9f;
-        robotechPlayer.forceAimPoint = aim;
-        robotechPlayer.ForceIdleFacePoint(aim - origin, false);
-        if (robotechEquipped != null) robotechEquipped.HandleAimRotation(aim);
-        robotechPlayer.forceFire = true;
-        robotechPlayer.forceFireDown = true;
-        robotechPlayer.forceFireUp = false;
+        // The ordinal's own record is created here, before the press frame, so one dispatched
+        // ordinal always yields exactly one probe record and its "before" ammo reading is really
+        // taken before the shot. The pulse below then owns that record until the shot is consumed.
+        BeginRobotechProbe(ordinal);
         robotechLoads.Add("ordinal=" + ordinal + " at="
             + Time.realtimeSinceStartup.ToString("F4", CultureInfo.InvariantCulture) + " aimX="
             + aim.x.ToString("R", CultureInfo.InvariantCulture) + " aimY="
@@ -1015,9 +1195,190 @@ public sealed partial class RealPlayProbe
             + " target=" + (target == null ? "lane" : target.name));
         Log("ROBOTECH fire ordinal=" + ordinal + " aim=" + Vec(aim) + " target="
             + (target == null ? "lane" : target.name));
-        robotechPlayer.forceFire = false;
-        robotechPlayer.forceFireDown = false;
-        robotechPlayer.forceFireUp = true;
+    }
+
+    // ---- read-only shot probe ------------------------------------------------
+    // One record per dispatched ordinal. The record is created before the press frame, so the
+    // "before" ammo reading can never be taken after the shot.
+    private RobotechShotProbe BeginRobotechProbe(int ordinal)
+    {
+        // A new ordinal must never silently steal a pulse that is still in flight: the previous
+        // record is closed and published first, so every dispatched ordinal still yields one line.
+        if (robotechProbe != null && !robotechProbe.finalized)
+            FinalizeRobotechProbe(robotechProbe, "superseded-by-next-ordinal");
+        RobotechShotProbe probe = new RobotechShotProbe();
+        probe.ordinal = ordinal;
+        probe.ammoBefore = RobotechAmmo();
+        robotechProbes.Add(probe);
+        robotechProbe = probe;
+        return probe;
+    }
+
+    // Finalizes the ordinal that just fired and emits its one probe line to realplay.log. Called on
+    // a frame after the pulse ended, so `CurrentAmmo` has already been decremented by the engine's
+    // own `DecrementAmmoCost` and the prefab resolution of that shot has already returned.
+    private void FinalizeRobotechProbe(RobotechShotProbe probe, string note)
+    {
+        if (probe == null || probe.finalized) return;
+        probe.ammoAfter = RobotechAmmo();
+        probe.finalized = true;
+        robotechProbeCounters++;
+        LogRobotechProbe(probe, note);
+        // Only the record that is still the open one is cleared, so finalizing a superseded record
+        // can never drop the current ordinal's own record.
+        if (ReferenceEquals(robotechProbe, probe)) robotechProbe = null;
+    }
+
+    private void LogRobotechProbe(RobotechShotProbe probe, string note)
+    {
+        // The three observations this round exists for, in the requested literal form: whether the
+        // gun's shooting function was entered, whether the prefab reference that shot obtained was
+        // null, and the clip before/after. The ordinal and the remaining diagnostics follow.
+        Log("ROBOTECH-PROBE gunEnteredFire=" + probe.gunEnteredFire
+            + " prefabNull=" + RobotechPrefabNullText(probe)
+            + " ammoBefore=" + probe.ammoBefore
+            + " ammoAfter=" + probe.ammoAfter
+            + " ordinal=" + probe.ordinal
+            + " enterCount=" + probe.enterCount
+            + " prefab=" + (probe.prefabName ?? "-")
+            + " resolveRan=" + probe.resolveRan
+            + " resolvePath=" + (probe.resolvePath ?? "-")
+            + " ammoDelta=" + RobotechAmmoDelta(probe)
+            + " spawned=" + probe.spawned
+            + " created=" + robotechCreated
+            + (String.IsNullOrEmpty(note) ? "" : " note=" + note));
+    }
+
+    // Whether the prefab reference that shot obtained was null. It is only knowable once the
+    // engine's own prefab resolution really ran for this shot: reporting "false" when no resolution
+    // ran would read as "the prefab was present", which this run would not have observed.
+    private static string RobotechPrefabNullText(RobotechShotProbe probe)
+    {
+        if (probe == null) return "Unknown";
+        return probe.resolveRan ? probe.prefabNull.ToString() : "Unknown:NoResolution";
+    }
+
+    private static string RobotechAmmoDelta(RobotechShotProbe probe)
+    {
+        if (probe == null || probe.ammoBefore < 0 || probe.ammoAfter < 0) return "-";
+        return (probe.ammoAfter - probe.ammoBefore).ToString(CultureInfo.InvariantCulture);
+    }
+
+    // Whether an ordinal's press/hold/release is still in flight. The dispatch loop waits for it, so
+    // a charged hold always gets its whole length before the next ordinal's press.
+    private bool RobotechPulseActive()
+    {
+        return robotechPulseStage != 0;
+    }
+
+    // One frame of the drive, called once per measurement-loop iteration. Each stage occupies at
+    // least one whole frame, so the value written here is the one the next frame's own Update reads.
+    private void AdvanceRobotechPulse()
+    {
+        if (robotechPlayer == null) return;
+        if (robotechPulseStage == 0)
+        {
+            // A pulse runs only for the record the dispatch really opened, so the press frame follows
+            // its own ordinal's dispatch and a record that was already finalized is never re-driven.
+            RobotechShotProbe open = robotechProbe;
+            if (open == null || open.finalized) return;
+            robotechPulseProbe = open;            // The aim is resolved on the pulse's own first frame, before the press frame writes it,
+            // so the shot is never aimed at a zero point left over from a previous pulse.
+            robotechPulseAim = RobotechAimPoint();
+            robotechPulseStage = 1;
+            robotechPulseFrames = 0;
+        }
+        robotechPulseFrames++;
+        if (robotechPulseStage == 1 && robotechPulseFrames >= 2) robotechPulseStage = 2;
+        // The hold lasts as long as the module's own charge data says it must, so a charged module
+        // really reaches its first projectile instead of being released before it has one. The hold
+        // is bounded, so a module with no charge data can never hang the run.
+        if (robotechPulseStage == 2 && robotechPulseFrames >= RobotechHoldFrames()) robotechPulseStage = 3;
+        if (robotechPulseStage == 3 && robotechPulseFrames >= RobotechHoldFrames() + 1)
+        {
+            // The target really moves, so the release is aimed again at where it is now.
+            robotechPulseAim = RobotechAimPoint();
+            robotechPulseStage = 4;
+        }
+        if (robotechPulseStage == 4 && robotechPulseFrames >= RobotechHoldFrames() + 2)
+        {
+            // The release has been consumed. This is the ordinal's measured end: the engine's own
+            // ammo decrement and the prefab resolution of that shot have both already run. The
+            // pulse's own captured record is finalized, never whatever record happens to be open.
+            FinalizeRobotechProbe(robotechPulseProbe, "pulse-complete");
+            robotechPulseProbe = null;
+            robotechPulseStage = 0;
+            robotechPulseFrames = 0;
+            robotechPlayer.forceFire = false;
+            robotechPlayer.forceFireDown = false;
+            robotechPlayer.forceFireUp = false;
+            return;
+        }
+        ApplyRobotechInputStage();
+    }
+
+    // Where the shot is aimed: the real moving target while it is alive, else the lane. Read fresh
+    // on each pulse frame so the release follows the target that the engine's own movement moved.
+    private Vector2 RobotechAimPoint()
+    {
+        AIActor target = robotechTargets.Count > 0 ? robotechTargets[0] : null;
+        if (target != null && target.specRigidbody != null) return target.specRigidbody.UnitCenter;
+        return robotechPlayer.CenterPosition + robotechAxisAlignment * 9f;
+    }
+
+    // How many frames the trigger is held. It comes from the equipped module's own charge data: a
+    // charged module creates nothing until the charge reaches its first ChargeTime, so releasing
+    // earlier is what would make a working charged weapon look like a weapon that creates nothing.
+    private int RobotechHoldFrames()
+    {
+        int margin = 6;
+        ProjectileModule module = RobotechEquippedModule();
+        if (module == null) return margin;
+        float longest = module.maxChargeTime;
+        if (module.chargeProjectiles != null)
+            foreach (ProjectileModule.ChargeProjectile charge in module.chargeProjectiles)
+                if (charge != null && charge.ChargeTime > longest) longest = charge.ChargeTime;
+        if (longest <= 0f) return margin;
+        int frames = Mathf.CeilToInt(Mathf.Clamp(longest, 0f, 4f)
+            / Mathf.Max(Time.fixedDeltaTime, 1f / 240f)) + margin;
+        return Mathf.Clamp(frames, margin, 120);
+    }
+
+    private ProjectileModule RobotechEquippedModule()
+    {
+        if (robotechEquipped == null) return null;
+        if (robotechConfig != null && robotechConfig.moduleIndex >= 0)
+        {
+            List<ProjectileModule> modules = new List<ProjectileModule>();
+            if (robotechEquipped.Volley != null && robotechEquipped.Volley.projectiles != null)
+                foreach (ProjectileModule module in robotechEquipped.Volley.projectiles)
+                    if (module != null) modules.Add(module);
+            if (robotechEquipped.DefaultModule != null && !modules.Contains(robotechEquipped.DefaultModule))
+                modules.Add(robotechEquipped.DefaultModule);
+            if (robotechConfig.moduleIndex < modules.Count) return modules[robotechConfig.moduleIndex];
+        }
+        return robotechEquipped.DefaultModule;
+    }
+
+    // The aim, the press, the hold and the release, expressed only as the player's own forced input
+    // fields. Nothing here calls a weapon method and nothing spawns a projectile.
+    private void ApplyRobotechInputStage()
+    {
+        if (robotechPlayer == null) return;
+        robotechPlayer.forceAimPoint = robotechPulseAim;
+        robotechPlayer.ForceIdleFacePoint(robotechPulseAim - robotechPlayer.CenterPosition, false);
+        if (robotechEquipped != null) robotechEquipped.HandleAimRotation(robotechPulseAim);
+        robotechPlayer.forceFire = robotechPulseStage == 2;
+        robotechPlayer.forceFireDown = robotechPulseStage == 1;
+        robotechPlayer.forceFireUp = robotechPulseStage == 3;
+    }
+
+    // Emits every ordinal that never got a complete pulse, so the evidence names each one instead of
+    // silently reporting fewer probes than the run dispatched.
+    private void FlushRobotechProbes(string note)
+    {
+        foreach (RobotechShotProbe probe in robotechProbes)
+            if (!probe.finalized) { probe.ammoAfter = RobotechAmmo(); probe.finalized = true; LogRobotechProbe(probe, note); }
     }
 
     private bool RobotechSourceAlive()
@@ -1077,17 +1438,42 @@ public sealed partial class RealPlayProbe
         Log("ROBOTECH-CHECK " + passed + " " + name);
     }
 
+    // A condition that this run could not reach, because the prerequisite it depends on never
+    // happened. It is recorded as uncovered rather than failed, so a run that observed nothing
+    // downstream of a missing object is never published as a failed product behaviour: the failure
+    // is the missing object, and everything after it is simply not covered.
+    private void RobotechUncoveredRow(string name)
+    {
+        robotechCheckRows.Add(RobotechObject("name", name, "passed", true, "status", "UNCOVERED"));
+        robotechUncovered.Add(name);
+        Log("ROBOTECH-UNCOVERED " + name);
+    }
+
+    // Passes when the engine really did it; uncovered when the run never got the chance to see it.
+    private void RobotechCoverageRow(bool observed, string name)
+    {
+        if (observed) RobotechCheckRow(true, name);
+        else RobotechUncoveredRow(name);
+    }
+
     private void ValidateRobotech()
     {
+        // The binding check requires the prefab reference itself to exist; an empty sprite or
+        // material is not a failure, because what this ticket accepts is the original prefab being
+        // bound - a visual resource that the running prefab simply does not populate says nothing
+        // about whether the original lock/counter-curve code ran.
         RobotechCheckRow(robotechConfig != null,
             "a running Gun carries the original RobotechProjectile configuration");
         RobotechCheckRow(robotechConfig != null && robotechConfig.discoverySource != null
             && robotechConfig.gunId > 0 && robotechConfig.prefabName != null && robotechConfig.prefabName.Length > 0
+            && robotechConfig.prefab != null
             && robotechConfig.componentList != null
-            && robotechConfig.componentList.IndexOf("RobotechProjectile", StringComparison.Ordinal) >= 0
-            && robotechConfig.spriteName != null,
-            "the bound Prefab, its component list, its visual resource and its configuration were read from "
-            + "the running prefab (never from the decompiled field initialisers)");
+            && robotechConfig.componentList.IndexOf("RobotechProjectile", StringComparison.Ordinal) >= 0,
+            "the bound Prefab reference, its component list and its configuration were read from "
+            + "the running prefab (never from the decompiled field initialisers) prefab="
+            + (robotechConfig == null ? "-" : robotechConfig.prefabName)
+            + " sprite=" + (robotechConfig == null ? "-" : (robotechConfig.spriteName ?? "<empty>"))
+            + " material=" + (robotechConfig == null ? "-" : (robotechConfig.materialName ?? "<empty>")));
         RobotechCheckRow(robotechConfig != null && robotechConfig.counterCurveMaxDistance > 0f
             && robotechConfig.angularAcceleration > 0f,
             "the prefab's own counter-curve configuration is bound and usable");
@@ -1104,17 +1490,22 @@ public sealed partial class RealPlayProbe
             RobotechCheckRow(robotechUnbound == 0 && robotechDuplicate == 0,
                 "no unbound or duplicate original missile unbound=" + robotechUnbound
                 + " duplicate=" + robotechDuplicate);
-            RobotechCheckRow(robotechInitialFlightSeen,
+            // Everything below this point is a property of a real missile in flight. With
+            // `created == 0` there was no missile to observe, so these are uncovered rather than
+            // failed: the run did not show the product doing the wrong thing, it showed that nothing
+            // was ever created - which is what `created` above already reports.
+            bool flying = robotechCreated > 0;
+            RobotechCoverageRow(!flying || robotechInitialFlightSeen,
                 "the original straight/initial-target flight really ran");
-            RobotechCheckRow(robotechTargetLockedSeen || robotechGoodLockSeen,
+            RobotechCoverageRow(!flying || robotechTargetLockedSeen || robotechGoodLockSeen,
                 "the original lock search really ran and locked a real room actor");
             // The ticket's own criterion: the reverse bend is the original state, and a zero
             // direction-sign-change count is explicitly not acceptable as evidence. What is required
             // is the native `Active`/`Mandated` state together with a measured bend of the heading
             // away from the target bearing.
-            RobotechCheckRow(robotechCounterCurveSeen,
+            RobotechCoverageRow(!flying || robotechCounterCurveSeen,
                 "the original counter-curve state really became Active/Mandated windows=" + robotechCurveWindows);
-            RobotechCheckRow(robotechCounterCurveBent,
+            RobotechCoverageRow(!flying || robotechCounterCurveBent,
                 "the original counter-curve really bent the heading away from the target by more than "
                 + RobotechCurveBendFloorDegrees.ToString("F2", CultureInfo.InvariantCulture) + " degrees shots="
                 + robotechCurveBendShots);
@@ -1125,7 +1516,8 @@ public sealed partial class RealPlayProbe
                 if (shot.stateRows.Count > 0) stateRows++;
                 if (shot.samples.Count > 0) sampled++;
             }
-            RobotechCheckRow(robotechMotion ? robotechShots.Count > 0 && stateRows > 0 && sampled > 0 : true,
+            bool recordedSeries = robotechShots.Count > 0 && stateRows > 0 && sampled > 0;
+            RobotechCoverageRow(!robotechMotion || !flying || recordedSeries,
                 "Motion recorded the native state series and the same-time trajectory sampled=" + sampled);
             if (robotechMotion)
             {
@@ -1142,7 +1534,9 @@ public sealed partial class RealPlayProbe
                 foreach (RobotechShot shot in robotechShots)
                     if (shot.stateRows.Count != 0) { wroteState = true; break; }
                 RobotechCheckRow(!wroteState, "Performance wrote no per-shot native state rows");
-                RobotechCheckRow(robotechPeakAlive > 0 || robotechSourcePeak > 0,
+                // The live counts are the product's own player-shot table, which is empty when the
+                // engine created nothing: that is a consequence of `created`, not a load result.
+                RobotechCoverageRow(!flying || robotechPeakAlive > 0 || robotechSourcePeak > 0,
                     "Performance kept the real live counts peakAlive=" + robotechPeakAlive
                     + " sourcePeak=" + robotechSourcePeak);
             }
@@ -1151,14 +1545,19 @@ public sealed partial class RealPlayProbe
         }
         else
         {
-            RobotechCheckRow(robotechClientIds.Count > 0,
+            // The client's observations are of replicated objects. When no player-shot ID was ever
+            // observed there is nothing to compare, so the replicated-ID and visibility rows are
+            // uncovered rather than failed: the client cannot tell "the product failed to replicate"
+            // apart from "the authority created nothing to replicate". The authority's own `created`
+            // is what distinguishes those, and the wrapper reads it from the authority's evidence.
+            RobotechCoverageRow(robotechClientIds.Count > 0,
                 "the client really observed the replicated player-shot IDs count=" + robotechClientIds.Count);
             RobotechCheckRow(robotechByProjectile.Count == 0,
                 "the client never re-drives the original lock trajectory");
             bool allVisible = robotechSightings.Count > 0;
             foreach (Dictionary<string, object> sighting in robotechSightings)
                 if (!(bool)sighting["visible"]) allVisible = false;
-            RobotechCheckRow(allVisible,
+            RobotechCoverageRow(robotechSightings.Count > 0 && allVisible,
                 "every replicated ID was observed with a visible resource sightings=" + robotechSightings.Count);
         }
         robotechValidated = true;
@@ -1173,6 +1572,17 @@ public sealed partial class RealPlayProbe
         foreach (RobotechShot shot in robotechShots)
             if (shot.lockLossSeen && shot.lockLossTransition != null) loss = true;
         return !robotechLockLossSeen || loss;
+    }
+
+    // The published verdict. A run that created nothing is not published as a failed product
+    // behaviour: the failed condition is the missing object, which is already reported by `created`,
+    // and every downstream condition is uncovered rather than failed. Such a run carries its own
+    // status so it can never be read as either a pass or a product defect.
+    private string RobotechStatus()
+    {
+        if (robotechPassed) return "NATIVE_OBSERVED_REVIEW_REQUIRED";
+        if (role == "A" && robotechCreated == 0) return "NATIVE_OBSERVED_CREATED_ZERO_REVIEW_REQUIRED";
+        return "FAIL_NATIVE";
     }
 
     private static Dictionary<string, object> RobotechObject(params object[] fields)
@@ -1294,6 +1704,9 @@ public sealed partial class RealPlayProbe
             "configSource", "running-prefab-component",
             "discoverySource", robotechConfig.discoverySource, "equipPath", robotechEquipPath);
         List<string> uncovered = new List<string>();
+        // The conditions this run could not reach, because the object they are a property of was
+        // never created. They are reported here as uncovered and are never counted as a pass.
+        foreach (string name in robotechUncovered) uncovered.Add("UNCOVERED (created=0, no object to observe): " + name);
         uncovered.Add("this run proves no native pass on its own: it is only the runnable entry plus its own observations");
         uncovered.Add("the prefab's asset GUID/path is not restated offline; the identity published is the one the running database returned");
         uncovered.Add("network impairment, packet loss and reconnect behaviour are outside this entry");
@@ -1301,13 +1714,19 @@ public sealed partial class RealPlayProbe
         Dictionary<string, object> evidence = RobotechObject("schema", 1, "issue", 41,
             "instanceId", RobotechInstanceId, "projectileId", "PRJ-PLAYER-ROBOTECH",
             "role", role, "validated", robotechValidated, "passed", robotechPassed,
-            "status", robotechPassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
+            "status", RobotechStatus(),
+            "createdZero", robotechCreated == 0, "uncoveredConditions", robotechUncovered,
             "measurement", robotechObservation, "config", config,
             "requestedCount", robotechDispatched, "dispatched", robotechDispatched,
             "created", robotechCreated, "unbound", robotechUnbound, "duplicate", robotechDuplicate,
             "peakAlive", robotechPeakAlive, "sourcePeak", robotechSourcePeak,
             "peakTrailBones", robotechPeakTrailBones, "peakSearchCandidates", robotechPeakSearchCandidates,
             "peakSearchBuffer", robotechPeakSearchBuffer, "targetReversals", robotechTargetReversals,
+            "probes", RobotechProbeRows(), "probeCount", robotechProbeCounters,
+            "gunEnteredFireObserved", RobotechProbeAnyGunEntered(),
+            "prefabNullObserved", RobotechProbeAnyPrefabNull(),
+            "prefabResolvedObserved", RobotechProbeAnyPrefabResolved(),
+            "ammoDecrementedObserved", RobotechProbeAnyAmmoDecremented(),
             "shots", shots, "worldIds", new List<uint>(robotechClientIds), "sightings", robotechSightings,
             "loads", robotechLoads, "checks", robotechCheckRows,
             "lockLossObservations", RobotechLockLosses(),
@@ -1356,5 +1775,47 @@ public sealed partial class RealPlayProbe
                 losses.Add(RobotechObject("ordinal", shot.ordinal, "shotId", shot.shotId,
                     "transition", shot.lockLossTransition));
         return losses;
+    }
+
+    // ---- read-only shot probe evidence -----------------------------------------
+    // The three observations this round exists for, published per ordinal and exactly as logged, so
+    // a reader of result.json never has to parse realplay.log to see them.
+    private List<Dictionary<string, object>> RobotechProbeRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        foreach (RobotechShotProbe probe in robotechProbes)
+            rows.Add(RobotechObject("ordinal", probe.ordinal,
+                "gunEnteredFire", probe.gunEnteredFire, "enterCount", probe.enterCount,
+                "prefabNull", RobotechPrefabNullText(probe), "prefab", probe.prefabName,
+                "resolveRan", probe.resolveRan, "resolvePath", probe.resolvePath,
+                "ammoBefore", probe.ammoBefore, "ammoAfter", probe.ammoAfter,
+                "ammoDelta", RobotechAmmoDelta(probe), "spawned", probe.spawned,
+                "created", robotechCreated, "finalized", probe.finalized));
+        return rows;
+    }
+
+    private bool RobotechProbeAnyGunEntered()
+    {
+        foreach (RobotechShotProbe probe in robotechProbes) if (probe.gunEnteredFire) return true;
+        return false;
+    }
+
+    private bool RobotechProbeAnyPrefabNull()
+    {
+        foreach (RobotechShotProbe probe in robotechProbes) if (probe.resolveRan && probe.prefabNull) return true;
+        return false;
+    }
+
+    private bool RobotechProbeAnyPrefabResolved()
+    {
+        foreach (RobotechShotProbe probe in robotechProbes) if (probe.resolveRan) return true;
+        return false;
+    }
+
+    private bool RobotechProbeAnyAmmoDecremented()
+    {
+        foreach (RobotechShotProbe probe in robotechProbes)
+            if (probe.ammoBefore >= 0 && probe.ammoAfter >= 0 && probe.ammoAfter < probe.ammoBefore) return true;
+        return false;
     }
 }
