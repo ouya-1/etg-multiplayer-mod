@@ -1,0 +1,428 @@
+// #30: run the configured original BulletKingHomingRing1 and its real homingRing bank entry.
+// Motion and Performance are separate runs; Performance installs no per-tick hook and writes
+// no per-projectile trajectory rows. No projectile damage, collision, material or lifetime is changed.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using Brave.BulletScript;
+using Dungeonator;
+using FullSerializer;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string BulletKingInstanceId = "bulletking-homing-ring-projectile";
+    private const string BulletKingGuid = "ffca09398635467da3b1f4a54bcfda80";
+    private bool BulletKingMode { get { return projectileInstanceId == BulletKingInstanceId; } }
+    private bool bulletKingRunning, bulletKingMotion;
+    private int bulletKingGroups, bulletKingPeak, bulletKingRowsDropped;
+    private string bulletKingStatus = "NOT_OBSERVED", bulletKingSelectorPath;
+    private float bulletKingStarted;
+    private AIActor bulletKingActor;
+    private AIBulletBank bulletKingBank;
+    private readonly List<GameObject> bulletKingSources = new List<GameObject>();
+    private readonly Dictionary<Bullet, BulletKingShot> bulletKingShots = new Dictionary<Bullet, BulletKingShot>();
+    private readonly HashSet<uint> bulletKingSeenIds = new HashSet<uint>();
+    private readonly List<string> bulletKingMotionRows = new List<string>();
+    private readonly List<string> bulletKingEvents = new List<string>();
+    private readonly List<ProjectileInstanceCheck> bulletKingChecks = new List<ProjectileInstanceCheck>();
+    private static readonly FieldInfo BulletKingAngle = AccessTools.Field(typeof(BulletKingHomingRing1.SmokeBullet), "m_angle");
+
+    private sealed class BulletKingShot
+    {
+        public Bullet bullet;
+        public Projectile projectile;
+        public int index, ticks, profileMismatches, endTick = -1;
+        public uint worldId;
+        public Vector2 center;
+        public float direction, angle, initialAngle, maxRadius, maxError;
+        public string prefab, sprite, material, components, termination;
+        public float damage, speed;
+        public bool black, collidesWithPlayer, collidesWithEnemies, collidesWithTileMap, rendererVisible;
+    }
+
+    private void InstallBulletKingDiagnostics(Harmony observation)
+    {
+        if (!BulletKingMode) return;
+        bulletKingMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
+        if (bulletKingMotion)
+            observation.Patch(AccessTools.Method(typeof(Bullet), "DoTick"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "BulletKingAfterTick"));
+    }
+
+    public static void BulletKingAfterTick(Bullet __instance)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.bulletKingRunning || !probe.bulletKingMotion) return;
+        BulletKingShot shot;
+        if (!probe.bulletKingShots.TryGetValue(__instance, out shot) || __instance.Destroyed) return;
+        probe.ObserveBulletKingTick(shot);
+    }
+
+    private void OnBulletKingSpawned(Bullet bullet, Projectile projectile)
+    {
+        if (!bulletKingRunning || bullet == null || projectile == null) return;
+        BulletKingShot shot = new BulletKingShot {
+            bullet = bullet, projectile = projectile, index = bulletKingShots.Count,
+            center = bullet.Position, direction = bullet.Direction,
+            angle = BulletKingAngle == null ? 0f : Convert.ToSingle(BulletKingAngle.GetValue(bullet)),
+            prefab = projectile.name, damage = projectile.baseData.damage, speed = projectile.baseData.speed,
+            black = projectile.IsBlackBullet, collidesWithPlayer = projectile.collidesWithPlayer,
+            collidesWithEnemies = projectile.collidesWithEnemies,
+            collidesWithTileMap = projectile.specRigidbody != null && projectile.specRigidbody.CollideWithTileMap,
+            sprite = projectile.sprite == null ? null : projectile.sprite.name,
+            material = projectile.sprite == null || projectile.sprite.renderer == null
+                || projectile.sprite.renderer.sharedMaterial == null ? null : projectile.sprite.renderer.sharedMaterial.name,
+            rendererVisible = projectile.sprite != null && projectile.sprite.renderer != null
+                && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy
+        };
+        shot.initialAngle = shot.angle;
+        List<string> names = new List<string>();
+        foreach (Component component in projectile.GetComponents<Component>())
+            if (component != null) names.Add(component.GetType().FullName);
+        shot.components = String.Join(",", names.ToArray());
+        bulletKingShots.Add(bullet, shot);
+        if (bullet.GetType() != typeof(BulletKingHomingRing1.SmokeBullet))
+            BulletKingCheck(false, "original SmokeBullet runtime type for index " + shot.index);
+        Log("BULLETKING spawn index=" + shot.index + " type=" + bullet.GetType().FullName
+            + " bank=" + bullet.BankName + " prefab=" + shot.prefab + " black=" + shot.black
+            + " damage=" + shot.damage + " collisionPlayer=" + shot.collidesWithPlayer
+            + " tile=" + shot.collidesWithTileMap + " renderer=" + shot.rendererVisible);
+    }
+
+    private void ObserveBulletKingTick(BulletKingShot shot)
+    {
+        Bullet bullet = shot.bullet;
+        int tick = bullet.Tick;
+        if (tick <= shot.ticks || tick > 600) return;
+        // An independent read-only check of the original loop; the engine still runs the original
+        // Top/Wait/physics. The row includes the real aim target, not a predetermined fake target.
+        int i = shot.ticks;
+        Vector2 target = bulletKingBank.PlayerPosition();
+        float direction = Mathf.MoveTowardsAngle(shot.direction, (target - shot.center).ToAngle(), 1f);
+        float scale = i < 60 ? Mathf.SmoothStep(0f, 1f, i / 60f) : 1f;
+        shot.center += BraveMathCollege.DegreesToVector(direction, bullet.Speed) / 60f * scale;
+        shot.angle += 2f;
+        float radius = Mathf.Min(i + 1, 60) / 30f;
+        Vector2 expected = shot.center + BraveMathCollege.DegreesToVector(shot.angle, radius);
+        float error = Vector2.Distance(expected, bullet.Position);
+        shot.maxError = Mathf.Max(shot.maxError, error);
+        shot.maxRadius = Mathf.Max(shot.maxRadius, Vector2.Distance(shot.center, bullet.Position));
+        if (tick != shot.ticks + 1 || error > .02f || Mathf.Abs(Mathf.DeltaAngle(direction, bullet.Direction)) > .02f)
+            shot.profileMismatches++;
+        shot.direction = bullet.Direction;
+        shot.ticks = tick;
+        RefreshBulletKingId(shot);
+        if (bulletKingMotionRows.Count >= 200000) { bulletKingRowsDropped++; return; }
+        Vector2 rigid = shot.projectile == null || shot.projectile.specRigidbody == null
+            ? Vector2.zero : shot.projectile.specRigidbody.UnitCenter;
+        bulletKingMotionRows.Add(role + "\t" + Stopwatch.GetTimestamp() + "\t" + Time.frameCount
+            + "\t" + shot.worldId + "\t" + tick + "\t" + F(bullet.Position.x) + "\t" + F(bullet.Position.y)
+            + "\t" + F(rigid.x) + "\t" + F(rigid.y) + "\t" + F(shot.center.x) + "\t" + F(shot.center.y)
+            + "\t" + F(target.x) + "\t" + F(target.y) + "\t" + F(radius) + "\t" + F(bullet.Direction)
+            + "\t" + F(error));
+    }
+
+    private static string F(float value) { return value.ToString("F6", CultureInfo.InvariantCulture); }
+
+    private void RefreshBulletKingId(BulletKingShot shot)
+    {
+        if (shot.worldId != 0 || shot.projectile == null) return;
+        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
+        if (ids != null) ids.TryGetValue(shot.projectile, out shot.worldId);
+    }
+
+    private void RecordBulletKingTermination(Bullet bullet, string kind, string detail)
+    {
+        BulletKingShot shot;
+        if (!bulletKingRunning || bullet == null || !bulletKingShots.TryGetValue(bullet, out shot)) return;
+        RefreshBulletKingId(shot);
+        // Keep both script Vanish and the following native DieInAir without mistaking the second
+        // callback for a new ending. A real collision ending is recorded, never suppressed.
+        if (shot.endTick < 0) { shot.endTick = bullet.Tick; shot.termination = kind + ":" + detail; }
+        bulletKingEvents.Add(role + "\t" + Stopwatch.GetTimestamp() + "\t" + Time.frameCount + "\t"
+            + shot.worldId + "\t" + bullet.Tick + "\t" + kind + "\t" + detail);
+    }
+
+    private void ObserveBulletKingFrame()
+    {
+        if (!bulletKingRunning) return;
+        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
+            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
+        if (ids == null) return;
+        bulletKingPeak = Math.Max(bulletKingPeak, ids.Count);
+        foreach (KeyValuePair<Projectile, uint> pair in ids)
+        {
+            if (pair.Value != 0) bulletKingSeenIds.Add(pair.Value);
+            if (!bulletKingMotion || role == "A" || pair.Key == null || pair.Key.specRigidbody == null) continue;
+            if (bulletKingMotionRows.Count >= 200000) { bulletKingRowsDropped++; continue; }
+            Vector2 p = pair.Key.specRigidbody.UnitCenter;
+            bulletKingMotionRows.Add(role + "\t" + Stopwatch.GetTimestamp() + "\t" + Time.frameCount
+                + "\t" + pair.Value + "\t-1\t" + F(p.x) + "\t" + F(p.y)
+                + "\t" + F(p.x) + "\t" + F(p.y) + "\t\t\t\t\t\t\t");
+        }
+        if (role == "A") foreach (BulletKingShot shot in bulletKingShots.Values) RefreshBulletKingId(shot);
+    }
+
+    private void BulletKingCheck(bool passed, string name)
+    {
+        bulletKingChecks.Add(new ProjectileInstanceCheck { name = name, passed = passed,
+            status = passed ? null : "FAIL_NATIVE" });
+        Log("BULLETKING-CHECK " + passed + " " + name);
+    }
+
+    private static bool FindBulletKingSelector(AIActor actor, out BulletScriptSelector selected, out string path)
+    {
+        selected = null; path = null;
+        if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null)
+            return false;
+        List<AttackBehaviorBase> behaviors = actor.behaviorSpeculator.AttackBehaviors;
+        for (int i = 0; i < behaviors.Count; i++)
+        {
+            List<AttackBehaviorBase> candidates = new List<AttackBehaviorBase>();
+            candidates.Add(behaviors[i]);
+            AttackBehaviorGroup group = behaviors[i] as AttackBehaviorGroup;
+            if (group != null && group.AttackBehaviors != null)
+                foreach (AttackBehaviorGroup.AttackGroupItem item in group.AttackBehaviors)
+                    if (item != null) candidates.Add(item.Behavior);
+            for (int j = 0; j < candidates.Count; j++)
+            {
+                BulletScriptSelector selector = ConfiguredSelector(candidates[j]);
+                if (selector == null || selector.IsNull) continue;
+                Script script = selector.CreateInstance() as Script;
+                if (script == null || script.GetType() != typeof(BulletKingHomingRing1)) continue;
+                selected = selector; path = "AttackBehaviors[" + i + "] candidate[" + j + "]";
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private IEnumerator BulletKingInstanceChecks()
+    {
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        float oldMaximum = player.healthHaver.GetMaxHealth(), oldHealth = player.healthHaver.GetCurrentHealth();
+        int oldFrameRate = Application.targetFrameRate, oldVsync = QualitySettings.vSyncCount;
+        bool oldForced = player.usingForcedInput;
+        Vector2 oldInput = player.forcedInput;
+        bool healthAdjusted = false;
+        try
+        {
+            projectileInstanceIssue = int.Parse(Arg("-etgm-projectile-issue"), CultureInfo.InvariantCulture);
+            int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
+            Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            QualitySettings.vSyncCount = 0;
+            bulletKingGroups = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture) / 24;
+            if (bulletKingGroups < 1) throw new InvalidOperationException("BulletKing needs whole 24-shot groups.");
+            RoomHandler room = player.CurrentRoom;
+            string arenaProblem;
+            instanceArenaRequested = ProjectileInstanceArena.Enabled;
+            instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(room, out arenaProblem,
+                out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+            if (!instanceArenaIdentityOk) throw new InvalidOperationException("BulletKing fixture arena is not established.");
+            instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+            instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+            ProjectileInstanceArena.CountGeneratedCells(room, out instanceArenaOpenCells, out instanceArenaTotalCells);
+            if (player.healthHaver.PreventAllDamage) throw new InvalidOperationException("Normal damage must remain enabled.");
+            player.healthHaver.SetHealthMaximum(1000f);
+            player.healthHaver.ForceSetCurrentHealth(1000f);
+            healthAdjusted = true;
+            Vector2 center = room.area.UnitCenter;
+            // Initial placement only; throughout the load, the real player moves through normal
+            // forced input around four waypoints. No projectile/player collision is disabled.
+            Vector2[] targets = { center + new Vector2(10f, -8f), center + new Vector2(10f, 8f),
+                center + new Vector2(-10f, 8f), center + new Vector2(-10f, -8f) };
+            int waypoint = role == "A" ? 0 : 2;
+            player.WarpToPoint(targets[waypoint], false, true);
+            waypoint = (waypoint + 1) % targets.Length;
+            BulletScriptSelector selector = null;
+            if (role == "A")
+            {
+                AIActor prefab = EnemyDatabase.GetOrLoadByGuid(BulletKingGuid);
+                if (!FindBulletKingSelector(prefab, out selector, out bulletKingSelectorPath))
+                    throw new InvalidOperationException("Original BulletKing HomingRing1 configured selector was not found.");
+                bulletKingActor = AIActor.Spawn(prefab, center - new Vector2(.0625f, 3.5625f), room,
+                    false, AIActor.AwakenAnimationType.Default, false);
+                if (bulletKingActor == null || bulletKingActor.bulletBank == null)
+                    throw new InvalidOperationException("Original BulletKing actor/bank did not spawn.");
+                if (bulletKingActor.behaviorSpeculator != null) bulletKingActor.behaviorSpeculator.enabled = false;
+                if (bulletKingActor.aiShooter != null) bulletKingActor.aiShooter.enabled = false;
+                bulletKingActor.State = AIActor.ActorState.Normal;
+                bulletKingActor.IsGone = false;
+                bulletKingBank = bulletKingActor.bulletBank;
+                bulletKingBank.OnBulletSpawned += OnBulletKingSpawned;
+                yield return Wait("BulletKing native source registered", delegate {
+                    foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+                        if (Member<AIActor>(entry.Value, "actor") == bulletKingActor) return true;
+                    return false;
+                }, 10f);
+            }
+            yield return Barrier("bulletking-ready");
+            projectileCaseMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+            projectileCaseStarted = Time.realtimeSinceStartup;
+            BeginProjectileCasePhase(1);
+            yield return new WaitForSeconds(2f);
+            yield return Barrier("bulletking-idle");
+            BeginProjectileCasePhase(2);
+            instancePhase = 2;
+            bulletKingRunning = true;
+            bulletKingStarted = Time.realtimeSinceStartup;
+            yield return Barrier("bulletking-observers-ready");
+            Log("BULLETKING begin groups=" + bulletKingGroups + " requested=" + (bulletKingGroups * 24)
+                + " measurement=" + (bulletKingMotion ? "Motion" : "Performance") + " seconds=" + seconds
+                + " health=1000 normal-damage=true target-motion=normal-forced-input");
+            if (role == "A")
+            {
+                for (int group = 0; group < bulletKingGroups; group++)
+                {
+                    GameObject obj = new GameObject("etgm-bulletking-source-" + group);
+                    bulletKingSources.Add(obj);
+                    obj.transform.position = center - new Vector2(.0625f, 3.5625f);
+                    BulletScriptSource source = obj.AddComponent<BulletScriptSource>();
+                    source.BulletManager = bulletKingBank;
+                    source.BulletScript = selector;
+                    source.Initialize();
+                }
+            }
+            while (Time.realtimeSinceStartup - bulletKingStarted < seconds)
+            {
+                if (player != null && player.healthHaver.IsAlive)
+                {
+                    if (Vector2.Distance(player.CenterPosition, targets[waypoint]) < .6f)
+                        waypoint = (waypoint + 1) % targets.Length;
+                    player.usingForcedInput = true;
+                    player.forcedInput = (targets[waypoint] - player.CenterPosition).normalized;
+                }
+                bool ended = bulletKingSeenIds.Count > 0 && projectileCaseMap != null && projectileCaseMap.Count == 0;
+                if (role == "A")
+                {
+                    ended = bulletKingShots.Count == bulletKingGroups * 24;
+                    foreach (BulletKingShot shot in bulletKingShots.Values)
+                        if (shot.endTick < 0) { ended = false; break; }
+                }
+                if (ended) break;
+                yield return null;
+            }
+            BeginProjectileCasePhase(3);
+            yield return new WaitForSeconds(3f);
+            ObserveBulletKingFrame();
+            BulletKingCheck(bulletKingPeak > 0, "native world channel contains the original homingRing projectiles");
+            BulletKingCheck(bulletKingSeenIds.Count == bulletKingGroups * 24, "all requested original projectile IDs were observed");
+            BulletKingCheck(projectileCaseMap != null && projectileCaseMap.Count == 0, "native world channel drained at the end");
+            BulletKingCheck(bulletKingRowsDropped == 0, "trajectory evidence did not overflow");
+            if (role == "A")
+            {
+                BulletKingCheck(bulletKingShots.Count == bulletKingGroups * 24, "original root fired 24 SmokeBullet per group");
+                foreach (BulletKingShot shot in bulletKingShots.Values)
+                {
+                    BulletKingCheck(shot.worldId != 0 && shot.black && shot.rendererVisible,
+                        "original black bullet visual/world identity index " + shot.index);
+                    BulletKingCheck(shot.endTick == 600 && shot.termination.StartsWith("script_vanish"),
+                        "original SmokeBullet reached its 600-tick Vanish index " + shot.index);
+                    if (bulletKingMotion)
+                        BulletKingCheck(shot.ticks == 600 && shot.profileMismatches == 0 && Mathf.Abs(shot.maxRadius - 2f) < .02f,
+                            "600 native position samples follow radius/rotation/homing index " + shot.index);
+                }
+            }
+            bulletKingStatus = "OBSERVED_REVIEW_REQUIRED";
+            foreach (ProjectileInstanceCheck check in bulletKingChecks)
+                if (!check.passed) { bulletKingStatus = "FAIL_NATIVE"; break; }
+            WriteBulletKingEvidence();
+            yield return Barrier("bulletking-evidence");
+            Check(bulletKingStatus == "OBSERVED_REVIEW_REQUIRED", "BulletKing original instance observations recorded");
+            yield return Barrier("bulletking-complete");
+        }
+        finally
+        {
+            bulletKingRunning = false;
+            instancePhase = 0;
+            BeginProjectileCasePhase(0);
+            Application.targetFrameRate = oldFrameRate;
+            QualitySettings.vSyncCount = oldVsync;
+            player.usingForcedInput = oldForced;
+            player.forcedInput = oldInput;
+            if (bulletKingBank != null) bulletKingBank.OnBulletSpawned -= OnBulletKingSpawned;
+            foreach (BulletKingShot shot in bulletKingShots.Values)
+                if (shot.projectile != null) shot.projectile.DieInAir();
+            foreach (GameObject obj in bulletKingSources) if (obj != null) UnityEngine.Object.Destroy(obj);
+            if (bulletKingActor != null) UnityEngine.Object.Destroy(bulletKingActor.gameObject);
+            if (healthAdjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
+            {
+                player.healthHaver.SetHealthMaximum(oldMaximum);
+                player.healthHaver.ForceSetCurrentHealth(Mathf.Min(oldHealth, player.healthHaver.GetCurrentHealth()));
+            }
+            WriteBulletKingEvidence();
+        }
+    }
+
+    private void WriteBulletKingEvidence()
+    {
+        List<object> bullets = new List<object>();
+        foreach (BulletKingShot shot in bulletKingShots.Values)
+            bullets.Add(new { index = shot.index, group = shot.index / 24, initialAngle = shot.initialAngle,
+                worldId = shot.worldId, ticks = shot.ticks, endTick = shot.endTick,
+                termination = shot.termination, profileMismatches = shot.profileMismatches, maxRadius = shot.maxRadius,
+                maxPositionError = shot.maxError, prefab = shot.prefab, sprite = shot.sprite, material = shot.material,
+                components = shot.components, damage = shot.damage, speed = shot.speed, black = shot.black,
+                collidesWithPlayer = shot.collidesWithPlayer, collidesWithEnemies = shot.collidesWithEnemies,
+                collidesWithTileMap = shot.collidesWithTileMap, rendererVisible = shot.rendererVisible });
+        List<float> times = new List<float>();
+        int over50 = 0, over100 = 0, gc0First = -1, gc0Last = 0;
+        using (StreamWriter frames = new StreamWriter(Path.Combine(output, "bulletking-frames.tsv")))
+        {
+            frames.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick");
+            foreach (ProjectileCaseFrame frame in projectileCaseFrames)
+            {
+                frames.WriteLine(F(frame.seconds) + "\t" + frame.phase + "\t" + F(frame.ms) + "\t"
+                    + frame.count + "\t" + frame.gc0 + "\t" + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick);
+                if (frame.phase != 2) continue;
+                times.Add(frame.ms);
+                if (frame.ms > 50f) over50++;
+                if (frame.ms > 100f) over100++;
+                if (gc0First < 0) gc0First = frame.gc0;
+                gc0Last = frame.gc0;
+            }
+        }
+        times.Sort();
+        if (bulletKingMotion)
+        {
+            using (StreamWriter rows = new StreamWriter(Path.Combine(output, "bulletking-motion.tsv")))
+            {
+                rows.WriteLine("role\tstopwatchTick\tframe\tworldId\tlogicTick\tx\ty\trigidX\trigidY\tcenterX\tcenterY\ttargetX\ttargetY\tradius\tdirection\tprofileError");
+                foreach (string row in bulletKingMotionRows) rows.WriteLine(row);
+            }
+        }
+        using (StreamWriter events = new StreamWriter(Path.Combine(output, "bulletking-events.tsv")))
+        {
+            events.WriteLine("role\tstopwatchTick\tframe\tworldId\tlogicTick\tkind\tdetail");
+            foreach (string row in bulletKingEvents) events.WriteLine(row);
+        }
+        object evidence = new { schema = 1, instanceId = BulletKingInstanceId, issue = 30, role = role,
+            status = bulletKingStatus, productCommit = "see frozen candidate manifest", enemyGuid = BulletKingGuid,
+            selector = "BulletKingHomingRing1", selectorPath = bulletKingSelectorPath, bankKey = "homingRing",
+            measurement = bulletKingMotion ? "Motion" : "Performance", groups = bulletKingGroups,
+            requestedCount = bulletKingGroups * 24, peakCount = bulletKingPeak, worldIds = new List<uint>(bulletKingSeenIds),
+            bullets = bullets, checks = bulletKingChecks, rows = bulletKingMotionRows.Count, rowDrops = bulletKingRowsDropped,
+            frameDrops = projectileCaseFrameDrops, fixtureHealth = 1000f,
+            collisionAndDamageUnmodified = true, targetMotion = "normal forced input; initial placement only",
+            arenaRequested = instanceArenaRequested, arenaIdentityOk = instanceArenaIdentityOk,
+            arenaEntrance = instanceArenaEntrance, arenaIdentity = instanceArenaIdentity,
+            arenaLayoutHash = instanceArenaLayoutHash, arenaRoomIndex = instanceArenaRoomIndex,
+            arenaPrototypeIndex = instanceArenaPrototypeIndex, arenaOpenCells = instanceArenaOpenCells,
+            arenaTotalCells = instanceArenaTotalCells,
+            frames = times.Count, p50Ms = ProjectileCasePercentile(times, .5f), p95Ms = ProjectileCasePercentile(times, .95f),
+            p99Ms = ProjectileCasePercentile(times, .99f), maximumMs = times.Count == 0 ? 0f : times[times.Count - 1],
+            framesOver50 = over50, framesOver100 = over100, gc0 = gc0First < 0 ? 0 : gc0Last - gc0First,
+            sampleSeconds = bulletKingStarted == 0f ? 0f : Time.realtimeSinceStartup - bulletKingStarted,
+            boundary = "Original configured HomingRing1 and native SmokeBullet/bank/physics/rendering. Motion rows and existing network-clock trace are observations, not a substitute for the independent tester verdict. Performance has no per-bullet trajectory rows; no bullet/effect reduction." };
+        fsData serialized;
+        new fsSerializer().TrySerialize(evidence, out serialized);
+        File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(serialized));
+    }
+}
