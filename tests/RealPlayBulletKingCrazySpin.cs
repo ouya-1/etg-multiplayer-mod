@@ -36,6 +36,51 @@ public sealed partial class RealPlayProbe
         public bool visible, hitsPlayer, hitsTiles;
         public string termination;
     }
+    // Evidence DTOs use named [Serializable] types, never anonymous objects: fsSerializer only
+    // emits public fields of a known type, so an anonymous object serializes to just "$type" and
+    // the outer native test can never read the observations.
+    [Serializable]
+    private sealed class CrazySpinResourceEvidence
+    {
+        public string bankKey, configuredPrefab, nativeClone, sprite, material;
+        public List<string> components;
+        public float initialDamage;
+        public bool initialHitsPlayer, initialHitsTiles, nativeEffectsUnmodified;
+    }
+    [Serializable]
+    private sealed class CrazySpinShotEvidence
+    {
+        public int ordinal, emissionTick;
+        public long emittedAt, endedAt;
+        public float direction, speed, offsetX, offsetY, damage;
+        public uint worldId;
+        public string termination;
+        public bool visible, collidesWithPlayer, collidesWithTileMap;
+    }
+    [Serializable]
+    private sealed class CrazySpinRootEvidence
+    {
+        public int group, endLogicalTick;
+        public string type;
+        public bool forced;
+        public List<CrazySpinShotEvidence> children;
+    }
+    [Serializable]
+    private sealed class CrazySpinEvidence
+    {
+        public int schema, issue, groups, requestedCount, emitted, peakCount, sourcePeak,
+            peakSourceAwaitingWorldId, unbound, duplicates, rows, rowDrops, frameDrops, frames,
+            framesOver50, framesOver100, gc0, arenaRoomIndex, arenaPrototypeIndex;
+        public string instanceId, projectileId, role, status, selector, selectorPath, bankKey,
+            measurement, arenaIdentity, arenaLayoutHash, boundary;
+        public bool hard, arenaRequested, arenaIdentityOk, arenaEntrance,
+            collisionAndDamageUnmodified, nativeEffectsUnmodified;
+        public float sampleSeconds, p50Ms, p95Ms, p99Ms, maximumMs, fixtureHealth;
+        public CrazySpinResourceEvidence resource;
+        public List<CrazySpinRootEvidence> roots;
+        public List<uint> worldIds;
+        public List<ProjectileInstanceCheck> checks;
+    }
     private readonly Dictionary<Bullet, CrazySpinRoot> crazySpinRoots = new Dictionary<Bullet, CrazySpinRoot>();
     private readonly Dictionary<Transform, CrazySpinRoot> crazySpinTransforms = new Dictionary<Transform, CrazySpinRoot>();
     private readonly Dictionary<Bullet, CrazySpinShot> crazySpinShots = new Dictionary<Bullet, CrazySpinShot>();
@@ -51,7 +96,7 @@ public sealed partial class RealPlayProbe
         crazySpinPendingPeak, crazySpinRowDrops;
     private string crazySpinStatus = "NOT_OBSERVED", crazySpinSelectorPath;
     private float crazySpinStarted;
-    private object crazySpinResource;
+    private CrazySpinResourceEvidence crazySpinResource;
 
     private void InstallCrazySpinDiagnostics(Harmony observation)
     {
@@ -108,7 +153,7 @@ public sealed partial class RealPlayProbe
             foreach (Component component in projectile.GetComponents<Component>())
                 if (component != null) components.Add(component.GetType().FullName);
             AIBulletBank.Entry entry = crazySpinBank.GetBullet("default_novfx");
-            crazySpinResource = new { bankKey = bullet.BankName,
+            crazySpinResource = new CrazySpinResourceEvidence { bankKey = bullet.BankName,
                 configuredPrefab = entry == null || entry.BulletObject == null ? null : entry.BulletObject.name,
                 nativeClone = projectile.name, components = components,
                 sprite = projectile.sprite == null ? null : projectile.sprite.name,
@@ -211,6 +256,21 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    private void InitializeCrazySpinSource(BulletScriptSource source, int group)
+    {
+        source.RootBullet = source.BulletScript.CreateInstance();
+        Bullet nativeRoot = source.RootBullet;
+        nativeRoot.BulletManager = source.BulletManager;
+        nativeRoot.RootTransform = source.transform;
+        nativeRoot.Position = source.transform.position.XY();
+        nativeRoot.Direction = source.transform.rotation.eulerAngles.z;
+        CrazySpinRoot root = new CrazySpinRoot { root = nativeRoot, transform = source.transform, group = group };
+        crazySpinRoots.Add(nativeRoot, root); crazySpinTransforms.Add(root.transform, root);
+        // BulletScriptSource.Initialize immediately updates the root, so bind before it can fire.
+        nativeRoot.Initialize();
+        source.Update();
+    }
+
     private IEnumerator CrazySpinChecks()
     {
         PlayerController player = GameManager.Instance.PrimaryPlayer;
@@ -277,9 +337,8 @@ public sealed partial class RealPlayProbe
                 GameObject obj = new GameObject("etgm-crazyspin-source-" + group); crazySpinSources.Add(obj);
                 obj.transform.position = center;
                 BulletScriptSource source = obj.AddComponent<BulletScriptSource>();
-                source.BulletManager = crazySpinBank; source.BulletScript = selector; source.Initialize();
-                CrazySpinRoot root = new CrazySpinRoot { root = source.RootBullet, transform = source.transform, group = group };
-                crazySpinRoots.Add(root.root, root); crazySpinTransforms.Add(root.transform, root);
+                source.BulletManager = crazySpinBank; source.BulletScript = selector;
+                InitializeCrazySpinSource(source, group);
             }
             while (Time.realtimeSinceStartup - crazySpinStarted < seconds)
             {
@@ -319,16 +378,16 @@ public sealed partial class RealPlayProbe
 
     private void WriteCrazySpinEvidence()
     {
-        List<object> roots = new List<object>();
+        List<CrazySpinRootEvidence> roots = new List<CrazySpinRootEvidence>();
         foreach (CrazySpinRoot root in crazySpinRoots.Values)
         {
-            List<object> children = new List<object>();
+            List<CrazySpinShotEvidence> children = new List<CrazySpinShotEvidence>();
             foreach (CrazySpinShot shot in root.children)
-                children.Add(new { ordinal = shot.ordinal, emissionTick = shot.emissionTick, emittedAt = shot.emittedAt,
+                children.Add(new CrazySpinShotEvidence { ordinal = shot.ordinal, emissionTick = shot.emissionTick, emittedAt = shot.emittedAt,
                     direction = shot.direction, speed = shot.speed, offsetX = shot.offset.x, offsetY = shot.offset.y,
                     worldId = shot.worldId, endedAt = shot.endedAt, termination = shot.termination,
                     visible = shot.visible, damage = shot.damage, collidesWithPlayer = shot.hitsPlayer, collidesWithTileMap = shot.hitsTiles });
-            roots.Add(new { group = root.group, type = root.root.GetType().FullName,
+            roots.Add(new CrazySpinRootEvidence { group = root.group, type = root.root.GetType().FullName,
                 endLogicalTick = root.endTick, forced = root.forced, children = children });
         }
         List<float> times = new List<float>(); int over50 = 0, over100 = 0, gcFirst = -1, gcLast = 0;
@@ -358,7 +417,7 @@ public sealed partial class RealPlayProbe
                 foreach (string row in crazySpinMotionRows) writer.WriteLine(row);
             }
         }
-        object evidence = new { schema = 1, issue = 32, instanceId = CrazySpinInstanceId,
+        CrazySpinEvidence evidence = new CrazySpinEvidence { schema = 1, issue = 32, instanceId = CrazySpinInstanceId,
             projectileId = "PATTERN-BOSS-BULLETKING-CRAZY-SPIN", role = role, status = crazySpinStatus,
             selector = "BulletKingCrazySpin1", selectorPath = crazySpinSelectorPath, hard = false,
             bankKey = "default_novfx", resource = crazySpinResource, groups = crazySpinGroups,
