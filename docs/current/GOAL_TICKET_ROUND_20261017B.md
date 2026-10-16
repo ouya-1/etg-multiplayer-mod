@@ -46,3 +46,40 @@
 - `local/` 已知 BLOCKED（既有 junction）：`local/prune-execution-synthetic-20261011-211128949-8`、
   `local/prune-execution-synthetic-20261011-211517718-8`、`local/work-governor-review-87e27f20`。
 - 同步状态：待 `tools/sync_gitea.ps1`。
+
+---
+
+## 追加：#37 第 4 轮（补记，状态仍「卡住了」）
+
+第 3 轮判「缺口不在夹具」被第 4 轮**推翻**。第 4 轮被测身份与结果：
+
+| 项 | 值 |
+|---|---|
+| 源码提交 = HEAD = origin/main | `a4910b6b2a6ad0e6b1a3d34c42f4eb8268eda845` |
+| ProductPath | `local\issue4-20261017-030707149-935c59bd\EtgMultiplayerMod.dll` |
+| DLL SHA256 | `D2A05FC62901719D33728217124F9E44A18D72C71F050CF2852DA9FA2943A675` |
+| 源码快照 | `etgm-native-candidate-a4910b6-20261017-030733-r4` |
+| 运行目录 | `build/goal-20261017-issue37-round4/motion` |
+| 结果 | `status=FAIL_NATIVE`、`childExit=1`；3 条 False：`rowDrops=137`、`unbound=329`、`ended=0 of 6` |
+| 帧时间 | `p50=16.565 / p95=18.732 / p99=20.168 / max=60.803 ms`，`framesOver50=1`，`frames=1205` |
+| 过程终态 | 双端各起一次，判据抛出后 runner 退出 1 |
+
+根因（本轮新证）：回旋弹走**玩家枪口路径**，玩家枪弹体没有 `BulletScriptBehavior`，
+故 `BoomerangLiveBullet` 取不到 `Bullet`（`bulletLinked=0 bulletScriptBound=0 bulletLinkRemaining=6`），
+两个 Harmony 终止钩子结构上不可达；唯一可达的 `OnDestruction`（`:446-452`）只写 `endedAt`，
+而判据（`:1132-1141`）只读 `ended` —— 夹具字段不自洽。`unbound` 同理：
+`RefreshBoomerangId`（`:775-780`）只读 `hostProjectileIds`，玩家弹体不在该注册表。
+
+第 4 轮另验证了 `src/EtgMultiplayerProjectiles.cs:555` 守卫**方向正确但非本计数成因**：
+独立静态核验 `refuted: false`（未构造出反例），该计数在修复前已是同量级（330→329，噪声）。
+
+#37 唯一一次退回已用完 → 维持「卡住了」，补记见评论 2962。不再重试。
+
+## 本轮落盘总表
+
+| 票号 | 状态 | 证据指针 |
+|---|---|---|
+| #36 | 卡住了 | 评论 2959；`build/issue36-native-g188-default-20261016/` |
+| #37 | 卡住了（第 4 轮补记） | 评论 2962；`build/goal-20261017-issue37-round4/motion/` |
+| #38 | 退回修正 | 评论 2957 |
+| #35 | closed | 前一轮 |
