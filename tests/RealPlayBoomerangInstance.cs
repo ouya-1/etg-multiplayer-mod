@@ -43,6 +43,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using Brave.BulletScript;
 using Dungeonator;
 using FullSerializer;
@@ -77,6 +78,13 @@ public sealed partial class RealPlayProbe
         public int moduleIndex, variantIndex;
         public int moduleStyle;
         public bool chargedModule;
+        // The discovered module's own charge data, read from the live module rather than from any
+        // decompiled default. A charged module can only create its projectile from a real press,
+        // then a real charge over several frames, then a release: all three stages are needed, and
+        // the middle one is why the drive cannot be a single-frame pulse.
+        public int chargeProjectileCount;
+        public float longestChargeTime, moduleMaxChargeTime;
+        public string chargeProjectileTimes, chargeProjectileTypes;
         public Projectile prefab;
         public string prefabName, componentList, spriteName, materialName;
         public float prefabSpeed, prefabDamage, prefabRange, prefabForce;
@@ -128,6 +136,17 @@ public sealed partial class RealPlayProbe
     private int boomerangDispatched, boomerangCreated, boomerangUnbound, boomerangDuplicate;
     private int boomerangPeakAlive, boomerangSourcePeak, boomerangRowsDropped, boomerangSampled;
     private int boomerangMotionStride;
+    // The real input drive this entry uses on the discovered weapon. The drive is a stage machine
+    // spread across frames, because the engine reads `forceFire*` exactly once per PlayerController
+    // Update and because a charged module only creates its projectile on the release that follows a
+    // real charge. The stage, the frames each stage was actually held, the frame each stage was
+    // written and whether the engine's own Gun.IsCharging was ever true are published, so the run
+    // can be told apart from a press that never reached the weapon.
+    private int boomerangPulseStage, boomerangPulseFrames, boomerangPulseHeldFrames;
+    private int boomerangPulsePressFrame, boomerangPulseReleaseFrame;
+    private bool boomerangPulseCharging, boomerangPulseReleased;
+    private int boomerangChargeArtifacts;
+    private Vector2 boomerangPulseAim;
     private float boomerangObservedSeconds, boomerangLoadSeconds;
     private string boomerangLoadFailure, boomerangObservation;
     private Vector2 boomerangAxis, boomerangFirePoint;
@@ -220,6 +239,27 @@ public sealed partial class RealPlayProbe
         config.prefabDamage = prefab.baseData.damage;
         config.prefabRange = prefab.baseData.range;
         config.prefabForce = prefab.baseData.force;
+        ProjectileModule chargeModule = FindBoomerangModuleObject(gun, moduleIndex);
+        config.chargeProjectileCount = chargeModule == null || chargeModule.chargeProjectiles == null
+            ? 0 : chargeModule.chargeProjectiles.Count;
+        config.longestChargeTime = chargeModule == null ? 0f : chargeModule.LongestChargeTime;
+        config.moduleMaxChargeTime = chargeModule == null ? 0f : chargeModule.maxChargeTime;
+        if (chargeModule != null && chargeModule.chargeProjectiles != null)
+        {
+            StringBuilder chargeTimes = new StringBuilder();
+            StringBuilder chargeTypes = new StringBuilder();
+            for (int c = 0; c < chargeModule.chargeProjectiles.Count; c++)
+            {
+                ProjectileModule.ChargeProjectile entry = chargeModule.chargeProjectiles[c];
+                if (c > 0) { chargeTimes.Append(','); chargeTypes.Append(','); }
+                chargeTimes.Append(entry == null ? "null"
+                    : entry.ChargeTime.ToString("R", CultureInfo.InvariantCulture));
+                chargeTypes.Append(entry == null || entry.Projectile == null ? "null"
+                    : entry.Projectile.name);
+            }
+            config.chargeProjectileTimes = chargeTimes.ToString();
+            config.chargeProjectileTypes = chargeTypes.ToString();
+        }
         config.prefabStun = native.StunDuration;
         config.prefabTrackingSpeed = native.trackingSpeed;
         config.prefabMaxTargets = native.MaximumNumberOfTargets;
@@ -271,6 +311,19 @@ public sealed partial class RealPlayProbe
                 }
         }
         return false;
+    }
+
+    // The same module walk as FindBoomerangModule, returning the live module object itself so its
+    // own charge data can be read instead of being guessed from the shoot style.
+    private static ProjectileModule FindBoomerangModuleObject(Gun gun, int moduleIndex)
+    {
+        if (gun == null || moduleIndex < 0) return null;
+        List<ProjectileModule> modules = new List<ProjectileModule>();
+        if (gun.Volley != null && gun.Volley.projectiles != null)
+            foreach (ProjectileModule module in gun.Volley.projectiles)
+                if (module != null) modules.Add(module);
+        if (gun.DefaultModule != null && !modules.Contains(gun.DefaultModule)) modules.Add(gun.DefaultModule);
+        return moduleIndex < modules.Count ? modules[moduleIndex] : null;
     }
 
     private static bool BoomerangUsesCraveSynergy(Gun gun)
@@ -385,6 +438,10 @@ public sealed partial class RealPlayProbe
         boomerangByProjectile.Add(projectile, shot);
         boomerangShotObjects.Add(projectile.gameObject);
         boomerangCreated++;
+        // Attribution, not a second way to fire: every real creation the entry sees is counted, and
+        // one that appears before this drive ever released the trigger is counted separately, so a
+        // creation the drive did not cause can never be read as a success of the drive.
+        if (!boomerangPulseReleased) boomerangChargeArtifacts++;
         if (queue > 0) boomerangQueueAdvanced = true;
         projectile.OnDestruction += delegate(Projectile ending) {
             if (boomerangRunning && shot.endedAt == 0)
@@ -707,7 +764,12 @@ public sealed partial class RealPlayProbe
                     + " player=" + boomerangConfig.collidesWithPlayer + " tiles=" + boomerangConfig.collideWithTileMap
                     + " synergy=" + boomerangConfig.synergy
                     + " sprite=" + boomerangConfig.spriteName + " material=" + boomerangConfig.materialName
-                    + " components=" + boomerangConfig.componentList + " source=" + boomerangConfig.discoverySource);
+                    + " components=" + boomerangConfig.componentList + " source=" + boomerangConfig.discoverySource
+                    + " chargeProjectiles=" + boomerangConfig.chargeProjectileCount
+                    + " longestChargeTime=" + boomerangConfig.longestChargeTime.ToString("R", CultureInfo.InvariantCulture)
+                    + " maxChargeTime=" + boomerangConfig.moduleMaxChargeTime.ToString("R", CultureInfo.InvariantCulture)
+                    + " chargeTimes=" + boomerangConfig.chargeProjectileTimes
+                    + " chargeTypes=" + boomerangConfig.chargeProjectileTypes);
             }
             // The real enemy prefab for the two hittable targets: chosen from the running
             // EnemyDatabase, never an offline GUID. An ordinary GUID-carrying enemy that the
@@ -826,11 +888,17 @@ public sealed partial class RealPlayProbe
             {
                 if (role == "A" && boomerangDispatched < requested && Time.realtimeSinceStartup >= boomerangFireAt)
                 {
-                    DispatchBoomerang(room, fired);
-                    fired += 1f;
-                    boomerangFireAt = Time.realtimeSinceStartup + interval;
-                    boomerangDispatched++;
+                    // One pulse at a time: the release of the previous pulse must have been consumed
+                    // before the next press begins, so the charged stages never overlap.
+                    if (boomerangPulseStage == 0)
+                    {
+                        DispatchBoomerang(room, fired);
+                        fired += 1f;
+                        boomerangFireAt = Time.realtimeSinceStartup + interval;
+                        boomerangDispatched++;
+                    }
                 }
+                AdvanceBoomerangPulse();
                 boomerangObservedSeconds = Time.realtimeSinceStartup - boomerangStartedAt;
                 yield return null;
             }
@@ -856,6 +924,7 @@ public sealed partial class RealPlayProbe
         finally
         {
             boomerangRunning = false;
+            EndBoomerangPulse();
             BeginProjectileCasePhase(0);
             Application.targetFrameRate = oldFps;
             QualitySettings.vSyncCount = oldVsync;
@@ -887,9 +956,26 @@ public sealed partial class RealPlayProbe
 
     private float boomerangStartedAt;
 
-    // The real fire: the player's own native input path (`forceAimPoint` + `forceFire*`), aimed at
-    // the current target so the original component gathers the two real enemies. Nothing about the
-    // trajectory is authored; the engine's own fire path creates the original projectile.
+    // The real fire drive: the player's own native input path (`forceAimPoint` + `forceFire*`),
+    // aimed at the current target so the original component gathers the two real enemies. Nothing
+    // about the trajectory is authored; the engine's own fire path creates the original projectile.
+    //
+    // It is a stage machine spread across frames, not a single-frame pulse, for two reasons that a
+    // real run showed directly:
+    //   * PlayerController reads forceFire / forceFireDown / forceFireUp exactly once per Update
+    //     (`HandleGunFiringInternal`, decompiled/PlayerController.cs:8434/8456/8481/8491). A pulse
+    //     that is set and cleared inside one synchronous call is therefore never seen at all.
+    //   * The discovered weapon's module is a charged one (the run published charged=True). A
+    //     charged module creates nothing on the press: `HandleInitialGunShoot` zeroes chargeTime
+    //     (decompiled/Gun.cs:3962-3976) and returns; the charge accumulates while the trigger is
+    //     held (`HandleSpecificContinueGunShoot`, Gun.cs:4120-4183); and the projectile is created
+    //     only by the release (`HandleSpecificEndGunShoot`, Gun.cs:4281-4360), through
+    //     GetChargeProjectile(chargeTime), which returns null until chargeTime reaches the module's
+    //     own first ChargeTime. So the press, the hold and the release must each occupy real frames.
+    //
+    // Each stage is written on one frame and left alone until the next frame, so the engine's own
+    // Update consumes it. The hold length comes from the module's own charge data, so a module with
+    // no charge entry cannot hang the run.
     private void DispatchBoomerang(RoomHandler room, float ordinal)
     {
         if (boomerangPlayer == null || boomerangEquipped == null) return;
@@ -901,24 +987,114 @@ public sealed partial class RealPlayProbe
                     < Vector2.Distance(origin, target.CenterPosition))) target = candidate;
         Vector2 aim = target != null ? target.specRigidbody.UnitCenter
             : origin + boomerangAxis * 8f;
-        boomerangPlayer.forceAimPoint = aim;
-        boomerangPlayer.ForceIdleFacePoint(aim - origin, false);
-        if (boomerangEquipped != null) boomerangEquipped.HandleAimRotation(aim);
-        boomerangPlayer.forceFire = true;
-        boomerangPlayer.forceFireDown = true;
-        boomerangPlayer.forceFireUp = false;
+        boomerangPulseAim = aim;
+        boomerangPulseStage = 1;
+        boomerangPulseFrames = 0;
+        boomerangPulsePressFrame = Time.frameCount;
+        boomerangPulseReleaseFrame = 0;
+        boomerangPulseHeldFrames = 0;
+        boomerangPulseCharging = false;
+        boomerangPulseReleased = false;
+        ApplyBoomerangInputStage();
         boomerangLastFire = Time.realtimeSinceStartup;
         boomerangLoads.Add(BoomerangObject("ordinal", (int)ordinal, "at", boomerangLastFire,
             "aimX", aim.x, "aimY", aim.y, "target", target == null ? null : target.name,
-            "targetGuid", target == null ? null : target.EnemyGuid, "liveProjectiles", boomerangPeakAlive));
+            "targetGuid", target == null ? null : target.EnemyGuid, "liveProjectiles", boomerangPeakAlive,
+            "pressFrame", boomerangPulsePressFrame));
         Log("BOOMERANG fire ordinal=" + (int)ordinal + " aim=" + Vec(aim)
             + " target=" + (target == null ? "lane" : target.name));
-        // The press is one real pulse: this same call releases the trigger, so the shot is the
-        // player's own input path firing and never a direct projectile spawn.
-        boomerangPlayer.forceFire = false;
-        boomerangPlayer.forceFireDown = false;
-        boomerangPlayer.forceFireUp = true;
     }
+
+    // One frame of the drive. Called once per loop iteration, so each stage occupies at least one
+    // whole frame: the coroutine resumes after that frame's Update, so the value written here is the
+    // one the next frame's Update reads.
+    private void AdvanceBoomerangPulse()
+    {
+        if (boomerangPulseStage == 0 || boomerangPlayer == null) return;
+        boomerangPulseFrames++;
+        if (boomerangPulseStage == 1 && boomerangPulseFrames >= 2)
+            boomerangPulseStage = 2;   // the press was consumed; start the real charge hold
+        if (boomerangPulseStage == 2)
+        {
+            // The engine's own Gun.IsCharging is the authority on whether the weapon is really
+            // charging: it is true only while the gun is firing and its module is a charged one.
+            if (BoomerangGunCharging()) boomerangPulseCharging = true;
+            boomerangPulseHeldFrames = boomerangPulseFrames - 1;
+            // Release once the module's own charge data says the charge is full, or on a bounded
+            // frame count so a module with no charge data can never hang the run. A charged weapon
+            // that fires itself at maxChargeTime stops charging on its own, which ends the hold too.
+            int holdFrames = BoomerangChargeHoldFrames();
+            if (boomerangPulseFrames >= holdFrames
+                || (boomerangPulseFrames >= 3 && !BoomerangGunCharging()))
+                boomerangPulseStage = 3;
+        }
+        if (boomerangPulseStage == 3)
+        {
+            if (!boomerangPulseReleased)
+            {
+                boomerangPulseReleased = true;
+                boomerangPulseReleaseFrame = Time.frameCount;
+                boomerangPulseHeldFrames = boomerangPulseFrames;
+            }
+            else if (boomerangPulseFrames >= 2)
+            {
+                // The release was held for its whole frame and has now been consumed. The engine
+                // only clears its own firing latch from a later frame than the release
+                // (decompiled/PlayerController.cs:8481), so ending the pulse here is what lets the
+                // next press reach a gun that is no longer firing.
+                EndBoomerangPulse();
+                return;
+            }
+        }
+        ApplyBoomerangInputStage();
+    }
+
+    // The aim, the press, the hold and the release, each expressed only as the player's own forced
+    // input fields. Nothing here calls the weapon's fire methods and nothing spawns a projectile.
+    private void ApplyBoomerangInputStage()
+    {
+        if (boomerangPlayer == null) return;
+        boomerangPlayer.forceAimPoint = boomerangPulseAim;
+        boomerangPlayer.forceFire = boomerangPulseStage == 2;
+        boomerangPlayer.forceFireDown = boomerangPulseStage == 1;
+        boomerangPlayer.forceFireUp = boomerangPulseStage == 3;
+    }
+
+    private void EndBoomerangPulse()
+    {
+        boomerangPulseStage = 0;
+        boomerangPulseFrames = 0;
+        if (boomerangPlayer != null)
+        {
+            boomerangPlayer.forceFire = false;
+            boomerangPlayer.forceFireDown = false;
+            boomerangPlayer.forceFireUp = false;
+        }
+    }
+
+    // Whether the engine itself considers the equipped weapon to be charging right now. Read from
+    // the live gun, never from the shoot style, so a run where the press never reached the weapon
+    // reports "never charging" instead of assuming it did.
+    private bool BoomerangGunCharging()
+    {
+        try { return boomerangEquipped != null && boomerangEquipped.IsCharging; }
+        catch (Exception) { return false; }
+    }
+
+    // The hold length, derived from the module's real charge data: enough frames for the charge to
+    // pass the module's own longest ChargeTime, plus a small margin, and bounded regardless.
+    private int BoomerangChargeHoldFrames()
+    {
+        int margin = 6;
+        if (boomerangConfig == null) return margin;
+        float longest = boomerangConfig.longestChargeTime > 0f
+            ? boomerangConfig.longestChargeTime : boomerangConfig.moduleMaxChargeTime;
+        if (longest <= 0f) longest = 0.4f;
+        int frames = Mathf.CeilToInt(Mathf.Clamp(longest, 0f, 4f) / Mathf.Max(Time.fixedDeltaTime, 1f / 240f))
+            + margin;
+        return Mathf.Clamp(frames, margin, 120);
+    }
+
 
     // The player's own press/release pulse is consumed by the native input path; this entry only
     // holds the trigger for one frame at a time and lets the engine fire.
@@ -1085,6 +1261,11 @@ public sealed partial class RealPlayProbe
             "collidesWithPlayer", boomerangConfig.collidesWithPlayer,
             "collideWithTileMap", boomerangConfig.collideWithTileMap,
             "craveTheGlaiveSynergy", boomerangConfig.synergy,
+            "chargeProjectileCount", boomerangConfig.chargeProjectileCount,
+            "longestChargeTime", boomerangConfig.longestChargeTime,
+            "moduleMaxChargeTime", boomerangConfig.moduleMaxChargeTime,
+            "chargeProjectileTimes", boomerangConfig.chargeProjectileTimes,
+            "chargeProjectileTypes", boomerangConfig.chargeProjectileTypes,
             "discoverySource", boomerangConfig.discoverySource,
             "equipPath", boomerangEquipPath);
         Dictionary<string, object> evidence = BoomerangObject("schema", 1, "issue", 37,
@@ -1097,6 +1278,10 @@ public sealed partial class RealPlayProbe
             "peakAlive", boomerangPeakAlive, "sourcePeak", boomerangSourcePeak,
             "shots", shots, "worldIds", new List<uint>(boomerangSeenIds), "sightings", boomerangSightings,
             "loads", boomerangLoads, "checks", boomerangChecks,
+            "pulseStage", boomerangPulseStage, "pulseCharging", boomerangPulseCharging,
+            "pulseHeldFrames", boomerangPulseHeldFrames, "pulsePressFrame", boomerangPulsePressFrame,
+            "pulseReleaseFrame", boomerangPulseReleaseFrame, "chargeHoldFrames", BoomerangChargeHoldFrames(),
+            "chargeArtifacts", boomerangChargeArtifacts,
             "outboundObserved", boomerangOutboundObserved, "queueAdvanced", boomerangQueueAdvanced,
             "returnObserved", boomerangReturnObserved, "stunObserved", boomerangStunObserved,
             "totalStuns", boomerangTotalStuns(), "totalDequeues", boomerangTotalDequeues(),
