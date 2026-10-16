@@ -115,7 +115,7 @@ if ($ProjectilePatternScenario -ne 'Natural' -and $ProjectileInstance -cne 'bull
     throw 'ProjectilePatternScenario Blank belongs only to the original HomingRing1 pattern.'
 }
 if ($ProjectileObservation -cne 'Performance' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread') -and
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread','boomerang-return') -and
     -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
     throw 'ProjectileObservation requires bashellisk pressure or the original BulletKing instance.'
 }
@@ -128,7 +128,7 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 # side wave; both entries need the peer-identical room, and every other instance is still refused.
 if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
     $ProjectileInstance -cne 'red-shotgun-spread' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth')) {
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','boomerang-return')) {
     throw 'The deterministic fixture arena requires an admitted original projectile instance.'
 }
 # g190 (#25) / g193 (#23): the two projectile cases that really measure in the deterministic empty
@@ -150,7 +150,7 @@ if ($ProjectileInstance) {
         $instanceCase.native_entry.admitted -ne $true) {
         throw 'Native projectile instance is not admitted by its instance record.'
     }
-    if ($ProjectileCase -or ($ProjectileMotionTrace -and $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth')) -or $ProjectileAllocationTrace -or $Combat -or $FullRun -or
+    if ($ProjectileCase -or ($ProjectileMotionTrace -and $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','boomerang-return')) -or $ProjectileAllocationTrace -or $Combat -or $FullRun -or
         $Round2 -or $Response -or $CombatResponse -or $Tables -or $PreplacedTables -or $IsolationOnly -or
         $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or
         $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2) {
@@ -400,7 +400,7 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayBoomerangInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
@@ -506,6 +506,7 @@ try {
         (Join-Path $inputs 'RealPlayBulletKingPattern.cs') `
         (Join-Path $inputs 'RealPlayBulletKingCrazySpin.cs') `
         (Join-Path $inputs 'RealPlayChancebulonInstance.cs') `
+        (Join-Path $inputs 'RealPlayBoomerangInstance.cs') `
         (Join-Path $inputs 'RealPlayEnemyVisuals.cs') `
         (Join-Path $inputs 'RealPlayExplosionTrace.cs') `
         (Join-Path $inputs 'RealPlayStatueVfxTrace.cs') `
@@ -649,7 +650,7 @@ try {
                 $argsList += @('-etgm-projectile-wave-count',$ProjectileWaveCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }
-            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread')) {
+            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread','boomerang-return')) {
                 $argsList += @('-etgm-projectile-count',$ProjectileCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }

@@ -61,6 +61,11 @@ public static class ProjectileInstanceArenaPlan
     public const string BulletKingPatternInstanceId = "bulletking-homing-ring-pattern";
     public const string CrazySpinInstanceId = "bulletking-crazy-spin-pattern";
     public const string ChancebulonMouthInstanceId = "chancebulon-mouth";
+    // g198 (#37): the vanilla boomerang return is the sixth entry that needs this arena: the real
+    // projectile's own return requires the thrower to be reachable, so both peers must measure in
+    // the same peer-identical, decoration-free room.  It is admitted as a named instance exactly
+    // like the others and every other id is still refused.
+    public const string BoomerangInstanceId = "boomerang-return";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -145,7 +150,8 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, BulletKingInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, BulletKingPatternInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, CrazySpinInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, ChancebulonMouthInstanceId, StringComparison.Ordinal);
+            || string.Equals(instanceId, ChancebulonMouthInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, BoomerangInstanceId, StringComparison.Ordinal);
     }
 
     // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.

@@ -123,6 +123,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallProjectilePacketObservation(observation);
         InstallProjectileInstanceDiagnostics(observation);
         InstallChancebulonMouthDiagnostics(observation);
+        InstallBoomerangDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
@@ -182,6 +183,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ObserveProjectileCaseFrame(tick, gc0);
         ObserveProjectileInstanceFrame();
         ObserveChancebulonMouthFrame();
+        ObserveBoomerangFrame();
         ObserveProjectileMotionFrame();
         SafeObserveResponseFrame();
         ObserveCombatResponseFrame();
@@ -799,7 +801,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             }
             if (ProjectileInstanceMode)
             {
-                if (ChancebulonMouthMode) yield return ChancebulonMouthChecks();
+                if (BoomerangMode) yield return BoomerangReturnChecks();
+                else if (ChancebulonMouthMode) yield return ChancebulonMouthChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }
