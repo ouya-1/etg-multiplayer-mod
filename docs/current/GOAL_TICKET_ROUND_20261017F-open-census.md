@@ -87,9 +87,17 @@
 
 | 事实 | 证据 |
 | --- | --- |
-| 通用体**只服务一个具名脚本** | `tests/RealPlayProjectileInstance.cs:22` `const string InstanceScriptType = "BashelliskSideWave1"`；`:476`/`:518` 都拿它比对 |
-| **不读实例 JSON** | 候选 `tests/*.cs` 里 **0 处**读 `projectile-instances/`；JSON 只被**离线** `test_projectile_instance.ps1` 与 runner 取 `issue_id` 用 |
-| 分派是**硬编码 if 链** | `tests/RealPlayProbe.cs:820-833`：`RobotechMode → … → else ProjectileInstanceChecks()` |
+| 通用体**只服务一个具名脚本** | `tests/RealPlayProjectileInstance.cs:21-22` `InstanceEnemyGuid="da797878d215453abba824ff902e21b4"` + `InstanceScriptType="BashelliskSideWave1"`；`:476`/`:515-519`/`:1181-1186` 都拿它比对 |
+| **游戏侧不读实例 JSON** | 候选 `tests/*.cs` 里 **0 处**读 `projectile-instances/`；`:1538-1539` 那个 JSON 操作是**写出**证据，不是读定义 |
+| 分派是**硬编码 if 链** | `tests/RealPlayProbe.cs:820-833`：`RobotechMode → … → else ProjectileInstanceChecks()`；`RealPlayProjectileInstance.cs:607-630` 同样先走 CrazySpin/BulletKing/BashelliskPressure/RedShotgun |
+
+> **一处我校正过**：JSON **不是**只被离线读。`tests/run_real_play_probe.ps1:149-151` 的门禁
+> 要求 `native_entry.admitted -eq $true`，否则 `throw 'Native projectile instance is not admitted by its instance record.'`。
+> 所以 `native_entry` 是**启动准入开关**，不是纯元数据。
+> 但这不改变结论：准入通过后，**游戏侧仍没有任何代码认得这个新 id** ——
+> `ProjectileInstanceMode` 只是「非空即开」，接谁的活由 if 链决定，而 if 链里没有它。
+> ⇒ **单加一个 `<id>.json` 能得到准入，但得不到执行**（会落到 `else ProjectileInstanceChecks()`，
+> 即按 Bashellisk 的 GUID 和脚本类型去核，立刻 `InstanceFatal`）。
 
 ⇒ 为 #33 写的那套（`RealPlayBashelliskPressure.cs`、`test_bashellisk_side_wave_pressure.ps1`）
 **不是通用框架，是单实例专用驱动**。给 #49 用不了。
@@ -141,6 +149,14 @@ tests/projectile-instances/<id>.json            (native_entry)
 
 ⇒ **73 张都有源码依据（所以票面「已人工核读」是真的），
 但 73 张都没有任何可执行的验收驱动，也没有一张进过 inventory。**
+
+> **证据等级声明**：「73 张有源码」是逐票脚本核过的（`decompiled/` 命中 73/73）。
+> 「73 张无驱动」的核对方式是：把 73 个 `test_id` 与 `boss-presentation/` 前缀
+> 在候选 `tests/` 下全文检索，**0 命中**。
+> 独立验证方对此只给到 **`unverifiable`**，理由是「没找到 ≠ 不存在」——
+> 无法排除**别名或共享入口**的写法。我采纳这个限度：
+> **能确认的是「73 个 id 本身在 tests/ 下一次都没出现」，不能确认「绝无共享驱动」**。
+> 这一条不影响后面的量级判断（两份已落地驱动的同名方法数为 0，见 §5.1b）。
 
 ### 5.4 我停在这里的理由
 
