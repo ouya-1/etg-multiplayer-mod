@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -124,6 +124,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallProjectileInstanceDiagnostics(observation);
         InstallChancebulonMouthDiagnostics(observation);
         InstallBoomerangDiagnostics(observation);
+        InstallInputGuidedDiagnostics(observation);
+        InstallRobotechDiagnostics(observation);
+        InstallGrenadeDiagnostics(observation);
+        InstallTachyonDiagnostics(observation);
+        InstallInstantSingleDiagnostics(observation);
+        InstallRaidenBeamDiagnostics(observation);
+        InstallBlackHoleDiagnostics(observation);
+        InstallTrailZoneDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
@@ -184,6 +192,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ObserveProjectileInstanceFrame();
         ObserveChancebulonMouthFrame();
         ObserveBoomerangFrame();
+        ObserveInputGuidedFrame();
+        ObserveRobotechFrame();
+        ObserveGrenadeFrame();
+        ObserveTachyonFrame();
+        ObserveInstantSingleFrame();
+        ObserveRaidenBeamFrame();
+        ObserveBlackHoleFrame();
+        ObserveTrailZoneFrame();
         ObserveProjectileMotionFrame();
         SafeObserveResponseFrame();
         ObserveCombatResponseFrame();
@@ -801,8 +817,16 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             }
             if (ProjectileInstanceMode)
             {
-                if (BoomerangMode) yield return BoomerangReturnChecks();
+                if (RobotechMode) yield return RobotechLockCounterCurveChecks();
+                else if (BoomerangMode) yield return BoomerangReturnChecks();
+                else if (InputGuidedMode) yield return InputGuidedOwnerAimChecks();
+                else if (GrenadeMode) yield return GrenadeHeightBounceChecks();
                 else if (ChancebulonMouthMode) yield return ChancebulonMouthChecks();
+                else if (TachyonMode) yield return TachyonEndpointReverseChecks();
+                else if (InstantSingleMode) yield return InstantSingleTargetChecks();
+                else if (RaidenBeamMode) yield return RaidenBeamChecks();
+                else if (BlackHoleMode) yield return BlackHoleBaseFieldChecks();
+                else if (TrailZoneMode) yield return TrailZoneDelayedHitChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }

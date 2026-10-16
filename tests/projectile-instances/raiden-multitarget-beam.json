@@ -1,0 +1,55 @@
+{
+  "schema":1,
+  "projectile_id":"BEAM-PLAYER-RAIDEN",
+  "issue_id":46,
+  "source_strings":["RaidenBeamController","BeamController","tk2dTiledSprite","HandleBeamFrame","DrawBezierCurve","SetTiledSpriteGeom"],
+  "source_members":[{"class":"RaidenBeamController","method":"Update","calls":["HandleBeamFrame","ApplyDamage","Play","GetStatValue","Break","ApplyDamage","Play"],"numbers":[2,1],"for_loops":2},{"class":"RaidenBeamController","method":"HandleBeamFrame","calls":["GetActiveEnemies","Sort","Shuffle","GetIgnoreRigidbodies","RaycastWithIgnores","DrawBezierCurve","CalculateBezierPoint"],"numbers":[5,180,90,30,0,0.5],"for_loops":6},{"class":"RaidenBeamController","method":"DrawBezierCurve","calls":["CalculateBezierPoint","Distance"],"numbers":[-1,1,20,0.25],"for_loops":2},{"class":"RaidenBeamController","method":"SetTiledSpriteGeom","calls":["Distance","Lerp","ToVector3ZUp","RoundToInt","CeilToInt"],"numbers":[4,6,0.5,2],"for_loops":3},{"class":"RaidenBeamController","method":"CeaseAttack","calls":["DestroyBeam","Destroy"],"numbers":[],"for_loops":0}],
+  "runtime_discovery_required":true,
+  "runtime_discovery_note":"The gun, its ProjectileModule and (module,variant) slot, the beam prefab, the component list, the tiled sprite/collection/material and the prefab's own serialized Raiden configuration are discovered at runtime by walking the live PickupObjectDatabase.Instance.Objects and keeping every Gun whose own Beam-style module projectile carries the original RaidenBeamController. No offline gunId is bound here, no name is guessed and no source default stands in for a prefab value; the discovered id is the one the database lookup really returned.",
+  "config_identity":{
+    "binding":"living-object-component",
+    "component":"RaidenBeamController",
+    "module_search":"all Volley modules then DefaultModule; only a module whose shootStyle is really Beam is accepted, because Gun.HandleSpecificInitialGunShoot is the branch that spawns the beam",
+    "target_binding":"ordinary non-companion non-boss EnemyDatabase entry with a health haver, a hitbox pixel collider and a renderer",
+    "published_at_runtime":["gunId","gunName","moduleIndex","variantIndex","moduleName","shootStyle","prefabName","componentList","spriteName","collectionName","materialName","isTiledSprite","spriteWidth","spriteHeight","spriteMeshVertices","targetType","maxTargets","selectRandomTarget","beamAnimation","startAnimation","usesStartAnimation","flipUvsY","endRampHeight","endRampSteps","impactRenderer","damage","speed"]
+  },
+  "native_acceptance":[
+    "运行原版RaidenBeamController：由Gun.BeginFiringBeam生成真实光束对象，并由Gun.HandleSpecificContinueGunShoot每帧重写beam.Origin/Direction；夹具只提供玩家自身输入，不写轨迹",
+    "驱动必须是跨帧按压/保持/松开（PlayerController每帧只读一次forceFire*），并公布按压帧、松开帧与保持帧数，同调用脉冲视为死驱动",
+    "三个真实可受击目标同车道：核原版按Screen/Room与maxTargets选出的目标集合，且实测链尾候选池不小于三",
+    "核原版按目标真实hitbox中心串成的贝塞尔链（控制点180/90/180）与实测曲线一致：骨点数按原版0.25单位间距、四顶点每段",
+    "核原版对每个目标每帧ApplyDamage真实命中；只抬升夹具自身生命下限，保留正常伤害与碰撞，不隐藏特效",
+    "目标死亡/离场后原版路径重建（路径变化可核），停火走原版CeaseAttack->DestroyBeam并观察真实销毁",
+    "光束按设计走0x79/0x7A网格通道并被0x77跳过：断言的是产品确实取了该跳过，且光束不产生任何0x77 world id",
+    "同一权威时刻peer比对：客机不重选目标、不重写轨迹、不为光束发明弹体ID"
+  ],
+  "performance_acceptance":[
+    "Motion只对stride选中的子集写有界逐骨几何（目标中心、骨点、法线、顶点数），超出即计入dropped并公布",
+    "Performance不写逐骨几何，保留真实数量、真实资源与真实生命周期，p50/p95/p99/max、长帧与GC0分别发布",
+    "不减少目标数或骨点数来让检查通过，不隐藏ImpactRenderer与动画UV"
+  ],
+  "closure_requires":["native","performance"],
+  "native_status":"wired_not_run",
+  "native_entry":{
+    "admitted":true,
+    "issue_id":46,
+    "instance":"raiden-multitarget-beam",
+    "mode_parameter":"-ProjectileInstance raiden-multitarget-beam",
+    "runner":"tests/run_real_play_probe.ps1",
+    "wrapper":"tests/test_raiden_multitarget_beam_native.ps1",
+    "options_test":"tests/test_raiden_multitarget_beam_options.ps1",
+    "source":"tests/RealPlayRaidenBeamInstance.cs",
+    "roles":2,
+    "measurements":["Motion","Performance"],
+    "fixture_arena":true,
+    "runtime_type":["RaidenBeamController","BeamController","tk2dTiledSprite"],
+    "targets":3,
+    "fixture_health":100000,
+    "fixture_health_note":"只抬升夹具自身目标的伤害下限，保留正常伤害/碰撞/特效",
+    "projectile_channel":"skipped-by-design;beams ride 0x79/0x7A, so no projectile world id is claimed",
+    "status":"wired_not_run"
+  },
+  "native_status_detail":"已实现可执行原生入口：运行时发现真实光束配置与真实目标，按原版Gun自身路径生成光束并每帧观察控制器自身的Origin/Direction、目标集合、骨链、四边形/顶点几何、动画UV、ImpactRenderer、逐帧伤害与CeaseAttack/DestroyBeam结束。未运行游戏，因此没有原生结果，不得读作通过。",
+  "performance_status":"not_run",
+  "close_eligible":false
+}
