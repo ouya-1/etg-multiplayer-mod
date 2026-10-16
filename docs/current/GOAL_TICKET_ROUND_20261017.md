@@ -213,3 +213,42 @@ git -C .claude/worktrees/<wt> diff --cached --binary | git apply --3way   # 逐�
 2. **#37 需要在本票范围内修 `DispatchBoomerang` 的输入脉冲通路**，改完必须按同一份票面命令重跑（冻结身份另开新候选，`4a84cfb` 的 DLL 不可复用）。
 3. **`wf-native-rerun.js` 已修两处真缺陷**：Preflight 曾指派给无 Bash 的 `wf-scanner`（现改默认全工具 agent）；模板字符串内的嵌套反引号导致解析失败（已改）。身份目录只有 `identity.json` 时 Preflight 会**重建**命令而不复述原文 —— 后续应在冻结时同时写 `cmd1/cmd2.command.txt`。
 4. **`wf-verifier` 无 Bash**（`C:\Users\17559\.claude\agents\wf-verifier.md` 的 `tools: Read, Grep, Glob, LSP, ToolSearch`），核验员无法自行重跑套件；离线证据由主控以非作者身份独立重跑补足。该 agent 定义现已改为 `model: claude-opus-5-5`。
+
+## 8. 2026-10-17 01:48 交接（用户换会话，只收 #37）
+
+**本轮范围改为：#37 一张。** 其余实现票一律不合并、不跑测、不再开新工作流。
+
+### 8.1 五个实现工作流的中间产物已救援落盘
+
+用户指示停止接新任务并换会话，故把当时仍停在各 worktree 里的**已 stage 全量 diff** 存为 patch
+（`build/wf-rescue-20261017/`，gitignored，不改主检出）：
+
+| patch | 票 | 字节 | 文件数 |
+| --- | --- | --- | --- |
+| `wf_12523efb-9a8-2.patch` | #38 `cerebral-bore-attach` | 118051 | 7 |
+| `wf_ad1ee5ce-605-2.patch` | #39 `helix-inverted-phase` | 114021 | 7 |
+| `wf_18686b3a-eb2-2.patch` | #40 `input-guided-owner-aim` | 104707 | 7 |
+| `wf_ba6e19d4-6fa-2.patch` | #43 `grenade-height-bounce` | 107093 | 7 |
+| `wf_1f38ca70-40b-2.patch` | #41 `robotech-lock-countercurve` | 81951 | 1（仅新增 `tests/RealPlayRobotechInstance.cs`，未接注册） |
+
+四张完整 patch 的 `Check` 阶段核验员当时**未返回**（journal 停在 `started check:issueNN`），
+即：这些改动**没有通过独立核验**，`#38/#39/#40` 的离线自证来自其作者编辑器本身。
+恢复时若要合并，仍须串行 `git apply --3way` 后补独立核验，不得直接当作已核验。
+worktree 未删除，恢复可直接用：`.claude/worktrees/<同一目录名>`。
+
+### 8.2 本轮只做 #37
+
+- #37 当前状态：**退回修正**（评论 2947，唯一一次已用）。若此次再不过，按 Goal 转「卡住了」，不再重试。
+- 缺口（第 2 轮已定位）：`DispatchBoomerang`（`tests/RealPlayBoomerangInstance.cs:893-921`）的
+  `forceAimPoint` + `forceFire/forceFireDown` 同帧脉冲没有触发原版 `Gun.Attack()`
+  （`decompiled/PlayerController.cs:8434` `GetButtonDown(Shoot) || forceFireDown`、`:8451` `m_CanAttack && flag`）；
+  六次 `BOOMERANG fire` 都发生，但 `boomerangCreated` 恒 0（`:387` 自增点）。
+- 修完**必须**按票面原命令重跑，且**另开新候选**（`4a84cfb` 的 DLL 与快照不可复用）：
+  `test_boomerang_return_native.ps1 -Measurement Motion -Throws 6 -Seconds 20` 与 `-Measurement Performance -Throws 6 -Seconds 20`。
+- #37 第 2 轮冻结身份见 §7.2；命令与冻结流程见 §4.2。
+
+### 8.3 未做
+
+- #38/#39/#40/#41/#43 未合并、未冻结、未跑测；票面一律保持 open，无新贴纸。
+- #36 仍待用户决定（`rigidJump` 共享判据），未动。
+- 主检出未改：`git status` 仍只有 #33 WIP 三件 + 既有未跟踪 docs/tools。
