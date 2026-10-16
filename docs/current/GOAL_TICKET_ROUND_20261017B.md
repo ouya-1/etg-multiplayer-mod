@@ -178,3 +178,40 @@
 | 退回修正 | 5 | #19,21,22,38(+#18 同日撤回) |
 | 通过 | 0（本轮） | #35 系前一轮 |
 | 待跑完 | 11 | #39,40,41,42,43（合并中）、#44,45,46,47,48（实现中）、#18（等边界厘清） |
+
+---
+
+## 清理状态（本轮）
+
+**我的临时产物已清：** 删除 `docs/current/tmp-open-issues-1.json`、`docs/current/tmp-open-issues-a.json`、
+`docs/current/tmp-38-check.json`（我自己创建的三个探查文件）。
+`build/` 下的产物（`goal-20261017-triage/`、`goal-20261017-stickers/`、`goal-20261017-issue37-round4/`、
+`goal-20261017-issue22/`）全部在 gitignore 的 `build/` 内，不进仓库。
+
+**`local/` 清理：BLOCKED。**
+
+- 当前 `local/` = **2.3 GB / 2994 项**。
+- 尝试 `tools/prune_local.ps1` 的三种模式，全部被工具自身拒绝，未删除任何字节：
+  - 无参数 → `PLAN 需要显式 -Before yyyy-MM-dd；没有默认删除截止日期。`（无默认删除，符合设计）
+  - `-PrepareManifest build/...` → `EXECUTION_INPUT_SCOPE`
+    （`tools/prune_local_execution.ps1:48` 只接受 `local/|tools/|docs/current/` 下的输入）
+  - `-PrepareManifest local/goal-20261017-prune-manifest.json` → `INPUT_UNSAFE_OR_MISSING`
+    （`tools/prune_local_admission.ps1:48`：该路径必须先存在一份**已审查**的清单文件）
+- **根因**：schema 3 的删除路径要求一份 per-file 用途审查清单，其权威是 **Issue #20**，
+  且需要 `reviewer` / `issue` / `reviewedAtUtc` 字段与精确计划哈希。那是**人工审查产物**，
+  不是我能自己生成的东西——自己写一份就等于伪造审查。按 Goal「清不掉就记 BLOCKED 和残留」，据此记录。
+
+**残留清单（`local/`，未删除）：**
+
+- 既有 junction 残留（**前几轮遗留，非本轮产生**）：
+  `local/prune-execution-admission-20261012-01`、`local/prune-execution-legacy-20261012-01`、
+  `local/prune-execution-real-20261012-01`、`local/prune-execution-synthetic-20261011-204139468-0`、
+  `local/prune-execution-synthetic-20261011-204435957-0`，以及
+  `local/prune-20261017-033623-460/`（本轮无参数调用时工具自己写的 PLAN 回执）。
+- 本轮**新产生的、必须保留的**：`local/issue4-20261017-030707149-935c59bd/`
+  （#37 第 4 轮的冻结候选，`stage=compiled`、`retained.state=RETAINED`、
+  DLL SHA256 `D2A05FC6…43A675`）——这是被测身份，按 Goal 不得删除。
+- 其余约 2980 项是历轮遗留的 `local/issue4-*` 候选与 `agent-*` 探查目录，时间跨 2026-10-12 至 10-16。
+  **我没有清理它们**：它们不属于本轮的产物，且工具要求人工审查授权才能删。
+
+**结论**：本轮未删除 `local/` 任何字节；阻塞点是缺少 Issue #20 的人工审查清单，不是工具故障。
