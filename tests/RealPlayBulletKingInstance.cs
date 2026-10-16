@@ -181,6 +181,11 @@ public sealed partial class RealPlayProbe
 
     private static bool FindBulletKingSelector(AIActor actor, out BulletScriptSelector selected, out string path)
     {
+        return FindBulletKingSelector(actor, typeof(BulletKingHomingRing1), out selected, out path);
+    }
+
+    private static bool FindBulletKingSelector(AIActor actor, Type scriptType, out BulletScriptSelector selected, out string path)
+    {
         selected = null; path = "actor/speculator unavailable";
         if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null)
             return false;
@@ -208,7 +213,7 @@ public sealed partial class RealPlayProbe
             if (selector == null || selector.IsNull) { observed.Add(actualPath + "=null"); continue; }
             Script script = selector.CreateInstance() as Script;
             observed.Add(actualPath + "=" + (script == null ? "null" : script.GetType().FullName));
-            if (script == null || script.GetType() != typeof(BulletKingHomingRing1)) continue;
+            if (script == null || script.GetType() != scriptType) continue;
             selected = selector; path = actualPath;
             return true;
         }

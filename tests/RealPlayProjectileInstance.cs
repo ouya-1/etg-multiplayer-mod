@@ -121,6 +121,7 @@ public sealed partial class RealPlayProbe
     {
         if (!ProjectileInstanceMode) return;
         InstallBulletKingDiagnostics(observation);
+        InstallCrazySpinDiagnostics(observation);
         observation.Patch(AccessTools.Method(typeof(AIBulletBank), "DestroyBullet",
                 new Type[] { typeof(Bullet), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstanceBulletVanish"));
@@ -148,6 +149,7 @@ public sealed partial class RealPlayProbe
 
     private void RecordInstanceTermination(Bullet bullet, string kind, string detail)
     {
+        if (CrazySpinMode) { RecordCrazySpinTermination(bullet, kind, detail); return; }
         if (BulletKingMode) { RecordBulletKingTermination(bullet, kind, detail); return; }
         long eventTick = Stopwatch.GetTimestamp();
         if (bullet == null) return;
@@ -602,6 +604,11 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator ProjectileInstanceChecks()
     {
+        if (CrazySpinMode)
+        {
+            yield return StartCoroutine(CrazySpinChecks());
+            yield break;
+        }
         if (BulletKingMode)
         {
             yield return BulletKingInstanceChecks();
@@ -918,6 +925,7 @@ public sealed partial class RealPlayProbe
 
     private void ObserveProjectileInstanceFrame()
     {
+        if (CrazySpinMode) { ObserveCrazySpinFrame(); return; }
         if (BulletKingMode) { ObserveBulletKingFrame(); return; }
         if (instancePhase == 0) return;
         instanceWatchTicks = Stopwatch.GetTimestamp();
