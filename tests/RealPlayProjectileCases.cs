@@ -141,6 +141,16 @@ public sealed partial class RealPlayProbe
     private void BeginProjectileCasePhase(int phase)
     {
         bool freshSeries = phase == 0 || projectileCasePhase == 0;
+        // The bounded series is allocated here, at the one place a case phase begins, instead of
+        // being left to each entry: an entry that opens a phase through this method is exactly
+        // the entry that will sample through ObserveProjectileCaseFrame, so opening a phase always
+        // leaves a real buffer behind and the sampler can never dereference the field before an
+        // entry has assigned it.  The case driver and the other entries that preallocate their own
+        // 20000-capacity buffer keep it, because the buffer is only created while it is still
+        // absent; this is what lets the red-shotgun and boomerang instance entries, which open a
+        // phase without assigning the field, still publish their frame series instead of throwing
+        // once per LateUpdate and freezing the heartbeat.
+        if (projectileCaseFrames == null) projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
         projectileCasePhase = phase;
         if (!freshSeries) return;
         projectileCasePreviousTick = 0;
