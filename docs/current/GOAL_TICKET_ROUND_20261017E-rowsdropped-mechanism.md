@@ -323,3 +323,168 @@ tests/test_tachyon_endpoint_reverse_native.ps1 `
 - host/client `worldId` 集一致性：**未覆盖**。
 - 第三节的 `rowsDropped` 触顶问题：**本次仍未测**（连一环都没跑到）。
 - `tachyonLaneScans` 的实际值、逐候选拒绝原因：**未取**。
+
+## 十四、#44 首次原生运行：**夹具证据写入器崩溃**（`ArgumentException`）
+
+**同身份**（`03298eb` + DLL `631935319FAE897F...`），命令：
+```
+tests/test_instant_single_target_native.ps1 -ProductPath <同上> -Out build/nat44-20261017-1
+```
+
+**#44 走到了产品通路**（与 #42 不同）。`A/realplay.log:129`：
+```
+47.16 INSTANT-SINGLE process ordinal=0 chosen=AngryBook(Clone) ... distance=1.1875
+      candidateA=0 candidateB=1 expected=100 healthBefore=99900 healthAfter=99900
+      aDamaged=False bDamaged=True lastVelocity=(1.0, -0.1)
+```
+150 行处 20 条 `INSTANT-SINGLE-CHECK` 有 12 True / 8 False，**随后崩溃**：
+```
+49.55 FAIL System.ArgumentException: An element with the same key already exists in the dictionary.
+  at RealPlayProbe.InstantSingleObjectRecord (System.Object[] fields)
+  at RealPlayProbe.WriteInstantSingleEvidence ()
+  at RealPlayProbe+<InstantSingleTargetChecks>d__576.<>m__Finally588 ()
+```
+
+### 14.1 根因（确定，附行号）
+
+`RealPlayInstantSingleInstance.cs:1488-1493`：
+```csharp
+private static Dictionary<string, object> InstantSingleObjectRecord(params object[] fields)
+{
+    Dictionary<string, object> value = new Dictionary<string, object>();
+    for (int i = 0; i < fields.Length; i += 2) value.Add((string)fields[i], fields[i + 1]);   // :1491
+    return value;
+}
+```
+**同一个 `shot` 记录里 `"oneFrameLife"` 被写了两遍**：
+- `:1523` `"oneFrameLife", shot.diedFrame == shot.firstFrame,`
+- `:1538` `"oneFrameLife", shot.diedFrame != 0 && shot.diedFrame == shot.firstFrame,`
+
+`:1491` 用 `Dictionary.Add`（重复键即抛），`shot.diedFrame == 0 && shot.firstFrame == 0` 时两值相同但不重要 —— **键重复本身就必抛**，与取值无关。
+
+⚠️ 崩溃点在 **`<InstantSingleTargetChecks>` 的 `finally` 里**（`WriteInstantSingleEvidence`），
+即**所有检查都跑完之后**才炸 ⇒ **整轮结果无法落盘**，`case-result.json` 与本票证据全部丢失。
+这是**夹具缺陷**，且是「最后一刻毁掉证据」的类型。
+
+### 14.2 顺带暴露的两条（属 #44 票面，需在修复轮一并处理）
+
+| 检查 | 结果 | 含义 |
+| --- | --- | --- |
+| `the drive really published a press and a release on separate frames` | **False** `attempts=1071 pressFrame=2218 releaseFrame=0` | **与 #40 同型的单帧脉冲** —— 同帧按下并松开，`releaseFrame` 恒 0 |
+| `the original's own direct damage really landed through HealthHaver.ApplyDamage` | **False** `damaged=0 of 1` | 伤害未落 |
+| `the original's own HandleKnockback really pushed the chosen enemy` | **False** `knockbacked=0 totalForce=0` | 击退未落 |
+| `the original's own DamagedEnemyVFX really played` | **False** `vfx=0` | VFX 未播 |
+| `only the source-side-chosen enemy was hit: consistent=False` | **False** `choseA=0 choseB=1 wrongSide=1 aimedOrds=1` | 打到了另一侧 |
+
+⚠️ **这 5 条 False 现在不能当产品失败读**：证据写入崩溃使本轮**未落盘**，
+且「按下/松开同帧」这一夹具驱动缺陷**足以单独解释**「伤害/击退/VFX 都没落」——
+**必须先在修复轮修掉脉冲与重复键，重跑之后才能判断产品**。
+
+### 14.3 未覆盖（#44）
+
+- 主客机逐 ID 比较、性能分位：**未覆盖**。
+- `rowsDropped`：本条 `frameDrops=0` 为 **True**，与第 13.4 节 #42 情况不同，**本轮未见触顶**。
+
+## 十五、#47 首次原生运行：**FAIL_ARENA —— 与 #42 同型**（实测确认）
+
+**#47 的原生入口竟然是 `-RoleCount 2` 且失败发生在 peer B**（#42 是 A）。原始输出：
+```
+REJECTED PROBE_FAILED B: FAIL System.InvalidOperationException:
+  black hole field fixed lane search has sufficient field clearance positive=8.000 required=31.000
+```
+`build/nat47-20261017-1/native/A/realplay.log`：
+```
+60.54 BLACKHOLE-CONFIG gunId=169 gun=Black_Hole_Gun prefab=BlackHoleProjectile speed=4 damage=10 range=1000
+      radius=21 damageRadius=1 ... components=...;BlackHoleDoer;... 1 Gun(s) carry it, plain configuration chosen
+60.55 INSTANCE-CHECK false FAIL_ARENA black hole field fixed lane search has sufficient field clearance positive=8.000 required=31.000
+```
+
+### 15.1 机制
+
+```
+RealPlayBlackHoleInstance.cs:996   blackHoleRequiredClearance = Mathf.Max(prefabRadius=21, 8f) + <margin>
+                                   ⇒ 21 + 10 = 31
+                            :1003  InstanceFatal(lane && positive >= required, "FAIL_ARENA", ...)
+```
+`positive=8.000` 又是那个**硬编码兜底初值**（`tachyon:837` 的同款写法）⇒ **扫描候选数为 0**。
+`required=31` 对 arena 自报 `clearance=23.333` ⇒ **同 #42：需求超过场地几何**。
+
+### 15.2 我在第 13.3 节的静态预测被实测证实
+
+我当时写：「**只有 #42 与 #47** 把需求绑到 prefab 自报值（#42 `prefabRange=30`；#47 `prefabRadius`），
+其余用按帧数/时长算出的较小 reach」⇒ 实测：#42 `required=32` 失败、#47 `required=31` 失败，**两者都炸**。
+⚠️ 但**仍是两个孤立实测点**，不能由它们外推说「绑 prefab 值的都必炸」。
+
+### 15.3 未覆盖（#47）
+
+- 引力、吞弹、后处理区域、主客机逐 ID 比较、性能分位：**全部未覆盖**（在枪被装进背包前就失败了）。
+- `worldId == 0` 按帧累加（`:738`）：**未测**。
+- `BlackHoleMaximumSamples=32` 触顶：**未测**。
+- 本票在 peer **B** 失败而 A 未报 —— 双 peer 归因差异的原因**未查**。
+
+## 十六、队列 6 票首次原生运行总表（同一冻结身份）
+
+**身份**（全部五张一致）：候选 `03298eba9a4ebe24996b8097f5a2f002ebe446a3`（工作区干净）
++ 产品 DLL `631935319FAE897FEF38FBC2B6FEB12FE02F1F571AB8E21FBB6DC32C88C60C53`。
+全部 `pids=[]`（进程均已退出）、存档备份均落盘（约 16.09 MB）、无 `local/` 新增。
+
+| 票 | 夹具 | 结果 | 失败点 | 走没走到产品 |
+| --- | --- | --- | --- | --- |
+| #42 | `RealPlayTachyonInstance.cs` | `FAIL_NATIVE` / `FAIL_ARENA` | `positive=8.000 required=32.000` | **未走到**（枪入包 `:862` 之前） |
+| #43 | `RealPlayGrenadeInstance.cs` | `FAIL_NATIVE` / `FAIL_ARENA` | `positive=4.000 required=28.833 speed=20 airtime=0.4472136` | **未走到** |
+| #47 | `RealPlayBlackHoleInstance.cs` | `FAIL_NATIVE` / `FAIL_ARENA` | `positive=8.000 required=31.000`（peer B） | **未走到** |
+| #44 | `RealPlayInstantSingleInstance.cs` | `FAIL_NATIVE` / 夹具崩溃 `ArgumentException` | 重复字典键 `"oneFrameLife"`（`:1523` + `:1538`） | **走到了**（`created=1 processed=1 ended=1`） |
+| #46 | `RealPlayRaidenBeamInstance.cs` | `FAIL_NATIVE` / `STARTUP_NO_FRAME_HEARTBEAT` | **启动期**，夹具逻辑一行未跑 | **未走到** |
+| #48 | `RealPlayTrailZoneInstance.cs` | `FAIL_NATIVE` / 终局判据 False | A 1 False / B 2 False | **走到了**（A 15 True、B 6 True） |
+
+### 16.1 系统性发现：**3/6 票卡在同一道净空闸门**（不是三张独立缺陷）
+
+三票的失败**形状逐字相同**：`positive=<夹具的硬编码兜底初值>`、`required=<按 prefab 算出的需求>`，
+且**都远小于 arena 自报的 `clearance=23.333`**：
+
+```
+#42  required = max(prefabRange 30, 6) + 2          = 32       > 23.333
+#43  required = speed 20 × airtime 0.447 × (2×2−1) + 2 = 28.833  > 23.333
+#47  required = max(prefabRadius 21, 8) + 10        = 31       > 23.333
+```
+
+**arena 规格在三个 peer 上完全一致**（`T00ARENA33`，`40x30`，`clearance=23.333`，`RoomWidth=40/RoomHeight=30`）。
+⇒ **同一场地、同一道闸门、三张票各自算出超过它的需求。**
+这不是三张互不相干的夹具缺陷，而**很可能是**同一个系统性错配（夹具需求口径 vs 共用 arena 规格）。
+
+⚠️ **但我仍不能断言根因**：三次都报 `positive` 恰为硬编码初值 ⇒ **扫描候选数为 0**，
+即每个候选都在守卫处被拒。**是闸门定得太高、还是候选枚举太窄（原点/轴线空间不足），本轮没有逐候选计数**，
+无法区分。**不得**把这条写成「arena 太小」或「夹具都错」的定论。
+
+### 16.2 两个可修方向（待定，本文件不擅自执行）
+
+1. **改夹具需求口径**（放宽 margin / 按可用净空自适应）；或
+2. **改候选枚举**（扩大原点范围 / 放开轴线）；或
+3. **改共用 arena 规格** —— 但这会同时影响 7 张夹具，**代价最大、需单独评估**。
+
+### 16.3 #46 的 `STARTUP_NO_FRAME_HEARTBEAT` 是**环境性**的，与前三种不同
+
+夹具逻辑一行未跑，失败在游戏启动阶段 ⇒ **可直接重跑**，不必先修夹具。
+（本轮单次样本，**未重试**，故「是否偶发」未定。）
+
+### 16.4 对照：第 13.4 节我未取到的 `tachyonLaneScans` —— 仍未取
+
+三票都未打印逐候选计数，这个缺口**依旧存在**。
+
+## 十七、`rowsDropped` 缺陷：本轮**一次都没触发**
+
+| 票 | 实测 | 说明 |
+| --- | --- | --- |
+| #48 | `rowsDropped=0 frameDrops=0` → **True** | 与 TZ-2 一致：那条判据是**空的**，恒真 |
+| #44 | `frameDrops=0` → **True** | #44 本就用别名，判据诚实 |
+| #42/#43/#47 | **未测**（未走到采样阶段） | 不得据此说它们「不会触发」 |
+
+⇒ 第三、五节记录的 `rowsDropped` 机制**仍是静态确认**，本轮**没有取得任何运行时触发证据**。
+**#42/#43/#47 是否触顶，依旧未测。**
+
+## 十八、另一条**跨票潜在**缺陷（尚未在本轮任何一票上触发）
+
+`"oneFrameLife"` 重复键不只存在于 #44：
+`grep` 全夹具后确认 **`RealPlayInstantRoomInstance.cs`（#45）也有 `"oneFrameLife"` ×2**。
+⇒ **#45 有同样的潜伏崩溃点**，只是本轮 #45 不在队列、未运行，**未验证**。
+其余 `"ordinal"`/`"worldId"` 的多次出现多为**不同对象/不同记录**，不构成同一字典内的重复键，未逐一排除。
