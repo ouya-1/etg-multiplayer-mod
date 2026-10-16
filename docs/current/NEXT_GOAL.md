@@ -4,9 +4,9 @@
 
 按实时 Gitea 一票一轮定状态，不取 #17/伞票，不加审计。#24/#26/#27/#28 已「通过」并关闭（评论1848/1845/1861/1865），本批4张。
 
-1. #28 新 zcode `task_716277339e2b / ctx_0857a29227c3` 已结算释放，终端 `term_339c8e97-b6bc-424e-837c-197105f9f5b7` 已关闭并核 `exited`。当前跑测位空闲，下一张 #29 用**新建**另一 zcode，退回后的重测也新建。
-2. #29 旧备单未派单/未测试；9个源输入原样冻结 `build/issue29-prepared-v1-inputs-20261016-153600/`（408992B+identity.json），原 DLL/manifest 不改。为新的已提交接线另建候选与任务书，不覆盖旧身份、不把未执行写为通过。
-3. #30 原版 `BulletKingHomingRing1`/`SmokeBullet`/`homingRing` 原生及多组压力驱动，已接入共享 runner/生命周期/原有 arena。提交后可交单，不扩边界；本轮仅开发编译，不计原生通过。下一跑测仍先 #29，再 #30；各票各轮各一个全新 zcode。
+1. #28 新 zcode `task_716277339e2b / ctx_0857a29227c3` 已结算释放，终端 `term_339c8e97-b6bc-424e-837c-197105f9f5b7` 已关闭并核 `exited`。当前唯一在测 #29：新建 zcode `task_5a26698fa676 / ctx_a9db8e32d8e5`，终端 `term_ceb5479b-54eb-4027-a33f-5f881d3372c3`，任务书读取开工已核；独立执行并直接交 Gitea，不守候。退回后的重测也新建实例。
+2. #29 旧备单未派单/未测试；9个源输入原样冻结 `build/issue29-prepared-v1-inputs-20261016-153600/`（408992B+identity.json），原 DLL/manifest 不改。共享源码下一候选为 `98fb2d44075d96adc07d0202b50e9aa9d6407a63`；实际任务 `docs/current/issue29-round1-candidate2-task-20261016.md`，DLL `2046CE2697BB34322C56EE2B7A3E33C1451BB50319319257E02BCD89ABC7982E`，不把旧备单算通过。
+3. #30 原版 `BulletKingHomingRing1`/`SmokeBullet`/`homingRing` 原生及多组压力驱动，已接入共享 runner/生命周期/原有 arena。提交后可交单，不扩边界；本轮仅开发编译，不计原生通过。#30备单 `docs/current/issue30-round1-task-20261016.md` 已备，#29定状态后交新的独立 zcode；主控现在领 #31补其自身缺口，不动在测冻结输入。
 4. 共享源码原有 #33 压力编译依赖一并入库保留，不是恢复 #33 或重写其未通过结论。
 5. 5张定状态时写批次小结并同步；已有贴纸机械办理，卡住票不自动恢复。
 
