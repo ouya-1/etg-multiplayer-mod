@@ -333,3 +333,28 @@ B 端 p99 22.70 / 22.22，Performance B max 64.40（>50ms 1 帧）。两次运�
 - 冻结目录 14940 B；两份输出目录各约 40 MB，为票面要求的运行副本，保留。
 - `local/` 残留：`issue4-20261017-001457290-c01e7d36`（既有，plan-only）、`011415672-1226d370`（第 2 轮候选）、
   `020921016-339ca4b8`（第 3 轮候选，**被本轮被测身份引用，不得清理**）。
+
+### 9.7 清理：`local/` BLOCKED（不自行删除）
+
+按 Goal「每轮结束清理临时产物，`local/` 只用 `tools/prune_local.ps1`；清不掉就记 BLOCKED 和残留」执行：
+
+- `tools/prune_local.ps1 -Before 2026-10-17`（只读盘点）-> `status=BLOCKED`、
+  `error="拒绝重解析点：...\local\prune-execution-synthetic-20261011-211128949-8"`。
+- 根因：`local/` 下存在 3 个**既有** junction（非本轮产物，属 2026-10-11 的旧测试）：
+  `prune-execution-synthetic-20261011-211128949-8`、`prune-execution-synthetic-20261011-211517718-8`、
+  `work-governor-review-87e27f20`。工具在 `Assert-PrunePath` 处对重解析点 fail-closed，拒绝继续。
+- 因此 `local/` **无法用规定工具清理** -> 记 **BLOCKED**，不自行删除（Goal 明文禁止绕过该工具）。
+
+**本轮新增残留（3 个极小目录，仅 `result.json`）**：`local/prune-20261017-021953-699`、
+`local/prune-20261017-022002-468`、`local/prune-20261017-022020-309`（各约 3 KB，来自上面三次盘点尝试）。
+
+**既有残留（本轮未动）**：
+- `local/issue4-20261017-001457290-c01e7d36`（295077 B，plan-only 回执，第 1 轮既有）。
+- `local/issue4-20261017-011415672-1226d370`（第 2 轮候选产品）。
+- `local/issue4-20261017-020921016-339ca4b8`（第 3 轮候选产品，**被本轮被测身份引用，不得清理**）。
+
+`local/` 总条目数 2936（既有大盘），本轮未对其做任何删除。
+
+**清理前后占用**：`build/issue37-charge-drive-freeze-round3/` 14940 B（保留：命令原文、stdout/stderr、身份）；
+两份运行副本 `.../build/issue37-round3-20261017-charge-drive-{motion,performance}/` 各 40.4 MB / 40.3 MB（票面要求的运行副本，保留）。
+本轮临时编译产物（guard 与 probe DLL）已在编译收尾处删除（`beforeBytes 985149 -> afterBytes 0`）。
