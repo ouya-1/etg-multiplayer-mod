@@ -1,6 +1,19 @@
 # 每个新会话通用的开发 Goal
 
-## 最新执行点（2026-10-16 晚，Claude Code 会话因额度暂停）
+## 最新执行点（2026-10-16 20:29，按用户要求全部暂停）
+
+用户最后要求“全部暂停，然后保存进度吧”，随后仅要求“继续总结”。**不等当前四票完成，不恢复实现、补修、重编或原生，不再领取新票。** 本节覆盖下方旧派单、zcode排期和“待派跑测”描述；详细现场见[全部暂停检查点](pause-checkpoint-20261016.md)。
+
+- **实现均未提交、未冻结、未原生验收**：暂停前 HEAD=origin/main=`0d1fbef1fda5df94ce1ba41cd0e19dec3f745feb`。本次仅保存AGENTS规则和暂停文档，不把半成品当已接受候选，不新增通过/关闭。
+- **#31** 仍为[评论1901：第一次退回修正](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/31#issuecomment-1901)。两个测试文件有未提交修正，无最终实现回执、无第二轮原生；第二次仍不过即卡住，不能第三次。
+- **#32** [评论1902](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/32#issuecomment-1902)旧备单仍作废且从未跑测；新的CrazySpin DTO为未提交半成品，最新完整开发编译报 `tests/RealPlayBulletKingCrazySpin.cs:75 CS0052`，已停止，不继续修。
+- **#35** mouth独立入口及接线已落盘但未提交、未验收；完整47源编译曾exit0，随后因#32 CS0052变为exit1。7项选项/序列化离线检查通过，无原生样本。**#36** 零发/压力分离修正为半成品；options 60/0、抽取回调引擎替身exit0，完整开发编译曾因#31当时匿名根Add报CS1502/CS1503，无最终重编、无原生。
+- **卡住票不自动恢复**：#30[评论1890](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/30#issuecomment-1890)、#33[评论1907](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/33#issuecomment-1907)、#34[评论1908](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/34#issuecomment-1908)，均open。#35共用完整20 ring+1 mouth不等于#34独立通过。
+- #35/#36后台代理已TaskStop停止；#31/#32精确Ctrl+C后显示PowerShell提示符，旧Dispatch已abandoned、Task为failed/cancelled:user pause，**不是原生失败**。用户所有PTY仍retained/user_takeover，未关闭、不冒称退出；#34用户终端退出未知。查无EtG/csc/dotnet/MSBuild/RealPlayProbe进程。
+- 所有未提交/未跟踪文件保留，不整树暂存。`RealPlayProjectileInstance.cs`中#36仅一行路由增量，其余#33半成品不整文件夹带；runner混合hunk以后提交需 `refs #35 refs #36`。本地差异与23份测试文件身份见 `build/goal-ticket-sweep-20261016/pause-tracked.patch`、`pause-state.json`；这些不是原生冻结身份。暂停阶段无新增删除，local/、正式插件、资源、存档、配置及.codegraph未动，旧清理BLOCKED残留如实保留。
+- **不再调用zcode**。下次仍可用相同Goal，先读本节、实时Gitea与git现场，不续旧Task/Dispatch。后续实现与独立跑测使用不同后台代理；实机同时仅一票，先提交同步再新冻结。#17继续暂缓；本次不推进#37或新一批。
+
+## 历史执行点（2026-10-16 晚，Claude Code 会话因额度暂停）
 
 本节覆盖下方旧执行点中 #31/#32 的「待派跑测」描述；其余旧记录仍是历史事实。下次会话用同一 Goal 提示词接续，先读本节。
 
