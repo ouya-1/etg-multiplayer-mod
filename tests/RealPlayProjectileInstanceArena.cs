@@ -58,6 +58,7 @@ public static class ProjectileInstanceArenaPlan
     // refused (see Admitted/MatchesInstance).
     public const string RedShotgunInstanceId = "red-shotgun-spread";
     public const string BulletKingInstanceId = "bulletking-homing-ring-projectile";
+    public const string BulletKingPatternInstanceId = "bulletking-homing-ring-pattern";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -139,7 +140,8 @@ public static class ProjectileInstanceArenaPlan
         // Named original-script entries share the unchanged deterministic arena geometry.
         return string.Equals(instanceId, InstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, RedShotgunInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, BulletKingInstanceId, StringComparison.Ordinal);
+            || string.Equals(instanceId, BulletKingInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, BulletKingPatternInstanceId, StringComparison.Ordinal);
     }
 
     // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.

@@ -6,9 +6,10 @@
 - #24/#26/#27/#28/#29 均由跑测方直接「通过」并关闭。完整身份、回执指针、未覆盖见 [批次01](batch-specialists-20261016-01.md)，评论1848/1845/1861/1865/1875。只结这五张专项，不宣布 #23 整体通过。
 - #29 `task_5a26698fa676 / ctx_a9db8e32d8e5` 已 succeeded/completed/settled，release=`released/closed_agent_terminal`；终端 `term_ceb5479b-54eb-4027-a33f-5f881d3372c3` 已核 `exited`。此前 #26/#27/#28 本轮终端也已关闭，不复用。
 - #29 旧候选一从未执行；已退役9份复制输入408992B，目录412941B→3949B原身份记录（另保留轻量退役回执），见 `build/issue29-prepared-v1-inputs-20261016-153600/retirement.json`。实际通过的是候选二，不把旧备单补记通过；未动 `local/`。
-- 下一跑测票 **#30**，只欠跑测：[精确交单](issue30-round1-task-20261016.md)。已创建同仓库的独立冻结 linked worktree `G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-frozen-issue30-20261016-155800`，HEAD 固定 `98fb2d44075d96adc07d0202b50e9aa9d6407a63`。原版/Roslyn必要输入3份26117393B已核 SHA，来源 `build/issue30-frozen-fixture-20261016/identity.json`。备单本身不占跑测位，派发后只核开工；原生输入不再与主控后续实现共用可变文件。
+- 唯一在测 **#30**，只欠跑测：[精确交单](issue30-round1-task-20261016.md)。全新 zcode `task_e8860992e4ea / ctx_c3b5ecede1c3`，终端 `term_2cb325df-0381-4e79-b64d-a91106f5d55c`（`issue30-round1-native-isolated-new-zcode`），已实际读取本轮主工作区 current 源文件开工，不守候结果。独立冻结 linked worktree `G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-frozen-issue30-20261016-155800`，HEAD 固定 `98fb2d44075d96adc07d0202b50e9aa9d6407a63`。原版/Roslyn必要输入3份26117393B已核 SHA，来源 `build/issue30-frozen-fixture-20261016/identity.json`。备单本身不占跑测位，派发后只核开工；原生输入不再与主控后续实现共用可变文件。
 - #30 产品 DLL `2046CE2697BB34322C56EE2B7A3E33C1451BB50319319257E02BCD89ABC7982E`，`local/issue4-20261016-154134818-1241e735/EtgMultiplayerMod.dll`，source-bound commit 同上。原版 SmokeBullet Motion24发/Performance192发，均未执行；多根同引擎帧启动，各根独自 Wait(45)，不是每45帧发下一组。#33 旧编译依赖保留不等于恢复其任务/验收。
-- 当前唯一在改 **#31**，票型还欠实现：已补自身原版根脚本/相位/偏移/45逻辑帧与真实 ForceBlank 的独立观测文件、独立命令，尚欠共享接线；新模块开发编译 exit=0、PS解析0错误，不记原生通过。输出 `build/issue31-implcompile-20261016/`，生成 guard/DLL922685B→0B，仅留脚本/原始编译日志。接好即冻结交下一轮，不增边界。
+- 当前唯一在改 **#31**，原为还欠实现：已补自身原版根脚本/相位/偏移/45逻辑帧与真实 ForceBlank 的独立观测文件、独立命令，并完成共享分派/参数/arena/编译输入接线。开发编译 exit=0、两份PS解析0错误，不记原生通过；现在提交冻结，下一测试位交全新 zcode，不再加条件深挖。输出 `build/issue31-implcompile-20261016/`，本轮生成 guard/DLL923197B→0B，仅留脚本/原始编译日志；#30冻结树未改。
+- 2026-10-16 Orca runtime 从 `c033fd61-37eb-438f-8b21-9208467c7ec5` 重启为 `aa63de71-2417-4517-be6f-f1cbe9316e6a`，首次#30启动因丢失consumer绑定被拒且无新worker；核旧run仍归本主控后，仅重新绑定原 `run_ca9ca65cbe24`（generation3）再启动上述唯一实例，没有重复工作者。
 
 下方保留旧执行记录；与本节冲突时以本节、最新用户指令和实时 Gitea 为准。
 

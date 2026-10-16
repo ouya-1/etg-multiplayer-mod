@@ -1,6 +1,6 @@
 // #30: run the configured original BulletKingHomingRing1 and its real homingRing bank entry.
-// Motion and Performance are separate runs; Performance installs no per-tick hook and writes
-// no per-projectile trajectory rows. No projectile damage, collision, material or lifetime is changed.
+// Motion and Performance are separate runs; Performance writes no per-child trajectory rows.
+// The #31 pattern mode additionally reads the original root lifecycle; no bullet is controlled.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -18,7 +18,7 @@ public sealed partial class RealPlayProbe
 {
     private const string BulletKingInstanceId = "bulletking-homing-ring-projectile";
     private const string BulletKingGuid = "ffca09398635467da3b1f4a54bcfda80";
-    private bool BulletKingMode { get { return projectileInstanceId == BulletKingInstanceId; } }
+    private bool BulletKingMode { get { return projectileInstanceId == BulletKingInstanceId || BulletKingPatternMode; } }
     private bool bulletKingRunning, bulletKingMotion;
     private int bulletKingGroups, bulletKingPeak, bulletKingRowsDropped;
     private string bulletKingStatus = "NOT_OBSERVED", bulletKingSelectorPath;
@@ -49,6 +49,7 @@ public sealed partial class RealPlayProbe
     private void InstallBulletKingDiagnostics(Harmony observation)
     {
         if (!BulletKingMode) return;
+        InstallBulletKingPatternDiagnostics(observation);
         bulletKingMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
         if (bulletKingMotion)
             observation.Patch(AccessTools.Method(typeof(Bullet), "DoTick"),
@@ -87,6 +88,7 @@ public sealed partial class RealPlayProbe
             if (component != null) names.Add(component.GetType().FullName);
         shot.components = String.Join(",", names.ToArray());
         bulletKingShots.Add(bullet, shot);
+        RecordBulletKingPatternSpawn(bullet);
         if (bullet.GetType() != typeof(BulletKingHomingRing1.SmokeBullet))
             BulletKingCheck(false, "original SmokeBullet runtime type for index " + shot.index);
         Log("BULLETKING spawn index=" + shot.index + " type=" + bullet.GetType().FullName
@@ -152,6 +154,7 @@ public sealed partial class RealPlayProbe
     private void ObserveBulletKingFrame()
     {
         if (!bulletKingRunning) return;
+        ObserveBulletKingPatternFrame();
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
             role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
         if (ids == null) return;
@@ -290,6 +293,7 @@ public sealed partial class RealPlayProbe
                     source.BulletManager = bulletKingBank;
                     source.BulletScript = selector;
                     source.Initialize();
+                    RegisterBulletKingPatternRoot(source);
                 }
             }
             while (Time.realtimeSinceStartup - bulletKingStarted < seconds)
@@ -325,13 +329,20 @@ public sealed partial class RealPlayProbe
                 {
                     BulletKingCheck(shot.worldId != 0 && shot.black && shot.rendererVisible,
                         "original black bullet visual/world identity index " + shot.index);
-                    BulletKingCheck(shot.endTick == 600 && shot.termination.StartsWith("script_vanish"),
-                        "original SmokeBullet reached its 600-tick Vanish index " + shot.index);
-                    if (bulletKingMotion)
-                        BulletKingCheck(shot.ticks == 600 && shot.profileMismatches == 0 && Mathf.Abs(shot.maxRadius - 2f) < .02f,
-                            "600 native position samples follow radius/rotation/homing index " + shot.index);
+                    if (BulletKingPatternBlank)
+                        BulletKingCheck(shot.endTick >= 0 && shot.endTick < 600,
+                            "native blank terminates original SmokeBullet before natural lifetime index " + shot.index);
+                    else
+                    {
+                        BulletKingCheck(shot.endTick == 600 && shot.termination.StartsWith("script_vanish"),
+                            "original SmokeBullet reached its 600-tick Vanish index " + shot.index);
+                        if (bulletKingMotion)
+                            BulletKingCheck(shot.ticks == 600 && shot.profileMismatches == 0 && Mathf.Abs(shot.maxRadius - 2f) < .02f,
+                                "600 native position samples follow radius/rotation/homing index " + shot.index);
+                    }
                 }
             }
+            ValidateBulletKingPattern();
             bulletKingStatus = "OBSERVED_REVIEW_REQUIRED";
             foreach (ProjectileInstanceCheck check in bulletKingChecks)
                 if (!check.passed) { bulletKingStatus = "FAIL_NATIVE"; break; }
@@ -405,7 +416,7 @@ public sealed partial class RealPlayProbe
             events.WriteLine("role\tstopwatchTick\tframe\tworldId\tlogicTick\tkind\tdetail");
             foreach (string row in bulletKingEvents) events.WriteLine(row);
         }
-        object evidence = new { schema = 1, instanceId = BulletKingInstanceId, issue = 30, role = role,
+        object evidence = new { schema = 1, instanceId = projectileInstanceId, issue = projectileInstanceIssue, role = role,
             status = bulletKingStatus, productCommit = "see frozen candidate manifest", enemyGuid = BulletKingGuid,
             selector = "BulletKingHomingRing1", selectorPath = bulletKingSelectorPath, bankKey = "homingRing",
             measurement = bulletKingMotion ? "Motion" : "Performance", groups = bulletKingGroups,
@@ -426,5 +437,6 @@ public sealed partial class RealPlayProbe
         fsData serialized;
         new fsSerializer().TrySerialize(evidence, out serialized);
         File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(serialized));
+        WriteBulletKingPatternEvidence();
     }
 }
