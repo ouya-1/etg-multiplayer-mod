@@ -181,28 +181,38 @@ public sealed partial class RealPlayProbe
 
     private static bool FindBulletKingSelector(AIActor actor, out BulletScriptSelector selected, out string path)
     {
-        selected = null; path = null;
+        selected = null; path = "actor/speculator unavailable";
         if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null)
             return false;
         List<AttackBehaviorBase> behaviors = actor.behaviorSpeculator.AttackBehaviors;
-        for (int i = 0; i < behaviors.Count; i++)
+        Stack<KeyValuePair<AttackBehaviorBase, string>> pending = new Stack<KeyValuePair<AttackBehaviorBase, string>>();
+        for (int i = behaviors.Count - 1; i >= 0; i--)
+            pending.Push(new KeyValuePair<AttackBehaviorBase, string>(behaviors[i], "AttackBehaviors[" + i + "]"));
+        List<string> observed = new List<string>();
+        while (pending.Count != 0)
         {
-            List<AttackBehaviorBase> candidates = new List<AttackBehaviorBase>();
-            candidates.Add(behaviors[i]);
-            AttackBehaviorGroup group = behaviors[i] as AttackBehaviorGroup;
-            if (group != null && group.AttackBehaviors != null)
-                foreach (AttackBehaviorGroup.AttackGroupItem item in group.AttackBehaviors)
-                    if (item != null) candidates.Add(item.Behavior);
-            for (int j = 0; j < candidates.Count; j++)
+            KeyValuePair<AttackBehaviorBase, string> item = pending.Pop();
+            if (item.Key == null) continue;
+            IAttackBehaviorGroup group = item.Key as IAttackBehaviorGroup;
+            if (group != null)
             {
-                BulletScriptSelector selector = ConfiguredSelector(candidates[j]);
-                if (selector == null || selector.IsNull) continue;
-                Script script = selector.CreateInstance() as Script;
-                if (script == null || script.GetType() != typeof(BulletKingHomingRing1)) continue;
-                selected = selector; path = "AttackBehaviors[" + i + "] candidate[" + j + "]";
-                return true;
+                for (int i = group.Count - 1; i >= 0; i--)
+                    pending.Push(new KeyValuePair<AttackBehaviorBase, string>(group.GetAttackBehavior(i), item.Value + "/" + i));
+                continue;
             }
+            // Boss attacks use native SpinAttackBehavior as well as the two shooter behaviors.
+            // Read its actual configured selector; never replace a missing selector with a new one.
+            SpinAttackBehavior spin = item.Key as SpinAttackBehavior;
+            BulletScriptSelector selector = spin == null ? ConfiguredSelector(item.Key) : spin.BulletScript;
+            string actualPath = item.Value + ":" + item.Key.GetType().Name + ".BulletScript";
+            if (selector == null || selector.IsNull) { observed.Add(actualPath + "=null"); continue; }
+            Script script = selector.CreateInstance() as Script;
+            observed.Add(actualPath + "=" + (script == null ? "null" : script.GetType().FullName));
+            if (script == null || script.GetType() != typeof(BulletKingHomingRing1)) continue;
+            selected = selector; path = actualPath;
+            return true;
         }
+        path = "visited=" + String.Join(";", observed.ToArray());
         return false;
     }
 
@@ -248,8 +258,6 @@ public sealed partial class RealPlayProbe
             if (role == "A")
             {
                 AIActor prefab = EnemyDatabase.GetOrLoadByGuid(BulletKingGuid);
-                if (!FindBulletKingSelector(prefab, out selector, out bulletKingSelectorPath))
-                    throw new InvalidOperationException("Original BulletKing HomingRing1 configured selector was not found.");
                 bulletKingActor = AIActor.Spawn(prefab, center - new Vector2(.0625f, 3.5625f), room,
                     false, AIActor.AwakenAnimationType.Default, false);
                 if (bulletKingActor == null || bulletKingActor.bulletBank == null)
@@ -265,6 +273,9 @@ public sealed partial class RealPlayProbe
                         if (Member<AIActor>(entry.Value, "actor") == bulletKingActor) return true;
                     return false;
                 }, 10f);
+                if (!FindBulletKingSelector(bulletKingActor, out selector, out bulletKingSelectorPath))
+                    throw new InvalidOperationException("Original BulletKing HomingRing1 configured selector was not found: "
+                        + bulletKingSelectorPath);
             }
             yield return Barrier("bulletking-ready");
             projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
