@@ -1,0 +1,162 @@
+# 逐票收尾进度 — 本轮（2026-10-17 起，ultracode 工作流）
+
+本文件是本轮（2026-10-16 23:2x 起）的进度落盘，供后续会话用**同一份 Goal 提示词**接手。三态只有：
+**通过**（关票）/ **退回修正**（保持 open，同一票只退回一次）/ **卡住了**（外部条件缺失，保持 open）。
+内容只记事实与指针，不代替票面贴纸。
+
+## 0. 接手须知
+
+- Goal 原文：`docs/current/GOAL_TICKET_SETTLEMENT.md`；ultracode 补充：`docs/current/NEXT_GOAL.md` 顶部。
+- 业务命令：`C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe -NoProfile`；动 git/Gitea 前清 `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` / `GIT_CONFIG_COUNT`。
+- **并发分档**：#4/#8/#23/#25 伞票不单独成轮；原生实机（双端真起游戏）**同一时间只跑一张**；离线测试与实现可并行，各自独立 build 子目录 + 独立 git worktree。
+- 工作流分工：只读扫描 `wf-scanner`/Haiku 5.5；实现 `wf-editor`/Sonnet 5.5 且调用上明确 `isolation: 'worktree'`；核验 `wf-verifier`。
+- **上游并发上限（本轮实测）**：同时开 8 个 worktree 工作流会撞 `gateway_concurrency_limit: Concurrency limit exceeded for user`（422 报错）。**同时最多 5 个**工作流并发是安全水位。
+
+## 1. 本轮基线（未变）
+
+- HEAD = origin/main = `95002217ba0001e259243b830f7ccd075a323879`（`feat: 以运行时原版绑定构造回旋弹返还专项 refs #37`），**已同步，无未推送提交**。
+- 工作区仅 **#33 WIP 三件**未提交（不属于本轮任何票，原字节保留，不要动）：
+  `tests/RealPlayBashelliskPressure.cs`、`tests/RealPlayProjectileInstance.cs`、`tests/projectile-instances/bashellisk-side-wave.json`。
+- 所有本轮实现均在独立 worktree 内，**主检出未被改动**（`git status` 只有上述 3 个 M + 既有未跟踪 docs/tools）。
+
+## 2. 本轮核心发现：#36/#37 共享夹具缺陷（两路独立反驳均失败）
+
+**缺陷**：`tests/RealPlayProjectileCases.cs:82` 的 `private List<ProjectileCaseFrame> projectileCaseFrames;` 无初始化。
+只有旧 `-ProjectileCase` 驱动与 BulletKing/CrazySpin/Chancebulon/BashelliskPressure/TeammateProjectileCase 会分配
+（`:570`、`:317`、`:325`、`:345`、`:285`、`:657`）。共享 instance 路径的 **RedShotgun**（`RealPlayRedShotgunInstance.cs:496`）
+与 **Boomerang**（`RealPlayBoomerangInstance.cs:810/813/847/859`）调用 `BeginProjectileCasePhase(...)` 却从不分配
+→ `ObserveProjectileCaseFrame:161`（唯一无守卫解引用）在**该序列的第二个采样帧**抛 NRE（第一帧只登记基线，`:173`）。
+该调用位于 `RealPlayProbe.LateUpdate:183`，排在 `ObserveProjectileInstanceFrame():184` 与心跳写入 `:196` **之前**，
+故每帧异常永久截断 LateUpdate 余下部分。
+
+**三处后果（均有磁盘原始证据）**：
+- (a) 客机副本观察器整段不运行 → `#36 runner.log:18` `REJECTED PROBE_FAILED B: ... client observed exactly 5 replica world IDs got=0`。
+- (b) 逐帧序列只剩表头 → `issue36-round1-…-motion/native/{A,B}/projectile-instance-frames.tsv` 各 **1 行**。
+- (c) 心跳冻结 → `#37 native/A/frame-heartbeat.txt = 4930`（frame-times 显示 4930 在 30.9 s，运行持续到 frame 6000+）
+  → `run_real_play_probe.ps1:270-271`（20 s 阈值）抛 `FRAME_HEARTBEAT_STALLED A/B`。
+
+**NRE 计数**：#36 Motion A `5254` / B `5101`；#37 Motion A `1225` / B `1231`、Performance A `1182` / B `1201`。
+**判别性对照**：同一提交的 #35（入口自己分配 `RealPlayChancebulonInstance.cs:345`）四端 NRE `0/0/0/0` 且两轮 EXIT=0 并已结算 —— 有分配者干净、无分配者崩。
+
+**核验**：`wf_4a816476-1d2` 两名独立 `wf-verifier`（CODE PATH / CONSEQUENCE 两视角）**均无法反驳**（refuted=false），
+各自回溯到真实 `player.log` 堆栈。主控另独立核对 #36 的两份 `case-result.json`（status=`FAIL_NATIVE`，head `8c3237c9`）、
+1 行 TSV 与 NRE 计数。
+
+**修复**（worktree `.claude/worktrees/wf_4a816476-1d2-7`，仅 `tests/RealPlayProjectileCases.cs`，+10 行，**已 stage 未 commit**）：
+```csharp
+private void BeginProjectileCasePhase(int phase)
+{
+    bool freshSeries = phase == 0 || projectileCasePhase == 0;
+    // ...注释...
+    if (projectileCaseFrames == null) projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
+    projectileCasePhase = phase;
+    if (!freshSeries) return;
+    ...
+}
+```
+惰性分配：六个自行预分配的入口保持各自 20000 容量与语义不变；不触 `src/`；不动 `LateUpdate`；不改任何断言/阈值/证据字段；
+`projectileCaseFrames` 不在 wiring 检查的 guarded-writer 列表内（`test_projectile_case_observation.ps1:114-115`），
+且该文件要求 `projectileCaseFrames` 成员声明恰好一处（`Add-ProbeMembers:268-270`）——本修复不新增成员，满足。
+
+**离线证据**（编辑器报告，Check 核验员 `aa8813549e18c2254` 尚未返回）：`run_real_play_probe.ps1` 无 `-LaunchGame` 编译 `EXIT=0`（`COMPILE-ONLY NOT-LAUNCHED`）；
+`test_projectile_case_observation.ps1` PASS_OFFLINE 40 用例 / 483 检查 / 0 失败；`test_projectile_case_wave_mutations.ps1` 11 变异 11 捕获。
+
+**未覆盖（如实记录）**：两个 instance 入口仍未分配 `projectileCaseMap` / `projectileCaseStarted`，
+故 `worldProjectiles` 列恒为 0、`seconds` 用 `Time.realtimeSinceStartup`；票面要求的 p50/p95/p99 取自 `frame.ms`（现已可用）。
+真实原生重跑仍必须起游戏。
+
+## 3. 本轮并发工作流现状（截至本次暂停）
+
+| 工作流 | 票 | 最后阶段 | worktree | 状态 |
+| --- | --- | --- | --- | --- |
+| `wf_4a816476-1d2` | #36 + #37（共享夹具缺陷） | `check:worktree-diff` | `wf_4a816476-1d2-7`（+10 行，已 stage） | 编辑已完成，Check 核验员运行中 |
+| `wf_12523efb-9a8` | #38 `cerebral-bore-attach` | `build:issue38` | `wf_12523efb-9a8-2`（空） | 编辑器运行中 |
+| `wf_18686b3a-eb2` | #40 `input-guided-owner-aim` | `build:issue40` | `wf_18686b3a-eb2-2`（空） | 编辑器运行中 |
+| `wf_ad1ee5ce-605` | #39 `helix-inverted-phase` | `build:issue39` | `wf_ad1ee5ce-605-2`（空） | 编辑器运行中 |
+| `wf_1f38ca70-40b` | #41 `robotech-lock-countercurve` | `scan:issue41` | — | 扫描中 |
+| `wf_ba6e19d4-6fa` | #43 `grenade-height-bounce` | `build:issue43` | `wf_ba6e19d4-6fa-2`（空） | 扫描失败（并发 422），编辑器运行中 |
+| `wf_a66a5c59-5cd` | #44 `instant-single-target` | — | — | **失败**：并发 422，未做任何工作 |
+| `wf_326009ce-ce4` | #42 `tachyon-endpoint-reverse` | — | — | **失败**：并发 422，未做任何工作 |
+
+工作流脚本：`G:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-goal-scratch-20261016\wf-ticket-impl.js`
+（参数化三阶段 `scan → build(worktree) → check`；用 `args` 传 `issue/testId/entryId/bodyPath/title`）。
+原生重跑脚本：同目录 `wf-native-rerun.js`（`Preflight → Run → Check`，一次一票串行）。
+票面正文副本：同目录 `body-<票号>.md`（201 张 open 票全部已落盘）；`ticket-ids.json` 为票号→测试 ID/条目 ID 映射。
+
+## 4. 恢复本轮工作所需的具体指针
+
+### 4.1 合并并落盘夹具修复（**第一步**）
+```powershell
+# 主检出内（先清 GIT_CONFIG_* ）：
+git -C .claude/worktrees/wf_4a816476-1d2-7 diff --cached --binary | git apply --3way
+git add tests/RealPlayProjectileCases.cs
+# 提交消息带 refs #36 refs #37，不带关闭关键词
+./tools/sync_gitea.ps1 -Message "fix: 修复共享弹幕用例帧序列在实例入口下未分配导致的观察面中断 refs #36 refs #37" -Paths tests/RealPlayProjectileCases.cs
+```
+
+### 4.2 #36 / #37 的原生重跑（**修复落地后按票面原命令**）
+- **#36 冻结身份**（`build/goal-20261016-receipts/issue36-freeze/identity.json`）：
+  commit `8c3237c9bedf02256fc8e8beef85ae9518645dae`；snapshot `G:\...\etgm-native-candidate-8c3237c9-20261016-215934`；
+  ProductPath `local\issue4-20261016-215906571-d1bef615\EtgMultiplayerMod.dll`；DLL `7AC4F91DB6D812184D6A05891B791CC002A370DC50715A266757079D4527A492`。
+  命令见 `issue36-freeze/commands.txt`：`test_red_shotgun_spread_native.ps1 -Measurement Motion -WaveMode legacy -Seconds 15`
+  与 `-Measurement Performance -WaveMode script-overlap -Seconds 15`。
+  **注意**：该 `commands.txt` 的 `## Results` 段是**陈旧/错误的**（写 EXIT=129、未启动），与磁盘上真实存在的两次运行不符 ——
+  两次运行都真的起了游戏并写了 `case-result.json status=FAIL_NATIVE`。重跑时**不要**沿用那段 Results。
+  因夹具修复会改变提交，**必须另开新候选提交与快照**（不能复用 `8c3237c9` 与它的 DLL）。
+- **#37 冻结身份**（`issue37-freeze/identity.json`）：
+  commit `95002217ba0001e259243b830f7ccd075a323879`；snapshot `G:\...\etgm-native-candidate-95002217-20261016-223837`；
+  ProductPath `local\issue4-20261016-223820255-4abb78b8\EtgMultiplayerMod.dll`；DLL `B9ADD4D1772669E43E3E58DA030F6E01299831B62B842F31FD7ABE04FCEEE5CF`；
+  命令见 `cmd1-motion.command.txt` / `cmd2-performance.command.txt`：`test_boomerang_return_native.ps1 -Measurement Motion -Throws 6 -Seconds 20`
+  与 `-Measurement Performance -Throws 6 -Seconds 20`。同样**必须另开新候选**。
+- 冻结流程：`HEAD == origin/main` 且无已跟踪改动 → `tools/build_review_candidate.ps1 -RetainCandidate` → `git clone --depth 1` 快照 → `identity.json` 写入**全新** `build/issue<N>-<tag>-freeze-<time>/`。
+- **`issue37-freeze/comment37-DRAFT.md` 里那条「需要用户决定」不必再问**：Goal 原文已写明「还欠实现就只改这张票范围内的代码，改完必须测」，
+  夹具修复属于票内范围。该草稿可直接改写成三态贴纸。
+- #36 已在 comment 2524/2527/2785/2939/2940 有过**唯一一次退回**；本次重跑若再不过，按规则**停止重试、改贴「卡住了」**并列出两次失败点与待决事项。
+- 原生重跑脚本入口：`Workflow({scriptPath: "...\\etgm-goal-scratch-20261016\\wf-native-rerun.js", args: {...}})`；
+  参数 `issue / freezeDir / snapshot / productPath / outMotion / outPerformance / cmd1 / cmd2`。
+
+### 4.3 三张实现票（#38/#39/#40）与 #41/#43
+三个编辑器（#38/#40/#39）注册进**同一批共享文件**（`tests/RealPlayProbe.cs:804` 派发、`tests/run_real_play_probe.ps1:118/131/153/653` 冻结源清单、
+`tests/projectile-instances/` 目录），因此它们的 worktree diff **必须串行**应用：
+```powershell
+git -C .claude/worktrees/<wt> diff --cached --binary | git apply --3way   # 逐个，检查冲突
+```
+每张票随后按票面自带的测试 ID 独立冻结 + 跑测（原生串行，一次一票）。
+- #38 `cerebral-bore-attach` / `PRJ-PLAYER-CEREBRAL-BORE`
+- #39 `helix-inverted-phase` / `PRJ-PLAYER-HELIX`
+- #40 `input-guided-owner-aim` / `PRJ-PLAYER-INPUT-GUIDED`
+- #41 `robotech-lock-countercurve` / `PRJ-PLAYER-ROBOTECH`（扫描中）
+- #42 `tachyon-endpoint-reverse` / `PRJ-PLAYER-TACHYON-REVERSE`（**待重开**，因并发 422 失败）
+- #43 `grenade-height-bounce` / `PRJ-PLAYER-GRENADE-HEIGHT`
+- #44 `instant-single-target` / `ATK-PLAYER-INSTANT-SINGLE`（**待重开**，因并发 422 失败）
+
+## 5. 票面状态（本轮暂停点，已实时复核 201 张 open）
+
+| 票 | 状态 | 说明 |
+| --- | --- | --- |
+| #30 | 卡住了（open） | 评论1890，不自动恢复 |
+| #31 / #32 / #35 | closed | 此前通过 |
+| #33 | 卡住了（open） | 评论1907；WIP 三件未提交 |
+| #34 | 卡住了（open） | 评论1908 |
+| #36 | open | 唯一一次退回（2524/2527/2785/2939/2940）；夹具修复**未提交** |
+| #37 | open | 原生两轮均因夹具缺陷失败；夹具修复**未提交** |
+| #38 / #39 / #40 | open | 实现中（`source_reviewed_test_pending`） |
+| #41 | open | 扫描中 |
+| #42 / #43 / #44 | open | #42/#44 因 422 未开工；#43 扫描失败但编辑器在跑 |
+| #45–#48 | open | `[弹幕组件待核]` 玩家攻击组件，均 `planned_not_implemented`，下一批 |
+| #49–#76 | open | `[弹幕实例/模式]` 小怪/Boss 具名弹幕，均 `planned_not_implemented` |
+| #77–#93 | open | `[Boss表现]` 批次 |
+| #94–#214 | open | 其余 open（121 张，多为 2026-10-16/17 新增批次） |
+| #4/#8/#23/#25 | open（伞票） | 不单独成轮；仅当专项票结论直接改进它时追加一条结论 |
+
+**open 总数 201**（[4..25 伞票及邻近 19 张] + [30/33/34/36] + [37..48 十二张] + [49..76 二十八张] + [77..93 十七张] + [94..214 一百二十一张]）。
+**跳过 #17**（Goal 明文）；无贴纸、但评论显示已交给外部终端且无回执的票视为仍在测、跳过。
+
+## 6. 清理（本轮暂停时的实际状态）
+
+- 已删除：陈旧且已完全合入 main 的 worktree `wf_5e4250b1-230-1`（其 7 个文件 6 个与 HEAD 逐字节相同、第 7 个 diff 为空）。
+- 已失效未删：`wf_326009ce-ce4-2`（#42，工作流 422 失败，worktree 空，被编辑器进程锁定；`git worktree list` 已不列，`git worktree prune` 亦未清）。
+- 残留待清：`local/issue4-20261017-001457290-c01e7d36/`（295077 B，仅 `result.json`，plan-only 回执）。
+  `local/` **只能用** `tools/prune_local.ps1` 清，且需 schema 3 精确计划哈希 + `-ConfirmQuiescent`；
+  清不掉就记 **BLOCKED** 并保留残留。
+- 本轮**未运行**任何原生实机测试，无新的运行副本或缓存；临时测试产物 0B → 0B（除上述既有残留）。
