@@ -7,6 +7,7 @@
 只读扫描用 wf-scanner / Haiku 5.5，实现用 wf-editor / Sonnet 5.5 并在调用上指定 worktree 隔离，核验用 wf-verifier。
 已有未提交工作先说明并保留；工作流不增加原票关闭条件，不恢复卡住票，不调用 zcode/pi/旧 Orca。
 本补充不改变原 Goal 的逐票顺序、冻结身份、三态、重试上限、清理和每五张同步规则。
+当前逐票 Goal 的完整原文及本补充见 [完整目标](GOAL_TICKET_SETTLEMENT.md)；可整体复制给内置 /goal，不用旧的全量开发模板替换本轮目标。
 
 ## 最新执行点（2026-10-16，四票开发交回齐备，已暂停）
 
