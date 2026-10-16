@@ -4,7 +4,7 @@
 
 - 当前用户规则：每张票/每次重测均新开独立 zcode；完成并结算后立即释放、关闭、核对退出。不复用实例，不设主控审计轮，不新增关闭条件，结果按 Gitea 跑测贴纸机械跟进。
 - **并发按验证类型分档（用户最新修订）**：原生双端、真起游戏或 Native 模式同一时间硬上限1，绝不并发；纯离线入口可以同时开多个全新zcode，每个绑定独立票号/用例、全新独立build子目录，互不覆盖、各写各的Gitea票面。一票一轮不是所有终端总数上限1；离线结果仍不得冒充原生通过。
-- **#32 还欠实现→入口已接通，只欠原生跑测**：原版普通 `BulletKingCrazySpin1` 配置选择器、`default_novfx` 真实弹体，29×6发（每6逻辑帧、37度）及末64发速度8，单组238；另有8组重叠Performance，不替换Hard分支、不删弹/特效/伤害/碰撞。新增 `tests/test_bulletking_crazy_spin_native.ps1`，本轮完整夹具开发编译exit0、PS解析0；只编译未跑原生。编译临时生成物957501B→0B，保留 `build/issue32-implcompile-20261016/compile.ps1` 与 `compile.log`，无本票通过结论。正在提交并冻结下一候选；#30实机位和#31备单身份不动。
+- **#32 还欠实现→入口已接通，只欠原生跑测**：原版普通 `BulletKingCrazySpin1` 配置选择器、`default_novfx` 真实弹体，29×6发（每6逻辑帧、37度）及末64发速度8，单组238；另有8组重叠Performance，不替换Hard分支、不删弹/特效/伤害/碰撞。新增 `tests/test_bulletking_crazy_spin_native.ps1`，本轮完整夹具开发编译exit0、PS解析0；只编译未跑原生。编译临时生成物957501B→0B，保留 `build/issue32-implcompile-20261016/compile.ps1` 与 `compile.log`，无本票通过结论。已提交 `3d139fdc3f872ef4be9a8a0d7d96431b8b9ec890` 并冻结 DLL `426B4A5855CDD09151AA4B4392AA70C627C8AABBB492781DDBB08A1501CEE1BB`；[首轮备单](issue32-round1-task-20261016.md)尚未派发。只读原生输入 `etgm-native-candidate-3d139fdc-20261016-172724` 为1764文件35072040B，无local/.codegraph复制，身份见 `build/issue32-freeze-20261016/identity.json`。#30实机位和#31备单身份不动。
 - #24/#26/#27/#28/#29 均由跑测方直接「通过」并关闭。完整身份、回执指针、未覆盖见 [批次01](batch-specialists-20261016-01.md)，评论1848/1845/1861/1865/1875。只结这五张专项，不宣布 #23 整体通过。
 - #29 `task_5a26698fa676 / ctx_a9db8e32d8e5` 已 succeeded/completed/settled，release=`released/closed_agent_terminal`；终端 `term_ceb5479b-54eb-4027-a33f-5f881d3372c3` 已核 `exited`。此前 #26/#27/#28 本轮终端也已关闭，不复用。
 - #29 旧候选一从未执行；已退役9份复制输入408992B，目录412941B→3949B原身份记录（另保留轻量退役回执），见 `build/issue29-prepared-v1-inputs-20261016-153600/retirement.json`。实际通过的是候选二，不把旧备单补记通过；未动 `local/`。
