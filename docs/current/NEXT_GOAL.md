@@ -1,5 +1,18 @@
 # 每个新会话通用的开发 Goal
 
+## 最新执行点（2026-10-16 晚，Claude Code 会话因额度暂停）
+
+本节覆盖下方旧执行点中 #31/#32 的「待派跑测」描述；其余旧记录仍是历史事实。下次会话用同一 Goal 提示词接续，先读本节。
+
+- **#31 已贴「退回修正」**（[评论1901](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/31#issuecomment-1901)，第一次退回，保持open，只剩一次修正机会）。被测54827ce7/DLL `25F59EFE…DD0`，三条命令均exit1/FAIL_NATIVE；原生实际发出24发原版SmokeBullet并采到逐帧位置。三处夹具缺口：①证据JSON用 `fsSerializer` 序列化匿名类型只写出 `$type`（`tests/RealPlayBulletKingInstance.cs:441-461`、`tests/RealPlayBulletKingPattern.cs:197-208`），外层 `test_bulletking_homing_ring_pattern_native.ps1:83-104` 必然失败；②根脚本先 `Initialize()` 后登记（`RealPlayBulletKingInstance.cs:317-318`），同帧Fire记成unbound；③寿命检查要求每发活满600帧，把正常HitRigidbody判失败（`:359-363`）。**下一步：实现方只修这三处→新提交→重新冻结→全新跑测方跑原三条命令**；第二次仍不过即贴卡住了。
+- **#32 旧备单3d139fd作废、从未跑测**：`tests/RealPlayBulletKingCrazySpin.cs:379` 同样匿名类型序列化（空JSON），第280行同类Initialize先于登记。须与#31同样修正后另冻新候选再跑测，不补记失败/通过。
+- **#33 实现方中途被停，主工作区留未提交、未编译、未验证的半成品**：改 `tests/RealPlayBashelliskPressure.cs`、`tests/RealPlayProjectileInstance.cs`、`tests/projectile-instances/bashellisk-side-wave.json`；新增 `tests/analyze_bashellisk_side_wave_geometry.ps1`、`tests/test_bashellisk_side_wave_geometry.ps1`；另有g197遗留 `tests/test_bashellisk_side_wave_pressure.ps1`、`tests/test_bashellisk_side_wave_pressure_options.ps1`、`tests/test_projectile_case_wave_mutations.ps1`。目标：补完压力入口（Motion/Performance分离）＋A/B同机时钟的主客机同时间几何对照（误差/瞬移/额外回拉计数）。下次先 `git diff` 审阅，决定续写或丢弃，不要直接当已完成提交。
+- **#34/#35、#36 实现方刚启动即停止，未产出任何文件**；对应worktree已移除。#34/#35可仿照#31库存原版根构造路线（实测能发弹），#36须先查g188为何0发/观察窗0.01s。三票都不要沿用上面的匿名类型序列化、Initialize先于登记、要求活满寿命三种写法。
+- #30 维持卡住了（评论1890）。#17及伞票#4/#8/#23/#25不单独领。#37–#121尚无入口实现，按票号顺序领。#5–#22为同步组/记录类，排在专项票之后。
+- 本会话写代码与跑测分开：实现与跑测都用 Claude Code 后台子代理，主控只负责提交、冻结与清理。实机同一时间只跑一个。冻结辅助流程：HEAD=origin/main且无已跟踪改动 → `tools/build_review_candidate.ps1 -RetainCandidate` → `git clone --depth 1` 到游戏根 `etgm-native-candidate-<短SHA>-<时间>` → identity.json写入 `build/issue<N>-<标签>-freeze-<时间>/`。
+- 清理：#31证据290文件19920645B已核SHA迁入 `build/issue31-round1-candidate3-20261016-174315-evidence/`（含archive-map.json，迁移不算回收）；快照54827ce7共2055文件55001860B→0，快照3d139fdc（未跑测）共1764文件35072040B→0。旧 `etgm-frozen-issue30/31` 两树含local，仍BLOCKED未动。local/未动，无EtG进程。
+- 同步：`3942ba5`（docs，refs #31 #24 #26）已SYNCED；本节所在提交另见git log。
+
 ## 最新执行点（2026-10-16 首批五张已定状态）
 
 一票一轮，实时 Gitea 贴纸定状态，不取 #17/伞票，不加审计。**#24/#26/#27/#28/#29 均通过并已关闭**（评论1848/1845/1861/1865/1875），见 [批次01：身份/证据/未覆盖](batch-specialists-20261016-01.md)。
