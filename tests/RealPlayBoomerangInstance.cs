@@ -117,6 +117,18 @@ public sealed partial class RealPlayProbe
     private BoomerangConfig boomerangConfig;
     private readonly List<BoomerangShot> boomerangShots = new List<BoomerangShot>();
     private readonly Dictionary<Projectile, BoomerangShot> boomerangByProjectile = new Dictionary<Projectile, BoomerangShot>();
+    // Why this map exists at all: the engine hands both native end events a `Bullet`, and the only
+    // object this entry registered is the `Projectile`; nothing ever linked the two, so a real end was
+    // silently dropped. Two facts about this gun make the missing link the whole story, and both were
+    // read from the running products, not assumed:
+    //   * `AIBulletBank.BulletSpawnedHandler` gives the spawned `GlaiveProjectile` a `BulletScriptBehavior`
+    //     and stores the `Bullet` in it, so the end paths are `Bullet.Vanish()` -> `IBulletManager.DestroyBullet`
+    //     and the `BulletScriptBehavior.HandleBulletDestruction` that the projectile's own destruction calls.
+    //   * the product itself sets `Projectile.SkipDistanceElapsedCheck` on every player projectile, so the
+    //     native range end (`Projectile.HandleRange` -> `DieInAir`) is switched off by design, and on this
+    //     load the flight never contacted a tile or a target body: the round-3 run ended all six objects
+    //     after a full `OnDestruction` while `ended` stayed false on all six.
+    // This map is that link, populated from the live objects only.
     private readonly Dictionary<Bullet, BoomerangShot> boomerangByBullet = new Dictionary<Bullet, BoomerangShot>();
     private readonly List<GameObject> boomerangSources = new List<GameObject>();
     private readonly List<AIActor> boomerangTargets = new List<AIActor>();
@@ -136,6 +148,12 @@ public sealed partial class RealPlayProbe
     private int boomerangDispatched, boomerangCreated, boomerangUnbound, boomerangDuplicate;
     private int boomerangPeakAlive, boomerangSourcePeak, boomerangRowsDropped, boomerangSampled;
     private int boomerangMotionStride;
+    // The bullet-link census, published so a run shows the fraction of this load the link could be
+    // made for: how many real shots this entry created, how many of them led back to a live native
+    // `Bullet`, and how many carried a `BulletScriptBehavior` that could not be resolved to a bullet.
+    // No acceptance Check consumes these and no threshold exists for them, because how much of the
+    // load is bullet-script driven is measured here, not required.
+    private int boomerangBulletLinked, boomerangBulletScriptBound;
     // The real input drive this entry uses on the discovered weapon. The drive is a stage machine
     // spread across frames, because the engine reads `forceFire*` exactly once per PlayerController
     // Update and because a charged module only creates its projectile on the release that follows a
@@ -436,6 +454,16 @@ public sealed partial class RealPlayProbe
             && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
         boomerangShots.Add(shot);
         boomerangByProjectile.Add(projectile, shot);
+        // The native `Bullet` cannot be read yet at this point: `AIBulletBank.BulletSpawnedHandler`
+        // runs `CreateProjectileFromBank` -- which spawns the object and runs `Projectile.Start`, the
+        // hook that reaches here -- and only then calls `BulletScriptBehavior.Initialize(bullet)`, the
+        // call that fills `Projectile.braveBulletScript` and the behaviour's own `Bullet`. The link is
+        // therefore made on the first observation of the shot and again at every end event
+        // (see BoomerangLiveBullet and ObserveBoomerangFrame). If it can never be made the shot stays
+        // out of the map: no `Bullet` is invented, nothing throws, and no Check's counter moves -- it
+        // is only published as a gap.
+        if (RegisterBoomerangBullet(shot)) boomerangBulletLinked++;
+        else if (BoomerangLiveBulletScriptBound(projectile)) boomerangBulletScriptBound++;
         boomerangShotObjects.Add(projectile.gameObject);
         boomerangCreated++;
         // Attribution, not a second way to fire: every real creation the entry sees is counted, and
@@ -461,13 +489,18 @@ public sealed partial class RealPlayProbe
 
     public static void BoomerangBeforeVanish(Bullet deadBullet)
     {
+        // `AIBulletBank.DestroyBullet(deadBullet, suppressInAirEffects)`: the bullet is the authority
+        // and `deadBullet.Projectile` still reaches the projectile this entry registered.
         if (instance != null) instance.RecordBoomerangTermination(deadBullet, "script_vanish", null);
     }
 
     public static void BoomerangBeforeTermination(BulletScriptBehavior __instance, Bullet.DestroyType destroyType)
     {
+        // `BulletScriptBehavior.HandleBulletDestruction`: the behaviour is a per-projectile component,
+        // so its own `projectile` still identifies the shot even after `bullet` was detached.
         if (instance != null && __instance != null)
-            instance.RecordBoomerangTermination(__instance.bullet, "native_termination", destroyType.ToString());
+            instance.RecordBoomerangTermination(__instance.bullet, __instance.projectile,
+                "native_termination", destroyType.ToString());
     }
 
     public static void BoomerangAfterStun(BehaviorSpeculator __instance, float duration)
@@ -516,15 +549,111 @@ public sealed partial class RealPlayProbe
         p.boomerangQueueAdvanced = true;
     }
 
+    // The missing map: makes the entry's own termination observation able to run at all. The engine
+    // hands the native end events a `Bullet`, and the only object this entry registered is the
+    // `Projectile`; `BulletScriptBehavior.Initialize` is the engine's own link between them
+    // (`base.projectile.braveBulletScript = this` next to `bullet = newBullet`). Nothing is created
+    // here -- the projectile, the behaviour and the bullet are all the live objects the engine built.
+    // Returns whether a link was really recovered; a projectile outside the bullet-script path (or
+    // one whose behaviour is already gone) simply stays unmapped and is reported by the counters.
+    private bool RegisterBoomerangBullet(BoomerangShot shot)
+    {
+        if (shot == null || shot.projectile == null) return false;
+        Bullet bullet = BoomerangLiveBullet(shot.projectile);
+        if (bullet == null) return false;
+        if (!boomerangByBullet.ContainsKey(bullet)) boomerangByBullet.Add(bullet, shot);
+        return true;
+    }
+
+    // The exact link, read only, from the live objects: the behaviour the engine created for this
+    // projectile, and the `Bullet` that behaviour currently holds.
+    //
+    // The runner's own hook order is kept and matters here. The engine's bullet path is
+    // `AIBulletBank.BulletSpawnedHandler` -> `CreateProjectileFromBank` (which spawns the object and
+    // runs `Projectile.Start`) -> `BulletScriptBehavior.Initialize(bullet)` (which sets the behaviour's
+    // `Bullet` and the projectile's own `braveBulletScript`). This fixture's existing hook on
+    // `Projectile.Start` therefore fires *before* that initialize, so at registration the behaviour is
+    // not on the object yet. The link is instead resolved the first time this fixture observes the
+    // shot, which happens after the frame that created it, and again at every end event. Resolving it
+    // is what makes a real end recordable; nothing is invented, and a projectile the link can be shown
+    // to never reach leaves the map empty and is published as such.
+    private static Bullet BoomerangLiveBullet(Projectile projectile)
+    {
+        if (projectile == null) return null;
+        try
+        {
+            BulletScriptBehavior behaviour = projectile.braveBulletScript;
+            if (behaviour == null) return null;
+            return behaviour.bullet;
+        }
+        catch (Exception) { return null; }
+    }
+
+    // Whether the projectile really carries the engine's own bullet-script component. Never invents
+    // anything and never throws, so a run can report a projectile the link could not be made for.
+    private static bool BoomerangLiveBulletScriptBound(Projectile projectile)
+    {
+        if (projectile == null) return false;
+        try { return projectile.braveBulletScript != null; }
+        catch (Exception) { return false; }
+    }
+
+    // Resolves the shot an end event belongs to. The event's own bullet is the authority; when the
+    // bullet is already detached the shot is recovered by the projectile identity the event object
+    // still carries (`Bullet.Projectile`, `BulletScriptBehavior.projectile`), which is why a real end
+    // is not lost because the object was already retired.
+    private BoomerangShot ResolveBoomerangShot(Bullet bullet, Projectile fromObject)
+    {
+        if (bullet != null)
+        {
+            BoomerangShot mapped;
+            if (boomerangByBullet.TryGetValue(bullet, out mapped)) return mapped;
+            Projectile owner = null;
+            try { owner = bullet.Projectile; }
+            catch (Exception) { owner = null; }
+            mapped = BoomerangShotForProjectile(owner);
+            if (mapped != null)
+            {
+                if (!boomerangByBullet.ContainsKey(bullet)) boomerangByBullet.Add(bullet, mapped);
+                return mapped;
+            }
+        }
+        Projectile fallback = fromObject;
+        // The object that raised the end is still a live component of the projectile, so its own
+        // identity resolves the shot even after the bullet was detached from it. Only the object's own
+        // bullet is trusted, so no unrelated projectile can ever be credited.
+        if (fallback == null && bullet != null)
+        {
+            try { fallback = bullet.Projectile; }
+            catch (Exception) { fallback = null; }
+        }
+        if (fallback != null && bullet != null && BoomerangLiveBullet(fallback) != bullet) fallback = null;
+        return BoomerangShotForProjectile(fallback);
+    }
+
+    private BoomerangShot BoomerangShotForProjectile(Projectile projectile)
+    {
+        if (projectile == null) return null;
+        BoomerangShot shot;
+        return boomerangByProjectile.TryGetValue(projectile, out shot) ? shot : null;
+    }
+
     private void RecordBoomerangTermination(Bullet bullet, string kind, string detail)
     {
-        if (bullet == null) return;
-        BoomerangShot shot;
-        if (!boomerangByBullet.TryGetValue(bullet, out shot)) return;
+        RecordBoomerangTermination(bullet, null, kind, detail);
+    }
+
+    private void RecordBoomerangTermination(Bullet bullet, Projectile fromObject, string kind, string detail)
+    {
+        BoomerangShot shot = ResolveBoomerangShot(bullet, fromObject);
+        if (shot == null) return;
         string text = detail == null ? kind : kind + ":" + detail;
         if (shot.terminations == null) shot.terminations = text;
         else if (shot.terminations.IndexOf(text, StringComparison.Ordinal) < 0)
             shot.terminations += "," + text;
+        // Only the FIRST real end sets `ended`, and the guard keeps that meaning: a second end path
+        // (the projectile's own destruction after a `Vanish`, for instance) still appends its own
+        // termination string but never overwrites the first end, and is never short-circuited.
         if (!shot.ended)
         {
             shot.ended = true;
@@ -550,6 +679,17 @@ public sealed partial class RealPlayProbe
     private void ObserveBoomerangFrame()
     {
         if (!boomerangRunning) return;
+        // Late link pass, for the reason documented on BoomerangLiveBullet: the behaviour is attached
+        // after this fixture's own `Projectile.Start` hook has already registered the shot, so this is
+        // the first place the engine's own bullet/shot link can be read. It only ever adds a mapping
+        // read from the live objects, is idempotent, and never overwrites one already recovered -- so a
+        // shot that ended in the same frame it was created still maps its own bullet and records its
+        // own real end instead of losing it.
+        foreach (BoomerangShot pending in boomerangShots)
+        {
+            if (pending.projectile == null) continue;
+            RegisterBoomerangBullet(pending);
+        }
         // The load count is the product's own real identity maps, read only; the same maps are what
         // both peers use for the shared world IDs, so no parallel identity is invented here.
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
@@ -1275,6 +1415,8 @@ public sealed partial class RealPlayProbe
             "measurement", boomerangObservation, "config", config,
             "requestedCount", boomerangDispatched, "dispatched", boomerangDispatched,
             "created", boomerangCreated, "unbound", boomerangUnbound, "duplicate", boomerangDuplicate,
+            "bulletLinked", boomerangBulletLinked, "bulletScriptBound", boomerangBulletScriptBound,
+            "bulletLinkRemaining", Math.Max(0, boomerangCreated - boomerangBulletLinked),
             "peakAlive", boomerangPeakAlive, "sourcePeak", boomerangSourcePeak,
             "shots", shots, "worldIds", new List<uint>(boomerangSeenIds), "sightings", boomerangSightings,
             "loads", boomerangLoads, "checks", boomerangChecks,

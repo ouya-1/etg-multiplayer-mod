@@ -549,6 +549,10 @@ namespace EtgMultiplayer
         {
             if (projectile == null || hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile)
                 || projectile.GetComponent<BeamController>() != null) return;
+            // 不变量：本地玩家弹道通道（`localPlayerShots`）已认领的对象属于 0x77 通道，敌方弹道通道
+            // 不得再认领。否则会铸出新的敌方网络 id、写进 `hostProjectileIds`，随后池复用时的
+            // `ForgetLocalPlayerShot` 又丢掉玩家通道条目，对象被两条通道各复制一次且都不落定。
+            if (localPlayerShots.ContainsKey(projectile)) return;
             AIActor actor = projectile.Owner as AIActor;
             int owner;
             if (actor == null || !TryFindEnemyActor(actor, out owner) || actor.CompanionOwner != null) return;
