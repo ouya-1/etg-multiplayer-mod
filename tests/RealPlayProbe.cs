@@ -114,6 +114,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         InstallSteamRelayGuard();
         InstallCombatProbe();
+        // g193 (#23): the teammate-straight case drives the real player gun, so its own press/
+        // release consumer is installed only when that case is the one this launch selected.
+        InstallTeammateProjectileCaseProbe();
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
         InstallProjectileMotionTrace(observation);
         InstallProjectileCaseDiagnostics(observation);
@@ -781,6 +784,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             if (floor == 1) yield return CheckSteamRelayGate();
             if (ProjectileCaseMode)
             {
+                // g193 (#23): the teammate-straight entry has its own driver -- it fires the real
+                // player gun instead of the authored enemy wave schedule -- and the authored cases
+                // keep the branch they had.
+                if (TeammateProjectileCaseMode)
+                {
+                    yield return TeammateProjectileCaseChecks();
+                    yield break;
+                }
                 yield return ProjectileCaseChecks();
                 yield break;
             }

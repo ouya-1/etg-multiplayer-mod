@@ -30,9 +30,168 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
   304源/8019148B、63PNG、17真实引用；源码digest
   `69FDC6E349733D488526C5144123F48EEC6A1AC819A59EAF73FFD6D5EC50365F`。
   前/后/最终围栏无漂移，唯一Temp3957964B/4文件已清零，编译进程EXITED；
-  候选及manifest作为当前输入保留。已用于g191/g192，与g180等先前诊断同候选，
+  候选及manifest作为当前输入保留。已用于g191/g192及g194/g195，与g180等先前诊断同候选，
   不是永久部署或整票通过。
 - g137保留为g177改动前对照。正式插件仍为下面记录的`0305E2F2...F696293`。
+
+## g193/g194：队友入口已接入，首次原生停在加载
+
+基线`2d6c27298e7d5c8f68c168480cb184cddc748916`，范围见#23评论1829至1832。
+只补此前缺失的`teammate-straight`真实玩家开火入口，产品仍g179，
+`RealPlayCombat.cs`、Motion采样器及清理工具均未改动。
+Count是输入脉冲数，不是弹数；12回合双方各6次，使用自己的实际起始枪，
+经forceFire/forceFireDown/forceFireUp与forceAimPoint输入开火。
+复用T00ARENA33、现有Barrier及localPlayerShots/teammateShots，
+记录双方实际ID、回合和结束，不造敌弹替身或手写轨迹。
+共享world负载不充当玩家负载，独立结果写入teammate-case.json及其帧表。
+
+### 交付与独立核验
+
+zcode原任务`task_47566587697f/ctx_f4425d8e9baa`交付后已结算；
+主协调发现瞄准点仅计算未写入玩家，同一终端复用
+`task_231697e9a1c0/ctx_7bdd7f64252f`只补这一处，不增加边界矩阵。
+最终`tests/RealPlayTeammateProjectileCase.cs:409`应用瞄准，`:423`保留释放，
+文件SHA256=`04664C533DEEEAD103B1A6B39DC8A22BFA343C4C33716C40D880DF7F8721034D`。
+跟进worker_done succeeded，release=closed_agent_terminal；
+原终端`term_a3d306a0-c77e-420a-8ff7-312ac5ec6e0f`确认exited，
+两delivery均ack，当前无本轮实现工作者。
+任务、原报告及跟进记录保留在`local/issue23-teammate-g193-zcode-20261016/`，
+不改写原报告的数量/身份笔误。
+
+主协调独立执行：
+
+- `tests/test_teammate_projectile_case_options.ps1`：29/0；补瞄准后重跑仍29/0。
+- `tests/test_projectile_case_arena_options.ps1`：101/0。
+- `tests/test_projectile_case_observation.ps1 -Case all -Out build/issue23-teammate-g193-coordinator-observation-20261016`：
+  40用例、483检查、0失败，真实Harmony但Unity/native仍为替身。
+
+观察回归6份生成物删除逐项核实，268497到53926B，回执写入后62621B；
+result SHA256=`8343CFD5885C2B2265961352ECC3F8B5A54E3CE6E3C2CB442D888F9052BB0376`。
+工作者原compile-only回执与DLL一致，旧夹具SHA为`9EA81748...D0523`；
+其build目录现存1252033B已核，清理前21814457B仅为工作者回报。
+旧options/实例场地红项已记录为HEAD既有失败，本轮不重审、不修成前置；
+这些离线检查和编译都不当成原生队友通过。
+
+### g194实跑与失败
+
+```powershell
+tests/test_projectile_case.ps1 -Case teammate-straight -Mode Native -Count 12 -Seconds 15 `
+  -Measurement Motion -GraphicsThreading default -WaveMode legacy -FixtureArena `
+  -ProductPath local/issue4-20261016-041652853-6b3535e5/EtgMultiplayerMod.dll `
+  -Out build/issue23-native-g194-teammate-motion-20261016
+```
+
+启动前304源逐项长度/SHA核同，产品SHA不变。
+08:23:31.184至08:24:21.723，A/B28192/38528均诊断退出0，
+外层FAIL_NATIVE/childExit1，原因为FRAME_HEARTBEAT_STALLED B。
+本轮真实编译夹具SHA256=`FC7B48CA35BFDE247A6A9ED99CD9E7A7D1450B5283AC7EAFAD69F1648370EBF5`。
+`native/B/realplay.log:74`停在WAIT native floor 1；A的`:75`已设置场地flow，
+但双方都未进入队友用例测量，未生成teammate-case.json、projectile-case.json、
+projectile-case-frames.tsv或projectile-motion.tsv。
+没有逐帧样本、有效开火数或帧耗时分位数，不能以缺文件写成已测量零负载，
+也没有据此定位队友开火失败。
+
+结束后立即审阅并一次执行现有cleanup工具，native22474124到3419093B；
+132删除项均不存在，81保留项逐项长度/SHA核同。
+保留两端末段日志、小型stall.dmp、关键夹具输入、源身份及结果/恢复证据。
+正式5文件前/后SHA均一致；存档内容changed0，
+Analytics缺8条、增0条、元数据3条变化，16089685B恢复备份保留，不称隔离成立。
+
+- case-result SHA256：`162C09C1F08367EE2296F806C2840BFF1BB10C317999A9749A74EDF8E2CD424C`。
+- cleanup-plan SHA256：`A9CADA4E775CFECEA760DC7260B5795D7B9DFC80FADE64BB6B25684566BE2072`。
+- cleanup-result SHA256：`9D0B43D1E0FA183C4F630EB2D6FFA60EDABCE62960AF431598F56736155386FE`。
+
+不原样重跑g194，也不把加载内部研究扩成新的主任务。
+下一次g195仅使用既有single/Motion诊断入口、保持其余输入，
+尝试取得缺失的队友轨迹；单线程不能替代默认性能，失败仍原样保留。
+未永久部署，#23/#25/Goal开放，#17暂缓。
+
+## g195：普通队友弹单线程诊断
+
+沿用g194的全部输入，只把GraphicsThreading改为single，输出
+`build/issue23-native-g195-teammate-single-motion-20261016`。
+范围见#23评论1832；nativeDiagnostic=true、defaultPerformanceEligible=false，
+不拿此轮代替默认线程、重压力或正式发布验收。
+08:29:15.645至08:30:15.032，A/B34796/46476均已退出，外层FAIL_NATIVE/childExit1。
+本轮夹具SHA256=`5315E7777B4ED8BDC611F1BFD3DAB45E74CEAA26E9257253E58D1DCAF3E027D2`，
+产品仍g179，未永久部署。
+
+### 实际开火、身份与失败
+
+`native/A/realplay.log:110`及`B:118`确认同一T00ARENA33。
+A用99/Rusty_Sidearm，B用80/SNS，均为实际SemiAutomatic起始枪，
+各6次输入脉冲，0.12秒按住、每回合1.25秒；100血仅夹具，正常伤害碰撞不改。
+两端各自记录本地弹和对端弹，完成交换的原始证据在A`:147`至`:150`、
+B`:156`至`:159`；不是用共享world计数替代玩家弹数。
+
+| 角色 | 本地实际发弹 | 对端弹观测 | 本地/对端已结束 | 未结束 | 空射手回合 |
+| --- | --- | --- | --- | --- | --- |
+| A | 6，ID1至6 | 5，ID1至5 | 6/5 | 0/0 | 0 |
+| B | 5，ID1至5 | 6，ID1至6 | 5/6 | 0/0 | 1 |
+
+双方实际发出的ID均出现在对端记录中，没有未观测ID，drainObserved/inputRestored=true。
+B的第12回合（turn11）未产弹，原始日志`:154`及`:165`明确判红，
+`:167`抛出every shooter turn really produced at least one bullet。
+A停在teammate-case-complete，不能把其局部OBSERVED_REVIEW_REQUIRED写成整轮通过。
+不继续追这一个空回合，不放宽断言，也不为补齐其后的导出重跑整轮。
+
+### 有效轨迹与原始帧
+
+B的Motion实际导出2135行，exportComplete=true、omittedStates=0；
+A状态文件仅记录缓冲1791行、exportRows=0、exportComplete=false，
+没有A/projectile-motion.tsv，不能把缓冲计数当有效源端逐帧。
+主协调使用PowerShell Import-Csv读取B实际TSV，
+筛选phase=late、active=1、有限ax/ay，按channel/id/objectId分组并按frame排序。
+每发首末位置定义直线正向，相邻位移投影小于-0.0001才计反向；
+分位数使用最近秩，原始QPC频率10000000。没有用位置目标px/py冒充实际显示位置ax/ay。
+
+| B端通道 | ID数 | 实际位置数 | 帧号缺口 | 反向步进 | 最大步长 | 最大横向偏差 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 本地枪弹 | 5 | 261 | 0 | 0 | 0.44700679 | 0.00001113 |
+| 队友枪弹 | 6 | 476 | 0 | 0 | 0.38587358 | 0.00001143 |
+
+两通道为不同枪械，不是同一发的主客机误差比较。
+队友有62个驻留步，最长连续约0.1333154秒，保留观察、不继续细分起止边界，
+也不据未见反向宣称完整流畅。
+HandlePlayerShots-before/after按frame/id配对，131组同一既有对象实际位置变化0，
+另6组非一对一不纳入；仅说明这份样本内没有该处理器直接改写已有显示位置。
+
+原始projectile-case-frames.tsv的phase=2区间独立复算如下；
+玩家峰值取独立teammate-case-frames.tsv，不取worldProjectiles。
+
+| 角色 | phase2帧 | QPC秒 | 本地/队友峰值 | p50 ms | p95 ms | p99 ms | 最大ms | >50ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | 911 | 15.2043687 | 1/1 | 16.7123 | 19.0365 | 21.3440 | 26.9167 | 0 |
+| B | 911 | 15.1994202 | 1/1 | 16.6912 | 18.6910 | 23.0035 | 28.3015 | 0 |
+
+帧表全量1242/1240行，独立玩家表919/920行，drop均0。
+这是低负载single/Motion诊断，不是无观察开销的默认性能或#25压力通过。
+本轮取得普通队友弹的局部样本，但缺双向逐帧、特殊弹种和相应压力验收。
+
+### 清理与身份
+
+结束后立即用现有cleanup工具准备、审阅并精确SHA一次Apply；
+native22520782到3363404B，185删除项均不存在、93保留项长度/SHA逐项核同。
+保留唯一B轨迹、双端实际弹ID/帧表、原始失败、关键输入和恢复证据；
+计划后新增6938B分析JSON在外层，不改写原生清理回执。
+正式5文件前/后及当前SHA均一致；存档内容changed0，
+Analytics缺0/增4条、元数据3条变化，16088513B恢复备份保留，不称隔离成立。
+
+| 证据 | SHA256 |
+| --- | --- |
+| native/B/projectile-motion.tsv | F01E01073AD3C01B4F8E14F8482B964AC2B15AF0E1191B9189AE77733C47552B |
+| native/A/teammate-case.json | 5BBFF472765758861DB58F029D08EAA8D421390963FB83266701E5A6EE7D41F2 |
+| native/B/teammate-case.json | F88C1C8E40DE467748469F7AB80DFFD95646D5ADCFF280F39656BE8EAB9621F8 |
+| native/A/projectile-case-frames.tsv | A14D2AF48A2E18CFBDEA01636AE07567A93910BDE8BD4421B3FD159AECFB239E |
+| native/B/projectile-case-frames.tsv | 577B9ADA9DB7881281263D74CE73AA70AB9C09F64732028B09A04D14B04A6EDF |
+| teammate-analysis.json | 29643ECC75668201318D181274A1A15FA957341EF33B4D82B0525A36FDEA7E74 |
+| case-result.json | 28F2B0D2C5B858E68D5B8D4403380916D1AB794A4EE1B544B2F036F0E3732B61 |
+| cleanup-plan.json | 64BFCAAE226EAB1CE8A952F76429E93ACED3B078348B7F90145E043344FE9741 |
+| cleanup-result.json | 7C46B86C0DA002C3E51816DE23AF0CAFE6FCAF621A3DD3B0EFB1DD6B06156796 |
+
+普通队友基础入口已存在，不继续打磨空回合、A导出或起止边界；
+下一步从当前Gitea选取尚无专项能力的高级弹种，#25已有长帧也保持开放。
+没有新增原版实例通过数，#23/#25/Goal开放，#17暂缓。
 
 ## g192：同场地默认线程圆环轨迹
 

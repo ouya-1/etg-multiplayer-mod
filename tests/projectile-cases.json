@@ -7,6 +7,7 @@
     { "id": "enemy-stop-go", "issue": 26, "offlineCase": "stop-go-resumes-without-rewind", "native": true },
     { "id": "enemy-accelerating", "issue": 27, "offlineCase": "accelerating-trajectory-follows-position-samples", "native": true },
     { "id": "enemy-turning", "issue": 28, "offlineCase": "turning-trajectory-preserves-the-corner", "native": true },
-    { "id": "enemy-black", "issue": 29, "offlineCase": "black-bullet-transition-keeps-motion-and-damage", "native": true }
+    { "id": "enemy-black", "issue": 29, "offlineCase": "black-bullet-transition-keeps-motion-and-damage", "native": true },
+    { "id": "teammate-straight", "issue": 23, "native": true }
   ]
 }

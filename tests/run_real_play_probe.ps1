@@ -109,11 +109,11 @@ if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave
     $ProjectileInstance -cne 'red-shotgun-spread') {
     throw 'The deterministic fixture arena is admitted only for the bashellisk-side-wave and red-shotgun-spread instances.'
 }
-# g190 (#25): the heavy-pressure projectile case may request the same deterministic empty arena
-# through its own explicit switch. It is admitted only for that one case, and the gate runs before
-# any output directory, save backup or process exists.
-if ($ProjectileCaseArena -and $ProjectileCase -cne 'enemy-ring') {
-    throw 'The deterministic fixture arena is admitted only for the enemy-ring projectile case.'
+# g190 (#25) / g193 (#23): the two projectile cases that really measure in the deterministic empty
+# arena may request it through their own explicit switch. It is admitted only for those two cases,
+# and the gate runs before any output directory, save backup or process exists.
+if ($ProjectileCaseArena -and $ProjectileCase -cnotin @('enemy-ring','teammate-straight')) {
+    throw 'The deterministic fixture arena is admitted only for the enemy-ring and teammate-straight projectile cases.'
 }
 if ($ProjectileInstance) {
     if ($ProjectileInstance -cnotmatch '^[a-z0-9\-]{1,64}$') { throw 'Unknown native projectile instance.' }
@@ -378,7 +378,7 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
@@ -474,6 +474,7 @@ try {
         (Join-Path $inputs 'RealPlayProjectileCases.cs') `
         (Join-Path $inputs 'RealPlayProjectileCaseDiagnostics.cs') `
         (Join-Path $inputs 'ProjectileCaseWave.cs') `
+        (Join-Path $inputs 'RealPlayTeammateProjectileCase.cs') `
         (Join-Path $inputs 'RealPlayProjectilePacketObservation.cs') `
         (Join-Path $inputs 'RealPlayProjectileInstance.cs') `
         (Join-Path $inputs 'RealPlayProjectileInstanceArena.cs') `
@@ -606,9 +607,9 @@ try {
             if ($ProjectileAllocationTrace) {
                 $argsList += @('-etgm-packet-observation-capacity',$PacketObservationCapacity.ToString())
             }
-            # g190: the deterministic fixture arena is requested only through the switch, and the
-            # gate above admits that switch for the enemy-ring case alone. The default case launch
-            # therefore carries exactly the arguments it carried before.
+            # g190/g193: the deterministic fixture arena is requested only through the switch, and the
+            # gate above admits that switch for the two arena case entries alone. The default case
+            # launch therefore carries exactly the arguments it carried before.
             if ($ProjectileCaseArena) { $argsList += @('-etgm-projectile-arena','true') }
         }
         if ($ProjectileInstance) {

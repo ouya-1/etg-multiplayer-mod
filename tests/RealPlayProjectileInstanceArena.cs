@@ -63,6 +63,13 @@ public static class ProjectileInstanceArenaPlan
     // *case* and never as an instance -- MatchesInstance still refuses "enemy-ring" -- so the case
     // entry cannot impersonate the named instances, and no instance id passes in the case slot.
     public const string HeavyPressureCaseId = "enemy-ring";
+    // g193 (#23): the teammate-straight case (tests/projectile-cases.json id "teammate-straight")
+    // is the fourth entry that needs this arena, and the second one admitted as a *case*: it fires
+    // the two peers' own player guns, so both ends have to measure in the same peer-identical,
+    // decoration-free room.  Like the heavy-pressure case its id is admitted as a case and never as
+    // an instance -- MatchesInstance still refuses "teammate-straight" -- so neither case entry can
+    // impersonate the named instances, and no instance id passes in the case slot.
+    public const string TeammateStraightCaseId = "teammate-straight";
     // Explicit launch surface: the arena is off unless the runner sets this for an admitted entry.
     public const string RequestArgument = "-etgm-projectile-arena";
     public const string RequestedValue = "true";
@@ -139,11 +146,13 @@ public static class ProjectileInstanceArenaPlan
         return IsRequested(value) && MatchesInstance(instanceId);
     }
 
-    // g190: the heavy-pressure case is admitted by its own kind, compared ordinal like the
-    // instances, so neither kind's id can satisfy the other's gate.
+    // g190/g193: the two projectile cases are admitted by their own kind, each compared ordinal
+    // like the instances, so neither kind's id can satisfy the other's gate and no other id is
+    // admitted at all.
     public static bool MatchesCase(string caseId)
     {
-        return string.Equals(caseId, HeavyPressureCaseId, StringComparison.Ordinal);
+        return string.Equals(caseId, HeavyPressureCaseId, StringComparison.Ordinal)
+            || string.Equals(caseId, TeammateStraightCaseId, StringComparison.Ordinal);
     }
 
     public static bool AdmittedCase(string value, string caseId)
@@ -284,8 +293,9 @@ public static class ProjectileInstanceArenaPlan
         if (cells != CellCount()) { failure = "arena cell count " + cells + " != " + CellCount(); return false; }
         if (CenterLaneClearance() < RequiredClearanceFloor)
         { failure = "arena lane clearance " + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture); return false; }
-        if (!MatchesInstance(InstanceId) || !MatchesCase(HeavyPressureCaseId))
-        { failure = "arena entry binding " + InstanceId + "/" + HeavyPressureCaseId; return false; }
+        if (!MatchesInstance(InstanceId) || !MatchesCase(HeavyPressureCaseId)
+            || !MatchesCase(TeammateStraightCaseId))
+        { failure = "arena entry binding " + InstanceId + "/" + HeavyPressureCaseId + "/" + TeammateStraightCaseId; return false; }
         if (GuidText().Length < GuidPrefix.Length + 16) { failure = "arena guid " + GuidText(); return false; }
         if (RoomId() <= 0) { failure = "arena room id " + RoomId(); return false; }
         return true;
@@ -576,9 +586,10 @@ public static class ProjectileInstanceArena
     // `value` is the raw launch argument: anything that is not the admitted value keeps the arena
     // off (default off), and the admitted value handed over for an identity this arena was not
     // frozen for is refused here as well as at the probe's startup boundary. The request signature
-    // itself is the frozen #33/#36 one; g190's heavy-pressure case is admitted through the case
-    // argument this same launch carries (the probe read the identical key), so an instance id can
-    // never be smuggled in as a case and a case id can never pass as an instance.
+    // itself is the frozen #33/#36 one; g190's heavy-pressure case and g193's teammate case are
+    // admitted through the case argument this same launch carries (the probe read the identical
+    // key), so an instance id can never be smuggled in as a case and a case id can never pass as
+    // an instance.
     public static bool Request(string value, string instanceId, Action<string> log)
     {
         sink = log;
@@ -604,7 +615,8 @@ public static class ProjectileInstanceArena
                 + " launch-case=" + (launchCase == null ? "<none>" : launchCase)
                 + " admitted=" + ProjectileInstanceArenaPlan.InstanceId + ","
                 + ProjectileInstanceArenaPlan.RedShotgunInstanceId + ","
-                + ProjectileInstanceArenaPlan.HeavyPressureCaseId);
+                + ProjectileInstanceArenaPlan.HeavyPressureCaseId + ","
+                + ProjectileInstanceArenaPlan.TeammateStraightCaseId);
             return false;
         }
         string failure;

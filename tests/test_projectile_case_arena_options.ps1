@@ -101,15 +101,22 @@ $runNativeGate = [scriptblock]::Create($nativeGates[0].Extent.Text)
 $runCaseGate = [scriptblock]::Create($caseGates[0].Extent.Text)
 $catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
 $caseIds = @($catalog.cases | ForEach-Object id)
-Assert-True ($caseIds -contains 'enemy-ring' -and $caseIds -contains 'enemy-scripted') `
-    'the real case catalog still carries the admitted and the neighbouring case ids'
+Assert-True ($caseIds -contains 'enemy-ring' -and $caseIds -contains 'enemy-scripted' -and
+    $caseIds -contains 'teammate-straight') `
+    'the real case catalog still carries the two admitted case ids and the neighbouring case id'
 foreach ($admission in @(
     @{ name = 'enemy-ring-native'; case = 'enemy-ring'; mode = 'Native'; arena = $true; admit = $true },
     @{ name = 'enemy-ring-native-no-arena'; case = 'enemy-ring'; mode = 'Native'; arena = $false; admit = $true },
+    @{ name = 'teammate-straight-native'; case = 'teammate-straight'; mode = 'Native'; arena = $true; admit = $true },
+    @{ name = 'teammate-straight-native-no-arena'; case = 'teammate-straight'; mode = 'Native'; arena = $false; admit = $true },
     @{ name = 'other-case-native'; case = 'enemy-scripted'; mode = 'Native'; arena = $true; admit = $false },
     @{ name = 'aria-case-native'; case = 'enemy-ring2'; mode = 'Native'; arena = $true; admit = $false },
+    @{ name = 'teammate-aria-case-native'; case = 'teammate-straight2'; mode = 'Native'; arena = $true; admit = $false },
     @{ name = 'uppercase-case-native'; case = 'Enemy-Ring'; mode = 'Native'; arena = $true; admit = $false },
+    @{ name = 'teammate-uppercase-case-native'; case = 'Teammate-Straight'; mode = 'Native'; arena = $true; admit = $false },
+    @{ name = 'instance-id-in-the-case-slot'; case = 'bashellisk-side-wave'; mode = 'Native'; arena = $true; admit = $false },
     @{ name = 'enemy-ring-offline'; case = 'enemy-ring'; mode = 'Offline'; arena = $true; admit = $false },
+    @{ name = 'teammate-straight-offline'; case = 'teammate-straight'; mode = 'Offline'; arena = $true; admit = $false },
     @{ name = 'other-case-offline'; case = 'enemy-scripted'; mode = 'Offline'; arena = $true; admit = $false }
 )) {
     $FixtureArena = $admission.arena
@@ -181,7 +188,10 @@ $runRunnerGate = [scriptblock]::Create('$PSScriptRoot = $testsRoot; ' + $runnerG
 foreach ($admission in @(
     @{ name = 'enemy-ring'; case = 'enemy-ring'; arena = $true; admit = $true },
     @{ name = 'enemy-ring-no-arena'; case = 'enemy-ring'; arena = $false; admit = $true },
+    @{ name = 'teammate-straight'; case = 'teammate-straight'; arena = $true; admit = $true },
+    @{ name = 'teammate-straight-no-arena'; case = 'teammate-straight'; arena = $false; admit = $true },
     @{ name = 'other-case'; case = 'enemy-scripted'; arena = $true; admit = $false },
+    @{ name = 'teammate-aria-case'; case = 'teammate-straight2'; arena = $true; admit = $false },
     @{ name = 'uppercase-case'; case = 'Enemy-Ring'; arena = $true; admit = $false },
     @{ name = 'no-case'; case = $null; arena = $true; admit = $false }
 )) {
@@ -248,7 +258,10 @@ function Test-CaseDriverArenaWiring([string]$Text) {
         (CountOf $Text 'ProjectileInstanceArenaPlan.CaseRoomAccepted(caseArenaRequested,') -eq 1 -and
         (CountOf $Text 'caseArenaRoomName = room.GetRoomName();') -eq 1 -and
         (CountOf $Text 'arenaRequested = arenaRequested, arenaValidated = arenaValidated') -ge 1 -and
-        (CountOf $Text 'caseArenaIdentity, caseArenaProblem, caseArenaRoomName, caseArenaRoomIndex, caseArenaPrototypeIndex);') -eq 1
+        # g193: the venue facts and the entry's own boundary text reach the writer through the one
+        # forwarding path (two declarations: the writer's own parameter and the case-level forwarder).
+        (CountOf $Text 'caseArenaIdentity, caseArenaProblem, caseArenaRoomName, caseArenaRoomIndex, caseArenaPrototypeIndex,') -eq 1 -and
+        (CountOf $Text 'string caseBoundary = null') -eq 2
 }
 Assert-True (Test-ProbeArenaCaseWiring $probeText) 'static wiring: the probe reads the one case key and admits the case entry at its boundary'
 Assert-True (Test-ArenaCaseWiring $arenaText) 'static wiring: the arena install gate admits the launch case without widening the frozen request signature'
@@ -352,25 +365,35 @@ function Invoke-PlanAdmissionMatrix([Type]$Plan) {
     $failure = $null
     if (-not $Plan::Validate([ref]$failure)) { $problems.Add('plan-validates: ' + $failure) }
     if ($Plan::HeavyPressureCaseId -cne 'enemy-ring') { $problems.Add('HeavyPressureCaseId=' + $Plan::HeavyPressureCaseId) }
-    if ($Plan::MatchesInstance('enemy-ring')) { $problems.Add('MatchesInstance admits the case id') }
+    if ($Plan::TeammateStraightCaseId -cne 'teammate-straight') {
+        $problems.Add('TeammateStraightCaseId=' + $Plan::TeammateStraightCaseId) }
+    if ($Plan::MatchesInstance('enemy-ring') -or $Plan::MatchesInstance($Plan::TeammateStraightCaseId)) {
+        $problems.Add('MatchesInstance admits a case id') }
     if (-not $Plan::MatchesInstance('bashellisk-side-wave') -or -not $Plan::MatchesInstance('red-shotgun-spread')) {
         $problems.Add('the admitted instance ids no longer match') }
-    if (-not $Plan::MatchesCase('enemy-ring')) { $problems.Add('MatchesCase refuses the admitted case id') }
+    if (-not $Plan::MatchesCase('enemy-ring') -or -not $Plan::MatchesCase('teammate-straight')) {
+        $problems.Add('MatchesCase refuses an admitted case id') }
     if ($Plan::MatchesCase('enemy-scripted') -or $Plan::MatchesCase('bashellisk-side-wave') -or
-        $Plan::MatchesCase('') -or $Plan::MatchesCase($null)) { $problems.Add('MatchesCase is wider than the admitted case id') }
-    if (-not $Plan::Admitted('true', 'bashellisk-side-wave') -or -not $Plan::AdmittedCase('true', 'enemy-ring')) {
+        $Plan::MatchesCase('Teammate-Straight') -or $Plan::MatchesCase('teammate-straight2') -or
+        $Plan::MatchesCase('') -or $Plan::MatchesCase($null)) { $problems.Add('MatchesCase is wider than the admitted case ids') }
+    if (-not $Plan::Admitted('true', 'bashellisk-side-wave') -or -not $Plan::AdmittedCase('true', 'enemy-ring') -or
+        -not $Plan::AdmittedCase('true', 'teammate-straight')) {
         $problems.Add('the kind gates refuse their own admitted entry') }
-    if ($Plan::Admitted('true', 'enemy-ring')) { $problems.Add('the instance gate admits the case id') }
+    if ($Plan::Admitted('true', 'enemy-ring') -or $Plan::Admitted('true', 'teammate-straight')) {
+        $problems.Add('the instance gate admits a case id') }
     if ($Plan::AdmittedCase('true', 'bashellisk-side-wave') -or $Plan::AdmittedCase('true', $null) -or
         $Plan::AdmittedCase('true', '')) { $problems.Add('the case gate admits an instance id or an empty id') }
     if ($Plan::AdmittedCase($null, 'enemy-ring') -or $Plan::AdmittedCase('false', 'enemy-ring') -or
         $Plan::AdmittedCase('TRUE', 'enemy-ring') -or $Plan::AdmittedCase('true ', 'enemy-ring')) {
         $problems.Add('the case gate is not the exact admitted value') }
-    if (-not $Plan::AdmitsRequest('true', $null, 'enemy-ring')) { $problems.Add('AdmitsRequest refuses the case entry') }
+    if (-not $Plan::AdmitsRequest('true', $null, 'enemy-ring') -or
+        -not $Plan::AdmitsRequest('true', $null, 'teammate-straight')) { $problems.Add('AdmitsRequest refuses a case entry') }
     if (-not $Plan::AdmitsRequest('true', 'bashellisk-side-wave', $null) -or
         -not $Plan::AdmitsRequest('true', 'red-shotgun-spread', $null)) { $problems.Add('AdmitsRequest refuses an admitted instance') }
     if ($Plan::AdmitsRequest('true', $null, $null) -or $Plan::AdmitsRequest($null, $null, 'enemy-ring') -or
-        $Plan::AdmitsRequest('true', 'enemy-ring', $null) -or $Plan::AdmitsRequest('true', $null, 'bashellisk-side-wave') -or
+        $Plan::AdmitsRequest('true', 'enemy-ring', $null) -or $Plan::AdmitsRequest('true', 'teammate-straight', $null) -or
+        $Plan::AdmitsRequest('true', $null, 'bashellisk-side-wave') -or
+        $Plan::AdmitsRequest('true', $null, 'Teammate-Straight') -or
         $Plan::AdmitsRequest('true', $null, 'enemy-scripted')) { $problems.Add('AdmitsRequest admits an entry this arena was not frozen for') }
     if ($Plan::CaseArgument -cne '-etgm-projectile-case') { $problems.Add('CaseArgument=' + $Plan::CaseArgument) }
     if ($Plan::CaseArgumentValue([string[]]@('-x','-etgm-projectile-case','enemy-ring','-y')) -cne 'enemy-ring') {
@@ -382,11 +405,15 @@ function Invoke-PlanAdmissionMatrix([Type]$Plan) {
         $problems.Add('CaseArgumentValue did not read the following token verbatim') }
     if (-not $Plan::AdmitsLaunchRequest('true', $null, [string[]]@('-etgm-projectile-case','enemy-ring'))) {
         $problems.Add('AdmitsLaunchRequest refuses the admitted launch case') }
+    if (-not $Plan::AdmitsLaunchRequest('true', $null, [string[]]@('-etgm-projectile-case','teammate-straight'))) {
+        $problems.Add('AdmitsLaunchRequest refuses the second admitted launch case') }
     if (-not $Plan::AdmitsLaunchRequest('true', 'bashellisk-side-wave', [string[]]@())) {
         $problems.Add('AdmitsLaunchRequest refuses an admitted instance on a launch without a case') }
     if ($Plan::AdmitsLaunchRequest('true', $null, [string[]]@()) -or
         $Plan::AdmitsLaunchRequest('true', $null, [string[]]@('-etgm-projectile-case','enemy-scripted')) -or
+        $Plan::AdmitsLaunchRequest('true', $null, [string[]]@('-etgm-projectile-case','Teammate-Straight')) -or
         $Plan::AdmitsLaunchRequest('false', $null, [string[]]@('-etgm-projectile-case','enemy-ring')) -or
+        $Plan::AdmitsLaunchRequest('false', $null, [string[]]@('-etgm-projectile-case','teammate-straight')) -or
         $Plan::AdmitsLaunchRequest('true', 'enemy-ring', [string[]]@())) {
         $problems.Add('AdmitsLaunchRequest admits a launch this arena was not frozen for') }
     return $problems
@@ -416,10 +443,14 @@ $admissionProblems = @(Invoke-PlanAdmissionMatrix $realPlan)
 Assert-True ($admissionProblems.Count -eq 0) ('the real plan admits instance and case entries by kind: ' + ($admissionProblems -join '; '))
 $roomProblems = @(Invoke-CaseRoomMatrix $realPlan)
 Assert-True ($roomProblems.Count -eq 0) ('the real plan refuses an unestablished arena room and keeps the natural rule: ' + ($roomProblems -join '; '))
-$wrapperArenaId = [regex]::Match($caseGates[0].Extent.Text, "'([a-z][a-z0-9\-]+)'").Groups[1].Value
-$runnerArenaId = [regex]::Match($runnerGates[0].Extent.Text, "'([a-z][a-z0-9\-]+)'").Groups[1].Value
-Assert-True ($wrapperArenaId -ceq $realPlan::HeavyPressureCaseId -and $runnerArenaId -ceq $realPlan::HeavyPressureCaseId) `
-    "the wrapper, runner and fixture agree on one admitted case id ($wrapperArenaId/$runnerArenaId/$($realPlan::HeavyPressureCaseId))"
+$planCaseIds = @($realPlan::HeavyPressureCaseId, $realPlan::TeammateStraightCaseId) | Sort-Object
+$wrapperArenaIds = @([regex]::Matches($caseGates[0].Extent.Text, "'([a-z][a-z0-9\-]+)'") |
+    ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$runnerArenaIds = @([regex]::Matches($runnerGates[0].Extent.Text, "'([a-z][a-z0-9\-]+)'") |
+    ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+Assert-True (($wrapperArenaIds -join ',') -ceq ($planCaseIds -join ',') -and
+    ($runnerArenaIds -join ',') -ceq ($planCaseIds -join ',')) `
+    "the wrapper, runner and fixture agree on the same admitted case ids ($($wrapperArenaIds -join '/') | $($runnerArenaIds -join '/') | $($planCaseIds -join '/'))"
 Assert-True ((CountOf $runnerText ("'" + $realPlan::CaseArgument + "',")) -eq 1) `
     'the runner passes the case under the one key the arena fixture reads'
 Assert-True ((CountOf $runnerText ("'" + $realPlan::RequestArgument + "','true'")) -eq 2) `
@@ -447,8 +478,8 @@ $wiringMutants = @(
        swap = @{ from = 'ProjectileInstanceArenaPlan.CaseRoomAccepted(caseArenaRequested,'; to = 'Check(caseArenaRequested,' }
        file = 'cases'; test = ${function:Test-CaseDriverArenaWiring} },
     @{ name = 'driver-no-venue-facts'; check = 'driver wiring'
-       swap = @{ from = 'caseArenaIdentity, caseArenaProblem, caseArenaRoomName, caseArenaRoomIndex, caseArenaPrototypeIndex);'
-                 to = 'null, null, null, -1, -1);' }
+       swap = @{ from = 'caseArenaIdentity, caseArenaProblem, caseArenaRoomName, caseArenaRoomIndex, caseArenaPrototypeIndex,'
+                 to = 'null, null, null, -1, -1,' }
        file = 'cases'; test = ${function:Test-CaseDriverArenaWiring} }
 )
 foreach ($mutant in $wiringMutants) {
@@ -499,7 +530,8 @@ function New-PlanMutant([string]$Suffix, [hashtable]$Swap) {
 }
 $planMutants = @(
     @{ name = 'plan-case-wiring-removed'; matrix = ${function:Invoke-PlanAdmissionMatrix}
-       swap = @{ from = 'return string.Equals(caseId, HeavyPressureCaseId, StringComparison.Ordinal);'; to = 'return false;' } },
+       swap = @{ from = "return string.Equals(caseId, HeavyPressureCaseId, StringComparison.Ordinal)`n            || string.Equals(caseId, TeammateStraightCaseId, StringComparison.Ordinal);"
+                 to = 'return false;' } },
     @{ name = 'plan-arena-fallback-allowed'; matrix = ${function:Invoke-CaseRoomMatrix}
        swap = @{ from = 'if (arenaRequested)' + "`r`n" ; to = 'if (false)' + "`r`n" } }
 )

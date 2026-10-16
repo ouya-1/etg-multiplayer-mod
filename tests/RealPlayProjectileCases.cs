@@ -395,12 +395,15 @@ public sealed partial class RealPlayProbe
         if (waveClock != null) { waveClock.Stop(); waveClock = null; }
     }
 
-    // g190: the venue facts are optional parameters whose defaults mean "no fixture arena", so the
+    // g193 (#23): the venue facts are optional parameters whose defaults mean "no fixture arena", so the
     // offline observation suite keeps driving this same writer for its stand-in runs and still gets
-    // the record it always got, without inventing a venue it never measured in.
+    // the record it always got, without inventing a venue it never measured in.  The boundary text is
+    // the same kind of optional fact: a case entry that measures something else (the player-gun case)
+    // passes its own, and every existing caller keeps exactly the text it had.
     private void WriteProjectileCaseEvidence(string status, string name, int count, int issue,
         bool arenaRequested = false, bool arenaValidated = false, string arenaIdentity = null,
-        string arenaProblem = null, string roomName = null, int arenaRoomIndex = -1, int arenaPrototypeIndex = -1)
+        string arenaProblem = null, string roomName = null, int arenaRoomIndex = -1, int arenaPrototypeIndex = -1,
+        string caseBoundary = null)
     {
         WriteProjectileCaseDiagnostics();
         // Two distinguishable observation windows, kept apart so a slow phase-2 transition is
@@ -504,18 +507,21 @@ public sealed partial class RealPlayProbe
             arenaRequested = arenaRequested, arenaValidated = arenaValidated, arenaIdentity = arenaIdentity,
             arenaProblem = arenaProblem, roomName = roomName, arenaRoomIndex = arenaRoomIndex,
             arenaPrototypeIndex = arenaPrototypeIndex,
-            boundary = "Native AIBulletBank/BulletScriptBehavior/physics/rendering; deterministic test-authored trajectory, not an authored boss attack. Motion/allocation observation is not a performance qualification. frameMs/startTick/endTick are LateUpdate-to-LateUpdate probe sample intervals, not the labelled Update duration, and frameObservationDrops counts samples the bounded buffer could not keep. Each frame row names the phase its interval opened in and the phase it closed in, plus the GC baseline it opened with: a switch between the case phases keeps the open interval, so the frame that carries the switch is published instead of dropped. The phase2* fields and percentiles describe the whole phase-2 observation span, and the load* fields and percentiles describe only the schedule's load window; the two are published separately and must not be compared across windows. scriptTicks* are native BulletScript ticks read from the scheduler script's Bullet.Tick, not a coroutine-frame or wall-clock count, and overlapTransitions/peakConcurrent* come from live bullet identity at each dispatch, not from the plan. Heap deltas are inclusive process-wide live bytes; GC-crossing intervals are not allocation counts. Every heap row is settled by that invocation's finalizer, so elapsedMs covers the call, its nested calls and every other patch's postfix work rather than the labelled method's own cost, and heapObservationDrops counts heap intervals that were not recorded. arenaRequested is the launch's own arena request, while arenaValidated/arenaIdentity/arenaRoomIndex/arenaPrototypeIndex/roomName are the fixture arena's real identity check at the case room: the requested venue and the really used venue are separate facts, and neither is a claim that the ring trajectory, the frame distribution or the arena itself passed."
+            boundary = caseBoundary ?? "Native AIBulletBank/BulletScriptBehavior/physics/rendering; deterministic test-authored trajectory, not an authored boss attack. Motion/allocation observation is not a performance qualification. frameMs/startTick/endTick are LateUpdate-to-LateUpdate probe sample intervals, not the labelled Update duration, and frameObservationDrops counts samples the bounded buffer could not keep. Each frame row names the phase its interval opened in and the phase it closed in, plus the GC baseline it opened with: a switch between the case phases keeps the open interval, so the frame that carries the switch is published instead of dropped. The phase2* fields and percentiles describe the whole phase-2 observation span, and the load* fields and percentiles describe only the schedule's load window; the two are published separately and must not be compared across windows. scriptTicks* are native BulletScript ticks read from the scheduler script's Bullet.Tick, not a coroutine-frame or wall-clock count, and overlapTransitions/peakConcurrent* come from live bullet identity at each dispatch, not from the plan. Heap deltas are inclusive process-wide live bytes; GC-crossing intervals are not allocation counts. Every heap row is settled by that invocation's finalizer, so elapsedMs covers the call, its nested calls and every other patch's postfix work rather than the labelled method's own cost, and heapObservationDrops counts heap intervals that were not recorded. arenaRequested is the launch's own arena request, while arenaValidated/arenaIdentity/arenaRoomIndex/arenaPrototypeIndex/roomName are the fixture arena's real identity check at the case room: the requested venue and the really used venue are separate facts, and neither is a claim that the ring trajectory, the frame distribution or the arena itself passed."
         };
         File.WriteAllText(Path.Combine(output, "projectile-case.json"), JsonUtility.ToJson(evidence, true));
     }
 
-    // g190: every case evidence write (including the finally's FAIL_OR_INTERRUPTED record) goes
-    // through here with the same venue facts this run recorded, so both the requested and the really
-    // used venue are published in each record.
-    private void WriteProjectileCaseEvidenceForCase(string status, string name, int count, int issue)
+    // g190/g193: every case evidence write (including the finally's FAIL_OR_INTERRUPTED record) goes
+    // through here with the same venue facts and the same boundary this run recorded, so both the
+    // requested and the really used venue are published in each record and no entry can publish a
+    // boundary that belongs to another one.
+    private void WriteProjectileCaseEvidenceForCase(string status, string name, int count, int issue,
+        string caseBoundary = null)
     {
         WriteProjectileCaseEvidence(status, name, count, issue, caseArenaRequested, caseArenaValidated,
-            caseArenaIdentity, caseArenaProblem, caseArenaRoomName, caseArenaRoomIndex, caseArenaPrototypeIndex);
+            caseArenaIdentity, caseArenaProblem, caseArenaRoomName, caseArenaRoomIndex, caseArenaPrototypeIndex,
+            caseBoundary);
     }
 
     private IEnumerator ProjectileCaseChecks()

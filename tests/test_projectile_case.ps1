@@ -10,10 +10,12 @@ param(
     [ValidateSet('Motion','Performance','Allocation')][string]$Measurement = 'Motion',
     [ValidateSet('default','single')][string]$GraphicsThreading = 'default',
     [ValidateSet('legacy','script-overlap')][string]$WaveMode = 'legacy',
-    # g190 (#25): explicit request for the existing deterministic native fixture arena (T00ARENA33)
-    # instead of the naturally generated start room. Off by default, Native-only, and admitted for
-    # the enemy-ring case alone; the requested and the really used venue are published separately in
-    # the receipt, and an arena request that the product did not really establish fails.
+    # g190 (#25) and g193 (#23): explicit request for the existing deterministic native fixture
+    # arena (T00ARENA33) instead of the naturally generated start room. Off by default, Native-only,
+    # and admitted for the two case entries whose own measurement needs a peer-identical room (the
+    # enemy-ring load and the teammate-straight player-gun case); the requested and the really used
+    # venue are published separately in the receipt, and an arena request that the product did not
+    # really establish fails.
     [switch]$FixtureArena,
     # g166/g167 fixed integration interface: the packet observer's own bound, forwarded to the
     # native runner and on to the game argv. Default 8192 and the 16..65536 range are the
@@ -55,11 +57,13 @@ if ($List) { $catalog.cases | Format-Table id,issue,offlineCase,native -AutoSize
 $selected = @($catalog.cases | Where-Object id -CEQ $Case)
 if ($selected.Count -ne 1) { throw 'Select exactly one known case with -Case; use -List.' }
 $selected = $selected[0]
-# g190: only the #25 heavy-pressure case is admitted to the deterministic fixture arena. The id is
-# the same literal the fixture plan binds (ProjectileInstanceArenaPlan.HeavyPressureCaseId) and the
-# same one the runner gate checks, so no other case, and no unknown case, can request it.
-if ($FixtureArena -and $selected.id -cne 'enemy-ring') {
-    throw 'FixtureArena is admitted only for the enemy-ring projectile case.'
+# g190/g193: only the two case entries that really measure in the deterministic fixture arena are
+# admitted: the #25 heavy-pressure ring and the #23 teammate-straight player-gun case. The ids are
+# the same literals the fixture plan binds (ProjectileInstanceArenaPlan.TeammateStraightCaseId and
+# .HeavyPressureCaseId) and the same ones the runner gate checks, so no other case, and no unknown
+# case, can request it.
+if ($FixtureArena -and $selected.id -cnotin @('enemy-ring','teammate-straight')) {
+    throw 'FixtureArena is admitted only for the enemy-ring and teammate-straight projectile cases.'
 }
 if (-not $Out) { throw 'A fresh build child is required with -Out.' }
 $Out = [IO.Path]::GetFullPath($Out)
@@ -164,10 +168,10 @@ if ($Mode -eq 'Offline') {
             '-ScreenshotCapture','unity','-TimeoutSeconds',300)
         if ($Measurement -eq 'Motion') { $arguments += '-ProjectileMotionTrace' }
         if ($Measurement -eq 'Allocation') { $arguments += '-ProjectileAllocationTrace' }
-        # g190: the arena request is forwarded as its own runner switch, which the runner admits for
-        # the enemy-ring case alone before it creates any output; the runner turns it into the
-        # product's -etgm-projectile-arena argument. With the switch off, the runner is invoked with
-        # exactly the arguments this wrapper passed before.
+        # g190/g193: the arena request is forwarded as its own runner switch, which the runner admits
+        # for the two arena case entries alone before it creates any output; the runner turns it into
+        # the product's -etgm-projectile-arena argument. With the switch off, the runner is invoked
+        # with exactly the arguments this wrapper passed before.
         if ($FixtureArena) { $arguments += '-ProjectileCaseArena' }
         & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
         $receipt.childExit = $LASTEXITCODE
