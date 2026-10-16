@@ -160,3 +160,56 @@ git -C .claude/worktrees/<wt> diff --cached --binary | git apply --3way   # 逐�
   `local/` **只能用** `tools/prune_local.ps1` 清，且需 schema 3 精确计划哈希 + `-ConfirmQuiescent`；
   清不掉就记 **BLOCKED** 并保留残留。
 - 本轮**未运行**任何原生实机测试，无新的运行副本或缓存；临时测试产物 0B → 0B（除上述既有残留）。
+
+## 7. 2026-10-17 01:4x 更新：#36/#37 已完成本轮判定
+
+### 7.1 夹具修复已落地
+
+- 提交 `4a84cfb337a4ade481eec4cfd40496c5eda7d139`（`fix: 修复共享弹幕用例帧序列在实例入口下未分配导致观察面中断 refs #36 refs #37`），已同步 Gitea（`SYNCED`），HEAD == origin/main。
+- 提交内 `tests/RealPlayProjectileCases.cs` blob = `402e493265ab393668d41a9365f0e5e20de4014d`，与核验过的 worktree 副本逐字节相同。
+- 主控独立重跑（非作者）：`test_projectile_case_observation.ps1 -Case all` -> `PASS_OFFLINE cases=40 checks=483 failures=0`、`cleanup.status=CLEANED`；`test_projectile_case_wave_mutations.ps1` -> `mutations=11 caught=11 survived=[] workingTreeUnchanged=true`。
+- 夹具工作流 `wf_4a816476-1d2` 收尾：8/8 agent，**三名核验员全部 refuted=false**（含 Check 核验员从源码+磁盘日志独立确认）。
+
+### 7.2 第 2 轮冻结身份（#36 与 #37 共用）
+
+- sourceCommit `4a84cfb...`；快照 `G:\...\etgm-native-candidate-4a84cfb-20261017-fixture-fix`；
+  ProductPath `local\issue4-20261017-011415672-1226d370\EtgMultiplayerMod.dll`；DLL `1C4C85C7C64D7011522F9159B4B1191B0E3406D66AB8A34147B943DBF5073C7B`；
+  manifest `CAB18ABAC602A6AA1182902E46CB523BBB0112906F1767B19AA450A86717C174`（304 源）；
+  身份落盘 `build/goal-20261017-receipts/issue36-37-freeze-round2/{identity.json,identity37.json}`。
+- 命令均按票面原文，只替换 `-ProductPath` / `-Out`。
+
+### 7.3 贴纸
+
+| 票 | 贴纸 | 评论 | 依据 |
+| --- | --- | --- | --- |
+| #36 | **卡住了**（open） | 2946 | 第 1 轮已退回（2524/2527/2785/2939/2940），第 2 次仍不通过 -> 按 Goal 停止重试、改贴「卡住了」 |
+| #37 | **退回修正**（open） | 2947 | 本票第一次退回（此前 0 评论） |
+
+**#36 第 2 轮原始结果**（夹具已修：NRE 5254/5101 -> **0/0**；逐帧序列 1 行 -> **3840/3758 行**；心跳 9658/7484 正常）：
+
+- Motion `status=FAIL_NATIVE` / `childExit=1`：`bullet 0 keeps continuous straight motion teleports=21`。主控从原始 TSV 复算：脚本位移最大 **0.08334**、超 `scriptBound` **0 行**；`predictionJump` **0 行**（最大 0.083298）-> `instanceTeleports` 只能来自 `rigidJump` 分支，而 `|rigid-predicted|` 单轴最大 **0.11024**、rigid 速度是 759 个连续小量。**轨迹连续，是刚体碰撞响应被判成瞬移**；全部弹体以 `native_termination:HitTile/HitRigidbody` 结束。
+- Performance `status=FAIL_NATIVE`：`ended=1611 expected=1640`、`scheduleDrained=False`、`volleysDispatched=328`。
+- 分位：Motion p50/p95/p99 = 4.12/5.34/7.21 ms（max 77.48，>50ms 1 帧）；Performance p50/p95/p99 = 5.88/10.11/11.74 ms（max 82.83，>50ms 5 帧）。
+- **待用户决定**：`rigidJump` 是 `tests/RealPlayProjectileInstance.cs:1068-1074` 的共享判据（#33/#35 也在用），不自行改。三条方向已写进票面。
+
+**#37 第 2 轮原始结果**（夹具已修：NRE 1225/1231 -> **0/0**；心跳不再冻结；`boomerang-frames.tsv` A 1498 / B 1508 行）：
+
+- Motion 与 Performance 一致：**原版弹体一发未生成**。A 端 `realplay.log` 六次击发都真实发生（`BOOMERANG fire ordinal=0..5`），但 `BOOMERANG-CHECK False the engine really created original boomerang projectiles created=0`，连带 outbound/queue/return/ended/stun/sampled 全 False；B 端 `client really observed the replicated boomerang IDs count=0`。
+- 配置/竞技场/目标/装备路径全部成立（`BOOMERANG-CONFIG gunId=656 gun=Glaive prefab=GlaiveProjectile speed=20 damage=25 range=100 stun=5`、`equip gun=656 ammo=100 path=inventory.AddGunToInventory(discovered, makeActive:true)`、`targets=2 AngryBook(Clone)`）。
+- 缺口：`DispatchBoomerang`（`tests/RealPlayBoomerangInstance.cs:893-921`）的 `forceAimPoint` + `forceFire/forceFireDown` 同帧脉冲没有触发原版 `Gun.Attack()`（`decompiled/PlayerController.cs:8434/8451`）；`boomerangCreated` 在 `:387` 自增，本轮恒 0。
+- 分位：Motion p50/p95/p99 A=16.58/18.95/20.19、B=16.58/18.30/22.21 ms；Performance A=16.59/18.22/19.92、B=16.58/18.41/22.24 ms（max 均 <330 ms，出现在切场景首帧）。
+
+### 7.4 本轮票面状态（更新）
+
+| 票 | 状态 | 说明 |
+| --- | --- | --- |
+| #36 | **卡住了**（open） | 评论 2946；两次失败点与三条待决方向已写 |
+| #37 | **退回修正**（open） | 评论 2947；唯一一次退回已用，下次仍不过即转「卡住了」 |
+| #38 / #39 / #40 / #41 / #43 | open | 实现工作流仍在跑（#39 全部 staged，其余在写条目） |
+
+### 7.5 下一会话接手要点
+
+1. **#36 需要用户决定**（`rigidJump` 共享判据），不自动恢复。
+2. **#37 需要在本票范围内修 `DispatchBoomerang` 的输入脉冲通路**，改完必须按同一份票面命令重跑（冻结身份另开新候选，`4a84cfb` 的 DLL 不可复用）。
+3. **`wf-native-rerun.js` 已修两处真缺陷**：Preflight 曾指派给无 Bash 的 `wf-scanner`（现改默认全工具 agent）；模板字符串内的嵌套反引号导致解析失败（已改）。身份目录只有 `identity.json` 时 Preflight 会**重建**命令而不复述原文 —— 后续应在冻结时同时写 `cmd1/cmd2.command.txt`。
+4. **`wf-verifier` 无 Bash**（`C:\Users\17559\.claude\agents\wf-verifier.md` 的 `tools: Read, Grep, Glob, LSP, ToolSearch`），核验员无法自行重跑套件；离线证据由主控以非作者身份独立重跑补足。该 agent 定义现已改为 `model: claude-opus-5-5`。
