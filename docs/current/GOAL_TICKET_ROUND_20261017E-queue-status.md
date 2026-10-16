@@ -47,14 +47,16 @@
 ## 五、票据盘点（**注意先前的计数错误**）
 
 先前用 `-ApiPath ".../issues?state=open&limit=300"` 得到 `50`，**那是被静默截断的错误值**。
-按 `limit=50` 逐页翻，实际为：
+按 `limit=50` 逐页翻（page1–4 各 50、page5 为 1），实际为：
 
 | 状态 | 数量 |
 | --- | --- |
 | **open** | **201** |
 | closed | 13 |
 
-⇒ 收口进度：**6 / 201**。上一会话「93 张待办」的记账同样偏低，应以 201 为准。
+⇒ 收口进度：**7 / 201**（#36–#48 这一批 + #45）。
+⚠️ 上一会话「93 张待办」的记账**同样偏低**，应以 **201** 为准。
+教训：任何单次 `limit=N` 的票数都不可信，必须逐页翻到不足一页为止。
 
 ## 六、未做 / 未决
 
@@ -78,3 +80,30 @@
 | 归因 | `vfx-harness unavailable: the running prefab carries no DamagedEnemyVFX object` ⇒ 夹具替身未建立 ⇒ 按 #36 口径**不得**记为产品缺陷 |
 
 ⇒ 收口进度更新为 **7 / 201**。
+
+## 八、第二批：#36 / #37 / #41（同一冻结身份）
+
+| 票 | 判定 | 证据 | 关键结果 |
+| --- | --- | --- | --- |
+| #37 | 退回修正 | 评论 3907 | **A 侧 12 True / 0 False**，四项新口径全过（`rowsDropped=138` 不阻断、`endedAt=6 of 6 terminations=0`、`unbound=0 playerIdentified=6 enemyClaimed=0`）；B 侧唯一失败是**夹具读错映射**（读 `remoteProjectileIds`，而客户端复制玩家弹在 `teammateShots`/`localPlayerShots`） |
+| #36 | 退回修正 | 评论 3908 | **`instanceSelfSpawned=5 total=5` ⇒ 不是 FAIL_HARNESS**；两类失败：`teleports=6`（4 发，FAIL_SCRIPT_PROFILE）+ 越界 1.9~2.3（FAIL_ARENA，且有 `lane-blocked ... layer=EnemyBulletBlocker`）；⚠️ **未生成 case-result.json** |
+| #41 | 退回修正 | 评论 3909 | **载体已能创建 `created=12`**；三项事实全为肯定值（`gunEnteredFire=True` / `prefabNull=False` / `ammoDelta=-2`）；载体 = Yari id 16（3 候选取 quality 最高）；A 侧 11/1、**B 侧 7/0 全绿**；唯一 False 是 `rowsDropped=723 stateDropped=1011 frameDrops=0` 自判 |
+
+**收口进度：11 / 201**（#36 #37 #40 #41 #42 #43 #44 #45 #46 #47 #48，全部「退回修正」，票均保持 open）
+
+## 九、累计的四类夹具/外壳根因（互不相同）
+
+| 类型 | 波及 | 说明 |
+| --- | --- | --- |
+| **净空几何上界** | #42 #43 #47 | arena 40×30 ⇒ 上界 ≈23.6 < 需求 32 / 28.833 / 31 ⇒ **构造上不可满足，重跑无意义** |
+| **重复字典键** | #44（**全仓仅此一处**，脚本核对） | `"oneFrameLife"` 在同一 `ObjectRecord` 内出现两次 ⇒ `Dictionary.Add` 抛异常，且在 `finally` 里 ⇒ 证据全丢 |
+| **探针帧心跳未建立** | #46（可复现 2/2） | `STARTUP_NO_FRAME_HEARTBEAT`，但 `player.log` 有 600 帧剖面 ⇒ 游戏跑了，外壳没建成 |
+| **写入崩溃 / 读错映射** | #36（无 case-result）· #37（B 侧） | #36：`teleports` 是第一个 FAIL ⇒ `InstanceCheck` 抛在写收据前；#37：B 侧读 `remoteProjectileIds`，与产品实际通道不符 |
+
+## 十、待你裁定（我不擅自定）
+
+1. **#42/#43/#47 该改哪一侧**：放宽需求口径，还是扩大 arena？（几何证明只说明二者不相容）
+2. **#41 是否判通过**：产品侧 12 项检查全绿、B 侧 7/7，唯一 False 是夹具自判；
+   若把 #37 的「`rowsDropped` 不阻断」同样适用则应通过 —— 但 `stateDropped` 是 #41 独有计数器，你尚未表态。
+3. **#37 是否判通过**：A 侧四项全绿，B 侧唯一失败是夹具读错映射。
+   按字面「`endedAt` 与 0x77 满足即按事实判通过」可通；但客户端证据本轮**实际上没被真正检验**。
