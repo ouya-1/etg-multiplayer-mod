@@ -1,5 +1,13 @@
 # 每个新会话通用的开发 Goal
 
+## Goal 补充：必须使用 ultracode 工作流（2026-10-16）
+
+用户明确要求：本 Goal 的实质工作必须启动 ultracode 工作流（Workflow 工具），不能只用普通子代理或口头说明代替。
+实现与独立跑测仍分开；原生双端同一时间只跑一张票，离线可用独立 build 目录并行。
+只读扫描用 wf-scanner / Haiku 5.5，实现用 wf-editor / Sonnet 5.5 并在调用上指定 worktree 隔离，核验用 wf-verifier。
+已有未提交工作先说明并保留；工作流不增加原票关闭条件，不恢复卡住票，不调用 zcode/pi/旧 Orca。
+本补充不改变原 Goal 的逐票顺序、冻结身份、三态、重试上限、清理和每五张同步规则。
+
 ## 最新执行点（2026-10-16，四票开发交回齐备，已暂停）
 
 本次用户恢复逐票后又明确：**目前分配出去几个任务完成就暂停总结**。#31、#32、#35、#36四个后台实现代理已交回，现已暂停；不再领取新票，不派原生测试，不自动恢复卡住票。本条覆盖下方旧暂停时间点和旧派单。
@@ -2069,6 +2077,7 @@ Owner/Shooter 与碰撞例外、同步父调用者及 Agunim 正反连续和最�
 
 ```text
 继续完成挺进地牢联机 Mod：实现并验收全部玩家可见机制与效果同步。
+必须使用 ultracode 工作流（Workflow 工具）推进实质工作；实现与独立跑测分开，原生同时只跑一张票，不追加关闭条件。
 工作目录：G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod
 Gitea：http://192.168.5.4:51873/admin/etg-multiplayer-mod
 
