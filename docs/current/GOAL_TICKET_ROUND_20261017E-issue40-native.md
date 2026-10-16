@@ -121,15 +121,28 @@ Real play probe rejected: PROBE_FAILED A ... . Evidence: ...\native40-20261017-0
 
 2. **失败 2 的 `ended` 判据没有覆盖原版继承的射程终止。**
    `:276-278` 钩子只挂在 `BulletScriptBehavior.HandleBulletDestruction` 上，`:360-364` 由它写 `shot.ended`；
-   `:927` 要求 `ended > 0`。而本票实测运动段与射程终止时间尺度同量级（`range=200`、`speed=10`）。
-   `shots[]` 两发均 `ended=False`、`endedAt=0`，即**终止未被观察到**。
-   注意：#37 的业务决定已批准对 `ended` 改判，但该决定明确「只在其票范围内生效」，**不得顺延至本票**；
+   `:927` 要求 `ended > 0`。`shots[]` 两发均 `ended=False`、`endedAt=0`。
+   ⚠️ **本节初稿曾写「窗口与射程终止恰好等长，终止没被观察到」，该归因已被独立验证者推翻，已撤回。**
+   反证（`RealPlayInputGuidedInstance.cs:782-805` 主循环 `seconds` 到点退出后，`:806-807` 仍有最长 10 秒排空、
+   `:815` 再等 3 秒、`:825` 才在 `finally` 关 `inputGuidedRunning`）：观察时长并非恰好 20 秒。
+   **正确说法：本票证据不足以判定射程终止是否发生，不得据 `ended=0` 判产品失败。**
+   `:348-354` 的 `RecordInputGuidedTermination` 还要求对象有匹配的 `braveBulletScript`，覆盖性同样未证。
+   注：#37 的业务决定已批准对 `ended` 改判，但该决定明确「只在其票范围内生效」，**不得顺延至本票**；
    本票若要改，须按同样口径单独记。
 
-3. **`created=2` 对 `dispatched=6`，4 次开火未见弹体登记，本票未能归因。**
-   这是本票**未解释**的缺口：既不能记为产品丢包，也不能记为夹具问题。
-   下一轮必须给出结论（Gun 射击函数是否进入、运行时 prefab 是否为空、弹夹是否被扣），
-   在此之前本票不得判通过。
+2b. **`record_type`**：`ended` 判据读的是 `shot.ended`（布尔），而 `:328-335` 的 `OnDestruction` 回调**只写 `endedAt`、不写 `ended`**。
+   二者是两条独立写入路径（验证者确认）。因此「`OnDestruction` 跑了但 `ended` 仍为 false」在源码中是可能的，
+   `ended=0` 不能单独作为「未终止」的证据。
+
+3. **`created=2` 对 `dispatched=6`：已定位到夹具代码，不再是「未归因」。**
+   `:868-884` `DispatchInputGuided` 在**同一次同步调用内**先置 `forceFire=true`/`forceFireDown=true`，
+   紧接着又置 `false`/`true`，中间**不经过任何一帧**；而 `PlayerController` 每次 `Update` 只读一次 `forceFire*`。
+   因此这次「按下」很可能一次都没被消费。
+   同时 `dispatched` 的计数点在调用之后（`:798` 调用、`:800` 计数），只证明调度路径走过，**不证明引擎产出了弹体**。
+   ⇒ 正确读法：派发计了 6 次，其中 2 次真的走到生成；4 次差额的证据指向上述单帧脉冲，**但未实测确认**。
+   这是**本票夹具的缺陷**，不是产品丢包。下一轮先改成跨帧的按下/保持/松开，再谈 `created`。
+   **交叉**：#41 夹具存在**同一个**单帧脉冲写法；其编辑器已独立发现并改为跨帧状态机，且判断这正是该票 `created=0` 的可能原因。
+
 
 **产品侧已满足项**（据实记录，但不构成通过）：配置身份、prefab 真实 speed/tracking、直飞→制导转换、
 逐帧 `trackingSpeed * deltaTime` 转向上限未越界、转向朝向**本方射手**瞄源、`unbound=0`、`duplicate=0`、
