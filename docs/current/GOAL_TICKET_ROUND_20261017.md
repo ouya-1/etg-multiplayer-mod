@@ -271,3 +271,65 @@ worktree 未删除，恢复可直接用：`.claude/worktrees/<同一目录名>`�
 **结论**：`created=0` 不是产品缺陷，是夹具用单帧脉冲驱动一把充能枪。修法是在夹具里改成
 跨帧的「按下 -> 按住到真实充能 -> 松手」阶段机，充能时长取自模块自身的 `chargeProjectiles` /
 `LongestChargeTime`，并保留全部既有 `BoomerangCheck` 与证据键不 weakening。
+
+## 9. 2026-10-17 02:2x：#37 第 3 轮结束，贴「卡住了」（评论 2954）
+
+### 9.1 本轮唯一的票
+
+用户指示本轮只收 #37。其余实现票（#38/#39/#40/#41/#43）只保留 `build/wf-rescue-20261017/` 里的 diff，
+**未合并、未冻结、未跑测、票面无贴纸**。三个插队的实现工作流（#45/#46/#47）已停止。
+
+### 9.2 #37 第 3 轮：夹具根因修好并得到证实
+
+第 2 轮失败点 `created=0` 的根因是**两条夹具缺陷**（见 §8.4）：同帧脉冲被引擎吃掉 + Glaive 模块是
+`ShootStyle.Charged` 的三段式。改法：`tests/RealPlayBoomerangInstance.cs` 改成跨帧阶段机
+`按下 → 充能 → 松手 → 归零`，充能时长取自模块真实 `chargeProjectiles`/`LongestChargeTime`（有上限）。
+提交 `3ef3255b`，已同步 Gitea。
+
+自查中修掉自己引入的两处真缺陷：`Gun.ShootSingleProjectile` 是 void（postfix 永远绑不上，改用既有
+`Projectile.Start` 钩子归属）；阶段机到 3 后不回 0（会让后续击发被永久挡住）。
+
+**第 3 轮结果**：`created=6`、`stuns=6 dequeues=6`、`outbound/queue/return/stun` 全 True、
+`pulseCharging=True`、`chargeArtifacts=0`。独立核验员 `refuted=false`，判定驱动**确实让枪开火了**，
+但生成钩子是池级 `Projectile.Start` 按组件过滤，**不构成排他归属**。
+
+### 9.3 第 3 轮失败点（A 端，三项）+ B 端一项
+
+```
+False bounded evidence has no dropped rows or frames rowsDropped=138 frameDrops=0
+False no unbound or duplicate native boomerang unbound=330 duplicate=0
+False the original projectile really ended ended=0 of 6
+B: False the client really observed the replicated boomerang IDs count=0
+CHECK False original boomerang outbound/queue/return/stun observations recorded
+```
+
+`unbound=330` 是本轮最重信号：活着的本票弹体里没有拿到产品世界 ID 的数量远多于 6 发本体。
+
+### 9.4 冻结身份（第 3 轮）
+
+源码提交 `3ef3255b3f530343ff53d6c7e2f73152cee9a66c`；快照
+`G:\...\etgm-native-candidate-3ef3255b-20261017-charge-drive`（干净）；
+ProductPath `local\issue4-20261017-020921016-339ca4b8\EtgMultiplayerMod.dll`；
+DLL `C86A843D6DC9E2C296EFF3C719B11A3F59546B7B29D72F09E9DB97CC1F87D2CD`；
+manifest `9267024C10602F01CC1B961543D3B997AD97F91D5635E741CC1FDB38834B3741`（304 源）；
+身份与命令原文 `build/issue37-charge-drive-freeze-round3/`。
+
+分位：Motion A 16.60/18.27/19.82 ms（max 22.51，>50ms 0）；Performance A 16.58/19.02/20.03（max 20.72，>50ms 0）；
+B 端 p99 22.70 / 22.22，Performance B max 64.40（>50ms 1 帧）。两次运行 `exit=1`，67.9 s / 65.8 s。
+
+### 9.5 状态
+
+| 票 | 状态 | 说明 |
+| --- | --- | --- |
+| #37 | **卡住了**（open） | 评论 2954；两次失败点、原始证据、未覆盖项与两项待决事项已写 |
+| #38/#39/#40/#41/#43 | open | diff 仅在 `build/wf-rescue-20261017/`，未合并未跑测无贴纸 |
+
+**#37 需要用户决定**：(1) `unbound=330` 与 `ended=0 of 6` 属于产品侧，是否并入本票范围；
+(2) 是否换方向重试（例如换非充能回旋配置、或把世界 ID 绑定拆成独立票）。按 Goal 已停止重试，不自动恢复。
+
+### 9.6 清理与终态
+
+- 跑测后 EtG 进程数 0，无 csc/dotnet/MSBuild 残留。
+- 冻结目录 14940 B；两份输出目录各约 40 MB，为票面要求的运行副本，保留。
+- `local/` 残留：`issue4-20261017-001457290-c01e7d36`（既有，plan-only）、`011415672-1226d370`（第 2 轮候选）、
+  `020921016-339ca4b8`（第 3 轮候选，**被本轮被测身份引用，不得清理**）。
