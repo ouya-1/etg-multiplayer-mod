@@ -120,6 +120,7 @@ public sealed partial class RealPlayProbe
     private void InstallProjectileInstanceDiagnostics(Harmony observation)
     {
         if (!ProjectileInstanceMode) return;
+        InstallBulletKingDiagnostics(observation);
         observation.Patch(AccessTools.Method(typeof(AIBulletBank), "DestroyBullet",
                 new Type[] { typeof(Bullet), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstanceBulletVanish"));
@@ -147,6 +148,7 @@ public sealed partial class RealPlayProbe
 
     private void RecordInstanceTermination(Bullet bullet, string kind, string detail)
     {
+        if (BulletKingMode) { RecordBulletKingTermination(bullet, kind, detail); return; }
         long eventTick = Stopwatch.GetTimestamp();
         if (bullet == null) return;
         int index = -1;
@@ -160,6 +162,9 @@ public sealed partial class RealPlayProbe
         else if (instanceEnds[index].Length == 0) instanceEnds[index] = text;
         if (instanceEnded[index]) return;
         instanceEnded[index] = true;
+        // g197 (#33): the pressure entry's own simultaneous-alive counter, advanced by the real
+        // termination event and never by the schedule.
+        if (BashelliskPressureMode && pressureLive > 0) pressureLive--;
         RecordInstanceEvent(index, kind, detail, eventTick);
         if (instanceStatus != null) return;
         if (kind != "script_vanish" && (detail == "HitRigidbody" || detail == "HitTile")) instanceStatus = "FAIL_ARENA";
@@ -238,27 +243,42 @@ public sealed partial class RealPlayProbe
         instanceInitialSpeed.Add(bullet.Speed);
         instanceInitialDirection.Add(bullet.Direction);
         instanceInitialTick.Add(bullet.Tick);
+        if (BashelliskPressureMode)
+        {
+            // g197 (#33): the pressure entry's own load bookkeeping. Which volley created this
+            // bullet, how many are alive right now and the most that ever were; nothing else is
+            // added to the spawn path, so the performance measurement writes no per-bullet resource.
+            pressureVolleyOfBullet.Add(pressureDispatchOrdinal);
+            pressureLive++;
+            if (pressureLive > pressurePeak) pressurePeak = pressureLive;
+        }
         string components = null;
         try
         {
-            instancePrefabNames.Add(projectile.name);
-            instanceOwnerNames.Add(projectile.Owner == null ? null : projectile.Owner.name);
-            instanceSpriteNames.Add(projectile.sprite == null ? null : projectile.sprite.name);
-            instanceBaseSpeed.Add(projectile.baseData.speed);
-            instanceBaseDamage.Add(projectile.baseData.damage);
-            instanceBaseRange.Add(projectile.baseData.range);
-            instanceBaseForce.Add(projectile.baseData.force);
-            Component[] attached = projectile.GetComponents<Component>();
-            StringBuilder names = new StringBuilder();
-            for (int c = 0; c < attached.Length && c < 12; c++)
-            {
-                if (attached[c] == null) continue;
-                if (names.Length > 0) names.Append(';');
-                names.Append(attached[c].GetType().Name);
-            }
-            components = names.ToString();
             instanceBankTimeScale = instanceActor != null && instanceActor.bulletBank != null
                 ? instanceActor.bulletBank.TimeScale : 0f;
+            // The per-bullet resource identity is written for every entry except the pressure
+            // entry's performance measurement, which records the real IDs, initial state and end
+            // of every bullet but no prefab/owner/sprite/component/base-data snapshot.
+            if (InstanceWritesBulletDetail)
+            {
+                instancePrefabNames.Add(projectile.name);
+                instanceOwnerNames.Add(projectile.Owner == null ? null : projectile.Owner.name);
+                instanceSpriteNames.Add(projectile.sprite == null ? null : projectile.sprite.name);
+                instanceBaseSpeed.Add(projectile.baseData.speed);
+                instanceBaseDamage.Add(projectile.baseData.damage);
+                instanceBaseRange.Add(projectile.baseData.range);
+                instanceBaseForce.Add(projectile.baseData.force);
+                Component[] attached = projectile.GetComponents<Component>();
+                StringBuilder names = new StringBuilder();
+                for (int c = 0; c < attached.Length && c < 12; c++)
+                {
+                    if (attached[c] == null) continue;
+                    if (names.Length > 0) names.Append(';');
+                    names.Append(attached[c].GetType().Name);
+                }
+                components = names.ToString();
+            }
             instanceRendererVisible.Add(projectile.sprite != null && projectile.sprite.renderer != null
                 && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy);
         }
@@ -582,10 +602,20 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator ProjectileInstanceChecks()
     {
-        // g168: the red shotgun entry is a separate admitted instance with its own native
-        // observation loop. It is dispatched before this method's own try block because C# 5
-        // forbids `yield return` inside a try with a catch, and the red shotgun coroutine owns
-        // its own setup/finally; this method's Bashellisk body stays exactly as it was.
+        if (BulletKingMode)
+        {
+            yield return BulletKingInstanceChecks();
+            yield break;
+        }
+        // g197 (#33): the repeated-volley pressure entry is the same admitted instance under the
+        // script-overlap wave mode, and it is dispatched first for the same reason the red shotgun
+        // entry is: it owns its own setup/finally, and the single-wave body below stays exactly as
+        // it was.
+        if (BashelliskPressureMode)
+        {
+            yield return BashelliskPressureInstanceChecks();
+            yield break;
+        }
         if (RedShotgunMode)
         {
             yield return RedShotgunInstanceChecks();
@@ -888,6 +918,7 @@ public sealed partial class RealPlayProbe
 
     private void ObserveProjectileInstanceFrame()
     {
+        if (BulletKingMode) { ObserveBulletKingFrame(); return; }
         if (instancePhase == 0) return;
         instanceWatchTicks = Stopwatch.GetTimestamp();
         try
@@ -895,15 +926,23 @@ public sealed partial class RealPlayProbe
             // g168: the red shotgun entry needs the replica direction (its spread) alongside the
             // shared position tracking, so it has its own observer pair; every other admitted
             // instance keeps the shared Bashellisk observers untouched.
+            // g197 (#33): the pressure entry has its own pair on both sides as well, so its
+            // performance measurement writes no per-bullet trajectory rows while its motion
+            // measurement samples a bounded, deterministic set of volleys.
             if (role == "A")
             {
                 if (RedShotgunMode) ObserveRedShotgunBullets();
+                else if (BashelliskPressureMode) ObserveBashelliskPressureFrame();
                 else ObserveInstanceBullets();
             }
             else
             {
-                ObserveInstanceReplicas();
-                if (RedShotgunMode) ObserveRedShotgunReplicas();
+                if (BashelliskPressureMode) ObserveBashelliskPressureFrame();
+                else
+                {
+                    ObserveInstanceReplicas();
+                    if (RedShotgunMode) ObserveRedShotgunReplicas();
+                }
             }
         }
         catch (Exception error)
@@ -1248,6 +1287,14 @@ public sealed partial class RealPlayProbe
         public int scheduleLoadFirstFrame, scheduleLoadLastFrame;
         public float[] aimedRelativeAnglesDegrees;
         public float aimedSpeed;
+        // g197 (#33) pressure entry: what the repeated-volley load really produced on this peer. The
+        // per-bullet IDs live in `bullets`/`replicas`; these fields are the load-level numbers and
+        // the load-window frame distribution of the shared low-overhead probe series. They stay
+        // null/zero for every other instance entry, so the shared evidence shape is unchanged.
+        public string pressureObservation;
+        public int requestedVolleys, peakAlive, motionSampleStride, overlapTransitions;
+        public int loadFrames, loadFramesOver50, loadFramesOver100;
+        public float loadP50Ms, loadP95Ms, loadP99Ms, loadMaximumMs;
         // g138 fixture arena: requested by this launch, the generated room is this fixture's own
         // prototype and the floor's entrance, and the peers agree on prototype identity/index/layout.
         public bool arenaRequested, arenaIdentityOk, arenaEntrance;
@@ -1346,6 +1393,41 @@ public sealed partial class RealPlayProbe
             evidence.aimedRelativeAnglesDegrees = redShotgunDryDirections;
             evidence.aimedSpeed = RedShotgunSpeed;
         }
+        // g197: the pressure entry's load identity. It reuses the schedule field group the red
+        // shotgun entry added (which stays null/zero for every other entry) and adds the load-level
+        // pressure numbers plus the load-window frame distribution of the shared probe series.
+        else if (BashelliskPressureMode)
+        {
+            evidence.waveMode = ProjectileCaseWavePlan.ModeScriptOverlap;
+            evidence.scheduleClock = pressureClockType;
+            evidence.waveSchedule = pressurePlan == null ? null : pressurePlan.Describe();
+            evidence.requestedVolleys = pressurePlan == null ? 0 : pressurePlan.waves;
+            evidence.volleyCount = pressureVolleys == null ? 0 : pressureVolleys.Count;
+            evidence.volleysDispatched = pressureVolleys == null ? 0 : pressureVolleys.Count;
+            evidence.volleySize = BashelliskPressurePlan.VolleySize;
+            evidence.waveSpacingTicks = pressurePlan == null ? 0 : pressurePlan.spacingTicks;
+            evidence.waveLifetimeTicks = pressurePlan == null ? 0 : pressurePlan.lifetimeTicks;
+            evidence.scheduleFinalTick = pressureFinalTick;
+            evidence.scheduleScriptTicksAtEnd = pressureScriptTicksAtEnd;
+            evidence.scheduleTicksCoverLifetime = pressureTicksCoverLifetime;
+            evidence.scheduleDrained = pressureDrained;
+            evidence.scheduleInterrupted = pressureScheduleInterrupted;
+            evidence.scheduleLoadSeconds = pressureLoadSeconds;
+            evidence.scheduleFailure = pressureLoadFailure;
+            evidence.scheduleLoadFirstFrame = pressureLoadFirstFrame;
+            evidence.scheduleLoadLastFrame = pressureLoadLastFrame;
+            evidence.pressureObservation = pressureObservation;
+            evidence.peakAlive = pressurePeak;
+            evidence.motionSampleStride = pressureMotionStride;
+            evidence.overlapTransitions = pressureOverlapTransitions;
+            evidence.loadFrames = pressureLoadFrames;
+            evidence.loadFramesOver50 = pressureLoadOver50;
+            evidence.loadFramesOver100 = pressureLoadOver100;
+            evidence.loadP50Ms = pressureLoadP50;
+            evidence.loadP95Ms = pressureLoadP95;
+            evidence.loadP99Ms = pressureLoadP99;
+            evidence.loadMaximumMs = pressureLoadMaximum;
+        }
         evidence.arenaOwnership = "prototype+flow are allocated by the fixture arena helper and released by "
             + "ProjectileInstanceArena.Uninstall() from RealPlayProbe.Finish; no native asset is destroyed or "
             + "modified; this is not a product or Unity generation claim.";
@@ -1407,7 +1489,23 @@ public sealed partial class RealPlayProbe
         }
         evidence.replicas = replicas.ToArray();
         evidence.checks = instanceChecks.ToArray();
-        evidence.boundary = "One original " + InstanceScriptType + " execution per run, not per peer: role A fires it through the real AIActor bank and "
+        // g197: the pressure entry really fires many original executions per run, so it publishes
+        // its own boundary instead of borrowing the single-wave text; every other entry keeps the
+        // accepted boundary exactly as it was.
+        evidence.boundary = BashelliskPressureMode
+            ? "Repeated original " + InstanceScriptType + " volleys, not one execution per run: role A re-initialises one real BulletScriptSource over the "
+                + "source actor's own AIBulletBank, so every volley is a real original script execution under the real AttackBehaviors selector and its two "
+                + "bullets are the bank's own objects with normal damage, collision and rendering; role B runs the stop-mod product path and only observes the "
+                + "replicated bullets by their real world IDs. The fixture only stops its own source actor controllers and its own BulletScriptSource. The "
+                + "volley schedule is counted in native BulletScript ticks read from a real scheduler script's Bullet.Tick (never a coroutine frame or a "
+                + "wall-clock count) and its spacing is below the lifetime the non-spawning dry run of the configured original script measured, so consecutive "
+                + "volleys really overlap; every bullet must end through the real script Vanish, and a real HitRigidbody/HitTile end is FAIL_ARENA. The motion "
+                + "measurement writes per-bullet trajectory rows for a deterministic sample of volleys whose stride is derived from the measured lifetime and a "
+                + "fixed row budget, and it is not a complete per-bullet trajectory record of the whole load; the performance measurement writes no per-bullet "
+                + "trajectory rows and no per-bullet resource identity at all and reuses the shared per-frame probe series, whose load window is delimited by the "
+                + "dispatch loop's own frames. Root IsEnded is recorded but never used as script completion. This observation is not a performance qualification, "
+                + "does not close issue #33 by itself and does not claim the load is smooth."
+            : "One original " + InstanceScriptType + " execution per run, not per peer: role A fires it through the real AIActor bank and "
             + "the real AttackBehaviors selector and observes the native projectile objects with normal damage, collision and rendering; role B runs the "
             + "stop-mod product path and only observes the replicated bullets by their real world IDs. The fixture only stops its own source actor "
             + "controllers and its own BulletScriptSource. The requirement comes from a non-spawning dry run of the configured original script instance; "

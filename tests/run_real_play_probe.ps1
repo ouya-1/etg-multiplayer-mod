@@ -27,6 +27,8 @@
     [ValidateRange(5,90)][int]$ProjectileSeconds = 15,
     [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
     [ValidateSet('legacy','script-overlap')][string]$ProjectileWaveMode = 'legacy',
+    [ValidateRange(1,4096)][int]$ProjectileWaveCount = 256,
+    [ValidateSet('Motion','Performance')][string]$ProjectileObservation = 'Performance',
     [ValidateRange(16,65536)][int]$PacketObservationCapacity = 8192,
     [string]$OutputDirectory,
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
@@ -93,10 +95,25 @@ if ($ProjectileCase) {
 # g169 (#36): the red shotgun instance runs its own real volleys through the same native tick
 # clock, so script-overlap is admitted for that one instance as well; every other instance still
 # refuses it, because only an entry whose driver consumes the mode may be scheduled with it.
+# g197 (#33): the bashellisk pressure schedule is the same shape for the admitted bashellisk
+# instance -- repeated real volleys on the native tick clock -- and is admitted for it too.
 if ($ProjectileWaveMode -ne 'legacy' -and
     -not ($ProjectileCase -and -not $ProjectileInstance) -and
-    $ProjectileInstance -cne 'red-shotgun-spread') {
-    throw 'ProjectileWaveMode script-overlap is admitted only for a native ProjectileCase two-peer run or the red-shotgun-spread instance.'
+    $ProjectileInstance -cne 'red-shotgun-spread' -and
+    $ProjectileInstance -cne 'bashellisk-side-wave') {
+    throw 'ProjectileWaveMode script-overlap is admitted only for a native ProjectileCase two-peer run or the red-shotgun-spread / bashellisk-side-wave instances.'
+}
+# g197 (#33): the wave count and the observation mode belong to the bashellisk pressure schedule
+# alone.  Both are refused for every other launch before any output directory, save backup or
+# process exists, so a count that no driver consumes cannot be mistaken for a real load.
+if ($ProjectileWaveCount -ne 256 -and
+    -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
+    throw 'ProjectileWaveCount is admitted only for the bashellisk-side-wave pressure schedule (wave mode script-overlap).'
+}
+if ($ProjectileObservation -cne 'Performance' -and
+    $ProjectileInstance -cne 'bulletking-homing-ring-projectile' -and
+    -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
+    throw 'ProjectileObservation requires bashellisk pressure or the original BulletKing instance.'
 }
 if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 5)) {
     throw 'FullRun is a distinct enhanced five-floor native gameplay mode.'
@@ -106,8 +123,9 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 # g169 (#36): the same frozen empty arena serves the red shotgun spread as well as the bashellisk
 # side wave; both entries need the peer-identical room, and every other instance is still refused.
 if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
-    $ProjectileInstance -cne 'red-shotgun-spread') {
-    throw 'The deterministic fixture arena is admitted only for the bashellisk-side-wave and red-shotgun-spread instances.'
+    $ProjectileInstance -cne 'red-shotgun-spread' -and
+    $ProjectileInstance -cne 'bulletking-homing-ring-projectile') {
+    throw 'The deterministic fixture arena requires an admitted original projectile instance.'
 }
 # g190 (#25) / g193 (#23): the two projectile cases that really measure in the deterministic empty
 # arena may request it through their own explicit switch. It is admitted only for those two cases,
@@ -128,7 +146,7 @@ if ($ProjectileInstance) {
         $instanceCase.native_entry.admitted -ne $true) {
         throw 'Native projectile instance is not admitted by its instance record.'
     }
-    if ($ProjectileCase -or $ProjectileMotionTrace -or $ProjectileAllocationTrace -or $Combat -or $FullRun -or
+    if ($ProjectileCase -or ($ProjectileMotionTrace -and $ProjectileInstance -cne 'bulletking-homing-ring-projectile') -or $ProjectileAllocationTrace -or $Combat -or $FullRun -or
         $Round2 -or $Response -or $CombatResponse -or $Tables -or $PreplacedTables -or $IsolationOnly -or
         $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or
         $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2) {
@@ -378,7 +396,7 @@ try {
     $sourceHashes['EtgMultiplayerMod.dll'] = (Get-FileHash -LiteralPath $product).Hash
     $refs += "-r:$product"
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
-        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
+        'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayBulletKingInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
         'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
@@ -479,6 +497,8 @@ try {
         (Join-Path $inputs 'RealPlayProjectileInstance.cs') `
         (Join-Path $inputs 'RealPlayProjectileInstanceArena.cs') `
         (Join-Path $inputs 'RealPlayRedShotgunInstance.cs') `
+        (Join-Path $inputs 'RealPlayBashelliskPressure.cs') `
+        (Join-Path $inputs 'RealPlayBulletKingInstance.cs') `
         (Join-Path $inputs 'RealPlayEnemyVisuals.cs') `
         (Join-Path $inputs 'RealPlayExplosionTrace.cs') `
         (Join-Path $inputs 'RealPlayStatueVfxTrace.cs') `
@@ -614,6 +634,18 @@ try {
         }
         if ($ProjectileInstance) {
             if ($ProjectileInstanceArena) { $argsList += @('-etgm-projectile-arena','true') }
+            # g197 (#33): the admitted bashellisk pressure schedule is the only entry that consumes a
+            # wave count and an observation mode. Both arguments are passed only for the
+            # script-overlap mode of that one instance, so every other instance launch carries
+            # exactly the arguments it carried before and cannot silently acquire a different load.
+            if ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy') {
+                $argsList += @('-etgm-projectile-wave-count',$ProjectileWaveCount.ToString(),
+                    '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
+            }
+            if ($ProjectileInstance -ceq 'bulletking-homing-ring-projectile') {
+                $argsList += @('-etgm-projectile-count',$ProjectileCount.ToString(),
+                    '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
+            }
             $argsList += @('-etgm-projectile-instance',$ProjectileInstance,'-etgm-projectile-issue',$instanceCase.issue_id.ToString(),
                 '-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
                 '-etgm-projectile-wave-mode',$ProjectileWaveMode,
@@ -923,6 +955,8 @@ try {
                 projectileCase=$ProjectileCase; projectileCount=$ProjectileCount; projectileSeconds=$ProjectileSeconds;
                 projectileFrameRate=$ProjectileFrameRate;
                 projectileWaveMode=$ProjectileWaveMode;
+                projectileWaveCount=$ProjectileWaveCount;
+                projectileObservation=$ProjectileObservation;
                 projectileCaseArena=[bool]$ProjectileCaseArena;
                 projectileInstance=$ProjectileInstance;
                 projectileInstanceArena=[bool]$ProjectileInstanceArena;

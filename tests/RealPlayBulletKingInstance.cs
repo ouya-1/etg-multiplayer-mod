@@ -264,6 +264,8 @@ public sealed partial class RealPlayProbe
                 }, 10f);
             }
             yield return Barrier("bulletking-ready");
+            projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
+            projectileCaseFrameDrops = 0;
             projectileCaseMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
             projectileCaseStarted = Time.realtimeSinceStartup;
             BeginProjectileCasePhase(1);
@@ -377,7 +379,7 @@ public sealed partial class RealPlayProbe
         using (StreamWriter frames = new StreamWriter(Path.Combine(output, "bulletking-frames.tsv")))
         {
             frames.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick");
-            foreach (ProjectileCaseFrame frame in projectileCaseFrames)
+            foreach (ProjectileCaseFrame frame in projectileCaseFrames ?? new List<ProjectileCaseFrame>())
             {
                 frames.WriteLine(F(frame.seconds) + "\t" + frame.phase + "\t" + F(frame.ms) + "\t"
                     + frame.count + "\t" + frame.gc0 + "\t" + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick);

@@ -1,12 +1,14 @@
 # 当前项目状态与整体进度分析
 
-## 最新执行点（2026-10-16 15:29）
+## 最新执行点（2026-10-16 本轮接线完成）
 
 - 当前用户规则：每张票/每次重测均新开独立 zcode；完成并结算后释放、关闭、核对退出。不复用别的任务实例，不设主控审计轮，结果只按 Gitea 贴纸机械跟进。
-- #24、#26、#27 已由独立跑测方贴「通过」并关票：评论 [1848](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/24#issuecomment-1848)、[1845](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/26#issuecomment-1845)、[1861](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/27#issuecomment-1861)。本批累计 3 张定状态；不追加复核。
-- 唯一在测：#28 `enemy-turning`，全新 zcode `task_716277339e2b / ctx_0857a29227c3`，终端 `term_339c8e97-b6bc-424e-837c-197105f9f5b7`；开工已核。主控不守候、不轮询结果。#29 任务书已提交，待位释放后用全新实例交单。
-- 唯一在改：#30 `PRJ-BOSS-BULLETKING-HOMING-RING`。已新增原版 `BulletKingHomingRing1`/真实 `homingRing` 的 Motion、Performance 驱动与独立原生入口；开发编译 exit=0（仅编译，不是跑测或通过）。剩余接入共享 runner/生命周期/arena 的修改须避开在测 #28 与已冻结 #29 身份，不覆盖它们。
-- #30 开发编译输出 `build/issue30-implcompile-20261016/`；已删本轮未被加载的生成 guard/DLL，903741B→0B；仅留编译脚本与原始编译日志。新原生入口尚未执行，不计通过。
+- #24、#26、#27、#28 已由独立跑测方贴「通过」并关票：评论 [1848](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/24#issuecomment-1848)、[1845](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/26#issuecomment-1845)、[1861](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/27#issuecomment-1861)、[1865](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/28#issuecomment-1865)。本批累计 4 张定状态；不追加复核。
+- #28 新 zcode `task_716277339e2b / ctx_0857a29227c3` 已完成结算、释放并关闭；终端 `term_339c8e97-b6bc-424e-837c-197105f9f5b7` 已核 `exited`。当前没有票占跑测位；下一张按票号交 #29，必须新建实例。
+- #29 旧备单未派单/未执行，输入原样冻结于 `build/issue29-prepared-v1-inputs-20261016-153600/`（9源文件408992B、identity.json）；旧 DLL/manifest 不改。共享源码下一候选的接线完成后，为 #29 另建新任务书与全新 build 输出，不把旧未执行备单算通过。
+- #30 `PRJ-BOSS-BULLETKING-HOMING-RING` 已新增并接入原版 `BulletKingHomingRing1`/真实 `homingRing` 的 Motion、Performance 驱动与独立原生入口（源码、实例分派、生命周期、原有 arena 入场与 runner 编译/参数接线）。本轮只编译，不原生跑测、不计通过；待 #29 位释放后交新的独立 zcode。
+- 共享编译接线原有未提交的 #33 压力依赖须一并保留入库，未新改其行为、未重跑 #33、未恢复停止任务或改其结论。
+- #30 开发编译输出 `build/issue30-implcompile-20261016/`；上一轮已删本轮未被加载的生成 guard/DLL，904765B→0B；仅留编译脚本与原始编译日志。正式原生入口尚未执行，不计通过。
 
 下方保留旧执行记录；与本节冲突时以本节、最新用户指令和实时 Gitea 为准。
 
