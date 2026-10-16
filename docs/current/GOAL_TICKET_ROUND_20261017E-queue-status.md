@@ -65,3 +65,16 @@
 - 扫描 workflow 的 **12 个 agent 全部 `unverifiable`**，理由统一为「缺候选 diff/身份回执」；
   该缺口已在 `...rowsdropped-mechanism.md` 第九节补齐（提交号 + 文件哈希）。若需重验，带上该节内容即可。
 - 临时产物：`build/nat4*-20261017*`、`build/nat46-retry*`、`build/run-queue.sh`、`build/run-queue` 日志待清。
+
+## 七、补跑：#45（本批身份内、先前未跑）
+
+| 项 | 值 |
+| --- | --- |
+| 夹具 | `tests/RealPlayInstantRoomInstance.cs`（1975 行，合并新并入） |
+| 判定 | **退回修正**（第一次退回） |
+| 证据指针 | 评论 **3904** |
+| 结果 | `created=0`，A 侧 10 True / 13 False，终局聚合判据 False |
+| 关键区分 | **不是 FAIL_ARENA**：`scans=8 positive=14.731 negative=14.000`，场地筹备通过 |
+| 归因 | `vfx-harness unavailable: the running prefab carries no DamagedEnemyVFX object` ⇒ 夹具替身未建立 ⇒ 按 #36 口径**不得**记为产品缺陷 |
+
+⇒ 收口进度更新为 **7 / 201**。
