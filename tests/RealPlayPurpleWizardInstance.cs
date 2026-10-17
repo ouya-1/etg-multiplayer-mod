@@ -224,9 +224,11 @@ public sealed partial class RealPlayProbe
         observation.Patch(AccessTools.Method(typeof(BulletScriptBehavior), "HandleBulletDestruction",
             new Type[] { typeof(Bullet.DestroyType), typeof(SpeculativeRigidbody), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "PurpleWizardBeforeTermination"));
-        if (purpleWizardMotion)
-            observation.Patch(AccessTools.Method(typeof(Bullet), "DoTick"),
-                postfix: new HarmonyMethod(typeof(RealPlayProbe), "PurpleWizardAfterTick"));
+        // Installed in both measurements: the product removes a destroyed projectile from its id map,
+        // so a Performance run that only read the id at termination could find nothing and publish 0.
+        // Resolving it every tick keeps the authority's read-back alive while the shot still exists.
+        observation.Patch(AccessTools.Method(typeof(Bullet), "DoTick"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "PurpleWizardAfterTick"));
     }
 
     public static void PurpleWizardBeforeInitialize(Bullet __instance)
@@ -401,8 +403,10 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         PurpleWizardShot shot;
-        if (p == null || !p.purpleWizardRunning || !p.purpleWizardMotion
+        if (p == null || !p.purpleWizardRunning
             || !p.purpleWizardShots.TryGetValue(__instance, out shot) || __instance.Destroyed) return;
+        p.RefreshPurpleWizardId(shot);
+        if (!p.purpleWizardMotion) return;
         int tick = __instance.Tick;
         if (tick < 1 || tick <= shot.sampledTicks) return;
         PurpleWizardSample sample = new PurpleWizardSample
