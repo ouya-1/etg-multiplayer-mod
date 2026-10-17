@@ -124,12 +124,70 @@ try{
     # B's own runs was structurally always empty, which made a client that received nothing
     # indistinguishable from one that received everything.
     $receipt.clientIds=@($b.remoteProjectiles|ForEach-Object {[uint32]$_.id}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    # Mage ids this ticket may attribute a hit to: the authority's own bullets AND their
+    # mage_fireball children, which are separate replicated entities with their own world ids.
+    $receipt.mageIds=@(@($receipt.hostIds)+@($a.hostChildIds|ForEach-Object {[uint32]$_}|Where-Object {$_ -ne 0}))|Sort-Object -Unique
     if($receipt.hostIds.Count -eq 0){throw 'The authority did not publish a mage world id.'}
     if($receipt.clientIds.Count -eq 0){throw 'The client received no replicated projectile at all.'}
     $missing=@($receipt.hostIds|Where-Object {$_ -notin $receipt.clientIds})
     if($missing.Count -ne 0){throw "The client never received host projectile id(s): $($missing -join ',')"}
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
+    # #54's fire动画 and 实际命中. Both are read from the run's own published shots, per peer, so the
+    # authority's observation can never be enforced as the client's. A run that never produced either
+    # one is a harness shortfall, never a pass.
+    # The fire animation is enforced on the authority only, and for a reason read from the product:
+    # CreateRemoteProjectile disables every MonoBehaviour on a replica except
+    # Projectile/SpeculativeRigidbody/tk2dBaseSprite, which includes tk2dSpriteAnimator, so a client
+    # bullet has no running animator and cannot play the clip. Requiring it there would be asking for
+    # an observation the replica path makes impossible.
+    $fireShots=@($a.runs|ForEach-Object { $_.shots }|Where-Object { $_.branch -eq 'mage' })
+    foreach($shot in $fireShots){
+        if([int]$shot.fireAnimationCount -ne 3){
+            throw "A mage flight started the fire animation $($shot.fireAnimationCount) times instead of three."}
+        if($shot.fireAnimationClip -cne 'enemy_projectile_mage_fire'){
+            throw "A mage flight played '$($shot.fireAnimationClip)' instead of the original fire clip."}
+        $ticks=@($shot.fireAnimationTicks|ForEach-Object {[int]$_.tick})
+        $children=@($shot.children|ForEach-Object {[int]$_.tick})
+        if($ticks.Count -ne $children.Count){throw 'The fire animation and child counts disagree.'}
+        for($i=0;$i -lt $children.Count;$i++){
+            if($children[$i]-$ticks[$i] -ne 12){
+                throw "Child $i was fired $($children[$i]-$ticks[$i]) ticks after its fire animation, not 12."}
+        }
+    }
+    foreach($peer in @($a,$b)){
+        # The role that matters is the PROJECTILE's story branch, not the peer's A/B label: a knight
+        # or bard bullet that hit the player is not evidence for the mage volley.
+        #
+        # The authority names its own branch directly. The client keeps no shot records, so it cannot
+        # name a replica's branch per hit - the branch is instead bound cross-peer by the id join
+        # above: a client hit counts only when its own replicated world id is one of the AUTHORITY's
+        # mage ids (or mage_fireball child ids). A knight/bard/rogue replica carries a different id,
+        # so it is excluded by construction rather than by trusting a per-hit label.
+        if($peer.role -eq 'A'){
+            $hits=@($peer.hits|Where-Object { $_.branch -ceq 'mage' -and $_.peer -ceq $peer.role })
+        }else{
+            $hits=@($peer.hits|Where-Object { $_.peer -ceq $peer.role -and ([uint32]$_.worldId) -in $receipt.mageIds })
+        }
+        if($hits.Count -lt 1){
+            throw "Peer $($peer.role) observed no real mage-volley hit on a player."}
+        foreach($hit in $hits){
+            if([double]$hit.damage -le 0){throw "Peer $($peer.role) recorded a mage hit with no applied damage."}
+            if([uint32]$hit.worldId -eq 0){throw "Peer $($peer.role) recorded a mage hit with no world id."}
+            # The driver records the real health decrement; the requested amount is published beside
+            # it so a capped or invulnerable-mode call is visible instead of being read as a hit.
+            if([double]$hit.requestedDamage -lt [double]$hit.damage - 0.0001){
+                throw "Peer $($peer.role) recorded more applied damage ($($hit.damage)) than the original requested ($($hit.requestedDamage))."}
+        }
+        if([int]$peer.hitUnbound -ne 0){
+            throw "Peer $($peer.role) recorded $($peer.hitUnbound) player hit(s) belonging to no replicated id."}
+        # An attack the original rejected (an invulnerability frame, armour, a corpse) is recorded
+        # but is NOT a failure: the original legitimately drops several of the volley's own bullets
+        # while the player is briefly invulnerable. It is only counted, and the hit requirement above
+        # is already satisfied only by a real health loss, so a rejection can never stand in for one.
+        if([int]$peer.hitNotApplied -lt 0){
+            throw "Peer $($peer.role) reported a negative rejected-hit count."}
+    }
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{
