@@ -1103,9 +1103,16 @@ public sealed partial class RealPlayProbe
                     yield return StartCoroutine(CapturePurpleWizardInFire("tail"));
                     continue;
                 }
+                // A round is a blocking coroutine: it waits up to PurpleWizardRoundSeconds for the
+                // three shots and every endTick. Starting one near the deadline would push the
+                // volley past the window both peers measure, which is how an earlier run fired a
+                // volley after B had already stopped observing. So a re-fire only starts when a
+                // whole round still fits before `until`, which makes the observed span a subset of
+                // the advertised one by construction.
                 if (role == "A" && purpleWizardMotion
                     && (projectileCaseMap == null ? 0 : projectileCaseMap.Count) == 0
-                    && seedRound < PurpleWizardMaxSeeds)
+                    && seedRound < PurpleWizardMaxSeeds
+                    && Time.realtimeSinceStartup + PurpleWizardRoundSeconds < until)
                 {
                     yield return StartCoroutine(PurpleWizardRound(seedRound, 1000003 + seedRound * 7919));
                     PurpleWizardRun more = purpleWizardRuns[purpleWizardRuns.Count - 1];
