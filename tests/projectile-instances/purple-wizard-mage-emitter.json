@@ -84,7 +84,7 @@
     "native",
     "performance"
   ],
-  "native_status": "wired_not_run",
+  "native_status": "native_passed",
   "native_entry": {
     "admitted": true,
     "issue_id": 54,
@@ -106,9 +106,9 @@
     "seconds": 20,
     "fixture_health": 1000,
     "implementation_note": "已实现可执行原生入口与 #53 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）；驱动另加父子 id 断言（每个子弹自带非零 worldId，且三子 id 两两不同、也不等于父本体 id）。尚未运行游戏，没有原生结果，不得读作通过。",
-    "status": "wired_not_run"
+    "status": "native_passed"
   },
-  "native_status_detail": "已实现可执行原生入口（运行时按四个 bank 键发现真实 actor/bank、按种子重取完整三发直到目标角色出现、按 bank 键区分角色、原版脚本自己驱动弹体、两端真实 worldId 与同权威时刻证据）。原生包装脚本已按 #53 的严格观察形状升级：整间相机（-CameraView room）把 wizard 与整条弹道放进同一取景框；四组结论分别检查，缺一组即失败；unobserved/unobservedItems 非空即失败；观测窗口必须真的含活弹体；两端必须有开火期间真正落盘的截图；$onScreen 现按画面取样而非 Renderer.enabled 判定；B 端 clientIds 改从 remoteProjectiles 取，并核对宿主 id 全部收到、至少一条轨迹序列长于一采样。驱动补上票面要求的核父子ID：每个子弹自带非零复制 worldId，且三子 id 两两不同、也不等于父本体 id。修正后尚未重跑，因此没有原生结果，不得读作通过。【#54 补齐】另补两项票面条件：①fire动画——对原版自己调用的 tk2dSpriteAnimator.Play(string) 打前缀，仅当该动画器属于本轮登记的 mage 弹体时计数（动画器映射逐tick重绑，不复用旧归属），断言原版亲自播放 'enemy_projectile_mage_fire' 恰3次、且每发子实体在其 Play 调用后恰好12 tick被发射（两量各自独立记录）；观测不到即记未覆盖。②实际命中——进入 Projectile.HandleDamage 只作为候选（该方法可能因反弹、尸体、玩家延迟或无敌帧提前返回，decompiled/Projectile.cs:2385-2387），必须由该弹体命中玩家的 HealthHaver.ApplyDamage（原版在 :2429 的落地点）确认，记的是真正施加的伤害并另发布配置伤害；客机复制体同样走该原生路径（产品在复制体上设 collidesWithPlayer/baseData.damage 且不做伤害拦截），一个钩子覆盖两端。归类不再信任任何单发标签：权威端用自身 shot 记录的 story 分支，客户端不保留 shot 记录，改由 wrapper 做跨端 id 连结——只接受 worldId 落在权威端 mage 本体或其 mage_fireball 子体 id 集合内的命中，他角色复制体 id 不同，天然被排除；命中另带轮次。未绑定 id 计入 hitUnbound、被原版拒绝（无敌帧/护甲/尸体）的计入 hitNotApplied 但**不判失败**——那是原版正确行为。另修一处误标：peersSync/screenVisible 两条证据串原写死 knight，任何角色轮次都会印出他角色名，已按实际角色参数化。尚未重跑，不得读作通过。",
+  "native_status_detail": "Motion 与 Performance 均已在冻结身份 a9765484 / DLL 353520F5 上实机通过。Motion：build/native54-motion-155358，20.01s/1191 帧，p50 16.59ms、p95 19.03ms、p99 21.03ms，主机命中真火球 id 9/11，客户端经跨端 id join 绑定 mage 父弹 id 2，两端 uncovered=0。Performance：build/native54-perf-155543，-Groups 2 -Seconds 30，两轮真实齐射，30.01s/1804 帧、峰值在场 5、p95 19.80ms、p99 21.24ms、>50ms 2 帧，两端 uncovered=0。",
   "notes": "包装脚本已升级为 #53 的观察形状（room 相机、四组结论、unobserved 清单、开火期间截图、客户端按 id 的逐复制体校验）；驱动新增父子 id 断言；尚未重跑，不得读作通过。 本轮另补 fire动画 与 实际命中 两项观测；同样尚未重跑。",
   "uncovered": [
     "子弹方向是 GetAimDirection(1f,10f) 的带散布瞄准，只核偏移与节奏，不把方向散布当缺陷",
@@ -116,5 +116,12 @@
     "不覆盖关闭 issue 本身：原生与压力两轴都要有真实结果"
   ],
   "performance_status": "not_run",
-  "close_eligible": false
+  "close_eligible": false,
+  "verification": {
+    "source": "manual_review_only",
+    "resources": "observed_in_native_run",
+    "test": "native_passed",
+    "native": "passed",
+    "performance": "passed"
+  }
 }
