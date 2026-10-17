@@ -1878,6 +1878,8 @@ public sealed partial class RealPlayProbe
 
     // The authority keys a hit by the round that fired it, so an earlier round's mage bullet cannot
     // answer for this volley. A hit whose bullet is not in any recorded round is not a pass.
+    // Mage CHILDREN count: they are the bullets that actually fly and hit, and PurpleWizardChild
+    // records their real world ids beside the parent's, so a child hit must resolve to its own round.
     private bool PurpleWizardHitBelongsToCurrentRound(PurpleWizardHit hit)
     {
         if (hit == null) return false;
@@ -1885,7 +1887,11 @@ public sealed partial class RealPlayProbe
         {
             if (run.round != hit.round) continue;
             foreach (PurpleWizardShot shot in run.shots)
+            {
                 if (shot.worldId == hit.worldId) return true;
+                foreach (PurpleWizardChild child in shot.children)
+                    if (child.worldId == hit.worldId) return true;
+            }
         }
         return false;
     }
