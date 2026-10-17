@@ -6,6 +6,22 @@
 
 ## 已收口
 
+### #50 ShotgrubManAttack1 / GrossBullet：延迟 5 发散射与死亡分裂 — **通过（closed）**
+
+| 项 | 值 |
+|---|---|
+| 结论 | 通过。Motion 与 Performance 在**同一被测身份**各自 exit 0，A/B 两端四组结论全真，失败检查 0，`uncoveredCount=0`、`unobservedItems=0`、`remoteIdCapDropped=0` |
+| 被测身份 | 候选 `96f203ba4b16b0a76defa414be8155390b8a8584`（`etgm-w1-50-51`，分支 `w1-50-51-obs`）；产品源码 `4d05422341476a75d0aeb92b2f36847719315422`，DLL SHA256 `73828BD785B9DEA8290179C505A4B8BF80760067C208C0D14E4A2FEC545FAC30`（3900416 B，`-ProductPath` 指 `etgm-w1-53-obs\local\issue4-20261017-161432310-2593b05b\EtgMultiplayerMod.dll`） |
+| 用例 ID | `shotgrub-gross-split` |
+| 命令（原文） | `pwsh -NoProfile -File tests	est_shotgrub_gross_split_native.ps1 -ProductPath <上述 DLL> -Out …\etgm-w1-50-51uild
+ative50-motion-96f203b -Measurement Motion -Groups 1 -Seconds 30`；Performance 同形 `…
+ative50-perf-96f203b -Measurement Performance -Groups 3 -Seconds 30` |
+| 证据指针 | `etgm-w1-50-51/build/native50-motion-96f203b/`、`…/native50-perf-96f203b/`；回执 `docs/current/w7-30/receipts/r50.md`；Gitea comment id 4624 |
+| 样本与帧耗时 | Motion 30 s / Groups 1（A 5 父 + 30 子；B 收 33、采样 2669）；Performance 30 s / Groups 3（B 收 96）。帧耗时 A p50 16.57 / p95 19.97 / p99 22.05 / max 94.96 ms；B p50 16.56 / p95 19.14 / p99 24.20 / max 345.08 ms；`frameDrops=0`、`framesOver100` A=0 B=1、`nonFiniteMeasurements=0` |
+| 未覆盖项 | 无。B 端末帧尖峰 345 ms 与 A 端 94.96 ms 未归因（与 #53 同形），记为观察现象 |
+| 顺带修掉 | id 上限 64 → 4096（35 id/volley × `-Groups` 上限 64 = 2240），截断经独立的 `shotgrubRemoteIdCapDroppedIds` 接入 `peersSync` 判定；两轮 `remoteIdCapDropped=0` |
+
+
 ### #75 Boss Door Mimic / Puke1 / PulseBullet 径向呼吸环 — **通过（closed）**
 
 | 项 | 值 |
