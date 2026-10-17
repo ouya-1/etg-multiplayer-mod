@@ -93,6 +93,8 @@ B: 同一轮 remoteReceived=21、remoteSampled=3089、missingSprite=0、onScreen
 
 ## 未覆盖 / 不成立的边界
 
+- **逐 ID 的跨端「轨迹逐点相等」没有做。** 本轮完成的是逐 ID 的**出生**（`hostIds ⊆ clientIds`）、可见效果（精灵解析/渲染器/视口内）、伤害碰撞与结束（原生终止类型）核对，以及各端各自轨迹对原版脚本规则的校验；**没有**把 A、B 的位置序列逐点相减（全仓库无 element-wise 跨端位置比较）。按用户「暂时不要继续深挖轨迹评分边界」的要求，本轮不扩这一项。
+- 各端对原版脚本规则的校验具体为（`round 0/2 ordinal 2` 各一组，全部为真）：`speed 1 before the 60-tick wait`、`speed 7 after the 60-tick wait`、`at most 3 degrees of turn per tick`、`observed heading converged to the horizontalOffset 1.5 aim heading within one turn period`、`lateral offset cancels close to the player`、`native termination observed`、`original resource with dimensions and an enabled renderer`、`normal damage and player collision`、`KnightBullet horizontalOffset 1.5`、`bank key is the requested role`。
 - **`-CameraView room` 在实例票上只此一票跑过**（此前 23 个实例 wrapper 全传 `native`）。同一改法若推广到 #54/#55/#56，其可接纳性仍需各自实跑。整房夹具实测接管了相机（Motion A `fixtureFrames=1969/nativeFrames=23`、B `1965/6`），但**整间房并不完全装得下**（40×30 房在夹具变焦下约 1.44×/1.77× 视口），四边各切掉一些；够用，不能说成「整个房间装进屏幕」。
 - 逐 tick `motion` 落盘有上界 `PurpleWizardMotionRowsPerShot=400`，并声明 `motionRowsTotal`/`motionRowLimit`/`motionRowsBounded`；**发布行数不等于观测行数**。
 - `Groups=2` 只证明两轮重叠完整齐射下指标成立，**未对 3-4 人规模或更高重叠做压力结论**。
