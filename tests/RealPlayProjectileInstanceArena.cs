@@ -67,6 +67,38 @@ public static class ProjectileInstanceArenaPlan
     // the same peer-identical, decoration-free room.  It is admitted as a named instance exactly
     // like the others and every other id is still refused.
     public const string BoomerangInstanceId = "boomerang-return";
+    // g200 (#40): the vanilla InputGuidedProjectile is the seventh entry that needs this arena: the
+    // original weapon's own dumbfire->input-guided turn is steered by the shooter's live aim, so both
+    // peers have to measure in the same peer-identical, decoration-free room with a long straight
+    // lane.  It is admitted as a named instance exactly like the others and every other id is still
+    // refused.
+    public const string InputGuidedInstanceId = "input-guided-owner-aim";
+    // g199 (#41): the vanilla RobotechProjectile lock/counter-curve entry is the seventh entry that
+    // needs this arena: the original lock search really walks the room's active enemies and the
+    // measured reverse bend needs a lane long enough for the target to sit beyond
+    // `counterCurveMaxDistance`, so both peers must measure in the same peer-identical,
+    // decoration-free room. It is admitted as a named instance exactly like the others and every
+    // other id is still refused.
+    public const string RobotechInstanceId = "robotech-lock-countercurve";
+    // g199 (#43): the vanilla grenade height/gravity/landing bounce is the seventh entry that needs
+    // this arena: its plane reach has to clear the real airtime of two landing bounces, so both peers
+    // must measure in the same peer-identical, decoration-free room.  It is admitted as a named
+    // instance exactly like the others and every other id is still refused.
+    public const string GrenadeInstanceId = "grenade-height-bounce";
+    public const string InstantRoomInstanceId = "instant-room-damage";
+    public const string TachyonInstanceId = "tachyon-endpoint-reverse";
+    public const string InstantSingleInstanceId = "instant-single-target";
+    public const string RaidenBeamInstanceId = "raiden-multitarget-beam";
+    public const string BlackHoleInstanceId = "black-hole-base-field";
+    public const string TrailZoneInstanceId = "trail-zone-delayed-hit";
+    // #53/#54/#55/#56: the four WizardPurpleHomingShots1 roles need the same peer-identical empty
+    // room as the other named instances: the original volley is randomized and re-seeded, so both
+    // peers must measure in identical geometry for the per-ID comparison to mean anything. Each role
+    // is its own instance id and every other id is still refused.
+    public const string PurpleWizardKnightInstanceId = "purple-wizard-knight";
+    public const string PurpleWizardMageInstanceId = "purple-wizard-mage-emitter";
+    public const string PurpleWizardBardInstanceId = "purple-wizard-bard-bounce";
+    public const string PurpleWizardRogueInstanceId = "purple-wizard-rogue-teleport";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -153,7 +185,20 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, CrazySpinInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, ChancebulonMouthInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, ChancebulonRingInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, BoomerangInstanceId, StringComparison.Ordinal);
+            || string.Equals(instanceId, BoomerangInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, InputGuidedInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, RobotechInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, GrenadeInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, InstantRoomInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, TachyonInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, InstantSingleInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, RaidenBeamInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, BlackHoleInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, TrailZoneInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardKnightInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardMageInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardBardInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardRogueInstanceId, StringComparison.Ordinal);
     }
 
     // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.

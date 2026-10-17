@@ -57,6 +57,7 @@ public class RedShotgunScriptClock {public bool Ready=true;public string Error,S
 public sealed partial class RealPlayProbe {
  const int RedShotgunVolley=5;const float DrainGraceSeconds=5;
  string role="A";bool planVolleys;float instanceStarted;int instancePhase=2,redShotgunLoadFirstFrame,redShotgunLoadLastFrame,redShotgunPeakAlive,redShotgunFinalTick,redShotgunScriptTicksAtEnd;
+ int instanceSelfSpawned;
  bool instanceCaptureArmed,instanceRootEndedImmediately,redShotgunScheduleInterrupted,redShotgunTicksCoverLifetime,redShotgunLoadDrained;
  float redShotgunLoadSeconds;string redShotgunLoadFailure,redShotgunClockType;AIActor instanceActor=new AIActor();UnityEngine.Vector2 instanceFirePoint,instanceAxis=new UnityEngine.Vector2(1,0);
  UnityEngine.GameObject instanceSourceObject;BulletScriptSource instanceSource;BulletScriptSelector redShotgunSelector=new BulletScriptSelector();RedShotgunScriptClock redShotgunClock;

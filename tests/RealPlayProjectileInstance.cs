@@ -1327,6 +1327,12 @@ public sealed partial class RealPlayProbe
         public int scheduleLoadFirstFrame, scheduleLoadLastFrame;
         public float[] aimedRelativeAnglesDegrees;
         public float aimedSpeed;
+        // #36 diagnosis: the entries' own self-spawn census -- how many projectiles the fixture's
+        // own source really made the engine create, counted at the fixture's native creation
+        // callback and independent of the network side. It is a diagnostic published BESIDE the
+        // network-side count, never a pass condition and never a fail condition; it stays 0 for
+        // every entry that does not fill it, so the shared contract is unchanged elsewhere.
+        public int instanceSelfSpawned;
         // g197 (#33) pressure entry: what the repeated-volley load really produced on this peer. The
         // per-bullet IDs live in `bullets`/`replicas`; these fields are the load-level numbers and
         // the load-window frame distribution of the shared low-overhead probe series. They stay
@@ -1534,6 +1540,10 @@ public sealed partial class RealPlayProbe
             evidence.scheduleLoadLastFrame = redShotgunLoadLastFrame;
             evidence.aimedRelativeAnglesDegrees = redShotgunDryDirections;
             evidence.aimedSpeed = RedShotgunSpeed;
+            // #36 diagnosis: the fixture's own self-spawn census, published beside the network-side
+            // count so 0/5 can be read without conflating "the fixture never fired" (harness) with
+            // "the product did not deliver/capture" (product). Diagnostic only.
+            evidence.instanceSelfSpawned = instanceSelfSpawned;
         }
         // g197: the pressure entry's load identity. It reuses the schedule field group the red
         // shotgun entry added (which stays null/zero for every other entry) and adds the load-level

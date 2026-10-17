@@ -106,6 +106,19 @@ public sealed partial class RealPlayProbe
         public int peakQueue, lastQueue = -1;
         public int stunEvents, targetDequeues;
         public bool outboundSeen, returnSeen, ended, visible;
+        // #37 redefined identity (approved). `playerIdentitySeen` latches the product's OWN player
+        // shot channel (`localPlayerShots`, the map behind 0x77) really identifying this projectile,
+        // and `enemyClaimed` latches the enemy projectile channel (`hostProjectileIds`) grabbing it.
+        // Both are latched once per shot, from the live product maps, never accumulated per frame and
+        // never inferred from `worldId`. They replace the retired `worldId == 0` accumulation.
+        public bool playerIdentitySeen, enemyClaimed;
+        // #37 redefined `ended` (approved): the time this shot's OWN `Projectile.OnDestruction`
+        // really wrote. It is a dedicated latch rather than a read of `endedAt`, because `endedAt` is
+        // also written by the native `Bullet` termination hooks -- and those hooks are structurally
+        // unreachable for a player boomerang (no `BulletScriptBehavior`), so reading `endedAt` alone
+        // could not distinguish "the observable destruction really fired" from "an unreachable hook
+        // happened to fire". 0 means `OnDestruction` never ran for this shot.
+        public long destructionEndedAt;
         public string end, terminations;
         public Vector2 origin, extreme;
         public float maximumExcursion;
@@ -477,6 +490,12 @@ public sealed partial class RealPlayProbe
                 shot.endedAt = Stopwatch.GetTimestamp();
                 shot.lastFrame = Time.frameCount;
             }
+            // #37 redefined `ended` (approved): the dedicated latch for this shot's OWN
+            // `OnDestruction`. It is written on every real destruction of the object this entry
+            // created, independently of the native `Bullet` termination hooks, so the `ended`
+            // criterion reads the one end path that is real for a player projectile.
+            if (boomerangRunning && shot.destructionEndedAt == 0)
+                shot.destructionEndedAt = Stopwatch.GetTimestamp();
         };
         Log("BOOMERANG spawn ordinal=" + shot.ordinal + " prefab=" + projectile.name
             + " gun=" + boomerangConfig.gunId + " module=" + boomerangConfig.moduleIndex
@@ -708,12 +727,21 @@ public sealed partial class RealPlayProbe
             {
                 if (shot.projectile == null) continue;
                 RefreshBoomerangId(shot);
+                // #37 redefined identity (approved). Read the product's own two channels from the
+                // live maps and latch what this exact projectile really got. `localPlayerShots` is
+                // the map behind 0x77 -- this machine's own player-shot channel, which a real player
+                // boomerang must enter -- and `hostProjectileIds` is the ENEMY projectile channel,
+                // which must never grab a player projectile. Both are latched once per shot from the
+                // live product state; neither accumulates per frame and neither is derived from
+                // `worldId`. The latches are taken before the alive/phase filters so a shot that
+                // entered a channel and then ended is still read correctly.
+                if (!shot.playerIdentitySeen)
+                    shot.playerIdentitySeen = BoomerangProductChannelHas("localPlayerShots", shot.projectile);
+                if (!shot.enemyClaimed)
+                    shot.enemyClaimed = BoomerangProductChannelHas("hostProjectileIds", shot.projectile);
                 if (shot.endedAt == 0 && shot.projectile.gameObject.activeInHierarchy)
                 {
                     sourceLive++;
-                    // A live object the product never gave a real world ID is a real identity gap on
-                    // the authority side; it is counted, never silently dropped from the run.
-                    if (shot.worldId == 0) boomerangUnbound++;
                 }
                 int queue = BoomerangQueueLength(shot.native);
                 if (shot.lastQueue < 0) shot.lastQueue = queue;
@@ -777,6 +805,17 @@ public sealed partial class RealPlayProbe
         if (shot.worldId != 0 || shot.projectile == null) return;
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
         if (ids != null) ids.TryGetValue(shot.projectile, out shot.worldId);
+    }
+
+    // #37 redefined identity: does the product's own named channel really carry this projectile?
+    // It reads the live product map as a set membership, so it is the product's own attribution and
+    // not a value the fixture stored. A missing map is `false` (the channel did not claim it), never
+    // "unknown treated as bound", so the check stays honest on a peer that has no such map.
+    private bool BoomerangProductChannelHas(string field, Projectile projectile)
+    {
+        if (projectile == null) return false;
+        IDictionary map = Field<IDictionary>(field);
+        return map != null && map.Contains(projectile);
     }
 
     private void RecordBoomerangSighting(uint id, Projectile projectile)
@@ -1253,32 +1292,58 @@ public sealed partial class RealPlayProbe
             "the chosen configuration is the plain one, not the CRAVE_THE_GLAIVE relaxation");
         BoomerangCheck(boomerangTargets.Count == 2 || role != "A",
             "two real hittable targets were present on the authority role targets=" + boomerangTargets.Count);
-        BoomerangCheck(boomerangRowsDropped == 0 && projectileCaseFrameDrops == 0,
-            "bounded evidence has no dropped rows or frames rowsDropped=" + boomerangRowsDropped
-            + " frameDrops=" + projectileCaseFrameDrops);
+        // Dropped FRAMES are lost evidence and stay blocking. Dropped trajectory ROWS are not a
+        // criterion: the sampling budget is a per-object cap while the trajectory series is keyed by
+        // the object's own ordinal stride, so a long-lived object must overflow it -- the old
+        // combined check coupled the evidence sampling budget to projectile lifetime and failed on
+        // runs whose measurement was fine. The real count is still published unchanged as `rowDrops`.
+        BoomerangCheck(projectileCaseFrameDrops == 0,
+            "bounded evidence has no dropped frames frameDrops=" + projectileCaseFrameDrops
+            + " rowsDropped=" + boomerangRowsDropped);
         if (role == "A")
         {
             BoomerangCheck(boomerangCreated > 0, "the engine really created original boomerang projectiles created="
                 + boomerangCreated);
-            BoomerangCheck(boomerangUnbound == 0 && boomerangDuplicate == 0,
-                "no unbound or duplicate native boomerang unbound=" + boomerangUnbound
-                + " duplicate=" + boomerangDuplicate);
+            // #37 redefined `unbound` (approved). A player boomerang is unbound when the product's
+            // OWN player-shot channel never identified it, OR the ENEMY projectile channel grabbed
+            // it. The retired rule incremented once per frame for every live shot whose `worldId`
+            // was 0; for a player projectile that is the normal state (a player shot is not in the
+            // enemy registry), so the counter measured frames, not attribution, and produced the
+            // 330/329 false events. It is still a closing condition -- only its definition changed.
+            int unbound = 0, playerIdentified = 0, enemyStolen = 0;
+            foreach (BoomerangShot shot in boomerangShots)
+            {
+                if (shot.playerIdentitySeen) playerIdentified++;
+                if (shot.enemyClaimed) enemyStolen++;
+                if (!shot.playerIdentitySeen || shot.enemyClaimed) unbound++;
+            }
+            boomerangUnbound = unbound;
+            BoomerangCheck(unbound == 0 && boomerangDuplicate == 0,
+                "no unbound or duplicate native boomerang unbound=" + unbound
+                + " duplicate=" + boomerangDuplicate + " shots=" + boomerangShots.Count
+                + " playerIdentified=" + playerIdentified + " enemyClaimed=" + enemyStolen);
             BoomerangCheck(boomerangOutboundObserved,
                 "the original outbound flight really happened");
             BoomerangCheck(boomerangQueueAdvanced,
                 "the original target queue really advanced (real collision dequeues or a shrinking queue)");
             BoomerangCheck(boomerangReturnObserved,
                 "the original return really headed back to the thrower with an empty queue");
-            int ended = 0, vanished = 0, collided = 0;
+            // #37 redefined `ended` (approved). The criterion is now "every real projectile this
+            // entry created had its OWN `OnDestruction` write a non-zero end time". The termination
+            // strings are no longer the criterion: the round-3/4 runs ended all six objects through
+            // `OnDestruction` while no native `Bullet` link existed, so `terminations` stayed empty
+            // on six genuinely-ended shots -- empty terminations must NOT fail. `ended` stays a
+            // closing condition; only its definition changed.
+            int destructionEnded = 0, terminated = 0;
             foreach (BoomerangShot shot in boomerangShots)
             {
-                if (!shot.ended) continue;
-                ended++;
-                if (shot.end != null && shot.end.StartsWith("script_vanish", StringComparison.Ordinal)) vanished++;
-                if (shot.terminations != null && (shot.terminations.IndexOf("HitRigidbody", StringComparison.Ordinal) >= 0
-                    || shot.terminations.IndexOf("HitTile", StringComparison.Ordinal) >= 0)) collided++;
+                if (shot.destructionEndedAt != 0) destructionEnded++;
+                if (!string.IsNullOrEmpty(shot.terminations)) terminated++;
             }
-            BoomerangCheck(ended > 0, "the original projectile really ended ended=" + ended + " of " + boomerangCreated);
+            BoomerangCheck(boomerangShots.Count > 0 && destructionEnded == boomerangShots.Count,
+                "every created original projectile recorded its own OnDestruction endedAt=" + destructionEnded
+                + " of " + boomerangShots.Count + " created=" + boomerangCreated
+                + " terminations=" + terminated);
             BoomerangCheck(boomerangStunObserved || boomerangTargets.Count == 0,
                 "the original stun really fired on a real enemy contact stuns="
                 + boomerangTotalStuns() + " dequeues=" + boomerangTotalDequeues());
@@ -1365,6 +1430,11 @@ public sealed partial class RealPlayProbe
                 "dequeues", shot.targetDequeues, "stuns", shot.stunEvents,
                 "outboundSeen", shot.outboundSeen, "returnSeen", shot.returnSeen,
                 "ended", shot.ended, "end", shot.end, "terminations", shot.terminations,
+                // #37 redefined `ended`/identity: published per shot so the verdicts are readable
+                // against the shot's own `OnDestruction` and the product's own two channels rather
+                // than against the native hook strings or `worldId`.
+                "destructionEndedAt", shot.destructionEndedAt,
+                "playerIdentitySeen", shot.playerIdentitySeen, "enemyClaimed", shot.enemyClaimed,
                 "maximumExcursion", shot.maximumExcursion, "spawnedAt", shot.spawnedAt,
                 "endedAt", shot.endedAt, "rows", shot.rows, "samples", samples));
         }

@@ -68,6 +68,13 @@ public sealed partial class RealPlayProbe
     private string redShotgunWaveMode;
     private bool redShotgunMotion;
     private int redShotgunAuthorityVolleys, redShotgunPeakAlive;
+    // #36 diagnosis (approved): how many projectiles this fixture's own drive really made the
+    // engine create. It is counted at the one place the fixture's own source object produces a
+    // projectile -- the native bank callback below -- before the observation gate, so a bullet
+    // that was really generated but not captured can never be read as "never generated". It is a
+    // diagnostic published beside the network-side count only: no Check consumes it, so it is
+    // never a pass condition and never a fail condition.
+    private int instanceSelfSpawned;
     private readonly Dictionary<Transform, RedShotgunVolleyRecord> redShotgunSources = new Dictionary<Transform, RedShotgunVolleyRecord>();
     private readonly List<GameObject> redShotgunSourceObjects = new List<GameObject>();
     private RedShotgunWavePlan redShotgunPlan;
@@ -597,8 +604,18 @@ public sealed partial class RealPlayProbe
     private void OnRedShotgunBulletSpawned(Bullet bullet, Projectile projectile)
     {
         RedShotgunVolleyRecord record;
-        if (instancePhase != 2 || bullet == null || projectile == null || bullet.RootTransform == null
+        if (bullet == null || projectile == null || bullet.RootTransform == null
             || !redShotgunSources.TryGetValue(bullet.RootTransform, out record)) return;
+        // #36 diagnosis: the fixture's own real generation point. The engine has just created a
+        // projectile for a root transform that is one of THIS fixture's own source objects, so this
+        // is the fixture's self-spawn census -- read from the native creation callback, never
+        // inferred from the network side or from what the observation gate happened to capture.
+        // It is taken before the observation/capture gate and before the phase filter, so a run
+        // where the fixture really fired nothing (0) and a run where it fired into a broken capture
+        // (>0 with total=0) are distinguishable. It is published as a diagnostic only: no Check
+        // reads it, so it is neither a pass condition nor a fail condition.
+        instanceSelfSpawned++;
+        if (instancePhase != 2) return;
         int index = instanceBullets.Count;
         instanceCaptureArmed = true;
         try { OnInstanceBulletSpawned(bullet, projectile); }
@@ -697,7 +714,9 @@ public sealed partial class RealPlayProbe
             + " script-ticks=" + (plan.Overlaps ? redShotgunScriptTicksAtEnd.ToString(CultureInfo.InvariantCulture) : "na")
             + " final-tick=" + (plan.Overlaps ? redShotgunFinalTick.ToString(CultureInfo.InvariantCulture) : "na")
             + " ticks-cover-lifetime=" + redShotgunTicksCoverLifetime
-            + " drained=" + redShotgunLoadDrained + " live=" + RedShotgunLiveBulletCount());
+            + " drained=" + redShotgunLoadDrained + " live=" + RedShotgunLiveBulletCount()
+            + " instanceSelfSpawned=" + instanceSelfSpawned
+            + " total=" + instanceBullets.Count);
     }
 
     // g170: the real two-peer completion.  Role A publishes the completion it really produced (its
@@ -858,6 +877,11 @@ public sealed partial class RealPlayProbe
             { "volleyCount", role == "A" ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys },
             { "requestedCount", redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal },
             { "capturedCount", role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count },
+            // #36 diagnosis: the fixture's own real generation census, published beside the
+            // network-side count so a 0/5 run can be told apart as FAIL_HARNESS (selfSpawned=0: the
+            // fixture never fired) or a product question (selfSpawned>0 while the network side
+            // stayed 0). Diagnostic only: no Check reads it.
+            { "instanceSelfSpawned", instanceSelfSpawned },
             { "trajectoryRows", instanceRows }, { "peakAlive", peak },
             { "remainingWorld", RedShotgunLiveBulletCount() },
             { "missingCount", (redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal)

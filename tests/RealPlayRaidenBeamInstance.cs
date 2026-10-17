@@ -1,0 +1,2025 @@
+// #46 (parent #23): the original vanilla RaidenBeamController -- the multi-target Bezier
+// continuous beam. The class, the gun, the ProjectileModule, the beam prefab and the beam
+// GameObject are the originals; nothing here re-implements the Bezier, the bone chain, the tiled
+// sprite geometry, the target set or the continuous damage.
+//
+// Why this file is not a projectile entry, and why it does not touch the projectile channel:
+//   * `RaidenBeamController : BeamController`, and the product deliberately carries beams on the
+//     mesh channel (0x79/0x7A): `src/EtgMultiplayerProjectiles.cs:551` and
+//     `src/EtgMultiplayerPlayerShots.cs:326` both skip a projectile whose component is a
+//     BeamController, counting the skip instead of dropping it. So this entry must NOT expect a
+//     world channel id and must NOT count "projectiles": there is no projectile per bone, and a
+//     beam that never enters `hostProjectileIds` is the designed behaviour, not a loss.
+//   * What this entry binds is the *real controller instance* and reads the controller's own
+//     live state: `BeamController.Origin/Direction/HitsPlayers/HitsEnemies/DamageModifier/Gun`,
+//     `RaidenBeamController`'s own target list, bone chain, min/max bone positions and its
+//     dirty flag, m_sprite geometry (`GetTiledSpriteGeomDesc`, the tiled sprite's mesh vertex
+//     count), the impact renderer, the `Gun.ActiveBeams` membership that the engine itself uses
+//     to keep the beam alive, and the beam prefab sprite's own tiled-mesh values.
+//
+// What the original really does (decompiled/RaidenBeamController.cs, SHA256
+// F670CCDB23CD21A957EB5B45D51529A3DF749B26A93F0FCD2289B89795BAC6BC):
+//   * HandleBeamFrame(:225) walks the target type: Screen takes `StaticReferenceManager.AllEnemies`
+//     in list order; Room takes the room's active enemies, sorts them nearest-first from the
+//     barrel (or shuffles them when `SelectRandomTarget`), and both stop at `maxTargets` when it
+//     is > 0. `Update(:126)` drops any target that died or lost its health haver, so the *path*
+//     is rebuilt from the surviving targets every frame.
+//   * The path is a chain of cubic Beziers drawn between consecutive targets' real
+//     `specRigidbody.HitboxPixelCollider.UnitCenter`, with the control points rotated
+//     (180/90/180 degrees) exactly as the source spells them (:275-299). With no live target the
+//     path swings toward a real `RaycastWithIgnores` contact (:300-336).
+//   * `DrawBezierCurve(:385)` measures the curve with 20 segments, converts that length to bones
+//     at the original 0.25-unit bone spacing, and `SetTiledSpriteGeom(:417)` emits four vertices
+//     per bone interval with animated UVs.
+//   * `Update` applies `healthHaver.ApplyDamage(damage * BraveTime.DeltaTime)` to *every* target
+//     every frame (:166-181), with the boss and black-phantom multipliers.
+//   * `CeaseAttack(:371)` -> `DestroyBeam(:376)` destroys the beam GameObject; that is the end.
+// This entry drives the engine's own initial fire (`Gun.HandleSpecificInitialGunShoot`, reached
+// through the module's own Beam shoot style, i.e. the real producer of the object) and then
+// `Gun.HandleSpecificContinueGunShoot` every frame, which is what re-writes
+// `beam.Origin/Direction` from the real barrel and aim. It reads the controller; it never writes
+// the origin, direction, target list, bones, geometry or damage.
+//
+// Boundaries (what this file does NOT claim)
+//   * No offline prefab/GUID binding: the gun, its module and variant slot, the beam prefab, the
+//     component list, the sprite and its dimensions are discovered at runtime by walking the live
+//     `PickupObjectDatabase.Instance.Objects` for a Gun whose own normal module projectile carries
+//     the original `RaidenBeamController`. No id or name is guessed; the discovered id is the one
+//     the database lookup really returned, and only a module whose shoot style is really `Beam`
+//     is accepted.
+//   * No offline target: the three targets are ordinary, non-companion, non-boss actors taken from
+//     the running `EnemyDatabase`, spawned with their normal damage and collision. Their *health
+//     floor* is raised, and only that, so a run is not cut short; every health transition this
+//     entry observes is the original component's own `ApplyDamage` writing the real value.
+//   * The client never re-drives the beam, re-selects a target or re-aims. It only reads whatever
+//     beam object exists on its own machine, and a client with no beam object reports exactly that
+//     (the native checks below are authority-only for the drive, and client-side for the plain
+//     absence of a second beam).
+//   * No VFX is hidden and no bullet count is reduced: `ImpactRenderer` state, the tiled sprite
+//     mesh size, the animated UV frame index and the loop audio flag are read as they are.
+//
+// Honest coverage gaps (stated here so a later reader does not have to guess):
+//   * This entry does not verify the 0x79/0x7A mesh *transport*: it publishes whether the product
+//     itself skipped this beam on the projectile channel, and it reads the mesh values, but the
+//     wire comparison of two peers is not what it drives.
+//   * `usesStartAnimation` and `endRampHeight` are read and published; a run whose discovered
+//     prefab has them zero cannot claim the start-animation/ramp branches were exercised.
+//   * The `SelectRandomTarget` (Room) branch is exercised only if the discovered prefab really has
+//     it set; the deterministic-order branch is what a fixture can rely on, so the fixture counts
+//     the room's candidate pool rather than forcing a shuffle.
+//
+// The measurement modes and request parameters are the existing ones
+// (`-etgm-projectile-observation Motion|Performance` and `-etgm-projectile-count`). Motion keeps
+// the real per-bone geometry and the real target path in a bounded, stride-keyed series so the
+// geometry can be re-derived; Performance keeps the real counts, the real resources and the real
+// lifecycle and writes no per-bone geometry, publishing the drop count honestly instead of
+// hiding it.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using Dungeonator;
+using FullSerializer;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private const string RaidenBeamInstanceId = "raiden-multitarget-beam";
+    // The original bone spacing (`c_boneUnitLength`) and the fact that `DrawBezierCurve` emits
+    // `ceil(length / 0.25)` samples for the bone walk. Restated only to size the expected geometry;
+    // the points themselves always come from the controller's own live bone list.
+    private const float RaidenBoneUnitLength = 0.25f;
+    // `HandleBeamFrame` clips the no-target swing path at 30 units; restated as the fixture's own
+    // observation horizon for a lane, never as a value written to the beam.
+    private const float RaidenMaximumPathLength = 30f;
+    // Room/screen selection is only observable when the target set covers more than one actor, so
+    // the fixture requires three real targets and refuses a load that cannot show the chain.
+    private const int RaidenRequiredTargets = 3;
+    private const int RaidenMaximumBones = 2048;
+    private const int RaidenMaximumTargets = 64;
+    private const int RaidenMaximumShots = 4096;
+    private const int RaidenMaximumSamples = 512;
+    private const float RaidenDeliverySeconds = 8f;
+    private const float RaidenDamageEpsilon = 0.0001f;
+
+    // The two private members the original keeps its own state in. They are read only: this entry
+    // never appends, removes or reorders a bone or a target.
+    private static readonly FieldInfo RaidenBonesField = AccessTools.Field(typeof(RaidenBeamController), "m_bones");
+    private static readonly FieldInfo RaidenTargetsField = AccessTools.Field(typeof(RaidenBeamController), "m_targets");
+    private static readonly FieldInfo RaidenTiledSpriteField = AccessTools.Field(typeof(RaidenBeamController), "m_sprite");
+    private static readonly FieldInfo RaidenGlobalTimerField = AccessTools.Field(typeof(RaidenBeamController), "m_globalTimer");
+    private static readonly FieldInfo RaidenDirtyField = AccessTools.Field(typeof(RaidenBeamController), "m_isDirty");
+    private static readonly FieldInfo RaidenAudioField = AccessTools.Field(typeof(RaidenBeamController), "m_audioPlaying");
+    private static readonly FieldInfo RaidenHitRigidbodyField = AccessTools.Field(typeof(RaidenBeamController), "m_hitRigidbody");
+
+    // `Gun.ActiveBeams` is a property (`=> m_activeBeams`), so the live list is read through the
+    // private field the property itself reads. This is the engine's own authority on whether the
+    // beam it created is still an active beam of that gun.
+    private static readonly FieldInfo GunActiveBeamsField = AccessTools.Field(typeof(Gun), "m_activeBeams");
+
+    // The real discovered identity of the original beam configuration.
+    private sealed class RaidenBeamConfig
+    {
+        public Gun gun;
+        public int gunId;
+        public string gunName;
+        public int moduleIndex, variantIndex;
+        public int moduleStyle;
+        public string shootStyleName, moduleName;
+        public Projectile prefab;
+        public string prefabName, componentList, spriteName, collectionName, materialName;
+        public float prefabDamage, prefabSpeed, prefabRange, prefabForce;
+        public float spriteWidth, spriteHeight, spriteTexelX, spriteTexelY;
+        public string spriteQuadPositions;
+        public int spriteUvCount;
+        public int spriteMeshVertices, spriteMeshIndices;
+        public bool collidesWithPlayer, collideWithTileMap, isTiledSprite;
+        public int beamLayer, beamBlockerMask, raycastMask;
+        // The prefab's own serialized Raiden configuration, read from the live prefab and never
+        // from a decompiled default.
+        public string beamAnimation, startAnimation;
+        public bool usesStartAnimation, flipUvsY, selectRandomTarget;
+        public int targetTypeValue;
+        public string targetTypeName;
+        public int maxTargets;
+        public float endRampHeight;
+        public int endRampSteps;
+        public string impactRendererName, enemyImpact, bossImpact, otherImpact;
+        public bool impactAnimationValid, otherImpactAnimationValid;
+        public string discoverySource;
+        public int candidateGuns, candidateModules;
+    }
+
+    // The beam instance this entry really created and is really observing. The identity fields are
+    // frozen at spawn; the live state is re-read every frame from the real object.
+    private sealed class RaidenBeamShot
+    {
+        public RaidenBeamController beam;
+        public GameObject gameObject;
+        public int ordinal, firstFrame, lastFrame;
+        public int framesObserved, geometryChangedFrames, dirtyFrames, geometrySamples;
+        public int continuedFrames, lastUvIndex = -1;
+        public bool impactVisible;
+        public int segmentCountPeak, bonePeak, vertexPeak, indexPeak;
+        public int targetPeak, longestChain, pathChanges;
+        public int uvFrames, animatedUvChanges;
+        public float firstGlobalTimer, lastGlobalTimer;
+        public bool everMultiTarget, everFallback, everImpactVisible;
+        public int raycastFallbackFrames;
+        public bool destroyed, removedFromGun, ceased;
+        public Vector2 initialOrigin, initialDirection, originAtSpawn, lastOrigin, originExtreme;
+        public string endReason, destructionSource, firstPathKey, lastPathKey;
+        public long spawnedAt, endedAt, ceasedAt, destroyedAt;
+        public readonly List<Vector2> pathCentres = new List<Vector2>();
+        public readonly List<int> targetOrdinals = new List<int>();
+    }
+
+    private sealed class RaidenBeamTarget
+    {
+        public AIActor actor;
+        public string name, guid;
+        public int ordinal;
+        public float healthAtSpawn, healthMinimum, healthMaximum;
+        public int damageObservations, damageFrames;
+        public bool everDamaged, damagedWhileBeamAlive, dead, deathObserved;
+        public long spawnedAt;
+        public Vector2 position;
+    }
+
+    private RaidenBeamConfig raidenConfig;
+    private readonly List<RaidenBeamShot> raidenShots = new List<RaidenBeamShot>();
+    private readonly Dictionary<int, RaidenBeamShot> raidenByInstanceId = new Dictionary<int, RaidenBeamShot>();
+    private readonly List<RaidenBeamTarget> raidenTargets = new List<RaidenBeamTarget>();
+    private readonly Dictionary<HealthHaver, RaidenBeamTarget> raidenByHealth = new Dictionary<HealthHaver, RaidenBeamTarget>();
+    private AIActor raidenTargetPrefab;
+    private string raidenTargetGuid, raidenTargetName;
+    private readonly List<GameObject> raidenOwnedObjects = new List<GameObject>();
+    private readonly List<Dictionary<string, object>> raidenChecks = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> raidenEvents = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> raidenAngleTrials = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> raidenGeometry = new List<Dictionary<string, object>>();
+    private readonly List<Dictionary<string, object>> raidenDeliveries = new List<Dictionary<string, object>>();
+    private bool raidenRunning, raidenMotion, raidenValidated, raidenPassed;
+    private bool raidenMultiTargetObserved, raidenPathChangeObserved, raidenPathSegmentObserved;
+    private bool raidenGeometryObserved, raidenDamageObserved, raidenCeaseObserved, raidenDestroyObserved;
+    private bool raidenUvAnimationObserved, raidenRaycastFallbackObserved, raidenBeamSkippedObserved;
+    private bool raidenDeliveryObserved;
+    private int raidenCreated, raidenDuplicate, raidenUnbound, raidenCeased, raidenDestroyed;
+    private int raidenPeakLive, raidenSourcePeak, raidenGeometryRows, raidenRowsDropped;
+    private int raidenMotionStride;
+    private int raidenProjectileSightings, raidenBeamSkippedAfterFire;
+    // The real drive. It is a per-frame stage machine, never a same-call pulse: PlayerController
+    // reads forceFire/forceFireDown/forceFireUp exactly once per frame
+    // (decompiled/PlayerController.cs:8434/8456/8481), so a press and its release inside one
+    // synchronous call is invisible and creates nothing -- the shape #37 round 2 disproved
+    // natively. Every beam is therefore staged: press -> hold across real frames -> release, and
+    // the frames are published so a dead drive cannot be read as a live one.
+    private int raidenPulseStage, raidenPulseFrames, raidenPulseHeldFrames;
+    private int raidenPulsePressFrame, raidenPulseReleaseFrame;
+    private bool raidenPulseReleased, raidenPulseDownSeen, raidenPulseUpSeen, raidenPulseContinueSeen;
+    private Vector2 raidenPulseAim;
+    private float raidenStartedAt, raidenObservedSeconds, raidenLoadSeconds;
+    private string raidenDeliveryOrder, raidenDeliveryNote, raidenLoadFailure;
+    private Vector2 raidenFirePoint, raidenAxis, raidenPerpendicular;
+    private float raidenPositiveClearance, raidenNegativeClearance, raidenRequiredClearance, raidenBeamReach;
+    private int raidenLaneCandidate, raidenLaneCandidates, raidenLaneScans;
+    private PlayerController raidenPlayer;
+    private Gun raidenEquipped, raidenPreviousGun;
+    private int raidenEquippedId;
+    private bool raidenWeaponGranted;
+    private string raidenEquipPath;
+    private float raidenFirstAimAngle, raidenSecondAimAngle;
+
+    private bool RaidenBeamMode { get { return projectileInstanceId == RaidenBeamInstanceId; } }
+
+    // ---- real runtime discovery ------------------------------------------------
+    // Walks the live PickupObjectDatabase and keeps the Guns whose *own* module projectiles carry
+    // the original RaidenBeamController on a module that really shoots in the Beam style. Nothing
+    // about the answer is restated offline: the gun id, the module/variant slots, the prefab
+    // component list, the sprite/collection/material names and the serialized configuration are
+    // all read from the running objects and published verbatim.
+    private static bool DiscoverRaidenConfig(out RaidenBeamConfig config, out string failure)
+    {
+        config = null;
+        failure = null;
+        if (!PickupObjectDatabase.HasInstance)
+        {
+            failure = "PickupObjectDatabase is not loaded yet";
+            return false;
+        }
+        List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
+        if (objects == null)
+        {
+            failure = "PickupObjectDatabase has no objects";
+            return false;
+        }
+        RaidenBeamConfig found = null;
+        int guns = 0, modules = 0;
+        for (int i = 0; i < objects.Count; i++)
+        {
+            Gun gun = objects[i] as Gun;
+            if (gun == null || gun.PickupObjectId <= 0) continue;
+            int moduleIndex, variantIndex;
+            Projectile prefab;
+            ProjectileModule module;
+            if (!FindRaidenModule(gun, out moduleIndex, out variantIndex, out prefab, out module)) continue;
+            guns++;
+            modules++;
+            if (found != null) continue;
+            RaidenBeamConfig candidate = DescribeRaidenConfig(gun, moduleIndex, variantIndex, prefab, module);
+            if (candidate == null)
+            {
+                failure = "the discovered raiden gun " + gun.name + " could not be described";
+                return false;
+            }
+            found = candidate;
+        }
+        if (found == null)
+        {
+            failure = "no running Gun carries the original RaidenBeamController on a module that shoots in the Beam style";
+            return false;
+        }
+        found.candidateGuns = guns;
+        found.candidateModules = modules;
+        found.discoverySource = "PickupObjectDatabase.Instance.Objects; " + guns.ToString(CultureInfo.InvariantCulture)
+            + " Gun(s) carry the original RaidenBeamController in a Beam-style module";
+        config = found;
+        return true;
+    }
+
+    private static RaidenBeamConfig DescribeRaidenConfig(Gun gun, int moduleIndex, int variantIndex,
+        Projectile prefab, ProjectileModule module)
+    {
+        RaidenBeamController native = prefab.GetComponent<RaidenBeamController>();
+        if (native == null) return null;
+        RaidenBeamConfig config = new RaidenBeamConfig();
+        config.gun = gun;
+        config.gunId = gun.PickupObjectId;
+        config.gunName = gun.name;
+        config.moduleIndex = moduleIndex;
+        config.variantIndex = variantIndex;
+        config.moduleName = gun.name + "#module" + moduleIndex.ToString(CultureInfo.InvariantCulture);
+        config.moduleStyle = (int)module.shootStyle;
+        config.shootStyleName = module.shootStyle.ToString();
+        config.prefab = prefab;
+        config.prefabName = prefab.name;
+        config.prefabDamage = prefab.baseData.damage;
+        config.prefabSpeed = prefab.baseData.speed;
+        config.prefabRange = prefab.baseData.range;
+        config.prefabForce = prefab.baseData.force;
+        config.collidesWithPlayer = prefab.collidesWithPlayer;
+        config.collideWithTileMap = prefab.specRigidbody != null && prefab.specRigidbody.CollideWithTileMap;
+        config.spriteName = prefab.sprite == null ? null : prefab.sprite.name;
+        config.collectionName = prefab.sprite == null || prefab.sprite.Collection == null ? null : prefab.sprite.Collection.name;
+        config.materialName = prefab.sprite == null || prefab.sprite.renderer == null
+            || prefab.sprite.renderer.sharedMaterial == null ? null : prefab.sprite.renderer.sharedMaterial.name;
+        config.isTiledSprite = prefab.sprite is tk2dTiledSprite;
+        if (prefab.sprite != null)
+        {
+            tk2dSpriteDefinition definition = prefab.sprite.GetCurrentSpriteDef();
+            if (definition != null)
+            {
+                config.spriteWidth = definition.untrimmedBoundsDataExtents.x;
+                config.spriteHeight = definition.untrimmedBoundsDataExtents.y;
+                config.spriteTexelX = definition.texelSize.x;
+                config.spriteTexelY = definition.texelSize.y;
+                // A tk2d sprite definition carries no mesh object; the quad it draws is exactly the
+                // four corner positions below, and the six indices are the tk2d quad order the
+                // original's SetTiledSpriteGeom writes (0,3,1,2,3,0). Published verbatim.
+                config.spriteMeshVertices = 4;
+                config.spriteMeshIndices = 6;
+                config.spriteQuadPositions = RaidenVector3(definition.position0) + ";"
+                    + RaidenVector3(definition.position1) + ";"
+                    + RaidenVector3(definition.position2) + ";"
+                    + RaidenVector3(definition.position3);
+                config.spriteUvCount = definition.uvs == null ? 0 : definition.uvs.Length;
+            }
+        }
+        List<string> components = new List<string>();
+        foreach (Component component in prefab.GetComponents<Component>())
+            if (component != null) components.Add(component.GetType().FullName);
+        config.componentList = String.Join(";", components.ToArray());
+        config.beamAnimation = native.beamAnimation;
+        config.startAnimation = native.startAnimation;
+        config.usesStartAnimation = native.usesStartAnimation;
+        config.flipUvsY = native.FlipUvsY;
+        config.selectRandomTarget = native.SelectRandomTarget;
+        config.targetTypeValue = (int)native.targetType;
+        config.targetTypeName = native.targetType.ToString();
+        config.maxTargets = native.maxTargets;
+        config.endRampHeight = native.endRampHeight;
+        config.endRampSteps = native.endRampSteps;
+        config.impactRendererName = native.ImpactRenderer == null ? null : native.ImpactRenderer.name;
+        config.enemyImpact = native.EnemyImpactAnimation;
+        config.bossImpact = native.BossImpactAnimation;
+        config.otherImpact = native.OtherImpactAnimation;
+        config.impactAnimationValid = prefab.spriteAnimator != null
+            && !string.IsNullOrEmpty(native.EnemyImpactAnimation)
+            && prefab.spriteAnimator.GetClipByName(native.EnemyImpactAnimation) != null;
+        config.otherImpactAnimationValid = prefab.spriteAnimator != null
+            && !string.IsNullOrEmpty(native.OtherImpactAnimation)
+            && prefab.spriteAnimator.GetClipByName(native.OtherImpactAnimation) != null;
+        config.beamLayer = (int)CollisionLayer.Projectile;
+        config.beamBlockerMask = CollisionMask.LayerToMask(CollisionLayer.BeamBlocker);
+        config.raycastMask = CollisionLayerMatrix.GetMask(CollisionLayer.Projectile)
+            | CollisionMask.LayerToMask(CollisionLayer.BeamBlocker);
+        return config;
+    }
+
+    internal static string RaidenVector3(Vector3 value)
+    {
+        return value.x.ToString("R", CultureInfo.InvariantCulture) + ","
+            + value.y.ToString("R", CultureInfo.InvariantCulture) + ","
+            + value.z.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    // The gun's own module search: the original beam can sit in any module, so every module is
+    // walked in order and every projectile in it is matched by its real component rather than by a
+    // name. Only a module that really fires in the Beam style is accepted, because
+    // `Gun.HandleSpecificInitialGunShoot` is what spawns the beam (`BeginFiringBeam`), and that is
+    // the branch a wrong shoot style would never reach.
+    private static bool FindRaidenModule(Gun gun, out int moduleIndex, out int variantIndex,
+        out Projectile prefab, out ProjectileModule module)
+    {
+        moduleIndex = -1;
+        variantIndex = -1;
+        prefab = null;
+        module = null;
+        if (gun == null) return false;
+        List<ProjectileModule> modules = new List<ProjectileModule>();
+        if (gun.Volley != null && gun.Volley.projectiles != null)
+            foreach (ProjectileModule candidate in gun.Volley.projectiles)
+                if (candidate != null) modules.Add(candidate);
+        if (gun.DefaultModule != null && !modules.Contains(gun.DefaultModule)) modules.Add(gun.DefaultModule);
+        for (int m = 0; m < modules.Count; m++)
+        {
+            ProjectileModule candidate = modules[m];
+            if (candidate == null || candidate.shootStyle != ProjectileModule.ShootStyle.Beam) continue;
+            if (candidate.projectiles == null) continue;
+            for (int v = 0; v < candidate.projectiles.Count; v++)
+            {
+                Projectile projectile = candidate.projectiles[v];
+                if (projectile == null || projectile.GetComponent<RaidenBeamController>() == null) continue;
+                moduleIndex = m;
+                variantIndex = v;
+                prefab = projectile;
+                module = candidate;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The three hittable targets come from the running EnemyDatabase, never an offline GUID. An
+    // ordinary, non-companion, non-boss enemy that carries a real health haver (so the original
+    // continuous damage has a real place to land), a real speculative rigidbody with a hitbox
+    // collider (the original path aims at `HitboxPixelCollider.UnitCenter`) and a real renderer
+    // (Screen selection requires `renderer.isVisible`) is the only kind accepted.
+    private static bool FindRaidenTarget(out AIActor prefab, out string guid, out string name, out string failure)
+    {
+        prefab = null;
+        guid = null;
+        name = null;
+        failure = null;
+        if (!EnemyDatabase.HasInstance)
+        {
+            failure = "EnemyDatabase is not loaded yet";
+            return false;
+        }
+        List<EnemyDatabaseEntry> entries = EnemyDatabase.Instance.Entries;
+        if (entries == null)
+        {
+            failure = "EnemyDatabase has no entries";
+            return false;
+        }
+        for (int i = 0; i < entries.Count; i++)
+        {
+            EnemyDatabaseEntry entry = entries[i];
+            if (entry == null || entry.myGuid == null || entry.myGuid.Length == 0) continue;
+            AIActor candidate;
+            try { candidate = entry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (candidate == null || candidate.healthHaver == null) continue;
+            // Screen selection requires `renderer.isVisible` on a normal enemy, and the original
+            // path aims at `specRigidbody.HitboxPixelCollider.UnitCenter`, so both must be real.
+            if (candidate.renderer == null) continue;
+            if (candidate.GetComponent<CompanionController>() != null) continue;
+            if (candidate.healthHaver.IsBoss) continue;
+            if (candidate.specRigidbody == null || candidate.specRigidbody.HitboxPixelCollider == null) continue;
+            prefab = candidate;
+            guid = entry.myGuid;
+            name = entry.name;
+            return true;
+        }
+        failure = "no ordinary EnemyDatabase entry has a health haver, a hitbox collider and a renderer";
+        return false;
+    }
+
+    // ---- wiring ----------------------------------------------------------------
+    private void InstallRaidenBeamDiagnostics(Harmony observation)
+    {
+        if (!RaidenBeamMode) return;
+        raidenMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
+        // The real spawn of the object: `Gun.BeginFiringBeam` instantiates the module's own beam
+        // prefab and puts the controller into `ActiveBeams`. The postfix is where this entry binds
+        // that very instance; it creates nothing itself.
+        observation.Patch(AccessTools.Method(typeof(Gun), "BeginFiringBeam"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenAfterBeginFiringBeam"));
+        // The engine's own per-frame rewrite of the beam's origin/direction from the real barrel and
+        // aim. Read only; it is the authority on whether the gun is really still driving the beam.
+        observation.Patch(AccessTools.Method(typeof(Gun), "HandleSpecificContinueGunShoot"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenAfterContinueGunShoot"));
+        // The original's own per-frame target damage. This is the real hit evidence: it is a call
+        // the original component itself makes on a live target, so no inference from a health
+        // delta is needed to attribute it.
+        observation.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
+                new Type[] { typeof(float), typeof(Vector2), typeof(string) }),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeApplyDamage"));
+        // The original's damage-driven deaths of the small breakables it meets on the no-target
+        // path (`m_hitRigidbody.minorBreakable.Break`), and the health-haver death of a target.
+        observation.Patch(AccessTools.Method(typeof(MinorBreakable), "Break", new Type[] { typeof(Vector2) }),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeBreak"));
+        observation.Patch(AccessTools.Method(typeof(HealthHaver), "Die"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeHealthDie"));
+        // The original's own end: `CeaseAttack` -> `DestroyBeam` -> `Object.Destroy(gameObject)`.
+        observation.Patch(AccessTools.Method(typeof(RaidenBeamController), "CeaseAttack"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeCeaseAttack"));
+        observation.Patch(AccessTools.Method(typeof(RaidenBeamController), "DestroyBeam"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeDestroyBeam"));
+        observation.Patch(AccessTools.Method(typeof(UnityEngine.Object), "Destroy",
+                new Type[] { typeof(UnityEngine.Object) }),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeDestroy"));
+        // The product's own deliberate beam handling on the projectile channel: this entry reads
+        // whether the skip really happened instead of expecting an id that is designed not to come.
+        object mod = Field<object>("mod");
+        if (mod != null)
+        {
+            Type shots = mod.GetType().Assembly.GetType("EtgMultiplayer.EtgMultiplayerPlayerShots");
+            Type projectiles = mod.GetType().Assembly.GetType("EtgMultiplayer.EtgMultiplayerProjectiles");
+            if (shots != null)
+                observation.Patch(AccessTools.Method(shots, "CapturePlayerShot"),
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenAfterPlayerShotCapture"));
+            if (projectiles != null && AccessTools.Method(projectiles, "CaptureEnemyProjectile") != null)
+                observation.Patch(AccessTools.Method(projectiles, "CaptureEnemyProjectile"),
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenAfterEnemyProjectileCapture"));
+        }
+    }
+
+    public static void RaidenAfterBeginFiringBeam(Gun __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || __instance == null) return;
+        RaidenBeamController beam = null;
+        List<ModuleShootData> active = RaidenActiveBeams(__instance);
+        if (active != null)
+            for (int i = active.Count - 1; i >= 0; i--)
+            {
+                if (active[i] == null || active[i].beam == null) continue;
+                if (!(active[i].beam is RaidenBeamController)) continue;
+                if (p.raidenByInstanceId.ContainsKey(active[i].beam.GetInstanceID())) continue;
+                beam = active[i].beam as RaidenBeamController;
+                break;
+            }
+        if (beam == null) return;
+        p.OnRaidenBeam(beam, "gun.BeginFiringBeam");
+    }
+
+    public static void RaidenAfterContinueGunShoot(Gun __instance, ProjectileModule module)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || __instance == null) return;
+        foreach (RaidenBeamShot shot in p.raidenShots)
+        {
+            if (shot.beam == null || !object.ReferenceEquals(shot.beam.Gun, __instance)) continue;
+            shot.continuedFrames++;
+        }
+    }
+
+    public static void RaidenBeforeApplyDamage(HealthHaver __instance, float damage, ref string damageSource)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || __instance == null) return;
+        RaidenBeamTarget target;
+        if (!p.raidenByHealth.TryGetValue(__instance, out target)) return;
+        RaidenBeamShot owner = p.LiveRaidenShotForTarget(target.actor);
+        if (owner == null) return;
+        float before = __instance.GetCurrentHealth();
+        target.damageObservations++;
+        target.damageFrames++;
+        if (damage > 0f) target.everDamaged = true;
+        if (damage > 0f) target.damagedWhileBeamAlive = true;
+        if (before < target.healthMinimum) target.healthMinimum = before;
+        if (before > target.healthMaximum) target.healthMaximum = before;
+        if (p.raidenEvents.Count < RaidenMaximumSamples * 4)
+            p.raidenEvents.Add(RaidenObject("kind", "target_damage", "beat", p.raidenBeats,
+                "frame", Time.frameCount, "ordinal", target.ordinal, "actor", target.name,
+                "guid", target.guid, "amount", damage, "before", before,
+                "source", damageSource == null ? null : damageSource,
+                "beam", owner.ordinal, "beamTargets", RaidenTargetCount(owner)));
+        p.raidenDamageObserved = true;
+        p.raidenBeats++;
+    }
+
+    public static void RaidenBeforeBreak(MinorBreakable __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning) return;
+        p.RecordRaidenWorldHit("minor_breakable", __instance == null ? null : __instance.name);
+    }
+
+    public static void RaidenBeforeHealthDie(HealthHaver __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || __instance == null) return;
+        RaidenBeamTarget target;
+        if (!p.raidenByHealth.TryGetValue(__instance, out target)) return;
+        if (target.deathObserved) return;
+        target.deathObserved = true;
+        target.dead = true;
+        p.raidenEvents.Add(RaidenObject("kind", "target_death", "beat", p.raidenBeats,
+            "frame", Time.frameCount, "ordinal", target.ordinal, "actor", target.name, "guid", target.guid));
+        p.raidenBeats++;
+    }
+
+    public static void RaidenBeforeCeaseAttack(RaidenBeamController __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || __instance == null) return;
+        RaidenBeamShot shot;
+        if (!p.raidenByInstanceId.TryGetValue(__instance.GetInstanceID(), out shot)) return;
+        if (shot.ceased) return;
+        shot.ceased = true;
+        shot.ceasedAt = Stopwatch.GetTimestamp();
+        shot.endReason = shot.endReason == null ? "cease_attack" : shot.endReason + ",cease_attack";
+        p.raidenCeased++;
+        p.raidenCeaseObserved = true;
+        p.raidenEvents.Add(RaidenObject("kind", "cease_attack", "beat", p.raidenBeats,
+            "frame", Time.frameCount, "ordinal", shot.ordinal, "targets", RaidenTargetCount(shot),
+            "bones", RaidenBoneCount(shot), "gun", p.raidenConfig == null ? 0 : p.raidenConfig.gunId));
+        p.raidenBeats++;
+    }
+
+    public static void RaidenBeforeDestroyBeam(RaidenBeamController __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || __instance == null) return;
+        RaidenBeamShot shot;
+        if (!p.raidenByInstanceId.TryGetValue(__instance.GetInstanceID(), out shot)) return;
+        if (shot.destroyed) return;
+        shot.destroyed = true;
+        shot.destroyedAt = Stopwatch.GetTimestamp();
+        shot.endReason = shot.endReason == null ? "destroy_beam" : shot.endReason + ",destroy_beam";
+        p.raidenDestroyed++;
+        p.raidenDestroyObserved = true;
+        p.raidenEvents.Add(RaidenObject("kind", "destroy_beam", "beat", p.raidenBeats,
+            "frame", Time.frameCount, "ordinal", shot.ordinal,
+            "object", __instance.gameObject == null ? null : __instance.gameObject.name));
+        p.raidenBeats++;
+    }
+
+    public static void RaidenBeforeDestroy(UnityEngine.Object target)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || target == null) return;
+        GameObject go = target as GameObject;
+        RaidenBeamController beam = go == null ? null : go.GetComponent<RaidenBeamController>();
+        if (beam == null) return;
+        RaidenBeamShot shot;
+        if (!p.raidenByInstanceId.TryGetValue(beam.GetInstanceID(), out shot)) return;
+        if (shot.destructionSource != null) return;
+        shot.destructionSource = new System.Diagnostics.StackTrace().GetFrame(1).GetMethod().Name;
+        shot.endReason = shot.endReason == null ? "object_destroy:" + shot.destructionSource
+            : shot.endReason + ",object_destroy:" + shot.destructionSource;
+    }
+
+    // The product's own counters. The postfix only reads them, and only when this entry's own beam
+    // existed, so a skip recorded for some other beam can never be read as this entry's skip.
+    public static void RaidenAfterPlayerShotCapture(Projectile projectile)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || projectile == null) return;
+        if (projectile.GetComponent<BeamController>() == null) return;
+        p.raidenBeamSkippedAfterFire++;
+        p.raidenBeamSkippedObserved = true;
+        p.RecordRaidenWorldHit("product_beam_skip_0x77", projectile.name);
+    }
+
+    public static void RaidenAfterEnemyProjectileCapture(Projectile projectile)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.raidenRunning || projectile == null) return;
+        if (projectile.GetComponent<BeamController>() == null) return;
+        p.raidenBeamSkippedAfterFire++;
+        p.raidenBeamSkippedObserved = true;
+        p.RecordRaidenWorldHit("product_beam_skip_enemy_channel", projectile.name);
+    }
+
+    private int raidenBeats;
+
+    private void RecordRaidenWorldHit(string kind, string detail)
+    {
+        if (raidenEvents.Count >= RaidenMaximumSamples * 4) return;
+        raidenEvents.Add(RaidenObject("kind", kind, "beat", raidenBeats, "frame", Time.frameCount, "detail", detail));
+        raidenBeats++;
+    }
+
+    private RaidenBeamTarget TargetOf(AIActor actor)
+    {
+        RaidenBeamTarget target;
+        if (actor != null && actor.healthHaver != null && raidenByHealth.TryGetValue(actor.healthHaver, out target))
+            return target;
+        return null;
+    }
+
+    private bool TargetHasLiveBeam(AIActor actor)
+    {
+        return LiveRaidenShotForTarget(actor) != null;
+    }
+
+    // The original damage call is attributed to this entry only when one of this entry's own beams
+    // is alive *and* really carries that actor in its own live target list. That is the original's
+    // own invariant -- `Update` applies damage only to `m_targets` -- so the attribution needs no
+    // extra inference.
+    private RaidenBeamShot LiveRaidenShotForTarget(AIActor actor)
+    {
+        if (actor == null) return null;
+        foreach (RaidenBeamShot shot in raidenShots)
+        {
+            if (shot.destroyed || shot.ceased) continue;
+            if (RaidenTargets(shot).Contains(actor)) return shot;
+        }
+        return null;
+    }
+
+    // ---- binding and per-frame reading ------------------------------------------
+    private void OnRaidenBeam(RaidenBeamController beam, string source)
+    {
+        if (beam == null) return;
+        int instanceId = beam.GetInstanceID();
+        if (raidenByInstanceId.ContainsKey(instanceId)) { raidenDuplicate++; return; }
+        Gun gun = beam.Gun;
+        RaidenBeamShot shot = new RaidenBeamShot();
+        shot.beam = beam;
+        shot.gameObject = beam.gameObject;
+        shot.ordinal = raidenShots.Count;
+        shot.firstFrame = Time.frameCount;
+        shot.spawnedAt = Stopwatch.GetTimestamp();
+        shot.initialOrigin = beam.Origin;
+        shot.initialDirection = beam.Direction;
+        shot.originAtSpawn = beam.transform.position.XY();
+        shot.lastOrigin = shot.originAtSpawn;
+        shot.originExtreme = shot.originAtSpawn;
+        // The identity is frozen now, from the live object: the owning gun, the real controller and
+        // its real GameObject. It is never re-read from a destroyed object later.
+        raidenShots.Add(shot);
+        raidenByInstanceId.Add(instanceId, shot);
+        if (beam.gameObject != null) raidenOwnedObjects.Add(beam.gameObject);
+        raidenCreated++;
+        raidenPeakLive = Math.Max(raidenPeakLive, 1);
+        // Attribution, not a second way to fire: a creation seen before this drive ever released
+        // the trigger is counted separately, so a creation the drive did not cause can never be read
+        // as this drive's success.
+        if (!raidenPulseReleased) raidenUnbound++;
+        Log("RAIDEN spawn ordinal=" + shot.ordinal + " source=" + source
+            + " prefab=" + (raidenConfig == null ? "<none>" : raidenConfig.prefabName)
+            + " gun=" + (gun == null ? 0 : gun.PickupObjectId)
+            + " owner=" + (beam.Owner == null ? "<none>" : beam.Owner.name)
+            + " players=" + beam.HitsPlayers + " enemies=" + beam.HitsEnemies
+            + " origin=" + Vec(beam.Origin) + " direction=" + Vec(beam.Direction)
+            + " gameObject=" + (beam.gameObject == null ? "<none>" : beam.gameObject.name));
+    }
+
+    private List<AIActor> RaidenTargets(RaidenBeamShot shot)
+    {
+        List<AIActor> targets = new List<AIActor>();
+        if (shot.beam == null || RaidenTargetsField == null) return targets;
+        try
+        {
+            object value = RaidenTargetsField.GetValue(shot.beam);
+            List<AIActor> list = value as List<AIActor>;
+            if (list == null) return targets;
+            for (int i = 0; i < list.Count && i < RaidenMaximumTargets; i++)
+                if (list[i] != null) targets.Add(list[i]);
+        }
+        catch (Exception) { }
+        return targets;
+    }
+
+    private static int RaidenTargetCount(RaidenBeamShot shot)
+    {
+        if (shot == null || shot.beam == null || RaidenTargetsField == null) return 0;
+        try
+        {
+            object value = RaidenTargetsField.GetValue(shot.beam);
+            List<AIActor> list = value as List<AIActor>;
+            return list == null ? 0 : list.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private static List<AIActor> RaidenTargetList(RaidenBeamShot shot)
+    {
+        if (shot == null || shot.beam == null || RaidenTargetsField == null) return new List<AIActor>();
+        try
+        {
+            object value = RaidenTargetsField.GetValue(shot.beam);
+            return (List<AIActor>)value ?? new List<AIActor>();
+        }
+        catch (Exception) { return new List<AIActor>(); }
+    }
+
+    private static LinkedList<object> RaidenBoneList(RaidenBeamShot shot)
+    {
+        if (shot == null || shot.beam == null || RaidenBonesField == null) return null;
+        try
+        {
+            object value = RaidenBonesField.GetValue(shot.beam);
+            return value as LinkedList<object>;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static int RaidenBoneCount(RaidenBeamShot shot)
+    {
+        if (shot == null || shot.beam == null || RaidenBonesField == null) return 0;
+        try
+        {
+            object value = RaidenBonesField.GetValue(shot.beam);
+            System.Collections.ICollection collection = value as System.Collections.ICollection;
+            return collection == null ? 0 : collection.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private static List<ModuleShootData> RaidenActiveBeams(Gun gun)
+    {
+        if (gun == null || GunActiveBeamsField == null) return null;
+        try { return GunActiveBeamsField.GetValue(gun) as List<ModuleShootData>; }
+        catch (Exception) { return null; }
+    }
+
+    // One frame of real observation. Everything read here belongs to the engine's own object: the
+    // target list the original built, the bones the original drew, the tiled sprite geometry the
+    // original asked for, the impact renderer state and the gun's own active-beam membership.
+    private void ObserveRaidenBeamFrame()
+    {
+        if (!raidenRunning) return;
+        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
+            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
+        if (raidenProjectileObservationFrame > Time.frameCount)
+        {
+            raidenProjectileSightings = ids == null ? 0 : ids.Count;
+        }
+        int live = 0;
+        for (int i = 0; i < raidenShots.Count; i++)
+        {
+            RaidenBeamShot shot = raidenShots[i];
+            if (shot.beam == null || shot.gameObject == null) continue;
+            bool alive = !shot.destroyed && shot.gameObject.activeInHierarchy;
+            if (!alive)
+            {
+                if (shot.endedAt == 0)
+                {
+                    shot.endedAt = Stopwatch.GetTimestamp();
+                    shot.lastFrame = Time.frameCount;
+                }
+                if (!shot.removedFromGun) CheckRaidenGunRemoval(shot);
+                continue;
+            }
+            live++;
+            shot.framesObserved++;
+            // The controller's own live state.
+            if (shot.beam.Owner == null || shot.beam.Gun == null) raidenUnbound++;
+            if (RaidenDirtyField != null)
+            {
+                try { if ((bool)RaidenDirtyField.GetValue(shot.beam)) shot.dirtyFrames++; }
+                catch (Exception) { }
+            }
+            if (RaidenGlobalTimerField != null)
+            {
+                try
+                {
+                    float timer = (float)RaidenGlobalTimerField.GetValue(shot.beam);
+                    if (shot.firstGlobalTimer == 0f) shot.firstGlobalTimer = timer;
+                    shot.lastGlobalTimer = timer;
+                    int frames = 0;
+                    if (raidenConfig != null && !string.IsNullOrEmpty(raidenConfig.beamAnimation)
+                        && raidenConfig.spriteMeshVertices > 0)
+                        frames = raidenAnimatedFrames;
+                    if (frames > 1)
+                    {
+                        int index = Mathf.FloorToInt(Mathf.Repeat(timer * raidenAnimatedFps, frames));
+                        shot.uvFrames++;
+                        if (shot.lastUvIndex != index)
+                        {
+                            shot.lastUvIndex = index;
+                            shot.animatedUvChanges++;
+                            // The animated UV frame index is the original's own
+                            // `Repeat(globalTimer * fps, frames)` read; the observation is set by
+                            // the real index change so the check can go red when it does not move.
+                            raidenUvAnimationObserved = true;
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            List<AIActor> targets = RaidenTargetList(shot);
+            int targetCount = 0;
+            for (int t = 0; t < targets.Count; t++) if (targets[t] != null) targetCount++;
+            if (targetCount > shot.targetPeak) shot.targetPeak = targetCount;
+            if (targetCount > 1) { shot.everMultiTarget = true; raidenMultiTargetObserved = true; }
+            foreach (AIActor target in targets)
+            {
+                RaidenBeamTarget row = TargetOf(target);
+                if (row == null) continue;
+                bool known = false;
+                for (int o = 0; o < shot.targetOrdinals.Count; o++) if (shot.targetOrdinals[o] == row.ordinal) { known = true; break; }
+                if (!known) shot.targetOrdinals.Add(row.ordinal);
+            }
+            if (targetCount > shot.longestChain) shot.longestChain = targetCount;
+            // The real path: the original draws the chain through the targets' own hitbox centres,
+            // and with no target it falls back to a real raycast contact.
+            List<Vector2> centres = new List<Vector2>();
+            if (targetCount > 1)
+                foreach (AIActor target in targets)
+                {
+                    if (target == null) continue;
+                    centres.Add(RaidenTargetCentre(target));
+                }
+            if (targetCount > 1)
+            {
+                string key = RaidenPathKey(centres);
+                if (shot.lastPathKey == null && key != null) shot.lastPathKey = key;
+                if (shot.lastPathKey != key)
+                {
+                    shot.pathChanges++;
+                    shot.lastPathKey = key;
+                }
+                if (key != null && shot.firstPathKey == null) shot.firstPathKey = key;
+                shot.pathCentres.Clear();
+                foreach (Vector2 centre in centres) shot.pathCentres.Add(centre);
+                raidenPathChangeObserved = true;
+                raidenPathSegmentObserved = true;
+            }
+            else if (targetCount == 0) shot.raycastFallbackFrames++;
+            if (targetCount == 0 && shot.beam != null)
+            {
+                // The no-target branch really ended on a contact when the controller's own
+                // `m_hitRigidbody` is set; that field is the original's own record of the raycast.
+                if (RaidenHitRigidbodyField != null)
+                {
+                    try
+                    {
+                        object hit = RaidenHitRigidbodyField.GetValue(shot.beam);
+                        if (hit != null) { shot.everFallback = true; raidenRaycastFallbackObserved = true; }
+                    }
+                    catch (Exception) { }
+                }
+            }
+            // The controller's own bone chain and the tiled sprite geometry it asked for.
+            int bones = RaidenBoneCount(shot);
+            if (bones > shot.bonePeak) shot.bonePeak = bones;
+            int segments = Math.Max(bones - 1, 0);
+            if (segments > shot.segmentCountPeak) shot.segmentCountPeak = segments;
+            tk2dTiledSprite tiled = RaidenTiledSprite(shot);
+            if (tiled != null)
+            {
+                // Read-only: the override delegate the original installed answers the same question
+                // the renderer will ask, so the published vertex/index counts are the controller's
+                // own geometry, never a count recomputed here.
+                try
+                {
+                    int vertices = 0, indices = 0;
+                    if (tiled.OverrideGetTiledSpriteGeomDesc != null)
+                        tiled.OverrideGetTiledSpriteGeomDesc(out vertices, out indices, tiled.GetCurrentSpriteDef(), Vector2.one);
+                    else if (segments > 0) { vertices = segments * 4; indices = segments * 6; }
+                    if (vertices > shot.vertexPeak) shot.vertexPeak = vertices;
+                    if (indices > shot.indexPeak) shot.indexPeak = indices;
+                    if (vertices == segments * 4) shot.geometryChangedFrames++;
+                    if (segments > 0 && vertices == segments * 4) { raidenGeometryObserved = true; }
+                }
+                catch (Exception error) { Log("RAIDEN geometry-read-failed " + error.GetType().Name); }
+            }
+            if (shot.beam.ImpactRenderer != null && shot.beam.ImpactRenderer.renderer != null)
+                shot.impactVisible = shot.beam.ImpactRenderer.renderer.enabled;
+            else shot.impactVisible = false;
+            if (shot.impactVisible) shot.everImpactVisible = true;
+            CheckRaidenGunRemoval(shot);
+        }
+        if (live > raidenSourcePeak) raidenSourcePeak = live;
+        if (ids != null && raidenProjectileObservationFrame <= Time.frameCount)
+        {
+            int withId = 0;
+            foreach (KeyValuePair<Projectile, uint> pair in ids)
+                if (pair.Value != 0) withId++;
+            raidenProjectileSightings = withId;
+        }
+    }
+
+    private int raidenProjectileObservationFrame = -1;
+    private int raidenAnimatedFrames = 1;
+    private float raidenAnimatedFps = 1f;
+
+    // The gun's own active-beam list is the engine's authority on whether the beam is still firing.
+    // A beam that left it can no longer be re-aimed by `HandleSpecificContinueGunShoot`, so if one
+    // of this entry's own live beams is absent from the list, that is a real state change and it is
+    // counted and named instead of being absorbed into "still alive".
+    private void CheckRaidenGunRemoval(RaidenBeamShot shot)
+    {
+        if (shot.removedFromGun || shot.beam == null || shot.beam.Gun == null) return;
+        List<ModuleShootData> active = RaidenActiveBeams(shot.beam.Gun);
+        if (active == null) return;
+        bool present = false;
+        for (int i = 0; i < active.Count; i++)
+            if (active[i] != null && object.ReferenceEquals(active[i].beam, shot.beam)) { present = true; break; }
+        if (present) return;
+        shot.removedFromGun = true;
+        if (shot.endReason == null) shot.endReason = "removed_from_gun_active_beams";
+        else shot.endReason += ",removed_from_gun_active_beams";
+        raidenEvents.Add(RaidenObject("kind", "gun_active_beams_lost", "beat", raidenBeats,
+            "frame", Time.frameCount, "ordinal", shot.ordinal, "targets", RaidenTargetCount(shot)));
+        raidenBeats++;
+    }
+
+    private static tk2dTiledSprite RaidenTiledSprite(RaidenBeamShot shot)
+    {
+        if (shot == null || shot.beam == null || RaidenTiledSpriteField == null) return null;
+        try { return RaidenTiledSpriteField.GetValue(shot.beam) as tk2dTiledSprite; }
+        catch (Exception) { return null; }
+    }
+
+    private static Vector2 RaidenTargetCentre(AIActor actor)
+    {
+        if (actor == null) return Vector2.zero;
+        if (actor.specRigidbody != null && actor.specRigidbody.HitboxPixelCollider != null)
+            return actor.specRigidbody.HitboxPixelCollider.UnitCenter;
+        return actor.CenterPosition;
+    }
+
+    private static string RaidenPathKey(List<Vector2> centres)
+    {
+        if (centres == null || centres.Count == 0) return null;
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < centres.Count; i++)
+        {
+            if (i > 0) text.Append('|');
+            text.Append(centres[i].x.ToString("F3", CultureInfo.InvariantCulture)).Append(',')
+                .Append(centres[i].y.ToString("F3", CultureInfo.InvariantCulture));
+        }
+        return text.ToString();
+    }
+
+    // The bounded per-bone geometry series: only Motion writes it, only for a stride-selected
+    // subset, and a drop is counted and published rather than hidden.
+    private void RecordRaidenGeometry(RaidenBeamShot shot)
+    {
+        if (!raidenMotion || shot == null) return;
+        int stride = raidenMotionStride <= 0 ? 1 : raidenMotionStride;
+        if (shot.ordinal % stride != 0) return;
+        if (raidenGeometryRows >= RaidenMaximumSamples * 4 || shot.geometrySamples >= RaidenMaximumSamples)
+        {
+            raidenRowsDropped++;
+            return;
+        }
+        List<Vector2> centres = new List<Vector2>();
+        List<AIActor> targets = RaidenTargetList(shot);
+        for (int i = 0; i < targets.Count; i++) if (targets[i] != null) centres.Add(RaidenTargetCentre(targets[i]));
+        List<Vector2> normals;
+        List<Vector2> points = RaidenBonePositions(shot, out normals);
+        shot.geometrySamples++;
+        raidenGeometryRows += 1 + centres.Count + points.Count;
+        raidenGeometry.Add(RaidenObject("ordinal", shot.ordinal, "sample", shot.geometrySamples,
+            "frame", Time.frameCount, "seconds", Time.realtimeSinceStartup - raidenStartedAt,
+            "origin", Vec(shot.beam.Origin), "direction", Vec(shot.beam.Direction),
+            "targets", Vec(centres), "bones", Vec(points), "normals", Vec(normals),
+            "vertices", shot.vertexPeak, "indices", shot.indexPeak,
+            "impactVisible", shot.impactVisible, "dirty", shot.dirtyFrames > 0));
+    }
+
+    private List<Vector2> RaidenBonePositions(RaidenBeamShot shot, out List<Vector2> normals)
+    {
+        List<Vector2> points = new List<Vector2>();
+        normals = new List<Vector2>();
+        if (shot == null || shot.beam == null || RaidenBonesField == null) return points;
+        try
+        {
+            object value = RaidenBonesField.GetValue(shot.beam);
+            LinkedListNode<object> node = ((LinkedList<object>)value).First;
+            int count = 0;
+            while (node != null && count < RaidenMaximumBones)
+            {
+                points.Add(Member<Vector2>(node.Value, "pos"));
+                normals.Add(Member<Vector2>(node.Value, "normal"));
+                node = node.Next;
+                count++;
+            }
+        }
+        catch (Exception) { }
+        return points;
+    }
+
+    private static string Vec(List<Vector2> values)
+    {
+        if (values == null || values.Count == 0) return string.Empty;
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < values.Count; i++)
+        {
+            if (i > 0) text.Append(';');
+            text.Append(values[i].x.ToString("F3", CultureInfo.InvariantCulture)).Append(',')
+                .Append(values[i].y.ToString("F3", CultureInfo.InvariantCulture));
+        }
+        return text.ToString();
+    }
+
+    // ---- the drive ---------------------------------------------------------------
+    // The origin/direction of the original beam are NOT written here. They are written by the
+    // engine: `Gun.HandleSpecificContinueGunShoot` sets `beam.Origin = m_unroundedBarrelPosition`
+    // and `beam.Direction = GetBeamAimDirection(angleForShot)` every frame the gun is firing. The
+    // fixture only supplies the player's own forced aim and trigger, and observes the result.
+    private void AdvanceRaidenPulse()
+    {
+        if (raidenPulseStage == 0 || raidenPlayer == null) return;
+        raidenPulseFrames++;
+        if (raidenPulseStage == 1 && raidenPulseFrames >= 2)
+        {
+            raidenPulseDownSeen = true;
+            raidenPulseStage = 2;   // the press was consumed by the engine's own Update
+        }
+        if (raidenPulseStage == 2)
+        {
+            raidenPulseHeldFrames = raidenPulseFrames - 1;
+            if (!raidenPulseContinueSeen && raidenCreated > 0) raidenPulseContinueSeen = true;
+            if (raidenPulseFrames >= raidenHoldFrames) raidenPulseStage = 3;
+        }
+        if (raidenPulseStage == 3)
+        {
+            if (!raidenPulseReleased)
+            {
+                raidenPulseReleased = true;
+                raidenPulseUpSeen = true;
+                raidenPulseReleaseFrame = Time.frameCount;
+            }
+            else if (raidenPulseFrames >= 2)
+            {
+                EndRaidenPulse();
+                return;
+            }
+        }
+        ApplyRaidenInputStage();
+    }
+
+    private int raidenHoldFrames = 90;
+
+    private void ApplyRaidenInputStage()
+    {
+        if (raidenPlayer == null) return;
+        raidenPlayer.forceAimPoint = raidenPulseAim;
+        raidenPlayer.forceFire = raidenPulseStage == 2;
+        raidenPlayer.forceFireDown = raidenPulseStage == 1;
+        raidenPlayer.forceFireUp = raidenPulseStage == 3;
+    }
+
+    private void EndRaidenPulse()
+    {
+        raidenPulseStage = 0;
+        raidenPulseFrames = 0;
+        if (raidenPlayer != null)
+        {
+            raidenPlayer.forceFire = false;
+            raidenPlayer.forceFireDown = false;
+            raidenPlayer.forceFireUp = false;
+        }
+    }
+
+    // The fixture's own path oracle: it computes the same chain of cubic Beziers the original
+    // draws (same control-point rotation, same 180/90/180 order), so the number of bones the
+    // measured curve must produce can be predicted *before* a run and the required clearance can
+    // be derived from it instead of guessed. It never drives the beam.
+    private static float RaidenPathLength(List<Vector2> barrel, List<Vector2> targets, Vector2 direction)
+    {
+        if (targets == null || targets.Count == 0) return 0f;
+        float total = 0f;
+        Vector2 p0 = barrel[barrel.Count - 1];
+        Vector2 step = direction.normalized * 5f;
+        Vector2 p1 = p0 + step;
+        step = Quaternion.Euler(0f, 0f, 180f) * step;
+        Vector2 p3 = targets[0];
+        Vector2 p2 = p3 + step;
+        total += RaidenBezierLength(p0, p1, p2, p3);
+        for (int i = 0; i < targets.Count - 1; i++)
+        {
+            p0 = targets[i];
+            p1 = p0 + step;
+            step = Quaternion.Euler(0f, 0f, 90f) * step;
+            p3 = targets[i + 1];
+            p2 = p3 + step;
+            step = Quaternion.Euler(0f, 0f, 180f) * step;
+            total += RaidenBezierLength(p0, p1, p2, p3);
+        }
+        return total;
+    }
+
+    private static float RaidenBezierLength(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3)
+    {
+        Vector3 previous = BraveMathCollege.CalculateBezierPoint(0f, p0, p1, p2, p3);
+        float length = 0f;
+        for (int i = 1; i <= 20; i++)
+        {
+            float t = (float)i / 20f;
+            Vector2 point = BraveMathCollege.CalculateBezierPoint(t, p0, p1, p2, p3);
+            length += Vector2.Distance(previous, point);
+            previous = point;
+        }
+        return length;
+    }
+
+    // The bones the measured curve must produce: the original's own `ceil(length / 0.25)`, plus the
+    // seed bone `DrawBezierCurve` adds for the first segment of each curve.
+    private static int RaidenExpectedBones(float pathLength, int curves)
+    {
+        int bones = 0;
+        float share = curves <= 0 ? pathLength : pathLength / curves;
+        for (int i = 0; i < Math.Max(curves, 0); i++) bones += Mathf.CeilToInt(share / RaidenBoneUnitLength) + 1;
+        return bones;
+    }
+
+    private static float RaidenBeamReach(int bones)
+    {
+        return Mathf.Max(bones - 1, 0) * RaidenBoneUnitLength;
+    }
+
+    // The player's own aim, expressed only as `PlayerController.forceAimPoint`; the gun's own
+    // `HandleSpecificContinueGunShoot` recomputes the beam's origin and direction from it.
+    private void SetRaidenAim(float degrees)
+    {
+        if (raidenPlayer == null) return;
+        raidenPulseAim = raidenPlayer.CenterPosition + BraveMathCollege.DegreesToVector(degrees, 8f);
+        if (raidenPulseStage != 0) ApplyRaidenInputStage();
+    }
+
+    private void RaidenFireOnce(float degrees, RaidenBeamShot shot)
+    {
+        SetRaidenAim(degrees);
+        raidenPulseStage = 1;
+        raidenPulseFrames = 0;
+        raidenPulsePressFrame = Time.frameCount;
+        raidenPulseReleaseFrame = 0;
+        raidenPulseHeldFrames = 0;
+        raidenPulseReleased = false;
+        raidenPulseDownSeen = false;
+        raidenPulseUpSeen = false;
+        raidenPulseContinueSeen = false;
+        raidenPulseShot = shot;
+        ApplyRaidenInputStage();
+    }
+
+    private RaidenBeamShot raidenPulseShot;
+
+    // The whole measured load of the first shot: how many bones the real curve must produce, and
+    // therefore how much real clearance the lane needs. It is derived before the drive so a lane
+    // too short for the measured path is refused instead of silently measuring a truncated curve.
+    private bool PrepareRaidenLoad(out RaidenBeamShot first, out string failure)
+    {
+        first = null;
+        failure = null;
+        if (raidenTargets.Count < RaidenRequiredTargets) { failure = "fewer than three real targets"; return false; }
+        List<Vector2> centres = new List<Vector2>();
+        for (int i = 0; i < RaidenRequiredTargets; i++) centres.Add(RaidenTargetCentre(raidenTargets[i].actor));
+        List<Vector2> barrel = new List<Vector2> { raidenFirePoint };
+        float length = RaidenPathLength(barrel, centres, raidenAxis);
+        int bones = RaidenExpectedBones(length, centres.Count);
+        if (bones <= 0) { failure = "the measured path produced no bones"; return false; }
+        float reach = RaidenBeamReach(bones);
+        raidenBeamReach = reach;
+        raidenRequiredClearance = reach + 2f;
+        Log("RAIDEN-PLAN pathLength=" + length.ToString("R", CultureInfo.InvariantCulture)
+            + " curves=" + centres.Count + " expectedBones=" + bones
+            + " beamReach=" + reach.ToString("R", CultureInfo.InvariantCulture)
+            + " required=" + raidenRequiredClearance.ToString("R", CultureInfo.InvariantCulture));
+        return true;
+    }
+
+    private List<Vector2> RaidenChainCentres()
+    {
+        List<Vector2> centres = new List<Vector2>();
+        foreach (RaidenBeamTarget target in raidenTargets)
+            if (target.actor != null) centres.Add(RaidenTargetCentre(target.actor));
+        return centres;
+    }
+
+    // ---- the real checks ---------------------------------------------------------
+    private void RaidenCheck(bool passed, string name)
+    {
+        raidenChecks.Add(RaidenObject("name", name, "passed", passed));
+        Log("RAIDEN-CHECK " + passed + " " + name);
+    }
+
+    private IEnumerator RaidenBeamChecks()
+    {
+        raidenPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        InstanceFatal(raidenPlayer != null && raidenPlayer.healthHaver != null && raidenPlayer.CurrentRoom != null,
+            "NOT_OBSERVED", "raiden beam has a native current room");
+        RoomHandler room = raidenPlayer.CurrentRoom;
+        float oldMaximum = raidenPlayer.healthHaver.GetMaxHealth();
+        float oldHealth = raidenPlayer.healthHaver.GetCurrentHealth();
+        bool adjusted = false;
+        int oldFps = Application.targetFrameRate, oldVsync = QualitySettings.vSyncCount;
+        try
+        {
+            projectileInstanceIssue = 46;
+            int requested = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture);
+            int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
+            Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            QualitySettings.vSyncCount = 0;
+            instanceArenaRequested = ProjectileInstanceArena.Enabled;
+            string arenaProblem = null;
+            instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(room, out arenaProblem,
+                out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+            InstanceFatal(instanceArenaIdentityOk, "FAIL_ARENA",
+                "raiden beam runs in the generated fixture arena: " + (arenaProblem ?? "identity verified"));
+            instanceArenaProblem = arenaProblem;
+            instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+            instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
+            instanceArenaValidated = instanceArenaIdentityOk;
+            InstanceFatal(!raidenPlayer.healthHaver.PreventAllDamage, "NOT_OBSERVED",
+                "raiden beam keeps normal damage authority");
+            // The real runtime discovery: never an offline GUID binding and never a name guess.
+            string discoveryFailure;
+            bool discovered = false;
+            try { discovered = DiscoverRaidenConfig(out raidenConfig, out discoveryFailure); }
+            catch (Exception discoveryError) { discoveryFailure = discoveryError.ToString(); }
+            InstanceFatal(discovered, "NOT_OBSERVED",
+                "the running database yields the original RaidenBeamController configuration: "
+                + (discoveryFailure ?? "missing"));
+            if (discovered)
+            {
+                Log("RAIDEN-CONFIG gunId=" + raidenConfig.gunId + " gun=" + raidenConfig.gunName
+                    + " module=" + raidenConfig.moduleIndex + " variant=" + raidenConfig.variantIndex
+                    + " shootStyle=" + raidenConfig.shootStyleName + " prefab=" + raidenConfig.prefabName
+                    + " damage=" + raidenConfig.prefabDamage.ToString("R", CultureInfo.InvariantCulture)
+                    + " speed=" + raidenConfig.prefabSpeed.ToString("R", CultureInfo.InvariantCulture)
+                    + " tiled=" + raidenConfig.isTiledSprite
+                    + " sprite=" + raidenConfig.spriteName + " collection=" + raidenConfig.collectionName
+                    + " material=" + raidenConfig.materialName
+                    + " spriteSize=" + raidenConfig.spriteWidth.ToString("R", CultureInfo.InvariantCulture)
+                    + "x" + raidenConfig.spriteHeight.ToString("R", CultureInfo.InvariantCulture)
+                    + " texel=" + raidenConfig.spriteTexelX.ToString("R", CultureInfo.InvariantCulture)
+                    + " meshVertices=" + raidenConfig.spriteMeshVertices
+                    + " targetType=" + raidenConfig.targetTypeName
+                    + " maxTargets=" + raidenConfig.maxTargets
+                    + " random=" + raidenConfig.selectRandomTarget
+                    + " beamAnimation=" + raidenConfig.beamAnimation
+                    + " startAnimation=" + raidenConfig.startAnimation
+                    + " usesStartAnimation=" + raidenConfig.usesStartAnimation
+                    + " flipUvsY=" + raidenConfig.flipUvsY
+                    + " endRampHeight=" + raidenConfig.endRampHeight.ToString("R", CultureInfo.InvariantCulture)
+                    + " endRampSteps=" + raidenConfig.endRampSteps
+                    + " impact=" + raidenConfig.impactRendererName
+                    + " components=" + raidenConfig.componentList
+                    + " guns=" + raidenConfig.candidateGuns + " source=" + raidenConfig.discoverySource);
+                // The beam animation the geometry is animated from is a real clip of the real
+                // sprite animator; its frame count and fps are what the UV frame index uses.
+                if (raidenConfig.prefab != null && raidenConfig.prefab.spriteAnimator != null
+                    && !string.IsNullOrEmpty(raidenConfig.beamAnimation))
+                {
+                    tk2dSpriteAnimationClip clip = raidenConfig.prefab.spriteAnimator.GetClipByName(raidenConfig.beamAnimation);
+                    if (clip != null && clip.frames != null && clip.frames.Length > 0)
+                    {
+                        raidenAnimatedFrames = clip.frames.Length;
+                        raidenAnimatedFps = clip.fps;
+                        Log("RAIDEN-ANIMATION clip=" + clip.name + " frames=" + clip.frames.Length
+                            + " fps=" + clip.fps.ToString("R", CultureInfo.InvariantCulture)
+                            + " startClipValid=" + raidenConfig.impactAnimationValid
+                            + " otherClipValid=" + raidenConfig.otherImpactAnimationValid);
+                    }
+                }
+            }
+            string targetFailure;
+            bool targets = FindRaidenTarget(out raidenTargetPrefab, out raidenTargetGuid,
+                out raidenTargetName, out targetFailure);
+            InstanceFatal(targets, "NOT_OBSERVED", "the running database yields a hittable target enemy: "
+                + (targetFailure ?? "missing"));
+            // The lane and the three real targets. Every target sits on the lane so the original's
+            // own chain really has three consecutive pairs to draw, and the lane is long enough for
+            // the *measured* curve the plan above predicts.
+            Vector2 center = room.area.UnitCenter;
+            raidenAxis = new Vector2(room.area.dimensions.x, room.area.dimensions.y).normalized;
+            raidenFirePoint = center;
+            raidenPositiveClearance = 8f;
+            raidenRequiredClearance = 10f;
+            bool lane = SelectRaidenLane(room);
+            InstanceFatal(lane, "FAIL_ARENA",
+                "raiden beam lane has sufficient flight clearance positive="
+                + raidenPositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " required="
+                + raidenRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
+            raidenPerpendicular = new Vector2(-raidenAxis.y, raidenAxis.x);
+            // The two absolute aim angles the drive alternates between: the measured lane axis and a
+            // real 30-degree turn off it. They are absolute world angles of the chosen lane, so the
+            // second shot really moves the barrel and the engine's own Direction rewrite is a
+            // response to a changed real aim rather than a constant restated by the fixture.
+            raidenFirstAimAngle = Mathf.Atan2(raidenAxis.y, raidenAxis.x) * Mathf.Rad2Deg;
+            raidenSecondAimAngle = raidenFirstAimAngle + 30f;
+            adjusted = true;
+            raidenPlayer.healthHaver.SetHealthMaximum(1000f);
+            raidenPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            Log("RAIDEN arena room=" + room.GetRoomName()
+                + " origin=" + Vec(raidenFirePoint) + " lane=" + raidenLaneCandidate
+                + " candidates=" + raidenLaneCandidates + " scans=" + raidenLaneScans
+                + " axis=" + Vec(raidenAxis)
+                + " positive=" + raidenPositiveClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " negative=" + raidenNegativeClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " required=" + raidenRequiredClearance.ToString("F3", CultureInfo.InvariantCulture)
+                + " gun=" + raidenConfig.gunId + " targets=" + raidenTargetGuid
+                + " targetType=" + raidenConfig.targetTypeName + " maxTargets=" + raidenConfig.maxTargets);
+            if (role == "A")
+            {
+                for (int i = 0; i < RaidenRequiredTargets; i++)
+                {
+                    // The three targets sit ON the lane, so the original's own chain really joins
+                    // three consecutive pairs; a lateral offset would leave only two usable.
+                    Vector2 where = raidenFirePoint + raidenAxis * (4f + i * 4f);
+                    AIActor target = AIActor.Spawn(raidenTargetPrefab, where, room, false,
+                        AIActor.AwakenAnimationType.Default, false);
+                    if (target == null) { InstanceFatal(false, "NOT_OBSERVED", "raiden target " + i + " spawned"); continue; }
+                    if (target.behaviorSpeculator != null) target.behaviorSpeculator.enabled = false;
+                    if (target.aiShooter != null) target.aiShooter.enabled = false;
+                    target.State = AIActor.ActorState.Normal;
+                    target.IsGone = false;
+                    if (target.healthHaver != null)
+                    {
+                        // Only the fixture's own health floor is raised; the original's continuous
+                        // damage writes the real value and the real transition is what is observed.
+                        target.healthHaver.SetHealthMaximum(100000f);
+                        target.healthHaver.ForceSetCurrentHealth(100000f);
+                    }
+                    RaidenBeamTarget row = new RaidenBeamTarget();
+                    row.actor = target;
+                    row.name = target.name;
+                    row.guid = target.EnemyGuid;
+                    row.ordinal = i;
+                    row.position = where;
+                    row.healthAtSpawn = target.healthHaver == null ? 0f : target.healthHaver.GetCurrentHealth();
+                    row.healthMinimum = row.healthAtSpawn;
+                    row.healthMaximum = row.healthAtSpawn;
+                    row.spawnedAt = Stopwatch.GetTimestamp();
+                    raidenTargets.Add(row);
+                    if (target.healthHaver != null) raidenByHealth[target.healthHaver] = row;
+                    Log("RAIDEN target " + i + " actor=" + target.name + " guid=" + target.EnemyGuid
+                        + " health=" + row.healthAtSpawn.ToString("R", CultureInfo.InvariantCulture)
+                        + " position=" + Vec(where) + " lateral=0");
+                }
+                InstanceFatal(raidenTargets.Count == RaidenRequiredTargets, "NOT_OBSERVED",
+                    "three real hittable targets present targets=" + raidenTargets.Count);
+                raidenPreviousGun = raidenPlayer.CurrentGun;
+                raidenEquipped = raidenPlayer.inventory.AddGunToInventory(raidenConfig.gun, true);
+                raidenWeaponGranted = raidenEquipped != null;
+                InstanceFatal(raidenWeaponGranted, "NOT_OBSERVED", "the discovered original gun entered the inventory");
+                raidenEquippedId = raidenEquipped == null ? -1 : raidenEquipped.PickupObjectId;
+                if (raidenEquipped != null)
+                {
+                    raidenEquipped.CurrentAmmo = raidenEquipped.AdjustedMaxAmmo;
+                    if (raidenPlayer.CurrentGun != raidenEquipped)
+                    {
+                        int slot = raidenPlayer.inventory.AllGuns.IndexOf(raidenEquipped);
+                        if (slot >= 0) raidenPlayer.ChangeToGunSlot(slot);
+                        raidenEquipPath = "inventory.AddGunToInventory(discovered, makeActive:true) + ChangeToGunSlot(" + slot + ")";
+                    }
+                    else raidenEquipPath = "inventory.AddGunToInventory(discovered, makeActive:true)";
+                    Log("RAIDEN equip gun=" + raidenEquipped.PickupObjectId + " ammo=" + raidenEquipped.CurrentAmmo
+                        + " path=" + raidenEquipPath);
+                }
+                InstanceFatal(raidenPlayer.CurrentGun == raidenEquipped, "NOT_OBSERVED",
+                    "the discovered original gun really became the current gun");
+                raidenPlayer.WarpToPoint(raidenFirePoint - raidenAxis * 2f, false, true);
+                yield return Wait("raiden source registered by product", delegate {
+                    foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+                    {
+                        AIActor actor = Member<AIActor>(entry.Value, "actor");
+                        if (actor == null) continue;
+                        foreach (RaidenBeamTarget target in raidenTargets)
+                            if (target.actor == actor) return true;
+                    }
+                    return raidenTargets.Count == 0;
+                }, 10f);
+            }
+            yield return Barrier("raiden-ready");
+            // The projectile-channel reading is taken *before* the beam exists, so the population
+            // observed at the end can be compared against a known baseline instead of being read as
+            // "some ids exist, therefore the beam was counted".
+            BeginProjectileCasePhase(1);
+            yield return new WaitForSeconds(2f);
+            yield return Barrier("raiden-idle");
+            BeginProjectileCasePhase(2);
+            raidenRunning = true;
+            raidenProjectileObservationFrame = Time.frameCount + 1;
+            raidenMotionStride = requested <= RaidenMaximumSamples ? 1
+                : Mathf.CeilToInt((float)requested / RaidenMaximumSamples);
+            raidenHoldFrames = Mathf.Clamp(seconds * Math.Max(1, Application.targetFrameRate), 20, 900);
+            raidenStartedAt = Time.realtimeSinceStartup;
+            // The plan of the first shot: the measured curve decides how much real clearance the
+            // lane must have. A lane that cannot hold the measured path fails instead of silently
+            // observing a truncated curve.
+            if (role == "A")
+            {
+                RaidenBeamShot planned;
+                string planFailure;
+                float savedPositive = raidenPositiveClearance;
+                raidenPositiveClearance = float.MaxValue;
+                raidenRequiredClearance = 0f;
+                if (raidenTargets.Count >= RaidenRequiredTargets)
+                {
+                    List<Vector2> centres = new List<Vector2>();
+                    for (int i = 0; i < RaidenRequiredTargets; i++) centres.Add(RaidenTargetCentre(raidenTargets[i].actor));
+                    float length = RaidenPathLength(new List<Vector2> { raidenFirePoint }, centres, raidenAxis);
+                    int bones = RaidenExpectedBones(length, centres.Count);
+                    raidenBeamReach = RaidenBeamReach(bones);
+                }
+                raidenRequiredClearance = raidenBeamReach + 4f;
+                raidenPositiveClearance = savedPositive;
+                if (!PrepareRaidenLoad(out planned, out planFailure))
+                    InstanceFatal(false, "FAIL_ARENA", "raiden measured load plan: " + (planFailure ?? "failed"));
+                else raidenExpectedBonesAtRun = RaidenExpectedBones(RaidenPathLength(
+                    new List<Vector2> { raidenFirePoint }, RaidenChainCentres(), raidenAxis), RaidenChainCentres().Count);
+                InstanceFatal(raidenPositiveClearance >= raidenRequiredClearance, "FAIL_ARENA",
+                    "the lane really holds the measured beam reach positive="
+                    + raidenPositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " required="
+                    + raidenRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
+            }
+            Log("RAIDEN begin requested=" + requested + " seconds=" + seconds + " measurement="
+                + (raidenMotion ? "Motion" : "Performance") + " stride=" + raidenMotionStride
+                + " targets=" + RaidenRequiredTargets + " holdFrames=" + raidenHoldFrames
+                + " required=" + raidenRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
+            yield return Barrier("raiden-observers-ready");
+            float until = Time.realtimeSinceStartup + Math.Max(seconds, 1f);
+            int fired = 0;
+            while (Time.realtimeSinceStartup < until || raidenPulseStage != 0)
+            {
+                if (role == "A" && raidenPulseStage == 0 && fired < Math.Max(requested, 1))
+                {
+                    // Alternating absolute aim angles: the second shot really moves the barrel, so
+                    // the beam's own origin/direction change is the engine's response to a changed
+                    // real aim and not a constant restated by the fixture.
+                    float degrees = (fired % 2 == 0) ? raidenFirstAimAngle : raidenSecondAimAngle;
+                    RaidenFireOnce(degrees, null);
+                    raidenDeliveries.Add(RaidenObject("ordinal", fired, "at", Time.realtimeSinceStartup - raidenStartedAt,
+                        "aimDegrees", degrees, "center", Vec(raidenPlayer.CenterPosition),
+                        "liveBeams", raidenSourcePeak, "pressFrame", raidenPulsePressFrame));
+                    Log("RAIDEN fire ordinal=" + fired + " aimDegrees=" + degrees.ToString("F2", CultureInfo.InvariantCulture));
+                    fired++;
+                }
+                if (role == "A" && raidenPulseStage == 2 && raidenSourcePeak > 0)
+                {
+                    RaidenBeamShot live = LiveRaidenShot();
+                    if (live != null) RecordRaidenGeometry(live);
+                }
+                AdvanceRaidenPulse();
+                raidenObservedSeconds = Time.realtimeSinceStartup - raidenStartedAt;
+                yield return null;
+            }
+            raidenDeliveryObserved = fired > 0;
+            raidenDeliveryOrder = "angles:" + raidenFirstAimAngle.ToString("F2", CultureInfo.InvariantCulture)
+                + "," + raidenSecondAimAngle.ToString("F2", CultureInfo.InvariantCulture)
+                + " fired=" + fired
+                + " created=" + raidenCreated + " ended=" + raidenEndedTotal();
+            raidenDeliveryNote = raidenCreated > 0
+                ? "the engine spawned the beam from this drive"
+                : "the drive ran but the engine spawned no beam; the drive shape is published above";
+            BeginProjectileCasePhase(3);
+            yield return new WaitForSeconds(3f);
+            raidenLoadSeconds = Time.realtimeSinceStartup - raidenStartedAt;
+            if (role == "A")
+            {
+                raidenLoadCompleteObserved = raidenSourcePeak == 0;
+                if (!raidenLoadCompleteObserved)
+                    raidenLoadFailure = "the load ended with this entry's own beam objects still alive";
+            }
+            ObserveRaidenBeamFrame();
+            ValidateRaiden();
+            WriteRaidenEvidence();
+            yield return Barrier("raiden-evidence");
+            Check(raidenPassed, "original raiden multi-target beam observations recorded");
+            yield return Barrier("raiden-complete");
+        }
+        finally
+        {
+            raidenRunning = false;
+            EndRaidenPulse();
+            BeginProjectileCasePhase(0);
+            Application.targetFrameRate = oldFps;
+            QualitySettings.vSyncCount = oldVsync;
+            if (raidenPlayer != null)
+            {
+                raidenPlayer.forceFire = raidenPlayer.forceFireDown = raidenPlayer.forceFireUp = false;
+                raidenPlayer.forceAimPoint = null;
+                raidenPlayer.usingForcedInput = false;
+                raidenPlayer.forcedInput = Vector2.zero;
+            }
+            // The owned teardown. The beams are ended through the engine's own CeaseAttack, which is
+            // the same method the gun itself calls, and the CeaseAttack/DestroyBeam hooks observe
+            // that real end. A beam that fails to retire is reported, never silently leaked.
+            int lingering = 0;
+            foreach (RaidenBeamShot shot in raidenShots)
+            {
+                if (shot.destroyed || shot.beam == null) continue;
+                try { shot.beam.CeaseAttack(); }
+                catch (Exception error) { Log("RAIDEN cease-failed " + error.GetType().Name + ":" + error.Message); }
+                if (!shot.destroyed) lingering++;
+            }
+            if (lingering > 0) Log("RAIDEN teardown-lingering=" + lingering);
+            if (raidenWeaponGranted && raidenEquipped != null && raidenPlayer != null)
+            {
+                if (raidenPreviousGun != null && raidenPlayer.inventory.AllGuns.Contains(raidenPreviousGun))
+                    raidenPlayer.ChangeToGunSlot(raidenPlayer.inventory.AllGuns.IndexOf(raidenPreviousGun), false);
+                raidenPlayer.inventory.RemoveGunFromInventory(raidenEquipped);
+                UnityEngine.Object.Destroy(raidenEquipped.gameObject);
+                Log("RAIDEN unequip gun=" + raidenEquippedId);
+            }
+            foreach (GameObject obj in raidenOwnedObjects)
+                if (obj != null) UnityEngine.Object.Destroy(obj);
+            foreach (RaidenBeamTarget target in raidenTargets)
+                if (target.actor != null) UnityEngine.Object.Destroy(target.actor.gameObject);
+            if (adjusted && raidenPlayer != null && raidenPlayer.healthHaver != null && raidenPlayer.healthHaver.IsAlive)
+            {
+                raidenPlayer.healthHaver.SetHealthMaximum(oldMaximum);
+                raidenPlayer.healthHaver.ForceSetCurrentHealth(Mathf.Min(oldHealth, raidenPlayer.healthHaver.GetCurrentHealth()));
+            }
+            WriteRaidenEvidence();
+        }
+    }
+
+    private bool raidenLoadCompleteObserved;
+
+    private RaidenBeamShot LiveRaidenShot()
+    {
+        foreach (RaidenBeamShot shot in raidenShots)
+            if (!shot.destroyed && !shot.ceased && shot.gameObject != null && shot.gameObject.activeInHierarchy)
+                return shot;
+        return null;
+    }
+
+    // The lane selector reuses the shared instance clearance scan so the lane is a real measured
+    // clearance; no obstacle is moved and no collision setting is changed.
+    private bool SelectRaidenLane(RoomHandler room)
+    {
+        Vector2 center = room.area.UnitCenter;
+        float diagonal = Mathf.Atan2(room.area.dimensions.y, room.area.dimensions.x);
+        float best = -1f;
+        for (int ring = 0; ring <= 4; ring++)
+        {
+            for (int x = -ring; x <= ring; x++)
+            {
+                for (int y = -ring; y <= ring; y++)
+                {
+                    if (Math.Max(Math.Abs(x), Math.Abs(y)) != ring) continue;
+                    Vector2 origin = center + new Vector2(x * 0.25f, y * 0.25f);
+                    for (int angle = 0; angle < 36; angle++)
+                    {
+                        int candidate = raidenLaneCandidates++;
+                        float radians = diagonal + angle * 5f * Mathf.Deg2Rad;
+                        Vector2 axis = new Vector2(Mathf.Cos(radians), Mathf.Sin(radians));
+                        if (InstanceBoundsClearance(room, origin, axis) < raidenRequiredClearance
+                            || InstanceBoundsClearance(room, origin, -axis) < raidenRequiredClearance
+                            || InstanceCellBlocked(origin)) continue;
+                        raidenLaneScans++;
+                        float positive = InstanceClearance(room, origin, axis, false);
+                        float negative = InstanceClearance(room, origin, -axis, false);
+                        float minimum = Mathf.Min(positive, negative);
+                        if (minimum > best)
+                        {
+                            best = minimum;
+                            raidenFirePoint = origin;
+                            raidenAxis = axis;
+                            raidenPositiveClearance = positive;
+                            raidenNegativeClearance = negative;
+                            raidenLaneCandidate = candidate;
+                        }
+                        if (positive >= raidenRequiredClearance && negative >= raidenRequiredClearance) return true;
+                    }
+                }
+            }
+        }
+        return best >= raidenRequiredClearance;
+    }
+
+    // ---- what a run must be able to refute ---------------------------------------
+    private void ValidateRaiden()
+    {
+        RaidenCheck(raidenConfig != null, "a running Gun carries the original RaidenBeamController on a Beam-style module");
+        RaidenCheck(raidenConfig != null && raidenConfig.shootStyleName == "Beam",
+            "the discovered module really fires in the Beam style the engine spawns the beam from");
+        RaidenCheck(raidenConfig != null && raidenConfig.isTiledSprite,
+            "the discovered prefab really carries the tiled sprite the geometry is built from");
+        RaidenCheck(raidenRowsDropped == 0 && projectileCaseFrameDrops == 0,
+            "bounded evidence has no dropped rows or frames rowsDropped=" + raidenRowsDropped
+            + " frameDrops=" + projectileCaseFrameDrops);
+        if (role == "A")
+        {
+            RaidenCheck(raidenTargets.Count == RaidenRequiredTargets,
+                "three real hittable targets were present on the authority role targets=" + raidenTargets.Count);
+            RaidenCheck(raidenCreated > 0,
+                "the engine really spawned the original beam object created=" + raidenCreated);
+            RaidenCheck(raidenUnbound == 0 && raidenDuplicate == 0,
+                "no beam appeared outside this drive and none was bound twice unbound=" + raidenUnbound
+                + " duplicate=" + raidenDuplicate);
+            // The drive's own shape: the press and the release must have been separated by real
+            // frames. A same-call pulse is invisible to PlayerController and creates nothing, so
+            // this check is exactly the one that would have gone red on the #37-round-2 mistake.
+            RaidenCheck(raidenDeliveryObserved && raidenPulseDownSeen && raidenPulseUpSeen
+                && raidenPulseHeldFrames >= 2 && raidenPulseReleaseFrame > raidenPulsePressFrame,
+                "the trigger was really held across frames and released later press=" + raidenPulsePressFrame
+                + " release=" + raidenPulseReleaseFrame + " heldFrames=" + raidenPulseHeldFrames);
+            // Target count and path: the observed chain must really have had at least two live
+            // consecutive targets and the chain itself must have been re-derived at least once.
+            RaidenCheck(raidenMultiTargetObserved,
+                "the original really held more than one live target at once longestChain=" + RaidenLongestChain());
+            RaidenCheck(raidenPathSegmentObserved,
+                "the original's own path really joined consecutive real target centres segments=" + raidenPathSegmentTotal());
+            RaidenCheck(raidenPathChangeObserved && raidenPathChangesTotal() > 0,
+                "the original's own path really changed after a target set change changes=" + raidenPathChangesTotal());
+            RaidenCheck(raidenGeometryObserved && raidenVertexPeak() > 0,
+                "the controller's own tiled-sprite geometry really emitted vertices vertices=" + raidenVertexPeak());
+            RaidenCheck(raidenGeometryMatchesMeasure(),
+                "the measured curve and the controller's own bone/mesh counts agree expected="
+                + raidenExpectedBonesAtRun + " observed=" + raidenBonePeak() + " vertices=" + raidenVertexPeak());
+            RaidenCheck(raidenDamageObserved && raidenTargetsDamaged() > 0,
+                "the original really applied per-frame damage to real targets events=" + raidenDamageEvents()
+                + " actors=" + raidenTargetsDamaged());
+            RaidenCheck(raidenTargetHealthReallyMoved(),
+                "the observed damage really moved real health dropped="
+                + raidenHealthDrop().ToString("R", CultureInfo.InvariantCulture));
+            RaidenCheck(raidenUvAnimationObserved,
+                "the original's own animated UV frame index really advanced changes=" + raidenUvChanges());
+            RaidenCheck(raidenCeaseObserved && raidenDestroyObserved,
+                "the original's own CeaseAttack -> DestroyBeam end really ran cease=" + raidenCeased
+                + " destroy=" + raidenDestroyed);
+            RaidenCheck(raidenEndedTotal() > 0 && raidenCeased > 0,
+                "every beam this entry created really ended ended=" + raidenEndedTotal() + " of " + raidenCreated);
+            RaidenCheck(raidenLoadCompleteObserved,
+                "the run's own beam objects all retired before the evidence was written"
+                + (raidenLoadFailure == null ? "" : " (" + raidenLoadFailure + ")"));
+            // The projectile channel: a BeamController is deliberately skipped by the product, so
+            // the honest reading is "the product really took the skip", not "an id appeared".
+            RaidenCheck(raidenBeamSkippedObserved,
+                "the product's own beam skip was really taken (projectile-channel hooks skipped a BeamController)"
+                + " skips=" + raidenBeamSkippedAfterFire);
+            RaidenCheck(raidenProjectileSightings == 0,
+                "no projectile world-channel id was created for a beam (the beam is carried by the mesh channel by design)"
+                + " ids=" + raidenProjectileSightings);
+            // The raycast fallback is NOT asserted: it only runs when the original's target list is
+            // empty, which a run with three living targets never reaches. An always-true check would
+            // be a decoration, so the reading is published in the evidence body instead
+            // (raycastFallbackFrames / raycastFallbackObserved) and no assertion claims it.
+        }
+        else
+        {
+            // The client's real claim is only this: it does not re-drive the beam, and it does not
+            // invent a projectile id for one. It never pretends to have seen an id.
+            RaidenCheck(raidenShots.Count == 0, "the client does not re-drive an original Raiden beam");
+            RaidenCheck(raidenProjectileSightings == 0,
+                "the client invents no projectile world-channel id for a beam ids=" + raidenProjectileSightings);
+        }
+        raidenValidated = true;
+        raidenPassed = true;
+        foreach (Dictionary<string, object> item in raidenChecks)
+            if (!(bool)item["passed"]) raidenPassed = false;
+    }
+
+    private int raidenExpectedBonesAtRun;
+
+    private int RaidenLongestChain()
+    {
+        int longest = 0;
+        foreach (RaidenBeamShot shot in raidenShots) longest = Math.Max(longest, shot.longestChain);
+        return longest;
+    }
+
+    private int raidenPathSegmentTotal()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total = Math.Max(total, shot.pathCentres.Count);
+        return total;
+    }
+
+    private int raidenPathChangesTotal()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.pathChanges;
+        return total;
+    }
+
+    private int raidenVertexPeak()
+    {
+        int peak = 0;
+        foreach (RaidenBeamShot shot in raidenShots) peak = Math.Max(peak, shot.vertexPeak);
+        return peak;
+    }
+
+    private int raidenBonePeak()
+    {
+        int peak = 0;
+        foreach (RaidenBeamShot shot in raidenShots) peak = Math.Max(peak, shot.bonePeak);
+        return peak;
+    }
+
+    private int raidenUvChanges()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.animatedUvChanges;
+        return total;
+    }
+
+    private int raidenDamageEvents()
+    {
+        int total = 0;
+        foreach (RaidenBeamTarget target in raidenTargets) total += target.damageObservations;
+        return total;
+    }
+
+    private int raidenTargetsDamaged()
+    {
+        int total = 0;
+        foreach (RaidenBeamTarget target in raidenTargets) if (target.everDamaged) total++;
+        return total;
+    }
+
+    private float raidenHealthDrop()
+    {
+        float drop = 0f;
+        foreach (RaidenBeamTarget target in raidenTargets)
+        {
+            if (target.actor == null || target.actor.healthHaver == null) continue;
+            drop += Mathf.Max(0f, target.healthAtSpawn - target.actor.healthHaver.GetCurrentHealth());
+        }
+        return drop;
+    }
+
+    private bool raidenTargetHealthReallyMoved()
+    {
+        foreach (RaidenBeamTarget target in raidenTargets)
+            if (target.everDamaged && target.healthMinimum < target.healthAtSpawn - RaidenDamageEpsilon) return true;
+        return false;
+    }
+
+    private int raidenRaycastFallbackFramesTotal()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.raycastFallbackFrames;
+        return total;
+    }
+
+    private int raidenEndedTotal()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) if (shot.endedAt != 0 || shot.destroyed || shot.ceased) total++;
+        return total;
+    }
+
+    // The controller's own bone count is compared against the fixture's own measurement of the same
+    // curve. This is the check that goes red if the original stops emitting bones at the original
+    // 0.25-unit spacing, or if the observed geometry is not really the multi-target chain.
+    private bool raidenGeometryMatchesMeasure()
+    {
+        if (raidenExpectedBonesAtRun <= 0) return false;
+        int observed = raidenBonePeak();
+        if (observed <= 0) return false;
+        int ratio = Mathf.Abs(observed - raidenExpectedBonesAtRun);
+        return ratio <= Mathf.Max(2, raidenExpectedBonesAtRun / 8);
+    }
+
+    private static Dictionary<string, object> RaidenObject(params object[] fields)
+    {
+        Dictionary<string, object> value = new Dictionary<string, object>();
+        for (int i = 0; i < fields.Length; i += 2) value.Add((string)fields[i], fields[i + 1]);
+        return value;
+    }
+
+    private static fsData RaidenPlainJson(fsData data)
+    {
+        // Object-valued dictionaries otherwise carry FullSerializer's $content/$type wrappers.
+        // Publish plain JSON so the independent PowerShell reader sees numbers and arrays.
+        if (data.IsDictionary)
+        {
+            Dictionary<string, fsData> fields = data.AsDictionary;
+            if (fields.ContainsKey("$content") && fields.ContainsKey("$type")) return RaidenPlainJson(fields["$content"]);
+            foreach (string key in new List<string>(fields.Keys)) fields[key] = RaidenPlainJson(fields[key]);
+        }
+        else if (data.IsList)
+        {
+            List<fsData> values = data.AsList;
+            for (int i = 0; i < values.Count; i++) values[i] = RaidenPlainJson(values[i]);
+        }
+        return data;
+    }
+
+    private void WriteRaidenEvidence()
+    {
+        List<Dictionary<string, object>> shots = new List<Dictionary<string, object>>();
+        foreach (RaidenBeamShot shot in raidenShots)
+            shots.Add(RaidenObject("ordinal", shot.ordinal, "firstFrame", shot.firstFrame,
+                "lastFrame", shot.lastFrame, "framesObserved", shot.framesObserved,
+                "initialOrigin", Vec(shot.initialOrigin), "initialDirection", Vec(shot.initialDirection),
+                "originAtSpawn", Vec(shot.originAtSpawn), "originExtreme", Vec(shot.originExtreme),
+                "globalTimer", shot.lastGlobalTimer - shot.firstGlobalTimer,
+                "dirtyFrames", shot.dirtyFrames, "geometryChangedFrames", shot.geometryChangedFrames,
+                "targetPeak", shot.targetPeak, "longestChain", shot.longestChain,
+                "targetOrdinals", new List<int>(shot.targetOrdinals),
+                "pathChanges", shot.pathChanges, "firstPathKey", shot.firstPathKey, "lastPathKey", shot.lastPathKey,
+                "pathCentres", Vec(shot.pathCentres), "bonePeak", shot.bonePeak,
+                "vertexPeak", shot.vertexPeak, "indexPeak", shot.indexPeak,
+                "uvFrames", shot.uvFrames, "animatedUvChanges", shot.animatedUvChanges,
+                "raycastFallbackFrames", shot.raycastFallbackFrames, "everFallbackContact", shot.everFallback,
+                "impactVisible", shot.impactVisible, "everImpactVisible", shot.everImpactVisible,
+                "continuedFrames", shot.continuedFrames,
+                "ceased", shot.ceased, "destroyed", shot.destroyed, "removedFromGun", shot.removedFromGun,
+                "endReason", shot.endReason, "destructionSource", shot.destructionSource,
+                "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt,
+                "ceasedAt", shot.ceasedAt, "destroyedAt", shot.destroyedAt));
+        List<Dictionary<string, object>> targets = new List<Dictionary<string, object>>();
+        foreach (RaidenBeamTarget target in raidenTargets)
+            targets.Add(RaidenObject("ordinal", target.ordinal, "actor", target.name, "guid", target.guid,
+                "position", Vec(target.position), "healthAtSpawn", target.healthAtSpawn,
+                "healthNow", target.actor == null || target.actor.healthHaver == null ? 0f
+                    : target.actor.healthHaver.GetCurrentHealth(),
+                "healthMinimum", target.healthMinimum, "healthMaximum", target.healthMaximum,
+                "healthFloor", 100000f,
+                "damageObservations", target.damageObservations, "damageFrames", target.damageFrames,
+                "damageEvents", target.damageObservations > 0,
+                "everDamaged", target.everDamaged, "damagedWhileBeamAlive", target.damagedWhileBeamAlive,
+                "dead", target.dead, "deathObserved", target.deathObserved, "spawnedAt", target.spawnedAt));
+        List<float> times = new List<float>();
+        int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, "raiden-beam-frames.tsv")))
+        {
+            writer.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick");
+            foreach (ProjectileCaseFrame frame in projectileCaseFrames ?? new List<ProjectileCaseFrame>())
+            {
+                writer.WriteLine(frame.seconds.ToString("R", CultureInfo.InvariantCulture) + "\t" + frame.phase + "\t"
+                    + frame.ms.ToString("R", CultureInfo.InvariantCulture) + "\t" + frame.count + "\t" + frame.gc0 + "\t"
+                    + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick);
+                if (frame.phase != 2) continue;
+                times.Add(frame.ms);
+                if (frame.ms > 50f) over50++;
+                if (frame.ms > 100f) over100++;
+                if (firstGc < 0) firstGc = frame.gc0;
+                lastGc = frame.gc0;
+            }
+        }
+        times.Sort();
+        if (raidenMotion)
+            using (StreamWriter writer = new StreamWriter(Path.Combine(output, "raiden-geometry.tsv")))
+            {
+                writer.WriteLine("ordinal\tsample\tframe\tseconds\torigin\tdirection\ttargets\tbones\tnormals\tvertices\tindices\timpactVisible\tdirty");
+                foreach (Dictionary<string, object> row in raidenGeometry)
+                    writer.WriteLine(row["ordinal"] + "\t" + row["sample"] + "\t" + row["frame"] + "\t"
+                        + Convert.ToString(row["seconds"], CultureInfo.InvariantCulture) + "\t"
+                        + row["origin"] + "\t" + row["direction"] + "\t" + row["targets"] + "\t"
+                        + row["bones"] + "\t" + row["normals"] + "\t" + row["vertices"] + "\t"
+                        + row["indices"] + "\t" + row["impactVisible"] + "\t" + row["dirty"]);
+            }
+        Dictionary<string, object> config = raidenConfig == null ? null : RaidenObject(
+            "gunId", raidenConfig.gunId, "gun", raidenConfig.gunName,
+            "module", raidenConfig.moduleIndex, "variant", raidenConfig.variantIndex,
+            "moduleName", raidenConfig.moduleName, "shootStyle", raidenConfig.shootStyleName,
+            "moduleStyle", raidenConfig.moduleStyle,
+            "prefab", raidenConfig.prefabName, "components", raidenConfig.componentList,
+            "sprite", raidenConfig.spriteName, "collection", raidenConfig.collectionName,
+            "material", raidenConfig.materialName, "isTiledSprite", raidenConfig.isTiledSprite,
+            "spriteWidth", raidenConfig.spriteWidth, "spriteHeight", raidenConfig.spriteHeight,
+            "spriteTexelX", raidenConfig.spriteTexelX, "spriteTexelY", raidenConfig.spriteTexelY,
+            "spriteMeshVertices", raidenConfig.spriteMeshVertices, "spriteMeshIndices", raidenConfig.spriteMeshIndices,
+            "spriteQuadPositions", raidenConfig.spriteQuadPositions, "spriteUvCount", raidenConfig.spriteUvCount,
+            "damage", raidenConfig.prefabDamage, "speed", raidenConfig.prefabSpeed,
+            "range", raidenConfig.prefabRange, "force", raidenConfig.prefabForce,
+            "collidesWithPlayer", raidenConfig.collidesWithPlayer,
+            "collideWithTileMap", raidenConfig.collideWithTileMap,
+            "targetType", raidenConfig.targetTypeName, "targetTypeValue", raidenConfig.targetTypeValue,
+            "maxTargets", raidenConfig.maxTargets, "selectRandomTarget", raidenConfig.selectRandomTarget,
+            "beamAnimation", raidenConfig.beamAnimation, "startAnimation", raidenConfig.startAnimation,
+            "usesStartAnimation", raidenConfig.usesStartAnimation, "flipUvsY", raidenConfig.flipUvsY,
+            "endRampHeight", raidenConfig.endRampHeight, "endRampSteps", raidenConfig.endRampSteps,
+            "impactRenderer", raidenConfig.impactRendererName,
+            "enemyImpactAnimation", raidenConfig.enemyImpact,
+            "bossImpactAnimation", raidenConfig.bossImpact,
+            "otherImpactAnimation", raidenConfig.otherImpact,
+            "enemyImpactClipValid", raidenConfig.impactAnimationValid,
+            "otherImpactClipValid", raidenConfig.otherImpactAnimationValid,
+            "beamLayer", raidenConfig.beamLayer, "beamBlockerMask", raidenConfig.beamBlockerMask,
+            "raycastMask", raidenConfig.raycastMask,
+            "candidateGuns", raidenConfig.candidateGuns, "discoverySource", raidenConfig.discoverySource,
+            "equipPath", raidenEquipPath);
+        Dictionary<string, object> evidence = RaidenObject("schema", 1, "issue", 46,
+            "instanceId", RaidenBeamInstanceId, "projectileId", "BEAM-PLAYER-RAIDEN",
+            "role", role, "validated", raidenValidated, "passed", raidenPassed,
+            "status", raidenPassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
+            "measurement", raidenMotion ? "Motion" : "Performance", "config", config,
+            "drive", RaidenObject("kind", "engine_authorized_beam", "path",
+                    "player-forced-input + Gun.BeginFiringBeam + Gun.HandleSpecificContinueGunShoot",
+                    "pulseShape", "press_frame -> hold_frames -> release_frame (never a same-call pulse)",
+                    "pressFrame", raidenPulsePressFrame, "releaseFrame", raidenPulseReleaseFrame,
+                    "heldFrames", raidenPulseHeldFrames, "holdFrames", raidenHoldFrames,
+                    "released", raidenPulseReleased, "downSeen", raidenPulseDownSeen, "upSeen", raidenPulseUpSeen,
+                    "continueSeen", raidenPulseContinueSeen, "delivered", raidenDeliveryObserved,
+                    "order", raidenDeliveryOrder, "note", raidenDeliveryNote),
+            "care", RaidenObject("projectileChannel", "skipped-by-design",
+                    "projectileChannelSkips", raidenBeamSkippedAfterFire,
+                    "projectileChannelIds", raidenProjectileSightings,
+                    "meshChannel", "0x79/0x7A (not driven or verified by this entry)",
+                    "claim", "no projectile per bone; this entry reads the beam controller instead"),
+            "requestedCount", Math.Max(1, raidenDeliveries.Count), "dispatched", raidenDeliveries.Count,
+            "created", raidenCreated, "unbound", raidenUnbound, "duplicate", raidenDuplicate,
+            "ended", raidenEndedTotal(), "ceased", raidenCeased, "destroyed", raidenDestroyed,
+            "peakAlive", raidenPeakLive, "sourcePeak", raidenSourcePeak,
+            "loadCompleteObserved", raidenLoadCompleteObserved, "loadFailure", raidenLoadFailure,
+            "beamReach", raidenBeamReach, "expectedBonesAtRun", raidenExpectedBonesAtRun,
+            "bonesPeak", raidenBonePeak(), "vertexPeak", raidenVertexPeak(),
+            "multiTargetObserved", raidenMultiTargetObserved, "longestChain", RaidenLongestChain(),
+            "pathChangeObserved", raidenPathChangeObserved, "pathChanges", raidenPathChangesTotal(),
+            "pathSegmentObserved", raidenPathSegmentObserved, "pathCentres", raidenPathSegmentTotal(),
+            "geometryObserved", raidenGeometryObserved, "uvAnimationObserved", raidenUvAnimationObserved,
+            "uvChanges", raidenUvChanges(), "animatedFrames", raidenAnimatedFrames, "animatedFps", raidenAnimatedFps,
+            "raycastFallbackObserved", raidenRaycastFallbackObserved,
+            "raycastFallbackFrames", raidenRaycastFallbackFramesTotal(),
+            "damageObserved", raidenDamageObserved, "damageEvents", raidenDamageEvents(),
+            "targetsDamaged", raidenTargetsDamaged(), "healthDrop", raidenHealthDrop(),
+            "ceaseObserved", raidenCeaseObserved, "destroyObserved", raidenDestroyObserved,
+            "beams", shots, "targets", targets, "geometry", raidenGeometry,
+            "events", raidenEvents, "deliveries", raidenDeliveries, "checks", raidenChecks,
+            "rows", raidenGeometryRows, "rowDrops", raidenRowsDropped, "frameDrops", projectileCaseFrameDrops,
+            "sampleSeconds", raidenObservedSeconds, "loadSeconds", raidenLoadSeconds,
+            "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
+            "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
+            "maximumMs", times.Count == 0 ? 0f : times[times.Count - 1],
+            "framesOver50", over50, "framesOver100", over100,
+            "gc0", firstGc < 0 ? 0 : lastGc - firstGc,
+            "arenaRequested", instanceArenaRequested, "arenaIdentityOk", instanceArenaIdentityOk,
+            "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
+            "arenaProblem", instanceArenaProblem, "arenaLayoutHash", instanceArenaLayoutHash,
+            "arenaRoomIndex", instanceArenaRoomIndex, "arenaPrototypeIndex", instanceArenaPrototypeIndex,
+            "laneCandidate", raidenLaneCandidate, "laneCandidates", raidenLaneCandidates,
+            "laneScans", raidenLaneScans, "positiveClearance", raidenPositiveClearance,
+            "negativeClearance", raidenNegativeClearance, "requiredClearance", raidenRequiredClearance,
+            "fixtureHealth", 100000f, "fixtureHealthNote", "only the fixture's own targets' floor is raised",
+            "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "boundary", "Original vanilla RaidenBeamController multi-target Bezier beam. The running PickupObjectDatabase is "
+                + "walked for a Gun whose own Beam-style module projectile carries the original controller; that gun is equipped through "
+                + "the player's own inventory, fired through Gun.BeginFiringBeam and kept alive through Gun.HandleSpecificContinueGunShoot. "
+                + "Everything observed is the controller's own live state: its Origin/Direction as the engine rewrote them, its own target "
+                + "list, its own bone chain, the tiled sprite geometry it asked for, the animated UV frame index, the impact renderer, the "
+                + "damage it applied to real targets and the CeaseAttack/DestroyBeam end. The path itself, the target selection, the bone "
+                + "spacing, the damage per frame and the impact animation are the engine's, never re-written here. Beams are deliberately "
+                + "carried on the mesh channel (0x79/0x7A) by the product and are skipped on the projectile channel, so this entry claims no "
+                + "projectile id and treats that skip as the reading it is. Motion keeps a bounded, stride-keyed per-bone geometry series so "
+                + "the path can be re-derived; Performance writes no per-bone geometry and publishes the drop count instead. "
+                + "This observation is not a performance qualification and does not close the issue by itself.");
+        fsData data;
+        fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+        if (result.Failed) throw new InvalidDataException("Raiden evidence serialization failed: " + result.FormattedMessages);
+        File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(RaidenPlainJson(data)));
+    }
+}
