@@ -2093,14 +2093,20 @@ public sealed partial class RealPlayProbe
         // product's own definition of a jump: the tick-over-tick step at the teleport tick must be
         // strictly larger than any ordinary step on that flight, and the heading must have been reset
         // toward the target (the offset aim heading) rather than merely drifting under the 3-degree cap.
+        //
+        // The step is the one that STARTS at the teleport tick. TeleportProjModifier fires OnTeleport
+        // from DoTeleport, which runs before the transform is advanced for that tick, so sampling at
+        // tick N still sees the pre-jump position and the displacement only shows up in the pair
+        // (N -> N+1). Reading the pair that ENDS at N measures the ordinary step just before the jump
+        // and would fail on a real teleport; the native #56 run proved exactly that (0.117 vs 8.406).
         int jumpIndex = -1;
         for (int i = 1; i < shot.motion.Count; i++)
-            if (shot.motion[i].tick == shot.lastTeleportTick) { jumpIndex = i; break; }
+            if (shot.motion[i - 1].tick == shot.lastTeleportTick) { jumpIndex = i; break; }
         if (jumpIndex < 1)
         {
             PurpleWizardUncovered("the teleport jump geometry" + tag,
                 "the modifier reported a teleport at tick " + shot.lastTeleportTick
-                + " but no consecutive motion pair straddling that tick was recorded");
+                + " but no motion pair starting at that tick was recorded");
         }
         else
         {
@@ -2126,6 +2132,14 @@ public sealed partial class RealPlayProbe
                 PurpleWizardCheck(jumpStep > ordinary,
                     "the teleport really moved the projectile further in one tick (" + jumpStep
                     + ") than any ordinary tick step on this flight (" + ordinary + ")" + tag);
+            // Guard the tick anchoring itself. The comparison above is only meaningful if the pair
+            // really straddles the jump; if the displacement had been measured on the wrong pair the
+            // step would be ordinary-sized and the assertion would fail for the wrong reason. Stating
+            // it explicitly keeps a future off-by-one from being mistaken for a product defect, and
+            // keeps a pass from being earned by a pair that merely happened to be large.
+            PurpleWizardCheck(shot.motion[jumpIndex - 1].tick == shot.lastTeleportTick && jump.tick == shot.lastTeleportTick + 1,
+                "the jump step was measured on the pair starting at the teleport tick ("
+                + shot.motion[jumpIndex - 1].tick + " -> " + jump.tick + ")" + tag);
             // SendInDirection aims the projectile straight at the target after the jump, so the tick
             // after the teleport must be heading within a few degrees of the offset aim direction -
             // far outside what the ordinary 3-degree-per-tick cap could reach in one tick from an
