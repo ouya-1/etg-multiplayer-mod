@@ -478,10 +478,13 @@ public sealed partial class RealPlayProbe
                         if (child.worldId == id) return record.branch;
                 }
         }
-        // The client keeps no shot records, so the only remaining honest answer is "the branch this
-        // peer was told to fire today": the run's own requested branch, which the driver asserts is
-        // the only branch present on that peer.
-        return PurpleWizardBranch ?? "unattributed";
+        // The client keeps no shot records and the authority's three-role volley puts knight, mage and
+        // rogue replicas in the SAME client map, so this peer genuinely cannot name a replica's branch.
+        // Returning the requested branch here would fabricate one -- the native #54 Motion run proved
+        // it: client ids 15 and 26 were knight bullets but were published as branch "mage". An
+        // unattributable hit is reported as unattributed, and the wrapper binds it to the authority's
+        // mage ids by the replicated world id instead.
+        return "unattributed";
     }
 
     // The damage the projectile itself carried. Read from the projectile, not from the health change,
@@ -1626,6 +1629,11 @@ public sealed partial class RealPlayProbe
             // The client must not execute its own randomized copy of the root script.
             PurpleWizardCheck(purpleWizardSources.Count == 0 && purpleWizardShots.Count == 0,
                 "client does not execute another random original root");
+            // The client owes a real landing too: the ticket is about the mage bullet actually hitting a
+            // player, and a client that never sees it land has not observed that. It is checked through
+            // the replica it actually holds (PurpleWizardValidateMageHits, role B branch); the role
+            // binding of the id itself is the wrapper's cross-peer join, not a local guess.
+            PurpleWizardValidateMageHits(" end of run on peer B");
             PurpleWizardPublishGroups();
             purpleWizardValidated = true;
             purpleWizardPassed = PurpleWizardAllChecks();
@@ -1865,46 +1873,71 @@ public sealed partial class RealPlayProbe
                 PurpleWizardCheck(balls[i].tick - shot.fireAnimationTicks[i] == 12,
                     "child " + i + " was fired exactly 12 ticks after its fire animation" + tag);
         }
-        // #54's 实际命中: a real hit is the game's own damage landing on a player, not the collision
-        // configuration checked on the resource above. It is keyed by the projectile's own story
-        // branch and by the round that fired it, so neither another role's bullet nor an earlier
-        // round's bullet can answer for this volley.
-        //
-        // The client keeps no shot records, so on role B the branch it logs is the requested branch.
-        // What keeps another branch's bullet from passing as a mage hit is therefore identity, and the
-        // client does have that: every replica it received is in purpleWizardRemoteRows keyed by the
-        // replicated world id, and each row carries the prefab and sprite the game actually spawned.
-        // A mage hit must be a projectile whose own replicated prefab/sprite match this volley's real
-        // mage resource - never a knight, bard or rogue prefab that merely hit the same player.
-        // The client keeps no shot records, so it cannot name a replica's branch per hit. It does not
-        // need to: the branch is already bound cross-peer by the id itself. The wrapper joins the
-        // authority's mage world ids (with their mage_fireball children) against the ids this peer
-        // actually received, so a hit on this peer is accepted only when its own replicated world id
-        // is one of the authority's mage ids -- a knight/bard/rogue replica carries a different id
-        // and is therefore excluded by construction, with no per-hit guessing at all.
-        bool hit = false;
-        foreach (PurpleWizardHit observed in purpleWizardHits)
+        PurpleWizardValidateMageHits(tag);
+    }
+
+    // The authority keys a hit by the round that fired it, so an earlier round's mage bullet cannot
+    // answer for this volley. A hit whose bullet is not in any recorded round is not a pass.
+    private bool PurpleWizardHitBelongsToCurrentRound(PurpleWizardHit hit)
+    {
+        if (hit == null) return false;
+        foreach (PurpleWizardRun run in purpleWizardRuns)
         {
-            if (observed.count <= 0 || observed.peer != role) continue;
-            if (observed.round != run.round) continue;
-            if (role == "A" ? observed.branch != "mage" : !PurpleWizardHitIsMagicReplica(observed)) continue;
-            hit = true;
+            if (run.round != hit.round) continue;
+            foreach (PurpleWizardShot shot in run.shots)
+                if (shot.worldId == hit.worldId) return true;
+        }
+        return false;
+    }
+
+    // #54's 实际命中: a real hit is the game's own damage landing on a player, not the collision
+    // configuration checked on the resource above.
+    //
+    // On the authority the hit is keyed by the projectile's own story branch AND by the round that
+    // fired it, so neither another role's bullet nor an earlier round's bullet can answer for this
+    // volley. On the client the branch is not knowable locally (its map holds knight, mage and rogue
+    // replicas alike); what the client owes is that a real replica it received actually landed, with
+    // the world id published per hit so the wrapper can bind that id to the authority's mage ids. It
+    // never claims a branch of its own, which is exactly what the first native #54 run proved matters
+    // (client ids 15 and 26 were knight bullets and had been published as branch "mage").
+    private void PurpleWizardValidateMageHits(string tag)
+    {
+        bool hit = false;
+        if (role == "A")
+        {
+            foreach (PurpleWizardHit observed in purpleWizardHits)
+            {
+                if (observed.count <= 0 || observed.peer != role) continue;
+                if (!PurpleWizardHitBelongsToCurrentRound(observed)) continue;
+                if (observed.branch != "mage") continue;
+                hit = true;
+            }
+        }
+        else
+        {
+            foreach (PurpleWizardHit observed in purpleWizardHits)
+            {
+                if (observed.count <= 0 || observed.peer != role) continue;
+                if (!PurpleWizardHitIsMagicReplica(observed)) continue;
+                hit = true;
+            }
         }
         if (!hit)
             PurpleWizardUncovered("a real hit by this volley on a player" + tag,
                 "no " + PurpleWizardRoleName + " projectile of this volley applied damage to the player on peer " + role);
     }
 
-    // Whether a hit's projectile is really a projectile of this volley's branch, bound by IDENTITY
-    // rather than by the requested-branch label:
-    //   - the authority owns shot records, so the mage bullets' own sprite ids are the reference;
-    //   - the client keeps no shot records, but the replicated sprite id is pushed into its replica
-    //     (CreateRemoteProjectile copies state.spriteId onto projectile.sprite.spriteId), and the
-    //     driver records that live spriteId in the replica row. Comparing it against the ids the
-    //     authority still holds for this volley is a real cross-peer identity check, so a knight,
-    //     bard or rogue replica - which carries a different sprite - cannot pass as a mage hit.
-    // A hit whose id has no replica row on the client, or whose replica recorded no real resource,
-    // is not a pass.
+    // Whether a client hit is a hit by a projectile this peer really received, bound by IDENTITY
+    // rather than by a branch label:
+    //   - the client keeps no shot records, so the only identity it has is the replica the product
+    //     actually created for that world id (CreateRemoteProjectile pushes state.spriteId onto
+    //     projectile.sprite.spriteId, and the driver records the live spriteId in the replica row);
+    //   - the certificate is that the game really materialised the replicated resource: a replica
+    //     whose sprite never resolved, or whose renderer was never on, is not a projectile this peer
+    //     can stand behind.
+    // It stops there on purpose. The peer's map holds knight, mage and rogue replicas alike, so this
+    // predicate cannot and does not claim the branch; the branch binding is the wrapper's cross-peer
+    // join of the published world ids against the authority's mage ids.
     private bool PurpleWizardHitIsMagicReplica(PurpleWizardHit hit)
     {
         if (hit == null || hit.worldId == 0) return false;
@@ -1936,6 +1969,14 @@ public sealed partial class RealPlayProbe
         // on, is not a mage projectile this peer can stand behind. The client's own map contains only
         // the branch this harness fired (the driver asserts it never runs a local root script of its
         // own), so this is a real identity binding rather than the requested-branch label.
+        // A hit on this peer may only be offered as evidence when the peer really holds the replicated
+        // projectile under that world id and the game really materialised its resource. Which of the
+        // authority's three roles that id belongs to is NOT knowable here - the client's map contains
+        // knight, mage and rogue replicas alike - so this predicate deliberately stops at "the replica
+        // exists and is real". The role binding is the wrapper's cross-peer join of the published
+        // world ids against the authority's mage ids; every hit's worldId is published per row so that
+        // join has something to bind. Reporting the peer's own row as proof of branch would be exactly
+        // the fabrication the native #54 run exposed (ids 15 and 26 were knight bullets).
         foreach (Dictionary<string, object> row in purpleWizardRemoteRows)
             if ((uint)row["id"] == hit.worldId)
             {
