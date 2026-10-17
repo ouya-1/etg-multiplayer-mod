@@ -90,6 +90,14 @@ public static class ProjectileInstanceArenaPlan
     public const string RaidenBeamInstanceId = "raiden-multitarget-beam";
     public const string BlackHoleInstanceId = "black-hole-base-field";
     public const string TrailZoneInstanceId = "trail-zone-delayed-hit";
+    // #53/#54/#55/#56: the four WizardPurpleHomingShots1 roles need the same peer-identical empty
+    // room as the other named instances: the original volley is randomized and re-seeded, so both
+    // peers must measure in identical geometry for the per-ID comparison to mean anything. Each role
+    // is its own instance id and every other id is still refused.
+    public const string PurpleWizardKnightInstanceId = "purple-wizard-knight";
+    public const string PurpleWizardMageInstanceId = "purple-wizard-mage-emitter";
+    public const string PurpleWizardBardInstanceId = "purple-wizard-bard-bounce";
+    public const string PurpleWizardRogueInstanceId = "purple-wizard-rogue-teleport";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -184,7 +192,11 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, InstantSingleInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, RaidenBeamInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, BlackHoleInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, TrailZoneInstanceId, StringComparison.Ordinal);
+            || string.Equals(instanceId, TrailZoneInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardKnightInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardMageInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardBardInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, PurpleWizardRogueInstanceId, StringComparison.Ordinal);
     }
 
     // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.

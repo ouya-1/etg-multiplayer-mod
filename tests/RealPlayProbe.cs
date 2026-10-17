@@ -133,6 +133,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallRaidenBeamDiagnostics(observation);
         InstallBlackHoleDiagnostics(observation);
         InstallTrailZoneDiagnostics(observation);
+        InstallPurpleWizardDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
@@ -830,6 +831,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (RaidenBeamMode) yield return RaidenBeamChecks();
                 else if (BlackHoleMode) yield return BlackHoleBaseFieldChecks();
                 else if (TrailZoneMode) yield return TrailZoneDelayedHitChecks();
+                else if (PurpleWizardMode) yield return PurpleWizardChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }
