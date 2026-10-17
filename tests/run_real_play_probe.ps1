@@ -115,7 +115,7 @@ if ($ProjectilePatternScenario -ne 'Natural' -and $ProjectileInstance -cne 'bull
     throw 'ProjectilePatternScenario Blank belongs only to the original HomingRing1 pattern.'
 }
 if ($ProjectileObservation -cne 'Performance' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit') -and
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit') -and
     -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
     throw 'ProjectileObservation requires bashellisk pressure or the original BulletKing instance.'
 }
@@ -128,7 +128,7 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 # side wave; both entries need the peer-identical room, and every other instance is still refused.
 if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
     $ProjectileInstance -cne 'red-shotgun-spread' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport')) {
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport')) {
     throw 'The deterministic fixture arena requires an admitted original projectile instance.'
 }
 # g190 (#25) / g193 (#23): the two projectile cases that really measure in the deterministic empty
@@ -660,7 +660,7 @@ try {
                 $argsList += @('-etgm-projectile-wave-count',$ProjectileWaveCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }
-            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport')) {
+            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport')) {
                 $argsList += @('-etgm-projectile-count',$ProjectileCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }

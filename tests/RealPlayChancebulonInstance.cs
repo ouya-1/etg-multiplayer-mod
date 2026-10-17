@@ -15,8 +15,11 @@ using UnityEngine;
 public sealed partial class RealPlayProbe
 {
     private const string ChancebulonMouthInstanceId = "chancebulon-mouth";
+    private const string ChancebulonRingInstanceId = "chancebulon-ring";
     private const string ChancebulonGuid = "1bc2a07ef87741be90c37096910843ab";
     private bool ChancebulonMouthMode { get { return projectileInstanceId == ChancebulonMouthInstanceId; } }
+    private bool ChancebulonRingMode { get { return projectileInstanceId == ChancebulonRingInstanceId; } }
+    private bool ChancebulonMode { get { return ChancebulonMouthMode || ChancebulonRingMode; } }
     private sealed class ChancebulonGroup
     {
         public int index;
@@ -32,8 +35,8 @@ public sealed partial class RealPlayProbe
         public int ordinal, endTick = -1, sampledTicks, mismatches;
         public uint worldId;
         public string bankKey, termination, prefab, sprite, material, components;
-        public float direction, speed, damage, maxError, width, height;
-        public bool visible, hitsPlayer, hitsTiles;
+        public float direction, speed, damage, maxError, lastError, width, height;
+        public bool visible, hitsPlayer, hitsTiles, hasBody, bodyEnabled, hitsOthers;
         public Vector2 desired, origin;
         public long spawnedAt, endedAt;
         public List<Vector2> expected;
@@ -66,7 +69,7 @@ public sealed partial class RealPlayProbe
 
     private void InstallChancebulonMouthDiagnostics(Harmony observation)
     {
-        if (!ChancebulonMouthMode) return;
+        if (!ChancebulonMode) return;
         chancebulonMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
         // BouncingRing1.Top returns null and fires synchronously inside Initialize, before the
         // source's first Update. This read-only prefix binds that exact root before Top executes.
@@ -133,6 +136,9 @@ public sealed partial class RealPlayProbe
             height = projectile.sprite == null ? 0f : projectile.sprite.GetBounds().size.y,
             components = String.Join(";", components.ToArray()), hitsPlayer = projectile.collidesWithPlayer,
             hitsTiles = projectile.specRigidbody != null && projectile.specRigidbody.CollideWithTileMap,
+            hasBody = projectile.specRigidbody != null,
+            bodyEnabled = projectile.specRigidbody != null && projectile.specRigidbody.enabled,
+            hitsOthers = projectile.specRigidbody != null && projectile.specRigidbody.CollideWithOthers,
             visible = projectile.sprite != null && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled };
         if (chancebulonMotion) shot.expected = ChancebulonExpectedPositions(shot.origin, desired, bullet.Direction, bullet.Speed);
         group.children.Add(shot); chancebulonShots.Add(bullet, shot);
@@ -184,10 +190,13 @@ public sealed partial class RealPlayProbe
         int tick = __instance.Tick;
         if (tick < 1 || tick > shot.expected.Count || tick <= shot.sampledTicks) return;
         float error = Vector2.Distance(__instance.Position, shot.expected[tick - 1]);
+        shot.lastError = error;
         shot.maxError = Mathf.Max(shot.maxError, error);
         if (tick != shot.sampledTicks + 1 || error > .02f) shot.mismatches++;
         shot.sampledTicks = tick; p.RefreshChancebulonId(shot);
-        p.AddChancebulonRow(shot, tick, error);
+        // Ring peer trajectories use LateUpdate on both ends, not a mixture of script ticks
+        // and rendered frames. The original mouth tick evidence keeps its existing meaning.
+        if (!p.ChancebulonRingMode) p.AddChancebulonRow(shot, tick, error, Stopwatch.GetTimestamp());
     }
     private void RefreshChancebulonId(ChancebulonShot shot)
     {
@@ -195,11 +204,11 @@ public sealed partial class RealPlayProbe
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
         if (ids != null) ids.TryGetValue(shot.projectile, out shot.worldId);
     }
-    private void AddChancebulonRow(ChancebulonShot shot, int logicalTick, float error)
+    private void AddChancebulonRow(ChancebulonShot shot, int logicalTick, float error, long sampleAt)
     {
         if (chancebulonRows.Count >= 200000) { chancebulonRowsDropped++; return; }
         Vector2 rigid = shot.projectile == null || shot.projectile.specRigidbody == null ? Vector2.zero : shot.projectile.specRigidbody.UnitCenter;
-        chancebulonRows.Add(new ChancebulonRow { tick = Stopwatch.GetTimestamp(), frame = Time.frameCount,
+        chancebulonRows.Add(new ChancebulonRow { tick = sampleAt, frame = Time.frameCount,
             id = shot.worldId, logicalTick = logicalTick, group = shot.group.index, ordinal = shot.ordinal,
             x = rigid.x, y = rigid.y, scriptX = shot.bullet.Position.x, scriptY = shot.bullet.Position.y, error = error });
     }
@@ -210,17 +219,21 @@ public sealed partial class RealPlayProbe
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
         if (ids == null) return;
         chancebulonPeak = Math.Max(chancebulonPeak, ids.Count);
+        long now = Stopwatch.GetTimestamp();
         int live = 0, pending = 0;
         if (role == "A") foreach (ChancebulonShot shot in chancebulonShots.Values)
         {
             RefreshChancebulonId(shot);
             if (shot.endedAt == 0 && shot.projectile != null && shot.projectile.gameObject.activeInHierarchy)
-            { live++; if (shot.worldId == 0) pending++; }
+            {
+                live++; if (shot.worldId == 0) pending++;
+                if (ChancebulonRingMode && chancebulonMotion && shot.worldId != 0 && shot.projectile.specRigidbody != null)
+                    AddChancebulonRow(shot, shot.bullet.Tick, shot.lastError, now);
+            }
             else if (shot.endedAt == 0) shot.endedAt = Stopwatch.GetTimestamp();
         }
         chancebulonSourcePeak = Math.Max(chancebulonSourcePeak, live);
         chancebulonPendingPeak = Math.Max(chancebulonPendingPeak, pending);
-        long now = Stopwatch.GetTimestamp();
         foreach (KeyValuePair<Projectile, uint> pair in ids)
         {
             if (pair.Value == 0) continue;
@@ -229,7 +242,7 @@ public sealed partial class RealPlayProbe
             {
                 chancebulonFirstSeen.Add(pair.Value, now);
                 Projectile projectile = pair.Key;
-                chancebulonSightings.Add(ChancebulonObject("worldId", pair.Value, "firstSeenAt", now,
+                Dictionary<string, object> sighting = ChancebulonObject("worldId", pair.Value, "firstSeenAt", now,
                     "prefab", projectile == null ? null : projectile.name,
                     "sprite", projectile == null || projectile.sprite == null ? null : projectile.sprite.name,
                     "material", projectile == null || projectile.sprite == null || projectile.sprite.renderer == null
@@ -237,7 +250,20 @@ public sealed partial class RealPlayProbe
                     "width", projectile == null || projectile.sprite == null ? 0f : projectile.sprite.GetBounds().size.x,
                     "height", projectile == null || projectile.sprite == null ? 0f : projectile.sprite.GetBounds().size.y,
                     "visible", projectile != null && projectile.sprite != null && projectile.sprite.renderer != null
-                        && projectile.sprite.renderer.enabled));
+                        && projectile.sprite.renderer.enabled);
+                if (ChancebulonRingMode)
+                {
+                    sighting.Add("hasRigidbody", projectile != null && projectile.specRigidbody != null);
+                    sighting.Add("rigidbodyEnabled", projectile != null && projectile.specRigidbody != null && projectile.specRigidbody.enabled);
+                    sighting.Add("collidesWithPlayer", projectile != null && projectile.collidesWithPlayer);
+                    sighting.Add("collidesWithTileMap", projectile != null && projectile.specRigidbody != null && projectile.specRigidbody.CollideWithTileMap);
+                    sighting.Add("collidesWithOthers", projectile != null && projectile.specRigidbody != null && projectile.specRigidbody.CollideWithOthers);
+                    sighting.Add("endedAt", 0L);
+                    if (projectile != null) projectile.OnDestruction += delegate(Projectile ending) {
+                        if (chancebulonRunning) sighting["endedAt"] = Stopwatch.GetTimestamp();
+                    };
+                }
+                chancebulonSightings.Add(sighting);
             }
             if (role == "A" || !chancebulonMotion || pair.Key == null || pair.Key.specRigidbody == null) continue;
             if (chancebulonRows.Count >= 200000) { chancebulonRowsDropped++; continue; }
@@ -251,6 +277,38 @@ public sealed partial class RealPlayProbe
     {
         chancebulonChecks.Add(new Dictionary<string, object> { { "name", name }, { "passed", passed } });
         Log("CHANCEBULON-CHECK " + passed + " " + name);
+    }
+    private static Vector2 ChancebulonRingDesiredOffset(int ordinal)
+    {
+        if (ordinal >= 0 && ordinal < 18) return BraveMathCollege.DegreesToVector(ordinal * 20f, 1.8f);
+        if (ordinal == 18) return new Vector2(-.7f, .7f);
+        if (ordinal == 20) return new Vector2(.7f, .7f);
+        throw new ArgumentOutOfRangeException("ordinal", "The original mouth occupies ordinal 19.");
+    }
+    private void ValidateChancebulonRingGroup(ChancebulonGroup group)
+    {
+        HashSet<int> ordinals = new HashSet<int>(); HashSet<uint> ids = new HashSet<uint>();
+        foreach (ChancebulonShot shot in group.children)
+        {
+            ChancebulonCheck(shot.worldId != 0 && ids.Add(shot.worldId),
+                "ring group keeps every child, including mouth, on an independent ID, group " + group.index + " ordinal " + shot.ordinal);
+            if (shot.bankKey != "bouncingRing") continue;
+            bool ringOrdinal = (shot.ordinal >= 0 && shot.ordinal <= 18) || shot.ordinal == 20;
+            ChancebulonCheck(ringOrdinal && ordinals.Add(shot.ordinal)
+                && Vector2.Distance(shot.desired, ChancebulonRingDesiredOffset(shot.ordinal)) < .001f,
+                "ring original 18 circle points at radius 1.8 plus left/right side points, group " + group.index + " ordinal " + shot.ordinal);
+            ChancebulonCheck(!String.IsNullOrEmpty(shot.prefab) && !String.IsNullOrEmpty(shot.sprite)
+                && !String.IsNullOrEmpty(shot.material) && shot.width > 0f && shot.height > 0f && shot.visible
+                && shot.damage > 0f && shot.hitsPlayer && shot.hasBody && shot.bodyEnabled && shot.hitsOthers,
+                "ring real resource, visible dimensions and enabled normal source collision, group " + group.index + " ordinal " + shot.ordinal);
+            ChancebulonCheck(Mathf.Abs(shot.speed - 8f) < .001f,
+                "ring original center speed 8, group " + group.index + " ordinal " + shot.ordinal);
+            if (chancebulonMotion)
+                ChancebulonCheck(shot.expected != null && shot.expected.Count == 330 && shot.sampledTicks > 0 && shot.mismatches == 0,
+                    "ring native path matches 300 outer waits plus 30 compression waits until actual termination, group " + group.index + " ordinal " + shot.ordinal);
+        }
+        ChancebulonCheck(ordinals.Count == 20 && ids.Count == 21,
+            "ring group has all 18 circle and 2 side IDs with one separate mouth, group " + group.index);
     }
     private void ValidateChancebulonMouth()
     {
@@ -285,6 +343,7 @@ public sealed partial class RealPlayProbe
                 }
                 ChancebulonCheck(ring == 20 && mouth == 1 && group.children.Count == 21,
                     "original full group retains exactly 20 ring plus one independent mouth, group " + group.index);
+                if (ChancebulonRingMode) ValidateChancebulonRingGroup(group);
             }
         }
         else ChancebulonCheck(chancebulonRoots.Count == 0 && chancebulonShots.Count == 0, "client does not execute another random original root");
@@ -299,7 +358,7 @@ public sealed partial class RealPlayProbe
         bool adjusted = false; int oldFps = Application.targetFrameRate, oldVsync = QualitySettings.vSyncCount;
         try
         {
-            projectileInstanceIssue = 35;
+            projectileInstanceIssue = ChancebulonRingMode ? 34 : 35;
             int requested = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture);
             int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
             if (requested < 21 || requested % 21 != 0) throw new InvalidOperationException("Chancebulon requires whole original 21-shot groups.");
@@ -366,7 +425,8 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f); ObserveChancebulonMouthFrame();
             ValidateChancebulonMouth(); WriteChancebulonMouthEvidence();
             yield return Barrier("chancebulon-evidence");
-            Check(chancebulonPassed, "original Chancebulon mouth/full-group observations recorded");
+            Check(chancebulonPassed, ChancebulonRingMode
+                ? "original Chancebulon ring/full-group observations recorded" : "original Chancebulon mouth/full-group observations recorded");
             yield return Barrier("chancebulon-complete");
         }
         finally
@@ -414,7 +474,8 @@ public sealed partial class RealPlayProbe
         {
             List<Dictionary<string, object>> children = new List<Dictionary<string, object>>();
             foreach (ChancebulonShot shot in group.children)
-                children.Add(ChancebulonObject("ordinal", shot.ordinal, "bankKey", shot.bankKey, "worldId", shot.worldId,
+            {
+                Dictionary<string, object> child = ChancebulonObject("ordinal", shot.ordinal, "bankKey", shot.bankKey, "worldId", shot.worldId,
                     "desiredX", shot.desired.x, "desiredY", shot.desired.y, "direction", shot.direction, "speed", shot.speed,
                     "prefab", shot.prefab, "sprite", shot.sprite, "material", shot.material, "components", shot.components,
                     "width", shot.width, "height", shot.height, "visible", shot.visible, "damage", shot.damage,
@@ -422,7 +483,17 @@ public sealed partial class RealPlayProbe
                     "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt, "endTick", shot.endTick,
                     "termination", shot.termination, "sampledTicks", shot.sampledTicks, "mismatches", shot.mismatches, "maxError", shot.maxError,
                     "observedCompleteSquishRecoveries", shot.sampledTicks < 66 ? 0 : shot.sampledTicks < 166 ? 1 : shot.sampledTicks < 266 ? 2 : 3,
-                    "full330WaitPositionsObserved", shot.sampledTicks == 330));
+                    "full330WaitPositionsObserved", shot.sampledTicks == 330);
+                if (ChancebulonRingMode)
+                {
+                    child.Add("pointKind", shot.bankKey == "bouncingMouth" ? "mouth" : shot.ordinal < 18 ? "circle" : shot.ordinal == 18 ? "left-side" : "right-side");
+                    child.Add("hasRigidbody", shot.hasBody); child.Add("rigidbodyEnabled", shot.bodyEnabled); child.Add("collidesWithOthers", shot.hitsOthers);
+                    child.Add("expansionTicksObserved", Math.Min(30, shot.sampledTicks));
+                    child.Add("innerWaitTicksObserved", Math.Min(10, Math.Max(0, shot.sampledTicks - 45))
+                        + Math.Min(10, Math.Max(0, shot.sampledTicks - 145)) + Math.Min(10, Math.Max(0, shot.sampledTicks - 245)));
+                }
+                children.Add(child);
+            }
             groups.Add(ChancebulonObject("group", group.index, "rootType", group.root.GetType().FullName, "children", children));
         }
         List<Dictionary<string, object>> sightings = chancebulonSightings;
@@ -450,8 +521,10 @@ public sealed partial class RealPlayProbe
                     + "\t" + row.scriptX.ToString("R", CultureInfo.InvariantCulture) + "\t" + row.scriptY.ToString("R", CultureInfo.InvariantCulture)
                     + "\t" + row.error.ToString("R", CultureInfo.InvariantCulture));
         }
-        Dictionary<string, object> evidence = ChancebulonObject("schema", 1, "issue", 35, "instanceId", ChancebulonMouthInstanceId,
-            "projectileId", "PRJ-ENEMY-CHANCEBULON-MOUTH", "role", role, "validated", chancebulonValidated, "passed", chancebulonPassed,
+        Dictionary<string, object> evidence = ChancebulonObject("schema", 1, "issue", ChancebulonRingMode ? 34 : 35,
+            "instanceId", ChancebulonRingMode ? ChancebulonRingInstanceId : ChancebulonMouthInstanceId,
+            "projectileId", ChancebulonRingMode ? "PRJ-ENEMY-CHANCEBULON-RING" : "PRJ-ENEMY-CHANCEBULON-MOUTH",
+            "role", role, "validated", chancebulonValidated, "passed", chancebulonPassed,
             "status", chancebulonPassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
             "selector", typeof(ChancebulonBouncingRing1).FullName, "selectorPath", "fixture-stock-type;original-native-actor-bank",
             "actorGuid", ChancebulonGuid, "measurement", chancebulonMotion ? "Motion" : "Performance",
@@ -468,6 +541,15 @@ public sealed partial class RealPlayProbe
             "arenaRoomIndex", instanceArenaRoomIndex, "arenaPrototypeIndex", instanceArenaPrototypeIndex,
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original full 20 ring plus one independently identified mouth. Motion compares actual native script positions until real collision/termination; shorter children do not prove later squish phases. Client IDs/first-seen timestamps and motion are retained for same-machine peer comparison. Performance never records per-projectile motion. This is #35 evidence only, not acceptance of #34.");
+        if (ChancebulonRingMode)
+        {
+            evidence.Add("stopwatchFrequency", Stopwatch.Frequency);
+            evidence.Add("clockDomain", "same-machine-stopwatch");
+            evidence.Add("motionSampling", chancebulonMotion ? "LateUpdate-rigidbody;native-script-tick-reference-checks-separate" : "disabled");
+            evidence.Add("sameTimeGeometryCompared", false);
+            evidence.Add("issueClosureEligible", false);
+            evidence["boundary"] = "Issue #34 only. Original 18 circle points plus two side points, with the sibling mouth retained. Motion checks original expansion, vertical oscillation and all inner waits only until each native termination; shorter lifetimes leave later phases unobserved. A/B per-ID rigidbody rows share the machine Stopwatch clock, but ID correspondence is not a same-time geometry comparison. Performance retains all original groups without per-projectile motion capture; frame timings are observations, not a performance pass. Source and client collision flags have different authority roles and are recorded, not forced to match.";
+        }
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Chancebulon evidence serialization failed: " + result.FormattedMessages);

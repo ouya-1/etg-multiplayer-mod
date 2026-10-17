@@ -825,7 +825,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (InputGuidedMode) yield return InputGuidedOwnerAimChecks();
                 else if (GrenadeMode) yield return GrenadeHeightBounceChecks();
                 else if (InstantRoomMode) yield return InstantRoomDamageChecks();
-                else if (ChancebulonMouthMode) yield return ChancebulonMouthChecks();
+                else if (ChancebulonMode) yield return ChancebulonMouthChecks();
                 else if (TachyonMode) yield return TachyonEndpointReverseChecks();
                 else if (InstantSingleMode) yield return InstantSingleTargetChecks();
                 else if (RaidenBeamMode) yield return RaidenBeamChecks();

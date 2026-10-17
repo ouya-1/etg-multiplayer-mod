@@ -61,6 +61,7 @@ public static class ProjectileInstanceArenaPlan
     public const string BulletKingPatternInstanceId = "bulletking-homing-ring-pattern";
     public const string CrazySpinInstanceId = "bulletking-crazy-spin-pattern";
     public const string ChancebulonMouthInstanceId = "chancebulon-mouth";
+    public const string ChancebulonRingInstanceId = "chancebulon-ring";
     // g198 (#37): the vanilla boomerang return is the sixth entry that needs this arena: the real
     // projectile's own return requires the thrower to be reachable, so both peers must measure in
     // the same peer-identical, decoration-free room.  It is admitted as a named instance exactly
@@ -183,6 +184,7 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, BulletKingPatternInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, CrazySpinInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, ChancebulonMouthInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, ChancebulonRingInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, BoomerangInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, InputGuidedInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, RobotechInstanceId, StringComparison.Ordinal)
