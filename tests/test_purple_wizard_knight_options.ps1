@@ -65,6 +65,43 @@ foreach($b in $branches){
 foreach($id in @('purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport')){
     Check ($module.Contains('"'+$id+'"')) "driver selects an independent instance id: $id"
 }
+# Offline self-checks for the review's accepted motor fixes. Each assertion slices this file's own
+# branch validator out of the driver text, so a matching string in another branch's code cannot satisfy
+# it, and each checks both that the corrected form appeared and that the superseded form is gone.
+$branch=$branches[0].branch
+$validatorNames=@{knight='Knight';mage='Mage';bard='Bard';rogue='Rogue'}
+$validatorStart=$module.IndexOf('private void PurpleWizardValidate'+$validatorNames[$branch]+'(')
+Check ($validatorStart -ge 0) "$($branch): branch validator is present in the driver"
+$validatorStop=$module.IndexOf("`n    private ",$validatorStart+1)
+Check ($validatorStop -gt $validatorStart) "$($branch): branch validator ends at a method boundary"
+$validatorBody=$module.Substring($validatorStart,$validatorStop-$validatorStart)
+# F2: Bullet.DoTick advances the script first and increments Tick afterwards, so Wait(60) releases the
+# script on sample 61. Every "after the wait" assertion must sample 61 and every "before the wait"
+# assertion 60; the old 59/60 pairing read one tick early.
+Check ($validatorBody.Contains('PurpleWizardAt(shot, 61)')) "$($branch): F2 samples 61 after the 60-tick wait"
+Check (-not $validatorBody.Contains('PurpleWizardAt(shot, 59)')) "$($branch): F2 no longer samples 59 before the wait"
+if($branch -eq 'knight'){
+    Check ($validatorBody.Contains('PurpleWizardAt(shot, 60)')) 'knight: F2 still samples 60 before the wait'
+    # F9: the per-tick turn bound must only be asserted when a pair was actually compared; with no pair
+    # the initialized worstTurn of 0 used to pass the check without observing anything.
+    Check ($validatorBody.Contains('int turnPairs = 0;') -and $validatorBody.Contains('turnPairs++')) 'knight: F9 counted the compared turn pairs'
+    $turnGate=$validatorBody.IndexOf('turnPairs == 0')
+    $turnAssert=$validatorBody.IndexOf('worstTurn <= 3f + .01f')
+    Check ($turnGate -ge 0 -and $turnAssert -gt $turnGate) 'knight: F9 the turn bound is gated on at least one compared pair'
+}
+if($branch -ne 'knight'){
+    Check (-not $validatorBody.Contains('PurpleWizardAt(shot, 60)')) "$($branch): F2 no longer samples 60 after the wait"
+}
+if($branch -eq 'mage'){
+    # F6: speed 7 is set one ShotCooldown after the third child, so the sample must be anchored to the
+    # third child's own tick instead of to any speed-7 sample anywhere in the flight.
+    Check ($validatorBody.Contains('third.tick + 60') -and $validatorBody.Contains('third.tick + 62')) 'mage: F6 speed 7 is anchored to the third child plus 60 ticks'
+    Check (-not $validatorBody.Contains('speed 7 after the third child')) 'mage: F6 the unanchored speed 7 assertion is gone'
+    # F7: the child tick is read from parent.bullet.Tick, not from a motion sample, so there is no
+    # sampling error to absorb and the spacing is exactly ShotCooldown.
+    Check ($validatorBody.Contains('balls[i].tick - balls[i - 1].tick == 60')) 'mage: F7 child spacing is asserted as exactly 60'
+    Check (-not $validatorBody.Contains('- 60) <= 2')) 'mage: F7 the invented 2-tick child spacing tolerance is gone'
+}
 $runsOnce=$false
 try{& (Join-Path $PSScriptRoot ('test_purple_wizard_'+$branches[0].branch+'_native.ps1')) -ProductPath 'not-read.dll' -Out (Join-Path $Out 'must-not-exist') -Measurement Performance -Groups 1}
 catch{$runsOnce=$_.Exception.Message -ceq 'Performance requires overlapping original volleys.'}

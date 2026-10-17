@@ -81,6 +81,11 @@ public sealed partial class RealPlayProbe
         public bool hasBounceModifier;
         public int teleports, lastTeleportTick = -1;
         public bool teleportEnabledAtSpawn = true;
+        // Vanish() reaches BulletManager.DestroyBullet -> Projectile.DieInAir ->
+        // HandleBulletDestruction, so a script Vanish and a plain air expiry both report DieInAir and
+        // the script_vanish marker cannot tell them apart. The native DestroyType is recorded separately
+        // and is the only thing that separates an air death from a collision.
+        public string nativeTermination;
     }
 
     private sealed class PurpleWizardSample
@@ -127,6 +132,11 @@ public sealed partial class RealPlayProbe
     private string purpleWizardMatchedEntry, purpleWizardHarnessReason;
     private int purpleWizardBankMatches, purpleWizardBankScanned, purpleWizardBankNoHealth;
     private bool purpleWizardRunning, purpleWizardMotion, purpleWizardValidated, purpleWizardPassed, purpleWizardHarnessFailed;
+    // An uncovered boundary is not a failure and not a pass: the scenario that would have exercised the
+    // assertion never happened in this arena, so the assertion is reported as unobserved instead of
+    // being silently skipped or answered by a weaker substitute.
+    private bool purpleWizardUncovered;
+    private readonly List<string> purpleWizardUncoveredItems = new List<string>();
     private int purpleWizardUnbound, purpleWizardDuplicates, purpleWizardSeedsTried;
     private float purpleWizardStarted, purpleWizardObservedSeconds;
 
@@ -197,10 +207,18 @@ public sealed partial class RealPlayProbe
         PurpleWizardShot shot;
         if (!purpleWizardRunning || bullet == null || !purpleWizardShots.TryGetValue(bullet, out shot)) return;
         RefreshPurpleWizardId(shot);
+        // Vanish() is DestroyBullet -> DieInAir -> HandleBulletDestruction, so the script_vanish marker
+        // and a genuine range expiry both arrive here as DieInAir. Only the native DestroyType can tell
+        // a collapse in the air apart from a collision, so it is recorded on its own and always wins.
+        if (reason != null && reason.StartsWith("native_termination:", StringComparison.Ordinal))
+        {
+            shot.nativeTermination = reason.Substring("native_termination:".Length);
+            shot.termination = reason;
+        }
         if (shot.endTick < 0)
         {
             shot.endTick = bullet.Tick;
-            shot.termination = reason;
+            if (shot.termination == null) shot.termination = reason;
         }
     }
 
@@ -422,6 +440,16 @@ public sealed partial class RealPlayProbe
         Log("PURPLE-WIZARD-HARNESS-FAILURE " + reason);
     }
 
+    // An uncovered boundary is neither a pass nor a failure: the assertion's scenario never occurred,
+    // so it is recorded by name in the evidence and left out of the checks list. It deliberately does
+    // not touch purpleWizardPassed or purpleWizardHarnessFailed.
+    private void PurpleWizardUncovered(string name, string why)
+    {
+        purpleWizardUncovered = true;
+        purpleWizardUncoveredItems.Add(name + " -- " + why);
+        Log("PURPLE-WIZARD-UNCOVERED " + name + " (" + why + ")");
+    }
+
     // Bank discovery: WizardPurpleHomingShots1 has zero referencers in decompiled/, so the only
     // honest way to find the actor that carries it is to ask the live database for a prefab whose
     // real bank exposes all four role keys with a non-null BulletObject. No GUID is guessed.
@@ -631,7 +659,7 @@ public sealed partial class RealPlayProbe
             {
                 // Motion keeps the first volley that really contains the requested role, retrying
                 // seeds up to the contract's 32-round cap. Performance runs the requested number of
-                // complete volleys and only requires that the role appears in at least one of them.
+                // complete volleys, each of which must contain the requested role.
                 int wanted = purpleWizardMotion ? 1 : Math.Max(1, requestedGroups);
                 int kept = 0, seedRound = 0;
                 while (kept < wanted && seedRound < PurpleWizardMaxSeeds)
@@ -644,9 +672,13 @@ public sealed partial class RealPlayProbe
                     seedRound++;
                     if (kept < wanted && seedRound < PurpleWizardMaxSeeds) yield return new WaitForSeconds(1f);
                 }
-                if (kept == 0)
-                    PurpleWizardHarnessFailure("all " + seedRound + " recorded seeds fired without " + PurpleWizardBranch
-                        + "; the seeds and fired branches are in the evidence");
+                // Fewer complete volleys than requested is a harness shortfall, not a weaker product
+                // result: forcing the count later ("at least one volley") would let a run that asked
+                // for N volleys pass on 1.
+                if (kept < wanted)
+                    PurpleWizardHarnessFailure("only " + kept + " of " + wanted
+                        + " requested complete volleys contained " + PurpleWizardBranch
+                        + " within " + seedRound + " seeds; the seeds and fired branches are in the evidence");
             }
             float until = Time.realtimeSinceStartup + seconds;
             while (Time.realtimeSinceStartup < until) yield return null;
@@ -701,17 +733,13 @@ public sealed partial class RealPlayProbe
         }
         List<PurpleWizardRun> kept = new List<PurpleWizardRun>();
         foreach (PurpleWizardRun run in purpleWizardRuns) if (run.targetPresent) kept.Add(run);
-        PurpleWizardCheck(kept.Count > 0, "at least one complete original volley contained " + branch);
+        // purpleWizardRuns is filled only by PurpleWizardRound, which only the authority runs, so a
+        // client has no local volley by construction. Demanding one on the client would fail it here
+        // and it would never reach its own branch below.
+        PurpleWizardCheck(role != "A" || kept.Count > 0, "at least one complete original volley contained " + branch);
         PurpleWizardCheck(projectileCaseFrameDrops == 0, "bounded frame series has no dropped rows");
         PurpleWizardCheck(role != "A" || purpleWizardUnbound == 0, "every native spawn belonged to a recorded round");
         PurpleWizardCheck(purpleWizardDuplicates == 0, "no bullet was recorded twice");
-        if (kept.Count == 0)
-        {
-            PurpleWizardHarnessFailure("all " + purpleWizardSeedsTried + " recorded seeds fired without " + branch
-                + "; the seeds and fired branches are in the evidence");
-            purpleWizardValidated = true;
-            return;
-        }
         if (role == "B")
         {
             // The client must not execute its own randomized copy of the root script.
@@ -719,6 +747,13 @@ public sealed partial class RealPlayProbe
                 "client does not execute another random original root");
             purpleWizardValidated = true;
             purpleWizardPassed = PurpleWizardAllChecks();
+            return;
+        }
+        if (kept.Count == 0)
+        {
+            PurpleWizardHarnessFailure("all " + purpleWizardSeedsTried + " recorded seeds fired without " + branch
+                + "; the seeds and fired branches are in the evidence");
+            purpleWizardValidated = true;
             return;
         }
         foreach (PurpleWizardRun run in kept)
@@ -748,7 +783,9 @@ public sealed partial class RealPlayProbe
         PurpleWizardCheck(shot.damage > 0f && shot.hitsPlayer, "normal damage and player collision" + tag);
         PurpleWizardCheck(shot.bankKey == PurpleWizardBranch, "bank key is the requested role" + tag);
         PurpleWizardCheck(shot.endTick >= 0, "native termination observed" + tag);
-        if (role == "A") PurpleWizardCheck(shot.worldId != 0, "native world id assigned" + tag);
+        // Both roles need a non-zero world id: the authority publishes it, but it is the client that
+        // reads the id back out of the replicated map, so a client seeing zero is the louder defect.
+        PurpleWizardCheck(shot.worldId != 0, "native world id assigned" + tag);
         float offset = PurpleWizardHorizontalOffset == null || shot.bullet == null ? float.NaN
             : (float)PurpleWizardHorizontalOffset.GetValue(shot.bullet);
         if (shot.branch == "knight")
@@ -775,32 +812,70 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // Sample ticks: Bullet.DoTick runs the script task FIRST and increments Tick afterwards, and
+    // PurpleWizardAfterTick is a postfix on DoTick, so a sample at tick N already reflects the script
+    // state after the N-th DoTick. Wait(60) returns 60 and Task.Tick then stores m_wait = 60 - 1, so
+    // the script is idle for samples 1..60 and resumes on sample 61. Every "after the wait" assertion
+    // therefore samples 61 and every "before the wait" assertion samples 60.
     private void PurpleWizardValidateKnight(PurpleWizardShot shot, string tag)
     {
-        PurpleWizardSample before = PurpleWizardAt(shot, 59), after = PurpleWizardAt(shot, 60);
+        PurpleWizardSample before = PurpleWizardAt(shot, 60), after = PurpleWizardAt(shot, 61);
         PurpleWizardCheck(before != null && Math.Abs(before.speed - 1f) < .01f, "speed 1 before the 60-tick wait" + tag);
         PurpleWizardCheck(after != null && Math.Abs(after.speed - 7f) < .01f, "speed 7 after the 60-tick wait" + tag);
+        // KnightBullet turns with a 3-degree-per-tick cap, so the observed turn can be smaller but must
+        // never exceed it. Only the comparison count makes the assertion meaningful: with no pair to
+        // compare, the initialized worstTurn of 0 would pass the check without observing anything.
         float worstTurn = 0f;
+        int turnPairs = 0;
         for (int i = 1; i < shot.motion.Count; i++)
         {
             PurpleWizardSample a = shot.motion[i - 1], b = shot.motion[i];
-            if (b.tick < 61) continue;
+            if (b.tick < 62) continue;
             worstTurn = Mathf.Max(worstTurn, Mathf.Abs(Mathf.DeltaAngle(a.direction, b.direction)));
+            turnPairs++;
         }
-        PurpleWizardCheck(worstTurn <= 3f + .01f, "at most 3 degrees of turn per tick" + tag);
-        float tracking = PurpleWizardMinOffsetError(shot, 61, 120);
+        if (turnPairs == 0)
+            PurpleWizardUncovered("at most 3 degrees of turn per tick" + tag,
+                "no consecutive sample pair both after the 60-tick wait was recorded");
+        else
+            PurpleWizardCheck(worstTurn <= 3f + .01f, "at most 3 degrees of turn per tick" + tag);
+        // A 3-degree-per-tick cap means the heading error against the offset aim line shrinks by at
+        // most 3 degrees per tick, so within one turn period it has converged to the cap.
+        float tracking = PurpleWizardMinOffsetError(shot, 62, 120);
         PurpleWizardCheck(tracking >= 0f && tracking <= 3f + .01f,
-            "direction tracks the horizontalOffset 1.5 aim line" + tag);
-        PurpleWizardSample nearest = null;
+            "observed heading converged to the horizontalOffset 1.5 aim heading within one turn period" + tag);
+        // The original zeroes the lateral term of OffsetAimDirection once the player is closer than
+        // |horizontalOffset| * 2 (3 units for the knight); the offsetError is built from that same
+        // lateral term, so below the threshold the two aims coincide and the error must fall to no
+        // worse than the best it reached while the term was still active. The original does NOT promise
+        // that the plain heading error itself collapses to 3 degrees there: KnightBullet turns at most
+        // 3 degrees per tick, so a moving player leaves a larger residual. The assertion is the
+        // contract's existential one, so the best close sample is compared, not an arbitrary one.
+        float closeBest = float.NaN;
+        float farBest = float.NaN;
+        bool sawClose = false;
         foreach (PurpleWizardSample sample in shot.motion)
-            if (nearest == null || sample.playerDistance < nearest.playerDistance) nearest = sample;
-        if (nearest != null && nearest.playerDistance < 3f)
-            PurpleWizardCheck(Math.Abs(nearest.aimError) <= 3f + .01f, "offset cancels close to the player" + tag);
+        {
+            if (sample.playerDistance < 3f)
+            {
+                sawClose = true;
+                if (float.IsNaN(closeBest) || Math.Abs(sample.offsetError) < Math.Abs(closeBest))
+                    closeBest = sample.offsetError;
+                continue;
+            }
+            if (float.IsNaN(farBest) || Math.Abs(sample.offsetError) < Math.Abs(farBest)) farBest = sample.offsetError;
+        }
+        if (!sawClose || float.IsNaN(farBest))
+            PurpleWizardUncovered("lateral offset cancels close to the player" + tag,
+                "no sample below |horizontalOffset|*2 (3) player distance was observed, or none above it");
+        else
+            PurpleWizardCheck(Math.Abs(closeBest) <= Math.Abs(farBest) + .01f,
+                "lateral offset cancels close to the player" + tag);
     }
 
     private void PurpleWizardValidateMage(PurpleWizardShot shot, string tag)
     {
-        PurpleWizardSample slow = PurpleWizardAt(shot, 60);
+        PurpleWizardSample slow = PurpleWizardAt(shot, 61);
         PurpleWizardCheck(slow != null && Math.Abs(slow.speed - 2f) < .01f, "speed 2 after the 60-tick wait" + tag);
         List<PurpleWizardChild> balls = shot.children;
         PurpleWizardCheck(balls.Count == 3, "exactly three original mage_fireball children" + tag);
@@ -816,24 +891,39 @@ public sealed partial class RealPlayProbe
             PurpleWizardCheck(Math.Abs(balls[i].pixelOffsetY - 12f) < .01f,
                 "child " + i + " pixel offset y is 12" + tag);
         }
+        // The child tick is read straight from parent.bullet.Tick inside the Fire prefix, not taken
+        // from a motion sample, so there is no sampling error to absorb: MageBullet decrements the same
+        // cooldown once per script tick, which makes the gap exactly ShotCooldown = 60.
         for (int i = 1; i < balls.Count; i++)
-            PurpleWizardCheck(Math.Abs((balls[i].tick - balls[i - 1].tick) - 60) <= 2,
-                "child " + i + " fired one ShotCooldown after the previous" + tag);
+            PurpleWizardCheck(balls[i].tick - balls[i - 1].tick == 60,
+                "child " + i + " fired exactly one ShotCooldown after the previous" + tag);
+        // Speed 7 is set only after the third child and one more full 60-tick cooldown has elapsed
+        // (shotsFired == 3 && cooldown > 0, then cooldown counts 60 down to 0). Anchoring the sample to
+        // the third child's own tick keeps a sample taken during an earlier, unrelated phase from
+        // satisfying "after the third child" without the extra cooldown ever having run.
+        PurpleWizardChild third = balls.Count == 0 ? null : balls[balls.Count - 1];
         PurpleWizardSample fast = null;
-        foreach (PurpleWizardSample sample in shot.motion)
-            if (Math.Abs(sample.speed - 7f) < .01f) { fast = sample; break; }
-        PurpleWizardCheck(fast != null, "speed 7 after the third child" + tag);
+        if (third != null)
+            foreach (PurpleWizardSample sample in shot.motion)
+                if (Math.Abs(sample.speed - 7f) < .01f) { fast = sample; break; }
+        PurpleWizardCheck(fast != null && third != null
+            && fast.tick >= third.tick + 60 && fast.tick <= third.tick + 62,
+            "speed 7 exactly one ShotCooldown after the third child" + tag);
     }
 
     private void PurpleWizardValidateBard(PurpleWizardShot shot, string tag)
     {
-        PurpleWizardSample after = PurpleWizardAt(shot, 60);
+        PurpleWizardSample after = PurpleWizardAt(shot, 61);
         PurpleWizardCheck(after != null && Math.Abs(after.speed - 7f) < .01f, "speed 7 after the 60-tick wait" + tag);
+        // This is about the teleport modifier, not about bouncing, so it runs on every flight: leaving
+        // it below the bounce early-return would skip it whenever the bullet never bounced.
+        PurpleWizardCheck(shot.teleports == 0, "no teleport modifier drive on the bard bullet" + tag);
         if (shot.bounces == 0)
         {
             // The modifier is mounted but the original never bounced on this flight; the ramp is
-            // reported as an uncovered boundary rather than replaced by a synthetic bounce.
-            Log("PURPLE-WIZARD bard" + tag + " had no native bounce; the post-bounce ramp is uncovered");
+            // reported as uncovered, never answered by a synthetic bounce or a weaker substitute.
+            PurpleWizardUncovered("turn within the post-bounce ramp" + tag,
+                "the bard bullet never bounced inside this arena, so no tick after a bounce was observed");
             return;
         }
         int first = shot.firstBounceTick;
@@ -844,43 +934,51 @@ public sealed partial class RealPlayProbe
         // bounce and decremented once per tick, the cap on the k-th tick after the bounce is
         // (int)Lerp(0,3,(k-1)/60). Only the first bounce window is asserted; each later bounce
         // repeats the same ramp, and only the first is guaranteed to have room inside the flight.
-        bool sawRamp = false;
-        bool sawFull = false;
+        // turnSpeed is the maxFrameDelta the original passes to ChangeDirection, i.e. an upper bound on
+        // how far the bullet may turn on that tick, never a turn it must make: an already-aligned
+        // bullet legitimately turns 0 degrees for the whole window. Only the bound is asserted, so the
+        // window opens one tick past the bounce to keep the bounce's own direction change out of it.
         for (int i = 1; i < shot.motion.Count; i++)
         {
             PurpleWizardSample a = shot.motion[i - 1], b = shot.motion[i];
             if (b.tick < first + 2 || b.tick > first + 60) continue;
             float turn = Mathf.Abs(Mathf.DeltaAngle(a.direction, b.direction));
             float cap = (int)Mathf.Lerp(0f, 3f, (b.tick - first - 1) / 60f);
-            // One tick of slack absorbs the bounce landing between two probe samples.
-            PurpleWizardCheck(turn <= cap + 1f + .01f,
+            PurpleWizardCheck(turn <= cap + .01f,
                 "turn within the post-bounce ramp (cap " + cap + ", observed " + turn + ") at tick "
                 + (b.tick - first) + " after the bounce" + tag);
-            if (turn < 3f - .01f) sawRamp = true;
-            if (turn >= 2f) sawFull = true;
         }
-        PurpleWizardCheck(sawRamp, "turn speed starts below 3 right after the bounce" + tag);
-        PurpleWizardCheck(sawFull, "turn speed climbs back toward 3 inside the ramp window" + tag);
-        PurpleWizardCheck(shot.teleports == 0, "no teleport modifier drive on the bard bullet" + tag);
     }
 
     private void PurpleWizardValidateRogue(PurpleWizardShot shot, string tag)
     {
-        PurpleWizardSample after = PurpleWizardAt(shot, 60);
+        PurpleWizardSample after = PurpleWizardAt(shot, 61);
         PurpleWizardCheck(after != null && after.teleportEnabled, "TeleportProjModifier enabled after the 60-tick wait" + tag);
         PurpleWizardCheck(after != null && Math.Abs(after.speed - 7f) < .01f, "speed 7 after the 60-tick wait" + tag);
-        PurpleWizardCheck(after == null || PurpleWizardFirstEnabledTick(shot) >= 60,
+        PurpleWizardCheck(after == null || PurpleWizardFirstEnabledTick(shot) >= 61,
             "TeleportProjModifier stayed disabled through the first 60 ticks" + tag);
         if (shot.teleports == 0)
         {
-            Log("PURPLE-WIZARD rogue" + tag + " did not teleport inside this arena; the lifetime clamp is uncovered");
+            PurpleWizardUncovered("the original lifetime ends within 80 ticks of the teleport" + tag,
+                "the rogue bullet never teleported inside this arena, so the lifetime clamp was never reset");
             return;
         }
         // The original clamps its own loop counter, not the projectile lifetime field, so the only
-        // observable consequence is that the loop ends no later than 80 ticks after the teleport and
-        // the bullet ends by its own Vanish. The tick is read from the recorded teleport event and
-        // the end from the independent native-termination hook.
-        PurpleWizardCheck(shot.endTick < 0 || shot.endTick <= shot.lastTeleportTick + 80 + 2,
+        // observable consequence is that the loop ends no later than 80 ticks after the teleport. Each
+        // teleport re-arms the clamp, so the last teleport is the right anchor. The end must also be a
+        // collapse in the air: the script's own Vanish() reaches DestroyBullet -> DieInAir ->
+        // HandleBulletDestruction and is therefore indistinguishable from a plain air expiry, so a
+        // collision end (HitRigidbody/HitTile) would otherwise let an unrelated death look like the
+        // clamp having fired.
+        if (shot.nativeTermination != "DieInAir")
+        {
+            PurpleWizardUncovered("the original lifetime ends within 80 ticks of the teleport" + tag,
+                "the bullet ended by " + (shot.nativeTermination ?? "an unrecorded native termination")
+                + " (" + (shot.termination ?? "no hook fired") + ") instead of collapsing in the air, so this"
+                + " end cannot be attributed to the script's own Vanish");
+            return;
+        }
+        PurpleWizardCheck(shot.endTick <= shot.lastTeleportTick + 80 + 2,
             "the original lifetime ends within 80 ticks of the teleport" + tag);
     }
 
@@ -923,7 +1021,8 @@ public sealed partial class RealPlayProbe
                     "components", shot.components, "width", shot.width, "height", shot.height,
                     "visible", shot.visible, "damage", shot.damage, "collidesWithPlayer", shot.hitsPlayer,
                     "collidesWithTileMap", shot.hitsTiles, "spawnTick", shot.spawnTick, "endTick", shot.endTick,
-                    "termination", shot.termination, "samples", shot.samples,
+                    "termination", shot.termination, "nativeTermination", shot.nativeTermination,
+                    "samples", shot.samples,
                     "hasBounceModifier", shot.hasBounceModifier, "bounces", shot.bounces,
                     "lastBounceTick", shot.lastBounceTick, "teleportEnabledAtSpawn", shot.teleportEnabledAtSpawn,
                     "teleports", shot.teleports, "lastTeleportTick", shot.lastTeleportTick,
@@ -960,6 +1059,8 @@ public sealed partial class RealPlayProbe
             "bankScan", purpleWizardBankScan,
             "seedsTried", purpleWizardSeedsTried, "runs", runs,
             "unbound", purpleWizardUnbound, "duplicates", purpleWizardDuplicates, "checks", purpleWizardChecks,
+            "uncovered", purpleWizardUncovered, "uncoveredCount", purpleWizardUncoveredItems.Count,
+            "uncoveredItems", purpleWizardUncoveredItems,
             "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", purpleWizardObservedSeconds, "frames", times.Count,
             "p50Ms", ProjectileCasePercentile(times, .5f), "p95Ms", ProjectileCasePercentile(times, .95f),
@@ -970,7 +1071,7 @@ public sealed partial class RealPlayProbe
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
-            "boundary", "One complete original three-role volley per recorded seed; the requested role is selected by reseeding, never by cropping the other roles. Motion re-implements only the original OffsetAimDirection/HasLostTarget for scoring. A branch whose post-bounce or post-teleport behaviour does not occur inside the arena is recorded as uncovered, not replaced. This is the " + branch + " ticket only.");
+            "boundary", "One complete original three-role volley per recorded seed; the requested role is selected by reseeding, never by cropping the other roles. Motion re-implements only the original OffsetAimDirection/HasLostTarget for scoring, and that reimplementation only ever scores: it never drives the bullet. A branch whose post-bounce or post-teleport behaviour does not occur inside the arena is recorded as uncovered, not replaced. This is the " + branch + " ticket only.");
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Purple wizard evidence serialization failed: " + result.FormattedMessages);
