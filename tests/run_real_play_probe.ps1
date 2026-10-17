@@ -115,7 +115,7 @@ if ($ProjectilePatternScenario -ne 'Natural' -and $ProjectileInstance -cne 'bull
     throw 'ProjectilePatternScenario Blank belongs only to the original HomingRing1 pattern.'
 }
 if ($ProjectileObservation -cne 'Performance' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit') -and
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport') -and
     -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
     throw 'ProjectileObservation requires bashellisk pressure or the original BulletKing instance.'
 }
