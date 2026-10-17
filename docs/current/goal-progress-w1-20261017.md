@@ -2,7 +2,33 @@
 
 本轮从 `batch-int` tip `7fcb89e` 起收口 W1（紫色枪巫家族 #53/#54/#55/#56）。产品 `src/` 全程未改，改动只在 `tests/`（驱动 + wrapper + 夹具记录）与 `docs/`。
 
+**本轮（W1 家族至今）判定：通过 4 —— #53 #54（紫枪巫 Knight / Mage）、#75 #76（Boss Door Mimic Puke1 两族）；退回 2 —— #55（缺碰墙夹具）、#56（缺瞬移隐藏窗口与 VFX 观测）。Gitea 全仓 closed = 17 张，其中本轮新增 #75 #76（合计 #75 #76 两条回执已贴、标签换为「原生与四端 + 证据与范围」）。**
+
 ## 已收口
+
+### #75 Boss Door Mimic / Puke1 / PulseBullet 径向呼吸环 — **通过（closed）**
+
+| 项 | 值 |
+|---|---|
+| 结论 | 通过。Motion 与 Performance 在**同一被测身份**各自 exit 0，A/B 两端四组结论全真、失败检查 0、`unobservedItems=0` |
+| 被测身份 | 候选 `56bd89df49341cf5b54891c8926ef80fb724ee02`（`etgm-w1-75-76` 分支 `w1-75-76-run`）；产品源码 `4d05422`，DLL SHA256 `73828BD785B9DEA8290179C505A4B8BF80760067C208C0D14E4A2FEC545FAC30` |
+| 其余身份 | 用例记录 `B372D603…EC1F1`，wrapper `2A829CC36927…`，runner `C8BFEC4FF32C…`，清单摘要 `0E17258E…`（304 源） |
+| 证据指针 | Motion `etgm-w1-75-76/build/native75-motion-190700`；Performance `…/build/native75-perf-184800`；Gitea comment（本票唯一一条） |
+| 已核 | 64 枚 pulse = 两环各 32、根 tick `[0,40]`；两环 11.25° 等分且第二环整环错开 5.625°；`m_initialOffest = 2*index/32` 逐弹相位；呼吸 16037/16067 样本 0 越界、横向漂移 0；渐入（前 60 tick 幅值不超上界、首个样本恰为 0、锚定对防错一拍）；`64 of 64` 原生结束 |
+| 被测对象 | A 侧 3 轮共 192 pulse + 210 snake；B 收 402、采样 79173、`remoteIdsDropped=0`、峰值同场 134 |
+| 未覆盖项 | 仅「600 tick 夹取分支未走到」（最长飞行 348/353/361 tick），只作上界断言 —— 场景边界，非缺项 |
+| 顺带修掉 | 驱动自身 `BossDoorMimicRemoteMaximumIds = 256` 静默截断：界值改为 17280（135/轮 × `-Groups` 64 = 8640，2× 余量）并把截断接入 `peersSync` 判定 |
+
+### #76 Boss Door Mimic / Puke1 / SnakeBullet 错峰蛇形列 — **通过（closed）**
+
+| 项 | 值 |
+|---|---|
+| 结论 | 通过。与 #75 共用同一身份，Motion 与 Performance 各自 exit 0，A/B 两端 `uncoveredCount=0`、失败检查 0 |
+| 被测身份 | 同 #75：`56bd89d` / DLL `73828BD7…FAC30`；用例记录 `D66D24AB…45E3E` |
+| 证据指针 | Motion `etgm-w1-75-76/build/native76-motion-185500`；Performance `…/build/native76-perf-190200` |
+| 已核 | 70 蛇节 / 14 列、每列 5 节且逐节 +3 tick、同列同 tick 同向同速；首发 8 列 + 40 tick 后 6 列（列间 10 tick，`[0,40,50,60,70,80,90]`）；shouldHome 10 节 / 不追踪 60 节两分支都有原生样本；转向只落在原版 `i∈(20,60)` 窗口内、每 tick ≤6°、390/390 对全中；预测点发射时固定（飞行中从未改目标）；`Wait(m_delay)` 后下一 tick 才动（70/70）；摆动曲线 10877 样本 0 越界 |
+| 被测对象 | A 侧 4 轮共 256 pulse + 280 snake；B 收 536、采样 110642、`remoteIdsDropped=0`、峰值同场 134 |
+| 未覆盖项 | 无（两端 `uncoveredCount=0`、`unobservedItems=0`） |
 
 ### #53 紫色枪巫 KnightBullet — **通过（closed）**
 
@@ -35,7 +61,12 @@
 
 - **#56**：已派编辑器补「隐藏窗口 + VFX」两项观测（驱动在 `4d05422` 基础上改），补齐后重跑 Motion→Performance
 - **#55**：至少需要一个能控制发射者/玩家位置的夹具，才能让 bard 弹真实碰墙
-- W2–W6 驱动并行实现中：W2 (#61/#62/#63)、W3 (#50/#51)、W4 (#75/#76)、W5 (#66/#67)、W6 (#64/#65)；W7 13 张单票待做
+- **#50**：Motion 通过，待落 Shotgrub id-cap 修复后跑 Performance
+- **#51**：**已两次失败**（`843d39a` 自造命中要求；`83dadf9` SmoothStep 丢 `from` 项）。第三次仍不通过 → 停手改贴「卡住了」
+- **#61/#62/#63**：`2e675b2` id-cap 修复已提交，待重跑 Motion/Performance
+- **#64/#65**：几何取点修复（`w6-geom-fix`）待落，之后重跑
+- **#66/#67**：`6137aa9` 已提交，原生未跑
+- W7 13 张单票：四个 builder 在 `etgm-w7-a..f` 并发写（只写不跑），基底 `8301a7a`
 
 ## 本轮踩到的工程坑（防重复）
 
@@ -76,3 +107,15 @@
 - `build/` 被 `.gitignore:35` 忽略，运行产物不污染候选；`local/` 只经 `tools/prune_local.ps1`。
 - 跑测跑前跑后 `EtG` 进程数均为 0；`process-finalization.json` `failures: []`、两端 `disposed: true`、`auditsReadOnly: true`；存档全量备份 16089684 B。
 - 同步：`tools/sync_gitea.ps1 -Check` PASS（2356 files / 77599470 blob bytes）；`-PushOnly` 已把 `fb1cbb6` 推到 origin/main；候选分支 `w1-53-obs` 另行推送，`ea55fab` 可从 origin 取回。
+
+### 本轮清理记账
+
+- `build/`：删除 16 个被取代的轮次目录（4 个 #56 早期 Motion/Perf、12 个 opt9/opt10/opt11 离线目录），
+  `415M -> 248M`。保留的是五份**证据本体**：`native54-motion-155358`、`native54-perf-155543`、
+  `native55-motion-160055`、`native56-motion4-161456`、`native56-perf3-162116`。
+- `local/`：**BLOCKED**。`tools/prune_local.ps1` 默认只出 `PLAN_ONLY`，`-ApplyPlan` 需要 schema 3
+  逐文件用途审查 + 精确计划哈希 + `-ConfirmQuiescent`；`-Before 2026-10-18` 的盘点结果是
+  `count 0 / reviewCount 0`，即 395 个文件全部因「不属于本入口盘点扩展名」被保留，**没有任何删除授权**。
+  残留：5 个被取代的 `local/issue4-*` 候选（各 4.2M，`EtgMultiplayerMod.dll` + `result.json`），
+  保留 `issue4-20261017-161432310-2593b05b`（#56 的被测身份）。这是工具约束下的已知残留，不是漏清。
+- 同步：`docs(#56)` 提交 `b49647c`，4 个 outgoing commit 已检查。
