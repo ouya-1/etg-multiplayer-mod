@@ -85,3 +85,43 @@ A/enemy-visuals/*.json   totalSprites: 3   (intro-complete 各帧、frame-25/26/
 - #36 的 `teleports`/`excursion` 因果未定。
 - #37 实机结果未回。
 - #19/#81 交付物未落盘完成。
+
+---
+
+## 八、续：本轮收口的票
+
+| 票 | 贴纸 | 关键读数 / 证据指针 |
+|---|---|---|
+| #36 | 退回修正 | 三轮同点复现：失败集合逐位相同（弹 0/1/3/4），`excursion` 几乎不变，`teleports` 随窗口线性增（15s→6、30s→12）；`selfSpawned=5 total=5` ⇒ 非 FAIL_HARNESS；客机 77 全 True；因果未定 |
+| #37 | 退回修正 | 夹具映射修复后客机判据 **count=0 → 6**；Motion 轴 A 82/B 83 全 True（**通过**）；Performance 轴被 wrapper 门禁拒：`Performance wrote detailed projectile trajectories`（A 侧 6 条记录带 `rows`） |
+| #64 | 退回修正 | 原生判据 **A 621 / B 84 全 True、0 False**；wrapper 因夹具分支缺陷拒：`RealPlayDraGunNegativeSpaceInstance.cs:1269-1270` 的 `if(wiggle)…else…` 让 wiggle 分支永不调用唯一发布 360-tick uncovered 项的 `NegativeSpaceValidateLifetime()`，而 #64 的 wrapper **要求**该项 |
+| #21 | 结论（非贴纸） | 5 个候选钩子**全部反驳**（confidence 全 high）。结构性依据：`decompiled/PlayerController.cs:8797-8801` 在 `PlayerExit` **之后无条件**写 `m_currentRoom = roomHandler` ⇒ 前缀跳不过调用方的赋值；且全 `src/` 无任何 `CurrentRoom` 赋值 |
+| #81 | 还欠实现（本轮补齐） | 实例记录与原生包装缺失，已按 #80 改写并提交（`etgm-w7w20` `ce7a37c`） |
+
+### #21 的下一步方向（候选清单之外，不追加关闭条件）
+
+1. `RoomHandler.OnBecameVisible`（`decompiled/Dungeonator/RoomHandler.cs:906-920`）是否**根本没被触发**
+   —— 即主机自己所在房从未置 `CURRENT`，而非「被卡回旧房」。这是**不同**的缺陷。
+2. `Pixelator` 遮挡输入（`decompiled/Pixelator.cs:775`）读哪些计数，主机侧是否被 mod 改过。
+3. 触发该状态的**最小条件**（票面自述同地牢另一次正常）。
+
+### #64 的夹具缺陷（已定位到行）
+
+```csharp
+tests/RealPlayDraGunNegativeSpaceInstance.cs
+:1269   if (branch == "wiggle") NegativeSpaceValidateClasses(run, tag);
+:1270   else NegativeSpaceValidateLifetime();
+```
+
+`NegativeSpaceValidateLifetime()`（`:1451`）是唯一发布 `"the bullet's own 360-tick Vanish"`
+uncovered 项的地方，而 #64 的 wrapper（`test_dragun_negative_wiggle_native.ps1:204-212`）
+在 `fullLifetimeShots == 0` 时**要求**该项存在。两分支互斥 ⇒ 该条件不可能满足。
+证据自洽：`fullLifetimeShots=0`、`longestNativeLifetimeTicks=234`、79 条 uncovered 中
+含 360/Vanish 的 **0 条**、日志无 `NEGATIVE-SPACE-UNCOVERED ... 360-tick Vanish` 行。
+
+## 九、清理
+
+保留：`build/native36a`、`build/native64a`、`build/native65a`（本轮读数）、
+`etgm-w1-64-65/build/native37a` 与 `native37b-perf`（#37 两轴）。
+`.tmpgoal/` 为本轮临时区，收尾时清。
+
