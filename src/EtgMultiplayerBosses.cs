@@ -36,6 +36,13 @@ namespace EtgMultiplayer
         private uint bossSequence;
         private float bossReceivedAt = -100f;
         private bool clientBossIntro;
+        // 闸门（`sessionStarted && CanCreateEnemyDummies()`）**连续**关闭的秒数，用于把“提前释放”
+        // 去抖成“持续关闭才释放”（见 `TickBossSync` 开头的注释）。
+        private const float BossGateClosedRescueSeconds = 3f;
+        private float bossGateClosedSeconds;
+        // 去抖诊断（纯计数，不改行为、不进断言）：闸门关闭帧数 与 其中真正触发释放的次数。
+        // 修复前二者逐帧相等（= 频闪）；修复后 `gateRescue` 应远小于 `gateFrames`。
+        private long bossGateClosedFrames, bossGateClosedRescues;
         private bool bossSavedPreventPausing;
         private Minimap bossIntroMinimap;
         private bool bossSavedPreventMinimap;
@@ -56,7 +63,8 @@ namespace EtgMultiplayer
         private string DescribeBossRx()
         {
             return "bossRx=acc:" + bossRxAccepted + "/stale:" + bossRxStale + "/bad:" + bossRxInvalid
-                + "/rootSkip:" + bossRootPinsSkipped;
+                + "/rootSkip:" + bossRootPinsSkipped
+                + "/gateFrames:" + bossGateClosedFrames + "/gateRescue:" + bossGateClosedRescues;
         }
 
         private sealed class BossFrame
@@ -316,9 +324,24 @@ namespace EtgMultiplayer
                 // 永不返回，画面永久冻结（#78 实机：客户端所有 Boss 均无动画且画面卡死）。
                 // 这里保留 0 倍缩放就等于把客户端锁死；`EndClientBossIntro()` 自带
                 // `if (!clientBossIntro) return;`，正常路径下是空操作。
-                EndClientBossIntro();
+                //
+                // 但不能**逐帧无条件**释放：闸门会逐帧开合（`CanCreateEnemyDummies()` 在玩家下落、
+                // 房间暂不在 `Dungeon.data.rooms` 等瞬时状态下就会翻假），无条件释放会与
+                // `BeginClientBossIntro` 交替，导致客机整屏频闪（2026-10-18 用户实机报告）。
+                // 改为“**连续**关闭满 `BossGateClosedRescueSeconds` 秒”才释放：瞬时闭合忽略，
+                // 真卡死仍会被救援。3 秒沿用本文件既有的 Boss 帧新鲜窗口
+                // （`unscaledTime - bossReceivedAt <= 3f`），与“Boss 状态已经不再存活”同义。
+                bossGateClosedFrames++;
+                bossGateClosedSeconds += dt;
+                if (bossGateClosedSeconds >= BossGateClosedRescueSeconds)
+                {
+                    // 越过阈值后每帧再调都是空操作（幂等），不额外加闩锁。
+                    bossGateClosedRescues++;
+                    EndClientBossIntro();
+                }
                 return;
             }
+            bossGateClosedSeconds = 0f;
             if (!IsClient)
             {
                 bossPartsSendTimer -= dt;
