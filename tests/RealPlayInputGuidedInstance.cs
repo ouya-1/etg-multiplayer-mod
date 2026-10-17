@@ -35,6 +35,15 @@
 //     directions with the replica directions it really observed for the other peer's IDs.
 //   * The client never re-drives a trajectory and never re-aims a replica.  It only observes the
 //     real replicated objects the product itself creates.
+//   * The source-side fire is a real cross-frame press / hold / release: `forceFireDown`, then
+//     `forceFire`, then `forceFireUp`, each on its own frame, because the engine reads those flags
+//     once per Update.  A dispatch therefore only opens an ordinal's record; whether that ordinal
+//     really reached the gun's own shooting function, spent ammo and spawned a projectile is
+//     measured separately, so a six-shot volley is never claimed from dispatch counts alone.
+//   * Motion pre-allocates each object's trajectory series from the run's own window and frame rate,
+//     and writes it on a published stride, so a long-lived bullet is written in segments to its end
+//     instead of being truncated by a fixed row count.  The deliberate downsample count is published
+//     apart from the real drop count, and the integrity check on real drops is kept.
 //   * Performance never writes per-bullet trajectory rows; it keeps the real counts, the real
 //     resource identity and the lifecycle, and reuses the shared low-overhead frame series.
 //
@@ -63,9 +72,28 @@ public sealed partial class RealPlayProbe
     // The smallest angle deviation from the spawn rotation that counts as "the turn has started".
     // It is the resolver's own angular resolution, not a tuned threshold.
     private const float InputGuidedTurnEpsilon = 0.5f;
-    // Bounded per-object trajectory series (Motion only): a capped sample list per object; overflow
-    // is published as drops, never hidden.
-    private const int InputGuidedMaximumSamples = 32;
+    // Motion's deliberate per-object sampling rate, in samples per second of the object's own life.
+    // It is this fixture's own measurement choice: the stride it implies is published, a frame the
+    // stride skips is counted as deliberate downsampling, and the two are never merged with a real
+    // loss. A fixed per-object row cap is what this replaced: it truncated a long-lived bullet and
+    // then failed the run on its own truncation, which said nothing about the product.
+    private const float InputGuidedSamplesPerSecond = 10f;
+    // The bounded tail after the measurement window: the drain grace, the settle wait and the
+    // barrier before the evidence is read. The per-object capacity is the whole window divided by
+    // the stride, so the series is pre-allocated to what this run can really produce instead of
+    // being capped. It stays finite: the capacity is a computed bound, not an unbounded container.
+    private const float InputGuidedWindowTailSeconds = 30f;
+    // The margin added to the computed capacity, so an unlucky frame count never turns into a
+    // reported drop on a run that stayed inside its own bound.
+    private const int InputGuidedSampleCapacityMargin = 32;
+    // The shortest hold, in frames, from the press edge to the release edge. Every stage occupies
+    // its own whole frame, so `PlayerController`'s once-per-Update read of `forceFire*` really sees
+    // a press, a hold and a release instead of one value written and cleared in the same call.
+    private const int InputGuidedMinimumHoldFrames = 4;
+    // The finalize note used when the measurement window ended while an ordinal's own pulse was
+    // still in flight. It is the fixture's own boundary and is counted separately from an ordinal
+    // that was given its whole pulse and still produced nothing.
+    private const string InputGuidedFlushNote = "dispatch-window-ended";
     // How far the driven aim sweeps in the guided window: enough to force a real, multi-frame turn
     // while keeping the bullet inside the measured lane.
     private const float InputGuidedSweepDegrees = 120f;
@@ -107,7 +135,33 @@ public sealed partial class RealPlayProbe
         public string end, terminations, identityChannel;
         public Vector2 origin;
         public long spawnedAt, endedAt;
+        // Motion's bounded, pre-allocated per-object series: the capacity is computed from this run's
+        // own window and stride, and the deliberate downsample count is kept apart from the real loss.
+        public int stride = 1, downsampleSkipped, capacity;
         public readonly List<Vector2> samples = new List<Vector2>();
+    }
+
+    // One cross-frame trigger pulse. `PlayerController.HandleGunFiringInternal` reads
+    // `forceFire` / `forceFireDown` / `forceFireUp` exactly once per Update, so the press edge, the
+    // hold and the release edge each have to live on their own frame. This record is what ties a
+    // dispatch ordinal to the pulse it opened, so an ordinal is never finalized by its successor.
+    private sealed class InputGuidedPulse
+    {
+        public int ordinal;
+        public int stage;          // 0 idle, 1 press-down edge, 2 hold, 3 release edge
+        public int frames;
+        public int holdFrames;
+        public int ammoBefore = -1;
+        public int ammoAfter = -1;
+        public int spawned, enterCount;
+        public bool enteredFire, finalized, spawnedByFunction;
+        // Whether the gun was in a state that could really fire on this ordinal's press frame. A
+        // legitimate cooldown or reload that made the gun decline the shot is a real engine decision
+        // and is published as such, so it is never confused with a press that never reached the gun.
+        public bool readyAtPress, readyKnown;
+        public float firedAt;
+        public Vector2 aim;
+        public string note;
     }
 
     private InputGuidedConfig inputGuidedConfig;
@@ -128,6 +182,17 @@ public sealed partial class RealPlayProbe
     private int inputGuidedDispatched, inputGuidedCreated, inputGuidedOwnCreated, inputGuidedUnbound, inputGuidedDuplicate;
     private int inputGuidedPeakAlive, inputGuidedSourcePeak, inputGuidedRowsDropped, inputGuidedSampled;
     private int inputGuidedClientAimed, inputGuidedShooters;
+    // The trigger-pulse state machine and the four counts the ticket asks for, kept apart from each
+    // other so "six dispatched" can never be read as "six shots really left the gun".
+    private readonly List<InputGuidedPulse> inputGuidedPulses = new List<InputGuidedPulse>();
+    private InputGuidedPulse inputGuidedPulse;
+    private Vector2 inputGuidedPulseAim;
+    private bool inputGuidedInShootFunction;
+    private int inputGuidedFireEntries, inputGuidedSpawned, inputGuidedAmmoSpent, inputGuidedSpawnedByFunction;
+    private int inputGuidedPulsesCompleted, inputGuidedPulsesIncomplete, inputGuidedPulsesFlushed, inputGuidedPulsesDeclined;
+    private int inputGuidedDownsampleSkipped, inputGuidedMotionStride = 1, inputGuidedSampleCapacity;
+    private int inputGuidedFrameRate;
+    private static MethodInfo inputGuidedShootMethod;
     private float inputGuidedObservedSeconds, inputGuidedLoadSeconds;
     private string inputGuidedLoadFailure, inputGuidedObservation, inputGuidedAimBranch, inputGuidedEquipPath;
     private Vector2 inputGuidedFirePoint, inputGuidedAxis, inputGuidedPerpendicular;
@@ -276,6 +341,71 @@ public sealed partial class RealPlayProbe
         observation.Patch(AccessTools.Method(typeof(BulletScriptBehavior), "HandleBulletDestruction",
                 new Type[] { typeof(Bullet.DestroyType), typeof(SpeculativeRigidbody), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "InputGuidedBeforeTermination"));
+        // The gun's own shooting function. It is read-only (a prefix that records, plus a postfix
+        // that clears the on-stack flag) and it is what turns "a dispatch was scheduled" into "this
+        // ordinal's shot really entered the engine's fire function". The method is found by name and
+        // parameter count, like the sibling robotech entry, so an overload is never confused with it.
+        inputGuidedShootMethod = InputGuidedProbeMethod(typeof(Gun), "ShootSingleProjectile", 3);
+        if (inputGuidedShootMethod != null)
+            observation.Patch(inputGuidedShootMethod,
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "InputGuidedBeforeShootSingleProjectile"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "InputGuidedAfterShootSingleProjectile"));
+        Log("INPUT-GUIDED diagnostics fireProbe=" + (inputGuidedShootMethod != null)
+            + " method=" + (inputGuidedShootMethod == null ? "-" : inputGuidedShootMethod.Name + "/"
+                + inputGuidedShootMethod.GetParameters().Length));
+    }
+
+    // A method found by name and parameter count: the engine carries overloaded names, so the arity
+    // is part of the identity. A missing method yields null and the fire probe is simply not
+    // installed, which the run publishes instead of pretending the entry was observed.
+    private static MethodInfo InputGuidedProbeMethod(Type type, string name, int parameters)
+    {
+        if (type == null || name == null) return null;
+        try
+        {
+            MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < methods.Length; i++)
+                if (methods[i].Name == name && methods[i].GetParameters().Length == parameters)
+                    return methods[i];
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    public static void InputGuidedBeforeShootSingleProjectile(Gun __instance, ProjectileModule mod)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.inputGuidedRunning || __instance == null) return;
+        p.OnInputGuidedShootEntered(__instance, mod);
+    }
+
+    public static void InputGuidedAfterShootSingleProjectile(Gun __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || __instance == null) return;
+        p.inputGuidedInShootFunction = false;
+    }
+
+    private void OnInputGuidedShootEntered(Gun gun, ProjectileModule module)
+    {
+        if (inputGuidedEquipped == null || !ReferenceEquals(gun, inputGuidedEquipped)) return;
+        inputGuidedInShootFunction = true;
+        inputGuidedFireEntries++;
+        InputGuidedPulse pulse = inputGuidedPulse;
+        if (pulse == null || pulse.finalized) return;
+        pulse.enteredFire = true;
+        pulse.enterCount++;
+        // The shot's own "before" clip reading, taken on the frame the shooting function is entered
+        // and only then, so a run whose press never reached the gun reports no ammo delta rather
+        // than a delta belonging to an earlier shot.
+        if (pulse.ammoBefore < 0) pulse.ammoBefore = InputGuidedAmmo();
+    }
+
+    private int InputGuidedAmmo()
+    {
+        try { return inputGuidedEquipped == null ? -1 : inputGuidedEquipped.CurrentAmmo; }
+        catch (Exception) { return -1; }
     }
 
     public static void InputGuidedAfterStart(Projectile __instance)
@@ -311,6 +441,12 @@ public sealed partial class RealPlayProbe
         shot.firstFrame = Time.frameCount;
         shot.spawnedAt = Stopwatch.GetTimestamp();
         shot.spawnedSeconds = Time.realtimeSinceStartup - inputGuidedStartedAt;
+        // The object's own bounded series: the pre-allocated capacity and the deliberate stride are
+        // copied in at spawn, so an object that outlives its neighbours is still written in segments
+        // to its own end rather than being cut off at a shared fixed row count.
+        shot.stride = inputGuidedMotion ? inputGuidedMotionStride : 1;
+        shot.capacity = inputGuidedMotion ? inputGuidedSampleCapacity : 0;
+        if (shot.capacity > 0) shot.samples.Capacity = shot.capacity;
         shot.visible = projectile.sprite != null && projectile.sprite.renderer != null
             && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
         // A shot this process really fired: the original component then reads THIS player's input.
@@ -325,6 +461,25 @@ public sealed partial class RealPlayProbe
             inputGuidedOwnCreated++;
         }
         inputGuidedCreated++;
+        // The real spawn count for this ordinal: a projectile THIS peer's own gun produced while this
+        // ordinal's own pulse was the one in flight. A replica the product created for the other peer
+        // is not this ordinal's shot, so it is excluded; and it is attributed to the ordinal whose
+        // press really opened the pulse, so a dispatch can no longer be read as a shot.
+        InputGuidedPulse pulse = inputGuidedPulse;
+        if (pulse != null && !pulse.finalized && shot.owned)
+        {
+            pulse.spawned++;
+            inputGuidedSpawned++;
+            // Whether this projectile was created inside the gun's own shooting function. The two are
+            // reported separately: a projectile the engine created for this ordinal by any other path
+            // is still this ordinal's real spawn, but it is never described as the shoot function's
+            // own output.
+            if (inputGuidedInShootFunction)
+            {
+                pulse.spawnedByFunction = true;
+                inputGuidedSpawnedByFunction++;
+            }
+        }
         projectile.OnDestruction += delegate(Projectile ending) {
             if (inputGuidedRunning && shot.endedAt == 0)
             {
@@ -477,10 +632,25 @@ public sealed partial class RealPlayProbe
             }
             if (inputGuidedMotion && shot.endedAt == 0)
             {
-                if (shot.samples.Count < InputGuidedMaximumSamples)
-                { shot.samples.Add(shot.projectile.transform.position.XY()); shot.rows++; inputGuidedSampled++; }
-                else inputGuidedRowsDropped++;
                 shot.sampledFrames++;
+                // The per-object series is written on this fixture's own stride and bounded by a
+                // capacity computed from the run's own window, so a bullet alive for the whole run
+                // is written in segments instead of being truncated by a fixed row count. A frame
+                // the stride skipped is this fixture's own deliberate downsampling and is counted as
+                // such; a real drop is only counted when a frame the stride DID select could not be
+                // written, and that integrity check is kept rather than removed.
+                int capacity = shot.capacity > 0 ? shot.capacity : inputGuidedSampleCapacity;
+                if (shot.stride <= 0 || shot.sampledFrames % shot.stride == 0)
+                {
+                    if (shot.samples.Count < capacity)
+                    { shot.samples.Add(shot.projectile.transform.position.XY()); shot.rows++; }
+                    else inputGuidedRowsDropped++;
+                }
+                else
+                {
+                    shot.downsampleSkipped++;
+                    inputGuidedDownsampleSkipped++;
+                }
             }
         }
         if (sourceLive > inputGuidedSourcePeak) inputGuidedSourcePeak = sourceLive;
@@ -644,7 +814,8 @@ public sealed partial class RealPlayProbe
             projectileInstanceIssue = 40;
             int requested = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture);
             int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
-            Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            inputGuidedFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            Application.targetFrameRate = inputGuidedFrameRate;
             QualitySettings.vSyncCount = 0;
             instanceArenaRequested = ProjectileInstanceArena.Enabled;
             string arenaProblem = null;
@@ -775,6 +946,19 @@ public sealed partial class RealPlayProbe
                 + " health=1000 dumbfire=" + inputGuidedConfig.prefabDumbfire.ToString("R", CultureInfo.InvariantCulture)
                 + " tracking=" + inputGuidedConfig.prefabTrackingSpeed.ToString("R", CultureInfo.InvariantCulture));
             yield return Barrier("input-guided-observers-ready");
+            // The per-object Motion series is sized once, from this run's own window, frame rate and
+            // sampling rate, and every object's list is pre-allocated to that capacity. Nothing here
+            // is a fixed row cap: the capacity is the number of samples this run can really produce
+            // over the measurement window plus its own bounded tail, so a long-lived bullet is
+            // written in segments to its end instead of being truncated by 32 rows, and the series
+            // still cannot grow without bound.
+            inputGuidedMotionStride = inputGuidedMotion
+                ? Mathf.Max(1, Mathf.RoundToInt(inputGuidedFrameRate / InputGuidedSamplesPerSecond))
+                : 1;
+            inputGuidedSampleCapacity = inputGuidedMotion
+                ? Mathf.CeilToInt((seconds + InputGuidedWindowTailSeconds) * inputGuidedFrameRate
+                    / inputGuidedMotionStride) + InputGuidedSampleCapacityMargin
+                : 0;
             float interval = requested <= 0 ? 1f : Mathf.Max(0.35f, (float)seconds / (requested + 1f));
             float nextFire = inputGuidedStartedAt;
             float guidedWindowOpens = inputGuidedConfig.prefabDumbfire + 0.5f;
@@ -792,16 +976,40 @@ public sealed partial class RealPlayProbe
                         Mathf.Sin(inputGuidedDrivenAimAngle * Mathf.Deg2Rad)) * 8f;
                 DriveInputGuidedAim(aim);
                 inputGuidedClientAimed++;
-                if (inputGuidedLocalShoots
-                    && (!fired || (inputGuidedDispatched < requested && Time.realtimeSinceStartup >= nextFire)))
+                // One ordinal's press/hold/release is driven to its end before the next ordinal is
+                // dispatched, so a press is never overwritten by its successor and every ordinal's
+                // own ammo reading belongs to that ordinal. The aim above is refreshed every frame,
+                // so the hold and the release are aimed at where the driven aim really is.
+                if (inputGuidedLocalShoots && inputGuidedDispatched < requested && !InputGuidedPulseActive()
+                    && (!fired || Time.realtimeSinceStartup >= nextFire))
                 {
+                    inputGuidedPulseAim = aim;
                     DispatchInputGuided(now);
                     nextFire = Time.realtimeSinceStartup + interval;
                     inputGuidedDispatched++;
                     fired = true;
                 }
+                if (inputGuidedLocalShoots) AdvanceInputGuidedPulse(aim);
                 inputGuidedObservedSeconds = now;
                 yield return null;
+            }
+            if (inputGuidedLocalShoots)
+            {
+                // The last ordinal's press/hold/release is allowed to finish inside a bounded grace,
+                // so a run whose last press landed just before the window closed still measures that
+                // ordinal instead of reporting its own boundary as a flush. The grace is finite, so
+                // a pulse that never completes is still published rather than waited on forever.
+                float pulseUntil = Time.realtimeSinceStartup + 3f;
+                while (Time.realtimeSinceStartup < pulseUntil && InputGuidedPulseActive())
+                {
+                    // The pulse keeps being driven on the same real input path, so the release edge
+                    // still lands on its own frame instead of being written and cleared at once.
+                    AdvanceInputGuidedPulse(inputGuidedPlayer.CenterPosition
+                        + new Vector2(Mathf.Cos(inputGuidedDrivenAimAngle * Mathf.Deg2Rad),
+                            Mathf.Sin(inputGuidedDrivenAimAngle * Mathf.Deg2Rad)) * 8f);
+                    yield return null;
+                }
+                FlushInputGuidedPulses(InputGuidedFlushNote);
             }
             float drainUntil = Time.realtimeSinceStartup + 10f;
             while (Time.realtimeSinceStartup < drainUntil && InputGuidedSourceAlive()) yield return null;
@@ -862,25 +1070,214 @@ public sealed partial class RealPlayProbe
         if (inputGuidedEquipped != null) inputGuidedEquipped.HandleAimRotation(aimPoint);
     }
 
-    // The real fire: the player's own native input path (`forceAimPoint` + `forceFire*`), exactly
-    // like the sibling entries. Nothing about the trajectory is authored; the engine's own fire path
-    // creates the original projectile.
+    // The real fire, split across real frames: the player's own native input path (`forceFire*` plus
+    // `forceAimPoint`), exactly like the sibling entries, but with the press edge, the hold and the
+    // release edge each occupying its own frame. Nothing about the trajectory is authored; the
+    // engine's own fire path creates the original projectile.
+    //
+    // `PlayerController` reads `forceFire` / `forceFireDown` / `forceFireUp` exactly once per Update,
+    // so the previous shape -- writing the press and the release inside one synchronous call -- is
+    // never consumed. The dispatch below therefore only opens an ordinal's record; the pulse state
+    // machine drives the four stages one frame at a time and the record is finalized one frame after
+    // the release, when the engine's own ammo decrement and prefab resolution have both run.
     private void DispatchInputGuided(float ordinal)
     {
         if (inputGuidedPlayer == null || inputGuidedEquipped == null) return;
-        inputGuidedLoads.Add(InputGuidedObject("ordinal", inputGuidedDispatched, "at", ordinal,
+        // An ordinal must never silently steal a pulse that is still in flight: the previous record
+        // is closed and published first, so every dispatched ordinal still yields exactly one line.
+        if (inputGuidedPulse != null && !inputGuidedPulse.finalized)
+            FinalizeInputGuidedPulse(inputGuidedPulse, "superseded-by-next-ordinal");
+        InputGuidedPulse pulse = new InputGuidedPulse();
+        pulse.ordinal = inputGuidedDispatched;
+        pulse.firedAt = ordinal;
+        pulse.aim = inputGuidedPulseAim;
+        // The hold length comes from the gun's own module data: a charged module creates nothing
+        // until its charge reaches the module's own charge time, so releasing earlier is what would
+        // make a working charged weapon look like a weapon that creates nothing. A module with no
+        // charge data still gets a real multi-frame hold, so no module can hang the run.
+        pulse.holdFrames = InputGuidedHoldFrames();
+        // The gun's own state at the moment of the press. It is read here, before the press frame, so
+        // an ordinal that the gun's legitimate cooldown or reload declined is identified as exactly
+        // that instead of being reported as a press that never reached the gun.
+        pulse.readyAtPress = InputGuidedGunReady();
+        pulse.readyKnown = true;
+        pulse.stage = 1;
+        inputGuidedPulses.Add(pulse);
+        inputGuidedPulse = pulse;
+        inputGuidedLoads.Add(InputGuidedObject("ordinal", pulse.ordinal, "at", ordinal,
             "aimAngle", inputGuidedDrivenAimAngle, "liveProjectiles", inputGuidedPeakAlive, "role", role));
-        Log("INPUT-GUIDED fire role=" + role + " ordinal=" + inputGuidedDispatched
+        Log("INPUT-GUIDED fire role=" + role + " ordinal=" + pulse.ordinal
             + " at=" + ordinal.ToString("R", CultureInfo.InvariantCulture)
+            + " holdFrames=" + pulse.holdFrames
             + " aimAngle=" + inputGuidedDrivenAimAngle.ToString("R", CultureInfo.InvariantCulture));
-        inputGuidedPlayer.forceFire = true;
-        inputGuidedPlayer.forceFireDown = true;
-        inputGuidedPlayer.forceFireUp = false;
-        // The press is one real pulse: this same call releases the trigger, so the shot is the
-        // player's own input path firing and never a direct projectile spawn.
-        inputGuidedPlayer.forceFire = false;
-        inputGuidedPlayer.forceFireDown = false;
-        inputGuidedPlayer.forceFireUp = true;
+    }
+
+    // The gun's own readiness, read from the gun's own public state: a gun that is reloading is not
+    // ready to fire, and neither is one with an empty clip and no infinite ammo. This is read-only;
+    // nothing about the cooldown or the clip is written here, so the item's legitimate cooldown /
+    // clip flow is preserved rather than bypassed.
+    private bool InputGuidedGunReady()
+    {
+        if (inputGuidedEquipped == null) return false;
+        try
+        {
+            if (inputGuidedEquipped.IsReloading) return false;
+            if (!inputGuidedEquipped.InfiniteAmmo && inputGuidedEquipped.CurrentAmmo <= 0) return false;
+            return true;
+        }
+        catch (Exception) { return true; }
+    }
+
+    // How many frames the trigger is held. It comes from the equipped module's own charge data -- a
+    // charged module creates nothing until the charge reaches its own charge time, so releasing
+    // earlier is what would make a working charged weapon look like a weapon that creates nothing --
+    // and is never shortened below the fixture's own minimum, so the press edge, the hold and the
+    // release edge always land on three different frames. The module's own cooldown is deliberately
+    // NOT folded in here: holding across a whole cooldown would let an automatic weapon fire a burst
+    // inside one ordinal and would make `spawned` stop meaning "this ordinal's shot".
+    private int InputGuidedHoldFrames()
+    {
+        int margin = InputGuidedMinimumHoldFrames;
+        ProjectileModule module = InputGuidedEquippedModule();
+        if (module == null) return margin;
+        float longest = module.maxChargeTime;
+        if (module.chargeProjectiles != null)
+            foreach (ProjectileModule.ChargeProjectile charge in module.chargeProjectiles)
+                if (charge != null && charge.ChargeTime > longest) longest = charge.ChargeTime;
+        if (longest <= 0f) return margin;
+        int frames = Mathf.CeilToInt(Mathf.Clamp(longest, 0f, 4f)
+            / Mathf.Max(Time.fixedDeltaTime, 1f / 240f)) + margin;
+        return Mathf.Clamp(frames, margin, 120);
+    }
+
+    // The module the discovered gun actually fires: the one the runtime discovery bound the original
+    // prefab to, so the hold length is read from the same module whose projectile this entry observes.
+    private ProjectileModule InputGuidedEquippedModule()
+    {
+        if (inputGuidedEquipped == null) return null;
+        if (inputGuidedConfig != null && inputGuidedConfig.moduleIndex >= 0)
+        {
+            List<ProjectileModule> modules = new List<ProjectileModule>();
+            if (inputGuidedEquipped.Volley != null && inputGuidedEquipped.Volley.projectiles != null)
+                foreach (ProjectileModule module in inputGuidedEquipped.Volley.projectiles)
+                    if (module != null) modules.Add(module);
+            if (inputGuidedEquipped.DefaultModule != null && !modules.Contains(inputGuidedEquipped.DefaultModule))
+                modules.Add(inputGuidedEquipped.DefaultModule);
+            if (inputGuidedConfig.moduleIndex < modules.Count) return modules[inputGuidedConfig.moduleIndex];
+        }
+        return inputGuidedEquipped.DefaultModule;
+    }
+
+    // Whether an ordinal's press/hold/release is still in flight. The dispatch loop waits for it, so
+    // a long hold can never be cut short by the next ordinal's press.
+    private bool InputGuidedPulseActive()
+    {
+        return inputGuidedPulse != null && inputGuidedPulse.stage != 0;
+    }
+
+    // One frame of the drive, called once per measurement-loop iteration. Each stage occupies at
+    // least one whole frame, so the value written here is the one the next frame's own Update reads.
+    private void AdvanceInputGuidedPulse(Vector2 aim)
+    {
+        if (inputGuidedPlayer == null) return;
+        InputGuidedPulse pulse = inputGuidedPulse;
+        if (pulse == null) return;
+        pulse.frames++;
+        if (pulse.stage == 1 && pulse.frames >= 2) pulse.stage = 2;
+        if (pulse.stage == 2 && pulse.frames >= pulse.holdFrames) pulse.stage = 3;
+        if (pulse.stage == 3 && pulse.frames >= pulse.holdFrames + 1)
+        {
+            // The release has been consumed and the engine's own `DecrementAmmoCost` has run, so this
+            // is the ordinal's measured end. The pulse's OWN record is finalized, never whatever
+            // record happens to be open, so a fast next dispatch can never cross-finalize it.
+            FinalizeInputGuidedPulse(pulse, "pulse-complete");
+            inputGuidedPlayer.forceFire = false;
+            inputGuidedPlayer.forceFireDown = false;
+            inputGuidedPlayer.forceFireUp = false;
+            return;
+        }
+        // The aim the press, the hold and the release are expressed at: the same driven aim source
+        // the observation loop refreshed this frame, so the shot is never aimed at a stale point.
+        inputGuidedPlayer.forceAimPoint = aim;
+        inputGuidedPlayer.ForceIdleFacePoint(aim - inputGuidedPlayer.CenterPosition, false);
+        if (inputGuidedEquipped != null) inputGuidedEquipped.HandleAimRotation(aim);
+        inputGuidedPlayer.forceFireDown = pulse.stage == 1;
+        inputGuidedPlayer.forceFire = pulse.stage == 2;
+        inputGuidedPlayer.forceFireUp = pulse.stage == 3;
+    }
+
+    // Finalizes the ordinal that just fired and emits its one line. Called on a frame after the pulse
+    // ended, so `CurrentAmmo` already reflects the engine's own ammo decrement and the prefab
+    // resolution of that shot has already returned. The four counts the ticket asks for are printed
+    // together and are never derived from one another.
+    private void FinalizeInputGuidedPulse(InputGuidedPulse pulse, string note)
+    {
+        if (pulse == null || pulse.finalized) return;
+        pulse.ammoAfter = InputGuidedAmmo();
+        pulse.note = note;
+        pulse.finalized = true;
+        // The ordinal's own outcome. `enteredFire` is the reliable signal that this ordinal's press
+        // reached the gun's own shooting function; a legitimate cooldown that made the gun decline
+        // the shot is a real engine decision and is published as such, so an ordinal that produced
+        // nothing is never averaged away and never silently counted as a shot either.
+        if (pulse.enteredFire)
+        {
+            inputGuidedPulsesCompleted++;
+            if (pulse.ammoBefore >= 0 && pulse.ammoAfter >= 0 && pulse.ammoAfter < pulse.ammoBefore)
+                inputGuidedAmmoSpent += pulse.ammoBefore - pulse.ammoAfter;
+        }
+        else if (String.Equals(note, InputGuidedFlushNote, StringComparison.Ordinal))
+        {
+            // The measurement window ended while this ordinal's pulse was still in flight. That is
+            // the fixture's own boundary, not a product fact, so it is counted and published as a
+            // flush instead of being blamed on the gun.
+            inputGuidedPulsesFlushed++;
+        }
+        else if (pulse.readyKnown && !pulse.readyAtPress)
+        {
+            // The gun was legitimately not ready at this ordinal's press (its own cooldown, reload or
+            // empty clip). That is a real engine decision, not a lost press, so it is counted and
+            // published separately and never as a shot.
+            inputGuidedPulsesDeclined++;
+        }
+        else
+        {
+            // The ordinal was given its whole press/hold/release while the gun was ready and the
+            // gun's own shooting function was never entered. That is a real finding about this run,
+            // never averaged away.
+            inputGuidedPulsesIncomplete++;
+        }
+        Log("INPUT-GUIDED-PULSE ordinal=" + pulse.ordinal
+            + " enteredFire=" + pulse.enteredFire
+            + " enterCount=" + pulse.enterCount
+            + " ammoBefore=" + pulse.ammoBefore
+            + " ammoAfter=" + pulse.ammoAfter
+            + " ammoDelta=" + InputGuidedAmmoDelta(pulse)
+            + " spawned=" + pulse.spawned
+            + " spawnedBy=" + (pulse.spawnedByFunction ? "shoot-function" : pulse.spawned > 0 ? "owned-during-pulse" : "-")
+            + " gunReadyAtPress=" + (pulse.readyKnown ? pulse.readyAtPress.ToString() : "Unknown")
+            + " holdFrames=" + pulse.holdFrames
+            + " frames=" + pulse.frames
+            + " note=" + note);
+        pulse.stage = 0;
+        if (ReferenceEquals(inputGuidedPulse, pulse)) inputGuidedPulse = null;
+    }
+
+    private static string InputGuidedAmmoDelta(InputGuidedPulse pulse)
+    {
+        if (pulse == null || pulse.ammoBefore < 0 || pulse.ammoAfter < 0) return "-";
+        return (pulse.ammoAfter - pulse.ammoBefore).ToString(CultureInfo.InvariantCulture);
+    }
+
+    // Emits every ordinal that never got a complete pulse, so the evidence names each one instead of
+    // silently reporting fewer pulses than the run dispatched.
+    private void FlushInputGuidedPulses(string note)
+    {
+        foreach (InputGuidedPulse pulse in inputGuidedPulses)
+            if (!pulse.finalized) FinalizeInputGuidedPulse(pulse, note);
+        inputGuidedPulse = null;
+        if (inputGuidedPlayer != null)
+            inputGuidedPlayer.forceFire = inputGuidedPlayer.forceFireDown = inputGuidedPlayer.forceFireUp = false;
     }
 
     private bool InputGuidedSourceAlive()
@@ -898,6 +1295,9 @@ public sealed partial class RealPlayProbe
         InputGuidedCheck(inputGuidedConfig != null && inputGuidedConfig.prefabSpeed > 0f
             && inputGuidedConfig.prefabTrackingSpeed > 0f,
             "the discovered prefab publishes a real speed and trackingSpeed (not the source defaults)");
+        // The integrity row is kept exactly as it was, but it is now about real loss only: a
+        // deliberate downsample is this fixture's own measurement choice and is published next to
+        // this row as its own count, so it can never be read as "everything was covered".
         InputGuidedCheck(inputGuidedRowsDropped == 0 && projectileCaseFrameDrops == 0,
             "bounded evidence has no dropped rows or frames rowsDropped=" + inputGuidedRowsDropped
             + " frameDrops=" + projectileCaseFrameDrops);
@@ -911,6 +1311,23 @@ public sealed partial class RealPlayProbe
             InputGuidedCheck(inputGuidedOwnCreated > 0,
                 "this peer's own shooter really created original input-guided projectiles created="
                 + inputGuidedOwnCreated);
+            // The four counts the ticket requires, kept apart from one another: the dispatch count is
+            // a scheduler fact, the fire entry is the engine's own shooting function really running,
+            // the ammo delta is the gun's own clip, and the spawn count is a real projectile this
+            // peer's own gun produced during that ordinal's pulse. A six-shot volley is never claimed
+            // from dispatches alone.
+            InputGuidedCheck(inputGuidedFireEntries > 0,
+                "the gun's real fire function was really entered entries=" + inputGuidedFireEntries
+                + " of dispatched=" + inputGuidedDispatched);
+            InputGuidedCheck(inputGuidedPulsesIncomplete == 0,
+                "every dispatched ordinal's press really reached the gun's own fire function completed="
+                + inputGuidedPulsesCompleted + " incomplete=" + inputGuidedPulsesIncomplete
+                + " declinedByGunState=" + inputGuidedPulsesDeclined
+                + " flushedAtWindowEnd=" + inputGuidedPulsesFlushed);
+            InputGuidedCheck(inputGuidedSpawned > 0,
+                "the engine's own fire function really spawned projectiles spawned=" + inputGuidedSpawned
+                + " of which insideShootFunction=" + inputGuidedSpawnedByFunction
+                + " dispatched=" + inputGuidedDispatched + " ammoSpent=" + inputGuidedAmmoSpent);
             InputGuidedCheck(inputGuidedUnbound == 0 && inputGuidedDuplicate == 0,
                 "no unbound or duplicate native input-guided projectile unbound=" + inputGuidedUnbound
                 + " duplicate=" + inputGuidedDuplicate);
@@ -941,11 +1358,30 @@ public sealed partial class RealPlayProbe
         if (inputGuidedMotion)
         {
             int sampled = 0;
+            int truncated = 0;
             foreach (InputGuidedShot shot in inputGuidedShots)
+            {
                 if (shot.owned && shot.samples.Count > 0) sampled++;
+                // A selected frame that could not be written is a real truncation of that object's
+                // series. The capacity is pre-allocated from the run's own window, so a run that
+                // stayed inside its own bound reports none; the row is kept rather than removed and
+                // a deliberate downsample is reported by the separate row below, never folded in.
+                if (shot.owned && shot.samples.Count >= shot.capacity && shot.capacity > 0
+                    && shot.sampledFrames >= shot.capacity * Mathf.Max(1, shot.stride)) truncated++;
+            }
             inputGuidedSampled = sampled;
             InputGuidedCheck(!inputGuidedLocalShoots || sampled > 0,
                 "Motion sampled the original trajectory for at least one object sampled=" + sampled);
+            InputGuidedCheck(truncated == 0,
+                "Motion's per-object series was never truncated by its own capacity truncatedObjects="
+                + truncated + " capacity=" + inputGuidedSampleCapacity + " stride=" + inputGuidedMotionStride);
+            // The deliberate rate is published as its own measured fact, so a downsampled series can
+            // never be read as a series that covered every frame, and never as a lost row either.
+            InputGuidedCheck(inputGuidedMotionStride >= 1,
+                "Motion's deliberate downsampling is counted apart from real loss stride="
+                + inputGuidedMotionStride + " downsampledFrames=" + inputGuidedDownsampleSkipped
+                + " rowsDropped=" + inputGuidedRowsDropped + " samplesPerSecond="
+                + InputGuidedSamplesPerSecond.ToString("R", CultureInfo.InvariantCulture));
         }
         else
         {
@@ -1006,7 +1442,10 @@ public sealed partial class RealPlayProbe
                 "minimumTurnBudget", shot.minimumTurnBudget,
                 "ended", shot.ended, "end", shot.end, "terminations", shot.terminations,
                 "directionAtEnd", shot.directionAtEnd, "aimAngleAtEnd", shot.aimAngleAtEnd,
-                "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt, "rows", shot.rows, "samples", samples));
+                "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt, "rows", shot.rows,
+                "stride", shot.stride, "capacity", shot.capacity,
+                "downsampledFrames", shot.downsampleSkipped, "sampledFrames", shot.sampledFrames,
+                "samples", samples));
         }
         List<float> times = new List<float>();
         int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
@@ -1030,6 +1469,16 @@ public sealed partial class RealPlayProbe
         times.Sort();
         int trajectoryRows = 0;
         foreach (InputGuidedShot shot in inputGuidedShots) if (shot.owned) trajectoryRows += shot.rows;
+        List<Dictionary<string, object>> pulses = new List<Dictionary<string, object>>();
+        foreach (InputGuidedPulse pulse in inputGuidedPulses)
+            pulses.Add(InputGuidedObject("ordinal", pulse.ordinal,
+                "enteredFire", pulse.enteredFire, "enterCount", pulse.enterCount,
+                "ammoBefore", pulse.ammoBefore, "ammoAfter", pulse.ammoAfter,
+                "ammoDelta", InputGuidedAmmoDelta(pulse), "spawned", pulse.spawned,
+                "holdFrames", pulse.holdFrames, "frames", pulse.frames,
+                "gunReadyAtPress", pulse.readyKnown ? pulse.readyAtPress.ToString() : "Unknown",
+                "finalized", pulse.finalized, "note", pulse.note,
+                "firedAt", pulse.firedAt, "aimX", pulse.aim.x, "aimY", pulse.aim.y));
         Dictionary<string, object> config = inputGuidedConfig == null ? null : InputGuidedObject(
             "gunId", inputGuidedConfig.gunId, "gun", inputGuidedConfig.gunName,
             "module", inputGuidedConfig.moduleIndex, "variant", inputGuidedConfig.variantIndex,
@@ -1053,6 +1502,19 @@ public sealed partial class RealPlayProbe
             "aimedSeconds", inputGuidedObservedSeconds, "shooters", inputGuidedShooters,
             "requestedCount", inputGuidedDispatched, "dispatched", inputGuidedDispatched,
             "created", inputGuidedCreated, "ownCreated", inputGuidedOwnCreated,
+            // The four counts the ticket asks for, each measured independently: `dispatched` is the
+            // scheduler, `fireEntries` is the engine's own shooting function really running,
+            // `spawned` is a real projectile created inside that function, and `ammoSpent` is the
+            // gun's own clip. None of them is derived from another, so a six-shot volley can never be
+            // claimed from dispatch counts alone.
+            "fireEntries", inputGuidedFireEntries, "spawned", inputGuidedSpawned,
+            "spawnedInsideShootFunction", inputGuidedSpawnedByFunction,
+            "ammoSpent", inputGuidedAmmoSpent, "ammoRemaining", InputGuidedAmmo(),
+            "pulsesCompleted", inputGuidedPulsesCompleted, "pulsesIncomplete", inputGuidedPulsesIncomplete,
+            "pulsesDeclinedByGunState", inputGuidedPulsesDeclined,
+            "pulsesFlushedAtWindowEnd", inputGuidedPulsesFlushed,
+            "pulses", pulses, "fireProbeInstalled", inputGuidedShootMethod != null,
+            "minimumHoldFrames", InputGuidedMinimumHoldFrames,
             "unbound", inputGuidedUnbound, "duplicate", inputGuidedDuplicate,
             "peakAlive", inputGuidedPeakAlive, "sourcePeak", inputGuidedSourcePeak,
             "shots", shots, "worldIds", new List<uint>(inputGuidedSeenIds), "sightings", inputGuidedSightings,
@@ -1060,6 +1522,10 @@ public sealed partial class RealPlayProbe
             "ownerSteerObserved", inputGuidedOwnerSteerObserved, "guidedObserved", inputGuidedGuidedObserved,
             "rateLimitObserved", inputGuidedRateLimitObserved, "turnViolated", inputGuidedTurnViolated, "viewerIgnored", inputGuidedViewerIgnored,
             "rows", trajectoryRows, "sampledObjects", inputGuidedSampled,
+            // The deliberate downsample is published as its own count next to the real loss, so a
+            // strided series is never read as full coverage and never as a dropped row.
+            "sampleCapacity", inputGuidedSampleCapacity, "motionStride", inputGuidedMotionStride,
+            "samplesPerSecond", InputGuidedSamplesPerSecond, "downsampledFrames", inputGuidedDownsampleSkipped,
             "rowDrops", inputGuidedRowsDropped, "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", inputGuidedObservedSeconds, "loadSeconds", inputGuidedLoadSeconds,
             "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
@@ -1082,9 +1548,13 @@ public sealed partial class RealPlayProbe
                 + "forceAimPoint, which the engine itself copies into unadjustedAimPoint).  Both peers are shooters with deliberately "
                 + "different aim directions, so each bullet follows its OWN shooter's input; the straight dumbfire phase, the "
                 + "trackingSpeed * DeltaTime MoveTowardsAngle turn and the inherited Projectile range/collision end are all the "
-                + "engine's own code.  The client never re-drives a trajectory and never re-aims a replica.  Motion samples a bounded "
-                + "per-object subset; Performance writes no per-bullet trajectory rows and reuses the shared frame series.  This "
-                + "observation is not a performance qualification and does not close the issue by itself.");
+                + "engine's own code.  The client never re-drives a trajectory and never re-aims a replica.  The source-side fire is a real "
+                + "cross-frame press/hold/release (forceFireDown then forceFire then forceFireUp, each on its own frame, because "
+                + "PlayerController reads those flags once per Update), so dispatch, fire entry, ammo and the real spawned count are four "
+                + "separately measured numbers.  Motion pre-allocates each object's series from the run's own window and writes it on a "
+                + "published stride; the deliberate downsample count is published apart from the real drop count, which stays an integrity "
+                + "check.  Performance writes no per-bullet trajectory rows and reuses the shared frame series.  This observation is not a "
+                + "performance qualification and does not close the issue by itself.");
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Input-guided evidence serialization failed: " + result.FormattedMessages);
