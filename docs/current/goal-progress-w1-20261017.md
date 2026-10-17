@@ -19,10 +19,57 @@
 | 修掉的本轮失败 | 夹具自身：`Bullet.DoTick` 后置钩子此前只在 Motion 安装，而它是 `RefreshPurpleWizardId` 唯一逐 tick 调用点；Performance 只在终止时读一次 id，产品此时可能已把该弹移出 `hostProjectileIds`，回读落空发布 0。修法 8 增 4 删，不动容差与判定。**注意 `0` 非 knight 专属**（同轮 mage/bard 亦 0） |
 | 静态复核 | `verify-perffix`（Opus，只读）对实质各项确认；身份/整树范围一项原标 `unverifiable`，已由独立 checker 回执补齐（HEAD/父提交/blob/唯一改动文件/`src/` diff 空/8-4/CRLF=0 十项相符） |
 
+### #56 紫色枪巫 RogueBullet / 原生瞬移 — **退回修正（open）**
+
+| 项 | 值 |
+|---|---|
+| 结论 | 退回。驱动测的部分全绿，但票面点名的两项**一项都没采到** |
+| 被测身份 | `4d05422`，产品 DLL `73828BD785B9DEA8290179C505A4B8BF80760067C208C0D14E4A2FEC545FAC30`（`local/issue4-20261017-161432310-2593b05b/`），`head` 与 `productSha256` 一致 |
+| 证据指针 | Motion `build/native56-motion4-161456`（A/B `uncoveredCount=0`、`unobservedCount=0`）、Performance `build/native56-perf3-162116`（A/B 同样归零）；缺口说明 `docs/current/issue56-gap-20261017.md` |
+| 已核 | 瞬移本身：t133→t134 位移 8.4073（普通 tick 步长 0.1167），朝向由 22.06° 重置到 3.03°；寿命 `endTick 213 ≤ lastTeleportTick 133 + 80 + 2` 且结局是脚本 `Vanish` 的 `DieInAir`；前 60 tick 关闭 / 第 61 tick 启用 |
+| **未核（退回理由）** | ①**隐藏窗口**：`teleportPauseTime > 0` 时原版会同时关掉 `renderer/projectile/rigidbody/bulletScript` 四个开关，驱动既没读这个字段也没采这四个开关。②**VFX**：`DoTeleport` 在跳变前后各调一次 `teleportVfx.SpawnAtPosition`，驱动完全没挂这个观测 |
+| 补法 | 同仓 `tests/RealPlayTachyonInstance.cs:387/489/506` 已有可照搬的 `VFXPool.SpawnAtPosition` 观测实现（按 pool 实例归属、0.75 距离容差）；隐藏窗口只需读 `teleportPauseTime` 并逐 tick 采四个开关 |
+| 边界 | 缺样本不算通过；本轮未减弹、未隐藏特效、未改伤害/碰撞 |
+
 ## 进行中 / 待办
 
-- #54 → #55 → #56（同文件共享驱动，逐票各自 Motion→Performance）
-- W2 (#61/#62/#63)、W3 (#50/#51)、W4 (#75/#76)、W5 (#66/#67)、W6 (#64/#65)、W7（13 张单票）
+- **#56**：已派编辑器补「隐藏窗口 + VFX」两项观测（驱动在 `4d05422` 基础上改），补齐后重跑 Motion→Performance
+- **#55**：至少需要一个能控制发射者/玩家位置的夹具，才能让 bard 弹真实碰墙
+- W2–W6 驱动并行实现中：W2 (#61/#62/#63)、W3 (#50/#51)、W4 (#75/#76)、W5 (#66/#67)、W6 (#64/#65)；W7 13 张单票待做
+
+## 本轮踩到的工程坑（防重复）
+
+- **驱动 agent 写到活的原生跑测目录**：一个 wf-editor 把文件写进了 `etgm-w1-53-obs`（不是它自己的 worktree），
+  导致并发的那轮 Performance 编译失败（`CS0102 ShotgrubRound` 重复定义）。已把它的产物搬回 worktree、把该
+  目录 `git checkout` 回 HEAD，并确认 Motion 那轮 `native/inputs/` 下三个关键文件与 `4d05422` 逐字节相同，
+  所以那轮证据有效。**教训**：给编辑 agent 的 brief 必须明写「只准改自己 worktree，别碰 etgm-w1-53-obs」。
+- **Gitea 仓库名**：是 `admin/etg-multiplayer-mod`（etg），写成 etgm 时整条 `repos/...` 路由 404，但
+  `/user/repos` 和 `repositories/3` 仍正常——别据此以为仓库没了。
+- **凭据弹窗**：自己调 `git credential fill` 不带 `GIT_TERMINAL_PROMPT=0` / `GCM_INTERACTIVE=never` 会弹
+  Git Credential Manager。凭据已换成账号密码（Basic 认证），`tools/gitea_api.py` 是新的直连客户端。
+
+### #54 紫色枪巫 MageBullet / mage_fireball — **通过（closed）**
+
+| 项 | 值 |
+|---|---|
+| 结论 | 通过。两轮原生（Motion / Performance）同一被测身份各自 exit 0，A/B 两端 `uncoveredCount=0`、`unobservedCount=0`，四组结论全真 |
+| 被测身份 | 候选 `a976548`（分支 `w1-53-obs`） |
+| 产品身份 | DLL SHA256 `353520F5…`（`local/` 下 RetainCandidate 产物，与 `result.json` 清单一致） |
+| 证据指针 | Motion `build/native54-motion-155358`、Performance `build/native54-perf-155543`；回执 `docs/current/issue54-observation-rework-20261017.md`；Gitea comment id 4550（5571 字符，逐字节核对一致） |
+| 标签 | 收口后经 PUT 端点替换为 `原生与四端` + `证据与范围` |
+| 关键口径 | 客户端 replica 表里 knight/mage/rogue 同类共存，因此客机**只能**报 `branch=unattributed`，分支绑定只能由 wrapper 的跨端 `mageIds` id 连接来定；把客机自己猜分支写进证据是错的 |
+| 未覆盖项 | 逐 tick 轨迹只落盘上界 400 行；`Groups=2` 未覆盖 3-4 人规模 |
+
+### #55 紫色枪巫 BardBullet — **退回修正（open）**
+
+| 项 | 值 |
+|---|---|
+| 结论 | 退回。不是产品缺陷，是**样本没打到**：票面要求「让其按真实配置碰一次墙」，而冻结的 40×30 空竞技场里 bard 弹从未碰墙 |
+| 被测身份 | 同 #54 的 `a976548` / DLL `353520F5…` |
+| 原始数据 | 轨迹 x 26.51..32.62、y 40.47..52.44；`bounces=0`；结局 `DieInAir`（由 `HasLostTarget()` 触发 `Vanish()`） |
+| 缺什么 | 夹具能力：能控制发射者/玩家位置，把 bard 弹真正打到墙上。这是夹具缺口，不是产品缺口 |
+| 票面处理 | 保持 open，标签 `部分覆盖`，comment id 4555 |
+| 驱动行为 | 已确认修对了：现在把未观测到的 ramp 报成 `uncovered` 而不是静默通过 |
 
 ## 环境与清理
 
