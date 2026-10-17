@@ -1379,6 +1379,7 @@ public sealed partial class RealPlayProbe
     // re-applies the real value after a floor or session reset and would otherwise undo this.
     private void InstanceApplyFixtureHealth()
     {
+        InstanceAdoptNewFixturePlayers();
         for (int i = 0; i < fixtureHealthPlayers.Count; i++)
         {
             PlayerController candidate = fixtureHealthPlayers[i];
@@ -1389,6 +1390,30 @@ public sealed partial class RealPlayProbe
             // lets accumulated damage down them across a long load window.
             if (candidate.healthHaver.GetCurrentHealth() < InstanceFixtureHealth)
                 candidate.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+        }
+    }
+
+    // Adopt any PlayerController that did not exist when the run started. A co-op peer's own character
+    // is created by the game's own join path, which on the client lands AFTER this fixture's setup: the
+    // 2026-10-17 run raised B's player at setup and then watched the game set it back to its real 3
+    // hearts the moment that character initialized. Re-scanning every frame is what actually covers it.
+    // Originals are captured at adoption, so teardown still restores each player to its own value.
+    private void InstanceAdoptNewFixturePlayers()
+    {
+        GameManager manager = GameManager.Instance;
+        if (manager == null || manager.AllPlayers == null) return;
+        for (int i = 0; i < manager.AllPlayers.Length; i++)
+        {
+            PlayerController candidate = manager.AllPlayers[i];
+            if (candidate == null || candidate.healthHaver == null) continue;
+            if (fixtureHealthPlayers.Contains(candidate)) continue;
+            fixtureHealthPlayers.Add(candidate);
+            fixtureHealthOriginalMaximum.Add(candidate.healthHaver.GetMaxHealth());
+            fixtureHealthOriginalHealth.Add(candidate.healthHaver.GetCurrentHealth());
+            fixtureHealthObserved.Add(candidate.healthHaver.GetMaxHealth());
+            fixtureHealthAdjusted = true;
+            Log("PROJECTILE-INSTANCE fixture-health adopted a player created after setup players="
+                + fixtureHealthPlayers.Count);
         }
     }
 
