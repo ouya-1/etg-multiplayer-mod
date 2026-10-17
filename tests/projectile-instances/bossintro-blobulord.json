@@ -1,0 +1,206 @@
+{
+  "schema": 1,
+  "projectile_id": "PRJ-BOSS-PRESENTATION-BLOBULORD-NORMAL",
+  "issue_id": 81,
+  "source_strings": [
+    "preintro",
+    "intro",
+    "death",
+    "Blobulord Scaler",
+    "Play_UI_boss_intro_01",
+    "Play_ENM_death",
+    "Play_CHR_general_death_01"
+  ],
+  "source_members": [
+    {
+      "class": "BlobulordIntroDoer",
+      "method": "Update",
+      "calls": [
+        "GetComponent",
+        "WithAlpha"
+      ],
+      "numbers": [
+        0.0
+      ],
+      "for_loops": 0
+    },
+    {
+      "class": "BlobulordIntroDoer",
+      "method": "PlayerWalkedIn",
+      "calls": [
+        "PlayUntilCancelled",
+        "WithAlpha"
+      ],
+      "numbers": [
+        -90.0,
+        0.0
+      ],
+      "for_loops": 0
+    },
+    {
+      "class": "BlobulordIntroDoer",
+      "method": "StartIntro",
+      "calls": [
+        "DoIntro",
+        "PlayUntilFinished",
+        "StartCoroutine"
+      ],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "BlobulordIntroDoer",
+      "method": "EndIntro",
+      "calls": [
+        "EndAnimation",
+        "StopAllCoroutines",
+        "WithAlpha"
+      ],
+      "numbers": [
+        1.0
+      ],
+      "for_loops": 0
+    },
+    {
+      "class": "BlobulordIntroDoer",
+      "method": "DoIntro",
+      "calls": [
+        "WithAlpha"
+      ],
+      "numbers": [
+        0.0,
+        0.33,
+        0.66,
+        1.0,
+        4.5
+      ],
+      "for_loops": 3
+    },
+    {
+      "class": "BlobulordDeathController",
+      "method": "Start",
+      "calls": [],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "BlobulordDeathController",
+      "method": "OnBossDeath",
+      "calls": [
+        "OnDeathExplosionsCR",
+        "PlayUntilFinished",
+        "StartCoroutine"
+      ],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "BlobulordDeathController",
+      "method": "OnDeathExplosionsCR",
+      "calls": [
+        "AttachRenderer",
+        "DeathAnimationComplete",
+        "Destroy",
+        "GetComponent",
+        "GetOrLoadByGuid",
+        "Lerp",
+        "QuantizeFloat",
+        "RandomElement",
+        "RandomVector2",
+        "Spawn",
+        "SpawnVFX",
+        "ToIntVector2",
+        "UpdateZDepth"
+      ],
+      "numbers": [
+        0.0,
+        0.04,
+        0.2,
+        0.8,
+        1.0
+      ],
+      "for_loops": 1
+    }
+  ],
+  "runtime_discovery_required": true,
+  "runtime_discovery_note": "BlobulordIntroDoer has no referencer anywhere in decompiled/ and GlobalEnemyGuids holds no Blobulord GUID, so nothing is guessed: the actor AND its crawler are bound at runtime from the live EnemyDatabase. The driver scans EnemyDatabase.Instance.Entries for a prefab that carries, on one object, a GenericIntroDoer whose m_specificIntroDoer is a BlobulordIntroDoer (the pair RequireComponent puts together, decompiled/BlobulordIntroDoer.cs:5-6), a boss health haver (IsBoss), the actor's own sprite and its ShadowObject with the tk2dBaseSprite BlobulordIntroDoer.Update caches (line 20-22), a specRigidbody, a BlobulordDeathController carrying a non-empty explosionVfx list, a bigExplosionVfx and a non-empty crawlerGuid whose prefab really resolves through EnemyDatabase.GetOrLoadByGuid. Each rejection reason is counted separately in bankNoIntro/bankNoSpecificDoer/bankNoHealthHaver/bankNotBoss/bankNoResources/bankNoDeathController/bankNoCrawlerGuid. Multiple matches use the lexicographically smallest entry name (String.CompareOrdinal) and register the rest in bankScan; zero matches is FAIL_HARNESS (the ticket stays open) and is never recorded as a product failure.",
+  "entry_binding": {
+    "intro": "GenericIntroDoer.TriggerSequence(PlayerController) -> FrameDelayedTriggerSequence, the pair's own public entry point (decompiled/GenericIntroDoer.cs:532-535); the generic machine then drives BlobulordIntroDoer through PlayerWalkedIn (BlobulordIntroDoer.cs:33) and StartIntro (line 44).",
+    "trigger_route": "The fixture arena is an ENTRANCE-category room with no native boss trigger zone, so the original's own sequence is entered by an explicit, recorded TriggerSequence call. The call is published as an explicit trigger (triggerExplicit/triggerFrame/triggerSeconds) and is never presented as a room boss-trigger firing.",
+    "clock": "TriggerSequence registers a 0f time-scale multiplier on the boss object (decompiled/GenericIntroDoer.cs:566), so the driver waits on Time.realtimeSinceStartup and reads the live objects directly rather than through scaled time.",
+    "death": "HealthHaver.ApplyDamage with DamageCategory.Unstoppable and enough damage to kill -> HealthHaver.Die(Vector2) (decompiled/HealthHaver.cs:847) -> OnPreDeath (line 864) -> BlobulordDeathController.OnBossDeath (decompiled/BlobulordDeathController.cs:33) -> OnDeathExplosionsCR (line 39).",
+    "exit": "The death show's own tail: the single crawler it spawns from crawlerGuid (decompiled/BlobulordDeathController.cs:81-85) must outlive the boss root's own Object.Destroy (line 87). The driver never spawns the crawler or destroys the root itself.",
+    "roles": "Role A (authority) drives the original entrance, kills the boss through the real damage entry and observes the death show and the crawler; Role B (client) must NOT run the original intro and is judged from the product's own replica tables only (bossIntroSprites, bossIntroPhaseSeen, enemyStates)."
+  },
+  "native_acceptance": [
+    "真实房间/Prefab/GUID/组件/动画/子对象/粒子材质与音频事件身份：入场门禁从活的 EnemyDatabase 绑定同一 prefab 上的 GenericIntroDoer + BlobulordIntroDoer（RequireComponent 的成对关系，decompiled/BlobulordIntroDoer.cs:5-6）+ BlobulordDeathController，并逐项要求 boss 血条（IsBoss）、ShadowObject 的 tk2dBaseSprite（第 20-22 行缓存的同一个对象）、specRigidbody、非空 explosionVfx 列表、bigExplosionVfx 与能解析出 prefab 的 crawlerGuid（decompiled/BlobulordDeathController.cs:9-17）；发布 entry/enemyGuid/cardPrefab 名",
+    "入场相位机：GenericIntroDoer 自己的 m_currentPhase 必须走完原生 0..5 的连续 6 个相位（CameraIntro/InitialDelay/PreIntroAnim/BossCard/CameraOutro/Cleanup），每个恰好一次、无越界值、无相位行被丢（钳位与自增见 decompiled/GenericIntroDoer.cs:460/489）",
+    "具体入场：PlayerWalkedIn 播原生 'preintro' 并把 facing 锁到 -90（decompiled/BlobulordIntroDoer.cs:33-37）；StartIntro 播原生 'intro' 并起 DoIntro（第 44-47 行）；两个 clip 都必须在 animator 自己的当前 clip 上被观察到",
+    "DoIntro 时间轴：原生自己的 0.33 s 等待（第 62 行）+ 影子 sprite alpha 0→1 的 0.66 s 斜坡（第 67-71 行，逐帧写 elapsed/duration，单调不降，末值回到 1）+ 4.5 s 等待（第 74 行）后把 m_finished 置真（第 78 行）；从触发起至少等满这三个原生常量的和",
+    "影子 sprite：Update 缓存它并强制 alpha 0（decompiled/BlobulordIntroDoer.cs:18-25），EndIntro 把它留在 1（第 54 行）；同一函数释放 facing 锁（第 55 行）；alpha 被强制为 0、被 DoIntro 推进过、单调、回到 1 四项都要被观察到",
+    "m_finished 必须在 generic 机仍停在 PreIntroAnim 时第一次被读到——那正是读它的门（decompiled/GenericIntroDoer.cs:466），读数时相位不是 2 则记 unobserved 而不是折进通过",
+    "收尾：generic 机走完后 GameManager.IsBossIntro / PreventPausing / 核心 UI 幕布 / 小地图 / 相机手动控制都由原生 EndSequence 复位（decompiled/GenericIntroDoer.cs:784-875），并且 boss 卡片相位（相位 3）真的带着 prefab 自己的卡片设置进入过",
+    "音频身份：原生自己的 boss 卡片事件 'Play_UI_boss_intro_01' 必须在真实 PostEvent 调用点被观察到（decompiled/GenericIntroDoer.cs:360）；死亡音频 'Play_ENM_death' / 'Play_CHR_general_death_01' 记录自真实调用点（decompiled/HealthHaver.cs:817/818），未出现则具名进 unobserved",
+    "死亡：真实 HealthHaver.Die（decompiled/HealthHaver.cs:847）→ OnPreDeath（第 864 行）→ BlobulordDeathController.OnBossDeath（decompiled/BlobulordDeathController.cs:33）→ OnDeathExplosionsCR（第 39 行）；prefab 自己的 Start 已写 ManualDeathHandling（第 24 行），死亡走的是原生 DamageCategory.Unstoppable 路径而不是直接调控制器",
+    "缩小表演：'Blobulord Scaler' 父对象被建立并把身体重挂进去（decompiled/BlobulordDeathController.cs:46-48），specRigidbody 在缩放前被关闭（第 45 行），scale 从原生自己的 1 收缩到原生自己的 finalScale，且每一次写入都落在 QuantizeFloat(_, 0.04) 的量化栅格与 [finalScale,1] 区间内（第 68 行）",
+    "爆炸：explosionCount 次 burst 各从 explosionVfx 列表随机取 prefab 生成（第 55-57 行）并写 HeightOffGround 0.8（第 59 行），收尾 bigExplosionVfx 同样来自控制器自己的引用（第 72-74 行）；两类 VFX 都必须是控制器自己的 prefab 实例，行数与 loop 自身的界一致、无丢行",
+    "死亡收尾：StealthDeath（第 77 行）、persistsOnDeath（第 78 行）、DeathAnimationComplete（第 79 行）都必须在原生自己的顺序上被观察到；boss 健康条存活期间在、被原生死亡路径退役；最后 boss 根被销毁（第 87 行）",
+    "关联对象（crawler）：crawlerGuid 必须解析出真实 EnemyDatabase prefab，并且演出恰好生成 1 只 crawler（decompiled/BlobulordDeathController.cs:81-82）；该 crawler 必须带 PreventAutoKillOnBossDeath（第 85 行）、活着、有活体运动采样、出现在相机视口内，且在 boss 根销毁之后仍然活着——退场不是只把原 boss 根删除",
+    "双端同一时间基准：A 端发布活体原件（相位行、clip、影子 alpha、facing、音频、缩放采样、VFX 行、crawler 行、死亡标志），B 端只发布自己复制表的数字（bossIntroSprites/bossIntroPhaseSeen/enemyStates）且客机不得自己跑原生 intro/序列",
+    "有界收集的截断一律接通 uncovered/unobserved：相位行/每相位 clip 名/音频行/缩放采样/VFX 行/crawler 行/复制快照/截图预算，任一截断都会具名上榜并使判定为假",
+    "窗口必须真的包含活体序列帧（A 端入场或演出任一在窗口内）；否则记 harness 失败，绝不当作通过，也不把 B 端空窗口当通过条件"
+  ],
+  "performance_acceptance": [
+    "性能与表现正确性分别测：帧耗时/丢弃帧来自 -etgm-projectile-observation Performance 的窗口，原生判定仍按同一份证据",
+    "不删 VFX、不隐藏特效、不减 burst 数、不缩短缩放循环以换取性能收益；boss 的攻击行为、伤害、碰撞与权限逻辑保持 prefab 原样",
+    "窗口内的逐帧序列由 projectileCaseFrames 收集并写出 blobulord-frames.tsv，性能统计取同一窗口的 p50/p95/p99/最大值与 framesOver50/framesOver100；本票不因性能轴而改动原生时间轴"
+  ],  "closure_requires": [
+    "native",
+    "performance"
+  ],
+  "native_status": "wired_not_run",
+  "native_entry": {
+    "admitted": true,
+    "issue_id": 81,
+    "instance": "bossintro-blobulord",
+    "mode_parameter": "-ProjectileInstance bossintro-blobulord",
+    "branch": "blobulord-normal",
+    "branch_switch": "none (the instance id selects the family)",
+    "runner": "tests/run_real_play_probe.ps1",
+    "wrapper": "tests/test_bossintro_blobulord_native.ps1",
+    "options_test": null,
+    "source": "tests/BossIntroBlobulordInstance.cs",
+    "roles": 2,
+    "measurements": [
+      "Motion",
+      "Performance"
+    ],
+    "groups_motion": 1,
+    "groups_performance": 1,
+    "seconds": 90,
+    "fixture_health": 1000,
+    "implementation_note": "已实现可执行原生入口，镜像同族 boss 表现票的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、序列存活期间两端截图）。入场由 GenericIntroDoer.TriggerSequence 进入（场地是 ENTRANCE 房无 boss 触发区，已如实发布为显式触发），随后由 generic 相位机自己驱动 BlobulordIntroDoer；死亡只经真实 HealthHaver.ApplyDamage/Die -> OnPreDeath -> BlobulordDeathController.OnBossDeath，驱动自己不直接调用控制器。相位、clip、影子 alpha 斜坡、facing 锁、音频事件、缩放量化序列、VFX prefab 实例、crawler 身份与存活期全部读自活体原件。角色 B 的数字只来自产品自己的复制表。有界收集的每一处截断都接通 unobserved/uncovered，且每个 Cap 由原生最坏情况推出并写在注释里。本票的原生序列每次运行只发生一次（一次入场 + 一次死亡演出），所以性能轴不做重复叠加：groups 固定 1，包装脚本据此约束而不是照抄同族需要重叠重复的取值。尚未运行游戏，没有原生结果，不得读作通过。",
+    "status": "wired_not_run"
+  },
+  "native_status_detail": "已接线未运行：驱动、实例记录与包装脚本均已就位，但没有任何原生结果。本工作树内五处共享登记已全部落地，本票可被 runner 受理：(1) `tests/RealPlayProbe.cs:145` 的 `InstallBossIntroBlobulordDiagnostics(observation)`；(2) 同文件 `:241` 的逐帧采样 `ObserveBossIntroBlobulordFrame()`；(3) 同文件 `:869` 的派发 `else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();`；(4) `tests/run_real_play_probe.ps1` 的源清单 `:403` 与 csc 输入列表 `:525` 均含 `'BossIntroBlobulordInstance.cs'`；(5) 同 runner 三处 `-cin @(...)` 派发白名单（观察门禁 `:118`、单实例竞技场门禁 `:131`、参数转发 `:669`）均含 `'bossintro-blobulord'`。第 5 处若缺不会静默通过：`-etgm-projectile-observation` 不会被转发，驱动上报的 `measurement` 就与请求不符，包装脚本的 `measurement` 比对会直接抛错。驱动、记录与包装三个文件本身已自洽，剩下的只是运行。",
+  "notes": "本票的入场期望全部按 decompiled/GenericIntroDoer.cs（相位枚举 16-24、相位机 283-458、钳位 460、门 466、自增 489、卡片音频 360、时间缩放 566、EndSequence 784-875）与 decompiled/BlobulordIntroDoer.cs（Update 18-25、PlayerWalkedIn 33-41、StartIntro 44-47、EndIntro 50-56、DoIntro 59-79）的自身行号书写；死亡与退场按 decompiled/BlobulordDeathController.cs（序列化默认 7-20、Start 22-26、OnBossDeath 33-37、OnDeathExplosionsCR 39-88，其中缩放父对象 45-48、burst 循环 51-71、收尾大爆炸 72-76、StealthDeath/persistsOnDeath/DeathAnimationComplete 77-79、crawler 生成 80-86、根销毁 87）与 decompiled/HealthHaver.cs（ApplyDamage 550、死亡音频 817/818、Die 847、OnPreDeath 864、EndBossState 883）书写。窗口取 90 秒（runner 的 ValidateRange(5,90) 上界）：原生自己的时间轴是入场 0.33+0.66+4.5 s 的自身序列加上 generic 相位机前后的相机与卡片相位，死亡演出是 explosionCount 次 0.3 s 的 burst 循环加上 crawlerSpawnDelay 与 crawler 存活观察，全部明显短于 90 s，90 s 把入场、死亡与退场都包在同一窗口内而驱动只在该窗口内采样。groups 记 1：本驱动每次运行只做一次入场和一次死亡演出，不重复原生序列，叠加重复不是本票的测量方式。尚未运行，不得读作通过。",
+  "uncovered": [
+    "房间 Entered -> TriggerSequence 这条原生房间触发路线：夹具竞技场是 ENTRANCE 房、没有原生 boss 触发区，入场另行以显式且记录的 TriggerSequence 调用进入，房间事件路线属于别的夹具",
+    "票面 N3（未确认独立形态转换）在矩阵中即为 U 且没有绑定的原生来源，本驱动不臆造相位边界，不覆盖",
+    "C 通道的附属对象单元格：BlobulordIntroDoer 不在产品自己的镜像 boss 子对象白名单里（src/EtgMultiplayerBossChildren.cs HasMirroredBossChildren），没有该 boss 的逐子对象复制表，不从根 sprite 臆造",
+    "C 通道的 0xAD 子 sprite 通道：同一个白名单缺口，本夹具只发布产品真的维护的根级复制表（bossIntroSprites / bossIntroPhaseSeen），不声明读不到的通道",
+    "退场时的环境灯光/后处理复位、死亡灯光与淡出：票面 N4/N5 的这些格子为 U/U 且只引用 decompiled/HealthHaver.cs，不属于本 boss 的专属来源，由房间/灯光票负责",
+    "死亡演出粒子系统自身的活体粒子数：读取它需要 UnityEngine.ParticleSystemModule，而该引用被刻意排除在夹具引用集之外；VFX 身份只发布为 prefab 引用与生成实例 id，绝不作为粒子计数",
+    "Steam/异地四端逐层记录与整体终验由 #15 追踪，本票不覆盖",
+    "不覆盖关闭 issue 本身：原生与性能两轴都要有真实结果"
+  ],
+  "performance_status": "not_run",
+  "close_eligible": false,
+  "verification": {
+    "source": "manual_review_only",
+    "resources": "not_verified",
+    "test": "planned_not_implemented",
+    "native": "not_run",
+    "performance": "not_run"
+  }
+}
