@@ -304,7 +304,21 @@ namespace EtgMultiplayer
 
         private void TickBossSync(float dt)
         {
-            if (!sessionStarted || !CanCreateEnemyDummies()) return;
+            if (!sessionStarted || !CanCreateEnemyDummies())
+            {
+                // 解除必须先于早退：`BeginClientBossIntro` 注册了 0 倍时间缩放
+                // （`BraveTime.RegisterTimeScaleMultiplier(0f, ...)`，`decompiled/BraveTime.cs` 的
+                // `UpdateTimeScale` 把它乘进 `Time.timeScale`），而唯一的解除点在下方的
+                // `else EndClientBossIntro();`（第 435 行）—— 那要等这条早退**之后**才可能走到。
+                // `CanCreateEnemyDummies()` 在正常游玩状态下就会返回 false（读盘/换层、玩家下落、
+                // 房间不在 `Dungeon.data.rooms` 等），主机此时也停止广播 Boss 帧 ⇒ 客户端既收不到
+                // 帧、又永远到不了解除点，`Time.timeScale` 恒为 0：动画不推进、`WaitForSeconds`
+                // 永不返回，画面永久冻结（#78 实机：客户端所有 Boss 均无动画且画面卡死）。
+                // 这里保留 0 倍缩放就等于把客户端锁死；`EndClientBossIntro()` 自带
+                // `if (!clientBossIntro) return;`，正常路径下是空操作。
+                EndClientBossIntro();
+                return;
+            }
             if (!IsClient)
             {
                 bossPartsSendTimer -= dt;
