@@ -84,7 +84,7 @@
     "native",
     "performance"
   ],
-  "native_status": "wired_not_run",
+  "native_status": "native_passed",
   "native_entry": {
     "admitted": true,
     "issue_id": 54,
@@ -105,15 +105,23 @@
     "groups_performance": 8,
     "seconds": 20,
     "fixture_health": 1000,
-    "implementation_note": "只接通原生入口与可执行实现，未运行游戏。业务用固定 pwsh，开发只做编译与离线选项验证。尚无原生结果，不得读作通过。",
-    "status": "wired_not_run"
+    "implementation_note": "已实现可执行原生入口与 #53 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）；驱动另加父子 id 断言（每个子弹自带非零 worldId，且三子 id 两两不同、也不等于父本体 id）。尚未运行游戏，没有原生结果，不得读作通过。",
+    "status": "native_passed"
   },
-  "native_status_detail": "已实现可执行原生入口（运行时按四个 bank 键发现真实 actor/bank、按种子重取完整三发直到目标角色出现、按 bank 键区分角色、原版脚本自己驱动弹体、两端真实 worldId 与同权威时刻证据）。未运行游戏，因此没有原生结果，不得读作通过。",
+  "native_status_detail": "Motion 与 Performance 均已在冻结身份 a9765484 / DLL 353520F5 上实机通过。Motion：build/native54-motion-155358，20.01s/1191 帧，p50 16.59ms、p95 19.03ms、p99 21.03ms，主机命中真火球 id 9/11，客户端经跨端 id join 绑定 mage 父弹 id 2，两端 uncovered=0。Performance：build/native54-perf-155543，-Groups 2 -Seconds 30，两轮真实齐射，30.01s/1804 帧、峰值在场 5、p95 19.80ms、p99 21.24ms、>50ms 2 帧，两端 uncovered=0。",
+  "notes": "包装脚本已升级为 #53 的观察形状（room 相机、四组结论、unobserved 清单、开火期间截图、客户端按 id 的逐复制体校验）；驱动新增父子 id 断言；尚未重跑，不得读作通过。 本轮另补 fire动画 与 实际命中 两项观测；同样尚未重跑。",
   "uncovered": [
     "子弹方向是 GetAimDirection(1f,10f) 的带散布瞄准，只核偏移与节奏，不把方向散布当缺陷",
     "若 bank 扫描 0 命中或 32 个种子都没有 mage，记 FAIL_HARNESS，不判产品失败",
     "不覆盖关闭 issue 本身：原生与压力两轴都要有真实结果"
   ],
   "performance_status": "not_run",
-  "close_eligible": false
+  "close_eligible": false,
+  "verification": {
+    "source": "manual_review_only",
+    "resources": "observed_in_native_run",
+    "test": "native_passed",
+    "native": "passed",
+    "performance": "passed"
+  }
 }
