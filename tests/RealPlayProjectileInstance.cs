@@ -22,6 +22,12 @@ public sealed partial class RealPlayProbe
     private const string InstanceScriptType = "BashelliskSideWave1";
     private const float InstanceWallInset = 1f;
     private const float InstanceSafetyMargin = 0.5f;
+    // Fixture health, raised so a probe-driven bullet cannot end the run by downing the observer before the
+    // evidence window closes. Not a difficulty change: the official character config is untouched, damage /
+    // collision / authority logic is untouched, and the value is restored at teardown. Scope: the observer
+    // PlayerController on each peer, for the duration of one instance run only. Raised from 100 to 1000
+    // (2026-10-17): 100 was survivable-by-luck rather than by construction on the longer instance windows.
+    private const float InstanceFixtureHealth = 1000f;
     // 10x10 px 原版弹体 = 0.625 单位直径 → 半径为 0.3125；扫描按此半径加宽。
     private const float InstanceBulletRadius = 0.3125f;
     private const float InstanceScanStep = 0.5f;
@@ -31,6 +37,10 @@ public sealed partial class RealPlayProbe
 
     private string projectileInstanceId;
     private int projectileInstanceIssue;
+    // Fixture-health bookkeeping, published in the evidence so a run whose observer was never actually
+    // raised (or never restored) is visible rather than assumed. Instance fields, not locals: the
+    // evidence writer runs in a different method from the setup that raises and restores them.
+    private bool fixtureHealthAdjusted, fixtureHealthRestored;
     private bool ProjectileInstanceMode { get { return !String.IsNullOrEmpty(projectileInstanceId); } }
     private readonly List<Bullet> instanceBullets = new List<Bullet>();
     private readonly List<Projectile> instanceProjectiles = new List<Projectile>();
@@ -630,7 +640,6 @@ public sealed partial class RealPlayProbe
         }
         PlayerController player = null;
         float oldMaximum = 0f, oldHealth = 0f;
-        bool healthAdjusted = false;
         try
         {
             int issue = int.Parse(Arg("-etgm-projectile-issue"), CultureInfo.InvariantCulture);
@@ -720,9 +729,9 @@ public sealed partial class RealPlayProbe
                 + " observerOffset=" + playerOffset.ToString("F3", CultureInfo.InvariantCulture));
             InstanceFatal(instanceArenaValidated && perpendicularClearance >= 2f, "FAIL_ARENA",
                 "projectile instance fixed lane search has sufficient flight and observer clearance");
-            healthAdjusted = true;
-            player.healthHaver.SetHealthMaximum(100f);
-            player.healthHaver.ForceSetCurrentHealth(100f);
+            fixtureHealthAdjusted = true;
+            player.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+            player.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
             player.WarpToPoint(observer, false, true);
             if (role == "A")
             {
@@ -866,10 +875,11 @@ public sealed partial class RealPlayProbe
                 if (instanceActor != null) UnityEngine.Object.Destroy(instanceActor.gameObject);
                 instanceActor = null;
                 instanceClearanceTargets = null;
-                if (healthAdjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
+                if (fixtureHealthAdjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
                 {
                     player.healthHaver.SetHealthMaximum(oldMaximum);
                     player.healthHaver.ForceSetCurrentHealth(Mathf.Min(oldHealth, player.healthHaver.GetCurrentHealth()));
+                    fixtureHealthRestored = true;
                 }
             }
             finally
@@ -1282,6 +1292,12 @@ public sealed partial class RealPlayProbe
         public float[] axis = new float[2];
         public float[] firePoint = new float[2];
         public bool arenaValidated, rootEndedImmediately;
+        // Fixture health: the observer's HP was raised to this value for the duration of the run so a
+        // probe-driven bullet cannot down the observer before the evidence window closes, and restored at
+        // teardown. Not a difficulty change (official character config, damage, collision and authority
+        // logic are all untouched); it is published so the receipt can state the amount and its scope.
+        public float fixtureHealthMaximum;
+        public bool fixtureHealthAdjusted, fixtureHealthRestored;
         // g168 red shotgun: the real volley schedule this run produced, its native tick clock and
         // the aimed/relative geometry measured from the original class, plus the load-window frame
         // span the pressure observation really covered. All of these are null/zero for instances
@@ -1365,6 +1381,9 @@ public sealed partial class RealPlayProbe
         evidence.firePoint[0] = instanceFirePoint.x;
         evidence.firePoint[1] = instanceFirePoint.y;
         evidence.arenaValidated = instanceArenaValidated;
+        evidence.fixtureHealthMaximum = InstanceFixtureHealth;
+        evidence.fixtureHealthAdjusted = fixtureHealthAdjusted;
+        evidence.fixtureHealthRestored = fixtureHealthRestored;
         evidence.rootEndedImmediately = instanceRootEndedImmediately;
         evidence.arenaRequested = instanceArenaRequested;
         evidence.arenaIdentityOk = instanceArenaIdentityOk;
@@ -1508,8 +1527,10 @@ public sealed partial class RealPlayProbe
                 + "volley schedule is counted in native BulletScript ticks read from a real scheduler script's Bullet.Tick (never a coroutine frame or a "
                 + "wall-clock count) and its spacing is below the lifetime the non-spawning dry run of the configured original script measured, so consecutive "
                 + "volleys really overlap; every bullet must end through the real script Vanish, and a real HitRigidbody/HitTile end is FAIL_ARENA. The motion "
-                + "measurement writes per-bullet trajectory rows for a deterministic sample of volleys whose stride is derived from the measured lifetime and a "
-                + "fixed row budget, and it is not a complete per-bullet trajectory record of the whole load; the performance measurement writes no per-bullet "
+                + "measurement writes per-bullet trajectory rows for a deterministic sample keyed by the real world ID (worldId % stride == 0, the same key on "
+                + "both peers) whose stride is derived from the measured lifetime and a fixed row budget; the host writes at most one row per native tick per "
+                + "sampled bullet and the client stops admitting new sampled replicas at half of its bounded row series, so it is not a complete per-bullet "
+                + "trajectory record of the whole load; the performance measurement writes no per-bullet "
                 + "trajectory rows and no per-bullet resource identity at all and reuses the shared per-frame probe series, whose load window is delimited by the "
                 + "dispatch loop's own frames. Root IsEnded is recorded but never used as script completion. This observation is not a performance qualification, "
                 + "does not close issue #33 by itself and does not claim the load is smooth."
