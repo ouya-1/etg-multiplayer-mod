@@ -1267,7 +1267,7 @@ public sealed partial class RealPlayProbe
                 "the wall did not both fire a row and reach the root's own end inside the round budget");
         NegativeSpaceValidateRows(run, tag, branch);
         if (branch == "wiggle") NegativeSpaceValidateClasses(run, tag);
-        else NegativeSpaceValidateLifetime();
+        NegativeSpaceValidateLifetime();
     }
 
     // #64: the original's own two classes must both appear. A wall with zero boundary bullets did not
