@@ -802,7 +802,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             if (ProjectileInstanceMode)
             {
                 if (BoomerangMode) yield return BoomerangReturnChecks();
-                else if (ChancebulonMouthMode) yield return ChancebulonMouthChecks();
+                else if (ChancebulonMode) yield return ChancebulonMouthChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }

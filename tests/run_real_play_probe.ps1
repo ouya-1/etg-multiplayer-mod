@@ -115,7 +115,7 @@ if ($ProjectilePatternScenario -ne 'Natural' -and $ProjectileInstance -cne 'bull
     throw 'ProjectilePatternScenario Blank belongs only to the original HomingRing1 pattern.'
 }
 if ($ProjectileObservation -cne 'Performance' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread','boomerang-return') -and
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return') -and
     -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
     throw 'ProjectileObservation requires bashellisk pressure or the original BulletKing instance.'
 }
@@ -128,7 +128,7 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 # side wave; both entries need the peer-identical room, and every other instance is still refused.
 if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
     $ProjectileInstance -cne 'red-shotgun-spread' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','boomerang-return')) {
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','boomerang-return')) {
     throw 'The deterministic fixture arena requires an admitted original projectile instance.'
 }
 # g190 (#25) / g193 (#23): the two projectile cases that really measure in the deterministic empty
@@ -650,7 +650,7 @@ try {
                 $argsList += @('-etgm-projectile-wave-count',$ProjectileWaveCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }
-            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','red-shotgun-spread','boomerang-return')) {
+            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return')) {
                 $argsList += @('-etgm-projectile-count',$ProjectileCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }
