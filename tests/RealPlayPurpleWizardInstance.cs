@@ -72,7 +72,18 @@ public sealed partial class RealPlayProbe
         public uint worldId;
         public string bankKey, prefab, sprite, material, components, termination;
         public float direction, speed, damage, width, height;
-        public bool visible, hitsPlayer, hitsTiles;
+        // rendererEnabled is exactly Unity's Renderer.enabled: it says the renderer component is
+        // switched on. It is evidence about a component flag, never evidence that the bullet
+        // appeared on screen, and nothing in this driver treats it as visibility any more.
+        public bool rendererEnabled, hitsPlayer, hitsTiles;
+        // Real on-screen evidence, sampled once per Unity frame from the live main camera while
+        // this shot was alive: WorldToViewportPoint puts the bullet's own position inside the
+        // viewport rectangle. cameraSampled says the geometry below is a real reading, so a shot
+        // can never be judged against a view that was never observed.
+        public int onScreenSamples, screenSamples, firstOnScreenTick = -1, lastOnScreenTick = -1;
+        public bool cameraSampled, cameraAvailable;
+        public float cameraOrthographicSize, cameraAspect;
+        public Vector3 cameraPosition;
         public Vector2 origin;
         public List<PurpleWizardSample> motion = new List<PurpleWizardSample>();
         // mage: the original's own mage_fireball children, each with its pixel offset.
@@ -94,6 +105,12 @@ public sealed partial class RealPlayProbe
         public float x, y, direction, speed;
         // signed angle between the observed direction and the original's own offset aim direction
         public float offsetError, aimError, playerDistance;
+        // Distance to the exact target the original's own OffsetAimDirection/AIBulletBank.PlayerPosition
+        // resolves, i.e. the same point the offsetError is built against. The near/far classification
+        // below uses this one, so the threshold and the measurement can never disagree by construction.
+        // PurbleWizardPlayerDistance (the fixture's own player rigidbody) is kept only as a published
+        // cross-check and never classifies a sample.
+        public float targetDistance;
         // bard: the per-tick turn cap the original script would have used at this tick
         public int turnSpeedObserved, noTurnTimerRemaining;
         public bool teleportEnabled;
@@ -106,7 +123,10 @@ public sealed partial class RealPlayProbe
         public float pixelOffsetX, pixelOffsetY, worldOffsetX, worldOffsetY, direction, speed, damage;
         public string prefab, sprite;
         public uint worldId;
-        public bool visible, hitsPlayer;
+        // rendererEnabled is the component flag only; onScreenSamples is the real viewport evidence.
+        public bool rendererEnabled, hitsPlayer;
+        public Projectile projectile;
+        public int onScreenSamples, screenSamples, firstOnScreenTick = -1, lastOnScreenTick = -1;
     }
 
     private sealed class PurpleWizardRun
@@ -139,6 +159,44 @@ public sealed partial class RealPlayProbe
     private readonly List<string> purpleWizardUncoveredItems = new List<string>();
     private int purpleWizardUnbound, purpleWizardDuplicates, purpleWizardSeedsTried;
     private float purpleWizardStarted, purpleWizardObservedSeconds;
+
+    // C5: the honest, separately-answered conclusion groups. Each group carries its own named checks
+    // and its own verdict, so a claim about the object's existence is never answered by the picture,
+    // and a claim about the picture is never answered by the object's existence. A required
+    // observation that was simply not obtained is published in unobservedItems with the group it
+    // belongs to, and makes the top-level verdict false instead of quietly passing.
+    private readonly Dictionary<string, List<Dictionary<string, object>>> purpleWizardGroups =
+        new Dictionary<string, List<Dictionary<string, object>>>();
+    private readonly List<string> purpleWizardUnobserved = new List<string>();
+    private readonly List<string> purpleWizardGroupOrder =
+        new List<string>(new string[] { "objectExists", "screenVisible", "peersSync", "performance" });
+    // C3: the client's per-id trajectory of the replicas it really received, plus the authority's own
+    // published id list so the wrapper's join needs no interpretation.
+    private readonly List<Dictionary<string, object>> purpleWizardRemoteRows = new List<Dictionary<string, object>>();
+    private readonly List<uint> purpleWizardHostIds = new List<uint>();
+    private int purpleWizardRemoteReceived, purpleWizardRemoteMissingProjectile, purpleWizardRemoteMissingSprite;
+    private int purpleWizardRemoteRendererDisabled, purpleWizardRemoteOnScreen, purpleWizardRemoteSampled;
+    private int purpleWizardRemoteRowsDropped;
+    private const int PurpleWizardRemoteMaximumIds = 64;
+    private const int PurpleWizardRemoteMaximumSamples = 2400;
+    // C6: a non-finite measurement is unusable, so it is counted and published instead of being
+    // silently coerced into a failed product comparison.
+    private int purpleWizardNonFiniteMeasurements;
+    // C4: how much of the measured window really had bullets in the world.
+    private int purpleWizardWindowFrames, purpleWizardWindowBulletFrames, purpleWizardWindowPeakBullets;
+    private bool purpleWizardVolleyCoveredWindow;
+    // C8: the in-fire screenshots. The PNG is the human-checkable artifact; the numeric viewport
+    // evidence above is the machine-checkable one, and this list never claims to be the other.
+    private readonly List<Dictionary<string, object>> purpleWizardInFireCaptures = new List<Dictionary<string, object>>();
+    private float purpleWizardNextCaptureAt;
+    private const int PurpleWizardInFireCaptureLimit = 3;
+    private const float PurpleWizardInFireCaptureSpacing = 12f;
+    // C2: whether the whole-room camera fixture really owned the camera while the volley ran, read
+    // from the fixture's own ownership state rather than assumed from the launch argument.
+    private bool purpleWizardSawRoomCameraCertificate;
+    private int purpleWizardCameraFixtureFrames, purpleWizardCameraNativeFrames;
+    private bool purpleWizardCaptureRequested;
+    private int purpleWizardCaptureFailed;
 
     private static readonly FieldInfo PurpleWizardHorizontalOffset =
         AccessTools.Field(typeof(WizardPurpleHomingShots1.StoryBullet), "horizontalOffset");
@@ -263,7 +321,7 @@ public sealed partial class RealPlayProbe
             components = String.Join(";", components.ToArray()),
             hitsPlayer = projectile.collidesWithPlayer,
             hitsTiles = projectile.specRigidbody != null && projectile.specRigidbody.CollideWithTileMap,
-            visible = projectile.sprite != null && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled,
+            rendererEnabled = projectile.sprite != null && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled,
             hasBounceModifier = bounce != null,
             teleportEnabledAtSpawn = teleport != null && teleport.enabled
         };
@@ -310,7 +368,8 @@ public sealed partial class RealPlayProbe
             damage = projectile.baseData.damage,
             prefab = bankEntry == null || bankEntry.BulletObject == null ? null : bankEntry.BulletObject.name,
             sprite = projectile.sprite == null ? null : projectile.sprite.name,
-            visible = projectile.sprite != null && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled,
+            rendererEnabled = projectile.sprite != null && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled,
+            projectile = projectile,
             hitsPlayer = projectile.collidesWithPlayer
         };
         parent.children.Add(child);
@@ -323,9 +382,8 @@ public sealed partial class RealPlayProbe
 
     private void RefreshPurpleWizardChildId(PurpleWizardChild child, Projectile projectile)
     {
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
-        uint id;
-        if (ids != null && projectile != null && ids.TryGetValue(projectile, out id)) child.worldId = id;
+        if (child.worldId != 0 || projectile == null) return;
+        child.worldId = PurpleWizardProjectileId(projectile);
     }
 
     // The root's roles and the mage's child share WizardPurpleHomingShots1 as their declaring type,
@@ -361,6 +419,7 @@ public sealed partial class RealPlayProbe
         sample.offsetError = p.PurpleWizardOffsetError(__instance, offset);
         sample.aimError = p.PurpleWizardAimError(__instance);
         sample.playerDistance = p.PurpleWizardPlayerDistance(__instance.Position);
+        sample.targetDistance = p.PurpleWizardTargetDistance(__instance);
         if (shot.branch == "bard")
         {
             // Read only for the evidence row. The assertion derives the cap from elapsed ticks, so a
@@ -401,6 +460,16 @@ public sealed partial class RealPlayProbe
         return Mathf.DeltaAngle(bullet.Direction, want);
     }
 
+    // The distance to the exact point the bullet's own BulletManager resolves as the player, i.e. the
+    // same target PurpleWizardOffsetError subtracts. The original's lateral term is zeroed when this
+    // distance falls below |horizontalOffset| * 2, so classifying samples by THIS distance makes the
+    // near/far split and the offsetError they are compared through agree by construction.
+    private float PurpleWizardTargetDistance(Bullet bullet)
+    {
+        if (bullet == null || bullet.BulletManager == null) return float.NaN;
+        return Vector2.Distance(bullet.BulletManager.PlayerPosition(), bullet.Position);
+    }
+
     // Same read-only reimplementation of the script's static HasLostTarget; it labels a sample where
     // the original would have vanished, and never terminates the bullet ourselves.
     private static bool PurpleWizardHasLostTarget(Bullet bullet)
@@ -420,14 +489,37 @@ public sealed partial class RealPlayProbe
     private void RefreshPurpleWizardId(PurpleWizardShot shot)
     {
         if (shot.worldId != 0 || shot.projectile == null) return;
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
-        uint id;
-        if (ids != null && ids.TryGetValue(shot.projectile, out id)) shot.worldId = id;
+        shot.worldId = PurpleWizardProjectileId(shot.projectile);
     }
+
+    // The two peers keep the same projectile under different maps: the authority owns
+    // hostProjectileIds and the client owns remoteProjectileIds. Reading the authority map on the
+    // client resolves nothing, so the correct map is selected by role (the shape the sibling drivers
+    // already use) instead of hardcoding the authority's.
+    private uint PurpleWizardProjectileId(Projectile projectile)
+    {
+        if (projectile == null) return 0;
+        IDictionary<Projectile, uint> ids =
+            Field<IDictionary<Projectile, uint>>(role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
+        uint id;
+        return ids != null && ids.TryGetValue(projectile, out id) ? id : 0;
+    }
+
+    // The group every check recorded from here on belongs to, so the flat checks list and the
+    // separated conclusion groups are the SAME assertions reported two ways: the groups can never
+    // disagree with the flat list, and a claim made in one group is the same claim as in the flat list.
+    private string purpleWizardGroup = "objectExists";
 
     private void PurpleWizardCheck(bool passed, string name)
     {
         purpleWizardChecks.Add(new Dictionary<string, object> { { "name", name }, { "passed", passed } });
+        List<Dictionary<string, object>> group;
+        if (!purpleWizardGroups.TryGetValue(purpleWizardGroup, out group))
+        {
+            group = new List<Dictionary<string, object>>();
+            purpleWizardGroups.Add(purpleWizardGroup, group);
+        }
+        group.Add(new Dictionary<string, object> { { "name", name }, { "passed", passed } });
         Log("PURPLE-WIZARD-CHECK " + passed + " " + name);
     }
 
@@ -448,6 +540,294 @@ public sealed partial class RealPlayProbe
         purpleWizardUncovered = true;
         purpleWizardUncoveredItems.Add(name + " -- " + why);
         Log("PURPLE-WIZARD-UNCOVERED " + name + " (" + why + ")");
+    }
+
+    // C5: an unobserved item is stronger than an uncovered one. "Uncovered" says the scenario the
+    // ticket describes never came up; "unobserved" says an observation this harness was REQUIRED to
+    // take was not taken -- no in-fire picture landed, no replica arrived, the window held no bullets,
+    // the camera could not be read. It is named with the group that needed it, it is published, and it
+    // makes the verdict false: a missing observation must never read as a pass.
+    private void PurpleWizardUnobserved(string group, string name, string why)
+    {
+        purpleWizardUnobserved.Add(group + ": " + name + " -- " + why);
+        Log("PURPLE-WIZARD-UNOBSERVED " + group + " " + name + " (" + why + ")");
+    }
+
+    // One group, its own checks and its own verdict. The group is materialised the first time it is
+    // named, so a group that was never reached still appears (with no checks) instead of vanishing.
+    private void PurpleWizardGroup(string group, bool passed, string name)
+    {
+        List<Dictionary<string, object>> checks;
+        if (!purpleWizardGroups.TryGetValue(group, out checks))
+        {
+            checks = new List<Dictionary<string, object>>();
+            purpleWizardGroups.Add(group, checks);
+        }
+        checks.Add(new Dictionary<string, object> { { "name", name }, { "passed", passed } });
+        purpleWizardChecks.Add(new Dictionary<string, object> {
+            { "name", group + ": " + name }, { "passed", passed } });
+        Log("PURPLE-WIZARD-GROUP-" + group + " " + passed + " " + name);
+    }
+
+    // C6: a measurement that is not finite cannot answer a comparison one way or the other. It is
+    // counted and named rather than being coerced into a failed product check by float arithmetic.
+    private bool PurpleWizardFinite(float value)
+    {
+        if (!float.IsNaN(value) && !float.IsInfinity(value)) return true;
+        purpleWizardNonFiniteMeasurements++;
+        return false;
+    }
+
+    // The camera the fixture's own on-screen evidence is judged against: the live main game camera,
+    // obtained exactly the way the repo's existing enemy-visual sampler obtains it. A missing camera
+    // is recorded as an unavailable view, never silently treated as "not on screen".
+    private Camera PurpleWizardCamera()
+    {
+        if (!GameManager.HasInstance) return null;
+        CameraController controller = GameManager.Instance.MainCameraController;
+        return controller == null ? null : controller.Camera;
+    }
+
+    private static bool PurpleWizardOnScreen(Camera camera, Vector3 world)
+    {
+        if (camera == null) return false;
+        Vector3 viewport = camera.WorldToViewportPoint(world);
+        return viewport.z > 0f && viewport.x >= 0f && viewport.x <= 1f
+            && viewport.y >= 0f && viewport.y <= 1f;
+    }
+
+    private static void PurpleWizardCameraGeometry(Camera camera, out float size, out float aspect, out Vector3 position)
+    {
+        size = camera == null ? 0f : camera.orthographicSize;
+        aspect = camera == null ? 0f : camera.aspect;
+        position = camera == null ? Vector3.zero : camera.transform.position;
+    }
+
+    // C1/C3/C4: the per-frame sampler, called from the probe's own LateUpdate dispatch while this
+    // driver is running. It takes the real on-screen evidence for every live local shot and every
+    // replica the client really received, and it counts how much of the measured window had bullets.
+    private void ObservePurpleWizardFrame()
+    {
+        if (!purpleWizardRunning) return;
+        // The idle baseline (phase 1) and the post-volley tail (phase 3) are deliberately not part of
+        // the measured window; only the live-volley phase is.
+        if (projectileCasePhase == 2)
+        {
+            int alive = projectileCaseMap == null ? 0 : projectileCaseMap.Count;
+            purpleWizardWindowFrames++;
+            purpleWizardWindowPeakBullets = Math.Max(purpleWizardWindowPeakBullets, alive);
+            if (alive > 0) purpleWizardWindowBulletFrames++;
+        }
+        // The whole-room camera fixture's own ownership state, read from the fixture rather than
+        // assumed from the launch argument: roomCameraApplied == the main controller means the
+        // fixture really posed this frame's camera, and that is the view the evidence is judged against.
+        if (roomCameraEnabled)
+        {
+            purpleWizardSawRoomCameraCertificate = true;
+            if (roomCameraApplied != null && GameManager.HasInstance
+                && GameManager.Instance.MainCameraController == roomCameraApplied) purpleWizardCameraFixtureFrames++;
+            else purpleWizardCameraNativeFrames++;
+        }
+        Camera camera = PurpleWizardCamera();
+        float size, aspect;
+        Vector3 position;
+        PurpleWizardCameraGeometry(camera, out size, out aspect, out position);
+        foreach (PurpleWizardShot shot in purpleWizardShots.Values)
+        {
+            if (shot.projectile == null || shot.endTick >= 0) continue;
+            shot.screenSamples++;
+            if (!shot.cameraSampled)
+            {
+                shot.cameraSampled = true;
+                shot.cameraAvailable = camera != null;
+                shot.cameraOrthographicSize = size;
+                shot.cameraAspect = aspect;
+                shot.cameraPosition = position;
+            }
+            bool onScreen = PurpleWizardOnScreen(camera, shot.projectile.transform.position);
+            if (onScreen)
+            {
+                shot.onScreenSamples++;
+                if (shot.firstOnScreenTick < 0) shot.firstOnScreenTick = shot.bullet == null ? 0 : shot.bullet.Tick;
+                shot.lastOnScreenTick = shot.bullet == null ? 0 : shot.bullet.Tick;
+            }
+            foreach (PurpleWizardChild child in shot.children)
+            {
+                if (child.projectile == null) continue;
+                child.screenSamples++;
+                if (PurpleWizardOnScreen(camera, child.projectile.transform.position))
+                {
+                    child.onScreenSamples++;
+                    if (child.firstOnScreenTick < 0) child.firstOnScreenTick = child.tick;
+                    child.lastOnScreenTick = child.tick;
+                }
+            }
+        }
+        if (role == "B") ObservePurpleWizardReplicas(camera);
+    }
+
+    // C3: role B's real, by-id validation of the replicas it actually received. The client's table is
+    // remoteProjectiles, keyed by the world id the authority published; each value's own Projectile
+    // carries the replica's real sprite. A replica whose Projectile is not created yet (or is already
+    // destroyed) is a genuine "not observed" state and is recorded as such, never counted as a pass.
+    private void ObservePurpleWizardReplicas(Camera camera)
+    {
+        // The id set is bounded: the per-id guard below refuses to record a new id once the bound is
+        // reached and counts the refusal, so a busy world cannot grow the evidence without limit.
+        try
+        {
+            IDictionary worlds = Field<IDictionary>("remoteProjectiles");
+            if (worlds == null) return;
+            foreach (DictionaryEntry entry in worlds)
+            {
+                uint id = Convert.ToUInt32(entry.Key, CultureInfo.InvariantCulture);
+                Dictionary<string, object> row = null;
+                foreach (Dictionary<string, object> candidate in purpleWizardRemoteRows)
+                    if ((uint)candidate["id"] == id) { row = candidate; break; }
+                if (row == null)
+                {
+                    if (purpleWizardRemoteRows.Count >= PurpleWizardRemoteMaximumIds) { purpleWizardRemoteRowsDropped++; continue; }
+                    row = ChancebulonObject("id", id, "spriteId", -1, "spriteName", null, "collection", null,
+                        "rendererEnabled", false, "samples", 0, "onScreenSamples", 0,
+                        "missingProjectileSamples", 0, "missingSpriteSamples", 0,
+                        "firstX", 0f, "firstY", 0f, "lastX", 0f, "lastY", 0f,
+                        "firstFrame", Time.frameCount, "lastFrame", Time.frameCount,
+                        "positions", new List<Dictionary<string, object>>());
+                    purpleWizardRemoteRows.Add(row);
+                    purpleWizardRemoteReceived++;
+                }
+                object state = entry.Value;
+                Projectile projectile = state == null ? null : Member<Projectile>(state, "projectile");
+                row["lastFrame"] = Time.frameCount;
+                List<Dictionary<string, object>> positions = (List<Dictionary<string, object>>)row["positions"];
+                if (projectile == null)
+                {
+                    row["missingProjectileSamples"] = (int)row["missingProjectileSamples"] + 1;
+                    purpleWizardRemoteMissingProjectile++;
+                    continue;
+                }
+                tk2dBaseSprite sprite = projectile.sprite;
+                if (sprite == null)
+                {
+                    row["missingSpriteSamples"] = (int)row["missingSpriteSamples"] + 1;
+                    purpleWizardRemoteMissingSprite++;
+                    continue;
+                }
+                row["spriteId"] = sprite.spriteId;
+                row["spriteName"] = sprite.name;
+                row["collection"] = sprite.Collection == null ? null : sprite.Collection.name;
+                bool enabled = sprite.renderer != null && sprite.renderer.enabled;
+                row["rendererEnabled"] = (bool)row["rendererEnabled"] || enabled;
+                if (!enabled) purpleWizardRemoteRendererDisabled++;
+                row["samples"] = (int)row["samples"] + 1;
+                purpleWizardRemoteSampled++;
+                Vector3 world = projectile.transform.position;
+                if ((int)row["samples"] == 1)
+                {
+                    row["firstX"] = world.x; row["firstY"] = world.y;
+                    row["firstFrame"] = Time.frameCount;
+                }
+                row["lastX"] = world.x; row["lastY"] = world.y;
+                // The per-tick trajectory is bounded and the bound is published, so a truncated series
+                // is visible instead of pretending the sampling window was the whole flight.
+                if (positions.Count < PurpleWizardRemoteMaximumSamples)
+                    positions.Add(ChancebulonObject("frame", Time.frameCount,
+                        "x", world.x, "y", world.y,
+                        "onScreen", PurpleWizardOnScreen(camera, world)));
+                else purpleWizardRemoteRowsDropped++;
+                if (PurpleWizardOnScreen(camera, world))
+                {
+                    row["onScreenSamples"] = (int)row["onScreenSamples"] + 1;
+                    purpleWizardRemoteOnScreen++;
+                }
+            }
+        }
+        catch (Exception error) { Log("PURPLE-WIZARD replica observation error=" + error); }
+    }
+
+    // C8: the in-fire capture is gated on the world really holding a projectile at the request frame,
+    // so a burst can never photograph an empty arena. Three captures per run, spaced out.
+    private bool PurpleWizardCaptureDue()
+    {
+        if (!purpleWizardRunning || purpleWizardInFireCaptures.Count >= PurpleWizardInFireCaptureLimit) return false;
+        if (Time.realtimeSinceStartup < purpleWizardNextCaptureAt) return false;
+        return (projectileCaseMap == null ? 0 : projectileCaseMap.Count) > 0;
+    }
+
+    // C8: the in-fire screenshot. The PNG is requested only while bullets are really alive, and the
+    // driver waits -- bounded -- for the asynchronous write to land, so "a picture was taken during
+    // fire" is a fact about a file that exists, not about a request that was issued.
+    private IEnumerator CapturePurpleWizardInFire(string volleyTag)
+    {
+        if (!purpleWizardRunning) yield break;
+        int alive = projectileCaseMap == null ? 0 : projectileCaseMap.Count;
+        if (alive <= 0) yield break;
+        List<uint> ids = PurpleWizardAliveIds();
+        string name = "purple-wizard-fire-" + role + "-" + volleyTag + "-" + (purpleWizardInFireCaptures.Count + 1)
+            .ToString("D2", CultureInfo.InvariantCulture) + ".png";
+        // The spacing is re-armed at the request, so a slow capture cannot tighten the burst.
+        purpleWizardNextCaptureAt = Time.realtimeSinceStartup + PurpleWizardInFireCaptureSpacing;
+        string path = Path.Combine(output, name);
+        if (File.Exists(path)) { purpleWizardCaptureFailed++; yield break; }
+        Dictionary<string, object> row = ChancebulonObject("file", name, "role", role, "volley", volleyTag,
+            "requestFrame", Time.frameCount, "requestUnscaledTime", Time.unscaledTime,
+            "liveProjectiles", alive, "worldIds", ids, "bytes", -1L, "sha256", null, "landed", false,
+            // The sidecar metadata belongs to the request, not to the asynchronous PNG: the picture may
+            // be taken on a later frame, and this row never claims otherwise.
+            "note", "request-time metadata; the asynchronous PNG may land on a later frame");
+        purpleWizardInFireCaptures.Add(row);
+        purpleWizardCaptureRequested = true;
+        try { CaptureProbeScreenshot(path); }
+        catch (Exception error) { Log("PURPLE-WIZARD capture error=" + error); purpleWizardCaptureFailed++; yield break; }
+        Log("PURPLE-WIZARD-CAPTURE request role=" + role + " file=" + name + " live=" + alive);
+        float until = Time.realtimeSinceStartup + 10f;
+        long last = -1;
+        while (Time.realtimeSinceStartup < until)
+        {
+            long bytes = -1;
+            try { if (File.Exists(path)) bytes = new FileInfo(path).Length; }
+            catch (Exception) { }
+            if (bytes > 0 && bytes == last) break;
+            last = bytes;
+            yield return null;
+        }
+        long landed = -1;
+        try { if (File.Exists(path)) landed = new FileInfo(path).Length; }
+        catch (Exception) { }
+        row["bytes"] = landed;
+        row["landed"] = landed > 0;
+        if (landed > 0)
+        {
+            try { row["sha256"] = PurpleWizardFileHash(path); }
+            catch (Exception) { }
+        }
+        else purpleWizardCaptureFailed++;
+        Log("PURPLE-WIZARD-CAPTURE landed=" + (landed > 0) + " file=" + name + " bytes=" + landed);
+    }
+
+    private static string PurpleWizardFileHash(string path)
+    {
+        using (FileStream stream = File.OpenRead(path))
+        using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+        {
+            byte[] digest = sha.ComputeHash(stream);
+            System.Text.StringBuilder text = new System.Text.StringBuilder(digest.Length * 2);
+            foreach (byte value in digest) text.Append(value.ToString("x2", CultureInfo.InvariantCulture));
+            return text.ToString();
+        }
+    }
+
+    private List<uint> PurpleWizardAliveIds()
+    {
+        List<uint> ids = new List<uint>();
+        if (role == "A")
+        {
+            foreach (PurpleWizardShot shot in purpleWizardShots.Values)
+                if (shot.worldId != 0 && shot.endTick < 0 && !ids.Contains(shot.worldId)) ids.Add(shot.worldId);
+            return ids;
+        }
+        foreach (Dictionary<string, object> row in purpleWizardRemoteRows) ids.Add((uint)row["id"]);
+        return ids;
     }
 
     // Bank discovery: WizardPurpleHomingShots1 has zero referencers in decompiled/, so the only
@@ -538,6 +918,15 @@ public sealed partial class RealPlayProbe
             bool ended = true;
             foreach (PurpleWizardShot shot in run.shots) if (shot.endTick < 0) ended = false;
             if (complete && ended) break;
+            // The in-fire capture burst is taken from inside the round, while the volley's own bullets
+            // are really alive: a burst taken after the round would land on an empty arena, which is
+            // exactly the picture this change exists to replace.
+            if (PurpleWizardCaptureDue())
+            {
+                yield return StartCoroutine(CapturePurpleWizardInFire("round"
+                    + round.ToString("D2", CultureInfo.InvariantCulture)));
+                continue;
+            }
             yield return null;
         }
         run.firedBranches = PurpleWizardBranchList(run);
@@ -602,7 +991,16 @@ public sealed partial class RealPlayProbe
             player.healthHaver.ForceSetCurrentHealth(1000f);
             adjusted = true;
             Vector2 center = room.area.UnitCenter;
-            player.WarpToPoint(center + new Vector2(role == "A" ? 9f : 6f, 0f), false, true);
+            // C2: the fixture staging is chosen so that the wizard, the player and the whole flight
+            // path between them lie inside the arena -- and therefore inside the whole-room camera
+            // fixture's view, which is what makes the bullets observable on screen at all. The old
+            // staging put the wizard 25 units from the player and hard against the room's west and
+            // south walls, so under the native camera the bullet simply spawned outside the view.
+            // Only placement changes here: the actor's attack, script, prefab, collision, damage and
+            // VFX are untouched, and the arena's own identity and geometry are untouched.
+            Vector2 wizardPoint = center + new Vector2(4f, 6f);
+            Vector2 playerPoint = center + new Vector2(role == "A" ? -6f : -5f, -6f);
+            player.WarpToPoint(playerPoint, false, true);
             if (!DiscoverPurpleWizardBank(out problem))
             {
                 InstanceFatal(false, "FAIL_HARNESS", problem + " scanned=" + purpleWizardBankScanned);
@@ -611,7 +1009,7 @@ public sealed partial class RealPlayProbe
             }
             if (role == "A")
             {
-                purpleWizardActor = AIActor.Spawn(purpleWizardPrefabToSpawn, center + new Vector2(-16f, -10f), room,
+                purpleWizardActor = AIActor.Spawn(purpleWizardPrefabToSpawn, wizardPoint, room,
                     false, AIActor.AwakenAnimationType.Default, false);
                 if (purpleWizardActor == null || purpleWizardActor.bulletBank == null)
                 {
@@ -654,35 +1052,72 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             purpleWizardRunning = true;
             purpleWizardStarted = Time.realtimeSinceStartup;
+            // The measured window opens BEFORE the first round fires and stays open while rounds keep
+            // coming: the old order ran the whole volley loop to completion and only then opened the
+            // window, so the "observation" was spent on an empty arena and sampleSeconds measured
+            // silence. The window is what must contain the bullets, not the other way round.
+            float until = Time.realtimeSinceStartup + seconds;
             yield return Barrier("purple-wizard-observers-ready");
+            int roundsKept = 0, seedRound = 0;
             if (role == "A")
             {
                 // Motion keeps the first volley that really contains the requested role, retrying
                 // seeds up to the contract's 32-round cap. Performance runs the requested number of
                 // complete volleys, each of which must contain the requested role.
                 int wanted = purpleWizardMotion ? 1 : Math.Max(1, requestedGroups);
-                int kept = 0, seedRound = 0;
-                while (kept < wanted && seedRound < PurpleWizardMaxSeeds)
+                while (roundsKept < wanted && seedRound < PurpleWizardMaxSeeds)
                 {
                     yield return StartCoroutine(PurpleWizardRound(seedRound, 1000003 + seedRound * 7919));
                     PurpleWizardRun run = purpleWizardRuns[purpleWizardRuns.Count - 1];
-                    if (run.targetPresent) kept++;
+                    if (run.targetPresent) roundsKept++;
                     else Log("PURPLE-WIZARD round=" + seedRound + " did not contain " + PurpleWizardBranch
                         + "; the complete volley was recorded and discarded, next seed");
                     seedRound++;
-                    if (kept < wanted && seedRound < PurpleWizardMaxSeeds) yield return new WaitForSeconds(1f);
+                    // A round that did not contain the requested role is always recorded and retried,
+                    // never cropped, so the retry loop is not cut short by the window either.
+                    if (Time.realtimeSinceStartup < until && (roundsKept < wanted || purpleWizardMotion))
+                        yield return new WaitForSeconds(1f);
                 }
+                if (purpleWizardMotion)
+                    Log("PURPLE-WIZARD motion rounds=" + roundsKept + " seeds=" + seedRound
+                        + " window-remaining=" + (until - Time.realtimeSinceStartup).ToString("F3", CultureInfo.InvariantCulture));
                 // Fewer complete volleys than requested is a harness shortfall, not a weaker product
                 // result: forcing the count later ("at least one volley") would let a run that asked
                 // for N volleys pass on 1.
-                if (kept < wanted)
-                    PurpleWizardHarnessFailure("only " + kept + " of " + wanted
+                if (roundsKept < wanted)
+                    PurpleWizardHarnessFailure("only " + roundsKept + " of " + wanted
                         + " requested complete volleys contained " + PurpleWizardBranch
                         + " within " + seedRound + " seeds; the seeds and fired branches are in the evidence");
             }
-            float until = Time.realtimeSinceStartup + seconds;
-            while (Time.realtimeSinceStartup < until) yield return null;
+            // The rest of the window is spent with bullets in the world, so the sampled frames really
+            // describe bullets and not an empty arena. In Motion mode the window is kept full by
+            // re-firing rather than by waiting on nothing. The in-fire capture burst is taken from
+            // inside this loop, gated on the world really holding a projectile at the request frame:
+            // a burst taken after the loop would land on the dead tail of a finished volley, which is
+            // exactly the empty-arena picture this change exists to replace.
+            while (Time.realtimeSinceStartup < until)
+            {
+                if (PurpleWizardCaptureDue())
+                {
+                    // CapturePurpleWizardInFire re-arms the spacing itself, at the request.
+                    yield return StartCoroutine(CapturePurpleWizardInFire("tail"));
+                    continue;
+                }
+                if (role == "A" && purpleWizardMotion
+                    && (projectileCaseMap == null ? 0 : projectileCaseMap.Count) == 0
+                    && seedRound < PurpleWizardMaxSeeds)
+                {
+                    yield return StartCoroutine(PurpleWizardRound(seedRound, 1000003 + seedRound * 7919));
+                    PurpleWizardRun more = purpleWizardRuns[purpleWizardRuns.Count - 1];
+                    if (more.targetPresent) roundsKept++;
+                    else Log("PURPLE-WIZARD round=" + seedRound + " did not contain " + PurpleWizardBranch
+                        + "; the complete volley was recorded and discarded, next seed");
+                    seedRound++;
+                }
+                yield return null;
+            }
             purpleWizardObservedSeconds = Time.realtimeSinceStartup - purpleWizardStarted;
+            purpleWizardVolleyCoveredWindow = purpleWizardWindowBulletFrames > 0;
             BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f);
             ValidatePurpleWizard();
             WritePurpleWizardEvidence();
@@ -722,6 +1157,139 @@ public sealed partial class RealPlayProbe
         return 56;
     }
 
+    // Each required observation is answered in its own named group, and each group carries its own
+    // verdict. A missing observation lands in purpleWizardUnobserved with the group that needed it and
+    // makes the top-level verdict false: "we did not look" and "we looked and it held" are different
+    // answers and are never published as the same one.
+    private void PurpleWizardPublishGroups()
+    {
+        // The three groups that describe what was seen. `performance` is the flat checks list's own
+        // frame-cost content, and it is answered from the same recorded frame series.
+        foreach (string group in purpleWizardGroupOrder)
+            if (!purpleWizardGroups.ContainsKey(group)) purpleWizardGroups.Add(group, new List<Dictionary<string, object>>());
+        PurpleWizardGroupWindow();
+        PurpleWizardGroupSync();
+        PurpleWizardGroupScreen();
+    }
+
+    // C4: the window really had bullets in it, or the harness says it did not cover the volley. This
+    // is a harness shortfall, not a product verdict, and it is never silently a pass.
+    private void PurpleWizardGroupWindow()
+    {
+        string group = "performance";
+        purpleWizardGroup = group;
+        PurpleWizardGroup(group, purpleWizardWindowBulletFrames > 0,
+            "measured window contained frames with live projectiles: " + purpleWizardWindowBulletFrames
+            + " of " + purpleWizardWindowFrames + " frames, peak " + purpleWizardWindowPeakBullets);
+        if (purpleWizardWindowBulletFrames == 0)
+        {
+            PurpleWizardUnobserved(group, "a frame with live bullets inside the measured window",
+                "the window sampled " + purpleWizardWindowFrames
+                + " frames and none of them had a projectile in the world, so sampleSeconds measured silence");
+            PurpleWizardHarnessFailure("the measured window contained no frame with live bullets ("
+                + purpleWizardWindowFrames + " frames sampled)");
+        }
+    }
+
+    // C3: what the client really received, by id. Nothing here is answered by the authority's own
+    // numbers: every value comes from the replica table on this peer.
+    private void PurpleWizardGroupSync()
+    {
+        purpleWizardGroup = "peersSync";
+        if (role == "A")
+        {
+            // The authority publishes the ids it created so the wrapper's join is unambiguous.
+            PurpleWizardGroup("peersSync", purpleWizardHostIds.Count > 0,
+                "authority published its knight world ids: " + purpleWizardHostIds.Count);
+            if (purpleWizardHostIds.Count == 0)
+                PurpleWizardUnobserved("peersSync", "the knight world id on the authority",
+                    "no recorded knight shot carried a non-zero world id");
+            return;
+        }
+        PurpleWizardGroup("peersSync", purpleWizardRemoteReceived > 0,
+            "client received replicated projectiles in remoteProjectiles: " + purpleWizardRemoteReceived);
+        PurpleWizardGroup("peersSync", purpleWizardRemoteSampled > 0,
+            "at least one replica resolved a live Projectile and was sampled: " + purpleWizardRemoteSampled);
+        PurpleWizardGroup("peersSync", purpleWizardRemoteReceived > 0 && purpleWizardRemoteMissingSprite == 0,
+            "every sampled replica resolved a real sprite: missingSpriteSamples=" + purpleWizardRemoteMissingSprite);
+        PurpleWizardGroup("peersSync", purpleWizardRemoteRendererDisabled == 0,
+            "no sampled replica had a disabled renderer: disabledSamples=" + purpleWizardRemoteRendererDisabled);
+        bool series = false;
+        foreach (Dictionary<string, object> row in purpleWizardRemoteRows)
+            if (((List<Dictionary<string, object>>)row["positions"]).Count > 1) series = true;
+        PurpleWizardGroup("peersSync", series, "at least one replica has a non-empty per-tick trajectory series");
+        PurpleWizardGroup("peersSync", purpleWizardRemoteOnScreen > 0,
+            "at least one replica was inside the camera viewport: onScreenSamples=" + purpleWizardRemoteOnScreen);
+        if (purpleWizardRemoteReceived == 0)
+            PurpleWizardUnobserved("peersSync", "a replicated projectile received on the client",
+                "remoteProjectiles was empty for the whole window, so no received bullet was ever validated");
+        if (purpleWizardRemoteSampled == 0)
+            PurpleWizardUnobserved("peersSync", "a replica whose Projectile really existed",
+                "every received replica had a null or destroyed Projectile, which is a not-observed state");
+        if (purpleWizardRemoteOnScreen == 0)
+            PurpleWizardUnobserved("peersSync", "a received replica seen inside the viewport",
+                "no replica projected inside the camera rectangle at any sampled frame");
+    }
+
+    // C1/C8: the real screen evidence and the real picture, per peer, both of them named and neither
+    // one standing in for the other.
+    private void PurpleWizardGroupScreen()
+    {
+        purpleWizardGroup = "screenVisible";
+        bool shotOnScreen = false, cameraRead = false;
+        int childrenOnScreen = 0, childrenSeen = 0;
+        foreach (PurpleWizardShot shot in purpleWizardShots.Values)
+        {
+            if (shot.cameraSampled) cameraRead = true;
+            if (shot.onScreenSamples > 0) shotOnScreen = true;
+            foreach (PurpleWizardChild child in shot.children)
+                if (child.screenSamples > 0) { childrenSeen++; if (child.onScreenSamples > 0) childrenOnScreen++; }
+        }
+        if (role == "A")
+        {
+            PurpleWizardGroup("screenVisible", shotOnScreen,
+                "the requested-role bullet projected inside the camera rectangle on at least one sampled frame");
+            if (!shotOnScreen)
+                PurpleWizardUnobserved("screenVisible", "a knight bullet inside the camera viewport",
+                    "no sampled frame put the bullet's centre inside the viewport rectangle, so the run "
+                    + "cannot claim the bullet was ever on screen");
+            PurpleWizardGroup("screenVisible", cameraRead, "the shader camera was readable while sampling");
+            if (!cameraRead)
+                PurpleWizardUnobserved("screenVisible", "a readable main camera",
+                    "GameManager.MainCameraController.Camera was unavailable for the whole window");
+            // The mage's own children get the same treatment as the body bullet, but only when this
+            // branch actually has children, so the other three tickets are not judged on them.
+            if (childrenSeen > 0)
+                PurpleWizardGroup("screenVisible", childrenOnScreen > 0,
+                    "an original mage_fireball child projected inside the camera rectangle: "
+                    + childrenOnScreen + " of " + childrenSeen + " sampled children");
+        }
+        bool landed = false;
+        foreach (Dictionary<string, object> row in purpleWizardInFireCaptures)
+            if ((bool)row["landed"]) landed = true;
+        PurpleWizardGroup("screenVisible", landed, "an in-fire screenshot landed on disk on this peer");
+        if (!landed)
+            PurpleWizardUnobserved("screenVisible", "an in-fire screenshot on peer " + role,
+                purpleWizardCaptureRequested
+                    ? "a capture was requested while bullets were alive but no non-empty PNG appeared within the timeout"
+                    : "no capture was ever requested: no frame in the window had a live projectile to photograph");
+        if (purpleWizardCaptureFailed > 0)
+            PurpleWizardUnobserved("screenVisible", "every requested capture landed",
+                purpleWizardCaptureFailed + " capture request(s) never produced a non-empty file");
+        // The whole-room camera fixture is what makes the bullet fit the frame at all. If it never
+        // owned the camera, the picture is a native-zoom one that cannot show the lane, and that is
+        // said out loud instead of being read as a product result.
+        if (purpleWizardSawRoomCameraCertificate)
+            PurpleWizardGroup("screenVisible", purpleWizardCameraFixtureFrames > 0,
+                "the room camera fixture owned the camera while the volley ran: fixtureFrames="
+                + purpleWizardCameraFixtureFrames + " nativeFrames=" + purpleWizardCameraNativeFrames);
+        if (purpleWizardSawRoomCameraCertificate && purpleWizardCameraFixtureFrames == 0)
+            PurpleWizardUnobserved("screenVisible", "the whole-room camera fixture posed the camera",
+                "the fixture was enabled but never owned the camera during the window ("
+                + purpleWizardCameraNativeFrames + " frames stayed native), so the picture is a native-zoom "
+                + "view that cannot contain the whole lane");
+    }
+
     private void ValidatePurpleWizard()
     {
         string branch = PurpleWizardBranch;
@@ -733,6 +1301,14 @@ public sealed partial class RealPlayProbe
         }
         List<PurpleWizardRun> kept = new List<PurpleWizardRun>();
         foreach (PurpleWizardRun run in purpleWizardRuns) if (run.targetPresent) kept.Add(run);
+        // C3: the authority's own knight world ids, published top-level so the wrapper can join without
+        // having to reconstruct which runs counted.
+        purpleWizardHostIds.Clear();
+        foreach (PurpleWizardRun run in purpleWizardRuns)
+            foreach (PurpleWizardShot shot in run.shots)
+                if (shot.branch == branch && shot.worldId != 0 && !purpleWizardHostIds.Contains(shot.worldId))
+                    purpleWizardHostIds.Add(shot.worldId);
+        purpleWizardGroup = "objectExists";
         // purpleWizardRuns is filled only by PurpleWizardRound, which only the authority runs, so a
         // client has no local volley by construction. Demanding one on the client would fail it here
         // and it would never reach its own branch below.
@@ -745,6 +1321,7 @@ public sealed partial class RealPlayProbe
             // The client must not execute its own randomized copy of the root script.
             PurpleWizardCheck(purpleWizardSources.Count == 0 && purpleWizardShots.Count == 0,
                 "client does not execute another random original root");
+            PurpleWizardPublishGroups();
             purpleWizardValidated = true;
             purpleWizardPassed = PurpleWizardAllChecks();
             return;
@@ -763,6 +1340,7 @@ public sealed partial class RealPlayProbe
             foreach (PurpleWizardShot shot in run.shots)
                 if (shot.branch == branch) PurpleWizardValidateTarget(shot, run);
         }
+        PurpleWizardPublishGroups();
         purpleWizardValidated = true;
         purpleWizardPassed = PurpleWizardAllChecks();
     }
@@ -770,16 +1348,37 @@ public sealed partial class RealPlayProbe
     private bool PurpleWizardAllChecks()
     {
         if (purpleWizardHarnessFailed) return false;
+        // An unobserved required observation is not a pass. It is named in the evidence and it makes
+        // the verdict false, exactly like a failed check, so a run that never looked can never pass.
+        if (purpleWizardUnobserved.Count > 0) return false;
         foreach (Dictionary<string, object> item in purpleWizardChecks) if (!(bool)item["passed"]) return false;
+        foreach (string group in purpleWizardGroupOrder)
+        {
+            List<Dictionary<string, object>> checks;
+            if (!purpleWizardGroups.TryGetValue(group, out checks)) return false;
+            foreach (Dictionary<string, object> item in checks) if (!(bool)item["passed"]) return false;
+        }
         return true;
+    }
+
+    private Dictionary<string, object> PurpleWizardGroupRow(string group)
+    {
+        List<Dictionary<string, object>> checks;
+        if (!purpleWizardGroups.TryGetValue(group, out checks)) checks = new List<Dictionary<string, object>>();
+        bool passed = checks.Count > 0;
+        foreach (Dictionary<string, object> item in checks) if (!(bool)item["passed"]) passed = false;
+        // A group whose every required observation was merely absent is not true either.
+        foreach (string item in purpleWizardUnobserved)
+            if (item.StartsWith(group + ":", StringComparison.Ordinal)) passed = false;
+        return ChancebulonObject("passed", passed, "checks", checks);
     }
 
     // Per-ticket acceptance. The four tickets share this file's scaffolding, not their verdicts.
     private void PurpleWizardValidateTarget(PurpleWizardShot shot, PurpleWizardRun run)
     {
         string tag = " round " + run.round + " ordinal " + shot.ordinal;
-        PurpleWizardCheck(shot.prefab != null && shot.sprite != null && shot.width > 0f && shot.height > 0f && shot.visible,
-            "original resource and visible dimensions" + tag);
+        PurpleWizardCheck(shot.prefab != null && shot.sprite != null && shot.width > 0f && shot.height > 0f
+            && shot.rendererEnabled, "original resource with dimensions and an enabled renderer" + tag);
         PurpleWizardCheck(shot.damage > 0f && shot.hitsPlayer, "normal damage and player collision" + tag);
         PurpleWizardCheck(shot.bankKey == PurpleWizardBranch, "bank key is the requested role" + tag);
         PurpleWizardCheck(shot.endTick >= 0, "native termination observed" + tag);
@@ -851,23 +1450,41 @@ public sealed partial class RealPlayProbe
         // that the plain heading error itself collapses to 3 degrees there: KnightBullet turns at most
         // 3 degrees per tick, so a moving player leaves a larger residual. The assertion is the
         // contract's existential one, so the best close sample is compared, not an arbitrary one.
+        // The classification uses the SAME target point the offsetError is built from (the bullet's own
+        // BulletManager.PlayerPosition, exactly what PurpleWizardOffsetError subtracts), not the
+        // fixture's unrelated player rigidbody: with two different measures a sample could be "close" by
+        // one and outside the 3-unit threshold by the other, and the comparison would be meaningless by
+        // construction. A non-finite measurement is not a false product comparison: it is counted as an
+        // unusable measurement and named as unobserved.
         float closeBest = float.NaN;
         float farBest = float.NaN;
-        bool sawClose = false;
+        bool sawClose = false, sawFar = false, sawUnusable = false;
         foreach (PurpleWizardSample sample in shot.motion)
         {
-            if (sample.playerDistance < 3f)
+            float distance = sample.targetDistance;
+            if (!PurpleWizardFinite(distance) || !PurpleWizardFinite(sample.offsetError))
+            {
+                sawUnusable = true;
+                continue;
+            }
+            if (distance < 3f)
             {
                 sawClose = true;
                 if (float.IsNaN(closeBest) || Math.Abs(sample.offsetError) < Math.Abs(closeBest))
                     closeBest = sample.offsetError;
                 continue;
             }
+            sawFar = true;
             if (float.IsNaN(farBest) || Math.Abs(sample.offsetError) < Math.Abs(farBest)) farBest = sample.offsetError;
         }
-        if (!sawClose || float.IsNaN(farBest))
+        if (sawUnusable)
+            PurpleWizardUnobserved("objectExists", "a finite player distance and offset error" + tag,
+                "at least one sample carried a non-finite measurement, so it could not classify that sample; "
+                + "nonFiniteMeasurements=" + purpleWizardNonFiniteMeasurements);
+        if (!sawClose || !sawFar || float.IsNaN(closeBest) || float.IsNaN(farBest))
             PurpleWizardUncovered("lateral offset cancels close to the player" + tag,
-                "no sample below |horizontalOffset|*2 (3) player distance was observed, or none above it");
+                "no sample below |horizontalOffset|*2 (3) distance to the bullet manager's own player target "
+                + "was observed, or none above it");
         else
             PurpleWizardCheck(Math.Abs(closeBest) <= Math.Abs(farBest) + .01f,
                 "lateral offset cancels close to the player" + tag);
@@ -881,8 +1498,8 @@ public sealed partial class RealPlayProbe
         PurpleWizardCheck(balls.Count == 3, "exactly three original mage_fireball children" + tag);
         for (int i = 0; i < balls.Count; i++)
         {
-            PurpleWizardCheck(balls[i].prefab != null && balls[i].sprite != null && balls[i].visible,
-                "child " + i + " real visible resource" + tag);
+            PurpleWizardCheck(balls[i].prefab != null && balls[i].sprite != null && balls[i].rendererEnabled,
+                "child " + i + " real resource with an enabled renderer" + tag);
             PurpleWizardCheck(balls[i].damage > 0f && balls[i].hitsPlayer, "child " + i + " normal damage/collision" + tag);
             // The original passes Offset(PixelToUnit(num2 * 5, 12)): five pixels to either side and
             // twelve pixels up. PixelToUnit divides by 16.
@@ -1008,6 +1625,28 @@ public sealed partial class RealPlayProbe
         return float.IsNaN(best) ? -1f : Mathf.Abs(best);
     }
 
+    // C7: the per-tick motion rows are published, not dropped. The series is bounded (a shot can run for
+    // hundreds of ticks and there are three shots per round), and the bound and the sampling interval
+    // are stated in the evidence rather than silently truncating the record.
+    private const int PurpleWizardMotionRowsPerShot = 400;
+
+    private List<Dictionary<string, object>> PurpleWizardMotionRows(PurpleWizardShot shot)
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        for (int i = 0; i < shot.motion.Count && i < PurpleWizardMotionRowsPerShot; i++)
+        {
+            PurpleWizardSample sample = shot.motion[i];
+            rows.Add(ChancebulonObject("tick", sample.tick, "x", sample.x, "y", sample.y,
+                "direction", sample.direction, "speed", sample.speed,
+                "offsetError", sample.offsetError, "aimError", sample.aimError,
+                "playerDistance", sample.playerDistance, "targetDistance", sample.targetDistance,
+                "turnSpeedObserved", sample.turnSpeedObserved,
+                "noTurnTimerRemaining", sample.noTurnTimerRemaining,
+                "teleportEnabled", sample.teleportEnabled, "lostTarget", sample.lostTarget));
+        }
+        return rows;
+    }
+
     private void WritePurpleWizardEvidence()
     {
         List<Dictionary<string, object>> runs = new List<Dictionary<string, object>>();
@@ -1019,10 +1658,23 @@ public sealed partial class RealPlayProbe
                     "worldId", shot.worldId, "direction", shot.direction, "speed", shot.speed,
                     "prefab", shot.prefab, "sprite", shot.sprite, "material", shot.material,
                     "components", shot.components, "width", shot.width, "height", shot.height,
-                    "visible", shot.visible, "damage", shot.damage, "collidesWithPlayer", shot.hitsPlayer,
+                    // rendererEnabled is the component flag, onScreenSamples is the real viewport
+                    // evidence, and they are published as two different facts.
+                    "rendererEnabled", shot.rendererEnabled, "damage", shot.damage,
+                    "onScreenSamples", shot.onScreenSamples, "screenSamples", shot.screenSamples,
+                    "firstOnScreenTick", shot.firstOnScreenTick, "lastOnScreenTick", shot.lastOnScreenTick,
+                    "cameraSampled", shot.cameraSampled, "cameraAvailable", shot.cameraAvailable,
+                    "cameraOrthographicSize", shot.cameraOrthographicSize, "cameraAspect", shot.cameraAspect,
+                    "cameraPositionX", shot.cameraPosition.x, "cameraPositionY", shot.cameraPosition.y,
+                    "cameraPositionZ", shot.cameraPosition.z,
+                    "originX", shot.origin.x, "originY", shot.origin.y,
+                    "collidesWithPlayer", shot.hitsPlayer,
                     "collidesWithTileMap", shot.hitsTiles, "spawnTick", shot.spawnTick, "endTick", shot.endTick,
                     "termination", shot.termination, "nativeTermination", shot.nativeTermination,
-                    "samples", shot.samples,
+                    "samples", shot.samples, "motionRows", PurpleWizardMotionRows(shot),
+                    "motionRowsBounded", shot.motion.Count > PurpleWizardMotionRowsPerShot,
+                    "motionRowsTotal", shot.motion.Count,
+                    "motionRowLimit", PurpleWizardMotionRowsPerShot,
                     "hasBounceModifier", shot.hasBounceModifier, "bounces", shot.bounces,
                     "lastBounceTick", shot.lastBounceTick, "teleportEnabledAtSpawn", shot.teleportEnabledAtSpawn,
                     "teleports", shot.teleports, "lastTeleportTick", shot.lastTeleportTick,
@@ -1046,6 +1698,10 @@ public sealed partial class RealPlayProbe
         }
         times.Sort();
         string branch = PurpleWizardBranch ?? "?";
+        List<Dictionary<string, object>> hostIds = new List<Dictionary<string, object>>();
+        foreach (uint id in purpleWizardHostIds) hostIds.Add(ChancebulonObject("worldId", id));
+        Dictionary<string, object> groups = new Dictionary<string, object>();
+        foreach (string group in purpleWizardGroupOrder) groups.Add(group, PurpleWizardGroupRow(group));
         Dictionary<string, object> evidence = ChancebulonObject("schema", 1, "issue", PurpleWizardIssue(),
             "instanceId", projectileInstanceId,
             "projectileId", "PRJ-ENEMY-WIZARDPURPLE-" + PurpleWizardBranchSuffix(branch),
@@ -1058,6 +1714,33 @@ public sealed partial class RealPlayProbe
             "bankScanned", purpleWizardBankScanned, "bankSkippedNoHealthHaver", purpleWizardBankNoHealth,
             "bankScan", purpleWizardBankScan,
             "seedsTried", purpleWizardSeedsTried, "runs", runs,
+            // C5: the four separately-answered conclusion groups and the observations that were missing.
+            "conclusions", groups,
+            "unobserved", purpleWizardUnobserved.Count > 0, "unobservedCount", purpleWizardUnobserved.Count,
+            "unobservedItems", purpleWizardUnobserved,
+            // C3: the ids the authority really published, and the client's per-id replica trajectory.
+            "hostIds", hostIds,
+            "remoteProjectiles", purpleWizardRemoteRows,
+            "remoteReceived", purpleWizardRemoteReceived,
+            "remoteSampled", purpleWizardRemoteSampled,
+            "remoteOnScreenSamples", purpleWizardRemoteOnScreen,
+            "remoteMissingProjectileSamples", purpleWizardRemoteMissingProjectile,
+            "remoteMissingSpriteSamples", purpleWizardRemoteMissingSprite,
+            "remoteRendererDisabledSamples", purpleWizardRemoteRendererDisabled,
+            "remoteRowsDropped", purpleWizardRemoteRowsDropped,
+            "remoteSampleLimit", PurpleWizardRemoteMaximumSamples,
+            // C1/C4: what view the on-screen judgement used, and how much of the window had bullets.
+            "windowFrames", purpleWizardWindowFrames,
+            "windowBulletFrames", purpleWizardWindowBulletFrames,
+            "windowPeakBullets", purpleWizardWindowPeakBullets,
+            "windowCoveredVolley", purpleWizardVolleyCoveredWindow,
+            "roomCameraCertificateRead", purpleWizardSawRoomCameraCertificate,
+            "cameraFixtureFrames", purpleWizardCameraFixtureFrames,
+            "cameraNativeFrames", purpleWizardCameraNativeFrames,
+            "nonFiniteMeasurements", purpleWizardNonFiniteMeasurements,
+            // C8: the in-fire pictures, with the request-time metadata they were taken under.
+            "inFireCaptures", purpleWizardInFireCaptures,
+            "inFireCaptureLandings", PurpleWizardCaptureLandings(),
             "unbound", purpleWizardUnbound, "duplicates", purpleWizardDuplicates, "checks", purpleWizardChecks,
             "uncovered", purpleWizardUncovered, "uncoveredCount", purpleWizardUncoveredItems.Count,
             "uncoveredItems", purpleWizardUncoveredItems,
@@ -1071,11 +1754,19 @@ public sealed partial class RealPlayProbe
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
-            "boundary", "One complete original three-role volley per recorded seed; the requested role is selected by reseeding, never by cropping the other roles. Motion re-implements only the original OffsetAimDirection/HasLostTarget for scoring, and that reimplementation only ever scores: it never drives the bullet. A branch whose post-bounce or post-teleport behaviour does not occur inside the arena is recorded as uncovered, not replaced. This is the " + branch + " ticket only.");
+            "boundary", "One complete original three-role volley per recorded seed; the requested role is selected by reseeding, never by cropping the other roles. Motion re-implements only the original OffsetAimDirection/HasLostTarget for scoring, and that reimplementation only ever scores: it never drives the bullet. A branch whose post-bounce or post-teleport behaviour does not occur inside the arena is recorded as uncovered, not replaced. rendererEnabled is Unity's Renderer.enabled component flag and is never presented as evidence that a bullet reached the screen; onScreenSamples is the separate, real viewport evidence, computed with camera.WorldToViewportPoint against the live main camera, and it is request-frame evidence about where the bullet projected, not a claim about what a PNG shows. The in-fire PNGs are the human-checkable artifact: their rows carry the request frame and say so. boundary candidate: this is the " + branch + " ticket only.");
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Purple wizard evidence serialization failed: " + result.FormattedMessages);
         File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+    }
+
+    private int PurpleWizardCaptureLandings()
+    {
+        int landed = 0;
+        foreach (Dictionary<string, object> row in purpleWizardInFireCaptures)
+            if ((bool)row["landed"]) landed++;
+        return landed;
     }
 
     private static string PurpleWizardBranchSuffix(string branch)
@@ -1094,7 +1785,9 @@ public sealed partial class RealPlayProbe
                 "pixelOffsetX", child.pixelOffsetX, "pixelOffsetY", child.pixelOffsetY,
                 "worldOffsetX", child.worldOffsetX, "worldOffsetY", child.worldOffsetY,
                 "direction", child.direction, "speed", child.speed, "damage", child.damage,
-                "prefab", child.prefab, "sprite", child.sprite, "visible", child.visible,
+                "prefab", child.prefab, "sprite", child.sprite, "rendererEnabled", child.rendererEnabled,
+                "onScreenSamples", child.onScreenSamples, "screenSamples", child.screenSamples,
+                "firstOnScreenTick", child.firstOnScreenTick, "lastOnScreenTick", child.lastOnScreenTick,
                 "collidesWithPlayer", child.hitsPlayer, "worldId", child.worldId));
         return rows;
     }

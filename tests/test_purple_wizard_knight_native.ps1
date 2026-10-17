@@ -56,7 +56,11 @@ try{
         '-ProjectileInstance',$instance,'-ProjectileInstanceArena','-ProjectileSeconds',$Seconds,
         '-ProjectileCount',$Groups,'-ProjectileObservation',$Measurement,'-ProjectileFrameRate',60,
         '-OutputDirectory',$receipt.nativeRun,'-RoleCount',2,'-DifferentCharacters',
-        '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
+        # The whole-room camera fixture is what puts the wizard and its whole flight path inside one
+        # view; at native zoom the actor sat outside the camera rectangle and the bullets were never
+        # on screen at all. This ticket is the first instance case to ask for it, and the driver
+        # publishes whether the fixture really owned the camera during the volley.
+        '-ClockSource','product','-CameraView','room','-GraphicsBackend','native',
         '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',360)
     & $pwsh @arguments 2>&1|Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit=$LASTEXITCODE
@@ -72,6 +76,18 @@ try{
             @($peer.checks|Where-Object passed -ne $true).Count -ne 0){throw 'Original purple wizard knight native checks failed or are incomplete.'}
         if(-not($peer.arenaRequested -and $peer.arenaIdentityOk -and $peer.arenaEntrance)){throw 'Native fixture arena not established.'}
         if(-not $peer.collisionAndDamageUnmodified -or -not $peer.nativeEffectsUnmodified){throw 'Collision/damage or native effects were modified.'}
+        # Every claim must be answered in its own named group, and a missing observation must be
+        # published rather than absorbed into a pass.
+        foreach($name in @('objectExists','screenVisible','peersSync','performance')){
+            $group=$peer.conclusions.$name
+            if($null -eq $group){throw "Peer $($peer.role) published no '$name' conclusion group."}
+            if(-not $group.passed){throw "Peer $($peer.role) conclusion group '$name' did not pass."}
+            if(@($group.checks).Count -eq 0){throw "Peer $($peer.role) conclusion group '$name' has no checks."}
+        }
+        if($peer.unobserved -or @($peer.unobservedItems).Count -ne 0){
+            throw "Peer $($peer.role) left required observations unobserved: $((@($peer.unobservedItems)) -join '; ')"
+        }
+        if($peer.schema -ne 1){throw "Peer $($peer.role) published an unexpected evidence schema."}
     }
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
@@ -81,10 +97,39 @@ try{
     $withTarget=@($a.runs|Where-Object targetPresent)
     if($withTarget.Count -lt 1){throw 'No complete original volley contained the knight role.'}
     foreach($run in $a.runs){ if(@($run.shots).Count -ne 3){throw "A recorded round fired $((@($run.shots)).Count) roles instead of the original three."} }
+    # The observation window must really have contained bullets: a window spent on an empty arena is
+    # a harness shortfall and is never a pass.
+    if([int]$a.windowFrames -lt 1 -or [int]$a.windowBulletFrames -lt 1){
+        throw "The measured window had no frame with live bullets (frames=$($a.windowFrames) withBullets=$($a.windowBulletFrames))."
+    }
+    if(-not $b.windowCoveredVolley -or [int]$b.windowBulletFrames -lt 1){
+        throw "The client observed no frame with a live replicated projectile (withBullets=$($b.windowBulletFrames))."
+    }
+    # Both peers must have taken a real picture during the firing, not before it.
+    foreach($peer in @($a,$b)){
+        $landed=@($peer.inFireCaptures|Where-Object landed)
+        if($landed.Count -lt 1){throw "Peer $($peer.role) kept no in-fire screenshot that landed on disk."}
+        foreach($capture in $landed){
+            if([int]$capture.liveProjectiles -lt 1){throw "Peer $($peer.role) captured '$($capture.file)' with no live projectile."}
+            if([long]$capture.bytes -lt 1){throw "Peer $($peer.role) captured '$($capture.file)' with no bytes."}
+            if($capture.file -notmatch '^[A-Za-z0-9_-]+\.png$'){throw "Peer $($peer.role) capture name '$($capture.file)' is not a legal unique name."}
+        }
+    }
+    # The wizard's own bullets must have been inside the camera rectangle, not merely present.
+    $onScreen=@($a.runs|ForEach-Object { $_.shots }|Where-Object { $_.branch -eq 'knight' -and [int]$_.onScreenSamples -gt 0 })
+    if($onScreen.Count -lt 1){throw 'No knight bullet ever projected inside the camera viewport.'}
     $receipt.actorEntry=$a.actorEntry;$receipt.bankMatches=$a.bankMatches;$receipt.seedsTried=$a.seedsTried
-    $receipt.hostIds=@($withTarget|ForEach-Object { $_.shots|Where-Object branch -eq 'knight'|ForEach-Object {[uint32]$_.worldId} }|Where-Object {$_ -ne 0}|Sort-Object -Unique)
-    $receipt.clientIds=@($b.runs|ForEach-Object { $_.shots|ForEach-Object {[uint32]$_.worldId} }|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    $receipt.hostIds=@($a.hostIds|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    # The client's ids come from the replicas it really received, by world id. Deriving them from
+    # B's own runs was structurally always empty, which made a client that received nothing
+    # indistinguishable from one that received everything.
+    $receipt.clientIds=@($b.remoteProjectiles|ForEach-Object {[uint32]$_.id}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     if($receipt.hostIds.Count -eq 0){throw 'The authority did not publish a knight world id.'}
+    if($receipt.clientIds.Count -eq 0){throw 'The client received no replicated projectile at all.'}
+    $missing=@($receipt.hostIds|Where-Object {$_ -notin $receipt.clientIds})
+    if($missing.Count -ne 0){throw "The client never received host projectile id(s): $($missing -join ',')"}
+    $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
+    if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{

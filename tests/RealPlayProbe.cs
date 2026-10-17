@@ -210,6 +210,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ObserveFullRunRushFrames();
         ObserveFullRunBossExit();
         ObserveEnemyLaserPresentation();
+        // #53/#54/#55/#56: the purple wizard driver's own per-frame sampler. It is called from the
+        // same LateUpdate dispatch the other presentation observers use, and it returns
+        // immediately when that driver is not the one this launch selected.
+        if (PurpleWizardMode) ObservePurpleWizardFrame();
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
         {
             File.WriteAllText(Path.Combine(output, "frame-heartbeat.txt"), Time.frameCount.ToString());
