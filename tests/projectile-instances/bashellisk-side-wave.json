@@ -26,6 +26,24 @@
     "boundary":"g155已在确定性40x30原生入口实际发出两发WaveBullet；两弹均到tick212、0速度不符/0源端跳变候选、各2反向阶段，主客机ID及场地身份相符。single/Motion、100血夹具；未永久部署。客机同时间几何及独立压力仍待审核，不是原生通过或关闭资格。g121/g149/g151原失败不改写。"
   },
   "native_acceptance":["原版bigBullet两发，相对方向正负90度","初等20帧后两轮变速9到-2再到9，逐阶段对照源端真实反向运动","零速附近和反向拐点不瞬移；不能以禁止反向或零反向计数作通过条件"],
+  "pressure_entry":{
+    "admitted":true,
+    "issue_id":33,
+    "mode_parameter":"-etgm-projectile-wave-mode script-overlap",
+    "wave_count_parameter":"-etgm-projectile-wave-count",
+    "observation_parameter":"-etgm-projectile-observation motion|performance",
+    "entry_source":"tests/RealPlayBashelliskPressure.cs",
+    "runner":"tests/run_real_play_probe.ps1",
+    "wrapper":"tests/test_bashellisk_side_wave_pressure.ps1",
+    "options_test":"tests/test_bashellisk_side_wave_pressure_options.ps1",
+    "roles":2,
+    "default_waves":256,
+    "volley_size":2,
+    "target_bullets":512,
+    "spacing_ticks":8,
+    "status":"not_run",
+    "boundary":"g197补压力能力：同一admitted实例在script-overlap模式下重复原版BashelliskSideWave1齐射，默认256次原版双发（目标512发），由原生BulletScript tick时钟按8 tick间隔派发，每波寿命取dry run实测；Motion模式对确定性抽样的volley写逐弹轨迹与逐tick检查，Performance模式不写逐弹轨迹或资源、复用既有低开销帧序列。入口尚未实机运行，不宣布#33压力或轨迹通过，也不改变单次入口行为。"
+  },
   "performance_acceptance":["重复真实WaveBullet组并保持原动画、尺寸与碰撞","分离运动详细记录和低开销帧耗时测量"],
   "closure_requires":["native","performance"],
   "native_status":"review_required"

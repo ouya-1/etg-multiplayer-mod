@@ -11,9 +11,13 @@
 //
 // Two measurements share this entry and are selected by -etgm-projectile-observation:
 //   motion        per-bullet trajectory rows plus the per-tick profile and lane checks, written
-//                 for a deterministic sample of volleys. The sample stride is derived from the real
-//                 measured lifetime and a fixed row budget, so the bounded series never overflows
-//                 and every sampled bullet is named in the evidence.
+//                 for a deterministic sample keyed by the product's real world ID (worldId %
+//                 stride == 0), so host and client sample the same bullets and the offline
+//                 same-time geometry comparison can pair them. The stride is derived from the real
+//                 measured lifetime and a fixed row budget; the host writes at most one row per
+//                 native tick per sampled bullet (its checks still run every frame) and the client
+//                 stops admitting new sampled replicas once half of the bounded row series is used,
+//                 so neither peer's series overflows at any frame rate.
 //   performance   no per-bullet trajectory rows and no per-bullet resource identity (prefab, owner,
 //                 sprite, component inventory, prefab base data) are written. The run reuses the
 //                 existing low-overhead per-frame series (`projectileCaseFrames`, the same
@@ -75,8 +79,14 @@ public sealed partial class RealPlayProbe
     private float pressureLoadP50, pressureLoadP95, pressureLoadP99, pressureLoadMaximum;
     private int pressureMotionStride = 1;
     // The replicas the detailed motion measurement writes rows for, decided once at first sight
-    // from the replica's real arrival index instead of a per-frame search.
+    // from the replica's real world ID (the same key the host samples by) instead of a per-frame
+    // search. New replicas are admitted only while half of the bounded row series is unused, so
+    // the replicas already admitted can always finish their rows.
     private readonly HashSet<uint> pressureReplicaSample = new HashSet<uint>();
+    private bool pressureReplicaSampleClosed;
+    // Index-aligned with instanceBullets: the native tick of the last row the host wrote for the
+    // bullet, so a sampled bullet gets at most one row per native tick whatever the frame rate.
+    private readonly List<int> pressureRowTick = new List<int>();
 
     // Selected by the admitted instance id plus the requested wave mode alone, so the dispatch in
     // ProjectileInstanceChecks and the per-frame branches never depend on a later parse.
@@ -107,6 +117,12 @@ public sealed partial class RealPlayProbe
     private string PressureExchangeRoot()
     {
         return Path.Combine(root, PressureReceiptFolder);
+    }
+
+    // The detailed motion sample key, shared by both peers: the product's real world ID.
+    private bool PressureMotionSamples(uint worldId)
+    {
+        return pressurePlan != null && pressurePlan.MotionSamplesWorldId(worldId);
     }
 
     private IEnumerator BashelliskPressureInstanceChecks()
@@ -658,8 +674,9 @@ public sealed partial class RealPlayProbe
         {
             Bullet bullet = instanceBullets[i];
             if (bullet == null || instanceEnded[i]) continue;
-            if (i >= pressureVolleyOfBullet.Count) continue;
-            if (pressureMotionStride > 1 && pressureVolleyOfBullet[i] % pressureMotionStride != 0) continue;
+            if (i >= pressureVolleyOfBullet.Count || i >= instanceWorldIds.Count) continue;
+            if (!PressureMotionSamples(instanceWorldIds[i])) continue;
+            while (pressureRowTick.Count <= i) pressureRowTick.Add(int.MinValue);
             Projectile projectile = i < instanceProjectiles.Count ? instanceProjectiles[i] : null;
             int tickValue = bullet.Tick;
             float axis = Vector2.Dot(bullet.Position - instanceFirePoint, instanceAxis);
@@ -680,9 +697,16 @@ public sealed partial class RealPlayProbe
                 renderEnabled = projectile.sprite != null && projectile.sprite.renderer != null
                     && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy ? "1" : "0";
             }
-            if (instanceFrameRows.Count >= InstanceMaximumRows) instanceDrops++;
-            else
+            // At most one row per native tick, so the bounded series follows the measured lifetime
+            // at any frame rate; the per-tick checks below still see every frame.
+            if (tickValue != pressureRowTick[i] && instanceFrameRows.Count >= InstanceMaximumRows)
             {
+                pressureRowTick[i] = tickValue;
+                instanceDrops++;
+            }
+            else if (tickValue != pressureRowTick[i])
+            {
+                pressureRowTick[i] = tickValue;
                 instanceRows++;
                 instanceFrameRows.Add(role + "\tnative\t" + Time.frameCount + "\t"
                     + seconds.ToString("F4", CultureInfo.InvariantCulture)
@@ -732,9 +756,16 @@ public sealed partial class RealPlayProbe
                 instanceReplicaDirection[id] = 0;
                 instanceReplicaMinimumAxis[id] = float.MaxValue;
                 instanceReplicaMaximumAxis[id] = float.MinValue;
-                if (pressureObservation == BashelliskPressurePlan.ObservationMotion
-                    && (instanceReplicaOrder.Count - 1) % pressureMotionStride == 0)
-                    pressureReplicaSample.Add(id);
+                if (pressureObservation == BashelliskPressurePlan.ObservationMotion && PressureMotionSamples(id))
+                {
+                    if (!pressureReplicaSampleClosed && instanceFrameRows.Count >= InstanceMaximumRows / 2)
+                    {
+                        pressureReplicaSampleClosed = true;
+                        Log("PROJECTILE-INSTANCE bashellisk-pressure client-sample-closed rows=" + instanceFrameRows.Count
+                            + " sampled=" + pressureReplicaSample.Count + " observed=" + instanceReplicaOrder.Count);
+                    }
+                    if (!pressureReplicaSampleClosed) pressureReplicaSample.Add(id);
+                }
                 RecordInstanceReplicaEvent(id, "replica_appear", position);
                 if (pressureObservation == BashelliskPressurePlan.ObservationMotion)
                     Log("PROJECTILE-INSTANCE replica id=" + id + " frame=" + Time.frameCount + " position=" + Vec(position));
@@ -872,8 +903,8 @@ public sealed partial class RealPlayProbe
                 int sampled = 0, mismatches = 0, teleports = 0, reversals = 0, outside = 0;
                 for (int i = 0; i < instanceBullets.Count; i++)
                 {
-                    if (i >= pressureVolleyOfBullet.Count) break;
-                    if (pressureMotionStride > 1 && pressureVolleyOfBullet[i] % pressureMotionStride != 0) continue;
+                    if (i >= pressureVolleyOfBullet.Count || i >= instanceWorldIds.Count) break;
+                    if (!PressureMotionSamples(instanceWorldIds[i])) continue;
                     sampled++;
                     if (instanceProfileRows[i] <= 1 || instanceProfileMismatch[i] != 0) mismatches++;
                     teleports += instanceTeleports[i];
@@ -882,7 +913,7 @@ public sealed partial class RealPlayProbe
                         ? instancePositiveClearance : instanceNegativeClearance;
                     if (instanceExcursion[i] + InstanceSafetyMargin > clearance) outside++;
                 }
-                Log("PROJECTILE-INSTANCE bashellisk-pressure motion-sample stride="
+                Log("PROJECTILE-INSTANCE bashellisk-pressure motion-sample key=worldId%stride stride="
                     + (pressurePlan == null ? 0 : pressurePlan.MotionSampleStride)
                     + " volleys=" + (pressurePlan == null ? 0 : pressurePlan.MotionSampledVolleys)
                     + " bullets=" + sampled + " rows=" + instanceRows);
@@ -1096,9 +1127,10 @@ public sealed class BashelliskPressurePlan
 
     public float ExpectedSeconds { get { return FinalLifecycleTick / 60f; } }
 
-    // How many volleys apart the detailed motion observation samples one volley. Derived from the
-    // real measured lifetime and the fixed row budget, so the sample can never overflow the
-    // bounded row series and a larger wave count only widens the stride.
+    // One in `stride` of the load is sampled by the detailed motion observation. Derived from the
+    // real measured lifetime and the fixed row budget (one row per native tick per sampled bullet),
+    // so the host sample can never overflow the bounded row series and a larger wave count only
+    // widens the stride.
     public int MotionSampleStride
     {
         get
@@ -1117,6 +1149,16 @@ public sealed class BashelliskPressurePlan
         int stride = MotionSampleStride;
         if (stride <= 1) return true;
         return wave % stride == 0;
+    }
+
+    // The sample key both peers share: the product's real world ID of the bullet. It keeps the same
+    // 1/stride fraction of the load as the volley stride, so the row budget above still holds, and
+    // the host's sampled trajectories and the client's sampled replicas are the same bullets.
+    public bool MotionSamplesWorldId(uint worldId)
+    {
+        if (worldId == 0u) return false;
+        int stride = MotionSampleStride;
+        return stride <= 1 || worldId % (uint)stride == 0u;
     }
 
     public int MotionSampledVolleys
