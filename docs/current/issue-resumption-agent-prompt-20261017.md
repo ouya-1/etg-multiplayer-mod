@@ -11,6 +11,7 @@ Gitea：http://192.168.5.4:51873/admin/etg-multiplayer-mod
 方案入口：各票含“issue-resumption-plan:20261017-v1:<票号>”标记的评论。
 本地源稿：docs/current/issue-resumption-plans-20261017.psd1
 发布回读：docs/current/issue-resumption-publication-20261017.json
+方案/夹具交付提交：23a38481dc8cdba0e54bc6af3880309a7c5330ea；#4总交付评论4039、#34夹具交付评论4037。此为交付身份，不能当未来原生候选身份。
 
 先读父目录和本项目AGENTS、README、origin/main上的PROJECT_STATUS/NEXT_GOAL；fetch并核实时开放票、相关评论、里程碑、最新提交及本地差异。不要拿旧暂停文档覆盖我这次指令，也不要把旧候选身份当当前基线。已有正在执行的任务先按原范围结算，不中断、不重复派单；特别核实#53–#56等在途所有权。
 

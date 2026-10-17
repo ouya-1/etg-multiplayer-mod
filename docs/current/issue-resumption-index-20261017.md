@@ -9,6 +9,9 @@
 
 ## 交付入口
 
+方案和夹具提交`23a38481dc8cdba0e54bc6af3880309a7c5330ea`已同步origin/main。
+Gitea总交付为#4评论4039，夹具交付为#34评论4037，两条均已逐字回读；29条方案评论见下方发布回执。
+
 - [逐票完整方案源稿](issue-resumption-plans-20261017.psd1)
 - [发布与逐字回读回执](issue-resumption-publication-20261017.json)
 - [给现有修复 agent 的完整提示词](issue-resumption-agent-prompt-20261017.md)
