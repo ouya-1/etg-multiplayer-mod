@@ -106,6 +106,11 @@ public static class ProjectileInstanceArenaPlan
     // like the four wizard roles, and every other id is still refused.
     public const string DraGunWiggleInstanceId = "dragun-negative-wiggle";
     public const string DraGunPatternInstanceId = "dragun-negative-space-pattern";
+    // #81: the Blobulord entrance/death driver needs the same peer-identical, decoration-free room.
+    // Its own recorded trigger (BossIntroBlobulordInstance.cs:1092) is entered through the intro
+    // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
+    // zone, and its own Validate/IsGeneratedEntrance gate fails the run with FAIL_ARENA without it.
+    public const string BossIntroBlobulordInstanceId = "bossintro-blobulord";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -207,7 +212,8 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, PurpleWizardBardInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, PurpleWizardRogueInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, DraGunWiggleInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, DraGunPatternInstanceId, StringComparison.Ordinal);
+            || string.Equals(instanceId, DraGunPatternInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, BossIntroBlobulordInstanceId, StringComparison.Ordinal);
     }
 
     // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.

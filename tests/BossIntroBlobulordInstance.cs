@@ -342,7 +342,12 @@ public sealed partial class RealPlayProbe
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "BossIntroBlobulordAfterVfx"));
         // The generic doer's own keydown skip path calls EndBossPortraitEarly (line 231); recording it
         // is the honest way to distinguish "the card finished" from "the card was skipped".
-        observation.Patch(AccessTools.Method(typeof(GenericIntroDoer), "EndSequence", new Type[0]),
+        // GenericIntroDoer.EndSequence is `private void EndSequence(bool isChildSequence = false)`
+        // (decompiled/GenericIntroDoer.cs:784): the optional parameter means there is no parameterless
+        // overload at all, so `new Type[0]` resolves to null and Harmony throws
+        // "NullReferenceException: Null method for com.local.etg.realplay.snapshot" during Awake --
+        // which aborts the probe before its first frame. The patch is taken on the real `bool` signature.
+        observation.Patch(AccessTools.Method(typeof(GenericIntroDoer), "EndSequence", new Type[] { typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossIntroBlobulordBeforeGenericEndSequence"));
         observation.Patch(AccessTools.Method(typeof(HealthHaver), "Die", new Type[] { typeof(Vector2) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossIntroBlobulordBeforeDie"));
@@ -769,7 +774,15 @@ public sealed partial class RealPlayProbe
                 ? null : GameManager.Instance.PrimaryPlayer.CurrentRoom)
             : bossIntroBlobulordActor.ParentRoom;
         if (room == null) return;
-        foreach (AIActor candidate in room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All))
+        // `RoomHandler.GetActiveEnemies` returns the room's own `activeEnemies` list *by reference* and
+        // that field is null until the room's enemy set is built (decompiled/Dungeonator/RoomHandler.cs:3931-3943:
+        // only the RoomClear branch null-guards). Iterating it directly threw a NullReferenceException
+        // from this method on every LateUpdate, which aborted the probe's whole per-frame dispatch --
+        // including the frame-heartbeat write right after it -- so the run was rejected as
+        // FRAME_HEARTBEAT_STALLED while the game itself kept rendering.
+        List<AIActor> activeCrawlerCandidates = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+        if (activeCrawlerCandidates == null) return;
+        foreach (AIActor candidate in activeCrawlerCandidates)
         {
             if (candidate == null || ReferenceEquals(candidate, bossIntroBlobulordActor)) continue;
             if (!bossIntroBlobulordTrackedEnemyIds.Contains(candidate.GetInstanceID())) continue;
@@ -946,11 +959,23 @@ public sealed partial class RealPlayProbe
         row["landed"] = landed > 0;
         if (landed > 0)
         {
-            try { row["sha256"] = BossDoorMimicFileHash(path); }
+            try { row["sha256"] = BossIntroBlobulordFileHash(path); }
             catch (Exception) { }
         }
         else bossIntroBlobulordCaptureFailed++;
         Log("BLOBULORD-CAPTURE landed=" + (landed > 0) + " file=" + name + " bytes=" + landed);
+    }
+
+    private static string BossIntroBlobulordFileHash(string path)
+    {
+        using (FileStream stream = File.OpenRead(path))
+        using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+        {
+            byte[] digest = sha.ComputeHash(stream);
+            System.Text.StringBuilder text = new System.Text.StringBuilder(digest.Length * 2);
+            foreach (byte value in digest) text.Append(value.ToString("x2", CultureInfo.InvariantCulture));
+            return text.ToString();
+        }
     }
 
     // ------------------------------------------------------------------ discovery
@@ -992,8 +1017,15 @@ public sealed partial class RealPlayProbe
             if (death == null) { noDeath++; continue; }
             // Every member the originals' own lines dereference without a null guard is required here;
             // a prefab missing one could not run the sequence at all, so it is skipped and counted.
-            if (prefab.sprite == null || prefab.ShadowObject == null
-                || prefab.ShadowObject.GetComponent<tk2dBaseSprite>() == null
+            // `GameActor.ShadowObject` is a *runtime* field: it is declared at
+            // decompiled/GameActor.cs:26 with no prefab value and is filled by
+            // `AIActor.Start` -> `GenerateDefaultBlobShadow` (decompiled/AIActor.cs:991-993,
+            // decompiled/GameActor.cs:1073).  On the shipped prefab asset the serialized
+            // `m_PathID` is 0, so requiring `prefab.ShadowObject != null` here rejects the one
+            // prefab this ticket is about -- exactly the defect #80 already found and fixed the
+            // same way in BossIntroGatlingGullInstance.cs (`!prefab.HasShadow`).  `HasShadow`
+            // (GameActor.cs:20, default true) is the prefab-time proxy for the same fact.
+            if (prefab.sprite == null || !prefab.HasShadow
                 || prefab.specRigidbody == null
                 || death.explosionVfx == null || death.explosionVfx.Count == 0
                 || death.bigExplosionVfx == null) { noResources++; continue; }
