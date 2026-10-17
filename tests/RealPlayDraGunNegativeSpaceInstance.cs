@@ -870,7 +870,7 @@ public sealed partial class RealPlayProbe
                 new Vector2(NegativeSpaceHalfRoomWidth, rowHeight), out i1, out i2);
             if (hits == 0) continue;
             x = hits != 1
-                ? (Mathf.Abs(slotX - i1.x) < Mathf.Abs(slotX - i2.x) ? i2.x : i1.x)
+                ? (Mathf.Abs(slotX - i1.x) < Mathf.Abs(slotX - i2.x) ? i1.x : i2.x)
                 : i1.x;
             suppressed = true;
         }
