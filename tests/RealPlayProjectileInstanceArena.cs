@@ -99,6 +99,13 @@ public static class ProjectileInstanceArenaPlan
     public const string PurpleWizardMageInstanceId = "purple-wizard-mage-emitter";
     public const string PurpleWizardBardInstanceId = "purple-wizard-bard-bounce";
     public const string PurpleWizardRogueInstanceId = "purple-wizard-rogue-teleport";
+    // #64/#65: the DraGun NegativeSpace1 wall is randomized too -- the original draws its ten
+    // safe-circle centres from UnityEngine.Random -- so the per-ID spawn/slot/geometry comparison
+    // only means anything when both peers measure in the identical peer-identical empty room. The
+    // bullet entry and the pattern entry are separate instance ids with separate verdicts, exactly
+    // like the four wizard roles, and every other id is still refused.
+    public const string DraGunWiggleInstanceId = "dragun-negative-wiggle";
+    public const string DraGunPatternInstanceId = "dragun-negative-space-pattern";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -198,7 +205,9 @@ public static class ProjectileInstanceArenaPlan
             || string.Equals(instanceId, PurpleWizardKnightInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, PurpleWizardMageInstanceId, StringComparison.Ordinal)
             || string.Equals(instanceId, PurpleWizardBardInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, PurpleWizardRogueInstanceId, StringComparison.Ordinal);
+            || string.Equals(instanceId, PurpleWizardRogueInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, DraGunWiggleInstanceId, StringComparison.Ordinal)
+            || string.Equals(instanceId, DraGunPatternInstanceId, StringComparison.Ordinal);
     }
 
     // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.

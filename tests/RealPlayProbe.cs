@@ -134,6 +134,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBlackHoleDiagnostics(observation);
         InstallTrailZoneDiagnostics(observation);
         InstallPurpleWizardDiagnostics(observation);
+        InstallNegativeSpaceDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
@@ -214,6 +215,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // same LateUpdate dispatch the other presentation observers use, and it returns
         // immediately when that driver is not the one this launch selected.
         if (PurpleWizardMode) ObservePurpleWizardFrame();
+        // #64/#65: the DraGun negative-space driver's own per-frame sampler. It is called from the same
+        // LateUpdate dispatch the other presentation observers use and returns immediately when that
+        // driver is not the one this launch selected.
+        if (NegativeSpaceMode) ObserveNegativeSpaceFrame();
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
         {
             File.WriteAllText(Path.Combine(output, "frame-heartbeat.txt"), Time.frameCount.ToString());
@@ -836,6 +841,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (BlackHoleMode) yield return BlackHoleBaseFieldChecks();
                 else if (TrailZoneMode) yield return TrailZoneDelayedHitChecks();
                 else if (PurpleWizardMode) yield return PurpleWizardChecks();
+                else if (NegativeSpaceMode) yield return NegativeSpaceChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }
