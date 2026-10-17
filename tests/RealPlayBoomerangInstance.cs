@@ -101,6 +101,10 @@ public sealed partial class RealPlayProbe
         public Projectile projectile;
         public BoomerangProjectile native;
         public uint worldId;
+        // #37: the shooter's own slot, taken from the product's real player-shot association (the
+        // value's `ownerLease.slot` on A, the (slot,id) key in `teammateShots` on B). It is kept
+        // next to the shot id instead of the pair being collapsed into a bare enemy world id.
+        public int leaseSlot;
         public int ordinal, firstFrame, lastFrame, rows;
         public float initialDirection, initialSpeed, baseSpeed;
         public int peakQueue, lastQueue = -1;
@@ -149,7 +153,9 @@ public sealed partial class RealPlayProbe
     private string boomerangTargetGuid, boomerangTargetName;
     private readonly List<GameObject> boomerangShotObjects = new List<GameObject>();
     private readonly HashSet<uint> boomerangSeenIds = new HashSet<uint>();
-    private readonly Dictionary<uint, long> boomerangFirstSeen = new Dictionary<uint, long>();
+    // Keyed by the product's own (slot,id) association, not by the id alone: a shot id is per-slot,
+    // so two teammates can carry the same id and must not be folded into one sighting.
+    private readonly Dictionary<ulong, long> boomerangFirstSeen = new Dictionary<ulong, long>();
     private readonly List<Dictionary<string, object>> boomerangSightings = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> boomerangChecks = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> boomerangLoads = new List<Dictionary<string, object>>();
@@ -709,16 +715,16 @@ public sealed partial class RealPlayProbe
             if (pending.projectile == null) continue;
             RegisterBoomerangBullet(pending);
         }
-        // The load count is the product's own real identity maps, read only; the same maps are what
-        // both peers use for the shared world IDs, so no parallel identity is invented here.
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
-            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (ids != null)
+        // The load count is the product's own real player-shot channel, read only -- the same map
+        // this machine really carries its own 0x77 shots in (`localPlayerShots`, keyed by Projectile)
+        // and the map the peer's replicated shots really land in (`teammateShots`, keyed by the
+        // product's (slot,id) key). `hostProjectileIds`/`remoteProjectileIds` are the ENEMY projectile
+        // channels and are never where a player boomerang lives, so they are not read for the count.
+        IDictionary channel = Field<IDictionary>(
+            role == "A" ? "localPlayerShots" : "teammateShots");
+        if (channel != null)
         {
-            int live = 0;
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
-                if (pair.Value != 0) live++;
-            boomerangPeakAlive = Math.Max(boomerangPeakAlive, live);
+            boomerangPeakAlive = Math.Max(boomerangPeakAlive, channel.Count);
         }
         if (role == "A")
         {
@@ -790,21 +796,82 @@ public sealed partial class RealPlayProbe
             }
             if (sourceLive > boomerangSourcePeak) boomerangSourcePeak = sourceLive;
         }
-        else
+        else if (channel != null)
         {
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
+            // B: the peer's replicated player shots live in the product's own `teammateShots`, keyed
+            // by the product's own (slot,id) key. The shot id is recovered from the key's low word
+            // and the shooter's slot from its high word, so the shooter/shot association the product
+            // really stored is kept instead of being flattened into an enemy world id. The product
+            // creates the replica's visual a frame or two after the record, so a sighting is latched
+            // only once that visual exists -- the same rule the sibling player-shot read uses -- and
+            // the `visible` field then reports the resource the client really has.
+            foreach (DictionaryEntry entry in channel)
             {
-                if (pair.Value == 0) continue;
-                RecordBoomerangSighting(pair.Value, pair.Key);
+                uint id;
+                int slot;
+                if (!BoomerangTeammateKey(entry.Key, out slot, out id) || id == 0) continue;
+                object record = entry.Value;
+                if (record == null) continue;
+                tk2dBaseSprite sprite;
+                try { sprite = Member<tk2dBaseSprite>(record, "visual"); }
+                catch (Exception) { continue; }
+                if (sprite == null) continue;
+                RecordBoomerangSighting(slot, id, null, sprite);
             }
         }
     }
 
+    // The product's own (slot,id) key: `PlayerShotKey(slot, id)` packs the slot into the high word
+    // and the shot id into the low word. Reading both back is what keeps the shooter/shot pair.
+    private static bool BoomerangTeammateKey(object key, out int slot, out uint id)
+    {
+        slot = 0; id = 0;
+        if (key == null) return false;
+        try
+        {
+            ulong value = Convert.ToUInt64(key, CultureInfo.InvariantCulture);
+            slot = (int)(value >> 32);
+            id = (uint)(value & 0xFFFFFFFFUL);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    // A: this machine's own player shot is carried in `localPlayerShots` (the map behind 0x77),
+    // keyed by the live Projectile. Its own shot id and the shooter's slot are read from the product's
+    // real record -- never from the enemy registry, which a player projectile never enters.
     private void RefreshBoomerangId(BoomerangShot shot)
     {
         if (shot.worldId != 0 || shot.projectile == null) return;
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
-        if (ids != null) ids.TryGetValue(shot.projectile, out shot.worldId);
+        IDictionary map = Field<IDictionary>("localPlayerShots");
+        if (map == null) return;
+        foreach (DictionaryEntry entry in map)
+        {
+            if (!ReferenceEquals(entry.Key, shot.projectile)) continue;
+            object record = entry.Value;
+            if (record == null) return;
+            object frame;
+            try { frame = Member<object>(record, "frame"); }
+            catch (Exception) { return; }
+            if (frame == null) return;
+            uint id = Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture);
+            if (id == 0) return;
+            shot.worldId = id;
+            shot.leaseSlot = BoomerangShotOwnerSlot(record);
+            return;
+        }
+    }
+
+    // The shooter's own slot, read from the product's real player-shot owner association
+    // (`PlayerShot.ownerLease.slot`). 0 means the record carried no owner, never a guessed slot.
+    private static int BoomerangShotOwnerSlot(object record)
+    {
+        object lease;
+        try { lease = Member<object>(record, "ownerLease"); }
+        catch (Exception) { return 0; }
+        if (lease == null) return 0;
+        try { return Convert.ToInt32(Member<object>(lease, "slot"), CultureInfo.InvariantCulture); }
+        catch (Exception) { return 0; }
     }
 
     // #37 redefined identity: does the product's own named channel really carry this projectile?
@@ -818,22 +885,34 @@ public sealed partial class RealPlayProbe
         return map != null && map.Contains(projectile);
     }
 
-    private void RecordBoomerangSighting(uint id, Projectile projectile)
+    // #37 redefined the client observation: the peer's replicated player shot is identified by the
+    // product's own (slot,id) association -- the shooter's slot and the shot id -- read from
+    // `teammateShots`, not by a bare enemy world id. `projectile` is null on the client (the visual
+    // is a sprite, not a Projectile), so the resource fields are read from `sprite` when given.
+    private void RecordBoomerangSighting(int slot, uint id, Projectile projectile, tk2dBaseSprite sprite)
     {
         if (id == 0) return;
         boomerangSeenIds.Add(id);
-        if (boomerangFirstSeen.ContainsKey(id)) return;
+        ulong key = BoomerangSightingKey(slot, id);
+        if (boomerangFirstSeen.ContainsKey(key)) return;
         long now = Stopwatch.GetTimestamp();
-        boomerangFirstSeen.Add(id, now);
-        bool visible = projectile != null && projectile.sprite != null && projectile.sprite.renderer != null
-            && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
-        boomerangSightings.Add(BoomerangObject("worldId", id, "firstSeenAt", now,
+        boomerangFirstSeen.Add(key, now);
+        tk2dBaseSprite shown = sprite != null ? sprite
+            : projectile != null ? projectile.sprite : null;
+        bool visible = shown != null && shown.renderer != null && shown.renderer.enabled
+            && shown.gameObject.activeInHierarchy;
+        boomerangSightings.Add(BoomerangObject("slot", slot, "worldId", id, "firstSeenAt", now,
             "prefab", projectile == null ? null : projectile.name,
-            "sprite", projectile == null || projectile.sprite == null ? null : projectile.sprite.name,
-            "material", projectile == null || projectile.sprite == null || projectile.sprite.renderer == null
-                || projectile.sprite.renderer.sharedMaterial == null ? null : projectile.sprite.renderer.sharedMaterial.name,
+            "sprite", shown == null ? null : shown.name,
+            "material", shown == null || shown.renderer == null
+                || shown.renderer.sharedMaterial == null ? null : shown.renderer.sharedMaterial.name,
             "visible", visible,
-            "position", projectile == null ? null : projectile.transform.position.XY().ToString()));
+            "position", shown == null ? null : shown.transform.position.XY().ToString()));
+    }
+
+    private static ulong BoomerangSightingKey(int slot, uint id)
+    {
+        return ((ulong)(uint)slot << 32) | id;
     }
 
     // The native lane selector: reuse the shared instance clearance scan so the lane is a real
@@ -1424,6 +1503,7 @@ public sealed partial class RealPlayProbe
                 foreach (Vector2 point in shot.samples)
                     samples.Add(BoomerangObject("x", point.x, "y", point.y));
             shots.Add(BoomerangObject("ordinal", shot.ordinal, "worldId", shot.worldId,
+                "leaseSlot", shot.leaseSlot,
                 "firstFrame", shot.firstFrame, "lastFrame", shot.lastFrame,
                 "initialDirection", shot.initialDirection, "baseSpeed", shot.baseSpeed,
                 "peakQueue", shot.peakQueue, "finalQueue", shot.lastQueue,
