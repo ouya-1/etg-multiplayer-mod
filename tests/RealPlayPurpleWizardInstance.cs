@@ -1708,12 +1708,19 @@ public sealed partial class RealPlayProbe
         else if (shot.branch == "mage")
         {
             PurpleWizardCheck(Math.Abs(offset - .5f) < .001f, "MageBullet horizontalOffset 0.5" + tag);
-            if (purpleWizardMotion) PurpleWizardValidateMage(shot, run, tag);
+            // The child emission is a script event, not a sampling window, so it is held to the same
+            // standard under the stress load as under the motion run. Only the speed ramp and the
+            // fire-animation-to-child pairing depend on the per-tick samples.
+            PurpleWizardValidateMageChildren(shot, tag);
+            if (purpleWizardMotion) PurpleWizardValidateMage(shot, tag);
         }
         else if (shot.branch == "bard")
         {
             PurpleWizardCheck(Math.Abs(offset + 1f) < .001f, "BardBullet horizontalOffset -1" + tag);
             PurpleWizardCheck(shot.hasBounceModifier, "BounceProjModifier mounted on the real projectile" + tag);
+            // The modifier was mounted and never drove: that is a fact of the real flight, not a
+            // sampled measurement, so it is asserted under load as well.
+            PurpleWizardCheck(shot.teleports == 0, "no teleport modifier drive on the bard bullet" + tag);
             if (purpleWizardMotion) PurpleWizardValidateBard(shot, tag);
         }
         else if (shot.branch == "rogue")
@@ -1803,10 +1810,11 @@ public sealed partial class RealPlayProbe
                 "lateral offset cancels close to the player" + tag);
     }
 
-    private void PurpleWizardValidateMage(PurpleWizardShot shot, PurpleWizardRun run, string tag)
+    // The child emission itself: three real children, their resources, their muzzle offsets and the
+    // exact ShotCooldown spacing. Everything here is read off the real Fire call, so it is asserted
+    // in every measurement mode and never weakened by the sampling load.
+    private void PurpleWizardValidateMageChildren(PurpleWizardShot shot, string tag)
     {
-        PurpleWizardSample slow = PurpleWizardAt(shot, 61);
-        PurpleWizardCheck(slow != null && Math.Abs(slow.speed - 2f) < .01f, "speed 2 after the 60-tick wait" + tag);
         List<PurpleWizardChild> balls = shot.children;
         PurpleWizardCheck(balls.Count == 3, "exactly three original mage_fireball children" + tag);
         for (int i = 0; i < balls.Count; i++)
@@ -1839,6 +1847,14 @@ public sealed partial class RealPlayProbe
         for (int i = 1; i < balls.Count; i++)
             PurpleWizardCheck(balls[i].tick - balls[i - 1].tick == 60,
                 "child " + i + " fired exactly one ShotCooldown after the previous" + tag);
+    }
+
+    // The parts that need the per-tick samples: the pre-fire animation pairing and the speed ramp.
+    private void PurpleWizardValidateMage(PurpleWizardShot shot, string tag)
+    {
+        List<PurpleWizardChild> balls = shot.children;
+        PurpleWizardSample slow = PurpleWizardAt(shot, 61);
+        PurpleWizardCheck(slow != null && Math.Abs(slow.speed - 2f) < .01f, "speed 2 after the 60-tick wait" + tag);
         // Speed 7 is set only after the third child and one more full 60-tick cooldown has elapsed
         // (shotsFired == 3 && cooldown > 0, then cooldown counts 60 down to 0). Anchoring the sample to
         // the third child's own tick keeps a sample taken during an earlier, unrelated phase from
@@ -2001,9 +2017,9 @@ public sealed partial class RealPlayProbe
     {
         PurpleWizardSample after = PurpleWizardAt(shot, 61);
         PurpleWizardCheck(after != null && Math.Abs(after.speed - 7f) < .01f, "speed 7 after the 60-tick wait" + tag);
-        // This is about the teleport modifier, not about bouncing, so it runs on every flight: leaving
-        // it below the bounce early-return would skip it whenever the bullet never bounced.
-        PurpleWizardCheck(shot.teleports == 0, "no teleport modifier drive on the bard bullet" + tag);
+        // "the bard bullet never drove the teleport modifier" is asserted once, unconditionally, in
+        // PurpleWizardValidateTarget: it is a fact of the real flight rather than a sampled
+        // measurement, so it must hold under the stress load too and is not repeated here.
         if (shot.bounces == 0)
         {
             // The modifier is mounted but the original never bounced on this flight; the ramp is
@@ -2018,22 +2034,37 @@ public sealed partial class RealPlayProbe
         // reads the timer and then decrements it in the same tick, so a post-tick read would be one
         // tick late and could turn a correct ramp into a false failure. With timer set to 60 at the
         // bounce and decremented once per tick, the cap on the k-th tick after the bounce is
-        // (int)Lerp(0,3,(k-1)/60). Only the first bounce window is asserted; each later bounce
-        // repeats the same ramp, and only the first is guaranteed to have room inside the flight.
-        // turnSpeed is the maxFrameDelta the original passes to ChangeDirection, i.e. an upper bound on
-        // how far the bullet may turn on that tick, never a turn it must make: an already-aligned
-        // bullet legitimately turns 0 degrees for the whole window. Only the bound is asserted, so the
-        // window opens one tick past the bounce to keep the bounce's own direction change out of it.
+        // (int)Lerp(0,3,1 - timer/60) with timer = 60-(k-1), i.e. 0 for k=1..20, 1 for k=21..40,
+        // 2 for k=41..60 and 3 from k=61 on. ChangeDirection's maxFrameDelta is a symmetric clamp
+        // (Direction.GetDirection clamps to [-delta, +delta]), so this is a per-tick bound on how far
+        // the bullet MAY turn, never a turn it must make: an already-aligned bullet legitimately
+        // turns 0 degrees for the whole window, and only the bound is asserted.
+        // The window starts at k=1, not k=2: the bounce fires from inside the script's own Wait(1),
+        // so the tick the bounce is recorded on belongs to the k=0 turn (already made under the
+        // unramped cap of 3) and every tick from k=1 on is capped. Skipping k=1 would leave the
+        // tightest cap in the whole ramp unenforced. It runs to the end of the flight, so the tick
+        // where the cap returns to 3 (k=61) is covered too rather than silently abandoned.
+        // Only the FIRST bounce window is asserted; each later bounce repeats the same ramp and only
+        // the first is guaranteed to have room inside the flight.
+        int turnPairs = 0;
         for (int i = 1; i < shot.motion.Count; i++)
         {
             PurpleWizardSample a = shot.motion[i - 1], b = shot.motion[i];
-            if (b.tick < first + 2 || b.tick > first + 60) continue;
+            int k = b.tick - first;
+            if (k < 1) continue;
+            float cap = PurpleWizardTurnCap(shot, b.tick);
             float turn = Mathf.Abs(Mathf.DeltaAngle(a.direction, b.direction));
-            float cap = (int)Mathf.Lerp(0f, 3f, (b.tick - first - 1) / 60f);
             PurpleWizardCheck(turn <= cap + .01f,
                 "turn within the post-bounce ramp (cap " + cap + ", observed " + turn + ") at tick "
-                + (b.tick - first) + " after the bounce" + tag);
+                + k + " after the bounce" + tag);
+            turnPairs++;
         }
+        // An empty loop is not a satisfied bound: with no pair to compare the bullet can have turned
+        // arbitrarily on every tick and the check above would never run.
+        if (turnPairs == 0)
+            PurpleWizardUncovered("turn within the post-bounce ramp" + tag,
+                "no consecutive sample pair after the bounce at tick " + first
+                + " was recorded, so no post-bounce turn was ever compared against its cap");
     }
 
     private void PurpleWizardValidateRogue(PurpleWizardShot shot, string tag)
@@ -2045,9 +2076,69 @@ public sealed partial class RealPlayProbe
             "TeleportProjModifier stayed disabled through the first 60 ticks" + tag);
         if (shot.teleports == 0)
         {
+            // Whether a teleport happens at all is decided by the real prefab's own TeleportProjModifier
+            // values (numTeleports, trigger, minAngleToTeleport/distToTeleport), which this fixture
+            // does not set and must not fabricate. Zero teleports is therefore an unobserved original
+            // behaviour, never a pass by omission.
             PurpleWizardUncovered("the original lifetime ends within 80 ticks of the teleport" + tag,
                 "the rogue bullet never teleported inside this arena, so the lifetime clamp was never reset");
+            PurpleWizardUncovered("the teleport jump geometry" + tag,
+                "the rogue bullet never teleported inside this arena, so no jump was observed");
             return;
+        }
+        // The jump itself is the observable consequence of the modifier: DoTeleport moves the transform
+        // to GetTeleportPosition() (m_startingPos for BackToSpawn, a point behind the target for
+        // BehindTarget) and then SendInDirection re-aims the projectile at the target. Comparing a jump
+        // against a synthetic destination would fabricate a trajectory, so what is asserted is the
+        // product's own definition of a jump: the tick-over-tick step at the teleport tick must be
+        // strictly larger than any ordinary step on that flight, and the heading must have been reset
+        // toward the target (the offset aim heading) rather than merely drifting under the 3-degree cap.
+        int jumpIndex = -1;
+        for (int i = 1; i < shot.motion.Count; i++)
+            if (shot.motion[i].tick == shot.lastTeleportTick) { jumpIndex = i; break; }
+        if (jumpIndex < 1)
+        {
+            PurpleWizardUncovered("the teleport jump geometry" + tag,
+                "the modifier reported a teleport at tick " + shot.lastTeleportTick
+                + " but no consecutive motion pair straddling that tick was recorded");
+        }
+        else
+        {
+            PurpleWizardSample jump = shot.motion[jumpIndex];
+            float jumpStep = Vector2.Distance(
+                new Vector2(shot.motion[jumpIndex - 1].x, shot.motion[jumpIndex - 1].y),
+                new Vector2(jump.x, jump.y));
+            float ordinary = 0f;
+            int ordinaryPairs = 0;
+            for (int i = 1; i < shot.motion.Count; i++)
+            {
+                if (i == jumpIndex) continue;
+                float step = Vector2.Distance(
+                    new Vector2(shot.motion[i - 1].x, shot.motion[i - 1].y),
+                    new Vector2(shot.motion[i].x, shot.motion[i].y));
+                if (step > ordinary) ordinary = step;
+                ordinaryPairs++;
+            }
+            if (ordinaryPairs == 0)
+                PurpleWizardUncovered("the teleport jump geometry" + tag,
+                    "the jump was observed but there was no ordinary tick step to compare it against");
+            else
+                PurpleWizardCheck(jumpStep > ordinary,
+                    "the teleport really moved the projectile further in one tick (" + jumpStep
+                    + ") than any ordinary tick step on this flight (" + ordinary + ")" + tag);
+            // SendInDirection aims the projectile straight at the target after the jump, so the tick
+            // after the teleport must be heading within a few degrees of the offset aim direction -
+            // far outside what the ordinary 3-degree-per-tick cap could reach in one tick from an
+            // arbitrary heading. The sample's aimError is exactly that angle, measured in the driver
+            // against the same aim point the product uses.
+            float jumpAim = Mathf.Abs(jump.aimError);
+            if (!PurpleWizardFinite(jumpAim))
+                PurpleWizardUncovered("the teleport heading reset" + tag,
+                    "the aim error at the teleport tick was not a finite measurement");
+            else
+                PurpleWizardCheck(jumpAim <= 3f + .01f,
+                    "the teleport re-aimed the projectile at the target within one tick (aim error "
+                    + jumpAim + " degrees)" + tag);
         }
         // The original clamps its own loop counter, not the projectile lifetime field, so the only
         // observable consequence is that the loop ends no later than 80 ticks after the teleport. Each
@@ -2083,6 +2174,21 @@ public sealed partial class RealPlayProbe
         return null;
     }
 
+    // The bard bullet's per-tick turn cap at an absolute bullet tick, for the FIRST bounce window.
+    // Mirrors BardBullet.Top exactly: after OnBounce sets m_noTurnTimer=60 the loop computes
+    // turnSpeed=(int)Mathf.Lerp(0,3,1 - m_noTurnTimer/60) and decrements the timer, so on the k-th
+    // tick after the bounce the timer reads 60-(k-1) and the branch is skipped once it reaches 0.
+    // Shared by the assertion and the published evidence row so the two cannot disagree.
+    private static float PurpleWizardTurnCap(PurpleWizardShot shot, int tick)
+    {
+        if (shot == null || shot.firstBounceTick < 0) return float.NaN;
+        int k = tick - shot.firstBounceTick;
+        if (k < 1) return 3f;
+        int timer = 60 - (k - 1);
+        if (timer <= 0) return 3f;
+        return (int)Mathf.Lerp(0f, 3f, 1f - timer / 60f);
+    }
+
     private static float PurpleWizardMinOffsetError(PurpleWizardShot shot, int fromTick, int ticks)
     {
         float best = float.NaN;
@@ -2111,6 +2217,7 @@ public sealed partial class RealPlayProbe
                 "playerDistance", sample.playerDistance, "targetDistance", sample.targetDistance,
                 "turnSpeedObserved", sample.turnSpeedObserved,
                 "noTurnTimerRemaining", sample.noTurnTimerRemaining,
+                "turnCap", PurpleWizardTurnCap(shot, sample.tick),
                 "teleportEnabled", sample.teleportEnabled, "lostTarget", sample.lostTarget));
         }
         return rows;

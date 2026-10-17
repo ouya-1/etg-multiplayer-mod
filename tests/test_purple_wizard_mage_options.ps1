@@ -98,9 +98,22 @@ if($branch -eq 'mage'){
     Check ($validatorBody.Contains('third.tick + 60') -and $validatorBody.Contains('third.tick + 62')) 'mage: F6 speed 7 is anchored to the third child plus 60 ticks'
     Check (-not $validatorBody.Contains('speed 7 after the third child')) 'mage: F6 the unanchored speed 7 assertion is gone'
     # F7: the child tick is read from parent.bullet.Tick, not from a motion sample, so there is no
-    # sampling error to absorb and the spacing is exactly ShotCooldown.
-    Check ($validatorBody.Contains('balls[i].tick - balls[i - 1].tick == 60')) 'mage: F7 child spacing is asserted as exactly 60'
-    Check (-not $validatorBody.Contains('- 60) <= 2')) 'mage: F7 the invented 2-tick child spacing tolerance is gone'
+    # sampling error to absorb and the spacing is exactly ShotCooldown. It lives in
+    # PurpleWizardValidateMageChildren, which is asserted in EVERY measurement mode rather than only
+    # where the per-tick samples exist, so the slice follows the assertion to its new home.
+    $childrenStart=$module.IndexOf('private void PurpleWizardValidateMageChildren(')
+    Check ($childrenStart -ge 0) 'mage: F7 the child-emission validator is present in the driver'
+    $childrenStop=$module.IndexOf("`n    private ",$childrenStart+1)
+    Check ($childrenStop -gt $childrenStart) 'mage: F7 the child-emission validator ends at a method boundary'
+    $childrenBody=if($childrenStart -ge 0 -and $childrenStop -gt $childrenStart){$module.Substring($childrenStart,$childrenStop-$childrenStart)}else{''}
+    Check ($childrenBody.Contains('balls[i].tick - balls[i - 1].tick == 60')) 'mage: F7 child spacing is asserted as exactly 60'
+    Check (-not $childrenBody.Contains('- 60) <= 2')) 'mage: F7 the invented 2-tick child spacing tolerance is gone'
+    # The split must not have made the children check optional again: it is called from
+    # PurpleWizardValidateTarget outside any measurement-mode gate.
+    $callIndex=$module.IndexOf('PurpleWizardValidateMageChildren(shot, tag);')
+    Check ($callIndex -ge 0) 'mage: F7 the child-emission validator is actually called'
+    $beforeCall=if($callIndex -ge 0){$module.Substring([Math]::Max(0,$callIndex-400),400)}else{''}
+    Check (-not $beforeCall.Contains('if (purpleWizardMotion)')) 'mage: F7 the child-emission validator is not gated on the motion mode'
 }
 $runsOnce=$false
 try{& (Join-Path $PSScriptRoot ('test_purple_wizard_'+$branches[0].branch+'_native.ps1')) -ProductPath 'not-read.dll' -Out (Join-Path $Out 'must-not-exist') -Measurement Performance -Groups 1}
