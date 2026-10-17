@@ -22,11 +22,22 @@ public sealed partial class RealPlayProbe
     private const string InstanceScriptType = "BashelliskSideWave1";
     private const float InstanceWallInset = 1f;
     private const float InstanceSafetyMargin = 0.5f;
-    // Fixture health, raised so a probe-driven bullet cannot end the run by downing the observer before the
-    // evidence window closes. Not a difficulty change: the official character config is untouched, damage /
-    // collision / authority logic is untouched, and the value is restored at teardown. Scope: the observer
-    // PlayerController on each peer, for the duration of one instance run only. Raised from 100 to 1000
-    // (2026-10-17): 100 was survivable-by-luck rather than by construction on the longer instance windows.
+    // Fixture health, applied to EVERY PlayerController this peer owns so a probe-driven bullet cannot
+    // end the run by downing a participant before the evidence window closes. Not a difficulty change:
+    // the official character config is untouched, damage / collision / authority logic is untouched, and
+    // the value is restored at teardown. Scope: every PlayerController in this process, for the duration
+    // of one instance run only. Raised from 100 to 1000 (2026-10-17): 100 was survivable-by-luck rather
+    // than by construction on the longer instance windows.
+    //
+    // Two things this has to get right, both learned from a real run on 2026-10-17:
+    //   * "the player" is not `GameManager.PrimaryPlayer` alone. A peer's own character under co-op
+    //     ("different characters", role B a real second seat) is a different PlayerController, and if
+    //     only PrimaryPlayer is raised that peer's own character keeps its real 3 hearts and still dies.
+    //     So the whole `GameManager.AllPlayers` set is walked.
+    //   * the game re-applies the real health itself (`PlayerController.HealthChanged` logs
+    //     "changing health to: N|N") after a floor/session reset, which overwrites a single change made
+    //     once at setup. So the value is re-asserted every observation frame, not only once.
+    // The per-player originals are captured before the first change and restored at teardown.
     private const float InstanceFixtureHealth = 1000f;
     // 10x10 px 原版弹体 = 0.625 单位直径 → 半径为 0.3125；扫描按此半径加宽。
     private const float InstanceBulletRadius = 0.3125f;
@@ -37,10 +48,15 @@ public sealed partial class RealPlayProbe
 
     private string projectileInstanceId;
     private int projectileInstanceIssue;
-    // Fixture-health bookkeeping, published in the evidence so a run whose observer was never actually
-    // raised (or never restored) is visible rather than assumed. Instance fields, not locals: the
-    // evidence writer runs in a different method from the setup that raises and restores them.
+    // Fixture-health bookkeeping, published in the evidence so a run whose players were never actually
+    // raised (or never restored) is visible rather than assumed. Instance fields, not locals: the evidence
+    // writer runs in a different method from the setup that raises and restores them. The originals are
+    // captured per PlayerController so teardown restores exactly what each one had.
     private bool fixtureHealthAdjusted, fixtureHealthRestored;
+    private readonly List<PlayerController> fixtureHealthPlayers = new List<PlayerController>();
+    private readonly List<float> fixtureHealthOriginalMaximum = new List<float>();
+    private readonly List<float> fixtureHealthOriginalHealth = new List<float>();
+    private readonly List<float> fixtureHealthObserved = new List<float>();
     private bool ProjectileInstanceMode { get { return !String.IsNullOrEmpty(projectileInstanceId); } }
     private readonly List<Bullet> instanceBullets = new List<Bullet>();
     private readonly List<Projectile> instanceProjectiles = new List<Projectile>();
@@ -639,7 +655,6 @@ public sealed partial class RealPlayProbe
             yield break;
         }
         PlayerController player = null;
-        float oldMaximum = 0f, oldHealth = 0f;
         try
         {
             int issue = int.Parse(Arg("-etgm-projectile-issue"), CultureInfo.InvariantCulture);
@@ -686,8 +701,7 @@ public sealed partial class RealPlayProbe
             instanceAxis = new Vector2(room.area.dimensions.x, room.area.dimensions.y).normalized;
             instancePerpendicular = new Vector2(-instanceAxis.y, instanceAxis.x);
             instanceFirePoint = center;
-            oldMaximum = player.healthHaver.GetMaxHealth();
-            oldHealth = player.healthHaver.GetCurrentHealth();
+            InstanceCaptureFixtureHealth();
             AIActor prefab = EnemyDatabase.GetOrLoadByGuid(InstanceEnemyGuid);
             InstanceFatal(prefab != null, "NOT_OBSERVED", "projectile instance original enemy GUID resolves");
             BulletScriptSelector selector = null;
@@ -729,9 +743,7 @@ public sealed partial class RealPlayProbe
                 + " observerOffset=" + playerOffset.ToString("F3", CultureInfo.InvariantCulture));
             InstanceFatal(instanceArenaValidated && perpendicularClearance >= 2f, "FAIL_ARENA",
                 "projectile instance fixed lane search has sufficient flight and observer clearance");
-            fixtureHealthAdjusted = true;
-            player.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
-            player.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+            InstanceApplyFixtureHealth();
             player.WarpToPoint(observer, false, true);
             if (role == "A")
             {
@@ -840,8 +852,12 @@ public sealed partial class RealPlayProbe
             {
                 if (role == "A" && InstanceAllEnded()) break;
                 if (role != "A" && InstanceReplicasDrained()) break;
+                // The game re-applies real health itself after a floor/session reset, so a change made
+                // once at setup does not survive the window. Re-assert every frame.
+                InstanceApplyFixtureHealth();
                 yield return null;
             }
+            InstanceRecordFixtureHealth();
             if (role != "A")
             {
                 float drainUntil = Time.realtimeSinceStartup + 5f;
@@ -875,12 +891,7 @@ public sealed partial class RealPlayProbe
                 if (instanceActor != null) UnityEngine.Object.Destroy(instanceActor.gameObject);
                 instanceActor = null;
                 instanceClearanceTargets = null;
-                if (fixtureHealthAdjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
-                {
-                    player.healthHaver.SetHealthMaximum(oldMaximum);
-                    player.healthHaver.ForceSetCurrentHealth(Mathf.Min(oldHealth, player.healthHaver.GetCurrentHealth()));
-                    fixtureHealthRestored = true;
-                }
+                fixtureHealthRestored = InstanceRestoreFixtureHealth();
             }
             finally
             {
@@ -1298,6 +1309,11 @@ public sealed partial class RealPlayProbe
         // logic are all untouched); it is published so the receipt can state the amount and its scope.
         public float fixtureHealthMaximum;
         public bool fixtureHealthAdjusted, fixtureHealthRestored;
+        // How many PlayerControllers this peer really raised, and the ceiling each one actually reported
+        // at the end of the window. A peer whose own co-op character was missed shows up here as a
+        // maximum that is not fixtureHealthMaximum.
+        public int fixtureHealthPlayers;
+        public float[] fixtureHealthObserved;
         // g168 red shotgun: the real volley schedule this run produced, its native tick clock and
         // the aimed/relative geometry measured from the original class, plus the load-window frame
         // span the pressure observation really covered. All of these are null/zero for instances
@@ -1328,6 +1344,78 @@ public sealed partial class RealPlayProbe
         public ProjectileInstanceBullet[] bullets;
         public ProjectileInstanceReplica[] replicas;
         public ProjectileInstanceCheck[] checks;
+    }
+
+    // Fixture health. Every PlayerController this peer owns is raised, not just PrimaryPlayer: a
+    // co-op peer's own character is a different PlayerController, and leaving it at its real 3 hearts
+    // is what let a probe-driven bullet end a run. The originals are captured per player here and
+    // restored at teardown. See the InstanceFixtureHealth comment for why this is re-applied per frame.
+    private void InstanceCaptureFixtureHealth()
+    {
+        fixtureHealthPlayers.Clear();
+        fixtureHealthOriginalMaximum.Clear();
+        fixtureHealthOriginalHealth.Clear();
+        fixtureHealthObserved.Clear();
+        fixtureHealthAdjusted = false;
+        fixtureHealthRestored = false;
+        GameManager manager = GameManager.Instance;
+        if (manager == null || manager.AllPlayers == null) return;
+        for (int i = 0; i < manager.AllPlayers.Length; i++)
+        {
+            PlayerController candidate = manager.AllPlayers[i];
+            if (candidate == null || candidate.healthHaver == null) continue;
+            fixtureHealthPlayers.Add(candidate);
+            fixtureHealthOriginalMaximum.Add(candidate.healthHaver.GetMaxHealth());
+            fixtureHealthOriginalHealth.Add(candidate.healthHaver.GetCurrentHealth());
+            fixtureHealthObserved.Add(candidate.healthHaver.GetMaxHealth());
+        }
+        InstanceApplyFixtureHealth();
+        fixtureHealthAdjusted = fixtureHealthPlayers.Count > 0;
+        Log("PROJECTILE-INSTANCE fixture-health raised players=" + fixtureHealthPlayers.Count
+            + " maximum=" + InstanceFixtureHealth.ToString("F1", CultureInfo.InvariantCulture));
+    }
+
+    // Raised on every frame of the window, because the game's own PlayerController.HealthChanged
+    // re-applies the real value after a floor or session reset and would otherwise undo this.
+    private void InstanceApplyFixtureHealth()
+    {
+        for (int i = 0; i < fixtureHealthPlayers.Count; i++)
+        {
+            PlayerController candidate = fixtureHealthPlayers[i];
+            if (candidate == null || candidate.healthHaver == null || !candidate.healthHaver.IsAlive) continue;
+            if (candidate.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
+                candidate.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+            // Keep the player topped up rather than only raising the ceiling: the ceiling alone still
+            // lets accumulated damage down them across a long load window.
+            if (candidate.healthHaver.GetCurrentHealth() < InstanceFixtureHealth)
+                candidate.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+        }
+    }
+
+    // What the window really ran at, per player, so a run that silently lost the raise is visible.
+    private void InstanceRecordFixtureHealth()
+    {
+        for (int i = 0; i < fixtureHealthPlayers.Count && i < fixtureHealthObserved.Count; i++)
+        {
+            PlayerController candidate = fixtureHealthPlayers[i];
+            if (candidate == null || candidate.healthHaver == null) continue;
+            fixtureHealthObserved[i] = candidate.healthHaver.GetMaxHealth();
+        }
+    }
+
+    private bool InstanceRestoreFixtureHealth()
+    {
+        bool restored = false;
+        for (int i = 0; i < fixtureHealthPlayers.Count; i++)
+        {
+            PlayerController candidate = fixtureHealthPlayers[i];
+            if (candidate == null || candidate.healthHaver == null || !candidate.healthHaver.IsAlive) continue;
+            candidate.healthHaver.SetHealthMaximum(fixtureHealthOriginalMaximum[i]);
+            candidate.healthHaver.ForceSetCurrentHealth(
+                Mathf.Min(fixtureHealthOriginalHealth[i], candidate.healthHaver.GetCurrentHealth()));
+            restored = true;
+        }
+        return restored && fixtureHealthPlayers.Count > 0;
     }
 
     private void WriteProjectileInstanceEvidence(string status)
@@ -1384,6 +1472,8 @@ public sealed partial class RealPlayProbe
         evidence.fixtureHealthMaximum = InstanceFixtureHealth;
         evidence.fixtureHealthAdjusted = fixtureHealthAdjusted;
         evidence.fixtureHealthRestored = fixtureHealthRestored;
+        evidence.fixtureHealthPlayers = fixtureHealthPlayers.Count;
+        evidence.fixtureHealthObserved = fixtureHealthObserved.ToArray();
         evidence.rootEndedImmediately = instanceRootEndedImmediately;
         evidence.arenaRequested = instanceArenaRequested;
         evidence.arenaIdentityOk = instanceArenaIdentityOk;
