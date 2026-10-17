@@ -56,6 +56,53 @@
 | #55 | `purple-wizard-bard-bounce` | `BounceProjModifier` 存在且订阅；弹跳后 60 tick 内转向 0→3 渐变 |
 | #56 | `purple-wizard-rogue-teleport` | `TeleportProjModifier` 出生禁用 / 60 tick 后启用；瞬移后寿命钳到 `i+80` |
 
+## 四之二、独立审核结果（2026-10-17，Opus 5.5 × 5）
+
+第一次派出的审核（5 份）与第二次尝试合计 10 份全部 `BLOCKED`/`unverifiable`，
+原因不是代码，而是没有 checker 出具的身份回执。补出回执
+（`build/pw-review-receipt-tip.md`：18/18 交付物 blob 在 `db00eca` 与 `ceb0bfe` 逐字节一致、
+工作树干净、无游离文件）后，5 名验证者**全部实际读了代码**，返回 19 条发现。
+
+| 严重度 | 条数 | 处置 |
+| --- | ---: | --- |
+| high | 6 | 接受（其中 3 条是同一处的重复报告） |
+| medium | 11 | 接受 10、驳回 1 |
+| low | 2 | 接受 1、驳回 1 |
+
+**采纳的关键缺陷**（逐条裁决见 `purple-wizard-review-fixes-20261017.md`）：
+
+1. **客户端必然假失败**：`purpleWizardRuns` 只在 A 侧被填充，B 侧进
+   `ValidatePurpleWizard` 时 `kept.Count` 恒为 0，会在到达 B 侧专用检查前就
+   `FAIL_HARNESS`。
+2. **Motion 断言整体早一个 tick**：`DoTick` 先推进脚本再 `Tick++`，而采样是
+   `DoTick` 的 postfix，所以「等待 60 tick 之后」的首个样本是 **61** 不是 60。
+   这条会**把正确的原版行为判成失败**，四条分支全中。
+3. **把「上限」当「必须发生」**：bard 的 `turnSpeed` 是 `maxFrameDelta`（上限），
+   驱动却用 `sawFull` 断言必须转到 ≥2°，会让擦边弹跳的正确飞行失败。
+4. **凭空发明的容差**：bard 的 `+1f` 会在 0 上限平台上放过 1° 转向；
+   mage 子发间隔 `<=2` 是发明（tick 直读，应恰好 60）。
+5. **knight 的「偏移归零」被写成「航向误差 ≤3°」**：原版只取消横向偏移，
+   航向每 tick 最多转 3°、残留误差可以更大。
+6. **F10**：Performance 的 32 种子耗尽在 `0 < kept < wanted` 时不报 harness。
+7. **F11**：`script_vanish` 与 `DieInAir` 是同一条路径，`endTick` 分不清
+   「原版自己 Vanish」与碰撞结束。
+8. **F13**：未覆盖的边界只是 `Log`，不阻止整体判过，证据里也没有 `uncovered` 列表。
+
+**驳回 1 条**：审核称 rogue 以 `lastTeleportTick + 80` 为基准是错的，举「tick 100 与
+150 两次瞬移、220 结束」为例。该反例不成立 —— 每次瞬移 `OnTeleport` 都会把
+`m_clampLifetime` 置回 true，`Top` 下一次迭代重新 `lifetime = min(lifetime, i + 80)`。
+
+**审核自己判 `unverifiable`、需在回执里如实保留的限制**：
+
+- `PhysicsEngine.PixelToUnit` 与 `Offset.GetPosition` 不在审核允许读的文件集内，
+  mage 像素偏移的尺度未获独立确认（`PixelToUnit(p) = p/16f` 见
+  `decompiled/PhysicsEngine.cs:3242`，**这一条是我自查，不是独立审核**）。
+- `Bullet.Fire` 的 prefix/postfix 记发射者是**单槽、非可重入**的；对本原版无害
+  （mage 子发不会再发射），但属明确限制。
+- 「`InitState` 之后到 `RandomizeArray` 之间无其它 `UnityEngine.Random` 消费者」
+  仍未获独立确认。
+- 审核未执行任何编译、测试或实机。
+
 ## 五、明确未覆盖（原生结果出来前不得改写成别的说法）
 
 - **原生一次都没跑**：四票的 native / performance 两轴都是 `not_run`，`close_eligible=false`。
