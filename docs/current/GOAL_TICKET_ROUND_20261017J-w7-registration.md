@@ -1,103 +1,98 @@
-# 收口进度 J 轮（2026-10-17 23:30– ）：W7 批次的系统性漏登记
+# 收口进度 J 轮（2026-10-17 23:30 – 10-18）：W7 漏登记 + #62 复核发现真竞争
 
-## 结论先说
+## 先说两条我自己的更正
 
-W7 那 30 个 worktree 里，**凡是写成了驱动的那几张票，一个都没有登记进夹具**，
-所以它们**一张都还没真正被测过**。离线编译报的 `exit=0` 是**假的**——
-驱动根本没进编译命令行。
+**更正一：那 14 个 `failed` 不是 agent 失败。** 我上一轮从 journal 读到 `failed 14`，
+差点记成「14 个 agent 出错」。查 transcript 结尾是 `[Request interrupted by user]` ——
+**21:39 的一次 Ctrl+C**。真数是 `started 45 / result 8 / 中断 14`。
 
-这是 W7 批次的中断原因，也是我下面要先修的东西。
+**更正二：我用 `ps_<tag>.txt` 证明「驱动没进编译」的方法本身是错的。**
+那个文件里**只有编译器 warning，没有任何文件名**，grep 它当然 0 命中，**与被测对象无关**。
+改判据后（`_hpcheck/check-source-list.ps1` 复刻 build2.ps1 自己的正则抽取）：
+对照组 fix62b 的驱动 `in-source-list=1`，说明方法可用。
 
-## W7 批次实际状态（机械核对，非 workflow 自述）
+## 平台故障（这轮反复踩）
 
-批次基线：`w7-trunk` @ `5121886`，30 个 worktree（`etgm-w7w01`..`w7w30`），
-票↔worktree 对应见 `docs/current/w7-30/plan.json`。
-
-| 结局 | 数 | 明细 |
-|---|---:|---|
-| 有提交 | 4 | w09/#68 `34008d5`、w13/#72 `f0833bf`、w19/#80 `1e875ad`、w22/#50 `c62cde0` |
-| 有半成品未提交 | 6 | w06/#58、w11/#70、w16/#77、w17/#78、w21/#82、w24 |
-| 没动 | 19 | 停在 `5121886` |
-| 另有提交 | 1 | w23/#61 `fdd2e80` |
-
-workflow journal：`started 45 / result 8 / failed 14`。
-**那 14 个 `failed` 不是 agent 出错**——transcript 结尾是
-`[Request interrupted by user]`，即 21:39 那次 Ctrl+C 打断。所以「14 个失败」是记账口径，
-不是 14 个技术故障。
-
-8 个 result：`#49`（无改动，0/10）、`#52`（无改动，0/8）、`#68`（7/8）、
-`#72`（8/8 与 12/12 两次）、`#70`（8/8）、`#80`（16/16）、`#50`（5/5）。
-result 里「acceptancePoints satisfied」是**写码 agent 自述**，只作线索，不作证据。
-
-## 系统性缺陷：四处登记，一处没做
-
-`_hpcheck/scan-w7-registration.ps1` 扫出来的（`compileList` = 驱动 .cs 是否在
-runner 的 `$inputs` 里；`runnerWhitelist` = 实例 id 是否在 id 数组里；`arena` = 竞技场分派）：
+两个 workflow 都死在同一个 API 错误上，不是 agent 的问题：
 
 ```
-w06 gatlinggull-rocket          lines=2020 compileList=0 runnerWhitelist=0 arena=0
-w09 metalgearrat-laser-hold     lines=2076 compileList=0 runnerWhitelist=0 arena=0
-w11 helicopter-lightning-chain  lines=1980 compileList=0 runnerWhitelist=0 arena=0
-w13 circleburst-challenge       lines=1671 compileList=0 runnerWhitelist=0 arena=0
-w16 bossintro-bulletking        lines=1805 compileList=0 runnerWhitelist=0 arena=0
-w17 bossintro-oldking           lines=2165 compileList=0 runnerWhitelist=0 arena=0
-w19 bossintro-gatlinggull       lines=2338 compileList=0 runnerWhitelist=0 arena=0
-w21 bossintro-beholster         lines=2520 compileList=0 runnerWhitelist=0 arena=0
---- 对照（登记齐全的旧票）---
-dragun-negative-wiggle          compileList=2 runnerWhitelist=3 arena=1
-rat-cheese-wedge                compileList=2 runnerWhitelist=3 arena=1
+API Error: 400 The `reasoning_text` in the thinking mode must be passed back to the API.
 ```
 
-**为什么 `exit=0` 骗人**：`_hpcheck/build2.ps1` 的源清单是从该 worktree 自己的
-`run_real_play_probe.ps1` 里正则抽 `Join-Path $inputs '<name>'` 得来的。
-驱动不在清单里 → 不参与编译 → `w7w19chk exit=0 sources=64 errors=0`，
-而 2435 行的驱动**一个字节都没编**：
+- 派 8 路登记：`agents_error=8`，`tool_uses=390`，`duration 746 s` → **全部阵亡，返回 []**
+- W7 原 23 路：`agents_done=12 / agents_error=11`
 
-```
-Select-String -Path _hpcheck\ps_w7w19chk.txt -SimpleMatch 'BossIntroGatlingGullInstance.cs'  ->  0 命中
-```
+**教训**：这两个 workflow 在死之前**已经改了文件**（390 次工具调用）。
+所以「workflow 失败」≠「工作区没变」。必须回工作区机械核对，不能按「全失败」重做。
 
-**原生会更早就炸**：wrapper 传 `-ProjectileInstance bossintro-gatlinggull
--ProjectileInstanceArena`，而 runner 的守卫
-（`run_real_play_probe.ps1:131`）是
-`$ProjectileInstance -cnotin @(...30 个已登记 id...)` → 直接
-`throw 'The deterministic fixture arena requires an admitted original projectile instance.'`。
-**在驱动被调用之前就抛**，所以现象是「wrapper 一跑就 exit 1」，不是驱动内断言失败。
+## W7 登记的**真实**现状（复扫，不是 workflow 自述）
 
-四处登记 = ① 编译清单（`run_real_play_probe.ps1` 的 `$inputs` 与 `Join-Path`）
-② runner 白名单（`:118`／`:131`／`:668` **三处** id 数组）
-③ 竞技场常量与分派（`RealPlayProjectileInstanceArena.cs`）
-④ 驱动 `.cs` + 实例 `.json` + wrapper `.ps1` 三个文件。
+| worktree | 票 | 源清单 | 实例白名单 | 竞技场 | 共享钩子 | json | wrapper |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| w06 | #58 | 0→**1** | 0→**3** | 0→**1** | 0→**3** | ✓ | ✓ |
+| w09 | #68 | 2 | 3 | 1 | 0→**3** | ✓ | ✓ |
+| w11 | #70 | 2 | 3 | 1 | 0→**3** | ✓ | ✓ |
+| w13 | #72 | 0→**1** | 0→**3** | 0→**1** | 0→**3** | ✓ | ✓ |
+| w16 | #77 | 2 | 3 | 1 | 0→**3** | ✓ | ✓ |
+| w17 | #78 | 0→**1** | 0→**3** | 0→**1** | 0→**3** | ✓ | **缺** |
+| w19 | #80 | 2 | 3 | 1 | 0→**3** | ✓ | ✓ |
+| w21 | #82 | 2 | 1→**3** | 0→**1** | 0→**3** | ✓ | ✓ |
 
-## 本轮处置
+**第 5 处登记（共享 `tests/RealPlayProbe.cs` 三行钩子）是这轮最大的发现。**
+驱动虽声明 `partial class RealPlayProbe`，**但不会被自动调用**。缺这三行：
+编译过、白名单过、竞技场过，跑起来**一条判定都不产生**（checks 协程从没被 `yield`）。
+方法名逐个核出、不是猜的，见 `docs/current/w7-30/hook-table.md`。
 
-按「一个 worktree 一个编辑器」派 8 路（每个 worktree 有自己的一份 runner，
-**文件不冲突**，符合 [[parallel-fanout-expectation]]）：
+**另发现 `w13` 的真实实例 id 是 `circleburst-challenge-links` 而非我先前扫的
+`circleburst-challenge`** —— 先前那一列数字是在量一个不存在的 id。
+以**驱动自己声明的** `InstanceId = "..."` 常量为准。
 
-| 票 | worktree | 实例 id | 已知缺件 |
-|---:|---|---|---|
-| #58 | w06 | `gatlinggull-rocket` | wrapper + 实例 json |
-| #68 | w09 | `metalgearrat-laser-hold` | 齐全（已提交） |
-| #70 | w11 | `helicopter-lightning-chain` | 齐全（未提交） |
-| #72 | w13 | `circleburst-challenge` | 齐全（已提交） |
-| #77 | w16 | `bossintro-bulletking` | 齐全（未跟踪） |
-| #78 | w17 | `bossintro-oldking` | 实例 json + wrapper |
-| #80 | w19 | `bossintro-gatlinggull` | 齐全（已提交） |
-| #82 | w21 | `bossintro-beholster` | 实例 json + wrapper |
+## 本轮实际动作
 
-验收口径写死在派单里：**必须 `driverInCompileCmd=true` 且 `errors=0`**，
-只看 exit code 不算数。
+1. 8 个 worktree 补齐**第 5 处**（共享钩子三行），幂等插入。
+2. w06/w13/w17 补齐源清单+白名单+竞技场；w21 补白名单 2 处与竞技场。
+3. 编译 **8/8 `exit=0 sources=65 errors=0`**，且 `check-source-list.ps1` 逐个确认
+   `in-source-list=1`（64 抽取 + guard = 65，即驱动真的进了编译）。
+4. 逐 worktree **按文件名** stage 并提交（不用 `git add -A`，见 `subagent-worktree-collisions`）：
+   `3c28c08`(#58) `1c75cb6`(#68) `9c959df`(#70) `b72ac44`(#72) `847d43a`(#77)
+   `6103e3d`(#80) `9550f42`(#82)；w17(#78) 未提交（缺 wrapper）。
+5. 8 条分支已 push 到 Gitea。
+
+## #62：静态复核抓到一个**真的数据竞争**（我先前判「payload 不含 Unity 对象」时漏了）
+
+`verify-fix62b` 给出了反例，我**逐行核过、成立**：
+
+- `:2364` payload 里 `"remoteProjectiles" → cheeseRemoteRows` **是按引用存的**，
+  而且行内的 `positions` 列表也是同一个对象。
+- `cheeseRunning=true` 在 `:1536`，写线程 `:1572` 启动，`:1579` 的
+  `WaitForCheeseEvidence()` **逐帧 yield** 等它，`cheeseRunning=false` 要到 `finally` 的 `:1589`。
+- 期间 `ObserveCheeseFrame` 仍被 `RealPlayProbe.cs:223` 每帧调用，
+  `:1032` 只挡 `cheeseRunning`、**没有相位挡**，于是 B 侧 `ObserveCheeseReplicas`
+  (`:1096` / `:1107` / `:1127-1149`) 继续**写**这些行字典和 positions 列表 ——
+  与工作线程 `TrySerialize`(`:2460`) **读同一张图**。
+
+**这解释了为什么它一直是"偶发"**：只有 B 侧 `remoteProjectiles` 里在序列化期间仍有 replica 时才触发。
+
+**修复**（`af126de`，9 行）：在 `ValidateCheese()` 之后、`WriteCheeseEvidence()` 之前
+**把 `cheeseRunning` 置 false**，即**先关测量窗口再开写线程**。
+逐条核对过为什么这足够：
+- `OnCheeseSpawned`(`:539`)、`RecordCheeseTermination`(`:514`)、`ObserveCheeseFrame`(`:1032`)
+  **全部**以 `cheeseRunning` 为门，置 false 后无一能再改 payload。
+- `CheeseUnobserved` 的**全部**调用点都在 `ValidateCheese` 内，已跑完，不受影响。
+- `WriteCheeseEvidence` 自身**不读 `cheeseRunning`**（已实测确认），所以不受影响。
+- 不改变任何判定读到的样本（窗口在 ValidateCheese 那刻就已定性）。
+
+编译 `fix62b exit=0 sources=60 errors=0`；驱动 sha256 `F9AD8B8C…`；HEAD `af126de`。
+**已派独立 checker 原生复测**（`Performance -Groups 3`），结果未回。
 
 ## 抬头
 
-- 并发：先前 41 个 agent 全部 idle（W7 fan-out 已排空），本轮派 8 路 ≤ 上限 10。
-- `verify-fix62b` 要的 `30a0330` 收据已落盘
-  （`_hpcheck/fix62-receipt-30a0330/`：`status.txt` 0 字节、
-  `diff-fc83e94-30a0330.patch` 10104 字节、driver sha256 `61316095…`），已发回给它。
-  #62 本身**已按原生证据判通过并 closed**，这次是补静态复核。
+- 并发：本轮串行 + 1 个 checker，远低于上限 10。
+- workflow 通道**当前不可靠**（同一 API 错误连挂两次），这轮改为**我直接做编辑**。
 
 ## 下一步
 
-1. 8 路登记回来后，**逐票**核对 `driverInCompileCmd`，再按 W7 顺序原生跑测（一次一票）。
-2. #49/#52 没改动（0/10、0/8），需要重新在意实现，不是收口。
-3. 收口满 5 张时写总账并同步 Gitea。
+1. 等 #62 原生复测；过了就在票上更正并重开/#62 已知会 closed，需如实记录这次补修。
+2. w17(#78) 补 wrapper 后提交。
+3. 8 票按票号升序**一次一票**原生跑测。
+4. 14 张无驱动票（#49/#51/#52/#55/#57/#58… 见扫描）属欠实现，不是收口。
