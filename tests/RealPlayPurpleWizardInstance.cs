@@ -1518,7 +1518,19 @@ public sealed partial class RealPlayProbe
                 "child " + i + " pixel offset x is +/-5" + tag);
             PurpleWizardCheck(Math.Abs(balls[i].pixelOffsetY - 12f) < .01f,
                 "child " + i + " pixel offset y is 12" + tag);
+            PurpleWizardCheck(balls[i].worldId != 0, "child " + i + " carries its own replicated world id" + tag);
         }
+        // The ticket's 核父子ID: each child must be its own replicated entity, so the three children
+        // are pairwise distinct and none of them reuses the parent's own id.
+        bool childIdsDistinct = balls.Count > 0;
+        for (int i = 0; i < balls.Count; i++)
+        {
+            if (balls[i].worldId == 0 || balls[i].worldId == shot.worldId) childIdsDistinct = false;
+            for (int j = i + 1; j < balls.Count; j++)
+                if (balls[i].worldId == balls[j].worldId) childIdsDistinct = false;
+        }
+        PurpleWizardCheck(childIdsDistinct,
+            "child world ids are distinct from each other and from the parent" + tag);
         // The child tick is read straight from parent.bullet.Tick inside the Fire prefix, not taken
         // from a motion sample, so there is no sampling error to absorb: MageBullet decrements the same
         // cooldown once per script tick, which makes the gap exactly ShotCooldown = 60.

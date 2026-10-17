@@ -105,10 +105,11 @@
     "groups_performance": 8,
     "seconds": 20,
     "fixture_health": 1000,
-    "implementation_note": "只接通原生入口与可执行实现，未运行游戏。业务用固定 pwsh，开发只做编译与离线选项验证。尚无原生结果，不得读作通过。",
+    "implementation_note": "已实现可执行原生入口与 #53 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）；驱动另加父子 id 断言（每个子弹自带非零 worldId，且三子 id 两两不同、也不等于父本体 id）。尚未运行游戏，没有原生结果，不得读作通过。",
     "status": "wired_not_run"
   },
-  "native_status_detail": "已实现可执行原生入口（运行时按四个 bank 键发现真实 actor/bank、按种子重取完整三发直到目标角色出现、按 bank 键区分角色、原版脚本自己驱动弹体、两端真实 worldId 与同权威时刻证据）。未运行游戏，因此没有原生结果，不得读作通过。",
+  "native_status_detail": "已实现可执行原生入口（运行时按四个 bank 键发现真实 actor/bank、按种子重取完整三发直到目标角色出现、按 bank 键区分角色、原版脚本自己驱动弹体、两端真实 worldId 与同权威时刻证据）。原生包装脚本已按 #53 的严格观察形状升级：整间相机（-CameraView room）把 wizard 与整条弹道放进同一取景框；四组结论分别检查，缺一组即失败；unobserved/unobservedItems 非空即失败；观测窗口必须真的含活弹体；两端必须有开火期间真正落盘的截图；$onScreen 现按画面取样而非 Renderer.enabled 判定；B 端 clientIds 改从 remoteProjectiles 取，并核对宿主 id 全部收到、至少一条轨迹序列长于一采样。驱动补上票面要求的核父子ID：每个子弹自带非零复制 worldId，且三子 id 两两不同、也不等于父本体 id。修正后尚未重跑，因此没有原生结果，不得读作通过。",
+  "notes": "包装脚本已升级为 #53 的观察形状（room 相机、四组结论、unobserved 清单、开火期间截图、客户端按 id 的逐复制体校验）；驱动新增父子 id 断言；尚未重跑，不得读作通过。",
   "uncovered": [
     "子弹方向是 GetAimDirection(1f,10f) 的带散布瞄准，只核偏移与节奏，不把方向散布当缺陷",
     "若 bank 扫描 0 命中或 32 个种子都没有 mage，记 FAIL_HARNESS，不判产品失败",
