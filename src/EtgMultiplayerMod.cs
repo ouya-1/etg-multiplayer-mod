@@ -877,6 +877,10 @@ namespace EtgMultiplayer
         private long deathDescriptorsTombstoned;
 
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        // #23 诊断开关：见副本组件循环处的说明。默认关。
+        private static readonly bool replicaStrictOff =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_STRICT_OFF") == "1";
+        private int replicaStrictOffCount;
         private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
 
         private bool IsClient
@@ -948,6 +952,11 @@ namespace EtgMultiplayer
         {
             Log = Logger;
             Instance = this;
+            // 诊断开关通道自检（#23）：run13/run14 用 `$env:ETGM_REPLICA_STRICT_OFF=1` 起跑，
+            // 但副本侧日志一次都没出现 ⇒ 要么环境变量没到进程，要么开关没生效。这一行无条件打印，
+            // 下一次跑测即可判定是"通道不通"还是"开关逻辑没走到"。
+            LogBoth("diag env ETGM_REPLICA_STRICT_OFF="
+                + (Environment.GetEnvironmentVariable("ETGM_REPLICA_STRICT_OFF") ?? "null"));
 
             // keep simulating when the window loses focus (mandatory for
             // dual-boxing and for real sessions where one side alt-tabs)
@@ -2403,6 +2412,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < comps.Length; i++)
             {
                 MonoBehaviour mb = comps[i];
+                // 诊断开关（#23 分配归因）：ALLOC-ATTR 实测插件 Update 只占客机总分配的 0.1%~5%，
+                // 剩下 95% 在插件 Update 之外。副本上唯一**还活着**的原生组件就是下面两个例外项
+                // （`PlayParticleSystemDuringBossIntro` 每帧手动推进粒子、`AdditionalBraveLight`
+                // 进像素光照列表），它们是客户端比主机多出来的、不受本插件 Update 计时的负载。
+                // `ETGM_REPLICA_STRICT_OFF=1` 把它们也一起关掉，用来 A/B 判定"多出来的对象是不是
+                // 分配/耗时的源头"。默认关，不改变正式行为。
+                if (replicaStrictOff) { mb.enabled = false; replicaStrictOffCount++; continue; }
                 if (mb is tk2dBaseSprite) continue;
                 // 演出期光效（用户 2026-09-22 报"入场动画开始四个画面就不同步、左上角的 Boss 明显不一样"）：
                 // 原生 `PlayParticleSystemDuringBossIntro` 在 `GameManager.IsBossIntro` 期间**手动推进**
@@ -2418,6 +2434,9 @@ namespace EtgMultiplayer
                 if (mb is AdditionalBraveLight) continue;
                 mb.enabled = false;
             }
+            // 放在组件循环**之后**：计数在循环里累加，放在前面永远是 0（本轮踩过一次）。
+            if (replicaStrictOff && replicaStrictOffCount > 0 && replicaStrictOffCount <= 3)
+                LogBoth("replica strict-off applied count=" + replicaStrictOffCount + " name=" + go.name);
             Collider[] cols = go.GetComponentsInChildren<Collider>(true);
             for (int i = 0; i < cols.Length; i++) cols[i].enabled = false;
 
