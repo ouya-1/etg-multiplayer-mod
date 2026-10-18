@@ -1418,27 +1418,58 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 typeof(Vector2?), typeof(float?), typeof(bool), typeof(VFXComplex.SpawnMethod),
                 typeof(tk2dBaseSprite), typeof(bool) },
             "TeammateCaptureBeforeVfxPool", true);
-        TeammateCapturePatch(observation, typeof(AkSoundEngine), "PostEvent",
+        // AkSoundEngine.PostEvent is a SWIG surface, not one method: the game calls six name-carrying
+        // overloads (/2, /3, /5, /6, /7, /8) and six numeric-id overloads with the same arities
+        // (decompiled/AkSoundEngine.cs:930-1044).  Patching only /2 (the overload that was logged in
+        // every previous floor-progression run) missed every firing/impact call that passes a
+        // callback, external source or playing id.  All twelve existing overloads are attached; the
+        // numeric ones are recorded as id:<n> because the engine exposes no reverse name lookup.
+        Type[][] namedSoundSignatures = new Type[][]
+        {
             new Type[] { typeof(string), typeof(GameObject) },
-            "TeammateCaptureBeforeSound", true);
+            new Type[] { typeof(string), typeof(GameObject), typeof(uint) },
+            new Type[] { typeof(string), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object) },
+            new Type[] { typeof(string), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object), typeof(uint) },
+            new Type[] { typeof(string), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object), typeof(uint), typeof(AkExternalSourceInfo) },
+            new Type[] { typeof(string), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object), typeof(uint), typeof(AkExternalSourceInfo), typeof(uint) }
+        };
+        Type[][] numericSoundSignatures = new Type[][]
+        {
+            new Type[] { typeof(uint), typeof(GameObject) },
+            new Type[] { typeof(uint), typeof(GameObject), typeof(uint) },
+            new Type[] { typeof(uint), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object) },
+            new Type[] { typeof(uint), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object), typeof(uint) },
+            new Type[] { typeof(uint), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object), typeof(uint), typeof(AkExternalSourceInfo) },
+            new Type[] { typeof(uint), typeof(GameObject), typeof(uint), typeof(AkCallbackManager.EventCallback), typeof(object), typeof(uint), typeof(AkExternalSourceInfo), typeof(uint) }
+        };
+        int named = 0, numeric = 0;
+        for (int i = 0; i < namedSoundSignatures.Length; i++)
+            if (TeammateCapturePatch(observation, typeof(AkSoundEngine), "PostEvent", namedSoundSignatures[i],
+                "TeammateCaptureBeforeSound", true)) named++;
+        for (int i = 0; i < numericSoundSignatures.Length; i++)
+            if (TeammateCapturePatch(observation, typeof(AkSoundEngine), "PostEvent", numericSoundSignatures[i],
+                "TeammateCaptureBeforeSoundId", true)) numeric++;
+        Log("TEAMMATE-CAPTURE sound-overloads named=" + named + " numeric=" + numeric
+            + " (named arities 2,3,5,6,7,8; numeric arities 2,3,5,6,7,8)");
     }
 
     // A target that does not resolve is logged and skipped instead of aborting Awake: the recorder then
     // reports that channel as empty instead of the launch dying before its first frame.
-    private void TeammateCapturePatch(Harmony observation, Type type, string name, Type[] signature,
+    private bool TeammateCapturePatch(Harmony observation, Type type, string name, Type[] signature,
         string handler, bool prefix)
     {
         MethodInfo target = AccessTools.Method(type, name, signature);
         if (target == null)
         {
             Log("TEAMMATE-CAPTURE hook-missing " + type.Name + "." + name + "/" + signature.Length);
-            return;
+            return false;
         }
         HarmonyMethod patch = new HarmonyMethod(AccessTools.Method(typeof(RealPlayProbe), handler));
         if (prefix) observation.Patch(target, prefix: patch);
         else observation.Patch(target, postfix: patch);
         Log("TEAMMATE-CAPTURE hook " + type.Name + "." + name + "/" + signature.Length + " -> " + handler
             + (prefix ? " prefix" : " postfix"));
+        return true;
     }
 
     // Every hook below is wrapped: a failure anywhere in the hook body is counted by NoteHookFailure and
@@ -1492,29 +1523,63 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         catch (Exception) { capture.NoteHookFailure(); }
     }
 
-    // The recorder's ancestry rule (its Classify vocabulary, tests/TeammatePresentationCapture.cs:986-991):
-    // the product names its remote body and remote gun objects with these prefixes
-    // (src/EtgMultiplayerMod.cs:4220 and :4316, src/EtgMultiplayerWeapons.cs:973); the local player's own
-    // gun transform is the one other owner this wiring can name; everything else stays empty so the
-    // recorder falls back to its own distance hint. The walk is bounded to 8 ancestors and mutates
-    // nothing -- a failure escapes to the calling hook, which counts it as NoteHookFailure.
+    // The numeric PostEvent overloads carry no event name: Wwise resolves the uint id internally and
+    // the engine exposes no reverse lookup.  They are still recorded (id:<n>) with the same emitter,
+    // position and owner tag, so their timing and owner can be paired even though their name cannot.
+    public static void TeammateCaptureBeforeSoundId(uint in_eventID, GameObject in_gameObjectID)
+    {
+        RealPlayProbe probe = instance;
+        TeammatePresentationCapture capture = probe == null ? null : probe.teammateCapture;
+        if (capture == null) return;
+        try
+        {
+            Transform emitter = in_gameObjectID == null ? null : in_gameObjectID.transform;
+            Vector3 at = emitter == null ? Vector3.zero : emitter.position;
+            capture.NoteSound("id:" + in_eventID.ToString(CultureInfo.InvariantCulture),
+                emitter == null ? "" : in_gameObjectID.name, at.x, at.y, Time.unscaledTime,
+                TeammateCaptureOwnerTag(emitter));
+        }
+        catch (Exception) { capture.NoteHookFailure(); }
+    }
+
+    // The recorder's ancestry rule (its Classify vocabulary, tests/TeammatePresentationCapture.cs).
+    // The product names its remote objects with EtgmGhost_slot / EtgmRemoteGun_ / EtgmAudio_ prefixes
+    // (src/EtgMultiplayerMod.cs:4220,4316, src/EtgMultiplayerWeapons.cs:973,
+    // src/EtgMultiplayerAuthoredAudioPlayback.cs:252); the local player root and its gun are the local
+    // owners this wiring can name; everything else stays empty so the recorder falls back to its own
+    // distance hint (now refreshed every Tick, not once per second). The walk is bounded to 8
+    // ancestors and mutates nothing -- a failure escapes to the calling hook, which counts it as
+    // NoteHookFailure.
     private static string TeammateCaptureOwnerTag(Transform start)
     {
+        Transform player = null;
         Transform gun = null;
-        if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
-            && GameManager.Instance.PrimaryPlayer.CurrentGun != null)
-            gun = GameManager.Instance.PrimaryPlayer.CurrentGun.transform;
+        if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
+        {
+            player = GameManager.Instance.PrimaryPlayer.transform;
+            if (GameManager.Instance.PrimaryPlayer.CurrentGun != null)
+                gun = GameManager.Instance.PrimaryPlayer.CurrentGun.transform;
+        }
         Transform cursor = start;
         for (int depth = 0; cursor != null && depth < 8; depth++)
         {
             string name = cursor.name ?? "";
+            // Product-owned objects: ghost body (src/EtgMultiplayerMod.cs:4220,4316) and remote gun
+            // visual (src/EtgMultiplayerWeapons.cs:973) are remote by construction; EtgmAudio_ is
+            // the receiver's relayed-audio emitter (src/EtgMultiplayerAuthoredAudioPlayback.cs:252)
+            // and the recorder labels it relayed, not remote.  The old walk knew only the first two.
             if (name.StartsWith("EtgmRemoteGun_", StringComparison.Ordinal)
-                || name.StartsWith("EtgmGhost_slot", StringComparison.Ordinal)) return name;
+                || name.StartsWith("EtgmGhost_slot", StringComparison.Ordinal)
+                || name.StartsWith("EtgmAudio_", StringComparison.Ordinal)) return name;
             if (gun != null && object.ReferenceEquals(cursor, gun)) return "local:gun";
+            // The local player's body/other components: the old walk only recognised the exact gun
+            // transform, so local footsteps and local body animation events fell through to the
+            // distance hint and could be labelled "remote-near" next to a teammate.
+            if (player != null && object.ReferenceEquals(cursor, player)) return "local";
             cursor = cursor.parent;
         }
-        // Only now, after all three named owners above had their chance, the host's own enemies:
-        // this call can only ever replace the empty string, never a name or "local:gun".
+        // Only now, after all named owners above had their chance, the host's own enemies: this call
+        // can only ever replace the empty string, never a name, "local" or "local:gun".
         return TeammateCaptureEnemyOwner(start);
     }
 

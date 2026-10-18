@@ -52,7 +52,10 @@
 //   * enemy lifecycle: at most maxEnemyLifecycleRows appear/disappear entries
 //   * name tables: at most maxPrefabNames distinct names per channel; excess is counted
 //   * strings: at most maxStringLength characters before a "..." suffix
-//   * bytes: writing stops adding rows once maxBytes - 32 KiB is reached; the tail is bounded
+//   * bytes: explicit hard partition (maxBytes): samples <=55%, the seven row channels share >=40%,
+//     the rest is reserve; a channel that runs out truncates only itself and records used/dropped
+//   * samples: change-driven delta rows (schema 2): sample 0 is full, later rows carry changed fields
+//     only, aligned by actor key; unchanged/added/removed markers and field definitions are published
 //
 // Main-thread only (Unity): Tick is meant to be called from a per-frame Update/LateUpdate, the
 // Note* methods from Harmony prefixes/postfixes on the same thread.  No locks are taken.
@@ -76,11 +79,20 @@ public sealed class TeammatePresentationCaptureOptions
     public float sampleIntervalSeconds = 1f;
     public int maxSamples = 3600;
 
-    // Event-stream bounds (per channel: vfx, vfxPools, sound).
-    public int maxEventRowsPerChannel = 64;
-    public int maxPrefabNames = 48;
+    // Event-stream bounds (per channel: vfx, vfxPools, sound and their enemy copies; see
+    // WriteBounds for the exact channel list).
+    public int maxEventRowsPerChannel = 1024;
+    public int maxPrefabNames = 256;
     public int maxStringLength = 96;
     public int maxBytes = 4000000;
+
+    // Explicit byte-budget shares (#237).  The document is split so one channel can never crowd
+    // out another: samples get sampleBudgetPercent, the seven event channels (six row channels
+    // plus the enemy lifecycle ledger) share eventBudgetPercent, and the remainder is reserve for
+    // the header/counters/counts/bounds.  A channel that runs out only truncates itself; unused
+    // bytes are not stolen back by another channel.
+    public int sampleBudgetPercent = 55;
+    public int eventBudgetPercent = 40;
 
     // A VFX/sound position within this distance of the last sampled teammate position is labelled
     // "remote-near".  It is an attribution HINT recorded next to the raw x/y, not a verdict.
@@ -91,9 +103,9 @@ public sealed class TeammatePresentationCaptureOptions
     // the enemy event streams, the appear/disappear ledger, the enemy name tables and the
     // per-enemy event key table.
     public int maxEnemiesPerSample = 64;
-    public int maxEnemyEventRowsPerChannel = 64;
+    public int maxEnemyEventRowsPerChannel = 1024;
     public int maxEnemyLifecycleRows = 256;
-    public int maxEnemyNames = 48;
+    public int maxEnemyNames = 256;
     public int maxEnemyAttributionKeys = 256;
 
     public TeammatePresentationCaptureOptions Clone()
@@ -109,6 +121,8 @@ public sealed class TeammatePresentationCaptureOptions
         copy.maxPrefabNames = maxPrefabNames;
         copy.maxStringLength = maxStringLength;
         copy.maxBytes = maxBytes;
+        copy.sampleBudgetPercent = sampleBudgetPercent;
+        copy.eventBudgetPercent = eventBudgetPercent;
         copy.attributionRadius = attributionRadius;
         copy.maxEnemiesPerSample = maxEnemiesPerSample;
         copy.maxEnemyEventRowsPerChannel = maxEnemyEventRowsPerChannel;
@@ -134,6 +148,13 @@ public sealed class TeammatePresentationCaptureOptions
         if (maxStringLength > 512) maxStringLength = 512;
         if (maxBytes < 65536) maxBytes = 65536;
         if (maxBytes > 67108864) maxBytes = 67108864;
+        if (sampleBudgetPercent < 0) sampleBudgetPercent = 0;
+        if (sampleBudgetPercent > 95) sampleBudgetPercent = 95;
+        if (eventBudgetPercent < 0) eventBudgetPercent = 0;
+        if (eventBudgetPercent > 95) eventBudgetPercent = 95;
+        // The reserve is what is left; two shares may not claim more than 95% of the document.
+        if (sampleBudgetPercent + eventBudgetPercent > 95)
+            eventBudgetPercent = 95 - sampleBudgetPercent;
         if (attributionRadius < 0f) attributionRadius = 0f;
         if (attributionRadius > 50f) attributionRadius = 50f;
         if (maxEnemiesPerSample < 0) maxEnemiesPerSample = 0;
@@ -165,6 +186,11 @@ public sealed class TeammatePresentationCapture
     private const int ChannelVfx = 0;
     private const int ChannelPool = 1;
     private const int ChannelSound = 2;
+    private const int ChannelEnemyVfx = 3;
+    private const int ChannelEnemyPool = 4;
+    private const int ChannelEnemySound = 5;
+    private const int ChannelLifecycle = 6;
+    private const int ChannelCount = 7;
 
     // GunStateFlags bits, exactly as the product writes/reads them
     // (src/EtgMultiplayerWeapons.cs:325-343): 1 firing, 2 reloading, 4 charging, 8 dodge rolling,
@@ -183,6 +209,11 @@ public sealed class TeammatePresentationCapture
     private const int PhaseCharge = 3;
 
     private const int TailReserveBytes = 32768;
+
+    // The product's remote authored-audio playback emitter (src/EtgMultiplayerAuthoredAudioPlayback.cs:252).
+    // It is the only object the receiver builds specifically to play audio that arrived from another
+    // peer, so an event emitted from it is remote by construction, not by distance.
+    private const string RemoteAudioPrefix = "EtgmAudio_";
 
     // The product's replica game-object prefix (src/EtgMultiplayerMod.cs:2360).  An owner tag that
     // contains it anywhere in its ancestor chain is attributed to that replica key.
@@ -255,6 +286,23 @@ public sealed class TeammatePresentationCapture
     private int samplesOmittedByBytes;
     private int eventRowsOmittedByBytes;
     private int countsOmittedByBytes;
+
+    // ---------------------------------------------------------------- explicit byte budget (#237)
+    // Every channel has its own hard quota (computed once per receipt in BuildJson) and its own
+    // used/omitted accounting.  No writer consults the global document length, so a full samples
+    // channel cannot empty the event arrays (the defect this section fixes: with a single
+    // first-come-first-served cap, samples consumed 3.97 MB and every event array was written empty).
+    private long sampleBudgetBytes;
+    private long eventBudgetBytes;
+    private long reserveBudgetBytes;
+    private long countsBudgetBytes;
+    private long samplesUsedBytes;
+    private int samplesWritten;
+    private long countsUsedBytes;
+    private readonly long[] channelBudgetBytes = new long[ChannelCount];
+    private readonly long[] channelUsedBytes = new long[ChannelCount];
+    private readonly long[] channelRowsWritten = new long[ChannelCount];
+    private readonly long[] channelRowsOmittedByBytes = new long[ChannelCount];
 
     // ---------------------------------------------------------------- enemy channel
     // The tracked key set of the previous sample.  Two sets are swapped every sample so the diff
@@ -372,6 +420,20 @@ public sealed class TeammatePresentationCapture
             samplesOmittedByBytes = 0;
             eventRowsOmittedByBytes = 0;
             countsOmittedByBytes = 0;
+            sampleBudgetBytes = 0;
+            eventBudgetBytes = 0;
+            reserveBudgetBytes = 0;
+            countsBudgetBytes = 0;
+            samplesUsedBytes = 0;
+            samplesWritten = 0;
+            countsUsedBytes = 0;
+            for (int i = 0; i < ChannelCount; i++)
+            {
+                channelBudgetBytes[i] = 0;
+                channelUsedBytes[i] = 0;
+                channelRowsWritten[i] = 0;
+                channelRowsOmittedByBytes[i] = 0;
+            }
             lastEnemyKeys.Clear();
             enemyScratchKeys.Clear();
             enemyKeysKnown = false;
@@ -458,6 +520,8 @@ public sealed class TeammatePresentationCapture
             float relative = RelativeSeconds(seconds);
             ticks++;
             lastSeconds = seconds;
+            // Attribution positions follow presentation, not the 1 Hz sample grid (#237).
+            RefreshLivePositions();
             if (samples.Count >= options.maxSamples)
             {
                 bounded = true;
@@ -1315,6 +1379,43 @@ public sealed class TeammatePresentationCapture
         return BoolValue(ReadMember(life, "downed"), false);
     }
 
+    // The distance hint used to be recomputed only once per 1 Hz sample (RememberPositions ran at
+    // sample time), so an event that happened after the teammate had walked more than the radius was
+    // labelled "other".  The positions are now refreshed on every Tick, which is the cadence the
+    // product itself presents remote bodies at; a sample still overwrites the cache with its own
+    // values, so receipt rows and attribution cannot disagree at a sample boundary.
+    private void RefreshLivePositions()
+    {
+        object pluginNow = ResolvePlugin();
+        object local = ReadMember(GameManagerInstance(), "PrimaryPlayer");
+        lastLocalKnown = local != null;
+        if (lastLocalKnown)
+        {
+            float lx, ly;
+            if (TryVector(ReadMember(ReadMember(local, "transform"), "position"), out lx, out ly))
+            {
+                lastLocalX = lx;
+                lastLocalY = ly;
+            }
+            else lastLocalKnown = false;
+        }
+        lastRemotePoints.Clear();
+        IDictionary peers = AsDictionary(pluginNow, "remotePlayers");
+        if (peers == null) return;
+        foreach (DictionaryEntry entry in peers)
+        {
+            object peer = entry.Value;
+            if (peer == null || !BoolValue(ReadMember(peer, "hasPos"), false)) continue;
+            float px, py;
+            if (!TryVector(ReadMember(peer, "netPos"), out px, out py)
+                && !TryVector(ReadMember(peer, "lastPos"), out px, out py)) continue;
+            ActorPoint point = new ActorPoint();
+            point.x = px;
+            point.y = py;
+            lastRemotePoints.Add(point);
+        }
+    }
+
     private void RememberPositions(SampleRow row)
     {
         lastRemotePoints.Clear();
@@ -1335,12 +1436,22 @@ public sealed class TeammatePresentationCapture
         }
     }
 
-    private string Classify(float x, float y, string detail)
+    private string Classify(float x, float y, bool hasPos, string detail)
     {
         string name = detail ?? "";
+        // The product builds exactly these objects for a remote peer: its ghost body
+        // (src/EtgMultiplayerMod.cs:4220,4316) and its gun visual (src/EtgMultiplayerWeapons.cs:973).
         if (name.StartsWith("EtgmGhost_slot", StringComparison.Ordinal)
             || name.StartsWith("EtgmRemoteGun_", StringComparison.Ordinal)) return "remote";
-        if (name.StartsWith("local:", StringComparison.Ordinal)) return "local";
+        // EtgmAudio_ is the receiver's emitter for audio relayed from the HOST's enemy/companion
+        // animation events (src/EtgMultiplayerAuthoredAudioPlayback.cs:252, fed only by
+        // CaptureAuthoredAudioEnemyOwner), so it is a relayed source, not a remote teammate.
+        if (name.StartsWith(RemoteAudioPrefix, StringComparison.Ordinal)) return "relayed";
+        if (name.Equals("local", StringComparison.Ordinal)
+            || name.StartsWith("local:", StringComparison.Ordinal)) return "local";
+        // An event with no readable position (x=y=0 is how NoteSound marks an emitter that could not
+        // be resolved) must not be distance-matched against the world origin.
+        if (!hasPos) return "other";
         float radius = options.attributionRadius;
         float limit = radius * radius;
         float bestRemote = float.MaxValue;
@@ -1373,7 +1484,7 @@ public sealed class TeammatePresentationCapture
         // ownerTag is an ancestry hint (an object name such as "EtgmRemoteGun_2"), not a final
         // label: it goes through the same prefix/distance rule so both paths use one vocabulary.
         string hint = string.IsNullOrEmpty(ownerTag) ? detail : ownerTag;
-        string owner = Classify(x, y, hint);
+        string owner = Classify(x, y, hasPos, hint);
         bool remote = owner == "remote" || owner == "remote-near";
         Count(ownerCounts, owner);
         // Independent of the owner label above: an ancestor named EtgmEnemy_<key> in the same tag
@@ -1855,14 +1966,350 @@ public sealed class TeammatePresentationCapture
 
     // ---------------------------------------------------------------- JSON
 
+    // ---------------------------------------------------------------- delta sample encoding (#237)
+    //
+    // Root cause of the empty event arrays: samples were written first into one 4 MB document and the
+    // global cap (maxBytes - TailReserveBytes) was checked before every sample, so 210 samples of
+    // ~30 KB each consumed the whole file; the event writer then saw the builder almost at the cap and
+    // wrote every channel as [].  The encoding below keeps every declared field but stores only the
+    // fields that changed since the previous sample; the first sample is a full row, so a reader that
+    // ignores deltas still sees the complete legacy shape once.  Field definitions live in the
+    // top-level sampleEncoding block, so omitting an unchanged value never drops a field definition.
+
+    private static readonly string[] ActorScalarFields = new string[]
+    {
+        "role", "slot", "key", "present", "character", "floor", "x", "y", "hasPos",
+        "staleSeconds", "speed", "hasSpeed", "downed", "bodyHidden", "stealthed",
+        "firing", "walking", "dodgeRolling"
+    };
+
+    private static readonly string[] BodyFields = new string[]
+    {
+        "present", "animator", "clip", "frame", "flipX", "visible", "spriteId", "sprite",
+        "clipIndex", "clipFrame"
+    };
+
+    private static readonly string[] GunFields = new string[]
+    {
+        "present", "gunId", "spriteId", "sprite", "collection", "angle", "angleRaw",
+        "stateFlags", "phase", "firing", "charging", "reloading", "chargeProgress",
+        "visible", "drawReady", "mirrored", "inHand"
+    };
+
+    private static readonly string[] EnemyScalarFields = new string[]
+    {
+        "key", "name", "wireId", "present", "activeInHierarchy", "actorName", "actorType",
+        "guid", "displayName", "floor", "roomX", "roomY", "hasRoom", "x", "y", "hasPos",
+        "appeared", "age", "poses", "lastPose"
+    };
+
+    private static readonly string[] EnemyBodyFields = new string[]
+    {
+        "present", "animator", "clip", "frame", "flipX", "visible", "spriteId", "sprite",
+        "clipIndex", "clipFrame", "enabled", "activeInHierarchy"
+    };
+
+    private static readonly string[] CombatFields = new string[]
+    {
+        "health", "maxHealth", "boss", "dead", "vulnerable", "targetable", "gone",
+        "hittable", "stateVisible", "inactive"
+    };
+
+    private static readonly string[] BehaviorFields = new string[] { "phase", "name", "stunned" };
+
+    private static readonly string[] SampleFields = new string[]
+    {
+        "second", "at", "frame", "local", "remotes", "remotesRemoved", "enemies", "removed",
+        "enemiesTotal"
+    };
+
+    private sealed class ActorState
+    {
+        public string[] scalar;
+        public string[] body;
+        public string[] gun;
+    }
+
+    private sealed class EnemyState
+    {
+        public string[] scalar;
+        public string[] body;
+        public string[] combat;
+        public string[] behavior;
+    }
+
+    private sealed class SampleState
+    {
+        public ActorState local;
+        public readonly Dictionary<int, ActorState> remotes = new Dictionary<int, ActorState>();
+        public readonly Dictionary<int, EnemyState> enemies = new Dictionary<int, EnemyState>();
+    }
+
+    private static string TokenInt(long value)
+    {
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string TokenFloat(float value)
+    {
+        if (float.IsNaN(value) || float.IsInfinity(value)) return "0";
+        return value.ToString("0.######", CultureInfo.InvariantCulture);
+    }
+
+    private static string TokenBool(bool value)
+    {
+        return value ? "true" : "false";
+    }
+
+    // Same truncation rule as Bound, without touching truncatedStrings: the token must equal the
+    // text the full-row writer would emit, and a delta row must not inflate the counter.
+    private string BoundValue(string value)
+    {
+        if (value == null) return "";
+        int max = options != null ? options.maxStringLength : 96;
+        if (value.Length <= max) return value;
+        return value.Substring(0, max) + "...";
+    }
+
+    private string TokenString(string value)
+    {
+        StringBuilder builder = new StringBuilder((value == null ? 0 : value.Length) + 2);
+        JsonBuilder.AppendEscaped(builder, BoundValue(value));
+        return builder.ToString();
+    }
+
+    private void ActorTokens(ActorSample actor, string[] scalar, string[] body, string[] gun)
+    {
+        scalar[0] = TokenString(actor.role);
+        scalar[1] = TokenInt(actor.slot);
+        scalar[2] = TokenInt(actor.key);
+        scalar[3] = TokenBool(actor.present);
+        scalar[4] = TokenInt(actor.character);
+        scalar[5] = TokenInt(actor.floor);
+        scalar[6] = TokenFloat(actor.x);
+        scalar[7] = TokenFloat(actor.y);
+        scalar[8] = TokenBool(actor.hasPos);
+        scalar[9] = TokenFloat(actor.staleSeconds);
+        scalar[10] = TokenFloat(actor.speed);
+        scalar[11] = TokenBool(actor.hasSpeed);
+        scalar[12] = TokenBool(actor.downed);
+        scalar[13] = TokenBool(actor.bodyHidden);
+        scalar[14] = TokenBool(actor.stealthed);
+        scalar[15] = TokenBool(actor.firing);
+        scalar[16] = TokenBool(actor.walking);
+        scalar[17] = TokenBool(actor.dodgeRolling);
+        body[0] = TokenBool(actor.body.present);
+        body[1] = TokenString(actor.body.animator);
+        body[2] = TokenString(actor.body.clip);
+        body[3] = TokenInt(actor.body.frame);
+        body[4] = TokenBool(actor.body.flipX);
+        body[5] = TokenBool(actor.body.visible);
+        body[6] = TokenInt(actor.body.spriteId);
+        body[7] = TokenString(actor.body.spriteName);
+        body[8] = TokenInt(actor.body.clipIndex);
+        body[9] = TokenInt(actor.body.clipFrame);
+        gun[0] = TokenBool(actor.gun.present);
+        gun[1] = TokenInt(actor.gun.gunId);
+        gun[2] = TokenInt(actor.gun.spriteId);
+        gun[3] = TokenString(actor.gun.spriteName);
+        gun[4] = TokenString(actor.gun.collection);
+        gun[5] = TokenFloat(actor.gun.angle);
+        gun[6] = TokenInt(actor.gun.angleRaw);
+        gun[7] = TokenInt(actor.gun.stateFlags);
+        gun[8] = TokenInt(actor.gun.phase);
+        gun[9] = TokenBool(actor.gun.firing);
+        gun[10] = TokenBool(actor.gun.charging);
+        gun[11] = TokenBool(actor.gun.reloading);
+        gun[12] = TokenFloat(actor.gun.chargeProgress);
+        gun[13] = TokenBool(actor.gun.visible);
+        gun[14] = TokenBool(actor.gun.drawReady);
+        gun[15] = TokenBool(actor.gun.mirrored);
+        gun[16] = TokenBool(actor.gun.inHand);
+    }
+
+    private void EnemyTokens(EnemySample enemy, string[] scalar, string[] body, string[] combat,
+        string[] behavior)
+    {
+        scalar[0] = TokenInt(enemy.key);
+        scalar[1] = TokenString(enemy.name);
+        scalar[2] = TokenInt(enemy.wireId);
+        scalar[3] = TokenBool(enemy.present);
+        scalar[4] = TokenBool(enemy.activeInHierarchy);
+        scalar[5] = TokenString(enemy.actorName);
+        scalar[6] = TokenString(enemy.actorType);
+        scalar[7] = TokenString(enemy.guid);
+        scalar[8] = TokenString(enemy.displayName);
+        scalar[9] = TokenInt(enemy.floor);
+        scalar[10] = TokenInt(enemy.roomX);
+        scalar[11] = TokenInt(enemy.roomY);
+        scalar[12] = TokenBool(enemy.hasRoom);
+        scalar[13] = TokenFloat(enemy.x);
+        scalar[14] = TokenFloat(enemy.y);
+        scalar[15] = TokenBool(enemy.hasPos);
+        scalar[16] = TokenBool(enemy.appearedNow);
+        scalar[17] = TokenFloat(enemy.ageSeconds);
+        scalar[18] = TokenInt(enemy.poses);
+        scalar[19] = TokenFloat(enemy.lastPoseSeconds);
+        body[0] = TokenBool(enemy.body.present);
+        body[1] = TokenString(enemy.body.animator);
+        body[2] = TokenString(enemy.body.clip);
+        body[3] = TokenInt(enemy.body.frame);
+        body[4] = TokenBool(enemy.body.flipX);
+        body[5] = TokenBool(enemy.body.visible);
+        body[6] = TokenInt(enemy.body.spriteId);
+        body[7] = TokenString(enemy.body.spriteName);
+        body[8] = TokenInt(enemy.body.clipIndex);
+        body[9] = TokenInt(enemy.body.clipFrame);
+        body[10] = TokenBool(enemy.body.enabled);
+        body[11] = TokenBool(enemy.body.activeInHierarchy);
+        combat[0] = TokenFloat(enemy.health);
+        combat[1] = TokenFloat(enemy.maxHealth);
+        combat[2] = TokenBool(enemy.boss);
+        combat[3] = TokenBool(enemy.dead);
+        combat[4] = TokenBool(enemy.vulnerable);
+        combat[5] = TokenBool(enemy.targetable);
+        combat[6] = TokenBool(enemy.gone);
+        combat[7] = TokenBool(enemy.hittable);
+        combat[8] = TokenBool(enemy.stateVisible);
+        combat[9] = TokenBool(enemy.inactive);
+        behavior[0] = TokenInt(enemy.phase);
+        behavior[1] = TokenString(enemy.behavior);
+        behavior[2] = TokenBool(enemy.stunned);
+    }
+
+    private ActorState BuildActorState(ActorSample actor)
+    {
+        ActorState state = new ActorState();
+        state.scalar = new string[ActorScalarFields.Length];
+        state.body = new string[BodyFields.Length];
+        state.gun = new string[GunFields.Length];
+        ActorTokens(actor, state.scalar, state.body, state.gun);
+        return state;
+    }
+
+    private EnemyState BuildEnemyState(EnemySample enemy)
+    {
+        EnemyState state = new EnemyState();
+        state.scalar = new string[EnemyScalarFields.Length];
+        state.body = new string[EnemyBodyFields.Length];
+        state.combat = new string[CombatFields.Length];
+        state.behavior = new string[BehaviorFields.Length];
+        EnemyTokens(enemy, state.scalar, state.body, state.combat, state.behavior);
+        return state;
+    }
+
+    private static bool SameTokens(string[] previous, string[] current, int index)
+    {
+        return previous != null && string.Equals(previous[index], current[index], StringComparison.Ordinal);
+    }
+
+    private static void WriteChangedGroup(JsonBuilder builder, string name, string[] fields,
+        string[] previous, string[] current, ref bool changed)
+    {
+        int first = -1;
+        for (int i = 0; i < fields.Length; i++)
+        {
+            if (SameTokens(previous, current, i)) continue;
+            first = i;
+            break;
+        }
+        if (first < 0) return;
+        builder.Name(name);
+        builder.OpenObject();
+        for (int i = 0; i < fields.Length; i++)
+        {
+            if (SameTokens(previous, current, i)) continue;
+            builder.Name(fields[i]);
+            builder.Raw(current[i]);
+        }
+        builder.CloseObject();
+        changed = true;
+    }
+
+    private void WriteActorDelta(JsonBuilder builder, ActorSample actor, ActorState previous,
+        ActorState next)
+    {
+        next.scalar = new string[ActorScalarFields.Length];
+        next.body = new string[BodyFields.Length];
+        next.gun = new string[GunFields.Length];
+        ActorTokens(actor, next.scalar, next.body, next.gun);
+        builder.OpenObject();
+        // Identity is always written: a reader aligns rows without replaying unchanged values.
+        builder.Name("role"); builder.Raw(next.scalar[0]);
+        builder.Name("slot"); builder.Raw(next.scalar[1]);
+        builder.Name("key"); builder.Raw(next.scalar[2]);
+        bool changed = false;
+        for (int i = 3; i < ActorScalarFields.Length; i++)
+        {
+            if (SameTokens(previous.scalar, next.scalar, i)) continue;
+            builder.Name(ActorScalarFields[i]); builder.Raw(next.scalar[i]);
+            changed = true;
+        }
+        WriteChangedGroup(builder, "body", BodyFields, previous.body, next.body, ref changed);
+        WriteChangedGroup(builder, "gun", GunFields, previous.gun, next.gun, ref changed);
+        if (!changed)
+        {
+            builder.Name("unchanged"); builder.Bool(true);
+        }
+        builder.CloseObject();
+    }
+
+    private void WriteEnemyDelta(JsonBuilder builder, EnemySample enemy, EnemyState previous,
+        EnemyState next)
+    {
+        next.scalar = new string[EnemyScalarFields.Length];
+        next.body = new string[EnemyBodyFields.Length];
+        next.combat = new string[CombatFields.Length];
+        next.behavior = new string[BehaviorFields.Length];
+        EnemyTokens(enemy, next.scalar, next.body, next.combat, next.behavior);
+        builder.OpenObject();
+        builder.Name("key"); builder.Raw(next.scalar[0]);
+        bool changed = false;
+        for (int i = 1; i < EnemyScalarFields.Length; i++)
+        {
+            if (SameTokens(previous.scalar, next.scalar, i)) continue;
+            builder.Name(EnemyScalarFields[i]); builder.Raw(next.scalar[i]);
+            changed = true;
+        }
+        WriteChangedGroup(builder, "body", EnemyBodyFields, previous.body, next.body, ref changed);
+        WriteChangedGroup(builder, "combat", CombatFields, previous.combat, next.combat, ref changed);
+        WriteChangedGroup(builder, "behavior", BehaviorFields, previous.behavior, next.behavior,
+            ref changed);
+        if (!changed)
+        {
+            builder.Name("unchanged"); builder.Bool(true);
+        }
+        builder.CloseObject();
+    }
+
     private string BuildJson()
     {
         current = this;
         try
         {
+            // Every channel is built into its own fragment with its own hard quota first; only then
+            // are the fragments assembled.  The old writer checked one global length while appending,
+            // so the samples array could consume the document and the event arrays were written as [].
+            ComputeBudgets();
+            string samplesFragment = BuildSamplesFragment();
+            string vfxFragment = BuildEventFragment(vfxRows, ChannelVfx);
+            string vfxPoolFragment = BuildEventFragment(vfxPoolRows, ChannelPool);
+            string soundFragment = BuildEventFragment(soundRows, ChannelSound);
+            string enemyVfxFragment = BuildEventFragment(enemyVfxRows, ChannelEnemyVfx);
+            string enemyVfxPoolFragment = BuildEventFragment(enemyVfxPoolRows, ChannelEnemyPool);
+            string enemySoundFragment = BuildEventFragment(enemySoundRows, ChannelEnemySound);
+            string lifecycleFragment = BuildLifecycleFragment();
+            string countsFragment = BuildCountsFragment();
+            eventRowsOmittedByBytes = (int)(channelRowsOmittedByBytes[ChannelVfx]
+                + channelRowsOmittedByBytes[ChannelPool]
+                + channelRowsOmittedByBytes[ChannelSound]
+                + channelRowsOmittedByBytes[ChannelEnemyVfx]
+                + channelRowsOmittedByBytes[ChannelEnemyPool]
+                + channelRowsOmittedByBytes[ChannelEnemySound]);
+
             JsonBuilder builder = new JsonBuilder();
             builder.OpenObject();
-            builder.Name("schema"); builder.Integer(1);
+            builder.Name("schema"); builder.Integer(2);
             builder.Name("kind"); builder.String("teammate-presentation-capture");
             builder.Name("mode"); builder.String(Bound(options.mode));
             builder.Name("role"); builder.String(Bound(options.role));
@@ -1873,12 +2320,20 @@ public sealed class TeammatePresentationCapture
             builder.Name("captureSeconds");
             builder.Number(clockStarted ? lastSeconds - clockStart : 0f);
             builder.Name("autoStarted"); builder.Bool(autoStarted);
+            builder.Name("sampleEncoding"); WriteSampleEncoding(builder);
             builder.Name("attribution"); WriteAttribution(builder);
             builder.Name("counters"); WriteCounters(builder);
-            builder.Name("samples"); WriteSamples(builder);
-            builder.Name("events"); WriteEvents(builder);
-            builder.Name("enemyLifecycle"); WriteEnemyLifecycle(builder);
-            builder.Name("counts"); WriteCounts(builder);
+            builder.Name("samples"); builder.Raw(samplesFragment);
+            builder.Name("events"); builder.OpenObject();
+            builder.Name("vfx"); builder.Raw(vfxFragment);
+            builder.Name("vfxPools"); builder.Raw(vfxPoolFragment);
+            builder.Name("sound"); builder.Raw(soundFragment);
+            builder.Name("enemyVfx"); builder.Raw(enemyVfxFragment);
+            builder.Name("enemyVfxPools"); builder.Raw(enemyVfxPoolFragment);
+            builder.Name("enemySound"); builder.Raw(enemySoundFragment);
+            builder.CloseObject();
+            builder.Name("enemyLifecycle"); builder.Raw(lifecycleFragment);
+            builder.Name("counts"); builder.Raw(countsFragment);
             // bounds is written after the arrays so its truncation counts describe this document.
             builder.Name("bounds"); WriteBounds(builder);
             builder.Name("uncovered"); WriteUncovered(builder);
@@ -1889,6 +2344,272 @@ public sealed class TeammatePresentationCapture
         {
             current = null;
         }
+    }
+
+    // Split maxBytes into the explicit shares.  samples and the seven event channels may not borrow
+    // from each other; the reserve is what remains for header/counters/counts/bounds.  For small
+    // documents a metadata floor is taken from the samples share first (and only from the event
+    // share if samples alone cannot cover it).
+    private void ComputeBudgets()
+    {
+        long maxBytes = options.maxBytes;
+        sampleBudgetBytes = maxBytes * options.sampleBudgetPercent / 100;
+        eventBudgetBytes = maxBytes * options.eventBudgetPercent / 100;
+        reserveBudgetBytes = maxBytes - sampleBudgetBytes - eventBudgetBytes;
+        if (reserveBudgetBytes < TailReserveBytes)
+        {
+            long need = TailReserveBytes - reserveBudgetBytes;
+            long take = Math.Min(need, sampleBudgetBytes);
+            sampleBudgetBytes -= take;
+            need -= take;
+            if (need > 0) eventBudgetBytes = Math.Max(0, eventBudgetBytes - Math.Min(need, eventBudgetBytes));
+            reserveBudgetBytes = maxBytes - sampleBudgetBytes - eventBudgetBytes;
+        }
+        countsBudgetBytes = reserveBudgetBytes * 3 / 4;
+        long share = eventBudgetBytes / ChannelCount;
+        for (int i = 0; i < ChannelCount; i++) channelBudgetBytes[i] = share;
+        long remainder = eventBudgetBytes - share * ChannelCount;
+        for (int i = 0; i < remainder && i < ChannelCount; i++) channelBudgetBytes[i]++;
+    }
+
+    private string BuildSamplesFragment()
+    {
+        JsonBuilder builder = new JsonBuilder();
+        builder.OpenArray();
+        SampleState previous = null;
+        int written = 0;
+        for (; written < samples.Count; written++)
+        {
+            JsonBuilder row = new JsonBuilder();
+            SampleState next = new SampleState();
+            if (previous == null) WriteSampleFull(row, samples[written], next);
+            else WriteSampleDelta(row, samples[written], previous, next);
+            // +2 is the separating comma plus the array's closing bracket, both charged here so
+            // usedBytes can never exceed the channel's hard quota.
+            if (builder.Bytes + row.Bytes + 2 > sampleBudgetBytes) break;
+            builder.Raw(row.ToString());
+            previous = next;
+        }
+        samplesWritten = written;
+        samplesOmittedByBytes = samples.Count - written;
+        enemyRowsOmittedByBytes = 0;
+        for (int i = written; i < samples.Count; i++)
+            enemyRowsOmittedByBytes += samples[i].enemies.Count;
+        builder.CloseArray();
+        samplesUsedBytes = builder.Bytes;
+        return builder.ToString();
+    }
+
+    private void WriteSampleFull(JsonBuilder builder, SampleRow row, SampleState state)
+    {
+        builder.OpenObject();
+        builder.Name("second"); builder.Integer(row.second);
+        builder.Name("at"); builder.Number(row.at);
+        builder.Name("frame"); builder.Integer(row.frame);
+        builder.Name("local");
+        if (row.local == null) builder.Null();
+        else
+        {
+            WriteActor(builder, row.local);
+            state.local = BuildActorState(row.local);
+        }
+        builder.Name("remotes"); builder.OpenArray();
+        for (int r = 0; r < row.remotes.Count; r++)
+        {
+            WriteActor(builder, row.remotes[r]);
+            state.remotes[row.remotes[r].key] = BuildActorState(row.remotes[r]);
+        }
+        builder.CloseArray();
+        builder.Name("enemies"); builder.OpenArray();
+        for (int e = 0; e < row.enemies.Count; e++)
+        {
+            WriteEnemy(builder, row.enemies[e], false);
+            state.enemies[row.enemies[e].key] = BuildEnemyState(row.enemies[e]);
+        }
+        builder.CloseArray();
+        builder.Name("enemiesTotal"); builder.Integer(row.enemiesTotal);
+        builder.CloseObject();
+    }
+
+    private void WriteSampleDelta(JsonBuilder builder, SampleRow row, SampleState previous,
+        SampleState next)
+    {
+        builder.OpenObject();
+        builder.Name("second"); builder.Integer(row.second);
+        builder.Name("at"); builder.Number(row.at);
+        builder.Name("frame"); builder.Integer(row.frame);
+        builder.Name("local");
+        if (row.local == null) builder.Null();
+        else if (previous.local == null)
+        {
+            WriteActor(builder, row.local);
+            next.local = BuildActorState(row.local);
+        }
+        else
+        {
+            next.local = new ActorState();
+            WriteActorDelta(builder, row.local, previous.local, next.local);
+        }
+        builder.Name("remotes"); builder.OpenArray();
+        for (int r = 0; r < row.remotes.Count; r++)
+        {
+            ActorSample remote = row.remotes[r];
+            ActorState prior;
+            if (previous.remotes.TryGetValue(remote.key, out prior))
+            {
+                ActorState state = new ActorState();
+                WriteActorDelta(builder, remote, prior, state);
+                next.remotes[remote.key] = state;
+            }
+            else
+            {
+                WriteActor(builder, remote);
+                next.remotes[remote.key] = BuildActorState(remote);
+            }
+        }
+        builder.CloseArray();
+        WriteRemovedKeys(builder, "remotesRemoved", previous.remotes.Keys, next.remotes);
+        builder.Name("enemies"); builder.OpenArray();
+        for (int e = 0; e < row.enemies.Count; e++)
+        {
+            EnemySample enemy = row.enemies[e];
+            EnemyState prior;
+            if (previous.enemies.TryGetValue(enemy.key, out prior))
+            {
+                EnemyState state = new EnemyState();
+                WriteEnemyDelta(builder, enemy, prior, state);
+                next.enemies[enemy.key] = state;
+            }
+            else
+            {
+                WriteEnemy(builder, enemy, true);
+                next.enemies[enemy.key] = BuildEnemyState(enemy);
+            }
+        }
+        builder.CloseArray();
+        WriteRemovedKeys(builder, "removed", previous.enemies.Keys, next.enemies);
+        builder.Name("enemiesTotal"); builder.Integer(row.enemiesTotal);
+        builder.CloseObject();
+    }
+
+    private static void WriteRemovedKeys<T>(JsonBuilder builder, string name,
+        Dictionary<int, T>.KeyCollection previous, Dictionary<int, T> current)
+    {
+        List<int> removed = null;
+        foreach (int key in previous)
+        {
+            if (current.ContainsKey(key)) continue;
+            if (removed == null) removed = new List<int>();
+            removed.Add(key);
+        }
+        if (removed == null) return;
+        removed.Sort();
+        builder.Name(name);
+        builder.OpenArray();
+        for (int i = 0; i < removed.Count; i++) builder.Integer(removed[i]);
+        builder.CloseArray();
+    }
+
+    private string BuildEventFragment(List<EventRow> rows, int channel)
+    {
+        JsonBuilder builder = new JsonBuilder();
+        builder.OpenArray();
+        int written = 0;
+        for (; written < rows.Count; written++)
+        {
+            JsonBuilder row = new JsonBuilder();
+            WriteEventRow(row, rows[written]);
+            if (builder.Bytes + row.Bytes + 2 > channelBudgetBytes[channel]) break;
+            builder.Raw(row.ToString());
+        }
+        channelRowsWritten[channel] = written;
+        channelRowsOmittedByBytes[channel] = rows.Count - written;
+        builder.CloseArray();
+        channelUsedBytes[channel] = builder.Bytes;
+        return builder.ToString();
+    }
+
+    private void WriteEventRow(JsonBuilder builder, EventRow row)
+    {
+        builder.OpenObject();
+        builder.Name("second"); builder.Integer(row.second);
+        builder.Name("at"); builder.Number(row.at);
+        builder.Name("name"); builder.String(row.name);
+        builder.Name("owner"); builder.String(row.owner);
+        if (row.hasEnemy)
+        {
+            builder.Name("enemy"); builder.Integer(row.enemy);
+        }
+        if (row.detail.Length > 0)
+        {
+            builder.Name("detail"); builder.String(row.detail);
+        }
+        if (row.hasPos)
+        {
+            builder.Name("x"); builder.Number(row.x);
+            builder.Name("y"); builder.Number(row.y);
+        }
+        builder.CloseObject();
+    }
+
+    private string BuildLifecycleFragment()
+    {
+        JsonBuilder builder = new JsonBuilder();
+        builder.OpenArray();
+        int written = 0;
+        for (; written < enemyLifecycle.Count; written++)
+        {
+            LifecycleRow entry = enemyLifecycle[written];
+            JsonBuilder row = new JsonBuilder();
+            row.OpenObject();
+            row.Name("key"); row.Integer(entry.key);
+            row.Name("name"); row.String(Bound(entry.name));
+            row.Name("event"); row.String(entry.kind);
+            row.Name("second"); row.Integer(entry.second);
+            row.Name("at"); row.Number(entry.at);
+            row.CloseObject();
+            if (builder.Bytes + row.Bytes + 2 > channelBudgetBytes[ChannelLifecycle]) break;
+            builder.Raw(row.ToString());
+        }
+        channelRowsWritten[ChannelLifecycle] = written;
+        channelRowsOmittedByBytes[ChannelLifecycle] = enemyLifecycle.Count - written;
+        enemyLifecycleOmittedByBytes = (int)(enemyLifecycle.Count - written);
+        builder.CloseArray();
+        channelUsedBytes[ChannelLifecycle] = builder.Bytes;
+        return builder.ToString();
+    }
+
+    private void WriteSampleEncoding(JsonBuilder builder)
+    {
+        builder.OpenObject();
+        builder.Name("version"); builder.Integer(2);
+        builder.Name("mode"); builder.String("delta");
+        builder.Name("base"); builder.String("sample 0 is a full row; later samples carry only fields that changed");
+        builder.Name("unchanged"); builder.String("unchanged");
+        builder.Name("added"); builder.String("added");
+        builder.Name("removed"); builder.String("removed");
+        builder.Name("remotesRemoved"); builder.String("remotesRemoved");
+        builder.Name("alignment");
+        builder.String("remotes by slot and key, enemies by key; keys missing from a sample are listed in removed/remotesRemoved");
+        builder.Name("fields"); builder.OpenObject();
+        WriteFieldList(builder, "sample", SampleFields);
+        WriteFieldList(builder, "actor", ActorScalarFields);
+        WriteFieldList(builder, "actorBody", BodyFields);
+        WriteFieldList(builder, "actorGun", GunFields);
+        WriteFieldList(builder, "enemy", EnemyScalarFields);
+        WriteFieldList(builder, "enemyBody", EnemyBodyFields);
+        WriteFieldList(builder, "combat", CombatFields);
+        WriteFieldList(builder, "behavior", BehaviorFields);
+        builder.CloseObject();
+        builder.CloseObject();
+    }
+
+    private static void WriteFieldList(JsonBuilder builder, string name, string[] fields)
+    {
+        builder.Name(name);
+        builder.OpenArray();
+        for (int i = 0; i < fields.Length; i++) builder.String(fields[i]);
+        builder.CloseArray();
     }
 
     private void WriteBounds(JsonBuilder builder)
@@ -1916,6 +2637,63 @@ public sealed class TeammatePresentationCapture
         builder.Name("enemyRowsOmittedByBytes"); builder.Integer(enemyRowsOmittedByBytes);
         builder.Name("enemyLifecycleOmittedByBytes"); builder.Integer(enemyLifecycleOmittedByBytes);
         builder.Name("sampleSlotsMissed"); builder.Integer(missedSampleSlots);
+
+        // Explicit byte partition (#237): every channel reports its own hard quota, actual use,
+        // rows refused by its row cap and rows held in memory but omitted by its byte quota.
+        builder.Name("sampleBudgetPercent"); builder.Integer(options.sampleBudgetPercent);
+        builder.Name("eventBudgetPercent"); builder.Integer(options.eventBudgetPercent);
+        builder.Name("sampleBudgetBytes"); builder.Integer(sampleBudgetBytes);
+        builder.Name("eventBudgetBytes"); builder.Integer(eventBudgetBytes);
+        builder.Name("reserveBudgetBytes"); builder.Integer(reserveBudgetBytes);
+        builder.Name("countsBudgetBytes"); builder.Integer(countsBudgetBytes);
+        builder.Name("samplesUsedBytes"); builder.Integer(samplesUsedBytes);
+        builder.Name("countsUsedBytes"); builder.Integer(countsUsedBytes);
+        builder.Name("channels"); builder.OpenObject();
+        WriteChannelBounds(builder, "samples", sampleBudgetBytes, samplesUsedBytes, samplesWritten,
+            0, samplesOmittedByBytes, options.sampleBudgetPercent);
+        WriteChannelBounds(builder, "vfx", channelBudgetBytes[ChannelVfx], channelUsedBytes[ChannelVfx],
+            channelRowsWritten[ChannelVfx], vfxDropped, channelRowsOmittedByBytes[ChannelVfx],
+            EventChannelPercent());
+        WriteChannelBounds(builder, "vfxPools", channelBudgetBytes[ChannelPool], channelUsedBytes[ChannelPool],
+            channelRowsWritten[ChannelPool], vfxPoolDropped, channelRowsOmittedByBytes[ChannelPool],
+            EventChannelPercent());
+        WriteChannelBounds(builder, "sound", channelBudgetBytes[ChannelSound], channelUsedBytes[ChannelSound],
+            channelRowsWritten[ChannelSound], soundDropped, channelRowsOmittedByBytes[ChannelSound],
+            EventChannelPercent());
+        WriteChannelBounds(builder, "enemyVfx", channelBudgetBytes[ChannelEnemyVfx], channelUsedBytes[ChannelEnemyVfx],
+            channelRowsWritten[ChannelEnemyVfx], enemyVfxDropped, channelRowsOmittedByBytes[ChannelEnemyVfx],
+            EventChannelPercent());
+        WriteChannelBounds(builder, "enemyVfxPools", channelBudgetBytes[ChannelEnemyPool], channelUsedBytes[ChannelEnemyPool],
+            channelRowsWritten[ChannelEnemyPool], enemyVfxPoolDropped, channelRowsOmittedByBytes[ChannelEnemyPool],
+            EventChannelPercent());
+        WriteChannelBounds(builder, "enemySound", channelBudgetBytes[ChannelEnemySound], channelUsedBytes[ChannelEnemySound],
+            channelRowsWritten[ChannelEnemySound], enemySoundDropped, channelRowsOmittedByBytes[ChannelEnemySound],
+            EventChannelPercent());
+        WriteChannelBounds(builder, "enemyLifecycle", channelBudgetBytes[ChannelLifecycle], channelUsedBytes[ChannelLifecycle],
+            channelRowsWritten[ChannelLifecycle], enemyLifecycleDropped,
+            channelRowsOmittedByBytes[ChannelLifecycle], EventChannelPercent());
+        builder.CloseObject();
+        builder.Name("channelNote");
+        builder.String("usedBytes is the UTF-8 size of that channel's JSON array; quotas are hard and never borrow from each other");
+        builder.CloseObject();
+    }
+
+    private float EventChannelPercent()
+    {
+        return options.eventBudgetPercent / (float)ChannelCount;
+    }
+
+    private void WriteChannelBounds(JsonBuilder builder, string name, long budgetBytes, long usedBytes,
+        long rows, long rowsDropped, long omittedByBytes, float budgetPercent)
+    {
+        builder.Name(name); builder.OpenObject();
+        builder.Name("budgetPercent"); builder.Number(budgetPercent);
+        builder.Name("budgetBytes"); builder.Integer(budgetBytes);
+        builder.Name("usedBytes"); builder.Integer(usedBytes);
+        builder.Name("rows"); builder.Integer(rows);
+        builder.Name("rowsDropped"); builder.Integer(rowsDropped);
+        builder.Name("omittedByBytes"); builder.Integer(omittedByBytes);
+        builder.Name("withinBudget"); builder.Bool(usedBytes <= budgetBytes);
         builder.CloseObject();
     }
 
@@ -1923,13 +2701,20 @@ public sealed class TeammatePresentationCapture
     {
         builder.OpenObject();
         builder.Name("rule");
-        builder.String("emitter/ancestor name prefix, else nearest of local and remote sampled positions");
+        builder.String("owner tag/emitter ancestor name prefix, else nearest of the live local and remote positions refreshed every Tick");
         builder.Name("remoteNamePrefixes"); builder.OpenArray();
         builder.String("EtgmGhost_slot"); builder.String("EtgmRemoteGun_");
+        builder.CloseArray();
+        builder.Name("relayedNamePrefixes"); builder.OpenArray();
+        builder.String(RemoteAudioPrefix);
+        builder.CloseArray();
+        builder.Name("localNamePrefixes"); builder.OpenArray();
+        builder.String("local"); builder.String("local:");
         builder.CloseArray();
         builder.Name("remoteLabels"); builder.OpenArray();
         builder.String("remote"); builder.String("remote-near");
         builder.CloseArray();
+        builder.Name("relayedLabel"); builder.String("relayed");
         builder.Name("note"); builder.String("labels are hints; raw x/y and sampled positions are kept");
         builder.Name("enemyNamePrefix"); builder.String(EnemyNamePrefix);
         builder.Name("enemyRule");
@@ -1985,48 +2770,6 @@ public sealed class TeammatePresentationCapture
         builder.Name("enemyUnkeyedEvents"); builder.Integer(enemyUnkeyedEvents);
         builder.Name("enemyAttributionKeysDropped"); builder.Integer(enemyAttributionKeysDropped);
         builder.CloseObject();
-    }
-
-    private void WriteSamples(JsonBuilder builder)
-    {
-        builder.OpenArray();
-        int written = 0;
-        for (int i = 0; i < samples.Count; i++)
-        {
-            if (builder.Length > options.maxBytes - TailReserveBytes)
-            {
-                samplesOmittedByBytes = samples.Count - i;
-                for (int j = i; j < samples.Count; j++)
-                    enemyRowsOmittedByBytes += samples[j].enemies.Count;
-                break;
-            }
-            SampleRow row = samples[i];
-            builder.OpenObject();
-            builder.Name("second"); builder.Integer(row.second);
-            builder.Name("at"); builder.Number(row.at);
-            builder.Name("frame"); builder.Integer(row.frame);
-            builder.Name("local");
-            if (row.local == null) builder.Null(); else WriteActor(builder, row.local);
-            builder.Name("remotes"); builder.OpenArray();
-            for (int r = 0; r < row.remotes.Count; r++) WriteActor(builder, row.remotes[r]);
-            builder.CloseArray();
-            builder.Name("enemies"); builder.OpenArray();
-            for (int e = 0; e < row.enemies.Count; e++)
-            {
-                if (builder.Length > options.maxBytes - TailReserveBytes)
-                {
-                    enemyRowsOmittedByBytes += row.enemies.Count - e;
-                    break;
-                }
-                WriteEnemy(builder, row.enemies[e]);
-            }
-            builder.CloseArray();
-            builder.Name("enemiesTotal"); builder.Integer(row.enemiesTotal);
-            builder.CloseObject();
-            written++;
-        }
-        samplesOmittedByBytes = samples.Count - written;
-        builder.CloseArray();
     }
 
     private void WriteActor(JsonBuilder builder, ActorSample actor)
@@ -2086,10 +2829,13 @@ public sealed class TeammatePresentationCapture
 
     // One enemy row.  "name" is the product's EtgmEnemy_<key> identity; "actorName" is the object
     // name actually read, so a renamed/odd object is visible instead of silently normalized.
-    private void WriteEnemy(JsonBuilder builder, EnemySample enemy)
+    private void WriteEnemy(JsonBuilder builder, EnemySample enemy, bool added)
     {
         builder.OpenObject();
         builder.Name("key"); builder.Integer(enemy.key);
+        // added=true marks a key that did not exist in the previous sample; the whole row is written
+        // because there is no prior value to carry forward.
+        if (added) { builder.Name("added"); builder.Bool(true); }
         builder.Name("name"); builder.String(Bound(enemy.name));
         builder.Name("wireId"); builder.Integer(enemy.wireId);
         builder.Name("present"); builder.Bool(enemy.present);
@@ -2143,184 +2889,127 @@ public sealed class TeammatePresentationCapture
         builder.CloseObject();
     }
 
-    private void WriteEvents(JsonBuilder builder)
+    // Counts are metadata, not a row channel: they are built into their own fragment with a quota
+    // carved out of the reserve (3/4 of it), and a table that no longer fits is truncated entry by
+    // entry and counted in countsOmittedByBytes instead of being allowed to push the document over
+    // maxBytes.  The row channels are unaffected either way.
+    private string BuildCountsFragment()
     {
+        JsonBuilder builder = new JsonBuilder();
         builder.OpenObject();
-        WriteEventRows(builder, "vfx", vfxRows);
-        WriteEventRows(builder, "vfxPools", vfxPoolRows);
-        WriteEventRows(builder, "sound", soundRows);
-        // Enemy-attributed copies of the same calls: the owner channels above stay exactly as they
-        // were, these per-enemy streams are the additive view.
-        WriteEventRows(builder, "enemyVfx", enemyVfxRows);
-        WriteEventRows(builder, "enemyVfxPools", enemyVfxPoolRows);
-        WriteEventRows(builder, "enemySound", enemySoundRows);
-        builder.CloseObject();
-    }
-
-    private void WriteEventRows(JsonBuilder builder, string name, List<EventRow> rows)
-    {
-        builder.Name(name);
-        builder.OpenArray();
-        int written = 0;
-        for (int i = 0; i < rows.Count; i++)
-        {
-            if (builder.Length > options.maxBytes - TailReserveBytes)
-            {
-                eventRowsOmittedByBytes += rows.Count - i;
-                break;
-            }
-            EventRow row = rows[i];
-            builder.OpenObject();
-            builder.Name("second"); builder.Integer(row.second);
-            builder.Name("at"); builder.Number(row.at);
-            builder.Name("name"); builder.String(row.name);
-            builder.Name("owner"); builder.String(row.owner);
-            if (row.hasEnemy)
-            {
-                builder.Name("enemy"); builder.Integer(row.enemy);
-            }
-            if (row.detail.Length > 0)
-            {
-                builder.Name("detail"); builder.String(row.detail);
-            }
-            if (row.hasPos)
-            {
-                builder.Name("x"); builder.Number(row.x);
-                builder.Name("y"); builder.Number(row.y);
-            }
-            builder.CloseObject();
-            written++;
-        }
-        if (written < rows.Count)
-            eventRowsOmittedByBytes += rows.Count - written;
-        builder.CloseArray();
-    }
-
-    private void WriteCounts(JsonBuilder builder)
-    {
-        builder.OpenObject();
-        WriteNameTable(builder, "vfxByPrefab", vfxByName, vfxRemoteByName);
-        WriteNameTable(builder, "vfxPoolsByPrefab", poolByName, poolRemoteByName);
-        WriteNameTable(builder, "soundByEvent", soundByName, soundRemoteByName);
-        WriteEnemyNameTable(builder, "enemyVfxByPrefab", enemyVfxByName);
-        WriteEnemyNameTable(builder, "enemyVfxPoolsByPrefab", enemyVfxPoolByName);
-        WriteEnemyNameTable(builder, "enemySoundByEvent", enemySoundByName);
-        WriteEnemyKeyTable(builder, "enemyEventsByKey");
+        long budget = Math.Max(0, countsBudgetBytes - 256);
+        long omitted = 0;
+        WriteNameTable(builder, "vfxByPrefab", vfxByName, vfxRemoteByName, budget, ref omitted);
+        WriteNameTable(builder, "vfxPoolsByPrefab", poolByName, poolRemoteByName, budget, ref omitted);
+        WriteNameTable(builder, "soundByEvent", soundByName, soundRemoteByName, budget, ref omitted);
+        WriteEnemyNameTable(builder, "enemyVfxByPrefab", enemyVfxByName, budget, ref omitted);
+        WriteEnemyNameTable(builder, "enemyVfxPoolsByPrefab", enemyVfxPoolByName, budget, ref omitted);
+        WriteEnemyNameTable(builder, "enemySoundByEvent", enemySoundByName, budget, ref omitted);
+        WriteEnemyKeyTable(builder, "enemyEventsByKey", budget, ref omitted);
         builder.Name("byOwner"); builder.OpenArray();
         List<string> owners = new List<string>(ownerCounts.Keys);
         owners.Sort(StringComparer.Ordinal);
         for (int i = 0; i < owners.Count; i++)
         {
-            if (builder.Length > options.maxBytes - 8192)
+            JsonBuilder row = new JsonBuilder();
+            row.OpenObject();
+            row.Name("name"); row.String(Bound(owners[i]));
+            row.Name("count"); row.Integer(ownerCounts[owners[i]]);
+            row.CloseObject();
+            if (!TryAppendEntry(builder, row, budget))
             {
-                countsOmittedByBytes += owners.Count - i;
+                omitted += owners.Count - i;
                 break;
             }
-            builder.OpenObject();
-            builder.Name("name"); builder.String(Bound(owners[i]));
-            builder.Name("count"); builder.Integer(ownerCounts[owners[i]]);
-            builder.CloseObject();
         }
         builder.CloseArray();
         builder.CloseObject();
+        countsOmittedByBytes = (int)omitted;
+        countsUsedBytes = builder.Bytes;
+        return builder.ToString();
     }
 
-    private void WriteEnemyNameTable(JsonBuilder builder, string name, Dictionary<string, int> table)
+    private static bool TryAppendEntry(JsonBuilder builder, JsonBuilder entry, long budget)
+    {
+        if (builder.Bytes + entry.Bytes + 1 > budget) return false;
+        builder.Raw(entry.ToString());
+        return true;
+    }
+
+    private void WriteEnemyNameTable(JsonBuilder builder, string name, Dictionary<string, int> table,
+        long budget, ref long omitted)
     {
         builder.Name(name); builder.OpenArray();
         List<string> names = new List<string>(table.Keys);
         names.Sort(StringComparer.Ordinal);
         for (int i = 0; i < names.Count; i++)
         {
-            if (builder.Length > options.maxBytes - 8192)
+            JsonBuilder row = new JsonBuilder();
+            row.OpenObject();
+            row.Name("name"); row.String(Bound(names[i]));
+            row.Name("count"); row.Integer(table[names[i]]);
+            row.CloseObject();
+            if (!TryAppendEntry(builder, row, budget))
             {
-                countsOmittedByBytes += names.Count - i;
+                omitted += names.Count - i;
                 break;
             }
-            builder.OpenObject();
-            builder.Name("name"); builder.String(Bound(names[i]));
-            builder.Name("count"); builder.Integer(table[names[i]]);
-            builder.CloseObject();
         }
         builder.CloseArray();
     }
 
-    private void WriteEnemyKeyTable(JsonBuilder builder, string name)
+    private void WriteEnemyKeyTable(JsonBuilder builder, string name, long budget, ref long omitted)
     {
         builder.Name(name); builder.OpenArray();
         List<int> keys = new List<int>(enemyKeysSeen);
         keys.Sort();
         for (int i = 0; i < keys.Count; i++)
         {
-            if (builder.Length > options.maxBytes - 8192)
-            {
-                countsOmittedByBytes += keys.Count - i;
-                break;
-            }
             int key = keys[i];
             int vfx, pools, sound;
             enemyVfxByKey.TryGetValue(key, out vfx);
             enemyVfxPoolByKey.TryGetValue(key, out pools);
             enemySoundByKey.TryGetValue(key, out sound);
-            builder.OpenObject();
-            builder.Name("enemy"); builder.Integer(key);
-            builder.Name("name"); builder.String(EnemyNamePrefix + key.ToString(CultureInfo.InvariantCulture));
-            builder.Name("vfx"); builder.Integer(vfx);
-            builder.Name("vfxPools"); builder.Integer(pools);
-            builder.Name("sound"); builder.Integer(sound);
-            builder.Name("total"); builder.Integer(vfx + pools + sound);
-            builder.CloseObject();
+            JsonBuilder row = new JsonBuilder();
+            row.OpenObject();
+            row.Name("enemy"); row.Integer(key);
+            row.Name("name"); row.String(EnemyNamePrefix + key.ToString(CultureInfo.InvariantCulture));
+            row.Name("vfx"); row.Integer(vfx);
+            row.Name("vfxPools"); row.Integer(pools);
+            row.Name("sound"); row.Integer(sound);
+            row.Name("total"); row.Integer(vfx + pools + sound);
+            row.CloseObject();
+            if (!TryAppendEntry(builder, row, budget))
+            {
+                omitted += keys.Count - i;
+                break;
+            }
         }
         builder.CloseArray();
     }
 
     private void WriteNameTable(JsonBuilder builder, string name, Dictionary<string, int> all,
-        Dictionary<string, int> remote)
+        Dictionary<string, int> remote, long budget, ref long omitted)
     {
         builder.Name(name); builder.OpenArray();
         List<string> names = new List<string>(all.Keys);
         names.Sort(StringComparer.Ordinal);
         for (int i = 0; i < names.Count; i++)
         {
-            if (builder.Length > options.maxBytes - 8192)
-            {
-                countsOmittedByBytes += names.Count - i;
-                break;
-            }
             int remoteCount;
             remote.TryGetValue(names[i], out remoteCount);
-            builder.OpenObject();
-            builder.Name("name"); builder.String(Bound(names[i]));
-            builder.Name("count"); builder.Integer(all[names[i]]);
-            builder.Name("remote"); builder.Integer(remoteCount);
-            builder.CloseObject();
-        }
-        builder.CloseArray();
-    }
-
-    private void WriteEnemyLifecycle(JsonBuilder builder)
-    {
-        builder.OpenArray();
-        int written = 0;
-        for (int i = 0; i < enemyLifecycle.Count; i++)
-        {
-            if (builder.Length > options.maxBytes - TailReserveBytes)
+            JsonBuilder row = new JsonBuilder();
+            row.OpenObject();
+            row.Name("name"); row.String(Bound(names[i]));
+            row.Name("count"); row.Integer(all[names[i]]);
+            row.Name("remote"); row.Integer(remoteCount);
+            row.CloseObject();
+            if (!TryAppendEntry(builder, row, budget))
             {
-                enemyLifecycleOmittedByBytes += enemyLifecycle.Count - i;
+                omitted += names.Count - i;
                 break;
             }
-            LifecycleRow entry = enemyLifecycle[i];
-            builder.OpenObject();
-            builder.Name("key"); builder.Integer(entry.key);
-            builder.Name("name"); builder.String(Bound(entry.name));
-            builder.Name("event"); builder.String(entry.kind);
-            builder.Name("second"); builder.Integer(entry.second);
-            builder.Name("at"); builder.Number(entry.at);
-            builder.CloseObject();
-            written++;
         }
-        if (written < enemyLifecycle.Count)
-            enemyLifecycleOmittedByBytes += enemyLifecycle.Count - written;
         builder.CloseArray();
     }
 
@@ -2336,9 +3025,13 @@ public sealed class TeammatePresentationCapture
     {
         "remote gun charge amount: the pose footer carries no charge value, only the charging bit and phase 3; chargeProgress is local-only",
         "VFX and audio rows exist only where the fixture's read-only hooks call NoteVfx/NoteVfxPool/NoteSound; the hooks are wiring, not this file",
-        "VFX/audio ownership is a name-prefix or distance hint, not a native owner id; raw x/y and sampled positions are kept for re-derivation",
+        "VFX/audio ownership is a name-prefix, owner-tag or live-distance hint, not a native owner id; raw x/y and sampled positions are kept for re-derivation",
         "sampling is one row per sampleIntervalSeconds; events between samples are counted globally and rows carry their own timestamps",
-        "numeric AkSoundEngine.PostEvent(uint, ...) overloads have no reverse event-name lookup and are not named here",
+        "numeric AkSoundEngine.PostEvent(uint, ...) overloads have no reverse event-name lookup; they are hooked and recorded as id:<n>, so timing and owner are usable but the Wwise event name is not",
+        "samples are delta encoded (schema 2): sample 0 is a full row, later samples omit unchanged fields; sampleEncoding.fields keeps every field definition and removed/remotesRemoved list disappeared keys",
+        "byte quotas are hard per channel: samples 55%, the seven event channels share 40%, the remaining 5% is reserve for header/counters/counts/bounds; unused bytes are not reallocated",
+        "the receiver builds no Gun/Wwise emitter for EtgmRemoteGun_<slot>, so remote teammate firing audio is observable only if the game emits it from the ghost body (EtgmGhost_slot<key>); in the captured runs Play_WPN_gun_shot_01 had remote=0, so a real remote-gunshot PostEvent is not yet proven",
+        "EtgmAudio_ rows are labelled relayed, not remote: that emitter replays the host's enemy/companion animation audio (AuthoredAudioSourceActor), not a teammate's own sound",
         "reflection reads product private fields by name; a renamed field yields an absent value and increments counters.reflectionMisses",
         "body animation is read from the receiver's ghost animator (CurrentClip/CurrentFrame) and, when that cache is empty, from the raw Peer.clipIndex/clipFrame",
         "the local player is GameManager.Instance.PrimaryPlayer, the same reading the product's own footer uses; a multi-player-one-process setup is not distinguished",
@@ -2373,12 +3066,36 @@ public sealed class TeammatePresentationCapture
         private readonly StringBuilder text = new StringBuilder(8192);
         private readonly List<bool> hasItems = new List<bool>();
         private bool afterName;
+        // Exact UTF-8 byte count of everything appended so far.  The budget is in bytes, while a
+        // StringBuilder is in UTF-16 chars; without this counter a non-ASCII event name could make
+        // usedBytes under-report and let a channel pass its hard quota.
+        private long bytes;
 
         public int Length { get { return text.Length; } }
+        public long Bytes { get { return bytes; } }
 
         public override string ToString()
         {
             return text.ToString();
+        }
+
+        private void AppendChar(char value)
+        {
+            text.Append(value);
+            bytes++;
+        }
+
+        private void AppendAscii(string value)
+        {
+            text.Append(value);
+            bytes += value.Length;
+        }
+
+        private void AppendEscapedValue(string value)
+        {
+            int before = text.Length;
+            AppendEscaped(text, value ?? "");
+            bytes += Encoding.UTF8.GetByteCount(text.ToString(before, text.Length - before));
         }
 
         private void BeforeValue()
@@ -2390,76 +3107,85 @@ public sealed class TeammatePresentationCapture
             }
             if (hasItems.Count == 0) return;
             int index = hasItems.Count - 1;
-            if (hasItems[index]) text.Append(',');
+            if (hasItems[index]) AppendChar(',');
             else hasItems[index] = true;
         }
 
         public void OpenObject()
         {
             BeforeValue();
-            text.Append('{');
+            AppendChar('{');
             hasItems.Add(false);
         }
 
         public void CloseObject()
         {
-            text.Append('}');
+            AppendChar('}');
             hasItems.RemoveAt(hasItems.Count - 1);
         }
 
         public void OpenArray()
         {
             BeforeValue();
-            text.Append('[');
+            AppendChar('[');
             hasItems.Add(false);
         }
 
         public void CloseArray()
         {
-            text.Append(']');
+            AppendChar(']');
             hasItems.RemoveAt(hasItems.Count - 1);
         }
 
         public void Name(string name)
         {
             BeforeValue();
-            AppendEscaped(text, name ?? "");
-            text.Append(':');
+            AppendEscapedValue(name);
+            AppendChar(':');
             afterName = true;
         }
 
         public void String(string value)
         {
             BeforeValue();
-            AppendEscaped(text, value ?? "");
+            AppendEscapedValue(value);
+        }
+
+        // Pre-encoded JSON token (used by the delta encoder, whose tokens are produced by the same
+        // escaping rules).  It is appended verbatim and counted in UTF-8 bytes.
+        public void Raw(string value)
+        {
+            BeforeValue();
+            text.Append(value);
+            bytes += Encoding.UTF8.GetByteCount(value);
         }
 
         public void Integer(long value)
         {
             BeforeValue();
-            text.Append(value.ToString(CultureInfo.InvariantCulture));
+            AppendAscii(value.ToString(CultureInfo.InvariantCulture));
         }
 
         public void Number(float value)
         {
             BeforeValue();
-            if (float.IsNaN(value) || float.IsInfinity(value)) text.Append('0');
-            else text.Append(value.ToString("0.######", CultureInfo.InvariantCulture));
+            if (float.IsNaN(value) || float.IsInfinity(value)) AppendChar('0');
+            else AppendAscii(value.ToString("0.######", CultureInfo.InvariantCulture));
         }
 
         public void Bool(bool value)
         {
             BeforeValue();
-            text.Append(value ? "true" : "false");
+            AppendAscii(value ? "true" : "false");
         }
 
         public void Null()
         {
             BeforeValue();
-            text.Append("null");
+            AppendAscii("null");
         }
 
-        private static void AppendEscaped(StringBuilder builder, string value)
+        internal static void AppendEscaped(StringBuilder builder, string value)
         {
             builder.Append('"');
             for (int i = 0; i < value.Length; i++)

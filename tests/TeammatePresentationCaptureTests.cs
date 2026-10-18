@@ -1022,6 +1022,180 @@ public static class TeammatePresentationCaptureTests
             Require(Num(counters["enemiesDisappeared"]) == 0, "none disappeared");
         });
 
+        Case("a full channel truncates only itself (#237)", delegate
+        {
+            World world = BuildWorld();
+            TeammatePresentationCaptureOptions options = new TeammatePresentationCaptureOptions();
+            options.maxBytes = 1000000;
+            options.maxEventRowsPerChannel = 4096;
+            options.maxPrefabNames = 256;
+            world.capture.Start(options, world.plugin);
+            string prefix = new string('v', 90);
+            for (int i = 0; i < 5000; i++)
+                world.capture.NoteVfx(prefix + i, 0f, 0f, i * 0.001f);
+            for (int i = 0; i < 100; i++)
+                world.capture.NoteSound("Play_WPN_kept_" + i, "EtgmGhost_slot1", 1.6f, 2.4f,
+                    i * 0.01f);
+            Dictionary<string, object> root = Receipt(world);
+            Dictionary<string, object> channels = Field(Field(root, "bounds"), "channels");
+            Dictionary<string, object> vfx = Field(channels, "vfx");
+            Dictionary<string, object> sound = Field(channels, "sound");
+            Require((long)Num(vfx["omittedByBytes"]) > 0, "vfx must report its own byte omission");
+            Require((long)Num(vfx["rows"]) < 4096, "vfx rows must be truncated by its quota");
+            Require((long)Num(sound["rows"]) == 100, "sound rows are not crowded out by vfx");
+            Require((long)Num(sound["omittedByBytes"]) == 0, "sound channel still has room");
+        });
+
+        Case("delta samples keep field definitions and omit unchanged values (#237)", delegate
+        {
+            World world = BuildWorld();
+            TeammatePresentationCaptureOptions options = new TeammatePresentationCaptureOptions();
+            options.maxSeconds = 3;
+            options.maxSamples = 3;
+            world.capture.Start(options, world.plugin);
+            AddEnemy(world, 7, "EtgmEnemy_7", 11.5f, -4.25f);
+            world.capture.Tick(0f);
+            world.capture.Tick(1f);
+            Dictionary<string, object> root = Receipt(world);
+            Require(Num(root["schema"]) == 2, "schema 2 marks the delta encoding");
+            Dictionary<string, object> encoding = Field(root, "sampleEncoding");
+            Require(Num(encoding["version"]) == 2, "sampleEncoding.version");
+            Dictionary<string, object> fields = Field(encoding, "fields");
+            Require(Arr(fields["actor"]).Count == 18, "all actor fields are declared");
+            Require(Arr(fields["actorBody"]).Count == 10, "all actor body fields are declared");
+            Require(Arr(fields["actorGun"]).Count == 17, "all actor gun fields are declared");
+            Require(Arr(fields["enemy"]).Count == 20, "all enemy fields are declared");
+            Require(Arr(fields["enemyBody"]).Count == 12, "all enemy body fields are declared");
+            Require(Arr(fields["combat"]).Count == 10, "all combat fields are declared");
+            Require(Arr(fields["behavior"]).Count == 3, "all behavior fields are declared");
+            List<object> samples = Arr(root["samples"]);
+            Require(samples.Count == 2, "two samples");
+            Dictionary<string, object> second = Obj(samples[1]);
+            Dictionary<string, object> local = Field(second, "local");
+            Require(Bool(local["unchanged"]), "an unchanged local actor is a marker");
+            Require(!local.ContainsKey("body") && !local.ContainsKey("gun"),
+                "unchanged actor groups are omitted");
+            Dictionary<string, object> remote = Obj(Arr(second["remotes"])[0]);
+            Require(Num(remote["staleSeconds"]) == 1, "only the changed remote field is written");
+            Require(!remote.ContainsKey("body") && !remote.ContainsKey("gun"),
+                "unchanged remote groups are omitted");
+            Dictionary<string, object> enemy = Obj(Arr(second["enemies"])[0]);
+            Require(Num(enemy["key"]) == 7, "enemy rows are aligned by key");
+            Require(Num(enemy["age"]) == 1, "changed enemy age is written");
+            Require(!enemy.ContainsKey("body") && !enemy.ContainsKey("combat")
+                && !enemy.ContainsKey("behavior"), "unchanged enemy groups are omitted");
+        });
+
+        Case("remote audio emitters and live positions are attributed to remote (#237)", delegate
+        {
+            World world = BuildWorld();
+            world.capture.Tick(0f);
+            // The receiver's relayed-audio emitter replays the HOST's enemy/companion events; it is
+            // a relayed source, not the remote teammate's own gun.
+            world.capture.NoteSound("Play_ENM_relayed_01", "EtgmAudio_2_4", 100f, 100f, 0.5f,
+                "EtgmAudio_2_4");
+            // An emitter that could not be resolved has no position and must not be distance-matched
+            // against the world origin (0,0) as if it were an event near the actors.
+            world.capture.NoteSound("Play_AMB_far_01", "", 0f, 0f, 0.6f);
+            // The live remote position is refreshed on Tick, not only at the 1 Hz sample boundary.
+            world.capture.NoteVfx("VFX_near_remote", 1.7f, 2.6f, 0.7f);
+            // The wiring now returns the local player root itself (not only "local:gun").
+            world.capture.NoteVfx("VFX_local_body", 50f, 50f, 0.8f, "local");
+            Dictionary<string, object> root = Receipt(world);
+            List<object> sounds = Arr(Field(root, "events")["sound"]);
+            Require(Str(Obj(sounds[0])["owner"]) == "relayed", "EtgmAudio_ emitter is relayed, not a teammate");
+            Require(Str(Obj(sounds[1])["owner"]) == "other", "positionless sound is not near");
+            Require(Str(Obj(Arr(Field(root, "events")["vfx"])[0])["owner"]) == "remote-near",
+                "live remote position still drives the distance hint");
+            Require(Str(Obj(Arr(Field(root, "events")["vfx"])[1])["owner"]) == "local",
+                "a local player-root tag is labelled local");
+        });
+
+        Case("budget partition keeps 210 samples and 1000 events inside 4 MB (#237)", delegate
+        {
+            World world = BuildWorld();
+            TeammatePresentationCaptureOptions options = new TeammatePresentationCaptureOptions();
+            options.mode = "budget-selfcheck";
+            options.maxSeconds = 210;
+            options.maxSamples = 210;
+            options.maxBytes = 4000000;
+            options.maxEventRowsPerChannel = 4096;
+            options.maxEnemyEventRowsPerChannel = 4096;
+            options.maxEnemyLifecycleRows = 4096;
+            world.capture.Start(options, world.plugin);
+            List<FakeEnemyState> enemies = new List<FakeEnemyState>();
+            for (int i = 0; i < 59; i++)
+                enemies.Add(AddEnemy(world, 100 + i, "EtgmEnemy_" + (100 + i), i * 0.5f, -i * 0.5f));
+            for (int second = 0; second < 210; second++)
+            {
+                // Move and animate the synthetic enemies so the delta rows really differ from the
+                // previous sample; an unchanged world would trivially fit and prove nothing.
+                for (int i = 0; i < enemies.Count; i++)
+                {
+                    FakeEnemyState state = enemies[i];
+                    state.actor.transform.position = new FakeVector3(
+                        i * 0.5f + second * 0.125f, -i * 0.5f + second * 0.0625f, 0f);
+                    state.actor.spriteAnimator.CurrentFrame = (second + i) % 8;
+                    state.actor.spriteAnimator.CurrentClip = new FakeClip(
+                        (second + i) % 2 == 0 ? "attack_charge" : "attack_recover");
+                    state.actor.healthHaver.currentHealth = 100f - (second % 10);
+                    state.lastPoseAt = second;
+                }
+                world.capture.Tick(second);
+                for (int i = 0; i < 6; i++)
+                    world.capture.NoteSound("Play_WPN_budget_shot_0" + (i % 2), "EtgmGhost_slot1",
+                        1.6f, 2.4f);
+                for (int i = 0; i < 2; i++)
+                    world.capture.NoteVfx("VFX_Budget_Muzzle_" + (i % 2), 1.6f, 2.4f, second);
+            }
+            TeammateCaptureWriteResult result = world.capture.WriteReceipt(world.directory);
+            Require(result.success, "write failed: " + result.error);
+            string path = Path.Combine(world.directory, "teammate-presentation.json");
+            long bytes = new FileInfo(path).Length;
+            Dictionary<string, object> root = (Dictionary<string, object>)MiniJson.Parse(
+                File.ReadAllText(path, new UTF8Encoding(false)));
+            Require(bytes < 4000000, "file exceeds maxBytes: " + bytes);
+            Require(Num(root["schema"]) == 2, "schema is the delta version");
+            Require(Num(Field(root, "sampleEncoding")["version"]) == 2, "sampleEncoding version");
+            Require(Arr(root["samples"]).Count == 210, "all 210 samples landed");
+            Dictionary<string, object> bounds = Field(root, "bounds");
+            Require(Num(bounds["samplesOmittedByBytes"]) == 0, "no sample was omitted by bytes");
+            Dictionary<string, object> channels = Field(bounds, "channels");
+            Dictionary<string, object> soundChannel = Field(channels, "sound");
+            long soundRows = (long)Num(soundChannel["rows"]);
+            Require(soundRows >= 1000, "fewer than 1000 sound rows: " + soundRows);
+            Require((long)Num(soundChannel["usedBytes"]) <= (long)Num(soundChannel["budgetBytes"]),
+                "sound exceeded its own budget");
+            long vfxRows = (long)Num(Field(channels, "vfx")["rows"]);
+            Require(vfxRows >= 400, "fewer than 400 vfx rows: " + vfxRows);
+            Require((long)Num(Field(channels, "samples")["usedBytes"]) <=
+                (long)Num(Field(channels, "samples")["budgetBytes"]), "samples exceeded its own budget");
+            Console.WriteLine("BUDGET bytes=" + bytes + " samples=" + Arr(root["samples"]).Count
+                + " soundRows=" + soundRows + " vfxRows=" + vfxRows);
+            string[] channelNames = new string[] { "samples", "vfx", "vfxPools", "sound", "enemyVfx",
+                "enemyVfxPools", "enemySound", "enemyLifecycle" };
+            for (int i = 0; i < channelNames.Length; i++)
+            {
+                Dictionary<string, object> channel = Field(channels, channelNames[i]);
+                double used = Num(channel["usedBytes"]);
+                double budget = Num(channel["budgetBytes"]);
+                Require(Bool(channel["withinBudget"]), channelNames[i] + " exceeded its budget");
+                Console.WriteLine("BUDGET channel=" + channelNames[i] + " used=" + used
+                    + " budget=" + budget + " pct=" + (budget > 0 ? (100.0 * used / budget) : 0)
+                    + " rows=" + Num(channel["rows"]) + " omittedByBytes=" + Num(channel["omittedByBytes"]));
+            }
+            double eventUsed = 0;
+            for (int i = 1; i < channelNames.Length; i++)
+                eventUsed += Num(Field(channels, channelNames[i])["usedBytes"]);
+            double eventBudget = Num(bounds["eventBudgetBytes"]);
+            double sampleUsed = Num(Field(channels, "samples")["usedBytes"]);
+            double sampleBudget = Num(Field(channels, "samples")["budgetBytes"]);
+            Console.WriteLine("BUDGET aggregate samples=" + sampleUsed + "/" + sampleBudget
+                + " pct=" + (100.0 * sampleUsed / sampleBudget) + " events=" + eventUsed + "/"
+                + eventBudget + " pct=" + (100.0 * eventUsed / eventBudget)
+                + " document=" + (100.0 * bytes / 4000000.0));
+        });
+
         Case("enemy lifecycle appearance and disappearance", delegate
         {
             World world = BuildWorld();
@@ -1043,6 +1217,9 @@ public static class TeammatePresentationCaptureTests
             List<object> secondRow = Arr(Obj(samples[1])["enemies"]);
             Require(!Bool(Obj(secondRow[0])["appeared"]), "old key is not new");
             Require(Bool(Obj(secondRow[1])["appeared"]), "new key is flagged");
+            Require(Bool(Obj(secondRow[1])["added"]), "a key absent from the previous sample is marked added");
+            List<object> removed = Arr(Obj(samples[2])["removed"]);
+            Require(removed.Count == 1 && Num(removed[0]) == 1, "a disappeared key is listed in removed");
             List<object> lifecycle = Arr(root["enemyLifecycle"]);
             Require(lifecycle.Count == 3, "lifecycle entries, got " + lifecycle.Count);
             Dictionary<string, object> appear1 = Obj(lifecycle[0]);
