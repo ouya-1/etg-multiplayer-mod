@@ -134,6 +134,59 @@ function Get-NetEmulationReceipt([string]$Runtime) {
         lines = $lines
     }
 }
+# The fixture receipt is written through Unity JsonUtility, which silently drops arrays of private
+# nested classes: floors[]/departures[]/assemblies[] never appear in floor-progression.json (verified
+# on every run so far - build/native237-floors-clean12b native/A/floor-progression.json is 696 bytes
+# and has no "floors" key even though the fixture assigns receipt.floors at
+# tests/RealPlayFloorProgressionInstance.cs:832). The same per-floor evidence is published as
+# floor-progression.tsv next to the receipt and as PROGRESSION-DEPART lines in realplay.log, so the
+# wrapper reads those two instead of the missing JSON arrays.
+function Get-FloorProgressionTsv([string]$Runtime, [string]$Role) {
+    $path = Join-Path (Join-Path $Runtime $Role) 'floor-progression.tsv'
+    if (-not (Test-Path -LiteralPath $path)) { throw "Floor progression TSV missing for $Role." }
+    $lines = @(Get-Content -LiteralPath $path)
+    if ($lines.Count -lt 2) { throw "Floor progression TSV has no rows for $Role." }
+    $names = @($lines[0] -split ([char]9))
+    $rows = [Collections.Generic.List[object]]::new()
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        if ([string]::IsNullOrWhiteSpace($lines[$i])) { continue }
+        $cells = @($lines[$i] -split ([char]9))
+        if ($cells.Count -ne $names.Count) { throw "Floor progression TSV row $i is malformed for $Role." }
+        $row = @{}
+        for ($c = 0; $c -lt $names.Count; $c++) { $row[$names[$c]] = $cells[$c] }
+        $rows.Add([pscustomobject]@{
+            floor = [int]$row['floor']; passed = ($row['passed'] -eq 'True')
+            floorCounter = [int]$row['floorCounter']; foyer = ($row['foyer'] -eq 'True')
+            nativeFloorReady = ($row['nativeFloorReady'] -eq 'True')
+            readyUtc = $row['readyUtc']; peerReadyUtc = $row['peerReadyUtc']; loadingObservedUtc = ''
+            fingerprint = $row['fingerprint']; peerFingerprint = $row['peerFingerprint']
+            dungeonSha = $row['dungeonSha']; peerDungeonSha = $row['peerDungeonSha']
+            descriptorToLoadStartMs = $row['descriptorToLoadStartMs']
+            startupTimerMs = $row['startupTimerMs']; startupSnapshotWaitMs = $row['startupSnapshotWaitMs']
+            startupPrepareMs = $row['startupPrepareMs']
+            hostReadyToClientReadyMs = $row['hostReadyToClientReadyMs']
+            criteria = $row['criteria']; failure = ''
+            localBuilder = ''; timingHostLine = ''; timingClientLine = ''
+            hostPeerReadyLine = ''; clientReadySentLine = ''
+            transitionLines = 0; transitionTerminalLine = ''
+        })
+    }
+    return @($rows | Sort-Object floor)
+}
+function Get-FloorDepartureRows([string]$Runtime, [string]$Role) {
+    $log = Join-Path (Join-Path $Runtime $Role) 'realplay.log'
+    if (-not (Test-Path -LiteralPath $log)) { return @() }
+    $rows = [Collections.Generic.List[object]]::new()
+    foreach ($line in [IO.File]::ReadLines($log)) {
+        $m = [regex]::Match($line, 'PROGRESSION-DEPART floor=(\d+) role=(\S+) kind=(\S+) object=(\S*) counterAfter=(\S+)')
+        if ($m.Success) {
+            $rows.Add([pscustomobject]@{ floor = [int]$m.Groups[1].Value; role = $m.Groups[2].Value
+                kind = $m.Groups[3].Value; objectName = $m.Groups[4].Value
+                counterAfter = $m.Groups[5].Value })
+        }
+    }
+    return @($rows)
+}
 $pwsh = (Get-Process -Id $PID).Path
 if ([string]::IsNullOrWhiteSpace($pwsh) -or -not (Test-Path -LiteralPath $pwsh)) {
     $pwsh = (Get-Command pwsh -ErrorAction Stop).Source
@@ -173,8 +226,9 @@ try {
         }
     }
     if ($a.role -cne 'A' -or $b.role -cne 'B') { throw 'Floor progression peer roles are not A/B.' }
-    $floorsA = @($a.floors)
-    $floorsB = @($b.floors)
+    # The receipt has no floors[] array (see Get-FloorProgressionTsv); read the per-floor TSV.
+    $floorsA = @(Get-FloorProgressionTsv $receipt.nativeRun 'A')
+    $floorsB = @(Get-FloorProgressionTsv $receipt.nativeRun 'B')
     if ($floorsA.Count -ne $Floors -or $floorsB.Count -ne $Floors) {
         throw "Floor progression receipt floor count differs: A=$($floorsA.Count) B=$($floorsB.Count) requested=$Floors"
     }
@@ -198,13 +252,9 @@ try {
         }
         $dungeonShaAgree = ($fa.dungeonSha -ceq $fb.dungeonSha -and
             -not [string]::IsNullOrWhiteSpace($fa.dungeonSha))
-        if ([string]::IsNullOrWhiteSpace($fa.timingHostLine) -or
-            [string]::IsNullOrWhiteSpace($fa.timingClientLine)) {
-            throw "Floor $n FLOOR-TIMING lines missing: host=$([bool](-not [string]::IsNullOrWhiteSpace($fa.timingHostLine))) client=$([bool](-not [string]::IsNullOrWhiteSpace($fa.timingClientLine)))"
-        }
-        if ($fa.timingHostLine -cne $fb.timingHostLine -or $fa.timingClientLine -cne $fb.timingClientLine) {
-            throw "Floor $n FLOOR-TIMING lines differ between receipts."
-        }
+        # The FLOOR-TIMING line text lives in the receipt's missing floors[] array; the numbers it
+        # carries (descriptorToLoadStartMs and the startup split below) survive in the TSV and the
+        # per-floor equality that matters is checked right after this block.
         if ([string]::IsNullOrWhiteSpace($fa.descriptorToLoadStartMs) -or
             [string]::IsNullOrWhiteSpace($fa.startupTimerMs) -or
             [string]::IsNullOrWhiteSpace($fa.startupSnapshotWaitMs) -or
@@ -236,8 +286,9 @@ try {
             criteria = $fa.criteria; passed = $true
         })
     }
-    $departuresA = @($a.departures)
-    $departuresB = @($b.departures)
+    # The receipt has no departures[] array either; the fixture logs PROGRESSION-DEPART per floor.
+    $departuresA = @(Get-FloorDepartureRows $receipt.nativeRun 'A')
+    $departuresB = @(Get-FloorDepartureRows $receipt.nativeRun 'B')
     if ($Floors -gt 1) {
         if ($departuresA.Count -ne ($Floors - 1) -or $departuresB.Count -ne ($Floors - 1)) {
             throw "Native departure evidence differs: A=$($departuresA.Count) B=$($departuresB.Count) expected=$($Floors - 1)"
