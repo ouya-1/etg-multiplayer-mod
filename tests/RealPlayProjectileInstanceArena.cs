@@ -699,6 +699,30 @@ public static class ProjectileInstanceArenaPlan
     {
         return current.Validate(out failure);
     }
+
+    // -----------------------------------------------------------------------------------------
+    // #46: how much lane a beam of a measured reach needs, and when a lane really holds it.
+    //
+    // The RaidenBeamController entry both *selects* its lane and *gates* the shot on this number.
+    // The round that only moved the entry's admission row onto LongLane left the driver selecting
+    // at a placeholder floor and then refusing the lane it had already chosen with the measured
+    // 24.25 (build/native46-motion-20261018-101430Z native/A/realplay.log:113 vs :125), so both uses
+    // are spelled once here and read from here. It is not a relaxation: the gate still refuses a
+    // lane shorter than "reach + BeamLaneMargin", and the offline contract executes this function
+    // against the run's own numbers instead of restating them.
+    public const float BeamLaneMargin = 2f;
+
+    public static float BeamLaneRequirement(float beamReach)
+    {
+        return beamReach + BeamLaneMargin;
+    }
+
+    // A lane holds the beam only when **both** directions really clear it: a short return lane may
+    // not hide behind a long outbound one (the same rule the layout's own long-axis check uses).
+    public static bool LaneHolds(float positive, float negative, float required)
+    {
+        return positive >= required && negative >= required;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

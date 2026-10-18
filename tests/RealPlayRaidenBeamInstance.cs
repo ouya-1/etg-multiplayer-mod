@@ -100,6 +100,11 @@ public sealed partial class RealPlayProbe
     // Room/screen selection is only observable when the target set covers more than one actor, so
     // the fixture requires three real targets and refuses a load that cannot show the chain.
     private const int RaidenRequiredTargets = 3;
+    // The chain's own target spacing along the lane. The three targets sit at 1x/2x/3x this
+    // distance, which is what fixes the path the original draws and therefore the beam reach the
+    // lane has to hold; the plan guard and the measured gate both derive from it (RaidenPlannedReach
+    // and PrepareRaidenLoad), and the placement below uses the same constant.
+    private const float RaidenTargetSpacing = 4f;
     private const int RaidenMaximumBones = 2048;
     private const int RaidenMaximumTargets = 64;
     private const int RaidenMaximumShots = 4096;
@@ -228,6 +233,7 @@ public sealed partial class RealPlayProbe
     private Vector2 raidenFirePoint, raidenAxis, raidenPerpendicular;
     private float raidenPositiveClearance, raidenNegativeClearance, raidenRequiredClearance, raidenBeamReach;
     private int raidenLaneCandidate, raidenLaneCandidates, raidenLaneScans;
+    private float raidenLaneBest = -1f;
     private PlayerController raidenPlayer;
     private Gun raidenEquipped, raidenPreviousGun;
     private int raidenEquippedId;
@@ -1293,7 +1299,7 @@ public sealed partial class RealPlayProbe
         if (bones <= 0) { failure = "the measured path produced no bones"; return false; }
         float reach = RaidenBeamReach(bones);
         raidenBeamReach = reach;
-        raidenRequiredClearance = reach + 2f;
+        raidenRequiredClearance = ProjectileInstanceArenaPlan.BeamLaneRequirement(reach);
         Log("RAIDEN-PLAN pathLength=" + length.ToString("R", CultureInfo.InvariantCulture)
             + " curves=" + centres.Count + " expectedBones=" + bones
             + " beamReach=" + reach.ToString("R", CultureInfo.InvariantCulture)
@@ -1409,8 +1415,24 @@ public sealed partial class RealPlayProbe
             raidenAxis = new Vector2(room.area.dimensions.x, room.area.dimensions.y).normalized;
             raidenFirePoint = center;
             raidenPositiveClearance = 8f;
-            raidenRequiredClearance = 10f;
-            bool lane = SelectRaidenLane(room);
+            // The floor the lane is *selected* with is the room's own promise, not a placeholder:
+            // `Admission -> Layout.ClearanceFloor` is the lane the selected layout was added to
+            // provide, it is the same object the admission table (and therefore the room the probe
+            // really generated) decides, and the offline contract proves that floor already covers
+            // this entry's measured beam requirement. A launch that did NOT get the long room fails
+            // here with its own number instead of quietly measuring in a room too short for the beam.
+            // The slot-only plan below is the *shorter* chain (the actors' own hitbox centres sit
+            // slightly off the slot), so this line is a planning floor; the binding relation
+            // "layout floor >= measured beam requirement" is pinned offline, and the measured
+            // gate below stays the authority for a real shot.
+            float plannedReach = RaidenPlannedReach(center);
+            float laneFloor = ProjectileInstanceArenaPlan.Current.ClearanceFloor;
+            InstanceFatal(laneFloor >= ProjectileInstanceArenaPlan.BeamLaneRequirement(plannedReach),
+                "FAIL_ARENA", "the generated room's own lane floor holds the beam plan floor="
+                + laneFloor.ToString("F3", CultureInfo.InvariantCulture) + " planned="
+                + ProjectileInstanceArenaPlan.BeamLaneRequirement(plannedReach).ToString("F3", CultureInfo.InvariantCulture));
+            raidenRequiredClearance = laneFloor;
+            bool lane = SelectRaidenLane(room, raidenRequiredClearance);
             InstanceFatal(lane, "FAIL_ARENA",
                 "raiden beam lane has sufficient flight clearance positive="
                 + raidenPositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " required="
@@ -1439,7 +1461,7 @@ public sealed partial class RealPlayProbe
                 {
                     // The three targets sit ON the lane, so the original's own chain really joins
                     // three consecutive pairs; a lateral offset would leave only two usable.
-                    Vector2 where = raidenFirePoint + raidenAxis * (4f + i * 4f);
+                    Vector2 where = RaidenTargetSlot(raidenFirePoint, raidenAxis, i);
                     AIActor target = AIActor.Spawn(raidenTargetPrefab, where, room, false,
                         AIActor.AwakenAnimationType.Default, false);
                     if (target == null) { InstanceFatal(false, "NOT_OBSERVED", "raiden target " + i + " spawned"); continue; }
@@ -1661,11 +1683,18 @@ public sealed partial class RealPlayProbe
 
     // The lane selector reuses the shared instance clearance scan so the lane is a real measured
     // clearance; no obstacle is moved and no collision setting is changed.
-    private bool SelectRaidenLane(RoomHandler room)
+    private bool SelectRaidenLane(RoomHandler room, float required)
     {
+        raidenRequiredClearance = required;
+        raidenLaneBest = -1f;
         Vector2 center = room.area.UnitCenter;
+        // The room's own long axis first. Both peers derive it from the same room rectangle, so the
+        // shot geometry cannot depend on which physical blockers one peer's own scan happens to run
+        // into, and it is still *measured*: the same bounds pre-check, cell check and real clearance
+        // scan as every other candidate decide it. A long room exists for exactly this lane.
+        Vector2 longAxis = room.area.dimensions.x >= room.area.dimensions.y ? Vector2.right : Vector2.up;
+        if (RaidenLaneCandidate(room, center, longAxis, required)) return true;
         float diagonal = Mathf.Atan2(room.area.dimensions.y, room.area.dimensions.x);
-        float best = -1f;
         for (int ring = 0; ring <= 4; ring++)
         {
             for (int x = -ring; x <= ring; x++)
@@ -1676,31 +1705,58 @@ public sealed partial class RealPlayProbe
                     Vector2 origin = center + new Vector2(x * 0.25f, y * 0.25f);
                     for (int angle = 0; angle < 36; angle++)
                     {
-                        int candidate = raidenLaneCandidates++;
                         float radians = diagonal + angle * 5f * Mathf.Deg2Rad;
                         Vector2 axis = new Vector2(Mathf.Cos(radians), Mathf.Sin(radians));
-                        if (InstanceBoundsClearance(room, origin, axis) < raidenRequiredClearance
-                            || InstanceBoundsClearance(room, origin, -axis) < raidenRequiredClearance
-                            || InstanceCellBlocked(origin)) continue;
-                        raidenLaneScans++;
-                        float positive = InstanceClearance(room, origin, axis, false);
-                        float negative = InstanceClearance(room, origin, -axis, false);
-                        float minimum = Mathf.Min(positive, negative);
-                        if (minimum > best)
-                        {
-                            best = minimum;
-                            raidenFirePoint = origin;
-                            raidenAxis = axis;
-                            raidenPositiveClearance = positive;
-                            raidenNegativeClearance = negative;
-                            raidenLaneCandidate = candidate;
-                        }
-                        if (positive >= raidenRequiredClearance && negative >= raidenRequiredClearance) return true;
+                        if (RaidenLaneCandidate(room, origin, axis, required)) return true;
                     }
                 }
             }
         }
-        return best >= raidenRequiredClearance;
+        return false;
+    }
+
+    // One candidate lane: the bounded bounds pre-check, the cell check, the real clearance scan in
+    // both directions, and the acceptance rule the plan half spells. The best-seen lane is recorded
+    // even when it is refused, so a failure reports the room's real numbers instead of the last try.
+    private bool RaidenLaneCandidate(RoomHandler room, Vector2 origin, Vector2 axis, float required)
+    {
+        int candidate = raidenLaneCandidates++;
+        if (InstanceBoundsClearance(room, origin, axis) < required
+            || InstanceBoundsClearance(room, origin, -axis) < required
+            || InstanceCellBlocked(origin)) return false;
+        raidenLaneScans++;
+        float positive = InstanceClearance(room, origin, axis, false);
+        float negative = InstanceClearance(room, origin, -axis, false);
+        if (Mathf.Min(positive, negative) > raidenLaneBest)
+        {
+            raidenLaneBest = Mathf.Min(positive, negative);
+            raidenFirePoint = origin;
+            raidenAxis = axis;
+            raidenPositiveClearance = positive;
+            raidenNegativeClearance = negative;
+            raidenLaneCandidate = candidate;
+        }
+        return ProjectileInstanceArenaPlan.LaneHolds(positive, negative, required);
+    }
+
+    // The slot ordinal `i` of the chain: the three targets sit ON the lane at fixed spacing, so the
+    // path they describe - and therefore the reach the lane must hold - is the same for every axis.
+    private static Vector2 RaidenTargetSlot(Vector2 origin, Vector2 axis, int ordinal)
+    {
+        return origin + axis * (RaidenTargetSpacing * (ordinal + 1));
+    }
+
+    // The reach the first shot will need, derived *before* a lane exists: the same Bezier chain the
+    // original draws, over the fixture's own target slots (the control points are rotated copies of
+    // the same 5-unit step, so this length does not depend on which axis is finally chosen).
+    private static float RaidenPlannedReach(Vector2 origin)
+    {
+        List<Vector2> centres = new List<Vector2>();
+        for (int i = 0; i < RaidenRequiredTargets; i++)
+            centres.Add(RaidenTargetSlot(origin, Vector2.right, i));
+        int bones = RaidenExpectedBones(
+            RaidenPathLength(new List<Vector2> { origin }, centres, Vector2.right), centres.Count);
+        return RaidenBeamReach(bones);
     }
 
     // ---- what a run must be able to refute ---------------------------------------

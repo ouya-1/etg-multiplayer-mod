@@ -346,6 +346,75 @@ public static class ProjectileInstanceArenaTests
             "offDefault=[" + string.Join(",", offDefault.ToArray()) + "] expected=["
                 + string.Join(",", new List<string>(expectedNonDefault.Keys).ToArray()) + "] misrouted=["
                 + string.Join(",", misrouted.ToArray()) + "]");
+        // ---- the runtime entry reads *this* table. `SelectFor` is the only place the arena runtime
+        // decides a layout, so for every admitted id it must hand back exactly the admission row's
+        // layout, and every top-level accessor the prototype, the published identity and the
+        // self-check really read must report that same object. A round that edits the table but
+        // leaves the runtime on the old room fails here instead of in a two-peer native run:
+        // build/native46-motion-20261018-101430Z shows a run where the table moved but the driver
+        // kept measuring in the old lane, and only the native log could tell.
+        List<string> unselected = new List<string>();
+        if (table == null) unselected.Add("admissions table unreadable");
+        else
+        {
+            for (int i = 0; i < table.Length; i++)
+            {
+                object row = table.GetValue(i);
+                string id = (string)row.GetType().GetField("Id", BindingFlags.Public | BindingFlags.Instance).GetValue(row);
+                ProjectileInstanceArenaPlan.Layout wired = (ProjectileInstanceArenaPlan.Layout)
+                    row.GetType().GetField("Layout", BindingFlags.Public | BindingFlags.Instance).GetValue(row);
+                ProjectileInstanceArenaPlan.Layout entered = ProjectileInstanceArenaPlan.SelectFor(id);
+                if (!ReferenceEquals(entered, wired)
+                    || !ReferenceEquals(ProjectileInstanceArenaPlan.Current, wired)
+                    || ProjectileInstanceArenaPlan.CurrentRoomName() != wired.RoomName
+                    || ProjectileInstanceArenaPlan.CurrentWidth() != wired.Width
+                    || ProjectileInstanceArenaPlan.CurrentHeight() != wired.Height
+                    || ProjectileInstanceArenaPlan.CurrentExitCellX0() != wired.ExitCellX0
+                    || ProjectileInstanceArenaPlan.CurrentExitCellX1() != wired.ExitCellX1
+                    || ProjectileInstanceArenaPlan.GuidText() != wired.GuidText()
+                    || ProjectileInstanceArenaPlan.RoomId() != wired.RoomId()
+                    || ProjectileInstanceArenaPlan.IdentityLine() != wired.IdentityLine())
+                    unselected.Add(id);
+            }
+        }
+        Check(table != null && unselected.Count == 0, "plan-runtime-entry-selects-the-admission-layout",
+            "unselected=[" + string.Join(",", unselected.ToArray()) + "]");
+        // #46 as it really ran: the entry's runtime room is the 80x40 long room, the same box the
+        // native install published (build/native46-motion-20261018-101430Z native/A/realplay.log:1),
+        // not the default 40x30 one the round was assumed to be stuck on.
+        ProjectileInstanceArenaPlan.Layout raidenRoom = ProjectileInstanceArenaPlan.SelectFor("raiden-multitarget-beam");
+        Check(ReferenceEquals(raidenRoom, ProjectileInstanceArenaPlan.LongLane)
+            && ProjectileInstanceArenaPlan.CurrentWidth() == 80 && ProjectileInstanceArenaPlan.CurrentHeight() == 40
+            && ProjectileInstanceArenaPlan.CurrentRoomName() == "T00ARENA80"
+            && ProjectileInstanceArenaPlan.IdentityLine().IndexOf("size=80x40", StringComparison.Ordinal) >= 0,
+            "plan-raiden-enters-the-long-room",
+            "the #46 entry must enter the 80x40 room: " + ProjectileInstanceArenaPlan.IdentityLine());
+        // The beam's own requirement, executed through the function the driver now calls and against
+        // the run's measured numbers: 21.5333233 units of chain -> 90 bones -> 22.25 reach -> 24.25.
+        Check(ProjectileInstanceArenaPlan.BeamLaneRequirement(22.25f) == 24.25f
+            && ProjectileInstanceArenaPlan.BeamLaneRequirement(0f) == 2f
+            && ProjectileInstanceArenaPlan.BeamLaneRequirement(28.8328152f) > 28.8328152f,
+            "plan-beam-lane-requirement-is-the-measured-reach-plus-margin",
+            "requirement=" + ProjectileInstanceArenaPlan.BeamLaneRequirement(22.25f).ToString("F3"));
+        Check(ProjectileInstanceArenaPlan.LaneHolds(24.25f, 24.25f, 24.25f)
+            && !ProjectileInstanceArenaPlan.LaneHolds(20.027757f, 19.5f, 24.25f)
+            && !ProjectileInstanceArenaPlan.LaneHolds(40f, 12f, 24.25f),
+            "plan-beam-lane-holds-both-directions",
+            "a lane short in either direction must not hold the beam");
+        // The room the entry is wired to must really provide it, through the same number the driver
+        // selects its lane with (`Layout.ClearanceFloor`) and through the geometry the fixture scans.
+        // Moving #46 onto a room too small for its own beam fails offline here instead of in the
+        // native run, which is what the placeholder floor let through last round.
+        ProjectileInstanceArenaPlan.Layout wiredRaidenRoom = ProjectileInstanceArenaPlan.LayoutFor("raiden-multitarget-beam");
+        float raidenNeeded = ProjectileInstanceArenaPlan.BeamLaneRequirement(22.25f);
+        Check(wiredRaidenRoom.ClearanceFloor >= raidenNeeded
+            && wiredRaidenRoom.LongAxisClearancePositive() >= raidenNeeded
+            && wiredRaidenRoom.LongAxisClearanceNegative() >= raidenNeeded,
+            "plan-long-lane-covers-the-raiden-beam",
+            "floor=" + wiredRaidenRoom.ClearanceFloor.ToString("F3") + " lane="
+                + wiredRaidenRoom.LongAxisClearancePositive().ToString("F3") + "/"
+                + wiredRaidenRoom.LongAxisClearanceNegative().ToString("F3")
+                + " required=" + raidenNeeded.ToString("F3"));
         // The default id sets the frozen identity and an unadmitted id still falls through to it.
         Check(ProjectileInstanceArenaPlan.LayoutFor("bashellisk-side-wave") == ProjectileInstanceArenaPlan.Default
             && ProjectileInstanceArenaPlan.LayoutFor("trail-zone-delayed-hit") == ProjectileInstanceArenaPlan.Default
@@ -847,6 +916,20 @@ public static class ProjectileInstanceArenaTests
         Check(arena.IndexOf("room.allowFloorDecoration = false;") >= 0
             && arena.IndexOf("room.allowWallDecoration = false;") >= 0, "arena-decorations-off",
             "the arena must not allow floor/wall decoration");
+        // ---- the runtime's only layout decision. Request is the single runtime entry: it must select
+        // from the admission table using the very instance id it just validated, and nothing else may
+        // write the selected layout, so the prototype, the published identity line and the self-check
+        // cannot fall back to another room behind the table's back.
+        string requestEntry = Section(arena,
+            "public static bool Request(string value, string instanceId, Action<string> log)",
+            "private static bool Install()");
+        Check(CountOf(arena, "current = LayoutFor(instanceId);") == 1
+            && CountOf(arena, "ProjectileInstanceArenaPlan.SelectFor(") == 1
+            && requestEntry.IndexOf("ProjectileInstanceArenaPlan.SelectFor(instanceId);") >= 0
+            && requestEntry.IndexOf("ProjectileInstanceArenaPlan.SelectFor(instanceId);")
+                < requestEntry.IndexOf("return Install();"),
+            "arena-runtime-entry-selects-from-the-admission-table",
+            "the runtime entry must select its layout from the admission table before installing");
         Check(arena.IndexOf("new PrototypeDungeonRoomCellData(string.Empty, CellType.FLOOR)") >= 0
             && arena.IndexOf("!layout.CellIsFloor(x, y)") >= 0, "arena-cells-all-open-floor",
             "every prototype cell must be open floor or the build must fail");

@@ -59,6 +59,33 @@ if(-not(Test-Path -LiteralPath (Join-Path $managed 'Assembly-CSharp.dll'))){
 $source=Join-Path $Out 'RaidenEvidenceCheck.cs'
 $exe=Join-Path $Out 'RaidenEvidenceCheck.exe'
 $module=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayRaidenBeamInstance.cs'))
+# #46 round 3: the lane must be *selected* against a real floor, not a placeholder that only the
+# late gate knows is too small. build/native46-motion-20261018-101430Z (native/A/realplay.log:113
+# vs :125) is exactly that shape: the selector ran at required=10.000, took the first lane it
+# cleared, and the post-measurement gate then refused that same lane at 24.250. The floor is now
+# the selected layout's own ClearanceFloor (32 for the long room, which the offline plan contract
+# proves covers the 24.25 beam), the plan's reach guard uses the same helper as the gate, and the
+# long axis is tried first so both peers derive the same lane from the same room rectangle.
+function Test-RaidenLaneSelection([string]$Text){
+    return $Text.Contains('private bool SelectRaidenLane(RoomHandler room, float required)') -and
+        $Text.Contains('float laneFloor = ProjectileInstanceArenaPlan.Current.ClearanceFloor;') -and
+        $Text.Contains('float plannedReach = RaidenPlannedReach(center);') -and
+        $Text.Contains('InstanceFatal(laneFloor >= ProjectileInstanceArenaPlan.BeamLaneRequirement(plannedReach),') -and
+        $Text.Contains('raidenRequiredClearance = laneFloor;') -and
+        $Text.Contains('bool lane = SelectRaidenLane(room, raidenRequiredClearance);') -and
+        $Text.Contains('return ProjectileInstanceArenaPlan.LaneHolds(positive, negative, required);') -and
+        -not $Text.Contains('raidenRequiredClearance = 10f;')
+}
+function Test-RaidenMeasuredGate([string]$Text){
+    return $Text.Contains('InstanceFatal(raidenPositiveClearance >= raidenRequiredClearance, "FAIL_ARENA"')
+}
+Check (Test-RaidenLaneSelection $module) 'the raiden lane is selected with the room own lane floor and a beam-plan guard, not a placeholder'
+Check (Test-RaidenMeasuredGate $module) 'the measured-reach gate is still enforced after the selection'
+Check ($module.Contains('Vector2 longAxis = room.area.dimensions.x >= room.area.dimensions.y ? Vector2.right : Vector2.up;')) 'the room own long axis is the first lane candidate'
+$placeholder=$module.Replace('raidenRequiredClearance = laneFloor;','raidenRequiredClearance = 10f;')
+Check (-not (Test-RaidenLaneSelection $placeholder)) 'a placeholder selector floor is refused by the same predicate'
+$noGate=$module.Replace('InstanceFatal(raidenPositiveClearance >= raidenRequiredClearance, "FAIL_ARENA"','InstanceFatal(true, "FAIL_ARENA"')
+Check (-not (Test-RaidenMeasuredGate $noGate)) 'a removed measured-reach gate is refused by the same predicate'
 $plainStart=$module.IndexOf('    private static fsData RaidenPlainJson(')
 $plainEnd=$module.IndexOf('    private void WriteRaidenEvidence()', $plainStart)
 if($plainStart -lt 0 -or $plainEnd -lt $plainStart){throw 'Plain evidence serializer method not found.'}

@@ -132,6 +132,12 @@ try {
             'plan-clearance-matches-oracle', 'plan-frozen-clearance',
             'plan-clearance-outruns-measured-requirement', 'plan-peer-identity-equal',
             'arena-prototype-before-hook', 'arena-hook-assigns-own-flow', 'arena-decorations-off',
+            # #46: the runtime entry must select exactly the admission table's layout, and the room
+            # the beam entry enters must really provide the beam's own measured requirement.
+            'plan-runtime-entry-selects-the-admission-layout', 'plan-raiden-enters-the-long-room',
+            'plan-beam-lane-requirement-is-the-measured-reach-plus-margin',
+            'plan-beam-lane-holds-both-directions', 'plan-long-lane-covers-the-raiden-beam',
+            'arena-runtime-entry-selects-from-the-admission-table',
             'arena-native-random-restored', 'arena-ownership-release', 'arena-prototype-owned-at-creation',
             'arena-flow-owned-at-creation', 'arena-single-current-flow-reference',
             'probe-arena-installed-in-awake-before-observation',
@@ -194,7 +200,11 @@ try {
            swaps = @(@{ from = 'BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,';
                         to = 'BindingFlags.Instance | BindingFlags.Public,' }) },
         @{ name = 'mutant-cleanup-any-return'; expected = 'cleanup-resolver-rejects-wrong-return'
-           swaps = @(@{ from = 'method.ReturnType != typeof(IEnumerator)'; to = 'method.ReturnType == null' }) }
+           swaps = @(@{ from = 'method.ReturnType != typeof(IEnumerator)'; to = 'method.ReturnType == null' }) },
+        # #46 负控：让运行时选择不再读准入表（即"改了表、运行时还是旧场地"那一类偏差），
+        # "运行时入口读的就是表里的布局" 断言必须变红。
+        @{ name = 'mutant-plan-selector-not-the-table'; expected = 'plan-runtime-entry-selects-the-admission-layout'
+           swaps = @(@{ from = 'current = LayoutFor(instanceId);'; to = 'current = Default;' }) }
     )
     foreach ($mutant in $planMutants) {
         $copy = Copy-MutantSource -Name $mutant.name -Source $arenaSource -Root $out -Swaps $mutant.swaps

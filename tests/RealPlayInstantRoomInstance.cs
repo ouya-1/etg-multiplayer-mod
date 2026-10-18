@@ -61,8 +61,15 @@
 //   * The object lives exactly one frame, which is why the observation hook is a Harmony postfix on
 //     `Projectile.Start` (the moment `SpawnManager.SpawnProjectile` instantiates it, still inside the
 //     synchronous fire call) and a Harmony postfix on `InstantlyDamageAllProjectile.ProcessEnemy`.
-//     A LateUpdate sample would always see an empty world, so the per-frame sample only records the
-//     live channel and the radial-slow series; the object's own record comes from those hooks.
+//     A LateUpdate sample can never see this object, so the live moments that are sampled are the
+//     original's own `Move()` (prefix: the object is positioned and alive) and its own `DieInAir`
+//     (prefix: the last live position); Motion records a real position row at each of them.
+//   * Its replicated identity is the product's own 0x77 player-shot id (`frame.id`), read from
+//     `localPlayerShots` on the authority (plus the product's own replay window when the live entry
+//     is already retired) and from `teammateShots` on the peer. The enemy registries
+//     (`hostProjectileIds`/`hostProjectiles`/`remoteProjectileIds`/`remoteProjectiles`) can never
+//     carry it: `src/EtgMultiplayerProjectiles.cs:552-558` refuses every projectile the player
+//     channel already claimed and requires an AIActor owner.
 //   * The measured damage is compared against the prefab's own base damage, so this entry can state
 //     "the damage really landed" without claiming the vanilla run carried no damage multiplier.
 //   * The `StaticReferenceManager.AllProjectiles` bounce branch inside Move() is a cross-projectile
@@ -70,8 +77,10 @@
 //     other projectiles were live at the moment, and never claims that branch.
 //   * `-etgm-projectile-count` is the number of fire *attempts* this entry schedules, never a bullet
 //     count and never a claim about how many times the gun could fire.
-//   * Performance never writes per-object trajectory rows (there is no trajectory: the object cannot
-//     move) and reuses the shared low-overhead frame series.
+//   * Performance never writes per-object rows (there is no trajectory: the object cannot move), it
+//     reuses the shared low-overhead frame series, and it drives the attempts at the fastest cadence
+//     the original input shape allows so the product's own player-shot work set really holds several
+//     of this entry's shots at once. Those peaks are judged by the acceptance, not merely published.
 //
 // The measurement mode and request parameters are the existing ones
 // (`-etgm-projectile-observation Motion|Performance`, `-etgm-projectile-count`,
@@ -119,6 +128,9 @@ public sealed partial class RealPlayProbe
     private const float InstantRoomSlowMarginSeconds = 3f;
     private const float InstantRoomMaximumSlowSeconds = 20f;
     private const float InstantRoomSlowTolerance = 0.05f;
+    // Bound on per-object per-frame position rows (Motion only).  A one-frame object yields a
+    // handful; the cap only keeps the evidence file bounded and every drop is counted.
+    private const int InstantRoomMaximumSamples = 64;
 
     private bool InstantRoomMode { get { return projectileInstanceId == InstantRoomInstanceId; } }
 
@@ -193,6 +205,13 @@ public sealed partial class RealPlayProbe
         public Vector2 origin;
         public bool visible;
         public string endReason;
+        // Which real product table bound this object's replicated id, and the per-frame position
+        // samples this entry really read from the live object (Motion only: Performance writes no
+        // per-object rows).
+        public string identityChannel;
+        public readonly List<Dictionary<string, object>> samples = new List<Dictionary<string, object>>();
+        public int rows;
+        public int liveFrames, liveChannelFrames;
         public int liveProjectilesAtMove;
         public int creationsSeenBeforeRelease;
         public float nearestDistance = -1f, farthestDistance = -1f;
@@ -240,16 +259,35 @@ public sealed partial class RealPlayProbe
     private readonly HashSet<uint> instantRoomSeenIds = new HashSet<uint>();
     private readonly Dictionary<uint, long> instantRoomFirstSeen = new Dictionary<uint, long>();
     private readonly List<Dictionary<string, object>> instantRoomSightings = new List<Dictionary<string, object>>();
+    private readonly Dictionary<uint, Dictionary<string, object>> instantRoomSightingRows =
+        new Dictionary<uint, Dictionary<string, object>>();
+    // The real Projectiles this fixture's own gun really created.  Membership in the product's
+    // player-shot table is decided by reference to these objects, never by a re-derived id.
+    private readonly HashSet<Projectile> instantRoomShotProjectiles = new HashSet<Projectile>();
+    // Ids the client's own player-shot table carried but whose product description does NOT resolve
+    // to this ticket's prefab, so they are not claimed as observations of this entry.
+    private readonly HashSet<uint> instantRoomReplicaRejectedIds = new HashSet<uint>();
     private readonly List<InstantRoomSlow> instantRoomSlows = new List<InstantRoomSlow>();
     private readonly List<Dictionary<string, object>> instantRoomSlowSamples = new List<Dictionary<string, object>>();
     private bool instantRoomRunning, instantRoomMotion, instantRoomValidated, instantRoomPassed;
-    private bool instantRoomTrajectorySampled, instantRoomSetMatched;
+    private bool instantRoomSetMatched;
     private bool instantRoomAmbientOutlived, instantRoomLoadCompleteObserved;
-    private bool instantRoomInputRestored, instantRoomHarnessCreated;
+    private bool instantRoomInputRestored, instantRoomHarnessCreated, instantRoomHarnessArmed;
     private bool instantRoomMultiTargetObserved;
     private int instantRoomCreated, instantRoomAttemptFrames, instantRoomColdAttempts;
     private int instantRoomUnbound, instantRoomDuplicate, instantRoomReceivedNoTarget, instantRoomMissed;
-    private int instantRoomPeakAlive, instantRoomPeakSourceAlive;
+    // peakWorldAlive: peak of the fixture's own simultaneously present player-shot entries on this
+    // peer's own channel table (localPlayerShots on the authority, teammateShots on the client).
+    // peakSourceAlive: peak of simultaneously live source objects.  peakPendingReplays: peak of the
+    // fixture's own shots kept in the product's player-shot replay window after their object died.
+    private int instantRoomPeakAlive, instantRoomPeakSourceAlive, instantRoomPeakPendingReplays;
+    private int instantRoomOverlapFrames, instantRoomSampledObjects, instantRoomSamples, instantRoomSampleDrops;
+    private int instantRoomProcessedShots, instantRoomReceivedTotal, instantRoomReplicaRejections;
+    private int instantRoomLastDispatchFrame = -1, instantRoomDispatchGaps, instantRoomDispatchGapFrames;
+    // Real trigger presses this drive emitted. A press the gun's own cooldown refuses creates no
+    // object, so it is not counted as an attempt: the attempt is retried instead of being lost.
+    private int instantRoomPresses;
+    private bool instantRoomResolverUnavailable;
     private int instantRoomRowsDropped, instantRoomAmbientPeak;
     private int instantRoomPulseStage, instantRoomPulseFrames, instantRoomPulseHeldFrames;
     private int instantRoomPulsePressFrame, instantRoomPulseReleaseFrame;
@@ -263,7 +301,6 @@ public sealed partial class RealPlayProbe
     private float instantRoomSlowSeconds, instantRoomSlowRequiredSeconds;
     private string instantRoomLoadFailure, instantRoomSlowFailure;
     private string instantRoomArenaProblem;
-    private IDictionary instantRoomWorldMap;
     private GameObject instantRoomVfxHarness;
     private readonly List<GameObject> instantRoomOwnedVfx = new List<GameObject>();
     private static readonly FieldInfo InstantRoomDamagedVfxField =
@@ -540,6 +577,15 @@ public sealed partial class RealPlayProbe
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterStart"));
         observation.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "ProcessEnemy"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterProcessEnemy"));
+        // The original's own Move is where a live position sample is possible (see the comment on the
+        // handler). It is patched defensively: a missing method must not abort the whole entry, and the
+        // gap is reported instead of being hidden.
+        MethodInfo instantRoomMove = AccessTools.Method(typeof(InstantlyDamageAllProjectile), "Move");
+        if (instantRoomMove != null)
+            observation.Patch(instantRoomMove,
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomBeforeMove"));
+        else
+            Log("INSTANT-ROOM no InstantlyDamageAllProjectile.Move method to sample; Motion rows come from DieInAir only");
         observation.Patch(AccessTools.Method(typeof(Projectile), "DieInAir"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomBeforeDieInAir"));
         observation.Patch(AccessTools.Method(typeof(AIActor), "PlayEffectOnActor"),
@@ -563,12 +609,33 @@ public sealed partial class RealPlayProbe
         p.OnInstantRoomProjectile(native);
     }
 
+    // Parameters are read through `__args` on purpose: a Harmony injection by name silently yields
+    // null/0 when the native parameter is called something else, which would turn the whole target-set
+    // observation into "nothing was ever received" without any error.
     public static void InstantRoomAfterProcessEnemy(InstantlyDamageAllProjectile __instance,
-        AIActor a, float b)
+        object[] __args)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning || __instance == null || __args == null) return;
+        AIActor a = __args.Length > 0 ? __args[0] as AIActor : null;
+        float b = 0f;
+        if (__args.Length > 1 && __args[1] != null)
+        {
+            try { b = Convert.ToSingle(__args[1], CultureInfo.InvariantCulture); }
+            catch (Exception) { b = 0f; }
+        }
+        p.OnInstantRoomProcessEnemy(__instance, a, b);
+    }
+
+    // The original's own Move runs inside Projectile.Update and ends with DieInAir, so a LateUpdate
+    // sample can never see this object. These two hooks are the live moments that can be sampled:
+    // the original's own Move (the object is positioned and alive) and its own DieInAir (the last
+    // live position). Motion records a real position row at each of them.
+    public static void InstantRoomBeforeMove(InstantlyDamageAllProjectile __instance)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.instantRoomRunning || __instance == null) return;
-        p.OnInstantRoomProcessEnemy(__instance, a, b);
+        p.OnInstantRoomMove(__instance);
     }
 
     public static void InstantRoomBeforeDieInAir(Projectile __instance)
@@ -577,22 +644,45 @@ public sealed partial class RealPlayProbe
         if (p == null || !p.instantRoomRunning || __instance == null) return;
         InstantRoomShot shot;
         if (!p.instantRoomByProjectile.TryGetValue(__instance, out shot)) return;
-        shot.diedFrame = Time.frameCount;
-        shot.liveProjectilesAtMove = InstantRoomLiveProjectileCount();
+        p.OnInstantRoomDieInAir(shot);
     }
 
-    public static void InstantRoomAfterPlayEffect(AIActor __instance, GameObject effect,
+    private void OnInstantRoomMove(InstantlyDamageAllProjectile native)
+    {
+        InstantRoomShot shot;
+        if (!instantRoomByProjectile.TryGetValue(native, out shot)) return;
+        shot.liveFrames++;
+        if (Time.frameCount > instantRoomLastObjectFrame) instantRoomLastObjectFrame = Time.frameCount;
+        if (instantRoomMotion) SampleInstantRoomPosition(shot, "move");
+    }
+
+    private void OnInstantRoomDieInAir(InstantRoomShot shot)
+    {
+        shot.diedFrame = Time.frameCount;
+        shot.liveProjectilesAtMove = InstantRoomLiveProjectileCount();
+        if (Time.frameCount > instantRoomLastObjectFrame) instantRoomLastObjectFrame = Time.frameCount;
+        if (instantRoomMotion) SampleInstantRoomPosition(shot, "die_in_air");
+    }
+
+    public static void InstantRoomAfterPlayEffect(AIActor __instance, object[] __args,
         ref GameObject __result)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.instantRoomRunning || __instance == null) return;
+        GameObject effect = __args != null && __args.Length > 0 ? __args[0] as GameObject : null;
         p.OnInstantRoomPlayEffect(__instance, effect, __result);
     }
 
-    public static void InstantRoomAfterDamage(HealthHaver __instance, float damage)
+    public static void InstantRoomAfterDamage(HealthHaver __instance, object[] __args)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.instantRoomRunning || __instance == null) return;
+        if (p == null || !p.instantRoomRunning || __instance == null || __args == null) return;
+        float damage = 0f;
+        if (__args.Length > 0 && __args[0] != null)
+        {
+            try { damage = Convert.ToSingle(__args[0], CultureInfo.InvariantCulture); }
+            catch (Exception) { damage = 0f; }
+        }
         p.OnInstantRoomDamage(__instance, damage);
     }
 
@@ -628,13 +718,20 @@ public sealed partial class RealPlayProbe
         shot.projectile = native;
         shot.native = native;
         shot.ordinal = instantRoomShots.Count;
-        shot.worldId = InstantRoomWorldId(native);
+        // The replicated identity is the product's own player-shot id (0x77: `frame.id`), which a
+        // Projectile does not carry itself (`Projectile` has no `id` member at all).  It is bound
+        // from the product's own player-shot table in the per-frame observer below
+        // (ObserveInstantRoomSourceChannel), by reference to this exact Projectile: reading
+        // `Member(Projectile, "id")` here could only ever produce 0.
+        shot.worldId = 0;
+        instantRoomShotProjectiles.Add(native);
         shot.firstFrame = Time.frameCount;
         shot.spawnedAt = Stopwatch.GetTimestamp();
         shot.origin = native.transform.position.XY();
         shot.visible = native.sprite != null && native.sprite.renderer != null
             && native.sprite.renderer.enabled && native.gameObject.activeInHierarchy;
         shot.expectedDamage = native.ModifiedDamage;
+        shot.placedCount = instantRoomTargets.Count;
         shot.damagedVfxName = instantRoomConfig == null ? null : instantRoomConfig.damagedEnemyVfxName;
         if (instantRoomAmbientPrefabObject == null && instantRoomConfig != null)
             instantRoomAmbientPrefabObject =
@@ -675,6 +772,7 @@ public sealed partial class RealPlayProbe
         InstantRoomShot shot;
         if (!instantRoomByProjectile.TryGetValue(native, out shot)) return;
         shot.processed = true;
+        instantRoomReceivedTotal++;
         if (!shot.queryPositionCaptured)
         {
             shot.queryPositionCaptured = true;
@@ -762,10 +860,18 @@ public sealed partial class RealPlayProbe
     private void OnInstantRoomPlayEffect(AIActor actor, GameObject effect, GameObject spawned)
     {
         if (effect == null) return;
-        if (instantRoomVfxHarness != null && effect == instantRoomVfxHarness)
+        // The fixture's own harness play and the original's own per-hit play use the SAME live
+        // prefab (the component's own DamagedEnemyVFX object), so reference equality alone cannot
+        // tell them apart: the harness call is bracketed by an arm flag that is consumed by exactly
+        // one call, and every other call is attributed to the object that really reached the actor.
+        if (instantRoomHarnessArmed && instantRoomVfxHarness != null && effect == instantRoomVfxHarness)
         {
+            instantRoomHarnessArmed = false;
             instantRoomHarnessCreated = true;
             if (spawned != null) instantRoomOwnedVfx.Add(spawned);
+            Log("INSTANT-ROOM vfx-harness observed host=" + actor.name
+                + " spawned=" + (spawned == null ? "null" : spawned.name)
+                + " frame=" + Time.frameCount);
             return;
         }
         for (int i = 0; i < instantRoomShots.Count; i++)
@@ -864,34 +970,26 @@ public sealed partial class RealPlayProbe
     // ---- observation -----------------------------------------------------------
     // The per-frame sample runs in LateUpdate, i.e. after every Move() of that frame; the objects
     // themselves are one frame old and are gone before this can see them again, which is why the
-    // object's own record comes from the hooks above.  What this sample owns is the live world
-    // channel, the bounded frame series, and the radial-slow series -- the target's own real
-    // `LocalTimeScale` member, sampled every frame the original's own ProcessSlow coroutine writes it.
+    // object's own record comes from the hooks above.  What this sample owns is the product's own
+    // live player-shot channel on each peer, the bounded frame series, the per-object position
+    // samples (Motion only) and the radial-slow series -- the target's own real `LocalTimeScale`
+    // member, sampled every frame the original's own ProcessSlow coroutine writes it.
+    //
+    // Channel choice: this entry's object is the PLAYER's gun projectile, so it travels on the
+    // product's own 0x77 player-shot channel -- `localPlayerShots` on the authority (keyed by the
+    // real Projectile, the shot's own wire id in `frame.id`) and `teammateShots` on the peer
+    // (keyed by the product's own (slot,id) key).  The enemy/world maps this entry used to read
+    // (`hostProjectiles`/`remoteProjectiles`) are keyed by uint and can never carry it:
+    // `CaptureEnemyProjectile` refuses every projectile the player channel already claimed
+    // (src/EtgMultiplayerProjectiles.cs:552-555) and requires an AIActor owner (:556-558).  Reading
+    // `entry.Key as Projectile` from a uint-keyed table could only ever be null.
     private void ObserveInstantRoomFrame()
     {
         if (!instantRoomRunning) return;
         instantRoomAttemptFrames++;
         instantRoomObservedSeconds = Time.realtimeSinceStartup - instantRoomAttemptSeconds;
-        instantRoomWorldMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
-        if (instantRoomWorldMap != null)
-        {
-            int live = 0;
-            foreach (DictionaryEntry entry in instantRoomWorldMap)
-            {
-                uint id = InstantRoomWorldId(entry.Value);
-                if (id == 0) { instantRoomUnbound++; continue; }
-                live++;
-                if (!instantRoomSeenIds.Add(id)) continue;
-                instantRoomFirstSeen.Add(id, Stopwatch.GetTimestamp());
-                Projectile projectile = entry.Key as Projectile;
-                instantRoomSightings.Add(InstantRoomObjectRecord("worldId", id,
-                    "prefab", projectile == null ? null : projectile.name,
-                    "position", projectile == null ? null : Vec(projectile.transform.position.XY()),
-                    "visible", projectile != null && projectile.sprite != null
-                        && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled));
-            }
-            if (live > instantRoomPeakAlive) instantRoomPeakAlive = live;
-        }
+        if (role == "A") ObserveInstantRoomSourceChannel();
+        else ObserveInstantRoomReplicaChannel();
         int alive = 0;
         for (int i = 0; i < instantRoomShots.Count; i++)
         {
@@ -924,15 +1022,159 @@ public sealed partial class RealPlayProbe
             for (int i = 0; i < instantRoomShots.Count; i++)
                 instantRoomShots[i].ambientStarted = true;
         }
-        if (role == "A" && instantRoomMotion)
+    }
+
+    // One real per-frame position sample of a live object, read from the object's own transform.
+    // This is the sample "Motion really sampled the live objects' own positions" is judged on; the
+    // creation-time `visible` snapshot is no longer used for it.
+    private void SampleInstantRoomPosition(InstantRoomShot shot, string phase)
+    {
+        if (shot == null || shot.projectile == null) return;
+        if (shot.samples.Count >= InstantRoomMaximumSamples) { instantRoomSampleDrops++; return; }
+        Vector2 here = shot.projectile.transform.position.XY();
+        bool visible = shot.projectile.sprite != null && shot.projectile.sprite.renderer != null
+            && shot.projectile.sprite.renderer.enabled;
+        shot.samples.Add(InstantRoomObjectRecord("phase", phase, "frame", Time.frameCount,
+            "x", here.x, "y", here.y, "visible", visible, "worldId", shot.worldId));
+        shot.rows++;
+        instantRoomSamples++;
+        if (shot.samples.Count == 1) instantRoomSampledObjects++;
+    }
+
+    // The authority's own half of the product's player-shot channel.  `localPlayerShots` is keyed
+    // by the real Projectile and carries the shot's own 0x77 id in `frame.id`; because this object
+    // lives one frame, the same shot's own production record (`pendingPlayerShotReplays`, which
+    // keeps an ended shot for the product's 0.2 s replay window) is read as the second real source
+    // when the live table no longer holds it.  Both are the player channel; neither is the enemy
+    // registry.  Which table really bound each id is published per object.
+    private void ObserveInstantRoomSourceChannel()
+    {
+        IDictionary live = Field<IDictionary>("localPlayerShots");
+        int liveCount = 0;
+        if (live != null)
         {
-            for (int i = 0; i < instantRoomShots.Count; i++)
+            foreach (DictionaryEntry entry in live)
             {
-                InstantRoomShot shot = instantRoomShots[i];
-                if (shot.projectile == null || shot.projectile.gameObject == null) continue;
-                if (shot.visible) instantRoomTrajectorySampled = true;
+                Projectile projectile = entry.Key as Projectile;
+                if (projectile == null || !instantRoomShotProjectiles.Contains(projectile)) continue;
+                liveCount++;
+                uint id = InstantRoomPlayerShotId(entry.Value);
+                InstantRoomShot shot = InstantRoomShotFor(projectile);
+                if (id == 0) continue;
+                if (shot != null) shot.liveChannelFrames++;
+                if (shot != null) InstantRoomBindId(shot, id, "localPlayerShots");
+                RecordInstantRoomSighting(id, "localPlayerShots", projectile.name, projectile.sprite,
+                    projectile.transform.position);
             }
         }
+        IList replays = Field<IList>("pendingPlayerShotReplays");
+        int replayCount = 0;
+        if (replays != null)
+        {
+            for (int i = 0; i < replays.Count; i++)
+            {
+                object record = replays[i];
+                if (record == null) continue;
+                object frame = InstantRoomSafeMember(record, "frame");
+                Projectile projectile = InstantRoomSafeMember(frame, "projectile") as Projectile;
+                if (projectile == null || !instantRoomShotProjectiles.Contains(projectile)) continue;
+                replayCount++;
+                uint id = InstantRoomPlayerShotId(frame);
+                InstantRoomShot shot = InstantRoomShotFor(projectile);
+                if (shot != null && id != 0) InstantRoomBindId(shot, id, "pendingPlayerShotReplays");
+            }
+        }
+        if (liveCount > instantRoomPeakAlive) instantRoomPeakAlive = liveCount;
+        if (replayCount > instantRoomPeakPendingReplays) instantRoomPeakPendingReplays = replayCount;
+        // The real overlapping load this fixture imposes on the product's own player-shot work set:
+        // live entries plus the shots still being replayed for their peer.
+        if (liveCount + replayCount >= 2) instantRoomOverlapFrames++;
+    }
+
+    // The peer's half of the same channel.  `teammateShots` is the product's own replicated player
+    // shots; a record is only claimed as an observation of THIS entry when the product's own
+    // description resolver turns its frame into a prefab that really carries
+    // `InstantlyDamageAllProjectile` (and, when the bound configuration is known, when the
+    // description really names the bound gun).  An unrelated replicated shot can therefore never
+    // stand in for this ticket's object.
+    private void ObserveInstantRoomReplicaChannel()
+    {
+        IDictionary shots = Field<IDictionary>("teammateShots");
+        if (shots == null) return;
+        int live = 0;
+        foreach (DictionaryEntry entry in shots)
+        {
+            object record = entry.Value;
+            if (record == null) continue;
+            object frame = InstantRoomSafeMember(record, "frame");
+            if (frame == null) continue;
+            uint id = InstantRoomPlayerShotId(frame);
+            if (id == 0) continue;
+            Projectile prefab = InstantRoomFramePrefab(frame);
+            if (!InstantRoomFrameBelongsToTicket(frame, prefab))
+            {
+                if (instantRoomReplicaRejectedIds.Add(id)) instantRoomReplicaRejections++;
+                continue;
+            }
+            live++;
+            tk2dBaseSprite visual = InstantRoomSafeMember(record, "visual") as tk2dBaseSprite;
+            RecordInstantRoomSighting(id, "teammateShots", prefab == null ? null : prefab.name, visual,
+                visual == null ? (Vector3?)null : visual.transform.position);
+        }
+        if (live > instantRoomPeakAlive) instantRoomPeakAlive = live;
+        if (live >= 2) instantRoomOverlapFrames++;
+    }
+
+    // The product's own receiver-side description resolver, called read-only so the membership test
+    // is exactly the receiver's own answer and not a second implementation of it.
+    private Projectile InstantRoomFramePrefab(object frame)
+    {
+        if (frame == null) return null;
+        try
+        {
+            Projectile prefab = Call("ResolvePlayerShotPrefab", frame) as Projectile;
+            return prefab;
+        }
+        catch (Exception error)
+        {
+            if (!instantRoomResolverUnavailable)
+            {
+                instantRoomResolverUnavailable = true;
+                Log("INSTANT-ROOM receiver description resolver unavailable: " + error.Message);
+            }
+            return null;
+        }
+    }
+
+    private bool InstantRoomFrameBelongsToTicket(object frame, Projectile prefab)
+    {
+        if (frame == null || prefab == null) return false;
+        if (prefab.GetComponent<InstantlyDamageAllProjectile>() == null) return false;
+        if (instantRoomConfig != null && instantRoomConfig.gunId > 0)
+        {
+            object template = InstantRoomSafeMember(frame, "template");
+            if (template == null) return false;
+            int gun;
+            try { gun = Convert.ToInt32(template, CultureInfo.InvariantCulture); }
+            catch (Exception) { return false; }
+            if (gun != instantRoomConfig.gunId) return false;
+        }
+        return true;
+    }
+
+    private InstantRoomShot InstantRoomShotFor(Projectile projectile)
+    {
+        InstantRoomShot shot;
+        if (projectile == null || !instantRoomByProjectile.TryGetValue(projectile, out shot)) return null;
+        return shot;
+    }
+
+    private static void InstantRoomBindId(InstantRoomShot shot, uint id, string channel)
+    {
+        if (shot == null || id == 0) return;
+        if (shot.worldId != 0) return;
+        shot.worldId = id;
+        shot.identityChannel = channel;
     }
 
     private int instantRoomLastObjectFrame = -1;
@@ -1004,15 +1246,90 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return null; }
     }
 
-    private static uint InstantRoomWorldId(object value)
+    // The product's own player-shot id.  A PlayerShot record carries it in `frame.id`; a bare
+    // frame object carries it directly.  Unity's Projectile has no `id` member at all, so this
+    // entry never reads one from a Projectile -- the id always comes from the player-shot record.
+    private static uint InstantRoomPlayerShotId(object value)
     {
         if (value == null) return 0;
-        try
-        {
-            object id = Member<object>(value, "id");
-            return id == null ? 0 : Convert.ToUInt32(id, CultureInfo.InvariantCulture);
-        }
+        object frame = value;
+        object nested = InstantRoomSafeMember(value, "frame");
+        if (nested != null) frame = nested;
+        object id = InstantRoomSafeMember(frame, "id");
+        if (id == null) return 0;
+        try { return Convert.ToUInt32(id, CultureInfo.InvariantCulture); }
         catch (Exception) { return 0; }
+    }
+
+    private static object InstantRoomSafeMember(object target, string name)
+    {
+        if (target == null) return null;
+        try { return Member<object>(target, name); }
+        catch (Exception) { return null; }
+    }
+
+    // One real replicated/own player-shot id with the live resource this peer really has for it.
+    // A row is latched once per id; `visible` becomes true only when the resource was really drawn,
+    // and the moment it did is published instead of being assumed.
+    private void RecordInstantRoomSighting(uint id, string channel, string prefab, tk2dBaseSprite sprite,
+        Vector3? position)
+    {
+        if (id == 0) return;
+        instantRoomSeenIds.Add(id);
+        bool visible = sprite != null && sprite.renderer != null && sprite.renderer.enabled
+            && sprite.gameObject != null && sprite.gameObject.activeInHierarchy;
+        string material = sprite == null || sprite.renderer == null
+            || sprite.renderer.sharedMaterial == null ? null : sprite.renderer.sharedMaterial.name;
+        long now = Stopwatch.GetTimestamp();
+        Dictionary<string, object> row;
+        if (!instantRoomSightingRows.TryGetValue(id, out row))
+        {
+            if (!instantRoomFirstSeen.ContainsKey(id)) instantRoomFirstSeen.Add(id, now);
+            row = InstantRoomObjectRecord("worldId", id, "channel", channel, "prefab", prefab,
+                "sprite", sprite == null ? null : sprite.name, "material", material,
+                "visible", visible, "visibleAtFirstSeen", visible,
+                "firstSeenAt", now, "firstSeenFrame", Time.frameCount,
+                "position", position.HasValue ? Vec(position.Value.XY()) : null);
+            instantRoomSightingRows.Add(id, row);
+            instantRoomSightings.Add(row);
+            return;
+        }
+        if (visible && !Convert.ToBoolean(row["visible"]))
+        {
+            row["visible"] = true;
+            row["firstVisibleFrame"] = Time.frameCount;
+            row["sprite"] = sprite == null ? null : sprite.name;
+            row["material"] = material;
+            if (position.HasValue) row["position"] = Vec(position.Value.XY());
+        }
+    }
+
+    // The aggregate of every shot's own sample/trajectory rows.
+    private int InstantRoomWrittenRows()
+    {
+        int total = 0;
+        for (int i = 0; i < instantRoomShots.Count; i++) total += instantRoomShots[i].rows;
+        return total;
+    }
+
+    // Which real product table bound each created object's id, as a compact audit string.
+    private string InstantRoomIdentitySummary()
+    {
+        int local = 0, replay = 0, none = 0;
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            InstantRoomShot shot = instantRoomShots[i];
+            if (shot.worldId == 0) none++;
+            else if (shot.identityChannel == "localPlayerShots") local++;
+            else if (shot.identityChannel == "pendingPlayerShotReplays") replay++;
+        }
+        return "localPlayerShots=" + local + " pendingPlayerShotReplays=" + replay + " unbound=" + none;
+    }
+
+    private float InstantRoomAverageDispatchGap()
+    {
+        return instantRoomDispatchGaps <= 0 ? 0f
+            : (float)instantRoomDispatchGapFrames / instantRoomDispatchGaps;
     }
 
     private void InstantRoomCheck(bool passed, string name)
@@ -1234,7 +1551,11 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(1);
             yield return new WaitForSeconds(2f);
             yield return Barrier("instant-room-idle");
-            if (role == "A") { CreateInstantRoomVfxHarness(); PlayInstantRoomVfxHarness(); }
+            // The harness is bound here, but it is PLAYED below, after instantRoomRunning is set and
+            // after the peer announced it is listening: the PlayEffectOnActor postfix returns before
+            // it can record anything while the window is closed, so playing it here left
+            // instantRoomHarnessCreated false for the whole run while the acceptance read it.
+            if (role == "A") CreateInstantRoomVfxHarness();
             BeginProjectileCasePhase(2);
             instantRoomRunning = true;
             instantRoomAttemptSeconds = Time.realtimeSinceStartup;
@@ -1248,23 +1569,59 @@ public sealed partial class RealPlayProbe
             yield return Barrier("instant-room-observers-ready");
             if (role == "A")
             {
+                // The harness plays now: the window is open (instantRoomRunning was set above) and
+                // the peer has announced it is listening, so the postfix on AIActor.PlayEffectOnActor
+                // really sees this call and can record it.
+                PlayInstantRoomVfxHarness();
                 int scheduled = Mathf.Clamp(attempts, 1, InstantRoomMaximumAttempts);
+                // Performance is the pressure lane of this ticket: the attempts are dispatched
+                // back-to-back at the fastest cadence the original input shape allows (press, hold
+                // and release each take one whole frame), so the product's own player-shot work set
+                // really holds several of this entry's shots at once and the peaks below are
+                // MEASURED. The previous drive waited for the whole pulse to return to idle and
+                // added a >=0.35 s gap, which kept the peak pinned at 1 and made the Performance lane
+                // report a load it never imposed. Motion keeps the attempts apart so each object's
+                // own observation window stays clean.
+                bool burst = !instantRoomMotion;
                 float interval = Mathf.Max(0.35f, (float)seconds / (scheduled + 1f));
                 float fireAt = Time.realtimeSinceStartup;
-                int dispatched = 0;
+                int fired = 0;
+                int createdBeforePulse = instantRoomCreated;
+                bool pulsePending = false;
                 while (Time.realtimeSinceStartup - instantRoomAttemptSeconds < seconds
-                    && dispatched < scheduled)
+                    && fired < scheduled)
                 {
-                    if (instantRoomPulseStage == 0 && Time.realtimeSinceStartup >= fireAt)
+                    if (instantRoomPulseStage == 0
+                        && (burst || Time.realtimeSinceStartup >= fireAt))
                     {
-                        DispatchInstantRoom(dispatched);
-                        dispatched++;
-                        instantRoomColdAttempts = dispatched;
-                        fireAt = Time.realtimeSinceStartup + interval;
+                        // The finished press is judged by what the engine really produced. A press the
+                        // gun's own fire cooldown refused creates nothing, so it is not an attempt and
+                        // the fire is retried; the requested number of real fires is never reduced.
+                        if (pulsePending)
+                        {
+                            if (instantRoomCreated > createdBeforePulse) fired++;
+                            pulsePending = false;
+                        }
+                        if (fired >= scheduled) break;
+                        createdBeforePulse = instantRoomCreated;
+                        DispatchInstantRoom(instantRoomPresses);
+                        instantRoomPresses++;
+                        pulsePending = true;
+                        if (!burst) fireAt = Time.realtimeSinceStartup + interval;
                     }
                     AdvanceInstantRoomPulse();
                     yield return null;
                 }
+                // Deliver the last pulse's hold and release. Leaving the loop right after a dispatch
+                // used to leave forceFireDown latched and the release undelivered, so the
+                // press/release claim could never be observed for the last attempt.
+                while (instantRoomPulseStage != 0)
+                {
+                    AdvanceInstantRoomPulse();
+                    yield return null;
+                }
+                if (pulsePending && instantRoomCreated > createdBeforePulse) fired++;
+                instantRoomColdAttempts = fired;
                 // The radial slow keeps writing the targets' own LocalTimeScale long after the
                 // one-frame object is gone; hold the window open for the original's own total slow
                 // time so "it recovered to 1" is a real observation and not an assumption.
@@ -1372,10 +1729,20 @@ public sealed partial class RealPlayProbe
         AIActor host = instantRoomTargets[0];
         if (host == null) return;
         instantRoomVfxHarness.SetActive(true);
+        // The play must happen while the observation window is open (instantRoomRunning), otherwise
+        // the postfix that records it returns before it can mark instantRoomHarnessCreated -- which
+        // is exactly what happened while the harness was played one statement before :1239.
+        instantRoomHarnessArmed = true;
         GameObject played = host.PlayEffectOnActor(instantRoomVfxHarness, Vector3.zero, false, true);
+        if (instantRoomHarnessArmed)
+        {
+            instantRoomHarnessArmed = false;
+            Log("INSTANT-ROOM vfx-harness was NOT observed by the PlayEffectOnActor postfix");
+        }
         if (played != null) instantRoomOwnedVfx.Add(played);
         Log("INSTANT-ROOM vfx-harness played host=" + host.name
             + " played=" + (played == null ? "null" : played.name)
+            + " observed=" + instantRoomHarnessCreated
             + " components=" + InstantRoomComponentList(played));
     }
 
@@ -1398,11 +1765,20 @@ public sealed partial class RealPlayProbe
         instantRoomPulseReleased = false;
         instantRoomPulsePressFrame = Time.frameCount;
         instantRoomPulseReleaseFrame = 0;
+        if (instantRoomLastDispatchFrame >= 0)
+        {
+            instantRoomDispatchGaps++;
+            instantRoomDispatchGapFrames += Time.frameCount - instantRoomLastDispatchFrame;
+        }
+        instantRoomLastDispatchFrame = Time.frameCount;
         ApplyInstantRoomInputStage();
         instantRoomLoads.Add(InstantRoomObjectRecord("ordinal", ordinal, "aim", Vec(aim),
+            "pressFrame", instantRoomPulsePressFrame,
+            "liveWorldProjectiles", instantRoomPeakAlive,
+            "liveSourceObjects", instantRoomPeakSourceAlive,
             "target", target == null ? null : target.name,
             "targetGuid", target == null ? null : target.EnemyGuid,
-            "liveWorldProjectiles", instantRoomPeakAlive, "pressFrame", instantRoomPulsePressFrame));
+            "pulseStage", instantRoomPulseStage));
         Log("INSTANT-ROOM fire ordinal=" + ordinal + " aim=" + Vec(aim) + " target="
             + (target == null ? "none" : target.name));
     }
@@ -1530,9 +1906,19 @@ public sealed partial class RealPlayProbe
         {
             InstantRoomCheck(instantRoomCreated > 0,
                 "the engine's own gun really created the original projectile created=" + instantRoomCreated);
+            // A created object whose own player-shot record never carried an id is a real identity
+            // hole on the authority side: it is counted (one per object) instead of the previous
+            // counter that was incremented only for a zero `NetworkProjectile.id` inside the ENEMY
+            // tables, where a player shot can never appear -- so the old gate was true by
+            // construction. This count is derived from the product's own player-shot tables.
+            int unboundLocal = 0;
+            for (int i = 0; i < instantRoomShots.Count; i++)
+                if (instantRoomShots[i].worldId == 0) unboundLocal++;
+            instantRoomUnbound = unboundLocal;
             InstantRoomCheck(instantRoomUnbound == 0 && instantRoomDuplicate == 0,
-                "no duplicate or unbound native projectile duplicate=" + instantRoomDuplicate
-                + " unbound=" + instantRoomUnbound);
+                "every created object bound to the product's own player-shot id and none was counted "
+                + "twice duplicate=" + instantRoomDuplicate + " unbound=" + instantRoomUnbound
+                + " identityChannels=" + InstantRoomIdentitySummary());
             InstantRoomCheck(instantRoomAttemptFrames > 0 && instantRoomPulseReleased,
                 "the drive really published a press and a release on separate frames attempts="
                 + instantRoomAttemptFrames + " pressFrame=" + instantRoomPulsePressFrame
@@ -1591,6 +1977,7 @@ public sealed partial class RealPlayProbe
                     instantRoomMissed++;
                 }
             }
+            instantRoomProcessedShots = processed;
             instantRoomMultiTargetObserved = multiTargetShots > 0;
             instantRoomSetMatched = setMatchedShots > 0 && badSets.Count == 0;
             InstantRoomCheck(processed > 0,
@@ -1606,9 +1993,18 @@ public sealed partial class RealPlayProbe
                 "the original's own direct damage really landed through HealthHaver.ApplyDamage damaged="
                 + damaged + " of " + processed + " totalBaseDamage="
                 + damageTotal.ToString("R", CultureInfo.InvariantCulture));
-            InstantRoomCheck(instantRoomReceivedNoTarget == 0,
-                "every ProcessEnemy call the query made carried a real actor receivedNoTarget="
-                + instantRoomReceivedNoTarget);
+            // The previous gate here read `receivedNoTarget == 0`: RoomHandler.ApplyActionToNearbyEnemies
+            // only ever passes a live actor to its callback (it iterates the room's own activeEnemies
+            // list), so that counter was 0 whenever the query ran at all and 0 when it never ran --
+            // no discriminating power. The measured claim is the pair below: EVERY object the engine
+            // created really ran the original's own room query (a created object whose Move never
+            // called ProcessEnemy fails here), and the per-call total is published so the two
+            // denominators stay auditable.
+            InstantRoomCheck(processed == instantRoomCreated && processed > 0,
+                "every created object really ran the original's own ProcessEnemy through its own "
+                + "100-unit room query processedShots=" + processed + " created=" + instantRoomCreated
+                + " processEnemyCalls=" + instantRoomReceivedTotal
+                + " actorlessCalls=" + instantRoomReceivedNoTarget);
             InstantRoomCheck(missedShots == 0,
                 "every object that reached an enemy reached an enemy this fixture really placed missedShots="
                 + missedShots);
@@ -1645,15 +2041,45 @@ public sealed partial class RealPlayProbe
             InstantRoomCheck(instantRoomLoadCompleteObserved,
                 "every projectile this run created really retired inside the bounded drain grace alive="
                 + (InstantRoomSourceAlive() ? 1 : 0));
-            InstantRoomCheck(instantRoomMotion ? instantRoomTrajectorySampled : true,
-                "Motion really sampled the live objects' own positions");
+            InstantRoomCheck(instantRoomMotion ? instantRoomSampledObjects > 0 : true,
+                "Motion really sampled the live objects' own positions per frame sampledObjects="
+                + instantRoomSampledObjects + " samples=" + instantRoomSamples
+                + " sampleDrops=" + instantRoomSampleDrops + " of " + instantRoomCreated);
+            // Performance is the pressure lane: the ticket's own load claim is that this entry's
+            // shots really overlap on the product's own player-shot work set. Both peaks are judged,
+            // not merely published, so a run that never overlapped can no longer be reported as a
+            // performance observation.
+            if (!instantRoomMotion)
+            {
+                InstantRoomCheck(instantRoomPeakPendingReplays >= 2,
+                    "Performance really put several of this entry's shots into the product's own "
+                    + "player-shot work set at once (live entries plus the shots still in its own "
+                    + "replay window) peakPendingReplays=" + instantRoomPeakPendingReplays
+                    + " peakWorldAlive=" + instantRoomPeakAlive
+                    + " peakSourceAlive=" + instantRoomPeakSourceAlive
+                    + " overlapFrames=" + instantRoomOverlapFrames
+                    + " dispatchGaps=" + instantRoomDispatchGaps
+                    + " averageGapFrames=" + InstantRoomAverageDispatchGap());
+                InstantRoomCheck(instantRoomOverlapFrames > 0,
+                    "the pressure load really overlapped overlapFrames=" + instantRoomOverlapFrames);
+            }
         }
         else
         {
-            InstantRoomCheck(instantRoomSeenIds.Count > 0,
-                "the client really observed this instance's replicated world ids count=" + instantRoomSeenIds.Count);
-            InstantRoomCheck(instantRoomByProjectile.Count == 0,
-                "the client never re-runs the original's own room attack");
+            // Membership, not "any id at all": ObserveInstantRoomReplicaChannel only accepts an id
+            // whose product description really resolves (through the product's own
+            // ResolvePlayerShotPrefab) to a prefab that carries InstantlyDamageAllProjectile and, when
+            // the bound configuration is known, to the bound gun. The rejected population is
+            // published, so "the peer saw something" can no longer be satisfied by an unrelated
+            // replicated shot, and "the client never re-ran the attack" is only accepted together
+            // with the positive membership observation instead of standing alone when nothing was
+            // seen at all.
+            InstantRoomCheck(instantRoomSeenIds.Count > 0 && instantRoomByProjectile.Count == 0,
+                "the client really observed this entry's own replicated ids on the product's own "
+                + "player-shot table and never re-ran the original's own room attack count="
+                + instantRoomSeenIds.Count + " rejectedForeignIds=" + instantRoomReplicaRejections
+                + " nativeObjectsCreatedOnClient=" + instantRoomByProjectile.Count
+                + " resolverUnavailable=" + instantRoomResolverUnavailable);
         }
         instantRoomRowsDropped = projectileCaseFrameDrops;
         InstantRoomCheck(instantRoomRowsDropped == 0,
@@ -1811,6 +2237,9 @@ public sealed partial class RealPlayProbe
                 "received", shot.received,
                 "processed", shot.processed, "damageObserved", shot.damageObserved,
                 "expectedDamage", shot.expectedDamage,
+                "identityChannel", shot.identityChannel,
+                "liveFrames", shot.liveFrames, "liveChannelFrames", shot.liveChannelFrames,
+                "rows", shot.rows, "samples", shot.samples,
                 "damagedVfxObserved", shot.damagedVfxObserved, "damagedVfxName", shot.damagedVfxName,
                 "instantWhiteFlash", shot.instantWhiteFlash, "instantCameraFlash", shot.instantCameraFlash,
                 "ambientStarted", shot.ambientStarted,
@@ -1896,12 +2325,24 @@ public sealed partial class RealPlayProbe
             "status", instantRoomPassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
             "measurement", instantRoomMotion ? "Motion" : "Performance", "config", config,
             "queryRadius", InstantRoomQueryRadius,
-            "attemptsScheduled", instantRoomColdAttempts, "attemptFrames", instantRoomAttemptFrames,
+            "attemptsScheduled", instantRoomColdAttempts, "presses", instantRoomPresses,
+            "attemptFrames", instantRoomAttemptFrames,
             "created", instantRoomCreated, "unbound", instantRoomUnbound, "duplicate", instantRoomDuplicate,
             "receivedNoTarget", instantRoomReceivedNoTarget, "missed", instantRoomMissed,
             "multiTargetShots", multiTarget, "setMatchedShots", setMatched,
             "multiTargetObserved", instantRoomMultiTargetObserved, "setMatched", instantRoomSetMatched,
             "peakWorldAlive", instantRoomPeakAlive, "peakSourceAlive", instantRoomPeakSourceAlive,
+            "peakPendingReplays", instantRoomPeakPendingReplays,
+            "overlapFrames", instantRoomOverlapFrames,
+            "sampledObjects", instantRoomSampledObjects, "samples", instantRoomSamples,
+            "sampleDrops", instantRoomSampleDrops,
+            "processedShots", instantRoomProcessedShots, "processEnemyCalls", instantRoomReceivedTotal,
+            "identitySummary", InstantRoomIdentitySummary(),
+            "replicaRejections", instantRoomReplicaRejections,
+            "resolverUnavailable", instantRoomResolverUnavailable,
+            "dispatchGaps", instantRoomDispatchGaps,
+            "averageDispatchGapFrames", InstantRoomAverageDispatchGap(),
+            "burstCadence", !instantRoomMotion,
             "shots", shots,
             "slows", slows, "slowSamples", instantRoomSlowSamples,
             "slowSeconds", instantRoomSlowSeconds, "slowWindowSeconds", instantRoomSlowRequiredSeconds,
@@ -1917,7 +2358,14 @@ public sealed partial class RealPlayProbe
             "pulsePressFrame", instantRoomPulsePressFrame, "pulseReleaseFrame", instantRoomPulseReleaseFrame,
             "pulseReleased", instantRoomPulseReleased, "inputRestored", instantRoomInputRestored,
             "coldAttempts", instantRoomColdAttempts,
-            "rows", instantRoomShots.Count, "rowDrops", 0, "frameDrops", projectileCaseFrameDrops,
+            // `rows` follows the shared convention (tests/test_tachyon_endpoint_reverse_native.ps1:74-83,
+            // tests/test_boomerang_return_native.ps1:74-77): the top-level value is the number of
+            // SHOTS, each shot's own trajectory/sample rows live in its own `shots[].rows` sub-object,
+            // and `writtenRows` is their aggregate. Performance writes no per-object rows at all, so
+            // both the per-shot counters and the aggregate are 0 there -- that is what the wrapper
+            // judges, instead of treating the shot count as a trajectory row count.
+            "rows", instantRoomShots.Count, "writtenRows", InstantRoomWrittenRows(),
+            "rowDrops", instantRoomSampleDrops, "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", instantRoomLoadSeconds, "attemptSeconds", instantRoomObservedSeconds,
             "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
             "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
@@ -1956,8 +2404,9 @@ public sealed partial class RealPlayProbe
         + "with one stage per frame. The one-frame Move (a 100-unit ApplyActionToNearbyEnemies room query that "
         + "reaches EVERY qualifying normal enemy, per-enemy ApplyDamage, the optional radial-slow coroutine and "
         + "DamagedEnemyVFX, then DieInAir) is the engine's own code; this fixture only observes it through "
-        + "read-only hooks on Projectile.Start, InstantlyDamageAllProjectile.ProcessEnemy, Projectile.DieInAir, "
-        + "AIActor.PlayEffectOnActor and HealthHaver.ApplyDamage. The target set is never re-implemented and "
+        + "read-only hooks on Projectile.Start, InstantlyDamageAllProjectile.Move, "
+        + "InstantlyDamageAllProjectile.ProcessEnemy, Projectile.DieInAir, AIActor.PlayEffectOnActor and "
+        + "HealthHaver.ApplyDamage. The target set is never re-implemented and "
         + "never re-driven: the actors the original's own query really passed to its own ProcessEnemy, with the "
         + "distance its own query really measured, are compared against the room's own GetActiveEnemies(All) "
         + "list under the original's own radius and its own predicate. The radial-slow claim is read from the "
@@ -1968,7 +2417,11 @@ public sealed partial class RealPlayProbe
         + "bound, no name is guessed, no prefab is swapped, no damage, collision, radius, permission or effect "
         + "is reduced, and the bullet count is never reduced to make a check pass. Measured damage is compared "
         + "against the real prefab's own base damage, so this is not a claim that the vanilla run carried no "
-        + "damage multiplier. Motion samples the live world channel read-only; Performance writes no per-object "
-        + "rows (there is no trajectory: the object cannot move). This observation is not a performance "
-        + "qualification and does not close the issue by itself.";
+        + "damage multiplier. The object's replicated identity is the product's own 0x77 player-shot id "
+        + "(frame.id): localPlayerShots plus the product's own replay window on the authority, teammateShots on "
+        + "the peer, both read-only; the enemy projectile registries never carry a player shot. Motion records a "
+        + "real position row at the original's own Move and DieInAir; Performance writes no per-object rows and "
+        + "dispatches the attempts at the fastest cadence the input shape allows, so the product's own "
+        + "player-shot work set really holds several of these shots at once and the peak is judged. This "
+        + "observation is not a performance qualification and does not close the issue by itself.";
 }

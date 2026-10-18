@@ -12,6 +12,15 @@ param(
 )
 $ErrorActionPreference='Stop'
 if($Measurement -eq 'Performance' -and $Shots -lt 2){throw 'Performance requires overlapping instant room-damage shots.'}
+# Reading a missing evidence field yields $null, and [int]$null is 0 -- which silently turns a
+# counter gate into a pass (or an id list into an empty set). Every field this wrapper judges is
+# therefore read through this guard, and a missing field is a broken evidence file, not a pass.
+function Assert-EvidenceField($Peer,[string]$Name){
+    if($null -eq $Peer -or $Peer.PSObject.Properties.Name -notcontains $Name){
+        throw "Instant room-damage evidence is missing '$Name'."
+    }
+    return $Peer.$Name
+}
 $project=Split-Path $PSScriptRoot -Parent
 $instance='instant-room-damage'
 $recordPath=Join-Path $PSScriptRoot "projectile-instances\$instance.json"
@@ -72,52 +81,158 @@ try{
             -not $peer.validated -or -not $peer.passed -or $peer.checks.Count -eq 0 -or
             @($peer.checks|Where-Object passed -ne $true).Count -ne 0){throw 'Original instant room-damage native checks failed or are incomplete.'}
         if(-not($peer.arenaRequested -and $peer.arenaIdentityOk -and $peer.arenaEntrance)){throw 'Native fixture arena not established.'}
-        if($peer.created -lt 1){throw 'No real InstantlyDamageAllProjectile was created by the bound producer.'}
-        if($peer.unbound -ne 0 -or $peer.duplicate -ne 0){throw 'A created projectile could not be bound to a live world id, or a world id was counted twice.'}
-        if($Measurement -eq 'Performance' -and $peer.rows -ne 0){throw 'Performance wrote detailed projectile trajectories.'}
+        # The creation gate is role-specific: the authority must really create the original object, and
+        # the peer must really not (that is the client's own 'never re-runs the attack' claim). Applying
+        # 'created >= 1' to both peers demanded that the client create the object it must never create.
+        $peerCreated=[int](Assert-EvidenceField $peer 'created')
+        if($peer.role -ceq 'A' -and $peerCreated -lt 1){
+            throw 'No real InstantlyDamageAllProjectile was created by the bound producer.'
+        }
+        if($peer.role -ceq 'B' -and $peerCreated -ne 0){
+            throw 'The client created the original InstantlyDamageAllProjectile object itself.'
+        }
+        # `unbound` is now a real measurement: an object the engine created whose own player-shot
+        # record (localPlayerShots / the product's replay window) never carried an id. It is not the
+        # old enemy-table counter, which could only ever be 0 for a player shot.
+        if([int](Assert-EvidenceField $peer 'unbound') -ne 0 -or
+            [int](Assert-EvidenceField $peer 'duplicate') -ne 0){
+            throw 'A created projectile could not be bound to the product''s own player-shot id, or an id was counted twice.'
+        }
+        # #45: the per-object sample/trajectory counter is `rows` on each `shots[]` entry; the
+        # top-level `rows` is the number of SHOTS, exactly like
+        # tests/test_tachyon_endpoint_reverse_native.ps1:74-83. Judging the shot count as if it were
+        # a trajectory row count made this gate fire on every Performance run while `created -ge 1`
+        # demanded at least one shot, i.e. the two criteria contradicted each other. The fixture also
+        # publishes the aggregate `writtenRows`, so a Performance run must show zero per-shot rows AND
+        # a zero aggregate; both stay blocking.
+        $null=Assert-EvidenceField $peer 'shots'
+        foreach($shot in @($peer.shots)){
+            $rowCount=Assert-EvidenceField $shot 'rows'
+            $null=Assert-EvidenceField $shot 'worldId'
+            if($Measurement -eq 'Performance' -and [int]$rowCount -ne 0){
+                throw 'Performance wrote detailed projectile sample rows.'
+            }
+        }
+        $writtenRows=Assert-EvidenceField $peer 'writtenRows'
+        if($Measurement -eq 'Performance' -and [int]$writtenRows -ne 0){
+            throw 'Performance published per-object projectile sample rows.'
+        }
+        if($Measurement -eq 'Motion' -and $peer.role -ceq 'A' -and [int]$writtenRows -lt 1){
+            throw 'Motion published no per-object position sample at all.'
+        }
+        # #45: the peaks must carry the load claim instead of only being published. A one-frame
+        # object can never overlap itself, so the run has to put several of this entry's shots into
+        # the product's own player-shot work set at the same time -- and the peaks have to show it.
+        $peakWorld=Assert-EvidenceField $peer 'peakWorldAlive'
+        $overlap=Assert-EvidenceField $peer 'overlapFrames'
+        if($Measurement -eq 'Performance'){
+            if([int]$overlap -lt 1){throw 'Performance never observed this entry''s shots overlapping.'}
+            if($peer.role -ceq 'B' -and [int]$peakWorld -lt 2){
+                throw 'The peer never held two of this entry''s replicated player shots at once, so the load was not overlapping.'
+            }
+        }
     }
+    if($Measurement -eq 'Performance'){
+        $null=Assert-EvidenceField $a 'peakSourceAlive'
+        $peakReplays=Assert-EvidenceField $a 'peakPendingReplays'
+        $burst=Assert-EvidenceField $a 'burstCadence'
+        if([int]$peakReplays -lt 2){
+            throw 'The authority did not hold several of this entry''s shots in its own player-shot work set at once.'
+        }
+        if(-not [bool]$burst){throw 'The Performance lane was not driven at the overlapping cadence.'}
+    }
+    $null=Assert-EvidenceField $a 'arenaLayoutHash'
+    $null=Assert-EvidenceField $b 'arenaLayoutHash'
+    $null=Assert-EvidenceField $a 'arenaIdentity'
+    $null=Assert-EvidenceField $b 'arenaIdentity'
+    $null=Assert-EvidenceField $a 'arenaRoomIndex'
+    $null=Assert-EvidenceField $b 'arenaRoomIndex'
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
     # The distinguishing claim of this ticket: ONE object really reached MULTIPLE in-radius enemies,
     # and the reached set really equals the room's own valid-in-radius set.
-    if(-not($a.created -ge 1 -and [int]$a.multiTargetShots -ge 1 -and [int]$a.setMatchedShots -ge 1)){
+    if(-not([int](Assert-EvidenceField $a 'created') -ge 1 -and [int](Assert-EvidenceField $a 'multiTargetShots') -ge 1 -and
+        [int](Assert-EvidenceField $a 'setMatchedShots') -ge 1)){
         throw 'The authority did not observe one object reaching multiple in-radius enemies with a set match.'
     }
-    if(-not $a.multiTargetObserved -or -not $a.setMatched){
+    if(-not [bool](Assert-EvidenceField $a 'multiTargetObserved') -or -not [bool](Assert-EvidenceField $a 'setMatched')){
         throw 'The target-set comparison did not hold on the authority role.'
     }
-    foreach($shot in $a.shots){
-        if([int]$shot.receivedCount -lt 2){continue}
-        if([int]$shot.missedCount -ne 0 -or [int]$shot.unexpectedCount -ne 0){
+    foreach($shot in @($a.shots)){
+        $receivedCount=Assert-EvidenceField $shot 'receivedCount'
+        if([int]$receivedCount -lt 2){continue}
+        if([int](Assert-EvidenceField $shot 'missedCount') -ne 0 -or
+            [int](Assert-EvidenceField $shot 'unexpectedCount') -ne 0){
             throw 'A received target set did not equal the room own valid-in-radius set.'
         }
     }
-    $checkedDistances=@($a.shots|ForEach-Object {$_.received}|Where-Object {$_}|ForEach-Object {$_.distance})
-    if($checkedDistances.Count -eq 0){throw 'The original own query reported no per-actor distance at all.'}
-    if(@($checkedDistances|Where-Object {[double]$_ -lt 0 -or [double]$_ -gt [double]$a.queryRadius}).Count -ne 0){
+    $rows=@()
+    foreach($shot in @($a.shots)){
+        foreach($row in @($shot.received)){
+            if($null -eq $row){continue}
+            $rows+=Assert-EvidenceField $row 'distance'
+        }
+    }
+    if($rows.Count -eq 0){throw 'The original own query reported no per-actor distance at all.'}
+    $queryRadius=[double](Assert-EvidenceField $a 'queryRadius')
+    if(@($rows|Where-Object {[double]$_ -lt 0 -or [double]$_ -gt $queryRadius}).Count -ne 0){
         throw 'A distance the original own query measured fell outside its own radius.'
     }
-    if(-not $a.pulseReleased -or [int]$a.pulseReleaseFrame -le [int]$a.pulsePressFrame){
+    $pulseReleased=[bool](Assert-EvidenceField $a 'pulseReleased')
+    $releaseFrame=[int](Assert-EvidenceField $a 'pulseReleaseFrame')
+    $pressFrame=[int](Assert-EvidenceField $a 'pulsePressFrame')
+    if(-not $pulseReleased -or $releaseFrame -le $pressFrame){
         throw 'The press was not held across a real frame boundary and released, so the observation is not the engine''s own fire path.'
     }
+    # The requested sample count must really have been fired. A press the gun's own cooldown refuses
+    # creates no object, so the fixture retries it and publishes both the real fires and the presses;
+    # a short window can still leave fewer real fires than requested, and that is reported instead of
+    # being silently accepted as a smaller sample.
+    $attempts=[int](Assert-EvidenceField $a 'attemptsScheduled')
+    $null=Assert-EvidenceField $a 'presses'
+    # (The driver itself caps one window at 400 attempts, InstantRoomMaximumAttempts.)
+    if($attempts -lt $Shots){
+        throw "The authority really fired $attempts of the requested $Shots attempts; the sample count was reduced."
+    }
     $hostIds=@($a.shots|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
-    $clientIds=@($b.worldIds|ForEach-Object {[uint32]$_}|Sort-Object -Unique)
-    if($hostIds.Count -eq 0 -or $clientIds.Count -eq 0){throw 'No real instant room-damage world IDs were observed.'}
+    $clientIds=@((Assert-EvidenceField $b 'worldIds')|ForEach-Object {[uint32]$_}|Sort-Object -Unique)
+    if($hostIds.Count -eq 0 -or $clientIds.Count -eq 0){throw 'No real instant room-damage player-shot IDs were observed.'}
     $matched=@($hostIds|Where-Object {$_ -in $clientIds})
-    if($matched.Count -lt [Math]::Min($hostIds.Count,$clientIds.Count)){throw 'Host/client instant room-damage world ID sets do not agree on the shared ids.'}
+    if($matched.Count -lt [Math]::Min($hostIds.Count,$clientIds.Count)){throw 'Host/client instant room-damage player-shot ID sets do not agree on the shared ids.'}
+    $sightings=@(Assert-EvidenceField $b 'sightings')
     $resourceVisible=$true
-    foreach($shot in $a.shots){
-        $sighting=@($b.sightings|Where-Object worldId -eq $shot.worldId)
-        if($sighting.Count -ne 0 -and -not $sighting[0].visible){$resourceVisible=$false}
+    foreach($sighting in $sightings){$null=Assert-EvidenceField $sighting 'visible'}
+    foreach($shot in @($a.shots)){
+        $sighting=@($sightings|Where-Object worldId -eq ([uint32]$shot.worldId))
+        if($sighting.Count -ne 0 -and -not [bool]$sighting[0].visible){$resourceVisible=$false}
     }
     if(-not $resourceVisible){throw 'A replicated instant room-damage ID was observed without a visible resource.'}
+    # The receipt below reads these fields verbatim: a missing one would silently become $null/$false,
+    # so their presence is proven before the receipt is written.
+    foreach($name in @('processedShots','processEnemyCalls','receivedNoTarget','identitySummary',
+        'averageDispatchGapFrames','sampledObjects','samples','slowApplicable','slowSummary',
+        'ambientPeak','ambientOutlivedObject','frameDrops','pulsePressFrame','pulseReleaseFrame',
+        'peakWorldAlive','peakSourceAlive','peakPendingReplays','overlapFrames','burstCadence','writtenRows')){
+        $null=Assert-EvidenceField $a $name
+    }
+    foreach($name in @('peakWorldAlive','overlapFrames','worldIds','replicaRejections','resolverUnavailable')){
+        $null=Assert-EvidenceField $b $name
+    }
     $receipt.config=$a.config
     $receipt.hostIds=$hostIds;$receipt.clientIds=$clientIds
     $receipt.authorityEvidence=@{created=$a.created;multiTargetShots=$a.multiTargetShots;setMatchedShots=$a.setMatchedShots;
+        processedShots=$a.processedShots;processEnemyCalls=$a.processEnemyCalls;
         receivedNoTarget=$a.receivedNoTarget;queryRadius=$a.queryRadius;
+        identitySummary=$a.identitySummary;identityChannels=@($a.shots|ForEach-Object {$_.identityChannel});
+        peakWorldAlive=$a.peakWorldAlive;peakSourceAlive=$a.peakSourceAlive;peakPendingReplays=$a.peakPendingReplays;
+        overlapFrames=$a.overlapFrames;burstCadence=$a.burstCadence;
+        averageDispatchGapFrames=$a.averageDispatchGapFrames;writtenRows=$a.writtenRows;
+        sampledObjects=$a.sampledObjects;samples=$a.samples;
         slowApplicable=$a.slowApplicable;slowSummary=$a.slowSummary;
         ambientPeak=$a.ambientPeak;ambientOutlivedObject=$a.ambientOutlivedObject;
         pulsePressFrame=$a.pulsePressFrame;pulseReleaseFrame=$a.pulseReleaseFrame;frameDrops=$a.frameDrops}
+    $receipt.peerPressure=@{clientPeakWorldAlive=$b.peakWorldAlive;clientOverlapFrames=$b.overlapFrames;
+        clientSeenIds=$b.worldIds;clientRejectedForeignIds=$b.replicaRejections;clientResolverUnavailable=$b.resolverUnavailable}
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{
