@@ -198,24 +198,31 @@ try{
         if([int]$shot.relaunchTick -lt 1){throw 'A stopped bullet never re-launched.'}
     }
     # Acceptance item 7: a collision that ended a SpikeBullet before the script's own 180-tick wait is
-    # recorded separately and is never scored as the lifetime. It is recorded, not merely tolerated -- the
-    # driver only routes a bullet there when the game's own termination was observed, and the list must
-    # account for exactly the bullets whose end the script's own Vanish did NOT produce. That is the real
-    # split: a bullet can complete the wall-stop/re-launch path and still be ended by the engine's own
-    # range exhaustion during the terminal wait, so the invariant is keyed on scriptVanishSeen and not on
-    # pathComplete. A bullet that ended with no native termination at all stays in uncoveredItems and was
-    # already refused above, so this cannot absorb a lost observation.
+    # recorded separately and is never scored as the lifetime. It is recorded, not merely tolerated. The
+    # list has two sources -- a bullet that never stopped on a wall at all, and a bullet that completed
+    # the stop/re-launch path but was then ended by the engine instead of the script's own Vanish -- so
+    # the invariant is containment, not equality: every bullet the script's own Vanish did NOT end must
+    # appear here, keyed by wave and ordinal. A bullet that ended with no native termination at all stays
+    # in uncoveredItems and was already refused above, so this cannot absorb a lost observation.
     $early=@($a.earlyExits)
-    $unvanished=@($shots|Where-Object { $_.scriptVanishSeen -ne $true })
-    if($early.Count -ne $unvanished.Count){
-        throw "The driver recorded $($early.Count) early exits for $($unvanished.Count) bullets the script's own Vanish did not end."}
-    foreach($shot in $unvanished){
-        if([string]::IsNullOrEmpty($shot.nativeTermination)){
-            throw "A bullet the script's own Vanish did not end carries no native termination to attribute it to."}
-    }
+    $earlyKeys=@{}
     foreach($entry in $early){
-        if($entry -notmatch '^wave [0-2] ordinal \d+ tick \d+ \('){throw "An early exit was published without its wave, ordinal and tick: $entry"}
+        if($entry -notmatch '^wave ([0-2]) ordinal (\d+) tick (\d+) \('){throw "An early exit was published without its wave, ordinal and tick: $entry"}
+        $earlyKeys["$($Matches[1]):$($Matches[2])"]=$true
     }
+    $unvanished=0
+    foreach($shot in $shots){
+        if($shot.scriptVanishSeen -eq $true){continue}
+        $unvanished++
+        if([string]::IsNullOrEmpty($shot.nativeTermination)){
+            throw "A bullet the script's own Vanish did not end carries no native termination to attribute it to (wave $($shot.wave) ordinal $($shot.ordinal))."}
+        if(-not $earlyKeys.ContainsKey("$([int]$shot.wave):$([int]$shot.ordinal)")){
+            throw "The driver did not record wave $($shot.wave) ordinal $($shot.ordinal) as an early exit even though the script's own Vanish did not end it."}
+    }
+    if($unvanished -lt 1 -and $early.Count -lt 1){
+        throw "No bullet left the original's path early and none was recorded, so the ticket's own early-end branch was never exercised."}
+    $receipt.earlyExitCount=$early.Count
+    $receipt.unvanishedBullets=$unvanished
     if($Measurement -ceq 'Motion'){
         # The 30-tick turn, the wait to the bullet's own fire tick, the 30-tick re-aim lerp and the
         # 180-tick terminal wait are all properties of the per-tick series, so they are enforced where
@@ -249,7 +256,15 @@ try{
             if($shot.surviveTilesAfterRelaunch -eq $true){throw 'A bullet re-launched with surviveTileCollisions still set.'}
         }
         # 180 tick 之后 Vanish. A collision end is a legitimate early end and is not counted here.
-        $vanished=@($sampled|Where-Object { $_.nativeTermination -ceq 'DieInAir' })
+        # The discriminator is the driver's scriptVanishSeen (the AIBulletBank.DestroyBullet hook), NOT
+        # DestroyType.DieInAir: Projectile.HandleRange reaches HandleBulletDestruction as DieInAir too
+        # (decompiled/Projectile.cs:1416-1423), and its m_distanceElapsed accumulates from SPAWN, so a
+        # bullet that flew far before re-launching can exhaust the default range mid-wait and end well
+        # short of 180 without the script ever asking to vanish. build/native49f hit exactly that at 145.
+        # It must ALSO have re-launched: the original's early rigidbody Vanish calls the same Vanish()
+        # without ever returning the bullet to flight, so those bullets carry scriptVanishSeen with
+        # relaunchTick still -1 and belong to the early-end branch, not to this 180-tick wait.
+        $vanished=@($relaunched|Where-Object { $_.scriptVanishSeen -eq $true })
         if($vanished.Count -lt 1){throw "No bullet ended by the script's own Vanish, so the original's 180-tick wait was never observed."}
         foreach($shot in $vanished){
             $tail=[int]$shot.endTick-[int]$shot.relaunchTick

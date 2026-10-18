@@ -38,6 +38,7 @@ public sealed partial class RealPlayProbe
     //   phase step per wave; the SpikeBullet turns over 30 ticks, waits to m_fireTick, lerps over 30
     //   ticks with (float)i / 29f, re-launches at Random.Range(6f, 9f) and waits 180 ticks before it
     //   Vanishes. The target it re-aims at is PlayerPosition() + insideUnitCircle * 3f.
+    private const int LeadMaidenIssue = 49;
     private const int LeadMaidenWaveCount = 3;
     private const int LeadMaidenWaveBullets = 12;
     private const int LeadMaidenVolleyLength = LeadMaidenWaveCount * LeadMaidenWaveBullets;
@@ -202,6 +203,10 @@ public sealed partial class RealPlayProbe
     }
 
     private readonly Dictionary<Bullet, LeadMaidenBullet> leadMaidenBullets = new Dictionary<Bullet, LeadMaidenBullet>();
+    // The same records keyed by Projectile. Projectile.HandleDamage hands out the Projectile, not the
+    // Bullet, so this is what lets the damage latch recognise one of THIS ticket's bullets.
+    private readonly Dictionary<Projectile, LeadMaidenBullet> leadMaidenBulletsByProjectile =
+        new Dictionary<Projectile, LeadMaidenBullet>();
     private readonly Dictionary<Transform, LeadMaidenRound> leadMaidenSources = new Dictionary<Transform, LeadMaidenRound>();
     private readonly List<LeadMaidenRound> leadMaidenRounds = new List<LeadMaidenRound>();
     private readonly List<GameObject> leadMaidenSourceObjects = new List<GameObject>();
@@ -307,6 +312,13 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.leadMaidenRunning || __instance == null || player == null || rigidbody == null) return;
+        // HandleDamage runs for EVERY projectile the game resolves while this entry is live, so the latch
+        // has to be limited to this ticket's own bullets. Without it an unrelated projectile landing on a
+        // player during the window becomes a pending hit with no LeadMaiden world id, and
+        // RecordLeadMaidenHit then counts it as hitUnbound. build/native49g measured exactly that
+        // (hitUnbound=1 while both peers still PASSed their own checks); the ticket's claim is about ITS
+        // SpikeBullets' damage, so a foreign projectile must not enter the accounting at all.
+        if (!p.leadMaidenBulletsByProjectile.ContainsKey(__instance)) return;
         p.leadMaidenPendingHits.Add(new LeadMaidenPendingHit {
             projectile = __instance,
             healthHaver = rigidbody.healthHaver,
@@ -551,6 +563,7 @@ public sealed partial class RealPlayProbe
         }
         round.bullets.Add(record);
         leadMaidenBullets.Add(bullet, record);
+        leadMaidenBulletsByProjectile[projectile] = record;
         projectile.OnDestruction += delegate(Projectile ending) {
             if (leadMaidenRunning && record.endTick < 0) record.endTick = bullet.Tick;
         };
@@ -1121,6 +1134,12 @@ public sealed partial class RealPlayProbe
         int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
         try
         {
+            // The evidence's own `issue` field is read from this shared field, and the wrapper refuses
+            // any peer whose issue is not this ticket's. build/native49b/49c left it at its 0 default and
+            // the run was rejected by the wrapper AFTER both peers had already passed natively
+            // (build/native49d: A 988 checks / 0 failed, B 14 / 0 failed, PASS on both) -- the ticket
+            // number must be bound here exactly like the sibling drivers do.
+            projectileInstanceIssue = LeadMaidenIssue;
             leadMaidenMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
             Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
             QualitySettings.vSyncCount = 0;
