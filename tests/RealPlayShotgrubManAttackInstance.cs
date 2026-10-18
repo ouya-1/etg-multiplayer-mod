@@ -284,14 +284,33 @@ public sealed partial class RealPlayProbe
     private int shotgrubRemoteReceived, shotgrubRemoteMissingProjectile, shotgrubRemoteMissingSprite;
     private int shotgrubRemoteRendererDisabled, shotgrubRemoteOnScreen, shotgrubRemoteSampled;
     private int shotgrubRemoteRowsDropped;
-    // The id cap below must never truncate a legitimate run: the wrapper admits -Groups 1..64 and each
-    // volley publishes 5 GrossBullet parents plus the 6 GrubBullet children each parent fires on
-    // destruction, i.e. 35 ids per volley (the observed 3-volley performance run published 15 parents +
-    // 90 children = 105). The worst case the wrapper can ask for is therefore 35 * 64 = 2240 ids, so the
-    // cap is 4096: comfortably above that worst case and above 4x the 105 the largest real run produced,
-    // so a larger -Groups can never silently truncate the client's replica list. Truncation is counted
-    // separately below and is reported through the peersSync verdict, never as a silent drop.
-    private const int ShotgrubRemoteMaximumIds = 4096;
+    // Evidence-row budget, not a product property. The original 4096 covered the volley alone (35 ids per
+    // volley, worst case 2240), but the #23 high-load add-on (30 host-native shooters) publishes thousands
+    // more ids: at 4096 the client's list was truncated and its grub verdict failed on the truncation
+    // rather than on a missing observation. Truncation is still counted and still reported by peersSync,
+    // never as a silent drop.
+    private const int ShotgrubRemoteMaximumIds = 32768;
+    // O(1) row lookup by world id. The original linear scan ran once per received projectile per frame,
+    // i.e. O(rows x projectiles): under the high-load scene that is millions of comparisons per frame and
+    // a fixture cost of its own, which is never allowed to stand in for the product's frame cost.
+    private readonly Dictionary<uint, Dictionary<string, object>> shotgrubRemoteRowIndex =
+        new Dictionary<uint, Dictionary<string, object>>();
+    // Per-tick trajectory samples are kept as a flat struct list and only turned into the evidence
+    // dictionaries when the run is written out. One Dictionary<string, object> per sample per projectile
+    // per frame was the fixture's own allocation source (hundreds of MB on the client), and it must not
+    // be what the client's heap growth is measuring.
+    private struct ShotgrubRemoteSample
+    {
+        public int frame;
+        public float x;
+        public float y;
+        public bool onScreen;
+    }
+    private readonly Dictionary<uint, List<ShotgrubRemoteSample>> shotgrubRemoteSeries =
+        new Dictionary<uint, List<ShotgrubRemoteSample>>();
+    private static FieldInfo shotgrubRemoteProjectileField;
+    private float shotgrubReplicaSampleMs;
+    private int shotgrubReplicaSampleFrames;
     // A distinct cause of loss from shotgrubRemoteRowsDropped: that counter also counts the per-replica
     // position-series bound, which a healthy run hits constantly (thousands of times), so it cannot
     // answer "was the client's id list complete". Only distinct ids refused by the id cap are counted
@@ -948,7 +967,28 @@ public sealed partial class RealPlayProbe
                 record.lastOnScreenTick = record.bullet == null ? 0 : record.bullet.Tick;
             }
         }
-        if (role == "B") ObserveShotgrubReplicas(camera);
+        if (role == "B")
+        {
+            // Attribution A/B only (ETGM_HURT_NOSAMPLE=1): the sampler is the measuring instrument, so a
+            // run with it switched off says how much of the client's window is product/engine cost and
+            // how much is the instrument. Never used for a verdict: the peersSync checks go unobserved.
+            if (Environment.GetEnvironmentVariable("ETGM_HURT_NOSAMPLE") == "1") return;
+            float replicaStarted = Time.realtimeSinceStartup;
+            ObserveShotgrubReplicas(camera);
+            shotgrubReplicaSampleMs += (Time.realtimeSinceStartup - replicaStarted) * 1000f;
+            shotgrubReplicaSampleFrames++;
+            // The fixture's own sampler cost is published: if it ever becomes a visible share of the
+            // frame it disqualifies the frame cost as product evidence, and this line is how that is
+            // caught instead of argued about.
+            if (shotgrubReplicaSampleFrames >= 300)
+            {
+                Log("SHOTGRUB replica-sampler role=" + role + " frames=" + shotgrubReplicaSampleFrames
+                    + " avgMs=" + (shotgrubReplicaSampleMs / shotgrubReplicaSampleFrames).ToString("0.000", CultureInfo.InvariantCulture)
+                    + " rows=" + shotgrubRemoteRows.Count);
+                shotgrubReplicaSampleMs = 0f;
+                shotgrubReplicaSampleFrames = 0;
+            }
+        }
     }
 
     // Counts how many recorded original volleys still have a bullet airborne. A volley is its own
@@ -985,10 +1025,8 @@ public sealed partial class RealPlayProbe
             foreach (DictionaryEntry entry in worlds)
             {
                 uint id = Convert.ToUInt32(entry.Key, CultureInfo.InvariantCulture);
-                Dictionary<string, object> row = null;
-                foreach (Dictionary<string, object> candidate in shotgrubRemoteRows)
-                    if ((uint)candidate["id"] == id) { row = candidate; break; }
-                if (row == null)
+                Dictionary<string, object> row;
+                if (!shotgrubRemoteRowIndex.TryGetValue(id, out row))
                 {
                     // The id cap is a driver budget, not a property of the product, so hitting it is
                     // recorded as a distinct truncation and answered by the peersSync verdict below. It
@@ -997,7 +1035,8 @@ public sealed partial class RealPlayProbe
                     if (shotgrubRemoteRows.Count >= ShotgrubRemoteMaximumIds)
                     {
                         shotgrubRemoteRowsDropped++;
-                        if (!shotgrubRemoteIdCapDroppedIds.Contains(id)) shotgrubRemoteIdCapDroppedIds.Add(id);
+                        if (shotgrubRemoteIdCapDroppedIds.Count < 8192 && !shotgrubRemoteIdCapDroppedIds.Contains(id))
+                            shotgrubRemoteIdCapDroppedIds.Add(id);
                         continue;
                     }
                     row = ChancebulonObject("id", id, "spriteId", -1, "spriteName", null, "collection", null,
@@ -1007,12 +1046,16 @@ public sealed partial class RealPlayProbe
                         "firstFrame", Time.frameCount, "lastFrame", Time.frameCount,
                         "positions", new List<Dictionary<string, object>>());
                     shotgrubRemoteRows.Add(row);
+                    shotgrubRemoteRowIndex[id] = row;
+                    shotgrubRemoteSeries[id] = new List<ShotgrubRemoteSample>(64);
                     shotgrubRemoteReceived++;
                 }
                 object state = entry.Value;
-                Projectile projectile = state == null ? null : Member<Projectile>(state, "projectile");
+                if (state != null && shotgrubRemoteProjectileField == null)
+                    shotgrubRemoteProjectileField = AccessTools.Field(state.GetType(), "projectile");
+                Projectile projectile = state == null || shotgrubRemoteProjectileField == null
+                    ? null : shotgrubRemoteProjectileField.GetValue(state) as Projectile;
                 row["lastFrame"] = Time.frameCount;
-                List<Dictionary<string, object>> positions = (List<Dictionary<string, object>>)row["positions"];
                 if (projectile == null)
                 {
                     row["missingProjectileSamples"] = (int)row["missingProjectileSamples"] + 1;
@@ -1045,12 +1088,19 @@ public sealed partial class RealPlayProbe
                 // visible instead of pretending the sampling window was the whole flight. This is a
                 // per-replica position-series bound and is a separate concern from the id cap above: it
                 // limits how many positions one replica records, never how many replicas are observed.
-                if (positions.Count < ShotgrubRemoteMaximumSamples)
-                    positions.Add(ChancebulonObject("frame", Time.frameCount,
-                        "x", world.x, "y", world.y,
-                        "onScreen", ShotgrubOnScreen(camera, world)));
+                bool sampleOnScreen = ShotgrubOnScreen(camera, world);
+                List<ShotgrubRemoteSample> series;
+                if (shotgrubRemoteSeries.TryGetValue(id, out series) && series.Count < ShotgrubRemoteMaximumSamples)
+                {
+                    ShotgrubRemoteSample sample;
+                    sample.frame = Time.frameCount;
+                    sample.x = world.x;
+                    sample.y = world.y;
+                    sample.onScreen = sampleOnScreen;
+                    series.Add(sample);
+                }
                 else shotgrubRemoteRowsDropped++;
-                if (ShotgrubOnScreen(camera, world))
+                if (sampleOnScreen)
                 {
                     row["onScreenSamples"] = (int)row["onScreenSamples"] + 1;
                     shotgrubRemoteOnScreen++;
@@ -1287,16 +1337,24 @@ public sealed partial class RealPlayProbe
     // scripts, the arena or damage; it only makes the "moving client under fire" window observable.
     // Selected by ETGM_HURT_MOVE=1; the normal Shotgrub checks still run, so a failed assertion is
     // recorded as the case verdict and never as a pass.
+    // Two frames are sampled: a coroutine started by the action runs its first MoveNext inside the
+    // action but can do its heavy work on a later frame, and a single-frame sample would charge that
+    // frame to the NEXT warmup instead of to the one that started it.
     private IEnumerator MeasureHurtWarm(string label, Action action)
     {
         long before = GC.GetTotalMemory(false);
         int gc = GC.CollectionCount(0);
         float started = Time.realtimeSinceStartup;
-        try { action(); } catch (Exception error) { Log("HURT-MOVE warm " + label + " failed: " + error.GetType().Name); }
+        try { action(); } catch (Exception error) { Log("HURT-MOVE warm " + label + " failed: " + error.GetType().Name + ": " + error.Message); }
+        yield return null;
+        float first = Time.realtimeSinceStartup;
+        int gcFirst = GC.CollectionCount(0) - gc;
         yield return null;
         Log("HURT-MOVE warm " + label + " role=" + role
-            + " frameMs=" + ((Time.realtimeSinceStartup - started) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+            + " frameMs=" + ((first - started) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+            + " frame2Ms=" + ((Time.realtimeSinceStartup - first) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
             + " gc=" + (GC.CollectionCount(0) - gc)
+            + " gcFirst=" + gcFirst
             + " heapDelta=" + (GC.GetTotalMemory(false) - before));
     }
 
@@ -1310,12 +1368,14 @@ public sealed partial class RealPlayProbe
         float nextShot = started;
         float nextHit = started + 2f;
         float nextBreak = started + 3f;
+        float nextReplicaLog = started + 5f;
         int index = 0, hits = 0, breaks = 0;
         bool controlDone = false;
-        // 30 real Shotgrub actors are spawned on the authority only; the client must see them through
-        // the product's own enemy replication. A locally cloned actor is never counted as evidence.
+        // 30 real Shotgrub actors are spawned on the AUTHORITY ONLY. A client copy spawned here would be
+        // local native load, not the product's replication, so this driver never creates one: the client
+        // must observe EtgmEnemy_<id> replicas built by HandleEnemySpawn instead (logged every 5 s below).
         int extraMonsters = 0;
-        if (shotgrubPrefabToSpawn != null && player.CurrentRoom != null)
+        if (role == "A" && shotgrubPrefabToSpawn != null && player.CurrentRoom != null)
             for (int i = 0; i < 30; i++)
             {
                 float angle = i * 0.9f;
@@ -1324,7 +1384,11 @@ public sealed partial class RealPlayProbe
                 AIActor extra = AIActor.Spawn(shotgrubPrefabToSpawn, at, player.CurrentRoom,
                     false, AIActor.AwakenAnimationType.Default, false);
                 if (extra == null) continue;
-                // All monsters attack: leave the native behavior and shooter enabled.
+                // HIGH LOAD: every monster keeps its native behavior and shooter, so the host really
+                // fires 30 enemies' worth of bullets at the player. The client must see all of them
+                // through the product's EtgmEnemy_ replicas and replicated projectiles; the driver
+                // never spawns a local AI on the client because that would be fixture load, not the
+                // product path.
                 if (extra.behaviorSpeculator != null) extra.behaviorSpeculator.enabled = true;
                 if (extra.aiShooter != null) extra.aiShooter.enabled = true;
                 extra.State = AIActor.ActorState.Normal;
@@ -1332,26 +1396,16 @@ public sealed partial class RealPlayProbe
                 extra.PlayerTarget = player;
                 extraMonsters++;
             }
-        // 100 breakables: the same deterministic clones on both peers. Only the host calls Break();
-        // the client's copies must be broken by the product's environment sync. A client copy that
-        // stays unbroken is the sync failure this scene is meant to expose.
+        // Breakables: ONLY the room's native MinorBreakable objects. Clones are not part of the product's
+        // environment index (ENV-PROBE registers native objects only), so a broken clone proves nothing
+        // about sync. The host calls Break() on native bodies; the client's native bodies must follow.
         List<MinorBreakable> testBreakables = new List<MinorBreakable>();
-        MinorBreakable sample = UnityEngine.Object.FindObjectOfType<MinorBreakable>();
-        if (sample != null)
-            for (int i = 0; i < 100; i++)
-            {
-                GameObject clone = UnityEngine.Object.Instantiate(sample.gameObject);
-                float angle = i * 0.37f;
-                float radius = 2.5f + (i % 5) * 0.9f;
-                clone.transform.position = origin + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
-                clone.name = "HurtPot_" + i.ToString("D3", CultureInfo.InvariantCulture);
-                clone.SetActive(true);
-                MinorBreakable mb = clone.GetComponent<MinorBreakable>();
-                if (mb != null) testBreakables.Add(mb);
-            }
+        if (player.CurrentRoom != null)
+            foreach (MinorBreakable native in player.CurrentRoom.GetComponentsAbsoluteInRoom<MinorBreakable>())
+                if (native != null && !native.IsBroken) testBreakables.Add(native);
         Log("HURT-MOVE load role=" + role + " monsters=" + extraMonsters
-            + " testBreakables=" + testBreakables.Count);
-        if (role == "A") Log("HURT-MOVE breakables are host-broken; client copies must follow product sync");
+            + " nativeBreakables=" + testBreakables.Count);
+        if (role == "A") Log("HURT-MOVE breakables are native and host-broken; the client must follow product sync");
         // One forced collection before the measured window: separates "this hit allocated a lot"
         // from "the scene was still sitting just under the GC threshold". Test-only.
         long gcPre = GC.GetTotalMemory(false);
@@ -1361,6 +1415,119 @@ public sealed partial class RealPlayProbe
         Log("HURT-MOVE gc-pre role=" + role
             + " frameMs=" + ((Time.realtimeSinceStartup - gcStarted) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
             + " heapBefore=" + gcPre + " heapAfter=" + GC.GetTotalMemory(false));
+        // #23 DIAG (ETGM_HURT_DIAG=1, attribution only): every remaining candidate of the one-time
+        // first-hit cost is run once, BEFORE the standard warmups, and measured on its own. Whichever
+        // line eats the ~500 ms / ~50 MB names the owner; the standard run (flag off) is byte-for-byte
+        // the old sequence so the acceptance window stays comparable with run50/54/57.
+        if (Environment.GetEnvironmentVariable("ETGM_HURT_DIAG") == "1")
+        {
+            yield return MeasureHurtWarm("diag-sprite-material", delegate {
+                tk2dBaseSprite body = player.sprite;
+                if (body == null) return;
+                body.usesOverrideMaterial = true;
+                Material material = body.renderer == null ? null : body.renderer.material;
+                if (material != null)
+                {
+                    material.DisableKeyword("BRIGHTNESS_CLAMP_ON");
+                    material.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
+                    material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
+                    material.DisableKeyword("BRIGHTNESS_CLAMP_OFF");
+                    material.SetColor("_OverrideColor", Color.white);
+                }
+                tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(body);
+                if (outlines == null) return;
+                for (int i = 0; i < outlines.Length; i++)
+                    if (outlines[i] != null && outlines[i].renderer != null)
+                    {
+                        Material outline = outlines[i].renderer.material;
+                        if (outline != null) outline.SetColor("_OverrideColor", Color.white);
+                    }
+            });
+            yield return MeasureHurtWarm("diag-enemy-hurt-audio", delegate {
+                AkSoundEngine.PostEvent("Play_ENM_hurt", player.gameObject);
+            });
+            yield return MeasureHurtWarm("diag-sticky-friction", delegate {
+                if (StickyFrictionManager.Instance != null)
+                    StickyFrictionManager.Instance.RegisterPlayerDamageStickyFriction(0.5f);
+            });
+            yield return MeasureHurtWarm("diag-invuln-period", delegate {
+                HealthHaver health = player.healthHaver;
+                MethodInfo period = AccessTools.Method(typeof(HealthHaver), "HandleInvulnerablePeriod");
+                if (period != null) health.StartCoroutine((IEnumerator)period.Invoke(health, new object[] { 0.01f }));
+                AccessTools.Field(typeof(HealthHaver), "vulnerable").SetValue(health, true);
+            });
+            yield return MeasureHurtWarm("diag-modify-damage", delegate {
+                System.Action<HealthHaver, HealthHaver.ModifyDamageEventArgs> modify = player.healthHaver.ModifyDamage;
+                if (modify == null) return;
+                HealthHaver.ModifyDamageEventArgs args = new HealthHaver.ModifyDamageEventArgs();
+                args.InitialDamage = 0.001f;
+                args.ModifiedDamage = 0.001f;
+                modify(player.healthHaver, args);
+            });
+            // Control frames: a no-op next to the handler tells "the heap crossed its GC threshold on
+            // this frame" apart from "this handler costs half a second".
+            yield return MeasureHurtWarm("diag-idle", delegate { });
+            yield return MeasureHurtWarm("diag-idle-b", delegate { });
+            // The handler's own calls, in the order PlayerController.Damaged makes them. Each one is
+            // measured on its own; the full handler runs afterwards and must be cheap if one of these
+            // owned the spike.
+            yield return MeasureHurtWarm("diag-pc-alienfx", delegate {
+                PlatformInterface.SetAlienFXColor(Color.white, 1f);
+            });
+            yield return MeasureHurtWarm("diag-pc-vibration", delegate {
+                player.DoVibration(Vibration.Time.Quick, Vibration.Strength.Medium);
+            });
+            yield return MeasureHurtWarm("diag-pc-vignette", delegate {
+                if (Pixelator.Instance != null) Pixelator.Instance.HandleDamagedVignette(Vector2.zero);
+            });
+            yield return MeasureHurtWarm("diag-pc-exploder", delegate {
+                Exploder.DoRadialKnockback(player.CenterPosition, 50f, 3f);
+            });
+            yield return MeasureHurtWarm("diag-pc-cease", delegate {
+                if (player.CurrentGun != null && player.CurrentGun.IsCharging) player.CurrentGun.CeaseAttack(false);
+            });
+            yield return MeasureHurtWarm("diag-pc-received", delegate {
+                // Field-like event: the compiler's backing field carries the same name.
+                System.Delegate subscriber = AccessTools.Field(typeof(PlayerController), "OnReceivedDamage") == null
+                    ? null : (System.Delegate)AccessTools.Field(typeof(PlayerController), "OnReceivedDamage").GetValue(player);
+                if (subscriber == null) { Log("HURT-MOVE diag-pc-received role=" + role + " subscribers=0"); return; }
+                Log("HURT-MOVE diag-pc-received role=" + role + " subscribers=" + subscriber.GetInvocationList().Length);
+                subscriber.DynamicInvoke(new object[] { player });
+            });
+            yield return MeasureHurtWarm("diag-player-damaged", delegate {
+                MethodInfo damaged = AccessTools.Method(typeof(PlayerController), "Damaged");
+                if (damaged == null) return;
+                damaged.Invoke(player, new object[] { player.healthHaver.GetCurrentHealth(),
+                    player.healthHaver.GetMaxHealth(), CoreDamageTypes.None, DamageCategory.Normal, Vector2.zero });
+            });
+            yield return MeasureHurtWarm("diag-player-damaged-b", delegate {
+                MethodInfo damaged = AccessTools.Method(typeof(PlayerController), "Damaged");
+                if (damaged == null) return;
+                damaged.Invoke(player, new object[] { player.healthHaver.GetCurrentHealth(),
+                    player.healthHaver.GetMaxHealth(), CoreDamageTypes.None, DamageCategory.Normal, Vector2.zero });
+            });
+            yield return MeasureHurtWarm("diag-flash-on-hit", delegate {
+                HealthHaver health = player.healthHaver;
+                AccessTools.Field(typeof(HealthHaver), "materialsToFlash").SetValue(health, new List<Material>());
+                AccessTools.Field(typeof(HealthHaver), "outlineMaterialsToFlash").SetValue(health, new List<Material>());
+                AccessTools.Field(typeof(HealthHaver), "sourceColors").SetValue(health, new List<Color>());
+                MethodInfo flash = AccessTools.Method(typeof(HealthHaver), "FlashOnHit");
+                if (flash != null)
+                    health.StartCoroutine((IEnumerator)flash.Invoke(health,
+                        new object[] { DamageCategory.Normal, null }));
+            });
+            yield return MeasureHurtWarm("diag-apply-early-return", delegate {
+                HealthHaver health = player.healthHaver;
+                bool saved = health.PreventAllDamage;
+                health.PreventAllDamage = true;
+                try
+                {
+                    health.ApplyDamage(0.001f, Vector2.zero, "etgm-hurt-diag-prevent",
+                        CoreDamageTypes.None, DamageCategory.Normal, false, null, false);
+                }
+                finally { health.PreventAllDamage = saved; }
+            });
+        }
         // Preload one native hit before the measured window: if the 47 MB / GC is a one-time
         // first-hit asset load, this hit absorbs it and the measured hits stay small.
         yield return MeasureHurtWarm("vignette", delegate {
@@ -1451,6 +1618,12 @@ public sealed partial class RealPlayProbe
                     break;
                 }
             }
+            if (Time.realtimeSinceStartup >= nextReplicaLog)
+            {
+                nextReplicaLog += 5f;
+                Log("HURT-MOVE replicas role=" + role + " t=" + t.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " clientReplicas=" + CountEtgmEnemyReplicas() + " enemyStates=" + EnemyStateCount());
+            }
             if (Time.realtimeSinceStartup >= nextShot)
             {
                 nextShot += 1f;
@@ -1471,7 +1644,33 @@ public sealed partial class RealPlayProbe
             player.forceFire = false;
             player.forceAimPoint = null;
         }
-        Log("HURT-MOVE end role=" + role + " shots=" + index);
+        int nativeBroken = 0;
+        for (int i = 0; i < testBreakables.Count; i++)
+            if (testBreakables[i] == null || testBreakables[i].IsBroken) nativeBroken++;
+        Log("HURT-MOVE end role=" + role + " shots=" + index
+            + " nativeBroken=" + nativeBroken + "/" + testBreakables.Count
+            + " clientReplicas=" + CountEtgmEnemyReplicas() + " enemyStates=" + EnemyStateCount());
+    }
+
+    // Replicas the PRODUCT created (HandleEnemySpawn names them EtgmEnemy_<id>). A locally spawned
+    // native actor never carries that name, so this count cannot be inflated by the fixture itself.
+    private int CountEtgmEnemyReplicas()
+    {
+        int count = 0;
+        try
+        {
+            AIActor[] actors = UnityEngine.Object.FindObjectsOfType<AIActor>();
+            for (int i = 0; i < actors.Length; i++)
+                if (actors[i] != null && actors[i].gameObject != null
+                    && actors[i].gameObject.name.StartsWith("EtgmEnemy_", StringComparison.Ordinal)) count++;
+        }
+        catch (Exception) { }
+        return count;
+    }
+
+    private int EnemyStateCount()
+    {
+        try { return Field<IDictionary>("enemyStates").Count; } catch (Exception) { return -1; }
     }
 
     private IEnumerator ShotgrubChecks()
@@ -1756,8 +1955,8 @@ public sealed partial class RealPlayProbe
         ShotgrubGroupCheck("peersSync", shotgrubRemoteRendererDisabled == 0,
             "no sampled replica had a disabled renderer: disabledSamples=" + shotgrubRemoteRendererDisabled);
         bool series = false;
-        foreach (Dictionary<string, object> row in shotgrubRemoteRows)
-            if (((List<Dictionary<string, object>>)row["positions"]).Count > 1) series = true;
+        foreach (KeyValuePair<uint, List<ShotgrubRemoteSample>> entry in shotgrubRemoteSeries)
+            if (entry.Value.Count > 1) { series = true; break; }
         ShotgrubGroupCheck("peersSync", series, "at least one replica has a non-empty per-tick trajectory series");
         ShotgrubGroupCheck("peersSync", shotgrubRemoteOnScreen > 0,
             "at least one replica was inside the camera viewport: onScreenSamples=" + shotgrubRemoteOnScreen);
@@ -2424,6 +2623,20 @@ public sealed partial class RealPlayProbe
 
     private void WriteShotgrubEvidence()
     {
+        // Materialise the compact per-tick trajectory series into the published evidence shape exactly
+        // once, at write time. Recording one dictionary per sample per projectile per frame is what made
+        // the fixture itself allocate hundreds of MB on the client.
+        foreach (Dictionary<string, object> row in shotgrubRemoteRows)
+        {
+            uint rowId = (uint)row["id"];
+            List<ShotgrubRemoteSample> compact;
+            if (!shotgrubRemoteSeries.TryGetValue(rowId, out compact) || compact.Count == 0) continue;
+            List<Dictionary<string, object>> materialised = new List<Dictionary<string, object>>(compact.Count);
+            for (int i = 0; i < compact.Count; i++)
+                materialised.Add(ChancebulonObject("frame", compact[i].frame,
+                    "x", compact[i].x, "y", compact[i].y, "onScreen", compact[i].onScreen));
+            row["positions"] = materialised;
+        }
         List<Dictionary<string, object>> rounds = new List<Dictionary<string, object>>();
         foreach (ShotgrubRound round in shotgrubRounds)
         {
