@@ -443,7 +443,7 @@ namespace EtgMultiplayer
                     DrawBossIntroActors(frame, actor);
                     TrackGullFeatherPhase(frame, actor);
                     // 采样点在主循环里 ⇒ 非 Gatling Gull 的 boss 也进观测（用户报的 2 层 boss 此前从未被采样）。
-                    BossAnimSample(frame, actor);
+                    BossAnimSample(frame, actor, state);
                     extant.Add(frame.id);
                     // #242 判据：这条 room 判据是客机进入场流程的**唯一闸门**——不满足就 continue，
                     // 于是永不设 running、永不调 BeginClientBossIntro()。历史证据：7 个 run、22+ 条
@@ -659,7 +659,7 @@ namespace EtgMultiplayer
 
         // #242：Boss 本体动画采样。**对所有 boss 都采样**（每秒每 boss 一条，有界）。
         // 判据不是帧耗时，而是本地 animator 的 sprite/clip/frame 是否在逐秒变化。
-        private void BossAnimSample(BossFrame frame, AIActor actor)
+        private void BossAnimSample(BossFrame frame, AIActor actor, EnemyState st)
         {
             float now = Time.unscaledTime;
             float last;
@@ -689,6 +689,11 @@ namespace EtgMultiplayer
                 + " gunSpr=" + (gunSprite == null ? -1 : gunSprite.spriteId)
                 + " gunOn=" + (gunSprite == null || gunSprite.renderer == null ? -1 : (gunSprite.renderer.enabled ? 1 : 0))
                 + " fIntroSpr=" + frame.introSprite
+                // 副本自身的动画状态（byte，255 = 主机此刻没有当前 clip 的哨兵）。
+                // 夹具 index.tsv 里的 stateClipIndex/stateFrameIndex 恒为 -1 是它把 byte 字段读成 int
+                // 抛异常被吞掉的读数假象，不是产品状态；这里给出真实值。
+                + " stClip=" + (st == null ? -1 : (int)st.clipIndex)
+                + " stFrame=" + (st == null ? -1 : (int)st.frameIndex)
                 + " gullFlags=" + (frame.flags & 9)
                 + " flags=" + frame.flags
                 + " phase=" + frame.phase);
@@ -794,7 +799,7 @@ namespace EtgMultiplayer
             //
             // 待定项（未验证）：冻结与不冻结都会让客机 boss 区域的表现与主机不同频，而本轮的
             // 实测缺口是"本体从未进入播放状态"（同一份 index：`animPlaying=0`、`clip=none`、
-            // `stateClipIndex=-1`、`stateFrameIndex=-1` 全帧常量），那是复制体动画通道的问题，
+            // `spriteId=144` 全帧常量），那是复制体动画通道的问题，
             // 与时间轴是否冻结无关。等动画通道修好、有"改前后"对比之后，再单独决定要不要恢复冻结。
             // 旧记录：曾按 `COMBAT live native boss observed before first clear` 判定"解冻造成回归"，
             // 该归因**未经验证**——同一条断言在 boss 房刚进入时就会抛（见 #242 记录），与解冻无因果证据。

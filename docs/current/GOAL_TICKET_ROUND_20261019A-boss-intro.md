@@ -131,3 +131,50 @@ run2/run3/run4 三连在客机侧抛 `COMBAT live native boss observed before fi
 - 战斗期 >100ms 帧数 / p99 的改前后对比：**未做**（本轮没有可用的性能改动）。
 - 冻结时段的内存/换页序列：**未取得**。
 - `COMBAT live native boss observed` 断言在客机侧到底该判什么：**待定**。
+## 9. 更正（本轮内自查发现，2026-10-19 02:5x）
+
+第 3 节里"`stateClipIndex=-1 / stateFrameIndex=-1` 是产品状态"这一条**读错了，撤回**：
+
+- 夹具 `tests/RealPlayCapture.cs:182-183` 用 `Member<int>(state, "clipIndex")` 读字段，
+  而产品里的类型是 `byte`（`src/EtgMultiplayerMod.cs:261`、`:713`）；
+- `Member<T>` 是直接强转 `(T)field.GetValue(obj)`（如 `tests/RealPlayCoopTests.cs:202` 同形），
+  `(int)(object)(byte)` 会抛 `InvalidCastException`，被 `RealPlayCapture.cs:187` 的 `catch (Exception) {}` 吞掉，
+  于是两列保持初值 `-1`。
+
+⇒ 那两列是**读数假象**，产品的副本动画状态在 run3 里**未知**。已把真实值加进 `BOSS-ANIM`
+（`stClip=` / `stFrame=`，直接从 `EnemyState` 读 `byte`），由下一轮跑测取值。
+
+本节之外的第 3 节结论仍然成立：`animPlaying=0`、`clip=none`、`spriteId=144` 是**直接读对象**得到的，
+不受该缺陷影响。
+## 10. run5：副本状态与动画器其实是好的，缺的是"可见性"
+
+冻结身份：候选 DLL `811B1D813671B1E7BB61D38DDB8D4B1D6399B6330572E0E1DCD0535A9CEBBC95`，
+run `build/bossstate-run5-20261019-0255`，同一夹具参数。
+
+`BOSS-ANIM` 末 8 条（进 boss 房前后，`native/B/player.log`）：
+
+| 字段 | 实测 | 说明 |
+| --- | --- | --- |
+| `stClip` / `stFrame` | **5 / 0..1** | 副本动画状态**有效**（与第 9 节撤销量对应：真值不是 -1） |
+| `clip` / `frameIdx` | **`fire_right` / 0..1** | 复制体动画器**在播**，不是"没在播" |
+| `sprite` | 92 ↔ 93 交替 | 贴片逐秒变化 |
+| `animOn` | 1 | 动画器使能 |
+| `bodyOn` | **0** | 主机 `flags & 4 == 0` ⇒ 本端把本体 renderer 关掉 |
+| `introSpr` / `introOn` | 92 / **0** | 入场替身已创建，但主机 `flags & 16 == 0` ⇒ 不画 |
+| `fIntroSpr` | 92 | 主机开始填 `introSprite`（run4 时还是 0） |
+| `flags` / `phase` | 105 / 1..2 | bit0=入场在跑、bit3=Gull、bit5=枪、bit6=影子 |
+
+⇒ **复制体动画通道本身没问题**：状态有效、animator 在播、贴片在变。
+本轮能确定的可见性状态是"本体与入场替身都被关掉、只有枪与影子打开"，而这正好是入场 phase 1~2。
+该窗口在 168 帧 boss-shots 后就因夹具断言中断（见第 6 节），所以**没有采到入场真正可见的那些 phase**。
+
+### 与第 3 节的差异（未解决）
+run3 的 169 帧窗口内 `animPlaying=0`、`clip=none`、`spriteId=144` 全常量；run5 同一位置却是
+`clip=fire_right`、sprite 92/93 交替。两次都是"进 boss 房后极短窗口"，差别可能来自截到的是不同的
+phase/帧段。**未验证**，需要完整 boss 窗口（不受断言截断）才能判定。
+
+## 11. 下一轮的两个前置
+
+1. **必须先让 boss 窗口完整**：`COMBAT live native boss observed before first clear`（`tests/RealPlayCombat.cs:1978`）
+   在客机进 boss 房数帧内就抛，是 #242 拿"改前后对比"的硬阻塞。
+2. 之后再谈动画要不要改：现有证据指向**可见性/flags 通道**与**10Hz 采样**，不是动画器没跑。
