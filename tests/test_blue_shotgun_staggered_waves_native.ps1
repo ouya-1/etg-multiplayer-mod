@@ -47,11 +47,13 @@ $receipt=[ordered]@{
     productManifest=@{path=$manifestPath;sha256=(Get-FileHash -LiteralPath $manifestPath).Hash;sources=$manifest.identityFence.sources.digest;sourceCount=$manifest.identityFence.sources.count}
     instanceCaseSha256=$recordHash;wrapperSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
     runnerSha256=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'run_real_play_probe.ps1')).Hash
+    waveGeometrySha256=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'BlueShotgunWaveGeometry.ps1')).Hash
     startedAt=(Get-Date).ToString('o');nativeRun=(Join-Path $Out 'native');issueClosureEligible=$false
 }
 $null=New-Item -ItemType Directory -Path $Out
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
+. (Join-Path $PSScriptRoot 'BlueShotgunWaveGeometry.ps1')
 $formal=Join-Path $env:USERPROFILE 'AppData\LocalLow\Dodge Roll\Enter the Gungeon'
 $backup=Join-Path $Out 'formal-save-backup'
 $null=New-Item -ItemType Directory -Path $backup
@@ -251,15 +253,51 @@ try{
     if($missing.Count -ne 0){throw "The client never received host blue shotgun id(s): $($missing -join ',')"}
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
-    # The client's own wave membership is derived from what it really received: the two waves are the
-    # only two spawn batches the original's source can produce, so the replica ids cluster by the
-    # frame each was first seen and a cluster's size is that wave's count.
+    # The original's own wave geometry is judged on the batches the ORIGINAL fired, one batch at a
+    # time -- never on how the client's frame clock happened to group the replicas it received.
+    # Measured on this ticket's runs, those are two different clocks:
+    #   * the next sample's first wave fires on the same host frame as the previous sample's second
+    #     wave, or one frame later (A fire frames 4827 -> 4828 in Motion; 5050/5051 and 5132/5132 in
+    #     Performance), so at a sample boundary a frame-distance rule has no gap at all to cut;
+    #   * the client's frame counter does not advance at the host's tick rate: the host's 40-tick gap
+    #     between frames 5051 and 5091 reached the client 14 frames apart (3007 -> 3021), below any
+    #     split threshold that can still cut the 37-39 frame intra-sample gap.
+    # Clustering the replicas by those frames therefore merges a sample's second wave with the next
+    # sample's first wave -- the measured batches were 5 / 9 / 9 in Motion and contained an 18 in
+    # Performance -- which is a legal arrival and never a product defect. The criterion itself is
+    # kept and is now enforced per fire batch: no batch of the original holds more than five bullets,
+    # and a batch that fired six fails here (see tests/test_blue_shotgun_wave_geometry.ps1 for the
+    # fabricated six-bullet control).
+    $waveSegments=@(Get-BlueShotgunWaveSegments -Cases @($a.cases))
+    $waveSegments=@(Assert-BlueShotgunWaveSegments -Segments $waveSegments -ClientIds @($receipt.clientIds) -Maximum 5 -Label 'Blue shotgun')
+    $receipt.waveCount=$waveSegments.Count
+    $receipt.waveWidth=(($waveSegments|Measure-Object -Property count -Maximum).Maximum)
+    $clientFirst=@{}
+    foreach($row in @($b.remoteProjectiles)){$clientFirst[[uint32]$row.id]=[int]$row.firstFrame}
+    $receipt.waveSegments=@($waveSegments|ForEach-Object {
+        $frames=@($_.ids|ForEach-Object {$clientFirst[[uint32]$_]})
+        [pscustomobject]@{
+            case=$_.case;caseIndex=$_.caseIndex;wave=$_.wave;count=$_.count
+            hostFireFrame=$_.hostFireFrame;rootTick=$_.rootTick;declaredBullets=$_.declaredBullets
+            clientFirstFrameMin=if($frames.Count -gt 0){[int](($frames|Measure-Object -Minimum).Minimum)}else{-1}
+            clientFirstFrameMax=if($frames.Count -gt 0){[int](($frames|Measure-Object -Maximum).Maximum)}else{-1}
+            ids=$_.ids
+        }
+    })
+    # The client's arrival batches are still published, but as evidence of what the transport delivered
+    # and with their composition spelled out, so a batch that spans two samples is visible as such
+    # instead of being read as one nine-bullet wave. No count is judged on them.
     $clusters=@($b.remoteClusters)
-    $smallest=if($clusters.Count -eq 0){0}else{[int](($clusters|Measure-Object -Property size -Minimum).Minimum)}
-    $largest=if($clusters.Count -eq 0){0}else{[int](($clusters|Measure-Object -Property size -Maximum).Maximum)}
-    if($clusters.Count -lt 2){throw "The client's replicas did not cluster into the original's two waves (clusters=$($clusters.Count))."}
-    if($largest -gt 5){throw "A client replica cluster held $largest bullets, more than the original's widest wave of five."}
     $receipt.clientClusters=$clusters
+    $receipt.clientBatches=@($clusters|ForEach-Object {
+        $ids=@($_.ids|ForEach-Object {[uint32]$_})
+        $composition=@($waveSegments|Where-Object {@($_.ids|Where-Object {$_ -in $ids}).Count -gt 0}|ForEach-Object {
+            "$($_.case)#$($_.caseIndex) wave $($_.wave): " + @($_.ids|Where-Object {$_ -in $ids}).Count})
+        [pscustomobject]@{
+            size=[int]$_.size;firstFrame=[int]$_.firstFrame;lastFrame=[int]$_.lastFrame
+            composition=($composition -join ' + ')
+        }
+    })
     # The per-tick series belongs to the Motion axis only, and its omission on the other axis is
     # published rather than quietly produced as an empty series.
     if($Measurement -ceq 'Motion'){

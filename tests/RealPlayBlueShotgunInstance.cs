@@ -2232,21 +2232,29 @@ public sealed partial class RealPlayProbe
         return rows;
     }
 
-    // The client's wave membership, derived from what it really received: replicas arrive in the two
-    // waves the authority fired, so the distinct ids are clustered by the frame each was first seen
-    // and a cluster's size is that wave's bullet count. Nothing here is copied from the authority.
+    // The client's own ARRIVAL batches, derived from what it really received: the distinct replica ids
+    // are grouped by the frame each was first seen. Nothing here is copied from the authority.
+    //
+    // A batch is NOT a fire batch of the original, and its size is not a wave size. Both runs of this
+    // ticket measured why (build issue52-motion-20261018T1535, issue52-perf-20261018T1535):
+    //   * the next sample's first wave fires on the same host frame as the previous sample's second
+    //     wave, or one frame later (A waves: 4827 then 4828 in Motion; 5050/5051 and 5132/5132 in
+    //     Performance), so at a sample boundary there is no gap for any threshold to cut;
+    //   * the client's frame counter does not advance at the host's tick rate: the host's 40-tick gap
+    //     between its frames 5051 and 5091 reached the client 14 frames apart (3007 -> 3021), which is
+    //     below any threshold that can still cut the 37-39 frame intra-sample gap.
+    // Both effects merge neighbouring samples' fire batches into one arrival batch (the measured
+    // batches were 5 / 9 / 9 in Motion, with an 18 in Performance). That is a legal arrival, never a
+    // product defect, so the wave geometry is judged in the wrapper on the authority's own fire
+    // batches (tests/BlueShotgunWaveGeometry.ps1) and these batches are published as transport
+    // evidence only, with their per-sample composition in the wrapper receipt.
     private List<Dictionary<string, object>> BlueShotgunRemoteClusters()
     {
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
-        // The replica of wave 2 is created one Wait(40) after wave 1's, and the two waves are the only
-        // two spawn batches the original's own source can produce. One tick is one 60 Hz frame, so the
-        // second wave is first seen about BlueShotgunWaitTicks (40) frames after the first. This number
-        // is only ever a cluster SPLIT threshold, so it must stay STRICTLY BELOW that real separation:
-        // half the wait (20 frames) still cuts the ~40-frame inter-wave gap while leaving the frames one
-        // spawn batch's own replicas appear in (a few at most) on the same side of the cut. A threshold
-        // at or above the wait -- the 2x this used to be, or even exactly the wait when latency trims a
-        // frame -- merges both waves into a single 9-bullet cluster, which the wrapper then refuses as a
-        // fabricated product failure. The number is published with the clustering it produced.
+        // Split threshold for arrival batches only: half the original's Wait(40), so the ~40-frame gap
+        // inside one sample stays split while a sample's own replicas (a frame or two apart) stay
+        // together. It cannot separate two neighbouring samples, which is why it is not a wave rule.
+        // The number is published with the batches it produced.
         blueShotgunClusterGapTicks = Math.Max(1, BlueShotgunWaitTicks / 2);
         if (blueShotgunRemoteRows.Count == 0) return rows;
         List<uint> ordered = new List<uint>();

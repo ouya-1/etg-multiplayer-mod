@@ -20,8 +20,13 @@
 //   * DoModifyVelocity -> rewrites the rigidbody only when a ModifyVelocity delegate is installed.
 // So the invariants this entry measures are the engine's own, and all three are frame-local (no dt
 // reconstruction, no authored arc):
-//   (a) height model:  `h(n) == h(n-1) + z(n)*dt`  or, when that prediction is negative,
-//                      `h(n) == -(h(n-1) + z(n)*dt)` with the prediction really negative;
+//   (a) height model:  with `z(n-1)` the velocity the *previous* Move stored, the engine first does
+//                      `z = z(n-1) + -10*dt`, then `h(n) == h(n-1) + z*dt`; only when that number is
+//                      negative does it flip `z` and store `h(n) == -(h(n-1) + z*dt)`. The z the
+//                      prediction belongs to is therefore the pre-reversal one reconstructed from
+//                      `z(n-1)`: on a landing frame the stored z is already the flipped value, so the
+//                      stored z must not stand in for it (that substitution is what made every real
+//                      landing read as a model violation in native43-motion-…101155Z);
 //   (b) interface:     `rigid.XY == LastVelocity * m_currentSpeed + (0, z)` and `|LastVelocity| == 1`
 //                      while `m_currentDirection` is the unit direction -- i.e. the rigidbody Y
 //                      carries the height term that LastVelocity omits;
@@ -29,6 +34,14 @@
 // The observation hook is the component's own `Move`, so every recorded value is one real engine
 // frame of the real projectile. This entry drives the originals and observes them; it never rewrites
 // the trajectory or invents an approximate arc.
+//
+// The end of the object is recorded where the engine really ends it. `Projectile.DieInAir` is not
+// the only exit and is not this prefab's exit when it hits a wall: the tile-collision branch
+// explodes the grenade and calls `Projectile.HandleDestruction` directly
+// (decompiled/Projectile.cs:2295-2300, 2367), whose `OnDestruction` event the product itself uses
+// for its own shot table (src/EtgMultiplayerProjectiles.cs:636). Recording only the DieInAir
+// overload left a projectile that really ended (and really was despawned) reported as
+// `ended=0 of 6`.
 //
 // Boundaries (what this file does *not* claim)
 //   * No offline prefab/GUID binding: the gun, module, variant, prefab, sprite, material and the
@@ -130,7 +143,7 @@ public sealed partial class RealPlayProbe
         public int ordinal, frame;
         public float seconds, dt;
         public float heightBefore, heightAfter, prediction, residual;
-        public float zBefore, zAfter;
+        public float zBefore, zAfter, zHeight;
         public float lastVelocityX, lastVelocityY;
         public float rigidX, rigidY;
         public float positionX, positionY;
@@ -225,6 +238,7 @@ public sealed partial class RealPlayProbe
     private int grenadeAttackSuccess, grenadeAttackCooldown, grenadeAttackFail, grenadeAttackEmpty, grenadeAttackReload;
     private int grenadeInputBlockedFrames;
     private bool grenadeStartHookInstalled, grenadeMoveHookInstalled, grenadeAttackHookInstalled, grenadeDieHookInstalled;
+    private bool grenadeDestructionHookInstalled;
     private static readonly FieldInfo GrenadeHeightField =
         AccessTools.Field(typeof(GrenadeProjectile), "m_currentHeight");
     private static readonly FieldInfo Grenade3DVelocityField =
@@ -384,6 +398,15 @@ public sealed partial class RealPlayProbe
                 new Type[] { typeof(bool), typeof(bool), typeof(bool), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "GrenadeBeforeDieInAir"));
         grenadeDieHookInstalled = true;
+        // The *other* real end path, and the one this prefab actually takes: a projectile that hits a
+        // tile with no bounce left explodes and calls `HandleDestruction` directly
+        // (decompiled/Projectile.cs:2295-2300 explodes, 2367 calls it), never DieInAir. The base
+        // method is `protected virtual` and `GrenadeProjectile` does not override it, so one prefix
+        // here sees every real end of the object under test together with its own collisionType.
+        observation.Patch(AccessTools.Method(typeof(Projectile), "HandleDestruction",
+                new Type[] { typeof(CollisionData), typeof(bool), typeof(bool) }),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "GrenadeBeforeHandleDestruction"));
+        grenadeDestructionHookInstalled = true;
         // The engine's own fire entry: `PlayerController.HandleGunFiringInternal` calls `Gun.Attack()`
         // only when its once-per-Update read of `forceFireDown` saw a press
         // (decompiled/PlayerController.cs:8434/8456). Counting the call and its own result separates
@@ -525,7 +548,19 @@ public sealed partial class RealPlayProbe
         if (shot.hasPrevious)
         {
             // (a) the original's own height prediction, exactly as Move computed it this frame.
-            float prediction = shot.previousHeight + z * dt;
+            // Move applies gravity to z first and keeps that same z for the prediction
+            // (`m_current3DVelocity.z += base.LocalDeltaTime * -10f;` then
+            // `num = m_currentHeight + m_current3DVelocity.z * base.LocalDeltaTime;`,
+            // decompiled/GrenadeProjectile.cs:9-18); only when `num < 0` does it flip z and num. So
+            // the velocity the prediction belongs to is `previousZ + gravity*dt`, reconstructed from
+            // the previous Move -- NOT the z this Move left behind, which on a landing frame is
+            // already the flipped one. Reading the stored z here made the component's own landing
+            // look like a violation in native43-motion-…101155Z: height residual 0.142 (= 2*|num|),
+            // gravity residual 8.997 (= the flip counted as a gravity step) and bounces=0, while that
+            // same run's rows recorded z going -4.333 -> +4.498 and the height rising again.
+            // The oracle itself is unchanged: h == h_prev + z*dt, with the z the engine multiplied.
+            float heightZ = shot.previousZ + GrenadeGravity * dt;
+            float prediction = shot.previousHeight + heightZ * dt;
             bounced = prediction < 0f;
             float expected = bounced ? -prediction : prediction;
             float residual = Mathf.Abs(height - expected);
@@ -560,6 +595,9 @@ public sealed partial class RealPlayProbe
                     row.residual = residual;
                     row.zBefore = shot.previousZ;
                     row.zAfter = z;
+                    // The velocity the prediction really used (previousZ + gravity*dt), so the
+                    // published row carries the engine's arithmetic instead of only its result.
+                    row.zHeight = heightZ;
                     row.lastVelocityX = last.x;
                     row.lastVelocityY = last.y;
                     row.rigidX = rigid.x;
@@ -624,15 +662,36 @@ public sealed partial class RealPlayProbe
         GrenadeShot shot;
         if (!p.grenadeByProjectile.TryGetValue(__instance, out shot)) return;
         string text = "DieInAir:suppress=" + (suppressInAirEffects ? "true" : "false");
+        RecordGrenadeEnd(shot, text);
+    }
+
+    // Every real end of the object under test passes through the original `HandleDestruction`, because
+    // that is where `OnDestruction` is raised and where the object is handed back to the spawn pool
+    // (decompiled/Projectile.cs:1485-1496). A grenade that hits a wall with its single tile bounce spent
+    // takes exactly this path and never DieInAir, so the earlier end accounting (DieInAir only) reported
+    // ended=0 for six objects that had really ended: native43-motion-…101155Z recorded endedAt on all six
+    // at 2.82-3.35 s of life while `ended` stayed false. The collision type is the engine's own.
+    public static void GrenadeBeforeHandleDestruction(Projectile __instance, CollisionData __0)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.grenadeRunning || __instance == null) return;
+        GrenadeShot shot;
+        if (!p.grenadeByProjectile.TryGetValue(__instance, out shot)) return;
+        string text = __0 == null
+            ? "HandleDestruction:noCollision"
+            : "HandleDestruction:" + __0.collisionType;
+        RecordGrenadeEnd(shot, text);
+    }
+
+    private static void RecordGrenadeEnd(GrenadeShot shot, string text)
+    {
         if (shot.terminations == null) shot.terminations = text;
         else if (shot.terminations.IndexOf(text, StringComparison.Ordinal) < 0) shot.terminations += "," + text;
-        if (!shot.ended)
-        {
-            shot.ended = true;
-            shot.end = text;
-            shot.endedAt = shot.endedAt == 0 ? Stopwatch.GetTimestamp() : shot.endedAt;
-            shot.lastFrame = Time.frameCount;
-        }
+        if (shot.ended) return;
+        shot.ended = true;
+        shot.end = text;
+        shot.endedAt = shot.endedAt == 0 ? Stopwatch.GetTimestamp() : shot.endedAt;
+        shot.lastFrame = Time.frameCount;
     }
 
     private static bool GrenadeHeight(GrenadeProjectile native, out float height, out Vector3 velocity)
@@ -1227,20 +1286,26 @@ public sealed partial class RealPlayProbe
         GrenadeCheck(grenadeConfig != null && grenadeConfig.startingHeight > 0f,
             "the published starting height is the live prefab's own value startingHeight="
             + (grenadeConfig == null ? "n/a" : grenadeConfig.startingHeight.ToString("R", CultureInfo.InvariantCulture)));
-        GrenadeCheck(grenadeHeightObserved && grenadeHeightResidualMaximum <= GrenadeModelTolerance,
-            "every observed height followed the original h=h_prev+z*dt prediction, residual="
-            + grenadeHeightResidualMaximum.ToString("R", CultureInfo.InvariantCulture));
-        GrenadeCheck(grenadeGravityObserved && grenadeGravityResidualMaximum <= GrenadeModelTolerance,
-            "every airborne step followed the original -10 gravity on z, residual="
-            + grenadeGravityResidualMaximum.ToString("R", CultureInfo.InvariantCulture));
-        GrenadeCheck(grenadeInterfaceObserved && grenadeInterfaceResidualMaximum <= GrenadeModelTolerance,
-            "the rigidbody Y really carried the height term LastVelocity omits, residual="
-            + grenadeInterfaceResidualMaximum.ToString("R", CultureInfo.InvariantCulture));
         GrenadeCheck(grenadeMotionRowDrops == 0 && grenadeBounceRowDrops == 0 && projectileCaseFrameDrops == 0,
             "bounded evidence has no dropped rows or frames motionRowsDropped=" + grenadeMotionRowDrops
             + " bounceRowsDropped=" + grenadeBounceRowDrops + " frameDrops=" + projectileCaseFrameDrops);
         if (role == "A")
         {
+            // The three model checks are the original component's own arithmetic, so only the side
+            // that really runs that component can answer them. The peer never carries a native
+            // GrenadeProjectile: it draws the product's 0x77 ghost, so it has no height, no gravity
+            // step and no LastVelocity of its own. native43-motion-…101155Z published the same three
+            // names on B with residual=0 and heightObserved=false, which can never be true; the peer's
+            // own honesty is the identity and no-re-drive checks below. Nothing here is relaxed for A.
+            GrenadeCheck(grenadeHeightObserved && grenadeHeightResidualMaximum <= GrenadeModelTolerance,
+                "every observed height followed the original h=h_prev+z*dt prediction, residual="
+                + grenadeHeightResidualMaximum.ToString("R", CultureInfo.InvariantCulture));
+            GrenadeCheck(grenadeGravityObserved && grenadeGravityResidualMaximum <= GrenadeModelTolerance,
+                "every airborne step followed the original -10 gravity on z, residual="
+                + grenadeGravityResidualMaximum.ToString("R", CultureInfo.InvariantCulture));
+            GrenadeCheck(grenadeInterfaceObserved && grenadeInterfaceResidualMaximum <= GrenadeModelTolerance,
+                "the rigidbody Y really carried the height term LastVelocity omits, residual="
+                + grenadeInterfaceResidualMaximum.ToString("R", CultureInfo.InvariantCulture));
             // The engine-side and driver-side readings are published together in this name, so a
             // failing run states which side produced the empty window instead of leaving it open.
             GrenadeCheck(grenadeCreated > 0, "the engine really created original grenade projectiles created="
@@ -1355,7 +1420,7 @@ public sealed partial class RealPlayProbe
                 rows.Add(GrenadeObject("ordinal", bounce.ordinal, "frame", bounce.frame, "seconds", bounce.seconds,
                     "dt", bounce.dt, "heightBefore", bounce.heightBefore, "heightAfter", bounce.heightAfter,
                     "prediction", bounce.prediction, "residual", bounce.residual,
-                    "zBefore", bounce.zBefore, "zAfter", bounce.zAfter,
+                    "zBefore", bounce.zBefore, "zAfter", bounce.zAfter, "zHeight", bounce.zHeight,
                     "positions", new float[] { bounce.positionX, bounce.positionY },
                     "lastVelocity", new float[] { bounce.lastVelocityX, bounce.lastVelocityY },
                     "rigidVelocity", new float[] { bounce.rigidX, bounce.rigidY }));
@@ -1436,6 +1501,7 @@ public sealed partial class RealPlayProbe
             "inputBlockedFrames", grenadeInputBlockedFrames,
             "startHookInstalled", grenadeStartHookInstalled, "moveHookInstalled", grenadeMoveHookInstalled,
             "attackHookInstalled", grenadeAttackHookInstalled, "dieHookInstalled", grenadeDieHookInstalled,
+            "destructionHookInstalled", grenadeDestructionHookInstalled,
             "shots", shots, "worldIds", new List<uint>(grenadeSeenIds), "sightings", grenadeSightings,
             "loads", grenadeLoads, "checks", grenadeChecks,
             "heightObserved", grenadeHeightObserved, "gravityObserved", grenadeGravityObserved,
@@ -1471,7 +1537,10 @@ public sealed partial class RealPlayProbe
                 + "height-bearing 3D velocity's plane-only LastVelocity are all the engine's own code; this fixture observes one "
                 + "real frame per original Move call and checks every frame against the original's own arithmetic (height, gravity "
                 + "and the rigidbody/LastVelocity interface). The original BounceProjModifier and ExplosiveModifier stay installed "
-                + "and enabled, and wall bounces are counted separately from landing bounces. No offline GUID is bound, no name is "
+                + "and enabled, and wall bounces are counted separately from landing bounces. The object's end is read where the "
+                + "engine really ends it: it is recorded at Projectile.HandleDestruction together with the engine's own "
+                + "CollisionData.collisionType (a wall that spends the prefab's single tile bounce ends it there, not in DieInAir), "
+                + "and OnDestruction stays the timestamp. No offline GUID is bound, no name is "
                 + "guessed, no source-field default is reported as a prefab value and no trajectory is re-written. The published ids "
                 + "are the product's own 0x77 player-shot ids (localPlayerShots on the authority, teammateShots on the peer), because the "
                 + "object under test is player-fired and the enemy/world channel never claims such an object; the peer's sighting row is "
