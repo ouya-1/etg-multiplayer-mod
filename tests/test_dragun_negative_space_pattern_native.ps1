@@ -144,11 +144,17 @@ try{
         # verdict per bullet, so a wall whose boundary geometry disagrees with the original's own
         # formula cannot pass by looking approximately right.
         foreach($shot in @($run.shots)){
-            # A bullet the original suppressed had to be moved off its evenly spaced slot; a bullet it
-            # did not suppress had to stay on it. Both are read from the script's own field.
+            # The position of a bullet is compared against the driver's read-only re-implementation of
+            # the original's own radius test and intersection formula. A suppressed bullet is NOT required
+            # to have moved far from its evenly spaced slot: when a platform only barely clips the slot
+            # the original's own circle intersection sits arbitrarily close to it, so "suppressOffset
+            # implies moved" is not an invariant of the original. The mirror's own class verdict is
+            # compared first, so the gate cannot silently pass when the prediction is absent.
+            if($shot.rowPredictedSuppress -ne $shot.suppressOffset){
+                throw "The original's own radius test disagrees with the recorded suppressOffset class on wall $($run.round)."}
             if($shot.suppressOffset){
-                if([Math]::Abs([double]$shot.originX-([double]$run.sourceX+[double]$shot.rowX)) -lt 0.005){
-                    throw "A boundary bullet of wall $($run.round) was left on its raw slot instead of the original's circle intersection."}
+                if([Math]::Abs([double]$shot.originX-[double]$shot.rowPredictedWorldX) -gt 0.01){
+                    throw "A boundary bullet of wall $($run.round) does not sit on the original's own circle intersection (origin=$($shot.originX) predicted=$($shot.rowPredictedWorldX))."}
             }else{
                 if([Math]::Abs([double]$shot.originX-([double]$run.sourceX+[double]$shot.rowX)) -gt 0.01){
                     throw "A plain bullet of wall $($run.round) was moved off its original slot."}

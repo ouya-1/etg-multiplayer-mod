@@ -1482,6 +1482,14 @@ public sealed partial class RealPlayProbe
         {
             List<Dictionary<string, object>> shots = new List<Dictionary<string, object>>();
             foreach (NegativeSpaceShot shot in run.shots)
+            {
+                // The mirror's own verdict for this row slot, published so the wrapper gate compares
+                // against the original's own radius test and intersection formula instead of assuming
+                // a suppressed bullet must have moved far from its evenly spaced slot.
+                bool rowPredictedSuppress;
+                float rowPredictedWorldX;
+                NegativeSpacePredictRow(run.sourceX, run.platforms, shot.rowHeight, shot.rowX,
+                    out rowPredictedSuppress, out rowPredictedWorldX);
                 shots.Add(ChancebulonObject("ordinal", shot.ordinal, "row", shot.row, "kind", shot.kind,
                     "suppressOffset", shot.suppressOffset, "bankKey", shot.bankKey,
                     "worldId", shot.worldId, "direction", shot.direction, "speed", shot.speed,
@@ -1498,6 +1506,7 @@ public sealed partial class RealPlayProbe
                     "cameraPositionZ", shot.cameraPosition.z,
                     "originX", shot.origin.x, "originY", shot.origin.y,
                     "rowX", shot.rowX, "rowHeight", shot.rowHeight,
+                    "rowPredictedWorldX", rowPredictedWorldX, "rowPredictedSuppress", rowPredictedSuppress,
                     "spawnTick", shot.spawnTick, "endTick", shot.endTick,
                     "termination", shot.termination, "nativeTermination", shot.nativeTermination,
                     "scriptVanish", shot.scriptVanish,
@@ -1505,6 +1514,7 @@ public sealed partial class RealPlayProbe
                     "yMagnitude", shot.yMagnitude, "yPeriod", shot.yPeriod,
                     "sampled", shot.sampled, "samples", shot.samples,
                     "motionRows", NegativeSpaceMotionRows(shot)));
+            }
             runs.Add(ChancebulonObject("round", run.round, "seed", run.seed,
                 "sourceX", run.sourceX, "sourceY", run.sourceY,
                 "spawnLineY", run.sourceY + NegativeSpaceSpawnHeight,
