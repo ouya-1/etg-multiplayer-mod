@@ -455,6 +455,7 @@ try {
     $refs = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll','PlayMaker.dll',
         'UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll','UnityEngine.AnimationModule.dll',
         'UnityEngine.ScreenCaptureModule.dll','UnityEngine.JSONSerializeModule.dll',
+        'UnityEngine.ParticleSystemModule.dll',
         'UnityEngine.IMGUIModule.dll','UnityEngine.TextRenderingModule.dll') | ForEach-Object { "-r:$managed\$_" }
     $refs += @("-r:$game\BepInEx\core\BepInEx.dll","-r:$game\BepInEx\core\0Harmony.dll")
     $inputs = Join-Path $run 'inputs'
@@ -469,7 +470,7 @@ try {
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
         'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','BossIntroBlobulordInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','BossAssemblyHandshake.cs','RealPlayFloorProgressionInstance.cs','RealPlayBossGullObservation.cs','TeammatePresentationCapture.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
@@ -545,6 +546,7 @@ try {
         (Join-Path $inputs 'BossAssemblyHandshake.cs') `
         (Join-Path $inputs 'TeammatePresentationCapture.cs') `
         (Join-Path $inputs 'RealPlayFloorProgressionInstance.cs') `
+        (Join-Path $inputs 'RealPlayBossGullObservation.cs') `
         (Join-Path $inputs 'RealPlayPickupHotfix.cs') `
         (Join-Path $inputs 'RealPlayRecoveryCompletion.cs') `
         (Join-Path $inputs 'RealPlayRecoveryRestart.cs') `

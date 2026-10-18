@@ -294,6 +294,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #216/#217/#220/#236: the recorder's own per-frame dispatch, ahead of the heartbeat. The field
         // is null on every launch that is not the floor-progression entry.
         if (teammateCapture != null) teammateCapture.Tick(Time.unscaledTime, Time.frameCount);
+        // #80: the Gatling Gull floor-boss entry/landing/exit sampler
+        // (tests/RealPlayBossGullObservation.cs). It is null on every launch that is not the
+        // floor-progression entry, so this adds one branch to launches that never arm it.
+        if (bossGullRun != null) ObserveBossGullFrame();
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
         {
             File.WriteAllText(Path.Combine(output, "frame-heartbeat.txt"), Time.frameCount.ToString());

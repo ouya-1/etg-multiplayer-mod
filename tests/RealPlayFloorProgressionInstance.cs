@@ -1355,9 +1355,15 @@ public sealed partial class RealPlayProbe
             + combatPlayer.CurrentRoom.GetRoomName());
         // Both ends gather inside the product's ExitGateRadius of gate.meeting and stop; the product
         // then boards each participant onto gate.landing and starts the native intro.
+        // #80: the Gull's entry/landing/exit observation arms here, before the product's own
+        // commit can start the native intro, and closes after the boss room is cleared. It adds
+        // only bounded BOSS-GULL trace lines plus its own boss-gatling-<floor>.json receipt
+        // (tests/RealPlayBossGullObservation.cs); it never touches this fixture's verdict.
+        BossGullObserveBegin(boss, floor);
         yield return AssembleBossDoor(boss, floor);
         CheckFloorProgressionPeerFailure();
         yield return WalkCombatRoom(boss, floor, ++step);
+        BossGullObserveEnd(floor);
         CheckFloorProgressionPeerFailure();
         List<RoomHandler> exitRoute = CombatRoute(boss, data.Exit);
         if (exitRoute.Count == 0)
