@@ -1047,6 +1047,16 @@ namespace EtgMultiplayer
             return prefab;
         }
 
+        // #23 attribution only: ETGM_REPLICA_NO_PROJECTILE=1 stops the native Projectile component on
+        // client replicas, and ETGM_REPLICA_NO_ANIMATOR=1 stops their tk2d animator. Both split
+        // ALLOC-ATTR's "other" bucket into "the native replica object itself" vs "the rest".
+        // Replicas visibly stop moving/animating in these modes; they are never used for a verdict.
+        private static readonly bool auditNoReplicaProjectile =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_PROJECTILE") == "1";
+        private static readonly bool auditNoReplicaAnimator =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_ANIMATOR") == "1";
+        private static bool auditLogged;
+
         private bool CreateRemoteProjectile(NetworkProjectile state)
         {
             if (removedProjectileIds.Contains(state.id)) return true;
@@ -1168,6 +1178,13 @@ namespace EtgMultiplayer
                 projectile.collidesWithProjectiles = false;
                 WatchProjectile(projectile);
                 projectile.Start();
+                if (auditNoReplicaProjectile) projectile.enabled = false;
+                if ((auditNoReplicaProjectile || auditNoReplicaAnimator) && !auditLogged)
+                {
+                    auditLogged = true;
+                    LogBoth("REPLICA-AUDIT noProjectile=" + (auditNoReplicaProjectile ? 1 : 0)
+                        + " noAnimator=" + (auditNoReplicaAnimator ? 1 : 0) + " applied to a client replica");
+                }
                 // g179: record exactly the components this replica turns off, so the retire
                 // path can restore only those.  A component the prefab ships disabled is
                 // skipped and never listed, so a parked object keeps the shape it was
@@ -1181,6 +1198,9 @@ namespace EtgMultiplayer
                         behavior.enabled = false;
                         if (disabled != null) disabled.Add(behavior);
                     }
+                if (auditNoReplicaAnimator)
+                    foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
+                        if (behavior is tk2dSpriteAnimator) behavior.enabled = false;
                 projectile.UpdateCollisionMask();
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;

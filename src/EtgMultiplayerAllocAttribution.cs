@@ -20,6 +20,12 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private long allocMarkA, allocMarkB, allocMarkC, allocMarkD;
+        // "other" (A(now) − D(prev)) is two different things: the rest of the frame after our Update
+        // (other MonoBehaviours, physics, coroutines) and the gap to the next Update (rendering, engine
+        // workers, transport threads). LateUpdate sits between them, so one more probe splits the bucket
+        // the replica audits could not explain.
+        private long allocMarkLate = -1;
+        private long allocLateSum, allocRenderSum;
         private long allocPrevD = -1;
         private long allocModSum, allocOtherSum, allocPreSum, allocMidSum, allocTailSum;
         private long allocFrames;
@@ -70,6 +76,16 @@ namespace EtgMultiplayer
             allocMarkA = AllocNow();
         }
 
+        private void AllocLateProbe()
+        {
+            allocMarkLate = AllocNow();
+            if (allocMarkD >= 0)
+            {
+                long after = allocMarkLate - allocMarkD;
+                if (after > 0) allocLateSum += after;
+            }
+        }
+
         private void AllocMarkSession()
         {
             allocMarkB = AllocNow();
@@ -89,6 +105,11 @@ namespace EtgMultiplayer
                 long other = allocMarkA - allocPrevD;
                 if (other < 0) { allocNegativeFrames++; other = 0; }
                 allocOtherSum += other;
+            }
+            if (allocMarkLate >= 0)
+            {
+                long render = allocMarkA - allocMarkLate;
+                if (render > 0) allocRenderSum += render;
             }
             allocPrevD = allocMarkD;
             if (mod < 0) { allocNegativeFrames++; mod = 0; }
@@ -152,12 +173,15 @@ namespace EtgMultiplayer
                 + " preKB/f=" + ((allocPreSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " midKB/f=" + ((allocMidSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " tailKB/f=" + ((allocTailSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " postUpdKB/f=" + ((allocLateSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " renderKB/f=" + ((allocRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " gc=" + allocGcCount
                 + " negFrames=" + allocNegativeFrames
                 + " probeNs=" + allocProbeNs);
             allocReportAt = now;
             allocFrames = 0;
             allocModSum = allocOtherSum = allocPreSum = allocMidSum = allocTailSum = 0;
+            allocLateSum = allocRenderSum = 0;
             allocNegativeFrames = 0;
             allocGcCount = 0;
         }

@@ -1705,6 +1705,13 @@ namespace EtgMultiplayer
             AllocFrameEnd();
         }
 
+        // ALLOC-ATTR: splits the "other" bucket into "rest of this frame" (other MonoBehaviours,
+        // physics, coroutines) and "gap to the next Update" (rendering, engine workers, transport).
+        private void LateUpdate()
+        {
+            AllocLateProbe();
+        }
+
 
         private bool DebugModeEnabled
         {
