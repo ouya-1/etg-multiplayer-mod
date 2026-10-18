@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using BepInEx;
 using Dungeonator;
 using EtgMultiplayer;
@@ -126,7 +127,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // a property of the construction instead of a convention. At this point GameManager may not even
         // exist yet; the shared apply adopts every later player (and captures it) before it raises it.
         InstanceCaptureFixtureHealth();
-        frameTiming.WriteLine("seconds	deltaMs	frame	loading	wallClock	clockText	gc0");
+        // #238: the gen1/gen2 collection counts and the managed heap total are appended after gc0,
+        // so every column an older analyzer already knows keeps its name and its meaning.
+        frameTiming.WriteLine("seconds	deltaMs	frame	loading	wallClock	clockText	gc0	gc1	gc2	heapBytes");
         if (ProjectileInstanceArenaPlan.IsRequested(projectileArenaArgument)
             && !ProjectileInstanceArena.Request(projectileArenaArgument, projectileInstanceId, new Action<string>(Log)))
         {
@@ -174,6 +177,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // only when the floor-progression entry is the one this launch selected.
         InstallTeammatePresentationObservation(observation);
         InstallProbeMusicTrace(observation);
+        // #238: the per-frame phase peaks come from the product's own frame close, via one Harmony
+        // prefix; it is installed here with the other read-only observation hooks.
+        InstallFrameSpikeProfileHook(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup obstacle-trace");
@@ -224,10 +230,22 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         int gc0 = GC.CollectionCount(0);
         SampleProbeClock(DateTimeOffset.Now);
         if (frameTiming != null && previousFrameTick != 0 && !ProjectileCaseMode)
+        {
+            // #238: the interval, the three collection counters and the managed heap total are read in
+            // the call that already publishes this frame, so no extra per-frame dispatch is added.
+            // GC.CollectionCount and GetTotalMemory(false) neither allocate nor force a collection; the
+            // string is unchanged in shape except for the three appended columns.
+            double frameMs = 1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency;
+            int gc1 = GC.CollectionCount(1);
+            int gc2 = GC.CollectionCount(2);
+            long heapBytes = GC.GetTotalMemory(false);
             frameTiming.WriteLine(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture) + "	"
-                + (1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency).ToString("F3", CultureInfo.InvariantCulture)
+                + frameMs.ToString("F3", CultureInfo.InvariantCulture)
                 + "	" + Time.frameCount + "	" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
-                + "	" + probeClockIso + "	" + probeClockText + "	" + gc0);
+                + "	" + probeClockIso + "	" + probeClockText + "	" + gc0
+                + "	" + gc1 + "	" + gc2 + "	" + heapBytes);
+            ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
+        }
         previousFrameTick = tick;
         // The shared fixture-health path runs here, in the same per-frame dispatch as the observers and
         // with no phase gate: a driver that requested the window (RequestFixtureHealth) keeps every
@@ -1669,6 +1687,245 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             + " vfx=" + receipt.vfxRows.ToString(CultureInfo.InvariantCulture)
             + " sound=" + receipt.soundRows.ToString(CultureInfo.InvariantCulture)
             + (String.IsNullOrEmpty(receipt.error) ? "" : " error=" + receipt.error));
+    }
+
+    // ---- #238: frame-spike GC split (observation only) ----------------------------------------
+    // The client's GunNut_Chain window shows 430-544ms + 250ms + 250ms frames whose plugin cost is a
+    // few ms, so this probe could not say whether a long frame was a managed collection or native
+    // materialize/instantiate work: it published GC.CollectionCount(0) only, and the generation that
+    // would block for hundreds of ms was invisible.
+    //
+    // Cost. Three CollectionCount reads plus one GetTotalMemory(false) are the whole per-frame price:
+    // none of them allocates and none forces a collection ("false" is the non-collecting overload).
+    // A string is built only when a spike is actually logged (interval > 100ms, at most eight per
+    // ten-second window), so an ordinary frame pays no formatting and no file write. The per-phase
+    // peaks are read from the product's own per-frame table, never recomputed: one prefix on
+    // ProfileFrame(Time.realtimeSinceStartup - profileFrameStart) (src/EtgMultiplayerMod.cs:1665)
+    // runs after that frame's last ProfileMark (src/EtgMultiplayerMod.cs:1661) and before the table
+    // is cleared (src/EtgMultiplayerProfiler.cs:1213). That walk is ten dictionary entries through a
+    // struct enumerator - no allocation - and it is the only new per-frame dispatch; nothing is
+    // captured for the ~40 other per-frame observers this file installs.
+    private const double FrameSpikeMs = 100.0;          // same cutoff the analyzer counts as over100Ms
+    private const double FrameSpikeWindowSeconds = 10.0;
+    private const int FrameSpikeLogsPerWindow = 8;
+    private const int FrameSpikePhaseSlots = 16;
+    private const int FrameSpikeFramePhaseSlots = 4;
+
+    private bool frameGcBaseline;
+    private int frameGcLast0, frameGcLast1, frameGcLast2;
+    private long frameGcLastHeap;
+    private double frameSpikeWindowStart = -1.0;
+    private int frameSpikeLogCount;
+    private double framePluginPeakMs;
+    private readonly string[] framePhasePeakName = new string[FrameSpikePhaseSlots];
+    private readonly double[] framePhasePeakValueMs = new double[FrameSpikePhaseSlots];
+    private int framePhasePeakCount;
+    private readonly string[] framePhaseNowName = new string[FrameSpikeFramePhaseSlots];
+    private readonly double[] framePhaseNowValueMs = new double[FrameSpikeFramePhaseSlots];
+    private int framePhaseNowCount;
+    private int framePhaseNowFrame = -1;
+    private double framePhaseNowTotalMs;
+    private Dictionary<string, double> productPhaseTable;
+    private bool framePhaseTableResolved, framePhaseUnavailable;
+
+    private void InstallFrameSpikeProfileHook(Harmony observation)
+    {
+        // The runtime capability is published once: on a non-generational collector every collection
+        // is a full-heap collection, so a constant gc1/gc2 of zero there means "this runtime has no
+        // generations", not "no major collection happened".
+        Log("FRAME-SPIKE-CAPS maxGeneration=" + GC.MaxGeneration.ToString(CultureInfo.InvariantCulture)
+            + " spikeMs=" + FrameSpikeMs.ToString("F0", CultureInfo.InvariantCulture)
+            + " logsPerWindow=" + FrameSpikeLogsPerWindow.ToString(CultureInfo.InvariantCulture)
+            + " windowSeconds=" + FrameSpikeWindowSeconds.ToString("F0", CultureInfo.InvariantCulture));
+        MethodInfo close = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ProfileFrame", new Type[] { typeof(double) });
+        if (close == null)
+        {
+            framePhaseUnavailable = true;
+            Log("FRAME-SPIKE phase-source=missing product=EtgMultiplayerPlugin.ProfileFrame phasePeak=unavailable");
+            return;
+        }
+        observation.Patch(close, prefix: new HarmonyMethod(typeof(RealPlayProbe), "FrameSpikeProfilePrefix"));
+        Log("FRAME-SPIKE phase-source=EtgMultiplayerPlugin.ProfileFrame(double) phasePeak=enabled");
+    }
+
+    // Harmony prefix: it must never throw into the product's frame, so the whole read is guarded and
+    // one failure retires the phase peaks instead of repeating the exception every frame.
+    private static void FrameSpikeProfilePrefix()
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null) return;
+        try { probe.ObserveProductFramePhases(); }
+        catch (Exception)
+        {
+            probe.framePhaseUnavailable = true;
+            try { probe.Log("FRAME-SPIKE phase-source=read-failed phasePeak=unavailable"); }
+            catch (Exception) { }
+        }
+    }
+
+    private void ObserveProductFramePhases()
+    {
+        if (framePhaseUnavailable) return;
+        if (!framePhaseTableResolved)
+        {
+            if (mod == null) return;
+            framePhaseTableResolved = true;
+            FieldInfo field = AccessTools.Field(typeof(EtgMultiplayerPlugin), "profileFramePhases");
+            productPhaseTable = field == null ? null : field.GetValue(mod) as Dictionary<string, double>;
+            if (productPhaseTable == null)
+            {
+                framePhaseUnavailable = true;
+                Log("FRAME-SPIKE phase-source=missing product=EtgMultiplayerPlugin.profileFramePhases phasePeak=unavailable");
+                return;
+            }
+        }
+        // Rolled before this frame's phases are merged, so a spike line never reports peaks of a
+        // window that has already been replaced.
+        RollFrameSpikeWindow();
+        double total = 0.0;
+        framePhaseNowCount = 0;
+        foreach (KeyValuePair<string, double> phase in productPhaseTable)
+        {
+            double ms = phase.Value * 1000.0;
+            total += ms;
+            if (ms <= 0.0005) continue;
+            MergeFramePhasePeak(phase.Key, ms);
+            InsertFramePhaseNow(phase.Key, ms);
+        }
+        framePhaseNowFrame = Time.frameCount;
+        framePhaseNowTotalMs = total;
+        if (total > framePluginPeakMs) framePluginPeakMs = total;
+    }
+
+    private void RollFrameSpikeWindow()
+    {
+        double now = Time.realtimeSinceStartup;
+        if (frameSpikeWindowStart < 0.0) { frameSpikeWindowStart = now; return; }
+        if (now - frameSpikeWindowStart < FrameSpikeWindowSeconds) return;
+        frameSpikeWindowStart = now;
+        frameSpikeLogCount = 0;
+        framePluginPeakMs = 0.0;
+        for (int i = 0; i < framePhasePeakCount; i++)
+        {
+            framePhasePeakName[i] = null;
+            framePhasePeakValueMs[i] = 0.0;
+        }
+        framePhasePeakCount = 0;
+    }
+
+    // Window maximum per phase, in a fixed table: an unexpected extra phase name is dropped rather
+    // than growing the table.
+    private void MergeFramePhasePeak(string name, double ms)
+    {
+        for (int i = 0; i < framePhasePeakCount; i++)
+        {
+            if (!String.Equals(framePhasePeakName[i], name, StringComparison.Ordinal)) continue;
+            if (ms > framePhasePeakValueMs[i]) framePhasePeakValueMs[i] = ms;
+            return;
+        }
+        if (framePhasePeakCount >= FrameSpikePhaseSlots) return;
+        framePhasePeakName[framePhasePeakCount] = name;
+        framePhasePeakValueMs[framePhasePeakCount] = ms;
+        framePhasePeakCount++;
+    }
+
+    // The four largest phases of the frame that just closed, kept in descending order by insertion.
+    private void InsertFramePhaseNow(string name, double ms)
+    {
+        int at = framePhaseNowCount;
+        if (at >= FrameSpikeFramePhaseSlots)
+        {
+            int smallest = 0;
+            for (int i = 1; i < FrameSpikeFramePhaseSlots; i++)
+                if (framePhaseNowValueMs[i] < framePhaseNowValueMs[smallest]) smallest = i;
+            if (ms <= framePhaseNowValueMs[smallest]) return;
+            at = smallest;
+        }
+        else framePhaseNowCount++;
+        while (at > 0 && framePhaseNowValueMs[at - 1] < ms)
+        {
+            framePhaseNowValueMs[at] = framePhaseNowValueMs[at - 1];
+            framePhaseNowName[at] = framePhaseNowName[at - 1];
+            at--;
+        }
+        framePhaseNowValueMs[at] = ms;
+        framePhaseNowName[at] = name;
+    }
+
+    // Called from the per-frame writer, so the interval that is published and the counters compared
+    // below are the same interval. A counter that went backwards makes the interval unknown instead
+    // of publishing a fabricated delta.
+    private void ObserveFrameSpike(double frameMs, int gc0, int gc1, int gc2, long heapBytes)
+    {
+        RollFrameSpikeWindow();
+        bool known = frameGcBaseline && gc0 >= frameGcLast0 && gc1 >= frameGcLast1 && gc2 >= frameGcLast2;
+        int gc0Delta = known ? gc0 - frameGcLast0 : 0;
+        int gc1Delta = known ? gc1 - frameGcLast1 : 0;
+        int gc2Delta = known ? gc2 - frameGcLast2 : 0;
+        long heapDelta = known ? heapBytes - frameGcLastHeap : 0L;
+        frameGcLast0 = gc0;
+        frameGcLast1 = gc1;
+        frameGcLast2 = gc2;
+        frameGcLastHeap = heapBytes;
+        frameGcBaseline = true;
+        if (frameMs <= FrameSpikeMs || frameSpikeLogCount >= FrameSpikeLogsPerWindow) return;
+        frameSpikeLogCount++;
+        Log(FrameSpikeLine(frameMs, known, gc0Delta, gc1Delta, gc2Delta, heapDelta, heapBytes));
+    }
+
+    private string FrameSpikeLine(double frameMs, bool countersKnown, int gc0Delta, int gc1Delta,
+        int gc2Delta, long heapDelta, long heapBytes)
+    {
+        StringBuilder text = new StringBuilder(220);
+        text.Append("FRAME-SPIKE ms=").Append(frameMs.ToString("F1", CultureInfo.InvariantCulture));
+        text.Append(" gc0="); AppendFrameCounter(text, countersKnown, gc0Delta);
+        text.Append(" gc1="); AppendFrameCounter(text, countersKnown, gc1Delta);
+        text.Append(" gc2="); AppendFrameCounter(text, countersKnown, gc2Delta);
+        text.Append(" gcAllocDelta=");
+        if (countersKnown) text.Append(heapDelta.ToString(CultureInfo.InvariantCulture));
+        else text.Append('?');
+        text.Append(" heapMB=").Append((heapBytes / 1048576.0).ToString("F1", CultureInfo.InvariantCulture));
+        text.Append(" pluginPeak=").Append(framePluginPeakMs.ToString("F1", CultureInfo.InvariantCulture));
+        text.Append(" pluginFrame=");
+        if (framePhaseNowFrame == Time.frameCount)
+            text.Append(framePhaseNowTotalMs.ToString("F2", CultureInfo.InvariantCulture));
+        else text.Append('?');
+        text.Append(" phasePeak=");
+        AppendFramePhaseList(text, framePhasePeakName, framePhasePeakValueMs, framePhasePeakCount);
+        text.Append(" phaseFrame=");
+        // The gain here is attributed only when the product closed a profiled frame in this interval.
+        if (framePhaseNowFrame == Time.frameCount)
+            AppendFramePhaseList(text, framePhaseNowName, framePhaseNowValueMs, framePhaseNowCount);
+        else text.Append('-');
+        return text.ToString();
+    }
+
+    private static void AppendFrameCounter(StringBuilder text, bool known, int value)
+    {
+        if (known) text.Append(value);
+        else text.Append('?');
+    }
+
+    private static void AppendFramePhaseList(StringBuilder text, string[] names, double[] values, int count)
+    {
+        bool[] taken = new bool[count];
+        bool any = false;
+        for (int slot = 0; slot < FrameSpikeFramePhaseSlots; slot++)
+        {
+            int best = -1;
+            for (int i = 0; i < count; i++)
+            {
+                if (taken[i]) continue;
+                if (best < 0 || values[i] > values[best]) best = i;
+            }
+            if (best < 0) break;
+            taken[best] = true;
+            if (any) text.Append(',');
+            any = true;
+            text.Append(names[best]).Append(':')
+                .Append(values[best].ToString("F1", CultureInfo.InvariantCulture));
+        }
+        if (!any) text.Append('-');
     }
 }
 

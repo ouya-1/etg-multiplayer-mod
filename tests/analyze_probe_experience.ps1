@@ -17,6 +17,15 @@ function Track([string]$Path) {
     }
 }
 function Number([string]$Text) { [double]::Parse($Text, $invariant) }
+# #238: a per-frame gen1/gen2/heap column that is absent or unparsable stays $null (unknown),
+# never a fabricated zero - the same rule the existing GC0 column already follows.
+function Counter($Row, [string]$Name, [ref]$Invalid) {
+    if (-not $Row.PSObject.Properties[$Name] -or [string]::IsNullOrWhiteSpace($Row.$Name)) { return $null }
+    $parsed = 0L
+    if ([long]::TryParse($Row.$Name, [ref]$parsed) -and $parsed -ge 0) { return $parsed }
+    $Invalid.Value++
+    return $null
+}
 function Distribution($Values) {
     $v = @($Values | Sort-Object)
     if (-not $v.Count) { return $null }
@@ -65,7 +74,8 @@ function Spikes($Frames, $Events) {
     foreach ($row in @($Frames | Sort-Object deltaMs -Descending | Select-Object -First 10)) {
         $before = @($Events | Where-Object seconds -le $row.seconds | Select-Object -Last 2)
         [pscustomobject]@{frame=$row.frame; seconds=$row.seconds; deltaMs=$row.deltaMs
-            loading=$row.loading; gc0Delta=$row.gc0Delta; precedingTrace=$before}
+            loading=$row.loading; gc0Delta=$row.gc0Delta; gc1Delta=$row.gc1Delta
+            gc2Delta=$row.gc2Delta; heapDelta=$row.heapDelta; precedingTrace=$before}
     }
 }
 Track (Join-Path $root 'result.json')
@@ -90,6 +100,7 @@ foreach ($role in @($result.roles)) {
     } else { $gaps.Add('realplay.log missing') }
     $frames = @(); $invalidFrames = 0; $frameGaps = 0; $lastFrame = -1; $lastSeconds = -1.0
     $lastGc0 = $null; $invalidGcRows = 0
+    $lastGc1 = $null; $lastGc2 = $null; $lastHeap = $null; $auxInvalid = 0
     $framePath = Join-Path $dir 'frame-times.tsv'
     if (Test-Path -LiteralPath $framePath) {
         Track $framePath
@@ -111,15 +122,30 @@ foreach ($role in @($result.roles)) {
                     } else { $invalidGcRows++ }
                 }
                 $lastGc0 = $gc0
+                # #238: gen1/gen2 and the managed heap total follow the identical adjacent-row rule,
+                # so a frame gap, a missing column or a regressed counter leaves the interval unknown.
+                $gc1 = Counter $row 'gc1' ([ref]$auxInvalid)
+                $gc2 = Counter $row 'gc2' ([ref]$auxInvalid)
+                $heap = Counter $row 'heapBytes' ([ref]$auxInvalid)
+                $gc1Delta = $null; $gc2Delta = $null; $heapDelta = $null
+                if ($frame -eq $lastFrame + 1) {
+                    if ($null -ne $lastGc1 -and $null -ne $gc1 -and $gc1 -ge $lastGc1) { $gc1Delta = $gc1 - $lastGc1 }
+                    if ($null -ne $lastGc2 -and $null -ne $gc2 -and $gc2 -ge $lastGc2) { $gc2Delta = $gc2 - $lastGc2 }
+                    if ($null -ne $lastHeap -and $null -ne $heap) { $heapDelta = $heap - $lastHeap }
+                }
+                $lastGc1 = $gc1; $lastGc2 = $gc2; $lastHeap = $heap
                 $lastFrame = $frame; $lastSeconds = $seconds
                 [pscustomobject]@{seconds=$seconds; deltaMs=$ms; frame=$frame; loading=($row.loading -eq 'True')
-                    gc0=$gc0; gc0Delta=$gc0Delta}
+                    gc0=$gc0; gc0Delta=$gc0Delta
+                    gc1=$gc1; gc1Delta=$gc1Delta; gc2=$gc2; gc2Delta=$gc2Delta
+                    heapBytes=$heap; heapDelta=$heapDelta}
             } catch { $invalidFrames++ }
         })
     } else { $gaps.Add('frame-times.tsv missing') }
     if ($invalidFrames) { $gaps.Add("Invalid frame rows: $invalidFrames") }
     if ($frameGaps) { $gaps.Add("Unobserved frame numbers: $frameGaps") }
     if ($invalidGcRows) { $gaps.Add("Invalid per-frame GC counters: $invalidGcRows") }
+    if ($auxInvalid) { $gaps.Add("Invalid per-frame gen1/gen2/heap samples: $auxInvalid") }
     $heartbeatFrame = $null; $heartbeatAhead = $null
     $heartbeatPath = Join-Path $dir 'frame-heartbeat.txt'
     if (Test-Path -LiteralPath $heartbeatPath) {
@@ -351,6 +377,18 @@ foreach ($role in @($result.roles)) {
     # PERF is cumulative, not a series of independent measurement windows.
     $cpuSummary = [ordered]@{reports=$cpuReports.Count; invalidReports=$invalidCpuReports
         latest=($cpuReports | Select-Object -Last 1); cpuSampleCount=$null}
+    # #238: a pure observation block - no threshold, no verdict. The counters are per-frame deltas of
+    # the runtime's own totals; an empty group means "unknown", never zero.
+    $auxKnown = @($frames | Where-Object { $null -ne $_.gc1Delta -and $null -ne $_.gc2Delta })
+    $auxGen1 = @($auxKnown | Where-Object gc1Delta -gt 0)
+    $auxGen2 = @($auxKnown | Where-Object gc2Delta -gt 0)
+    $heapDeltas = @($frames | Where-Object { $null -ne $_.heapDelta } | ForEach-Object heapDelta)
+    $frameGcMajor = [ordered]@{knownIntervals=$auxKnown.Count; gen1Intervals=$auxGen1.Count
+        gen1Collections=$(if ($auxKnown.Count) { ($auxKnown | Measure-Object gc1Delta -Sum).Sum } else { $null })
+        gen2Intervals=$auxGen2.Count
+        gen2Collections=$(if ($auxKnown.Count) { ($auxKnown | Measure-Object gc2Delta -Sum).Sum } else { $null })
+        peakHeapGrowthBytes=$(if ($heapDeltas.Count) { ($heapDeltas | Measure-Object -Maximum).Maximum } else { $null })
+        peakHeapShrinkBytes=$(if ($heapDeltas.Count) { ($heapDeltas | Measure-Object -Minimum).Minimum } else { $null })}
     $end = [ordered]@{role=$role; gaps=@($gaps); invalidFrameRows=$invalidFrames; unobservedFrameNumbers=$frameGaps
         frames=[ordered]@{all=(FrameSummary $frames); loading=(FrameSummary @($frames | Where-Object loading))
             notLoading=(FrameSummary @($frames | Where-Object { -not $_.loading }))
@@ -364,6 +402,7 @@ foreach ($role in @($result.roles)) {
         frameGc=[ordered]@{invalidCounters=$invalidGcRows; all=(FrameGcSummary $frames)
             afterFirstFloorReadyNotLoading=(FrameGcSummary $floorFrames)
             bracketedCombatNotLoading=(FrameGcSummary $combatFrames)}
+        frameGcMajor=$frameGcMajor
         network=[ordered]@{linkSamples=$links.Count; connectedSamples=$connected.Count
             nonConnectedSamplesAfterFirstConnection=$(if ($connected.Count) {
                 @($afterConnect | Where-Object { $_.state -ne 'Connected' -or $_.peers -eq 0 }).Count
@@ -385,10 +424,10 @@ foreach ($role in @($result.roles)) {
     $links | Export-Csv -LiteralPath (Join-Path $out "$role-link-samples.csv") -NoTypeInformation -Encoding utf8
     $combatParts | Export-Csv -LiteralPath (Join-Path $out "$role-combat-parts.csv") -NoTypeInformation -Encoding utf8
     $cpuReports | Export-Csv -LiteralPath (Join-Path $out "$role-cpu-reports.csv") -NoTypeInformation -Encoding utf8
-    $frames | Select-Object frame,seconds,deltaMs,loading,gc0,gc0Delta |
+    $frames | Select-Object frame,seconds,deltaMs,loading,gc0,gc0Delta,gc1,gc1Delta,gc2,gc2Delta,heapBytes,heapDelta |
         Export-Csv -LiteralPath (Join-Path $out "$role-frame-gc.csv") -NoTypeInformation -Encoding utf8
     $combatWindows | Export-Csv -LiteralPath (Join-Path $out "$role-combat-windows.csv") -NoTypeInformation -Encoding utf8
-    $combatFrames | Select-Object frame,seconds,deltaMs,loading,gc0,gc0Delta |
+    $combatFrames | Select-Object frame,seconds,deltaMs,loading,gc0,gc0Delta,gc1,gc1Delta,gc2,gc2Delta,heapBytes,heapDelta |
         Export-Csv -LiteralPath (Join-Path $out "$role-combat-frame-gc.csv") -NoTypeInformation -Encoding utf8
 }
 $summary = [ordered]@{schema=8; run=$root; runStatus=$result.status; productHash=$result.productHash
@@ -416,6 +455,8 @@ $summary = [ordered]@{schema=8; run=$root; runStatus=$result.status; productHash
         'PERF CPU values are cumulative whole-process 1ms-bucket estimates, not raw main-thread timings; CPU sample count is not emitted.'
         'CPU/GC sampling skips loading; the next sample can span that skipped interval. Classified stall counters are heuristic, not proven causes.'
         'Per-frame GC0 deltas compare consecutive valid LateUpdate observations only; gaps, missing counters and resets remain unknown.'
+        'Per-frame gen1/gen2 and managed-heap deltas follow the same adjacent-row rule; a non-generational runtime reports gen1/gen2 as zero, so zero there does not prove the absence of a full collection.'
+        'The managed-heap delta is the net change of GC.GetTotalMemory(false) between two frames, not the bytes allocated in one frame; it can be negative and it excludes native allocations.'
         'A collection overlapping a long interval is correlation, not its duration or cause; no GC or scheduling intervention is performed.'
         'A diagnostic graphics backend is not the default graphics path; never mix different backends into performance acceptance.'
         'Room-camera runs change rendering coverage and cannot be mixed with native-camera performance baselines.'
@@ -462,6 +503,8 @@ foreach ($end in $ends) {
     if ($gc.knownIntervals) {
         $md.Add("区间内发生 GC / 未发生 GC 的 >50ms 帧数：$($gc.withCollection.over50Ms) / $($gc.withoutCollection.over50Ms)。空值表示该组无样本，不等于零；相关性不证明 GC 是原因，也不代表 GC 暂停时长。")
     }
+    $major = $end.frameGcMajor
+    $md.Add("全帧代际/托管堆对齐：有效区间 $($major.knownIntervals)；gen1 递增区间 $($major.gen1Intervals)（合计 $($major.gen1Collections)），gen2 递增区间 $($major.gen2Intervals)（合计 $($major.gen2Collections)）；单帧托管堆最大净增 $($major.peakHeapGrowthBytes) 字节、最大净减 $($major.peakHeapShrinkBytes) 字节。空值表示未知；非分代运行时不产生 gen1/gen2 计数，恒零不能当作没有大代 GC 的证据。")
     $combatGc = $end.frameGc.bracketedCombatNotLoading
     $md.Add("Bracketed combat: $($end.combatTiming.windows) windows, maximum adjacent sample gap 0.75s; same room/floor and both endpoints fighting. Excludes loading, malformed sample boundaries and frame intervals crossing a window edge. This is a conservative subset, not every combat frame.")
     $md.Add("Bracketed combat >50ms intervals with / without GC0: $($combatGc.withCollection.over50Ms) / $($combatGc.withoutCollection.over50Ms). Correlation is not allocation or pause-time attribution.")

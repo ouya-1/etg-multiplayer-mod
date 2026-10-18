@@ -225,7 +225,12 @@ Check ($gs.roles[1].frameGc.all.knownIntervals -eq 0 -and
 $probePath = Join-Path $PSScriptRoot 'RealPlayProbe.cs'
 $probeText = [IO.File]::ReadAllText($probePath)
 Check ($probeText.Contains('int gc0 = GC.CollectionCount(0);') -and
-    $probeText.Contains('clockText	gc0') -and $probeText.Contains('+ gc0);')) 'counter sampled and emitted in actual frame writer'
+    $probeText.Contains('int gc1 = GC.CollectionCount(1);') -and
+    $probeText.Contains('int gc2 = GC.CollectionCount(2);') -and
+    $probeText.Contains('long heapBytes = GC.GetTotalMemory(false);') -and
+    $probeText.Contains('clockText	gc0	gc1	gc2	heapBytes') -and
+    $probeText.Contains('+ heapBytes);')) 'every counter sampled and emitted in actual frame writer'
+Check ($probeText.Contains('ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);')) 'per-frame counters feed the frame-spike observation'
 Check ($r.topSpikes[0].frame -eq 1 -and $r.floorTopSpikes[0].frame -eq 10) 'floor spikes not masked by startup'
 Check ($r.floorTopSpikes[0].precedingTrace[-1].text -eq 'COMBAT-RESPONSE fixture') 'spike context comes from earlier events'
 Check ($r.network.linkSamples -eq 4 -and $r.network.connectedSamples -eq 2) 'canonical link log not doubled'
