@@ -24,6 +24,11 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [switch]$ProjectileInstanceArena,
     [switch]$ProjectileCaseArena,
     [ValidateRange(1,2048)][int]$ProjectileCount = 48,
+    # The observation window one peer really measures. For an entry whose one sample is a whole
+    # original root execution (the mine flayer entry: up to 750 ticks at 9 mines and 822 at 12, i.e.
+    # 12.5-13.7 s at 60 fps) this is the cap on ONE window, not on the launch: such an entry runs the requested
+    # samples as serial windows inside the same two peers, each window judged on its own and the
+    # verdict being their sum. The 90 s bound is deliberately not raised to fit a sample count.
     [ValidateRange(5,90)][int]$ProjectileSeconds = 15,
     [ValidateRange(30,240)][int]$ProjectileFrameRate = 60,
     [ValidateSet('legacy','script-overlap')][string]$ProjectileWaveMode = 'legacy',

@@ -83,14 +83,17 @@ try{
     if($a.created -lt 1 -or $a.createdDiscoveredPrefab -lt 1){throw 'The authority did not create the discovered trail-modifier prefab.'}
     if(-not $a.loadCompleteObserved){throw "The authority's own zones did not all retire inside the drain grace: $($a.loadFailure)"}
     if($a.zonesDespawned -ne $a.zonesSpawned){throw 'Not every spawned zone retired through the engine despawn path.'}
-    $hostIds=@($a.zones|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
-    $clientIds=@($b.worldIds|ForEach-Object {[uint32]$_}|Sort-Object -Unique)
+    # Both axes read the same quantity: the real shared ids of the source player shots each peer
+    # observed (`worldIds`), so Performance (which publishes no per-zone rows) is compared exactly
+    # like Motion instead of reading an always-empty row list.
+    $hostIds=@($a.worldIds|ForEach-Object {[uint32]$_}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    $clientIds=@($b.worldIds|ForEach-Object {[uint32]$_}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     if($hostIds.Count -eq 0 -or $clientIds.Count -eq 0){throw 'No real source projectile world IDs were observed.'}
     $matched=@($hostIds|Where-Object {$_ -in $clientIds})
     if($matched.Count -lt [Math]::Min($hostIds.Count,$clientIds.Count)){throw 'Host/client source world ID sets do not agree on the shared ids.'}
     $resourceVisible=$true
-    foreach($zone in $a.zones){
-        $sighting=@($b.sightings|Where-Object worldId -eq $zone.worldId)
+    foreach($id in $hostIds){
+        $sighting=@($b.sightings|Where-Object worldId -eq $id)
         if($sighting.Count -ne 0 -and -not $sighting[0].visible){$resourceVisible=$false}
     }
     if(-not $resourceVisible){throw 'A replicated source projectile ID was observed without a visible resource.'}

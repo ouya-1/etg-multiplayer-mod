@@ -87,6 +87,18 @@ public sealed partial class RealPlayProbe
     // the flight of the last mine and the kill loop's own 3-tick waits. 9 mines is 723 ticks and 12 is
     // 786, so a whole sample fits well inside this budget (measured at the probe's own 60 fps clock).
     private const float MineFlayerSampleSeconds = 30f;
+    // A window is the span both peers measure at once, and it carries exactly ONE complete sample.
+    // The ticket's Performance load is 8 groups x two health branches = 16 complete original root
+    // executions, i.e. about 210 s of the original's own clock (750 ticks / 12.5 s at 9 mines and
+    // 822 ticks / 13.7 s at 12, kill loop included, plus the run's own spacing), while the runner's
+    // own -ProjectileSeconds cap is 90 s. The
+    // launch therefore runs the requested samples as serial windows inside this one process: the load
+    // (16 complete root executions of the original) is unchanged and the verdict is their sum; only
+    // the measurement is split, because the old shape demanded a single window hold every sample and
+    // could therefore never complete a Performance run under that cap. This is the wait one window's
+    // own barrier is given, above the sample's own deadline, so a peer that never answers it is a
+    // failure rather than a silent shorter run.
+    private const float MineFlayerWindowBarrierSeconds = 90f;
     private const int MineFlayerMotionRowsPerMine = 400;
     private const int MineFlayerMaximumSamples = 16;
     private const int MineFlayerRemoteMaximumIds = 4096;
@@ -143,6 +155,20 @@ public sealed partial class RealPlayProbe
         public List<string> uncovered = new List<string>();
         public bool passed, insufficient;
         public string insufficientReason;
+    }
+
+    // One observation window: a span both peers measured at the same time, carrying one complete
+    // original root execution on the authority. Its frame counts are this peer's own, kept per window
+    // so a window that carried no live projectile is visible on its own instead of being averaged into
+    // a longer span that did.
+    private sealed class MineFlayerWindow
+    {
+        public int ordinal = -1, sampleOrdinal = -1;
+        public string branch;
+        public bool open, closed, sampleCompleted;
+        public int startFrame = -1, endFrame = -1;
+        public int frames, bulletFrames, peakBullets, peakEnemies;
+        public float startSeconds = -1f, endSeconds = -1f;
     }
 
     private sealed class MineFlayerMine
@@ -238,6 +264,7 @@ public sealed partial class RealPlayProbe
     }
 
     private readonly List<MineFlayerSample> mineFlayerSamples = new List<MineFlayerSample>();
+    private readonly List<MineFlayerWindow> mineFlayerWindows = new List<MineFlayerWindow>();
     private readonly Dictionary<Bullet, MineFlayerMine> mineFlayerMines = new Dictionary<Bullet, MineFlayerMine>();
     private readonly Dictionary<Bullet, MineFlayerArcBullet> mineFlayerArcBullets = new Dictionary<Bullet, MineFlayerArcBullet>();
     private readonly List<MineFlayerActor> mineFlayerActors = new List<MineFlayerActor>();
@@ -286,6 +313,12 @@ public sealed partial class RealPlayProbe
     private int mineFlayerEnemyCapDropped;
     private int mineFlayerWindowFrames, mineFlayerWindowBulletFrames, mineFlayerWindowPeakBullets;
     private int mineFlayerWindowPeakEnemies;
+    private MineFlayerWindow mineFlayerWindow;
+    // The sample load this launch scheduled, set identically on both peers from the launch's own
+    // arguments, so the client can require the same window count the authority really ran instead of
+    // waiting for whatever the authority happened to do.
+    private int mineFlayerRequestedGroups = -1, mineFlayerRequiredWindows = -1;
+    private float mineFlayerWindowSeconds = -1f, mineFlayerSampleDeadline = -1f;
     private bool mineFlayerCaptureRequested;
     private int mineFlayerCaptureFailed;
     private float mineFlayerNextCaptureAt, mineFlayerStarted, mineFlayerObservedSeconds;
@@ -329,6 +362,13 @@ public sealed partial class RealPlayProbe
         // Object.Destroy is the CALL SITE the original uses for the ExplodeOnDeath removal. Unity
         // defers the real destruction to the end of the frame, so the call site is the only place the
         // "removed first, then damaged" order can be read as the original wrote it.
+        // Harmony binds a patch argument BY NAME, so the handler's parameter must carry the patched
+        // method's own parameter name: UnityEngine.Object.Destroy(UnityEngine.Object obj). A name the
+        // original does not declare (the #59 Motion run used "target") is refused by HarmonyX at
+        // Patch() time with: Parameter "target" not found in method static void
+        // UnityEngine.Object::Destroy(UnityEngine.Object obj). The install is deliberately not wrapped
+        // in try/catch, so that refusal aborted Awake before the first frame -- the
+        // STARTUP_NO_FRAME_HEARTBEAT A the runner recorded.
         observation.Patch(AccessTools.Method(typeof(UnityEngine.Object), "Destroy",
                 new Type[] { typeof(UnityEngine.Object) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "MineFlayerBeforeDestroy"));
@@ -453,11 +493,14 @@ public sealed partial class RealPlayProbe
             sample.goopDeregistered = true;
     }
 
-    public static void MineFlayerBeforeDestroy(UnityEngine.Object target)
+    public static void MineFlayerBeforeDestroy(UnityEngine.Object obj)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.mineFlayerRunning) return;
-        p.RecordMineFlayerDestroy(target as Component);
+        // decompiled/MineFlayerMineSeeking1.cs:93-96 destroys the ExplodeOnDeath component it removed
+        // from the actor it just spawned, so the argument really is that component; anything else the
+        // game destroys while a sample runs is not one of this ticket's actors and is dropped.
+        p.RecordMineFlayerDestroy(obj as Component);
     }
 
     private void RecordMineFlayerDestroy(Component target)
@@ -1057,6 +1100,16 @@ public sealed partial class RealPlayProbe
             if (alive > 0) mineFlayerWindowBulletFrames++;
             int enemies = mineFlayerActors.Count;
             if (enemies > mineFlayerWindowPeakEnemies) mineFlayerWindowPeakEnemies = enemies;
+            // The same frame is counted into the window that is currently open, so each window's own
+            // coverage is published and judged instead of only the sum of all of them.
+            MineFlayerWindow window = mineFlayerWindow;
+            if (window != null && window.open)
+            {
+                window.frames++;
+                if (alive > window.peakBullets) window.peakBullets = alive;
+                if (alive > 0) window.bulletFrames++;
+                if (enemies > window.peakEnemies) window.peakEnemies = enemies;
+            }
         }
         if (roomCameraEnabled)
         {
@@ -1328,9 +1381,88 @@ public sealed partial class RealPlayProbe
         return ids;
     }
 
+    // The window barrier is the shared Barrier, except that this peer keeps taking its own in-fire
+    // pictures while it waits: the client's picture has to be of the authority's sample while that
+    // sample really has live bullets, and a barrier that only yielded null would never fire one.
+    private IEnumerator MineFlayerWindowBarrier(string label)
+    {
+        File.WriteAllText(Path.Combine(root, role + "-" + label + ".ok"), "ready");
+        float until = Time.realtimeSinceStartup + MineFlayerWindowBarrierSeconds;
+        while (true)
+        {
+            bool answered = true;
+            foreach (string participant in roles)
+                if (!File.Exists(Path.Combine(root, participant + "-" + label + ".ok"))) { answered = false; break; }
+            if (answered) break;
+            // The shared Wait aborts on a host-detected layout mismatch; a window wait has to carry the
+            // same guard, or a run that lost its arena identity could still finish its windows.
+            if (mod != null && Field<long>("layoutMismatches") != 0)
+                throw new InvalidOperationException("Host detected a dungeon layout mismatch while the mine "
+                    + "flayer window barrier '" + label + "' was open");
+            if (MineFlayerCaptureDue())
+            {
+                yield return StartCoroutine(CaptureMineFlayerInFire(label));
+                continue;
+            }
+            if (Time.realtimeSinceStartup >= until)
+                throw new TimeoutException("mine flayer window barrier '" + label + "' was not answered by "
+                    + string.Join(",", roles) + " within " + MineFlayerWindowBarrierSeconds + " s");
+            yield return null;
+        }
+    }
+
+    private void MineFlayerBeginWindow(int ordinal, int sampleOrdinal, string branch)
+    {
+        MineFlayerWindow window = new MineFlayerWindow();
+        window.ordinal = ordinal;
+        window.sampleOrdinal = sampleOrdinal;
+        window.branch = branch;
+        window.startFrame = Time.frameCount;
+        window.startSeconds = Time.realtimeSinceStartup - mineFlayerStarted;
+        window.open = true;
+        mineFlayerWindows.Add(window);
+        mineFlayerWindow = window;
+        Log("MINEFLAYER-WINDOW open ordinal=" + ordinal + " branch=" + branch + " sample=" + sampleOrdinal
+            + " startSeconds=" + window.startSeconds + " frames=" + window.frames);
+    }
+
+    private void MineFlayerWindowSample(int ordinal, MineFlayerSample sample)
+    {
+        MineFlayerWindow window = mineFlayerWindow;
+        if (window == null || window.ordinal != ordinal)
+        {
+            MineFlayerHarnessFailure("window " + ordinal + " was not the open window when its sample finished");
+            return;
+        }
+        window.sampleOrdinal = sample.ordinal;
+        window.branch = sample.branch;
+        window.sampleCompleted = sample.completed;
+        Log("MINEFLAYER-WINDOW sample ordinal=" + ordinal + " sample=" + sample.ordinal + " branch=" + sample.branch
+            + " completed=" + sample.completed + " mines=" + sample.mines.Count + " actors=" + sample.actors.Count);
+    }
+
+    private void MineFlayerEndWindow(int ordinal)
+    {
+        MineFlayerWindow window = mineFlayerWindow;
+        if (window == null || window.ordinal != ordinal)
+        {
+            MineFlayerHarnessFailure("window " + ordinal + " was not the open window when it closed");
+            return;
+        }
+        window.open = false;
+        window.closed = true;
+        window.endFrame = Time.frameCount;
+        window.endSeconds = Time.realtimeSinceStartup - mineFlayerStarted;
+        mineFlayerWindow = null;
+        Log("MINEFLAYER-WINDOW close ordinal=" + ordinal + " branch=" + window.branch
+            + " seconds=" + (window.endSeconds - window.startSeconds) + " frames=" + window.frames
+            + " bulletFrames=" + window.bulletFrames + " peak=" + window.peakBullets
+            + " peakEnemies=" + window.peakEnemies + " completed=" + window.sampleCompleted);
+    }
+
     // One sample = one complete original root execution at one health fraction. Nothing is cropped and
     // no mine is removed: the branch only decides the health the original's own first tick reads.
-    private IEnumerator MineFlayerRunSample(string branch, int ordinal, int seed)
+    private IEnumerator MineFlayerRunSample(string branch, int ordinal, int seed, float deadline)
     {
         MineFlayerSample sample = new MineFlayerSample { ordinal = ordinal, branch = branch, seed = seed };
         mineFlayerSamples.Add(sample);
@@ -1370,7 +1502,10 @@ public sealed partial class RealPlayProbe
         sample.started = true;
         sample.startTick = mineFlayerRoot == null ? -1 : mineFlayerRoot.Tick;
         sample.startFrame = Time.frameCount;
-        float until = Time.realtimeSinceStartup + MineFlayerSampleSeconds;
+        // The observation window bounds the sample: the launch caps one sample at its own window, so a
+        // sample that cannot finish inside the span both peers were asked to measure is a shortfall
+        // (the sample never reaches the deregistration) instead of silently overrunning that span.
+        float until = Time.realtimeSinceStartup + deadline;
         while (Time.realtimeSinceStartup < until)
         {
             MineFlayerPollActors();
@@ -1500,48 +1635,74 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             mineFlayerRunning = true;
             mineFlayerStarted = Time.realtimeSinceStartup;
-            float until = Time.realtimeSinceStartup + seconds;
+            // Motion keeps one complete sample per branch; Performance runs the requested number of
+            // samples per branch. Both are complete original root executions -- nothing is cropped to
+            // buy a stress gain. The schedule is derived from the launch's own arguments on BOTH peers,
+            // so the client measures exactly the windows the authority really runs.
+            List<string> branches = MineFlayerBranches();
+            mineFlayerRequestedGroups = mineFlayerMotion ? 1 : Math.Max(1, requestedGroups);
+            mineFlayerRequiredWindows = mineFlayerRequestedGroups * branches.Count;
+            mineFlayerWindowSeconds = seconds;
+            mineFlayerSampleDeadline = Mathf.Min((float)seconds, MineFlayerSampleSeconds);
+            // One window carries one complete sample: 750 ticks at 9 mines and 822 at 12, counting the
+            // original's own kill loop (12.5 s / 13.7 s at the probe's 60 fps), while the runner's own
+            // -ProjectileSeconds cap is 90 s. The requested samples can therefore never share one
+            // window, so this launch runs them as serial windows of the SAME process -- one complete
+            // original root execution per window, measured by both peers and judged on its own, with
+            // the verdict being their sum. Changing the window count instead of the load is the point:
+            // asking for more samples than this entry admits is published and fails, never trimmed.
+            bool scheduled = mineFlayerRequiredWindows >= 1
+                && mineFlayerRequiredWindows <= MineFlayerMaximumSamples
+                && mineFlayerSampleDeadline > 0f;
+            if (mineFlayerRequiredWindows > MineFlayerMaximumSamples)
+                MineFlayerHarnessFailure("the launch asks for " + mineFlayerRequiredWindows
+                    + " complete samples (" + mineFlayerRequestedGroups + " per health branch) but this entry "
+                    + "admits at most " + MineFlayerMaximumSamples
+                    + "; no window was opened and no sample is counted as run");
+            if (mineFlayerRequiredWindows < 1)
+                MineFlayerHarnessFailure("the launch schedules no observation window at all, so it can produce no sample");
+            if (mineFlayerSampleDeadline <= 0f)
+                MineFlayerHarnessFailure("the requested " + seconds + " s observation window leaves no time for one sample");
+            Log("MINEFLAYER-SCHEDULE role=" + role + " groups=" + mineFlayerRequestedGroups + " branches="
+                + branches.Count + " windows=" + mineFlayerRequiredWindows + " windowSeconds="
+                + mineFlayerWindowSeconds + " sampleDeadline=" + mineFlayerSampleDeadline);
             yield return Barrier("mineflayer-observers-ready");
+            if (scheduled)
+            {
+                for (int w = 0; w < mineFlayerRequiredWindows; w++)
+                {
+                    // A window's branch is the branch its own sample runs at, in the same order on both
+                    // peers, so the published window row and the sample it carries are the same thing.
+                    string branch = branches[w / mineFlayerRequestedGroups];
+                    string label = "mineflayer-window-" + (w + 1).ToString("D2", CultureInfo.InvariantCulture);
+                    yield return MineFlayerWindowBarrier(label + "-open");
+                    MineFlayerBeginWindow(w, role == "A" ? w : -1, role == "A" ? branch : null);
+                    if (role == "A")
+                    {
+                        yield return StartCoroutine(MineFlayerRunSample(branch, w,
+                            2000011 + w * 4099, mineFlayerSampleDeadline));
+                        MineFlayerWindowSample(w, mineFlayerSamples[mineFlayerSamples.Count - 1]);
+                        yield return new WaitForSeconds(.5f);
+                    }
+                    yield return MineFlayerWindowBarrier(label + "-close");
+                    MineFlayerEndWindow(w);
+                }
+            }
             if (role == "A")
             {
-                List<string> branches = MineFlayerBranches();
-                // Motion keeps one complete sample per branch; Performance runs the requested number of
-                // samples per branch. Both are complete original root executions -- nothing is cropped to
-                // buy a stress gain. The sample budget is shared across the branches, so a run that asks
-                // for both branches cannot exceed it.
-                int perBranch = mineFlayerMotion ? 1 : Math.Max(1, requestedGroups);
-                int ordinal = 0;
                 for (int b = 0; b < branches.Count; b++)
                 {
                     int kept = 0;
-                    for (int s = 0; s < perBranch; s++)
-                    {
-                        if (ordinal >= MineFlayerMaximumSamples) break;
-                        // A sample is a blocking coroutine, so one only starts while a whole sample still
-                        // fits before the window both peers measure.
-                        if (Time.realtimeSinceStartup + MineFlayerSampleSeconds > until + MineFlayerSampleSeconds) break;
-                        yield return StartCoroutine(MineFlayerRunSample(branches[b], ordinal, 2000011 + ordinal * 4099));
-                        MineFlayerSample sample = mineFlayerSamples[mineFlayerSamples.Count - 1];
-                        if (sample.completed) kept++;
-                        ordinal++;
-                        yield return new WaitForSeconds(.5f);
-                    }
+                    foreach (MineFlayerSample sample in mineFlayerSamples)
+                        if (string.Equals(sample.branch, branches[b], StringComparison.Ordinal) && sample.completed) kept++;
                     // Fewer complete samples than requested is a harness shortfall, not a weaker product
                     // result: forcing the count later would let a run that asked for N pass on one.
-                    if (kept < perBranch)
-                        MineFlayerHarnessFailure("only " + kept + " of " + perBranch
-                            + " requested complete " + branches[b] + "-health samples finished; the samples, "
-                            + "seeds and spawns are in the evidence");
+                    if (kept < mineFlayerRequestedGroups)
+                        MineFlayerHarnessFailure("only " + kept + " of " + mineFlayerRequestedGroups
+                            + " requested complete " + branches[b] + "-health samples finished inside this launch's "
+                            + mineFlayerRequiredWindows + " observation window(s) of " + mineFlayerWindowSeconds
+                            + " s each; the samples, seeds and spawns are in the evidence");
                 }
-            }
-            while (Time.realtimeSinceStartup < until)
-            {
-                if (MineFlayerCaptureDue())
-                {
-                    yield return StartCoroutine(CaptureMineFlayerInFire("tail"));
-                    continue;
-                }
-                yield return null;
             }
             mineFlayerObservedSeconds = Time.realtimeSinceStartup - mineFlayerStarted;
             BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f);
@@ -1586,8 +1747,69 @@ public sealed partial class RealPlayProbe
         foreach (string group in mineFlayerGroupOrder)
             if (!mineFlayerGroups.ContainsKey(group)) mineFlayerGroups.Add(group, new List<Dictionary<string, object>>());
         MineFlayerGroupWindow();
+        MineFlayerWindowVerdicts();
         MineFlayerGroupSync();
         MineFlayerGroupScreen();
+    }
+
+    // Every window is judged on its own before the windows are summed: a window that carried no live
+    // projectile, or on the authority no complete original sample, is published as its own failure /
+    // unobserved item instead of being absorbed by a window that did carry one. The window count is
+    // asserted too, so a launch that opened fewer windows than its own arguments schedule cannot be
+    // read as having asked for a smaller load.
+    private void MineFlayerWindowVerdicts()
+    {
+        mineFlayerGroup = "performance";
+        int required = mineFlayerRequiredWindows;
+        MineFlayerGroupCheck("performance", required >= 1 && mineFlayerWindows.Count == required,
+            "this peer opened the " + required + " observation window(s) the launch schedules ("
+            + mineFlayerRequestedGroups + " sample(s) per health branch, " + mineFlayerWindowSeconds
+            + " s each; opened " + mineFlayerWindows.Count + ")");
+        if (required >= 1 && mineFlayerWindows.Count != required)
+            MineFlayerHarnessFailure("only " + mineFlayerWindows.Count + " of " + required
+                + " scheduled observation windows were opened");
+        int covered = 0;
+        foreach (MineFlayerWindow window in mineFlayerWindows)
+        {
+            string at = " window " + window.ordinal + " (" + (window.branch ?? "client") + ")";
+            float span = window.endSeconds < 0f ? -1f : window.endSeconds - window.startSeconds;
+            MineFlayerGroupCheck("performance", window.closed,
+                "the window was opened and closed by both peers" + at);
+            MineFlayerGroupCheck("performance", window.frames > 0,
+                "the window sampled " + window.frames + " frames" + at);
+            MineFlayerGroupCheck("performance", window.bulletFrames > 0,
+                "the window contained " + window.bulletFrames + " frame(s) with live projectiles, peak "
+                + window.peakBullets + " bullets and " + window.peakEnemies + " enemies" + at);
+            MineFlayerGroupCheck("performance", span > 0f,
+                "the window really had a measured span (" + span + " s, requested bound "
+                + mineFlayerWindowSeconds + " s per window)" + at);
+            // The sample's own deadline is what bounds a window: it is the launch's requested window
+            // (capped at one sample's own 30 s). The authority additionally has to have finished its
+            // sample inside that deadline plus the run's own 0.5 s spacing; a client window may also
+            // contain its own screenshot round-trip, which is measured and published rather than
+            // silently folded into the sample's budget.
+            if (role == "A")
+                MineFlayerGroupCheck("performance", span <= mineFlayerSampleDeadline + 1f,
+                    "the window's own sample finished inside the " + mineFlayerSampleDeadline
+                    + " s it was given (" + span + " s)" + at);
+            if (window.bulletFrames > 0) covered++;
+            else
+                MineFlayerUnobserved("performance", "a frame with live bullets inside window " + window.ordinal,
+                    "the window sampled " + window.frames
+                    + " frames and none of them had a projectile in the world");
+            if (role == "A")
+            {
+                MineFlayerGroupCheck("performance", window.sampleCompleted,
+                    "the window carried one complete original root execution" + at);
+                if (!window.sampleCompleted)
+                    MineFlayerHarnessFailure("window " + window.ordinal
+                        + " did not carry a complete original sample");
+            }
+        }
+        MineFlayerGroupCheck("performance",
+            mineFlayerWindows.Count == 0 || covered == mineFlayerWindows.Count,
+            "every observation window contained frames with live projectiles (" + covered + " of "
+            + mineFlayerWindows.Count + ")");
     }
 
     private void MineFlayerGroupWindow()
@@ -2114,6 +2336,21 @@ public sealed partial class RealPlayProbe
         return ChancebulonObject("passed", passed, "checks", checks);
     }
 
+    private List<Dictionary<string, object>> MineFlayerWindowRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        foreach (MineFlayerWindow window in mineFlayerWindows)
+            rows.Add(ChancebulonObject("ordinal", window.ordinal, "branch", window.branch,
+                "sampleOrdinal", window.sampleOrdinal, "closed", window.closed,
+                "sampleCompleted", window.sampleCompleted,
+                "startFrame", window.startFrame, "endFrame", window.endFrame,
+                "startSeconds", window.startSeconds, "endSeconds", window.endSeconds,
+                "seconds", window.endSeconds < 0f ? -1f : window.endSeconds - window.startSeconds,
+                "frames", window.frames, "bulletFrames", window.bulletFrames,
+                "peakBullets", window.peakBullets, "peakEnemies", window.peakEnemies));
+        return rows;
+    }
+
     private List<Dictionary<string, object>> MineFlayerMotionRows(MineFlayerMine mine)
     {
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
@@ -2336,6 +2573,13 @@ public sealed partial class RealPlayProbe
             "windowBulletFrames", mineFlayerWindowBulletFrames,
             "windowPeakBullets", mineFlayerWindowPeakBullets,
             "windowPeakEnemies", mineFlayerWindowPeakEnemies,
+            // The launch's own schedule and the windows it really ran: one complete original root
+            // execution per window, so the requested load and the measured load are comparable
+            // without reading a frame series. The per-window rows are the sum's own parts.
+            "requestedGroups", mineFlayerRequestedGroups,
+            "requiredSamples", mineFlayerRequiredWindows,
+            "windowSeconds", mineFlayerWindowSeconds, "sampleDeadlineSeconds", mineFlayerSampleDeadline,
+            "windowCount", mineFlayerWindows.Count, "windows", MineFlayerWindowRows(),
             "roomCameraCertificateRead", mineFlayerSawRoomCameraCertificate,
             "cameraFixtureFrames", mineFlayerCameraFixtureFrames,
             "cameraNativeFrames", mineFlayerCameraNativeFrames,

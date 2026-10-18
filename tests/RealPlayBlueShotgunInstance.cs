@@ -39,6 +39,18 @@
 //     `large`  -- the player moves by more than 30 degrees, so wave 2 takes the NEW aim;
 //     `stunned`-- the game's own BehaviorSpeculator.Stun() was really called and no second wave fires.
 //     A sample whose geometry the arena cannot produce is reported as uncovered, never fabricated.
+//   * the movement itself is a MEASURED input, not a request. Both staged points are laid out as the
+//     HITBOX CENTRE the original's own `PlayerPosition()` reads (the transform the driver warps is
+//     derived from it with the live offset), the destination is chosen from radii the live room really
+//     accepts, the player is read back after the warp, and the two live readings at the two fire
+//     instants are published with their angle and distance. "The player really moved before the
+//     decision" is a PRECONDITION that FAILS the sample; without it a stale aim would be compared
+//     with itself and both branches would appear to pass.
+//   * the aim source is staged too: the actor's own target is the local player (`PlayerTarget`), and a
+//     multiplayer redirect of that enemy at a remote player proxy (`AIActor.OverrideTarget`) is cleared
+//     immediately before the original's own `PlayerPosition()` read. Every redirect is counted and the
+//     proxy's position published, so a different aim source is visible in the evidence rather than
+//     being mistaken for "the player did not move".
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -87,8 +99,20 @@ public sealed partial class RealPlayProbe
     private const int BlueShotgunDecisionTick = 40;
     // How far from the root the player is staged. The angle the original reads is the angle from the
     // root to the player, so orbiting at a fixed radius changes that angle by exactly the orbit.
+    // The original reads `(PlayerPosition() - root.Position).ToAngle()`, and `PlayerPosition()` is the
+    // player's HITBOX centre, never the transform `WarpToPoint` moves. Both staged points below are
+    // therefore laid out as hitbox centres, and the LIVE offset between the hitbox centre and the
+    // transform is subtracted right before the warp, so the angle the original reads really is the
+    // angle the sample asked for instead of that angle plus the rig's own offset.
     private const float BlueShotgunOrbitRadius = 8f;
     private const float BlueShotgunBaseAngle = 90f;
+    // How close the LIVE hitbox centre must be to the point the driver laid out before the movement
+    // counts as having happened at all. This is a staging tolerance and never a judging threshold:
+    // the original's own 30-degree decision is still judged above it, unchanged.
+    private const float BlueShotgunMoveTolerance = .5f;
+    // If the room cannot hold the 8-unit orbit point, a closer radius is laid out instead; the radius
+    // really used is published with the floor cell that accepted it. No point is ever invented.
+    private static readonly float[] BlueShotgunMoveRadii = new float[] { BlueShotgunOrbitRadius, 6f, 4f };
     private const int BlueShotgunSeed = 520052;
 
     private bool BlueShotgunMode
@@ -146,6 +170,13 @@ public sealed partial class RealPlayProbe
         public float aimAtFire = float.NaN;
         public float rootX, rootY, playerX, playerY;
         public bool aimCovered;
+        // WHICH rigidbody the original's own `PlayerPosition()` resolved at this instant: the local
+        // player the driver stages, or a redirected network proxy. `playerX/Y` is that rig's hitbox
+        // centre either way, so `targetWasLocal == false` means the staged move was invisible to the
+        // original and the sample cannot judge the re-aim at all.
+        public bool targetWasLocal;
+        public bool targetWasOverride;
+        public float overrideX, overrideY;
     }
 
     private sealed class BlueShotgunBullet
@@ -182,6 +213,30 @@ public sealed partial class RealPlayProbe
         public Vector2 playerFrom, playerTo;
         public int warpTick = -1, warpFrame = -1;
         public bool warpApplied;
+        // What the driver asked of the player and what the LIVE readings show it really did.
+        // `requestedMoveAngle` is published and never judged; `measuredMoveAngle` and
+        // `measuredMoveDistance` are read from the same expression the original uses, at the two fire
+        // instants; `moveInsideWindow` is the measured fact that the move landed inside the 40-tick
+        // window rather than after the decision.
+        public float requestedMoveAngle;
+        public float moveRadius;
+        public float movePointX, movePointY;      // the laid-out HITBOX-centre destination
+        public float moveWarpX, moveWarpY;        // the transform target handed to WarpToPoint
+        public float moveOffsetX, moveOffsetY;    // the live hitbox offset used to derive it
+        public bool movePointValid;
+        public string movePointReason;
+        public bool moveInsideWindow;
+        public float moveFromAngle = float.NaN, moveToAngle = float.NaN;
+        public float measuredMoveAngle = float.NaN, measuredMoveDistance = float.NaN;
+        public float moveSettledDistance = float.NaN;
+        public bool moveSettled;
+        public bool sourceWasLocalBothWaves;
+        public float startPointX, startPointY, startWarpX, startWarpY;
+        public float warpReadX, warpReadY = float.NaN;
+        public bool warpReadCovered;
+        public float warpReadDistance = float.NaN;
+        public int warpReapplied;
+        public int overrideTargetSeen;
         // The stunned sample deliberately keeps the player at the staging point, because its claim is
         // about the IsStunned branch and not about the aim change. This is a recorded decision, not a
         // missing observation, and the two are never the same field.
@@ -229,6 +284,15 @@ public sealed partial class RealPlayProbe
     private string blueShotgunMatchedEntry, blueShotgunHarnessReason;
     private int blueShotgunBankMatches, blueShotgunBankScanned, blueShotgunBankNoHealth;
     private int blueShotgunUnbound, blueShotgunDuplicates, blueShotgunCasesRun;
+    // How often the multiplayer layer redirected the staged actor's aim at a remote player proxy
+    // (`AIActor.OverrideTarget`) and where that proxy really was. The redirect is cleared before the
+    // original reads its own aim, because a proxy would make the staged movement invisible; both the
+    // count and the proxy's position are published so a silently different aim source is visible.
+    private int blueShotgunOverrideTargetSeen;
+    private float blueShotgunOverrideTargetX, blueShotgunOverrideTargetY;
+    // How often the actor's own target had to be re-pointed at the LIVE primary player, because the
+    // game had created a player after the actor was spawned and PlayerTarget still named the old one.
+    private int blueShotgunPlayerRetargeted;
     private bool blueShotgunRunning, blueShotgunMotion, blueShotgunValidated, blueShotgunPassed, blueShotgunHarnessFailed;
     private bool blueShotgunUncovered;
     private float blueShotgunStarted, blueShotgunObservedSeconds;
@@ -278,6 +342,14 @@ public sealed partial class RealPlayProbe
         observation.Patch(AccessTools.Method(typeof(BulletScriptBehavior), "HandleBulletDestruction",
                 new Type[] { typeof(Bullet.DestroyType), typeof(SpeculativeRigidbody), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "BlueShotgunBeforeTermination"));
+        // The multiplayer layer re-targets network enemies at a remote player proxy through
+        // `AIActor.OverrideTarget`. The probe stages the actor's own target (`PlayerTarget = player` at
+        // spawn), so a redirect is cleared right before the original's own `PlayerPosition()` call:
+        // without that the original would read a rig the driver never moves and the two-wave
+        // comparison would only compare a stale aim with itself. Every redirect is counted and the
+        // proxy's position published, so a different aim source is visible rather than inferred.
+        observation.Patch(AccessTools.Method(typeof(AIBulletBank), "PlayerPosition"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "BlueShotgunBeforePlayerPosition"));
         observation.Patch(AccessTools.Method(typeof(Bullet), "DoTick"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "BlueShotgunAfterTick"));
     }
@@ -323,10 +395,30 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // Runs immediately before the ORIGINAL's own `PlayerPosition()` body, i.e. before the expression
+    // `(PlayerPosition() - Position).ToAngle()` that the script under test evaluates. It only removes a
+    // redirect of THIS probe's staged actor; every removal is counted and the proxy's live position is
+    // published.
+    public static void BlueShotgunBeforePlayerPosition(AIBulletBank __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.blueShotgunRunning || __instance == null) return;
+        if (!p.BlueShotgunIsStagedBank(__instance)) return;
+        p.BlueShotgunPinTarget();
+    }
+
+    private bool BlueShotgunIsStagedBank(AIBulletBank bank)
+    {
+        return bank != null && blueShotgunBank != null && ReferenceEquals(bank, blueShotgunBank);
+    }
+
     public static void BlueShotgunAfterTick(Bullet __instance)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.blueShotgunRunning || __instance == null) return;
+        // The actor's own target is the local player the driver stages; a network redirect that
+        // appears between frames is cleared here as well, on the root's own tick clock.
+        if (ReferenceEquals(__instance, p.blueShotgunRoot)) p.BlueShotgunPinTarget();
         // The root script's own Tick is read in both measurements: it is the clock the original's
         // Wait(40) uses, and a Performance run that never saw it could not say the 40-tick gap held.
         if (ReferenceEquals(__instance, p.blueShotgunRoot) && p.blueShotgunCurrentCase != null)
@@ -377,6 +469,165 @@ public sealed partial class RealPlayProbe
     private bool BlueShotgunSpeculatorPresent()
     {
         return blueShotgunBank != null && blueShotgunBank.behaviorSpeculator != null;
+    }
+
+    // The probe stages the actor's own target (`PlayerTarget = player` at spawn). The multiplayer layer
+    // also points network enemies at a remote player proxy through `AIActor.OverrideTarget`; while
+    // that is set, `AIActor.TargetRigidbody` -- and therefore the original's own `PlayerPosition()` --
+    // reads the proxy instead of the player the driver moves. Clearing it restores exactly the
+    // staged target, and every clear is counted with the proxy's live position.
+    private void BlueShotgunPinTarget()
+    {
+        if (blueShotgunActor == null) return;
+        // The actor's own target is re-asserted against the LIVE primary player, because the game can
+        // create a player after setup (the fixture log records that case) and a stale PlayerTarget
+        // would leave the original aiming at a rig the driver no longer moves.
+        PlayerController live = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (live != null && !ReferenceEquals(blueShotgunActor.PlayerTarget, live))
+        {
+            blueShotgunActor.PlayerTarget = live;
+            blueShotgunPlayerRetargeted++;
+        }
+        SpeculativeRigidbody over = blueShotgunActor.OverrideTarget;
+        if (over == null) return;
+        Vector2 point = over.GetUnitCenter(ColliderType.HitBox);
+        blueShotgunActor.OverrideTarget = null;
+        blueShotgunOverrideTargetSeen++;
+        if (blueShotgunOverrideTargetSeen == 1)
+        {
+            blueShotgunOverrideTargetX = point.x;
+            blueShotgunOverrideTargetY = point.y;
+        }
+        if (blueShotgunCurrentCase != null) blueShotgunCurrentCase.overrideTargetSeen++;
+        if (blueShotgunOverrideTargetSeen <= 3 || blueShotgunOverrideTargetSeen % 120 == 0)
+            Log("BLUE-SHOTGUN aim-target redirect cleared #" + blueShotgunOverrideTargetSeen
+                + " proxy=" + point.x + "," + point.y
+                + " -- the original's own aim expression must read the staged local player");
+    }
+
+    // Whether the original's own `PlayerPosition()` currently resolves the local player the driver
+    // stages. This is read from the live actor and the live player, never inferred from staging.
+    private bool BlueShotgunTargetIsLocalPlayer()
+    {
+        if (blueShotgunActor == null) return false;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || player.specRigidbody == null) return false;
+        SpeculativeRigidbody target = blueShotgunActor.TargetRigidbody;
+        return target != null && ReferenceEquals(target, player.specRigidbody);
+    }
+
+    private static float BlueShotgunAngleTo(Vector2 origin, Vector2 point)
+    {
+        Vector2 delta = point - origin;
+        return Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+    }
+
+    // The live hitbox centre of the local player. It is the same quantity the original reads through
+    // `AIBulletBank.PlayerPosition()` when the staged target is in force, so comparing the two says
+    // whether the aim source was the player the driver moved.
+    private Vector2 BlueShotgunLocalHitbox(out bool covered)
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || player.specRigidbody == null)
+        {
+            covered = false;
+            return Vector2.zero;
+        }
+        covered = true;
+        return player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+    }
+
+    // Whether the fixture room can really hold the player's body at this HITBOX-CENTRE point: the
+    // cell is an in-bounds FLOOR cell of the live dungeon and the game's own
+    // `IsValidPlayerPosition` accepts the body there. The chosen radius and every rejected one are
+    // published, so "reachable" is a measured fact and never an assumption.
+    private bool BlueShotgunPointUsable(Vector2 point, out string reason)
+    {
+        reason = null;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || player.specRigidbody == null)
+        {
+            reason = "no local player";
+            return false;
+        }
+        Dungeon dungeon = GameManager.Instance == null ? null : GameManager.Instance.Dungeon;
+        DungeonData data = dungeon == null ? null : dungeon.data;
+        if (data == null)
+        {
+            reason = "no live dungeon data";
+            return false;
+        }
+        IntVector2 cell = point.ToIntVector2(VectorConversions.Floor);
+        if (!data.CheckInBoundsAndValid(cell))
+        {
+            reason = "cell " + cell.x + "," + cell.y + " is out of bounds";
+            return false;
+        }
+        CellData at = data[cell.x, cell.y];
+        if (at == null || at.type != CellType.FLOOR)
+        {
+            reason = "cell " + cell.x + "," + cell.y + " is not floor";
+            return false;
+        }
+        // The game's check takes a transform position, so the same live hitbox offset the warp will
+        // subtract is subtracted here too; checking a different point would not be the same claim.
+        bool covered;
+        Vector2 hitbox = BlueShotgunLocalHitbox(out covered);
+        Vector2 bodyPosition = (Vector2)player.transform.position;
+        Vector2 transformPoint = covered ? point - (hitbox - bodyPosition) : point;
+        if (!player.IsValidPlayerPosition(transformPoint))
+        {
+            reason = "IsValidPlayerPosition rejected " + transformPoint.x + "," + transformPoint.y;
+            return false;
+        }
+        reason = "floor cell " + cell.x + "," + cell.y + " and IsValidPlayerPosition accepted at "
+            + transformPoint.x + "," + transformPoint.y;
+        return true;
+    }
+
+    // Warps the player so that its HITBOX CENTRE -- the only thing the original's own expression
+    // reads -- lands on the laid-out point. The live offset is re-read on every call, because the
+    // offset is exactly what the old code silently left in the measured angle.
+    private void BlueShotgunWarpOnto(Vector2 hitboxPoint, out Vector2 warpTarget, out Vector2 offset)
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        bool covered;
+        Vector2 hitbox = BlueShotgunLocalHitbox(out covered);
+        offset = covered && player != null
+            ? hitbox - (Vector2)player.transform.position : Vector2.zero;
+        warpTarget = new Vector2(hitboxPoint.x - offset.x, hitboxPoint.y - offset.y);
+        if (player != null) player.WarpToPoint(warpTarget, false, true);
+    }
+
+    // The measured movement: the two live angles the original itself read at the two fire instants,
+    // their difference, the distance between the two live player positions, whether the player really
+    // stood on the laid-out point at the second wave, and whether the move landed inside the 40-tick
+    // window before that wave. Nothing here is taken from the staging request.
+    private void BlueShotgunMeasureMove(BlueShotgunCase run)
+    {
+        if (run.waves.Count > 0)
+        {
+            run.moveFromAngle = run.waves[0].aimAtFire;
+            run.sourceWasLocalBothWaves = run.waves[0].targetWasLocal;
+        }
+        if (run.waves.Count < 2) return;
+        BlueShotgunWave second = run.waves[1];
+        run.moveToAngle = second.aimAtFire;
+        run.sourceWasLocalBothWaves = run.sourceWasLocalBothWaves && second.targetWasLocal;
+        bool fromFinite = !float.IsNaN(run.moveFromAngle) && !float.IsInfinity(run.moveFromAngle);
+        bool toFinite = !float.IsNaN(run.moveToAngle) && !float.IsInfinity(run.moveToAngle);
+        if (fromFinite && toFinite)
+            run.measuredMoveAngle = Mathf.Abs(Mathf.DeltaAngle(run.moveFromAngle, run.moveToAngle));
+        run.measuredMoveDistance = Vector2.Distance(
+            new Vector2(run.waves[0].playerX, run.waves[0].playerY),
+            new Vector2(second.playerX, second.playerY));
+        run.moveSettledDistance = Vector2.Distance(
+            new Vector2(second.playerX, second.playerY),
+            new Vector2(run.movePointX, run.movePointY));
+        run.moveSettled = run.movePointValid && !float.IsNaN(run.moveSettledDistance)
+            && run.moveSettledDistance <= BlueShotgunMoveTolerance;
+        run.moveInsideWindow = run.warpApplied && run.warpFrame >= 0 && run.warpTick >= 0
+            && run.warpTick < BlueShotgunDecisionTick && run.warpFrame <= second.firstFrame;
     }
 
     private void OnBlueShotgunSpawned(Bullet bullet, Projectile projectile)
@@ -452,6 +703,19 @@ public sealed partial class RealPlayProbe
         if (ordinal == 0)
         {
             wave.firstFrame = Time.frameCount;
+            // Which rig the original's own `PlayerPosition()` resolves is read here, at the fire
+            // instant, after the staged target has been re-asserted. A redirected proxy is recorded
+            // with its position instead of being mistaken for the player the driver moved.
+            BlueShotgunPinTarget();
+            wave.targetWasLocal = BlueShotgunTargetIsLocalPlayer();
+            SpeculativeRigidbody over = blueShotgunActor == null ? null : blueShotgunActor.OverrideTarget;
+            wave.targetWasOverride = over != null;
+            if (over != null)
+            {
+                Vector2 proxy = over.GetUnitCenter(ColliderType.HitBox);
+                wave.overrideX = proxy.x;
+                wave.overrideY = proxy.y;
+            }
             wave.aimAtFire = BlueShotgunAimMirror(bullet);
             float rootX, rootY;
             BlueShotgunRootPosition(out rootX, out rootY);
@@ -461,6 +725,9 @@ public sealed partial class RealPlayProbe
             wave.playerX = player.x;
             wave.playerY = player.y;
             wave.aimCovered = !float.IsNaN(wave.aimAtFire);
+            Log("BLUE-SHOTGUN aim-source case=" + run.name + " wave=" + waveIndex
+                + " local=" + wave.targetWasLocal + " redirected=" + wave.targetWasOverride
+                + " aim=" + wave.aimAtFire + " player=" + wave.playerX + "," + wave.playerY);
         }
         Log("BLUE-SHOTGUN spawn case=" + run.name + " wave=" + waveIndex + " ordinal=" + ordinal
             + " rootTick=" + wave.rootTick + " direction=" + record.direction + " speed=" + record.speed
@@ -864,10 +1131,69 @@ public sealed partial class RealPlayProbe
             : name == BlueShotgunLarge ? BlueShotgunLargeTarget : 0f;
         Vector2 shooter = blueShotgunActor == null ? Vector2.zero
             : (Vector2)blueShotgunActor.transform.position;
-        run.playerFrom = shooter
+        run.requestedMoveAngle = delta;
+        // Both points are laid out as HITBOX CENTRES, because that is the only thing the original's
+        // own `PlayerPosition()` reads; the live offset is subtracted before the warp below. The
+        // destination is chosen from radii the fixture room really accepts, and every rejected radius
+        // is published, so the 90-degree staging is a reachable construction rather than a request.
+        Vector2 fromPoint = shooter
             + BraveMathCollege.DegreesToVector(BlueShotgunBaseAngle, BlueShotgunOrbitRadius);
-        run.playerTo = shooter + BraveMathCollege.DegreesToVector(
-            BlueShotgunBaseAngle + delta, BlueShotgunOrbitRadius);
+        string fromReason;
+        if (!BlueShotgunPointUsable(fromPoint, out fromReason))
+            Log("BLUE-SHOTGUN staging point rejected by the live room: " + fromReason);
+        Vector2 toPoint = fromPoint;
+        run.moveRadius = BlueShotgunOrbitRadius;
+        run.movePointX = fromPoint.x;
+        run.movePointY = fromPoint.y;
+        if (delta != 0f)
+        {
+            List<string> rejected = new List<string>();
+            bool chosen = false;
+            foreach (float radius in BlueShotgunMoveRadii)
+            {
+                Vector2 candidate = shooter
+                    + BraveMathCollege.DegreesToVector(BlueShotgunBaseAngle + delta, radius);
+                string reason;
+                if (!BlueShotgunPointUsable(candidate, out reason))
+                {
+                    rejected.Add("radius " + radius + ": " + reason);
+                    continue;
+                }
+                // The construction must also be able to produce the change this sample needs, measured
+                // on the same hitbox-centre geometry the original reads: the "small" sample has to stay
+                // at or below the original's own 30-degree threshold, the "large" one has to exceed it.
+                float predicted = Mathf.Abs(Mathf.DeltaAngle(
+                    BlueShotgunAngleTo(shooter, fromPoint), BlueShotgunAngleTo(shooter, candidate)));
+                bool wide = delta > BlueShotgunReaimDegrees;
+                if (wide ? predicted <= BlueShotgunReaimDegrees : predicted > BlueShotgunReaimDegrees || predicted <= .5f)
+                {
+                    rejected.Add("radius " + radius + ": predicted change " + predicted
+                        + " degrees does not match the " + delta + "-degree request beside the "
+                        + BlueShotgunReaimDegrees + "-degree threshold");
+                    continue;
+                }
+                toPoint = candidate;
+                run.moveRadius = radius;
+                run.movePointValid = true;
+                run.movePointReason = "radius " + radius + " accepted (" + reason + ", predicted change "
+                    + predicted + " degrees)";
+                chosen = true;
+                break;
+            }
+            if (!chosen)
+            {
+                run.movePointValid = false;
+                run.movePointReason = "no usable construction: " + String.Join("; ", rejected.ToArray());
+            }
+        }
+        else
+        {
+            // The stunned sample never asks the player to move; its claim is the IsStunned branch.
+            run.movePointValid = true;
+            run.movePointReason = "this sample requests no move";
+        }
+        run.movePointX = toPoint.x;
+        run.movePointY = toPoint.y;
         run.speculatorPresent = BlueShotgunSpeculatorPresent();
         run.speculatorDisabledByDriver = blueShotgunActor != null
             && blueShotgunActor.behaviorSpeculator != null
@@ -880,8 +1206,22 @@ public sealed partial class RealPlayProbe
         source.BulletScript = new BulletScriptSelector {
             scriptTypeName = typeof(BulletShotgunManBlueBasicAttack1).AssemblyQualifiedName
         };
-        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-        if (player != null) player.WarpToPoint(run.playerFrom, false, true);
+        Vector2 startWarp, startOffset;
+        BlueShotgunWarpOnto(fromPoint, out startWarp, out startOffset);
+        run.startPointX = fromPoint.x;
+        run.startPointY = fromPoint.y;
+        run.startWarpX = startWarp.x;
+        run.startWarpY = startWarp.y;
+        run.playerFrom = startWarp;
+        run.moveOffsetX = startOffset.x;
+        run.moveOffsetY = startOffset.y;
+        run.playerTo = new Vector2(toPoint.x - startOffset.x, toPoint.y - startOffset.y);
+        Log("BLUE-SHOTGUN stage case=" + run.name + " requested=" + delta
+            + " fromPoint=" + fromPoint.x + "," + fromPoint.y + " warpFrom=" + startWarp.x + "," + startWarp.y
+            + " liveOffset=" + startOffset.x + "," + startOffset.y
+            + " toPoint=" + toPoint.x + "," + toPoint.y + " warpTo="
+            + run.playerTo.x + "," + run.playerTo.y + " pointValid=" + run.movePointValid
+            + " reason=" + run.movePointReason);
         // The stunned sample drives the game's own API on the actor the bank belongs to. Whether it
         // really took is read back from the live IsStunned timer rather than assumed from the call.
         if (name == BlueShotgunStunned)
@@ -917,6 +1257,8 @@ public sealed partial class RealPlayProbe
         float stop = Time.realtimeSinceStartup + BlueShotgunCaseSeconds;
         while (Time.realtimeSinceStartup < stop)
         {
+            // The original must aim at the player this driver moves, on every frame of the sample.
+            BlueShotgunPinTarget();
             // The live stunned state is sampled every frame while the sample runs, so the value at
             // the decision tick is a real observation and not a reading taken after the window.
             if (run.speculatorPresent)
@@ -939,7 +1281,6 @@ public sealed partial class RealPlayProbe
             }
             if (!run.warpApplied && !run.warpDeferred && run.lastRootTick >= BlueShotgunWarpTick)
             {
-                PlayerController mover = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
                 if (name == BlueShotgunStunned)
                 {
                     // The stunned sample is not about the aim change, so the player deliberately stays
@@ -948,11 +1289,56 @@ public sealed partial class RealPlayProbe
                 }
                 else
                 {
-                    if (mover != null) mover.WarpToPoint(run.playerTo, false, true);
+                    Vector2 warpTarget, offset;
+                    BlueShotgunWarpOnto(new Vector2(run.movePointX, run.movePointY),
+                        out warpTarget, out offset);
+                    run.moveWarpX = warpTarget.x;
+                    run.moveWarpY = warpTarget.y;
+                    run.moveOffsetX = offset.x;
+                    run.moveOffsetY = offset.y;
                     run.warpApplied = true;
                     run.warpFrame = Time.frameCount;
+                    // What the warp really did, read back in the same frame from the live hitbox the
+                    // original uses. A warp that did nothing is visible here instead of being
+                    // recorded as "applied".
+                    bool readCovered;
+                    Vector2 after = BlueShotgunLocalHitbox(out readCovered);
+                    run.warpReadCovered = readCovered;
+                    run.warpReadX = after.x;
+                    run.warpReadY = after.y;
+                    run.warpReadDistance = readCovered
+                        ? Vector2.Distance(after, new Vector2(run.movePointX, run.movePointY))
+                        : float.NaN;
+                    Log("BLUE-SHOTGUN move case=" + run.name + " tick=" + run.lastRootTick
+                        + " warpTo=" + run.moveWarpX + "," + run.moveWarpY
+                        + " readBack=" + run.warpReadX + "," + run.warpReadY
+                        + " distance=" + run.warpReadDistance);
                 }
                 run.warpTick = run.lastRootTick;
+            }
+            else if (run.warpApplied && name != BlueShotgunStunned && run.movePointValid
+                && run.warpFrame >= 0 && run.warpFrame != Time.frameCount
+                && run.lastRootTick >= 0 && run.lastRootTick <= BlueShotgunDecisionTick)
+            {
+                // The decision must be made from a player that is really standing on the laid-out
+                // point. If the engine has moved it away again, the same warp is re-applied before
+                // the second wave fires, and the number of re-applications is published. This only
+                // stages the input; it never touches the aim expression or its threshold.
+                bool covered;
+                Vector2 now = BlueShotgunLocalHitbox(out covered);
+                float distance = covered
+                    ? Vector2.Distance(now, new Vector2(run.movePointX, run.movePointY)) : float.NaN;
+                if (covered && distance > BlueShotgunMoveTolerance)
+                {
+                    Vector2 retryWarp, retryOffset;
+                    BlueShotgunWarpOnto(new Vector2(run.movePointX, run.movePointY),
+                        out retryWarp, out retryOffset);
+                    run.moveWarpX = retryWarp.x;
+                    run.moveWarpY = retryWarp.y;
+                    run.moveOffsetX = retryOffset.x;
+                    run.moveOffsetY = retryOffset.y;
+                    run.warpReapplied++;
+                }
             }
             // A wave is closed when the root's own tick reaches that wave's known firing tick: the
             // original's Wait(40) releases the script's task on the root's tick 40, so a wave that
@@ -974,11 +1360,26 @@ public sealed partial class RealPlayProbe
         }
         run.secondWaveFired = blueShotgunWaveCount(run, 1) > 0;
         run.completed = run.rootTicksObserved >= BlueShotgunDecisionTick;
+        BlueShotgunMeasureMove(run);
         Log("BLUE-SHOTGUN case=" + run.name + " index=" + run.index + " seed=" + run.seed
             + " waves=" + run.waves.Count + " firstWave=" + blueShotgunWaveCount(run, 0)
             + " secondWave=" + blueShotgunWaveCount(run, 1)
             + " warpTick=" + run.warpTick + " rootTicks=" + run.rootTicksObserved
             + " secondWaveFired=" + run.secondWaveFired);
+        Log("BLUE-SHOTGUN move case=" + run.name
+            + " requestedAngle=" + run.requestedMoveAngle
+            + " measuredAngle=" + run.measuredMoveAngle
+            + " measuredDistance=" + run.measuredMoveDistance
+            + " fromAngle=" + run.moveFromAngle + " toAngle=" + run.moveToAngle
+            + " insideWindow=" + run.moveInsideWindow
+            + " settled=" + run.moveSettled + " settledDistance=" + run.moveSettledDistance
+            + " laidOut=" + run.movePointX + "," + run.movePointY
+            + " radius=" + run.moveRadius + " pointValid=" + run.movePointValid
+            + " warpRead=" + run.warpReadX + "," + run.warpReadY
+            + " warpReadDistance=" + run.warpReadDistance
+            + " reApplied=" + run.warpReapplied
+            + " sourceLocalBothWaves=" + run.sourceWasLocalBothWaves
+            + " overridesCleared=" + run.overrideTargetSeen);
         blueShotgunCurrentCase = null;
         blueShotgunRoot = null;
     }
@@ -1003,6 +1404,7 @@ public sealed partial class RealPlayProbe
     private void ObserveBlueShotgunFrame()
     {
         if (!blueShotgunRunning) return;
+        BlueShotgunPinTarget();
         if (projectileCasePhase == 2)
         {
             int alive = projectileCaseMap == null ? 0 : projectileCaseMap.Count;
@@ -1436,6 +1838,13 @@ public sealed partial class RealPlayProbe
         run.aimDeltaCovered = BlueShotgunFinite(run.aimBefore) && BlueShotgunFinite(run.aimAfter);
         if (run.aimDeltaCovered)
             run.aimDelta = Mathf.Abs(Mathf.DeltaAngle(run.aimBefore, run.aimAfter));
+        // The measured movement, read from the same live rigs the original itself read at the two
+        // fire instants. This is the PRECONDITION of both centre comparisons: with a stale aim the
+        // "keeps the original centre" and "takes the live aim" checks would both pass by comparing
+        // the stale value with itself, so they are only judged once the move really happened.
+        BlueShotgunMeasureMove(run);
+        bool movePrecondition = run.movePointValid && run.sourceWasLocalBothWaves
+            && run.moveInsideWindow && run.moveSettled;
         // The re-aim decision the original makes depends only on the measured change of its own aim
         // expression across the 40-tick window, so that change is asserted first, with its own teeth
         // requirement, and the wave centre is then compared against the branch it selects.
@@ -1452,7 +1861,16 @@ public sealed partial class RealPlayProbe
             BlueShotgunCheck(run.aimDelta <= BlueShotgunReaimDegrees + .0001f,
                 "the small sample's measured change stayed inside the original's own 30-degree threshold "
                 + "(measured " + run.aimDelta + ")");
-            if (!run.secondCentreCovered)
+            if (!movePrecondition)
+                BlueShotgunCheck(false, "the second wave's centre was NOT compared with the original "
+                    + "centre: the staged 15-degree move did not really happen (requested "
+                    + run.requestedMoveAngle + " degrees, measured " + run.measuredMoveAngle
+                    + " degrees over " + run.measuredMoveDistance + " units; aim source local at both "
+                    + "waves=" + run.sourceWasLocalBothWaves + "; landed inside the 40-tick window="
+                    + run.moveInsideWindow + "; player on the laid-out point=" + run.moveSettled
+                    + ", distance " + run.moveSettledDistance + ", re-applied " + run.warpReapplied
+                    + " time(s)). Comparing the centres now would only compare the stale aim with itself");
+            else if (!run.secondCentreCovered)
                 BlueShotgunUncovered("the second wave keeps the ORIGINAL centre after a change of at most 30 degrees",
                     "the second wave's own centre could not be measured from its four directions");
             else
@@ -1466,7 +1884,18 @@ public sealed partial class RealPlayProbe
             BlueShotgunCheck(run.aimDelta > BlueShotgunReaimDegrees,
                 "the large sample changed the aim by more than the original's own 30-degree threshold "
                 + "(measured " + run.aimDelta + ")");
-            if (!run.secondCentreCovered)
+            if (!movePrecondition)
+                BlueShotgunCheck(false, "the second wave's centre was NOT judged against the live aim: "
+                    + "the staged move wider than 30 degrees did not really happen (requested "
+                    + run.requestedMoveAngle + " degrees, measured " + run.measuredMoveAngle
+                    + " degrees over " + run.measuredMoveDistance + " units; aim source local at both "
+                    + "waves=" + run.sourceWasLocalBothWaves + "; landed inside the 40-tick window="
+                    + run.moveInsideWindow + "; player on the laid-out point=" + run.moveSettled
+                    + ", distance " + run.moveSettledDistance + ", radius " + run.moveRadius
+                    + ", re-applied " + run.warpReapplied + " time(s)). The live aim after the wait is "
+                    + run.aimAfter + ", so a centre comparison would only compare that same stale aim "
+                    + "with itself");
+            else if (!run.secondCentreCovered)
                 BlueShotgunUncovered("the second wave takes the NEW aim after a change wider than 30 degrees",
                     "the second wave's own centre could not be measured from its four directions");
             else
@@ -1494,6 +1923,38 @@ public sealed partial class RealPlayProbe
             "the sample either really moved the player inside the 40-tick window, before the decision, "
             + "or recorded that the move was deliberately deferred (applied=" + run.warpApplied
             + ", deferred=" + run.warpDeferred + ", tick " + run.warpTick + ")");
+        if (run.warpDeferred) return;
+        // The staging request is only a request. These four checks turn "the player really moved" into
+        // a precondition of the branch comparison, and each one FAILS the sample outright when the
+        // movement did not happen. Without them a warp that was recorded as applied while the player
+        // never moved would leave the original reading a stale aim, and the second wave's centre
+        // would then be compared with that same stale aim and pass for the wrong reason.
+        BlueShotgunCheck(run.movePointValid,
+            "the sample's laid-out destination is a real point of the fixture room "
+            + "(" + (run.movePointReason ?? "no reason recorded") + ")");
+        BlueShotgunCheck(run.sourceWasLocalBothWaves,
+            "the original's own aim expression resolved the staged LOCAL player at both waves "
+            + "(wave 1 local=" + (run.waves.Count > 0 ? run.waves[0].targetWasLocal : false)
+            + " redirected=" + (run.waves.Count > 0 ? run.waves[0].targetWasOverride : false)
+            + ", wave 2 local=" + (run.waves.Count > 1 ? run.waves[1].targetWasLocal : false)
+            + " redirected=" + (run.waves.Count > 1 ? run.waves[1].targetWasOverride : false)
+            + ", aim-target redirects cleared this sample=" + run.overrideTargetSeen
+            + "); a proxy would make the staged move invisible to the original");
+        BlueShotgunCheck(run.moveInsideWindow,
+            "the move really landed inside the 40-tick window, before the second wave (warp tick "
+            + run.warpTick + " / frame " + run.warpFrame + ", second wave frame "
+            + (run.waves.Count > 1 ? run.waves[1].firstFrame : -1)
+            + ", decision tick " + BlueShotgunDecisionTick + ")");
+        BlueShotgunCheck(run.moveSettled,
+            "the player the aim expression reads was really standing on the laid-out point at the "
+            + "second wave (laid out " + run.movePointX + "," + run.movePointY + " at radius "
+            + run.moveRadius + "; live read at the fire "
+            + (run.waves.Count > 1 ? run.waves[1].playerX + "," + run.waves[1].playerY : "none")
+            + "; distance " + run.moveSettledDistance + "; first read-back after the warp "
+            + run.warpReadX + "," + run.warpReadY + " at distance " + run.warpReadDistance
+            + "; warp re-applied " + run.warpReapplied + " time(s)); requested angle "
+            + run.requestedMoveAngle + " degrees, measured " + run.measuredMoveAngle
+            + " degrees over " + run.measuredMoveDistance + " units");
     }
 
     private static List<BlueShotgunBullet> BlueShotgunWaveBullets(BlueShotgunCase run, int wave)
@@ -1683,6 +2144,9 @@ public sealed partial class RealPlayProbe
                 "firstFrame", wave.firstFrame, "aimCovered", wave.aimCovered,
                 "aimAtFire", wave.aimAtFire, "rootX", wave.rootX, "rootY", wave.rootY,
                 "playerX", wave.playerX, "playerY", wave.playerY,
+                // Which live rig the original's own PlayerPosition() resolved at this fire instant.
+                "targetWasLocal", wave.targetWasLocal, "targetWasOverride", wave.targetWasOverride,
+                "overrideX", wave.overrideX, "overrideY", wave.overrideY,
                 "bullets", blueShotgunWaveCount(run, wave.index)));
         return rows;
     }
@@ -1726,6 +2190,24 @@ public sealed partial class RealPlayProbe
                 "playerToX", run.playerTo.x, "playerToY", run.playerTo.y,
                 "warpApplied", run.warpApplied, "warpTick", run.warpTick, "warpFrame", run.warpFrame,
                 "warpDeferred", run.warpDeferred,
+                // The requested staging and the LIVE movement the original really saw.
+                "requestedMoveAngle", run.requestedMoveAngle,
+                "moveRadius", run.moveRadius, "movePointValid", run.movePointValid,
+                "movePointReason", run.movePointReason ?? "",
+                "movePointX", run.movePointX, "movePointY", run.movePointY,
+                "moveWarpX", run.moveWarpX, "moveWarpY", run.moveWarpY,
+                "moveOffsetX", run.moveOffsetX, "moveOffsetY", run.moveOffsetY,
+                "startPointX", run.startPointX, "startPointY", run.startPointY,
+                "startWarpX", run.startWarpX, "startWarpY", run.startWarpY,
+                "warpReadX", run.warpReadX, "warpReadY", run.warpReadY,
+                "warpReadCovered", run.warpReadCovered, "warpReadDistance", run.warpReadDistance,
+                "warpReapplied", run.warpReapplied, "overrideTargetsCleared", run.overrideTargetSeen,
+                "moveFromAngle", run.moveFromAngle, "moveToAngle", run.moveToAngle,
+                "measuredMoveAngle", run.measuredMoveAngle,
+                "measuredMoveDistance", run.measuredMoveDistance,
+                "moveSettled", run.moveSettled, "moveSettledDistance", run.moveSettledDistance,
+                "moveInsideWindow", run.moveInsideWindow,
+                "sourceWasLocalBothWaves", run.sourceWasLocalBothWaves,
                 "stunRequested", run.stunRequested, "stunCallCompleted", run.stunCallCompleted,
                 "stunDuration", run.stunDuration,
                 "stunnedBeforeCall", run.stunnedBeforeCall, "stunnedAfterCall", run.stunnedAfterCall,
@@ -1894,6 +2376,10 @@ public sealed partial class RealPlayProbe
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
+            "aimTargetOverridesCleared", blueShotgunOverrideTargetSeen,
+            "aimTargetOverrideFirstX", blueShotgunOverrideTargetX,
+            "aimTargetOverrideFirstY", blueShotgunOverrideTargetY,
+            "aimTargetPlayerRetargets", blueShotgunPlayerRetargeted,
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Three independently judged samples of the ORIGINAL BulletShotgunManBlueBasicAttack1 "
                 + "script, each one complete script run on the real actor's own AIBulletBank: the probe never "
@@ -1906,7 +2392,13 @@ public sealed partial class RealPlayProbe
                 + "evaluated on the live objects at the instant the original evaluates it, and the measured "
                 + "aim change across the window is published beside the branch it selects: at most 30 degrees "
                 + "keeps the original centre, wider than 30 takes the new aim, and a stunned actor fires no "
-                + "second wave at all. The small sample additionally requires its measured change to be "
+                + "second wave at all. The staged movement is itself measured: both points are laid out as "
+                + "the hitbox centre the original's own PlayerPosition() reads, the live readings at the two "
+                + "fire instants are published with their angle and distance, the warp is read back, and the "
+                + "second wave's centre is only compared once the player really stood on the laid-out point "
+                + "inside the 40-tick window with the staged local player as the aim source. A movement that "
+                + "did not happen FAILS the sample instead of leaving a stale aim compared with itself. The "
+                + "small sample additionally requires its measured change to be "
                 + "non-zero, so the assertion has teeth. rendererEnabled is Unity's Renderer.enabled flag and "
                 + "is never presented as evidence a bullet reached the screen; onScreenSamples is the "
                 + "separate viewport evidence. Per-tick rows exist on the Motion axis only and their bound is "

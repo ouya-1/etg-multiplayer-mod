@@ -126,6 +126,9 @@ public sealed partial class RealPlayProbe
         public int epoch, ordinal;
         public Projectile source;
         public uint worldId;
+        // Which product channel supplied `worldId`, published with the row so the identity can be
+        // audited instead of being a bare number.
+        public string identityChannel;
         public string sourcePrefab;
         public int spawnFrame;
         public long spawnTick;
@@ -151,7 +154,6 @@ public sealed partial class RealPlayProbe
         public int damageTypes;
         public bool fireApplied;
         public bool complete;
-        public bool motionRow;
     }
 
     private TrailZoneConfig trailZoneConfig;
@@ -532,7 +534,7 @@ public sealed partial class RealPlayProbe
         foreach (AIActor target in trailZoneTargets)
             if (target != null && projectile.transform.IsChildOf(target.transform)) return;
         trailZoneCreated++;
-        if (trailZoneConfig != null && String.Equals(projectile.name, trailZoneConfig.prefabName, StringComparison.Ordinal))
+        if (trailZoneConfig != null && TrailZonePrefabMatches(projectile, trailZoneConfig.prefabName))
             trailZoneCreatedDiscoveredPrefab++;
         else trailZoneCreatedOtherVariant++;
         trailZoneSources.Add(projectile.gameObject);
@@ -540,6 +542,30 @@ public sealed partial class RealPlayProbe
         Log("TRAILZONE-PROJECTILE created prefab=" + projectile.name + " frame=" + Time.frameCount
             + " particles=" + (modifier.TrailPrefab == null ? "none" : modifier.TrailPrefab.name)
             + " period=" + modifier.SpawnPeriod.ToString("R", CultureInfo.InvariantCulture));
+    }
+
+    // Unity names a live instantiation "<prefab>(Clone)" and the projectile pool can append a
+    // numeric index; comparing the raw names would report every real clone as "another variant".
+    // The shape accepted here is the engine's own matcher's (EtgMultiplayerProjectiles.cs:591-612:
+    // exact, "(Clone)", or "(Clone)" plus a numeric suffix with at least one nonzero digit). It does
+    // not accept a different prefab: Mega_Buster_Projectile_Super still fails against Mega_Heat.
+    private static bool TrailZonePrefabMatches(Projectile projectile, string prefabName)
+    {
+        if (projectile == null || String.IsNullOrEmpty(prefabName)) return false;
+        string live = projectile.name;
+        if (String.Equals(live, prefabName, StringComparison.Ordinal)) return true;
+        string clone = prefabName + "(Clone)";
+        if (String.Equals(live, clone, StringComparison.Ordinal)) return true;
+        if (live == null || live.Length < clone.Length + 3 || !live.StartsWith(clone, StringComparison.Ordinal))
+            return false;
+        bool digits = true, positive = false;
+        for (int i = clone.Length; i < live.Length; i++)
+        {
+            char digit = live[i];
+            if (digit < '0' || digit > '9') { digits = false; break; }
+            if (digit != '0') positive = true;
+        }
+        return digits && positive;
     }
 
     // The real spawn: it happens synchronously inside the modifier's own Update, so the context slot
@@ -585,7 +611,6 @@ public sealed partial class RealPlayProbe
         record.additionalDestroyTime = zone.additionalDestroyTime;
         record.damageToDeal = zone.damageToDeal;
         record.appliesFire = zone.AppliesFire;
-        record.motionRow = trailZoneMotion;
         trailZones.Add(record);
         trailZoneSpawned++;
         if (record.rigidbody != null) trailZoneByRigidbody[record.rigidbody] = record;
@@ -759,14 +784,39 @@ public sealed partial class RealPlayProbe
             + " additional=" + record.additionalDestroyTime.ToString("R", CultureInfo.InvariantCulture));
     }
 
+    // The zone's source is the player's own bullet, and a player's bullet only ever lives on the
+    // product's player-shot channel: the authority keeps it in `localPlayerShots` (the map behind
+    // 0x77) and the client receives the same id in `teammateShots`. The enemy/world map can never
+    // carry it -- CaptureEnemyProjectile refuses every projectile `localPlayerShots` already claimed
+    // (EtgMultiplayerProjectiles.cs:555) and requires an AIActor owner (:556-558) -- so the previous
+    // hostProjectileIds/remoteProjectileIds read always left worldId at 0.
+    private uint TrailZonePlayerShotId(Projectile source)
+    {
+        if (source == null) return 0u;
+        IDictionary shots = Field<IDictionary>("localPlayerShots");
+        if (shots == null) return 0u;
+        foreach (DictionaryEntry entry in shots)
+        {
+            if (!ReferenceEquals(entry.Key, source)) continue;
+            object local = entry.Value;
+            if (local == null) return 0u;
+            object frame;
+            try { frame = Member<object>(local, "frame"); }
+            catch (Exception) { return 0u; }
+            if (frame == null) return 0u;
+            try { return Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture); }
+            catch (Exception) { return 0u; }
+        }
+        return 0u;
+    }
+
     private void RefreshTrailZoneId(TrailZone record)
     {
         if (record.worldId != 0 || record.source == null) return;
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
-            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (ids == null) return;
-        uint id;
-        if (ids.TryGetValue(record.source, out id)) record.worldId = id;
+        uint id = TrailZonePlayerShotId(record.source);
+        if (id == 0) return;
+        record.worldId = id;
+        record.identityChannel = "localPlayerShots";
     }
 
     // ---- observation -----------------------------------------------------------
@@ -779,17 +829,13 @@ public sealed partial class RealPlayProbe
         foreach (TrailZone item in trailZones)
             if (!item.complete && item.instance != null && item.instance.activeInHierarchy) liveZones++;
         if (liveZones > trailZonePeakAlive) trailZonePeakAlive = liveZones;
-        // The load count is the product's own real identity maps, read only; the same maps are what
-        // both peers use for the shared world IDs, so no parallel identity is invented here.
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
-            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (ids != null)
-        {
-            int live = 0;
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
-                if (pair.Value != 0) live++;
-            if (live > trailZoneSourcePeak) trailZoneSourcePeak = live;
-        }
+        // The load count is the product's own real player-shot channel, the only place a player's
+        // bullet lives: `localPlayerShots` (this machine's own bullets) on the authority and
+        // `teammateShots` (the peer's replicated ones) on the client. The enemy/world maps are the
+        // enemy projectile channels and are not read for this load at all.
+        IDictionary sourceShots = Field<IDictionary>(role == "A" ? "localPlayerShots" : "teammateShots");
+        if (sourceShots != null && sourceShots.Count > trailZoneSourcePeak)
+            trailZoneSourcePeak = sourceShots.Count;
         if (role == "A")
         {
             int unbound = 0;
@@ -798,15 +844,34 @@ public sealed partial class RealPlayProbe
                 RefreshTrailZoneId(record);
                 if (record.source != null && !record.complete && record.source.gameObject.activeInHierarchy
                     && record.worldId == 0) unbound++;
+                // The authority publishes the same quantity the client does: the real shared id of a
+                // source projectile that really produced a zone. It is the id this peer bound from
+                // `localPlayerShots`, so it is available in Performance too, where no per-zone row
+                // is written.
+                if (record.worldId != 0) trailZoneSeenIds.Add(record.worldId);
             }
             trailZoneUnbound = unbound;
         }
         else
         {
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
+            // The client's copy of a teammate shot is the product's own `teammateShots` record: the
+            // key carries the shared id in its low word (PlayerShotKey, EtgMultiplayerPlayerShots.cs:
+            // 187-190) and `visual` is the sprite the client really renders. A sighting is latched
+            // only once that sprite exists, so `visible` describes a resource that was really there.
+            if (sourceShots != null)
             {
-                if (pair.Value == 0) continue;
-                RecordTrailZoneSighting(pair.Value, pair.Key);
+                foreach (DictionaryEntry entry in sourceShots)
+                {
+                    uint id;
+                    if (!TrailZoneTeammateShotId(entry.Key, out id) || id == 0) continue;
+                    object shot = entry.Value;
+                    if (shot == null) continue;
+                    tk2dBaseSprite sprite;
+                    try { sprite = Member<tk2dBaseSprite>(shot, "visual"); }
+                    catch (Exception) { continue; }
+                    if (sprite == null) continue;
+                    RecordTrailZoneSighting(id, null, sprite);
+                }
             }
             int unbound = 0;
             foreach (TrailZone record in trailZones) if (record.worldId == 0) unbound++;
@@ -814,28 +879,50 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    private void RecordTrailZoneSighting(uint id, Projectile projectile)
+    // The product's own (slot,id) key: PlayerShotKey packs the shooter's slot into the high word and
+    // the shot id into the low word (EtgMultiplayerPlayerShots.cs:187-190).
+    private static bool TrailZoneTeammateShotId(object key, out uint id)
+    {
+        id = 0;
+        if (key == null) return false;
+        try
+        {
+            ulong value = Convert.ToUInt64(key, CultureInfo.InvariantCulture);
+            id = (uint)(value & 0xFFFFFFFFUL);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private void RecordTrailZoneSighting(uint id, Projectile projectile, tk2dBaseSprite sprite)
     {
         if (id == 0) return;
         trailZoneSeenIds.Add(id);
         if (trailZoneFirstSeen.ContainsKey(id)) return;
         long now = Stopwatch.GetTimestamp();
         trailZoneFirstSeen.Add(id, now);
-        TrailZoneSightingAdd(id, projectile, "source");
+        TrailZoneSightingAdd(id, projectile, sprite, "source");
     }
 
-    private void TrailZoneSightingAdd(uint id, Projectile projectile, string kind)
+    private void TrailZoneSightingAdd(uint id, Projectile projectile, tk2dBaseSprite sprite, string kind)
     {
-        bool visible = projectile != null && projectile.gameObject.activeInHierarchy;
-        tk2dBaseSprite sprite = projectile == null ? null : projectile.sprite;
+        // Both ends describe the same resource: the authority's own bullet object, or the sprite the
+        // client really renders for the replicated shot. "Visible" is this peer's live renderer
+        // state, never an assumption that the other end drew something.
+        tk2dBaseSprite shown = sprite != null ? sprite : projectile == null ? null : projectile.sprite;
+        bool visible = projectile != null
+            ? projectile.gameObject.activeInHierarchy && shown != null && shown.renderer != null
+                && shown.renderer.enabled
+            : shown != null && shown.renderer != null && shown.renderer.enabled
+                && shown.gameObject.activeInHierarchy;
         trailZoneSightings.Add(TrailZoneObject("kind", kind, "worldId", id, "firstSeenAt",
             trailZoneFirstSeen.ContainsKey(id) ? trailZoneFirstSeen[id] : 0L,
             "prefab", projectile == null ? null : projectile.name,
-            "sprite", sprite == null ? null : sprite.name,
+            "sprite", shown == null ? null : shown.name,
             "hasTrailModifier", projectile != null
                 && projectile.GetComponent<ProjectileSpawnedTrailModifier>() != null,
             "visible", visible,
-            "position", projectile == null ? null : projectile.transform.position.XY().ToString()));
+            "position", shown == null ? null : shown.transform.position.XY().ToString()));
     }
 
     // The native lane selector: reuse the shared instance clearance scan so the lane is a real
@@ -1158,19 +1245,15 @@ public sealed partial class RealPlayProbe
         return live;
     }
 
-    // The shared world ID of the most recently created source projectile, because the
-    // projectile was created by the engine's own fire path inside this very frame.
+    // The shared world ID of the most recently created source projectile, read from the product's
+    // own player-shot channel: the bullet was created by the engine's own fire path inside this very
+    // frame, so `localPlayerShots` names it exactly. Published with the load row only.
     private uint TrailZoneSourceWorldId()
     {
         if (trailZoneSources.Count == 0) return 0u;
         GameObject newest = trailZoneSources[trailZoneSources.Count - 1];
         if (newest == null) return 0u;
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
-            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (ids == null) return 0u;
-        foreach (KeyValuePair<Projectile, uint> pair in ids)
-            if (pair.Key != null && ReferenceEquals(pair.Key.gameObject, newest)) return pair.Value;
-        return 0u;
+        return TrailZonePlayerShotId(newest.GetComponent<Projectile>());
     }
 
     // The real fire drive: the player's own native input path (`forceAimPoint` + `forceFire*`), aimed
@@ -1407,15 +1490,16 @@ public sealed partial class RealPlayProbe
                 + TrailZoneTargetMoved());
             TrailZoneCheck(trailZoneLoadCompleteObserved,
                 "the run's own zones all retired inside the drain grace: " + (trailZoneLoadFailure ?? "complete"));
+            // Both modes are judged against the rows this entry really publishes (BuildTrailZoneRows
+            // is the same function the evidence writer serializes), not against a mode flag copied
+            // onto each record at spawn time.
+            int rows = BuildTrailZoneRows().Count;
             if (trailZoneMotion)
-                TrailZoneCheck(trailZones.Count > 0 && trailZoneSpawned > 0,
-                    "Motion recorded the real per-zone timeline for every spawned zone rows=" + trailZones.Count);
+                TrailZoneCheck(rows == trailZoneSpawned && trailZoneSpawned > 0,
+                    "Motion published the real per-zone timeline for every spawned zone rows="
+                    + rows + " of " + trailZoneSpawned);
             else
-            {
-                int rows = 0;
-                foreach (TrailZone record in trailZones) if (record.motionRow) rows++;
-                TrailZoneCheck(rows == 0, "Performance wrote per-zone trajectory rows rows=" + rows);
-            }
+                TrailZoneCheck(rows == 0, "Performance published no per-zone trajectory rows rows=" + rows);
         }
         else
         {
@@ -1464,35 +1548,7 @@ public sealed partial class RealPlayProbe
 
     private void WriteTrailZoneEvidence()
     {
-        List<Dictionary<string, object>> zones = new List<Dictionary<string, object>>();
-        // Motion publishes the real per-zone timeline; Performance publishes no per-zone rows at all
-        // and only reuses the shared low-overhead frame series, so the two modes measure different
-        // things instead of the lighter one carrying the heavier one's rows.
-        foreach (TrailZone record in trailZones)
-        {
-            if (!trailZoneMotion) break;
-            Dictionary<string, object> row = TrailZoneObject(
-                "ordinal", record.ordinal, "epoch", record.epoch,
-                "worldId", record.worldId, "source", record.sourcePrefab,
-                "spawnFrame", record.spawnFrame, "spawnAt", record.spawnAt,
-                "spawnX", record.spawnPosition.x, "spawnY", record.spawnPosition.y,
-                "queryFrame", record.queryFrame, "queryAt", record.queryAt,
-                "delayTime", record.delayTime,
-                "delayObserved", record.queryAt <= 0f ? -1f : record.queryAt - record.spawnAt,
-                "additionalDestroyTime", record.additionalDestroyTime,
-                "overlaps", record.overlaps, "overlapBodies", record.overlapSummary,
-                "nearestTarget", record.nearestTarget,
-                "nearestTargetDistance", record.nearestTargetDistance,
-                "nearestTargetX", record.nearestTargetPosition.x,
-                "nearestTargetY", record.nearestTargetPosition.y,
-                "damageEvents", record.damageEvents, "damageTotal", record.damageTotal,
-                "damageTypes", record.damageTypes, "fireApplied", record.fireApplied,
-                "despawnFrame", record.despawnFrame, "despawnAt", record.despawnAt,
-                "retireObserved", record.despawnAt <= 0f ? -1f : record.despawnAt - record.queryAt,
-                "appliesFire", record.appliesFire, "damageToDeal", record.damageToDeal,
-                "complete", record.complete);
-            zones.Add(row);
-        }
+        List<Dictionary<string, object>> zones = BuildTrailZoneRows();
         List<float> times = new List<float>();
         int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "trail-zone-frames.tsv")))
@@ -1618,6 +1674,42 @@ public sealed partial class RealPlayProbe
         if (result.Failed) throw new InvalidDataException("Trail zone evidence serialization failed: " + result.FormattedMessages);
         File.WriteAllText(Path.Combine(output, "projectile-instance.json"),
             fsJsonPrinter.PrettyJson(TrailZonePlainJson(data)));
+    }
+
+    // The per-zone rows this entry really publishes: Motion publishes one per spawned zone, and
+    // Performance publishes none by design (the shared low-overhead frame series carries that load).
+    // Validation and the evidence writer read this same builder, so "Performance published no
+    // per-zone rows" describes the produced evidence instead of a mode flag copied onto each record.
+    private List<Dictionary<string, object>> BuildTrailZoneRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        if (!trailZoneMotion) return rows;
+        foreach (TrailZone record in trailZones)
+        {
+            Dictionary<string, object> row = TrailZoneObject(
+                "ordinal", record.ordinal, "epoch", record.epoch,
+                "worldId", record.worldId, "identityChannel", record.identityChannel,
+                "source", record.sourcePrefab,
+                "spawnFrame", record.spawnFrame, "spawnAt", record.spawnAt,
+                "spawnX", record.spawnPosition.x, "spawnY", record.spawnPosition.y,
+                "queryFrame", record.queryFrame, "queryAt", record.queryAt,
+                "delayTime", record.delayTime,
+                "delayObserved", record.queryAt <= 0f ? -1f : record.queryAt - record.spawnAt,
+                "additionalDestroyTime", record.additionalDestroyTime,
+                "overlaps", record.overlaps, "overlapBodies", record.overlapSummary,
+                "nearestTarget", record.nearestTarget,
+                "nearestTargetDistance", record.nearestTargetDistance,
+                "nearestTargetX", record.nearestTargetPosition.x,
+                "nearestTargetY", record.nearestTargetPosition.y,
+                "damageEvents", record.damageEvents, "damageTotal", record.damageTotal,
+                "damageTypes", record.damageTypes, "fireApplied", record.fireApplied,
+                "despawnFrame", record.despawnFrame, "despawnAt", record.despawnAt,
+                "retireObserved", record.despawnAt <= 0f ? -1f : record.despawnAt - record.queryAt,
+                "appliesFire", record.appliesFire, "damageToDeal", record.damageToDeal,
+                "complete", record.complete);
+            rows.Add(row);
+        }
+        return rows;
     }
 
     // Counts a per-zone row this entry really could not publish, so the "no dropped rows" check

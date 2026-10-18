@@ -4,13 +4,29 @@
 # The actor and its AIBulletBank are discovered at runtime by the real "mine" bank key the original's
 # own MineBullet asks for; the two health branches are independently selectable samples with their own
 # verdicts, and one branch's pass never substitutes for the other's.
+#
+# The Performance axis is measured in observation windows, one complete original root execution per
+# window: 9 mines is up to 750 of the original's own ticks and 12 up to 822, the original's own kill
+# loop included (12.5 s / 13.7 s at the probe's 60 fps), so 8 groups x two health branches is about
+# 210 s of the original's own clock. The runner's -ProjectileSeconds cap is 90 s
+# (run_real_play_probe.ps1, ValidateRange(5,90)), which can only bound ONE such window; the launch
+# therefore runs the
+# requested samples as 16 serial windows inside the same two peers, each window measured and judged on
+# its own and the verdict being their sum. Nothing is trimmed to fit: the receipt records the window
+# count, the per-window coverage and the per-branch sample count, and this wrapper refuses a run with
+# fewer of any of them.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ProductPath,
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Motion','Performance')][string]$Measurement='Motion',
-    [ValidateRange(1,64)][int]$Groups=1,
-    [ValidateRange(20,180)][int]$Seconds=40
+    # Samples per health branch, one complete original root execution each. The driver admits at most
+    # 16 samples in one launch (8 per branch, both branches always run), so a larger request is refused
+    # here instead of launching a run that can only end as a harness shortfall.
+    [ValidateRange(1,8)][int]$Groups=1,
+    # One observation window's bound, not the whole launch's span: the runner refuses more than 90 s,
+    # and one window only has to hold one complete sample.
+    [ValidateRange(20,90)][int]$Seconds=40
 )
 $ErrorActionPreference='Stop'
 if($Measurement -eq 'Performance' -and $Groups -lt 2){throw 'Performance requires overlapping original root executions.'}
@@ -70,7 +86,11 @@ try{
         # the enemies that land on it inside one view. The driver publishes whether the fixture really
         # owned the camera.
         '-ClockSource','product','-CameraView','room','-GraphicsBackend','native',
-        '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',480)
+        # The launch really performs the ticket's whole load now: 16 complete original root executions
+        # at about 13 s each is ~210 s of observation, plus the two peers' startup and teardown. The
+        # runner's own watchdogs (unresponsive 15 s, frame heartbeat 20 s) still catch a hang long
+        # before this deadline; it only has to be larger than the real load.
+        '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',900)
     & $pwsh @arguments 2>&1|Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit=$LASTEXITCODE
     if($LASTEXITCODE -ne 0){throw "Native runner exited $LASTEXITCODE; inspect original runner.log."}
@@ -137,12 +157,56 @@ try{
     if([double]$high[0].healthFraction -le 0.5){throw "The high-health sample ran at fraction $($high[0].healthFraction)."}
     if([double]$low[0].healthFraction -gt 0.5){throw "The low-health sample ran at fraction $($low[0].healthFraction)."}
     # The 9/12 decision: the count each sample produced must be the one the original's own formula
-    # decides from the fraction the original itself read.
+    # decides from the fraction the original itself read. Every sample of the branch is checked, not
+    # just the first one, because a Performance launch really runs several samples per branch.
     $expectedHigh=9;$expectedLow=12
-    if([int]$high[0].expectedMineCount -ne $expectedHigh -or [int]$high[0].mineCount -ne $expectedHigh){
-        throw "The high-health sample produced $($high[0].mineCount) mines (expected $expectedHigh from fraction $($high[0].healthFraction))."}
-    if([int]$low[0].expectedMineCount -ne $expectedLow -or [int]$low[0].mineCount -ne $expectedLow){
-        throw "The low-health sample produced $($low[0].mineCount) mines (expected $expectedLow from fraction $($low[0].healthFraction))."}
+    foreach($sample in $high){
+        if([int]$sample.expectedMineCount -ne $expectedHigh -or [int]$sample.mineCount -ne $expectedHigh){
+            throw "High-health sample $($sample.ordinal) produced $($sample.mineCount) mines (expected $expectedHigh from fraction $($sample.healthFraction))."}}
+    foreach($sample in $low){
+        if([int]$sample.expectedMineCount -ne $expectedLow -or [int]$sample.mineCount -ne $expectedLow){
+            throw "Low-health sample $($sample.ordinal) produced $($sample.mineCount) mines (expected $expectedLow from fraction $($sample.healthFraction))."}}
+    # ---- Performance 轴的样本预算：一个观测窗只装得下一个完整样本 ----
+    # 一个样本是原版根脚本自己的一整轮执行（9 枚雷至多 750 tick、12 枚至多 822 tick，含原版自己的
+    # 杀敌循环，60 fps 下 12.5 / 13.7 秒），而 runner 的 -ProjectileSeconds 硬上限是 90 秒：
+    # 8 组 x 两条血量分支 = 16 个完整样本塞不进一个窗口。
+    # 驱动因此改成同一进程内串行 16 个窗口（每窗一个完整样本、两端同步、每窗独立判定后汇总），负载一点没减。
+    # 这里逐项核对窗口数、每窗覆盖、每支样本数与实测跨度；短一个就拒收，绝不把更小的负载读成票面要求的负载。
+    $windowPerBranch=if($Measurement -ceq 'Motion'){1}else{$Groups}
+    $expectedWindows=$windowPerBranch*2
+    foreach($peer in @($a,$b)){
+        if([int]$peer.requiredSamples -ne $expectedWindows){
+            throw "Peer $($peer.role) scheduled $($peer.requiredSamples) observation window(s) instead of the $expectedWindows its own $windowPerBranch sample(s) per branch need."}
+        if([int]$peer.windowCount -ne $expectedWindows){
+            throw "Peer $($peer.role) opened $($peer.windowCount) observation window(s) instead of $expectedWindows."}
+        if([double]$peer.windowSeconds -ne [double]$Seconds){
+            throw "Peer $($peer.role) measured $($peer.windowSeconds) s windows instead of the requested $Seconds s."}
+        if([double]$peer.sampleDeadlineSeconds -le 0){
+            throw "Peer $($peer.role) was given no time for one complete sample inside its observation window."}
+        $rows=@($peer.windows)
+        if($rows.Count -ne $expectedWindows){
+            throw "Peer $($peer.role) published $($rows.Count) window row(s) instead of $expectedWindows."}
+        foreach($window in $rows){
+            if(-not $window.closed){throw "Peer $($peer.role) window $($window.ordinal) never closed."}
+            if([int]$window.frames -lt 1){throw "Peer $($peer.role) window $($window.ordinal) sampled no frame at all."}
+            if([int]$window.bulletFrames -lt 1){
+                throw "Peer $($peer.role) window $($window.ordinal) contained no frame with a live projectile."}
+            # A 端窗口的跨度就是它自己那个样本：必须落在驱动给它的期限内（+1 秒容差是驱动自己 0.5 秒的间隔）。
+            # B 端窗口里另含它自己的截图往返，跨度只发布不按样本期限判定。
+            if($peer.role -ceq 'A' -and [double]$window.seconds -gt [double]$peer.sampleDeadlineSeconds + 1){
+                throw "Peer A window $($window.ordinal) ran $($window.seconds) s past the $($peer.sampleDeadlineSeconds) s its own sample was given."}
+        }
+    }
+    if([int]$a.samplesRun -ne $expectedWindows){
+        throw "The authority ran $($a.samplesRun) sample(s), not the $expectedWindows complete original root executions this launch asked for."}
+    foreach($name in @('high','low')){
+        $runs=@($a.samples|Where-Object { $_.branch -ceq $name })
+        if($runs.Count -ne $windowPerBranch){
+            throw "The authority ran $($runs.Count) '$name'-health sample(s) instead of $windowPerBranch; the requested load was not performed."}
+    }
+    $incompleteWindows=@($a.windows|Where-Object { -not $_.sampleCompleted })
+    if($incompleteWindows.Count -ne 0){
+        throw "Observation window(s) $((@($incompleteWindows|ForEach-Object { $_.ordinal })) -join ',') carried no complete original root execution."}
     $receipt.actorEntry=$a.actorEntry;$receipt.bankMatches=$a.bankMatches
     $receipt.spawnedEnemyGuid=$a.spawnedEnemyGuid;$receipt.spawnedEnemyName=$a.spawnedEnemyName
     $receipt.samplesRun=$a.samplesRun
@@ -259,6 +323,20 @@ try{
             if($capture.file -notmatch '^[A-Za-z0-9_-]+\.png$'){throw "Peer $($peer.role) capture name '$($capture.file)' is not a legal unique name."}
         }
     }
+    # The measurement's own shape, published so the requested load and the measured load are the same
+    # numbers in the receipt instead of an assumption: one complete original root execution per window.
+    $receipt.observationWindows=$expectedWindows
+    $receipt.samplesPerBranch=$windowPerBranch
+    $receipt.windowSecondsPerSample=[double]$a.windowSeconds
+    $receipt.sampleDeadlineSeconds=[double]$a.sampleDeadlineSeconds
+    $receipt.observedSeconds=[double]$a.sampleSeconds
+    $receipt.samplesRunPerBranch=[ordered]@{
+        high=@($a.samples|Where-Object { $_.branch -ceq 'high' }).Count
+        low=@($a.samples|Where-Object { $_.branch -ceq 'low' }).Count}
+    $receipt.observationAxis='one complete original root execution per observation window, run as serial windows inside one launch because the runner -ProjectileSeconds cap (90 s) can only bound one window; the load is 8 groups x 2 health branches = 16 complete samples'
+    $receipt.windows=@($a.windows|ForEach-Object {[ordered]@{ordinal=[int]$_.ordinal;branch=$_.branch
+        sampleOrdinal=[int]$_.sampleOrdinal;seconds=[double]$_.seconds;frames=[int]$_.frames
+        bulletFrames=[int]$_.bulletFrames;peakBullets=[int]$_.peakBullets;sampleCompleted=$_.sampleCompleted}})
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{
