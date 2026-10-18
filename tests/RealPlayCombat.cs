@@ -76,6 +76,9 @@ public sealed partial class RealPlayProbe
     private AIActor combatHoldGoalTarget;
     private string combatGoalReason = "hold";
     private bool combatArrivedRetarget;
+    private int combatApproachLogs, combatApproachOmitted;
+    private float combatApproachLogAt;
+    private string combatApproachReason = "none";
     private float combatRetargetAt, combatRetargetLogAt, combatGoalAt;
     private int combatRetargetVotes, combatRetargetLogs, combatRetargetOmitted;
     private int combatVolleyShots, combatVolleyLogs, combatVolleyOmitted, combatVolleyHoldLogs, combatFireClamps;
@@ -91,6 +94,23 @@ public sealed partial class RealPlayProbe
     private const int c_combatRetargetLogBudget = 24;
     private const int c_combatVolleyLogBudget = 40;
     private const int c_combatVolleyHoldBudget = 12;
+    // Out-of-range approach. Every fight goal above CombatMoveTo is derived from the walker's own
+    // position (CombatTargetGoal:591-592 returns CombatRoomGoal(here + tangent * 3f + away * ...)),
+    // so a target that keeps its distance - the Gatling Gull flies - is never closed on. While the
+    // live target is farther than want, the walk goal is the engagement point on the walker-target
+    // line instead. want comes from the equipped gun's own numbers: a shot dies once it has travelled
+    // baseData.range (decompiled/Projectile.cs:1416-1424, HandleRange) and a player shot's range is
+    // scaled at spawn by PlayerStats.StatType.RangeMultiplier (decompiled/Gun.cs:4566), so 75% of
+    // that reach leaves room for the muzzle offset and a target that keeps moving. The 2.5 floor keeps
+    // the walker off the target; 10 is the same "close enough" distance the FullRun branch already
+    // uses (RealPlayCombat.cs:586). With no readable gun a conservative 4.5 stands in. Every value is
+    // a movement goal, never an acceptance rule.
+    private const float c_combatApproachRangeFactor = .75f;
+    private const float c_combatApproachMinWant = 2.5f;
+    private const float c_combatApproachMaxWant = 10f;
+    private const float c_combatApproachFallbackWant = 4.5f;
+    private const float c_combatApproachLogInterval = 1f;
+    private const int c_combatApproachLogBudget = 12;
     private bool CombatMode { get { return Arg("-etgm-real-combat") == "true"; } }
     private bool NativeCombatMode { get { return CombatMode || FullRunMode || FloorProgressionMode; } }
 
@@ -263,7 +283,8 @@ public sealed partial class RealPlayProbe
             + " lines=" + combatRetargetLogs + " omitted=" + combatRetargetOmitted
             + " target=" + CombatTargetKey(combatTarget) + " reason=" + combatTargetReason
             + " volleys=" + combatVolleyLogs + " volleyOmitted=" + combatVolleyOmitted
-            + " heldLogs=" + combatVolleyHoldLogs);
+            + " heldLogs=" + combatVolleyHoldLogs
+            + " approachLogs=" + combatApproachLogs + " approachOmitted=" + combatApproachOmitted);
     }
     private void CombatTargetReset()
     {
@@ -273,6 +294,8 @@ public sealed partial class RealPlayProbe
         combatRetargetVotes = 0; combatRetargetLogs = 0; combatRetargetOmitted = 0;
         combatVolleyShots = combatShots; combatVolleyLogs = 0; combatVolleyOmitted = 0;
         combatVolleyHoldLogs = 0; combatVolleyHoldSince = 0f; combatVolleyHoldLogAt = 0f;
+        combatApproachLogs = 0; combatApproachOmitted = 0;
+        combatApproachLogAt = 0f; combatApproachReason = "none";
     }
     private static string CombatTargetKey(AIActor actor)
     {
@@ -573,6 +596,83 @@ public sealed partial class RealPlayProbe
             goal = CombatRoomGoal(room, here + tangent * 3f);
         }
         return goal;
+    }
+    // ------------------------------------------------------------- out-of-range approach
+    // Why this exists: CombatTargetGoal:591-592 derives the fight goal from the walker's own cell
+    // (here + tangent * 3f + away * ...), and CombatStandoffGoal:386-397 answers with mirror/retreat
+    // points around that same cell; only its "arrived" fallback ever names the target. A ground enemy
+    // walks into that bubble, a flying boss does not, so the walker strafes in place while its short
+    // range gun (the floor fixture's Mask_Gun 338) never reaches the boss.
+    private static Projectile CombatModuleShot(ProjectileModule module)
+    {
+        // Read the module's own projectile instead of ProjectileModule.GetCurrentProjectile, whose
+        // ordered-group branch advances a cursor (decompiled/ProjectileModule.cs:335-367). Read-only.
+        if (module == null) return null;
+        if (module.projectiles != null)
+            for (int i = 0; i < module.projectiles.Count; i++)
+                if (module.projectiles[i] != null) return module.projectiles[i];
+        if (module.chargeProjectiles != null)
+            for (int i = 0; i < module.chargeProjectiles.Count; i++)
+                if (module.chargeProjectiles[i] != null && module.chargeProjectiles[i].Projectile != null)
+                    return module.chargeProjectiles[i].Projectile;
+        return null;
+    }
+    private float CombatEngageRange(Gun gun, PlayerController player)
+    {
+        float reach = 0f;
+        Projectile shot = gun == null ? null : CombatModuleShot(gun.DefaultModule);
+        if (shot != null && shot.baseData != null) reach = shot.baseData.range;
+        if (reach > 0f && player != null && player.stats != null)
+        {
+            float multiplier = player.stats.GetStatValue(PlayerStats.StatType.RangeMultiplier);
+            if (multiplier > 0f && !float.IsInfinity(multiplier)) reach *= multiplier;
+        }
+        if (!(reach > 0f) || float.IsInfinity(reach)) return c_combatApproachFallbackWant;
+        float want = reach * c_combatApproachRangeFactor;
+        if (want < c_combatApproachMinWant) return c_combatApproachMinWant;
+        if (want > c_combatApproachMaxWant) return c_combatApproachMaxWant;
+        return want;
+    }
+    private bool CombatCellStandable(DungeonData data, IntVector2 cell)
+    {
+        // Same walkability CombatRoomGoal already requires (:574-575), asked about one point.
+        if (data == null || !data.CheckInBoundsAndValid(cell.x, cell.y)) return false;
+        return data[cell.x, cell.y].type == CellType.FLOOR && !data.isTopWall(cell.x, cell.y)
+            && !data[cell.x, cell.y].isOccupied && CombatCellAllowed(cell);
+    }
+    private Vector2 CombatApproachGoal(RoomHandler room, Vector2 here, Vector2 aim, float want)
+    {
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        Vector2 heading = here - aim;
+        float gap = heading.magnitude;
+        // Engagement point on the walker-target line, want away from the target: closing on the target
+        // without walking onto it. When that point is not walkable ground (a pillar or wall between the
+        // two), name the target's own cell instead so the route has to go around it rather than park on
+        // the near side; CombatMoveTo still decides the route with the native pathfinder and the
+        // obstacle grid (:727-801), and an empty query is the existing walk ladder's case.
+        Vector2 desired = gap > .01f ? aim + heading * (want / gap) : aim;
+        if (!CombatCellStandable(data, desired.ToIntVector2(VectorConversions.Floor))) desired = aim;
+        Vector2 goal = CombatRoomGoal(room, desired);
+        if (CombatClearLine(here, goal)) return goal;
+        return CombatRoomGoal(room, aim);
+    }
+    private void CombatApproachObserve(AIActor target, Vector2 here, float gap, float want,
+        Vector2 goal, bool closing)
+    {
+        // Bounded per room (c_combatApproachLogBudget): at most one line a second, while closing or on
+        // an approach<->hold change, so the next run can read dist against want directly.
+        string reason = closing ? "approach" : "hold";
+        float now = Time.realtimeSinceStartup;
+        if (now < combatApproachLogAt) return;
+        if (reason == combatApproachReason && !closing) return;
+        if (combatApproachLogs >= c_combatApproachLogBudget) { combatApproachOmitted++; return; }
+        combatApproachLogs++;
+        combatApproachReason = reason;
+        combatApproachLogAt = now + c_combatApproachLogInterval;
+        Log("COMBAT-APPROACH target=" + CombatTargetKey(target)
+            + " dist=" + gap.ToString("0.00", CultureInfo.InvariantCulture)
+            + " want=" + want.ToString("0.00", CultureInfo.InvariantCulture)
+            + " from=" + here + " to=" + goal + " reason=" + reason);
     }
     private static int CombatAdvancePath(List<Vector2> path, int index, Vector2 here,
         Vector2 goal, float finalTolerance)
@@ -1459,10 +1559,27 @@ public sealed partial class RealPlayProbe
             // FullRunMode keeps CombatTargetGoal alone.
             if (!FullRunMode)
             {
+                float gap = Vector2.Distance(here, aim);
+                float want = CombatEngageRange(player.CurrentGun, player);
+                bool closing = gap > want;
                 // Bounded: a new target is followed at once, everything else waits for the cadence,
                 // so the extra CombatRoomGoal scans can never run once per frame.
                 bool stale = combatHoldGoalTarget != target || now >= combatGoalAt;
-                if (stale)
+                if (closing)
+                {
+                    // Out of the gun's own reach: the walk goal is the live engagement point, not a
+                    // point relative to the walker. Re-derived on the cadence because the target moves
+                    // (the Gull flies), and a cached hold/strafe point is never reused here.
+                    if (stale || combatGoalReason != "approach")
+                    {
+                        combatGoalAt = now + c_combatRetargetInterval;
+                        goal = CombatApproachGoal(player.CurrentRoom, here, aim, want);
+                        combatGoalReason = "approach";
+                        combatHoldGoal = goal; combatHoldGoalTarget = target;
+                    }
+                    else goal = combatHoldGoal;
+                }
+                else if (stale)
                 {
                     combatGoalAt = now + c_combatRetargetInterval;
                     goal = CombatStandoffGoal(player.CurrentRoom, here, aim, away, goal, ref tangent, out combatGoalReason);
@@ -1470,6 +1587,7 @@ public sealed partial class RealPlayProbe
                     if (combatGoalReason == "arrived") combatArrivedRetarget = true;
                 }
                 else if (Vector2.Distance(here, combatHoldGoal) >= c_combatStandoffMin) goal = combatHoldGoal;
+                CombatApproachObserve(target, here, gap, want, goal, closing);
             }
             if (FullRunMode && barrelClearance > 0f)
             {
