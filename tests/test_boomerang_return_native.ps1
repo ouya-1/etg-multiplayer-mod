@@ -70,11 +70,39 @@ try{
             -not $peer.validated -or -not $peer.passed -or $peer.checks.Count -eq 0 -or
             @($peer.checks|Where-Object passed -ne $true).Count -ne 0){throw 'Original boomerang native checks failed or are incomplete.'}
         if(-not($peer.arenaRequested -and $peer.arenaIdentityOk -and $peer.arenaEntrance)){throw 'Native fixture arena not established.'}
-        if($peer.config.synergy){throw 'The chosen boomerang configuration is the CRAVE_THE_GLAIVE relaxation.'}
+        # #37: the driver publishes the plain/synergy identity as `craveTheGlaiveSynergy`
+        # (tests/RealPlayBoomerangInstance.cs:2026). This guard used to read `$peer.config.synergy`,
+        # a property that never exists, so it was always false -- a dead criterion. It now reads the
+        # published field and refuses a payload that does not carry it, so a wrong property name (again)
+        # and a missing config both fail instead of silently passing.
+        if($null -eq $peer.config -or -not(@($peer.config.PSObject.Properties|ForEach-Object Name) -contains 'craveTheGlaiveSynergy')){
+            throw 'The published boomerang configuration has no plain/synergy identity field.'}
+        if([bool]$peer.config.craveTheGlaiveSynergy){throw 'The chosen boomerang configuration is the CRAVE_THE_GLAIVE relaxation.'}
         # #37: the per-bullet row counter is `rows` on each `shots[]` entry
-        # (tests/RealPlayBoomerangInstance.cs:1518); the top-level `rows` is the shot count (line 1579).
+        # (tests/RealPlayBoomerangInstance.cs:1970); the top-level `rows` is the shot count (line 2066).
         $writtenRows=@($peer.shots|Where-Object {[int]$_.rows -ne 0}).Count
-        if($Measurement -eq 'Performance' -and $writtenRows -ne 0){throw 'Performance wrote detailed projectile trajectories.'}
+        if($Measurement -eq 'Performance'){
+            if($writtenRows -ne 0){throw 'Performance wrote detailed projectile trajectories.'}
+            # #37 independent pressure: the ticket requires the real load to overlap and the two
+            # recordings to stay separate. The driver judges the same numbers; re-reading them here keeps
+            # the receipt itself failing if a later edit ever weakens the driver side. Only the authority
+            # (A) fires the load, so only its own counters can carry the criterion.
+            if($peer.role -eq 'A'){
+                if($null -eq $peer.performanceFloor -or [int]$peer.performanceFloor -lt 2){throw 'Performance peak floor is not published.'}
+                $floor=[int]$peer.performanceFloor
+                if([int]$peer.peakAlive -lt $floor -or [int]$peer.sourcePeak -lt $floor){
+                    throw "Performance never held $floor simultaneous boomerangs (peakAlive=$($peer.peakAlive) sourcePeak=$($peer.sourcePeak))."}
+                $levels=@($peer.loadLevels)
+                if($levels.Count -lt 1){throw 'Performance published no load levels.'}
+                foreach($level in $levels){
+                    if([int]$level.dispatched -ne [int]$level.throws){
+                        throw "Performance load level $($level.level) did not issue its whole throw allotment."}
+                    if([int]$level.peakSource -lt [int]$level.concurrency -or [int]$level.peakAlive -lt [int]$level.concurrency){
+                        throw "Performance load level $($level.level) never held $($level.concurrency) simultaneous boomerangs."}
+                }
+                if($null -eq $peer.returnError -or [int]$peer.returnError.samples -lt 1){throw 'Performance recorded no return-segment error.'}
+            }
+        }
     }
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}

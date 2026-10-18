@@ -32,6 +32,10 @@
 //     and collision; only the fixture's own health floor is raised so a run is not cut short.
 //   * Performance never writes per-bullet trajectory rows; it keeps the real counts, the real
 //     resource identity and the lifecycle, and reuses the shared low-overhead frame series.
+//   * Performance also builds the ticket's own independent pressure: a leveled schedule that raises
+//     the simultaneous in-flight count and the real hittable target count step by step, spaced by
+//     the flight time the engine itself measured. The simultaneous peak is a closing condition
+//     (a serial run fails), and the return-segment error is recorded apart from the frame times.
 //
 // The measurement modes and the request parameters are the existing ones
 // (`-etgm-projectile-observation Motion|Performance`) and the load is the existing
@@ -66,6 +70,18 @@ public sealed partial class RealPlayProbe
     private const int BoomerangMaximumSamples = 32;
     private const float BoomerangReceiptSeconds = 60f;
     private const string BoomerangReceiptFolder = "boomerang-load-complete";
+    // #37 "独立压力": the ticket's own lower bound on how many original boomerangs must really be in
+    // the air at the same time. It is read by a Check, so a serial run FAILS instead of publishing a
+    // label, and the receipt wrapper re-reads the same published floor.
+    private const int BoomerangPerformanceFloor = 2;
+    // Level L of the Performance schedule issues L real throws (so L can really overlap) and keeps
+    // 1 + L real hittable targets; the schedule is bounded so one run stays inside the wrapper's
+    // observation window.
+    private const int BoomerangMaximumLoadLevels = 4;
+    // The only constant in the Performance spacing: the gap used for the very first press, before the
+    // engine has produced a measurable flight in this run. Every later gap is derived from the real
+    // measured flight time (see BoomerangLoadInterval), never from this value.
+    private const float BoomerangPilotSpacingSeconds = 0.35f;
 
     private bool BoomerangMode { get { return projectileInstanceId == BoomerangReturnInstanceId; } }
 
@@ -129,6 +145,32 @@ public sealed partial class RealPlayProbe
         public long spawnedAt, endedAt;
         public float previousThrowerDistance = -1f;
         public readonly List<Vector2> samples = new List<Vector2>();
+        // #37 independent pressure: the level whose press created this shot. It is read from the
+        // driver's own live cursor when the projectile really starts, so the attribution is the press
+        // that made the object rather than a later reconstruction.
+        public int level;
+        // The engine own flight time of this shot (`Projectile.Start` -> its own `OnDestruction`,
+        // both real timestamps) in seconds. It is the only basis for the Performance spacing, so the
+        // load is spaced by what the original really takes instead of by a constant.
+        public float flightSeconds;
+        // The return segment, measured apart from the frame times: the number of sampled frames after
+        // the original `Move()` really started heading back, the last measured distance to the thrower
+        // and the closure error against the engine own return radius. -1 means "not measured".
+        public int returnFrames;
+        public float returnEndDistance = -1f, returnErrorUnits = -1f;
+    }
+
+    // #37 independent pressure, one step of the ticket schedule: the level own throw allotment, the
+    // real hittable target count it keeps, the simultaneous count it is driven at, and what the
+    // engine really produced while it was the active level.
+    private sealed class BoomerangLoadLevel
+    {
+        public int level, throws, targetCount, concurrency;
+        public int dispatched, peakAlive, peakSource;
+        public float interval;
+        // The real press times of this level throws (seconds, realtime), so the spacing that was
+        // really issued is publishable instead of only the one that was intended.
+        public readonly List<float> presses = new List<float>();
     }
 
     private BoomerangConfig boomerangConfig;
@@ -167,6 +209,23 @@ public sealed partial class RealPlayProbe
     private int boomerangDispatched, boomerangCreated, boomerangUnbound, boomerangDuplicate;
     private int boomerangPeakAlive, boomerangSourcePeak, boomerangRowsDropped, boomerangSampled;
     private int boomerangMotionStride;
+    // #37 independent pressure: the Performance level schedule (built from the requested throw count),
+    // the level currently driving the presses, the engine flight times measured so far, the real
+    // targets the levels added and the observation window the load really needs.
+    private readonly List<BoomerangLoadLevel> boomerangLoadLevels = new List<BoomerangLoadLevel>();
+    private readonly List<float> boomerangFlightSeconds = new List<float>();
+    private int boomerangLoadLevel, boomerangLoadTargetsSpawned;
+    private bool boomerangLoadPlanBuilt;
+    private float boomerangWindowSeconds;
+    // The level the current press belongs to. It is written by the press itself, so a shot is
+    // attributed to the press that really made it instead of to whatever the level cursor reads a
+    // few frames later (a charged module creates its projectile only on the release).
+    private BoomerangLoadLevel boomerangPendingLevel;
+    // Per-level live counts of the frames being sampled: this entry own live objects and the same
+    // objects that the product own player-shot channel really carries. Both are cleared every frame,
+    // so a level peak is a frame-sampled simultaneous count of that level own shots.
+    private readonly int[] boomerangLiveByLevel = new int[BoomerangMaximumLoadLevels + 1];
+    private readonly int[] boomerangProductByLevel = new int[BoomerangMaximumLoadLevels + 1];
     // The bullet-link census, published so a run shows the fraction of this load the link could be
     // made for: how many real shots this entry created, how many of them led back to a live native
     // `Bullet`, and how many carried a `BulletScriptBehavior` that could not be resolved to a bullet.
@@ -460,6 +519,9 @@ public sealed partial class RealPlayProbe
         shot.projectile = projectile;
         shot.native = native;
         shot.ordinal = boomerangShots.Count;
+        // #37 independent pressure: the level whose press really created this object. The press wrote
+        // it, so a charged module that spawns only on the release still lands on its own level.
+        shot.level = boomerangPendingLevel == null ? 0 : boomerangPendingLevel.level;
         shot.origin = projectile.transform.position.XY();
         shot.extreme = shot.origin;
         shot.initialDirection = projectile.transform.eulerAngles.z;
@@ -501,9 +563,39 @@ public sealed partial class RealPlayProbe
             // created, independently of the native `Bullet` termination hooks, so the `ended`
             // criterion reads the one end path that is real for a player projectile.
             if (boomerangRunning && shot.destructionEndedAt == 0)
+            {
                 shot.destructionEndedAt = Stopwatch.GetTimestamp();
+                // #37 independent pressure: the engine own flight time, measured at the one moment
+                // both of its ends are known -- this callback own timestamp and the real spawn time
+                // taken in `Projectile.Start`. It is measured here rather than in the per-frame pass
+                // because the object can be gone before the next frame observes it, and a flight time
+                // that was never measured must not silently become the pilot spacing.
+                if (shot.spawnedAt != 0)
+                {
+                    shot.flightSeconds = (float)((shot.destructionEndedAt - shot.spawnedAt)
+                        / (double)Stopwatch.Frequency);
+                    boomerangFlightSeconds.Add(shot.flightSeconds);
+                }
+                // The return segment closure at the real end: the distance between the object being
+                // destroyed and the thrower at that same moment, against the engine own return radius.
+                // The per-frame pass below keeps its own last-sample value as the fallback for a
+                // destruction that happens while the thrower cannot be read.
+                if (shot.returnSeen && shot.projectile != null && shot.native != null
+                    && BoomerangThrowerField != null)
+                {
+                    GameActor throwerAtEnd = null;
+                    try { throwerAtEnd = BoomerangThrowerField.GetValue(shot.native) as GameActor; }
+                    catch (Exception) { throwerAtEnd = null; }
+                    if (throwerAtEnd != null)
+                    {
+                        shot.returnEndDistance = Vector2.Distance(
+                            shot.projectile.transform.position.XY(), throwerAtEnd.CenterPosition);
+                        shot.returnErrorUnits = Mathf.Max(0f, shot.returnEndDistance - BoomerangReturnRadius);
+                    }
+                }
+            }
         };
-        Log("BOOMERANG spawn ordinal=" + shot.ordinal + " prefab=" + projectile.name
+        Log("BOOMERANG spawn ordinal=" + shot.ordinal + " level=" + shot.level + " prefab=" + projectile.name
             + " gun=" + boomerangConfig.gunId + " module=" + boomerangConfig.moduleIndex
             + " variant=" + boomerangConfig.variantIndex + " queue=" + queue
             + " speed=" + projectile.baseData.speed.ToString("R", CultureInfo.InvariantCulture)
@@ -722,13 +814,19 @@ public sealed partial class RealPlayProbe
         // channels and are never where a player boomerang lives, so they are not read for the count.
         IDictionary channel = Field<IDictionary>(
             role == "A" ? "localPlayerShots" : "teammateShots");
+        int channelLive = channel == null ? 0 : channel.Count;
         if (channel != null)
         {
-            boomerangPeakAlive = Math.Max(boomerangPeakAlive, channel.Count);
+            boomerangPeakAlive = Math.Max(boomerangPeakAlive, channelLive);
         }
         if (role == "A")
         {
             int sourceLive = 0;
+            for (int i = 0; i < boomerangLiveByLevel.Length; i++)
+            {
+                boomerangLiveByLevel[i] = 0;
+                boomerangProductByLevel[i] = 0;
+            }
             foreach (BoomerangShot shot in boomerangShots)
             {
                 if (shot.projectile == null) continue;
@@ -748,6 +846,14 @@ public sealed partial class RealPlayProbe
                 if (shot.endedAt == 0 && shot.projectile.gameObject.activeInHierarchy)
                 {
                     sourceLive++;
+                    if (shot.level >= 0 && shot.level < boomerangLiveByLevel.Length)
+                    {
+                        boomerangLiveByLevel[shot.level]++;
+                        // Only a shot the product channel really carries may raise the product side of
+                        // a level peak; the latch above is taken before this frame alive test, so the
+                        // first frame of a shot is not lost.
+                        if (shot.playerIdentitySeen) boomerangProductByLevel[shot.level]++;
+                    }
                 }
                 int queue = BoomerangQueueLength(shot.native);
                 if (shot.lastQueue < 0) shot.lastQueue = queue;
@@ -781,6 +887,28 @@ public sealed partial class RealPlayProbe
                         boomerangReturnObserved = true;
                     }
                     shot.previousThrowerDistance = toThrower;
+                    // #37: the return segment is measured here, in its own series, so the ticket's
+                    // "return error" and the frame cost stay two separate recordings. The reference is
+                    // the engine's own return radius (`Move()` ends the return inside 1 unit of the
+                    // thrower), and the error is the distance the return did not close: zero when the
+                    // object disappeared inside that radius, positive when it ended short of it. The
+                    // value kept is the LAST distance really sampled on the return segment, never an
+                    // interpolation over a frame that was not observed.
+                    if (shot.returnSeen)
+                    {
+                        shot.returnFrames++;
+                        shot.returnEndDistance = toThrower;
+                        shot.returnErrorUnits = Mathf.Max(0f, toThrower - BoomerangReturnRadius);
+                    }
+                }
+                // The engine's own flight time, taken from this shot's real start and its own
+                // `OnDestruction`: it is the only input to the Performance press spacing, so the load
+                // is spaced by what the original really flies instead of by a configured constant.
+                if (shot.flightSeconds <= 0f && shot.destructionEndedAt != 0 && shot.spawnedAt != 0)
+                {
+                    shot.flightSeconds = (float)((shot.destructionEndedAt - shot.spawnedAt)
+                        / (double)Stopwatch.Frequency);
+                    boomerangFlightSeconds.Add(shot.flightSeconds);
                 }
                 if (boomerangMotion && shot.endedAt == 0)
                 {
@@ -795,6 +923,22 @@ public sealed partial class RealPlayProbe
                 }
             }
             if (sourceLive > boomerangSourcePeak) boomerangSourcePeak = sourceLive;
+            // #37 independent pressure: the same frame, cut by the level that really fired each shot.
+            // `peakSource` is how many of that level own objects were alive in one sampled frame and
+            // `peakAlive` how many of them the product own player-shot channel really carried in that
+            // same frame. Both are live counts of the objects this entry created, so a level that was
+            // driven but never overlapped cannot report one, and a level cannot borrow another level
+            // shots as its own overlap. The global peaks above stay the whole-run numbers.
+            for (int i = 0; i < boomerangLoadLevels.Count; i++)
+            {
+                BoomerangLoadLevel level = boomerangLoadLevels[i];
+                if (level.level < boomerangLiveByLevel.Length
+                    && boomerangLiveByLevel[level.level] > level.peakSource)
+                    level.peakSource = boomerangLiveByLevel[level.level];
+                if (level.level < boomerangProductByLevel.Length
+                    && boomerangProductByLevel[level.level] > level.peakAlive)
+                    level.peakAlive = boomerangProductByLevel[level.level];
+            }
         }
         else if (channel != null)
         {
@@ -915,6 +1059,214 @@ public sealed partial class RealPlayProbe
         return ((ulong)(uint)slot << 32) | id;
     }
 
+    // ---- independent pressure: the Performance level schedule -------------------
+    // The ticket asks for the real load to be raised step by step ("same original return
+    // configuration, simultaneous in-flight instances and target count increased level by level,
+    // with the return-segment error and the frame cost recorded separately"). The schedule below is
+    // that requirement, expressed only with objects the fixture already owns:
+    //   * level L issues L real throws, so L of them can really be in the air at once; every throw is
+    //     still the player's own native input path on the discovered original gun, unmodified;
+    //   * level L keeps 1 + L real hittable targets, all of them inside the discovered
+    //     `maximumTraversalDistance`, so the original `GatherTargetEnemies` really queues them and the
+    //     real outbound/return path really gets longer;
+    //   * the spacing between two presses of a level is the measured engine flight time divided by
+    //     the level's simultaneous count, never a constant, so the overlap is a consequence of the
+    //     original flight and not of a schedule that was merely written down.
+    // The largest level that fits the requested throw count is kept; the throws it leaves over all go
+    // to the last level, where they raise the real simultaneous count instead of being dropped.
+    private void BoomerangBuildLoadPlan(int requested)
+    {
+        boomerangLoadLevels.Clear();
+        boomerangLoadPlanBuilt = true;
+        boomerangLoadLevel = 0;
+        int levels = 1;
+        int maximum = Mathf.Min(BoomerangMaximumLoadLevels, Mathf.Max(1, requested));
+        for (int candidate = 1; candidate <= maximum; candidate++)
+            if (candidate * (candidate + 1) / 2 <= requested) levels = candidate;
+        int used = 0;
+        for (int level = 1; level <= levels; level++)
+        {
+            BoomerangLoadLevel entry = new BoomerangLoadLevel();
+            entry.level = level;
+            entry.throws = level;
+            entry.targetCount = 1 + level;
+            entry.concurrency = Mathf.Min(entry.throws, Mathf.Max(level, BoomerangPerformanceFloor));
+            boomerangLoadLevels.Add(entry);
+            used += entry.throws;
+        }
+        if (boomerangLoadLevels.Count > 0)
+        {
+            BoomerangLoadLevel last = boomerangLoadLevels[boomerangLoadLevels.Count - 1];
+            last.throws += Mathf.Max(0, requested - used);
+            last.concurrency = Mathf.Min(last.throws,
+                Mathf.Max(last.level, BoomerangPerformanceFloor));
+        }
+        Log("BOOMERANG load-plan requested=" + requested + " levels=" + boomerangLoadLevels.Count
+            + " floor=" + BoomerangPerformanceFloor);
+        foreach (BoomerangLoadLevel planned in boomerangLoadLevels)
+            Log("BOOMERANG load-level level=" + planned.level + " throws=" + planned.throws
+                + " targets=" + planned.targetCount + " concurrency=" + planned.concurrency);
+    }
+
+    // The level the next press belongs to: the current one while it still has throws left, the next
+    // one after that, or null once the plan is served. Entering a level is the only place a level's
+    // real targets are spawned, so the target count really rises with the load.
+    private BoomerangLoadLevel BoomerangNextLevel(RoomHandler room)
+    {
+        if (!boomerangLoadPlanBuilt || boomerangMotion) return null;
+        while (boomerangLoadLevel < boomerangLoadLevels.Count)
+        {
+            BoomerangLoadLevel active = boomerangLoadLevels[boomerangLoadLevel];
+            if (active.dispatched < active.throws)
+            {
+                if (active.dispatched == 0) BoomerangEnterLoadLevel(room, active);
+                return active;
+            }
+            boomerangLoadLevel++;
+        }
+        return null;
+    }
+
+    // Spawns the level's own extra real hittable targets, up to the level's target count. They are
+    // the same running-database prefab the two base targets use, kept inside the discovered
+    // traversal distance; only the fixture health floor is raised, exactly as the base targets do.
+    private void BoomerangEnterLoadLevel(RoomHandler room, BoomerangLoadLevel active)
+    {
+        active.interval = BoomerangLoadInterval(active);
+        // Bounded: a target the engine refuses to spawn breaks out instead of spinning the coroutine,
+        // and the level check below then reports the missing target count instead of hiding it.
+        int attempts = 0;
+        while (boomerangTargets.Count < active.targetCount)
+        {
+            if (attempts++ > active.targetCount) break;
+            if (SpawnBoomerangTarget(room, boomerangTargets.Count) == null) break;
+            boomerangLoadTargetsSpawned++;
+        }
+        Log("BOOMERANG load-level-enter level=" + active.level + " targets=" + boomerangTargets.Count
+            + " plannedTargets=" + active.targetCount + " concurrency=" + active.concurrency
+            + " interval=" + active.interval.ToString("R", CultureInfo.InvariantCulture));
+    }
+
+    // The spacing that really puts the level's simultaneous count in the air: the measured engine
+    // flight time divided by the level's own count. Before the first end has been measured the pilot
+    // spacing is used, and that is the only constant in the schedule. The charge/press/release pulse
+    // is a floor the engine imposes by itself (the drive only presses once `boomerangPulseStage` is
+    // back to 0), so a shorter spacing simply cannot be issued -- the achieved overlap is measured in
+    // the levels below instead of being assumed here.
+    private float BoomerangLoadInterval(BoomerangLoadLevel level)
+    {
+        if (level == null) return BoomerangPilotSpacingSeconds;
+        float flight = BoomerangMeasuredFlightSeconds();
+        if (flight <= 0f) return BoomerangPilotSpacingSeconds;
+        return flight / Mathf.Max(1, level.concurrency);
+    }
+
+    // The median of the flight times this run really measured (engine start -> own OnDestruction).
+    private float BoomerangMeasuredFlightSeconds()
+    {
+        if (boomerangFlightSeconds.Count == 0) return 0f;
+        List<float> sorted = new List<float>(boomerangFlightSeconds);
+        sorted.Sort();
+        return sorted[sorted.Count / 2];
+    }
+
+    // The plan's own reality, judged after the run: every level issued its whole allotment, the whole
+    // allotment is the requested count, a multi-level schedule really raised the simultaneous count it
+    // drives (and the room really carried the last level's target count), and a single-level schedule
+    // -- only possible when the throw budget is too small to split -- still drives the ticket floor.
+    private bool BoomerangLoadPlanDelivered()
+    {
+        if (boomerangLoadLevels.Count == 0) return false;
+        int dispatched = 0;
+        foreach (BoomerangLoadLevel level in boomerangLoadLevels)
+        {
+            if (level.dispatched != level.throws) return false;
+            dispatched += level.dispatched;
+            if (level.concurrency > level.throws) return false;
+        }
+        if (dispatched != boomerangDispatched) return false;
+        if (boomerangLoadLevels.Count >= 2)
+            return boomerangLoadLevels[boomerangLoadLevels.Count - 1].concurrency
+                    > boomerangLoadLevels[0].concurrency
+                && boomerangTargets.Count
+                    >= boomerangLoadLevels[boomerangLoadLevels.Count - 1].targetCount;
+        return boomerangLoadLevels[0].concurrency >= BoomerangPerformanceFloor;
+    }
+
+    // How many shots really produced a measured return segment (the return-series evidence is only
+    // complete when the ticket's "return error" was really recorded for the load that ran).
+    private int BoomerangReturnErrorSamples()
+    {
+        int samples = 0;
+        foreach (BoomerangShot shot in boomerangShots)
+            if (shot.returnErrorUnits >= 0f) samples++;
+        return samples;
+    }
+
+    private float BoomerangReturnErrorMax()
+    {
+        float maximum = -1f;
+        foreach (BoomerangShot shot in boomerangShots)
+            if (shot.returnErrorUnits >= 0f && shot.returnErrorUnits > maximum) maximum = shot.returnErrorUnits;
+        return maximum;
+    }
+
+    private float BoomerangReturnErrorMean()
+    {
+        float total = 0f;
+        int samples = 0;
+        foreach (BoomerangShot shot in boomerangShots)
+        {
+            if (shot.returnErrorUnits < 0f) continue;
+            total += shot.returnErrorUnits;
+            samples++;
+        }
+        return samples == 0 ? -1f : total / samples;
+    }
+
+    // One published row per level: the plan next to what the engine really produced (frame-sampled
+    // peaks, the queue the original component built, the press gaps that were actually issued, the
+    // measured flight time and the return-segment error of that level's own shots). The frame times
+    // stay in their own p50/p95/p99 block, which is what keeps the two recordings separate.
+    private List<Dictionary<string, object>> BoomerangLoadLevelRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        foreach (BoomerangLoadLevel level in boomerangLoadLevels)
+        {
+            List<float> flights = new List<float>();
+            int shots = 0, peakQueue = 0, returnSamples = 0;
+            float returnErrorMax = -1f;
+            foreach (BoomerangShot shot in boomerangShots)
+            {
+                if (shot.level != level.level) continue;
+                shots++;
+                if (shot.peakQueue > peakQueue) peakQueue = shot.peakQueue;
+                if (shot.flightSeconds > 0f) flights.Add(shot.flightSeconds * 1000f);
+                if (shot.returnErrorUnits >= 0f)
+                {
+                    returnSamples++;
+                    if (shot.returnErrorUnits > returnErrorMax) returnErrorMax = shot.returnErrorUnits;
+                }
+            }
+            flights.Sort();
+            List<float> gaps = new List<float>();
+            for (int i = 1; i < level.presses.Count; i++)
+                gaps.Add((level.presses[i] - level.presses[i - 1]) * 1000f);
+            gaps.Sort();
+            rows.Add(BoomerangObject(
+                "level", level.level, "throws", level.throws, "dispatched", level.dispatched,
+                "targets", level.targetCount, "concurrency", level.concurrency,
+                "intervalMs", level.interval * 1000f,
+                "pressGapP50Ms", gaps.Count == 0 ? 0f : gaps[gaps.Count / 2],
+                "shots", shots, "peakSource", level.peakSource, "peakAlive", level.peakAlive,
+                "peakQueue", peakQueue,
+                "flightP50Ms", flights.Count == 0 ? 0f : flights[flights.Count / 2],
+                "returnSamples", returnSamples,
+                "returnErrorMaxUnits", returnErrorMax < 0f ? 0f : returnErrorMax));
+        }
+        return rows;
+    }
+
     // The native lane selector: reuse the shared instance clearance scan so the lane is a real
     // measured clearance, and only choose a lane whose outbound reach covers the measured original
     // traversal that the real object then really flew. No obstacle is moved and no collision is
@@ -966,6 +1318,49 @@ public sealed partial class RealPlayProbe
     {
         boomerangChecks.Add(BoomerangObject("name", name, "passed", passed));
         Log("BOOMERANG-CHECK " + passed + " " + name);
+    }
+
+    // One real hittable target, spawned from the running EnemyDatabase prefab the entry already
+    // discovered. Targets 0 and 1 keep the exact placement this entry always used; the targets a
+    // Performance level adds (2 and up) are placed inside the discovered configuration's own
+    // `maximumTraversalDistance` of the thrower, so the original `GatherTargetEnemies` really queues
+    // them -- an object outside that radius would raise the object count without raising the real
+    // queue, which is exactly the kind of label this entry must not publish. Only the fixture health
+    // floor is raised, never damage, collision or the target's own behavior data.
+    private AIActor SpawnBoomerangTarget(RoomHandler room, int index)
+    {
+        Vector2 perpendicular = new Vector2(-boomerangAxis.y, boomerangAxis.x);
+        Vector2 where;
+        if (index < 2)
+            where = boomerangFirePoint + boomerangAxis * (3.5f + index * 3.5f)
+                + perpendicular * (index == 0 ? 1.6f : -1.6f);
+        else
+            where = boomerangFirePoint + boomerangAxis * ((index - 1) * 1f)
+                + perpendicular * (index % 2 == 0 ? 3.2f : -3.2f);
+        AIActor target = AIActor.Spawn(boomerangTargetPrefab, where, room, false,
+            AIActor.AwakenAnimationType.Default, false);
+        if (target == null)
+        {
+            InstanceFatal(false, "NOT_OBSERVED", "boomerang target " + index + " spawned");
+            return null;
+        }
+        if (target.behaviorSpeculator != null) target.behaviorSpeculator.enabled = false;
+        if (target.aiShooter != null) target.aiShooter.enabled = false;
+        target.State = AIActor.ActorState.Normal;
+        target.IsGone = false;
+        if (target.healthHaver != null)
+        {
+            target.healthHaver.SetHealthMaximum(100000f);
+            target.healthHaver.ForceSetCurrentHealth(100000f);
+        }
+        boomerangTargets.Add(target);
+        float reach = boomerangPlayer == null ? -1f : Vector2.Distance(boomerangPlayer.CenterPosition, where);
+        Log("BOOMERANG target " + index + " actor=" + target.name + " guid=" + target.EnemyGuid
+            + " health=" + (target.healthHaver == null ? 0f : target.healthHaver.GetCurrentHealth())
+            + " reach=" + reach.ToString("F3", CultureInfo.InvariantCulture)
+            + " traversalLimit=" + (boomerangConfig == null ? 0f : boomerangConfig.prefabMaxDistance).ToString("R", CultureInfo.InvariantCulture)
+            + " position=" + Vec(where));
+        return target;
     }
 
     // ---- driver ----------------------------------------------------------------
@@ -1049,7 +1444,6 @@ public sealed partial class RealPlayProbe
                 "boomerang return fixed lane search has sufficient flight clearance positive="
                 + boomerangPositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " required="
                 + boomerangRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
-            Vector2 perpendicular = new Vector2(-boomerangAxis.y, boomerangAxis.x);
             Vector2 shooter = boomerangFirePoint - boomerangAxis * 2f;
             // The shooter is fixed here; the *thrower object* is the player, and the player really
             // moves along the lane so the original return has to reach a moving thrower.
@@ -1066,29 +1460,11 @@ public sealed partial class RealPlayProbe
             if (role == "A")
             {
                 // Real targets with normal damage/collision; only their health is raised so a run is
-                // not cut short. They are the real actors the original queue gathers.
-                for (int i = 0; i < 2; i++)
-                {
-                    Vector2 where = boomerangFirePoint + boomerangAxis * (3.5f + i * 3.5f)
-                        + perpendicular * (i == 0 ? 1.6f : -1.6f);
-                    AIActor target = AIActor.Spawn(boomerangTargetPrefab, where, room, false,
-                        AIActor.AwakenAnimationType.Default, false);
-                    if (target == null) { InstanceFatal(false, "NOT_OBSERVED", "boomerang target " + i + " spawned"); continue; }
-                    if (target.behaviorSpeculator != null) target.behaviorSpeculator.enabled = false;
-                    if (target.aiShooter != null) target.aiShooter.enabled = false;
-                    target.State = AIActor.ActorState.Normal;
-                    target.IsGone = false;
-                    if (target.healthHaver != null)
-                    {
-                        target.healthHaver.SetHealthMaximum(100000f);
-                        target.healthHaver.ForceSetCurrentHealth(100000f);
-                    }
-                    boomerangTargets.Add(target);
-                    Log("BOOMERANG target " + i + " actor=" + target.name + " guid=" + target.EnemyGuid
-                        + " health=" + (target.healthHaver == null ? 0f : target.healthHaver.GetCurrentHealth())
-                        + " position=" + Vec(where));
-                }
-                InstanceFatal(boomerangTargets.Count == 2, "NOT_OBSERVED",
+                // not cut short. They are the real actors the original queue gathers. The two base
+                // targets keep the exact placement this entry has always used; a Performance level
+                // adds its own on top of them (see SpawnBoomerangTarget / BoomerangEnterLoadLevel).
+                for (int i = 0; i < 2; i++) SpawnBoomerangTarget(room, i);
+                InstanceFatal(boomerangTargets.Count >= 2, "NOT_OBSERVED",
                     "two real hittable targets present targets=" + boomerangTargets.Count);
                 // The real gun is added to the player's own inventory and made current, exactly like
                 // the product's own gun path; the previous gun is restored on teardown.
@@ -1133,15 +1509,35 @@ public sealed partial class RealPlayProbe
             boomerangRunning = true;
             boomerangMotionStride = requested <= BoomerangMaximumSamples ? 1
                 : Mathf.CeilToInt((float)requested / BoomerangMaximumSamples);
+            // #37 independent pressure: the Performance axis builds its level schedule here and widens
+            // the observation window so every planned throw can really be issued at the spacing the
+            // measured flight time asks for. Motion keeps the serial spacing it always used, which is
+            // what keeps its trajectory sample comparable with the earlier runs.
+            if (boomerangMotion)
+            {
+                boomerangLoadPlanBuilt = false;
+                boomerangWindowSeconds = (float)seconds;
+            }
+            else
+            {
+                BoomerangBuildLoadPlan(requested);
+                boomerangWindowSeconds = Mathf.Max((float)seconds,
+                    Mathf.Min((float)requested * 0.75f + 5f, (float)seconds + 120f));
+            }
             boomerangStartedAt = Time.realtimeSinceStartup;
             Log("BOOMERANG begin requested=" + requested + " seconds=" + seconds + " measurement="
-                + boomerangObservation + " stride=" + boomerangMotionStride + " health=1000 targets=2");
+                + boomerangObservation + " stride=" + boomerangMotionStride
+                + " window=" + boomerangWindowSeconds.ToString("R", CultureInfo.InvariantCulture)
+                + " health=1000 baseTargets=" + (boomerangMotion || boomerangLoadLevels.Count == 0
+                    ? 2 : boomerangLoadLevels[0].targetCount)
+                + " floors=" + BoomerangPerformanceFloor);
             if (role == "A")
                 boomerangPlayer.WarpToPoint(boomerangFirePoint - boomerangAxis * 2f, false, true);
             yield return Barrier("boomerang-observers-ready");
             float fired = 0f;
             float interval = requested <= 0 ? 1f : Mathf.Max(0.35f, (float)seconds / (requested + 1f));
-            while (Time.realtimeSinceStartup - boomerangStartedAt < seconds)
+            float windowEnd = boomerangStartedAt + boomerangWindowSeconds;
+            while (Time.realtimeSinceStartup < windowEnd)
             {
                 if (role == "A" && boomerangDispatched < requested && Time.realtimeSinceStartup >= boomerangFireAt)
                 {
@@ -1149,10 +1545,27 @@ public sealed partial class RealPlayProbe
                     // before the next press begins, so the charged stages never overlap.
                     if (boomerangPulseStage == 0)
                     {
-                        DispatchBoomerang(room, fired);
+                        // #37 independent pressure: in Performance every press belongs to a level, and a
+                        // level's own real targets are spawned before its first press so the original
+                        // `GatherTargetEnemies` really queues them. Motion keeps the one serial schedule.
+                        BoomerangLoadLevel level = boomerangMotion ? null : BoomerangNextLevel(room);
+                        // The press owns the level: the projectile it creates is attributed to it when
+                        // the engine really starts the object, whatever frame that lands on.
+                        boomerangPendingLevel = level;
+                        DispatchBoomerang(room, fired, level);
                         fired += 1f;
-                        boomerangFireAt = Time.realtimeSinceStartup + interval;
                         boomerangDispatched++;
+                        if (level == null)
+                        {
+                            boomerangFireAt = Time.realtimeSinceStartup + interval;
+                        }
+                        else
+                        {
+                            level.dispatched++;
+                            level.presses.Add(Time.realtimeSinceStartup);
+                            level.interval = BoomerangLoadInterval(level);
+                            boomerangFireAt = Time.realtimeSinceStartup + level.interval;
+                        }
                     }
                 }
                 AdvanceBoomerangPulse();
@@ -1214,8 +1627,9 @@ public sealed partial class RealPlayProbe
     private float boomerangStartedAt;
 
     // The real fire drive: the player's own native input path (`forceAimPoint` + `forceFire*`),
-    // aimed at the current target so the original component gathers the two real enemies. Nothing
-    // about the trajectory is authored; the engine's own fire path creates the original projectile.
+    // aimed at the nearest real target so the original component gathers the real enemies it sees.
+    // Nothing about the trajectory is authored; the engine's own fire path creates the original
+    // projectile.
     //
     // It is a stage machine spread across frames, not a single-frame pulse, for two reasons that a
     // real run showed directly:
@@ -1233,7 +1647,7 @@ public sealed partial class RealPlayProbe
     // Each stage is written on one frame and left alone until the next frame, so the engine's own
     // Update consumes it. The hold length comes from the module's own charge data, so a module with
     // no charge entry cannot hang the run.
-    private void DispatchBoomerang(RoomHandler room, float ordinal)
+    private void DispatchBoomerang(RoomHandler room, float ordinal, BoomerangLoadLevel level)
     {
         if (boomerangPlayer == null || boomerangEquipped == null) return;
         Vector2 origin = boomerangPlayer.CenterPosition;
@@ -1255,10 +1669,14 @@ public sealed partial class RealPlayProbe
         ApplyBoomerangInputStage();
         boomerangLastFire = Time.realtimeSinceStartup;
         boomerangLoads.Add(BoomerangObject("ordinal", (int)ordinal, "at", boomerangLastFire,
+            "level", level == null ? 0 : level.level,
+            "concurrency", level == null ? 0 : level.concurrency,
             "aimX", aim.x, "aimY", aim.y, "target", target == null ? null : target.name,
             "targetGuid", target == null ? null : target.EnemyGuid, "liveProjectiles", boomerangPeakAlive,
             "pressFrame", boomerangPulsePressFrame));
-        Log("BOOMERANG fire ordinal=" + (int)ordinal + " aim=" + Vec(aim)
+        Log("BOOMERANG fire ordinal=" + (int)ordinal + " level=" + (level == null ? 0 : level.level)
+            + " concurrency=" + (level == null ? 0 : level.concurrency)
+            + " aim=" + Vec(aim)
             + " target=" + (target == null ? "lane" : target.name));
     }
 
@@ -1368,8 +1786,13 @@ public sealed partial class RealPlayProbe
         BoomerangCheck(boomerangConfig != null, "a running Gun carries the original BoomerangProjectile configuration");
         BoomerangCheck(boomerangConfig != null && !boomerangConfig.synergy,
             "the chosen configuration is the plain one, not the CRAVE_THE_GLAIVE relaxation");
-        BoomerangCheck(boomerangTargets.Count == 2 || role != "A",
-            "two real hittable targets were present on the authority role targets=" + boomerangTargets.Count);
+        // #37 independent pressure: the floor is still two real hittable targets, but a Performance
+        // level adds its own on top of them (the ticket asks for the target count to rise with the
+        // load), so the check is the floor, not an equality that the leveled load could never satisfy.
+        // The level-by-level criterion below requires the last level's target count to be present too.
+        BoomerangCheck(boomerangTargets.Count >= 2 || role != "A",
+            "at least two real hittable targets were present on the authority role targets="
+            + boomerangTargets.Count);
         // Dropped FRAMES are lost evidence and stay blocking. Dropped trajectory ROWS are not a
         // criterion: the sampling budget is a per-object cap while the trajectory series is keyed by
         // the object's own ordinal stride, so a long-lived object must overflow it -- the old
@@ -1436,10 +1859,53 @@ public sealed partial class RealPlayProbe
             }
             else
             {
-                foreach (BoomerangShot shot in boomerangShots)
-                    if (shot.rows != 0)
-                    { BoomerangCheck(false, "Performance wrote per-bullet trajectory rows"); break; }
-                BoomerangCheck(true, "Performance kept real counts/resources/lifecycle without per-bullet rows");
+                // #37: one criterion, one row. The old pair recorded `false` for a real per-bullet row
+                // and then appended an unconditional `true` for the same question, so one evidence file
+                // carried the same fact as both false and true. The rows are now summed once and judged
+                // once, and the count is published so a non-zero sum is visible as well as fatal.
+                int writtenRows = 0;
+                foreach (BoomerangShot shot in boomerangShots) writtenRows += shot.rows;
+                BoomerangCheck(writtenRows == 0,
+                    "Performance kept real counts/resources/lifecycle without per-bullet rows rows="
+                    + writtenRows + " shots=" + boomerangShots.Count);
+                // #37 independent pressure, judged instead of published. The ticket demands that the
+                // load really puts more than one original boomerang in the air at once, so the real
+                // simultaneous peaks are closing conditions here: a serial run -- every throw finished
+                // before the next press, which is exactly what the 091527Z run produced with
+                // peakAlive=1 -- FAILS instead of reporting a pressure axis that never existed.
+                BoomerangCheck(boomerangPeakAlive >= BoomerangPerformanceFloor
+                    && boomerangSourcePeak >= BoomerangPerformanceFloor,
+                    "Performance really held the ticket floor of " + BoomerangPerformanceFloor
+                    + " original boomerangs in flight at once peakAlive=" + boomerangPeakAlive
+                    + " sourcePeak=" + boomerangSourcePeak + " floor=" + BoomerangPerformanceFloor);
+                // Every level must really have held its own simultaneous count in both real counters:
+                // the product channel (`localPlayerShots`) and this entry own live objects. A level that
+                // was driven but never overlapped cannot pass on the plan it was written with.
+                foreach (BoomerangLoadLevel level in boomerangLoadLevels)
+                    BoomerangCheck(level.peakSource >= level.concurrency
+                        && level.peakAlive >= level.concurrency,
+                        "Performance load level " + level.level + " really held its simultaneous count"
+                        + " level=" + level.level + " concurrency=" + level.concurrency
+                        + " peakSource=" + level.peakSource + " peakAlive=" + level.peakAlive
+                        + " throws=" + level.throws + " dispatched=" + level.dispatched
+                        + " targets=" + level.targetCount);
+                // And the schedule itself must have been carried out: every level issued its whole
+                // allotment, the allotments are the requested throw count, the last level raised the
+                // simultaneous count and the room really carried its target count.
+                BoomerangCheck(BoomerangLoadPlanDelivered(),
+                    "Performance level schedule delivered its throws and raised instances/targets levels="
+                    + boomerangLoadLevels.Count + " requested=" + boomerangDispatched
+                    + " targets=" + boomerangTargets.Count
+                    + " spawnedTargets=" + boomerangLoadTargetsSpawned);
+                // The ticket asks for the return-segment error and the frame cost to be recorded
+                // separately: the frame times stay in their own p50/p95/p99/max block, and the return
+                // segment has to have really been measured for this load instead of being absent.
+                BoomerangCheck(BoomerangReturnErrorSamples() > 0,
+                    "Performance recorded the return-segment error apart from the frame times samples="
+                    + BoomerangReturnErrorSamples()
+                    + " maxUnits=" + BoomerangReturnErrorMax().ToString("F3", CultureInfo.InvariantCulture)
+                    + " meanUnits=" + BoomerangReturnErrorMean().ToString("F3", CultureInfo.InvariantCulture)
+                    + " frames=" + (projectileCaseFrames == null ? 0 : projectileCaseFrames.Count));
             }
         }
         else
@@ -1515,7 +1981,15 @@ public sealed partial class RealPlayProbe
                 "destructionEndedAt", shot.destructionEndedAt,
                 "playerIdentitySeen", shot.playerIdentitySeen, "enemyClaimed", shot.enemyClaimed,
                 "maximumExcursion", shot.maximumExcursion, "spawnedAt", shot.spawnedAt,
-                "endedAt", shot.endedAt, "rows", shot.rows, "samples", samples));
+                "endedAt", shot.endedAt, "rows", shot.rows, "samples", samples,
+                // #37 independent pressure, per shot: the level that fired it, the engine own flight
+                // time, and the return segment as its own series (frames on the return, the last
+                // distance to the thrower and the closure error against the engine own return radius).
+                // These stay out of the frame-time block on purpose: the ticket asks for the return
+                // error and the frame cost to be two recordings.
+                "level", shot.level, "flightMs", shot.flightSeconds * 1000f,
+                "returnFrames", shot.returnFrames, "returnEndDistance", shot.returnEndDistance,
+                "returnErrorUnits", shot.returnErrorUnits));
         }
         List<float> times = new List<float>();
         int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
@@ -1567,6 +2041,19 @@ public sealed partial class RealPlayProbe
             "bulletLinked", boomerangBulletLinked, "bulletScriptBound", boomerangBulletScriptBound,
             "bulletLinkRemaining", Math.Max(0, boomerangCreated - boomerangBulletLinked),
             "peakAlive", boomerangPeakAlive, "sourcePeak", boomerangSourcePeak,
+            // #37 independent pressure: the ticket floor the run was judged against, the level schedule
+            // that really ran (plan next to the frame-sampled peaks it produced), the real targets the
+            // levels added and the window the load used. The return-segment error is published as its own
+            // block, next to -- not inside -- the p50/p95/p99/max frame-time block above.
+            "performanceFloor", BoomerangPerformanceFloor,
+            "loadLevels", BoomerangLoadLevelRows(),
+            "loadTargetsSpawned", boomerangLoadTargetsSpawned,
+            "windowSeconds", boomerangWindowSeconds,
+            "returnError", BoomerangObject(
+                "referenceRadius", BoomerangReturnRadius,
+                "samples", BoomerangReturnErrorSamples(),
+                "maxUnits", BoomerangReturnErrorMax(),
+                "meanUnits", BoomerangReturnErrorMean()),
             "shots", shots, "worldIds", new List<uint>(boomerangSeenIds), "sightings", boomerangSightings,
             "loads", boomerangLoads, "checks", boomerangChecks,
             "pulseStage", boomerangPulseStage, "pulseCharging", boomerangPulseCharging,
@@ -1600,6 +2087,10 @@ public sealed partial class RealPlayProbe
                 + "hittable targets and a moving thrower are set up so those behaviors really execute. No offline GUID is bound, no name is "
                 + "guessed, CRAVE_THE_GLAIVE is never used as the binding, and no trajectory is re-written. Motion samples the real trajectory "
                 + "for a bounded, stride-keyed subset; Performance writes no per-bullet trajectory rows and reuses the shared frame series. "
+                + "Performance additionally builds the ticket's own independent pressure on the same unmodified configuration: a leveled "
+                + "schedule that raises the simultaneous in-flight count and the real hittable target count step by step, spaced by the flight "
+                + "time the engine itself measured, with the simultaneous peak as a closing condition (a serial run fails) and the "
+                + "return-segment error published apart from the frame times. "
                 + "This observation is not a performance qualification and does not close the issue by itself.");
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
