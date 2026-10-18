@@ -156,6 +156,12 @@ public sealed partial class RealPlayProbe
         public string animatorClip;
         // Whether this bullet really completed the whole path the ticket names.
         public bool wallStopped, relaunched, vanished, pathComplete;
+        // The script's own Vanish() really ran. This is NOT the same evidence as DestroyType.DieInAir:
+        // Bullet.Vanish goes DestroyBullet -> Projectile.DieInAir, but so does Projectile.HandleRange's
+        // range-exhaustion end, which the original script never asked for. Only the
+        // AIBulletBank.DestroyBullet hook separates them, so the terminal 180-tick wait is scored against
+        // this flag and never against DieInAir alone.
+        public bool scriptVanishSeen;
     }
 
     private sealed class LeadMaidenRound
@@ -474,6 +480,10 @@ public sealed partial class RealPlayProbe
             record.nativeTermination = reason.Substring("native_termination:".Length);
             record.termination = reason;
         }
+        // The script's own Vanish() is the ONLY caller of AIBulletBank.DestroyBullet for this bullet, so
+        // this hook is what separates the original's terminal wait from the engine's range exhaustion --
+        // both of which reach HandleBulletDestruction as DestroyType.DieInAir.
+        if (reason == "script_vanish") record.scriptVanishSeen = true;
         if (record.endTick < 0)
         {
             record.endTick = bullet.Tick;
@@ -1556,8 +1566,12 @@ public sealed partial class RealPlayProbe
                             + " (" + Mathf.Abs(Mathf.DeltaAngle(reference.direction, record.direction)) + ")" + tag);
                 }
                 // The original's own `new SpikeBullet(90 + (3 - i) * 30)`, checked against the wave index
-                // this run MEASURED rather than against a value this driver placed.
-                int expected = LeadMaidenFireTickBase + (LeadMaidenWaveCount - 1 - wave) * LeadMaidenFireTickStep;
+                // this run MEASURED rather than against a value this driver placed. The source's `i` IS the
+                // wave index (0..2), so the expression is 90 + (3 - wave) * 30 -- wave 0 carries the fire
+                // tick 180, wave 1 the 150, wave 2 the 120. build/native49b measured exactly 180/150/120 on
+                // all 36 bullets; the earlier `(WaveCount - 1 - wave)` form was off by one whole wave and
+                // reported those 36 correct readings as failures.
+                int expected = LeadMaidenFireTickBase + (LeadMaidenWaveCount - wave) * LeadMaidenFireTickStep;
                 if (!record.fireTickReadable)
                     LeadMaidenUnobserved("objectExists", "the bullet's own m_fireTick on wave " + wave + tag,
                         "the original's private m_fireTick field was not readable on the live bullet");
@@ -1741,8 +1755,14 @@ public sealed partial class RealPlayProbe
                 "the re-launch direction points at the player within the original's own 3-unit jitter bound "
                 + "(offset " + record.relaunchAimError + " degrees, bound " + record.relaunchAimBound + ")" + tag);
         // The terminal Vanish after the original's own 180-tick wait. A collision end is a legitimate
-        // early end and is stated, never silently counted as the lifetime.
-        if (record.nativeTermination == "DieInAir")
+        // early end and is stated, never silently counted as the lifetime. The discriminator is the
+        // AIBulletBank.DestroyBullet hook, NOT DestroyType.DieInAir: Projectile.HandleRange reaches
+        // HandleBulletDestruction as DieInAir too (decompiled/Projectile.cs:1416-1423), and its
+        // m_distanceElapsed accumulates from SPAWN, not from the re-launch -- so a bullet that already
+        // flew far before re-launching can exhaust the default range mid-wait and end 146 ticks later
+        // without the script ever asking to vanish. build/native49b hit exactly that on one bullet and
+        // the DieInAir test reported the product as failing for an end the engine chose.
+        if (record.scriptVanishSeen)
         {
             int tail = record.endTick - record.relaunchTick;
             LeadMaidenCheck(tail >= LeadMaidenPostRelaunchWait - 2 && tail <= LeadMaidenPostRelaunchWait + 2,
@@ -1754,8 +1774,9 @@ public sealed partial class RealPlayProbe
         else
             LeadMaidenUncovered("the bullet's flight ends the original's own 180 ticks after its re-launch" + tag,
                 "the bullet ended by " + (record.nativeTermination ?? "an unrecorded native termination")
-                + " (" + (record.termination ?? "no hook fired") + ") instead of the script's own Vanish, so "
-                + "this end is a real collision and cannot be attributed to the script's own wait");
+                + " (" + (record.termination ?? "no hook fired") + ") without the script's own Vanish ever "
+                + "running, so this end was the engine's own (a real collision or the projectile's default "
+                + "range) and cannot be attributed to the script's own wait");
         // Counted once, from the path predicate, in BOTH measurements: the wall-stop condition this
         // ticket names must be reachable on the Performance axis too, or a Performance run could never
         // report the behaviour it is supposed to measure.
@@ -1952,6 +1973,7 @@ public sealed partial class RealPlayProbe
                     "collidesWithPlayer", record.hitsPlayer, "collidesWithTileMap", record.hitsTiles,
                     "spawnTick", record.spawnTick, "endTick", record.endTick,
                     "termination", record.termination, "nativeTermination", record.nativeTermination,
+                    "scriptVanishSeen", record.scriptVanishSeen,
                     "fireTickReadable", record.fireTickReadable, "fireTick", record.fireTick,
                     // The wall stop the ticket names, read where the original's own OnCollision ran.
                     "collisionSeen", record.collisionSeen, "collisionIsTile", record.collisionIsTile,
