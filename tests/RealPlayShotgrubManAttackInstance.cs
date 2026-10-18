@@ -317,7 +317,9 @@ public sealed partial class RealPlayProbe
     // here (a refused id is seen again on every later frame, so the ids themselves are listed to keep
     // this a count of ids rather than of frames), and this is the counter the peersSync verdict reads.
     private readonly List<uint> shotgrubRemoteIdCapDroppedIds = new List<uint>();
-    private const int ShotgrubRemoteMaximumSamples = 2400;
+    // Per-replica per-tick series bound. 900 ticks cover a 30 s window at 30 fps and every real shotgrub
+    // flight; the old 2400 let ~4.9k rows hold ~190 MB of samples on the client for no extra evidence.
+    private const int ShotgrubRemoteMaximumSamples = 900;
     // A non-finite measurement is unusable, so it is counted and published instead of being silently
     // coerced into a failed product comparison.
     private int shotgrubNonFiniteMeasurements;
@@ -1254,6 +1256,15 @@ public sealed partial class RealPlayProbe
     // BulletScriptSource.Initialize; the volley itself is never cropped or re-weighted.
     private void BeginShotgrubRound(int round, int seed)
     {
+        if (shotgrubActor == null)
+        {
+            // A destroyed source is a harness condition, not a product verdict: name it and let the
+            // round-count check report the shortfall instead of throwing out of the coroutine.
+            ShotgrubHarnessFailure("the volley source actor was destroyed before round " + round
+                + "; the mixed menagerie's explosives must not be able to remove the source");
+            Log("SHOTGRUB round-start=" + round + " skipped: source actor is gone");
+            return;
+        }
         ShotgrubRound run = new ShotgrubRound { round = round, seed = seed };
         shotgrubRounds.Add(run);
         GameObject obj = new GameObject("etgm-shotgrub-source-" + round);
@@ -1371,31 +1382,63 @@ public sealed partial class RealPlayProbe
         float nextReplicaLog = started + 5f;
         int index = 0, hits = 0, breaks = 0;
         bool controlDone = false;
-        // 30 real Shotgrub actors are spawned on the AUTHORITY ONLY. A client copy spawned here would be
-        // local native load, not the product's replication, so this driver never creates one: the client
-        // must observe EtgmEnemy_<id> replicas built by HandleEnemySpawn instead (logged every 5 s below).
+        // Mixed bullet-hell load, AUTHORITY ONLY: a few of each enemy whose own original bullet script
+        // has a fixture/ticket (Shotgrub #50/#51, Purple Wizard #53–#56, Lead Maiden, Tank Treader,
+        // Mine Flayer). Repeating one actor 30 times measured one pattern; the client's cost is driven
+        // by the mix of patterns and objects, so the load uses the real ones. Every monster keeps its
+        // native AI and shooter, so the host really fires those patterns; the client must see all of
+        // them through the product's EtgmEnemy_ replicas and replicated projectiles, because a local
+        // spawn here would be fixture load, never the product path.
         int extraMonsters = 0;
-        if (role == "A" && shotgrubPrefabToSpawn != null && player.CurrentRoom != null)
-            for (int i = 0; i < 30; i++)
+        string menagerieKinds = "";
+        int menageriePerKind = 4;
+        if (role == "A" && player.CurrentRoom != null)
+        {
+            List<KeyValuePair<string, AIActor>> kinds = new List<KeyValuePair<string, AIActor>>();
+            string problem;
+            try { if (DiscoverShotgrubBank(out problem) && shotgrubPrefabToSpawn != null) kinds.Add(new KeyValuePair<string, AIActor>("shotgrub", shotgrubPrefabToSpawn)); }
+            catch (Exception) { }
+            try { if (DiscoverPurpleWizardBank(out problem) && purpleWizardPrefabToSpawn != null) kinds.Add(new KeyValuePair<string, AIActor>("purpleWizard", purpleWizardPrefabToSpawn)); }
+            catch (Exception) { }
+            try { if (DiscoverLeadMaidenBank(out problem) && leadMaidenPrefabToSpawn != null) kinds.Add(new KeyValuePair<string, AIActor>("leadMaiden", leadMaidenPrefabToSpawn)); }
+            catch (Exception) { }
+            try { if (DiscoverTankTreaderBank(out problem) && tankTreaderPrefabToSpawn != null) kinds.Add(new KeyValuePair<string, AIActor>("tankTreader", tankTreaderPrefabToSpawn)); }
+            catch (Exception) { }
+            try { if (DiscoverMineFlayerBank(out problem) && mineFlayerPrefabToSpawn != null) kinds.Add(new KeyValuePair<string, AIActor>("mineFlayer", mineFlayerPrefabToSpawn)); }
+            catch (Exception) { }
+            int slot = 0, slots = Mathf.Max(1, kinds.Count * menageriePerKind);
+            for (int k = 0; k < kinds.Count; k++)
             {
-                float angle = i * 0.9f;
-                float radius = 4f + (i % 6) * 1.6f;
-                Vector2 at = origin + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
-                AIActor extra = AIActor.Spawn(shotgrubPrefabToSpawn, at, player.CurrentRoom,
-                    false, AIActor.AwakenAnimationType.Default, false);
-                if (extra == null) continue;
-                // HIGH LOAD: every monster keeps its native behavior and shooter, so the host really
-                // fires 30 enemies' worth of bullets at the player. The client must see all of them
-                // through the product's EtgmEnemy_ replicas and replicated projectiles; the driver
-                // never spawns a local AI on the client because that would be fixture load, not the
-                // product path.
-                if (extra.behaviorSpeculator != null) extra.behaviorSpeculator.enabled = true;
-                if (extra.aiShooter != null) extra.aiShooter.enabled = true;
-                extra.State = AIActor.ActorState.Normal;
-                extra.IsGone = false;
-                extra.PlayerTarget = player;
-                extraMonsters++;
+                menagerieKinds += (menagerieKinds.Length == 0 ? "" : ",") + kinds[k].Key;
+                for (int i = 0; i < menageriePerKind; i++)
+                {
+                    float angle = slot * (360f / slots) * Mathf.Deg2Rad;
+                    float radius = 5f + (slot % 4) * 2f;
+                    slot++;
+                    Vector2 at = origin + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                    AIActor extra = null;
+                    try
+                    {
+                        extra = AIActor.Spawn(kinds[k].Value, at, player.CurrentRoom,
+                            false, AIActor.AwakenAnimationType.Default, false);
+                    }
+                    catch (Exception error)
+                    {
+                        Log("HURT-MOVE menagerie spawn failed kind=" + kinds[k].Key + " " + error.GetType().Name);
+                        continue;
+                    }
+                    if (extra == null) continue;
+                    if (extra.behaviorSpeculator != null) extra.behaviorSpeculator.enabled = true;
+                    if (extra.aiShooter != null) extra.aiShooter.enabled = true;
+                    extra.State = AIActor.ActorState.Normal;
+                    extra.IsGone = false;
+                    extra.PlayerTarget = player;
+                    extraMonsters++;
+                }
             }
+            Log("HURT-MOVE menagerie role=" + role + " kinds=" + menagerieKinds
+                + " perKind=" + menageriePerKind + " spawned=" + extraMonsters);
+        }
         // Breakables: ONLY the room's native MinorBreakable objects. Clones are not part of the product's
         // environment index (ENV-PROBE registers native objects only), so a broken clone proves nothing
         // about sync. The host calls Break() on native bodies; the client's native bodies must follow.
@@ -1404,6 +1447,7 @@ public sealed partial class RealPlayProbe
             foreach (MinorBreakable native in player.CurrentRoom.GetComponentsAbsoluteInRoom<MinorBreakable>())
                 if (native != null && !native.IsBroken) testBreakables.Add(native);
         Log("HURT-MOVE load role=" + role + " monsters=" + extraMonsters
+            + " kinds=" + (menagerieKinds.Length == 0 ? "-" : menagerieKinds)
             + " nativeBreakables=" + testBreakables.Count);
         if (role == "A") Log("HURT-MOVE breakables are native and host-broken; the client must follow product sync");
         // One forced collection before the measured window: separates "this hit allocated a lot"
@@ -1738,6 +1782,13 @@ public sealed partial class RealPlayProbe
             {
                 shotgrubActor = AIActor.Spawn(shotgrubPrefabToSpawn, shooterPoint, room,
                     false, AIActor.AwakenAnimationType.Default, false);
+                // Fixture-only: the volley SOURCE must survive the scene's own load. The mixed
+                // menagerie (#23, run69) fires real explosives (TankTreader huge bullets, MineFlayer
+                // mines) and one of them destroyed the source mid-window, after which BeginShotgrubRound
+                // dereferenced a destroyed actor. The source is a harness instrument, not a participant:
+                // it takes no damage, and its volley script is unchanged.
+                if (shotgrubActor != null && shotgrubActor.healthHaver != null)
+                    shotgrubActor.healthHaver.PreventAllDamage = true;
                 if (shotgrubActor == null || shotgrubActor.bulletBank == null)
                 {
                     InstanceFatal(false, "FAIL_HARNESS", "matched shotgrub actor/bank could not be spawned");
@@ -2623,19 +2674,30 @@ public sealed partial class RealPlayProbe
 
     private void WriteShotgrubEvidence()
     {
-        // Materialise the compact per-tick trajectory series into the published evidence shape exactly
-        // once, at write time. Recording one dictionary per sample per projectile per frame is what made
-        // the fixture itself allocate hundreds of MB on the client.
-        foreach (Dictionary<string, object> row in shotgrubRemoteRows)
+        // Evidence keeps a BOUNDED, evenly spaced sample of each replica's per-tick series and streams
+        // the full series to its own TSV. Materialising every sample as a Dictionary<string, object> at
+        // write time is exactly what produced run68's single-frame +3.49 GB allocation (16.3 s stall,
+        // heap 3.95 GB on the client) — the shape must never come back.
+        using (StreamWriter seriesWriter = new StreamWriter(Path.Combine(output, "shotgrub-remote-series.tsv")))
         {
-            uint rowId = (uint)row["id"];
-            List<ShotgrubRemoteSample> compact;
-            if (!shotgrubRemoteSeries.TryGetValue(rowId, out compact) || compact.Count == 0) continue;
-            List<Dictionary<string, object>> materialised = new List<Dictionary<string, object>>(compact.Count);
-            for (int i = 0; i < compact.Count; i++)
-                materialised.Add(ChancebulonObject("frame", compact[i].frame,
-                    "x", compact[i].x, "y", compact[i].y, "onScreen", compact[i].onScreen));
-            row["positions"] = materialised;
+            seriesWriter.WriteLine("id\tframe\tx\ty\tonScreen");
+            foreach (Dictionary<string, object> row in shotgrubRemoteRows)
+            {
+                uint rowId = (uint)row["id"];
+                List<ShotgrubRemoteSample> compact;
+                if (!shotgrubRemoteSeries.TryGetValue(rowId, out compact) || compact.Count == 0) continue;
+                row["seriesSamples"] = compact.Count;
+                // The full series is the TSV; the JSON row must not carry it. Even the bounded 32-sample
+                // copy (run70) cost a 4.4 s / +992 MB write frame when FullSerializer built the whole
+                // document, so the row keeps only the count and the streamed TSV keeps the samples.
+                row.Remove("positions");
+                for (int i = 0; i < compact.Count; i++)
+                    seriesWriter.WriteLine(rowId.ToString(CultureInfo.InvariantCulture) + "\t"
+                        + compact[i].frame.ToString(CultureInfo.InvariantCulture) + "\t"
+                        + compact[i].x.ToString("R", CultureInfo.InvariantCulture) + "\t"
+                        + compact[i].y.ToString("R", CultureInfo.InvariantCulture) + "\t"
+                        + (compact[i].onScreen ? "1" : "0"));
+            }
         }
         List<Dictionary<string, object>> rounds = new List<Dictionary<string, object>>();
         foreach (ShotgrubRound round in shotgrubRounds)

@@ -1055,10 +1055,25 @@ namespace EtgMultiplayer
             Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_PROJECTILE") == "1";
         private static readonly bool auditNoReplicaAnimator =
             Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_ANIMATOR") == "1";
+        // Measurement only: switches every Renderer on the replica off, so the render-phase allocation
+        // can be attributed to "rendering the replica objects" vs "everything else".
+        private static readonly bool auditNoReplicaRender =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_RENDER") == "1";
+        // Measurement only: the last component still enabled on a replica is SpeculativeRigidbody (plus
+        // its colliders). Switching it off isolates "per-replica physics/late update" from the engine's
+        // own pre-render work. Replicas stop colliding in this mode.
+        private static readonly bool auditNoReplicaRigidbody =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_RIGIDBODY") == "1";
+        // Measurement only: no replica bullet GameObject is created at all. This is the decisive test for
+        // "is the client's extra pre-render allocation driven by the number of extra GameObjects".
+        // No replica is visible and no replica hit can be reported in this mode.
+        private static readonly bool auditNoReplicaCreation =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_OFF") == "1";
         private static bool auditLogged;
 
         private bool CreateRemoteProjectile(NetworkProjectile state)
         {
+            if (auditNoReplicaCreation) return true;
             if (removedProjectileIds.Contains(state.id)) return true;
             // Alive-set convergence (plan V-6 / user ruling #7) does not change this path,
             // and must not: the bullet's own snapshot carries everything that decides
@@ -1179,11 +1194,19 @@ namespace EtgMultiplayer
                 WatchProjectile(projectile);
                 projectile.Start();
                 if (auditNoReplicaProjectile) projectile.enabled = false;
-                if ((auditNoReplicaProjectile || auditNoReplicaAnimator) && !auditLogged)
+                if (auditNoReplicaRender)
+                {
+                    Renderer[] replicaRenderers = go.GetComponentsInChildren<Renderer>(true);
+                    for (int i = 0; i < replicaRenderers.Length; i++) replicaRenderers[i].enabled = false;
+                }
+                if ((auditNoReplicaProjectile || auditNoReplicaAnimator || auditNoReplicaRender
+                    || auditNoReplicaRigidbody) && !auditLogged)
                 {
                     auditLogged = true;
                     LogBoth("REPLICA-AUDIT noProjectile=" + (auditNoReplicaProjectile ? 1 : 0)
-                        + " noAnimator=" + (auditNoReplicaAnimator ? 1 : 0) + " applied to a client replica");
+                        + " noAnimator=" + (auditNoReplicaAnimator ? 1 : 0)
+                        + " noRender=" + (auditNoReplicaRender ? 1 : 0)
+                        + " noRigidbody=" + (auditNoReplicaRigidbody ? 1 : 0) + " applied to a client replica");
                 }
                 // g179: record exactly the components this replica turns off, so the retire
                 // path can restore only those.  A component the prefab ships disabled is
@@ -1208,6 +1231,12 @@ namespace EtgMultiplayer
                     CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox));
                 projectile.specRigidbody.Reinitialize();
                 ApplyProjectileVisual(state);
+                if (auditNoReplicaRigidbody)
+                {
+                    projectile.specRigidbody.enabled = false;
+                    Collider[] replicaColliders = go.GetComponentsInChildren<Collider>(true);
+                    for (int i = 0; i < replicaColliders.Length; i++) replicaColliders[i].enabled = false;
+                }
                 projectile.specRigidbody.Velocity = Vector2.zero;
                 return true;
             }

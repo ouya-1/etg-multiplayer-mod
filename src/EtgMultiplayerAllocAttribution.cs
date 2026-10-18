@@ -26,6 +26,12 @@ namespace EtgMultiplayer
         // the replica audits could not explain.
         private long allocMarkLate = -1;
         private long allocLateSum, allocRenderSum;
+        // The render bucket (LateUpdate -> next Update) is still three different things: what happens
+        // before the camera renders, the camera render itself, and what happens after it until our next
+        // Update. One pre/post-render probe splits it; the callback body must stay allocation-free.
+        private long allocMarkPreRender = -1, allocMarkPostRender = -1;
+        private long allocPreRenderSum, allocInRenderSum, allocPostRenderSum;
+        private bool allocCameraHooked;
         private long allocPrevD = -1;
         private long allocModSum, allocOtherSum, allocPreSum, allocMidSum, allocTailSum;
         private long allocFrames;
@@ -70,10 +76,29 @@ namespace EtgMultiplayer
         private void AllocFrameBegin()
         {
             AllocSelfTest();
+            AllocHookCamera();
             aaFrameStartRealtime = Time.realtimeSinceStartup;
             aaHookTicks = 0;
             aaHookCalls = 0;
             allocMarkA = AllocNow();
+        }
+
+        private void AllocHookCamera()
+        {
+            if (allocCameraHooked) return;
+            allocCameraHooked = true;
+            Camera.onPreRender += AllocCameraPreRender;
+            Camera.onPostRender += AllocCameraPostRender;
+        }
+
+        private void AllocCameraPreRender(Camera camera)
+        {
+            if (allocMarkPreRender < 0) allocMarkPreRender = AllocNow();
+        }
+
+        private void AllocCameraPostRender(Camera camera)
+        {
+            allocMarkPostRender = AllocNow();
         }
 
         private void AllocLateProbe()
@@ -111,6 +136,23 @@ namespace EtgMultiplayer
                 long render = allocMarkA - allocMarkLate;
                 if (render > 0) allocRenderSum += render;
             }
+            if (allocMarkLate >= 0 && allocMarkPreRender >= 0)
+            {
+                long before = allocMarkPreRender - allocMarkLate;
+                if (before > 0) allocPreRenderSum += before;
+            }
+            if (allocMarkPreRender >= 0 && allocMarkPostRender >= 0)
+            {
+                long inRender = allocMarkPostRender - allocMarkPreRender;
+                if (inRender > 0) allocInRenderSum += inRender;
+            }
+            if (allocMarkPostRender >= 0)
+            {
+                long after = allocMarkA - allocMarkPostRender;
+                if (after > 0) allocPostRenderSum += after;
+            }
+            allocMarkPreRender = -1;
+            allocMarkPostRender = -1;
             allocPrevD = allocMarkD;
             if (mod < 0) { allocNegativeFrames++; mod = 0; }
             long pre = allocMarkB - allocMarkA; if (pre < 0) pre = 0;
@@ -175,6 +217,9 @@ namespace EtgMultiplayer
                 + " tailKB/f=" + ((allocTailSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " postUpdKB/f=" + ((allocLateSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " renderKB/f=" + ((allocRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " preRenderKB/f=" + ((allocPreRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " inRenderKB/f=" + ((allocInRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " postRenderKB/f=" + ((allocPostRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " gc=" + allocGcCount
                 + " negFrames=" + allocNegativeFrames
                 + " probeNs=" + allocProbeNs);
@@ -182,6 +227,7 @@ namespace EtgMultiplayer
             allocFrames = 0;
             allocModSum = allocOtherSum = allocPreSum = allocMidSum = allocTailSum = 0;
             allocLateSum = allocRenderSum = 0;
+            allocPreRenderSum = allocInRenderSum = allocPostRenderSum = 0;
             allocNegativeFrames = 0;
             allocGcCount = 0;
         }
