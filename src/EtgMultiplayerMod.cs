@@ -555,6 +555,10 @@ namespace EtgMultiplayer
         private readonly List<int> scratchDeadIds = new List<int>();
         private readonly List<int> scratchRemoveIds = new List<int>();
         private readonly List<int> scratchBossDeathIds = new List<int>();
+        // TickEnemySync's deferred-spawn pass runs every frame on the client; it
+        // used to copy the whole pending-spawn map before looking at its first
+        // four entries.
+        private readonly List<int> scratchPendingEnemySpawnIds = new List<int>();
         // R81：主机把"已经变成同伴的存量登记"静默退役的次数（无死亡描述符/掉落/统计）。
         private long companionReplicaRetired;
         // R81：客户端收到 0x04 静默退役后收掉复制体的次数。
@@ -2779,7 +2783,9 @@ namespace EtgMultiplayer
                 TickPendingEnemyHealth(dt);
                 if (CanCreateEnemyDummies())
                 {
-                    List<int> pending = new List<int>(pendingEnemySpawns.Keys);
+                    scratchPendingEnemySpawnIds.Clear();
+                    foreach (int queuedSpawnId in pendingEnemySpawns.Keys) scratchPendingEnemySpawnIds.Add(queuedSpawnId);
+                    List<int> pending = scratchPendingEnemySpawnIds;
                     for (int i = 0; i < pending.Count && i < 4; i++)
                     {
                         // The quota is enforced inside HandleEnemySpawn, which also owns

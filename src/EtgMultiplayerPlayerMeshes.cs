@@ -92,6 +92,16 @@ namespace EtgMultiplayer
         private readonly List<KeyValuePair<uint, float>> scratchMeshEndSnapshot =
             new List<KeyValuePair<uint, float>>();
         private readonly List<uint> scratchMeshEndIds = new List<uint>();
+        // The three retirement passes at the end of `TickPlayerMeshes` run on
+        // EVERY frame (they are outside the 50ms send cadence), so their snapshots
+        // are reused as well: each one used to copy a whole map per frame for the
+        // entire duration of a fight.
+        private readonly List<KeyValuePair<ulong, PlayerMeshFrame>> scratchPendingMeshSnapshot =
+            new List<KeyValuePair<ulong, PlayerMeshFrame>>();
+        private readonly List<KeyValuePair<ulong, PlayerMeshFrame>> scratchSupersededMeshSnapshot =
+            new List<KeyValuePair<ulong, PlayerMeshFrame>>();
+        private readonly List<KeyValuePair<ulong, RemotePlayerMesh>> scratchTeammateMeshSnapshot =
+            new List<KeyValuePair<ulong, RemotePlayerMesh>>();
         private uint nextPlayerMeshId, playerMeshSequence;
         private float playerMeshTimer;
         private long playerMeshFramesReceived, playerMeshBytesSent;
@@ -927,7 +937,9 @@ namespace EtgMultiplayer
                     if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
                 }
             }
-            foreach (KeyValuePair<ulong, PlayerMeshFrame> pair in new List<KeyValuePair<ulong, PlayerMeshFrame>>(pendingPlayerMeshes))
+            scratchPendingMeshSnapshot.Clear();
+            foreach (KeyValuePair<ulong, PlayerMeshFrame> entry in pendingPlayerMeshes) scratchPendingMeshSnapshot.Add(entry);
+            foreach (KeyValuePair<ulong, PlayerMeshFrame> pair in scratchPendingMeshSnapshot)
                 if (Time.unscaledTime - pair.Value.pendingSince > PendingMeshReassemblySeconds)
                 {
                     // 250ms from the first fragment (plan 6.6), not refreshed by
@@ -935,13 +947,17 @@ namespace EtgMultiplayer
                     pendingPlayerMeshBytes -= pair.Value.pendingBytes;
                     pendingPlayerMeshes.Remove(pair.Key);
                 }
-            foreach (KeyValuePair<ulong, PlayerMeshFrame> pair in new List<KeyValuePair<ulong, PlayerMeshFrame>>(supersededPlayerMeshes))
+            scratchSupersededMeshSnapshot.Clear();
+            foreach (KeyValuePair<ulong, PlayerMeshFrame> entry in supersededPlayerMeshes) scratchSupersededMeshSnapshot.Add(entry);
+            foreach (KeyValuePair<ulong, PlayerMeshFrame> pair in scratchSupersededMeshSnapshot)
                 if (Time.unscaledTime - pair.Value.pendingSince > PendingMeshReassemblySeconds)
                 {
                     supersededPlayerMeshBytes -= pair.Value.pendingBytes;
                     supersededPlayerMeshes.Remove(pair.Key);
                 }
-            foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in new List<KeyValuePair<ulong, RemotePlayerMesh>>(teammateMeshes))
+            scratchTeammateMeshSnapshot.Clear();
+            foreach (KeyValuePair<ulong, RemotePlayerMesh> entry in teammateMeshes) scratchTeammateMeshSnapshot.Add(entry);
+            foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in scratchTeammateMeshSnapshot)
                 if (Time.unscaledTime - pair.Value.frame.shot.lastPacket > 0.75f) DestroyPlayerMesh(pair.Key);
                 else if (pair.Value.renderer == null) ApplyPlayerMeshVisual(pair.Value);
         }

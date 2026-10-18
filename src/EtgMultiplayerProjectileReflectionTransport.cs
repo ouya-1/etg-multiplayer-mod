@@ -52,6 +52,9 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<PeerHandle, ReflectionTransportPeer> reflectionTransportPeers =
             new Dictionary<PeerHandle, ReflectionTransportPeer>();
+        // NOTE: the two peer snapshots below are NOT reused on purpose. This tick can
+        // re-enter itself (the `nested` path exists for grant dispatch), so a single
+        // shared scratch list would be cleared while the outer loop is walking it.
         private ReflectionTransportScope reflectionTransportScope;
         private ulong reflectionTransportNextClient, reflectionTransportNextHost;
         private bool reflectionTransportBusy, reflectionTransportGrantDispatch;
@@ -195,7 +198,13 @@ namespace EtgMultiplayer
             reflectionTransportBusy = true;
             reflectionTransportGrantDispatch = false;
             if (!nested)
-                reflectionTransportTickBudgets = new Dictionary<PeerHandle, ReflectionTransportTickBudget>();
+            {
+                // Reused: this branch runs once per frame, and a fresh table here made
+                // the per-frame cost of an idle reflection channel a whole dictionary.
+                if (reflectionTransportTickBudgets == null)
+                    reflectionTransportTickBudgets = new Dictionary<PeerHandle, ReflectionTransportTickBudget>();
+                else reflectionTransportTickBudgets.Clear();
+            }
             try
             {
                 if (nested)

@@ -14,6 +14,9 @@ namespace EtgMultiplayer
         private const byte MsgBossAssemblyAck = 0x76;
         private const int BossAssemblyPacketSize = 128;
         private readonly Dictionary<int, BossAssembly> bossAssemblies = new Dictionary<int, BossAssembly>();
+        // `TickBossAssemblies` walks a snapshot of that map on every frame; the
+        // snapshot is reused instead of being copied each tick.
+        private readonly List<BossAssembly> scratchBossAssemblySnapshot = new List<BossAssembly>();
         private uint bossAssemblySequence;
         private uint nextBossBoardingToken;
         private float bossAssemblyTimer;
@@ -499,7 +502,9 @@ namespace EtgMultiplayer
             bossAssemblyTimer -= dt;
             bool publish = bossAssemblyTimer <= 0f;
             if (publish) bossAssemblyTimer = 0.25f;
-            foreach (BossAssembly gate in new List<BossAssembly>(bossAssemblies.Values))
+            scratchBossAssemblySnapshot.Clear();
+            foreach (BossAssembly assembly in bossAssemblies.Values) scratchBossAssemblySnapshot.Add(assembly);
+            foreach (BossAssembly gate in scratchBossAssemblySnapshot)
             {
                 if (gate.room == null || !gate.bound) continue;
                 if (gate.phase < 2 && gate.door != null && gate.door.gameObject.activeInHierarchy

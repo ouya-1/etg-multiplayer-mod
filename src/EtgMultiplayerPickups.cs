@@ -111,6 +111,12 @@ namespace EtgMultiplayer
         private long masteryTokensCounted;   // V-3b：个人 Master Round 记入 run 记录的次数
         private float pickupDiagAt;
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+        // `TickSharedPickups` retires entries of both drop maps on every frame, so
+        // the two snapshots are reused instead of copying the maps each tick.
+        private readonly List<KeyValuePair<int, LocalDrop>> scratchLocalDropSnapshot =
+            new List<KeyValuePair<int, LocalDrop>>();
+        private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot =
+            new List<KeyValuePair<int, PendingDrop>>();
         // P1-2: pickup removals arrive in floods when a room is cleared (measured: 0x53
         // MsgPickupRemove was 537 of the RECV-SLOW samples, with one frame queueing several
         // and spiking 40-50ms).  The expensive part - the winner's native Pickup() and the
@@ -1236,7 +1242,9 @@ namespace EtgMultiplayer
             TickNpcRewardDelivery();
             if (!sessionStarted) return;
             TickPedestalViews();
-            foreach (KeyValuePair<int, LocalDrop> pair in new List<KeyValuePair<int, LocalDrop>>(pendingLocalDrops))
+            scratchLocalDropSnapshot.Clear();
+            foreach (KeyValuePair<int, LocalDrop> entry in pendingLocalDrops) scratchLocalDropSnapshot.Add(entry);
+            foreach (KeyValuePair<int, LocalDrop> pair in scratchLocalDropSnapshot)
                 if (pair.Value.pickup == null || pair.Value.debris == null) pendingLocalDrops.Remove(pair.Key);
             if (IsClient)
             {
@@ -1251,7 +1259,9 @@ namespace EtgMultiplayer
                 // P1-2: replay pickup-remove outcomes dequeued from the pump, bounded per frame.
                 DrainDeferredPickupOutcomes(DeferredPickupOutcomesPerFrame);
                 TickPendingDropRetracts();
-                foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
+                scratchPendingDropSnapshot.Clear();
+                foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingDropSnapshot.Add(entry);
+                foreach (KeyValuePair<int, PendingDrop> pair in scratchPendingDropSnapshot)
                 {
                     PendingDrop drop = pair.Value;
                     if (drop.retractNetId > 0) continue;   // 待发撤回由 TickPendingDropRetracts 单独推进
