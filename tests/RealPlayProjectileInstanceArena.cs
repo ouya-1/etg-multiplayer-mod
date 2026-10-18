@@ -111,6 +111,12 @@ public static class ProjectileInstanceArenaPlan
     // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
     // zone, and its own Validate/IsGeneratedEntrance gate fails the run with FAIL_ARENA without it.
     public const string BossIntroBlobulordInstanceId = "bossintro-blobulord";
+    // #51/#66/#67: these three wrappers request the arena the same way the entries above do; their
+    // ids were simply never added to the admission list, so a launch was refused before any probe
+    // work started ("The deterministic fixture arena is admitted only for instance ...").
+    public const string ShotgrubGrubInstanceId = "shotgrub-grub-wiggle";
+    public const string DragunRocketBurstInstanceId = "dragun-rocket1-burst";
+    public const string DragunRocketShrapnelInstanceId = "dragun-rocket1-shrapnel";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -406,7 +412,10 @@ public static class ProjectileInstanceArenaPlan
         new Admission(PurpleWizardRogueInstanceId, Default),
         new Admission(DraGunWiggleInstanceId, Default),
         new Admission(DraGunPatternInstanceId, Default),
-        new Admission(BossIntroBlobulordInstanceId, Default)
+        new Admission(BossIntroBlobulordInstanceId, Default),
+        new Admission(ShotgrubGrubInstanceId, Default),
+        new Admission(DragunRocketBurstInstanceId, Default),
+        new Admission(DragunRocketShrapnelInstanceId, Default)
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

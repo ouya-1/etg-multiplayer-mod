@@ -135,6 +135,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallTrailZoneDiagnostics(observation);
         InstallPurpleWizardDiagnostics(observation);
         InstallNegativeSpaceDiagnostics(observation);
+        InstallShotgrubDiagnostics(observation);
+        InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
@@ -220,6 +222,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // LateUpdate dispatch the other presentation observers use and returns immediately when that
         // driver is not the one this launch selected.
         if (NegativeSpaceMode) ObserveNegativeSpaceFrame();
+        if (ShotgrubMode) ObserveShotgrubFrame();
+        if (DragunRocketMode) ObserveDragunRocketFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
         {
@@ -844,6 +848,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (TrailZoneMode) yield return TrailZoneDelayedHitChecks();
                 else if (PurpleWizardMode) yield return PurpleWizardChecks();
                 else if (NegativeSpaceMode) yield return NegativeSpaceChecks();
+                else if (ShotgrubMode) yield return ShotgrubChecks();
+                else if (DragunRocketMode) yield return DragunRocketChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
