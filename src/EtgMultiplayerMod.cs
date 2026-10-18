@@ -1431,6 +1431,8 @@ namespace EtgMultiplayer
             // unscaled: keep the transport and ghosts alive even when the game
             // pauses itself (Time.timeScale = 0)
             float dt = Time.unscaledDeltaTime;
+            // ALLOC-ATTR 帧首探针（A）：从这里到帧尾的差就是本插件整个 Update 的净堆增长。
+            AllocFrameBegin();
             double profileFrameStart = Time.realtimeSinceStartup;
             // R6 (plan 9.4 step 1): the frame begins once and every phase below
             // charges the same budget; no Tick re-arms it.
@@ -1506,6 +1508,7 @@ namespace EtgMultiplayer
             tickMark = TickSectionBegin(); TickFoyerGate(dt); TickSectionEnd(TickSlotFoyerGate, tickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("session");
+            AllocMarkSession();
             workGovernor.Enter(FrameWorkGovernor.PhaseState, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickGhosts(dt);
             // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
@@ -1673,6 +1676,7 @@ namespace EtgMultiplayer
             tickMark = TickSectionBegin(); ProcessTransportRecovery(); TickSectionEnd(TickSlotProcessTransportRecovery, tickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("tail");
+            AllocMarkTail();
             // R6 (plan 9.2.1/9.2.2): the frame closes with union, exclusive and
             // unknown times published next to the frame distribution.
             workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);
@@ -1689,6 +1693,7 @@ namespace EtgMultiplayer
             // 结论：这条路在客机侧不成立，已回退；保留 `src/EtgMultiplayerGcPacer.cs` 作为失败记录，
             // 不再接入 Update。详见票 #242。
             TickLog(dt);
+            AllocFrameEnd();
         }
 
 
