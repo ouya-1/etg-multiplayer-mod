@@ -174,6 +174,9 @@ try{
     # #64's per-tick two-axis phase and boundary hold, on the real ids that carry per-tick rows. Each
     # sample is compared with the original's own smoothstep formula evaluated on the script's own tick
     # and this bullet's own private draws, so the mirror cannot be satisfied by a re-statement.
+    # Only Motion produces per-tick rows, so this whole block is the Motion measurement; Performance
+    # repeats complete walls for cost alone and asserts it in its own group instead.
+    if($Measurement -eq 'Motion'){
     $phaseShots=0;$boundaryShots=0
     foreach($run in $keptWalls){
         foreach($shot in @($run.shots)){
@@ -198,6 +201,7 @@ try{
     }
     if($phaseShots -lt 1 -or $boundaryShots -lt 1){
         throw "The per-tick phase evidence covered $phaseShots wiggler(s) and $boundaryShots boundary bullet(s); both classes need per-tick rows."}
+    }
     # #64's 360-tick lifetime. WiggleBullet.Update returns Wait(1) for every tick below 360, so reaching
     # tick 360 can only be the script's own Vanish(). When no bullet reached it, the driver publishes an
     # uncovered item with the arithmetic instead of cropping the wall, and the run may not claim it.
