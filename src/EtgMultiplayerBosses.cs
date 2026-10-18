@@ -74,6 +74,8 @@ namespace EtgMultiplayer
         // (frame.flags & 9) != 9 早退之后，只有 Gatling Gull 会被观测到）。
         private readonly Dictionary<int, float> bossAnimSampleAt = new Dictionary<int, float>();
         private long bossAnimSamples;
+        // #242：把 boss 副本从 ActorState.Inactive 推进到 Normal 的次数 / 清掉 IsGone 的次数。
+        private long bossReplicaAwakened, bossReplicaGoneCleared;
 
         private string DescribeBossRx()
         {
@@ -83,7 +85,8 @@ namespace EtgMultiplayer
                 // #242 判据精确计数（不抽样）：boss 帧循环走到哪一步、room 判据真/假各多少帧。
                 + "/loop:" + bossLoopFrames + "/actorNull:" + bossLoopActorNull
                 + "/roomOk:" + bossLoopRoomOk + "/roomBad:" + bossLoopRoomBad
-                + "/animSamples:" + bossAnimSamples;
+                + "/animSamples:" + bossAnimSamples
+                + "/awake:" + bossReplicaAwakened + "/goneClr:" + bossReplicaGoneCleared;
         }
 
         private sealed class BossFrame
@@ -394,6 +397,29 @@ namespace EtgMultiplayer
                         continue;
                     }
                     AIActor actor = state.actor;
+                    // #242：boss prefab 带 invisibleUntilAwaken，而副本没有原生 Awaken 流程 ⇒ 它的
+                    // AIActor.State 永远是 ActorState.Inactive ⇒ AIActor.OnEnable 把 IsGone 置 true
+                    // （decompiled/AIActor.cs:2062-2065）、renderer 关掉、刚体不碰人。
+                    // 实测凭据：客机 realplay.log 的 COMBAT-ENEMY-SNAPSHOT 里 boss 副本
+                    // EtgmEnemy_39 boss=1 active=1 dead=0 但 gone=1（build/bosssnap-run8-*/B）。
+                    // 后果是原生侧一律把它当"已经不在场"：夹具的对手列表过滤掉它，于是客机进 boss 房
+                    // 就被判成"清房"，boss 窗口在开端被砍断。
+                    // 按原生同一条退出条件（decompiled/AIActor.cs:1217-1226：State==Normal ⇒
+                    // CollideWithOthers=true、IsGone=false）在本端一旦收到"主机那边已经在入场或已交战"
+                    // 的帧就推进状态；不碰刚体（刚体碰撞归副本身体通道管）。
+                    if ((frame.flags & 3) != 0)
+                    {
+                        if (actor.State != AIActor.ActorState.Normal)
+                        {
+                            actor.State = AIActor.ActorState.Normal;
+                            bossReplicaAwakened++;
+                        }
+                        if (actor.IsGone)
+                        {
+                            actor.IsGone = false;
+                            bossReplicaGoneCleared++;
+                        }
+                    }
                     if (actor.sprite != null)
                     {
                         bool bodyDrawn = (frame.flags & 4) != 0;

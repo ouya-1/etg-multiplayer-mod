@@ -178,3 +178,51 @@ phase/帧段。**未验证**，需要完整 boss 窗口（不受断言截断）�
 1. **必须先让 boss 窗口完整**：`COMBAT live native boss observed before first clear`（`tests/RealPlayCombat.cs:1978`）
    在客机进 boss 房数帧内就抛，是 #242 拿"改前后对比"的硬阻塞。
 2. 之后再谈动画要不要改：现有证据指向**可见性/flags 通道**与**10Hz 采样**，不是动画器没跑。
+## 12. run9：找到并修掉真因——客机 boss 副本没有"唤醒"
+
+### 12.1 真因（run8 的 COMBAT-ENEMY-SNAPSHOT 直接读出来的）
+
+```
+56.53 COMBAT-ENEMY-SNAPSHOT ... 1:EtgmEnemy_39 active=1 dead=0 gone=1 boss=1 parent=null posRoom=GatlingGullRoom05
+```
+
+boss 副本 `EtgmEnemy_39` **`boss=1` 但 `gone=1`**。链路：
+
+1. boss prefab 带 `invisibleUntilAwaken`；`AIActor.OnEnable`（`decompiled/AIActor.cs:2052-2070`）在
+   `!HasBeenAwoken` 时置 `IsGone = true`、`CollideWithOthers = false`、关 renderer；
+2. `HasBeenAwoken => State != Inactive && State != Awakening`（`AIActor.cs:650`）；
+3. 副本不跑原生 Awaken ⇒ `State` 恒为 `ActorState.Inactive` ⇒ `IsGone` 恒 true；
+4. 原生退出条件是 `State == ActorState.Normal`（`AIActor.cs:1217-1226`：`CollideWithOthers=true`、
+   `IsGone=false`、`invisibleUntilAwaken=false`），客户端从未走到；
+5. 因此夹具 `CombatEnemies` 的 `IsGone` 判据把 boss 过滤掉 ⇒ 客机进 boss 房即被判"清房" ⇒
+   断言 `COMBAT live native boss observed before first clear` 抛 ⇒ 每次跑测在 boss 窗口开端被砍断。
+
+`src/` 里 `ActorState` 此前**零命中**（全仓 grep），即这条能力此前根本不存在。
+
+### 12.2 修法（`src/EtgMultiplayerBosses.cs`，`TickBossSync` 客户端分支）
+
+收到 `(frame.flags & 3) != 0`（主机那边已经在入场或已交战）的帧时：
+`actor.State = AIActor.ActorState.Normal`，并把 `actor.IsGone` 清 false。不碰刚体（刚体碰撞归副本身体通道）。
+新计数打在 `[diag]`：`awake=` / `goneClr=`。
+
+### 12.3 前后对比（同夹具、同 head `7141ce6f`）
+
+| 指标 | 修前 run8（DLL `811B1D81…`） | 修后 run9（DLL `5CB64F0B…`） |
+| --- | --- | --- |
+| 客机 boss 房 `COMBAT-ENEMY-FILTER` | `sawEnemy=0 bossesSeen=0 reject=gone:1551` | **`sawEnemy=1 bossesSeen=1 reject=gone:0`** |
+| `[diag]` `roomOk`（room 判据成立帧数） | 0 | **341** |
+| boss 房停留 | ~8.3 s（进房即判清房） | **55.8 s**（143.31 → 199.08） |
+| 夹具结论 | `PROBE_FAILED B: COMBAT live native boss observed before first clear`（run2/3/4/5/6/7b/8 全中） | **`status=PASS`、`childExit=0`、`floors=2`** |
+| boss 窗口截图 | 168~169 帧后被中断 | 150 帧、`errors=0`、12 s 预算跑满 |
+
+### 12.4 boss 动画现状（run9，`native/B/boss-shots/index.tsv`）
+
+- 入场窗口 143.320→155.213（11.89 s，150 帧）：`spriteId=144` **恒定**、`animPlaying=0`、`clip=none`、
+  `isBossIntro=1`（147/150）。⇒ 该窗口内客机 boss 本体仍是静止贴片。
+- 战斗期（同 run 的 BOSS-ANIM 末段）：`clip=fire_left / move_fire_south / hit_east`、`animOn=1`、`bodyOn=1`、
+  `sprite=94/185/72/149/148` ⇒ **本体动画在战斗中正常推进**。
+- 入场期 `fIntroSpr=0`、`introSpr=-1` ⇒ 主机没有下发入场替身贴片，客机没有替身可放。
+
+⇒ 结论修正：#242 的"卡"**不是**"动画器没跑"，而是 (a) 副本没有被唤醒（已修）、
+(b) 入场窗口内主机不下发 `introSprite` 且本体 `bodyOn=0`、客机无替代画面。
+(b) 仍**未修**，也没有主机侧同窗口截图作对照（夹具只截 B 端）。

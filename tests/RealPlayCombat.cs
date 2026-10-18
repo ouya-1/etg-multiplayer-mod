@@ -284,17 +284,180 @@ public sealed partial class RealPlayProbe
         if (combatPlayer.specRigidbody != null) combatPlayer.specRigidbody.OnCollision -= ObserveCombatCollision;
         combatHolding = false;
     }
+    // #242：客机 boss 房里 CombatEnemies 返回空，而截图通道（room.GetActiveEnemies）能把 boss 找出来。
+    // 这些计数把每条判据的拒绝次数记下来，判"到底是哪一条把 boss 挡掉的"，不靠猜。
+    private int combatRejectNull, combatRejectInactive, combatRejectNoHealth, combatRejectDead,
+        combatRejectGone, combatRejectCompanion, combatRejectRoom;
+    // 存**字符串**而不是 actor 引用：被销毁的 actor 在 Unity 里 == null，事后再读会丢掉全部细节。
+    private readonly List<string> combatRejectDetail = new List<string>();
+
+    private string CombatEnemyFilterSummary(RoomHandler room)
+    {
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        sb.Append("states=").Append(Field<IDictionary>("enemyStates").Count);
+        sb.Append(" reject=null:").Append(combatRejectNull)
+            .Append("/inactive:").Append(combatRejectInactive)
+            .Append("/noHealth:").Append(combatRejectNoHealth)
+            .Append("/dead:").Append(combatRejectDead)
+            .Append("/gone:").Append(combatRejectGone)
+            .Append("/companion:").Append(combatRejectCompanion)
+            .Append("/room:").Append(combatRejectRoom);
+        sb.Append(" roomActive=").Append(RoomActiveEnemyCount(room));
+        for (int i = 0; i < combatRejectDetail.Count && i < 6; i++)
+            sb.Append(" | ").Append(combatRejectDetail[i]);
+        combatRejectNull = combatRejectInactive = combatRejectNoHealth = combatRejectDead =
+            combatRejectGone = combatRejectCompanion = combatRejectRoom = 0;
+        combatRejectDetail.Clear();
+        return sb.ToString();
+    }
+
+    private int RoomActiveEnemyCount(RoomHandler room)
+    {
+        try
+        {
+            List<AIActor> list = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            return list == null ? 0 : list.Count;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    // 在拒绝发生的那一刻就把面值拍成字符串（actor 之后可能被销毁）。
+    private void CombatRejectNote(string reason, AIActor actor)
+    {
+        if (combatRejectDetail.Count >= 8) return;
+        string parent = "null";
+        string posRoom = "?";
+        string name = "?";
+        bool active = false;
+        float hp = -1f;
+        bool dead = false;
+        bool gone = false;
+        try { name = actor.name; } catch (Exception) { }
+        try { parent = actor.ParentRoom == null ? "null" : actor.ParentRoom.GetRoomName(); } catch (Exception) { }
+        try
+        {
+            RoomHandler r = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                actor.CenterPosition.ToIntVector2(VectorConversions.Floor));
+            posRoom = r == null ? "null" : r.GetRoomName();
+        }
+        catch (Exception) { }
+        try { active = actor.gameObject.activeInHierarchy; } catch (Exception) { }
+        try { hp = actor.healthHaver == null ? -1f : actor.healthHaver.GetCurrentHealth(); } catch (Exception) { }
+        try { dead = actor.healthHaver != null && actor.healthHaver.IsDead; } catch (Exception) { }
+        try { gone = actor.IsGone; } catch (Exception) { }
+        combatRejectDetail.Add(reason + ":" + name + " active=" + (active ? 1 : 0)
+            + " hp=" + hp + " dead=" + (dead ? 1 : 0) + " gone=" + (gone ? 1 : 0)
+            + " parent=" + parent + " posRoom=" + posRoom);
+    }
+
+    // 房间入口/出口各打一次：把 enemyStates 里每个副本的判据面值列全，直接看是谁把 boss 挡掉。
+    private void CombatEnemySnapshot(RoomHandler room, string phase)
+    {
+        if (room == null) return;
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        sb.Append("COMBAT-ENEMY-SNAPSHOT phase=").Append(phase)
+            .Append(" room=").Append(room.GetRoomName())
+            .Append(" category=").Append(room.area.PrototypeRoomCategory)
+            .Append(" roomActive=").Append(RoomActiveEnemyCount(room));
+        // 只打印"属于本房间"或"是 boss"的条目：boss 房 27 个副本里前面全是别的房间的小怪，
+        // 截断前 10 条永远看不到 boss。再加一张反查表：本房间自己的活跃敌人是否在 enemyStates 里。
+        int states = 0, inRoomCount = 0, bossCount = 0, shown = 0, skipped = 0;
+        HashSet<int> stateIds = new HashSet<int>();
+        foreach (DictionaryEntry pair in Field<IDictionary>("enemyStates"))
+        {
+            AIActor a0 = null;
+            try { a0 = Member<AIActor>(pair.Value, "actor"); } catch (Exception) { }
+            if (a0 != null) { try { stateIds.Add(a0.GetInstanceID()); } catch (Exception) { } }
+        }
+        foreach (DictionaryEntry pair in Field<IDictionary>("enemyStates"))
+        {
+            AIActor a = null;
+            try { a = Member<AIActor>(pair.Value, "actor"); } catch (Exception) { }
+            if (a == null) continue;
+            states++;
+            string p0 = "null";
+            string pr0 = "?";
+            try { p0 = a.ParentRoom == null ? "null" : a.ParentRoom.GetRoomName(); } catch (Exception) { }
+            try
+            {
+                RoomHandler r0 = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    a.CenterPosition.ToIntVector2(VectorConversions.Floor));
+                pr0 = r0 == null ? "null" : r0.GetRoomName();
+            }
+            catch (Exception) { }
+            bool inRoom = a.ParentRoom == room || pr0 == room.GetRoomName();
+            bool isBoss = a.healthHaver != null && a.healthHaver.IsBoss;
+            if (inRoom) inRoomCount++;
+            if (isBoss) bossCount++;
+            if (!inRoom && !isBoss) continue;
+            if (shown >= 8) { skipped++; continue; }   // 不 break：计数要继续数全
+            shown++;
+            string parent = "null";
+            string posRoom = "?";
+            try { parent = a.ParentRoom == null ? "null" : a.ParentRoom.GetRoomName(); } catch (Exception) { }
+            try
+            {
+                RoomHandler r = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    a.CenterPosition.ToIntVector2(VectorConversions.Floor));
+                posRoom = r == null ? "null" : r.GetRoomName();
+            }
+            catch (Exception) { }
+            sb.Append(" | ").Append(shown).Append(":")
+                .Append(string.IsNullOrEmpty(a.name) ? "?" : a.name)
+                .Append(" active=").Append(a.gameObject.activeInHierarchy ? 1 : 0)
+                .Append(" dead=").Append(a.healthHaver != null && a.healthHaver.IsDead ? 1 : 0)
+                .Append(" gone=").Append(a.IsGone ? 1 : 0)
+                .Append(" boss=").Append(a.healthHaver != null && a.healthHaver.IsBoss ? 1 : 0)
+                .Append(" parent=").Append(parent)
+                .Append(" posRoom=").Append(posRoom)
+                .Append(" inRoom=").Append((a.ParentRoom == room || posRoom == room.GetRoomName()) ? 1 : 0);
+        }
+        sb.Append(" states=").Append(states).Append("/inRoom=").Append(inRoomCount)
+            .Append("/bossFlag=").Append(bossCount).Append("/shown=").Append(shown)
+            .Append("/skipped=").Append(skipped);
+        // 反查：本房间自己的活跃敌人列表（截图通道用的就是这个）里每个 actor 是否登记在 enemyStates。
+        try
+        {
+            List<AIActor> live = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (live != null)
+            {
+                for (int i = 0; i < live.Count && i < 6; i++)
+                {
+                    AIActor a = live[i];
+                    if (a == null) { sb.Append(" | live").Append(i).Append(":null"); continue; }
+                    int id = -1;
+                    try { id = a.GetInstanceID(); } catch (Exception) { }
+                    sb.Append(" | live").Append(i).Append(":").Append(a.name)
+                        .Append(" id=").Append(id)
+                        .Append(" inStates=").Append(stateIds.Contains(id) ? 1 : 0)
+                        .Append(" boss=").Append(a.healthHaver != null && a.healthHaver.IsBoss ? 1 : 0);
+                }
+            }
+        }
+        catch (Exception) { }
+        Log(sb.ToString());
+    }
+
     private List<AIActor> CombatEnemies(RoomHandler room)
     {
         List<AIActor> result = new List<AIActor>();
         foreach (DictionaryEntry pair in Field<IDictionary>("enemyStates"))
         {
             AIActor actor = Member<AIActor>(pair.Value, "actor");
-            if (actor == null || !actor.gameObject.activeInHierarchy
-                || actor.healthHaver == null || actor.healthHaver.IsDead || actor.IsGone
-                || actor.CompanionOwner != null || actor.GetComponent<CompanionController>() != null) continue;
+            if (actor == null) { combatRejectNull++; continue; }
+            if (!actor.gameObject.activeInHierarchy)
+            { combatRejectInactive++; CombatRejectNote("inactive", actor); continue; }
+            if (actor.healthHaver == null)
+            { combatRejectNoHealth++; CombatRejectNote("noHealth", actor); continue; }
+            if (actor.healthHaver.IsDead)
+            { combatRejectDead++; CombatRejectNote("dead", actor); continue; }
+            if (actor.IsGone)
+            { combatRejectGone++; CombatRejectNote("gone", actor); continue; }
+            if (actor.CompanionOwner != null || actor.GetComponent<CompanionController>() != null)
+            { combatRejectCompanion++; CombatRejectNote("companion", actor); continue; }
             if (actor.ParentRoom != room && GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
-                actor.CenterPosition.ToIntVector2(VectorConversions.Floor)) != room) continue;
+                actor.CenterPosition.ToIntVector2(VectorConversions.Floor)) != room)
+            { combatRejectRoom++; CombatRejectNote("room", actor); continue; }
             result.Add(actor);
             combatSeen.Add(actor.GetInstanceID());
             if (actor.healthHaver.IsBoss) combatBossSeen.Add(actor.GetInstanceID());
@@ -1885,6 +2048,9 @@ public sealed partial class RealPlayProbe
         Vector2 goal = CombatRoomGoal(room, room.area.UnitCenter);
         combatFightGoal = goal;
         Log("COMBAT-ROOM floor=" + floor + " step=" + step + " name=" + room.GetRoomName() + " category=" + room.area.PrototypeRoomCategory);
+        // #242：进房先拍一次所有副本的判据面值（清零上一间房的拒绝计数）。
+        CombatEnemyFilterSummary(room);
+        CombatEnemySnapshot(room, "entry");
         if (FullRunMode)
         {
             yield return SelectFullRunWalkGoal(room, until);
@@ -1906,6 +2072,10 @@ public sealed partial class RealPlayProbe
                 combatAvoidUntil = 0f; combatProgressAt = Time.realtimeSinceStartup;
             }
             walkGoal = nextGoal;
+            // #242: the client's boss intro starts while this walk is still running (the room is
+            // entered, the walker has not reached its standoff point yet), so the boss-shot burst has
+            // to be ticked here as well as in the fight loop below.
+            BossShotsTick(room);
             CombatTick("walk", walkGoal); yield return null;
             if (combatPlayer.CurrentRoom == room && CombatEnemies(room).Count > 0) break;
         }
@@ -1937,6 +2107,8 @@ public sealed partial class RealPlayProbe
             // The fight tick publishes the goal it actually walked toward, so a target-less frame
             // falls back to the live fight point instead of the room anchor the room was entered at.
             else CombatTick("fight", combatFightGoal);
+            // #242: 20 Hz capture of the client's boss room (see BossShotsTick in RealPlayCapture.cs).
+            BossShotsTick(room);
             int enemies = CombatEnemies(room).Count;
             sawEnemy |= enemies > 0;
             bool clear = enemies == 0 && !room.IsSealed;
@@ -1964,6 +2136,10 @@ public sealed partial class RealPlayProbe
         CombatRetargetSummary(room);
         CombatTrigger(false); combatPlayer.forcedInput = Vector2.zero;
         if (sawEnemy || combatSeen.Count > seenBefore) combatClears++;
+        CombatEnemySnapshot(room, "exit");
+        if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
+            Log("COMBAT-ENEMY-FILTER room=" + room.GetRoomName() + " sawEnemy=" + (sawEnemy ? 1 : 0)
+                + " bossesSeen=" + combatBossSeen.Count + " " + CombatEnemyFilterSummary(room));
         if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
         {
             if (CombatResponseMode && floor <= 2)
