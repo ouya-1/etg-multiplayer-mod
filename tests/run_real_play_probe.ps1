@@ -309,7 +309,7 @@ function Assert-ProbeHealth {
             # 客机同步加载并生成第 1 层时单帧实测 20.76~21.07 秒（见 player.log 的 FRAME-STATS maxMs），
             # 会让 [Process].Responding 连续为 False，旧的 15 秒口径会在加载完成前 6 秒把运行判死。
             if ($null -eq $owner.HangAt) { $owner.HangAt = Get-Date }
-            if (((Get-Date) - $owner.HangAt).TotalSeconds -ge 45) { throw "UNRESPONSIVE $($owner.Role)" }
+            if (((Get-Date) - $owner.HangAt).TotalSeconds -ge 90) { throw "UNRESPONSIVE $($owner.Role)" }
         } else { $owner.HangAt = $null }
         if ((Test-Path -LiteralPath $done) -and [IO.File]::ReadAllText($done).StartsWith('FAIL')) {
             throw "PROBE_FAILED $($owner.Role): $([IO.File]::ReadAllText($done))"
@@ -319,8 +319,10 @@ function Assert-ProbeHealth {
             # 2026-10-18: 原 20 秒门槛把"客机同步加载首层"误判成卡死。
             # 六次被记为 STALLED 的运行，其 FRAME-STATS 记录的 maxMs 全部落在 20764.99~20980.75ms，
             # 即游戏当时正处在一个约 20.8 秒的同步帧里（首层加载 + 生成），门槛恰好早 0.8 秒触发。
-            # 现在放宽到 45 秒：真卡死仍会被抓到，而"慢加载"改为由 FRAME-STATS 的 maxMs 如实记录。
-            if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -ge 45) {
+            # 进一步测量发现该单帧不是固定值：同一张票两次运行分别是 21.06 秒与 45.61 秒，
+            # 与"同时有多少个进程在抢 CPU"高度相关（客机在同步生成整层）。因此统一放宽到 90 秒，
+            # 并把"最长单帧"作为证据由 FRAME-STATS 的 maxMs 如实记录；真死锁仍会在 90 秒被抓到。
+            if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -ge 90) {
                 throw "FRAME_HEARTBEAT_STALLED $($owner.Role)$(Get-ProbeStallDetail -Runtime $owner.Runtime)"
             }
         } elseif (((Get-Date) - $owner.Start).TotalSeconds -ge 30) {
