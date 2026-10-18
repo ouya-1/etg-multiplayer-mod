@@ -1,0 +1,1157 @@
+// U6 floor progression: a per-floor 1..5 native fixture for the floor-transition work.
+//
+// What this entry does (and deliberately does not do):
+//   * The only floor changes it drives are the game's own objects. Floor 1 is entered through the
+//     foyer door (FoyerGungeonDoor.OnTriggered -> HandleLoading -> DelayedLoadNextLevel,
+//     decompiled/FoyerGungeonDoor.cs:28-53,78-129). Every later floor is reached by defeating that
+//     floor's native boss, walking through the boss room's native connection to data.Exit, and
+//     boarding the native ElevatorDepartureController in the exit room
+//     (decompiled/ElevatorDepartureController.cs:416-472 -> 494-513 -> 287-341 -> 333). If a floor
+//     carries an ExitController instead of an elevator, its native collision path is used
+//     (decompiled/ExitController.cs:39-47). Neither GameManager.LoadNextLevel, WarpToPoint for a
+//     floor change, nor a write to hostFloorCounter/myFloor is used as a shortcut.
+//   * The fixture does not claim that the real path is complete when it is not. A floor whose
+//     elevator/door cannot be reached fails at that floor, with both peers' values in the receipt;
+//     it never skips the floor and continues upward.
+//   * Per floor it records each peer's floorCounter, foyer, nativeFloorReady and the moment it
+//     entered the floor; the two FLOOR-FINGERPRINT layout= values; the DUNGEON-LAYOUT sha= and
+//     localBuilder values; both FLOOR-TIMING load-end lines (host and client), with the client's
+//     descriptorToLoadStartMs and startup=[timerMs,snapshotWaitMs,prepareMs] split out; and the
+//     host-ready -> client-ready delta on the shared wall clock.
+//   * The product log lines are read from the product's own auto-flushed etgm_logs/etgm_pid<pid>.log
+//     file while the game runs; they are the observed values, not values reconstructed from the
+//     fixture's counters. The two peers exchange their own local observations through the shared
+//     run root so each receipt carries both ends of a floor.
+//   * The combat input is the existing native combat driver (CombatTick/WalkCombatRoom/CombatRoute).
+//     The fixture raises the health window (fixtureHealthMaximum) and adds the verified native
+//     Mask_Gun prefab once on floor 1 (fixtureGunId/fixtureGunName); it does not enable god mode or
+//     disable damage/collision.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using BepInEx;
+using Dungeonator;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private bool FloorProgressionMode { get { return Arg("-etgm-floor-progression") == "true"; } }
+
+    private int FloorProgressionRequestedFloors
+    {
+        get
+        {
+            int value;
+            if (!int.TryParse(Arg("-etgm-progression-floors") ?? "5", NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out value)) return 5;
+            return value < 1 ? 1 : (value > 5 ? 5 : value);
+        }
+    }
+
+    private float FloorProgressionSeconds
+    {
+        get
+        {
+            float value;
+            if (!float.TryParse(Arg("-etgm-progression-seconds") ?? "300", NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out value)) return 300f;
+            if (value < 30f) return 30f;
+            if (value > 900f) return 900f;
+            return value;
+        }
+    }
+
+    [Serializable]
+    private sealed class ProgressionPeerSnapshot
+    {
+        public int schema = 1;
+        public string role = "";
+        public int floor;
+        public int floorCounter;
+        public bool foyer;
+        public bool nativeFloorReady;
+        public string loadingObservedUtc = "";
+        public string readyUtc = "";
+        public string fingerprint = "";
+        public string fingerprints = "";
+        public string fingerprintLine = "";
+        public string dungeonSha = "";
+        public string dungeonShas = "";
+        public string localBuilder = "";
+        public string dungeonLine = "";
+        public string hostTimingLine = "";
+        public string clientTimingLine = "";
+        public string hostPeerReadyLine = "";
+        public string clientReadySentLine = "";
+        public int transitionLines;
+        public string transitionTerminalLine = "";
+    }
+
+    [Serializable]
+    private sealed class ProgressionFloorEvidence
+    {
+        public int floor;
+        public string role = "";
+        public int floorCounter;
+        public bool foyer;
+        public bool nativeFloorReady;
+        public string loadingObservedUtc = "";
+        public string readyUtc = "";
+        public string fingerprint = "";
+        public string fingerprints = "";
+        public string fingerprintLine = "";
+        public string dungeonSha = "";
+        public string dungeonShas = "";
+        public string localBuilder = "";
+        public string dungeonLine = "";
+        public string timingHostLine = "";
+        public string timingClientLine = "";
+        public string timingHostFields = "";
+        public string timingClientFields = "";
+        public string descriptorToLoadStartMs = "";
+        public string startupTimerMs = "";
+        public string startupSnapshotWaitMs = "";
+        public string startupPrepareMs = "";
+        public string hostPeerReadyLine = "";
+        public string clientReadySentLine = "";
+        public int transitionLines;
+        public string transitionTerminalLine = "";
+        public string peerRole = "";
+        public int peerFloorCounter = -1;
+        public bool peerFoyer;
+        public bool peerNativeFloorReady;
+        public string peerReadyUtc = "";
+        public string peerFingerprint = "";
+        public string peerFingerprints = "";
+        public string peerDungeonSha = "";
+        public string peerDungeonShas = "";
+        public bool dungeonShaAgree;
+        public string peerLocalBuilder = "";
+        public string peerTimingHostLine = "";
+        public string peerTimingClientLine = "";
+        public string peerDescriptorToLoadStartMs = "";
+        public string hostReadyToClientReadyMs = "";
+        public string criteria = "";
+        public string failure = "";
+        public bool passed;
+    }
+
+    [Serializable]
+    private sealed class ProgressionDeparture
+    {
+        public int floor;
+        public string kind = "";
+        public string objectName = "";
+        public string startedUtc = "";
+        public string counterAfter = "";
+    }
+
+    [Serializable]
+    private sealed class ProgressionReceipt
+    {
+        public int schema = 1;
+        public string mode = "floor-progression";
+        public string role = "";
+        public int floorsRequested;
+        public int seconds;
+        public string startedUtc = "";
+        public string completedUtc = "";
+        public string status = "INCOMPLETE";
+        public int failedFloor;
+        public string failure = "";
+        public string stage = "";
+        public long layoutMismatches;
+        public float fixtureHealthMaximum;
+        public int fixtureGunId;
+        public string fixtureGunName = "";
+        public int combatShots;
+        public int combatHits;
+        public double combatMoved;
+        public int combatBossesSeen;
+        public int combatFloors;
+        public int combatTransitions;
+        public bool nativeUnityExecution = true;
+        public bool directFloorLoads;
+        public bool fixtureWarps;
+        public ProgressionFloorEvidence[] floors = new ProgressionFloorEvidence[0];
+        public ProgressionDeparture[] departures = new ProgressionDeparture[0];
+    }
+
+    [Serializable]
+    private sealed class ProgressionFailure
+    {
+        public string role = "";
+        public int floor;
+        public string reason = "";
+        public string detail = "";
+        public string utc = "";
+    }
+
+    private readonly List<ProgressionFloorEvidence> progressionFloors =
+        new List<ProgressionFloorEvidence>();
+    private readonly List<ProgressionDeparture> progressionDepartures =
+        new List<ProgressionDeparture>();
+    private readonly List<string> progressionProductLines = new List<string>();
+    private string progressionStartedUtc = "";
+    private string progressionStatus = "INCOMPLETE";
+    private string progressionStage = "startup";
+    private string progressionFailureReason = "";
+    private string progressionFailureDetail = "";
+    private string progressionFloorLoadingObservedUtc = "";
+    private string progressionFloorReadyUtc = "";
+    private int progressionCurrentFloor;
+    private int progressionFailureFloor;
+    private int progressionFixtureGunId;
+    private string progressionFixtureGunName = "";
+
+    private string FloorProgressionLogPath()
+    {
+        try
+        {
+            string pluginDirectory = Path.Combine(Paths.PluginPath, "etgm_logs");
+            string pluginPath = Path.Combine(pluginDirectory,
+                "etgm_pid" + System.Diagnostics.Process.GetCurrentProcess().Id + ".log");
+            if (File.Exists(pluginPath)) return pluginPath;
+        }
+        catch (Exception) { }
+        string fallbackDirectory = Path.Combine(
+            Path.Combine(Path.Combine(output, "BepInEx"), "plugins"), "etgm_logs");
+        string fallbackPath = Path.Combine(fallbackDirectory,
+            "etgm_pid" + System.Diagnostics.Process.GetCurrentProcess().Id + ".log");
+        if (File.Exists(fallbackPath)) return fallbackPath;
+        // LogBoth also writes through BepInEx; the reader keeps only FLOOR-/DUNGEON-/NET lines,
+        // so the shared BepInEx log is a usable fallback when the per-pid file is unavailable.
+        string bepInExLog = Path.Combine(Path.Combine(output, "BepInEx"), "LogOutput.log");
+        if (File.Exists(bepInExLog)) return bepInExLog;
+        return fallbackPath;
+    }
+
+    private void ReadFloorProgressionProductLog()
+    {
+        // Rebuild from the start on every pass. A persistent StreamReader can keep returning null
+        // after its first EOF while the game appends more lines, which would silently lose the
+        // host/client load-end line on slower or degraded-network floors.
+        try
+        {
+            string path = FloorProgressionLogPath();
+            if (!File.Exists(path)) return;
+            List<string> fresh = new List<string>();
+            using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite))
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (line.IndexOf("FLOOR-", StringComparison.Ordinal) >= 0
+                        || line.IndexOf("DUNGEON-LAYOUT", StringComparison.Ordinal) >= 0
+                        || line.IndexOf("NET-EMULATION", StringComparison.Ordinal) >= 0)
+                        fresh.Add(line);
+                }
+            }
+            progressionProductLines.Clear();
+            progressionProductLines.AddRange(fresh);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void CloseFloorProgressionProductLog()
+    {
+        // No persistent reader is held; the next pass reopens the product log.
+    }
+
+    private string FloorProgressionPeerRole()
+    {
+        foreach (string candidate in roles)
+            if (candidate != role) return candidate;
+        return "";
+    }
+
+    private string FloorProgressionCounter()
+    {
+        return Field<int>(role == "A" ? "hostFloorCounter" : "myFloor")
+            .ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void WriteFloorProgressionFailureMarker(int floor, string reason, string detail)
+    {
+        try
+        {
+            ProgressionFailure failure = new ProgressionFailure();
+            failure.role = role;
+            failure.floor = floor;
+            failure.reason = reason;
+            failure.detail = detail;
+            failure.utc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            string path = Path.Combine(root, "floor-progression-failure.json");
+            using (FileStream stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write,
+                FileShare.Read))
+            using (StreamWriter writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                writer.Write(JsonUtility.ToJson(failure));
+        }
+        catch (IOException) { }
+        catch (Exception) { }
+    }
+
+    private void CheckFloorProgressionPeerFailure()
+    {
+        if (progressionFailureFloor > 0) return;
+        string path = Path.Combine(root, "floor-progression-failure.json");
+        if (!File.Exists(path)) return;
+        try
+        {
+            string text = File.ReadAllText(path, Encoding.UTF8);
+            ProgressionFailure failure = JsonUtility.FromJson<ProgressionFailure>(text);
+            if (failure == null || failure.floor <= 0 || string.IsNullOrEmpty(failure.reason))
+                return;
+            progressionFailureFloor = failure.floor;
+            progressionFailureReason = "peer-" + failure.reason;
+            progressionFailureDetail = "peer " + failure.role + " floor " + failure.floor + ": "
+                + failure.detail;
+            throw new InvalidOperationException("peer reported floor failure: " + text);
+        }
+        catch (InvalidOperationException) { throw; }
+        catch (IOException) { }
+        catch (Exception) { }
+    }
+
+    private void FailFloorProgression(int floor, string reason, string detail)
+    {
+        progressionFailureFloor = floor;
+        progressionFailureReason = reason;
+        progressionFailureDetail = detail;
+        WriteFloorProgressionFailureMarker(floor, reason, detail);
+        Log("PROGRESSION-FAIL floor=" + floor + " reason=" + reason + " detail=" + detail);
+        throw new InvalidOperationException("floor " + floor + " " + reason + ": " + detail);
+    }
+
+    private IEnumerator WaitFloorProgressionReady(int floor)
+    {
+        float started = Time.realtimeSinceStartup;
+        float until = started + FloorProgressionSeconds;
+        float nextProgress = started + 15f;
+        progressionFloorLoadingObservedUtc = "";
+        bool loadingSeen = false;
+        while (true)
+        {
+            CheckFloorProgressionPeerFailure();
+            GameManager gm = GameManager.Instance;
+            if (gm != null && Field<long>("layoutMismatches") != 0)
+                FailFloorProgression(floor, "layout-mismatch",
+                    "layoutMismatches=" + Field<long>("layoutMismatches"));
+            if (!loadingSeen && gm != null && gm.IsLoadingLevel)
+            {
+                loadingSeen = true;
+                progressionFloorLoadingObservedUtc = DateTime.UtcNow.ToString("o",
+                    CultureInfo.InvariantCulture);
+            }
+            bool ready = gm != null && Field<bool>("sessionStarted")
+                && Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") == floor
+                && !gm.IsFoyer && !gm.IsLoadingLevel && gm.PrimaryPlayer != null
+                && gm.Dungeon != null && gm.Dungeon.data != null
+                && gm.PrimaryPlayer.CurrentRoom != null && !gm.PrimaryPlayer.IsInputOverridden
+                && !gm.PrimaryPlayer.IsFalling
+                && Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor")))
+                && (role == "A" ? Field<int>("hostGenAuthorityFloor") == floor
+                    : Field<int>("lastFollowedFloor") == floor);
+            if (ready) break;
+            float now = Time.realtimeSinceStartup;
+            if (now >= until)
+                FailFloorProgression(floor, "readiness-timeout",
+                    "after " + (now - started).ToString("0.0", CultureInfo.InvariantCulture)
+                    + "s " + FloorWaitDetail(floor));
+            if (now >= nextProgress)
+            {
+                nextProgress = now + 15f;
+                Log("WAIT-PROGRESS floor=" + floor + " role=" + role + " elapsed="
+                    + (now - started).ToString("0.0", CultureInfo.InvariantCulture) + "s "
+                    + FloorWaitDetail(floor));
+            }
+            yield return null;
+        }
+        progressionFloorReadyUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        Log("PROGRESSION-ENTER floor=" + floor + " role=" + role + " readyUtc="
+            + progressionFloorReadyUtc + " loadingObservedUtc="
+            + (string.IsNullOrEmpty(progressionFloorLoadingObservedUtc) ? "none"
+                : progressionFloorLoadingObservedUtc) + " floorCounter=" + FloorProgressionCounter()
+            + " foyer=" + GameManager.Instance.IsFoyer + " nativeFloorReady="
+            + Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor"))));
+    }
+
+    private IEnumerator WaitFloorProgressionEvidence(int floor)
+    {
+        float until = Time.realtimeSinceStartup + Math.Min(60f, FloorProgressionSeconds);
+        float next = 0f;
+        string timingRole = role == "A" ? "host" : "client";
+        while (true)
+        {
+            CheckFloorProgressionPeerFailure();
+            ReadFloorProgressionProductLog();
+            string[] fingerprints = FloorProgressionLog.FingerprintLines(progressionProductLines,
+                timingRole, floor);
+            string[] dungeonLines = FloorProgressionLog.DungeonLines(progressionProductLines,
+                role == "A", floor);
+            string timing = FloorProgressionLog.TimingLine(progressionProductLines, timingRole,
+                "load-end", floor);
+            if (fingerprints.Length > 0 && dungeonLines.Length > 0
+                && !string.IsNullOrEmpty(timing)) break;
+            float now = Time.realtimeSinceStartup;
+            if (now >= until)
+            {
+                Log("PROGRESSION-EVIDENCE-MISSING floor=" + floor + " role=" + role
+                    + " fingerprints=" + fingerprints.Length + " dungeon=" + dungeonLines.Length
+                    + " timing=" + (!string.IsNullOrEmpty(timing)));
+                break;
+            }
+            if (now >= next)
+            {
+                next = now + 2f;
+                Log("PROGRESSION-EVIDENCE-WAIT floor=" + floor + " role=" + role
+                    + " fingerprints=" + fingerprints.Length + " dungeon=" + dungeonLines.Length
+                    + " timing=" + (!string.IsNullOrEmpty(timing)));
+            }
+            yield return null;
+        }
+    }
+
+    private ProgressionPeerSnapshot BuildFloorProgressionSnapshot(int floor)
+    {
+        ReadFloorProgressionProductLog();
+        ProgressionPeerSnapshot snapshot = new ProgressionPeerSnapshot();
+        snapshot.role = role;
+        snapshot.floor = floor;
+        GameManager gm = GameManager.Instance;
+        snapshot.floorCounter = Field<int>(role == "A" ? "hostFloorCounter" : "myFloor");
+        snapshot.foyer = gm != null && gm.IsFoyer;
+        snapshot.nativeFloorReady = Convert.ToBoolean(
+            Call("NativeFloorReady", Field<object>("currentFloorDescriptor")));
+        snapshot.loadingObservedUtc = progressionFloorLoadingObservedUtc;
+        snapshot.readyUtc = progressionFloorReadyUtc;
+        string end = role == "A" ? "host" : "client";
+        string[] fingerprintLines = FloorProgressionLog.FingerprintLines(
+            progressionProductLines, end, floor);
+        List<string> fingerprintValues = new List<string>();
+        foreach (string line in fingerprintLines)
+            fingerprintValues.Add(FloorProgressionLog.Field(line, "layout"));
+        snapshot.fingerprints = FloorProgressionLog.JoinDistinct(fingerprintValues.ToArray());
+        string[] distinctFingerprints = FloorProgressionLog.SplitDistinct(snapshot.fingerprints);
+        snapshot.fingerprint = distinctFingerprints.Length > 0 ? distinctFingerprints[0] : "";
+        snapshot.fingerprintLine = fingerprintLines.Length > 0
+            ? fingerprintLines[fingerprintLines.Length - 1] : "";
+        string[] dungeonLines = FloorProgressionLog.DungeonLines(
+            progressionProductLines, role == "A", floor);
+        List<string> dungeonValues = new List<string>();
+        foreach (string line in dungeonLines)
+            dungeonValues.Add(FloorProgressionLog.Field(line, "sha"));
+        snapshot.dungeonShas = FloorProgressionLog.JoinDistinct(dungeonValues.ToArray());
+        string[] distinctDungeon = FloorProgressionLog.SplitDistinct(snapshot.dungeonShas);
+        snapshot.dungeonSha = distinctDungeon.Length > 0 ? distinctDungeon[0] : "";
+        snapshot.dungeonLine = dungeonLines.Length > 0
+            ? dungeonLines[dungeonLines.Length - 1] : "";
+        string builder = dungeonLines.Length > 0
+            ? FloorProgressionLog.Field(dungeonLines[dungeonLines.Length - 1], "localBuilder") : "";
+        snapshot.localBuilder = string.IsNullOrEmpty(builder) ? "none" : builder;
+        snapshot.hostTimingLine = role == "A"
+            ? FloorProgressionLog.TimingLine(progressionProductLines, "host", "load-end", floor) : "";
+        snapshot.clientTimingLine = role == "B"
+            ? FloorProgressionLog.TimingLine(progressionProductLines, "client", "load-end", floor) : "";
+        snapshot.hostPeerReadyLine = role == "A"
+            ? FloorProgressionLog.TimingLine(progressionProductLines, "host", "peer-ready", floor) : "";
+        snapshot.clientReadySentLine = role == "B"
+            ? FloorProgressionLog.TimingLine(progressionProductLines, "client", "ready-sent", floor) : "";
+        string[] transitions = FloorProgressionLog.TransitionLines(progressionProductLines, floor);
+        snapshot.transitionLines = transitions.Length;
+        for (int i = transitions.Length - 1; i >= 0; i--)
+        {
+            string terminal = FloorProgressionLog.Field(transitions[i], "terminal");
+            if (terminal == "True" || terminal == "true")
+            {
+                snapshot.transitionTerminalLine = transitions[i];
+                break;
+            }
+        }
+        return snapshot;
+    }
+
+    private IEnumerator WaitFloorProgressionFiles(int floor, string label, float seconds)
+    {
+        string ours = role + "-" + label + ".ok";
+        string peers = FloorProgressionPeerRole() + "-" + label + ".ok";
+        float until = Time.realtimeSinceStartup + seconds;
+        while (true)
+        {
+            CheckFloorProgressionPeerFailure();
+            if (File.Exists(Path.Combine(root, ours)) && File.Exists(Path.Combine(root, peers)))
+                break;
+            if (Time.realtimeSinceStartup >= until)
+                FailFloorProgression(floor, "barrier-timeout", "barrier=" + label + " missing="
+                    + (!File.Exists(Path.Combine(root, ours)) ? ours + "," : "")
+                    + (!File.Exists(Path.Combine(root, peers)) ? peers : ""));
+            yield return null;
+        }
+    }
+
+    private IEnumerator ExchangeFloorProgression(int floor)
+    {
+        ProgressionPeerSnapshot local = BuildFloorProgressionSnapshot(floor);
+        string peerRole = FloorProgressionPeerRole();
+        string localPath = Path.Combine(root, role + "-progression-floor" + floor + ".json");
+        string peerPath = Path.Combine(root, peerRole + "-progression-floor" + floor + ".json");
+        File.WriteAllText(localPath, JsonUtility.ToJson(local), new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(root, role + "-progression-floor" + floor + ".ok"), "ready",
+            new UTF8Encoding(false));
+        yield return WaitFloorProgressionFiles(floor, "progression-floor" + floor,
+            Math.Max(150f, FloorProgressionSeconds));
+        ProgressionPeerSnapshot peer = null;
+        try
+        {
+            peer = JsonUtility.FromJson<ProgressionPeerSnapshot>(
+                File.ReadAllText(peerPath, Encoding.UTF8));
+        }
+        catch (Exception error)
+        {
+            FailFloorProgression(floor, "peer-snapshot-unreadable", error.GetType().Name + ": "
+                + error.Message);
+        }
+        if (peer == null || peer.floor != floor || peer.role != peerRole)
+            FailFloorProgression(floor, "peer-snapshot-invalid", "peer=" + peerPath);
+        ProgressionFloorEvidence evidence = JudgeFloorProgression(floor, local, peer);
+        progressionFloors.Add(evidence);
+        WriteFloorProgressionReceipt();
+        Log("PROGRESSION-FLOOR floor=" + floor + " role=" + role + " passed=" + evidence.passed
+            + " A.floorCounter=" + (role == "A" ? local.floorCounter : peer.floorCounter)
+            + " B.floorCounter=" + (role == "B" ? local.floorCounter : peer.floorCounter)
+            + " fingerprint=" + evidence.fingerprint + " peerFingerprint=" + evidence.peerFingerprint
+            + " sha=" + evidence.dungeonSha + " peerSha=" + evidence.peerDungeonSha
+            + " hostReadyToClientReadyMs=" + evidence.hostReadyToClientReadyMs);
+        if (!evidence.passed)
+            FailFloorProgression(floor, "criteria", evidence.failure);
+    }
+
+    private ProgressionFloorEvidence JudgeFloorProgression(int floor,
+        ProgressionPeerSnapshot local, ProgressionPeerSnapshot peer)
+    {
+        ProgressionPeerSnapshot host = role == "A" ? local : peer;
+        ProgressionPeerSnapshot client = role == "B" ? local : peer;
+        ProgressionFloorEvidence evidence = new ProgressionFloorEvidence();
+        evidence.floor = floor;
+        evidence.role = role;
+        evidence.floorCounter = local.floorCounter;
+        evidence.foyer = local.foyer;
+        evidence.nativeFloorReady = local.nativeFloorReady;
+        evidence.loadingObservedUtc = local.loadingObservedUtc;
+        evidence.readyUtc = local.readyUtc;
+        evidence.fingerprint = local.fingerprint;
+        evidence.fingerprints = local.fingerprints;
+        evidence.fingerprintLine = local.fingerprintLine;
+        evidence.dungeonSha = local.dungeonSha;
+        evidence.dungeonShas = local.dungeonShas;
+        evidence.localBuilder = local.localBuilder;
+        evidence.dungeonLine = local.dungeonLine;
+        evidence.timingHostLine = host.hostTimingLine;
+        evidence.timingClientLine = client.clientTimingLine;
+        evidence.timingHostFields = FloorProgressionLog.TimingFields(host.hostTimingLine);
+        evidence.timingClientFields = FloorProgressionLog.TimingFields(client.clientTimingLine);
+        evidence.descriptorToLoadStartMs =
+            FloorProgressionLog.Field(evidence.timingClientLine, "descriptorToLoadStartMs");
+        evidence.startupTimerMs = FloorProgressionLog.StartupValue(evidence.timingClientLine, "timerMs");
+        evidence.startupSnapshotWaitMs = FloorProgressionLog.StartupValue(
+            evidence.timingClientLine, "snapshotWaitMs");
+        evidence.startupPrepareMs = FloorProgressionLog.StartupValue(
+            evidence.timingClientLine, "prepareMs");
+        evidence.hostPeerReadyLine = host.hostPeerReadyLine;
+        evidence.clientReadySentLine = client.clientReadySentLine;
+        evidence.transitionLines = local.transitionLines;
+        evidence.transitionTerminalLine = local.transitionTerminalLine;
+        evidence.peerRole = peer.role;
+        evidence.peerFloorCounter = peer.floorCounter;
+        evidence.peerFoyer = peer.foyer;
+        evidence.peerNativeFloorReady = peer.nativeFloorReady;
+        evidence.peerReadyUtc = peer.readyUtc;
+        evidence.peerFingerprint = peer.fingerprint;
+        evidence.peerFingerprints = peer.fingerprints;
+        evidence.peerDungeonSha = peer.dungeonSha;
+        evidence.peerDungeonShas = peer.dungeonShas;
+        evidence.peerLocalBuilder = peer.localBuilder;
+        evidence.peerTimingHostLine = peer.hostTimingLine;
+        evidence.peerTimingClientLine = peer.clientTimingLine;
+        evidence.peerDescriptorToLoadStartMs =
+            FloorProgressionLog.Field(peer.clientTimingLine, "descriptorToLoadStartMs");
+
+        bool arrived = host.floorCounter == floor && host.nativeFloorReady
+            && client.floorCounter == floor && client.nativeFloorReady;
+        string[] hostFingerprints = FloorProgressionLog.SplitDistinct(host.fingerprints);
+        string[] clientFingerprints = FloorProgressionLog.SplitDistinct(client.fingerprints);
+        bool fingerprintsMatch = hostFingerprints.Length == 1 && clientFingerprints.Length == 1
+            && hostFingerprints[0] == clientFingerprints[0];
+        string[] hostDungeon = FloorProgressionLog.SplitDistinct(host.dungeonShas);
+        string[] clientDungeon = FloorProgressionLog.SplitDistinct(client.dungeonShas);
+        bool dungeonMatch = hostDungeon.Length == 1 && clientDungeon.Length == 1
+            && hostDungeon[0] == clientDungeon[0];
+        evidence.dungeonShaAgree = dungeonMatch;
+        string timingMissing;
+        bool timingComplete = FloorProgressionLog.TimingComplete(evidence.timingHostLine,
+            evidence.timingClientLine, out timingMissing);
+        evidence.hostReadyToClientReadyMs = FloorProgressionLog.DeltaMs(host.readyUtc,
+            client.readyUtc);
+        bool deltaRecorded = !string.IsNullOrEmpty(evidence.hostReadyToClientReadyMs);
+        evidence.passed = arrived && fingerprintsMatch && timingComplete && deltaRecorded;
+        evidence.criteria = "arrived=" + arrived + " fingerprints=" + fingerprintsMatch
+            + " dungeonSha=" + dungeonMatch + " timing=" + timingComplete
+            + " readyDelta=" + deltaRecorded;
+        if (!evidence.passed)
+        {
+            string reasons = "";
+            if (!arrived) reasons += "both-ends-floor; ";
+            if (!fingerprintsMatch) reasons += "fingerprints; ";
+            if (!timingComplete) reasons += "timing-fields(" + timingMissing + "); ";
+            if (!deltaRecorded) reasons += "ready-delta; ";
+            evidence.failure = reasons + "A{floorCounter=" + host.floorCounter
+                + ",foyer=" + host.foyer + ",nativeFloorReady=" + host.nativeFloorReady
+                + ",readyUtc=" + host.readyUtc + ",fingerprints=" + host.fingerprints
+                + ",dungeonShas=" + host.dungeonShas + ",timingHost="
+                + (string.IsNullOrEmpty(host.hostTimingLine) ? "missing" : "present")
+                + "} B{floorCounter=" + client.floorCounter
+                + ",foyer=" + client.foyer + ",nativeFloorReady=" + client.nativeFloorReady
+                + ",readyUtc=" + client.readyUtc + ",fingerprints=" + client.fingerprints
+                + ",dungeonShas=" + client.dungeonShas + ",timingClient="
+                + (string.IsNullOrEmpty(client.clientTimingLine) ? "missing" : "present")
+                + "}";
+        }
+        return evidence;
+    }
+
+    private void WriteFloorProgressionReceipt()
+    {
+        if (string.IsNullOrEmpty(output)) return;
+        try
+        {
+            string completedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            ProgressionReceipt receipt = new ProgressionReceipt();
+            receipt.role = role;
+            receipt.floorsRequested = FloorProgressionRequestedFloors;
+            receipt.seconds = (int)FloorProgressionSeconds;
+            receipt.startedUtc = progressionStartedUtc;
+            receipt.completedUtc = completedUtc;
+            receipt.status = progressionStatus;
+            receipt.failedFloor = progressionFailureFloor;
+            receipt.failure = progressionFailureReason
+                + (string.IsNullOrEmpty(progressionFailureDetail) ? ""
+                    : ": " + progressionFailureDetail);
+            receipt.stage = progressionStage;
+            try { receipt.layoutMismatches = Field<long>("layoutMismatches"); }
+            catch (Exception) { receipt.layoutMismatches = -1; }
+            receipt.fixtureHealthMaximum = InstanceFixtureHealth;
+            receipt.fixtureGunId = progressionFixtureGunId;
+            receipt.fixtureGunName = progressionFixtureGunName;
+            receipt.combatShots = combatShots;
+            receipt.combatHits = combatHits;
+            receipt.combatMoved = combatMoved;
+            receipt.combatBossesSeen = combatBossSeen.Count;
+            receipt.combatFloors = combatFloors;
+            receipt.combatTransitions = combatTransitions;
+            receipt.directFloorLoads = false;
+            receipt.fixtureWarps = false;
+            receipt.floors = progressionFloors.ToArray();
+            receipt.departures = progressionDepartures.ToArray();
+            File.WriteAllText(Path.Combine(output, "floor-progression.json"),
+                JsonUtility.ToJson(receipt, true), new UTF8Encoding(false));
+            List<string> rows = new List<string>();
+            rows.Add("role\tfloor\tfloorCounter\tfoyer\tnativeFloorReady\treadyUtc\tpeerReadyUtc"
+                + "\tfingerprint\tpeerFingerprint\tdungeonSha\tpeerDungeonSha"
+                + "\tdescriptorToLoadStartMs\tstartupTimerMs\tstartupSnapshotWaitMs\tstartupPrepareMs"
+                + "\thostReadyToClientReadyMs\tcriteria\tpassed");
+            foreach (ProgressionFloorEvidence row in progressionFloors)
+                rows.Add(string.Join("\t", new string[] {
+                    FloorProgressionCell(row.role), row.floor.ToString(CultureInfo.InvariantCulture),
+                    row.floorCounter.ToString(CultureInfo.InvariantCulture), row.foyer.ToString(),
+                    row.nativeFloorReady.ToString(), FloorProgressionCell(row.readyUtc),
+                    FloorProgressionCell(row.peerReadyUtc), FloorProgressionCell(row.fingerprint),
+                    FloorProgressionCell(row.peerFingerprint), FloorProgressionCell(row.dungeonSha),
+                    FloorProgressionCell(row.peerDungeonSha),
+                    FloorProgressionCell(row.descriptorToLoadStartMs),
+                    FloorProgressionCell(row.startupTimerMs),
+                    FloorProgressionCell(row.startupSnapshotWaitMs),
+                    FloorProgressionCell(row.startupPrepareMs),
+                    FloorProgressionCell(row.hostReadyToClientReadyMs),
+                    FloorProgressionCell(row.criteria), row.passed.ToString()
+                }));
+            File.WriteAllLines(Path.Combine(output, "floor-progression.tsv"), rows.ToArray(),
+                new UTF8Encoding(false));
+        }
+        catch (Exception error)
+        {
+            Log("PROGRESSION-RECEIPT-ERROR " + error);
+        }
+    }
+
+    private static string FloorProgressionCell(string value)
+    {
+        return (value ?? "").Replace("\t", " ").Replace("\r", " ").Replace("\n", " ");
+    }
+
+    private IEnumerator ClearFloorProgression(int floor)
+    {
+        float now = Time.realtimeSinceStartup;
+        float deadline = now + Math.Max(120f, FloorProgressionSeconds);
+        if (combatPlayer == null || GameManager.Instance.PrimaryPlayer != combatPlayer)
+            FailFloorProgression(floor, "player-changed", "native primary player changed");
+        // The previous floor's arrival elevator is a native cabin; walking out of it is the same
+        // on-foot exit the full-run driver uses, not a warp.
+        yield return FullRunLeaveArrivalElevator(deadline);
+        CheckFloorProgressionPeerFailure();
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        if (data.Exit == null)
+            FailFloorProgression(floor, "exit-room-missing", "DungeonData.Exit is null");
+        RoomHandler boss = null;
+        foreach (RoomHandler room in data.rooms)
+            if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
+                && room.area.PrototypeRoomBossSubcategory == PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS)
+            { boss = room; break; }
+        if (boss == null)
+            FailFloorProgression(floor, "boss-room-missing", "no native FLOOR_BOSS room generated");
+        List<RoomHandler> route = CombatRoute(combatPlayer.CurrentRoom, boss);
+        int step = 0;
+        foreach (RoomHandler room in route)
+        {
+            CheckFloorProgressionPeerFailure();
+            yield return WalkCombatRoom(room, floor, ++step);
+        }
+        CheckFloorProgressionPeerFailure();
+        List<RoomHandler> exitRoute = CombatRoute(boss, data.Exit);
+        if (exitRoute.Count == 0)
+            FailFloorProgression(floor, "exit-route-missing", "native room graph has no boss->exit route");
+        yield return WalkFullRunBossExitRoute(boss, exitRoute, floor, step);
+        CheckFloorProgressionPeerFailure();
+        // Both peers stand in the native exit room before either boards: the elevator's own
+        // COOP_2_PLAYER gate refuses departure until every living player is inside its trigger.
+        File.WriteAllText(Path.Combine(root, role + "-progression-exit" + floor + ".ok"), "ready",
+            new UTF8Encoding(false));
+        yield return WaitFloorProgressionFiles(floor, "progression-exit" + floor,
+            Math.Max(150f, FloorProgressionSeconds));
+        string departureKind = "";
+        string departureName = "";
+        ElevatorDepartureController elevator = FindFloorProgressionElevator(data);
+        if (elevator != null)
+        {
+            departureKind = "elevator";
+            departureName = elevator.gameObject.name;
+            Log("PROGRESSION-DEPART-BEGIN floor=" + floor + " role=" + role + " kind=elevator"
+                + " object=" + departureName + " spawn=" + elevator.spawnTransform.position);
+            yield return FullRunBoardElevator(elevator, floor);
+        }
+        else
+        {
+            ExitController exitDoor = FindFloorProgressionExitDoor(data);
+            if (exitDoor == null)
+                FailFloorProgression(floor, "native-exit-missing",
+                    "no ElevatorDepartureController or ExitController in data.Exit");
+            departureKind = "exit-door";
+            departureName = exitDoor.gameObject.name;
+            Log("PROGRESSION-DEPART-BEGIN floor=" + floor + " role=" + role + " kind=exit-door"
+                + " object=" + departureName);
+            yield return WalkFloorProgressionExitDoor(exitDoor, floor, deadline);
+        }
+        yield return WaitFloorProgressionChanged(floor);
+        combatFloors++;
+        combatTransitions++;
+        ProgressionDeparture departure = new ProgressionDeparture();
+        departure.floor = floor;
+        departure.kind = departureKind;
+        departure.objectName = departureName;
+        departure.startedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        departure.counterAfter = FloorProgressionCounter();
+        progressionDepartures.Add(departure);
+        WriteFloorProgressionReceipt();
+        Log("PROGRESSION-DEPART floor=" + floor + " role=" + role + " kind=" + departureKind
+            + " object=" + departureName + " counterAfter=" + departure.counterAfter);
+    }
+
+    private static bool FloorProgressionExitArea(DungeonData data, RoomHandler room)
+    {
+        if (data == null || data.Exit == null || room == null) return false;
+        return room == data.Exit || data.Exit.connectedRooms.Contains(room);
+    }
+
+    private ElevatorDepartureController FindFloorProgressionElevator(DungeonData data)
+    {
+        ElevatorDepartureController best = null;
+        float bestDistance = float.MaxValue;
+        foreach (ElevatorDepartureController candidate in
+            UnityEngine.Object.FindObjectsOfType<ElevatorDepartureController>())
+        {
+            if (candidate == null || candidate.spawnTransform == null) continue;
+            IntVector2 cell = ((Vector2)candidate.spawnTransform.position)
+                .ToIntVector2(VectorConversions.Floor);
+            RoomHandler room = data.CheckInBoundsAndValid(cell.x, cell.y)
+                ? data.GetAbsoluteRoomFromPosition(cell) : null;
+            // Only the native exit room or its immediate neighbour can own the departure elevator;
+            // a global nearest search would board the arrival cabin and never change floors.
+            if (!FloorProgressionExitArea(data, room)) continue;
+            float distance = Vector2.Distance(combatPlayer.CenterPosition,
+                candidate.spawnTransform.position);
+            if (distance < bestDistance) { best = candidate; bestDistance = distance; }
+        }
+        return best;
+    }
+
+    private ExitController FindFloorProgressionExitDoor(DungeonData data)
+    {
+        ExitController best = null;
+        float bestDistance = float.MaxValue;
+        foreach (ExitController candidate in UnityEngine.Object.FindObjectsOfType<ExitController>())
+        {
+            if (candidate == null) continue;
+            IntVector2 cell = ((Vector2)candidate.transform.position)
+                .ToIntVector2(VectorConversions.Floor);
+            RoomHandler room = data.CheckInBoundsAndValid(cell.x, cell.y)
+                ? data.GetAbsoluteRoomFromPosition(cell) : null;
+            if (!FloorProgressionExitArea(data, room)) continue;
+            float distance = Vector2.Distance(combatPlayer.CenterPosition,
+                candidate.transform.position);
+            if (distance < bestDistance) { best = candidate; bestDistance = distance; }
+        }
+        return best;
+    }
+
+    private IEnumerator WalkFloorProgressionExitDoor(ExitController exitDoor, int floor,
+        float deadline)
+    {
+        SpeculativeRigidbody body = exitDoor.GetComponentInChildren<SpeculativeRigidbody>();
+        if (body == null)
+            FailFloorProgression(floor, "exit-door-body-missing",
+                "native ExitController has no SpeculativeRigidbody");
+        while (Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") == floor
+            && !GameManager.Instance.IsLoadingLevel)
+        {
+            CheckFloorProgressionPeerFailure();
+            if (Time.realtimeSinceStartup >= deadline)
+                FailFloorProgression(floor, "exit-door-timeout", "native ExitController not crossed");
+            CombatTick("progression-exit-door", body.UnitCenter);
+            yield return null;
+        }
+        if (combatPlayer != null)
+        {
+            combatPlayer.usingForcedInput = false;
+            combatPlayer.forcedInput = Vector2.zero;
+        }
+        CombatTrigger(false);
+    }
+
+    private IEnumerator WaitFloorProgressionChanged(int floor)
+    {
+        float until = Time.realtimeSinceStartup + Math.Max(120f, FloorProgressionSeconds);
+        while (Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") <= floor)
+        {
+            CheckFloorProgressionPeerFailure();
+            if (Time.realtimeSinceStartup >= until)
+                FailFloorProgression(floor, "departure-timeout",
+                    "native departure did not change floor counter from " + floor);
+            yield return null;
+        }
+        Log("PROGRESSION-DEPART-LOADED floor=" + floor + " role=" + role + " counter="
+            + FloorProgressionCounter() + " loading=" + GameManager.Instance.IsLoadingLevel);
+    }
+
+    // The native Mask_Gun prefab is the same diagnostic weapon the full-run driver verifies. It is
+    // added once on floor 1 so the fixture can actually clear every natural boss with a native gun;
+    // it does not touch floor loading, layout, damage permissions or the elevator gate.
+    private void PrepareFloorProgressionGun()
+    {
+        Gun gun = null;
+        int matches = 0;
+        foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
+        {
+            Gun candidate = item as Gun;
+            if (candidate == null || candidate.PickupObjectId != 338 || candidate.name != "Mask_Gun")
+                continue;
+            gun = candidate;
+            matches++;
+        }
+        Check(matches == 1 && gun != null && gun.InfiniteAmmo && gun.DefaultModule != null
+            && gun.DefaultModule.projectiles != null && gun.DefaultModule.projectiles.Count > 0,
+            "floor progression native Mask_Gun 338 prefab");
+        Gun acquired = combatPlayer.inventory.AddGunToInventory(gun, true);
+        Check(acquired != null && combatPlayer.CurrentGun == acquired,
+            "floor progression fixture gun equipped");
+        progressionFixtureGunId = acquired.PickupObjectId;
+        progressionFixtureGunName = acquired.name;
+        Log("PROGRESSION-GUN role=" + role + " id=" + progressionFixtureGunId
+            + " name=" + progressionFixtureGunName + " infiniteAmmo=" + acquired.InfiniteAmmo);
+    }
+
+    private IEnumerator RunFloorProgression()
+    {
+        progressionStartedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        progressionStatus = "INCOMPLETE";
+        progressionStage = "setup";
+        progressionFailureFloor = 0;
+        progressionFailureReason = "";
+        progressionFailureDetail = "";
+        progressionFloors.Clear();
+        progressionDepartures.Clear();
+        CloseFloorProgressionProductLog();
+        try
+        {
+            RequestFixtureHealth();
+            combatPlayer = GameManager.Instance.PrimaryPlayer;
+            Check(combatPlayer != null && combatPlayer.healthHaver != null,
+                "floor progression native player exists");
+            Check(!combatPlayer.healthHaver.PreventAllDamage,
+                "floor progression native damage enabled");
+            combatPlayer.PostProcessProjectile += ObserveCombatPlayerShot;
+            combatPlayer.specRigidbody.OnCollision += ObserveCombatCollision;
+            combatActive = true;
+            combatLastPosition = combatPlayer.CenterPosition;
+            combatObstacles.Clear();
+            combatPath.Clear();
+            combatPathAt = 0;
+            combatRepathAt = 0f;
+            combatAvoidUntil = 0f;
+            combatRollAt = Time.realtimeSinceStartup + 2f;
+            int floors = FloorProgressionRequestedFloors;
+            Log("PROGRESSION start role=" + role + " floors=" + floors + " seconds="
+                + FloorProgressionSeconds.ToString("0", CultureInfo.InvariantCulture)
+                + " fixtureHealthMaximum=" + InstanceFixtureHealth.ToString("0.0",
+                    CultureInfo.InvariantCulture) + " godMode=false directFloorLoads=false"
+                + " fixtureWarps=false");
+            for (int floor = 1; floor <= floors; floor++)
+            {
+                progressionCurrentFloor = floor;
+                progressionStage = "floor " + floor + " readiness";
+                yield return WaitFloorProgressionReady(floor);
+                Log("READY native floor " + floor);
+                if (floor == 1 && progressionFixtureGunId == 0) PrepareFloorProgressionGun();
+                progressionStage = "floor " + floor + " timing evidence";
+                yield return WaitFloorProgressionEvidence(floor);
+                progressionStage = "floor " + floor + " peer exchange";
+                yield return ExchangeFloorProgression(floor);
+                if (floor >= floors) break;
+                progressionStage = "floor " + floor + " boss egress and native departure";
+                yield return ClearFloorProgression(floor);
+            }
+            progressionStatus = "PASS";
+            Log("PROGRESSION PASS floors=" + floors + " departures=" + progressionDepartures.Count);
+        }
+        finally
+        {
+            ReleaseCombatInput();
+            if (combatTrace != null) { combatTrace.Dispose(); combatTrace = null; }
+            CloseFloorProgressionProductLog();
+            if (progressionStatus != "PASS")
+            {
+                progressionStatus = "FAIL";
+                if (progressionFailureFloor <= 0) progressionFailureFloor = progressionCurrentFloor;
+                if (string.IsNullOrEmpty(progressionFailureReason))
+                {
+                    progressionFailureReason = "unexpected-failure";
+                    progressionFailureDetail = "failure during " + progressionStage;
+                }
+            }
+            WriteFloorProgressionReceipt();
+        }
+    }
+}
+
+// Pure, Unity-free parsing of the product's floor lines. It is deliberately a separate class so an
+// offline self-check can compile and exercise it without a running game; the driver and the wrapper
+// receipt consume exactly these fields.
+internal static class FloorProgressionLog
+{
+    internal static string Field(string line, string key)
+    {
+        if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(key)) return "";
+        string token = key + "=";
+        int at = line.IndexOf(token, StringComparison.Ordinal);
+        while (at >= 0)
+        {
+            bool boundary = at == 0 || line[at - 1] == ' ' || line[at - 1] == '['
+                || line[at - 1] == ',' || line[at - 1] == '\t';
+            if (boundary) break;
+            at = line.IndexOf(token, at + 1, StringComparison.Ordinal);
+        }
+        if (at < 0) return "";
+        int start = at + token.Length;
+        int end = start;
+        while (end < line.Length)
+        {
+            char c = line[end];
+            if (c == ' ' || c == ']' || c == ',' || c == '\t' || c == '\r' || c == '\n') break;
+            end++;
+        }
+        return line.Substring(start, end - start);
+    }
+
+    internal static string[] FingerprintLines(IEnumerable<string> lines, string end, int floor)
+    {
+        List<string> result = new List<string>();
+        string suffix = " floor=" + floor.ToString(CultureInfo.InvariantCulture) + " ";
+        string marker = "end=" + end;
+        foreach (string line in lines)
+        {
+            if (line == null || line.IndexOf("FLOOR-FINGERPRINT", StringComparison.Ordinal) < 0)
+                continue;
+            if (line.IndexOf(marker, StringComparison.Ordinal) < 0) continue;
+            if (line.IndexOf(suffix, StringComparison.Ordinal) < 0) continue;
+            result.Add(line);
+        }
+        return result.ToArray();
+    }
+
+    internal static string[] DungeonLines(IEnumerable<string> lines, bool host, int floor)
+    {
+        List<string> result = new List<string>();
+        string marker = "DUNGEON-LAYOUT " + (host ? "CAPTURE" : "REPLAY") + " floor="
+            + floor.ToString(CultureInfo.InvariantCulture) + " ";
+        foreach (string line in lines)
+        {
+            if (line == null) continue;
+            if (line.IndexOf(marker, StringComparison.Ordinal) < 0) continue;
+            result.Add(line);
+        }
+        return result.ToArray();
+    }
+
+    internal static string TimingLine(IEnumerable<string> lines, string timingRole,
+        string eventName, int floor)
+    {
+        string marker = "FLOOR-TIMING role=" + timingRole + " event=" + eventName + " gen="
+            + floor.ToString(CultureInfo.InvariantCulture) + " ";
+        string found = "";
+        foreach (string line in lines)
+        {
+            if (line == null) continue;
+            if (line.IndexOf(marker, StringComparison.Ordinal) < 0) continue;
+            found = line;
+        }
+        return found;
+    }
+
+    internal static string[] TransitionLines(IEnumerable<string> lines, int floor)
+    {
+        List<string> result = new List<string>();
+        string marker = "FLOOR-TRANSITION floor="
+            + floor.ToString(CultureInfo.InvariantCulture) + " ";
+        foreach (string line in lines)
+        {
+            if (line == null) continue;
+            if (line.IndexOf(marker, StringComparison.Ordinal) < 0) continue;
+            result.Add(line);
+        }
+        return result.ToArray();
+    }
+
+    internal static string TimingFields(string line)
+    {
+        if (string.IsNullOrEmpty(line)) return "";
+        List<string> keys = new List<string>();
+        keys.Add("role"); keys.Add("event"); keys.Add("gen"); keys.Add("epoch"); keys.Add("scene");
+        if (Field(line, "role") == "host")
+        {
+            keys.Add("early"); keys.Add("earlyLeadMs"); keys.Add("descriptorWallMs");
+            keys.Add("loadMs"); keys.Add("earlySendsTotal"); keys.Add("earlySkipsTotal");
+            keys.Add("peerReady"); keys.Add("wallMs");
+        }
+        else
+        {
+            keys.Add("descriptorWallMs"); keys.Add("descriptorToLoadStartMs");
+            keys.Add("startup"); keys.Add("loadMs"); keys.Add("wallMs");
+        }
+        List<string> parts = new List<string>();
+        foreach (string key in keys) parts.Add(key + "=" + Field(line, key));
+        if (Field(line, "role") == "client")
+        {
+            parts.Add("timerMs=" + StartupValue(line, "timerMs"));
+            parts.Add("snapshotWaitMs=" + StartupValue(line, "snapshotWaitMs"));
+            parts.Add("prepareMs=" + StartupValue(line, "prepareMs"));
+        }
+        return string.Join(" ", parts.ToArray());
+    }
+
+    internal static string StartupValue(string line, string key)
+    {
+        if (string.IsNullOrEmpty(line)) return "";
+        int start = line.IndexOf("startup=[", StringComparison.Ordinal);
+        if (start < 0) return "";
+        int end = line.IndexOf(']', start);
+        if (end < 0) return "";
+        string body = line.Substring(start + 9, end - start - 9);
+        string[] parts = body.Split(',');
+        foreach (string part in parts)
+        {
+            int equals = part.IndexOf('=');
+            if (equals <= 0) continue;
+            if (part.Substring(0, equals).Trim() == key) return part.Substring(equals + 1).Trim();
+        }
+        return "";
+    }
+
+    internal static bool TimingComplete(string hostLine, string clientLine, out string missing)
+    {
+        missing = "";
+        if (string.IsNullOrEmpty(hostLine)) { missing = "host-line"; return false; }
+        if (string.IsNullOrEmpty(clientLine)) { missing = "client-line"; return false; }
+        if (Field(hostLine, "role") != "host" || Field(hostLine, "event") != "load-end")
+        { missing = "host-role-event"; return false; }
+        string[] hostKeys = { "gen", "epoch", "scene", "early", "earlyLeadMs",
+            "descriptorWallMs", "loadMs", "earlySendsTotal", "earlySkipsTotal", "peerReady", "wallMs" };
+        foreach (string key in hostKeys)
+            if (Field(hostLine, key).Length == 0) { missing = "host." + key; return false; }
+        if (!IsInteger(Field(hostLine, "loadMs"))) { missing = "host.loadMs-value"; return false; }
+        if (Field(clientLine, "role") != "client" || Field(clientLine, "event") != "load-end")
+        { missing = "client-role-event"; return false; }
+        string[] clientKeys = { "gen", "epoch", "scene", "descriptorWallMs",
+            "descriptorToLoadStartMs", "startup", "loadMs", "wallMs" };
+        foreach (string key in clientKeys)
+            if (Field(clientLine, key).Length == 0) { missing = "client." + key; return false; }
+        if (!IsInteger(Field(clientLine, "descriptorToLoadStartMs")))
+        { missing = "client.descriptorToLoadStartMs-value"; return false; }
+        string[] startupKeys = { "timerMs", "snapshotWaitMs", "prepareMs" };
+        foreach (string key in startupKeys)
+            if (!IsInteger(StartupValue(clientLine, key))) { missing = "client.startup." + key; return false; }
+        return true;
+    }
+
+    private static bool IsInteger(string text)
+    {
+        int value;
+        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
+
+    internal static string DeltaMs(string earlierUtc, string laterUtc)
+    {
+        DateTime earlier, later;
+        if (!DateTime.TryParse(earlierUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind,
+                out earlier)) return "";
+        if (!DateTime.TryParse(laterUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind,
+                out later)) return "";
+        double milliseconds = (later - earlier).TotalMilliseconds;
+        if (double.IsNaN(milliseconds) || double.IsInfinity(milliseconds)) return "";
+        return Math.Round(milliseconds).ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    internal static string JoinDistinct(string[] values)
+    {
+        List<string> unique = new List<string>();
+        foreach (string value in values)
+        {
+            if (string.IsNullOrEmpty(value)) continue;
+            if (!unique.Contains(value)) unique.Add(value);
+        }
+        return string.Join(";", unique.ToArray());
+    }
+
+    internal static string[] SplitDistinct(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return new string[0];
+        List<string> unique = new List<string>();
+        string[] parts = text.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string part in parts)
+            if (!unique.Contains(part)) unique.Add(part);
+        return unique.ToArray();
+    }
+}

@@ -4,6 +4,8 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [switch]$HostContinuationFault, [switch]$HostRestart, [switch]$HostRestartWorldMutation,
     [ValidateRange(2,4)][int]$RoleCount = 2, [ValidateRange(1,2147483647)][int]$Seed = 892748981,
     [ValidateRange(2,5)][int]$FloorCount = 2,
+    [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
+    [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
     [ValidateSet('Mainline','Abbey','BossRush')][string]$FullRunRoute = 'Mainline',
     [switch]$BossRushSkipPayment,
     [switch]$FreshHost, [string]$HostSaveDirectory, [string]$ClientSaveDirectory, [switch]$PrimaryDisplay,
@@ -81,6 +83,16 @@ if ($IsolationOnly -and ($Combat -or $Response -or $Round2 -or $Tables -or $Prep
     throw 'IsolationOnly must not start gameplay or a relay session.'
 }
 if ($Combat -and ($Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 2)) { throw 'Combat is a distinct two-floor native gameplay mode.' }
+# The floor-progression entry is a separate two-peer native run with its own per-floor receipt.
+if ($FloorProgression -and ($Combat -or $FullRun -or $Round2 -or $Response -or $WaterFixture -or $Tables -or $PreplacedTables -or $IsolationOnly -or $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2)) {
+    throw 'FloorProgression is a separate two-peer native progression run.'
+}
+if ($FloorProgression -and ($ProjectileCase -or $ProjectileInstance -or $ProjectileMotionTrace -or $ProjectileAllocationTrace -or $ProjectileCaseArena -or $ProjectileInstanceArena)) {
+    throw 'FloorProgression is not a projectile observation.'
+}
+if (-not $FloorProgression -and ($ProgressionFloors -ne 5 -or $ProgressionSeconds -ne 300)) {
+    throw 'Progression parameters require FloorProgression.'
+}
 if ($Response -and $Combat) { throw 'Response observation is distinct from combat mode.' }
 if ($ProjectileAllocationTrace -and (-not $ProjectileCase -or $ProjectileMotionTrace)) {
     throw 'Allocation observation requires a projectile case without per-projectile motion tracing.'
@@ -457,7 +469,7 @@ try {
     foreach ($name in @('run_real_play_probe.ps1','analyze_probe_experience.ps1','analyze_fullrun_coverage.ps1','GoalAudit.ps1','goal-audit.json','ProbeRunRules.ps1','ProbeAuthorizedLive.ps1','ProbeRecoveryRestart.ps1','ProbeRecoveryFault.ps1','ProbeHostContinuationFault.ps1','ProbeHostRestart.ps1','ProbeHostRestartWorld.ps1','ProbeWindowLayout.ps1','TestDesktopGuard.cs','ProbeFailureDump.cs','ProbeDesktopCapture.cs','RealPlayCapture.cs',
         'ProbeWindowCapture.cpp','build_probe_window_capture.ps1','RealPlayMusicTrace.cs','RealPlayClock.cs','RealPlayRoomCamera.cs','RealPlayProjectileVisuals.cs','RealPlayProjectileMotion.cs','RealPlayProjectileCases.cs','RealPlayProjectileCaseDiagnostics.cs','ProjectileCaseWave.cs','RealPlayTeammateProjectileCase.cs','RealPlayProjectilePacketObservation.cs','RealPlayProjectileInstance.cs','RealPlayProjectileInstanceArena.cs','projectile-cases.json','RealPlayRedShotgunInstance.cs','RealPlayBashelliskPressure.cs','RealPlayBulletKingInstance.cs','RealPlayBulletKingPattern.cs','RealPlayBulletKingCrazySpin.cs','RealPlayChancebulonInstance.cs','RealPlayInstantRoomInstance.cs','RealPlayBoomerangInstance.cs','RealPlayInputGuidedInstance.cs','RealPlayRobotechInstance.cs','RealPlayGrenadeInstance.cs','RealPlayTachyonInstance.cs','RealPlayInstantSingleInstance.cs','RealPlayRaidenBeamInstance.cs','RealPlayBlackHoleInstance.cs','RealPlayTrailZoneInstance.cs','RealPlayPurpleWizardInstance.cs','RealPlayDraGunNegativeSpaceInstance.cs','RealPlayShotgrubManAttackInstance.cs','RealPlayTankTreaderInstance.cs','RealPlayLeadMaidenInstance.cs','RealPlayBlueShotgunInstance.cs','RealPlayGatlingGullBigShotInstance.cs','RealPlayDraGunRocketInstance.cs','BossIntroBlobulordInstance.cs','RealPlayEnemyVisuals.cs','RealPlayExplosionTrace.cs','RealPlayStatueVfxTrace.cs','RealPlayMineFlayerInstance.cs',
         'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs','ProbePlatformIsolation.cs',
-        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
+        'RealPlayProbe.cs','RealPlayPickupHotfix.cs','RealPlayRecoveryCompletion.cs','RealPlayRecoveryRestart.cs','RealPlayRecoveryFault.cs','RealPlayHostContinuationFault.cs','RealPlayHostRestart.cs','RealPlayHostRestartWorld.cs','RealPlayCombat.cs','RealPlayFloorProgressionInstance.cs','RealPlayFullRun.cs','RealPlayBossRush.cs','RealPlayFullRunCoop.cs','RealPlayWaterFixture.cs','RealPlayResponse.cs','RealPlayCombatResponse.cs','RealPlayObstacleTrace.cs','RealPlayDeathTrace.cs','ProbeIsolationEvidence.cs','DungeonGenerationTrace.cs','RealPlayRound2.cs',
         'RealPlaySteamRelay.cs','RealPlayRound2Environment.cs','DungeonAuthorityCodecChecks.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
         $sourceHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $inputs $name)).Hash
@@ -530,6 +542,7 @@ try {
         (Join-Path $inputs 'ProbePlatformIsolation.cs') (Join-Path $inputs 'ProbePlatformPolicy.cs') `
         (Join-Path $inputs 'RealPlayRound2.cs') `
         (Join-Path $inputs 'RealPlayCombat.cs') `
+        (Join-Path $inputs 'RealPlayFloorProgressionInstance.cs') `
         (Join-Path $inputs 'RealPlayPickupHotfix.cs') `
         (Join-Path $inputs 'RealPlayRecoveryCompletion.cs') `
         (Join-Path $inputs 'RealPlayRecoveryRestart.cs') `
@@ -748,6 +761,10 @@ try {
         if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
+        if ($FloorProgression) {
+            $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
+                '-etgm-progression-seconds',$ProgressionSeconds.ToString(),'-etgm-godmode','false')
+        }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }
         if ($RecoveryCompletion) { $argsList += @('-etgm-recovery-completion','true') }
@@ -1064,7 +1081,12 @@ try {
                 hostContinuationFault=[bool]$HostContinuationFault;
                 hostRestart=[bool]$HostRestart;
                 hostRestartWorldMutation=[bool]$HostRestartWorldMutation;
-                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
+                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
+                floorProgression=[bool]$FloorProgression; progressionFloors=$ProgressionFloors; progressionSeconds=$ProgressionSeconds;
+                netLatencyMs=$(if ($env:ETGM_NET_LATENCY_MS) { [string]$env:ETGM_NET_LATENCY_MS } else { '0' });
+                netJitterMs=$(if ($env:ETGM_NET_JITTER_MS) { [string]$env:ETGM_NET_JITTER_MS } else { '0' });
+                netLossPct=$(if ($env:ETGM_NET_LOSS_PCT) { [string]$env:ETGM_NET_LOSS_PCT } else { '0' });
+                netSeed=$(if ($env:ETGM_NET_SEED) { [string]$env:ETGM_NET_SEED } else { '0' });
                 productHash=(Get-FileHash -LiteralPath $product).Hash;
                 fixtureHash=$fixtureHash;
                 faultCheckCompleted=$faultCheckCompleted; faultCheckError=$faultCheckError; windowGrid=$windowGrid} |

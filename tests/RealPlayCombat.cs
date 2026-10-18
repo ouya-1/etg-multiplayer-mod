@@ -33,7 +33,7 @@ public sealed partial class RealPlayProbe
     private PlayerController combatPlayer;
     private StreamWriter combatTrace;
     private bool CombatMode { get { return Arg("-etgm-real-combat") == "true"; } }
-    private bool NativeCombatMode { get { return CombatMode || FullRunMode; } }
+    private bool NativeCombatMode { get { return CombatMode || FullRunMode || FloorProgressionMode; } }
 
     private void InstallCombatProbe()
     {
@@ -742,6 +742,9 @@ public sealed partial class RealPlayProbe
         if (!NativeCombatMode) return result;
         ReleaseCombatInput();
         if (combatTrace != null) { combatTrace.Dispose(); combatTrace = null; }
+        // The floor-progression entry publishes its own per-floor receipt and pass/fail verdict;
+        // the two-floor combat counters below are not its acceptance criteria.
+        if (FloorProgressionMode) return result;
         int expectedFloors = FullRunMode ? FullRunStages(FullRunRouteName).Length : 2;
         bool routePassed = !FullRunMode || FinishFullRunStages();
         bool bossExitsPassed = !FullRunMode || (FullRunBossRush

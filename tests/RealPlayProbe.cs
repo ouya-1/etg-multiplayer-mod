@@ -817,6 +817,12 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else GameManager.Instance.PrimaryPlayer.WarpToPoint(entranceGoal, false, true);
         }
         }
+        if (FloorProgressionMode)
+        {
+            // The per-floor driver owns its own 1..5 loop, receipts and native-departure evidence.
+            yield return RunFloorProgression();
+            yield break;
+        }
         int floorCount = int.Parse(Arg("-etgm-real-floors") ?? "2", CultureInfo.InvariantCulture);
         FullRunStage[] stages = FullRunMode ? FullRunStages(FullRunRouteName) : null;
         int worldCount = stages == null ? floorCount : stages.Length;
