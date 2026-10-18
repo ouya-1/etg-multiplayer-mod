@@ -294,15 +294,60 @@ public static class ProjectileInstanceArenaTests
             && ProjectileInstanceArenaPlan.GuidText() == "etgm-arena33-g138-77c98dcc6f820dcc",
             "plan-layout-selection-keeps-the-frozen-identity",
             "an admitted default entry must still publish the g138 guid, got " + ProjectileInstanceArenaPlan.GuidText());
-        // Nothing is wired onto the long lane yet: switching an entry there is the separate step,
-        // and until then every admitted id measures in the frozen room.
-        bool anyLongLane = false;
-        foreach (string id in new string[] { "bashellisk-side-wave", "grenade-height-bounce", "tachyon-endpoint-reverse",
-            "trail-zone-delayed-hit", "bossintro-blobulord", "boom" })
-            if (ProjectileInstanceArenaPlan.MatchesInstance(id)
-                && ProjectileInstanceArenaPlan.LayoutFor(id) == ProjectileInstanceArenaPlan.LongLane) anyLongLane = true;
-        Check(!anyLongLane, "plan-no-entry-uses-the-long-lane-yet",
-            "no admitted instance may inherit the long lane before it is wired to one");
+        // Wiring an entry onto a layout is a separate, explicit step. What this protects is that no
+        // admitted id silently inherits a non-default layout, and that an entry that WAS wired sits
+        // on exactly the layout it was wired to. It carries the frozen list of the only ids allowed
+        // off the default layout, so it still fails the moment a new id starts inheriting one.
+        var expectedNonDefault = new Dictionary<string, ProjectileInstanceArenaPlan.Layout> {
+            { "grenade-height-bounce", ProjectileInstanceArenaPlan.LongLane },
+            { "tachyon-endpoint-reverse", ProjectileInstanceArenaPlan.LongLane },
+            { "black-hole-base-field", ProjectileInstanceArenaPlan.LongLane },
+            { "dragun-negative-wiggle", ProjectileInstanceArenaPlan.TallLane },
+            { "dragun-negative-space-pattern", ProjectileInstanceArenaPlan.TallLane },
+        };
+        // Read the real admission table (the layout decision itself) rather than a restated list, so
+        // an id added to it is judged here without anyone remembering to update this check.
+        FieldInfo tableField = typeof(ProjectileInstanceArenaPlan).GetField("Admissions",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Array table = tableField == null ? null : tableField.GetValue(null) as Array;
+        List<string> offDefault = new List<string>();
+        List<string> misrouted = new List<string>();
+        if (table == null)
+        {
+            misrouted.Add("admissions table unreadable");
+        }
+        else
+        {
+            for (int i = 0; i < table.Length; i++)
+            {
+                object row = table.GetValue(i);
+                string id = (string)row.GetType().GetField("Id", BindingFlags.Public | BindingFlags.Instance).GetValue(row);
+                ProjectileInstanceArenaPlan.Layout wired = (ProjectileInstanceArenaPlan.Layout)
+                    row.GetType().GetField("Layout", BindingFlags.Public | BindingFlags.Instance).GetValue(row);
+                ProjectileInstanceArenaPlan.Layout declared = expectedNonDefault.ContainsKey(id)
+                    ? expectedNonDefault[id] : ProjectileInstanceArenaPlan.Default;
+                if (wired != declared) misrouted.Add(id);
+                if (wired != ProjectileInstanceArenaPlan.Default) offDefault.Add(id);
+                if (ProjectileInstanceArenaPlan.LayoutFor(id) != wired) misrouted.Add(id + ":LayoutFor");
+            }
+        }
+        // Every frozen non-default wiring must really be present in the table, and nothing else may
+        // be off the default layout.
+        foreach (KeyValuePair<string, ProjectileInstanceArenaPlan.Layout> entry in expectedNonDefault)
+            if (!offDefault.Contains(entry.Key)) misrouted.Add(entry.Key + ":not-wired");
+        Check(misrouted.Count == 0 && offDefault.Count == expectedNonDefault.Count,
+            "plan-only-wired-entries-use-a-non-default-layout",
+            "offDefault=[" + string.Join(",", offDefault.ToArray()) + "] expected=["
+                + string.Join(",", new List<string>(expectedNonDefault.Keys).ToArray()) + "] misrouted=["
+                + string.Join(",", misrouted.ToArray()) + "]");
+        // The default id sets the frozen identity and an unadmitted id still falls through to it.
+        Check(ProjectileInstanceArenaPlan.LayoutFor("bashellisk-side-wave") == ProjectileInstanceArenaPlan.Default
+            && ProjectileInstanceArenaPlan.LayoutFor("trail-zone-delayed-hit") == ProjectileInstanceArenaPlan.Default
+            && ProjectileInstanceArenaPlan.LayoutFor("bossintro-blobulord") == ProjectileInstanceArenaPlan.Default
+            && !ProjectileInstanceArenaPlan.MatchesInstance("boom")
+            && ProjectileInstanceArenaPlan.LayoutFor("boom") == ProjectileInstanceArenaPlan.Default,
+            "plan-unwired-entries-still-default",
+            "an unwired or unadmitted id must keep resolving to the frozen default layout");
         ProjectileInstanceArenaPlan.SelectFor(null);
         Check(ProjectileInstanceArenaPlan.Current == ProjectileInstanceArenaPlan.Default,
             "plan-layout-selection-resets-to-default",

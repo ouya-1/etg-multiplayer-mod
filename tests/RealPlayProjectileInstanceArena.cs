@@ -191,6 +191,34 @@ public static class ProjectileInstanceArenaPlan
     private const string LongLaneIdentityNamespace = "etgm-arena80";
 
     // -----------------------------------------------------------------------------------------
+    // The tall-lane layout (#64 DraGun negative-space wiggle + pattern). Those two entries' bullets
+    // fly at Direction -90 (straight down) at Speed 6 = 0.1 units per tick, and the ticket's own
+    // closing condition requires the bullet's 360-tick Vanish to be observed, i.e. 36 units of
+    // straight travel. The script's source sits at room centre y - 9 and its spawn line is 18 units
+    // above that, i.e. room centre y + 9, so the drop to the room's own floor is
+    // roomHeight/2 + 9 - WallInset (1), the same inset the fixture's own clearance scan uses:
+    //   default 40x30 -> 15 + 9 - 1 = 23 units -> 230 ticks (measured longestNativeLifetimeTicks=235.0,
+    //   fullLifetimeShots=0: the default room's own wall stopped every bullet before tick 360; the
+    //   few ticks over the bound are the bullet's own radius before the collision resolves).
+    // 40x64 -> 32 + 9 - 1 = 40 units -> 400 ticks, which clears 360 with margin. WIDTH is deliberately
+    // left at the default 40: the script hard-codes HalfRoomWidth = 17f
+    // (decompiled/DraGunNegativeSpace1.cs:78), so room width does not change the pattern, and the
+    // exit cells stay at the same centred x as the default layout.
+    // This is a **bigger room, not a weaker predicate**: no instance's `requiredClearance` moves and
+    // no criterion is relaxed.
+    public const string TallLaneKey = "laneT64";
+    public const string TallLaneRoomName = "T00ARENAT64";
+    public static readonly int TallLaneWidth = 40;
+    public static readonly int TallLaneHeight = 64;
+    // Same exit x cells as the default layout, because the width is the same.
+    public static readonly int TallLaneExitCellX0 = TallLaneWidth / 2 - 1;
+    public static readonly int TallLaneExitCellX1 = TallLaneWidth / 2;
+    // The default layout's own floor; this layout exists to give LENGTH, not to lower any bar.
+    public static readonly float TallLaneRequiredClearanceFloor = 12f;
+    private const string TallLaneGuidPrefix = "etgm-arenaT64-g201-";
+    private const string TallLaneIdentityNamespace = "etgm-arenaT64";
+
+    // -----------------------------------------------------------------------------------------
     // One arena layout. Every piece of geometry lives on the layout object, so the room the fixture
     // builds, the identity both peers derive, the clearance the self-check reads and the exit cells
     // are all the *same* layout's numbers instead of four places that have to agree by hand. The
@@ -372,6 +400,13 @@ public static class ProjectileInstanceArenaPlan
         LongLaneHeight, LongLaneExitCellX0, LongLaneExitCellX1, LongLaneRequiredClearanceFloor, true,
         LongLaneGuidPrefix, LongLaneIdentityNamespace);
 
+    // The tall-lane room (#64). It exists to give the DraGun negative-space bullets their measured
+    // 360-tick straight downward flight; its own clearance floor is the default layout's, because
+    // this layout adds height, not a lower bar.
+    public static readonly Layout TallLane = new Layout(TallLaneKey, TallLaneRoomName, TallLaneWidth,
+        TallLaneHeight, TallLaneExitCellX0, TallLaneExitCellX1, TallLaneRequiredClearanceFloor, true,
+        TallLaneGuidPrefix, TallLaneIdentityNamespace);
+
     // The admission list *is* the layout decision: every admitted id carries the layout its entry
     // measures in, so `MatchesInstance`, `LayoutFor` and the room the fixture really builds cannot
     // disagree, and no id can silently inherit another entry's geometry.
@@ -410,8 +445,14 @@ public static class ProjectileInstanceArenaPlan
         new Admission(PurpleWizardMageInstanceId, Default),
         new Admission(PurpleWizardBardInstanceId, Default),
         new Admission(PurpleWizardRogueInstanceId, Default),
-        new Admission(DraGunWiggleInstanceId, Default),
-        new Admission(DraGunPatternInstanceId, Default),
+        // #64: these two entries' WiggleBullets fly at Direction -90 (straight down) at Speed 6 =
+        // 0.1 units/tick, and the ticket's closing condition needs the bullet's own 360-tick Vanish,
+        // i.e. 36 units of straight downward travel. The default 40x30 room's own wall stopped every
+        // bullet at 235 ticks (measured longestNativeLifetimeTicks=235.0, fullLifetimeShots=0), so
+        // the required lifetime was never reachable there. Same "bigger room, not a weaker
+        // predicate" reason as #42/#43/#47, but on the room's HEIGHT rather than its long axis.
+        new Admission(DraGunWiggleInstanceId, TallLane),
+        new Admission(DraGunPatternInstanceId, TallLane),
         new Admission(BossIntroBlobulordInstanceId, Default),
         new Admission(ShotgrubGrubInstanceId, Default),
         new Admission(DragunRocketBurstInstanceId, Default),
