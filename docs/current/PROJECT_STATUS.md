@@ -1,5 +1,25 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-18（T2 轮，用户中途暂停）：夹具血量结构性修复；#52 两轴退回修正
+
+- 结构性夹具血量修复已落地并提交 `754fa90703e9b5858f5f4932e9c51dfc89705334`：Awake 只捕获
+  (`tests/RealPlayProbe.cs:107`)、LateUpdate 逐帧无条件 apply (:214，不用 instancePhase 门禁)、
+  Finish 统一还原 (:644)、唯一抬高入口 `RequestFixtureHealth()` (`tests/RealPlayProjectileInstance.cs:1397`)，
+  26 处驱动的裸抬血全部改走该入口。独立复核（只读 + 隔离 worktree 编译 CSC_EXIT=0）确认
+  「先捕获后抬高」是构造性事实、未转换的玩家抬血点 = 0。
+- 同提交修掉 #52 两条确认缺陷：波簇间隔阈值 80→20；第一波期望中心改用 `waves[0].aimAtFire`
+  （不再自比自），包装脚本补 NaN 守卫。
+- **#52 两轴原生跑测均 FAIL_NATIVE**（冻结身份同上；Motion 45s/4 组、Performance 45s/4组×3样本）：
+  失败全部落在 large 样本——瞄准只推动 7.47°，未达原版 30° 条件重瞄阈值，第二波中心与第一波相同。
+  判定：**退回修正（第 1 次，票保持 open）**，票面评论 5004；失败点是夹具缺陷，产品是否重瞄本轮无证据。
+- #57 / #59 两轴**未跑**（用户暂停）；准入与命令已核准，见
+  [T2 轮交接](GOAL_TICKET_ROUND_20261018T2-settlement.md)。
+- 需用新夹具行为重审的已通过票见交接文档第四节（A/B/C 三类）。
+- 清理：删 `build/off52c`(编译临时副本 2,297,404B→0) 与 `build/t9-blue-shotgun-options-20261018T1522`(224B→0)；
+  保留 `build/issue52-motion-20261018T1535`(56M) 与 `build/issue52-perf-20261018T1535`(59M) 作为票面证据指针，
+  保留 `build/native49o`/`build/native49p`。`local/ttmp/` 本轮产物为 .json/.md/.py 原始回执（约 12.5MB），
+  prune_local schema-3 执行只接受 `.exe`/`.log`/工具生成 `.cs`，**BLOCKED**：未清理，残留清单与用途见交接文档。
+
 ## 2026-10-18：21张卡住票的源码决策
 
 本轮按用户要求只作决策，实时盘点215张open及21张“卡住了”，逐票结论见
