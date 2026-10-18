@@ -1637,6 +1637,10 @@ internal static class FloorProgressionLog
             // 实测 floor 1 上客机出现 B3415992(foyer=1,rooms=4) 与 F0596608(foyer=0,rooms=23) 两条，
             // 主机只有后者。判据仍是"本层指纹两端唯一且相等"，只是不把 foyer 那一帧算进来。
             if (line.IndexOf(" foyer=0", StringComparison.Ordinal) < 0) continue;
+            // 2026-10-18（第 2 层暴露）：换层后客机还会留下一条 loading=0 的旧条目，
+            // 它带着上一层 layout（实测 floor 2 出现 index=2 foyer=0 loading=0 layout=F0596608，
+            // 而本层是 index=3 loading=1 layout=268572BE）。只认正在装载的那一条。
+            if (line.IndexOf(" loading=1", StringComparison.Ordinal) < 0) continue;
             result.Add(line);
         }
         return result.ToArray();
