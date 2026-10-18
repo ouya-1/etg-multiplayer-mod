@@ -575,3 +575,34 @@ ENV-MISS id=… kind=1 src=state ledgerDestroyed=1 listLive=112
 
 - 客机第一次受击 571 ms + GC，主机同次 20.5 ms；后续客机 16–17 ms。
 - 30 只额外怪与 100 pot 都只是测试夹具负载，不是产品实际同步出的实体。
+
+## 22. run54：30 只怪同时攻击的卡顿归因（2026-10-19 09:2x）
+
+`build/hurtmove-run54-20261019-0920`，候选 `D41E24DA…`，wrapper FAIL（Shotgrub 观察断言），但卡顿窗口完整：
+
+| 指标 | 主机 A | 客机 B |
+| --- | --- | --- |
+| p99 | 53.32 ms | **181.35 ms** |
+| >100 ms | 24 / 3756 | **114 / 1795** |
+| avg | 16.02 ms | 25.17 ms |
+
+客机 `FRAME-SPIKE`：heap 315→385→418→446→477→562→626 MB，12 s 内 5 次 GC；尖峰帧 `gcAllocDelta` 达 24–30 MB；`pluginFrame` 多数 0.2–18 ms。
+
+### 但这是夹具伪影
+
+这些 30 只怪是**两端各自本地 `AIActor.Spawn` 的 native AI**（本轮为了让它们攻击，把 `behaviorSpeculator/aiShooter` 都打开了）。客机实际在本地跑 30 只完整 AI，而不是产品复制体；因此：
+
+- 客机多出来的 20–30 MB/帧与 GC 是**测试场景自己造出来的 native AI 负载**；
+- 主机只跑同一批 AI，没有“复制 + 本地 AI”双份，所以 p99 低；
+- 产品真实客机的怪物是 `EtgmEnemy_N` 复制体，AI/Shooter 在 `HandleEnemySpawn` 里被关掉（`src/EtgMultiplayerMod.cs:2410-2435`）。
+
+⇒ run54 的 181 ms / 114 帧**不能算产品客机卡顿证据**；它证明的是"客机本地跑 30 只 native AI 会 GC 卡"。
+
+### 仍然有效的单点
+
+- 第一次伤害（普通或 DOT）单独 592.7 ms / gc=1 / heap +48.3 MB；先打一发 DOT 预热后，普通命中 14.6 ms、后续 16–84 ms。
+- 说明"第一次受击卡"是一次性资源/事件成本，不是每次受击都分配 48 MB；但该成本的归属仍**未定位**（vignette/exploder/shake/health-ui 单独预热都只有几十 KB）。
+
+### 下一步
+
+怪物必须只在主机 native 生成，客机只能通过产品复制体看到；若产品不复制 `AIActor.Spawn` 的临时怪，就不能用这个夹具声称“30 怪同步攻击”。破坏物同理（native 12 只才是同步的）。

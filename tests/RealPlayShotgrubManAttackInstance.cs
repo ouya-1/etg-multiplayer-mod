@@ -1287,6 +1287,19 @@ public sealed partial class RealPlayProbe
     // scripts, the arena or damage; it only makes the "moving client under fire" window observable.
     // Selected by ETGM_HURT_MOVE=1; the normal Shotgrub checks still run, so a failed assertion is
     // recorded as the case verdict and never as a pass.
+    private IEnumerator MeasureHurtWarm(string label, Action action)
+    {
+        long before = GC.GetTotalMemory(false);
+        int gc = GC.CollectionCount(0);
+        float started = Time.realtimeSinceStartup;
+        try { action(); } catch (Exception error) { Log("HURT-MOVE warm " + label + " failed: " + error.GetType().Name); }
+        yield return null;
+        Log("HURT-MOVE warm " + label + " role=" + role
+            + " frameMs=" + ((Time.realtimeSinceStartup - started) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+            + " gc=" + (GC.CollectionCount(0) - gc)
+            + " heapDelta=" + (GC.GetTotalMemory(false) - before));
+    }
+
     private IEnumerator HurtMoveCapture(float seconds)
     {
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
@@ -1298,6 +1311,7 @@ public sealed partial class RealPlayProbe
         float nextHit = started + 2f;
         float nextBreak = started + 3f;
         int index = 0, hits = 0, breaks = 0;
+        bool controlDone = false;
         // 30 real Shotgrub actors are spawned on the authority only; the client must see them through
         // the product's own enemy replication. A locally cloned actor is never counted as evidence.
         int extraMonsters = 0;
@@ -1310,8 +1324,9 @@ public sealed partial class RealPlayProbe
                 AIActor extra = AIActor.Spawn(shotgrubPrefabToSpawn, at, player.CurrentRoom,
                     false, AIActor.AwakenAnimationType.Default, false);
                 if (extra == null) continue;
-                if (extra.behaviorSpeculator != null) extra.behaviorSpeculator.enabled = false;
-                if (extra.aiShooter != null) extra.aiShooter.enabled = false;
+                // All monsters attack: leave the native behavior and shooter enabled.
+                if (extra.behaviorSpeculator != null) extra.behaviorSpeculator.enabled = true;
+                if (extra.aiShooter != null) extra.aiShooter.enabled = true;
                 extra.State = AIActor.ActorState.Normal;
                 extra.IsGone = false;
                 extra.PlayerTarget = player;
@@ -1337,6 +1352,44 @@ public sealed partial class RealPlayProbe
         Log("HURT-MOVE load role=" + role + " monsters=" + extraMonsters
             + " testBreakables=" + testBreakables.Count);
         if (role == "A") Log("HURT-MOVE breakables are host-broken; client copies must follow product sync");
+        // One forced collection before the measured window: separates "this hit allocated a lot"
+        // from "the scene was still sitting just under the GC threshold". Test-only.
+        long gcPre = GC.GetTotalMemory(false);
+        float gcStarted = Time.realtimeSinceStartup;
+        GC.Collect();
+        yield return null;
+        Log("HURT-MOVE gc-pre role=" + role
+            + " frameMs=" + ((Time.realtimeSinceStartup - gcStarted) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+            + " heapBefore=" + gcPre + " heapAfter=" + GC.GetTotalMemory(false));
+        // Preload one native hit before the measured window: if the 47 MB / GC is a one-time
+        // first-hit asset load, this hit absorbs it and the measured hits stay small.
+        yield return MeasureHurtWarm("vignette", delegate {
+            if (Pixelator.Instance != null) Pixelator.Instance.HandleDamagedVignette(Vector2.zero);
+        });
+        yield return MeasureHurtWarm("exploder", delegate { Exploder.DoRadialKnockback(origin, 50f, 3f); });
+        yield return MeasureHurtWarm("shake", delegate {
+            if (GameManager.Instance.MainCameraController != null)
+                GameManager.Instance.MainCameraController.DoScreenShake(
+                    new ScreenShakeSettings(0.25f, 7f, 0.1f, 0.3f), origin);
+        });
+        yield return MeasureHurtWarm("health-ui", delegate {
+            if (GameUIRoot.Instance != null)
+                GameUIRoot.Instance.UpdatePlayerHealthUI(player, player.healthHaver);
+        });
+        yield return MeasureHurtWarm("dot-hit", delegate {
+            GameManager.Instance.PrimaryPlayer.healthHaver.ApplyDamage(0.001f, Vector2.zero,
+                "etgm-hurt-warm-dot", CoreDamageTypes.None, DamageCategory.DamageOverTime, false, null, false);
+        });
+        long preloadHeap = GC.GetTotalMemory(false);
+        int preloadGc = GC.CollectionCount(0);
+        float preloadStarted = Time.realtimeSinceStartup;
+        player.healthHaver.ApplyDamage(0.5f, Vector2.zero, "etgm-hurt-preload",
+            CoreDamageTypes.None, DamageCategory.Normal, false, null, false);
+        yield return null;
+        Log("HURT-MOVE preload-hit role=" + role
+            + " frameMs=" + ((Time.realtimeSinceStartup - preloadStarted) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+            + " gc=" + (GC.CollectionCount(0) - preloadGc)
+            + " heapDelta=" + (GC.GetTotalMemory(false) - preloadHeap));
         player.forceFire = true;
         player.forceAimPoint = origin + new Vector2(1f, 0f);
         while (Time.realtimeSinceStartup < until && player != null)
@@ -1347,6 +1400,18 @@ public sealed partial class RealPlayProbe
             Vector2 dir = new Vector2(Mathf.Sin(t * 1.1f), Mathf.Cos(t * 0.7f) * 0.35f);
             player.usingForcedInput = true;
             player.forcedInput = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.zero;
+            if (!controlDone && Time.realtimeSinceStartup >= started + 2f)
+            {
+                controlDone = true;
+                long heapBefore = GC.GetTotalMemory(false);
+                int gcBefore = GC.CollectionCount(0);
+                float controlStarted = Time.realtimeSinceStartup;
+                yield return null;
+                Log("HURT-MOVE control role=" + role
+                    + " frameMs=" + ((Time.realtimeSinceStartup - controlStarted) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+                    + " gc=" + (GC.CollectionCount(0) - gcBefore)
+                    + " heapDelta=" + (GC.GetTotalMemory(false) - heapBefore));
+            }
             if (Time.realtimeSinceStartup >= nextHit)
             {
                 nextHit += 2f;
