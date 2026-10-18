@@ -136,6 +136,13 @@ public static class ProjectileInstanceArenaPlan
     // must measure in the same peer-identical empty room for the per-id comparison to mean anything. It
     // is admitted as a named instance exactly like the others and every other id is still refused.
     public const string GatlingGullBigShotInstanceId = "gatlinggull-bigshot-death-ring";
+    // #59: MineFlayerMineSeeking1 fires 9 (or 12 at <=50% health) mines that fly 60 ticks to points on
+    // a 14-unit circle around the room centre, and each landing spawns a real enemy. The ticket's own
+    // closing condition needs the mines' whole flight and their landings, so both peers must measure in
+    // the same peer-identical, decoration-free room: the launches are randomized (Random.Range(-60,60))
+    // and the per-id comparison only means anything in identical geometry. The default 40x30 room's own
+    // usable half-diagonal is 23.333333 units and the flight is 14, so Default already contains it.
+    public const string MineFlayerInstanceId = "mineflayer-seeking-mine-convert";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -488,6 +495,7 @@ public static class ProjectileInstanceArenaPlan
         // parent itself is one aimed bullet at speed 10; neither leg needs a longer lane than the
         // default room already provides, so this entry keeps the default layout.
         new Admission(GatlingGullBigShotInstanceId, Default),
+        new Admission(MineFlayerInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers
