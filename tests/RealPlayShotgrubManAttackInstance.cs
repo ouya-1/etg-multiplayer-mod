@@ -1282,6 +1282,123 @@ public sealed partial class RealPlayProbe
         return count;
     }
 
+    // Test-only (#23 client-hit): keep the real Shotgrub volley firing, move the local player on a
+    // slow sinusoid and take one screenshot per second. It does not change the original bullet
+    // scripts, the arena or damage; it only makes the "moving client under fire" window observable.
+    // Selected by ETGM_HURT_MOVE=1; the normal Shotgrub checks still run, so a failed assertion is
+    // recorded as the case verdict and never as a pass.
+    private IEnumerator HurtMoveCapture(float seconds)
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null) yield break;
+        Vector2 origin = player.CenterPosition;
+        float started = Time.realtimeSinceStartup;
+        float until = started + seconds;
+        float nextShot = started;
+        float nextHit = started + 2f;
+        float nextBreak = started + 3f;
+        int index = 0, hits = 0, breaks = 0;
+        // 30 real Shotgrub actors are spawned on the authority only; the client must see them through
+        // the product's own enemy replication. A locally cloned actor is never counted as evidence.
+        int extraMonsters = 0;
+        if (shotgrubPrefabToSpawn != null && player.CurrentRoom != null)
+            for (int i = 0; i < 30; i++)
+            {
+                float angle = i * 0.9f;
+                float radius = 4f + (i % 6) * 1.6f;
+                Vector2 at = origin + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                AIActor extra = AIActor.Spawn(shotgrubPrefabToSpawn, at, player.CurrentRoom,
+                    false, AIActor.AwakenAnimationType.Default, false);
+                if (extra == null) continue;
+                if (extra.behaviorSpeculator != null) extra.behaviorSpeculator.enabled = false;
+                if (extra.aiShooter != null) extra.aiShooter.enabled = false;
+                extra.State = AIActor.ActorState.Normal;
+                extra.IsGone = false;
+                extra.PlayerTarget = player;
+                extraMonsters++;
+            }
+        // 100 breakables: the same deterministic clones on both peers. Only the host calls Break();
+        // the client's copies must be broken by the product's environment sync. A client copy that
+        // stays unbroken is the sync failure this scene is meant to expose.
+        List<MinorBreakable> testBreakables = new List<MinorBreakable>();
+        MinorBreakable sample = UnityEngine.Object.FindObjectOfType<MinorBreakable>();
+        if (sample != null)
+            for (int i = 0; i < 100; i++)
+            {
+                GameObject clone = UnityEngine.Object.Instantiate(sample.gameObject);
+                float angle = i * 0.37f;
+                float radius = 2.5f + (i % 5) * 0.9f;
+                clone.transform.position = origin + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                clone.name = "HurtPot_" + i.ToString("D3", CultureInfo.InvariantCulture);
+                clone.SetActive(true);
+                MinorBreakable mb = clone.GetComponent<MinorBreakable>();
+                if (mb != null) testBreakables.Add(mb);
+            }
+        Log("HURT-MOVE load role=" + role + " monsters=" + extraMonsters
+            + " testBreakables=" + testBreakables.Count);
+        if (role == "A") Log("HURT-MOVE breakables are host-broken; client copies must follow product sync");
+        player.forceFire = true;
+        player.forceAimPoint = origin + new Vector2(1f, 0f);
+        while (Time.realtimeSinceStartup < until && player != null)
+        {
+            float t = Time.realtimeSinceStartup - started;
+            // 连续移动（不是每帧瞬移）：forcedInput 走原生 locomotion/碰撞，子弹才有真实命中窗口。
+            // 幅度压在 1.2 单位内，仍然停留在原始 volley 的瞄准线附近。
+            Vector2 dir = new Vector2(Mathf.Sin(t * 1.1f), Mathf.Cos(t * 0.7f) * 0.35f);
+            player.usingForcedInput = true;
+            player.forcedInput = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.zero;
+            if (Time.realtimeSinceStartup >= nextHit)
+            {
+                nextHit += 2f;
+                long heapBefore = GC.GetTotalMemory(false);
+                int gcBefore = GC.CollectionCount(0);
+                float hitStarted = Time.realtimeSinceStartup;
+                player.healthHaver.ApplyDamage(0.5f, Vector2.zero, "etgm-hurt-move",
+                    CoreDamageTypes.None, DamageCategory.Normal, false, null, false);
+                yield return null;
+                hits++;
+                Log("HURT-MOVE hit role=" + role + " n=" + hits
+                    + " frameMs=" + ((Time.realtimeSinceStartup - hitStarted) * 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+                    + " gc=" + (GC.CollectionCount(0) - gcBefore)
+                    + " heapDelta=" + (GC.GetTotalMemory(false) - heapBefore)
+                    + " health=" + player.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture));
+            }
+            if (role == "A" && Time.realtimeSinceStartup >= nextBreak)
+            {
+                nextBreak += 0.5f;
+                for (int b = 0; b < testBreakables.Count; b++)
+                {
+                    MinorBreakable mb = testBreakables[b];
+                    if (mb == null || mb.IsBroken) continue;
+                    mb.Break();
+                    breaks++;
+                    Log("HURT-MOVE break role=" + role + " n=" + breaks + " prop=" + mb.name);
+                    break;
+                }
+            }
+            if (Time.realtimeSinceStartup >= nextShot)
+            {
+                nextShot += 1f;
+                index++;
+                string path = Path.Combine(output, "hurt-move-" + role + "-" + index.ToString("D3", CultureInfo.InvariantCulture) + ".png");
+                try { CaptureProbeScreenshot(path); } catch (Exception) { }
+                Log("HURT-MOVE role=" + role + " shot=" + index
+                    + " health=" + player.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                    + " pos=" + player.CenterPosition.x.ToString("0.00", CultureInfo.InvariantCulture)
+                    + "," + player.CenterPosition.y.ToString("0.00", CultureInfo.InvariantCulture));
+            }
+            yield return null;
+        }
+        if (player != null)
+        {
+            player.usingForcedInput = false;
+            player.forcedInput = Vector2.zero;
+            player.forceFire = false;
+            player.forceAimPoint = null;
+        }
+        Log("HURT-MOVE end role=" + role + " shots=" + index);
+    }
+
     private IEnumerator ShotgrubChecks()
     {
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
@@ -1373,6 +1490,12 @@ public sealed partial class RealPlayProbe
                         if (Member<AIActor>(entry.Value, "actor") == shotgrubActor) return true;
                     return false;
                 }, 10f);
+            }
+            if (Environment.GetEnvironmentVariable("ETGM_HURT_MOVE") == "1")
+            {
+                Log("HURT-MOVE begin role=" + role + " seconds=" + seconds
+                    + " health=" + player.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture));
+                StartCoroutine(HurtMoveCapture(seconds));
             }
             yield return Barrier("shotgrub-ready");
             projectileCaseFrames = new List<ProjectileCaseFrame>(20000);

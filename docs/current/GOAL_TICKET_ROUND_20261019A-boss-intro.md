@@ -489,3 +489,89 @@ run39（`build/combat-audio-off-run39-20261019-0555`，候选 `2228E096…`，`-
 
 候选 `D41E24DA…`，`build_and_run.ps1 -BuildOnly` BUILD-OK。
 **未实机验证**：没有现成的"客机倒地→复活→开枪"夹具；需要下一次实机按这个路径复现并截图前后对比。
+
+## 20. 客机移动中受击专项场景（run44，2026-10-19 07:0x）
+
+在已关闭票的 Shotgrub 弹幕夹具（`RealPlayShotgrubManAttackInstance.cs`）上加 `ETGM_HURT_MOVE=1`：
+
+- 本端玩家用 `forcedInput` 连续移动（不是每帧瞬移），仍留在原始 volley 瞄准线附近；
+- 1 Hz 截图：`hurt-move-<role>-NNN.png`；
+- 额外 2 只 Shotgrub（AI 关闭）与 3 只真实 `MinorBreakable`（Default Pot Blue）克隆；每 3 秒 `Break()` 一只；
+- 每 2 秒对本端玩家调用一次原生 `ApplyDamage(0.5)`，记录下一帧耗时/GC/heap。
+
+命令原文：
+
+```
+$env:ETGM_HURT_MOVE='1'
+& ./tests/run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWaived \
+  -ProductPath ./build/EtgMultiplayerMod.dll -ProjectileInstance shotgrub-grub-wiggle \
+  -ProjectileInstanceArena -ProjectileSeconds 30 -ProjectileCount 6 \
+  -ProjectileObservation Performance -ProjectileFrameRate 60 \
+  -OutputDirectory build/hurtmove-run44-20261019-0700 -RoleCount 2 -DifferentCharacters \
+  -ClockSource product -CameraView room -GraphicsBackend native -GraphicsThreading default \
+  -ScreenshotCapture unity -TimeoutSeconds 400
+```
+
+run44 `status=PASS`。客机 `HURT-MOVE hit`：
+
+| 次序 | 下一帧 ms | gc | heapDelta |
+| --- | --- | --- | --- |
+| 1 | **543.17** | **1** | **+48,500,736** |
+| 2 | 17.27 | 0 | +1,642,496 |
+| 3 | 16.08 | 0 | +1,658,880 |
+| 4–12 | 15.66–17.05 | 0 | +0.04–1.67 MB |
+
+主机同场景第 1 次：
+
+| 次序 | 下一帧 ms | gc | heapDelta |
+| --- | --- | --- | --- |
+| 1 | 16.84 | 0 | +1,286,144 |
+| 2–8 | 13.71–19.62 | 0 | +0.008–0.135 MB |
+
+⇒ 客机**第一次**受击触发了一次 GC（543 ms、48.5 MB），后续受击 16–17 ms；主机第一次也只是 16.8 ms。
+这与"主机受击不卡、客机受击卡"一致，但当前证据只覆盖**每次场景的第一次**。48.5 MB 的具体分配者**未定位**。
+
+截图：`build/hurtmove-run44-20261019-0700/B/hurt-move-B-005.png`、`...-B-015.png`（可见 2 只额外 Shotgrub、密集弹幕、3 只蓝 pot）。
+
+## 21. run48：30 怪 + 100 破坏物 + 玩家射击（2026-10-19 07:5x）
+
+`build/hurtmove-run48-20261019-0805`，候选 `D41E24DA…`，`-ProjectileCount 6 -ProjectileObservation Performance`，`ETGM_HURT_MOVE=1`，wrapper `status=PASS`。
+
+场景内容：
+
+- 两端各 30 只真实 Shotgrub（AI 关闭，仅视觉/组件负载）；
+- 两端各 100 只 `MinorBreakable` 克隆（Default Pot Blue），只在主机 `Break()`；
+- 本端玩家 `forceFire=true` 持续射击（截图可见蓝色玩家弹幕）；
+- 1 Hz 截图 30 张/端。
+
+客机 `HURT-MOVE hit`：
+
+| 次序 | 下一帧 ms | gc | heapDelta |
+| --- | --- | --- | --- |
+| 1 | **571.33** | **1** | **+31,510,528** |
+| 2 | 16.59 | 0 | +1,683,456 |
+| 3–… | 16.2–17.0 | 0 | +1.6 MB 级 |
+
+主机第 1 次：`20.49 ms / gc=0 / +1,241,088`。
+
+### 破坏物同步：用户指出的问题成立
+
+产品环境索引只登记原生对象：
+
+```
+ENV-PROBE floor=1 minor=12 [Pink_bench_001(Clone), Default Pot(Clone), Default Barrel, Default Urn(Clone), Default Barrel Undecorated, Default Pot Blue(Clone)]
+```
+
+100 只测试 pot 克隆不在 `minor` 索引里；主机 `Break()` 后不断出现：
+
+```
+ENV-MISS id=… kind=1 src=state ledgerDestroyed=1 listLive=112
+```
+
+⇒ 这 100 只 pot 是**本地负载**，不是同步证据；主机碎了客机不会跟着碎。用户判断正确。
+要测同步只能使用原生 12 只（或原生房间本身更多的对象），不能把本地克隆算进同步。
+
+### 仍成立
+
+- 客机第一次受击 571 ms + GC，主机同次 20.5 ms；后续客机 16–17 ms。
+- 30 只额外怪与 100 pot 都只是测试夹具负载，不是产品实际同步出的实体。
