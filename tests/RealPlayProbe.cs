@@ -140,6 +140,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallLeadMaidenDiagnostics(observation);
         InstallTankTreaderDiagnostics(observation);
         InstallBlueShotgunDiagnostics(observation);
+        InstallGatlingGullDiagnostics(observation);
         InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
         InstallProbeMusicTrace(observation);
@@ -231,6 +232,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (LeadMaidenMode) ObserveLeadMaidenFrame();
         if (TankTreaderMode) ObserveTankTreaderFrame();
         if (BlueShotgunMode) ObserveBlueShotgunFrame();
+        if (GatlingGullMode) ObserveGatlingGullFrame();
         if (DragunRocketMode) ObserveDragunRocketFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
@@ -858,9 +860,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (NegativeSpaceMode) yield return NegativeSpaceChecks();
                 else if (ShotgrubMode) yield return ShotgrubChecks();
 
-                else if (LeadMaidenMode) yield return LeadMaidenChecks();
-                else if (TankTreaderMode) yield return TankTreaderChecks();
-                else if (BlueShotgunMode) yield return BlueShotgunChecks();
+        else if (LeadMaidenMode) yield return LeadMaidenChecks();
+        else if (TankTreaderMode) yield return TankTreaderChecks();
+        else if (BlueShotgunMode) yield return BlueShotgunChecks();
+        else if (GatlingGullMode) yield return GatlingGullChecks();
                 else if (DragunRocketMode) yield return DragunRocketChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else yield return ProjectileInstanceChecks();

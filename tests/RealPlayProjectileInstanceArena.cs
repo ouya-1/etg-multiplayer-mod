@@ -125,11 +125,17 @@ public static class ProjectileInstanceArenaPlan
     public const string BlueShotgunInstanceId = "blue-shotgun-staggered-waves";
     public const string DragunRocketBurstInstanceId = "dragun-rocket1-burst";
     public const string DragunRocketShrapnelInstanceId = "dragun-rocket1-shrapnel";
+
     // #60: the original TankTreaderAreaDenial1 hugeBullet needs the same peer-identical, decoration-free
     // room. Its parent decelerates in place over 180 ticks and its final rings are 36 bullets each, so the
     // default 40x30 layout is large enough: no layout change is needed and Default is used, exactly like
     // the other entries whose own excursion fits it.
     public const string TankTreaderInstanceId = "tanktreader-area-denial-emitter";
+    // #57: the GatlingGullBigShot1 parent and the 32-bullet ring its own OnBulletDestruction fires. The
+    // ring is fired from wherever the parent really died and is aimed at the live player, so both peers
+    // must measure in the same peer-identical empty room for the per-id comparison to mean anything. It
+    // is admitted as a named instance exactly like the others and every other id is still refused.
+    public const string GatlingGullBigShotInstanceId = "gatlinggull-bigshot-death-ring";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -476,7 +482,12 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BlueShotgunInstanceId, Default),
         new Admission(DragunRocketBurstInstanceId, Default),
         new Admission(DragunRocketShrapnelInstanceId, Default),
-        new Admission(TankTreaderInstanceId, Default)
+
+        new Admission(TankTreaderInstanceId, Default),
+        // #57: the ring is 32 bullets at speed 10 fired radially from wherever the parent died, and the
+        // parent itself is one aimed bullet at speed 10; neither leg needs a longer lane than the
+        // default room already provides, so this entry keeps the default layout.
+        new Admission(GatlingGullBigShotInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers
