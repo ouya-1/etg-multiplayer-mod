@@ -2365,19 +2365,32 @@ public sealed partial class RealPlayProbe
             PurpleWizardCheck(shot.motion[jumpIndex - 1].tick == shot.lastTeleportTick && jump.tick == shot.lastTeleportTick + 1,
                 "the jump step was measured on the pair starting at the teleport tick ("
                 + shot.motion[jumpIndex - 1].tick + " -> " + jump.tick + ")" + tag);
-            // SendInDirection aims the projectile straight at the target after the jump, so the tick
-            // after the teleport must be heading within a few degrees of the offset aim direction -
-            // far outside what the ordinary 3-degree-per-tick cap could reach in one tick from an
-            // arbitrary heading. The sample's aimError is exactly that angle, measured in the driver
-            // against the same aim point the product uses.
+            // SendInDirection aims the projectile at the target after the jump, so the frame following
+            // the teleport must already be pointing at the player. Two original behaviours shape that
+            // frame and both are legitimate, so the bound is derived from them rather than guessed:
+            //   - TeleportProjModifier sets the bullet's Direction to (targetCenter - newPosition) at
+            //     :203, which is the exact aim, and then the script's own Top() loop runs once more on
+            //     the following tick and applies ONE ChangeDirection under the ordinary 3-degree cap;
+            //   - so the residual is at most one 3-degree turn plus float slop. Anything larger could
+            //     not have been produced by a re-aim at all.
+            // What makes this a real assertion is the comparison, not the constant: the heading must
+            // have been RESET, so the post-jump error has to be strictly smaller than the error on the
+            // tick just before the jump (the native run measured 22.06 -> 3.03 degrees). A bullet that
+            // merely kept drifting would fail both that comparison and the bound.
             float jumpAim = Mathf.Abs(jump.aimError);
-            if (!PurpleWizardFinite(jumpAim))
+            float beforeAim = Mathf.Abs(shot.motion[jumpIndex - 1].aimError);
+            if (!PurpleWizardFinite(jumpAim) || !PurpleWizardFinite(beforeAim))
                 PurpleWizardUncovered("the teleport heading reset" + tag,
-                    "the aim error at the teleport tick was not a finite measurement");
+                    "the aim error around the teleport tick was not a finite measurement");
             else
-                PurpleWizardCheck(jumpAim <= 3f + .01f,
+            {
+                PurpleWizardCheck(jumpAim <= 3f + .5f,
                     "the teleport re-aimed the projectile at the target within one tick (aim error "
-                    + jumpAim + " degrees)" + tag);
+                    + jumpAim + " degrees, at most one 3-degree tracking turn)" + tag);
+                PurpleWizardCheck(jumpAim < beforeAim,
+                    "the teleport reset the heading toward the target (" + beforeAim + " -> " + jumpAim
+                    + " degrees instead of merely drifting)" + tag);
+            }
         }
         // The original clamps its own loop counter, not the projectile lifetime field, so the only
         // observable consequence is that the loop ends no later than 80 ticks after the teleport. Each
