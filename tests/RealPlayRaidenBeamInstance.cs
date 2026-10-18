@@ -477,9 +477,17 @@ public sealed partial class RealPlayProbe
         // The original's own per-frame target damage. This is the real hit evidence: it is a call
         // the original component itself makes on a live target, so no inference from a health
         // delta is needed to attribute it.
-        observation.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
-                new Type[] { typeof(float), typeof(Vector2), typeof(string) }),
-            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeApplyDamage"));
+        // The real signature is `ApplyDamage(float, Vector2, string, CoreDamageTypes = None,
+        // DamageCategory = Normal, bool = false, PixelCollider = null, bool = false)`
+        // (decompiled/HealthHaver.cs:550): the optional parameters mean a 3-argument overload does
+        // NOT exist, so naming one makes AccessTools return null and Harmony throws
+        // "NullReferenceException: Null method for com.local.etg.realplay.snapshot" inside Awake --
+        // the probe dies before its first frame (the ticket's two STARTUP_NO_FRAME_HEARTBEAT runs).
+        // Resolved by name and arity like the sibling black-hole/instant-room/instant-single entries.
+        MethodInfo raidenDamageMethod = RaidenProbeMethod(typeof(HealthHaver), "ApplyDamage", 8);
+        if (raidenDamageMethod != null)
+            observation.Patch(raidenDamageMethod,
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeApplyDamage"));
         // The original's damage-driven deaths of the small breakables it meets on the no-target
         // path (`m_hitRigidbody.minorBreakable.Break`), and the health-haver death of a target.
         observation.Patch(AccessTools.Method(typeof(MinorBreakable), "Break", new Type[] { typeof(Vector2) }),
@@ -496,7 +504,11 @@ public sealed partial class RealPlayProbe
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeDestroy"));
         // The product's own deliberate beam handling on the projectile channel: this entry reads
         // whether the skip really happened instead of expecting an id that is designed not to come.
-        object mod = Field<object>("mod");
+        // `mod` is the probe's OWN field (`RealPlayProbe.cs:23`, assigned from
+        // `EtgMultiplayerPlugin.Instance` at `:584`); it is not a member of `EtgMultiplayerPlugin`,
+        // so `Field<object>("mod")` resolved to null and `AccessTools.Field(...).GetValue` threw a
+        // NullReferenceException inside Awake -- the probe died before its first frame, which is the
+        // ticket's `STARTUP_NO_FRAME_HEARTBEAT A`. The resolved instance is used directly.
         if (mod != null)
         {
             Type shots = mod.GetType().Assembly.GetType("EtgMultiplayer.EtgMultiplayerPlayerShots");
@@ -540,7 +552,28 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    public static void RaidenBeforeApplyDamage(HealthHaver __instance, float damage, ref string damageSource)
+    // A method found by name and parameter count: the engine carries overloaded names, so the arity
+    // is part of the identity. A missing method yields null and the patch is simply not installed,
+    // which the run publishes instead of pretending the entry was observed.
+    private static MethodInfo RaidenProbeMethod(Type type, string name, int parameters)
+    {
+        if (type == null || name == null) return null;
+        try
+        {
+            MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < methods.Length; i++)
+                if (methods[i].Name == name && methods[i].GetParameters().Length == parameters)
+                    return methods[i];
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    // Parameter name must match the real method: `ApplyDamage(float damage, Vector2 direction,
+    // string sourceName, ...)` -- Harmony injects by NAME, so a mismatched name fails the patch at
+    // runtime with 'Parameter "damageSource" not found in method ...'.
+    public static void RaidenBeforeApplyDamage(HealthHaver __instance, float damage, ref string sourceName)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.raidenRunning || __instance == null) return;
@@ -559,7 +592,7 @@ public sealed partial class RealPlayProbe
             p.raidenEvents.Add(RaidenObject("kind", "target_damage", "beat", p.raidenBeats,
                 "frame", Time.frameCount, "ordinal", target.ordinal, "actor", target.name,
                 "guid", target.guid, "amount", damage, "before", before,
-                "source", damageSource == null ? null : damageSource,
+                "source", sourceName == null ? null : sourceName,
                 "beam", owner.ordinal, "beamTargets", RaidenTargetCount(owner)));
         p.raidenDamageObserved = true;
         p.raidenBeats++;
@@ -622,11 +655,14 @@ public sealed partial class RealPlayProbe
         p.raidenBeats++;
     }
 
-    public static void RaidenBeforeDestroy(UnityEngine.Object target)
+    // Harmony injects by NAME, and `UnityEngine.Object.Destroy(UnityEngine.Object obj)` names its
+    // parameter `obj` -- a patch declaring `target` fails at runtime with
+    // 'Parameter "target" not found in method static void UnityEngine.Object::Destroy(...)'.
+    public static void RaidenBeforeDestroy(UnityEngine.Object obj)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.raidenRunning || target == null) return;
-        GameObject go = target as GameObject;
+        if (p == null || !p.raidenRunning || obj == null) return;
+        GameObject go = obj as GameObject;
         RaidenBeamController beam = go == null ? null : go.GetComponent<RaidenBeamController>();
         if (beam == null) return;
         RaidenBeamShot shot;
