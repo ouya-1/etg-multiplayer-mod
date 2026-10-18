@@ -1663,6 +1663,14 @@ public sealed partial class RealPlayProbe
         leadMaidenGroup = "objectExists";
         LeadMaidenPhases(record);
         LeadMaidenRelaunchBound(record);
+        // Counted once, from the path predicate, in BOTH measurements: the wall-stop condition this
+        // ticket names must be reachable on the Performance axis too, or a Performance run could never
+        // report the behaviour it is supposed to measure. It is counted HERE, not at the end of the
+        // method, because the Performance branch returns early (only the per-tick phase boundaries below
+        // are Motion-axis measurements) and a counter placed after that return would read 0 in
+        // Performance. build/native49k hit exactly that: 124 of 144 bullets had pathComplete=True in the
+        // published per-bullet rows while the run-level counter read 0 and raised FAIL_HARNESS.
+        if (record.pathComplete) leadMaidenPathComplete++;
         string tag = " round " + round.round + " wave " + record.wave + " ordinal " + record.ordinal;
         LeadMaidenCheck(record.prefab != null && record.sprite != null && record.width > 0f && record.height > 0f
             && record.rendererEnabled, "original resource with dimensions and an enabled renderer" + tag);
@@ -1843,10 +1851,6 @@ public sealed partial class RealPlayProbe
                 + " (" + (record.termination ?? "no hook fired") + ") without the script's own Vanish ever "
                 + "running, so this end was the engine's own (a real collision or the projectile's default "
                 + "range) and cannot be attributed to the script's own wait");
-        // Counted once, from the path predicate, in BOTH measurements: the wall-stop condition this
-        // ticket names must be reachable on the Performance axis too, or a Performance run could never
-        // report the behaviour it is supposed to measure.
-        if (record.pathComplete) leadMaidenPathComplete++;
     }
 
     // The ticket's other end: the original's own OnCollision Vanish()es the bullet immediately when the
