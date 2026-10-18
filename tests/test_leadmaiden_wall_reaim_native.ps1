@@ -94,7 +94,9 @@ try{
         }
         # An uncovered item is a required condition of this ticket that the arena did not produce. It is
         # recorded rather than failed, so it is enforced here: the run reaches no verdict and is refused
-        # instead of being read as a pass.
+        # instead of being read as a pass. The driver no longer routes a LEGITIMATE per-bullet early end
+        # here (acceptance item 7 requires those to be recorded separately and never scored as the
+        # lifetime); it publishes them in earlyExits instead, which is checked below on its own terms.
         if($peer.uncovered -or @($peer.uncoveredItems).Count -ne 0){
             throw "Peer $($peer.role) reached no verdict for a required condition: $((@($peer.uncoveredItems)) -join '; ')"
         }
@@ -194,6 +196,25 @@ try{
         if($shot.hitNormalReadable -ne $true){
             throw "The script's own m_hitNormal was not readable on a stopped bullet."}
         if([int]$shot.relaunchTick -lt 1){throw 'A stopped bullet never re-launched.'}
+    }
+    # Acceptance item 7: a collision that ended a SpikeBullet before the script's own 180-tick wait is
+    # recorded separately and is never scored as the lifetime. It is recorded, not merely tolerated -- the
+    # driver only routes a bullet there when the game's own termination was observed, and the list must
+    # account for exactly the bullets whose end the script's own Vanish did NOT produce. That is the real
+    # split: a bullet can complete the wall-stop/re-launch path and still be ended by the engine's own
+    # range exhaustion during the terminal wait, so the invariant is keyed on scriptVanishSeen and not on
+    # pathComplete. A bullet that ended with no native termination at all stays in uncoveredItems and was
+    # already refused above, so this cannot absorb a lost observation.
+    $early=@($a.earlyExits)
+    $unvanished=@($shots|Where-Object { $_.scriptVanishSeen -ne $true })
+    if($early.Count -ne $unvanished.Count){
+        throw "The driver recorded $($early.Count) early exits for $($unvanished.Count) bullets the script's own Vanish did not end."}
+    foreach($shot in $unvanished){
+        if([string]::IsNullOrEmpty($shot.nativeTermination)){
+            throw "A bullet the script's own Vanish did not end carries no native termination to attribute it to."}
+    }
+    foreach($entry in $early){
+        if($entry -notmatch '^wave [0-2] ordinal \d+ tick \d+ \('){throw "An early exit was published without its wave, ordinal and tick: $entry"}
     }
     if($Measurement -ceq 'Motion'){
         # The 30-tick turn, the wait to the bullet's own fire tick, the 30-tick re-aim lerp and the

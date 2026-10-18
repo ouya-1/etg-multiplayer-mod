@@ -56,9 +56,19 @@ Check (-not ($driver -split "`n" | Where-Object { -not $_.TrimStart().StartsWith
 # The bank must be discovered from the live database, never bound offline.
 Check ($driver.Contains('EnemyDatabase.Instance.Entries') -and $driver.Contains('DiscoverLeadMaidenBank') -and
     $driver.Contains('entry.GetPrefab<AIActor>()')) 'the actor and its bank are discovered from the live database'
-Check ($driver.Contains('LeadMaidenEntryStem') -and $driver.Contains('typeof(LeadMaidenSustain1).Name')) `
-    'the entry stem is derived from the live script type, not hand-written'
+# Executable code only: a historical note about the wrong stem may still be written in a comment.
 $code=@($driver -split "`n" | Where-Object { -not $_.TrimStart().StartsWith('//') }) -join "`n"
+# The entry stem is the ENEMY's own name, which is NOT the script class name. The first native run
+# (build/native49a) failed as FAIL_HARNESS on the script-class stem 'LeadMaidenSustain' with 257 live
+# EnemyDatabase entries scanned and zero matches; the enemy prefab is LeadMaiden
+# (Assets/Data/Enemies/LeadMaiden.prefab, guid cd4a4b7f612a4ba9a720b9f97c52f38c). The stem must still be
+# a single named constant, the discovery must still run off the live database, and the exact-name
+# preference must still be what picks the entry -- never a hand-written GUID.
+Check ($code.Contains('LeadMaidenEntryStem') -and $code.Contains('LeadMaidenEnemyStem = "LeadMaiden"') -and
+    -not $code.Contains('typeof(LeadMaidenSustain1).Name')) `
+    'the entry stem is the enemy entry name, not the script class stem'
+Check ($code.Contains('String.Equals(entry.name, leadMaidenEntryStem, StringComparison.OrdinalIgnoreCase)')) `
+    'the discovered entry is preferred by an exact name match, not by a prefix guess'
 Check (-not $code.Contains('"da797878d215453abba824ff902e21b4"') -and -not $code.Contains('GetOrLoadByGuid')) `
     'no offline GUID is bound in executable code'
 # Every behaviour this ticket names must have its own counter or field the wrapper can read.

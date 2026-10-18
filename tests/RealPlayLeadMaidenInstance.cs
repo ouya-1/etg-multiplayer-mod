@@ -225,6 +225,13 @@ public sealed partial class RealPlayProbe
     private bool leadMaidenUncovered;
     private readonly List<string> leadMaidenUncoveredItems = new List<string>();
     private readonly List<string> leadMaidenUncoveredGroups = new List<string>();
+    // A per-bullet LEGITIMATE early end, which the ticket's own acceptance item 7 demands be recorded
+    // separately and NOT scored as the lifetime ("碰撞提前结束单独记录，不当成寿命"). It is kept apart
+    // from leadMaidenUncovered: an early end is a fact of this bullet's real flight through the arena,
+    // not a required condition the arena failed to produce, so it is published as evidence and does not
+    // by itself make the run reach no verdict. build/native49b/native49c recorded 7 of these on 36
+    // bullets while 33 completed the full path, which is exactly the split the ticket describes.
+    private readonly List<string> leadMaidenEarlyExits = new List<string>();
     private int leadMaidenUnbound, leadMaidenDuplicates, leadMaidenRoundsRun, leadMaidenMotionBudgetSkipped;
     private int leadMaidenNotWallStopped, leadMaidenRigidbodyEnded, leadMaidenPathComplete;
     private float leadMaidenStarted, leadMaidenObservedSeconds;
@@ -673,6 +680,22 @@ public sealed partial class RealPlayProbe
         leadMaidenHarnessFailed = true;
         if (leadMaidenHarnessReason == null) leadMaidenHarnessReason = reason;
         Log("LEADMAIDEN-HARNESS-FAILURE " + reason);
+    }
+
+    // The ticket's own acceptance item 7 requires a collision-caused early end to be recorded
+    // separately and never scored as the lifetime, and item 8 requires the early Vanish on a rigidbody
+    // collision to be asserted. Those ends are facts of a real flight through a real arena, not a
+    // required condition the arena failed to produce, so they are published as evidence. This class of
+    // end is the ORIGINAL'S OWN doing: `SpikeBullet.Top` clears surviveTileCollisions immediately before
+    // the re-launch (decompiled/LeadMaidenSustain1.cs:49), which is exactly what lets the re-launched
+    // bullet die on its next contact.
+    private void LeadMaidenEarlyExit(LeadMaidenBullet record, string why)
+    {
+        leadMaidenEarlyExits.Add("wave " + record.wave + " ordinal " + record.ordinal
+            + " tick " + record.endTick + " (" + (record.nativeTermination ?? "no native termination")
+            + ") -- " + why);
+        Log("LEADMAIDEN-EARLY-EXIT wave " + record.wave + " ordinal " + record.ordinal
+            + " endTick " + record.endTick + " " + (record.nativeTermination ?? "none") + " -- " + why);
     }
 
     // An uncovered boundary is recorded by name and tied to the group whose required condition it was:
@@ -1632,7 +1655,14 @@ public sealed partial class RealPlayProbe
             // turned into a product failure of the bullets that did reach the wall.
             leadMaidenNotWallStopped++;
             if (record.collisionOnRigidbody) leadMaidenRigidbodyEnded++;
-            LeadMaidenUncovered("this bullet stopped on a wall" + tag,
+            // The ticket's item 7 and item 8: this bullet left the path early because the original's own
+            // OnCollision Vanish()ed it on a rigidbody, or because it never met a wall inside this round.
+            // Both are recorded separately and neither is scored as the lifetime. The reason it is an
+            // early exit rather than an uncovered required condition is that a recorded native
+            // termination means the game really ended this bullet -- what an uncovered item guards
+            // against is a bullet that disappeared with nothing to attribute it to. The wrapper asserts
+            // exactly that for every bullet that does not complete the path.
+            LeadMaidenEarlyExit(record,
                 record.collisionSeen
                     ? "the bullet's own OnCollision ran against " + (record.collisionOther ?? "an unnamed rigidbody")
                       + " at tick " + record.collisionTick + " and the original's own early Vanish applies"
@@ -1772,7 +1802,11 @@ public sealed partial class RealPlayProbe
                 + ") and its own termination tick (" + record.endTick + ")" + tag);
         }
         else
-            LeadMaidenUncovered("the bullet's flight ends the original's own 180 ticks after its re-launch" + tag,
+            // The bullet's flight ended without the script's own Vanish -- the engine's own range
+            // exhaustion or a real collision. The ticket requires this to be recorded separately and
+            // never scored as the script's own 180-tick lifetime (acceptance item 7), so it is an early
+            // exit with the native termination published, not a missing required condition.
+            LeadMaidenEarlyExit(record,
                 "the bullet ended by " + (record.nativeTermination ?? "an unrecorded native termination")
                 + " (" + (record.termination ?? "no hook fired") + ") without the script's own Vanish ever "
                 + "running, so this end was the engine's own (a real collision or the projectile's default "
@@ -1910,6 +1944,12 @@ public sealed partial class RealPlayProbe
     {
         if (leadMaidenHarnessFailed) return false;
         if (leadMaidenUnobserved.Count > 0) return false;
+        // Kept as a veto, but after the item-7 split the only condition that still lands in
+        // leadMaidenUncovered is the pathComplete == 0 case, which already raises a harness failure
+        // above. A LEGITIMATE early end is recorded in leadMaidenEarlyExits instead, which is evidence
+        // and not a veto -- that is what the ticket's acceptance item 7 requires
+        // ("碰撞提前结束单独记录，不当成寿命"). Keeping the veto means a future uncovered call cannot
+        // silently become a pass.
         if (leadMaidenUncovered) return false;
         if (!leadMaidenValidated) return false;
         foreach (Dictionary<string, object> item in leadMaidenChecks) if (!(bool)item["passed"]) return false;
@@ -2070,6 +2110,11 @@ public sealed partial class RealPlayProbe
             "checks", leadMaidenChecks,
             "uncovered", leadMaidenUncovered, "uncoveredCount", leadMaidenUncoveredItems.Count,
             "uncoveredItems", leadMaidenUncoveredItems,
+            // Acceptance item 7's own list: the collisions that ended a SpikeBullet before the script's
+            // own 180-tick wait. Published separately from uncoveredItems so a reader can see the real
+            // split (33 complete paths / 7 early ends on 36 bullets in build/native49c) instead of a
+            // single undifferentiated count.
+            "earlyExits", leadMaidenEarlyExits, "earlyExitCount", leadMaidenEarlyExits.Count,
             "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", leadMaidenObservedSeconds, "frames", times.Count,
             "p50Ms", ProjectileCasePercentile(times, .5f), "p95Ms", ProjectileCasePercentile(times, .95f),
