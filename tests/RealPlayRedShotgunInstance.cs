@@ -67,7 +67,13 @@ public sealed partial class RealPlayProbe
     private float[] redShotgunDrySpeeds;
     private string redShotgunWaveMode;
     private bool redShotgunMotion;
-    private int redShotgunAuthorityVolleys, redShotgunPeakAlive;
+    private int redShotgunAuthorityVolleys, redShotgunPeakAlive, redShotgunOverlapTransitions;
+    // g201 (#36): whether this peer really read the authority's volley count back. Without it a
+    // client has NO number of volleys and must say so instead of publishing a fabricated 0.
+    private bool redShotgunAuthorityVolleysKnown;
+    // How long the observing peer really waited for its own replicas to drain before writing its
+    // completion receipt (bounded; published so the wait is visible rather than invisible).
+    private float redShotgunReplicaDrainSeconds;
     // #36 diagnosis (approved): how many projectiles this fixture's own drive really made the
     // engine create. It is counted at the one place the fixture's own source object produces a
     // projectile -- the native bank callback below -- before the observation gate, so a bullet
@@ -98,9 +104,10 @@ public sealed partial class RealPlayProbe
     // red shotgun run and a projectile case run can never read each other's load-complete files;
     // both use the one real ProjectileCaseReceiptExchange implementation.
     private const string RedShotgunReceiptFolder = "red-shotgun-load-complete";
-    // How long the observing peer waits for the authority's real receipt before it reports an
-    // honest interruption.  Bounded, not a second lifetime.
-    private const float RedShotgunReceiptSeconds = 60f;
+    // g201 (#36): the observing peer's receipt wait is the authority's own bounded schedule
+    // (requested window + drain grace) plus this margin, never a bare fixed number that can be
+    // shorter than the authority is allowed to take.  Bounded, not a second lifetime.
+    private const float RedShotgunReceiptMarginSeconds = 10f;
     // Only volley boundaries are logged for the pressure schedule; a single volley is logged at
     // dispatch anyway, so this keeps the per-wave line bounded without hiding any volley.
     private bool planVolleys { get { return redShotgunPlan != null && redShotgunPlan.Overlaps; } }
@@ -585,6 +592,9 @@ public sealed partial class RealPlayProbe
         instanceSource = instanceSourceObject.AddComponent<BulletScriptSource>();
         instanceSource.BulletManager = instanceActor.bulletBank;
         instanceSource.BulletScript = selector;
+        // Real overlap at dispatch: this volley only overlaps the previous one if a bullet of a
+        // previously fired volley is still alive in this peer's own census right now.
+        if (InstanceRedShotgunLiveCount() > 0) redShotgunOverlapTransitions++;
         RedShotgunVolleyRecord record = new RedShotgunVolleyRecord { wave = wave, first = -1,
             qpc = Stopwatch.GetTimestamp(), frame = Time.frameCount,
             seconds = Time.realtimeSinceStartup - instanceStarted };
@@ -672,29 +682,41 @@ public sealed partial class RealPlayProbe
             Log("PROJECTILE-INSTANCE red-shotgun schedule-clock script=" + redShotgunClockType);
         }
         int lastTick = plan.Overlaps ? plan.FinalLifecycleTick : -1;
+        // The drain bound stays "the requested observation window plus the drain grace": the plan's
+        // 64 volleys are all out by ~FinalLifecycleTick ticks (6.4 s at 60 fps) and their 180-tick
+        // lifetime ends well inside the window, so what used to consume this whole bound was the
+        // unbounded dispatch (606 volleys kept a rolling 175-bullet flight alive past the deadline),
+        // not the grace itself. Nothing here is lengthened; the failure still fires at the same time.
         float drainDeadline = started + seconds + DrainGraceSeconds;
         while (true)
         {
             float elapsed = Time.realtimeSinceStartup - started;
             int tick = plan.Overlaps ? redShotgunClock.Ticks : -1;
             redShotgunLoadLastFrame = Time.frameCount;
-            bool sawAllWaves = redShotgunVolleys.Count >= plan.waves && elapsed >= plan.minimumSeconds;
+            // "All planned volleys are out" and "the whole requested window was observed" are two
+            // separate facts: the plan caps dispatch, the window keeps the frame series long enough.
+            bool allPlannedVolleysFired = redShotgunVolleys.Count >= plan.RequestedVolleys;
+            bool sawAllWaves = allPlannedVolleysFired && elapsed >= plan.minimumSeconds;
             bool lifetimeDone = !plan.Overlaps || tick >= lastTick;
             bool drainDone = InstanceAllRedShotgunDrained();
-            bool emitted = instanceBullets.Count == plan.RequestedTotal && RedShotgunRootsEnded();
+            // >= (not ==): a capture that overshoots the plan must not wedge this loop forever
+            // waiting for a count it already passed. The exact equality is still enforced by the
+            // per-bullet checks (see RedShotgunCollectChecks), so nothing is relaxed here.
+            bool emitted = instanceBullets.Count >= plan.RequestedTotal && RedShotgunRootsEnded();
             bool scheduleDone = sawAllWaves && lifetimeDone && emitted && drainDone;
-            redShotgunPeakAlive = Mathf.Max(redShotgunPeakAlive, RedShotgunLiveBulletCount());
+            redShotgunPeakAlive = Mathf.Max(redShotgunPeakAlive, InstanceRedShotgunLiveCount());
             if (!scheduleDone && Time.realtimeSinceStartup >= drainDeadline)
             {
                 redShotgunScheduleInterrupted = true;
                 redShotgunLoadFailure = "native emission/end/drain incomplete after observation plus " + DrainGraceSeconds
-                    + "s; captured=" + instanceBullets.Count + "/" + plan.RequestedTotal
-                    + " still alive=" + RedShotgunLiveBulletCount();
-                Log("PROJECTILE-INSTANCE red-shotgun drain-timeout alive=" + RedShotgunLiveBulletCount() + " tick=" + tick);
+                    + "s; volleys=" + redShotgunVolleys.Count + "/" + plan.RequestedVolleys
+                    + " captured=" + instanceBullets.Count + "/" + plan.RequestedTotal
+                    + " still alive=" + InstanceRedShotgunLiveCount();
+                Log("PROJECTILE-INSTANCE red-shotgun drain-timeout alive=" + InstanceRedShotgunLiveCount() + " tick=" + tick);
                 break;
             }
             if (scheduleDone) break;
-            if (role == "A")
+            if (role == "A" && !allPlannedVolleysFired)
             {
                 bool due = plan.Overlaps ? plan.WaveDue(redShotgunVolleys.Count, tick) : redShotgunVolleys.Count == 0;
                 if (due) FireRedShotgunVolley(redShotgunSelector, redShotgunVolleys.Count);
@@ -708,7 +730,8 @@ public sealed partial class RealPlayProbe
         redShotgunLoadSeconds = Time.realtimeSinceStartup - started;
         if (role == "A") InstanceRefreshWorldIds();
         Log("PROJECTILE-INSTANCE red-shotgun schedule-end mode=" + plan.mode
-            + " volleys=" + redShotgunVolleys.Count + " observed-seconds="
+            + " volleys=" + redShotgunVolleys.Count + "/" + plan.RequestedVolleys
+            + " bullets=" + instanceBullets.Count + "/" + plan.RequestedTotal + " observed-seconds="
             + redShotgunLoadSeconds.ToString("F3", CultureInfo.InvariantCulture)
             + " script-ticks=" + (plan.Overlaps ? redShotgunScriptTicksAtEnd.ToString(CultureInfo.InvariantCulture) : "na")
             + " final-tick=" + (plan.Overlaps ? redShotgunFinalTick.ToString(CultureInfo.InvariantCulture) : "na")
@@ -737,7 +760,7 @@ public sealed partial class RealPlayProbe
                 dispatched = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count * RedShotgunVolley,
                 peakAlive = redShotgunPeakAlive,
                 staticAlive = RedShotgunLiveBulletCount(),
-                wavesDispatched = redShotgunVolleys != null && redShotgunVolleys.Count >= plan.waves,
+                wavesDispatched = redShotgunVolleys != null && redShotgunVolleys.Count >= plan.RequestedVolleys,
                 lifetimeElapsed = redShotgunTicksCoverLifetime,
                 drained = redShotgunLoadDrained,
                 qpc = Stopwatch.GetTimestamp()
@@ -751,7 +774,13 @@ public sealed partial class RealPlayProbe
         {
             ProjectileCaseLoadComplete.Receipt authority;
             string readFailure;
-            float readDeadline = Time.realtimeSinceStartup + RedShotgunReceiptSeconds;
+            // g201 (#36): the observer's bound has to OUTLAST the authority's own bounded schedule,
+            // otherwise a healthy run is reported as a timeout. The authority may legally take its
+            // whole requested window plus the drain grace (measured: 45 s + 20 s = 65 s) and this
+            // peer starts waiting at the phase-2 release, i.e. BEFORE the authority even fires, so a
+            // fixed 60 s here could never cover it. Derived from the same two numbers now.
+            float readBoundSeconds = plan.minimumSeconds + DrainGraceSeconds + RedShotgunReceiptMarginSeconds;
+            float readDeadline = Time.realtimeSinceStartup + readBoundSeconds;
             while (!ProjectileCaseReceiptExchange.TryRead(exchangeRoot, "A", out authority, out readFailure))
             {
                 redShotgunLoadLastFrame = Time.frameCount;
@@ -764,7 +793,7 @@ public sealed partial class RealPlayProbe
                 if (Time.realtimeSinceStartup >= readDeadline)
                 {
                     redShotgunLoadFailure = "authority receipt not received within "
-                        + RedShotgunReceiptSeconds + "s";
+                        + readBoundSeconds.ToString("F0", CultureInfo.InvariantCulture) + "s";
                     Log("PROJECTILE-INSTANCE red-shotgun load-complete-timeout waiting for A receipt");
                     break;
                 }
@@ -775,6 +804,19 @@ public sealed partial class RealPlayProbe
                 // B keeps its own seen-ID/end counters; the authority's receipt supplies the
                 // number of volleys B never fires, not a fabricated local volley list.
                 redShotgunAuthorityVolleys = authority.waves;
+                redShotgunAuthorityVolleysKnown = true;
+                // The authority drained its own world when it wrote the receipt; this peer's replicas
+                // arrive over the link and can still be in flight for a moment. Wait -- bounded -- for
+                // this peer's own replica world to drain before declaring it, so the observer receipt
+                // states a real reading instead of a race. A replica that never drains still fails.
+                float replicaStarted = Time.realtimeSinceStartup;
+                float replicaDeadline = replicaStarted + DrainGraceSeconds;
+                while (RedShotgunLiveBulletCount() > 0 && Time.realtimeSinceStartup < replicaDeadline)
+                {
+                    redShotgunLoadLastFrame = Time.frameCount;
+                    yield return null;
+                }
+                redShotgunReplicaDrainSeconds = Time.realtimeSinceStartup - replicaStarted;
                 bool replicaDrained = RedShotgunLiveBulletCount() == 0;
                 redShotgunTicksCoverLifetime = authority.lifetimeElapsed;
                 redShotgunLoadDrained = authority.drained && replicaDrained;
@@ -812,9 +854,18 @@ public sealed partial class RealPlayProbe
 
     private bool InstanceAllRedShotgunDrained()
     {
+        return InstanceRedShotgunLiveCount() == 0;
+    }
+
+    // This peer's own bullet census: how many of the bullets this run really captured have not yet
+    // received a real end event. Read from the capture + end arrays only, never from a schedule
+    // extrapolation, so "0 alive" and "0 ended" cannot be confused.
+    private int InstanceRedShotgunLiveCount()
+    {
+        int alive = 0;
         for (int i = 0; i < instanceBullets.Count; i++)
-            if (instanceBullets[i] != null && !instanceEnded[i]) return false;
-        return true;
+            if (instanceBullets[i] != null && !instanceEnded[i]) alive++;
+        return alive;
     }
 
     private int RedShotgunLiveBulletCount()
@@ -873,7 +924,16 @@ public sealed partial class RealPlayProbe
         Dictionary<string, object> evidence = new Dictionary<string, object> {
             { "issue", 36 }, { "instanceId", RedShotgunInstanceId }, { "role", role },
             { "measurement", redShotgunMotion ? "Motion" : "Performance" },
+            // g201 (#36): all three counts are published side by side, so "planned == requested ==
+            // dispatched" is readable from the run instead of being inferred.
+            //   requestedVolleys / requestedCount = the plan (what this run asked for),
+            //   volleysDispatched / capturedCount  = what was really dispatched / captured,
+            //   volleyCount                        = the authority's volley count (role B: read back).
+            { "requestedVolleys", redShotgunPlan == null ? 0 : redShotgunPlan.RequestedVolleys },
+            { "volleysDispatched", role == "A" ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys },
             { "volleyCount", role == "A" ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys },
+            { "authorityVolleysKnown", redShotgunAuthorityVolleysKnown },
+            { "plannedVolleySize", RedShotgunVolley },
             { "requestedCount", redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal },
             { "capturedCount", role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count },
             // #36 diagnosis: the fixture's own real generation census, published beside the
@@ -881,7 +941,13 @@ public sealed partial class RealPlayProbe
             // fixture never fired) or a product question (selfSpawned>0 while the network side
             // stayed 0). Diagnostic only: no Check reads it.
             { "instanceSelfSpawned", instanceSelfSpawned },
-            { "trajectoryRows", instanceRows }, { "peakAlive", peak },
+            { "trajectoryRows", instanceRows },
+            // g201 (#36): peakAlive was always 0 for this entry because only the frame-window peak was
+            // published and that window can start after the peak. Both are published now: the live
+            // census peak measured per frame during the schedule, and the frame-window peak.
+            { "peakAlive", Math.Max(peak, redShotgunPeakAlive) },
+            { "peakAliveInFrameWindow", peak },
+            { "overlapTransitions", redShotgunOverlapTransitions },
             { "remainingWorld", RedShotgunLiveBulletCount() },
             { "missingCount", (redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal)
                 - (role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count) },
@@ -917,6 +983,15 @@ public sealed partial class RealPlayProbe
         if (role == "A")
         {
             InstanceCheck(volleys >= 1, "red shotgun fired at least one native volley volleys=" + volleys, "NOT_OBSERVED");
+            // g201 (#36): the three numbers that used to disagree now have to agree. The plan is the
+            // request, this list is what was really dispatched, and every one of those volleys has to
+            // have produced its five bullets (checked next). A run that fires more or fewer volleys
+            // than it planned fails here instead of quietly resizing its own expectation.
+            int planned = redShotgunPlan == null ? 0 : redShotgunPlan.RequestedVolleys;
+            InstanceCheck(planned > 0 && volleys == planned,
+                "the script-overlap schedule dispatched exactly its planned volleys planned=" + planned
+                + " dispatched=" + volleys + " requested=" + planned + " volleySize=" + RedShotgunVolley,
+                "NOT_OBSERVED");
             InstanceCheck(instanceBullets.Count == expected,
                 "every volley produced exactly " + RedShotgunVolley + " native bullets total=" + instanceBullets.Count
                 + " expected=" + expected, "NOT_OBSERVED");
@@ -950,13 +1025,27 @@ public sealed partial class RealPlayProbe
         }
         else
         {
-            InstanceCheck(redShotgunReplicaIds.Count == expected && expected > 0,
-                "client observed exactly " + expected + " replica world IDs got=" + redShotgunReplicaIds.Count, "NOT_OBSERVED");
+            // g201 (#36): this check used to print "client observed exactly 0 replica world IDs
+            // got=3030" -- a contradiction, because `expected` was derived from an authority volley
+            // count this peer never received (0) while it had really observed 3030 replicas. What the
+            // entry wants to judge is that the CLIENT really observed the authority's replicas, one
+            // per bullet the authority really fired. So: with the authority's number, require that
+            // exact count; without it, say so -- never invent a 0 and never treat 3030 observed
+            // replicas as "0 observed". Both outcomes still fail when the count does not match.
+            InstanceCheck(redShotgunAuthorityVolleysKnown && expected > 0 && redShotgunReplicaIds.Count == expected,
+                redShotgunAuthorityVolleysKnown
+                    ? "client observed exactly " + expected + " replica world IDs (authority volleys="
+                        + redShotgunAuthorityVolleys + ") got=" + redShotgunReplicaIds.Count
+                    : "client observed the authority's replica world IDs but no authority volley count was"
+                        + " received, so the expected count is unknown; observed=" + redShotgunReplicaIds.Count,
+                "NOT_OBSERVED");
             int drained = 0;
             for (int i = 0; i < redShotgunReplicaIds.Count; i++)
                 if (instanceReplicaRemoved.Contains(redShotgunReplicaIds[i])) drained++;
             InstanceCheck(drained == redShotgunReplicaIds.Count,
-                "client replicas drained after the source ended drained=" + drained, "NOT_OBSERVED");
+                "client replicas drained after the source ended drained=" + drained + "/" + redShotgunReplicaIds.Count
+                + " waited=" + redShotgunReplicaDrainSeconds.ToString("F3", CultureInfo.InvariantCulture) + "s",
+                "NOT_OBSERVED");
             InstanceCheck(InstanceRedShotgunReplicaSpreadMatches(),
                 "client keeps the same per-volley 6-degree spacing without re-aiming", "FAIL_SCRIPT_PROFILE");
         }
@@ -1010,19 +1099,35 @@ public sealed partial class RealPlayProbe
         List<float> sorted = new List<float>();
         foreach (KeyValuePair<uint, float> pair in redShotgunReplicaDirection) sorted.Add(pair.Value);
         sorted.Sort();
-        // Every window of five consecutive sorted directions must be the original 6-degree spread.
-        int windows = 0;
-        for (int start = 0; start + RedShotgunVolley <= sorted.Count; start++)
+        // g201 (#36): the judged quantity is "the client's replicas still form the original five
+        // directions, 6 degrees apart, and it never re-aimed them". The old test walked every window of
+        // five CONSECUTIVE sorted directions and required a 6-degree step inside each window, which can
+        // only ever hold for a single volley: with the script-overlap load the client holds hundreds of
+        // IDENTICAL volleys, so consecutive sorted directions inside one direction are ~0 degrees apart
+        // and no window can pass (measured: 3030 replicas, check false on every run). The replica set is
+        // therefore clustered by direction (a cluster is one shared direction, tolerance = the same
+        // 1 degree the old step check used) and the CLUSTER CENTRES must be exactly the original five
+        // slots, RedShotgunAngleStep apart. That is stricter than the old "one window happened to pass":
+        // every replica has to fall into one of the five real slots, and a re-aimed or re-spread set
+        // changes the cluster count or the spacing and still fails.
+        List<float> clusters = new List<float>();
+        float sum = sorted[0];
+        int members = 1;
+        for (int i = 1; i < sorted.Count; i++)
         {
-            bool ok = true;
-            for (int i = 1; i < RedShotgunVolley && ok; i++)
-            {
-                float delta = Mathf.DeltaAngle(sorted[start + i - 1], sorted[start + i]);
-                if (Mathf.Abs(Mathf.DeltaAngle(delta, RedShotgunAngleStep)) > 1f) ok = false;
-            }
-            if (ok) windows++;
+            if (Mathf.Abs(Mathf.DeltaAngle(sorted[i - 1], sorted[i])) <= 1f) { sum += sorted[i]; members++; continue; }
+            clusters.Add(sum / members);
+            sum = sorted[i];
+            members = 1;
         }
-        return windows >= 1;
+        clusters.Add(sum / members);
+        if (clusters.Count != RedShotgunVolley) return false;
+        for (int i = 1; i < clusters.Count; i++)
+        {
+            float delta = Mathf.DeltaAngle(clusters[i - 1], clusters[i]);
+            if (Mathf.Abs(Mathf.DeltaAngle(delta, RedShotgunAngleStep)) > 1f) return false;
+        }
+        return true;
     }
 
     // Source-side frame observation: one row per live native bullet per frame, with the per-volley
@@ -1190,6 +1295,10 @@ public sealed class RedShotgunWavePlan
 
     public bool Overlaps { get { return mode == ModeScriptOverlap; } }
     public int RequestedTotal { get { return RedShotgunWavePlanVolley * waves; } }
+    // g201 (#36): the plan is the authority for how many volleys this run may fire. It is the
+    // "requested" number the evidence publishes beside the number really dispatched, so
+    // "planned == requested == dispatched" can be read from the run instead of assumed.
+    public int RequestedVolleys { get { return waves; } }
     private const int RedShotgunWavePlanVolley = 5;
 
     private RedShotgunWavePlan(string mode, int waves, int spacingTicks, int lifetimeTicks, float minimumSeconds)
@@ -1217,8 +1326,14 @@ public sealed class RedShotgunWavePlan
         return new RedShotgunWavePlan(ModeLegacy, 1, 0, 0, seconds);
     }
 
+    // g201 (#36): the tick clock only decides WHEN the next volley may go out; the plan decides
+    // WHETHER there is a next volley. Before the bound, a script-overlap run fired wave 64, 65, ...
+    // forever (the tick kept satisfying `tick >= nextWave * spacingTicks`), so the run went far past
+    // its own 64-volley/320-bullet plan (measured: 606 volleys / 3030 bullets) and could never
+    // satisfy "every planned bullet was captured and ended" -- the schedule could not drain.
     public bool WaveDue(int nextWave, int tick)
     {
+        if (nextWave < 0 || nextWave >= waves) return false;
         if (!Overlaps) return nextWave == 0;
         return tick >= nextWave * spacingTicks;
     }

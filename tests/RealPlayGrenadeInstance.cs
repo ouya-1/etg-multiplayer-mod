@@ -55,6 +55,14 @@
 //   * Performance never writes per-bullet trajectory rows; it keeps the real counts, the real
 //     resource identity, the lifecycle and the aggregate bounce/phase numbers, and reuses the shared
 //     low-overhead frame series.
+//   * The fire drive is the player's own forced input spread across real frames (press, hold, release).
+//     `PlayerController.HandleGunFiringInternal` reads `forceFire` / `forceFireDown` /
+//     `forceFireUp` exactly once per Update (decompiled/PlayerController.cs:8434/8456/8481/8491), so a
+//     pulse that is set and cleared inside one synchronous call is never seen: `Gun.Attack()` is never
+//     reached and the engine creates nothing. The driver publishes the engine-side raw count
+//     (`Projectile.Start` before this entry's own component filter), the gun's own `Attack` results and
+//     the per-pulse ammo delta beside its own recognized count (`created`), so a run can attribute an
+//     empty window to the engine side or to the recognition path instead of guessing.
 //
 // The measurement modes and the request parameters are the existing ones
 // (`-etgm-projectile-observation Motion|Performance`) and the load is the existing
@@ -89,8 +97,13 @@ public sealed partial class RealPlayProbe
     private const float GrenadeSafetyMargin = 2f;
     // Bounded per-bullet trajectory series (Motion only) and bounded bounce rows. The load may
     // create many objects; the series is capped and overflow is published as drops, never hidden.
-    private const int GrenadeMaximumSamples = 32;
-    private const int GrenadeMaximumBounceRows = 8;
+    // The bound is sized for this object's real flight instead of a short bullet's: a grenade is
+    // observed by the component's own Move on every frame it lives, and a landing bounce costs one
+    // row per reversal, so a 32-frame/8-bounce bound would have dropped rows for a real grenade and
+    // failed the "no dropped rows" check for a reason that is not the ticket's. 600 frames is ten
+    // seconds at 60 fps, well beyond the bounded drain; anything longer is still published as a drop.
+    private const int GrenadeMaximumSamples = 600;
+    private const int GrenadeMaximumBounceRows = 24;
 
     private bool GrenadeMode { get { return projectileInstanceId == GrenadeHeightBounceInstanceId; } }
 
@@ -195,6 +208,23 @@ public sealed partial class RealPlayProbe
     private float grenadeFireAt, grenadeStartedAt;
     private bool grenadeWeaponGranted;
     private string grenadeEquipPath;
+    // The fire drive is a stage machine spread across real frames: the engine reads `forceFire` /
+    // `forceFireDown` / `forceFireUp` exactly once per Update, so each stage needs its own frame.
+    private Vector2 grenadePulseAim;
+    private int grenadePulseStage, grenadePulseFrames, grenadePulsePressFrame, grenadePulseReleaseFrame;
+    private int grenadePulseHeldFrames, grenadePulseCompleted, grenadePulseAbandoned, grenadePulseDeferredFrames;
+    private int grenadeAmmoBeforePulse, grenadeAttackCallsBeforePulse;
+    private Dictionary<string, object> grenadePulseRow;
+    // Engine-side counters, published beside the driver's own recognized count: `engineStarts` is
+    // every `Projectile.Start` the engine ran in the window, `engineGrenadeStarts` the subset whose
+    // object really carries the original component, and `created` what this entry kept. The fire-path
+    // counters come from `Gun.Attack`, the method the engine itself calls on a press.
+    private int grenadeEngineStarts, grenadeEngineGrenadeStarts;
+    private int grenadeStartsOutsideWindow, grenadeGrenadeStartsOutsideWindow;
+    private int grenadeAttackCalls, grenadeGunAttackCalls;
+    private int grenadeAttackSuccess, grenadeAttackCooldown, grenadeAttackFail, grenadeAttackEmpty, grenadeAttackReload;
+    private int grenadeInputBlockedFrames;
+    private bool grenadeStartHookInstalled, grenadeMoveHookInstalled, grenadeAttackHookInstalled, grenadeDieHookInstalled;
     private static readonly FieldInfo GrenadeHeightField =
         AccessTools.Field(typeof(GrenadeProjectile), "m_currentHeight");
     private static readonly FieldInfo Grenade3DVelocityField =
@@ -336,26 +366,70 @@ public sealed partial class RealPlayProbe
         grenadeObservation = grenadeMotion ? "Motion" : "Performance";
         // Real projectiles are created by the engine's own fire path, so the capture hook is the
         // real Projectile pool's own creation entry point, exactly like the other instance entries.
+        // The same hook carries the *raw* engine-side count: it is incremented before this entry's
+        // own component filter, so a run publishes what the engine really created next to what the
+        // driver really recognized instead of reporting one number for both questions.
         observation.Patch(AccessTools.Method(typeof(Projectile), "Start"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "GrenadeAfterStart"));
+        grenadeStartHookInstalled = true;
         // The observation hook is the original component's own Move: one postfix call is exactly one
         // real engine frame of the real projectile, so the recorded series is the engine's own arc
         // and every frame-local invariant is compared against values that same call produced.
         observation.Patch(AccessTools.Method(typeof(GrenadeProjectile), "Move"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "GrenadeAfterMove"));
+        grenadeMoveHookInstalled = true;
         // The original end path of this projectile: DieInAir is what retires a grenade that ran out
         // of range or exploded; observing it is read only.
         observation.Patch(AccessTools.Method(typeof(Projectile), "DieInAir",
                 new Type[] { typeof(bool), typeof(bool), typeof(bool), typeof(bool) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "GrenadeBeforeDieInAir"));
+        grenadeDieHookInstalled = true;
+        // The engine's own fire entry: `PlayerController.HandleGunFiringInternal` calls `Gun.Attack()`
+        // only when its once-per-Update read of `forceFireDown` saw a press
+        // (decompiled/PlayerController.cs:8434/8456). Counting the call and its own result separates
+        // "the press never reached the engine" from "the press reached the gun and the gun refused".
+        observation.Patch(AccessTools.Method(typeof(Gun), "Attack"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "GrenadeAfterGunAttack"));
+        grenadeAttackHookInstalled = true;
     }
 
+    // Every `Projectile.Start` the engine runs lands here. The raw counters are deliberately taken
+    // before this entry's own component filter and before its own window gate, so
+    // `engineStarts` / `engineGrenadeStarts` answer "did the engine create it?" while `created`
+    // answers "did this driver recognize it?".
     public static void GrenadeAfterStart(Projectile __instance)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.grenadeRunning || __instance == null) return;
-        if (__instance.GetComponent<GrenadeProjectile>() == null) return;
+        if (p == null || __instance == null) return;
+        bool carriesGrenade = __instance.GetComponent<GrenadeProjectile>() != null;
+        if (!p.grenadeRunning)
+        {
+            p.grenadeStartsOutsideWindow++;
+            if (carriesGrenade) p.grenadeGrenadeStartsOutsideWindow++;
+            return;
+        }
+        p.grenadeEngineStarts++;
+        if (!carriesGrenade) return;
+        p.grenadeEngineGrenadeStarts++;
         p.OnGrenadeProjectile(__instance);
+    }
+
+    // The engine-side fire path, counted with the gun's own result. A run where the pulse never
+    // reached the engine reports zero calls; a run where the gun refused reports the refusal itself.
+    public static void GrenadeAfterGunAttack(Gun __instance, ref Gun.AttackResult __result)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.grenadeRunning || __instance == null) return;
+        p.grenadeAttackCalls++;
+        if (ReferenceEquals(__instance, p.grenadeEquipped)) p.grenadeGunAttackCalls++;
+        switch (__result)
+        {
+            case Gun.AttackResult.Success: p.grenadeAttackSuccess++; break;
+            case Gun.AttackResult.OnCooldown: p.grenadeAttackCooldown++; break;
+            case Gun.AttackResult.Fail: p.grenadeAttackFail++; break;
+            case Gun.AttackResult.Empty: p.grenadeAttackEmpty++; break;
+            case Gun.AttackResult.Reload: p.grenadeAttackReload++; break;
+        }
     }
 
     private void OnGrenadeProjectile(Projectile projectile)
@@ -594,6 +668,15 @@ public sealed partial class RealPlayProbe
         {
             ObserveGrenadeTeammateShots();
             return;
+        }
+        // Whether the engine's own fire path was reachable this frame: `HandleGunFiringInternal`
+        // (and therefore every read of `forceFire*`) runs only while `AcceptingNonMotionInput` is
+        // true. A window where this stays non-zero means the pulse could not have reached the gun at
+        // all, which is a different failure from a gun that refused the press.
+        if (grenadePlayer != null)
+        {
+            try { if (!grenadePlayer.AcceptingNonMotionInput) grenadeInputBlockedFrames++; }
+            catch (Exception) { grenadeInputBlockedFrames++; }
         }
         int sourceLive = 0;
         foreach (GrenadeShot shot in grenadeShots)
@@ -910,15 +993,44 @@ public sealed partial class RealPlayProbe
             float interval = requested <= 0 ? 1f : Mathf.Max(0.35f, (float)seconds / (requested + 1f));
             while (Time.realtimeSinceStartup - grenadeStartedAt < seconds)
             {
-                if (role == "A" && grenadeDispatched < requested && Time.realtimeSinceStartup >= grenadeFireAt)
+                // One pulse at a time: the previous pulse's release must have been consumed before
+                // the next press begins, so the stages never overlap. Each call below writes at most
+                // one stage, and the loop yields a whole frame after it, which is what makes the
+                // engine's own once-per-Update read of `forceFire*` see every stage.
+                if (role == "A" && grenadePulseStage == 0 && grenadeDispatched < requested
+                    && Time.realtimeSinceStartup >= grenadeFireAt)
                 {
-                    DispatchGrenade(room, fired);
-                    fired += 1f;
-                    grenadeFireAt = Time.realtimeSinceStartup + interval;
-                    grenadeDispatched++;
+                    // The press is only spent on a gun the engine itself reports as loaded. The
+                    // discovered weapon carries one round per clip (`numberOfShotsInClip=1`) and
+                    // reloads after each shot (`reloadTime=0.78`), so a press delivered while the
+                    // engine is still reloading is consumed as "attempted fire while empty" and
+                    // would silently cost a shot. The wait never compresses the schedule; it only
+                    // delays a press that the engine would have refused.
+                    if (GrenadeReadyToFire())
+                    {
+                        DispatchGrenade(room, fired);
+                        fired += 1f;
+                        grenadeFireAt = Time.realtimeSinceStartup + interval;
+                    }
+                    else grenadePulseDeferredFrames++;
                 }
+                AdvanceGrenadePulse();
                 grenadeObservedSeconds = Time.realtimeSinceStartup - grenadeStartedAt;
                 yield return null;
+            }
+            // A pulse still in flight at the end of the window must finish its own release, so the
+            // last press is not left half-driven. The wait is bounded; an unfinished pulse is
+            // published instead of hanging the run.
+            int pulseGuard = 0;
+            while (grenadePulseStage != 0 && pulseGuard++ < 240)
+            {
+                AdvanceGrenadePulse();
+                yield return null;
+            }
+            if (grenadePulseStage != 0)
+            {
+                grenadePulseAbandoned++;
+                EndGrenadePulse();
             }
             // The load must really finish: wait a bounded grace for the world to retire this entry's
             // own objects, and report an honest non-drain instead of a silent pass.
@@ -940,6 +1052,7 @@ public sealed partial class RealPlayProbe
         finally
         {
             grenadeRunning = false;
+            if (grenadePulseStage != 0) EndGrenadePulse();
             BeginProjectileCasePhase(0);
             Application.targetFrameRate = oldFps;
             QualitySettings.vSyncCount = oldVsync;
@@ -971,6 +1084,13 @@ public sealed partial class RealPlayProbe
     // The real fire: the player's own native input path (`forceAimPoint` + `forceFire*`), aimed
     // straight down the measured lane so the original component flies its own arc. Nothing about the
     // trajectory is authored; the engine's own fire path creates the original projectile.
+    //
+    // It is a stage machine spread across frames, not a single-frame pulse: `PlayerController`
+    // reads `forceFire` / `forceFireDown` / `forceFireUp` exactly once per Update
+    // (decompiled/PlayerController.cs:8434/8456/8481/8491), so a pulse that is set and cleared inside
+    // one synchronous call is never seen -- `Gun.Attack()` is never reached and the engine creates
+    // nothing. This entry's own first native run measured exactly that (`dispatched=6 created=0`
+    // with no ammo ever consumed), so each stage now owns a whole frame.
     private void DispatchGrenade(RoomHandler room, float ordinal)
     {
         if (grenadePlayer == null || grenadeEquipped == null) return;
@@ -983,22 +1103,114 @@ public sealed partial class RealPlayProbe
             grenadeEquipped.CurrentAmmo = grenadeEquipped.AdjustedMaxAmmo;
             grenadeAmmoTopped++;
         }
+        grenadePulseAim = aim;
+        grenadePulseStage = 1;
+        grenadePulseFrames = 0;
+        grenadePulsePressFrame = Time.frameCount;
+        grenadePulseReleaseFrame = 0;
+        grenadePulseHeldFrames = 0;
+        grenadeAmmoBeforePulse = grenadeEquipped.CurrentAmmo;
+        grenadeAttackCallsBeforePulse = grenadeAttackCalls;
         grenadePlayer.forceAimPoint = aim;
         grenadePlayer.ForceIdleFacePoint(aim - origin, false);
         grenadeEquipped.HandleAimRotation(aim);
-        grenadePlayer.forceFire = true;
-        grenadePlayer.forceFireDown = true;
-        grenadePlayer.forceFireUp = false;
-        grenadeLoads.Add(GrenadeObject("ordinal", (int)ordinal, "at", Time.realtimeSinceStartup,
-            "aimX", aim.x, "aimY", aim.y, "ammo", grenadeEquipped.CurrentAmmo,
-            "liveProjectiles", grenadePeakAlive));
-        Log("GRENADE fire ordinal=" + (int)ordinal + " aim=" + Vec(aim)
-            + " ammo=" + grenadeEquipped.CurrentAmmo);
-        // The press is one real pulse: this same call releases the trigger, so the shot is the
-        // player's own input path firing and never a direct projectile spawn.
-        grenadePlayer.forceFire = false;
-        grenadePlayer.forceFireDown = false;
-        grenadePlayer.forceFireUp = true;
+        grenadeDispatched++;
+        grenadePulseRow = GrenadeObject("ordinal", (int)ordinal, "at", Time.realtimeSinceStartup,
+            "aimX", aim.x, "aimY", aim.y, "ammo", grenadeAmmoBeforePulse,
+            "liveProjectiles", grenadePeakAlive,
+            "pressFrame", grenadePulsePressFrame, "attackCallsAtPress", grenadeAttackCalls);
+        grenadeLoads.Add(grenadePulseRow);
+        ApplyGrenadeInputStage();
+        Log("GRENADE press ordinal=" + (int)ordinal + " aim=" + Vec(aim)
+            + " ammo=" + grenadeAmmoBeforePulse + " frame=" + grenadePulsePressFrame);
+    }
+
+    // The engine's own readiness: the weapon is loaded and not in its own reload. Read from the live
+    // gun, never assumed, so a run where the reload outlasts the fire interval reports the deferral
+    // instead of silently losing a shot.
+    private bool GrenadeReadyToFire()
+    {
+        if (grenadeEquipped == null) return false;
+        try { return !grenadeEquipped.IsReloading && !grenadeEquipped.IsEmpty; }
+        catch (Exception) { return true; }
+    }
+
+    // One frame of the drive. Called once per loop iteration, so each stage occupies at least one
+    // whole frame: the coroutine resumes after that frame's Update, so the value written here is the
+    // one the next frame's Update reads.
+    private void AdvanceGrenadePulse()
+    {
+        if (grenadePulseStage == 0) return;
+        if (grenadePlayer == null)
+        {
+            grenadePulseAbandoned++;
+            EndGrenadePulse();
+            return;
+        }
+        grenadePulseFrames++;
+        if (grenadePulseStage == 1 && grenadePulseFrames >= 2)
+            grenadePulseStage = 2;   // the press was consumed by one whole engine frame
+        if (grenadePulseStage == 2)
+        {
+            grenadePulseHeldFrames = grenadePulseFrames - 1;
+            // One whole hold frame is enough for this weapon: the discovered module is not a charged
+            // one (`charged=False` in the config the live walk returned), so the projectile is
+            // created by the press itself and the release only ends the trigger.
+            if (grenadePulseFrames >= 3) grenadePulseStage = 3;
+        }
+        if (grenadePulseStage == 3)
+        {
+            if (grenadePulseReleaseFrame == 0)
+            {
+                grenadePulseReleaseFrame = Time.frameCount;
+                grenadePulseHeldFrames = grenadePulseFrames;
+            }
+            else
+            {
+                // The release was written on its own frame and the engine has consumed it; ending
+                // the pulse here is what lets the next press reach a gun that is no longer firing.
+                EndGrenadePulse();
+                return;
+            }
+        }
+        ApplyGrenadeInputStage();
+    }
+
+    // The aim, the press, the hold and the release, each expressed only as the player's own forced
+    // input fields. Nothing here calls the weapon's fire methods and nothing spawns a projectile.
+    private void ApplyGrenadeInputStage()
+    {
+        if (grenadePlayer == null) return;
+        grenadePlayer.forceAimPoint = grenadePulseAim;
+        grenadePlayer.forceFire = grenadePulseStage == 2;
+        grenadePlayer.forceFireDown = grenadePulseStage == 1;
+        grenadePlayer.forceFireUp = grenadePulseStage == 3;
+    }
+
+    // The pulse's own receipt: the ammo the engine really consumed and the `Gun.Attack` calls the
+    // engine really made while this pulse was in flight, both read before the next press tops the
+    // clip up again. They are what tells "the engine fired" apart from "the press was never seen".
+    private void EndGrenadePulse()
+    {
+        grenadePulseStage = 0;
+        grenadePulseFrames = 0;
+        grenadePulseCompleted++;
+        if (grenadePlayer != null)
+        {
+            grenadePlayer.forceFire = false;
+            grenadePlayer.forceFireDown = false;
+            grenadePlayer.forceFireUp = false;
+        }
+        if (grenadePulseRow != null)
+        {
+            int ammoAfter = grenadeEquipped == null ? grenadeAmmoBeforePulse : grenadeEquipped.CurrentAmmo;
+            grenadePulseRow["ammoAfterRelease"] = ammoAfter;
+            grenadePulseRow["ammoConsumed"] = grenadeAmmoBeforePulse - ammoAfter;
+            grenadePulseRow["attackCalls"] = grenadeAttackCalls - grenadeAttackCallsBeforePulse;
+            grenadePulseRow["heldFrames"] = grenadePulseHeldFrames;
+            grenadePulseRow["releaseFrame"] = grenadePulseReleaseFrame;
+            grenadePulseRow = null;
+        }
     }
 
     private bool GrenadeSourceAlive()
@@ -1029,8 +1241,25 @@ public sealed partial class RealPlayProbe
             + " bounceRowsDropped=" + grenadeBounceRowDrops + " frameDrops=" + projectileCaseFrameDrops);
         if (role == "A")
         {
+            // The engine-side and driver-side readings are published together in this name, so a
+            // failing run states which side produced the empty window instead of leaving it open.
             GrenadeCheck(grenadeCreated > 0, "the engine really created original grenade projectiles created="
-                + grenadeCreated);
+                + grenadeCreated + " engineStarts=" + grenadeEngineStarts
+                + " engineGrenadeStarts=" + grenadeEngineGrenadeStarts
+                + " gunAttackCalls=" + grenadeGunAttackCalls
+                + " attackSuccess=" + grenadeAttackSuccess
+                + " pulsesCompleted=" + grenadePulseCompleted
+                + " inputBlockedFrames=" + grenadeInputBlockedFrames);
+            // Recognition integrity: every object the engine really started with the original
+            // component must have been kept by this driver (or counted as a duplicate). A mismatch is
+            // a recognition-path defect, never an excuse for an empty window.
+            GrenadeCheck(grenadeEngineGrenadeStarts == grenadeCreated + grenadeDuplicate,
+                "every grenade the engine started was either recognized or counted as a duplicate engineGrenadeStarts="
+                + grenadeEngineGrenadeStarts + " created=" + grenadeCreated
+                + " duplicate=" + grenadeDuplicate);
+            GrenadeCheck(grenadeEngineStarts >= grenadeEngineGrenadeStarts,
+                "the component-carrying count never exceeded the engine's own start count engineStarts="
+                + grenadeEngineStarts + " engineGrenadeStarts=" + grenadeEngineGrenadeStarts);
             GrenadeCheck(grenadeUnbound == 0 && grenadeDuplicate == 0,
                 "no unbound or duplicate native grenade unbound=" + grenadeUnbound
                 + " duplicate=" + grenadeDuplicate);
@@ -1191,6 +1420,22 @@ public sealed partial class RealPlayProbe
             "created", grenadeCreated, "unbound", grenadeUnbound, "duplicate", grenadeDuplicate,
             "peakAlive", grenadePeakAlive, "sourcePeak", grenadeSourcePeak,
             "observationFrames", grenadeObservationFrames, "observedShots", grenadeObservedShots,
+            // Engine side versus driver side, read from the same run: `engineStarts` is every
+            // Projectile.Start the engine ran inside the window, `engineGrenadeStarts` the subset
+            // whose object really carries the original component, and `created` what this entry
+            // kept. `gunAttackCalls`/`attackSuccess` are the engine's own fire entry and its result.
+            "engineStarts", grenadeEngineStarts, "engineGrenadeStarts", grenadeEngineGrenadeStarts,
+            "startsOutsideWindow", grenadeStartsOutsideWindow,
+            "grenadeStartsOutsideWindow", grenadeGrenadeStartsOutsideWindow,
+            "gunAttackCalls", grenadeGunAttackCalls, "gunAttackCallsAnyGun", grenadeAttackCalls,
+            "attackSuccess", grenadeAttackSuccess, "attackOnCooldown", grenadeAttackCooldown,
+            "attackFail", grenadeAttackFail, "attackEmpty", grenadeAttackEmpty,
+            "attackReload", grenadeAttackReload,
+            "pulsesCompleted", grenadePulseCompleted, "pulsesAbandoned", grenadePulseAbandoned,
+            "pressDeferredFrames", grenadePulseDeferredFrames,
+            "inputBlockedFrames", grenadeInputBlockedFrames,
+            "startHookInstalled", grenadeStartHookInstalled, "moveHookInstalled", grenadeMoveHookInstalled,
+            "attackHookInstalled", grenadeAttackHookInstalled, "dieHookInstalled", grenadeDieHookInstalled,
             "shots", shots, "worldIds", new List<uint>(grenadeSeenIds), "sightings", grenadeSightings,
             "loads", grenadeLoads, "checks", grenadeChecks,
             "heightObserved", grenadeHeightObserved, "gravityObserved", grenadeGravityObserved,
@@ -1220,7 +1465,8 @@ public sealed partial class RealPlayProbe
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original vanilla grenade: the running PickupObjectDatabase is walked for a Gun whose own module "
                 + "projectile carries the original GrenadeProjectile, and that gun is equipped through the player's own inventory "
-                + "and fired through the player's own native input path. The starting height, the -10 gravity on z, the landing "
+                + "and fired through the player's own native input path, one stage per real frame (press, hold, release), because the "
+                + "engine reads forceFire/forceFireDown/forceFireUp once per Update. The starting height, the -10 gravity on z, the landing "
                 + "reversal of z when the predicted height goes below zero, the rigidbody's Y carrying the height term and the "
                 + "height-bearing 3D velocity's plane-only LastVelocity are all the engine's own code; this fixture observes one "
                 + "real frame per original Move call and checks every frame against the original's own arithmetic (height, gravity "

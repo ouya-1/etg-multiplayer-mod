@@ -18,7 +18,7 @@ function Method([string]$Marker){
  }
  throw "Unbounded method: $Marker"
 }
-$methods=@('private void BindRedShotgunBank','private void UnbindRedShotgunBank','private void FireRedShotgunVolley','private void OnRedShotgunBulletSpawned','private bool RedShotgunRootsEnded','private IEnumerator RunRedShotgunVolleys','private bool InstanceAllRedShotgunDrained')|ForEach-Object {Method $_}
+$methods=@('private void BindRedShotgunBank','private void UnbindRedShotgunBank','private void FireRedShotgunVolley','private void OnRedShotgunBulletSpawned','private bool RedShotgunRootsEnded','private IEnumerator RunRedShotgunVolleys','private bool InstanceAllRedShotgunDrained','private int InstanceRedShotgunLiveCount','private bool InstanceRedShotgunReplicaSpreadMatches')|ForEach-Object {Method $_}
 $plan=$text.Substring($text.IndexOf('public sealed class RedShotgunWavePlan'))
 $prefix=@'
 using System;
@@ -32,7 +32,7 @@ namespace UnityEngine {
  public class Vector3 {public float x,y,z;public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;}}
  public class Quaternion {public static Quaternion Euler(float x,float y,float z){return new Quaternion();}}
  public struct Vector2 {public float x,y;public Vector2(float x,float y){this.x=x;this.y=y;}}
- public static class Mathf {public const float Rad2Deg=57.29578f;public static float Atan2(float y,float x){return (float)Math.Atan2(y,x);}public static int Max(int a,int b){return Math.Max(a,b);}}
+ public static class Mathf {public const float Rad2Deg=57.29578f;public static float Atan2(float y,float x){return (float)Math.Atan2(y,x);}public static int Max(int a,int b){return Math.Max(a,b);}public static float Abs(float v){return Math.Abs(v);}public static float DeltaAngle(float a,float b){float d=b-a;while(d>180f)d-=360f;while(d<-180f)d+=360f;return d;}}
  public static class Time {public static float realtimeSinceStartup;public static int frameCount;}
  public class GameObject {public Transform transform=new Transform();object component;public GameObject(string name){}public T AddComponent<T>() where T:new(){var c=new T();component=c;var s=c as BulletScriptSource;if(s!=null)s.transform=transform;return c;} public T GetComponent<T>() where T:class{return component as T;}}
 }
@@ -55,14 +55,15 @@ public class PlayerController {public RoomHandler CurrentRoom=new RoomHandler();
 public class GameManager {public static readonly GameManager Instance=new GameManager();public PlayerController PrimaryPlayer=new PlayerController();}
 public class RedShotgunScriptClock {public bool Ready=true;public string Error,ScriptTypeName="stand-in";public int Ticks;public static RedShotgunScriptClock Create(AIBulletBank bank,UnityEngine.Vector2 point){return new RedShotgunScriptClock();}}
 public sealed partial class RealPlayProbe {
- const int RedShotgunVolley=5;const float DrainGraceSeconds=5;
- string role="A";bool planVolleys;float instanceStarted;int instancePhase=2,redShotgunLoadFirstFrame,redShotgunLoadLastFrame,redShotgunPeakAlive,redShotgunFinalTick,redShotgunScriptTicksAtEnd;
+ const int RedShotgunVolley=5;const float RedShotgunAngleStep=6f;const float DrainGraceSeconds=5;
+ string role="A";bool planVolleys;float instanceStarted;int instancePhase=2,redShotgunLoadFirstFrame,redShotgunLoadLastFrame,redShotgunPeakAlive,redShotgunOverlapTransitions,redShotgunFinalTick,redShotgunScriptTicksAtEnd;
  int instanceSelfSpawned;
  bool instanceCaptureArmed,instanceRootEndedImmediately,redShotgunScheduleInterrupted,redShotgunTicksCoverLifetime,redShotgunLoadDrained;
  float redShotgunLoadSeconds;string redShotgunLoadFailure,redShotgunClockType;AIActor instanceActor=new AIActor();UnityEngine.Vector2 instanceFirePoint,instanceAxis=new UnityEngine.Vector2(1,0);
  UnityEngine.GameObject instanceSourceObject;BulletScriptSource instanceSource;BulletScriptSelector redShotgunSelector=new BulletScriptSelector();RedShotgunScriptClock redShotgunClock;
  List<Bullet> instanceBullets=new List<Bullet>();List<bool> instanceEnded=new List<bool>();List<float> instanceClearances=new List<float>();List<UnityEngine.Vector2> instanceFlights=new List<UnityEngine.Vector2>();
  List<RedShotgunVolleyRecord> redShotgunVolleys=new List<RedShotgunVolleyRecord>();
+ Dictionary<uint,float> redShotgunReplicaDirection=new Dictionary<uint,float>();
  Dictionary<UnityEngine.Transform,RedShotgunVolleyRecord> redShotgunSources=new Dictionary<UnityEngine.Transform,RedShotgunVolleyRecord>();List<UnityEngine.GameObject> redShotgunSourceObjects=new List<UnityEngine.GameObject>();
  void Log(string text){}void InstanceRefreshWorldIds(){}int RedShotgunLiveBulletCount(){return instanceBullets.Count;}
  float InstanceClearance(RoomHandler room,UnityEngine.Vector2 p,UnityEngine.Vector2 f){return 14f;}
@@ -86,6 +87,26 @@ $checks=@'
   UnityEngine.Time.realtimeSinceStartup=15.1f;Check(!run.MoveNext()&&load.redShotgunLoadSeconds>=15,"full-requested-window-not-root-duration");
   var noCapture=new RealPlayProbe();UnityEngine.Time.realtimeSinceStartup=0;var absent=noCapture.RunRedShotgunVolleys(plan,15);absent.MoveNext();UnityEngine.Time.realtimeSinceStartup=21;Check(!absent.MoveNext()&&noCapture.redShotgunScheduleInterrupted,"missing-capture-is-bounded-failure-not-vacuous-drain");
   var pressure=RedShotgunWavePlan.Create("script-overlap",15);Check(pressure.RequestedTotal==320&&pressure.waves==64&&pressure.spacingTicks==6,"pressure-keeps-64-real-five-shot-volleys");
+  // g201 (#36): the plan is also the dispatch bound. The measured run fired 606 volleys against this
+  // 64-volley/320-bullet plan because nothing stopped wave 64, 65, ...; the bound is now part of the
+  // schedule contract that this extracted real code executes.
+  Check(pressure.RequestedVolleys==64&&pressure.WaveDue(63,63*pressure.spacingTicks)&&!pressure.WaveDue(64,100000)&&!pressure.WaveDue(65,100000),"pressure-schedule-stops-at-its-own-plan");
+  // g201 (#36): the client-side spread judge is executed here on real replica direction sets. The old
+  // test walked windows of five CONSECUTIVE sorted directions, which can only pass for a single volley:
+  // the script-overlap load puts hundreds of IDENTICAL volleys in the client table (measured 3030
+  // replicas), so every consecutive pair inside one direction is ~0 degrees apart and no window passes.
+  // The judge now clusters by direction and requires exactly the five original slots, 6 degrees apart.
+  var spread=new RealPlayProbe();float[] original={-12f,-6f,0f,6f,12f};
+  System.Action<int,float[]> feed=delegate(int copies,float[] slots){
+   spread.redShotgunReplicaDirection.Clear();uint id=1;
+   for(int c=0;c<copies;c++)foreach(float s in slots)spread.redShotgunReplicaDirection[id++]=s;
+  };
+  feed(1,original);Check(spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-single-volley-five-slots");
+  feed(64,original);Check(spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-64-identical-volleys");
+  feed(606,original);Check(spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-606-identical-volleys");
+  feed(1,new float[]{-12f,-6f,0f,6f,13.5f});Check(!spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-rejects-a-re-aimed-slot");
+  feed(1,new float[]{-10f,-6f,0f,6f,12f});Check(!spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-rejects-a-changed-spread");
+  feed(3,new float[]{-12f,-6f,0f,6f});Check(!spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-rejects-a-missing-slot");
   Console.WriteLine("RED-SHOTGUN-CAPTURE checks="+checks+" failures="+failures);return failures==0?0:1;
  }
 }

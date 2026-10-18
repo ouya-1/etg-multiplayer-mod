@@ -138,12 +138,26 @@ function Assert-NativePeerIdentity {
                 throw 'Native instance evidence is missing checks or reports failed checks.'
             }
         }
+        # g201 (#36): the expected load comes from the PLAN, not from whatever the host happened to
+        # dispatch. Deriving `expected` from volleyCount made a short run self-consistent (63 volleys
+        # -> 315 bullets -> "match") and hid the real defect (606 volleys against a 320-bullet plan
+        # read as "volleyCount=606, captured=3030, no mismatch"). The three numbers must all agree:
+        # planned (requestedVolleys) == requested (requestedCount / volleySize) == dispatched.
+        $requestedVolleys = [int]$hostEvidence.requestedVolleys
         $volleys = [int]$hostEvidence.volleyCount
-        if ($volleys -lt 1) { throw "Native host evidence reports no volley: volleyCount=$volleys" }
-        $expectedBullets = $volleys * $VolleySize
+        $dispatchedVolleys = [int]$hostEvidence.volleysDispatched
+        if ($requestedVolleys -lt 1) {
+            throw "Native host evidence publishes no planned volley count: requestedVolleys=$requestedVolleys"
+        }
+        if ($volleys -ne $requestedVolleys -or $dispatchedVolleys -ne $requestedVolleys) {
+            throw ("Native host volley count disagrees with its own plan: planned=$requestedVolleys " `
+                + "requestedVolleys=$requestedVolleys volleyCount=$volleys volleysDispatched=$dispatchedVolleys")
+        }
+        $expectedBullets = $requestedVolleys * $VolleySize
         if ($hostEvidence.bullets.Count -ne $expectedBullets -or $clientEvidence.replicas.Count -ne $expectedBullets) {
-            throw ("Native volley size mismatch: volleys=$volleys expected=$expectedBullets " `
-                + "hostBullets=$($hostEvidence.bullets.Count) clientReplicas=$($clientEvidence.replicas.Count)")
+            throw ("Native volley size mismatch: planned=$requestedVolleys expected=$expectedBullets " `
+                + "hostBullets=$($hostEvidence.bullets.Count) clientReplicas=$($clientEvidence.replicas.Count) " `
+                + "volleySize=$VolleySize")
         }
         # The original aimed geometry must be present and match -12/-6/0/6/12 at speed 5.
         $angles = @($hostEvidence.aimedRelativeAnglesDegrees)
@@ -168,7 +182,12 @@ function Assert-NativePeerIdentity {
             (Compare-Object -ReferenceObject $hostIds -DifferenceObject $clientIds)) {
             throw "Native instance world IDs differ between peers: A=$($hostIds -join ',') B=$($clientIds -join ',')"
         }
-        $Receipt.volleysDispatched = $volleys
+        # All three published counts are recorded on the receipt, so a later reader never has to
+        # re-derive them (and cannot mistake "what happened" for "what was planned").
+        $Receipt.requestedVolleys = $requestedVolleys
+        $Receipt.volleysDispatched = $dispatchedVolleys
+        $Receipt.volleyCount = $volleys
+        $Receipt.expectedBullets = $expectedBullets
         $Receipt.peerIdMatch = $true
     } catch {
         $Receipt.status = 'FAIL_PEER_IDENTITY'
@@ -272,10 +291,24 @@ try {
             $summary = Get-Content -LiteralPath (Join-Path $native "$peerRole\red-shotgun-summary.json") -Raw | ConvertFrom-Json
             if ($summary.issue -ne 36 -or $summary.role -cne $peerRole -or $summary.instanceId -cne $Instance -or
                 $summary.measurement -cne $Measurement -or $summary.capturedCount -ne $summary.requestedCount) {
-                throw 'Red shotgun measurement identity or captured load differs.'
+                throw ("Red shotgun measurement identity or captured load differs " `
+                    + "(role=$peerRole captured=$($summary.capturedCount) requested=$($summary.requestedCount))")
             }
-            if ($Measurement -eq 'Performance' -and ($summary.requestedCount -ne 320 -or $summary.trajectoryRows -ne 0)) {
-                throw 'Performance must retain all 320 native bullets without detailed trajectory rows.'
+            # g201 (#36): planned == requested == dispatched, and the bullet total is the plan times
+            # the admitted five-shot volley. A peer that dispatched a different number of volleys than
+            # it planned (measured: 606 against a 320-bullet plan) can no longer pass as "consistent".
+            $plannedVolleys = [int]$summary.requestedVolleys
+            $dispatchedVolleys = [int]$summary.volleysDispatched
+            if ($plannedVolleys -lt 1 -or $dispatchedVolleys -ne $plannedVolleys -or
+                [int]$summary.requestedCount -ne $plannedVolleys * $volleySize -or
+                [int]$summary.plannedVolleySize -ne $volleySize) {
+                throw ("Red shotgun volley plan disagrees with what was dispatched " `
+                    + "(role=$peerRole planned=$plannedVolleys dispatched=$dispatchedVolleys " `
+                    + "requestedCount=$($summary.requestedCount) volleySize=$($summary.plannedVolleySize)/$volleySize)")
+            }
+            if ($Measurement -eq 'Performance' -and
+                ($summary.requestedCount -ne 320 -or $summary.trajectoryRows -ne 0 -or $plannedVolleys -ne 64)) {
+                throw 'Performance must retain all 320 native bullets (64 real volleys) without detailed trajectory rows.'
             }
         }
         Assert-NativePeerIdentity -Native $native -Instance $Instance -Issue $instanceCase.issue_id `

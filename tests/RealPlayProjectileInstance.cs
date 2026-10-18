@@ -198,6 +198,19 @@ public sealed partial class RealPlayProbe
         if (BashelliskPressureMode && pressureLive > 0) pressureLive--;
         RecordInstanceEvent(index, kind, detail, eventTick);
         if (instanceStatus != null) return;
+        // g201 (#36): the red shotgun entry's own end-path judgement accepts a real collision as an
+        // end event ("every end is a real script Vanish or a real collision",
+        // RealPlayRedShotgunInstance.cs). The shared classifier below contradicts it: it stamps the
+        // run FAIL_ARENA on the first HitRigidbody/HitTile, which is how a run whose every real check
+        // passed still published status=FAIL_ARENA. For this entry the end path is judged in one
+        // place only -- its own check -- so the shared label must not override it. Any other native
+        // termination stays a loud NOT_OBSERVED.
+        if (RedShotgunMode)
+        {
+            if (kind != "script_vanish" && detail != "DieInAir"
+                && detail != "HitRigidbody" && detail != "HitTile") instanceStatus = "NOT_OBSERVED";
+            return;
+        }
         if (kind != "script_vanish" && (detail == "HitRigidbody" || detail == "HitTile")) instanceStatus = "FAIL_ARENA";
         else if (kind != "script_vanish" && detail != "DieInAir") instanceStatus = "NOT_OBSERVED";
     }
@@ -1553,6 +1566,13 @@ public sealed partial class RealPlayProbe
                 + "volleys;" + redShotgunPlan.spacingTicks + "tickSpacing;" + redShotgunPlan.lifetimeTicks + "tickLifetime");
             evidence.volleyCount = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count;
             evidence.volleysDispatched = redShotgunVolleys == null ? 0 : redShotgunVolleys.Count;
+            // g201 (#36): the plan's own volley count and the load-level numbers were never published
+            // for this entry (requestedVolleys/peakAlive/overlapTransitions stayed 0 because only the
+            // pressure branch filled them), so "captured=3030/320, requestedVolleys=0" could not be
+            // read as the defect it was. Published from the real plan and the real live census now.
+            evidence.requestedVolleys = redShotgunPlan == null ? 0 : redShotgunPlan.RequestedVolleys;
+            evidence.peakAlive = redShotgunPeakAlive;
+            evidence.overlapTransitions = redShotgunOverlapTransitions;
             evidence.volleySize = RedShotgunVolley;
             evidence.waveSpacingTicks = redShotgunPlan == null ? 0 : redShotgunPlan.spacingTicks;
             evidence.waveLifetimeTicks = redShotgunPlan == null ? 0 : redShotgunPlan.lifetimeTicks;
@@ -1686,6 +1706,20 @@ public sealed partial class RealPlayProbe
                 + "trajectory rows and no per-bullet resource identity at all and reuses the shared per-frame probe series, whose load window is delimited by the "
                 + "dispatch loop's own frames. Root IsEnded is recorded but never used as script completion. This observation is not a performance qualification, "
                 + "does not close issue #33 by itself and does not claim the load is smooth."
+            : RedShotgunMode
+            ? "Repeated original " + InstanceScriptType + " five-shot volleys, not one execution per run: role A re-initialises one real "
+                + "BulletScriptSource over the source actor's own AIBulletBank, so every volley is a real original five-bullet execution "
+                + "(-12/-6/0/+6/+12 relative to the aim angle at fire time, absolute speed 5) under the real AttackBehaviors selector, with normal "
+                + "damage, collision and rendering; role B runs the stop-mod product path and only observes the replicated bullets by their real world "
+                + "IDs. The fixture only stops its own source actor controllers and its own BulletScriptSource. The script-overlap schedule fires the "
+                + "plan's own 64 volleys (320 bullets) on a native BulletScript tick clock read from a real scheduler script's Bullet.Tick, with a "
+                + "6-tick spacing below the 180-tick lifetime the non-spawning dry run measured, so consecutive volleys really overlap; the run "
+                + "publishes planned, requested and dispatched volley counts side by side. These bullets fly into the arena's real walls, so an end "
+                + "event is either the original script Vanish or a real HitRigidbody/HitTile collision; the entry's own check requires EVERY bullet "
+                + "to reach one of those two real ends, and a bullet with no real end event fails the run. The motion measurement writes per-frame "
+                + "trajectory rows; the performance measurement writes none and reuses the shared per-frame probe series, whose load window is "
+                + "delimited by the dispatch loop's own frames. Root IsEnded is recorded but never used as script completion. This observation is "
+                + "not a performance qualification and does not close issue #36 by itself."
             : "One original " + InstanceScriptType + " execution per run, not per peer: role A fires it through the real AIActor bank and "
             + "the real AttackBehaviors selector and observes the native projectile objects with normal damage, collision and rendering; role B runs the "
             + "stop-mod product path and only observes the replicated bullets by their real world IDs. The fixture only stops its own source actor "

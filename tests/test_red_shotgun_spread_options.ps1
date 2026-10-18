@@ -241,6 +241,14 @@ public static class RedShotgunScheduleProbe {
         Check(overlap.FinalLifecycleTick == 63 * overlap.spacingTicks + overlap.lifetimeTicks,
             "overlap-final-tick-covers-the-last-lifetime");
         Check(overlap.spacingTicks < overlap.lifetimeTicks, "overlap-waves-really-overlap");
+        // g201 (#36): the plan is the dispatch bound as well as the request. Without it a script-overlap
+        // run kept firing wave 64, 65, ... for the whole window (measured 606 volleys / 3030 bullets
+        // against this 64-volley / 320-bullet plan) and could never satisfy its own drain condition.
+        Check(overlap.RequestedVolleys == overlap.waves && overlap.RequestedVolleys == 64,
+            "overlap-publishes-its-planned-volleys");
+        Check(overlap.WaveDue(63, overlap.FinalLifecycleTick) && !overlap.WaveDue(64, overlap.FinalLifecycleTick)
+            && !overlap.WaveDue(64, int.MaxValue) && !overlap.WaveDue(-1, int.MaxValue),
+            "overlap-schedule-stops-at-the-plan");
         Console.WriteLine("SCHEDULE-CONTRACT checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

@@ -101,6 +101,8 @@ public static class ProjectileInstanceArenaTests
             "the admitted argument value did not switch the arena on");
 
         // Wrong instance rejected: only the admitted id, compared ordinal, may use this arena.
+        // The near-miss id below must be one that really is NOT admitted: `chancebulon-mouth` itself
+        // has been admitted since #62, so the miss that is checked here is its `...2` neighbour.
         Check(ProjectileInstanceArenaPlan.MatchesInstance("bashellisk-side-wave"), "plan-instance-admitted",
             "the admitted instance id did not match");
         Check(!ProjectileInstanceArenaPlan.MatchesInstance(null)
@@ -108,7 +110,7 @@ public static class ProjectileInstanceArenaTests
             && !ProjectileInstanceArenaPlan.MatchesInstance("Bashellisk-Side-Wave")
             && !ProjectileInstanceArenaPlan.MatchesInstance("enemy-ring")
             && !ProjectileInstanceArenaPlan.MatchesInstance("bashellisk-side-wave2")
-            && !ProjectileInstanceArenaPlan.MatchesInstance("chancebulon-mouth"), "plan-instance-rejected-when-wrong",
+            && !ProjectileInstanceArenaPlan.MatchesInstance("chancebulon-mouth2"), "plan-instance-rejected-when-wrong",
             "a foreign instance id was admitted by the arena plan");
         Check(ProjectileInstanceArenaPlan.Admitted("true", "bashellisk-side-wave")
             && !ProjectileInstanceArenaPlan.Admitted("true", "enemy-ring")
@@ -302,6 +304,10 @@ public static class ProjectileInstanceArenaTests
             { "grenade-height-bounce", ProjectileInstanceArenaPlan.LongLane },
             { "tachyon-endpoint-reverse", ProjectileInstanceArenaPlan.LongLane },
             { "black-hole-base-field", ProjectileInstanceArenaPlan.LongLane },
+            // #46: the measured beam reach is 22.25 units, the fixture's own lane gate asks for
+            // `reach + 2` = 24.25, and the default 40x30 room's own centre lane is 23.333 -- the
+            // entry was structurally unable to pass there, so it is wired to the long room.
+            { "raiden-multitarget-beam", ProjectileInstanceArenaPlan.LongLane },
             { "dragun-negative-wiggle", ProjectileInstanceArenaPlan.TallLane },
             { "dragun-negative-space-pattern", ProjectileInstanceArenaPlan.TallLane },
         };

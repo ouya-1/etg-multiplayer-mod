@@ -462,7 +462,17 @@ public static class ProjectileInstanceArenaPlan
         // #42: the tachyon endpoint distance this entry must clear is 32 units; same reason as #43.
         new Admission(TachyonInstanceId, LongLane),
         new Admission(InstantSingleInstanceId, Default),
-        new Admission(RaidenBeamInstanceId, Default),
+        // #46: the beam this entry measures is really 22.25 units long (90 bones at the original's
+        // own 0.25 unit spacing; the run's own plan measured pathLength=21.5472679) and the
+        // fixture's lane gate requires `reach + 2` = 24.25 units of clearance in **both**
+        // directions. The default 40x30 room's own centre lane is 23.333 units (see
+        // `CenterLaneClearance()` above), i.e. shorter than the beam itself, so there the gate can
+        // never be satisfied by any angle or origin -- the measured run
+        // (build/native46-motion-20261018-094226Z native/A/realplay.log:122) failed on
+        // "positive=14.731 required=24.250" and no beam was ever fired. Same "bigger room, not a
+        // weaker predicate" reason as #42/#43/#47/#64: no instance's own `requiredClearance` moves
+        // and the clearance gate stays.
+        new Admission(RaidenBeamInstanceId, LongLane),
         // #47: the black hole's own field radius requirement is 31 units, which the default
         // 40x30 room's 19-unit long axis cannot provide (measured positive=8.000 in build/native47a).
         new Admission(BlackHoleInstanceId, LongLane),

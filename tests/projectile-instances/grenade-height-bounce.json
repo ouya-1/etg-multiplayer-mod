@@ -68,6 +68,12 @@
       "collideWithTileMap"
     ]
   },
+  "input_shape": {
+    "path": "PlayerController.forceAimPoint + forceFireDown/forceFire/forceFireUp，跨真实帧分三段",
+    "stages": ["press (forceFireDown)", "hold (forceFire)", "release (forceFireUp)"],
+    "rule": "PlayerController.HandleGunFiringInternal 每帧只在 Update 里读一次 forceFire/forceFireDown/forceFireUp（decompiled/PlayerController.cs:8434/8456/8481/8491）。同一次同步调用里按下又松开的脉冲引擎根本看不到，Gun.Attack() 不会被调用、引擎不会创建任何弹丸；本入口不再发出该形状（#43 首次原生实测 dispatched=6 created=0 且弹药从未消耗即此原因）。",
+    "counters": "Projectile.Start 在入口自己的组件过滤之前先计数（engineStarts / engineGrenadeStarts），与驱动自己保留的 created 并列发布；Gun.Attack 的调用次数及其自身结果（Success/OnCooldown/Fail/Empty/Reload）单独发布，每发脉冲记录 ammoBefore/ammoAfterRelease/ammoConsumed/attackCalls。于是空窗口能直接判成“引擎没创建”还是“驱动没识别”，不需要再猜。"
+  },
   "motion_acceptance": [
     "运行原版GrenadeProjectile组件：Start把startingHeight与(m_currentDirection*m_currentSpeed).ToVector3ZUp()写进它自己的高度与3D速度",
     "原版Move每帧给z加LocalDeltaTime*-10的重力；预测高度小于0时按原版取反z并翻转预测高度——落地弹跳来源于此，不是墙面BounceProjModifier",
