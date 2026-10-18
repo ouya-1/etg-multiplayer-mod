@@ -86,6 +86,17 @@ public sealed partial class RealPlayProbe
         get { return PurpleWizardBranch ?? "requested-role"; }
     }
 
+    // Whether THIS ticket makes "the volley really landed on a player" one of its acceptance points.
+    // Only #54 does. The per-ticket requirement is stated once, here, instead of being applied to every
+    // branch: the original rogue bullet routinely expires in the air without hitting anyone (native #56
+    // run: one teleport, ended DieInAir, zero hits on both peers), so a shared "must hit" rule would
+    // fail a perfectly correct rogue flight. Tickets that do not ask for a hit are not weakened -- they
+    // simply never asked, and everything they do ask for is still asserted unconditionally.
+    private bool PurpleWizardHitIsTicketRequirement
+    {
+        get { return PurpleWizardBranch == "mage"; }
+    }
+
     private sealed class PurpleWizardShot
     {
         public Bullet bullet;
@@ -1824,11 +1835,15 @@ public sealed partial class RealPlayProbe
             // The client must not execute its own randomized copy of the root script.
             PurpleWizardCheck(purpleWizardSources.Count == 0 && purpleWizardShots.Count == 0,
                 "client does not execute another random original root");
-            // The client owes a real landing too: the ticket is about the mage bullet actually hitting a
-            // player, and a client that never sees it land has not observed that. It is checked through
-            // the replica it actually holds (PurpleWizardValidateMageHits, role B branch); the role
-            // binding of the id itself is the wrapper's cross-peer join, not a local guess.
-            PurpleWizardValidateMageHits(" end of run on peer B");
+            // The client owes a real landing ONLY where the ticket asks for one. #54 is about the mage
+            // bullet actually hitting a player, and a client that never sees it land has not observed
+            // that; it is checked through the replica it actually holds (PurpleWizardValidateMageHits,
+            // role B branch), with the role binding of the id done by the wrapper's cross-peer join.
+            // The other three tickets do not make a hit their acceptance point -- the original rogue
+            // bullet, for one, legitimately expires in the air without touching the player (native #56
+            // run: teleported once, ended DieInAir, zero hits on BOTH peers). Demanding a hit here for
+            // every branch would fail a correct rogue flight for a mage-only requirement.
+            if (PurpleWizardHitIsTicketRequirement) PurpleWizardValidateMageHits(" end of run on peer B");
             PurpleWizardPublishGroups();
             purpleWizardValidated = true;
             purpleWizardPassed = PurpleWizardAllChecks();
