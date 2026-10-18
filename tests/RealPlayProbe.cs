@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using BepInEx;
 using Dungeonator;
 using EtgMultiplayer;
@@ -27,6 +28,21 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     // it publishes is a reflection read of a field the product already maintains. Only the
     // floor-progression entry constructs it (see Start), so no other launch pays for it.
     private TeammatePresentationCapture teammateCapture;
+    // #236: a host-side enemy is a native actor ("BulletManHand(Clone)"); only the client's frozen
+    // replica is renamed to "EtgmEnemy_<key>" (src/EtgMultiplayerMod.cs:2360), so a host-side VFX or
+    // sound owner had no key at all. The key therefore comes from the product's own identity table,
+    // enemyStates (src/EtgMultiplayerMod.cs:875: Dictionary<int, EnemyState>, whose `actor` is the
+    // native AIActor at :686 and whose int key is the same id the replica name carries). Everything
+    // below is read-only reflection state for that lookup: the table is indexed only when its size
+    // changes, and a bounded per-Transform cache keeps the ancestry walk off the per-event path.
+    private const int TeammateOwnerCacheLimit = 256;
+    private const string TeammateEnemyNamePrefix = "EtgmEnemy_";
+    private static readonly Dictionary<Transform, TeammateOwnerTagEntry> teammateOwnerTags =
+        new Dictionary<Transform, TeammateOwnerTagEntry>(SameInstance<Transform>.Comparer);
+    private static Dictionary<GameObject, int> teammateEnemyIndex;
+    private static int teammateEnemyIndexCount = -1;
+    private static FieldInfo teammateEnemyStatesField, teammateEnemyActorField;
+    private static bool teammateEnemyStatesResolved;
     private readonly Dictionary<Component, Vector3> movingPlacements = new Dictionary<Component, Vector3>();
     [Serializable]
     private sealed class GraphicsEvidence
@@ -1475,7 +1491,146 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             if (gun != null && object.ReferenceEquals(cursor, gun)) return "local:gun";
             cursor = cursor.parent;
         }
+        // Only now, after all three named owners above had their chance, the host's own enemies:
+        // this call can only ever replace the empty string, never a name or "local:gun".
+        return TeammateCaptureEnemyOwner(start);
+    }
+
+    // The enemy fallback, and the only part of the walk that is cached. The key is the product's own
+    // replica id (the int member of enemyStates, the same id "EtgmEnemy_<key>" names on the client),
+    // so the one tag format tests/TeammatePresentationCapture.cs:1458-1476 parses is reproduced
+    // exactly, including its "prefix with no digits" case being impossible here.
+    private static string TeammateCaptureEnemyOwner(Transform start)
+    {
+        try
+        {
+            if (start == null) return "";
+            // Requested effects are pooled and re-parented, so the answer belongs to a (node, parent)
+            // pair, not to the node alone: a stale hit is refused when the immediate parent changed.
+            Transform parent = start.parent;
+            TeammateOwnerTagEntry cached;
+            if (teammateOwnerTags.TryGetValue(start, out cached)
+                && object.ReferenceEquals(cached.parent, parent)) return cached.tag;
+            string tag = TeammateCaptureEnemyOwnerUncached(start);
+            // Bounded, not unbounded: a full cache is dropped rather than grown, so a long run holds
+            // at most TeammateOwnerCacheLimit entries and the lookup never accumulates.
+            if (teammateOwnerTags.Count >= TeammateOwnerCacheLimit) teammateOwnerTags.Clear();
+            TeammateOwnerTagEntry entry = new TeammateOwnerTagEntry();
+            entry.parent = parent;
+            entry.tag = tag;
+            teammateOwnerTags[start] = entry;
+            return tag;
+        }
+        catch (Exception)
+        {
+            // Same accounting as every other hook failure, and the same empty result the tag had
+            // before this fallback existed: the recorder falls back to its distance hint.
+            NoteOwnerLookupFailure();
+            return "";
+        }
+    }
+
+    // At most 8 ancestors of the owner, one hash probe per ancestor. No dictionary is rebuilt here:
+    // TeammateEnemyIndex only re-indexes when the product's table changed size.
+    private static string TeammateCaptureEnemyOwnerUncached(Transform start)
+    {
+        IDictionary table = TeammateEnemyStates();
+        if (table == null) return "";
+        Dictionary<GameObject, int> index = TeammateEnemyIndex(table);
+        if (index.Count == 0) return "";
+        Transform cursor = start;
+        for (int depth = 0; cursor != null && depth < 8; depth++)
+        {
+            GameObject body = cursor.gameObject;
+            int key;
+            // A child of the actor matches when the walk reaches the actor's own GameObject, which
+            // is the reference the table stores (EnemyState.actor.gameObject).
+            if (body != null && index.TryGetValue(body, out key))
+                return TeammateEnemyNamePrefix + key.ToString(CultureInfo.InvariantCulture);
+            cursor = cursor.parent;
+        }
         return "";
+    }
+
+    // The product's identity table, read the way the recorder reads its fields
+    // (tests/TeammatePresentationCapture.cs:1675-1690): one cached FieldInfo, resolved once, and a
+    // miss disables the fallback instead of paying a failed reflection per event.
+    private static IDictionary TeammateEnemyStates()
+    {
+        if (!teammateEnemyStatesResolved)
+        {
+            teammateEnemyStatesResolved = true;
+            Type cursor = typeof(EtgMultiplayerPlugin);
+            while (cursor != null && teammateEnemyStatesField == null)
+            {
+                teammateEnemyStatesField = cursor.GetField("enemyStates",
+                    Hidden | BindingFlags.DeclaredOnly);
+                cursor = cursor.BaseType;
+            }
+        }
+        if (teammateEnemyStatesField == null) return null;
+        EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
+        if (plugin == null) return null;
+        return teammateEnemyStatesField.GetValue(plugin) as IDictionary;
+    }
+
+    // Indexed once per table size, never per frame: a spawn or a removal changes Count and pays
+    // O(tracked enemies) reads of EnemyState.actor; every other event pays nothing. The tag cache is
+    // dropped with the index so a body that stopped being an enemy cannot keep its old key.
+    // Boundary: a replacement that leaves the size unchanged (one enemy removed and another spawned
+    // in the same step) is picked up at the next size change, not at the replacement itself.
+    private static Dictionary<GameObject, int> TeammateEnemyIndex(IDictionary table)
+    {
+        if (teammateEnemyIndex == null)
+            teammateEnemyIndex = new Dictionary<GameObject, int>(SameInstance<GameObject>.Comparer);
+        if (teammateEnemyIndexCount == table.Count) return teammateEnemyIndex;
+        teammateEnemyIndex.Clear();
+        teammateOwnerTags.Clear();
+        if (teammateEnemyActorField == null)
+        {
+            Type keyType = null, stateType = null;
+            Type[] arguments = table.GetType().GetGenericArguments();
+            if (arguments.Length == 2) { keyType = arguments[0]; stateType = arguments[1]; }
+            if (stateType != null && keyType == typeof(int))
+                teammateEnemyActorField = stateType.GetField("actor", Hidden);
+        }
+        if (teammateEnemyActorField != null)
+        {
+            foreach (DictionaryEntry entry in table)
+            {
+                AIActor actor = teammateEnemyActorField.GetValue(entry.Value) as AIActor;
+                if (actor == null) continue;
+                GameObject body = actor.gameObject;
+                if (body != null) teammateEnemyIndex[body] = (int)entry.Key;
+            }
+        }
+        teammateEnemyIndexCount = table.Count;
+        return teammateEnemyIndex;
+    }
+
+    private static void NoteOwnerLookupFailure()
+    {
+        RealPlayProbe probe = instance;
+        TeammatePresentationCapture capture = probe == null ? null : probe.teammateCapture;
+        if (capture != null) capture.NoteHookFailure();
+    }
+
+    // One cached answer per (owner node, its parent): the parent is what the ancestry walk reads
+    // first, so it is the cheapest proof that the cached answer still describes this node.
+    private struct TeammateOwnerTagEntry
+    {
+        public Transform parent;
+        public string tag;
+    }
+
+    // Unity's own == and Equals call two destroyed objects equal and a destroyed object null, so both
+    // caches key on the reference itself: a destroyed body cannot collide with a live one, and the
+    // retained keys stay bounded by TeammateOwnerCacheLimit.
+    private sealed class SameInstance<T> : IEqualityComparer<T> where T : class
+    {
+        public static readonly SameInstance<T> Comparer = new SameInstance<T>();
+        public bool Equals(T left, T right) { return object.ReferenceEquals(left, right); }
+        public int GetHashCode(T value) { return RuntimeHelpers.GetHashCode(value); }
     }
 
     // A bounded label: the pool's own type plus the prefab names of the first four effects it can spawn.
