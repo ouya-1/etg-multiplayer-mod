@@ -1572,6 +1572,183 @@ public sealed partial class RealPlayProbe
         CaptureProbeScreenshot(Path.Combine(output, "combat-f" + floor + "-room" + step + ".png"));
         yield return Barrier("combat-f" + floor + "-room" + step);
     }
+    // ------------------------------------------------------------------ route-level detour
+    // Why a walk failure is a routing answer: CombatRoute returns the shortest room-graph path over
+    // room.connectedRooms (Dungeonator/RoomHandler.cs:108) and every caller below walked each room on
+    // it as a hard waypoint, so one room the walker cannot enter from its neighbour ended the whole
+    // floor even though the native query kept answering with a non-empty stub that stops in the
+    // previous room (Pathfinder.cs:608-613, WillReachFinalGoal=false). A room whose walk failed is
+    // recorded unreachable for the rest of this run and the same room graph is re-planned around it,
+    // bounded per floor. A skipped room is never scored: it clears no enemy, adds nothing to
+    // combatClears/combatSeen and leaves every per-floor verdict (JudgeFloorProgression, the boss set,
+    // the room-clear counters) exactly as it was. It only stops the walker from colliding with it.
+    private const int c_combatRouteReroutes = 3;
+    private const int c_combatRouteLogBudget = 8;
+    private readonly HashSet<RoomHandler> combatUnreachableRooms = new HashSet<RoomHandler>();
+    private int combatRouteReroutes, combatRouteFloor = -1, combatRouteLogs, combatRouteStep;
+    private string CombatRouteExcluded()
+    {
+        string names = "";
+        foreach (RoomHandler room in combatUnreachableRooms)
+        {
+            if (names.Length > 0) names += ",";
+            names += CombatRoomName(room);
+        }
+        return names.Length == 0 ? "none" : names;
+    }
+    private void CombatRouteNote(string line)
+    {
+        if (combatRouteLogs >= c_combatRouteLogBudget) return;
+        combatRouteLogs++;
+        Log(line);
+    }
+    // The two walk verdicts that are evidence about the route and not about the fight: the three-level
+    // ladder ran out (CombatWalkFallbackStep) and the 75 s room deadline (WalkCombatRoom). Everything
+    // else a walk can throw - above all "Combat room did not clear" - stays a fight verdict and fails
+    // exactly as before, because routing around a room the walker was already inside would turn a
+    // failed clear into a pass.
+    private static bool CombatRouteWalkFailure(TimeoutException error)
+    {
+        string message = error == null || error.Message == null ? "" : error.Message;
+        return message.StartsWith("Combat walk fallback exhausted ", StringComparison.Ordinal)
+            || message.StartsWith("Combat native room walk ", StringComparison.Ordinal);
+    }
+    private static bool CombatRouteLockedDoor(RoomHandler owner, RoomHandler other)
+    {
+        // A key-locked door is a native prerequisite, not an obstacle to route around: the walker
+        // cannot cross it until a key is spent (DungeonDoorController.cs:1264 requires
+        // carriedConsumables.KeyBullets > 0 while isLocked). Detouring would silently drop a room the
+        // run still has to open, so that failure is reported instead.
+        if (owner == null || owner.connectedDoors == null) return false;
+        foreach (DungeonDoorController door in owner.connectedDoors)
+        {
+            if (door == null || !door.isLocked) continue;
+            RoomHandler beyond = door.upstreamRoom == owner ? door.downstreamRoom : door.upstreamRoom;
+            if (beyond == other) return true;
+        }
+        return false;
+    }
+    private bool CombatRouteKeyGate(RoomHandler from, RoomHandler room)
+    {
+        return CombatRouteLockedDoor(from, room) || CombatRouteLockedDoor(room, from);
+    }
+    // Rooms a detour may never drop: the route endpoint itself, the room the caller owns (the boss
+    // room before the product's boss-assembly handshake), any boss room, and the floor exit room.
+    private bool CombatRouteMustVisit(RoomHandler room, RoomHandler endpoint, RoomHandler stopBefore)
+    {
+        if (room == null) return true;
+        if (room == endpoint || room == stopBefore) return true;
+        if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS) return true;
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        return data != null && room == data.Exit;
+    }
+    private List<RoomHandler> CombatRouteAvoiding(RoomHandler start, RoomHandler target,
+        RoomHandler stopBefore)
+    {
+        // Same edges and the same secret-room rule as CombatRoute(start, target, false), minus every
+        // room that already failed a walk and minus the room the caller owns. The start room is always
+        // admitted: the walker is standing in it. A null answer is a real answer - the endpoint is no
+        // longer reachable once those rooms are excluded - and the caller fails honestly with it.
+        Queue<RoomHandler> queue = new Queue<RoomHandler>();
+        Dictionary<RoomHandler, RoomHandler> previous = new Dictionary<RoomHandler, RoomHandler>();
+        queue.Enqueue(start); previous[start] = null;
+        while (queue.Count > 0 && !previous.ContainsKey(target))
+        {
+            RoomHandler room = queue.Dequeue();
+            foreach (RoomHandler next in room.connectedRooms)
+            {
+                if (next == null || previous.ContainsKey(next)) continue;
+                if (next != target && (next.IsSecretRoom || next == stopBefore
+                    || combatUnreachableRooms.Contains(next))) continue;
+                previous[next] = room; queue.Enqueue(next);
+            }
+        }
+        if (!previous.ContainsKey(target)) return null;
+        List<RoomHandler> route = new List<RoomHandler>();
+        for (RoomHandler room = target; room != start; room = previous[room]) route.Add(room);
+        route.Reverse(); return route;
+    }
+    // Walks a planned route, room by room, and turns a failed room walk into a re-planned route that
+    // excludes it. The step counter and the per-room peer poll stay where they were (combatRouteStep,
+    // beforeRoom); a route that cannot be re-planned throws the original walk verdict unchanged.
+    private IEnumerator WalkCombatRoute(List<RoomHandler> plan, RoomHandler endpoint,
+        RoomHandler stopBefore, int floor, Action beforeRoom)
+    {
+        // The detour budget and its bounded log are per floor route; the unreachable set itself stays
+        // for the rest of the run.
+        if (combatRouteFloor != floor) { combatRouteFloor = floor; combatRouteReroutes = 0; combatRouteLogs = 0; }
+        List<RoomHandler> route = plan;
+        while (true)
+        {
+            RoomHandler failed = null;
+            TimeoutException walkError = null;
+            foreach (RoomHandler room in route)
+            {
+                if (stopBefore != null && room == stopBefore) break;
+                if (combatUnreachableRooms.Contains(room)) continue;
+                if (beforeRoom != null) beforeRoom();
+                // The walk is driven by hand because a C# iterator may not yield inside try/catch.
+                // Everything the room yields (frames, barriers, nested room coroutines) is passed
+                // through unchanged, so its own behaviour is untouched.
+                IEnumerator walk = WalkCombatRoom(room, floor, ++combatRouteStep);
+                bool done = false;
+                while (!done)
+                {
+                    try { done = !walk.MoveNext(); }
+                    catch (TimeoutException error) { failed = room; walkError = error; break; }
+                    if (!done) yield return walk.Current;
+                }
+                if (failed != null) break;
+            }
+            if (failed == null) yield break;
+            if (!CombatRouteWalkFailure(walkError)) throw walkError;
+            RoomHandler here = combatPlayer == null ? null : combatPlayer.CurrentRoom;
+            if (CombatRouteMustVisit(failed, endpoint, stopBefore))
+            {
+                CombatRouteNote("COMBAT-ROUTE-NOSKIP excluded=" + CombatRouteExcluded()
+                    + " failed=" + CombatRoomName(failed) + " endpoint=" + CombatRoomName(endpoint)
+                    + " stopBefore=" + CombatRoomName(stopBefore)
+                    + " reason=boss-or-endpoint-room");
+                throw walkError;
+            }
+            if (CombatRouteKeyGate(here, failed))
+            {
+                CombatRouteNote("COMBAT-ROUTE-NOSKIP excluded=" + CombatRouteExcluded()
+                    + " failed=" + CombatRoomName(failed) + " from=" + CombatRoomName(here)
+                    + " reason=key-locked-door");
+                throw walkError;
+            }
+            if (combatRouteReroutes >= c_combatRouteReroutes)
+            {
+                CombatRouteNote("COMBAT-ROUTE-NOSKIP excluded=" + CombatRouteExcluded()
+                    + " failed=" + CombatRoomName(failed) + " reroutes=" + combatRouteReroutes
+                    + " reason=reroute-budget-exhausted");
+                throw walkError;
+            }
+            combatUnreachableRooms.Add(failed);
+            CombatWalkDisarm();
+            if (combatPlayer != null)
+            { combatPlayer.usingForcedInput = false; combatPlayer.forcedInput = Vector2.zero; }
+            RoomHandler from = combatPlayer == null ? null : combatPlayer.CurrentRoom;
+            if (from == null) from = failed;
+            List<RoomHandler> next = CombatRouteAvoiding(from, endpoint, stopBefore);
+            if (next == null)
+            {
+                CombatRouteNote("COMBAT-ROUTE-EXHAUSTED excluded=" + CombatRouteExcluded()
+                    + " endpoint=" + CombatRoomName(endpoint) + " from=" + CombatRoomName(from)
+                    + " reason=no-route");
+                throw walkError;
+            }
+            combatRouteReroutes++;
+            CombatRouteNote("COMBAT-ROUTE-REROUTE excluded=" + CombatRouteExcluded()
+                + " hops=" + next.Count + " reason=walk-exhausted"
+                + " failed=" + CombatRoomName(failed) + " from=" + CombatRoomName(from)
+                + " endpoint=" + CombatRoomName(endpoint)
+                + " reroutes=" + combatRouteReroutes + "/" + c_combatRouteReroutes);
+            route = next;
+        }
+    }
     private IEnumerator RunCombatFloor(int floor, int floorCount)
     {
         combatPlayer = GameManager.Instance.PrimaryPlayer;
@@ -1603,7 +1780,18 @@ public sealed partial class RealPlayProbe
                 yield return RunFullRunFireplace(floor);
             List<RoomHandler> route = CombatRoute(combatPlayer.CurrentRoom, boss);
             int step = FullRunMode ? fullRunBranchSteps : 0;
-            foreach (RoomHandler room in route) yield return WalkCombatRoom(room, floor, ++step);
+            if (FullRunMode)
+                foreach (RoomHandler room in route) yield return WalkCombatRoom(room, floor, ++step);
+            else
+            {
+                // The plain combat driver and the floor-progression entry that reuses it walk the room
+                // route through the detour ladder: a room that cannot be walked to is re-planned
+                // around instead of ending the floor. FullRun keeps its own goal chain and branch
+                // bookkeeping untouched.
+                combatRouteStep = step;
+                yield return WalkCombatRoute(route, boss, null, floor, null);
+                step = combatRouteStep;
+            }
             Check(combatShots > 0 && combatHits > 0 && combatMoved > 5, "COMBAT actual movement, gun projectiles and contacts");
             if (role == "A") Check(combatDeaths > 0 && combatEnemyShots > 0, "COMBAT real enemy attacks and native deaths");
             combatFloors++;
@@ -1640,7 +1828,11 @@ public sealed partial class RealPlayProbe
                 if (FullRunMode)
                     yield return WalkFullRunBossExitRoute(boss, CombatRoute(boss, data.Exit), floor, step);
                 else
-                    foreach (RoomHandler room in CombatRoute(boss, data.Exit)) yield return WalkCombatRoom(room, floor, ++step);
+                {
+                    combatRouteStep = step;
+                    yield return WalkCombatRoute(CombatRoute(boss, data.Exit), data.Exit, null, floor, null);
+                    step = combatRouteStep;
+                }
                 }
                 ElevatorDepartureController elevator = null;
                 foreach (ElevatorDepartureController candidate in UnityEngine.Object.FindObjectsOfType<ElevatorDepartureController>())

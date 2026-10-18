@@ -1336,15 +1336,18 @@ public sealed partial class RealPlayProbe
         // the ledger already names one (:116-124); otherwise the boss room is targeted and the walk
         // stops on the room before it.
         RoomHandler approach = BossAssemblyApproach(boss);
-        List<RoomHandler> route = CombatRoute(combatPlayer.CurrentRoom,
-            approach != null ? approach : boss);
+        RoomHandler routeTarget = approach != null ? approach : boss;
+        List<RoomHandler> route = CombatRoute(combatPlayer.CurrentRoom, routeTarget);
         int step = 0;
-        foreach (RoomHandler room in route)
-        {
-            if (room == boss) break;
-            CheckFloorProgressionPeerFailure();
-            yield return WalkCombatRoom(room, floor, ++step);
-        }
+        // Detour ladder (tests/RealPlayCombat.cs WalkCombatRoute): a room on this route whose walk
+        // fails is recorded unreachable and the same room graph is re-planned around it, bounded per
+        // floor. The boss room stays the caller's (stopBefore, walked only after AssembleBossDoor), a
+        // boss/exit/key-locked door still fails exactly as before, and a skipped room clears nothing
+        // and contributes nothing to the floor evidence. The per-room peer poll keeps the same
+        // boundary it always had (beforeRoom).
+        combatRouteStep = 0;
+        yield return WalkCombatRoute(route, routeTarget, boss, floor, CheckFloorProgressionPeerFailure);
+        step = combatRouteStep;
         CheckFloorProgressionPeerFailure();
         Log("PROGRESSION-ASSEMBLY-ROUTE floor=" + floor + " role=" + role
             + " approach=" + (approach == null ? "none" : approach.GetRoomName())
