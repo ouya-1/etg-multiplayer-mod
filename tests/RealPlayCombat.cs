@@ -1637,7 +1637,10 @@ public sealed partial class RealPlayProbe
         }
         Check((!room.IsSealed || FullRunRushTerminal(room)) && CombatEnemies(room).Count == 0,
             "COMBAT native room clear flag observed floor=" + floor + " step=" + step);
-        yield return new WaitForEndOfFrame();
+        // #241: bounded wait instead of WaitForEndOfFrame. This point sits on the per-room
+        // clear -> screenshot -> barrier chain, so a wait that never ends hangs the whole floor before
+        // the barrier is ever written. See WaitForPhotoFrame (tests/RealPlayProbe.cs).
+        yield return WaitForPhotoFrame("combat-f" + floor + "-room" + step);
         CaptureProbeScreenshot(Path.Combine(output, "combat-f" + floor + "-room" + step + ".png"));
         yield return Barrier("combat-f" + floor + "-room" + step);
     }

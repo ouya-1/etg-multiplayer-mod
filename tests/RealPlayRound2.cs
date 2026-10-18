@@ -220,7 +220,8 @@ public sealed partial class RealPlayProbe
             }
             round2PreviousProxy = Member<GameObject>(proxy, "go");
             round2PreviousKey = key;
-            yield return new WaitForEndOfFrame();
+            // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+            yield return WaitForPhotoFrame("round2-floor" + floor);
             ScreenCapture.CaptureScreenshot(Path.Combine(output, "round2-floor" + floor + ".png"));
         }
         CheckCompanionEnemySeparation(floor);

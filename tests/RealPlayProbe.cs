@@ -229,13 +229,16 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
         int gc0 = GC.CollectionCount(0);
         SampleProbeClock(DateTimeOffset.Now);
+        // #241: the interval is computed once here and shared with the focus observation below, so the
+        // per-frame cost of the new line stays one Stopwatch subtraction and one division.
+        double frameMs = previousFrameTick == 0 ? 0.0
+            : 1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency;
         if (frameTiming != null && previousFrameTick != 0 && !ProjectileCaseMode)
         {
             // #238: the interval, the three collection counters and the managed heap total are read in
             // the call that already publishes this frame, so no extra per-frame dispatch is added.
             // GC.CollectionCount and GetTotalMemory(false) neither allocate nor force a collection; the
             // string is unchanged in shape except for the three appended columns.
-            double frameMs = 1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency;
             int gc1 = GC.CollectionCount(1);
             int gc2 = GC.CollectionCount(2);
             long heapBytes = GC.GetTotalMemory(false);
@@ -247,6 +250,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
         }
         previousFrameTick = tick;
+        // #241: the stall detector runs every frame (it has to: the first frame after a stall is the
+        // only frame that can see the gap), while the periodic FOCUS line is written from the ~1 s
+        // heartbeat block below, so the two share the same cadence as the rest of the diagnostics.
+        ObserveFrameFocus(Time.realtimeSinceStartup, frameMs);
         // The shared fixture-health path runs here, in the same per-frame dispatch as the observers and
         // with no phase gate: a driver that requested the window (RequestFixtureHealth) keeps every
         // player alive for the whole run, including after the game re-applies real health on a floor or
@@ -303,6 +310,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             File.WriteAllText(Path.Combine(output, "frame-heartbeat.txt"), Time.frameCount.ToString());
             ProbePlatformIsolation.Record(output);
             if (frameTiming != null) frameTiming.Flush();
+            LogFocus();
             nextHeartbeat = Time.realtimeSinceStartup + 1f;
         }
         if (tableTesting && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
@@ -313,6 +321,71 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void Log(string text)
     {
         if (trace != null) trace.WriteLine(Time.realtimeSinceStartup.ToString("0.00", CultureInfo.InvariantCulture) + " " + text);
+    }
+    // #241: focus and stall observation. Symptom: a run hung in the middle and came back the moment the
+    // user clicked on the game window. The script itself never touches the window (it never minimizes,
+    // focuses or activates it and only reads its position), so the only way to answer "was this a
+    // focus/occlusion stall?" is data taken from inside the game.
+    //
+    // WHAT THIS CANNOT SAY, and the reason it is written down here: while a frame is really stuck being
+    // presented, Unity's main thread is not running, so this probe does not run either. The line is
+    // therefore only ever printed ON THE FIRST FRAME AFTER THE STALL ENDS. What it reports is "how long
+    // the stall lasted (counted from the last frame that actually ran) plus whether the build considered
+    // itself focused when it started running again". It is NOT real-time evidence about the frozen
+    // window: it cannot say whether focus was lost during the stall, only what the build answered once
+    // the stall was over.
+    //
+    // The detector runs every frame because only the first frame after a stall can see the gap; the
+    // periodic FOCUS line is written from the ~1 s heartbeat, i.e. at the same cadence as the rest of
+    // the probe diagnostics in this file.
+    private const float FocusStallSeconds = 3f;
+    // Named lastFrameUtc because that is the name #241 asked for; it holds the Time.realtimeSinceStartup
+    // seconds at which the last frame ran, not a UTC timestamp.
+    private float lastFrameUtc = -1f;
+    private float focusLastDeltaMs;
+    private bool focusStallReported;
+    private static string FocusState()
+    {
+        // Application.isFocused is the build's own answer to "does it think it is the active window?".
+        // It is reported verbatim: this probe never activates, focuses or restores the window itself.
+        return "focused=" + (Application.isFocused ? "true" : "false")
+            + " runInBackground=" + (Application.runInBackground ? "true" : "false");
+    }
+    private void LogFocus()
+    {
+        Log("FOCUS runInBackground=" + (Application.runInBackground ? "true" : "false")
+            + " focused=" + (Application.isFocused ? "true" : "false")
+            + " screen=" + Screen.width + "x" + Screen.height
+            + " frame=" + Time.frameCount
+            + " lastDeltaMs=" + focusLastDeltaMs.ToString("F1", CultureInfo.InvariantCulture));
+    }
+    private void ObserveFrameFocus(float now, double deltaMs)
+    {
+        focusLastDeltaMs = (float)deltaMs;
+        if (lastFrameUtc >= 0f)
+        {
+            // 3 s is a detection threshold, not a frame budget: Awake sets Application.targetFrameRate
+            // to 30 (33 ms) and the measured interval is ~10-33 ms, so a 3 s gap is ~90 missed frames
+            // and cannot be an ordinary frame.
+            float stalledMs = (now - lastFrameUtc) * 1000f;
+            if (stalledMs > FocusStallSeconds * 1000f)
+            {
+                // One line per stall segment: the flag is cleared by the next frame that arrives inside
+                // the threshold, so consecutive slow frames report once instead of every frame.
+                if (!focusStallReported)
+                {
+                    focusStallReported = true;
+                    LogFocusStall(stalledMs);
+                }
+            }
+            else focusStallReported = false;
+        }
+        lastFrameUtc = now;
+    }
+    private void LogFocusStall(float stalledMs)
+    {
+        Log("FOCUS-STALL stalledMs=" + stalledMs.ToString("F0", CultureInfo.InvariantCulture)
+            + " " + FocusState() + " frame=" + Time.frameCount);
     }
     private void CloseProbeLogs()
     {
@@ -671,6 +744,37 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             return true;
         }, 150f, delegate { return BarrierWaitDetail(label); });
     }
+    // #241: every screenshot point used to `yield return new WaitForEndOfFrame()`. That waits for a
+    // frame to be presented with no bound at all, and "only ever satisfied at the end of a presented
+    // frame" is exactly the shape of the reported hang. This replaces it with a bounded wait; the bound
+    // is 2 s because a normal frame interval is ~10-33 ms (Application.targetFrameRate = 30 in Awake),
+    // i.e. 2 s is ~60 missed frames, so nothing that still presents frames can reach it, while a frame
+    // counter that never advances fails loudly instead of hanging the whole run.
+    //
+    // What stays the same: the wait still yields to the player loop and returns as soon as a frame has
+    // been presented (Time.frameCount advanced), and every call site still captures the screenshot it
+    // captured before. Only "the frame counter did not advance for 2 s" is a failure, and that failure
+    // is reported with Check(false, ...) instead of being swallowed or skipped.
+    private const float PhotoFrameSeconds = 2f;
+    private IEnumerator WaitForPhotoFrame(string label)
+    {
+        int frameAtStart = Time.frameCount;
+        float started = Time.realtimeSinceStartup;
+        float deadline = started + PhotoFrameSeconds;
+        while (Time.realtimeSinceStartup < deadline && Time.frameCount <= frameAtStart)
+            yield return null;
+        // A frame was presented (however long it took): the screenshot below is captured as before.
+        if (Time.frameCount > frameAtStart) yield break;
+        float stalledMs = (Time.realtimeSinceStartup - started) * 1000f;
+        // This wait is itself evidence of a stall; mark it reported so the per-frame detector does not
+        // print a second line for the same segment. The line is written after the fact (see the note on
+        // ObserveFrameFocus): it names how long the counter stood still, not what the window did.
+        focusStallReported = true;
+        LogFocusStall(stalledMs);
+        Check(false, "photo frame never presented " + label + " (waited "
+            + stalledMs.ToString("F0", CultureInfo.InvariantCulture) + " ms without the frame counter advancing;"
+            + " frame=" + Time.frameCount + " atStart=" + frameAtStart + ")");
+    }
     private void ObserveFossilizedGunPrefab()
     {
         try
@@ -976,7 +1080,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                         }
                 Check(initialized > 0, "native Dragun room present on Forge");
             }
-            yield return new WaitForEndOfFrame();
+            // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+            yield return WaitForPhotoFrame("floor" + floor);
             CaptureProbeScreenshot(Path.Combine(output, "floor" + floor + ".png"));
             yield return new WaitForSeconds(1f);
             yield return Barrier("checked" + floor);
@@ -1244,7 +1349,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         TableVisual(stage, table);
         Check(table.sprite.renderer.enabled && table.sprite.renderer.isVisible,
             "table renderer visible at " + stage);
-        yield return new WaitForEndOfFrame();
+        // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+        yield return WaitForPhotoFrame("table-" + stage);
         CaptureProbeScreenshot(Path.Combine(output, "table-" + stage + ".png"));
         yield return new WaitForSeconds(0.5f);
     }
@@ -1319,7 +1425,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Vector2 entrance = player.transform.position;
         yield return Barrier("table-found");
         TableVisual("unflipped", table);
-        yield return new WaitForEndOfFrame();
+        // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+        yield return WaitForPhotoFrame("table-unflipped");
         CaptureProbeScreenshot(Path.Combine(output, "table-unflipped.png"));
         yield return new WaitForSeconds(1f);
         if (role == "A")

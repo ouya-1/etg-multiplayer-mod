@@ -38,7 +38,8 @@ public sealed partial class RealPlayProbe
             float shown = Time.unscaledTime;
             Check(Mathf.Abs(Field<float>("keyConflictNoticeUntil") - shown - 2f) < 0.1f,
                 "HOTFIX bottom notice lifetime is two unscaled seconds");
-            yield return new WaitForEndOfFrame();
+            // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+            yield return WaitForPhotoFrame("hotfix-conflict-bottom");
             CaptureProbeScreenshot(Path.Combine(output, "hotfix-conflict-bottom.png"));
             yield return new WaitForSecondsRealtime(2.2f);
             Check(Time.unscaledTime >= Field<float>("keyConflictNoticeUntil"), "HOTFIX notice expires without input or pause");

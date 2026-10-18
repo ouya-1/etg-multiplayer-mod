@@ -413,7 +413,8 @@ public sealed partial class RealPlayProbe
                     "FULLRUN unclaimed pedestal remains present net=" + row.netId);
                 yield return null;
             }
-            yield return new WaitForEndOfFrame();
+            // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+            yield return WaitForPhotoFrame("pedestal-f" + world + "-net" + row.netId + "-before");
             CaptureProbeScreenshot(Path.Combine(output, "pedestal-f" + world + "-net" + row.netId + "-before.png"));
             Bounds bounds = view.sprite.GetBounds();
             Vector2 min = (Vector2)bounds.min + (Vector2)view.transform.position;
@@ -452,7 +453,8 @@ public sealed partial class RealPlayProbe
                     "FULLRUN claimed pedestal retires display without a repeated grant");
                 yield return null;
             }
-            yield return new WaitForEndOfFrame();
+            // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+            yield return WaitForPhotoFrame("pedestal-f" + world + "-net" + row.netId + "-after");
             CaptureProbeScreenshot(Path.Combine(output, "pedestal-f" + world + "-net" + row.netId + "-after.png"));
             row.status = "PASS"; row.detail = "native display, retention, input claim, acquisition receipt, retired display; 3s stable inventory";
             WriteFullRunPedestals();
@@ -4170,7 +4172,8 @@ public sealed partial class RealPlayProbe
         File.WriteAllLines(Path.Combine(output, "settlement-stats.tsv"),
             FullRunSettlementRows(Field<IDictionary>("settlementStats")));
         fullRunVictory = true;
-        yield return new WaitForEndOfFrame();
+        // #241: bounded wait instead of WaitForEndOfFrame (see WaitForPhotoFrame).
+        yield return WaitForPhotoFrame("fullrun-chest-settlement");
         CaptureProbeScreenshot(Path.Combine(output, "fullrun-chest-settlement.png"));
         yield return Barrier("fullrun-victory");
     }

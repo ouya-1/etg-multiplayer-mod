@@ -277,9 +277,17 @@ function Get-ProbeStallDetail {
         }
         $log = Join-Path $Runtime 'realplay.log'
         if (Test-Path -LiteralPath $log) {
-            $tail = @(Get-Content -LiteralPath $log -Tail 1 -ErrorAction Stop)
-            if ($tail.Count -gt 0 -and $tail[0]) {
-                $line = ([string]$tail[0]).Trim()
+            # #241: the probe now prints FOCUS every second (and FOCUS-STALL after a stall), so the
+            # literal last line of the log is usually one of those. lastProbe keeps the meaning this
+            # detail was added for -- "the last real probe event, which may be a WAIT-PROGRESS row" --
+            # so the periodic focus rows are skipped instead of hiding it. No gate reads this text.
+            $lastLine = $null
+            foreach ($row in @(Get-Content -LiteralPath $log -Tail 20 -ErrorAction Stop)) {
+                $text = ([string]$row).Trim()
+                if ($text -and $text -notmatch '^[\d.]+\s+FOCUS(-STALL)?\s') { $lastLine = $text }
+            }
+            if ($lastLine) {
+                $line = $lastLine
                 if ($line.Length -gt 200) { $line = $line.Substring(0, 200) + '...' }
                 $parts += ('lastProbe="' + $line + '"')
             }
