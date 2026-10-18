@@ -107,6 +107,12 @@ public sealed partial class RealPlayProbe
         public string projectileId1, projectileId2;
         public bool canCriticalFire, infiniteAmmo;
         public float criticalChance, criticalDamageMultiplier;
+        // What the engine's own crit roll really adds on this run: `CriticalChance + Coolness / 100`
+        // (decompiled/Gun.cs:2882/3046/3147).  The two values are published because the producer is
+        // only reachable through that roll; the gun's base 0.05 alone does not describe the run.
+        public int playerCoolness;
+        public bool playerStealthed;
+        public float effectiveCriticalChance;
         public int moduleCount, variantCount;
         public int moduleStyle;
         public float moduleCooldown;
@@ -228,8 +234,21 @@ public sealed partial class RealPlayProbe
     private int instantSingleSampledRows, instantSingleSampledShots, instantSingleRowDrops;
     private int instantSinglePerformanceFloor;
     private float instantSinglePulseStartedAt;
+    private float instantSinglePulseIntervalSeconds;
     private int instantSinglePulseCreatedAtDispatch;
     private int instantSinglePulseProducedCount, instantSinglePulseHoldLimited;
+    // The engine's own `ForceNextShotCritical` switch is held while an attempt has not produced its
+    // object yet (decompiled/Gun.cs:2891-2895).  It is a real engine knob, it is written on the
+    // fixture's own equipped instance only, and every write is counted so a run cannot silently fall
+    // back to the 5%-per-shot lottery the first run was gated by.
+    private int instantSingleCriticalForceWrites;
+    private bool instantSingleProducerIsCriticalReplacement;
+    // The harness play is bracketed by this flag because its object IS the original's own
+    // DamagedEnemyVFX prefab; reference equality alone cannot separate the two real calls.
+    private bool instantSingleHarnessArmed;
+    // Effect calls made inside an original ProcessEnemy body that are not the prefab's own
+    // DamagedEnemyVFX.  They are published, never credited to this entry.
+    private int instantSingleVfxForeignCalls;
     // The fixture's own equipped instance is topped back up to its real maximum before every press
     // (the same knob the setup already uses once), so a bounded observation cannot end early on an
     // empty clip.  Every refill is counted and published; no damage, fire rate or effect is touched.
@@ -359,6 +378,18 @@ public sealed partial class RealPlayProbe
         config.criticalChance = gun.CriticalChance;
         config.criticalDamageMultiplier = gun.CriticalDamageMultiplier;
         config.infiniteAmmo = gun.InfiniteAmmo;
+        // The same numbers the engine's own critical roll reads on this run (decompiled/Gun.cs:
+        // 2882-2889): the player's total coolness, whether the owner is stealthed, and the resulting
+        // chance.  PlayerStats.GetTotalCoolness sums both local players (decompiled/PlayerStats.cs:
+        // 92-104), so the published number is the real one this run used, not the base 0.05 alone.
+        try { config.playerCoolness = PlayerStats.GetTotalCoolness(); }
+        catch (Exception) { config.playerCoolness = 0; }
+        PlayerController discoveryOwner = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        config.playerStealthed = discoveryOwner != null && discoveryOwner.IsStealthed;
+        // The engine replaces the coolness term with a flat 10 while stealthed (Gun.cs:2883-2886),
+        // so the two branches are exclusive; adding both would overstate the chance.
+        float coolnessTerm = config.playerStealthed ? 10f : Mathf.Max(0, config.playerCoolness) / 100f;
+        config.effectiveCriticalChance = gun.CriticalChance + coolnessTerm;
         ProjectileModule module = gun.DefaultModule;
         config.moduleCount = gun.Volley != null && gun.Volley.projectiles != null ? gun.Volley.projectiles.Count : 0;
         config.variantCount = module == null || module.projectiles == null ? 0 : module.projectiles.Count;
@@ -763,22 +794,37 @@ public sealed partial class RealPlayProbe
     private void OnInstantSinglePlayEffect(AIActor actor, GameObject effect, GameObject spawned)
     {
         if (effect == null) return;
-        if (instantSingleVfxHarness != null && effect == instantSingleVfxHarness)
+        // The in-body attribution MUST run first.  The harness object is the exact same running
+        // prefab the original's own DamagedEnemyVFX field points at, so the harness branch below
+        // matched every real ProcessEnemy call and swallowed it: the first run showed vfx=0 with
+        // processed=3, vfxHarnessCreated=true and vfxHarnessOwnedObjects=4 (one explicit harness play
+        // plus the three swallowed originals).  Every DamagedEnemyVFX call the original makes happens
+        // inside its own ProcessEnemy body, so the synchronous context names both the object and the
+        // actor the engine handed it.
+        InstantSingleShot shot = InstantSingleShotInBody(actor);
+        if (shot != null)
         {
-            instantSingleHarnessCreated = true;
-            if (spawned != null) instantSingleOwnedVfx.Add(spawned);
+            if (shot.damagedVfxName != null && effect.name != shot.damagedVfxName)
+            {
+                instantSingleVfxForeignCalls++;
+                return;
+            }
+            shot.damagedVfxObserved++;
+            Log("INSTANT-SINGLE damaged-vfx ordinal=" + shot.ordinal + " effect=" + effect.name
+                + " actor=" + actor.name + " spawned=" + (spawned == null ? "null" : spawned.name));
             return;
         }
-        // Every DamagedEnemyVFX call the original makes happens inside its own ProcessEnemy body, so
-        // the synchronous context names both the object and the actor the engine handed it.  The old
-        // attribution compared against "shot.chosen", a field the ProcessEnemy *postfix* assigns
-        // after those calls have already returned, so it could never match.
-        InstantSingleShot shot = InstantSingleShotInBody(actor);
-        if (shot == null) return;
-        if (shot.damagedVfxName != null && effect.name != shot.damagedVfxName) return;
-        shot.damagedVfxObserved++;
-        Log("INSTANT-SINGLE damaged-vfx ordinal=" + shot.ordinal + " effect=" + effect.name
-            + " actor=" + actor.name + " spawned=" + (spawned == null ? "null" : spawned.name));
+        // Outside any ProcessEnemy body, only the fixture's own armed harness play may be credited.
+        // The arm flag is consumed by exactly one call, so a same-prefab original call can never set
+        // instantSingleHarnessCreated by accident.
+        if (instantSingleHarnessArmed && instantSingleVfxHarness != null && effect == instantSingleVfxHarness)
+        {
+            instantSingleHarnessArmed = false;
+            instantSingleHarnessCreated = true;
+            if (spawned != null) instantSingleOwnedVfx.Add(spawned);
+            Log("INSTANT-SINGLE vfx-harness observed host=" + actor.name
+                + " spawned=" + (spawned == null ? "null" : spawned.name) + " frame=" + Time.frameCount);
+        }
     }
 
     // The shot whose own synchronous ProcessEnemy body this hook call belongs to.  Both the object
@@ -1324,10 +1370,16 @@ public sealed partial class RealPlayProbe
             InstanceFatal(discovered, "NOT_OBSERVED",
                 "the running database yields the original InstantDamageOneEnemyProjectile configuration: "
                 + (discoveryFailure ?? "missing"));
+            // Discovery only accepts a Gun whose own CriticalReplacementProjectile carries the
+            // original, so this attempt can hold the engine's own ForceNextShotCritical switch.
+            instantSingleProducerIsCriticalReplacement = discovered;
             if (discovered)
                 Log("INSTANT-SINGLE-CONFIG gunId=" + instantSingleConfig.gunId + " gun=" + instantSingleConfig.gunName
                     + " canCriticalFire=" + instantSingleConfig.canCriticalFire + " critChance="
                     + instantSingleConfig.criticalChance.ToString("R", CultureInfo.InvariantCulture)
+                    + " coolness=" + instantSingleConfig.playerCoolness
+                    + " stealthed=" + instantSingleConfig.playerStealthed
+                    + " effectiveCritChance=" + instantSingleConfig.effectiveCriticalChance.ToString("R", CultureInfo.InvariantCulture)
                     + " critMultiplier=" + instantSingleConfig.criticalDamageMultiplier.ToString("R", CultureInfo.InvariantCulture)
                     + " infiniteAmmo=" + instantSingleConfig.infiniteAmmo
                     + " moduleStyle=" + instantSingleConfig.moduleStyle
@@ -1472,7 +1524,11 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(1);
             yield return new WaitForSeconds(2f);
             yield return Barrier("instant-single-idle");
-            if (role == "A") { CreateInstantSingleVfxHarness(); PlayInstantSingleVfxHarness(); }
+            // Bind the harness before the observation window opens, but play it only after
+            // instantSingleRunning is set and the observing peer is listening (the #45 side already
+            // does this; playing it before the window opens made the postfix return before it could
+            // record anything).
+            if (role == "A") CreateInstantSingleVfxHarness();
             BeginProjectileCasePhase(2);
             instantSingleRunning = true;
             instantSingleAttemptSeconds = Time.realtimeSinceStartup;
@@ -1486,15 +1542,26 @@ public sealed partial class RealPlayProbe
             yield return Barrier("instant-single-observers-ready");
             if (role == "A")
             {
+                PlayInstantSingleVfxHarness();
                 int scheduled = Mathf.Clamp(attempts, 1, InstantSingleMaximumAttempts);
                 // Motion keeps the caller's spread so every attempt is its own observation.  The
                 // Performance lane packs the same allotment at the engine's own press/hold/release
                 // rate instead, because a load whose objects never overlap cannot be a load; the
                 // shot count and the observation window stay the caller's own either way, and every
                 // press is still the player's real forceFireDown/forceFire/forceFireUp input.
+                //
+                // The Performance interval is the bound module's own cooldown plus one margin, not a
+                // fixed 0.05 s: the engine refuses an Attack that lands inside onCooldown
+                // (decompiled/Gun.cs:3749-3760) and a SemiAutomatic gun does not resume from
+                // ContinueAttack after that refusal (decompiled/Gun.cs:2965-2991), so a press issued
+                // faster than the gun can fire would be a cold press that burns a whole 2 s hold.
+                // The first Performance run (native44-perf-20261018-110506Z) dispatched at 0.05 s
+                // and created nothing; this uses the gun's real cadence.
                 float interval = instantSingleMotion
                     ? Mathf.Max(0.35f, (float)seconds / (scheduled + 1f))
-                    : InstantSingleMinimumInterval;
+                    : Mathf.Max(InstantSingleMinimumInterval,
+                        (instantSingleConfig == null ? 0f : instantSingleConfig.moduleCooldown) + 0.03f);
+                instantSinglePulseIntervalSeconds = interval;
                 float fireAt = Time.realtimeSinceStartup;
                 int dispatched = 0;
                 while (Time.realtimeSinceStartup - instantSingleAttemptSeconds < seconds
@@ -1630,10 +1697,21 @@ public sealed partial class RealPlayProbe
         AIActor host = instantSingleTargets[0];
         if (host == null) return;
         instantSingleVfxHarness.SetActive(true);
+        // The object played here is the original component's own DamagedEnemyVFX prefab, so the
+        // postfix cannot tell this call from the original's by reference alone.  The arm flag is
+        // consumed by exactly one call and the outcome is logged, so "the harness really played
+        // through the same real path" is an observation instead of an assumption.
+        instantSingleHarnessArmed = true;
         GameObject played = host.PlayEffectOnActor(instantSingleVfxHarness, Vector3.zero, false, true);
+        if (instantSingleHarnessArmed)
+        {
+            instantSingleHarnessArmed = false;
+            Log("INSTANT-SINGLE vfx-harness was NOT observed by the PlayEffectOnActor postfix");
+        }
         if (played != null) instantSingleOwnedVfx.Add(played);
         Log("INSTANT-SINGLE vfx-harness played host=" + host.name
             + " played=" + (played == null ? "null" : played.name)
+            + " observed=" + instantSingleHarnessCreated
             + " components=" + InstantSingleComponentList(played));
     }
 
@@ -1742,6 +1820,21 @@ public sealed partial class RealPlayProbe
         // flag would fire the gun again on a later frame, which this drive must never do.
         if (instantSinglePulseStage == 1) instantSinglePlayer.forceFireUp = false;
         if (instantSinglePulseStage == 3) instantSinglePlayer.forceFireDown = false;
+        // The producer is only reachable through the engine's own critical substitution:
+        // `Gun.ShootSingleProjectile` swaps in `CriticalReplacementProjectile` when `m_isCritting`
+        // (decompiled/Gun.cs:4504-4506), and that flag is only set by the 5%-per-shot roll plus
+        // coolness (decompiled/Gun.cs:2880-2896/3044-3060).  Waiting for that roll made the first
+        // runs a lottery: Motion created 4 of 6, Performance created 0 of 6 while the peer observed
+        // 22 ordinary rounds of the same gun.  The engine's own `ForceNextShotCritical` switch is
+        // therefore held while this attempt has not produced its object yet; it is a real engine
+        // knob, it writes only the fixture's own equipped instance, and every write is counted.
+        if ((instantSinglePulseStage == 1 || instantSinglePulseStage == 2)
+            && instantSingleEquipped != null && instantSingleProducerIsCriticalReplacement
+            && instantSingleCreated == instantSinglePulseCreatedAtDispatch)
+        {
+            instantSingleEquipped.ForceNextShotCritical = true;
+            instantSingleCriticalForceWrites++;
+        }
     }
 
     private void EndInstantSinglePulse()
@@ -1833,6 +1926,14 @@ public sealed partial class RealPlayProbe
             instantSingleSampledRows = sampledRows;
             InstantSingleCheck(instantSingleCreated > 0,
                 "the engine's own gun really created the original projectile created=" + instantSingleCreated);
+            // The producer is a critical replacement.  The run must prove that the fixture really held
+            // the engine's own ForceNextShotCritical switch instead of leaving creation to the
+            // 5%-per-shot roll; a zero here would mean this run's created count is a lottery again.
+            InstantSingleCheck(instantSingleCriticalForceWrites > 0,
+                "the fixture held the engine's own ForceNextShotCritical switch for its attempts writes="
+                + instantSingleCriticalForceWrites + " effectiveCritChance="
+                + (instantSingleConfig == null ? 0f : instantSingleConfig.effectiveCriticalChance)
+                    .ToString("R", CultureInfo.InvariantCulture));
             InstantSingleCheck(instantSingleUnbound == 0 && instantSingleDuplicate == 0,
                 "no duplicate or unbound native projectile duplicate=" + instantSingleDuplicate
                 + " unbound=" + instantSingleUnbound);
@@ -2096,6 +2197,10 @@ public sealed partial class RealPlayProbe
             "canCriticalFire", instantSingleConfig.canCriticalFire,
             "criticalChance", instantSingleConfig.criticalChance,
             "criticalDamageMultiplier", instantSingleConfig.criticalDamageMultiplier,
+            "playerCoolness", instantSingleConfig.playerCoolness,
+            "playerStealthed", instantSingleConfig.playerStealthed,
+            "effectiveCriticalChance", instantSingleConfig.effectiveCriticalChance,
+            "producer", "CriticalReplacementProjectile",
             "infiniteAmmo", instantSingleConfig.infiniteAmmo,
             "moduleCount", instantSingleConfig.moduleCount, "variantCount", instantSingleConfig.variantCount,
             "moduleStyle", instantSingleConfig.moduleStyle, "moduleCooldown", instantSingleConfig.moduleCooldown,
@@ -2141,6 +2246,10 @@ public sealed partial class RealPlayProbe
             "pulsePressFrame", instantSinglePulsePressFrame, "pulseReleaseFrame", instantSinglePulseReleaseFrame,
             "pulseReleased", instantSinglePulseReleased, "inputRestored", instantSingleInputRestored,
             "coldAttempts", instantSingleColdAttempts, "criticalCompensations", instantSingleCriticalCompensations,
+            "criticalForceWrites", instantSingleCriticalForceWrites,
+            "producerIsCriticalReplacement", instantSingleProducerIsCriticalReplacement,
+            "pulseIntervalSeconds", instantSinglePulseIntervalSeconds,
+            "vfxForeignCalls", instantSingleVfxForeignCalls, "harnessArmed", instantSingleHarnessArmed,
             "rows", instantSingleShots.Count,
             // The two row counts are separate on purpose: `writtenRows` is the sum of every shot's own
             // trajectory rows (the number the Performance lane must keep at zero), `rowDrops` counts
@@ -2192,17 +2301,25 @@ public sealed partial class RealPlayProbe
         + "and the enemy it was handed, so the damage/knockback/VFX calls are attributed to the synchronous "
         + "call that really made them), Projectile.DieInAir, AIActor.PlayEffectOnActor, "
         + "KnockbackDoer.ApplySourcedKnockback and HealthHaver.ApplyDamage. The fixture keeps the producer "
-        + "reachable with two bounded knobs of its own equipped instance, both counted and published: the "
-        + "engine's own CanCriticalFire switch when the discovered gun cannot roll a crit on its own, and a "
-        + "clip top-up before each press; neither touches damage, fire rate, collision or any effect. The "
+        + "reachable with three bounded knobs of its own equipped instance, all counted and published: the "
+        + "engine's own CanCriticalFire switch when the discovered gun cannot roll a crit on its own, the "
+        + "engine's own ForceNextShotCritical switch held until this attempt's object appears, and a clip "
+        + "top-up before each press; none touches damage, fire rate, collision or any effect. ForceNextShotCritical "
+        + "is the same switch the engine itself reads in Gun.Attack (decompiled/Gun.cs:2891-2895), so the object "
+        + "is still created by the gun's own ShootSingleProjectile substituting its own "
+        + "CriticalReplacementProjectile (decompiled/Gun.cs:4504-4506); the fixture forces which engine flag "
+        + "is set, never the object. The reason is measured: the first run's base CriticalChance was 0.05 and "
+        + "the number of created objects was a random draw (Motion 4 of 6, Performance 0 of 6 while the peer "
+        + "saw 22 ordinary rounds of the same gun), so effectiveCriticalChance and criticalForceWrites are "
+        + "published next to every creation. The "
         + "persistent-effect claim is "
         + "made with the original component's OWN configured DamagedEnemyVFX, played through the same real "
-        + "AIActor.PlayEffectOnActor call the original makes (its own trigger does not fire on a placeholder "
-        + "actor, and that is stated instead of hidden) -- it is not a claim that the ambient coroutine was "
-        + "entered. No offline GUID is bound, no name is guessed, no prefab is swapped, no damage, collision, "
+        + "AIActor.PlayEffectOnActor call the original makes; because that harness object IS the prefab the "
+        + "original's own field points at, an in-body call is attributed to the shot before any harness "
+        + "comparison can see it (the first run's harness branch swallowed three real calls) -- it is not a "
+        + "claim that the ambient coroutine was entered. No offline GUID is bound, no name is guessed, no prefab is swapped, no damage, collision, "
         + "permission or effect is reduced, and the bullet count is never reduced to make a check pass: a "
-        + "created object always comes from the gun's own ShootSingleProjectile, so a crit that never rolled "
-        + "produces no object at all and is not counted as one. Measured damage is compared against the real "
+        + "created object always comes from the gun's own ShootSingleProjectile. Measured damage is compared against the real "
         + "prefab's own base damage, so this is not a claim that the vanilla run carried no crit multiplier. "
         + "Motion samples the live object's own position on every frame it is really present (the object "
         + "never flies, so the row count is short by nature and is published per shot); Performance writes "

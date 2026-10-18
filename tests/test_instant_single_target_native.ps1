@@ -76,10 +76,17 @@ try{
         # really created the object".  Running the created>=1 gate on the observing peer (which never
         # fires and publishes created=0 by construction) made both axes fail on a correct run.
         if($peer.role -eq 'A' -and [int]$peer.created -lt 1){throw 'No real InstantDamageOneEnemyProjectile was created by the bound producer.'}
-        foreach($name in @('unbound','duplicate')){
+        foreach($name in @('unbound','duplicate','criticalForceWrites','pulseIntervalSeconds')){
             if($peer.PSObject.Properties.Name -notcontains $name){throw "Instant single-target evidence has no $name counter."}
         }
         if([int]$peer.unbound -ne 0 -or [int]$peer.duplicate -ne 0){throw 'A created projectile could not be bound to a live world id, or a world id was counted twice.'}
+        # The producer is a critical replacement, so creation must be driven by the engine's own
+        # ForceNextShotCritical switch instead of the 5%-per-shot roll that made the first runs a
+        # lottery (Motion 4 of 6, Performance 0 of 6).  A missing/zero write means the fixture fell
+        # back to the lottery, and the authority created count can no longer be read as deterministic.
+        if($peer.role -eq 'A' -and [int]$peer.criticalForceWrites -lt 1){
+            throw 'The authority never held the engine own ForceNextShotCritical switch for its attempts.'
+        }
         # #44: the per-shot trajectory row counter is `rows` on each `shots[]` entry and the aggregate
         # is `writtenRows`; the top-level `rows` is the created-shot count, never a trajectory row
         # count.  Judging the shot count as if it were rows made this gate fire on every Performance
@@ -149,7 +156,10 @@ try{
         nearestAtSelection=$authorityNearest;shots=$a.rows;shotsEnded=$authorityEnded;
         ambientPeak=$a.ambientPeak;ambientOutlivedObject=$a.ambientOutlivedObject;
         pulsePressFrame=$a.pulsePressFrame;pulseReleaseFrame=$a.pulseReleaseFrame;pulseReleased=$a.pulseReleased;
-        criticalCompensations=$a.criticalCompensations;frameDrops=$a.frameDrops;rowDrops=$a.rowDrops;
+        criticalCompensations=$a.criticalCompensations;criticalForceWrites=$a.criticalForceWrites;
+        producerIsCriticalReplacement=$a.producerIsCriticalReplacement;
+        pulseIntervalSeconds=$a.pulseIntervalSeconds;vfxForeignCalls=$a.vfxForeignCalls;
+        frameDrops=$a.frameDrops;rowDrops=$a.rowDrops;
         writtenRows=$a.writtenRows;
         peakWorldAlive=$a.peakWorldAlive;peakSourceAlive=$a.peakSourceAlive;clientPeakWorldAlive=$b.peakWorldAlive;
         performanceFloor=$a.performanceFloor;coldAttempts=$a.coldAttempts}

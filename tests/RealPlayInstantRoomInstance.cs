@@ -131,6 +131,11 @@ public sealed partial class RealPlayProbe
     // Bound on per-object per-frame position rows (Motion only).  A one-frame object yields a
     // handful; the cap only keeps the evidence file bounded and every drop is counted.
     private const int InstantRoomMaximumSamples = 64;
+    // A charged producer needs its own ChargeTime (plus one release frame) before the engine will
+    // fire it; the bound is only a guard so an inert gun cannot hang the case, and a hold that hits
+    // it is counted and published as pulseHoldLimited.
+    private const float InstantRoomHoldLimitSeconds = 2f;
+    private const int InstantRoomMinimumHoldFrames = 2;
 
     private bool InstantRoomMode { get { return projectileInstanceId == InstantRoomInstanceId; } }
 
@@ -147,6 +152,14 @@ public sealed partial class RealPlayProbe
         public string matchPath;
         public int matchCount;
         public string matchList;
+        // How the matched producer really releases.  A chargeProjectiles slot is fired by the
+        // engine only on release, after chargeTime has reached that slot's own ChargeTime
+        // (decompiled/Gun.cs:4281-4346); the drive must hold at least that long or it never fires.
+        public bool chargedRelease;
+        public float chargeRequired;
+        public int moduleShootStyle = -1;
+        public float moduleCooldownTime;
+        public int moduleClipSize;
         public Projectile prefab;
         public string prefabName, componentList, spriteName, materialName;
         public float prefabSpeed, prefabDamage, prefabRange, prefabForce, prefabLifetime;
@@ -273,6 +286,11 @@ public sealed partial class RealPlayProbe
     private bool instantRoomSetMatched;
     private bool instantRoomAmbientOutlived, instantRoomLoadCompleteObserved;
     private bool instantRoomInputRestored, instantRoomHarnessCreated, instantRoomHarnessArmed;
+    // Whether the bound prefab really configures a DamagedEnemyVFX object at all.  The Spy Camera's
+    // Camera_Gun_Projectile does not (published as damagedEnemyVfx=null in the first run), and the
+    // original's own ProcessEnemy skips the call when the field is null
+    // (decompiled/InstantlyDamageAllProjectile.cs:141-144); demanding a play would invent behaviour.
+    private bool instantRoomVfxHarnessAvailable;
     private bool instantRoomMultiTargetObserved;
     private int instantRoomCreated, instantRoomAttemptFrames, instantRoomColdAttempts;
     private int instantRoomUnbound, instantRoomDuplicate, instantRoomReceivedNoTarget, instantRoomMissed;
@@ -286,13 +304,18 @@ public sealed partial class RealPlayProbe
     private int instantRoomLastDispatchFrame = -1, instantRoomDispatchGaps, instantRoomDispatchGapFrames;
     // Real trigger presses this drive emitted. A press the gun's own cooldown refuses creates no
     // object, so it is not counted as an attempt: the attempt is retried instead of being lost.
-    private int instantRoomPresses;
+    private int instantRoomPresses, instantRoomPressesWithoutFire;
     private bool instantRoomResolverUnavailable;
     private int instantRoomRowsDropped, instantRoomAmbientPeak;
     private int instantRoomPulseStage, instantRoomPulseFrames, instantRoomPulseHeldFrames;
     private int instantRoomPulsePressFrame, instantRoomPulseReleaseFrame;
     private bool instantRoomPulseReleased;
     private int instantRoomArmedAtFrame = -1;
+    // A charged producer only fires on release after its own ChargeTime, so the hold has a real
+    // required duration; a hold that never reaches it is counted instead of being hidden.
+    private float instantRoomPulseStartedAt, instantRoomHoldRequiredSeconds;
+    private int instantRoomPulseCreatedAtDispatch;
+    private int instantRoomPulseHoldLimited, instantRoomPulseProducedCount;
     private Vector2 instantRoomPulseAim;
     private Vector2 instantRoomFirePoint, instantRoomAxis, instantRoomPerpendicular;
     private float instantRoomPositiveClearance, instantRoomNegativeClearance, instantRoomRequiredClearance;
@@ -338,11 +361,13 @@ public sealed partial class RealPlayProbe
             string kind;
             string path;
             Projectile prefab;
-            if (!FindInstantRoomPrefab(gun, out kind, out path, out prefab)) continue;
+            ProjectileModule matchedModule;
+            ProjectileModule.ChargeProjectile matchedCharge;
+            if (!FindInstantRoomPrefab(gun, out kind, out path, out prefab, out matchedModule, out matchedCharge)) continue;
             matches++;
             if (carried.Length > 0) carried.Append(',');
             carried.Append(gun.PickupObjectId).Append(':').Append(gun.name).Append(':').Append(kind);
-            InstantRoomConfig candidate = DescribeInstantRoomConfig(gun, kind, path, prefab);
+            InstantRoomConfig candidate = DescribeInstantRoomConfig(gun, kind, path, prefab, matchedModule, matchedCharge);
             if (candidate == null) continue;
             // Deterministic, name-free choice: the lowest registered PickupObjectId wins, so a
             // synergy variant with a higher id can never quietly become the binding.
@@ -366,19 +391,29 @@ public sealed partial class RealPlayProbe
     // The gun's own producer search.  Both real shapes are accepted and the shape that matched is
     // published; a prefab found in a module is preferred over a modifier child when the same gun
     // offers both, because the module path is the direct one.
-    private static bool FindInstantRoomPrefab(Gun gun, out string kind, out string path,
-        out Projectile prefab)
+    private static List<ProjectileModule> InstantRoomModules(Gun gun)
     {
-        kind = null;
-        path = null;
-        prefab = null;
-        if (gun == null) return false;
         List<ProjectileModule> modules = new List<ProjectileModule>();
+        if (gun == null) return modules;
         if (gun.Volley != null && gun.Volley.projectiles != null)
             foreach (ProjectileModule module in gun.Volley.projectiles)
                 if (module != null) modules.Add(module);
         if (gun.singleModule != null && !modules.Contains(gun.singleModule)) modules.Add(gun.singleModule);
         if (gun.DefaultModule != null && !modules.Contains(gun.DefaultModule)) modules.Add(gun.DefaultModule);
+        return modules;
+    }
+
+    private static bool FindInstantRoomPrefab(Gun gun, out string kind, out string path,
+        out Projectile prefab, out ProjectileModule matchedModule,
+        out ProjectileModule.ChargeProjectile matchedCharge)
+    {
+        kind = null;
+        path = null;
+        prefab = null;
+        matchedModule = null;
+        matchedCharge = null;
+        if (gun == null) return false;
+        List<ProjectileModule> modules = InstantRoomModules(gun);
         // Pass 1: the module's own projectile really is the prefab.
         for (int m = 0; m < modules.Count; m++)
         {
@@ -393,6 +428,7 @@ public sealed partial class RealPlayProbe
                         kind = "module";
                         path = "modules[" + m + "].projectiles[" + v + "]";
                         prefab = candidate;
+                        matchedModule = module;
                         return true;
                     }
                 }
@@ -407,6 +443,8 @@ public sealed partial class RealPlayProbe
                         kind = "module";
                         path = "modules[" + m + "].chargeProjectiles[" + v + "]";
                         prefab = candidate;
+                        matchedModule = module;
+                        matchedCharge = module.chargeProjectiles[v];
                         return true;
                     }
                 }
@@ -449,6 +487,7 @@ public sealed partial class RealPlayProbe
                 kind = "spawn_modifier_child";
                 path = "modules[" + m + "].projectiles[" + v + "].SpawnProjModifier." + field;
                 prefab = child;
+                matchedModule = module;
                 return true;
             }
         }
@@ -465,7 +504,7 @@ public sealed partial class RealPlayProbe
     }
 
     private static InstantRoomConfig DescribeInstantRoomConfig(Gun gun, string kind, string path,
-        Projectile prefab)
+        Projectile prefab, ProjectileModule matchedModule, ProjectileModule.ChargeProjectile matchedCharge)
     {
         InstantlyDamageAllProjectile native = prefab.GetComponent<InstantlyDamageAllProjectile>();
         if (native == null) return null;
@@ -476,6 +515,17 @@ public sealed partial class RealPlayProbe
         config.matchKind = kind;
         config.matchPath = path;
         config.prefab = prefab;
+        // The real release shape, read from the matched module and charge slot rather than assumed.
+        // A charged module never fires on the press: `HandleSpecificInitialGunShoot` only starts the
+        // charge (decompiled/Gun.cs:3960-3977) and `HandleSpecificEndGunShoot` fires on release only
+        // when `GetChargeProjectile(chargeTime)` returns this slot (decompiled/Gun.cs:4283-4346).  A
+        // drive that releases two frames after the press therefore creates NOTHING for the Spy Camera
+        // (ChargeTime 0.25), which is exactly the first run's created=0 / coldAttempts=0.
+        config.chargedRelease = matchedCharge != null;
+        config.chargeRequired = matchedCharge == null ? 0f : Mathf.Max(0f, matchedCharge.ChargeTime);
+        config.moduleShootStyle = matchedModule == null ? -1 : (int)matchedModule.shootStyle;
+        config.moduleCooldownTime = matchedModule == null ? 0f : matchedModule.cooldownTime;
+        config.moduleClipSize = matchedModule == null ? 0 : matchedModule.numberOfShotsInClip;
         config.prefabName = prefab.name;
         // Every published number is read from the live prefab component instance, never from a
         // source-field default.
@@ -1559,9 +1609,44 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             instantRoomRunning = true;
             instantRoomAttemptSeconds = Time.realtimeSinceStartup;
+            // The required hold is read from the bound producer, not assumed: a charged module is
+            // fired by the engine only on release once chargeTime reaches that slot's ChargeTime
+            // (decompiled/Gun.cs:4121-4131 accumulate, :4283-4346 release), and its own module
+            // cooldown must also have elapsed when that release is delivered (:4252-4255).  Two
+            // extra frames cover the release frame's own DeltaTime increment.
+            float frameSeconds = 1f / Mathf.Max(1, Application.targetFrameRate);
+            instantRoomHoldRequiredSeconds = 0f;
+            if (instantRoomConfig != null && instantRoomConfig.chargedRelease)
+            {
+                // The module cooldown the engine checks is `cooldownTime / RateOfFire`; the real
+                // stat is read instead of assuming 1.0 (decompiled/Gun.cs:4223 applies the same stat).
+                float rateOfFire = 1f, chargeRate = 1f;
+                try
+                {
+                    if (instantRoomPlayer != null && instantRoomPlayer.stats != null)
+                    {
+                        rateOfFire = instantRoomPlayer.stats.GetStatValue(PlayerStats.StatType.RateOfFire);
+                        // The engine accumulates charge as DeltaTime * ChargeAmountMultiplier
+                        // (decompiled/Gun.cs:4126-4131); a slower multiplier needs a longer hold.
+                        chargeRate = instantRoomPlayer.stats.GetStatValue(PlayerStats.StatType.ChargeAmountMultiplier);
+                    }
+                }
+                catch (Exception) { rateOfFire = 1f; chargeRate = 1f; }
+                float moduleCooldown = instantRoomConfig.moduleCooldownTime / Mathf.Max(0.01f, rateOfFire);
+                float requiredCharge = instantRoomConfig.chargeRequired / Mathf.Max(0.01f, chargeRate);
+                instantRoomHoldRequiredSeconds = Mathf.Max(requiredCharge, moduleCooldown)
+                    + 3f * frameSeconds;
+            }
             Log("INSTANT-ROOM begin attempts=" + attempts + " seconds=" + seconds + " measurement="
                 + (instantRoomMotion ? "Motion" : "Performance") + " health=1000 targets="
                 + instantRoomTargets.Count
+                + " matchKind=" + (instantRoomConfig == null ? "na" : instantRoomConfig.matchKind)
+                + " chargedRelease=" + (instantRoomConfig != null && instantRoomConfig.chargedRelease)
+                + " chargeRequired=" + (instantRoomConfig == null ? 0f : instantRoomConfig.chargeRequired)
+                    .ToString("R", CultureInfo.InvariantCulture)
+                + " holdRequired=" + instantRoomHoldRequiredSeconds.ToString("R", CultureInfo.InvariantCulture)
+                + " moduleCooldown=" + (instantRoomConfig == null ? 0f : instantRoomConfig.moduleCooldownTime)
+                    .ToString("R", CultureInfo.InvariantCulture)
                 + " slowApplicable=" + InstantRoomSlowApplicable()
                 + " slowWindow=" + instantRoomSlowRequiredSeconds.ToString("R", CultureInfo.InvariantCulture));
             if (role == "A")
@@ -1599,7 +1684,12 @@ public sealed partial class RealPlayProbe
                         // the fire is retried; the requested number of real fires is never reduced.
                         if (pulsePending)
                         {
-                            if (instantRoomCreated > createdBeforePulse) fired++;
+                            if (instantRoomCreated > createdBeforePulse)
+                            {
+                                fired++;
+                                instantRoomPulseProducedCount++;
+                            }
+                            else instantRoomPressesWithoutFire++;
                             pulsePending = false;
                         }
                         if (fired >= scheduled) break;
@@ -1620,7 +1710,15 @@ public sealed partial class RealPlayProbe
                     AdvanceInstantRoomPulse();
                     yield return null;
                 }
-                if (pulsePending && instantRoomCreated > createdBeforePulse) fired++;
+                if (pulsePending)
+                {
+                    if (instantRoomCreated > createdBeforePulse)
+                    {
+                        fired++;
+                        instantRoomPulseProducedCount++;
+                    }
+                    else instantRoomPressesWithoutFire++;
+                }
                 instantRoomColdAttempts = fired;
                 // The radial slow keeps writing the targets' own LocalTimeScale long after the
                 // one-frame object is gone; hold the window open for the original's own total slow
@@ -1702,6 +1800,7 @@ public sealed partial class RealPlayProbe
         if (instantRoomConfig == null) return;
         instantRoomVfxHarness = InstantRoomObject(instantRoomConfig.prefab,
             InstantRoomDamagedVfxField) as GameObject;
+        instantRoomVfxHarnessAvailable = instantRoomVfxHarness != null;
         if (instantRoomVfxHarness == null)
         {
             Log("INSTANT-ROOM vfx-harness unavailable: the running prefab carries no DamagedEnemyVFX object");
@@ -1765,6 +1864,8 @@ public sealed partial class RealPlayProbe
         instantRoomPulseReleased = false;
         instantRoomPulsePressFrame = Time.frameCount;
         instantRoomPulseReleaseFrame = 0;
+        instantRoomPulseStartedAt = Time.realtimeSinceStartup;
+        instantRoomPulseCreatedAtDispatch = instantRoomCreated;
         if (instantRoomLastDispatchFrame >= 0)
         {
             instantRoomDispatchGaps++;
@@ -1795,9 +1896,37 @@ public sealed partial class RealPlayProbe
         if (instantRoomPulseStage == 2)
         {
             instantRoomPulseHeldFrames = instantRoomPulseFrames;
-            if (instantRoomPulseFrames >= 2 && instantRoomAttemptFrames > 0
-                && Time.frameCount - instantRoomArmedAtFrame >= 1)
+            float heldSeconds = Time.realtimeSinceStartup - instantRoomPulseStartedAt;
+            bool minimumHeld = instantRoomPulseFrames >= InstantRoomMinimumHoldFrames
+                && instantRoomAttemptFrames > 0 && Time.frameCount - instantRoomArmedAtFrame >= 1;
+            bool produced = instantRoomCreated > instantRoomPulseCreatedAtDispatch;
+            bool charged = instantRoomConfig != null && instantRoomConfig.chargedRelease;
+            if (charged)
+            {
+                // A charged module accumulates its charge while the trigger is held and fires only
+                // on release (decompiled/Gun.cs:4121-4131/4283-4346).  Releasing two frames after the
+                // press is exactly what the first #45 run did; it created nothing.  The hold here is
+                // the bound slot's own ChargeTime (plus a release frame and the module cooldown), and
+                // production is judged after the release by the caller.
+                if (minimumHeld && heldSeconds >= instantRoomHoldRequiredSeconds)
+                    instantRoomPulseStage = 3;
+                else if (heldSeconds >= InstantRoomHoldLimitSeconds)
+                {
+                    instantRoomPulseHoldLimited++;
+                    instantRoomPulseStage = 3;
+                }
+            }
+            else if (produced && minimumHeld)
+            {
+                // Production is counted once, after the finished pulse, together with the real-fire
+                // count; incrementing here as well would double count a normal module producer.
                 instantRoomPulseStage = 3;
+            }
+            else if (heldSeconds >= InstantRoomHoldLimitSeconds)
+            {
+                if (!produced) instantRoomPulseHoldLimited++;
+                instantRoomPulseStage = 3;
+            }
         }
         if (instantRoomPulseStage == 3)
         {
@@ -2019,10 +2148,17 @@ public sealed partial class RealPlayProbe
                 "the original's own radial slow really ran and recovered every slowed target to "
                 + "LocalTimeScale 1 applicable=" + InstantRoomSlowApplicable() + " "
                 + InstantRoomSlowSummary());
-            InstantRoomCheck(instantRoomConfig == null || instantRoomConfig.damagedEnemyVfxName != null,
-                "the original's DamagedEnemyVFX is a real resource on the running prefab");
-            InstantRoomCheck(instantRoomHarnessCreated,
-                "the original's configured persistent effect really plays through the same real PlayEffectOnActor path");
+            // The original's own ProcessEnemy plays DamagedEnemyVFX only when that field is non-null
+            // (decompiled/InstantlyDamageAllProjectile.cs:141-144).  The bound Spy Camera prefab
+            // publishes null, so the honest claim is "no call was made"; when a prefab does configure
+            // one, the same-path play below stays blocking.
+            bool vfxConfigured = instantRoomConfig != null && instantRoomConfig.damagedEnemyVfxName != null;
+            InstantRoomCheck(vfxConfigured || vfx == 0,
+                "the running prefab configures no DamagedEnemyVFX and the original really played none configured="
+                + vfxConfigured + " vfx=" + vfx);
+            InstantRoomCheck(!vfxConfigured || instantRoomHarnessCreated,
+                "the original's configured persistent effect really plays through the same real PlayEffectOnActor path configured="
+                + vfxConfigured + " harnessAvailable=" + instantRoomVfxHarnessAvailable);
             InstantRoomCheck(instantRoomAmbientOutlived || instantRoomConfig == null
                 || !instantRoomConfig.doesAmbientVfx || instantRoomConfig.ambientVfxName == null,
                 "the original's ambient effect really outlived the one-frame object ambientObjects="
@@ -2284,6 +2420,11 @@ public sealed partial class RealPlayProbe
             "gunId", instantRoomConfig.gunId, "gun", instantRoomConfig.gunName,
             "matchKind", instantRoomConfig.matchKind, "matchPath", instantRoomConfig.matchPath,
             "matchCount", instantRoomConfig.matchCount, "matchList", instantRoomConfig.matchList,
+            "chargedRelease", instantRoomConfig.chargedRelease,
+            "chargeRequired", instantRoomConfig.chargeRequired,
+            "moduleShootStyle", instantRoomConfig.moduleShootStyle,
+            "moduleCooldownTime", instantRoomConfig.moduleCooldownTime,
+            "moduleClipSize", instantRoomConfig.moduleClipSize,
             "prefab", instantRoomConfig.prefabName, "components", instantRoomConfig.componentList,
             "sprite", instantRoomConfig.spriteName, "material", instantRoomConfig.materialName,
             "speed", instantRoomConfig.prefabSpeed, "damage", instantRoomConfig.prefabDamage,
@@ -2326,6 +2467,9 @@ public sealed partial class RealPlayProbe
             "measurement", instantRoomMotion ? "Motion" : "Performance", "config", config,
             "queryRadius", InstantRoomQueryRadius,
             "attemptsScheduled", instantRoomColdAttempts, "presses", instantRoomPresses,
+            "pressesWithoutFire", instantRoomPressesWithoutFire,
+            "pulseProduced", instantRoomPulseProducedCount, "pulseHoldLimited", instantRoomPulseHoldLimited,
+            "holdRequiredSeconds", instantRoomHoldRequiredSeconds,
             "attemptFrames", instantRoomAttemptFrames,
             "created", instantRoomCreated, "unbound", instantRoomUnbound, "duplicate", instantRoomDuplicate,
             "receivedNoTarget", instantRoomReceivedNoTarget, "missed", instantRoomMissed,
@@ -2352,6 +2496,8 @@ public sealed partial class RealPlayProbe
             "ambientPeak", instantRoomAmbientPeak, "ambientObjects", instantRoomAmbientObjects.Count,
             "ambientOutlivedObject", instantRoomAmbientOutlived,
             "vfxHarnessCreated", instantRoomHarnessCreated, "vfxHarnessOwnedObjects", instantRoomOwnedVfx.Count,
+            "vfxHarnessAvailable", instantRoomVfxHarnessAvailable,
+            "damagedVfxConfigured", instantRoomConfig != null && instantRoomConfig.damagedEnemyVfxName != null,
             "worldIds", new List<uint>(instantRoomSeenIds), "sightings", instantRoomSightings,
             "loads", instantRoomLoads, "endings", instantRoomEndings, "checks", instantRoomChecks,
             "pulseStage", instantRoomPulseStage, "pulseHeldFrames", instantRoomPulseHeldFrames,
@@ -2410,9 +2556,15 @@ public sealed partial class RealPlayProbe
         + "never re-driven: the actors the original's own query really passed to its own ProcessEnemy, with the "
         + "distance its own query really measured, are compared against the room's own GetActiveEnemies(All) "
         + "list under the original's own radius and its own predicate. The radial-slow claim is read from the "
-        + "targets' own LocalTimeScale member; when the running prefab has the slow switched off, the switch is "
-        + "set on this run's own equipped instance only (never by swapping the prefab) and the count is "
-        + "published as radialSlowCompensations. The StaticReferenceManager.AllProjectiles bounce branch inside "
+        + "targets' own LocalTimeScale member; when the running prefab has the slow switched off the claim is "
+        + "reported not applicable and the switch is never turned on by force. A producer reached through a "
+        + "charged module's chargeProjectiles is fired by the engine only on release after that slot's own "
+        + "ChargeTime (decompiled/Gun.cs:4121-4131/4283-4346); the drive holds the trigger for that real "
+        + "duration (published as holdRequiredSeconds) and counts a hold that reaches the bounded limit as "
+        + "pulseHoldLimited, so the release is always a real input the engine accepted. When the bound prefab "
+        + "configures no DamagedEnemyVFX, the original's own ProcessEnemy plays none "
+        + "(decompiled/InstantlyDamageAllProjectile.cs:141-144) and the run claims exactly that "
+        + "(damagedVfxConfigured=false, vfx=0) instead of inventing an effect. The StaticReferenceManager.AllProjectiles bounce branch inside "
         + "Move() is a cross-projectile concern owned elsewhere and is not claimed here. No offline GUID is "
         + "bound, no name is guessed, no prefab is swapped, no damage, collision, radius, permission or effect "
         + "is reduced, and the bullet count is never reduced to make a check pass. Measured damage is compared "
@@ -2421,7 +2573,11 @@ public sealed partial class RealPlayProbe
         + "(frame.id): localPlayerShots plus the product's own replay window on the authority, teammateShots on "
         + "the peer, both read-only; the enemy projectile registries never carry a player shot. Motion records a "
         + "real position row at the original's own Move and DieInAir; Performance writes no per-object rows and "
-        + "dispatches the attempts at the fastest cadence the input shape allows, so the product's own "
-        + "player-shot work set really holds several of these shots at once and the peak is judged. This "
+        + "dispatches the attempts at the fastest cadence the input shape allows (for a charged producer that "
+        + "is its own ChargeTime plus one release frame, published as holdRequiredSeconds) and judges the "
+        + "measured population and overlap. The product keeps an ended shot for its own 0.2 s replay window "
+        + "(src/EtgMultiplayerPlayerShots.cs:112), so a producer whose real minimum cadence is longer than "
+        + "that window can only keep one pending replay at a time; the run publishes the measured peaks and "
+        + "lets the load criteria red honestly instead of firing faster than the gun can. This "
         + "observation is not a performance qualification and does not close the issue by itself.";
 }

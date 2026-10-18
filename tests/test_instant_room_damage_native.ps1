@@ -212,7 +212,9 @@ try{
     foreach($name in @('processedShots','processEnemyCalls','receivedNoTarget','identitySummary',
         'averageDispatchGapFrames','sampledObjects','samples','slowApplicable','slowSummary',
         'ambientPeak','ambientOutlivedObject','frameDrops','pulsePressFrame','pulseReleaseFrame',
-        'peakWorldAlive','peakSourceAlive','peakPendingReplays','overlapFrames','burstCadence','writtenRows')){
+        'peakWorldAlive','peakSourceAlive','peakPendingReplays','overlapFrames','burstCadence','writtenRows',
+        'pressesWithoutFire','pulseProduced','pulseHoldLimited','holdRequiredSeconds',
+        'vfxHarnessAvailable','damagedVfxConfigured')){
         $null=Assert-EvidenceField $a $name
     }
     foreach($name in @('peakWorldAlive','overlapFrames','worldIds','replicaRejections','resolverUnavailable')){
@@ -227,6 +229,10 @@ try{
         peakWorldAlive=$a.peakWorldAlive;peakSourceAlive=$a.peakSourceAlive;peakPendingReplays=$a.peakPendingReplays;
         overlapFrames=$a.overlapFrames;burstCadence=$a.burstCadence;
         averageDispatchGapFrames=$a.averageDispatchGapFrames;writtenRows=$a.writtenRows;
+        presses=$a.presses;pressesWithoutFire=$a.pressesWithoutFire;
+        pulseProduced=$a.pulseProduced;pulseHoldLimited=$a.pulseHoldLimited;
+        holdRequiredSeconds=$a.holdRequiredSeconds;
+        vfxHarnessAvailable=$a.vfxHarnessAvailable;damagedVfxConfigured=$a.damagedVfxConfigured;
         sampledObjects=$a.sampledObjects;samples=$a.samples;
         slowApplicable=$a.slowApplicable;slowSummary=$a.slowSummary;
         ambientPeak=$a.ambientPeak;ambientOutlivedObject=$a.ambientOutlivedObject;
