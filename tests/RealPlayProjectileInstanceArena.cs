@@ -387,9 +387,13 @@ public static class ProjectileInstanceArenaPlan
         new Admission(BoomerangInstanceId, Default),
         new Admission(InputGuidedInstanceId, Default),
         new Admission(RobotechInstanceId, Default),
-        new Admission(GrenadeInstanceId, Default),
+        // #43: the grenade's own measured plane reach over two landing bounces is 28.8328152
+        // units, which the default 40x30 room's 19-unit long axis cannot provide
+        // (measured positiveClearance=4.0 in build/native43a).
+        new Admission(GrenadeInstanceId, LongLane),
         new Admission(InstantRoomInstanceId, Default),
-        new Admission(TachyonInstanceId, Default),
+        // #42: the tachyon endpoint distance this entry must clear is 32 units; same reason as #43.
+        new Admission(TachyonInstanceId, LongLane),
         new Admission(InstantSingleInstanceId, Default),
         new Admission(RaidenBeamInstanceId, Default),
         new Admission(BlackHoleInstanceId, Default),
