@@ -396,7 +396,9 @@ public static class ProjectileInstanceArenaPlan
         new Admission(TachyonInstanceId, LongLane),
         new Admission(InstantSingleInstanceId, Default),
         new Admission(RaidenBeamInstanceId, Default),
-        new Admission(BlackHoleInstanceId, Default),
+        // #47: the black hole's own field radius requirement is 31 units, which the default
+        // 40x30 room's 19-unit long axis cannot provide (measured positive=8.000 in build/native47a).
+        new Admission(BlackHoleInstanceId, LongLane),
         new Admission(TrailZoneInstanceId, Default),
         new Admission(PurpleWizardKnightInstanceId, Default),
         new Admission(PurpleWizardMageInstanceId, Default),
