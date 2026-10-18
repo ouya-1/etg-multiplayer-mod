@@ -193,6 +193,11 @@ public sealed partial class RealPlayProbe
     private sealed class GatlingGullPendingHit
     {
         public Projectile projectile;
+        // The record this projectile belongs to, resolved by the membership test at latch time. It is
+        // carried so the hit can fall back to the id this ticket already tracked for the bullet when the
+        // live product id map answers 0, which is the ordinary case for a projectile the product publishes
+        // lazily.
+        public GatlingGullBullet record;
         public HealthHaver healthHaver;
         public float healthBefore;
         public PlayerController player;
@@ -209,6 +214,13 @@ public sealed partial class RealPlayProbe
 
     private readonly Dictionary<Bullet, GatlingGullBullet> gatlingGullBullets =
         new Dictionary<Bullet, GatlingGullBullet>();
+    // The same records keyed by their own projectile, built at spawn time. HandleDamage runs for EVERY
+    // projectile the game resolves while this entry is live, so the latch below has to be limited to this
+    // ticket's own bullets; without the membership test an unrelated projectile landing on a player during
+    // the window becomes a pending hit with no replicated id and RecordGatlingGullHit counts it as
+    // hitUnbound, which the wrapper rejects outright.
+    private readonly Dictionary<Projectile, GatlingGullBullet> gatlingGullBulletsByProjectile =
+        new Dictionary<Projectile, GatlingGullBullet>();
     private readonly Dictionary<Transform, GatlingGullRound> gatlingGullSources =
         new Dictionary<Transform, GatlingGullRound>();
     private readonly List<GatlingGullRound> gatlingGullRounds = new List<GatlingGullRound>();
@@ -370,8 +382,15 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.gatlingGullRunning || __instance == null || player == null || rigidbody == null) return;
+        // HandleDamage runs for EVERY projectile the game resolves while this entry is live, so the latch
+        // has to be limited to this ticket's own bullets. Without it an unrelated projectile landing on a
+        // player during the window becomes a pending hit with no replicated id, and RecordGatlingGullHit
+        // then counts it as hitUnbound, which the wrapper rejects outright.
+        GatlingGullBullet own;
+        if (!p.gatlingGullBulletsByProjectile.TryGetValue(__instance, out own)) return;
         p.gatlingGullPendingHits.Add(new GatlingGullPendingHit {
             projectile = __instance,
+            record = own,
             healthHaver = rigidbody.healthHaver,
             healthBefore = rigidbody.healthHaver == null ? float.NaN : rigidbody.healthHaver.GetCurrentHealth(),
             player = player
@@ -403,18 +422,31 @@ public sealed partial class RealPlayProbe
         float landed = pending.healthBefore - after;
         bool finite = !float.IsNaN(landed) && !float.IsInfinity(landed);
         if (finite && landed > 0f && landed <= damage + .0001f)
-            p.RecordGatlingGullHit(pending.projectile, landed, damage);
+            p.RecordGatlingGullHit(pending.record, pending.projectile, landed, damage);
         else
         {
             p.gatlingGullHitNotApplied++;
-            p.RecordGatlingGullUnappliedHit(pending.projectile, damage, landed, finite);
+            p.RecordGatlingGullUnappliedHit(pending.record, pending.projectile, damage, landed, finite);
         }
     }
 
-    private void RecordGatlingGullUnappliedHit(Projectile projectile, float requestedDamage, float landed,
-        bool finite)
+    // The world id of one of this ticket's own bullets at hit time. The live product map is asked first
+    // because it is the authority, but the product publishes a projectile's id lazily, so a hit resolved
+    // before the next publish tick reads 0 there; the record's own already-tracked id is then used. It is
+    // NEVER fabricated: when neither the map nor the record knows an id the answer stays 0 and the caller
+    // reports the hit as unbound.
+    private uint GatlingGullHitWorldId(GatlingGullBullet record, Projectile projectile)
     {
-        uint id = projectile == null ? 0 : GatlingGullProjectileId(projectile);
+        if (record != null) RefreshGatlingGullId(record);
+        uint id = GatlingGullProjectileId(projectile);
+        if (id != 0) return id;
+        return record == null ? 0 : record.worldId;
+    }
+
+    private void RecordGatlingGullUnappliedHit(GatlingGullBullet record, Projectile projectile,
+        float requestedDamage, float landed, bool finite)
+    {
+        uint id = GatlingGullHitWorldId(record, projectile);
         GatlingGullUnapplied unapplied = new GatlingGullUnapplied
         {
             worldId = id,
@@ -433,9 +465,10 @@ public sealed partial class RealPlayProbe
             + " landed=" + (finite ? landed.ToString(CultureInfo.InvariantCulture) : "unreadable"));
     }
 
-    private void RecordGatlingGullHit(Projectile projectile, float appliedDamage, float requestedDamage)
+    private void RecordGatlingGullHit(GatlingGullBullet owner, Projectile projectile, float appliedDamage,
+        float requestedDamage)
     {
-        uint id = GatlingGullProjectileId(projectile);
+        uint id = GatlingGullHitWorldId(owner, projectile);
         if (id == 0) { gatlingGullHitUnbound++; return; }
         string kind = GatlingGullKindOfProjectile(projectile);
         int round = gatlingGullRounds.Count == 0 ? -1 : gatlingGullRounds[gatlingGullRounds.Count - 1].round;
@@ -548,6 +581,14 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.gatlingGullRunning) return;
+        // The paired suppression control invokes this SAME override directly with the flag true on a real
+        // bullet the engine already destroyed with the flag false. That second call is this driver's own
+        // probe, not an engine-supplied suppression, so it must not overwrite the flag the engine's own
+        // destruction really carried: recording it made a successful control flip the control parent's
+        // preventSpawnsSeen from 0 to 1 and then fail the very `== 0` assertion below that the parent had
+        // already passed. The depth guard keeps the ENGINE-observed flag separate from the probe's, so the
+        // `== 0` check still catches a real engine-supplied suppression.
+        if (p.gatlingGullControlDepth != 0) return;
         Bullet bullet = __instance as Bullet;
         if (bullet == null) return;
         GatlingGullBullet record;
@@ -652,6 +693,7 @@ public sealed partial class RealPlayProbe
         round.parents.Add(record);
         round.parentsDeployed = round.parents.Count >= GatlingGullParentsPerRound;
         gatlingGullBullets.Add(bullet, record);
+        gatlingGullBulletsByProjectile[projectile] = record;
         projectile.OnDestruction += delegate(Projectile ending) {
             if (gatlingGullRunning && record.endTick < 0)
             {
@@ -718,6 +760,7 @@ public sealed partial class RealPlayProbe
         };
         parent.children.Add(child);
         gatlingGullBullets.Add(bullet, child);
+        gatlingGullBulletsByProjectile[projectile] = child;
         // The phase is read the moment the ring's own first child really exists, not at the end of the
         // round: the per-tick mirror is evaluated on every later tick and would have nothing to compare
         // against if the phase only became readable after the flight.
@@ -2226,7 +2269,13 @@ public sealed partial class RealPlayProbe
             "children", GatlingGullChildRows(record));
     }
 
-    private static List<Dictionary<string, object>> GatlingGullChildRows(GatlingGullBullet record)
+    // Children go through their own serializer -- a child's row is a subset of a bullet row, because its
+    // identity fields are its parent's -- but the per-tick block is this ticket's own evidence for BOTH
+    // classes and is read by the wrapper from each child, so it is published here with exactly the parent
+    // row's semantics: Performance states plainly that it published none, Motion publishes the real
+    // per-tick rows. Leaving them out made the wrapper's Motion leg read an absent field as zero sampled
+    // children and its Performance leg throw on a field it could not find.
+    private List<Dictionary<string, object>> GatlingGullChildRows(GatlingGullBullet record)
     {
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
         foreach (GatlingGullBullet child in record.children)
@@ -2243,7 +2292,12 @@ public sealed partial class RealPlayProbe
                 "onScreenSamples", child.onScreenSamples, "screenSamples", child.screenSamples,
                 "firstOnScreenTick", child.firstOnScreenTick, "lastOnScreenTick", child.lastOnScreenTick,
                 "collidesWithPlayer", child.hitsPlayer, "collidesWithTileMap", child.hitsTiles,
-                "worldId", child.worldId));
+                "worldId", child.worldId,
+                "samples", child.samples, "motionRows", GatlingGullMotionRows(child),
+                "motionRowsPublished", gatlingGullMotion,
+                "motionRowsBounded", child.motion.Count > GatlingGullMotionRowsPerBullet,
+                "motionRowsTotal", child.motion.Count,
+                "motionRowLimit", GatlingGullMotionRowsPerBullet));
         return rows;
     }
 
