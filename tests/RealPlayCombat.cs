@@ -66,6 +66,40 @@ public sealed partial class RealPlayProbe
     // combat branch used to accept any non-null path (Pathfinder.cs:608-613 returns the nearest
     // reachable node with WillReachFinalGoal=false), which is how a three-cell stub became "the route".
     private bool combatPathReachesGoal;
+    // ---------------------------------------------------------------- pit-crossing native roll
+    // Why the walk stops at a pit: the fixture's own walkability predicate answers FLOOR only
+    // (CombatWalkStandable:784-789), so neither the native query (CellTypes.FLOOR, CombatMoveTo:677-679)
+    // nor any ladder probe (CombatWalkLine:925-939) can plan across a PIT cell. In a room whose walk
+    // goal lies across a pit the query returns the stub that ends at the lip
+    // (Pathfinder.cs:608-613, WillReachFinalGoal=false), forcedInput falls to zero once the stub is
+    // consumed (CombatMoveTo:731) and every ladder steer either refuses the gap (CombatWalkSteer:940-961)
+    // or picks an avoidance heading. The native dodge roll is the one movement the fixture has that
+    // crosses a pit (it already rolls at :1712); the walk below crosses with
+    // player.ForceStartDodgeRoll and never writes a coordinate.
+    //
+    // How far a roll really crosses: PlayerController.QueryGroundedFrame answers false for the first
+    // 5/9 of the roll time (decompiled/PlayerController.cs:1180-1191), HandleContinueDodgeRoll leaves
+    // the InAir state only on the first grounded frame (:7404-7465), RollPitMovementRestrictor then
+    // refuses to move into a falling cell (:5112-5158), and the InAir velocity is the locked roll
+    // direction times GetDodgeRollSpeed (:1720, :7750-7759) whose integral is
+    // rollStats.GetModifiedDistance. So the distance that can pass over a pit is the airborne slice of
+    // that native curve - the same slice with the same -0.2 landing margin the full-run pit pass
+    // already derives (RealPlayFullRun.cs:2769-2773) - and it is measured per player here, never
+    // guessed. Only when the native curve is unusable does the one-pit-cell bound below apply.
+    private const int c_combatRollCrossBudget = 6;
+    private const int c_combatRollCrossLogBudget = 6;
+    private const float c_combatRollCrossNear = 2f;
+    private const float c_combatRollCrossLand = .35f;
+    private const float c_combatRollCrossMinReach = .75f;
+    private const float c_combatRollCrossFallbackReach = 1.5f;
+    private const float c_combatRollCrossInterval = .5f;
+    private const float c_combatRollCrossYield = .5f;
+    private const float c_combatRollCrossStep = .1f;
+    private int combatRollCrossAttempts, combatRollCrossLogs;
+    private float combatRollCrossAt, combatRollCrossGap, combatRollCrossReach, combatRollCrossAimDistance;
+    private bool combatRollCrossPending;
+    private Vector2 combatRollCrossFrom, combatRollCrossDirection, combatRollCrossAim, combatRollCrossLanding;
+    private string combatRollCrossReachSource = "none";
     // Fight-phase targeting state. The tick used to pick "nearest enemy with a body" into a local and
     // keep nothing between frames, so a hold point that collapsed onto the walker's own cell looked
     // like a finished fight: input went to zero, the aim block still ran, and no living enemy was
@@ -692,6 +726,9 @@ public sealed partial class RealPlayProbe
         Vector2 here = player.CenterPosition;
         float now = Time.realtimeSinceStartup;
         combatPathStart = here.ToIntVector2(VectorConversions.Floor);
+        // A pit roll that has finished is resolved before this frame's query: it logs its outcome and
+        // forces the native path to be rebuilt from where the roll actually left the body.
+        CombatRollCrossResolve(here);
         if (Vector2.Distance(here, combatProgressPosition) > 0.15f)
         { combatProgressPosition = here; combatProgressAt = now; }
         if (now < combatAvoidUntil && Vector2.Distance(here, combatAvoidGoal) > 0.2f)
@@ -800,6 +837,9 @@ public sealed partial class RealPlayProbe
             if (combatPath.Count == 0 || combatWalkStallHeld)
                 CombatWalkFallbackStep(here, goal, combatWalkStallHeld ? combatWalkStallReason : "query-empty");
         }
+        // Walk phase only: a pit the standable grid cannot plan across is crossed with one native roll
+        // toward the target, bounded per room. The fight phase keeps its own roll at :1492.
+        if (combatWalkArmed) CombatRollCrossStep(here, goal);
         if (Time.realtimeSinceStartup >= combatMoveLogAt)
         {
             combatMoveLogAt = Time.realtimeSinceStartup + 2f;
@@ -1064,6 +1104,13 @@ public sealed partial class RealPlayProbe
         combatWalkRetryIssued = false; combatWalkSegmentReady = false;
         combatWalkSegmentRoom = null; combatWalkSegment = Vector2.zero; combatWalkNearest = Vector2.zero;
         combatWalkUntil = 0f; combatWalkLogAt = 0f; combatWalkEmptySince = 0f;
+        // Pit-roll attempts and their log line are per room, exactly like the ladder they serve.
+        combatRollCrossAttempts = 0; combatRollCrossLogs = 0; combatRollCrossAt = 0f;
+        combatRollCrossPending = false;
+        combatRollCrossFrom = Vector2.zero; combatRollCrossDirection = Vector2.zero;
+        combatRollCrossAim = Vector2.zero; combatRollCrossLanding = Vector2.zero;
+        combatRollCrossGap = 0f; combatRollCrossReach = 0f; combatRollCrossAimDistance = 0f;
+        combatRollCrossReachSource = "none";
         // The progress gate and its diagnostics are per room, like the ladder they feed.
         combatWalkStallAt = 0f; combatWalkStallFromAt = 0f; combatWalkStallBase = 0f; combatWalkStallBest = 0f;
         combatWalkStallFrom = Vector2.zero; combatWalkStallBestPoint = Vector2.zero;
@@ -1086,6 +1133,179 @@ public sealed partial class RealPlayProbe
         combatWalkStallHeld = false;
         combatWalkStallAt = 0f;
         combatWalkUntil = 0f;
+    }
+    // ---------------------------------------------------------------- pit-crossing native roll
+    // Everything below reads native state and issues one native roll input; no coordinate, no
+    // teleport, no collision or PIT flag is changed.
+    private float CombatRollCrossReach(out string source)
+    {
+        PlayerController player = combatPlayer;
+        DodgeRollStats stats = player == null ? null : player.rollStats;
+        if (stats != null && stats.speed != null)
+        {
+            float distance = stats.GetModifiedDistance(player);
+            float air = distance * (Mathf.Clamp01(stats.speed.Evaluate(5f / 9f))
+                - Mathf.Clamp01(stats.speed.Evaluate(0f))) - .2f;
+            if (!float.IsNaN(distance) && !float.IsInfinity(distance) && distance > 0f
+                && !float.IsNaN(air) && !float.IsInfinity(air) && air >= c_combatRollCrossMinReach)
+            { source = "native"; return air; }
+        }
+        // No usable native roll curve: accept only the narrowest gap this fixture can still prove -
+        // one pit cell plus the half-cell take-off and landing offsets (.25 + 1.0 + .25).
+        source = "fallback";
+        return c_combatRollCrossFallbackReach;
+    }
+    private static bool CombatPitCell(DungeonData data, IntVector2 cell)
+    {
+        // "Not standable" is not the same as "pit": CombatWalkStandable also answers false for a wall,
+        // and rolling at a wall is not a crossing.
+        if (data == null || !data.CheckInBoundsAndValid(cell.x, cell.y)) return false;
+        return data[cell.x, cell.y].type == CellType.PIT;
+    }
+    private bool CombatRollCrossProbe(Vector2 here, Vector2 aim, Vector2 direction, float reach,
+        out Vector2 landing, out float gap)
+    {
+        landing = here; gap = 0f;
+        if (direction.sqrMagnitude < .25f) return false;
+        direction = direction.normalized;
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        if (data == null) return false;
+        landing = here + direction * reach;
+        // A crossing that does not end clearly closer to the aim point is not this walk's gap.
+        if (Vector2.Distance(landing, aim) > Vector2.Distance(here, aim) - c_combatRollCrossYield) return false;
+        float firstPit = -1f, farEdge = -1f;
+        bool overPit = false;
+        int steps = Mathf.Max(1, Mathf.CeilToInt((reach + c_combatRollCrossLand) / c_combatRollCrossStep));
+        for (int i = 1; i <= steps; i++)
+        {
+            float offset = i * c_combatRollCrossStep;
+            IntVector2 cell = (here + direction * offset).ToIntVector2(VectorConversions.Floor);
+            bool standable = CombatWalkStandable(data, cell.x, cell.y);
+            // A wall never counts as a gap: native collision would stop the body short of the landing.
+            if (!standable && !CombatPitCell(data, cell)) return false;
+            if (!standable)
+            {
+                if (offset > reach) return false;   // still over the pit when the roll goes grounded
+                if (firstPit < 0f) firstPit = offset;
+                overPit = true;
+                continue;
+            }
+            if (overPit && farEdge < 0f)
+            {
+                if (offset > reach) return false;
+                farEdge = offset;
+            }
+        }
+        // The gap has to be close in front, has to end on standable ground, and the ground the body
+        // will actually be standing on has to be standable too.
+        if (firstPit < 0f || firstPit > c_combatRollCrossNear || farEdge < 0f) return false;
+        IntVector2 landingCell = landing.ToIntVector2(VectorConversions.Floor);
+        if (!CombatWalkStandable(data, landingCell.x, landingCell.y) || !CombatCellAllowed(landingCell)) return false;
+        IntVector2 clearCell = (here + direction * (reach + c_combatRollCrossLand))
+            .ToIntVector2(VectorConversions.Floor);
+        if (!CombatWalkStandable(data, clearCell.x, clearCell.y)) return false;
+        gap = farEdge - firstPit;
+        return true;
+    }
+    private bool CombatRollCrossDirection(Vector2 here, Vector2 aim, float reach,
+        out Vector2 direction, out Vector2 landing, out float gap)
+    {
+        direction = Vector2.zero; landing = here; gap = 0f;
+        Vector2 direct = aim - here;
+        if (direct.sqrMagnitude < .25f) return false;
+        direct = direct.normalized;
+        // The body stands wherever the walk left it, not on a planned launch cell, so the direct
+        // heading and a bounded 22.5 degree fan are probed in order: the first heading whose real
+        // endpoint is standable ground past the pit is the one taken. Never more than five probes.
+        float[] degrees = { 0f, 22.5f, -22.5f, 45f, -45f };
+        for (int i = 0; i < degrees.Length; i++)
+        {
+            Vector2 candidate = CombatWalkRotate(direct, degrees[i]);
+            if (!CombatRollCrossProbe(here, aim, candidate, reach, out landing, out gap)) continue;
+            direction = candidate;
+            return true;
+        }
+        return false;
+    }
+    private void CombatRollCrossStep(Vector2 here, Vector2 goal)
+    {
+        PlayerController player = combatPlayer;
+        if (player == null || combatRollCrossPending) return;
+        if (combatRollCrossAttempts >= c_combatRollCrossBudget) return;
+        float now = Time.realtimeSinceStartup;
+        if (now < combatRollCrossAt) return;
+        combatRollCrossAt = now + c_combatRollCrossInterval;
+        // Walk phase only, and only while nothing else owns the body. A hurt player is briefly
+        // invulnerable (HealthHaver.HandleInvulnerablePeriod, decompiled/HealthHaver.cs:1339-1358), so
+        // that window is never used to start a roll.
+        if (!combatWalkArmed || player.IsDodgeRolling
+            || player.CurrentRollState != PlayerController.DodgeRollState.None) return;
+        if (player.IsInputOverridden || player.IsFalling) return;
+        if (player.healthHaver == null || player.healthHaver.IsDead || !player.healthHaver.IsVulnerable) return;
+        // The next hop the walk itself is following: the ladder segment while the progress gate holds
+        // the walk, otherwise the native path's current waypoint, otherwise the walk goal.
+        Vector2 aim = combatWalkStallHeld && combatWalkSegmentReady ? combatWalkSegment
+            : combatPathAt < combatPath.Count ? combatPath[combatPathAt] : goal;
+        if (Vector2.Distance(here, aim) < .5f) return;
+        string source;
+        float reach = CombatRollCrossReach(out source);
+        Vector2 direction, landing;
+        float gap;
+        if (!CombatRollCrossDirection(here, aim, reach, out direction, out landing, out gap)) return;
+        combatRollCrossAttempts++;
+        combatRollCrossFrom = here; combatRollCrossDirection = direction; combatRollCrossAim = aim;
+        combatRollCrossLanding = landing;
+        combatRollCrossGap = gap; combatRollCrossReach = reach;
+        combatRollCrossReachSource = source; combatRollCrossAimDistance = Vector2.Distance(here, aim);
+        // While a forced input is set the engine multiplies the roll speed by it
+        // (decompiled/PlayerController.cs:1708-1721); release the walk input first, exactly as the
+        // full-run pit roll does (RealPlayFullRun.cs:3482-3484).
+        player.usingForcedInput = false; player.forcedInput = Vector2.zero;
+        if (!player.ForceStartDodgeRoll(direction))
+        {
+            CombatRollCrossLog(here, false, "native-roll-refused");
+            return;
+        }
+        combatRolls++;
+        combatRollCrossPending = true;
+    }
+    private void CombatRollCrossResolve(Vector2 here)
+    {
+        if (!combatRollCrossPending) return;
+        PlayerController player = combatPlayer;
+        if (player == null) { combatRollCrossPending = false; return; }
+        if (player.IsDodgeRolling || player.CurrentRollState != PlayerController.DodgeRollState.None) return;
+        combatRollCrossPending = false;
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        IntVector2 cell = here.ToIntVector2(VectorConversions.Floor);
+        bool onFloor = !player.IsFalling && CombatWalkStandable(data, cell.x, cell.y);
+        bool closer = Vector2.Distance(here, combatRollCrossAim) <= combatRollCrossAimDistance - c_combatRollCrossYield;
+        bool ok = onFloor && closer;
+        CombatRollCrossLog(here, ok, ok ? "" : !onFloor ? "landing-not-standable" : "no-progress");
+        // The body is somewhere else now: ask the native query again instead of following the stale
+        // route, and restart the no-progress window so the crossing is not read as a stall.
+        combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+        combatWalkStallAt = 0f; combatWalkStallFromAt = 0f;
+        if (ok && combatWalkStallHeld) CombatWalkStallRelease(combatRollCrossAim, "roll-cross");
+        combatRollCrossAt = Time.realtimeSinceStartup + c_combatRollCrossInterval;
+    }
+    private void CombatRollCrossLog(Vector2 here, bool ok, string note)
+    {
+        if (combatRollCrossLogs >= c_combatRollCrossLogBudget) return;
+        combatRollCrossLogs++;
+        Log("COMBAT-ROLL-CROSS from=" + combatRollCrossFrom
+            + " dir=" + combatRollCrossDirection
+            + " gap=" + combatRollCrossGap.ToString("0.00", CultureInfo.InvariantCulture)
+            + " target=" + combatRollCrossAim
+            + " attempt=" + combatRollCrossAttempts + "/" + c_combatRollCrossBudget
+            + " ok=" + (ok ? "true" : "false")
+            + " landed=" + here
+            + " expect=" + combatRollCrossLanding
+            + " reach=" + combatRollCrossReach.ToString("0.00", CultureInfo.InvariantCulture)
+            + " reachSrc=" + combatRollCrossReachSource
+            + (string.IsNullOrEmpty(note) ? "" : " note=" + note));
     }
     // ------------------------------------------------------------------ walk progress gate
     // The ladder below only ran when a query returned zero cells. A query that returns a short stub
