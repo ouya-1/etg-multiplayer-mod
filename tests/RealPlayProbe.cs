@@ -136,8 +136,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallPurpleWizardDiagnostics(observation);
         InstallNegativeSpaceDiagnostics(observation);
         InstallShotgrubDiagnostics(observation);
+
         InstallLeadMaidenDiagnostics(observation);
         InstallTankTreaderDiagnostics(observation);
+        InstallBlueShotgunDiagnostics(observation);
         InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
         InstallProbeMusicTrace(observation);
@@ -225,8 +227,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // driver is not the one this launch selected.
         if (NegativeSpaceMode) ObserveNegativeSpaceFrame();
         if (ShotgrubMode) ObserveShotgrubFrame();
+
         if (LeadMaidenMode) ObserveLeadMaidenFrame();
         if (TankTreaderMode) ObserveTankTreaderFrame();
+        if (BlueShotgunMode) ObserveBlueShotgunFrame();
         if (DragunRocketMode) ObserveDragunRocketFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
@@ -853,8 +857,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (PurpleWizardMode) yield return PurpleWizardChecks();
                 else if (NegativeSpaceMode) yield return NegativeSpaceChecks();
                 else if (ShotgrubMode) yield return ShotgrubChecks();
+
                 else if (LeadMaidenMode) yield return LeadMaidenChecks();
                 else if (TankTreaderMode) yield return TankTreaderChecks();
+                else if (BlueShotgunMode) yield return BlueShotgunChecks();
                 else if (DragunRocketMode) yield return DragunRocketChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else yield return ProjectileInstanceChecks();
