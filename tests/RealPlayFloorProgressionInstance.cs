@@ -997,6 +997,11 @@ internal static class FloorProgressionLog
                 continue;
             if (line.IndexOf(marker, StringComparison.Ordinal) < 0) continue;
             if (line.IndexOf(suffix, StringComparison.Ordinal) < 0) continue;
+            // 2026-10-18: 只认"真的进了这一层"的指纹。客机换层途中会先打一条
+            // foyer=1 / loading=0 的指纹（大厅那一帧的布局，index 与目标层不同）：
+            // 实测 floor 1 上客机出现 B3415992(foyer=1,rooms=4) 与 F0596608(foyer=0,rooms=23) 两条，
+            // 主机只有后者。判据仍是"本层指纹两端唯一且相等"，只是不把 foyer 那一帧算进来。
+            if (line.IndexOf(" foyer=0", StringComparison.Ordinal) < 0) continue;
             result.Add(line);
         }
         return result.ToArray();
