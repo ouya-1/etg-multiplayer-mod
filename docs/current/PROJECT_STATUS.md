@@ -17,7 +17,7 @@
 - 需用新夹具行为重审的已通过票见交接文档第四节（A/B/C 三类）。
 - 清理：删 `build/off52c`(编译临时副本 2,297,404B→0) 与 `build/t9-blue-shotgun-options-20261018T1522`(224B→0)；
   保留 `build/issue52-motion-20261018T1535`(56M) 与 `build/issue52-perf-20261018T1535`(59M) 作为票面证据指针，
-  保留 `build/native49o`/`build/native49p`。`local/ttmp/` 本轮产物为 .json/.md/.py 原始回执（约 12.5MB），
+  保留 `build/native49o`/`build/native49p`。`local/ttmp/` 本轮产物为 .json/.md/.py 原始回执（实测 27MB / 23 项，含 t5raw 原始 JSON；prune_local 执行只接受 .exe/.log/.cs，见 tools/prune_local.ps1:158），
   prune_local schema-3 执行只接受 `.exe`/`.log`/工具生成 `.cs`，**BLOCKED**：未清理，残留清单与用途见交接文档。
 
 ## 2026-10-18：21张卡住票的源码决策
