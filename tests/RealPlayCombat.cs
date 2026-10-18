@@ -795,6 +795,67 @@ public sealed partial class RealPlayProbe
                 }
         return best;
     }
+    private DungeonDoorController CombatWalkDoor(RoomHandler room, Vector2 goal)
+    {
+        // A room only connects to the next room on its route through the DungeonDoorController placed
+        // at the mouth of its own exit (Dungeonator/RuntimeExitDefinition.cs:1217 GenerateDoorsForExit,
+        // :1416 GetDoorPositionForExit, :1361-1362 connectedDoors on both rooms).
+        // That door stands in the exit throat, outside room.area, so CombatWalkRoomPoint can never name
+        // it: the ladder used to aim at the room cell closest to the next room and re-walked the same
+        // corner while the doorway it had to cross was elsewhere.
+        if (room == null || room.connectedDoors == null) return null;
+        RoomHandler target = CombatWalkTargetRoom(goal);
+        if (target == null || target == room) return null;
+        RoomHandler next = CombatWalkNextRoom(room, target);
+        if (next == null) return null;
+        int inspected = 0;
+        foreach (DungeonDoorController door in room.connectedDoors)
+        {
+            if (door == null || ++inspected > 16) continue;
+            // A key-locked or sealed door is a native gate, not a walking target: the ladder keeps the
+            // room point so the walk still fails on its own terms (DungeonDoorController.cs:624 refuses
+            // Open while IsSealed or isLocked, :1264 requires a carried key to interact).
+            if (door.isLocked || door.IsSealed) continue;
+            RoomHandler beyond = door.upstreamRoom == room ? door.downstreamRoom : door.upstreamRoom;
+            if (beyond == next) return door;
+        }
+        return null;
+    }
+    private Vector2 CombatWalkDoorPoint(RoomHandler room, Vector2 goal)
+    {
+        // Segment point for a walk that has to cross into the next room: the standable cell of this
+        // room closest to the connecting door. Every fallback keeps CombatWalkRoomPoint, so a room
+        // without a usable door walks exactly as before.
+        Vector2 fallback = CombatWalkRoomPoint(room, goal);
+        DungeonDoorController door = CombatWalkDoor(room, goal);
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        if (door == null || room == null || data == null) return fallback;
+        Vector2 origin = door.transform.position;
+        int doorX = Mathf.FloorToInt(origin.x), doorY = Mathf.FloorToInt(origin.y);
+        Vector2 best = fallback;
+        bool found = false;
+        for (int x = doorX - 2; x <= doorX + 2; x++)
+            for (int y = doorY - 2; y <= doorY + 2; y++)
+            {
+                if (!CombatWalkStandable(data, x, y)) continue;
+                // This room's own cells only (its floor and its stamped exit throat), so the point stays
+                // on the walker's side of the door and arriving there still re-queries the native path.
+                if (data[x, y].parentRoom != room) continue;
+                if (!CombatCellAllowed(new IntVector2(x, y))) continue;
+                Vector2 point = new Vector2(x + .5f, y + .5f);
+                if (found && (point - origin).sqrMagnitude >= (best - origin).sqrMagnitude) continue;
+                best = point; found = true;
+            }
+        return found ? best : fallback;
+    }
+    private string CombatWalkDoorDetail(RoomHandler room, Vector2 goal)
+    {
+        DungeonDoorController door = CombatWalkDoor(room, goal);
+        if (door == null) return "none";
+        return door.name + "@" + door.transform.position + " mode=" + door.Mode
+            + " sealed=" + door.IsSealed + " locked=" + door.isLocked;
+    }
     private Vector2 CombatWalkNearestStandable(RoomHandler room, Vector2 goal)
     {
         // Level 2/3 point: closest standable cell of the current room, terrain only.
@@ -845,8 +906,12 @@ public sealed partial class RealPlayProbe
         if (distance < .15f) return Vector2.zero;
         direct /= distance;
         float reach = distance < 1.2f ? distance : 1.2f;
+        // All 16 headings at the same 22.5 deg step, not the forward 180 deg cone: a walk that a native
+        // stub pushed into a one-cell dead end (measured floor 2: x=33, y=210..213, only the south ray
+        // clear, every heading within +-90 deg of the target blocked) can only leave it by backing out,
+        // and the old 9-heading ladder never probed behind the walker.
         for (int pass = 0; pass < 3; pass++)
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < 16; i++)
             {
                 float degrees = i == 0 ? 0f : ((i + 1) / 2) * 22.5f * (i % 2 == 1 ? 1f : -1f);
                 Vector2 direction = CombatWalkRotate(direct, degrees);
@@ -887,6 +952,7 @@ public sealed partial class RealPlayProbe
             + " stallLogs=" + combatWalkStallLogs + " stallOmitted=" + combatWalkStallOmitted
             + " stallRecoveries=" + combatWalkStallArms
             + " stallRecoverOmitted=" + combatWalkStallRecoverOmitted
+            + " door=" + CombatWalkDoorDetail(here, goal)
             + " sealed=" + (here != null && here.IsSealed)
             + " data=" + (data == null ? "none" : "ok");
     }
@@ -1018,10 +1084,10 @@ public sealed partial class RealPlayProbe
             // A room buys at most c_combatWalkStallRecoveries ladder arms; after that the room deadline
             // (WalkCombatRoom) still fails the walk honestly instead of retrying forever.
             if (combatWalkStallArms >= c_combatWalkStallRecoveries) return;
-            // Hand the stalled walk to the existing ladder: level 1 walks to the standable cell of this
-            // room nearest the next room on the room graph (CombatWalkRoomPoint), re-queries on arrival,
-            // and only then escalates to level 2/3. Native collision, the seal and the room deadline
-            // stay in force.
+            // Hand the stalled walk to the existing ladder: level 1 walks to this room's standable cell
+            // at the connecting door when the goal is in another room (CombatWalkDoorPoint), which is
+            // CombatWalkRoomPoint otherwise, re-queries on arrival, and only then escalates to level 2/3.
+            // Native collision, the seal and the room deadline stay in force.
             combatWalkStallHeld = true;
             combatWalkStallArms++;
         }
@@ -1031,13 +1097,13 @@ public sealed partial class RealPlayProbe
     {
         // Door: the goal is in another room and the stall sits in the doorway band of the room the
         // walker is still inside - the route has to cross a door cell to get anywhere. The inside-door
-        // standable cell is what CombatWalkRoomPoint already answers, so the label only names the case.
+        // standable cell is what CombatWalkDoorPoint answers, so the label only names the case.
         if (player != null)
         {
             RoomHandler room = player.CurrentRoom;
             RoomHandler target = CombatWalkTargetRoom(goal);
             if (room != null && target != null && room != target
-                && Vector2.Distance(here, CombatWalkRoomPoint(room, goal)) <= c_combatWalkDoorBand)
+                && Vector2.Distance(here, CombatWalkDoorPoint(room, goal)) <= c_combatWalkDoorBand)
                 return "door";
         }
         // Oscillation: the accepted next waypoint moved to the other side of the walker while the
@@ -1085,7 +1151,8 @@ public sealed partial class RealPlayProbe
                 CombatWalkStallLog("COMBAT-WALK-STALL-RECOVER level=1 from=" + here + " to=" + goal
                     + " reason=" + reason + " room=" + CombatRoomName(player.CurrentRoom)
                     + " target=" + CombatRoomName(CombatWalkTargetRoom(goal))
-                    + " segment=" + CombatWalkRoomPoint(player.CurrentRoom, goal)
+                    + " segment=" + CombatWalkDoorPoint(player.CurrentRoom, goal)
+                    + " door=" + CombatWalkDoorDetail(player.CurrentRoom, goal)
                     + " budget=" + CombatWalkBudgetSeconds.ToString("0", CultureInfo.InvariantCulture)
                     + " arms=" + combatWalkStallArms);
         }
@@ -1126,10 +1193,12 @@ public sealed partial class RealPlayProbe
                     player.forcedInput = CombatWalkSteer(here, combatWalkNearest);
                     return;
                 }
-                // Segment tail: ask the native query again before picking the next point.
+                // Segment tail: ask the native query again before picking the next point. The segment is
+                // the doorway this room's route crosses when the goal is in another room (locked and
+                // sealed doors excepted), otherwise the unchanged room cell closest to the next room.
                 combatRepathAt = 0f;
                 combatWalkSegmentRoom = player.CurrentRoom;
-                combatWalkSegment = CombatWalkRoomPoint(player.CurrentRoom, goal);
+                combatWalkSegment = CombatWalkDoorPoint(player.CurrentRoom, goal);
                 combatWalkSegmentReady = true;
                 if (now >= combatWalkLogAt)
                 {
