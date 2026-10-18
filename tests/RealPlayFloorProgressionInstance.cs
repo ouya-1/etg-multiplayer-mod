@@ -149,6 +149,39 @@ public sealed partial class RealPlayProbe
         public string counterAfter = "";
     }
 
+    // The boss-door assembly the multiplayer product requires before a FLOOR_BOSS room admits
+    // anyone. Every value here is observed from the product's own ledger or from native state; the
+    // fixture never warps a bot, never writes a gate and never opens the door itself.
+    [Serializable]
+    private sealed class ProgressionBossAssembly
+    {
+        public int floor;
+        public string role = "";
+        public bool passed;
+        public string criteria = "";
+        public string failure = "";
+        public bool gateFound;
+        public int phase = -1;
+        public int present;
+        public int required;
+        public int acknowledgements;
+        public long token;
+        public int slot = -1;
+        public string radius = "";
+        public string meeting = "";
+        public string closestMeeting = "";
+        public string landing = "";
+        public string distanceToLanding = "";
+        public bool insideMeetingCircle;
+        public bool roomEntered;
+        public bool boarded;
+        public bool introObserved;
+        public bool bypassed;
+        public long introsStarted;
+        public long boardingsApplied;
+        public string waitedMs = "";
+    }
+
     [Serializable]
     private sealed class ProgressionReceipt
     {
@@ -178,6 +211,7 @@ public sealed partial class RealPlayProbe
         public bool fixtureWarps;
         public ProgressionFloorEvidence[] floors = new ProgressionFloorEvidence[0];
         public ProgressionDeparture[] departures = new ProgressionDeparture[0];
+        public ProgressionBossAssembly[] assemblies = new ProgressionBossAssembly[0];
     }
 
     [Serializable]
@@ -194,6 +228,8 @@ public sealed partial class RealPlayProbe
         new List<ProgressionFloorEvidence>();
     private readonly List<ProgressionDeparture> progressionDepartures =
         new List<ProgressionDeparture>();
+    private readonly List<ProgressionBossAssembly> progressionAssemblies =
+        new List<ProgressionBossAssembly>();
     private readonly List<string> progressionProductLines = new List<string>();
     private string progressionStartedUtc = "";
     private string progressionStatus = "INCOMPLETE";
@@ -658,6 +694,7 @@ public sealed partial class RealPlayProbe
             receipt.fixtureWarps = false;
             receipt.floors = progressionFloors.ToArray();
             receipt.departures = progressionDepartures.ToArray();
+            receipt.assemblies = progressionAssemblies.ToArray();
             File.WriteAllText(Path.Combine(output, "floor-progression.json"),
                 JsonUtility.ToJson(receipt, true), new UTF8Encoding(false));
             List<string> rows = new List<string>();
@@ -682,6 +719,29 @@ public sealed partial class RealPlayProbe
                 }));
             File.WriteAllLines(Path.Combine(output, "floor-progression.tsv"), rows.ToArray(),
                 new UTF8Encoding(false));
+            List<string> assemblyRows = new List<string>();
+            assemblyRows.Add("role\tfloor\tpassed\tgate\tphase\tpresent\trequired\tacked\tradius"
+                + "\tmeeting\tclosestMeeting\tlanding\tdistanceToLanding\tinsideMeetingCircle"
+                + "\troomEntered\tboarded\tintroObserved\tbypassed\tintrosStarted"
+                + "\tboardingsApplied\twaitedMs\tcriteria");
+            foreach (ProgressionBossAssembly row in progressionAssemblies)
+                assemblyRows.Add(string.Join("\t", new string[] {
+                    FloorProgressionCell(row.role), row.floor.ToString(CultureInfo.InvariantCulture),
+                    row.passed.ToString(), row.gateFound.ToString(),
+                    row.phase.ToString(CultureInfo.InvariantCulture),
+                    row.present.ToString(CultureInfo.InvariantCulture),
+                    row.required.ToString(CultureInfo.InvariantCulture),
+                    row.acknowledgements.ToString(CultureInfo.InvariantCulture),
+                    FloorProgressionCell(row.radius), FloorProgressionCell(row.meeting),
+                    FloorProgressionCell(row.closestMeeting), FloorProgressionCell(row.landing),
+                    FloorProgressionCell(row.distanceToLanding), row.insideMeetingCircle.ToString(),
+                    row.roomEntered.ToString(), row.boarded.ToString(), row.introObserved.ToString(),
+                    row.bypassed.ToString(), row.introsStarted.ToString(CultureInfo.InvariantCulture),
+                    row.boardingsApplied.ToString(CultureInfo.InvariantCulture),
+                    FloorProgressionCell(row.waitedMs), FloorProgressionCell(row.criteria)
+                }));
+            File.WriteAllLines(Path.Combine(output, "boss-assembly.tsv"), assemblyRows.ToArray(),
+                new UTF8Encoding(false));
         }
         catch (Exception error)
         {
@@ -692,6 +752,232 @@ public sealed partial class RealPlayProbe
     private static string FloorProgressionCell(string value)
     {
         return (value ?? "").Replace("\t", " ").Replace("\r", " ").Replace("\n", " ");
+    }
+
+    // ---- boss-door assembly (the multiplayer product's gather handshake) ----------------------
+    //
+    // The product no longer teleports a player who touches a boss door. src/EtgMultiplayerBossAssembly.cs
+    //   :197-211 holds the BOSS door's native proximity Update while gate.phase < 2,
+    //   :151-160 refuses native boss-room entry unless the product's own boarding token matches,
+    //   :225-241 counts a slot present only inside ExitGateRadius of gate.meeting,
+    //   :389-398 with :527 require every connected slot's acknowledgement before the host commits,
+    //   :445-465 commits phase 2 and starts the native intro,
+    //   :347-368 with :151-160 warp each participant onto its own gate.landing.
+    // So the fixture walks to the product's meeting point, holds there, and waits for the product to
+    // carry both ends in. It never warps, never writes a gate and never walks into the boss room.
+    private const float BossAssemblyWaitSeconds = 90f;
+
+    private float BossAssemblyRadius()
+    {
+        // src/EtgMultiplayerExits.cs:19 declares the same private const (2.5f) that
+        // src/EtgMultiplayerBossAssembly.cs:235 compares the meeting distance against. Read the
+        // product's value instead of copying the number into the fixture.
+        System.Reflection.FieldInfo field = HarmonyLib.AccessTools.Field(
+            typeof(EtgMultiplayer.EtgMultiplayerPlugin), "ExitGateRadius");
+        if (field == null)
+            throw new InvalidOperationException("product has no ExitGateRadius field");
+        return (float)field.GetValue(null);
+    }
+
+    private object BossAssemblyGate(RoomHandler room)
+    {
+        // The product's own ledger (src/EtgMultiplayerBossAssembly.cs:16), keyed with the product's
+        // own NetworkRoomKey (src/EtgMultiplayerRooms.cs:275-278). This is observation only: the
+        // fixture never binds, retargets or moves a gate.
+        System.Collections.IDictionary ledger = Field<object>("bossAssemblies")
+            as System.Collections.IDictionary;
+        if (ledger == null) return null;
+        int key = (int)Call("NetworkRoomKey", room.area.basePosition);
+        return ledger.Contains(key) ? ledger[key] : null;
+    }
+
+    private static T BossAssemblyField<T>(object gate, string name)
+    {
+        System.Reflection.FieldInfo field = HarmonyLib.AccessTools.Field(gate.GetType(), name);
+        if (field == null)
+            throw new InvalidOperationException("boss assembly gate has no field '" + name + "'");
+        return (T)field.GetValue(gate);
+    }
+
+    private RoomHandler BossAssemblyApproach(RoomHandler boss)
+    {
+        // The product's own approach room is the neighbour whose native exit definition owns
+        // gate.door (:116-124). Following it keeps the walk on the side the handshake counts, even
+        // when the boss room has more than one non-EXIT neighbour.
+        object gate = BossAssemblyGate(boss);
+        if (gate == null) return null;
+        DungeonDoorController door = BossAssemblyField<DungeonDoorController>(gate, "door");
+        if (door == null) return null;
+        foreach (RoomHandler candidate in boss.connectedRooms)
+        {
+            if (candidate == null) continue;
+            RuntimeExitDefinition exit = boss.GetExitDefinitionForConnectedRoom(candidate);
+            if (exit != null && exit.linkedDoor == door) return candidate;
+        }
+        return null;
+    }
+
+    private static string BossAssemblyPoint(Vector2 point)
+    {
+        return point.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+            + point.y.ToString("0.00", CultureInfo.InvariantCulture);
+    }
+
+    private IEnumerator AssembleBossDoor(RoomHandler boss, int floor)
+    {
+        ProgressionBossAssembly record = new ProgressionBossAssembly();
+        record.floor = floor;
+        record.role = role;
+        progressionAssemblies.Add(record);
+        // slot = IsClient ? mySlot : 0 (src/EtgMultiplayerBossAssembly.cs:349); IsClient is
+        // HasManualPeer (src/EtgMultiplayerMod.cs:878-881, :481) and mySlot is the product's byte
+        // slot (src/EtgMultiplayerMod.cs:535).
+        int slot = Field<bool>("HasManualPeer") ? (int)Field<byte>("mySlot") : 0;
+        record.slot = slot;
+        float radius = BossAssemblyRadius();
+        int phase = -1, present = 0, required = 0, acknowledgements = 0;
+        long token = 0;
+        bool gateFound = false, roomEntered = false, boarded = false, intro = false, bypassed = false;
+        bool insideMeetingCircle = false;
+        float closest = float.MaxValue, landingSquared = float.MaxValue;
+        Vector2 meeting = Vector2.zero, landing = Vector2.zero;
+        float started = Time.realtimeSinceStartup;
+        float until = started + BossAssemblyWaitSeconds;
+        float nextLog = started;
+        bool done = false;
+        Log("PROGRESSION-ASSEMBLY-BEGIN floor=" + floor + " role=" + role + " slot=" + slot
+            + " radius=" + radius.ToString("0.00", CultureInfo.InvariantCulture));
+        while (true)
+        {
+            CheckFloorProgressionPeerFailure();
+            object gate = BossAssemblyGate(boss);
+            // The product measures presence with the hitbox unit centre
+            // (src/EtgMultiplayerLifecycle.cs:326, used by TryCoopPosition from the assembly's
+            // EvaluateBossAssembly) and landing arrival with the player transform position
+            // (src/EtgMultiplayerBossAssembly.cs:340). Use both, not a different proxy.
+            Vector2 body = combatPlayer.specRigidbody != null
+                ? combatPlayer.specRigidbody.GetUnitCenter(ColliderType.HitBox)
+                : combatPlayer.CenterPosition;
+            Vector2 origin = combatPlayer.transform.position;
+            if (gate != null)
+            {
+                gateFound = true;
+                meeting = BossAssemblyField<Vector2>(gate, "meeting");
+                phase = BossAssemblyField<byte>(gate, "phase");
+                present = BossAssemblyField<byte>(gate, "present");
+                required = BossAssemblyField<byte>(gate, "required");
+                acknowledgements = BossAssemblyField<byte>(gate, "acknowledgements");
+                uint gateToken = BossAssemblyField<uint>(gate, "token");
+                if (gateToken != 0) token = gateToken;
+                if (token != 0 && BossAssemblyField<uint>(gate, "localToken") == token) boarded = true;
+                Vector2[] landings = BossAssemblyField<Vector2[]>(gate, "landing");
+                if (landings != null && slot >= 0 && slot < landings.Length) landing = landings[slot];
+                float distance = (body - meeting).sqrMagnitude;
+                if (distance < closest) closest = distance;
+                if (BossAssemblyHandshake.InsideMeetingCircle(distance, radius))
+                    insideMeetingCircle = true;
+                if (phase >= 2)
+                {
+                    float arrival = (origin - landing).sqrMagnitude;
+                    if (arrival < landingSquared) landingSquared = arrival;
+                }
+            }
+            roomEntered |= combatPlayer.CurrentRoom == boss;
+            intro |= GameManager.IsBossIntro;
+            // Being inside before the product committed, without the product's own boarding record,
+            // is exactly the shortcut this fixture must not take (:151-160 allows only that token).
+            if (gateFound && phase < 2 && roomEntered && !boarded) bypassed = true;
+            done = gateFound && phase >= 2 && roomEntered && boarded && intro
+                && BossAssemblyHandshake.LandedAtLanding(landingSquared);
+            if (done || bypassed) break;
+            float now = Time.realtimeSinceStartup;
+            if (now >= until) break;
+            // Hold at the product's meeting point; the door itself stays held by the product. No
+            // movement input is issued while the product owns the player (boarding/intro override).
+            if (gateFound && phase < 2 && !roomEntered) CombatTick("boss-assembly", meeting);
+            if (now >= nextLog)
+            {
+                nextLog = now + 5f;
+                Log("PROGRESSION-ASSEMBLY-WAIT floor=" + floor + " role=" + role + " gate=" + gateFound
+                    + " phase=" + phase + " present=" + present + "/" + required
+                    + " acked=" + acknowledgements
+                    + " closest=" + (closest == float.MaxValue ? "none" : Math.Sqrt(closest)
+                        .ToString("0.00", CultureInfo.InvariantCulture))
+                    + " boarded=" + boarded + " room=" + roomEntered + " intro=" + intro
+                    + " elapsed=" + (now - started).ToString("0.0", CultureInfo.InvariantCulture) + "s");
+            }
+            yield return null;
+        }
+        BossAssemblyHandshake.Observation observation = new BossAssemblyHandshake.Observation();
+        observation.gateFound = gateFound;
+        observation.phase = phase;
+        observation.present = present;
+        observation.required = required;
+        observation.radius = radius;
+        observation.sawInsideMeetingCircle = insideMeetingCircle;
+        observation.closestMeetingSquared = closest;
+        observation.landingSquared = landingSquared;
+        observation.roomEntered = roomEntered;
+        observation.boarded = boarded;
+        observation.introObserved = intro;
+        observation.bypassed = bypassed;
+        observation.timedOut = !done && !bypassed;
+        // Do not leave the fixture's own forced input behind once the product has released its
+        // boarding/intro override; WalkCombatRoom re-establishes its own goal on the next tick.
+        if (!combatPlayer.IsInputOverridden)
+        {
+            combatPlayer.usingForcedInput = false;
+            combatPlayer.forcedInput = Vector2.zero;
+        }
+        string failed = BossAssemblyHandshake.Failed(observation);
+        record.passed = failed.Length == 0;
+        record.criteria = BossAssemblyHandshake.Criteria(observation);
+        record.failure = failed;
+        record.gateFound = gateFound;
+        record.phase = phase;
+        record.present = present;
+        record.required = required;
+        record.acknowledgements = acknowledgements;
+        record.token = token;
+        record.radius = radius.ToString("0.00", CultureInfo.InvariantCulture);
+        record.meeting = BossAssemblyPoint(meeting);
+        record.landing = BossAssemblyPoint(landing);
+        // Published in world units; the pass/fail predicates compare squared distances exactly
+        // like the product does.
+        record.closestMeeting = closest == float.MaxValue ? "none"
+            : Math.Sqrt(closest).ToString("0.00", CultureInfo.InvariantCulture);
+        record.distanceToLanding = landingSquared == float.MaxValue ? "none"
+            : Math.Sqrt(landingSquared).ToString("0.00", CultureInfo.InvariantCulture);
+        record.insideMeetingCircle = insideMeetingCircle;
+        record.roomEntered = roomEntered;
+        record.boarded = boarded;
+        record.introObserved = intro;
+        record.bypassed = bypassed;
+        record.waitedMs = ((Time.realtimeSinceStartup - started) * 1000f)
+            .ToString("0", CultureInfo.InvariantCulture);
+        try { record.introsStarted = Field<long>("bossAssemblyIntrosStarted"); }
+        catch (Exception) { record.introsStarted = -1; }
+        try { record.boardingsApplied = Field<long>("bossBoardingsApplied"); }
+        catch (Exception) { record.boardingsApplied = -1; }
+        WriteFloorProgressionReceipt();
+        Log("PROGRESSION-ASSEMBLY floor=" + floor + " role=" + role + " passed=" + record.passed
+            + " phase=" + phase + " present=" + present + "/" + required
+            + " acked=" + acknowledgements + " radius=" + record.radius
+            + " meeting=" + record.meeting + " closest=" + record.closestMeeting
+            + " landing=" + record.landing + " distanceToLanding=" + record.distanceToLanding
+            + " room=" + roomEntered + " boarded=" + boarded + " intro=" + intro
+            + " introsStarted=" + record.introsStarted
+            + " boardingsApplied=" + record.boardingsApplied + " waitedMs=" + record.waitedMs
+            + " failing=" + (failed.Length == 0 ? "none" : failed));
+        if (!record.passed)
+            FailFloorProgression(floor,
+                bypassed ? "boss-assembly-bypassed" : "boss-assembly-timeout",
+                "gate=" + gateFound + " phase=" + phase + " present=" + present + "/" + required
+                + " acked=" + acknowledgements + " radius=" + record.radius
+                + " closest=" + record.closestMeeting + " landing=" + record.landing
+                + " distanceToLanding=" + record.distanceToLanding + " room=" + roomEntered
+                + " boarded=" + boarded + " intro=" + intro + " waitedMs=" + record.waitedMs
+                + " failing=" + failed);
     }
 
     private IEnumerator ClearFloorProgression(int floor)
@@ -714,13 +1000,31 @@ public sealed partial class RealPlayProbe
             { boss = room; break; }
         if (boss == null)
             FailFloorProgression(floor, "boss-room-missing", "no native FLOOR_BOSS room generated");
-        List<RoomHandler> route = CombatRoute(combatPlayer.CurrentRoom, boss);
+        // Walk up to the door, not through it: the product's gather handshake owns boss-room entry
+        // (src/EtgMultiplayerBossAssembly.cs:151-160,197-211), so the boss room is the one room this
+        // route never walks into directly. The route target is the product's own approach room when
+        // the ledger already names one (:116-124); otherwise the boss room is targeted and the walk
+        // stops on the room before it.
+        RoomHandler approach = BossAssemblyApproach(boss);
+        List<RoomHandler> route = CombatRoute(combatPlayer.CurrentRoom,
+            approach != null ? approach : boss);
         int step = 0;
         foreach (RoomHandler room in route)
         {
+            if (room == boss) break;
             CheckFloorProgressionPeerFailure();
             yield return WalkCombatRoom(room, floor, ++step);
         }
+        CheckFloorProgressionPeerFailure();
+        Log("PROGRESSION-ASSEMBLY-ROUTE floor=" + floor + " role=" + role
+            + " approach=" + (approach == null ? "none" : approach.GetRoomName())
+            + " boss=" + boss.GetRoomName() + " rooms=" + route.Count + " current="
+            + combatPlayer.CurrentRoom.GetRoomName());
+        // Both ends gather inside the product's ExitGateRadius of gate.meeting and stop; the product
+        // then boards each participant onto gate.landing and starts the native intro.
+        yield return AssembleBossDoor(boss, floor);
+        CheckFloorProgressionPeerFailure();
+        yield return WalkCombatRoom(boss, floor, ++step);
         CheckFloorProgressionPeerFailure();
         List<RoomHandler> exitRoute = CombatRoute(boss, data.Exit);
         if (exitRoute.Count == 0)
@@ -894,6 +1198,7 @@ public sealed partial class RealPlayProbe
         progressionFailureDetail = "";
         progressionFloors.Clear();
         progressionDepartures.Clear();
+        progressionAssemblies.Clear();
         CloseFloorProgressionProductLog();
         try
         {
