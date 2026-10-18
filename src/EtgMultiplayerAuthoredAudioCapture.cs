@@ -170,7 +170,8 @@ namespace EtgMultiplayer
             // CaptureAuthoredAudioEmitterOwner（必要时 AddComponent）和 journal Reserve——
             // 每个 PostEvent 都付一次；受击/密集弹幕时同帧几十次 PostEvent，正好对应用户
             // "客机受击明显掉帧"。客机只需要原生播放（隔离源仍返回 0）。
-            if (plugin != null && plugin.IsClient)
+            if (plugin != null && plugin.IsClient
+                && Environment.GetEnvironmentVariable("ETGM_AUDIO_FAST") != "0")
             {
                 uint clientPlayingId = AkSoundEngine.PostEvent(eventName, emitter);
                 plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;

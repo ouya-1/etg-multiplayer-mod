@@ -447,3 +447,15 @@ run38（`build/audiofast-run38-20261019-0545`，候选 `8B7DD4BE…`，direct-bo
 - 客机 `AUDIO-HOOK` 仅 1–9 calls/10s ⇒ 该窗口音效密度太低，**测不出快路径的收益**；密集战斗未验证。
 
 ⇒ 快路径是减少每事件开销的确定性改动，但本窗口没有可测帧耗时改善；不能声称"受击掉帧已修"。
+
+## 17. 密集战斗 A/B 未成立（run39）
+
+`ETGM_AUDIO_FAST=0` 可在同一候选里关掉客机音频快路径（仅测试 A/B）。
+run39（`build/combat-audio-off-run39-20261019-0555`，候选 `2228E096…`，`-Combat -FloorCount 2`）在 113 s 因
+`Combat bot downed; survival not passed` 中止，未进入 boss/高密度段：
+
+- 客机 `AUDIO-HOOK` 仅 2–5 calls/10s；
+- 客机 `FRAME-STATS` p99 20.05–71.47 ms、over100 **0**；
+- 没有可比的 on/off 窗口。
+
+⇒ 音频快路径在密集战斗中的收益**未验证**；当前 `-Combat` 夹具的 bot 存活不足，先要解决/绕过 bot 倒地才能做 A/B。
