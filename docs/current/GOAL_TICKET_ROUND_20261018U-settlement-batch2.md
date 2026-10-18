@@ -91,9 +91,20 @@ e2e673d fix(#41): Robotech 初始直飞改在 Start postfix 与首帧 Update pre
 | #52 | 蓝霰弹 large 样本改活体读数（hitbox 中心 staging、aim 源清 OverrideTarget、warp 同帧回读），新增 4 条前置判据 | `6a75468` |
 | #59 | MineFlayer `Destroy` 补丁按真实参数名 `obj` 绑定；Performance 改一窗一样本共 16 窗 | `6a75468` |
 
-## 六、清理
+## 六、清理（原计划）
 
 - 原生证据目录：本批新增 12 个（`native36/40/41/42/43/46/47/57` × 两轴），各 43-53MB，**全部保留**（每张票的评论里都引用了具体路径）。
 - `local/ttmp/`：本轮临时回执（票面抓取、评论体、patch、open 票分页）可再生产物，轮末由 `tools/prune_local.ps1` 统一处理。
 - worktree：本会话新建 `etgm-r1-37/40/47/48/52/57/59`、`etgm-r2-41b/42b/36b/43/46`、`etgm-r3-36/stall`；修正方已完成的保留到对应票重跑完成后再删。
 - `build/`：修正方各自的离线编译目录已由其自行删除（多份回执写"归零"）；跑测目录未动。
+
+## 六补、本轮实际清理记录（清理前后占用）
+
+| 项 | 处理 | 结果 |
+|---|---|---|
+| 本会话新建的 13 个 worktree（`etgm-r1-37/40/47/48/52/57/59`、`etgm-r2-41b/42b/43/46`、`etgm-r3-36/stall`） | 逐路径核对后 `git worktree remove --force`（其改动已全部 rebase 进主树并提交）+ `git worktree prune` | **121 → 108** 个 worktree。保留的 108 个是此前轮次遗留，未逐个审查归属，本轮不动 |
+| 主工作树 | `git status --porcelain --untracked-files=no` | **0** 个未提交改动；`HEAD == origin/main == 24d35ba` |
+| `build/` | **本轮不删** | 4.6 GB / 52 个 `build/native*` 目录。本轮 16 个（`native36/40/41/42/43/46/47/57` × 两轴）在对应票评论里作为证据指针逐条引用，删除会让票面证据悬空；其余为之前轮次产物，未逐个核对是否仍被引用 ⇒ 记为**保留未清理**，不是已清理 |
+| `local/ttmp/` | **BLOCKED，未删** | 32 MB，本轮临时回执（open 票分页、票面抓取、评论体 JSON、各票 patch.diff）。按 `tools/prune_local.ps1` 的 schema 3 执行面只接受本仓库 `local/` 内**已审的可再生单文件** `.exe`/`.log`/工具生成 `.cs`，`.json`/`.diff` 不在可执行面内，我没有现场拼接删除命令绕过该限制。残留用途：本轮所有 Gitea 评论体的原始 JSON 与各票 patch，属于可再生产物但不在授权删除面内 |
+| `local/` 总量 | **未删** | 2.4 GB。含此前轮次的候选冻结目录（`local/issue4-*`）与 `local/compile52/` 等，按规则 `local/` 删除必须走 `prune_local.ps1`，本轮未取得可执行计划 ⇒ 保留并如实记录 |
+| 修正方各自的离线编译目录 | 由各修正方自行删除并回执 | 多份回执记"build/ 归零"；`build/` 现存的 52 个 `native*` 目录都是跑测目录，不是离线编译残留 |
