@@ -358,13 +358,11 @@ public sealed partial class RealPlayProbe
         for (int m = 0; m < modules.Count; m++)
         {
             ProjectileModule module = modules[m];
-            if (module.projectiles != null)
-                for (int v = 0; v < module.projectiles.Count; v++)
-                {
-                    Projectile candidate = module.projectiles[v];
-                    if (candidate != null && candidate.GetComponent<BlackHoleDoer>() != null)
-                    { moduleIndex = m; variantIndex = v; prefab = candidate; charged = false; return true; }
-                }
+            // ORDER MATTERS: the charged list is searched FIRST. This entry measures the charged
+            // path (its own check is `blackHoleConfig.chargedModule`, see ValidateBlackHole), and the
+            // engine only ever fires a charged module's chargeProjectiles. Searching the plain list
+            // first made the entry select a variant the gun never fires, so `created` stayed 0
+            // (measured: gunId=169 Black_Hole_Gun, module=0 variant=0 charged=false, created=0).
             if (module.chargeProjectiles != null)
                 for (int v = 0; v < module.chargeProjectiles.Count; v++)
                 {
@@ -372,6 +370,13 @@ public sealed partial class RealPlayProbe
                         ? null : module.chargeProjectiles[v].Projectile;
                     if (candidate != null && candidate.GetComponent<BlackHoleDoer>() != null)
                     { moduleIndex = m; variantIndex = v; prefab = candidate; charged = true; return true; }
+                }
+            if (module.projectiles != null)
+                for (int v = 0; v < module.projectiles.Count; v++)
+                {
+                    Projectile candidate = module.projectiles[v];
+                    if (candidate != null && candidate.GetComponent<BlackHoleDoer>() != null)
+                    { moduleIndex = m; variantIndex = v; prefab = candidate; charged = false; return true; }
                 }
         }
         return false;
