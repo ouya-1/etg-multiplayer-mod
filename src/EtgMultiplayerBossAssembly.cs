@@ -518,7 +518,19 @@ namespace EtgMultiplayer
                         BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
                     }
                 }
-                if (gate.phase > 0) ApplyBossBoarding(gate);
+                if (gate.phase > 0)
+                {
+                    // One line per boarding token: without it, a client that never warped and a client
+                    // that warped but never acknowledged read identically in the logs (2026-10-18 run).
+                    long boardingsBefore = bossBoardingsApplied;
+                    ApplyBossBoarding(gate);
+                    PlayerController boarded = gm.PrimaryPlayer;
+                    if (bossBoardingsApplied != boardingsBefore && boarded != null)
+                        LogBoth("Boss boarding: room=" + gate.room.GetRoomName() + " slot="
+                            + (IsClient ? mySlot : 0) + " token=" + gate.token + " phase=" + gate.phase
+                            + " at=" + boarded.transform.position.x.ToString("F2")
+                            + "," + boarded.transform.position.y.ToString("F2"));
+                }
                 if (!IsClient && gate.phase == 1)
                 {
                     byte required = 0;
