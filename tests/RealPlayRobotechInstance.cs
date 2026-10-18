@@ -114,6 +114,13 @@ public sealed partial class RealPlayProbe
         public int ordinal, firstFrame, lastFrame, rows;
         public string initialState, finalState;
         public bool sawInitialDumbfire, sawInitialTarget, sawTargetLocked, sawDumbfire;
+        // The initial-flight observation this shot really carries: the mode the original's own Start
+        // settled on, or an InitialTarget/InitialDumbfire window the sampled series later saw.
+        public bool sawInitialFlight;
+        // The same state read again at the first Update prefix, i.e. the state the missile really
+        // entered the engine's own Update with. Both points are published, never merged silently.
+        public string preUpdateMode;
+        public bool preUpdateModeRead;
         public bool sawCurveReady, sawCurveActive, sawCurveDone, sawCurveMandated;
         public bool curveBendMeasured, curveSignConsistent;
         public float curveDeltaAngle, curveBendDegrees, curveStartError, curveEndError;
@@ -149,6 +156,9 @@ public sealed partial class RealPlayProbe
     private bool robotechTargetLockedSeen, robotechCounterCurveSeen, robotechCounterCurveBent;
     private bool robotechLockLossSeen, robotechInitialFlightSeen, robotechGoodLockSeen;
     private bool robotechLoadCompleteObserved;
+    // Where the published initial-flight observation comes from, so a missing hook can never be
+    // read as "the engine did not do it".
+    private string robotechInitialModeSource;
     private int robotechCreated, robotechUnbound, robotechDuplicate, robotechDispatched;
     private int robotechPeakAlive, robotechSourcePeak, robotechRowsDropped, robotechStateRowsDropped;
     private int robotechPeakSearchCandidates, robotechPeakSearchBuffer, robotechPeakTrailBones;
@@ -180,6 +190,10 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo RobotechCurrentTargetField = AccessTools.Field(typeof(RobotechProjectile), "m_currentTarget");
     private static readonly FieldInfo RobotechSearchBufferField = AccessTools.Field(typeof(RobotechProjectile), "s_activeEnemies");
     private static readonly FieldInfo RobotechDirectionField = AccessTools.Field(typeof(Projectile), "m_currentDirection");
+    // The original component's own Start is where it *decides* the initial mode. It is a separate
+    // method from `Projectile.Start`, which returns from inside it before that decision is made.
+    private static readonly MethodInfo RobotechStartMethod =
+        RobotechProbeMethod(typeof(RobotechProjectile), "Start", 0);
     // The gun's own shooting function, found by name plus arity so an overload can never be confused
     // with its sibling: `ShootSingleProjectile` is the function that resolves the prefab and spawns
     // the original missile. The two prefab resolution functions are the engine's own value
@@ -392,10 +406,33 @@ public sealed partial class RealPlayProbe
         // Projectile creation entry point, exactly like the other instance entries.
         observation.Patch(AccessTools.Method(typeof(Projectile), "Start"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechAfterStart"));
-        // The original component's own state machine: a read-only postfix on its own Update sees the
-        // mode and the counter-curve state the engine just settled on, after base.Update ran Move.
+        // The original component's own state machine: a read-only prefix/postfix pair on its own
+        // Update. The postfix sees the mode and the counter-curve state the engine just settled on,
+        // after base.Update ran Move; the prefix sees the state the missile entered that Update with,
+        // which on its first frame is what the original's own Start left behind.
         observation.Patch(AccessTools.Method(typeof(RobotechProjectile), "Update"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechBeforeUpdate"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechAfterUpdate"));
+        // The initial mode only exists at the end of the original's own Start
+        // (RobotechProjectile.cs:97/:102/:107/:111). `Projectile.Start` returns from inside it
+        // (RobotechProjectile.cs:74), i.e. before `m_mode` is assigned, and the first Update has
+        // already left InitialTarget before the Update postfix above runs, because the same Start
+        // initialises `m_targetSearchTimer` to `searchTime` (RobotechProjectile.cs:125) so the search
+        // fires on that first Update (RobotechProjectile.cs:146/:203). The state is therefore read at
+        // the two points where it really exists - the end of the original's own Start, and the prefix
+        // of the first Update the engine runs on that missile - and both are published. The Update
+        // hook is the one this entry already proves works, so the initial state is never taken from a
+        // field initialiser alone, and a run that observes it at neither point reports false.
+        robotechInitialModeSource = "m_mode at the end of RobotechProjectile.Start and at the first Update prefix";
+        if (RobotechStartMethod == null)
+        {
+            robotechInitialModeSource += "; RobotechProjectile.Start was not patchable, only the Update prefix observed it";
+        }
+        else
+        {
+            observation.Patch(RobotechStartMethod,
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "RobotechAfterNativeStart"));
+        }
         // This round's read-only shot probe. Every one of these is a prefix that only reads, or a
         // postfix that only reads the returned value; none of them writes a gun, module, projectile
         // or engine field, and none of them changes a return value.
@@ -418,6 +455,28 @@ public sealed partial class RealPlayProbe
         RobotechProjectile native = __instance.GetComponent<RobotechProjectile>();
         if (native == null) return;
         p.OnRobotechProjectile(__instance, native);
+    }
+
+    // The original's own initial-mode decision, read the moment that decision exists. This is the
+    // observation the initial-flight row and the published `initialFlightObserved` value stand on.
+    public static void RobotechAfterNativeStart(RobotechProjectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.robotechRunning || __instance == null) return;
+        RobotechShot shot;
+        if (!p.robotechByProjectile.TryGetValue(__instance, out shot)) return;
+        p.ObserveRobotechInitialMode(shot);
+    }
+
+    // The state the missile really entered this Update with, read before the original's own state
+    // machine runs. On the first frame this is exactly what its Start left behind.
+    public static void RobotechBeforeUpdate(RobotechProjectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.robotechRunning || __instance == null) return;
+        RobotechShot shot;
+        if (!p.robotechByProjectile.TryGetValue(__instance, out shot)) return;
+        p.ObserveRobotechPreUpdateMode(shot);
     }
 
     public static void RobotechAfterUpdate(RobotechProjectile __instance)
@@ -443,7 +502,10 @@ public sealed partial class RealPlayProbe
         shot.spawnedAt = Stopwatch.GetTimestamp();
         shot.minimumAngleError = float.MaxValue;
         shot.maximumAngleError = float.MinValue;
-        shot.initialState = RobotechEnumName(RobotechModeField, native, RobotechModeNames);
+        // Read here for context only. This postfix runs from inside the original's own Start
+        // (RobotechProjectile.cs:74), before it assigns `m_mode`, so the value is still the field
+        // initialiser (RobotechProjectile.cs:50) and is never used as the observation.
+        string preStartMode = RobotechEnumName(RobotechModeField, native, RobotechModeNames);
         shot.visible = projectile.sprite != null && projectile.sprite.renderer != null
             && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
         Transform trail = projectile.transform.Find("Trail");
@@ -473,12 +535,46 @@ public sealed partial class RealPlayProbe
         };
         Log("ROBOTECH spawn ordinal=" + shot.ordinal + " prefab=" + projectile.name
             + " gun=" + robotechConfig.gunId + " module=" + robotechConfig.moduleIndex
-            + " variant=" + robotechConfig.variantIndex + " mode=" + shot.initialState
+            + " variant=" + robotechConfig.variantIndex + " preStartMode=" + (preStartMode ?? "<unread>")
             + " speed=" + projectile.baseData.speed.ToString("R", CultureInfo.InvariantCulture)
             + " damage=" + projectile.baseData.damage.ToString("R", CultureInfo.InvariantCulture)
             + " player=" + projectile.collidesWithPlayer + " tiles="
             + (projectile.specRigidbody != null && projectile.specRigidbody.CollideWithTileMap)
             + " trail=" + shot.trailAsset);
+    }
+
+    // The original initial mode, read once when the component's own Start returned. `InitialTarget`
+    // and `InitialDumbfire` are the original's initial-flight states (RobotechProjectile.cs:97/:111);
+    // `TargetLocked` there means Start did not choose an initial flight at all
+    // (RobotechProjectile.cs:107), which is reported as the absence it is.
+    private void ObserveRobotechInitialMode(RobotechShot shot)
+    {
+        shot.initialState = RobotechEnumName(RobotechModeField, shot.native, RobotechModeNames);
+        NoteRobotechInitialMode(shot, shot.initialState, "start-postfix");
+    }
+
+    // The first frame's pre-state. It is read once and never inferred: if the engine never ran an
+    // Update for this missile, `preUpdateModeRead` stays false and nothing is claimed.
+    private void ObserveRobotechPreUpdateMode(RobotechShot shot)
+    {
+        if (shot.preUpdateModeRead) return;
+        shot.preUpdateModeRead = true;
+        shot.preUpdateMode = RobotechEnumName(RobotechModeField, shot.native, RobotechModeNames);
+        NoteRobotechInitialMode(shot, shot.preUpdateMode, "update-prefix-first-frame");
+    }
+
+    // The single place the initial-flight conclusion is drawn, so the published flag, the check row
+    // and the uncovered text always describe the same observation of the same field.
+    private void NoteRobotechInitialMode(RobotechShot shot, string mode, string source)
+    {
+        bool initialFlight = mode == "InitialTarget" || mode == "InitialDumbfire";
+        if (initialFlight)
+        {
+            shot.sawInitialFlight = true;
+            robotechInitialFlightSeen = true;
+        }
+        Log("ROBOTECH initial-mode ordinal=" + shot.ordinal + " source=" + source
+            + " mode=" + (mode == null ? "<unread>" : mode) + " initialFlight=" + initialFlight);
     }
 
     // The real native state of this missile, read from the component's own fields. The measured
@@ -525,7 +621,13 @@ public sealed partial class RealPlayProbe
         }
         if (mode == "TargetLocked") robotechTargetLockedSeen = true;
         if (goodLock) robotechGoodLockSeen = true;
-        if (mode == "InitialTarget" || mode == "InitialDumbfire" || mode == "Dumbfire") robotechInitialFlightSeen = true;
+        // A window the sampling really caught after Start: a re-acquired InitialTarget
+        // (RobotechProjectile.cs:217) or a lasting InitialDumbfire. `Dumbfire` is deliberately NOT
+        // accepted here - it is the post-lock-loss flight (RobotechProjectile.cs:241), so counting it
+        // would report an initial flight that never ran. The conclusion goes through the same
+        // NoteRobotechInitialMode the initial observation uses, and only once per shot.
+        if ((mode == "InitialTarget" || mode == "InitialDumbfire") && !shot.sawInitialFlight)
+            NoteRobotechInitialMode(shot, mode, "sampled-window");
         // The reverse bend, measured across the whole `Active` window.
         if (curve == "Active")
         {
@@ -1442,22 +1544,24 @@ public sealed partial class RealPlayProbe
         Log("ROBOTECH-CHECK " + passed + " " + name);
     }
 
-    // A condition that this run could not reach, because the prerequisite it depends on never
-    // happened. It is recorded as uncovered rather than failed, so a run that observed nothing
-    // downstream of a missing object is never published as a failed product behaviour: the failure
-    // is the missing object, and everything after it is simply not covered.
-    private void RobotechUncoveredRow(string name)
+    // A condition that this run could not reach, together with the reason it could not be reached.
+    // It is `passed=false`: an unobserved condition must never be readable as a pass, whatever the
+    // reason. `status=UNCOVERED` plus `uncoveredReason` says why it was not observed, and the row
+    // still fails the run so the wrapper and this evidence can never disagree.
+    private void RobotechUncoveredRow(string name, string why)
     {
-        robotechCheckRows.Add(RobotechObject("name", name, "passed", true, "status", "UNCOVERED"));
-        robotechUncovered.Add(name);
-        Log("ROBOTECH-UNCOVERED " + name);
+        robotechCheckRows.Add(RobotechObject("name", name, "passed", false, "status", "UNCOVERED",
+            "uncoveredReason", why));
+        robotechUncovered.Add(why + ": " + name);
+        Log("ROBOTECH-UNCOVERED " + name + " (" + why + ")");
     }
 
-    // Passes when the engine really did it; uncovered when the run never got the chance to see it.
-    private void RobotechCoverageRow(bool observed, string name)
+    // Passes when the engine really did it; a condition the run could not reach is recorded as
+    // uncovered and never as a pass.
+    private void RobotechCoverageRow(bool observed, string name, string why)
     {
         if (observed) RobotechCheckRow(true, name);
-        else RobotechUncoveredRow(name);
+        else RobotechUncoveredRow(name, why);
     }
 
     private void ValidateRobotech()
@@ -1495,14 +1599,31 @@ public sealed partial class RealPlayProbe
                 "no unbound or duplicate original missile unbound=" + robotechUnbound
                 + " duplicate=" + robotechDuplicate);
             // Everything below this point is a property of a real missile in flight. With
-            // `created == 0` there was no missile to observe, so these are uncovered rather than
-            // failed: the run did not show the product doing the wrong thing, it showed that nothing
-            // was ever created - which is what `created` above already reports.
+            // `created == 0` there was no missile to observe, so these are recorded as uncovered
+            // (not observed, and explicitly not a pass) with that reason attached: the run did not show
+            // the product doing the wrong thing, it showed that nothing was ever created - which is
+            // what `created` above already reports and what `createdZero` on the evidence says.
             bool flying = robotechCreated > 0;
-            RobotechCoverageRow(!flying || robotechInitialFlightSeen,
-                "the original straight/initial-target flight really ran");
-            RobotechCoverageRow(!flying || robotechTargetLockedSeen || robotechGoodLockSeen,
-                "the original lock search really ran and locked a real room actor");
+            // These two rows are the conditions the wrapper hard-gates this ticket on
+            // (test_robotech_lock_countercurve_native.ps1:81: `initialFlightObserved` and
+            // `targetLockedObserved`, thrown on the same evidence). They are hard checks whenever a
+            // missile really existed, so a run that created a missile but never observed the state
+            // machine fails here; only a run that created nothing records them as uncovered, with
+            // `created=0` as the reason and `createdZero` on the evidence.
+            if (flying)
+            {
+                RobotechCheckRow(robotechInitialFlightSeen,
+                    "the original straight/initial-target flight really ran");
+                RobotechCheckRow(robotechTargetLockedSeen || robotechGoodLockSeen,
+                    "the original lock search really ran and locked a real room actor");
+            }
+            else
+            {
+                RobotechUncoveredRow("the original straight/initial-target flight really ran",
+                    "created=0, no object to observe");
+                RobotechUncoveredRow("the original lock search really ran and locked a real room actor",
+                    "created=0, no object to observe");
+            }
             // The ticket's own criterion: the reverse bend is the original state, and a zero
             // direction-sign-change count is explicitly not acceptable as evidence. What is required
             // is the native `Active`/`Mandated` state together with a measured bend of the heading
@@ -1530,7 +1651,8 @@ public sealed partial class RealPlayProbe
             }
             bool recordedSeries = robotechShots.Count > 0 && stateRows > 0 && sampled > 0;
             RobotechCoverageRow(!robotechMotion || !flying || recordedSeries,
-                "Motion recorded the native state series and the same-time trajectory sampled=" + sampled);
+                "Motion recorded the native state series and the same-time trajectory sampled=" + sampled,
+                "the probe recorded no native state row or trajectory sample for a created missile");
             if (robotechMotion)
             {
                 // Nothing to add for Motion beyond the two rows above; the pressure path is checked
@@ -1550,7 +1672,8 @@ public sealed partial class RealPlayProbe
                 // engine created nothing: that is a consequence of `created`, not a load result.
                 RobotechCoverageRow(!flying || robotechPeakAlive > 0 || robotechSourcePeak > 0,
                     "Performance kept the real live counts peakAlive=" + robotechPeakAlive
-                    + " sourcePeak=" + robotechSourcePeak);
+                    + " sourcePeak=" + robotechSourcePeak,
+                    "the product's own live player-shot table never showed a live shot");
             }
             RobotechCheckRow(!robotechLockLossSeen || RobotechLockLossRecorded(),
                 "any recorded loss of lock is a real native TargetLocked->Dumbfire transition");
@@ -1563,14 +1686,16 @@ public sealed partial class RealPlayProbe
             // apart from "the authority created nothing to replicate". The authority's own `created`
             // is what distinguishes those, and the wrapper reads it from the authority's evidence.
             RobotechCoverageRow(robotechClientIds.Count > 0,
-                "the client really observed the replicated player-shot IDs count=" + robotechClientIds.Count);
+                "the client really observed the replicated player-shot IDs count=" + robotechClientIds.Count,
+                "the client observed no replicated player-shot ID");
             RobotechCheckRow(robotechByProjectile.Count == 0,
                 "the client never re-drives the original lock trajectory");
             bool allVisible = robotechSightings.Count > 0;
             foreach (Dictionary<string, object> sighting in robotechSightings)
                 if (!(bool)sighting["visible"]) allVisible = false;
             RobotechCoverageRow(robotechSightings.Count > 0 && allVisible,
-                "every replicated ID was observed with a visible resource sightings=" + robotechSightings.Count);
+                "every replicated ID was observed with a visible resource sightings=" + robotechSightings.Count,
+                "the client observed no replicated missile sighting");
         }
         robotechValidated = true;
         robotechPassed = true;
@@ -1588,9 +1713,11 @@ public sealed partial class RealPlayProbe
 
     // The published verdict. A run that created nothing keeps its own status and its own
     // `createdZero` flag, so the missing object is never read as a product defect. It is still not a
-    // pass: the counter-curve rows above are the native acceptance conditions the wrapper asserts on
-    // the same evidence, so a run that never observed them publishes `passed=false` (and the wrapper
-    // fails on those same checks) instead of being upgraded to UNCOVERED.
+    // pass: the initial-flight, lock-search and counter-curve rows above are the native acceptance
+    // conditions the wrapper asserts on the same evidence, so a run that created a missile but never
+    // observed one of them publishes `passed=false` (and the wrapper fails on those same checks).
+    // A condition that could not be reached is published as `passed=false` + `status=UNCOVERED`
+    // with its reason, so UNCOVERED is never a way to turn "not observed" into a pass.
     private string RobotechStatus()
     {
         if (robotechPassed) return "NATIVE_OBSERVED_REVIEW_REQUIRED";
@@ -1634,6 +1761,8 @@ public sealed partial class RealPlayProbe
             shots.Add(RobotechObject("ordinal", shot.ordinal, "shotId", shot.shotId,
                 "firstFrame", shot.firstFrame, "lastFrame", shot.lastFrame, "rows", shot.rows,
                 "initialState", shot.initialState, "finalState", shot.finalState,
+                "sawInitialFlight", shot.sawInitialFlight, "preUpdateMode", shot.preUpdateMode,
+                "preUpdateModeRead", shot.preUpdateModeRead,
                 "sawInitialDumbfire", shot.sawInitialDumbfire, "sawInitialTarget", shot.sawInitialTarget,
                 "sawTargetLocked", shot.sawTargetLocked, "sawDumbfire", shot.sawDumbfire,
                 "sawCurveReady", shot.sawCurveReady, "sawCurveActive", shot.sawCurveActive,
@@ -1717,9 +1846,10 @@ public sealed partial class RealPlayProbe
             "configSource", "running-prefab-component",
             "discoverySource", robotechConfig.discoverySource, "equipPath", robotechEquipPath);
         List<string> uncovered = new List<string>();
-        // The conditions this run could not reach, because the object they are a property of was
-        // never created. They are reported here as uncovered and are never counted as a pass.
-        foreach (string name in robotechUncovered) uncovered.Add("UNCOVERED (created=0, no object to observe): " + name);
+        // The conditions this run could not reach. Each item carries the reason it was recorded with,
+        // so the text can no longer assert a cause the run did not have: the old line prefixed every
+        // item with "created=0, no object to observe" even when the run had created twelve missiles.
+        foreach (string name in robotechUncovered) uncovered.Add("UNCOVERED: " + name);
         uncovered.Add("this run proves no native pass on its own: it is only the runnable entry plus its own observations");
         uncovered.Add("the prefab's asset GUID/path is not restated offline; the identity published is the one the running database returned");
         uncovered.Add("network impairment, packet loss and reconnect behaviour are outside this entry");
@@ -1743,7 +1873,14 @@ public sealed partial class RealPlayProbe
             "shots", shots, "worldIds", new List<uint>(robotechClientIds), "sightings", robotechSightings,
             "loads", robotechLoads, "checks", robotechCheckRows,
             "lockLossObservations", RobotechLockLosses(),
-            "initialFlightObserved", robotechInitialFlightSeen, "targetLockedObserved", robotechTargetLockedSeen,
+            // `initialFlightObserved` is an authority-side observation: only role A drives the original
+            // missile, so only role A can observe the original's own initial mode. Role B observes the
+            // replica and must not be read as failing this condition (`initialFlightApplicable=false`).
+            "initialFlightObserved", robotechInitialFlightSeen,
+            "initialFlightApplicable", role == "A",
+            "initialFlightSource", robotechInitialModeSource,
+            "initialModes", RobotechInitialModes(),
+            "targetLockedObserved", robotechTargetLockedSeen,
             "goodLockObserved", robotechGoodLockSeen, "counterCurveObserved", robotechCounterCurveSeen,
             "counterCurveBendObserved", robotechCounterCurveBent, "lockLossObserved", robotechLockLossSeen,
             "curveWindows", robotechCurveWindows, "curveBendShots", robotechCurveBendShots,
@@ -1778,6 +1915,21 @@ public sealed partial class RealPlayProbe
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Robotech evidence serialization failed: " + result.FormattedMessages);
         File.WriteAllText(Path.Combine(output, "projectile-instance.json"), fsJsonPrinter.PrettyJson(RobotechPlainJson(data)));
+    }
+
+    // The per-shot initial-mode observations behind `initialFlightObserved`: what the original's own
+    // Start settled on and what the missile entered its first Update with. The aggregate flag and its
+    // per-shot reasons are never derived apart.
+    private List<string> RobotechInitialModes()
+    {
+        List<string> modes = new List<string>();
+        foreach (RobotechShot shot in robotechShots)
+            modes.Add(shot.ordinal
+                + " start=" + (shot.initialState == null ? "<unread>" : shot.initialState)
+                + " firstUpdatePrefix=" + (shot.preUpdateModeRead
+                    ? (shot.preUpdateMode == null ? "<unread>" : shot.preUpdateMode) : "<no update>")
+                + " initialFlight=" + shot.sawInitialFlight);
+        return modes;
     }
 
     private List<Dictionary<string, object>> RobotechLockLosses()
