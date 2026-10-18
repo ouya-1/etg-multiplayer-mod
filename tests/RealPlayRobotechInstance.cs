@@ -63,8 +63,13 @@ public sealed partial class RealPlayProbe
 {
     private const string RobotechInstanceId = "robotech-lock-countercurve";
     private const int RobotechMaximumRows = 60000;
-    private const int RobotechMaximumSamples = 48;
-    private const int RobotechMaximumStateRows = 24;
+    // Per-shot series capacity sized from the real observation window instead of a guess: the entry
+    // is driven for at most 90s, the drain grace is 10s and the settle phase is 3s, and the runner
+    // admits at most 240fps, so one real shot can be sampled at most (90+10+3)*240 = 24720 frames
+    // (the wrapper's own run is 60fps, i.e. 6180 frames). These are capacities, not requests: the
+    // drop counters below stay in place and still fail the run if a series ever really overflows.
+    private const int RobotechMaximumSamples = 25000;
+    private const int RobotechMaximumStateRows = 25000;
     // The reverse bend is measured, not counted: the heading really has to swing this many degrees
     // away from the target bearing while the native state is `Active`. It is a measurement floor,
     // not a request threshold - the demanded behaviour either happened or it did not.
@@ -1502,9 +1507,17 @@ public sealed partial class RealPlayProbe
             // direction-sign-change count is explicitly not acceptable as evidence. What is required
             // is the native `Active`/`Mandated` state together with a measured bend of the heading
             // away from the target bearing.
-            RobotechCoverageRow(!flying || robotechCounterCurveSeen,
+            //
+            // These two rows are hard checks, not coverage rows. The wrapper asserts exactly the same
+            // two quantities on this same evidence (test_robotech_lock_countercurve_native.ps1:82:
+            // `counterCurveObserved`, `counterCurveBendObserved` and `curveBendShots -ge 1`) and
+            // throws when either is missing, so recording "not observed" here as UNCOVERED would
+            // publish a pass the wrapper rejects - a false pass on one end and a failure on the
+            // other. Both ends now fail together; a run that created no missile still publishes
+            // `createdZero` so the missing object is never read as a product defect.
+            RobotechCheckRow(robotechCounterCurveSeen,
                 "the original counter-curve state really became Active/Mandated windows=" + robotechCurveWindows);
-            RobotechCoverageRow(!flying || robotechCounterCurveBent,
+            RobotechCheckRow(robotechCounterCurveBent,
                 "the original counter-curve really bent the heading away from the target by more than "
                 + RobotechCurveBendFloorDegrees.ToString("F2", CultureInfo.InvariantCulture) + " degrees shots="
                 + robotechCurveBendShots);
@@ -1573,10 +1586,11 @@ public sealed partial class RealPlayProbe
         return !robotechLockLossSeen || loss;
     }
 
-    // The published verdict. A run that created nothing is not published as a failed product
-    // behaviour: the failed condition is the missing object, which is already reported by `created`,
-    // and every downstream condition is uncovered rather than failed. Such a run carries its own
-    // status so it can never be read as either a pass or a product defect.
+    // The published verdict. A run that created nothing keeps its own status and its own
+    // `createdZero` flag, so the missing object is never read as a product defect. It is still not a
+    // pass: the counter-curve rows above are the native acceptance conditions the wrapper asserts on
+    // the same evidence, so a run that never observed them publishes `passed=false` (and the wrapper
+    // fails on those same checks) instead of being upgraded to UNCOVERED.
     private string RobotechStatus()
     {
         if (robotechPassed) return "NATIVE_OBSERVED_REVIEW_REQUIRED";

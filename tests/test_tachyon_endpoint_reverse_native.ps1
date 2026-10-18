@@ -71,7 +71,17 @@ try{
             @($peer.checks|Where-Object passed -ne $true).Count -ne 0){throw 'Original tachyon endpoint/reverse native checks failed or are incomplete.'}
         if(-not($peer.arenaRequested -and $peer.arenaIdentityOk -and $peer.arenaEntrance)){throw 'Native fixture arena not established.'}
         if(-not $peer.config.hasSpawnVfx){throw 'The chosen tachyon configuration has no original SpawnVFX pool.'}
-        if($Measurement -eq 'Performance' -and $peer.rows -ne 0){throw 'Performance wrote detailed projectile trajectories.'}
+        # #42: the per-bullet row counter is `rows` on each `shots[]` entry; the top-level `rows` is
+        # the number of shots, exactly like tests/test_boomerang_return_native.ps1:74-77. Judging the
+        # shot count as if it were the trajectory row count made this gate fire on every Performance
+        # run. The fixture also publishes the aggregate `writtenRows`, so a Performance run must show
+        # zero per-shot rows AND a zero aggregate; both stay blocking.
+        if($Measurement -eq 'Performance'){
+            $writtenShots=@($peer.shots|Where-Object {[int]$_.rows -ne 0}).Count
+            if($writtenShots -ne 0){throw "Performance wrote detailed projectile trajectories on $writtenShots tachyon objects."}
+            if($peer.PSObject.Properties.Name -notcontains 'writtenRows'){throw 'Tachyon evidence lacks its per-bullet row total.'}
+            if([int]$peer.writtenRows -ne 0){throw 'Performance published per-bullet tachyon trajectory rows.'}
+        }
     }
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}

@@ -67,7 +67,22 @@ public sealed partial class RealPlayProbe
     // The ticket's stated load is a bounded schedule; the per-bullet series is capped and overflow
     // is published as drops, never hidden.
     private const int TachyonMaximumRows = 60000;
-    private const int TachyonMaximumSamples = 32;
+    // Per-object sample cap. 32 was smaller than this component's real trajectory: an object that
+    // stayed alive past 32 observed frames incremented the drop counter on every later frame while
+    // ValidateTachyon requires that counter to be 0, so the fixture failed on its own bound instead
+    // of on the product. The original Start teleports the object onto the endpoint and then really
+    // flies it the whole measured distance back at its own prefab speed (decompiled/
+    // TachyonProjectile.cs:17-23), so one object is observed once per frame for roughly
+    // 60 * (measured endpoint distance / prefab speed) frames plus the room-leave grace: dozens to
+    // a few hundred frames at 60fps, never 32. The sibling trajectory lanes that carry a whole
+    // multi-second flight cap at 2400 samples per object (tests/RealPlayBlueShotgunInstance.cs:251,
+    // tests/RealPlayGatlingGullBigShotInstance.cs:77, tests/RealPlayLeadMaidenInstance.cs:75,
+    // tests/RealPlayTankTreaderInstance.cs:262, tests/RealPlayPurpleWizardInstance.cs:241,
+    // tests/RealPlayShotgrubManAttackInstance.cs:284, tests/RealPlayDraGunNegativeSpaceInstance.cs:58),
+    // so the same measured bound is used here. It stays a real bound: overflow is still counted in
+    // tachyonRowsDropped and ValidateTachyon still requires that count to be 0 together with
+    // frameDrops, so nothing about the evidence criterion is relaxed.
+    private const int TachyonMaximumSamples = 2400;
     private const float TachyonDrainGraceSeconds = 8f;
     // The endpoint scan is bounded by the original's own 10000-iteration guard; the fixture never
     // waits longer than the projectile's own lifetime plus this grace for a real end event.
@@ -578,15 +593,16 @@ public sealed partial class RealPlayProbe
     private void ObserveTachyonFrame()
     {
         if (!tachyonRunning) return;
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
-            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (ids != null)
-        {
-            int live = 0;
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
-                if (pair.Value != 0) live++;
-            tachyonPeakAlive = Math.Max(tachyonPeakAlive, live);
-        }
+        // The tachyon gun is the player's own weapon, so the product replicates its rounds on its
+        // own player-shot channel (the 0x77/0x78 path) with its own live table: `localPlayerShots`
+        // on the authority (keyed by the real Projectile, the shot's own id in `frame.id`) and
+        // `teammateShots` on the client (keyed by the product's own (slot,id) key).
+        // `hostProjectileIds` / `remoteProjectileIds` are the ENEMY projectile maps, which a player
+        // tachyon round never enters, so both the live count and the client's identifications come
+        // from the player-shot table and nowhere else -- the same channel choice #40
+        // (tests/RealPlayInputGuidedInstance.cs:663-668) and #41 (tests/RealPlayRobotechInstance.cs:581-586) use.
+        IDictionary shots = Field<IDictionary>(role == "A" ? "localPlayerShots" : "teammateShots");
+        if (shots != null && shots.Count > tachyonPeakAlive) tachyonPeakAlive = shots.Count;
         if (role == "A")
         {
             int sourceLive = 0;
@@ -681,39 +697,87 @@ public sealed partial class RealPlayProbe
             }
             if (sourceLive > tachyonSourcePeak) tachyonSourcePeak = sourceLive;
         }
-        else
+        else if (shots != null)
         {
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
+            // B: the peer's replicated player shots live in the product's own `teammateShots`, keyed
+            // by the product's own (slot,id) key. The shot id is read from the product's own record
+            // (`frame.id`) rather than re-derived, and a sighting is latched only once that record
+            // carries the replicated visual, so the `visible` field reports the resource the client
+            // really has instead of a placeholder. The client never re-runs the endpoint scan and
+            // never re-drives the trajectory; it only reads what the product really created.
+            foreach (DictionaryEntry entry in shots)
             {
-                if (pair.Value == 0) continue;
-                RecordTachyonSighting(pair.Value, pair.Key);
+                object record = entry.Value;
+                if (record == null) continue;
+                object frame;
+                try { frame = Member<object>(record, "frame"); }
+                catch (Exception) { continue; }
+                if (frame == null) continue;
+                uint id;
+                try { id = Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture); }
+                catch (Exception) { continue; }
+                if (id == 0) continue;
+                tk2dBaseSprite visual;
+                try { visual = Member<tk2dBaseSprite>(record, "visual"); }
+                catch (Exception) { continue; }
+                if (visual == null) continue;
+                RecordTachyonSighting(id, null, visual);
             }
         }
     }
 
+    // The identity this run really bound the shot to. A tachyon round is a PLAYER shot, so the
+    // product carries it on its own player-shot channel (`localPlayerShots`, keyed by the live
+    // Projectile, the shot's own 0x77 id in `frame.id`) and may never put it in the enemy/world-id
+    // map (`hostProjectileIds`). Both real sources are tried and the one that really bound the shot
+    // is used, instead of this fixture assuming a transport; the same rule #40 uses for its player
+    // projectiles (tests/RealPlayInputGuidedInstance.cs:690-714).
     private void RefreshTachyonId(TachyonShot shot)
     {
         if (shot.worldId != 0 || shot.projectile == null) return;
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
-        if (ids != null) ids.TryGetValue(shot.projectile, out shot.worldId);
+        if (ids != null && ids.TryGetValue(shot.projectile, out shot.worldId) && shot.worldId != 0) return;
+        IDictionary shots = Field<IDictionary>("localPlayerShots");
+        if (shots == null) return;
+        foreach (DictionaryEntry entry in shots)
+        {
+            if (!ReferenceEquals(entry.Key, shot.projectile)) continue;
+            object record = entry.Value;
+            if (record == null) return;
+            object frame;
+            try { frame = Member<object>(record, "frame"); }
+            catch (Exception) { return; }
+            if (frame == null) return;
+            uint id;
+            try { id = Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture); }
+            catch (Exception) { return; }
+            if (id == 0) return;
+            shot.worldId = id;
+            return;
+        }
     }
 
-    private void RecordTachyonSighting(uint id, Projectile projectile)
+    // #42 client observation: the peer's replicated player shot is the product's own record in
+    // `teammateShots`. `projectile` is null there -- the client holds a sprite replica, not a
+    // Projectile -- so the resource fields are read from `visual` when it is given.
+    private void RecordTachyonSighting(uint id, Projectile projectile, tk2dBaseSprite visual)
     {
         if (id == 0) return;
         tachyonSeenIds.Add(id);
         if (tachyonFirstSeen.ContainsKey(id)) return;
         long now = Stopwatch.GetTimestamp();
         tachyonFirstSeen.Add(id, now);
-        bool visible = projectile != null && projectile.sprite != null && projectile.sprite.renderer != null
-            && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
+        tk2dBaseSprite shown = visual != null ? visual : projectile != null ? projectile.sprite : null;
+        bool visible = shown != null && shown.renderer != null && shown.renderer.enabled
+            && shown.gameObject.activeInHierarchy;
         tachyonSightings.Add(TachyonObject("worldId", id, "firstSeenAt", now,
             "prefab", projectile == null ? null : projectile.name,
-            "sprite", projectile == null || projectile.sprite == null ? null : projectile.sprite.name,
-            "material", projectile == null || projectile.sprite == null || projectile.sprite.renderer == null
-                || projectile.sprite.renderer.sharedMaterial == null ? null : projectile.sprite.renderer.sharedMaterial.name,
+            "sprite", shown == null ? null : shown.name,
+            "material", shown == null || shown.renderer == null
+                || shown.renderer.sharedMaterial == null ? null : shown.renderer.sharedMaterial.name,
             "visible", visible,
-            "position", projectile == null ? null : projectile.transform.position.XY().ToString()));
+            "position", projectile != null ? projectile.transform.position.XY().ToString()
+                : shown == null ? null : shown.transform.position.XY().ToString()));
     }
 
     // The native lane selector: reuse the shared instance clearance scan so the lane is a real
@@ -1177,6 +1241,16 @@ public sealed partial class RealPlayProbe
         return total;
     }
 
+    // The per-bullet trajectory rows this peer really wrote, i.e. the sum of each `shots[]` entry's
+    // own `rows` counter. It is published as `writtenRows` and it is the number the Performance lane
+    // must keep at 0; the top-level `rows` stays the shot count and is never used for that judgement.
+    private int TachyonWrittenRows()
+    {
+        int total = 0;
+        foreach (TachyonShot shot in tachyonShots) total += shot.rows;
+        return total;
+    }
+
     private static Dictionary<string, object> TachyonObject(params object[] fields)
     {
         Dictionary<string, object> value = new Dictionary<string, object>();
@@ -1282,7 +1356,14 @@ public sealed partial class RealPlayProbe
             "endpointObserved", tachyonEndpointObserved, "reverseObserved", tachyonReverseObserved,
             "vfxObserved", tachyonVfxObserved, "roomLeaveObserved", tachyonRoomLeaveObserved,
             "measuredEndpointDistance", tachyonMeasuredEndpoint, "endpointCount", TachyonEndpointTotal(),
-            "rows", tachyonShots.Count, "rowDrops", tachyonRowsDropped, "frameDrops", projectileCaseFrameDrops,
+            // `rows` is the number of shots this peer launched -- the same meaning the sibling
+            // boomerang record publishes -- and it is NOT the per-bullet trajectory row count. The
+            // trajectory rows are each `shots[]` entry's own `rows`; their total is published here as
+            // `writtenRows` so the Performance gate (tests/test_tachyon_endpoint_reverse_native.ps1)
+            // scans the same number this record states, and ValidateTachyon still requires the
+            // per-shot counters to be 0 on that lane.
+            "rows", tachyonShots.Count, "writtenRows", TachyonWrittenRows(),
+            "rowDrops", tachyonRowsDropped, "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", tachyonObservedSeconds, "loadSeconds", tachyonLoadSeconds,
             "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
             "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
