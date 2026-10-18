@@ -188,6 +188,11 @@ public sealed partial class RealPlayProbe
         public HealthHaver healthHaver;
         public float healthBefore;
         public PlayerController player;
+        // The driver's own record for this bullet. The product publishes hostProjectileIds lazily, so a
+        // hit can land in the window between the spawn and the id being resolvable; carrying the record
+        // lets RecordLeadMaidenHit fall back to the id the driver has already tracked instead of counting
+        // a real hit on this ticket's own bullet as "belonging to no replicated id".
+        public LeadMaidenBullet record;
     }
 
     // One HandleDamage that latched on a peer but whose ApplyDamage never produced a health drop. It is
@@ -318,9 +323,11 @@ public sealed partial class RealPlayProbe
         // RecordLeadMaidenHit then counts it as hitUnbound. build/native49g measured exactly that
         // (hitUnbound=1 while both peers still PASSed their own checks); the ticket's claim is about ITS
         // SpikeBullets' damage, so a foreign projectile must not enter the accounting at all.
-        if (!p.leadMaidenBulletsByProjectile.ContainsKey(__instance)) return;
+        LeadMaidenBullet own;
+        if (!p.leadMaidenBulletsByProjectile.TryGetValue(__instance, out own)) return;
         p.leadMaidenPendingHits.Add(new LeadMaidenPendingHit {
             projectile = __instance,
+            record = own,
             healthHaver = rigidbody.healthHaver,
             healthBefore = rigidbody.healthHaver == null ? float.NaN : rigidbody.healthHaver.GetCurrentHealth(),
             player = player
@@ -347,13 +354,14 @@ public sealed partial class RealPlayProbe
         p.leadMaidenApplyDepth--;
         float landed = pending.healthBefore - after;
         bool finite = !float.IsNaN(landed) && !float.IsInfinity(landed);
-        if (finite && landed > 0f && landed <= damage + .0001f) p.RecordLeadMaidenHit(pending.projectile, landed, damage);
-        else { p.leadMaidenHitNotApplied++; p.RecordLeadMaidenUnappliedHit(pending.projectile, damage, landed, finite); }
+        if (finite && landed > 0f && landed <= damage + .0001f) p.RecordLeadMaidenHit(pending.projectile, landed, damage, pending.record);
+        else { p.leadMaidenHitNotApplied++; p.RecordLeadMaidenUnappliedHit(pending.projectile, damage, landed, finite, pending.record); }
     }
 
-    private void RecordLeadMaidenUnappliedHit(Projectile projectile, float requestedDamage, float landed, bool finite)
+    private void RecordLeadMaidenUnappliedHit(Projectile projectile, float requestedDamage, float landed, bool finite, LeadMaidenBullet record)
     {
         uint id = projectile == null ? 0 : LeadMaidenProjectileId(projectile);
+        if (id == 0 && record != null) id = record.worldId;   // same lazy-id fallback as RecordLeadMaidenHit
         LeadMaidenUnapplied unapplied = new LeadMaidenUnapplied
         {
             worldId = id,
@@ -371,9 +379,14 @@ public sealed partial class RealPlayProbe
             + " landed=" + (finite ? landed.ToString(CultureInfo.InvariantCulture) : "unreadable"));
     }
 
-    private void RecordLeadMaidenHit(Projectile projectile, float appliedDamage, float requestedDamage)
+    private void RecordLeadMaidenHit(Projectile projectile, float appliedDamage, float requestedDamage, LeadMaidenBullet record)
     {
         uint id = LeadMaidenProjectileId(projectile);
+        // The product publishes its projectile ids lazily, so a real hit can land before the map entry
+        // the driver reads is resolvable. The bullet was already matched to one of THIS ticket's records
+        // at latch time, so fall back to the id that record already tracked -- never to zero, which would
+        // report a genuine hit on this ticket's own bullet as belonging to no replicated id.
+        if (id == 0 && record != null) id = record.worldId;
         if (id == 0) { leadMaidenHitUnbound++; return; }
         int round = leadMaidenRounds.Count == 0 ? -1 : leadMaidenRounds[leadMaidenRounds.Count - 1].round;
         LeadMaidenHit hit = null;
