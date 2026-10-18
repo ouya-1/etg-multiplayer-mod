@@ -93,10 +93,19 @@ try{
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
     # The bank must have been discovered from the live database, not guessed, and all three keys the
-    # script itself asks for must be the ones that really bound.
+    # script itself asks for must be the ones that really bound. The keys are the ones the driver resolved
+    # through the live bank's own GetBullet and the ones the recorded burst really fired; a hardcoded list
+    # would make this gate a tautology.
     if($a.bankScanned -lt 1 -or $a.bankMatches -lt 1 -or [string]::IsNullOrEmpty($a.actorEntry)){throw 'The original actor/bank was not discovered from the live database.'}
     $keys=@($a.boundBankKeys|ForEach-Object {[string]$_})
-    foreach($key in @('rocket','default_novfx','shrapnel')){if($key -notin $keys){throw "The live bank did not bind the script's own '$key' key."}}
+    $firedKeys=@($a.firedBankKeys|ForEach-Object {[string]$_})
+    foreach($key in @('rocket','default_novfx','shrapnel')){
+        if($key -notin $keys){throw "The live bank did not bind the script's own '$key' key."}
+        $row=@($a.boundBankKeyRows|Where-Object {[string]$_.key -ceq $key})
+        if($row.Count -ne 1 -or $row[0].bound -ne $true -or [string]::IsNullOrEmpty($row[0].prefab)){
+            throw "The live bank did not resolve a real prefab for the script's own '$key' key: $($row|ConvertTo-Json -Compress)"}
+        if($key -notin $firedKeys){throw "The recorded burst never carried the script's own '$key' bank key (fired: $($firedKeys -join ','))"}
+    }
     # At least one complete original burst must have produced the whole 137-bullet volley, and the
     # ticket's normal mode is the only mode that may answer for it: a Challenge round fires the
     # original's two-rocket variant, which owner_rules excludes.
@@ -134,6 +143,23 @@ try{
     }
     if(-not $b.windowCoveredVolley -or [int]$b.windowBulletFrames -lt 1){
         throw "The client observed no frame with a live replicated projectile (withBullets=$($b.windowBulletFrames))."
+    }
+    # The peak is the performance criterion, not a published curiosity. One burst of the original puts its
+    # whole 137-bullet family into the world on a single tick, so a window that never held that many live
+    # projectiles at once measured something other than this volley, and the Performance measurement only
+    # has a meaning when the requested volleys really overlapped -- which the driver now counts per frame.
+    if([int]$a.windowPeakBullets -lt [int]$a.windowPeakFloor){
+        throw "The measured window peaked at $($a.windowPeakBullets) live projectiles, below the one-volley floor $($a.windowPeakFloor)."
+    }
+    if([int]$a.windowPeakBullets -lt [int]$a.windowSingleRoundPeak){
+        throw "The window peak $($a.windowPeakBullets) was below the fullest single round $($a.windowSingleRoundPeak)."
+    }
+    if($Measurement -eq 'Performance'){
+        if([int]$a.requestedRounds -lt 2){throw "A Performance measurement must ask for at least two original volleys; the driver ran $($a.requestedRounds)."}
+        if([int]$a.windowPeakRounds -lt 2){
+            throw "The Performance window never had two original volleys alive at the same instant (peak rounds $($a.windowPeakRounds), overlap frames $($a.windowOverlapFrames))."
+        }
+        if([int]$a.windowOverlapFrames -lt 1){throw 'The Performance window recorded no frame in which two original volleys were alive.'}
     }
     # Both peers must have taken a real picture during the firing, not before it.
     foreach($peer in @($a,$b)){

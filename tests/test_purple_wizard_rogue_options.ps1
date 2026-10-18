@@ -102,6 +102,30 @@ if($branch -eq 'mage'){
     Check ($validatorBody.Contains('balls[i].tick - balls[i - 1].tick == 60')) 'mage: F7 child spacing is asserted as exactly 60'
     Check (-not $validatorBody.Contains('- 60) <= 2')) 'mage: F7 the invented 2-tick child spacing tolerance is gone'
 }
+if($branch -eq 'rogue'){
+    # #56 F1: an uncovered required condition is not a pass. The flat verdict and the group row must
+    # both refuse it, not only the unobserved list.
+    $allStart=$module.IndexOf('private bool PurpleWizardAllChecks()')
+    $allStop=$module.IndexOf("`n    private ",$allStart+1)
+    Check ($allStart -ge 0 -and $allStop -gt $allStart) 'rogue: the shared verdict method is present'
+    $allBody=$module.Substring($allStart,$allStop-$allStart)
+    Check ($allBody.Contains('if (purpleWizardUncovered) return false;')) 'rogue: an uncovered required condition makes the verdict false'
+    Check ($module.Contains('purpleWizardUncoveredGroups.Add(purpleWizardGroup + ": " + name);')) 'rogue: an uncovered condition is tied to its conclusion group'
+    Check ($module.Contains('foreach (string item in purpleWizardUncoveredGroups)')) 'rogue: the conclusion group refuses its uncovered checks'
+    # #56 F2: the rogue criteria are this ticket's native condition, so Performance must run them with
+    # the same per-tick evidence instead of skipping them behind the Motion early return.
+    Check (-not $module.Contains('if (purpleWizardMotion) PurpleWizardValidateRogue')) 'rogue: the teleport criteria are no longer Motion-only'
+    Check ($module.Contains('            PurpleWizardValidateRogue(shot, tag);')) 'rogue: both measurements call the teleport validator'
+    Check ($module.Contains('if (!p.purpleWizardMotion && shot.branch != "rogue") return;')) 'rogue: the rogue per-tick row is sampled in Performance too'
+    # #56 F3: overlapping, staggered volleys instead of eight sequential ones.
+    Check ($module.Contains('private const float PurpleWizardStaggerSeconds = .5f;')) 'rogue: the stress stagger is a named constant'
+    Check ($module.Contains('nextLaunch = Time.realtimeSinceStartup + PurpleWizardStaggerSeconds;')) 'rogue: a fresh volley is launched on the stagger without waiting for the previous one'
+    Check ($module.Contains('PurpleWizardLaunchRound') -and $module.Contains('PurpleWizardFinalizeRound')) 'rogue: non-blocking launch and one-time finalisation are present'
+    Check ($module.Contains('stressPeakLiveRogueShots') -and $module.Contains('stressTeleportSpreadSeconds')) 'rogue: overlap and teleport stagger are published as evidence'
+    $wrapperText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test_purple_wizard_rogue_native.ps1'))
+    Check ($wrapperText.Contains('reached no verdict for a required condition')) 'rogue: the native wrapper refuses an uncovered item'
+    Check ($wrapperText.Contains('The rogue volleys never overlapped')) 'rogue: the native wrapper refuses a non-overlapping stress run'
+}
 $runsOnce=$false
 try{& (Join-Path $PSScriptRoot ('test_purple_wizard_'+$branches[0].branch+'_native.ps1')) -ProductPath 'not-read.dll' -Out (Join-Path $Out 'must-not-exist') -Measurement Performance -Groups 1}
 catch{$runsOnce=$_.Exception.Message -ceq 'Performance requires overlapping original volleys.'}

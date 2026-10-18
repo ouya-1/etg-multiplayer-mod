@@ -87,6 +87,12 @@ try{
         if($peer.unobserved -or @($peer.unobservedItems).Count -ne 0){
             throw "Peer $($peer.role) left required observations unobserved: $((@($peer.unobservedItems)) -join '; ')"
         }
+        # An uncovered item is a required condition of this ticket that the arena did not produce. It is
+        # recorded rather than failed, so it is enforced here: the run reaches no verdict and is refused
+        # instead of being read as a pass.
+        if($peer.uncovered -or @($peer.uncoveredItems).Count -ne 0){
+            throw "Peer $($peer.role) reached no verdict for a required condition: $((@($peer.uncoveredItems)) -join '; ')"
+        }
         if($peer.schema -ne 1){throw "Peer $($peer.role) published an unexpected evidence schema."}
     }
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
@@ -130,6 +136,25 @@ try{
     if($missing.Count -ne 0){throw "The client never received host projectile id(s): $($missing -join ',')"}
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
+    # The stress axis is the ticket's own overlapping condition, not merely N complete volleys run one
+    # after another: more than one rogue must have been alive at once, and their real teleports must be
+    # staggered in wall-clock time. The driver measures both from this peer's own shot records; the
+    # driver's own checks already fail the run, and these clauses keep a green report from being read
+    # as overlap when the evidence says otherwise.
+    if($Measurement -eq 'Performance'){
+        if([int]$a.stressRoundsKept -lt $Groups){
+            throw "The stress run kept only $($a.stressRoundsKept) complete rogue volleys; $Groups were requested."
+        }
+        if([int]$a.stressPeakLiveRogueShots -lt 2){
+            throw "The rogue volleys never overlapped: peak live rogue bullets=$($a.stressPeakLiveRogueShots)."
+        }
+        if([int]$a.stressTeleportEvents -lt 2 -or [double]$a.stressTeleportSpreadSeconds -lt 0.25){
+            throw "The overlapping rogues did not teleport at staggered times: events=$($a.stressTeleportEvents) spread=$($a.stressTeleportSpreadSeconds)."
+        }
+    }
+    $receipt.stress=@{requested=[int]$a.requestedGroups;launched=[int]$a.stressRoundsLaunched;kept=[int]$a.stressRoundsKept;
+        peakLiveRogue=[int]$a.stressPeakLiveRogueShots;teleportEvents=[int]$a.stressTeleportEvents;
+        teleportSpreadSeconds=[double]$a.stressTeleportSpreadSeconds;staggerSeconds=[double]$a.stressStaggerSeconds}
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{

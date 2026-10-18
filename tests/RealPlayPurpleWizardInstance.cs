@@ -39,6 +39,16 @@ public sealed partial class RealPlayProbe
     // One round budget in real seconds: the root fires its three roles at script ticks 43/116/189
     // and each bullet then lives up to 360 more ticks, so a whole volley fits well inside this.
     private const float PurpleWizardRoundSeconds = 14f;
+    // The stress axis starts a fresh complete volley every half second instead of waiting for the
+    // previous one to end. Several rogues are therefore alive at once, and their own 60-tick enable
+    // and teleport moments are staggered by this offset: that is the ticket's 错峰重叠, not a
+    // sequence of one volley after another.
+    private const float PurpleWizardStaggerSeconds = .5f;
+    // A launch is only started this long before the window closes, so the whole original flight
+    // (three fires at script ticks 43/116/189 plus the longest bullet life of 60+300 ticks) stays
+    // inside the advertised window at the fixture's 60-frame target. The bounded settle wait after
+    // the window only collects native endings; it never extends the measured span.
+    private const float PurpleWizardVolleySpanSeconds = 12f;
 
     private bool PurpleWizardMode
     {
@@ -107,6 +117,10 @@ public sealed partial class RealPlayProbe
         public int bounces, firstBounceTick = -1, lastBounceTick = -1;
         public bool hasBounceModifier;
         public int teleports, lastTeleportTick = -1;
+        // Every real OnTeleport, stamped on the wall clock. The bullet's own tick is identical for
+        // identical flights, so only the wall clock can show that the overlapping rogues really
+        // teleported at staggered moments instead of together.
+        public readonly List<float> teleportTimes = new List<float>();
         public bool teleportEnabledAtSpawn = true;
         // Vanish() reaches BulletManager.DestroyBullet -> Projectile.DieInAir ->
         // HandleBulletDestruction, so a script Vanish and a plain air expiry both report DieInAir and
@@ -194,6 +208,12 @@ public sealed partial class RealPlayProbe
         public int seed, round;
         public string firedBranches;
         public bool targetPresent;
+        // A non-blocking stress round is finalised exactly once, when its complete three-role
+        // volley has really fired, so the scheduler can count it without counting it twice.
+        public bool finalized;
+        // Counted once as a kept requested-role round, even if a late third role only settles after
+        // the measured window has closed.
+        public bool accepted;
         public List<PurpleWizardShot> shots = new List<PurpleWizardShot>();
     }
 
@@ -217,8 +237,18 @@ public sealed partial class RealPlayProbe
     // being silently skipped or answered by a weaker substitute.
     private bool purpleWizardUncovered;
     private readonly List<string> purpleWizardUncoveredItems = new List<string>();
+    // The group each uncovered condition belongs to, so the group row that demanded it cannot read
+    // as true while the flat verdict says the run reached no answer.
+    private readonly List<string> purpleWizardUncoveredGroups = new List<string>();
     private int purpleWizardUnbound, purpleWizardDuplicates, purpleWizardSeedsTried;
     private float purpleWizardStarted, purpleWizardObservedSeconds;
+    // The overlapping stress axis. The peak is measured per frame from this peer's own shot
+    // records; the teleport events and their spread are measured from the real OnTeleport stamps.
+    private int purpleWizardRequestedGroups, purpleWizardStressLaunched, purpleWizardStressKept;
+    private int purpleWizardStressPeakLiveRogue;
+    private int purpleWizardStressTeleportEvents;
+    private float purpleWizardStressTeleportSpreadSeconds;
+    private List<float> purpleWizardStressTeleportTimes = new List<float>();
 
     // C5: the honest, separately-answered conclusion groups. Each group carries its own named checks
     // and its own verdict, so a claim about the object's existence is never answered by the picture,
@@ -599,7 +629,11 @@ public sealed partial class RealPlayProbe
                 shot.bounces++;
             };
         if (teleport != null)
-            teleport.OnTeleport += delegate { shot.teleports++; shot.lastTeleportTick = bullet.Tick; };
+            teleport.OnTeleport += delegate {
+                shot.teleports++;
+                shot.lastTeleportTick = bullet.Tick;
+                shot.teleportTimes.Add(Time.realtimeSinceStartup);
+            };
         run.shots.Add(shot);
         purpleWizardShots.Add(bullet, shot);
         projectile.OnDestruction += delegate(Projectile ending) {
@@ -672,9 +706,9 @@ public sealed partial class RealPlayProbe
         if (p == null || !p.purpleWizardRunning
             || !p.purpleWizardShots.TryGetValue(__instance, out shot) || __instance.Destroyed) return;
         p.RefreshPurpleWizardId(shot);
-        // Registering the mage's live animator happens in BOTH measurements, before the Motion guard:
-        // the fire animation is part of the ticket's native condition and must be observable in a
-        // Performance run too. Sampling the per-tick row stays Motion-only below.
+        // Registering the mage's live animator happens in BOTH measurements, before the branch
+        // guard: the fire animation is part of the ticket's native condition and must be observable
+        // in a Performance run too.
         if (shot.branch == "mage")
         {
             tk2dSpriteAnimator mageAnimator = shot.projectile == null ? null : shot.projectile.spriteAnimator;
@@ -686,7 +720,12 @@ public sealed partial class RealPlayProbe
             // attributes a Play to the shot that currently owns the animator, not to the first one.
             if (mageAnimator != null) p.purpleWizardMageAnimators[mageAnimator] = shot;
         }
-        if (!p.purpleWizardMotion) return;
+        // The rogue's own teleport assertions are part of this ticket's native condition, not a
+        // Motion-only trajectory score: its per-tick row is taken in BOTH measurements so the same
+        // checks (tick 61 state, jump geometry, heading reset, 80-tick clamp) run in a Performance
+        // run instead of being skipped by an early return. Around it only the measurements that a
+        // Performance run does not judge are omitted, keeping the stress frame cost honest.
+        if (!p.purpleWizardMotion && shot.branch != "rogue") return;
         int tick = __instance.Tick;
         if (tick < 1 || tick <= shot.sampledTicks) return;
         PurpleWizardSample sample = new PurpleWizardSample
@@ -696,14 +735,24 @@ public sealed partial class RealPlayProbe
             y = __instance.Position.y,
             direction = __instance.Direction,
             speed = __instance.Speed,
+            // NaN is "not measured in this run", never a zero that could be read as a reading.
+            offsetError = float.NaN,
+            aimError = float.NaN,
+            playerDistance = float.NaN,
+            targetDistance = float.NaN,
             lostTarget = PurpleWizardHasLostTarget(__instance)
         };
-        float offset = PurpleWizardHorizontalOffset == null || shot.bullet == null ? 0f
-            : (float)PurpleWizardHorizontalOffset.GetValue(shot.bullet);
-        sample.offsetError = p.PurpleWizardOffsetError(__instance, offset);
+        // The rogue's heading reset is scored against the same aim point the product uses; the
+        // offset/target-distance measurements are only published and scored by the Motion branches.
         sample.aimError = p.PurpleWizardAimError(__instance);
-        sample.playerDistance = p.PurpleWizardPlayerDistance(__instance.Position);
-        sample.targetDistance = p.PurpleWizardTargetDistance(__instance);
+        if (p.purpleWizardMotion)
+        {
+            float offset = PurpleWizardHorizontalOffset == null || shot.bullet == null ? 0f
+                : (float)PurpleWizardHorizontalOffset.GetValue(shot.bullet);
+            sample.offsetError = p.PurpleWizardOffsetError(__instance, offset);
+            sample.playerDistance = p.PurpleWizardPlayerDistance(__instance.Position);
+            sample.targetDistance = p.PurpleWizardTargetDistance(__instance);
+        }
         if (shot.branch == "bard")
         {
             // Read only for the evidence row. The assertion derives the cap from elapsed ticks, so a
@@ -816,13 +865,15 @@ public sealed partial class RealPlayProbe
         Log("PURPLE-WIZARD-HARNESS-FAILURE " + reason);
     }
 
-    // An uncovered boundary is neither a pass nor a failure: the assertion's scenario never occurred,
-    // so it is recorded by name in the evidence and left out of the checks list. It deliberately does
-    // not touch purpleWizardPassed or purpleWizardHarnessFailed.
+    // An uncovered boundary is recorded by name and tied to the group whose required condition it
+    // was: the ticket demands the behaviour, the arena did not produce it, so that group's verdict is
+    // false and the run cannot read as a pass. It is still not a HARNESS failure -- nothing about the
+    // fixture went wrong -- which is why it is kept apart from purpleWizardUnobserved.
     private void PurpleWizardUncovered(string name, string why)
     {
         purpleWizardUncovered = true;
         purpleWizardUncoveredItems.Add(name + " -- " + why);
+        purpleWizardUncoveredGroups.Add(purpleWizardGroup + ": " + name);
         Log("PURPLE-WIZARD-UNCOVERED " + name + " (" + why + ")");
     }
 
@@ -901,6 +952,13 @@ public sealed partial class RealPlayProbe
             purpleWizardWindowFrames++;
             purpleWizardWindowPeakBullets = Math.Max(purpleWizardWindowPeakBullets, alive);
             if (alive > 0) purpleWizardWindowBulletFrames++;
+            // The stress axis is only real if more than one of the ticket's own rogue bullets is
+            // alive at the same moment. The peak comes from this peer's own shot records, never
+            // from the launch schedule that was requested.
+            int liveRogue = 0;
+            foreach (PurpleWizardShot live in purpleWizardShots.Values)
+                if (live.branch == "rogue" && live.endTick < 0) liveRogue++;
+            if (liveRogue > purpleWizardStressPeakLiveRogue) purpleWizardStressPeakLiveRogue = liveRogue;
         }
         // The whole-room camera fixture's own ownership state, read from the fixture rather than
         // assumed from the launch argument: roomCameraApplied == the main controller means the
@@ -1174,11 +1232,11 @@ public sealed partial class RealPlayProbe
         return false;
     }
 
-    // One round = one complete original volley. The seed is fixed before BulletScriptSource.Initialize
-    // so the script's own BraveUtility.RandomizeArray consumes a known stream; the volley itself is
-    // never cropped, reordered or re-weighted. After the volley the round's own bullets are given time
-    // to reach their native ending before the next seed is tried.
-    private IEnumerator PurpleWizardRound(int round, int seed)
+    // Launches one real source for one complete original volley and returns immediately. The seed is
+    // fixed before BulletScriptSource.Initialize so the script's own BraveUtility.RandomizeArray
+    // consumes a known stream; the volley itself is never cropped, reordered or re-weighted. Nothing
+    // here waits, so the stress scheduler can have several volleys in flight at once.
+    private PurpleWizardRun PurpleWizardLaunchRound(int round, int seed)
     {
         PurpleWizardRun run = new PurpleWizardRun { round = round, seed = seed };
         purpleWizardRuns.Add(run);
@@ -1195,6 +1253,50 @@ public sealed partial class RealPlayProbe
         UnityEngine.Random.InitState(seed);
         try { source.Initialize(); }
         finally { purpleWizardInitializing = null; purpleWizardPendingRun = null; }
+        purpleWizardSeedsTried = round + 1;
+        Log("PURPLE-WIZARD launch round=" + round + " seed=" + seed);
+        return run;
+    }
+
+    // Closes a round exactly once and publishes the roles it really fired. An incomplete round is
+    // still named by its fired roles: it is never counted as containing the requested role, and it is
+    // never silently dropped from the evidence.
+    private void PurpleWizardCloseRound(PurpleWizardRun run)
+    {
+        if (run == null || run.finalized) return;
+        run.finalized = true;
+        run.firedBranches = PurpleWizardBranchList(run);
+        run.targetPresent = PurpleWizardHasBranch(run, PurpleWizardBranch);
+        Log("PURPLE-WIZARD round=" + run.round + " seed=" + run.seed + " fired=" + run.firedBranches
+            + " target=" + PurpleWizardBranch + " present=" + run.targetPresent
+            + " shots=" + run.shots.Count);
+    }
+
+    // Finalises a non-blocking round only when its complete original three-role volley has really
+    // fired. Returns true exactly once, so the scheduler's accepted-round count cannot double-count.
+    private bool PurpleWizardFinalizeRound(PurpleWizardRun run)
+    {
+        if (run == null || run.finalized || run.shots.Count < PurpleWizardVolleyLength) return false;
+        PurpleWizardCloseRound(run);
+        return true;
+    }
+
+    // Counts a finalised round once when the requested role is really in it. Kept separate from the
+    // publication fields so a round may be finalised before the window closes and still be accepted
+    // after a late spawn settles.
+    private static bool PurpleWizardAcceptRound(PurpleWizardRun run)
+    {
+        if (run == null || run.accepted || !run.targetPresent) return false;
+        run.accepted = true;
+        return true;
+    }
+
+    // The Motion round stays sequential: one complete volley, then wait for its own bullets to reach
+    // their native ending before the next seed is tried. The overlap the ticket asks for belongs to
+    // the stress axis, not to the per-tick trajectory scoring.
+    private IEnumerator PurpleWizardRound(int round, int seed)
+    {
+        PurpleWizardRun run = PurpleWizardLaunchRound(round, seed);
         float until = Time.realtimeSinceStartup + PurpleWizardRoundSeconds;
         while (Time.realtimeSinceStartup < until)
         {
@@ -1218,11 +1320,7 @@ public sealed partial class RealPlayProbe
         // silently dropped, so "nothing landed" can never be mistaken for "nothing was observed".
         purpleWizardHitNotApplied += purpleWizardPendingHits.Count;
         purpleWizardPendingHits.Clear();
-        run.firedBranches = PurpleWizardBranchList(run);
-        run.targetPresent = PurpleWizardHasBranch(run, PurpleWizardBranch);
-        purpleWizardSeedsTried = round + 1;
-        Log("PURPLE-WIZARD round=" + round + " seed=" + seed + " fired=" + run.firedBranches
-            + " target=" + PurpleWizardBranch + " present=" + run.targetPresent);
+        PurpleWizardCloseRound(run);
     }
 
     private static string PurpleWizardBranchList(PurpleWizardRun run)
@@ -1357,35 +1455,72 @@ public sealed partial class RealPlayProbe
             float until = Time.realtimeSinceStartup + seconds;
             yield return Barrier("purple-wizard-observers-ready");
             int roundsKept = 0, seedRound = 0;
+            int wanted = purpleWizardMotion ? 1 : Math.Max(1, requestedGroups);
+            purpleWizardRequestedGroups = wanted;
             if (role == "A")
             {
-                // Motion keeps the first volley that really contains the requested role, retrying
-                // seeds up to the contract's 32-round cap. Performance runs the requested number of
-                // complete volleys, each of which must contain the requested role.
-                int wanted = purpleWizardMotion ? 1 : Math.Max(1, requestedGroups);
-                while (roundsKept < wanted && seedRound < PurpleWizardMaxSeeds)
-                {
-                    yield return StartCoroutine(PurpleWizardRound(seedRound, 1000003 + seedRound * 7919));
-                    PurpleWizardRun run = purpleWizardRuns[purpleWizardRuns.Count - 1];
-                    if (run.targetPresent) roundsKept++;
-                    else Log("PURPLE-WIZARD round=" + seedRound + " did not contain " + PurpleWizardBranch
-                        + "; the complete volley was recorded and discarded, next seed");
-                    seedRound++;
-                    // A round that did not contain the requested role is always recorded and retried,
-                    // never cropped, so the retry loop is not cut short by the window either.
-                    if (Time.realtimeSinceStartup < until && (roundsKept < wanted || purpleWizardMotion))
-                        yield return new WaitForSeconds(1f);
-                }
                 if (purpleWizardMotion)
+                {
+                    // Motion keeps the first volley that really contains the requested role, retrying
+                    // seeds up to the contract's 32-round cap. It stays sequential because the
+                    // per-tick trajectory scoring needs one uninterrupted flight at a time.
+                    while (roundsKept < wanted && seedRound < PurpleWizardMaxSeeds)
+                    {
+                        yield return StartCoroutine(PurpleWizardRound(seedRound, 1000003 + seedRound * 7919));
+                        PurpleWizardRun run = purpleWizardRuns[purpleWizardRuns.Count - 1];
+                        if (PurpleWizardAcceptRound(run)) roundsKept++;
+                        else Log("PURPLE-WIZARD round=" + seedRound + " did not contain " + PurpleWizardBranch
+                            + "; the complete volley was recorded and discarded, next seed");
+                        seedRound++;
+                        // A round that did not contain the requested role is always recorded and retried,
+                        // never cropped, so the retry loop is not cut short by the window either.
+                        if (Time.realtimeSinceStartup < until && (roundsKept < wanted || purpleWizardMotion))
+                            yield return new WaitForSeconds(1f);
+                    }
                     Log("PURPLE-WIZARD motion rounds=" + roundsKept + " seeds=" + seedRound
                         + " window-remaining=" + (until - Time.realtimeSinceStartup).ToString("F3", CultureInfo.InvariantCulture));
-                // Fewer complete volleys than requested is a harness shortfall, not a weaker product
-                // result: forcing the count later ("at least one volley") would let a run that asked
-                // for N volleys pass on 1.
-                if (roundsKept < wanted)
-                    PurpleWizardHarnessFailure("only " + roundsKept + " of " + wanted
-                        + " requested complete volleys contained " + PurpleWizardBranch
-                        + " within " + seedRound + " seeds; the seeds and fired branches are in the evidence");
+                }
+                else
+                {
+                    // The stress axis is the ticket's 多个 rogue 错峰瞬移: a fresh complete volley is
+                    // launched every PurpleWizardStaggerSeconds and the scheduler never waits for the
+                    // previous one to end. Each launch re-seeds the original randomization and keeps
+                    // all three roles; a seed without the requested role is still recorded in full and
+                    // only earns no acceptance. Launches stop early enough for the whole flight to
+                    // stay inside the same window peer B observes.
+                    float nextLaunch = Time.realtimeSinceStartup;
+                    while (Time.realtimeSinceStartup < until)
+                    {
+                        // The capture is started without yielding: waiting for the PNG here would
+                        // stall the launch cadence for up to the capture timeout and turn the
+                        // stagger back into one volley at a time. Its own row is appended at request
+                        // time and the file lands while this loop and the settle wait keep running.
+                        if (PurpleWizardCaptureDue()) StartCoroutine(CapturePurpleWizardInFire("overlap"));
+                        // Count complete requested-role volleys exactly once, as soon as their third
+                        // role has really fired; this is also what stops the launch loop.
+                        foreach (PurpleWizardRun running in purpleWizardRuns)
+                            if (PurpleWizardFinalizeRound(running) && PurpleWizardAcceptRound(running)) roundsKept++;
+                        if (roundsKept < wanted && seedRound < PurpleWizardMaxSeeds
+                            && Time.realtimeSinceStartup >= nextLaunch
+                            && Time.realtimeSinceStartup + PurpleWizardVolleySpanSeconds < until)
+                        {
+                            PurpleWizardLaunchRound(seedRound, 1000003 + seedRound * 7919);
+                            seedRound++;
+                            nextLaunch = Time.realtimeSinceStartup + PurpleWizardStaggerSeconds;
+                        }
+                        yield return null;
+                    }
+                    // A round that finished in the last frame is still counted; the rest are closed
+                    // by their real fired roles so the evidence names them instead of dropping them.
+                    foreach (PurpleWizardRun finished in purpleWizardRuns)
+                        if (PurpleWizardFinalizeRound(finished) && PurpleWizardAcceptRound(finished)) roundsKept++;
+                    foreach (PurpleWizardRun launchedRun in purpleWizardRuns) PurpleWizardCloseRound(launchedRun);
+                    purpleWizardStressLaunched = seedRound;
+                    purpleWizardStressKept = roundsKept;
+                    Log("PURPLE-WIZARD stress wanted=" + wanted + " launched=" + seedRound
+                        + " kept=" + roundsKept + " stagger=" + PurpleWizardStaggerSeconds
+                        + " span=" + PurpleWizardVolleySpanSeconds);
+                }
             }
             // The rest of the window is spent with bullets in the world, so the sampled frames really
             // describe bullets and not an empty arena. In Motion mode the window is kept full by
@@ -1414,7 +1549,7 @@ public sealed partial class RealPlayProbe
                 {
                     yield return StartCoroutine(PurpleWizardRound(seedRound, 1000003 + seedRound * 7919));
                     PurpleWizardRun more = purpleWizardRuns[purpleWizardRuns.Count - 1];
-                    if (more.targetPresent) roundsKept++;
+                    if (PurpleWizardAcceptRound(more)) roundsKept++;
                     else Log("PURPLE-WIZARD round=" + seedRound + " did not contain " + PurpleWizardBranch
                         + "; the complete volley was recorded and discarded, next seed");
                     seedRound++;
@@ -1423,7 +1558,55 @@ public sealed partial class RealPlayProbe
             }
             purpleWizardObservedSeconds = Time.realtimeSinceStartup - purpleWizardStarted;
             purpleWizardVolleyCoveredWindow = purpleWizardWindowBulletFrames > 0;
-            BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f);
+            BeginProjectileCasePhase(3);
+            // The measured window is closed above and the phase change stops it being extended. Every
+            // launched volley must still reach its native ending before it is judged; this bounded
+            // settle wait only collects that ending and is never counted as observation. Without it a
+            // stress launch near the deadline could be judged while its own bullets were still alive.
+            float settleUntil = Time.realtimeSinceStartup + PurpleWizardRoundSeconds;
+            while (Time.realtimeSinceStartup < settleUntil)
+            {
+                bool settled = true;
+                foreach (PurpleWizardRun settledRun in purpleWizardRuns)
+                {
+                    if (settledRun.shots.Count < PurpleWizardVolleyLength) settled = false;
+                    foreach (PurpleWizardShot settledShot in settledRun.shots)
+                        if (settledShot.endTick < 0) settled = false;
+                }
+                if (settled) break;
+                yield return null;
+            }
+            // HandleDamage can return before ApplyDamage (reflection, a corpse, the player-delay flag,
+            // an invulnerability frame). Every latch still open once the window has settled never
+            // became a hit and is counted with the other rejections instead of being silently dropped.
+            purpleWizardHitNotApplied += purpleWizardPendingHits.Count;
+            purpleWizardPendingHits.Clear();
+            // Every launched round has now fired its roles and reached its native ending. Re-read the
+            // final shot lists (a round may have been closed before its last role arrived), accept any
+            // late requested-role volley once, and take the harness verdict on this final count. A
+            // launch that never produced its third role is a harness shortfall and is never turned
+            // into a weaker "at least one volley" pass.
+            if (role == "A")
+            {
+                foreach (PurpleWizardRun settledRun in purpleWizardRuns)
+                {
+                    settledRun.firedBranches = PurpleWizardBranchList(settledRun);
+                    settledRun.targetPresent = PurpleWizardHasBranch(settledRun, PurpleWizardBranch);
+                    if (settledRun.shots.Count >= PurpleWizardVolleyLength
+                        && PurpleWizardAcceptRound(settledRun)) roundsKept++;
+                }
+                if (!purpleWizardMotion)
+                {
+                    purpleWizardStressKept = roundsKept;
+                    Log("PURPLE-WIZARD stress settled wanted=" + wanted + " kept=" + roundsKept
+                        + " launched=" + seedRound);
+                }
+                if (roundsKept < wanted)
+                    PurpleWizardHarnessFailure("only " + roundsKept + " of " + wanted
+                        + " requested complete volleys contained " + PurpleWizardBranch
+                        + " within " + seedRound + " seeds; the seeds and fired branches are in the evidence");
+            }
+            yield return new WaitForSeconds(3f);
             ValidatePurpleWizard();
             WritePurpleWizardEvidence();
             yield return Barrier("purple-wizard-evidence");
@@ -1608,6 +1791,19 @@ public sealed partial class RealPlayProbe
         }
         List<PurpleWizardRun> kept = new List<PurpleWizardRun>();
         foreach (PurpleWizardRun run in purpleWizardRuns) if (run.targetPresent) kept.Add(run);
+        // The ticket's stress condition is multiple rogues teleporting at staggered times. The event
+        // stamps are read from the real OnTeleport calls of the complete rounds this peer recorded;
+        // the spread is measured here and judged below, never inferred from the launch schedule.
+        List<float> teleportTimes = new List<float>();
+        foreach (PurpleWizardRun measured in kept)
+            foreach (PurpleWizardShot measuredShot in measured.shots)
+                if (measuredShot.branch == branch)
+                    foreach (float at in measuredShot.teleportTimes) teleportTimes.Add(at);
+        teleportTimes.Sort();
+        purpleWizardStressTeleportTimes = teleportTimes;
+        purpleWizardStressTeleportEvents = teleportTimes.Count;
+        purpleWizardStressTeleportSpreadSeconds = teleportTimes.Count < 2 ? 0f
+            : teleportTimes[teleportTimes.Count - 1] - teleportTimes[0];
         // C3: the authority's own knight world ids, published top-level so the wrapper can join without
         // having to reconstruct which runs counted.
         purpleWizardHostIds.Clear();
@@ -1652,6 +1848,24 @@ public sealed partial class RealPlayProbe
             foreach (PurpleWizardShot shot in run.shots)
                 if (shot.branch == branch) PurpleWizardValidateTarget(shot, run);
         }
+        // The stress axis must really be the ticket's overlapping condition, not N sequential volleys
+        // wearing the same label: more than one rogue alive at the same instant, and the real teleport
+        // events staggered in time rather than one per closed window. Only the authority keeps shot
+        // records, so this is judged where those records exist.
+        if (!purpleWizardMotion && branch == "rogue")
+        {
+            PurpleWizardCheck(purpleWizardStressKept >= 2,
+                "at least two complete original volleys containing the rogue role overlapped the window: "
+                + purpleWizardStressKept + " kept of " + purpleWizardStressLaunched + " launched");
+            PurpleWizardCheck(purpleWizardStressPeakLiveRogue >= 2,
+                "at least two rogue bullets were alive at the same instant: peak "
+                + purpleWizardStressPeakLiveRogue);
+            PurpleWizardCheck(purpleWizardStressTeleportEvents >= 2
+                && purpleWizardStressTeleportSpreadSeconds >= .25f,
+                "the overlapping rogues really teleported at staggered times: "
+                + purpleWizardStressTeleportEvents + " teleports spanning "
+                + purpleWizardStressTeleportSpreadSeconds + " seconds");
+        }
         PurpleWizardPublishGroups();
         purpleWizardValidated = true;
         purpleWizardPassed = PurpleWizardAllChecks();
@@ -1663,6 +1877,11 @@ public sealed partial class RealPlayProbe
         // An unobserved required observation is not a pass. It is named in the evidence and it makes
         // the verdict false, exactly like a failed check, so a run that never looked can never pass.
         if (purpleWizardUnobserved.Count > 0) return false;
+        // An uncovered boundary is not a pass either. The ticket names the behaviour, the arena did
+        // not produce it, so the verdict is false and the run is reported as incomplete instead of
+        // quietly dropping the assertion. It remains distinct from a failed check and from a harness
+        // failure, so the report can still say which one happened.
+        if (purpleWizardUncovered) return false;
         foreach (Dictionary<string, object> item in purpleWizardChecks) if (!(bool)item["passed"]) return false;
         foreach (string group in purpleWizardGroupOrder)
         {
@@ -1679,8 +1898,12 @@ public sealed partial class RealPlayProbe
         if (!purpleWizardGroups.TryGetValue(group, out checks)) checks = new List<Dictionary<string, object>>();
         bool passed = checks.Count > 0;
         foreach (Dictionary<string, object> item in checks) if (!(bool)item["passed"]) passed = false;
-        // A group whose every required observation was merely absent is not true either.
+        // A group whose every required observation was merely absent is not true either. An
+        // unobserved item names its group directly; an uncovered item records the group it was
+        // raised inside, because the ticket demanded that behaviour and this run did not produce it.
         foreach (string item in purpleWizardUnobserved)
+            if (item.StartsWith(group + ":", StringComparison.Ordinal)) passed = false;
+        foreach (string item in purpleWizardUncoveredGroups)
             if (item.StartsWith(group + ":", StringComparison.Ordinal)) passed = false;
         return ChancebulonObject("passed", passed, "checks", checks);
     }
@@ -1726,7 +1949,10 @@ public sealed partial class RealPlayProbe
         {
             PurpleWizardCheck(Math.Abs(offset + 2f) < .001f, "RogueBullet horizontalOffset -2" + tag);
             PurpleWizardCheck(!shot.teleportEnabledAtSpawn, "TeleportProjModifier disabled at spawn" + tag);
-            if (purpleWizardMotion) PurpleWizardValidateRogue(shot, tag);
+            // The teleport is this ticket's native behaviour, so it is judged in every measurement
+            // mode. A Performance run samples the rogue's own per-tick rows (PurpleWizardAfterTick),
+            // which is what lets the same criteria run there instead of being skipped.
+            PurpleWizardValidateRogue(shot, tag);
         }
     }
 
@@ -2268,6 +2494,7 @@ public sealed partial class RealPlayProbe
                     "hasBounceModifier", shot.hasBounceModifier, "bounces", shot.bounces,
                     "lastBounceTick", shot.lastBounceTick, "teleportEnabledAtSpawn", shot.teleportEnabledAtSpawn,
                     "teleports", shot.teleports, "lastTeleportTick", shot.lastTeleportTick,
+                    "teleportTimes", PurpleWizardTeleportRows(shot.teleportTimes),
                     "children", PurpleWizardChildRows(shot),
                     // #54: the fire animation really observed on the live animator. The real player
                     // hits are published separately, keyed by world id, because role B keeps no shot
@@ -2277,7 +2504,7 @@ public sealed partial class RealPlayProbe
                     "fireAnimationTick", shot.fireAnimationTick,
                     "fireAnimationTicks", PurpleWizardTickRows(shot.fireAnimationTicks)));
             runs.Add(ChancebulonObject("round", run.round, "seed", run.seed, "firedBranches", run.firedBranches,
-                "targetPresent", run.targetPresent, "shots", shots));
+                "targetPresent", run.targetPresent, "finalized", run.finalized, "shots", shots));
         }
         List<float> times = new List<float>(); int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "purple-wizard-frames.tsv")))
@@ -2326,6 +2553,17 @@ public sealed partial class RealPlayProbe
             "conclusions", groups,
             "unobserved", purpleWizardUnobserved.Count > 0, "unobservedCount", purpleWizardUnobserved.Count,
             "unobservedItems", purpleWizardUnobserved,
+            // The overlapping stress axis is published as it was measured, so the wrapper can refuse a
+            // Performance run that only ran volleys one after another.
+            "requestedGroups", purpleWizardRequestedGroups,
+            "stressStaggerSeconds", PurpleWizardStaggerSeconds,
+            "stressVolleySpanSeconds", PurpleWizardVolleySpanSeconds,
+            "stressRoundsLaunched", purpleWizardStressLaunched,
+            "stressRoundsKept", purpleWizardStressKept,
+            "stressPeakLiveRogueShots", purpleWizardStressPeakLiveRogue,
+            "stressTeleportEvents", purpleWizardStressTeleportEvents,
+            "stressTeleportSpreadSeconds", purpleWizardStressTeleportSpreadSeconds,
+            "stressTeleportTimes", PurpleWizardTeleportRows(purpleWizardStressTeleportTimes),
             // C3: the ids the authority really published, and the client's per-id replica trajectory.
             "hostIds", hostIds, "hostChildIds", childIds,
             "remoteProjectiles", purpleWizardRemoteRows,
@@ -2356,6 +2594,7 @@ public sealed partial class RealPlayProbe
             "checks", purpleWizardChecks,
             "uncovered", purpleWizardUncovered, "uncoveredCount", purpleWizardUncoveredItems.Count,
             "uncoveredItems", purpleWizardUncoveredItems,
+            "uncoveredGroups", purpleWizardUncoveredGroups,
             "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", purpleWizardObservedSeconds, "frames", times.Count,
             "p50Ms", ProjectileCasePercentile(times, .5f), "p95Ms", ProjectileCasePercentile(times, .95f),
@@ -2366,7 +2605,7 @@ public sealed partial class RealPlayProbe
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
-            "boundary", "One complete original three-role volley per recorded seed; the requested role is selected by reseeding, never by cropping the other roles. Motion re-implements only the original OffsetAimDirection/HasLostTarget for scoring, and that reimplementation only ever scores: it never drives the bullet. A branch whose post-bounce or post-teleport behaviour does not occur inside the arena is recorded as uncovered, not replaced. rendererEnabled is Unity's Renderer.enabled component flag and is never presented as evidence that a bullet reached the screen; onScreenSamples is the separate, real viewport evidence, computed with camera.WorldToViewportPoint against the live main camera, and it is request-frame evidence about where the bullet projected, not a claim about what a PNG shows. The in-fire PNGs are the human-checkable artifact: their rows carry the request frame and say so. boundary candidate: this is the " + branch + " ticket only.");
+            "boundary", "One complete original three-role volley per recorded seed; the requested role is selected by reseeding, never by cropping the other roles. Motion keeps one sequential volley at a time; Performance launches complete volleys on a " + PurpleWizardStaggerSeconds + "-second stagger until the requested number containing the role has overlapped, so several rogues are alive at once, and only the rogue's own per-tick row is sampled in Performance because the teleport assertions are this ticket's native condition. A branch whose post-bounce or post-teleport behaviour does not occur inside the arena is recorded as uncovered and the verdict is false, not replaced. Motion re-implements only the original OffsetAimDirection/HasLostTarget for scoring, and that reimplementation only ever scores: it never drives the bullet. rendererEnabled is Unity's Renderer.enabled component flag and is never presented as evidence that a bullet reached the screen; onScreenSamples is the separate, real viewport evidence, computed with camera.WorldToViewportPoint against the live main camera, and it is request-frame evidence about where the bullet projected, not a claim about what a PNG shows. The in-fire PNGs are the human-checkable artifact: their rows carry the request frame and say so. boundary candidate: this is the " + branch + " ticket only.");
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Purple wizard evidence serialization failed: " + result.FormattedMessages);
@@ -2404,6 +2643,14 @@ public sealed partial class RealPlayProbe
     {
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
         foreach (int tick in ticks) rows.Add(ChancebulonObject("tick", tick));
+        return rows;
+    }
+
+    // Wall-clock stamps of the real OnTeleport calls, one row per event.
+    private static List<Dictionary<string, object>> PurpleWizardTeleportRows(List<float> times)
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        foreach (float seconds in times) rows.Add(ChancebulonObject("seconds", seconds));
         return rows;
     }
 

@@ -93,9 +93,19 @@ public sealed partial class RealPlayProbe
     // One capture burst per run, spaced out, so the request really lands while the burst is alive.
     private const int DragunRocketInFireCaptureLimit = 3;
     private const float DragunRocketInFireCaptureSpacing = 8f;
-    // Bounded client evidence: the burst is up to 137 live bullets at once, so the client's per-id
-    // table is bounded well above the sibling driver's and the bound is published.
-    private const int DragunRocketRemoteMaximumIds = 256;
+    // The Performance schedule starts the next original invocation only once the previous one's own burst
+    // is alive, and never sooner than this: two original volleys must share the world, because that is
+    // exactly what the wrapper's gate ("Performance requires overlapping original volleys") demands and
+    // what a serial schedule could never produce.
+    private const float DragunRocketStaggerSeconds = .5f;
+    // How much of the measured window must remain before another invocation is started. A round's burst
+    // fires within about a second of its start and the burst's own bullets all end inside ~7 s, so a start
+    // with less than this much window left could outlive the span both peers measure.
+    private const float DragunRocketStartLeadSeconds = 8f;
+    // Bounded client evidence: one volley is up to 137 live bullets at once and a Performance window holds
+    // more than one volley, so the client's per-id table is bounded per scheduled round and the resolved
+    // bound is published (remoteIdLimit). A dropped id is counted and named, never silently absorbed.
+    private const int DragunRocketRemoteIdsPerRound = 160;
     private const int DragunRocketRemoteMaximumSamples = 48;
     // Per-tick rows are published for a bounded number of ids per layer, and every shot publishes its
     // own totals and stride, so a truncated series can never be mistaken for the whole flight.
@@ -134,12 +144,28 @@ public sealed partial class RealPlayProbe
         return DragunRocketTicket == "shrapnel" ? "PRJ-BOSS-DRAGUN-SHRAPNEL" : "PRJ-BOSS-DRAGUN-ROCKET";
     }
 
-    // The size of the family THIS ticket answers for: #66's whole 137-bullet burst, or #67's 12
-    // fragments. Published as hostIdLimit and used as the authority id-set bound, so the fragment
-    // ticket is never judged against a 137 total it can never reach.
-    private int DragunRocketHostIdLimit()
+    // The size of the family THIS ticket answers for in ONE original invocation: #66's whole 137-bullet
+    // burst, or #67's 12 fragments. Published per round, so the fragment ticket is never judged against a
+    // 137 total it can never reach.
+    private int DragunRocketHostIdLimitPerRound()
     {
         return DragunRocketTicket == "shrapnel" ? DragunRocketShrapnelCount : DragunRocketBurstCount;
+    }
+
+    // The authority id set accumulates over every original invocation the window really ran, so the
+    // published bound is the per-round family size times the rounds actually recorded. A single-volley
+    // bound would have rejected the second round of every Performance measurement.
+    private int DragunRocketHostIdLimit()
+    {
+        return DragunRocketHostIdLimitPerRound() * Math.Max(1, dragunRocketRuns.Count);
+    }
+
+    // The client's per-id table is bounded per SCHEDULED round: an overlapping Performance window
+    // legitimately presents more than one volley's ids to the client at once, and the client never runs a
+    // round of its own, so its bound cannot be derived from the rounds this peer recorded.
+    private int DragunRocketRemoteIdLimit()
+    {
+        return DragunRocketRemoteIdsPerRound * Math.Max(1, dragunRocketRequestedRounds);
     }
 
     private sealed class DragunRocketShot
@@ -152,6 +178,15 @@ public sealed partial class RealPlayProbe
         // runRound is the round the shot was fired in. It is copied onto every child as well, so a
         // child can be attributed even on a peer that keeps no rocket record of its own.
         public int spriteId, ordinal, runRound, spawnTick, spawnFrame, parentTick = -1, endTick = -1, parentOrdinal = -1;
+        // The tick the bullet had when its own Initialize RETURNED, and whether that read really happened.
+        // OnBulletSpawned (decompiled/AIBulletBank.cs:632) runs before Initialize (same file, :635), so a
+        // tick read there is the constructor's 0; this one is measured after the script's first task is
+        // installed (decompiled/Brave.BulletScript/Bullet.cs:234) and before the bullet's first DoTick.
+        public bool spawnTickObserved;
+        // The frame the bullet was destroyed on. Time.frameCount is the one clock that can be compared
+        // between two different bullets, so the burst is anchored to its parent's end frame as well as to
+        // the parent's own tick.
+        public int endFrame = -1;
         public uint worldId;
         public BulletScriptBehavior projection;
         // The sign of the previous non-zero lateral sample, so the number of centreline crossings can be
@@ -214,6 +249,14 @@ public sealed partial class RealPlayProbe
         public bool challengeMode;
         public float burstSeconds = -1f;
         public float startedAt = -1f;
+        // The most bullets of this one round that were alive on a single sampled frame. Published and used
+        // as the reference the overlapping window peak is compared against.
+        public int livePeak;
+        // Whether the driver really ended this round's rocket itself, and whether the round has been
+        // stepped to its end. A round is no longer a blocking coroutine: it is started, then advanced once
+        // per frame while other rounds may be running at the same time.
+        public bool killed, finished;
+        public float deadline = -1f;
         public List<DragunRocketShot> shots = new List<DragunRocketShot>();
     }
 
@@ -281,6 +324,15 @@ public sealed partial class RealPlayProbe
     private int dragunRocketNonFiniteMeasurements;
     // How much of the measured window really had bullets in the world.
     private int dragunRocketWindowFrames, dragunRocketWindowBulletFrames, dragunRocketWindowPeakBullets;
+    // The overlap evidence of the same window: how many original invocations were alive at once (peak and
+    // frame count), the best single round's own peak, and when the world peak happened. Without these a
+    // serial schedule whose volleys never met was indistinguishable from a real overlapping load.
+    private int dragunRocketWindowPeakRounds, dragunRocketWindowOverlapFrames;
+    private int dragunRocketWindowSingleRoundPeak, dragunRocketWindowPeakFloor;
+    private float dragunRocketWindowPeakAtSeconds = -1f;
+    // How many original invocations this measurement asked for. Motion asks for one, Performance asks for
+    // the wrapper's -ProjectileCount, and the overlap criterion applies only to the latter.
+    private int dragunRocketRequestedRounds;
     private bool dragunRocketBurstCoveredWindow;
     private readonly List<Dictionary<string, object>> dragunRocketInFireCaptures = new List<Dictionary<string, object>>();
     private float dragunRocketNextCaptureAt;
@@ -295,11 +347,16 @@ public sealed partial class RealPlayProbe
     {
         if (!DragunRocketMode) return;
         dragunRocketMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
-        // Bind each BulletScriptSource to the round it belongs to.  BulletScriptSource.Initialize
-        // assigns RootTransform before it calls Bullet.Initialize, so this read-only prefix sees the
-        // source transform; the script's own Top() then fires the rocket on its first tick.
+        // Bind each BulletScriptSource to the round it belongs to, and take every bullet's own birth tick
+        // where it can really be read.  BulletScriptSource.Initialize assigns RootTransform before it
+        // calls Bullet.Initialize, so this read-only prefix sees the source transform; the script's own
+        // Top() then fires the rocket on its first tick.  The postfix runs AFTER Initialize and before the
+        // bullet's first DoTick, which is the earliest instant a bullet has a meaningful tick at all: the
+        // bank's OnBulletSpawned (decompiled/AIBulletBank.cs:632) is invoked before Initialize (:635), so a
+        // tick read there is always the constructor's 0.
         observation.Patch(AccessTools.Method(typeof(Bullet), "Initialize"),
-            prefix: new HarmonyMethod(typeof(RealPlayProbe), "DragunRocketBeforeInitialize"));
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "DragunRocketBeforeInitialize"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "DragunRocketAfterInitialize"));
         // The whole burst is fired from Rocket.OnBulletDestruction, which is not a Script, so Fire does
         // not copy a RootTransform onto the 137 children.  This pair records the bullet that really
         // called Fire, so every child is attached to its real parent instead of being guessed by
@@ -340,6 +397,21 @@ public sealed partial class RealPlayProbe
         p.dragunRocketPendingRun = null;
     }
 
+    // The bullet's own spawn tick, read where it exists: after Initialize installed the script's first
+    // task (decompiled/Brave.BulletScript/Bullet.cs:234) and before DoTick (:253) increments Tick. A bullet
+    // fired by the rocket's death still reads 0 here -- that is the true value of its own clock -- while
+    // the firing rocket's tick, which is the tick the burst really happened on, is carried by parentTick.
+    public static void DragunRocketAfterInitialize(Bullet __instance)
+    {
+        RealPlayProbe p = instance;
+        DragunRocketShot shot;
+        if (p == null || !p.dragunRocketRunning || __instance == null) return;
+        if (!p.dragunRocketShots.TryGetValue(__instance, out shot)) return;
+        shot.spawnTick = __instance.Tick;
+        shot.spawnTickObserved = true;
+        shot.spawnFrame = Time.frameCount;
+    }
+
     public static void DragunRocketBeforeFire(Bullet __instance)
     {
         if (instance != null) instance.dragunRocketFiringParent = __instance;
@@ -377,6 +449,7 @@ public sealed partial class RealPlayProbe
         if (shot.endTick < 0)
         {
             shot.endTick = bullet.Tick;
+            shot.endFrame = Time.frameCount;
             if (shot.termination == null) shot.termination = reason;
         }
     }
@@ -444,7 +517,8 @@ public sealed partial class RealPlayProbe
             direction = bullet.Direction,
             speed = bullet.Speed,
             damage = projectile.baseData.damage,
-            spawnTick = bullet.Tick,
+            // spawnTick is written by the Bullet.Initialize postfix, i.e. after the engine has really
+            // initialized the bullet; a read here would be the constructor's untouched 0.
             spawnFrame = Time.frameCount,
             prefab = bankEntry == null || bankEntry.BulletObject == null ? null : bankEntry.BulletObject.name,
             sprite = projectile.sprite == null ? null : projectile.sprite.name,
@@ -474,7 +548,11 @@ public sealed partial class RealPlayProbe
         dragunRocketShots.Add(bullet, shot);
         if (layer == "rocket") shot.armed = true;
         projectile.OnDestruction += delegate(Projectile ending) {
-            if (dragunRocketRunning && shot.endTick < 0) shot.endTick = bullet.Tick;
+            if (dragunRocketRunning && shot.endTick < 0)
+            {
+                shot.endTick = bullet.Tick;
+                shot.endFrame = Time.frameCount;
+            }
         };
         Log("DRAGUN-ROCKET spawn round=" + run.round + " ordinal=" + shot.ordinal + " layer=" + shot.layer
             + " bank=" + shot.bankKey + " type=" + shot.runtimeType + " prefab=" + shot.prefab
@@ -571,10 +649,15 @@ public sealed partial class RealPlayProbe
         shot.storedSamples++;
     }
 
+    // The perpendicular the SCRIPT itself offsets along, in the script's own sign:
+    // ShrapnelBullet.Top writes Position = truePosition + BraveMathCollege.DegreesToVector(trueDirection - 90f,
+    // offsetMagnitude), i.e. the forward vector rotated -90 degrees, (sin, -cos). Building the opposite
+    // vector (-sin, cos) made every lateral sample read -offsetMagnitude, which put the straight-centre
+    // residual AND the swing error at ~2|offset| and failed both comparisons on a correct flight.
     private static Vector2 DragunRocketPerpendicular(float degrees)
     {
         float radians = degrees * ((float)Math.PI / 180f);
-        return new Vector2(-(float)Math.Sin(radians), (float)Math.Cos(radians));
+        return new Vector2((float)Math.Sin(radians), -(float)Math.Cos(radians));
     }
 
     private void RefreshDragunRocketId(DragunRocketShot shot)
@@ -695,8 +778,17 @@ public sealed partial class RealPlayProbe
         {
             int alive = projectileCaseMap == null ? 0 : projectileCaseMap.Count;
             dragunRocketWindowFrames++;
-            dragunRocketWindowPeakBullets = Math.Max(dragunRocketWindowPeakBullets, alive);
+            if (alive > dragunRocketWindowPeakBullets)
+            {
+                dragunRocketWindowPeakBullets = alive;
+                dragunRocketWindowPeakAtSeconds = Time.realtimeSinceStartup - dragunRocketStarted;
+            }
             if (alive > 0) dragunRocketWindowBulletFrames++;
+            // The same frames, counted a second time from this peer's own round records: how many original
+            // invocations were alive at once and how many bullets each of them still had. The window peak
+            // is judged against these numbers, so an overlapping load becomes a measurement instead of a
+            // claim the wrapper makes on the driver's behalf.
+            ObserveDragunRocketRounds();
         }
         if (roomCameraEnabled)
         {
@@ -731,6 +823,52 @@ public sealed partial class RealPlayProbe
         if (role == "B") ObserveDragunRocketReplicas(camera);
     }
 
+    // Per-round liveness on this frame. Only the authority runs rounds, so the client publishes nothing
+    // here. round.livePeak is the most bullets of ONE original invocation that were ever alive together,
+    // which is the reference the world peak is compared against: a burst of the original puts its whole
+    // 137-bullet family in the world on one tick, so a window that never reached that many live
+    // projectiles did not measure the volley at all, and a window whose two rounds never met cannot
+    // report a peak above one round's own.
+    private void ObserveDragunRocketRounds()
+    {
+        if (role != "A") return;
+        int rounds = 0;
+        foreach (DragunRocketRun run in dragunRocketRuns)
+        {
+            int live = 0;
+            foreach (DragunRocketShot shot in run.shots)
+                if (shot.projectile != null && shot.endTick < 0) live++;
+            if (live > run.livePeak) run.livePeak = live;
+            if (live > 0) rounds++;
+            if (run.livePeak > dragunRocketWindowSingleRoundPeak)
+                dragunRocketWindowSingleRoundPeak = run.livePeak;
+        }
+        if (rounds > dragunRocketWindowPeakRounds) dragunRocketWindowPeakRounds = rounds;
+        if (rounds >= 2) dragunRocketWindowOverlapFrames++;
+    }
+
+    // Whether any earlier round's burst still has a live bullet. The staggered Performance schedule only
+    // starts another original invocation while this holds, so the overlap the wrapper demands exists by
+    // construction rather than by hope.
+    private bool DragunRocketBurstAlive()
+    {
+        foreach (DragunRocketRun run in dragunRocketRuns)
+        {
+            if (run.shots.Count < DragunRocketBurstCount + 1) continue;
+            foreach (DragunRocketShot shot in run.shots)
+                if (shot.layer != "rocket" && shot.projectile != null && shot.endTick < 0) return true;
+        }
+        return false;
+    }
+
+    private int DragunRocketLiveShots()
+    {
+        int live = 0;
+        foreach (DragunRocketShot shot in dragunRocketShots.Values)
+            if (shot.projectile != null && shot.endTick < 0) live++;
+        return live;
+    }
+
     // Role B's real, by-id validation of the replicas it actually received.  A replica whose Projectile
     // is not created yet (or is already destroyed) is a genuine "not observed" state and is recorded as
     // such, never counted as a pass.
@@ -748,7 +886,7 @@ public sealed partial class RealPlayProbe
                     if ((uint)candidate["id"] == id) { row = candidate; break; }
                 if (row == null)
                 {
-                    if (dragunRocketRemoteRows.Count >= DragunRocketRemoteMaximumIds)
+                    if (dragunRocketRemoteRows.Count >= DragunRocketRemoteIdLimit())
                     { dragunRocketRemoteRowsDropped++; continue; }
                     row = ChancebulonObject("id", id, "spriteId", -1, "spriteName", null, "collection", null,
                         "rendererEnabled", false, "samples", 0, "onScreenSamples", 0,
@@ -1053,7 +1191,12 @@ public sealed partial class RealPlayProbe
     // its own rocket (or, in Challenge mode, its own two rockets), and the rocket's own death runs the
     // original Rocket.OnBulletDestruction. Nothing here constructs a Rocket, a ShrapnelBullet or a
     // SpeedChangingBullet and nothing here calls Fire.
-    private IEnumerator DragunRocketRound(int round)
+    //
+    // A round used to be a blocking coroutine that waited for every bullet of its own burst to end before
+    // the next round could start, which is why the wrapper's "Performance requires overlapping original
+    // volleys" premise could never hold. It is now a start step plus a per-frame advance step, so several
+    // original invocations can be alive at the same instant.
+    private void DragunRocketBeginRound(int round)
     {
         DragunRocketRun run = new DragunRocketRun { round = round };
         dragunRocketRuns.Add(run);
@@ -1074,54 +1217,65 @@ public sealed partial class RealPlayProbe
         run.challengeMode = ChallengeManager.CHALLENGE_MODE_ACTIVE;
         dragunRocketChallengeModeAtFire = run.challengeMode;
         run.startedAt = Time.realtimeSinceStartup;
+        run.deadline = run.startedAt + DragunRocketRoundSeconds;
         try { source.Initialize(); }
         finally { dragunRocketInitializing = null; dragunRocketPendingRun = null; }
-        float until = Time.realtimeSinceStartup + DragunRocketRoundSeconds;
-        bool killed = false;
-        // The arming window: the rocket must spawn and then be ended by the driver, ONCE ITS OWN FLIGHT
-        // has brought it down to the staging band. The original fires it straight down at speed 40 from
-        // the top of the room, so waiting for the measured height rather than for a tick count makes the
-        // kill follow the rocket's real motion instead of a driver-chosen countdown. The kill uses
-        // Projectile.DieInAir, which reaches HandleDestruction(null) -> DestroyType.DieInAir -> the
-        // original's own OnBulletDestruction with the burst unmodified, and the tick it happened on is
-        // recorded for the anchoring assertion.
+        Log("DRAGUN-ROCKET round-start round=" + round + " challenge=" + run.challengeMode
+            + " liveShots=" + DragunRocketLiveShots());
+    }
+
+    // Whether another original invocation may start on this frame. The Performance measurement is the one
+    // whose schedule must REALLY overlap, so after the first round it only starts when an earlier round's
+    // burst still has live bullets; Motion keeps the old serial re-fire (one round only once the arena is
+    // empty again), because its model is a single flight.
+    private bool DragunRocketShouldStartRound(int roundsKept, int wanted, float nextRoundAt, float until)
+    {
+        if (roundsKept >= DragunRocketMaxRounds) return false;
+        if (Time.realtimeSinceStartup < nextRoundAt) return false;
+        if (Time.realtimeSinceStartup + DragunRocketStartLeadSeconds > until) return false;
+        if (roundsKept < wanted)
+            return dragunRocketMotion || roundsKept == 0 || DragunRocketBurstAlive();
+        return dragunRocketMotion && DragunRocketLiveShots() == 0;
+    }
+
+    // One advance step of one round. The arming window is unchanged: the rocket must spawn and then be
+    // ended by the driver, ONCE ITS OWN FLIGHT has brought it down to the staging band. The original fires
+    // it straight down at speed 40 from the top of the room, so waiting for the measured height rather than
+    // for a tick count makes the kill follow the rocket's real motion instead of a driver-chosen
+    // countdown. The kill uses Projectile.DieInAir, which reaches HandleDestruction(null) ->
+    // DestroyType.DieInAir -> the original's own OnBulletDestruction with the burst unmodified, and the
+    // tick it happened on is recorded for the anchoring assertion.
+    private void DragunRocketStepRound(DragunRocketRun run)
+    {
+        if (run.finished) return;
         float armFloor = dragunRocketRoom.area.UnitBottomLeft.y + DragunRocketArmFloorMargin;
-        while (Time.realtimeSinceStartup < until)
+        bool allEnded = true;
+        // The kill is collected first and applied after the enumeration. DieInAir reaches the rocket's own
+        // OnBulletDestruction, which APPENDS the 137 children to this very run.shots list, so killing inside
+        // the foreach would invalidate the enumerator and abort the advance step mid-round.
+        List<Projectile> kills = new List<Projectile>();
+        foreach (DragunRocketShot candidate in run.shots)
         {
-            bool allEnded = true;
-            foreach (DragunRocketShot candidate in run.shots)
-            {
-                if (candidate.layer != "rocket")
-                {
-                    if (candidate.endTick < 0) allEnded = false;
-                    continue;
-                }
-                if (candidate.endTick >= 0) continue;
-                allEnded = false;
-                // The band is anchored to the arena's own floor, and the rocket's live position is what
-                // decides whether it has reached it. A rocket that never gets there is left to the
-                // round deadline, where its own native end is recorded instead.
-                bool low = candidate.projectile != null
-                    && candidate.projectile.transform.position.y <= armFloor;
-                if (!low) continue;
-                candidate.armTick = candidate.bullet == null ? -1 : candidate.bullet.Tick;
-                killed = true;
-                candidate.projectile.DieInAir();
-            }
-            if (run.shots.Count >= DragunRocketBurstCount + 1 && allEnded) break;
-            if (DragunRocketCaptureDue())
-            {
-                yield return StartCoroutine(CaptureDragunRocketInFire("round"
-                    + round.ToString("D2", CultureInfo.InvariantCulture)));
-                continue;
-            }
-            yield return null;
+            if (candidate.endTick >= 0) continue;
+            allEnded = false;
+            if (candidate.layer != "rocket") continue;
+            bool low = candidate.projectile != null
+                && candidate.projectile.transform.position.y <= armFloor;
+            if (!low) continue;
+            candidate.armTick = candidate.bullet == null ? -1 : candidate.bullet.Tick;
+            run.killed = true;
+            kills.Add(candidate.projectile);
         }
+        foreach (Projectile kill in kills) kill.DieInAir();
+        bool complete = run.shots.Count >= DragunRocketBurstCount + 1 && allEnded;
+        if (!complete && Time.realtimeSinceStartup < run.deadline) return;
+        run.finished = true;
+        run.burstSeconds = Time.realtimeSinceStartup - run.startedAt;
         dragunRocketHitNotApplied += dragunRocketPendingHits.Count;
         dragunRocketPendingHits.Clear();
-        run.burstSeconds = Time.realtimeSinceStartup - run.startedAt;
-        Log("DRAGUN-ROCKET round=" + round + " shots=" + run.shots.Count
-            + " challenge=" + run.challengeMode + " killed=" + killed);
+        Log("DRAGUN-ROCKET round=" + run.round + " shots=" + run.shots.Count
+            + " challenge=" + run.challengeMode + " killed=" + run.killed
+            + " endedInsideDeadline=" + complete + " burstSeconds=" + run.burstSeconds);
     }
 
     private IEnumerator DragunRocketChecks()
@@ -1220,40 +1374,39 @@ public sealed partial class RealPlayProbe
             yield return Barrier("dragun-rocket-observers-ready");
             int roundsKept = 0;
             dragunRocketRoundsKept = 0;
-            if (role == "A")
-            {
-                int wanted = dragunRocketMotion ? 1 : Math.Max(1, requestedGroups);
-                while (roundsKept < wanted && roundsKept < DragunRocketMaxRounds)
-                {
-                    yield return StartCoroutine(DragunRocketRound(roundsKept));
-                    roundsKept++;
-                    dragunRocketRoundsKept = roundsKept;
-                    if (Time.realtimeSinceStartup < until && roundsKept < wanted)
-                        yield return new WaitForSeconds(1f);
-                }
-                if (roundsKept < wanted)
-                    DragunRocketHarnessFailure("only " + roundsKept + " of " + wanted
-                        + " requested burst rounds could be run inside the window");
-            }
+            // Motion measures ONE round's own flight and then re-fires it serially, which is the shape its
+            // model was written for. Performance must put the wrapper's -ProjectileCount original
+            // invocations in the world AT THE SAME TIME -- that is the load its axis is about -- so the
+            // schedule below staggers them: the next round only starts while an earlier round's own burst
+            // still has live bullets, and never earlier than DragunRocketStaggerSeconds.
+            int wanted = dragunRocketMotion ? 1 : Math.Max(1, requestedGroups);
+            dragunRocketRequestedRounds = wanted;
+            float nextRoundAt = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup < until)
             {
+                if (role == "A")
+                {
+                    if (DragunRocketShouldStartRound(roundsKept, wanted, nextRoundAt, until))
+                    {
+                        DragunRocketBeginRound(roundsKept);
+                        roundsKept++;
+                        dragunRocketRoundsKept = roundsKept;
+                        nextRoundAt = Time.realtimeSinceStartup
+                            + (dragunRocketMotion ? 0f : DragunRocketStaggerSeconds);
+                    }
+                    foreach (DragunRocketRun run in dragunRocketRuns) DragunRocketStepRound(run);
+                }
                 if (DragunRocketCaptureDue())
                 {
-                    yield return StartCoroutine(CaptureDragunRocketInFire("tail"));
+                    yield return StartCoroutine(CaptureDragunRocketInFire("window"
+                        + Math.Max(1, roundsKept).ToString("D2", CultureInfo.InvariantCulture)));
                     continue;
-                }
-                // A round is a blocking coroutine; one started near the deadline would fire its burst
-                // past the window both peers measure, so a re-fire only starts when a whole round still
-                // fits. That keeps the observed span a subset of the advertised one by construction.
-                if (role == "A" && dragunRocketMotion && roundsKept < DragunRocketMaxRounds
-                    && (projectileCaseMap == null ? 0 : projectileCaseMap.Count) == 0
-                    && Time.realtimeSinceStartup + DragunRocketRoundSeconds < until)
-                {
-                    yield return StartCoroutine(DragunRocketRound(roundsKept));
-                    roundsKept++;
                 }
                 yield return null;
             }
+            if (roundsKept < wanted)
+                DragunRocketHarnessFailure("only " + roundsKept + " of " + wanted
+                    + " requested burst rounds could be started inside the window");
             dragunRocketObservedSeconds = Time.realtimeSinceStartup - dragunRocketStarted;
             dragunRocketBurstCoveredWindow = dragunRocketWindowBulletFrames > 0;
             BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f);
@@ -1302,11 +1455,20 @@ public sealed partial class RealPlayProbe
     }
 
     // The window really had bullets in it, or the harness says it did not cover the burst. A harness
-    // shortfall, not a product verdict, and never silently a pass.
+    // shortfall, not a product verdict, and never silently a pass. The peak is a judgement, not a
+    // published curiosity: one burst of the original puts DragunRocketBurstCount children into the world
+    // on a single tick, so a window that never held that many live projectiles at once did not measure the
+    // volley at all, and a Performance window whose rounds never met fails on the overlap it was asked for.
+    private int DragunRocketWindowPeakFloor()
+    {
+        return DragunRocketBurstCount;
+    }
+
     private void DragunRocketGroupWindow()
     {
         string group = "performance";
         dragunRocketGroup = group;
+        dragunRocketWindowPeakFloor = DragunRocketWindowPeakFloor();
         DragunRocketGroup(group, dragunRocketWindowBulletFrames > 0,
             "measured window contained frames with live projectiles: " + dragunRocketWindowBulletFrames
             + " of " + dragunRocketWindowFrames + " frames, peak " + dragunRocketWindowPeakBullets);
@@ -1317,7 +1479,45 @@ public sealed partial class RealPlayProbe
                 + " frames and none of them had a projectile in the world, so sampleSeconds measured silence");
             DragunRocketHarnessFailure("the measured window contained no frame with live bullets ("
                 + dragunRocketWindowFrames + " frames sampled)");
+            return;
         }
+        if (role != "A")
+        {
+            // The client never runs a round of its own, so its peak is the replica map it really held.
+            DragunRocketGroup(group, dragunRocketWindowPeakBullets >= 1,
+                "the client's replica map held live replicas at its peak: " + dragunRocketWindowPeakBullets
+                + " at " + dragunRocketWindowPeakAtSeconds + " s of the window");
+            return;
+        }
+        // The peak is the load criterion: the window must have held one whole original burst (137 bullets)
+        // at one instant. It is read from the product's own host projectiles map, so a map that lost the
+        // burst cannot pass this on the driver's own bookkeeping.
+        DragunRocketGroup(group, dragunRocketWindowPeakBullets >= dragunRocketWindowPeakFloor,
+            "window peak " + dragunRocketWindowPeakBullets + " live projectiles reached the one-volley floor "
+            + dragunRocketWindowPeakFloor + " at " + dragunRocketWindowPeakAtSeconds + " s");
+        // The same frame counted from this peer's own round records: the product map must hold at least the
+        // best single round's own bullets. A map that dropped them would be visible here.
+        DragunRocketGroup(group, dragunRocketWindowPeakBullets >= dragunRocketWindowSingleRoundPeak,
+            "window peak " + dragunRocketWindowPeakBullets + " covered the fullest single round "
+            + dragunRocketWindowSingleRoundPeak + " live bullets");
+        if (dragunRocketRequestedRounds >= 2)
+        {
+            // The wrapper refuses a Performance measurement with fewer than two volleys, and this is the
+            // number that makes that premise a measurement: two original invocations alive together.
+            DragunRocketGroup(group, dragunRocketWindowPeakRounds >= 2,
+                "two or more original invocations were alive at the same instant: peak " 
+                + dragunRocketWindowPeakRounds + " rounds over " + dragunRocketWindowOverlapFrames + " frames");
+            if (dragunRocketWindowPeakRounds < 2)
+            {
+                DragunRocketUnobserved(group, "overlapping original invocations",
+                    "the window asked for " + dragunRocketRequestedRounds + " rounds but never had two of them"
+                    + " alive on one frame (" + dragunRocketWindowOverlapFrames + " overlap frames)");
+                DragunRocketHarnessFailure("the Performance window never overlapped two original invocations");
+            }
+        }
+        else
+            DragunRocketUncovered("overlapping original invocations",
+                "the Motion measurement fires one round at a time, so no second invocation could overlap it");
     }
 
     // What the client really received, by id. Nothing here is answered by the authority's own numbers:
@@ -1336,11 +1536,14 @@ public sealed partial class RealPlayProbe
             if (dragunRocketHostIds.Count == 0)
                 DragunRocketUnobserved("peersSync", "the " + DragunRocketTicket + " world id on the authority",
                     "no recorded shot of this burst carried a non-zero world id");
-            // The authority's own id set is bounded by the burst size the original really fired, and the
-            // bound is published so a truncated id set is visible rather than read as the whole burst.
+            // The authority's own id set is bounded by this ticket's family size PER ROUND and the number
+            // of original invocations the window really recorded, and the resolved bound is published so a
+            // truncated id set is visible rather than read as the whole burst.
             DragunRocketGroup("peersSync", dragunRocketHostIds.Count <= DragunRocketHostIdLimit(),
-                "authority id set is within this ticket's own family size: " + dragunRocketHostIds.Count
-                + " of at most " + DragunRocketHostIdLimit());
+                "authority id set is within this ticket's own family size per round: "
+                + dragunRocketHostIds.Count + " of at most " + DragunRocketHostIdLimit()
+                + " (" + DragunRocketHostIdLimitPerRound() + " x " + Math.Max(1, dragunRocketRuns.Count)
+                + " round(s))");
             return;
         }
         DragunRocketGroup("peersSync", dragunRocketRemoteReceived > 0,
@@ -1357,11 +1560,11 @@ public sealed partial class RealPlayProbe
         DragunRocketGroup("peersSync", series, "at least one replica has a non-empty per-frame trajectory series");
         DragunRocketGroup("peersSync", dragunRocketRemoteOnScreen > 0,
             "at least one replica was inside the camera viewport: onScreenSamples=" + dragunRocketRemoteOnScreen);
-        // The client's id set can never exceed the original's own burst size. It is a bound, not a
+        // The client's id set can never exceed the published per-round bound. It is a bound, not a
         // count: the client is allowed to hold fewer, because the snapshot cadence is capped.
-        DragunRocketGroup("peersSync", dragunRocketRemoteRows.Count <= DragunRocketBurstCount,
-            "client id set is within the original burst size: " + dragunRocketRemoteRows.Count
-            + " of at most " + DragunRocketBurstCount);
+        DragunRocketGroup("peersSync", dragunRocketRemoteRows.Count <= DragunRocketRemoteIdLimit(),
+            "client id set is within the published per-round bound: " + dragunRocketRemoteRows.Count
+            + " of at most " + DragunRocketRemoteIdLimit());
         if (dragunRocketRemoteReceived == 0)
             DragunRocketUnobserved("peersSync", "a replicated projectile received on the client",
                 "remoteProjectiles was empty for the whole window, so no received bullet was ever validated");
@@ -1374,7 +1577,7 @@ public sealed partial class RealPlayProbe
         if (dragunRocketRemoteRowsDropped > 0)
             DragunRocketUnobserved("peersSync", "every received replica id was recorded",
                 dragunRocketRemoteRowsDropped + " replica id(s) arrived after the "
-                + DragunRocketRemoteMaximumIds + "-id evidence bound and were not recorded");
+                + DragunRocketRemoteIdLimit() + "-id evidence bound and were not recorded");
     }
 
     // The real screen evidence and the real picture, per peer, both of them named and neither one
@@ -1524,8 +1727,9 @@ public sealed partial class RealPlayProbe
     }
 
     // The rocket itself: the original's own root Top() output, its own resource, and the death that
-    // fires the burst. The tick the driver ended it on and the tick the burst was fired on are compared
-    // here, which anchors the burst to this rocket's own death instead of to a spawn-frame coincidence.
+    // fires the burst. The tick and the frame the driver ended it on are compared with the tick and the
+    // frame the burst was fired on, which anchors the burst to this rocket's own death instead of to a
+    // spawn-frame coincidence.
     private void DragunRocketValidateRocket(DragunRocketRun run, DragunRocketShot rocket)
     {
         string tag = " round " + run.round;
@@ -1561,30 +1765,49 @@ public sealed partial class RealPlayProbe
             return;
         }
         DragunRocketCheck(rocket.armTick >= 0, "the driver's kill was recorded on a live rocket tick" + tag);
-        // The anchoring assertion. OnBulletDestruction runs inside the destruction prefix, i.e. BEFORE
-        // DoTick increments the rocket's Tick, so the children are created on the very tick the rocket is
-        // recorded as ending on -- not on the tick after. Every child is checked against it, and a child
-        // whose spawn tick differs is named rather than tolerated.
+        // The anchoring assertion. A child's OWN tick cannot answer this: OnBulletSpawned
+        // (decompiled/AIBulletBank.cs:632) runs before Bullet.Initialize (:635) and DoTick
+        // (decompiled/Brave.BulletScript/Bullet.cs:253) increments Tick only at the end of a tick, so a
+        // freshly fired child's own tick is 0 -- a clock of its own that starts at birth, never comparable
+        // with the rocket's end tick. The burst is therefore anchored on the three values that ARE the same
+        // clock as the rocket's end:
+        //   * parentTick, the firing rocket's own Tick at the Fire call. OnBulletDestruction runs inside the
+        //     destruction prefix, i.e. before DoTick increments the rocket's Tick, so the rocket's tick during
+        //     the burst is exactly the tick it is recorded as ending on;
+        //   * spawnFrame, Time.frameCount at the child's own Initialize postfix, against the frame the rocket
+        //     ended on;
+        //   * the child's own post-Initialize tick, which must still be 0, proving the tick was read where it
+        //     really exists instead of being copied from the constructor, and its first sampled tick, which
+        //     must be 1.
+        int children = 0, stragglers = 0, wrongFrame = 0, wrongSpawnTick = 0, wrongFirstSample = 0;
         int firstChildTick = -1;
         foreach (DragunRocketShot child in run.shots)
         {
             if (child.layer == "rocket") continue;
-            if (firstChildTick < 0 || child.spawnTick < firstChildTick) firstChildTick = child.spawnTick;
+            children++;
+            if (firstChildTick < 0 || child.parentTick < firstChildTick) firstChildTick = child.parentTick;
+            if (child.parentTick != rocket.endTick) stragglers++;
+            if (child.spawnFrame != rocket.endFrame) wrongFrame++;
+            if (!child.spawnTickObserved || child.spawnTick != 0) wrongSpawnTick++;
+            if (child.firstSampleTick != 1) wrongFirstSample++;
         }
-        if (firstChildTick < 0)
+        if (children == 0)
         {
-            DragunRocketUnobserved("objectExists", "the burst's own spawn tick" + tag,
+            DragunRocketUnobserved("objectExists", "the burst's own parent tick" + tag,
                 "the rocket ended on tick " + rocket.endTick + " but no child of the burst was recorded");
             return;
         }
-        DragunRocketCheck(firstChildTick == rocket.endTick,
-            "the burst was fired on the rocket's own death tick (rocket end " + rocket.endTick
-            + ", first child " + firstChildTick + ")" + tag);
-        int stragglers = 0;
-        foreach (DragunRocketShot child in run.shots)
-            if (child.layer != "rocket" && child.spawnTick != rocket.endTick) stragglers++;
-        DragunRocketCheck(stragglers == 0, "every child of the burst was fired on that same tick ("
-            + stragglers + " straggler(s))" + tag);
+        DragunRocketCheck(stragglers == 0,
+            "every child was fired on the rocket's own end tick (rocket end " + rocket.endTick
+            + ", first child parent tick " + firstChildTick + ", " + stragglers + " straggler(s))" + tag);
+        DragunRocketCheck(wrongFrame == 0,
+            "the burst appeared on the frame the rocket ended (end frame " + rocket.endFrame
+            + ", " + wrongFrame + " child(ren) elsewhere)" + tag);
+        DragunRocketCheck(wrongSpawnTick == 0,
+            "every child's own tick was still 0 when its Initialize returned (" + wrongSpawnTick
+            + " child(ren) with another value or no observation)" + tag);
+        DragunRocketCheck(wrongFirstSample == 0,
+            "every child's first DoTick was its own tick 1 (" + wrongFirstSample + " child(ren) differ)" + tag);
     }
 
     // #66: the whole death volley -- 125 fan bullets across its three speed layers plus the 12 shrapnel,
@@ -1696,9 +1919,10 @@ public sealed partial class RealPlayProbe
     }
 
     // The two-tier ramp, scored from the live bullet rather than from the formula: the bullet spawned at
-    // the tier's start speed, its own ChangeSpeed loop moved it, and it reached 12. The pair that
-    // straddles the first step is asserted explicitly -- ChangeSpeedTask is installed as a task, so its
-    // first `Speed += delta` lands on the tick AFTER the Fire call, i.e. on the pair (spawn -> spawn+1).
+    // the tier's start speed, its own ChangeSpeed loop moved it, and it reached 12. The first step is
+    // asserted explicitly, and it lands on the FIRST DoTick of the bullet: Top() installs ChangeSpeedTask
+    // as a second task and DoTick runs every task of the same pass, so the first sample already carries
+    // one increment (see decompiled/Brave.BulletScript/Bullet.cs:255-266 and :524-531).
     private void DragunRocketValidateRamp(DragunRocketShot shot, float startSpeed, string tag)
     {
         DragunRocketCheck(Math.Abs(shot.speed - startSpeed) < .01f,
@@ -1725,22 +1949,29 @@ public sealed partial class RealPlayProbe
                 "only " + series.Length + " per-tick sample(s) were stored, so the ramp could not be measured");
             return;
         }
-        // The anchoring assertion: the first stored sample is the spawn tick's own value (the speed Fire
-        // set), and the step to the next sample is one ramp increment. If the pair straddling the first
-        // step had been measured one tick early or late this would not hold.
-        DragunRocketCheck(Math.Abs(series[0] - startSpeed) < .01f,
-            "the first sampled tick still carries the spawn speed " + startSpeed + tag);
-        DragunRocketCheck(shot.firstTickChangedSpeed == shot.firstSampleTick + 1,
-            "the ramp's first step landed on the pair (" + shot.firstSampleTick + " -> "
-            + (shot.firstSampleTick + 1) + ")" + tag);
         float wantStep = (DragunRocketRampSpeed - startSpeed) / DragunRocketRampTicks;
+        // The anchoring assertion, measured where the original's own tasks really run. SpeedChangingBullet.Top
+        // calls ChangeSpeed, which appends the ramp as a second task, and DoTick runs EVERY task in the same
+        // pass before it increments Tick (decompiled/Brave.BulletScript/Bullet.cs:255-266; the increment loop
+        // is :524-531). So the very first sampled tick already carries exactly one increment -- it can never
+        // carry the spawn speed -- and the step lands on that first sampled tick itself, not one tick later.
+        DragunRocketCheck(Math.Abs(series[0] - (startSpeed + wantStep)) <= .01f
+                && Math.Abs(shot.speedAtFirstSample - series[0]) <= .0001f,
+            "the first sampled tick carries exactly one ramp increment (" + startSpeed + " + " + wantStep
+            + " = " + series[0] + ")" + tag);
+        DragunRocketCheck(shot.firstTickChangedSpeed == shot.firstSampleTick,
+            "the ramp's first step landed on the first sampled tick itself (tick "
+            + shot.firstSampleTick + ")" + tag);
         int steps = series.Length - 1;
         int monotone = 0;
         for (int i = 1; i < series.Length; i++)
         {
             float step = series[i] - series[i - 1];
             if (step >= -.0001f) monotone++;
-            if (i <= DragunRocketRampTicks)
+            // series[0] is the first sampled tick, which already carries increment 1, so the increments
+            // still inside the 60-tick ramp are the pairs 1..59; the pair at offset 60 is the first tick
+            // after the ramp and is correctly flat.
+            if (i < DragunRocketRampTicks)
                 DragunRocketCheck(Math.Abs(step - wantStep) <= .01f,
                     "ramp increment " + i + " is " + wantStep + " (observed " + step + ")" + tag);
         }
@@ -2069,7 +2300,8 @@ public sealed partial class RealPlayProbe
                     "cameraPositionZ", shot.cameraPosition.z,
                     "originX", shot.origin.x, "originY", shot.origin.y,
                     "collidesWithPlayer", shot.hitsPlayer, "collidesWithTileMap", shot.hitsTiles,
-                    "spawnTick", shot.spawnTick, "spawnFrame", shot.spawnFrame, "endTick", shot.endTick,
+                    "spawnTick", shot.spawnTick, "spawnTickObserved", shot.spawnTickObserved,
+                    "spawnFrame", shot.spawnFrame, "endTick", shot.endTick, "endFrame", shot.endFrame,
                     "armTick", shot.armTick, "armed", shot.armed,
                     "parentOrdinal", shot.parentOrdinal, "parentTick", shot.parentTick,
                     "parentIsRocket", shot.parentIsRocket,
@@ -2090,7 +2322,8 @@ public sealed partial class RealPlayProbe
                     "seriesDrops", shot.seriesDrops));
             }
             runs.Add(ChancebulonObject("round", run.round, "challengeMode", run.challengeMode,
-                "burstSeconds", run.burstSeconds, "shots", shots));
+                "burstSeconds", run.burstSeconds, "finished", run.finished, "killed", run.killed,
+                "livePeak", run.livePeak, "shots", shots));
         }
         List<float> times = new List<float>(); int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "dragun-rocket-frames.tsv")))
@@ -2124,10 +2357,14 @@ public sealed partial class RealPlayProbe
             "actorEntry", dragunRocketMatchedEntry, "bankMatches", dragunRocketBankMatches,
             "bankScanned", dragunRocketBankScanned, "bankSkippedNoHealthHaver", dragunRocketBankNoHealth,
             "bankScan", dragunRocketBankScan,
-            // The bank keys this instance actually bound, published separately from the prefab name so a
-            // bank key is never presented as a prefab identity.
-            "boundBankKeys", new List<string>(new string[] {
-                DragunRocketBankRocketKey, DragunRocketBankFanKey, DragunRocketBankShrapnelKey }),
+            // The bank keys this peer's LIVE bank really resolved, read through the bank's own GetBullet --
+            // the same call DraGunRocket1 makes -- and not the three constants the driver searched for. A
+            // key whose entry or BulletObject is missing is absent from both lists, so the wrapper's key
+            // gate can fail. firedBankKeys is the independent second reading: the bank names the recorded
+            // bullets of this burst actually carried.
+            "boundBankKeys", DragunRocketBoundBankKeys(),
+            "boundBankKeyRows", DragunRocketBoundBankKeyRows(),
+            "firedBankKeys", DragunRocketFiredBankKeys(),
             "burstCount", DragunRocketBurstCount,
             // #67's own family size, published separately from the 137 so the fragment count is never
             // read out of the burst total it is also a part of.
@@ -2137,9 +2374,12 @@ public sealed partial class RealPlayProbe
             "unobserved", dragunRocketUnobserved.Count > 0, "unobservedCount", dragunRocketUnobserved.Count,
             "unobservedItems", dragunRocketUnobserved,
             "hostIds", hostIds, "hostIdCount", dragunRocketHostIds.Count,
-            // The bound is this ticket's own family size, so #67's id set is judged against its 12
-            // fragments rather than against a 137-bullet total it can never reach.
+            // The bound is this ticket's own family size PER ROUND times the rounds this window recorded,
+            // so #67's id set is judged against its 12 fragments rather than against a 137-bullet total it
+            // can never reach, and a Performance window with several overlapping volleys is not judged
+            // against a single volley.
             "hostIdLimit", DragunRocketHostIdLimit(),
+            "hostIdLimitPerRound", DragunRocketHostIdLimitPerRound(),
             "remoteProjectiles", dragunRocketRemoteRows,
             "remoteReceived", dragunRocketRemoteReceived,
             "remoteSampled", dragunRocketRemoteSampled,
@@ -2149,11 +2389,17 @@ public sealed partial class RealPlayProbe
             "remoteRendererDisabledSamples", dragunRocketRemoteRendererDisabled,
             "remoteRowsDropped", dragunRocketRemoteRowsDropped,
             "remoteSampleDrops", dragunRocketRemoteSampleDrops,
-            "remoteIdLimit", DragunRocketRemoteMaximumIds,
+            "remoteIdLimit", DragunRocketRemoteIdLimit(),
             "remoteSampleLimit", DragunRocketRemoteMaximumSamples,
             "windowFrames", dragunRocketWindowFrames,
             "windowBulletFrames", dragunRocketWindowBulletFrames,
             "windowPeakBullets", dragunRocketWindowPeakBullets,
+            "windowPeakAtSeconds", dragunRocketWindowPeakAtSeconds,
+            "windowPeakRounds", dragunRocketWindowPeakRounds,
+            "windowOverlapFrames", dragunRocketWindowOverlapFrames,
+            "windowSingleRoundPeak", dragunRocketWindowSingleRoundPeak,
+            "windowPeakFloor", dragunRocketWindowPeakFloor,
+            "requestedRounds", dragunRocketRequestedRounds,
             "windowCoveredVolley", dragunRocketBurstCoveredWindow,
             "roomCameraCertificateRead", dragunRocketSawRoomCameraCertificate,
             "cameraFixtureFrames", dragunRocketCameraFixtureFrames,
@@ -2212,6 +2458,48 @@ public sealed partial class RealPlayProbe
         return shared + " boundary candidate: this is the #67 dragun-rocket1-shrapnel ticket only. The"
             + " fragment count is checked as its own family, never by being rolled into the 137 total, and"
             + " the fan layers are not scored under this verdict.";
+    }
+
+    // The bank keys this peer's live bank really resolves. GetBullet is the same call DraGunRocket1 makes
+    // through Fire/speed changing bullets, and it falls back to another entry when the name is missing, so
+    // the entry's own Name is compared with the key instead of trusting a non-null result.
+    private List<Dictionary<string, object>> DragunRocketBoundBankKeyRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        AIBulletBank bank = dragunRocketBank;
+        if (bank == null && dragunRocketPrefabToSpawn != null) bank = dragunRocketPrefabToSpawn.bulletBank;
+        string[] keys = new string[] {
+            DragunRocketBankRocketKey, DragunRocketBankFanKey, DragunRocketBankShrapnelKey };
+        foreach (string key in keys)
+        {
+            AIBulletBank.Entry entry = null;
+            try { if (bank != null) entry = bank.GetBullet(key); }
+            catch (Exception) { entry = null; }
+            bool bound = entry != null && entry.BulletObject != null && entry.Name == key;
+            rows.Add(ChancebulonObject("key", key, "bound", bound,
+                "entry", entry == null ? null : entry.Name,
+                "prefab", entry == null || entry.BulletObject == null ? null : entry.BulletObject.name));
+        }
+        return rows;
+    }
+
+    private List<string> DragunRocketBoundBankKeys()
+    {
+        List<string> keys = new List<string>();
+        foreach (Dictionary<string, object> row in DragunRocketBoundBankKeyRows())
+            if ((bool)row["bound"]) keys.Add((string)row["key"]);
+        return keys;
+    }
+
+    // The bank names that the recorded bullets of this burst really carried, which is a second,
+    // independent reading of the same gate: a key the live bank resolves but the burst never used is
+    // visible here.
+    private List<string> DragunRocketFiredBankKeys()
+    {
+        List<string> keys = new List<string>();
+        foreach (DragunRocketShot shot in dragunRocketShots.Values)
+            if (shot.bankKey != null && !keys.Contains(shot.bankKey)) keys.Add(shot.bankKey);
+        return keys;
     }
 
     private List<Dictionary<string, object>> DragunRocketHitRows()

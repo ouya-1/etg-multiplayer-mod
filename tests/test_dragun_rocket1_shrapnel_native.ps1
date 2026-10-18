@@ -92,10 +92,16 @@ try{
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
     # The bank must have been discovered from the live database, not guessed, and the fragment must
-    # bind the script's own shrapnel key rather than the default_novfx resource identity.
+    # bind the script's own shrapnel key rather than the default_novfx resource identity. The keys are the
+    # ones the driver resolved through the live bank's own GetBullet, so this gate can fail.
     if($a.bankScanned -lt 1 -or $a.bankMatches -lt 1 -or [string]::IsNullOrEmpty($a.actorEntry)){throw 'The original actor/bank was not discovered from the live database.'}
     $keys=@($a.boundBankKeys|ForEach-Object {[string]$_})
-    foreach($key in @('rocket','default_novfx','shrapnel')){if($key -notin $keys){throw "The live bank did not bind the script's own '$key' key."}}
+    foreach($key in @('rocket','default_novfx','shrapnel')){
+        if($key -notin $keys){throw "The live bank did not bind the script's own '$key' key."}
+        $row=@($a.boundBankKeyRows|Where-Object {[string]$_.key -ceq $key})
+        if($row.Count -ne 1 -or $row[0].bound -ne $true -or [string]::IsNullOrEmpty($row[0].prefab)){
+            throw "The live bank did not resolve a real prefab for the script's own '$key' key: $($row|ConvertTo-Json -Compress)"}
+    }
     # 逐ID family check: the ticket's own 12 fragments, checked as their own family and never by being
     # rolled into the 137-bullet burst total they are also a part of.
     $bursts=@($a.runs|Where-Object {@($_.shots|Where-Object layer -ceq 'shrapnel').Count -eq 12})
@@ -134,12 +140,22 @@ try{
             # re-rolls or re-weights these, so the published values must fall inside the ticket's window.
             if([double]$fragment.direction -lt 20 -or [double]$fragment.direction -gt 160){throw "A shrapnel fragment flew at $($fragment.direction) degrees, outside the original's 20-160 window."}
             if([double]$fragment.speed -lt 10 -or [double]$fragment.speed -gt 16){throw "A shrapnel fragment spawned at speed $($fragment.speed), outside the original's 10-16 window."}
-            if([int]$fragment.spawnTick -ne [int]$rocket[0].endTick){throw "A shrapnel fragment was not fired on the rocket's own death tick (fragment $($fragment.spawnTick), rocket end $($rocket[0].endTick))."}
+            # A fragment's OWN tick starts at 0 (OnBulletSpawned runs before Bullet.Initialize, and DoTick
+            # increments Tick only at the end of a tick), so it can never equal the rocket's end tick. The
+            # burst is anchored on the firing rocket's own tick and on the frame both objects were created /
+            # destroyed in, and the fragment's own post-Initialize tick is asserted to be 0.
+            if([int]$fragment.parentTick -ne [int]$rocket[0].endTick){throw "A shrapnel fragment was not fired on the rocket's own death tick (fragment parent tick $($fragment.parentTick), rocket end $($rocket[0].endTick))."}
+            if([int]$fragment.spawnFrame -ne [int]$rocket[0].endFrame){throw "A shrapnel fragment did not appear on the frame the rocket ended (fragment frame $($fragment.spawnFrame), rocket end frame $($rocket[0].endFrame))."}
+            if($fragment.spawnTickObserved -ne $true -or [int]$fragment.spawnTick -ne 0){throw "A shrapnel fragment's own tick was not read after Initialize or was not 0 (observed=$($fragment.spawnTickObserved), tick=$($fragment.spawnTick))."}
             if($Measurement -eq 'Motion'){
-                # The manoeuvre model of ShrapnelBullet.Top: ManualControl, a 0-9 tick random delay, a
-                # straight centre, a +/-0.75 SmoothStep/PingPong lateral term and 360 manoeuvre ticks.
+                # The manoeuvre model of ShrapnelBullet.Top: ManualControl, a 2-10 tick first release of
+                # Wait(Random.Range(0,10)), a straight centre, a +/-0.75 SmoothStep/PingPong lateral term
+                # and 360 manoeuvre ticks.
                 $ticks=[int]$fragment.lastMovementTick-[int]$fragment.firstMovementTick
-                if([int]$fragment.firstMovementTick -lt 0 -or [int]$fragment.firstMovementTick -gt 9){throw "A shrapnel fragment began manoeuvring on tick $($fragment.firstMovementTick), outside the original's 0-9 delay window."}
+                # Wait(Random.Range(0,10)) hands the task m_wait = d-1, and DoTick releases the task on the
+                # next tick it does not have to wait, so the first manoeuvre tick is d+1 for d in 0..9, i.e.
+                # 2..10 -- the range the driver publishes and the one the engine's own Wait semantics imply.
+                if([int]$fragment.firstMovementTick -lt 2 -or [int]$fragment.firstMovementTick -gt 10){throw "A shrapnel fragment began manoeuvring on tick $($fragment.firstMovementTick), outside the original's 2-10 delay window."}
                 if($ticks -lt 358){throw "A shrapnel fragment held only $ticks manoeuvre ticks instead of the original 360."}
                 if([double]$fragment.wiggleAbsMax -lt 0.70){throw "A shrapnel fragment's swing only reached $($fragment.wiggleAbsMax) instead of the original's 0.75 amplitude."}
                 if([double]$fragment.wiggleTransformAbsMax -gt 0.80){throw "A shrapnel fragment's live transform swung to $($fragment.wiggleTransformAbsMax), beyond the script's own centre."}
@@ -163,6 +179,23 @@ try{
     }
     if(-not $b.windowCoveredVolley -or [int]$b.windowBulletFrames -lt 1){
         throw "The client observed no frame with a live replicated projectile (withBullets=$($b.windowBulletFrames))."
+    }
+    # The peak is the performance criterion, not a published curiosity. The fragments are always fired as
+    # part of the original's whole 137-bullet burst, so one tick of this ticket's own scenario puts 137
+    # children into the world, and a Performance window only means anything when the requested volleys
+    # really overlapped -- which the driver counts per frame instead of asserting the wrapper's premise.
+    if([int]$a.windowPeakBullets -lt [int]$a.windowPeakFloor){
+        throw "The measured window peaked at $($a.windowPeakBullets) live projectiles, below the one-volley floor $($a.windowPeakFloor)."
+    }
+    if([int]$a.windowPeakBullets -lt [int]$a.windowSingleRoundPeak){
+        throw "The window peak $($a.windowPeakBullets) was below the fullest single round $($a.windowSingleRoundPeak)."
+    }
+    if($Measurement -eq 'Performance'){
+        if([int]$a.requestedRounds -lt 2){throw "A Performance measurement must ask for at least two original volleys; the driver ran $($a.requestedRounds)."}
+        if([int]$a.windowPeakRounds -lt 2){
+            throw "The Performance window never had two original volleys alive at the same instant (peak rounds $($a.windowPeakRounds), overlap frames $($a.windowOverlapFrames))."
+        }
+        if([int]$a.windowOverlapFrames -lt 1){throw 'The Performance window recorded no frame in which two original volleys were alive.'}
     }
     # Both peers must have taken a real picture during the firing, not before it.
     foreach($peer in @($a,$b)){
