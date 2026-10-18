@@ -1677,6 +1677,17 @@ namespace EtgMultiplayer
             // unknown times published next to the frame distribution.
             workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);
             ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
+            // #242/#23：GC 节拍器**已停用**（2026-10-19 实机判定失败）。
+            // 证据（build/gcpace-run2-20261019-0128，head=7918b357，含本机制）：
+            //   * 主机 boss 窗引擎收集 56→43（-23%，确实挪走了一部分）；
+            //   * 客机 47→46，**等于没挪**——整段战斗没有安全窗口（missed=571 ≈ 114 秒无窗口）；
+            //   * 客机 >100ms 帧 47→83、非 GC 的 >50ms 帧 33→391，帧率由 ~25fps 跌到 12~15fps，两轮复现；
+            //   * 根因一：`frozen`（`Time.timeScale<=0.05`）把**打击停顿 hitstop** 当成安全窗口，
+            //     日志实测 boss 战中途命中并强制收了 187MB——正是要避免的"战斗中收"；
+            //   * 根因二：强制收集后堆在 480↔746MB 之间摆动，Boehm 的收集成本随堆线性增长，
+            //     强行收反而让后续引擎收集更贵。
+            // 结论：这条路在客机侧不成立，已回退；保留 `src/EtgMultiplayerGcPacer.cs` 作为失败记录，
+            // 不再接入 Update。详见票 #242。
             TickLog(dt);
         }
 
@@ -3921,6 +3932,13 @@ namespace EtgMultiplayer
         // P6-1：缓存命中/未命中与真正调用 `Reinitialize()` 的次数。改前 `replicaReinitializes` 每帧
         // 每副本各加一次（86 副本 ⇒ 每秒数千次）；改后只在碰撞态变化/首次施加时加。
         private long replicaAnimatorLookups, replicaReinitializes;
+        // #242：复制体本地动画驱动（见 `TickReplicaBody` 里"让复制体自己走帧"那段）。
+        // 漂移阈值刻意放大到 6 帧：主机快照是 10Hz，`st.frameIndex` 天生滞后最多 100ms，
+        // 按 2~3 帧判漂移会把采样噪声当成失步，反而制造频闪（玩家幽灵那条路径已记录过该教训）。
+        private const int ReplicaFrameDriftMax = 6;
+        private const float ReplicaFrameNudgeSeconds = 0.5f;
+        private float replicaFrameNudgeAt = -1000f;
+        private long replicaFrameNudges, replicaAnimatorEnabled;
         // v4 F.239：因"副本移动过"而对齐刚体的次数 / 清掉 `ForceAlwaysUpdate` 的副本数（有界计数，打在 [diag]）。
         private long replicaBodyResyncs, replicaForceUpdateCleared;
         // 半像素：刚体命中盒按像素取整（`Position.PixelPosition`），小于半像素的偏差对命中与绘制都不可见。
@@ -3973,6 +3991,49 @@ namespace EtgMultiplayer
                 if (frame.spriteId < 0 || frame.spriteId >= collection.spriteDefinitions.Length)
                 { invalid = true; break; }
                 if (spr == null) return;
+                // #242 修正（用户 2026-10-19 实机："boss 动画还是卡住"）：
+                // 原来这里**每次快照**都把主机采到的 `frameIndex` 直接 `SetSprite` 上去，
+                // 于是客机的 boss / 敌人动画被硬性锁死在**快照频率**（10Hz）——
+                // 看起来就是"一跳一跳"或"卡住"。主机自己按 60fps 播，两端根本不同频。
+                //
+                // 改法与玩家幽灵那条已修好的路径（本文件 `ghostFrameNudgeAt` 那段，
+                // "换 clip 才 Play、同 clip 内挪播放头并限流"）保持一致：
+                //   * **换 clip** 才 `Play`，并把播放头跳到主机采到的相位；
+                //   * 同一条 clip 内让**本地 animator 自己按本帧率走**，不再逐快照贴图；
+                //   * 只有相位漂移超过阈值时才 `SetFrame` 纠偏，且限流，避免网络抖动
+                //     把动画打成频闪（那条路径的注释里记着实测过的频闪原因）。
+                // animator 不可用（被禁用且打不开 / 不在同一 GameObject / 无动画库）时，
+                // 退回原来的逐帧贴图，行为与改动前完全一致。
+                tk2dSpriteAnimator liveAnim = pa;
+                if (liveAnim != null && liveAnim.Library != null
+                    && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
+                {
+                    if (!liveAnim.enabled)
+                    {
+                        // 造副本时统一关掉了 MonoBehaviour，animator 也一起被关；
+                        // 不打开它就只能逐帧贴图，动画永远停在快照频率上。
+                        liveAnim.enabled = true;
+                        replicaAnimatorEnabled++;
+                    }
+                    bool liveClipChanged = liveAnim.CurrentClip != clip;
+                    if (liveClipChanged)
+                    {
+                        float startTime = (clip.fps > 0f && st.frameIndex > 0)
+                            ? Mathf.Min(st.frameIndex / clip.fps, (clip.frames.Length - 0.01f) / clip.fps)
+                            : 0f;
+                        liveAnim.Play(clip, startTime, 0f);
+                        return;
+                    }
+                    int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
+                    if (liveDrift > ReplicaFrameDriftMax
+                        && Time.unscaledTime - replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
+                    {
+                        replicaFrameNudgeAt = Time.unscaledTime;
+                        replicaFrameNudges++;
+                        liveAnim.SetFrame(frameIndex, false);
+                    }
+                    return;
+                }
                 if (spr.spriteId == frame.spriteId && spr.Collection == collection) return;
                 spr.SetSprite(collection, frame.spriteId);
                 return;
@@ -7158,6 +7219,7 @@ namespace EtgMultiplayer
             sb.Append(", recalc=").Append(statRecalcObserved).Append('/').Append(statRecalcPushes);
             // P6-1：副本动画器查找次数（改前≈每帧×副本数）与 `Reinitialize()` 次数（改前同上）。
             sb.Append(", replicas=anim").Append(replicaAnimatorLookups).Append(":reinit").Append(replicaReinitializes)
+                .Append(":animOn").Append(replicaAnimatorEnabled).Append(":nudge").Append(replicaFrameNudges)
                 .Append(":resync").Append(replicaBodyResyncs).Append(":fauOff").Append(replicaForceUpdateCleared);
             sb.Append(", send=try" + sendAttempts + ":err" + sendErrors
                 + ":notConn" + sendNotConnected + ":wouldBlk" + sendWouldBlock

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
@@ -60,11 +60,30 @@ namespace EtgMultiplayer
         private readonly HashSet<int> bossScratchExtant = new HashSet<int>();
         private readonly List<int> bossScratchIntroIds = new List<int>();
 
+        // ── #242 判据仪器（只读观测，不改任何行为）────────────────────────────
+        // 客机 boss 入场流程从未执行：历史 7 个 run、22+ 条 BOSS-ANIM 采样里 intro 恒为 0，
+        // 即 BeginClientBossIntro() 一次都没被调用过。唯一闸门是 TickBossSync 里那条
+        // room 判据（不满足就 continue ⇒ 永不设 running ⇒ 永不进入场流程）。
+        // 下面是**精确计数**（每帧每 Boss 累加，不抽样），打在 [diag] 行；
+        // 日志行本身是状态翻转 + 每秒一条的有界输出，只用来定位是哪一边对不上。
+        private long bossLoopFrames, bossLoopActorNull, bossLoopRoomOk, bossLoopRoomBad;
+        private bool bossRoomMatchKnown, bossRoomMatchLast;
+        private float bossRoomMatchLoggedAt = -100f;
+        private int bossRoomMatchLogs;
+        // Boss 本体动画采样点（对所有 boss 都采样；原来埋在 DrawBossIntroActors 的
+        // (frame.flags & 9) != 9 早退之后，只有 Gatling Gull 会被观测到）。
+        private readonly Dictionary<int, float> bossAnimSampleAt = new Dictionary<int, float>();
+        private long bossAnimSamples;
+
         private string DescribeBossRx()
         {
             return "bossRx=acc:" + bossRxAccepted + "/stale:" + bossRxStale + "/bad:" + bossRxInvalid
                 + "/rootSkip:" + bossRootPinsSkipped
-                + "/gateFrames:" + bossGateClosedFrames + "/gateRescue:" + bossGateClosedRescues;
+                + "/gateFrames:" + bossGateClosedFrames + "/gateRescue:" + bossGateClosedRescues
+                // #242 判据精确计数（不抽样）：boss 帧循环走到哪一步、room 判据真/假各多少帧。
+                + "/loop:" + bossLoopFrames + "/actorNull:" + bossLoopActorNull
+                + "/roomOk:" + bossLoopRoomOk + "/roomBad:" + bossLoopRoomBad
+                + "/animSamples:" + bossAnimSamples;
         }
 
         private sealed class BossFrame
@@ -169,6 +188,10 @@ namespace EtgMultiplayer
                 frame.phase = intro != null ? (byte)Convert.ToInt32(BossIntroPhase.GetValue(intro))
                     : gull != null ? (byte)(int)GullIntroPhase.GetValue(gull) : (byte)0;
                 frame.room = actor.ParentRoom.area.basePosition;
+                // #242：客机侧的 room 判据（TickBossSync）就是拿这个值与客机玩家所在房间比较。
+                // 先把**主机自己**的三个值打出来：ParentRoom（发出去的）、actor 实际所在房间、
+                // 主机玩家所在房间。三者不一致就说明 frame.room 本身不是战斗房间，客户端永远等不到闸门。
+                ReportBossHostRoom(actor, frame);
                 frame.health = actor.healthHaver.GetCurrentHealth();
                 frame.maximum = actor.healthHaver.GetMaxHealth();
                 frame.camera = GameManager.Instance.MainCameraController.transform.position;
@@ -363,8 +386,13 @@ namespace EtgMultiplayer
             if (Time.unscaledTime - bossReceivedAt <= 3f)
                 foreach (BossFrame frame in bossFrames.Values)
                 {
+                    bossLoopFrames++;
                     EnemyState state;
-                    if (!enemyStates.TryGetValue(frame.id, out state) || state.actor == null) continue;
+                    if (!enemyStates.TryGetValue(frame.id, out state) || state.actor == null)
+                    {
+                        bossLoopActorNull++;
+                        continue;
+                    }
                     AIActor actor = state.actor;
                     if (actor.sprite != null)
                     {
@@ -414,8 +442,18 @@ namespace EtgMultiplayer
                     actor.transform.localScale = new Vector3(frame.scale, frame.scale, 1f);
                     DrawBossIntroActors(frame, actor);
                     TrackGullFeatherPhase(frame, actor);
+                    // 采样点在主循环里 ⇒ 非 Gatling Gull 的 boss 也进观测（用户报的 2 层 boss 此前从未被采样）。
+                    BossAnimSample(frame, actor);
                     extant.Add(frame.id);
-                    if (player == null || player.CurrentRoom == null || player.CurrentRoom.area.basePosition != frame.room) continue;
+                    // #242 判据：这条 room 判据是客机进入场流程的**唯一闸门**——不满足就 continue，
+                    // 于是永不设 running、永不调 BeginClientBossIntro()。历史证据：7 个 run、22+ 条
+                    // BOSS-ANIM 采样 intro 恒为 0。这里把实际取值打出来（frame.room 与玩家所在房间
+                    // 坐标是否相等、玩家/房间是否为空），判据本身与跳出时机一律不变。
+                    bool roomMatch = player != null && player.CurrentRoom != null
+                        && player.CurrentRoom.area.basePosition == frame.room;
+                    if (roomMatch) bossLoopRoomOk++; else bossLoopRoomBad++;
+                    ReportBossRoomMatch(frame, player, roomMatch, actor);
+                    if (!roomMatch) continue;
                     if ((frame.flags & 1) != 0)
                     {
                         running = frame;
@@ -428,6 +466,7 @@ namespace EtgMultiplayer
                     visible.Add(health);
                     signature.Append(frame.id).Append(':').Append(health.GetInstanceID()).Append(';');
                 }
+            ReportBossLoop(player, running, extant.Count);
             UpdateClientBossBars(visible, player != null ? player.CurrentRoom : null, signature.ToString());
             if (bossIntroSprites.Count > 0)
             {
@@ -505,6 +544,158 @@ namespace EtgMultiplayer
                 gun.UpdateZDepth();
             }
         }
+
+        // #242：room 判据的实际取值。状态翻转必打一条，其余每秒一条，单次装载最多 200 条；
+        // 精确总量在 [diag] 的 roomOK/roomBad 里（不抽样），日志只用于定位是哪一边对不上。
+        private void ReportBossRoomMatch(BossFrame frame, PlayerController player, bool match, AIActor actor)
+        {
+            if (bossRoomMatchLogs >= 200) return;
+            float now = Time.unscaledTime;
+            bool flipped = bossRoomMatchKnown && match != bossRoomMatchLast;
+            if (bossRoomMatchKnown && !flipped && now - bossRoomMatchLoggedAt < 1f) return;
+            bossRoomMatchKnown = true;
+            bossRoomMatchLast = match;
+            bossRoomMatchLoggedAt = now;
+            bossRoomMatchLogs++;
+            string playerRoom = "null";
+            if (player != null && player.CurrentRoom != null)
+            {
+                IntVector2 p = player.CurrentRoom.area.basePosition;
+                playerRoom = "(" + p.x + "," + p.y + ")";
+            }
+            string actorRoom = RoomKeyOrNull(actor);
+            LogBoth("BOSS-ROOM-MATCH id=" + frame.id
+                + " frame.room=(" + frame.room.x + "," + frame.room.y + ")"
+                + " player.Room=" + playerRoom
+                + " match=" + (match ? 1 : 0)
+                + " playerNull=" + (player == null ? 1 : 0)
+                + " roomNull=" + (player == null || player.CurrentRoom == null ? 1 : 0)
+                + " actorRoom=" + actorRoom
+                + " flags=" + frame.flags
+                + " phase=" + frame.phase
+                + " intro=" + (clientBossIntro ? 1 : 0));
+        }
+
+        // 房间键：先取 ParentRoom，取不到再用坐标查本端地牢；两者都取不到返回 null。
+        private static string RoomKeyOrNull(AIActor actor)
+        {
+            if (actor == null) return "null";
+            try
+            {
+                if (actor.ParentRoom != null)
+                {
+                    IntVector2 b = actor.ParentRoom.area.basePosition;
+                    return "(" + b.x + "," + b.y + ")";
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                RoomHandler r = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    actor.CenterPosition.ToIntVector2(VectorConversions.Floor));
+                if (r != null) { IntVector2 b = r.area.basePosition; return "(" + b.x + "," + b.y + ")"; }
+            }
+            catch (Exception) { }
+            return "null";
+        }
+
+        // 主机侧：frame.room 是从 `actor.ParentRoom.area.basePosition` 来的。若它不等于 actor 实际
+        // 所在房间或主机玩家所在房间，客户端的 room 闸门就永远不开（且主机侧看不出异常）。
+        private float bossHostRoomLoggedAt = -100f;
+        private int bossHostRoomLogs;
+
+        private void ReportBossHostRoom(AIActor actor, BossFrame frame)
+        {
+            float now = Time.unscaledTime;
+            if (now - bossHostRoomLoggedAt < 1f || bossHostRoomLogs >= 400) return;
+            bossHostRoomLoggedAt = now;
+            bossHostRoomLogs++;
+            string posRoom = "null";
+            try
+            {
+                RoomHandler r = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    actor.CenterPosition.ToIntVector2(VectorConversions.Floor));
+                if (r != null) { IntVector2 b = r.area.basePosition; posRoom = "(" + b.x + "," + b.y + ")"; }
+            }
+            catch (Exception) { }
+            string playerRoom = "null";
+            PlayerController p = GameManager.Instance.PrimaryPlayer;
+            if (p != null && p.CurrentRoom != null)
+            {
+                IntVector2 b = p.CurrentRoom.area.basePosition;
+                playerRoom = "(" + b.x + "," + b.y + ")";
+            }
+            LogBoth("BOSS-HOST-ROOM id=" + frame.id
+                + " frame.room=(" + frame.room.x + "," + frame.room.y + ")"
+                + " actorPosRoom=" + posRoom
+                + " hostPlayer.Room=" + playerRoom
+                + " flags=" + frame.flags
+                + " phase=" + frame.phase);
+        }
+
+        // #242：每帧循环走到哪一步的汇总（每秒一条，有界）。用来区分三种失败：
+        //   frames=0            -> 根本没收到 boss 帧（或已过期 3s）
+        //   actorNull=frames    -> 帧到了但本地没有对应复制体（enemyStates 缺项）
+        //   roomBad>0 roomOk=0  -> 就是那条 room 判据恒假
+        private void ReportBossLoop(PlayerController player, BossFrame running, int extantCount)
+        {
+            float now = Time.unscaledTime;
+            if (now - bossLoopLoggedAt < 1f) return;
+            bossLoopLoggedAt = now;
+            if (bossLoopLogs++ >= 300) return;
+            string playerRoom = "null";
+            if (player != null && player.CurrentRoom != null)
+            {
+                IntVector2 p = player.CurrentRoom.area.basePosition;
+                playerRoom = "(" + p.x + "," + p.y + ")";
+            }
+            LogBoth("BOSS-LOOP frames=" + bossLoopFrames + " actorNull=" + bossLoopActorNull
+                + " roomOk=" + bossLoopRoomOk + " roomBad=" + bossLoopRoomBad
+                + " extant=" + extantCount + " running=" + (running != null ? 1 : 0)
+                + " intro=" + (clientBossIntro ? 1 : 0)
+                + " player.Room=" + playerRoom
+                + " framesAge=" + (Time.unscaledTime - bossReceivedAt).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        // #242：Boss 本体动画采样。**对所有 boss 都采样**（每秒每 boss 一条，有界）。
+        // 判据不是帧耗时，而是本地 animator 的 sprite/clip/frame 是否在逐秒变化。
+        private void BossAnimSample(BossFrame frame, AIActor actor)
+        {
+            float now = Time.unscaledTime;
+            float last;
+            if (bossAnimSampleAt.TryGetValue(frame.id, out last) && now - last < 1f) return;
+            if (bossAnimSampleAt.Count > 64) bossAnimSampleAt.Clear();
+            bossAnimSampleAt[frame.id] = now;
+            if (bossAnimSamples++ >= 1200) return;
+            tk2dSpriteAnimator anim = actor.spriteAnimator;
+            // #242：客机到底在画什么。boss 在入场期分三层：本体（host 侧隐藏）、入场替身
+            // （host 侧由独立的 gullAnimator 逐帧画，客户端由 DrawBossIntroActors 按 10Hz 复制），
+            // 以及枪。只报本体 spriteId 无法区分“本体没动”和“替身没动”。
+            tk2dSprite introSprite;
+            bossIntroSprites.TryGetValue(frame.id, out introSprite);
+            tk2dSprite gunSprite = null;
+            bossIntroGuns.TryGetValue(frame.id, out gunSprite);
+            int bodyOn = (actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled) ? 1 : 0;
+            LogBoth("BOSS-ANIM id=" + frame.id
+                + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                + " intro=" + (clientBossIntro ? 1 : 0)
+                + " sprite=" + (actor.sprite == null ? -1 : actor.sprite.spriteId)
+                + " bodyOn=" + bodyOn
+                + " clip=" + (anim == null || anim.CurrentClip == null ? "null" : anim.CurrentClip.name)
+                + " frameIdx=" + (anim == null || anim.CurrentClip == null ? -1 : anim.CurrentFrame)
+                + " animOn=" + (anim == null ? -1 : (anim.enabled ? 1 : 0))
+                + " introSpr=" + (introSprite == null ? -1 : introSprite.spriteId)
+                + " introOn=" + (introSprite == null || introSprite.renderer == null ? -1 : (introSprite.renderer.enabled ? 1 : 0))
+                + " gunSpr=" + (gunSprite == null ? -1 : gunSprite.spriteId)
+                + " gunOn=" + (gunSprite == null || gunSprite.renderer == null ? -1 : (gunSprite.renderer.enabled ? 1 : 0))
+                + " fIntroSpr=" + frame.introSprite
+                + " gullFlags=" + (frame.flags & 9)
+                + " flags=" + frame.flags
+                + " phase=" + frame.phase);
+        }
+
+        private float bossLoopLoggedAt = -100f;
+        private int bossLoopLogs;
 
         // The phase is only tracked while the intro actually runs, so a later
         // intro (e.g. after a reconnect) starts from a clean entry.
@@ -593,7 +784,20 @@ namespace EtgMultiplayer
             bossSavedZoomCurrent = gm.MainCameraController.CurrentZoomScale;
             GameManager.IsBossIntro = true;
             gm.PrimaryPlayer.SetInputOverride("etgm-boss-intro");
-            BraveTime.RegisterTimeScaleMultiplier(0f, gameObject);
+            // #242：这里**当前不冻结客机时间轴**（原先是 `RegisterTimeScaleMultiplier(0f)`）。
+            //
+            // 冻结的理由本来是"入场演出期间主机把时间压到 0"。但实测（2026-10-19）该理由不成立：
+            //   * `build/bossroom-run3-20261019-0240/native/B/boss-shots/index.tsv`：客机 boss 房
+            //     连续 169 帧 / 8.42 秒 `timeScale=1.000`，同时 `isBossIntro=1`、`inputOverride=1`
+            //     ⇒ 客机的入场流程**确实在跑**，且是在时间轴不冻结的前提下跑完的；
+            //   * 输入已经被上面那行 `SetInputOverride` 接管，不需要再停整条时间轴。
+            //
+            // 待定项（未验证）：冻结与不冻结都会让客机 boss 区域的表现与主机不同频，而本轮的
+            // 实测缺口是"本体从未进入播放状态"（同一份 index：`animPlaying=0`、`clip=none`、
+            // `stateClipIndex=-1`、`stateFrameIndex=-1` 全帧常量），那是复制体动画通道的问题，
+            // 与时间轴是否冻结无关。等动画通道修好、有"改前后"对比之后，再单独决定要不要恢复冻结。
+            // 旧记录：曾按 `COMBAT live native boss observed before first clear` 判定"解冻造成回归"，
+            // 该归因**未经验证**——同一条断言在 boss 房刚进入时就会抛（见 #242 记录），与解冻无因果证据。
             gm.MainCameraController.StopTrackingPlayer();
             gm.MainCameraController.SetManualControl(true, false);
             GameUIRoot.Instance.HideCoreUI("etgm-boss-intro");
