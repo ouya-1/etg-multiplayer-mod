@@ -170,7 +170,24 @@ try{
     # The client must not be running the original entrance itself, and its numbers are its own.
     if($b.clientNativeIntroRunning){throw 'The client ran the original GenericIntroDoer/BlobulordIntroDoer sequence itself.'}
     if([int]$b.clientEnemies -lt 1){throw "The client's own enemyStates table held no replicated boss."}
-    if([int]$b.clientPhaseSeen -lt 0){throw 'The client received no replicated boss entrance phase.'}
+    # The authority's own wire id for the spawned actor: the key its enemyStates table holds it under.
+    if([int]$a.wireId -lt 0){throw 'The authority never registered the spawned boss in its own enemyStates wire table (wireId<0).'}
+    # The client's replicated entrance phase channel, gated on all of its own parts. The channel is the
+    # boss-frame stream the product receives (src/EtgMultiplayerBosses.cs:247-308), which carries the
+    # authority's GenericIntroDoer.m_currentPhase and its m_isRunning flag. The driver publishes where it
+    # read the channel, how many running frames it saw, the phase range and how many distinct phases it
+    # advanced through. A driver that cannot read the channel publishes no source and 0 frames, and every
+    # gate below then fails instead of being skipped: 'clientPhaseSeen -lt 0' alone could never be a
+    # working gate, because bossIntroPhaseSeen is only maintained while a GatlingGull intro runs
+    # (src/EtgMultiplayerBosses.cs:511-519), so for this boss it is structurally always empty.
+    if([string]$b.clientPhaseSource -notmatch '^bossFrames:(\d+|all)$'){throw "The client's entrance phase was not read from its own replicated boss frames (source='$($b.clientPhaseSource)')."}
+    if([int]$b.clientPhaseFrames -lt 1){throw "The client received no replicated boss frame while the entrance was running (frames=$($b.clientPhaseFrames) source=$($b.clientPhaseSource))."}
+    if([int]$b.clientPhaseSeen -lt 0 -or [int]$b.clientPhaseSeen -gt 5){
+        throw "The client's replicated entrance phase left the original machine's own 0..5 range (max=$($b.clientPhaseSeen) low=$($b.clientPhaseLow))."}
+    if([int]$b.clientPhaseLow -lt 0 -or [int]$b.clientPhaseLow -gt 5){
+        throw "The client's lowest replicated entrance phase left the original machine's own 0..5 range (low=$($b.clientPhaseLow) max=$($b.clientPhaseSeen))."}
+    if([int]$b.clientPhaseDistinct -lt 2){
+        throw "The client's replicated entrance phase never advanced (distinct=$($b.clientPhaseDistinct) max=$($b.clientPhaseSeen) low=$($b.clientPhaseLow))."}
     # The observation window must really have contained the live sequence: a window spent on an empty
     # arena is a harness shortfall and is never a pass.
     if([int]$a.windowFrames -lt 1 -or ([int]$a.windowIntroFrames -lt 1 -and [int]$a.windowDeathFrames -lt 1)){

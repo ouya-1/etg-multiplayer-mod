@@ -139,8 +139,15 @@ public sealed partial class RealPlayProbe
     // (ValidateRange(5,90) on ProjectileSeconds) is 90, plus a margin for the intro's phase changes
     // and the death. 128 covers it and a cap hit is named.
     private const int BossIntroBlobulordMaximumReplicaSnapshots = 128;
-    // In-window screenshots: the entrance and the death show, on both peers.
-    private const int BossIntroBlobulordCaptureLimit = 4;
+    // In-window screenshots: the entrance and the death show, on both peers. The budget has to be able
+    // to cover the whole measured window, because "every moment the live sequence offered has a picture"
+    // is one of this driver's own claims: the runner admits -ProjectileSeconds up to 90
+    // (tests/run_real_play_probe.ps1 ValidateRange(15,90)) and the case record fixes the window at 90 s,
+    // so at the 6 s spacing below at most 15 qualifying moments can occur. 20 covers that with a margin,
+    // and a moment that nevertheless arrives after the budget is spent is still stamped and named, so a
+    // spent budget can never pass silently. (A budget of 4 with a 90 s window could not cover the window
+    // at all and reported the truncation on every run, which made the screenVisible group unpassable.)
+    private const int BossIntroBlobulordCaptureLimit = 20;
     private const float BossIntroBlobulordCaptureSpacing = 6f;
 
     private bool BossIntroBlobulordMode
@@ -193,6 +200,8 @@ public sealed partial class RealPlayProbe
     {
         public int frame = -1;
         public float seconds;
+        public int id = -1, spawnFrame = -1;
+        public float spawnSeconds;
         public string guid, entry;
         public bool preventAutoKill;
         public float x, y;
@@ -204,6 +213,10 @@ public sealed partial class RealPlayProbe
         public int retireFrame = -1;
         public float retireSeconds;
         public bool leftRoom;
+        // The live component the row was discovered from, kept so every later reading (alive,
+        // PreventAutoKillOnBossDeath, position, destruction) is taken from the real object instead of
+        // from a value copied once. It is never published: the evidence rows carry scalars only.
+        public AIActor actor;
     }
 
     private sealed class BossIntroBlobulordSnapshot
@@ -232,7 +245,12 @@ public sealed partial class RealPlayProbe
         new List<string>(new string[] { "objectExists", "screenVisible", "peersSync", "performance" });
     private readonly List<Dictionary<string, object>> bossIntroBlobulordInFireCaptures = new List<Dictionary<string, object>>();
     private readonly HashSet<int> bossIntroBlobulordVfxIds = new HashSet<int>();
+    // Instance ids of the actors this driver tracks as the death show's own crawlers. It is filled by
+    // the crawler sampler from the live room list when the actor matching the controller's own
+    // crawlerGuid first appears, and every later reading requires membership, so the guard it feeds
+    // is a real filter again instead of a condition no candidate could ever pass.
     private readonly HashSet<int> bossIntroBlobulordTrackedEnemyIds = new HashSet<int>();
+    private readonly HashSet<int> bossIntroBlobulordClientPhases = new HashSet<int>();
 
     private AIActor bossIntroBlobulordActor, bossIntroBlobulordPrefab;
     private GenericIntroDoer bossIntroBlobulordGeneric;
@@ -268,10 +286,50 @@ public sealed partial class RealPlayProbe
     private bool bossIntroBlobulordTriggered, bossIntroBlobulordSpecificFinished, bossIntroBlobulordSpecificFinishedAtGeneric;
     private int bossIntroBlobulordSpecificFinishFrame = -1;
     private float bossIntroBlobulordSpecificFinishSeconds;
+    // ---------------------------------------------------------------- wired original flags
+    // Every flag below is written from a live reading of the object the original's own line writes,
+    // taken by the per-frame sampler or by a native hook. None of them is a declared default: each one
+    // has a frame stamp beside it so the evidence says WHEN the value was really seen, and each one
+    // stays false (and the check stays red) if the observation never happened.
+    //
+    // The two clips the specific doer plays itself (decompiled/BlobulordIntroDoer.cs:37/46). The call
+    // sites are hooked (PlayerWalkedIn / StartIntro) and the clip the native call actually put on the
+    // actor's own tk2dSpriteAnimator is read back synchronously in the same call: AIAnimator.Play
+    // resolves the directional animation and calls spriteAnimator.Play inside the doer's own line
+    // (decompiled/AIAnimator.cs:567-601), so the name read there is the clip, not an expectation. The
+    // expected name is resolved from the same live AIAnimator's own animation bank, never hardcoded.
     private bool bossIntroBlobulordPreIntroPlayed, bossIntroBlobulordIntroPlayed, bossIntroBlobulordFacingLocked, bossIntroBlobulordFacingRestored;
+    private int bossIntroBlobulordPreIntroCalls, bossIntroBlobulordIntroCalls, bossIntroBlobulordEndIntroCalls;
+    private int bossIntroBlobulordPreIntroFrame = -1, bossIntroBlobulordIntroFrame = -1, bossIntroBlobulordEndIntroFrame = -1;
+    private string bossIntroBlobulordPreIntroClipSeen, bossIntroBlobulordIntroClipSeen;
+    private string bossIntroBlobulordPreIntroClipExpected, bossIntroBlobulordIntroClipExpected;
+    // EndIntro + the shadow alpha / facing lock it restores (BlobulordIntroDoer.cs:50-57).
     private bool bossIntroBlobulordEndIntroRan, bossIntroBlobulordShadowRestored, bossIntroBlobulordShadowAlphaZeroed;
+    private int bossIntroBlobulordFacingLockFrame = -1, bossIntroBlobulordFacingReleaseFrame = -1;
+    private int bossIntroBlobulordShadowRestoreFrame = -1;
+    // The UI take-over and the camera/minimap hand-back: GenericIntroDoer.FrameDelayedTriggerSequence
+    // hides the core UI, takes manual camera control and prevents the minimap (lines 576/606/636);
+    // EndSequence gives all three back (lines 801-802/861-862/874). The readings are the live
+    // GameUIRoot / CameraController / Minimap state on each frame.
     private bool bossIntroBlobulordEndSequenceRan, bossIntroBlobulordCameraReturned, bossIntroBlobulordMinimapReleased;
+    private int bossIntroBlobulordEndSequenceFrame = -1;
     private bool bossIntroBlobulordCurtainDropped, bossIntroBlobulordCurtainRestored;
+    private bool bossIntroBlobulordCameraTaken, bossIntroBlobulordMinimapTaken;
+    private int bossIntroBlobulordCurtainFrame = -1, bossIntroBlobulordCurtainRestoreFrame = -1;
+    private int bossIntroBlobulordMinimapTakeFrame = -1, bossIntroBlobulordMinimapReleaseFrame = -1;
+    private int bossIntroBlobulordCameraTakeFrame = -1, bossIntroBlobulordCameraReturnFrame = -1;
+    // The death show's own live writes: StealthDeath (BlobulordDeathController.cs:77), the rigidbody it
+    // disables before scaling (line 45) and the root it destroys at its own end (line 87).
+    private int bossIntroBlobulordStealthFrame = -1, bossIntroBlobulordRigidbodyFrame = -1;
+    // The boss health bar the AIActor registered (AIActor.cs:2512-2521) and the native death path
+    // retires (HealthHaver.cs:978-996): both ends read from GameUIBossHealthController.IsActive.
+    private int bossIntroBlobulordBossBarFrame = -1, bossIntroBlobulordBossBarRetireFrame = -1;
+    private bool bossIntroBlobulordBossBarRetired;
+    // The fixture arena room the live counts are taken in, captured from the spawned actor's own
+    // ParentRoom, and the pre-death actor set the crawler discovery is measured against.
+    private RoomHandler bossIntroBlobulordRoom;
+    private readonly HashSet<int> bossIntroBlobulordBaselineEnemyIds = new HashSet<int>();
+    private int bossIntroBlobulordBaselineFrame = -1;
     private float bossIntroBlobulordShadowAlphaFirst = float.NaN, bossIntroBlobulordShadowAlphaLast = float.NaN;
     private float bossIntroBlobulordShadowAlphaMinimum = float.NaN, bossIntroBlobulordShadowAlphaMaximum = float.NaN;
     private int bossIntroBlobulordShadowAlphaFrames, bossIntroBlobulordShadowRampFrames;
@@ -306,6 +364,14 @@ public sealed partial class RealPlayProbe
 
     // Product-side (client) evidence read from the running plugin's own tables.
     private int bossIntroBlobulordClientIntroSprites, bossIntroBlobulordClientEnemies, bossIntroBlobulordClientPhaseSeen = -1;
+    // The client's own received entrance-phase channel: the product's boss-frame table
+    // (src/EtgMultiplayerBosses.cs:20/247-308), whose records carry the authority's
+    // GenericIntroDoer.m_currentPhase and its m_isRunning flag. bossIntroPhaseSeen is NOT that channel
+    // for this boss: the product only keeps that table while a GatlingGull intro runs
+    // (src/EtgMultiplayerBosses.cs:511-519, flags bit 3), so reading it here measured nothing.
+    private int bossIntroBlobulordClientPhaseFrames, bossIntroBlobulordClientPhaseDistinct, bossIntroBlobulordClientPhaseLow = -1;
+    private int bossIntroBlobulordClientWireId = -1, bossIntroBlobulordClientGullPhaseEntries;
+    private string bossIntroBlobulordClientPhaseSource;
     private bool bossIntroBlobulordClientActorPresent, bossIntroBlobulordClientActorGone;
     private int bossIntroBlobulordClientNativeRunning, bossIntroBlobulordClientNativeSpecific;
     private float bossIntroBlobulordClientActorX, bossIntroBlobulordClientActorY;
@@ -324,6 +390,11 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo BossIntroBlobulordGenericIntroAnimField = AccessTools.Field(typeof(GenericIntroDoer), "introAnim");
     private static readonly FieldInfo BossIntroBlobulordCrawlerGuidField = AccessTools.Field(typeof(BlobulordDeathController), "crawlerGuid");
     private static readonly FieldInfo BossIntroBlobulordBossCardPrefabField = AccessTools.Field(typeof(GameUIBossHealthController), "bossCardUIPrefab");
+    // The clip an AIAnimator directional animation resolves to is asset data, so the expectation for
+    // "the 'preintro'/'intro' clip was on the counter" is read from the live component's own animation
+    // bank through this accessor (decompiled/AIAnimator.cs:1130) rather than hardcoded.
+    private static readonly MethodInfo BossIntroBlobulordDirectionalAnimationMethod =
+        AccessTools.Method(typeof(AIAnimator), "GetDirectionalAnimation", new Type[] { typeof(string) });
 
     // ------------------------------------------------------------------ hooks
 
@@ -358,6 +429,128 @@ public sealed partial class RealPlayProbe
         observation.Patch(AccessTools.Method(typeof(HealthHaver), "DeathAnimationComplete",
                 new Type[] { typeof(tk2dSpriteAnimator), typeof(tk2dSpriteAnimationClip) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "BossIntroBlobulordBeforeDeathAnimationComplete"));
+        // The specific doer's own three entry points are the only places the original writes the
+        // facing lock, plays its two clips and restores the shadow alpha (decompiled/BlobulordIntroDoer.cs:33-57).
+        // Their names, the clip they really put on the actor's animator and the restore they perform are
+        // therefore read from the call itself; a default-true flag would claim none of that.
+        BossIntroBlobulordPatchDoer(observation, "PlayerWalkedIn",
+            new Type[] { typeof(PlayerController), typeof(List<tk2dSpriteAnimator>) },
+            "BossIntroBlobulordAfterPlayerWalkedIn");
+        BossIntroBlobulordPatchDoer(observation, "StartIntro",
+            new Type[] { typeof(List<tk2dSpriteAnimator>) }, "BossIntroBlobulordAfterStartIntro");
+        BossIntroBlobulordPatchDoer(observation, "EndIntro", Type.EmptyTypes, "BossIntroBlobulordAfterEndIntro");
+    }
+
+    // A missing doer entry point must never abort the probe during Awake (that failure mode is recorded at
+    // the EndSequence patch above): the patch is installed only when the override really resolves, and the
+    // resolution is logged either way. If it does not resolve, the flags that hook feeds stay false and
+    // their checks fail honestly instead of the run being rejected before its first frame.
+    private void BossIntroBlobulordPatchDoer(Harmony observation, string name, Type[] signature, string handler)
+    {
+        MethodInfo target = AccessTools.Method(typeof(BlobulordIntroDoer), name, signature);
+        if (target == null)
+        {
+            Log("BLOBULORD hook-missing BlobulordIntroDoer." + name + " signature=" + signature.Length);
+            return;
+        }
+        observation.Patch(target, postfix: new HarmonyMethod(typeof(RealPlayProbe), handler));
+        Log("BLOBULORD hook BlobulordIntroDoer." + name + " -> " + handler);
+    }
+
+    // The clip the specific doer's own line just started, read back from the same animator in the same
+    // call. AIAnimator.Play resolves the directional animation for the current facing and calls
+    // spriteAnimator.Play synchronously (decompiled/AIAnimator.cs:567-601, 1193-1203), so CurrentClip is
+    // already the clip that line produced; the expectation is resolved from the live animation bank.
+    private void BossIntroBlobulordRecordSpecificClip(AIAnimator aiAnimator, string animationName, bool preIntro)
+    {
+        int frame = Time.frameCount;
+        // The very animator the doer's own line called: BlobulordIntroDoer.cs:37/46 both go through
+        // base.aiAnimator, which is the AIAnimator component on the boss.
+        tk2dSpriteAnimator animator = aiAnimator == null ? null : aiAnimator.spriteAnimator;
+        string clip = animator == null || animator.CurrentClip == null ? null : animator.CurrentClip.name;
+        string expected = BossIntroBlobulordResolveAnimationClip(aiAnimator, animationName);
+        bool played = clip != null && (expected == null ? clip.Length > 0 : clip == expected);
+        if (preIntro)
+        {
+            bossIntroBlobulordPreIntroCalls++;
+            bossIntroBlobulordPreIntroClipSeen = clip;
+            bossIntroBlobulordPreIntroClipExpected = expected;
+            if (played) bossIntroBlobulordPreIntroPlayed = true;
+            if (bossIntroBlobulordPreIntroFrame < 0) bossIntroBlobulordPreIntroFrame = frame;
+        }
+        else
+        {
+            bossIntroBlobulordIntroCalls++;
+            bossIntroBlobulordIntroClipSeen = clip;
+            bossIntroBlobulordIntroClipExpected = expected;
+            if (played) bossIntroBlobulordIntroPlayed = true;
+            if (bossIntroBlobulordIntroFrame < 0) bossIntroBlobulordIntroFrame = frame;
+        }
+        Log("BLOBULORD specific-clip animation=" + animationName + " frame=" + frame +
+            " clip=" + (clip == null ? "-" : clip) + " expected=" + (expected == null ? "-" : expected) +
+            " played=" + played);
+    }
+
+    // The clip name a named directional animation resolves to on this very actor, through the live
+    // animator's own bank (AccessTools on AIAnimator.GetDirectionalAnimation). Null means the animation
+    // is not carried by this actor, which the check then reports instead of guessing a name.
+    private static string BossIntroBlobulordResolveAnimationClip(AIAnimator aiAnimator, string animationName)
+    {
+        if (aiAnimator == null || aiAnimator.spriteAnimator == null
+            || BossIntroBlobulordDirectionalAnimationMethod == null) return null;
+        try
+        {
+            object value = BossIntroBlobulordDirectionalAnimationMethod.Invoke(aiAnimator,
+                new object[] { animationName });
+            DirectionalAnimation animation = value as DirectionalAnimation;
+            if (animation == null) return null;
+            // Both doer lines run with the facing already locked to -90 (line 35-36 before line 37, and
+            // the lock is still in force when StartIntro runs), so that is the variant the original
+            // itself resolves; the live FacingDirection is used whenever the lock is not in force.
+            float facing = aiAnimator.LockFacingDirection ? -90f : aiAnimator.FacingDirection;
+            DirectionalAnimation.Info info = animation.GetInfo(facing, true);
+            if (info == null || String.IsNullOrEmpty(info.name)) return null;
+            tk2dSpriteAnimationClip clip = aiAnimator.spriteAnimator.GetClipByName(info.name);
+            return clip == null ? info.name : clip.name;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public static void BossIntroBlobulordAfterPlayerWalkedIn(BlobulordIntroDoer __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.bossIntroBlobulordRunning || __instance == null) return;
+        if (p.bossIntroBlobulordSpecific == null || !ReferenceEquals(p.bossIntroBlobulordSpecific, __instance)) return;
+        p.BossIntroBlobulordRecordSpecificClip(__instance.aiAnimator, BossIntroBlobulordPreIntroClip, true);
+    }
+
+    public static void BossIntroBlobulordAfterStartIntro(BlobulordIntroDoer __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.bossIntroBlobulordRunning || __instance == null) return;
+        if (p.bossIntroBlobulordSpecific == null || !ReferenceEquals(p.bossIntroBlobulordSpecific, __instance)) return;
+        p.BossIntroBlobulordRecordSpecificClip(__instance.aiAnimator, BossIntroBlobulordIntroClip, false);
+    }
+
+    public static void BossIntroBlobulordAfterEndIntro(BlobulordIntroDoer __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.bossIntroBlobulordRunning || __instance == null) return;
+        if (p.bossIntroBlobulordSpecific == null || !ReferenceEquals(p.bossIntroBlobulordSpecific, __instance)) return;
+        // The call is recorded here; the values it restores (alpha 1, facing lock released) are read
+        // back from the live objects by the per-frame sampler on the frames that follow it, so the two
+        // restore checks cannot be satisfied by this counter alone.
+        p.bossIntroBlobulordEndIntroRan = true;
+        p.bossIntroBlobulordEndIntroCalls++;
+        p.bossIntroBlobulordEndIntroFrame = Time.frameCount;
+        p.Log("BLOBULORD EndIntro frame=" + Time.frameCount + " alpha="
+            + (p.BossIntroBlobulordShadow() == null ? "-"
+                : p.BossIntroBlobulordShadow().color.a.ToString("R", CultureInfo.InvariantCulture))
+            + " lockFacing=" + (p.bossIntroBlobulordGeneric == null || p.bossIntroBlobulordGeneric.aiAnimator == null
+                ? "-" : p.bossIntroBlobulordGeneric.aiAnimator.LockFacingDirection.ToString()));
     }
 
     public static void BossIntroBlobulordBeforePostEvent(string in_pszEventName, GameObject in_gameObjectID)
@@ -380,6 +573,7 @@ public sealed partial class RealPlayProbe
         if (p == null || !p.bossIntroBlobulordRunning || __instance == null) return;
         if (p.bossIntroBlobulordGeneric == null || !ReferenceEquals(p.bossIntroBlobulordGeneric, __instance)) return;
         p.bossIntroBlobulordEndSequenceRan = true;
+        p.bossIntroBlobulordEndSequenceFrame = Time.frameCount;
         p.Log("BLOBULORD EndSequence frame=" + Time.frameCount + " phase=" + p.BossIntroBlobulordCurrentPhase()
             + " reasoning=" + (p.BossIntroBlobulordCurrentPhase() == BossIntroBlobulordCleanupPhase));
     }
@@ -508,28 +702,247 @@ public sealed partial class RealPlayProbe
     {
         if (!bossIntroBlobulordRunning) return;
         bossIntroBlobulordElapsedTicks++;
+        if (role == "A") BossIntroBlobulordResolveWireId();
         if (projectileCasePhase == 2)
         {
             bossIntroBlobulordWindowFrames++;
             if (bossIntroBlobulordGeneric != null && bossIntroBlobulordSawRunning) bossIntroBlobulordWindowIntroFrames++;
+            // The measured window's own coverage is counted from this frame's live room state, one
+            // frame at a time. It is never derived from a driver field: a boolean that stayed set
+            // after its object was gone would let the performance group's coverage gate certify
+            // itself, which is exactly what the previous field-based count did.
             int alive = BossIntroBlobulordLiveEnemies();
-            if (alive > 0) { bossIntroBlobulordWindowDeathFrames++; bossIntroBlobulordWindowBodyFrames++; }
+            if (BossIntroBlobulordBodyAlive()) bossIntroBlobulordWindowBodyFrames++;
+            if (BossIntroBlobulordDeathShowLive(alive)) bossIntroBlobulordWindowDeathFrames++;
             bossIntroBlobulordWindowPeakEnemies = Math.Max(bossIntroBlobulordWindowPeakEnemies, alive);
         }
-        if (role == "A") ObserveBossIntroBlobulordIntro();
+        if (role == "A")
+        {
+            ObserveBossIntroBlobulordIntro();
+            BossIntroBlobulordObserveAuthorityShowState();
+        }
         ObserveBossIntroBlobulordDeathShow();
         ObserveBossIntroBlobulordCrawlers();
         if (role == "B") ObserveBossIntroBlobulordClient();
     }
 
+    // The live room the sequence happens in. It is captured from the spawned actor's own ParentRoom
+    // (not looked up from a possibly different current room) and kept, so the per-frame counts keep
+    // reading the same room after the boss root itself is gone.
+    private RoomHandler BossIntroBlobulordRoom()
+    {
+        if (bossIntroBlobulordRoom != null) return bossIntroBlobulordRoom;
+        if (bossIntroBlobulordActor != null && bossIntroBlobulordActor.ParentRoom != null)
+        {
+            bossIntroBlobulordRoom = bossIntroBlobulordActor.ParentRoom;
+            return bossIntroBlobulordRoom;
+        }
+        GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+        return manager == null || manager.PrimaryPlayer == null ? null : manager.PrimaryPlayer.CurrentRoom;
+    }
+
+    // This frame's own live enemies, read from RoomHandler.activeEnemies (decompiled/Dungeonator/RoomHandler.cs:3931-3942
+    // returns that list by reference for ActiveEnemyType.All, so this allocates nothing). An actor
+    // counts only while it is a live object in the hierarchy whose health haver still reports alive.
     private int BossIntroBlobulordLiveEnemies()
     {
+        RoomHandler room = BossIntroBlobulordRoom();
+        if (room == null) return 0;
+        List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+        if (enemies == null) return 0;
         int live = 0;
-        if (bossIntroBlobulordActor != null) live++;
-        if (bossIntroBlobulordCrawlerActor != null) live++;
-        else foreach (BossIntroBlobulordCrawler row in bossIntroBlobulordCrawlers)
-            if (row.alive && !row.destroyed) { live++; break; }
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            AIActor actor = enemies[i];
+            if (actor == null || actor.gameObject == null || !actor.gameObject.activeInHierarchy) continue;
+            if (actor.healthHaver != null && !actor.healthHaver.IsAlive) continue;
+            live++;
+        }
         return live;
+    }
+
+    // The boss body itself on this frame: the same live reading, restricted to the actor this fixture
+    // spawned. Unity's destroyed-object comparison turns it false the moment the show deletes the root.
+    private bool BossIntroBlobulordBodyAlive()
+    {
+        AIActor actor = bossIntroBlobulordActor;
+        if (actor == null || actor.gameObject == null || !actor.gameObject.activeInHierarchy) return false;
+        return actor.healthHaver == null || actor.healthHaver.IsAlive;
+    }
+
+    // The death show is inside the measured window when its own coroutine has really started (the
+    // HealthHaver.Die -> OnPreDeath -> OnBossDeath chain ran) and one of the objects it owns is still
+    // observable. Before that chain runs this is false however long the boss has been standing there.
+    private bool BossIntroBlobulordDeathShowLive(int aliveEnemies)
+    {
+        if (bossIntroBlobulordDeathTick < 0 || bossIntroBlobulordDeathControllerRuns < 1) return false;
+        if (bossIntroBlobulordScaler != null) return true;
+        if (BossIntroBlobulordCrawlerRows() > 0) return true;
+        return aliveEnemies > 0;
+    }
+
+    // The authority's own wire id for the spawned boss: the key the product's enemyStates table holds
+    // the actor under when the plugin registered it (src/EtgMultiplayerBosses.cs:150-167 broadcasts
+    // that same entry). It is read from the live table, so peersSync on this side has real evidence
+    // instead of a field that was never written.
+    private void BossIntroBlobulordResolveWireId()
+    {
+        if (bossIntroBlobulordWireId >= 0 || bossIntroBlobulordActor == null) return;
+        IDictionary states = Field<IDictionary>("enemyStates");
+        if (states == null) return;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor actor = null;
+            try { actor = Member<AIActor>(entry.Value, "actor"); }
+            catch (Exception) { continue; }
+            if (actor == null || !ReferenceEquals(actor, bossIntroBlobulordActor)) continue;
+            int id = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+            if (id < 0) return;
+            bossIntroBlobulordWireId = id;
+            Log("BLOBULORD wire-id=" + id + " frame=" + Time.frameCount);
+            return;
+        }
+    }
+
+    // ------------------------------------------------------------------ the authority's live state
+    // Every reading below is taken from the live object the original's own line writes or restores:
+    // the actor's own AIAnimator (facing lock), the shadow sprite BlobulordIntroDoer caches, GameUIRoot's
+    // core-UI override, Minimap.TemporarilyPreventMinimap, CameraController.ManualControl, the actor's
+    // StealthDeath, its SpeculativeRigidbody.enabled, the boss health bar controller's IsActive and the
+    // actor reference itself. Each "taken" reading is required before its restore reading counts, so a
+    // restore can never be satisfied by a state this intro never produced.
+    private void BossIntroBlobulordObserveAuthorityShowState()
+    {
+        int frame = Time.frameCount;
+        float now = Time.realtimeSinceStartup - bossIntroBlobulordStarted;
+        if (bossIntroBlobulordGeneric != null && bossIntroBlobulordGeneric.aiAnimator != null
+            && bossIntroBlobulordSawRunning && !bossIntroBlobulordFacingLocked)
+        {
+            AIAnimator animator = bossIntroBlobulordGeneric.aiAnimator;
+            if (animator.LockFacingDirection)
+            {
+                bossIntroBlobulordFacingLocked = true;
+                bossIntroBlobulordFacingLockFrame = frame;
+                bossIntroBlobulordFacingSeen = animator.FacingDirection;
+                Log("BLOBULORD facing locked frame=" + frame + " facing="
+                    + animator.FacingDirection.ToString("R", CultureInfo.InvariantCulture));
+            }
+        }
+        if (bossIntroBlobulordEndIntroRan)
+        {
+            if (bossIntroBlobulordGeneric != null && bossIntroBlobulordGeneric.aiAnimator != null
+                && !bossIntroBlobulordGeneric.aiAnimator.LockFacingDirection && !bossIntroBlobulordFacingRestored)
+            {
+                bossIntroBlobulordFacingRestored = true;
+                bossIntroBlobulordFacingReleaseFrame = frame;
+                Log("BLOBULORD facing released frame=" + frame);
+            }
+            tk2dBaseSprite restored = BossIntroBlobulordShadow();
+            if (!bossIntroBlobulordShadowRestored && restored != null
+                && !float.IsNaN(restored.color.a)
+                && Mathf.Abs(restored.color.a - 1f) <= BossIntroBlobulordShadowTamper)
+            {
+                // EndIntro writes alpha 1 (BlobulordIntroDoer.cs:54) after Update has already cached
+                // the sprite, so this reading is the sprite's own live colour, not the constant.
+                bossIntroBlobulordShadowRestored = true;
+                bossIntroBlobulordShadowRestoreFrame = frame;
+                Log("BLOBULORD shadow restored frame=" + frame + " alpha="
+                    + restored.color.a.ToString("R", CultureInfo.InvariantCulture));
+            }
+        }
+        GameUIRoot ui = GameUIRoot.Instance;
+        if (ui != null && bossIntroBlobulordSawRunning && !bossIntroBlobulordCurtainDropped
+            && !ui.IsCoreUIVisible())
+        {
+            // GenericIntroDoer.cs:576 HideCoreUI; GameUIRoot.cs:786-788 IsCoreUIVisible is that override.
+            bossIntroBlobulordCurtainDropped = true;
+            bossIntroBlobulordCurtainFrame = frame;
+            Log("BLOBULORD core-ui hidden frame=" + frame);
+        }
+        if (ui != null && bossIntroBlobulordEndSequenceRan && bossIntroBlobulordCurtainDropped
+            && !bossIntroBlobulordCurtainRestored && ui.IsCoreUIVisible())
+        {
+            bossIntroBlobulordCurtainRestored = true;
+            bossIntroBlobulordCurtainRestoreFrame = frame;
+            Log("BLOBULORD core-ui restored frame=" + frame);
+        }
+        Minimap minimap = Minimap.Instance;
+        if (minimap != null && bossIntroBlobulordSawRunning && minimap.TemporarilyPreventMinimap
+            && !bossIntroBlobulordMinimapTaken)
+        {
+            // GenericIntroDoer.cs:636 sets it; EndSequence clears it at line 874.
+            bossIntroBlobulordMinimapTaken = true;
+            bossIntroBlobulordMinimapTakeFrame = frame;
+            Log("BLOBULORD minimap taken frame=" + frame);
+        }
+        if (minimap != null && bossIntroBlobulordEndSequenceRan && bossIntroBlobulordMinimapTaken
+            && !bossIntroBlobulordMinimapReleased && !minimap.TemporarilyPreventMinimap)
+        {
+            bossIntroBlobulordMinimapReleased = true;
+            bossIntroBlobulordMinimapReleaseFrame = frame;
+            Log("BLOBULORD minimap released frame=" + frame);
+        }
+        CameraController camera = GameManager.HasInstance ? GameManager.Instance.MainCameraController : null;
+        if (camera != null && bossIntroBlobulordSawRunning && camera.ManualControl && !bossIntroBlobulordCameraTaken)
+        {
+            // GenericIntroDoer.cs:605-606 takes the camera; EndSequence gives it back at lines 801-802.
+            bossIntroBlobulordCameraTaken = true;
+            bossIntroBlobulordCameraTakeFrame = frame;
+            Log("BLOBULORD camera taken frame=" + frame);
+        }
+        if (camera != null && bossIntroBlobulordEndSequenceRan && bossIntroBlobulordCameraTaken
+            && !bossIntroBlobulordCameraReturned && !camera.ManualControl)
+        {
+            bossIntroBlobulordCameraReturned = true;
+            bossIntroBlobulordCameraReturnFrame = frame;
+            Log("BLOBULORD camera returned frame=" + frame);
+        }
+        if (bossIntroBlobulordActor != null && bossIntroBlobulordDeathTick >= 0)
+        {
+            if (!bossIntroBlobulordSpecRigidbodyDisabled && bossIntroBlobulordActor.specRigidbody != null
+                && !bossIntroBlobulordActor.specRigidbody.enabled)
+            {
+                // BlobulordDeathController.cs:45 disables it before the scaling loop starts.
+                bossIntroBlobulordSpecRigidbodyDisabled = true;
+                bossIntroBlobulordRigidbodyFrame = frame;
+                Log("BLOBULORD rigidbody disabled frame=" + frame);
+            }
+            if (!bossIntroBlobulordStealthDeath && bossIntroBlobulordActor.StealthDeath)
+            {
+                // BlobulordDeathController.cs:77 sets it before DeathAnimationComplete.
+                bossIntroBlobulordStealthDeath = true;
+                bossIntroBlobulordStealthFrame = frame;
+                Log("BLOBULORD stealth-death frame=" + frame);
+            }
+        }
+        bool barActive = BossIntroBlobulordBossBarActive();
+        if (barActive && bossIntroBlobulordDeathTick < 0 && !bossIntroBlobulordBossBarWasActive)
+        {
+            // The bar the AIActor registered for this boss (AIActor.cs:2512-2521) really showed.
+            bossIntroBlobulordBossBarWasActive = true;
+            bossIntroBlobulordBossBarFrame = frame;
+            Log("BLOBULORD boss-bar active frame=" + frame);
+        }
+        if (bossIntroBlobulordBossBarWasActive && bossIntroBlobulordDeathTick >= 0
+            && !bossIntroBlobulordBossBarRetired && !barActive)
+        {
+            // HealthHaver.EndBossState deregisters and disables every boss bar (HealthHaver.cs:978-996).
+            bossIntroBlobulordBossBarRetired = true;
+            bossIntroBlobulordBossBarRetireFrame = frame;
+            Log("BLOBULORD boss-bar retired frame=" + frame);
+        }
+        if (bossIntroBlobulordDeathTick >= 0 && bossIntroBlobulordDeathControllerRuns > 0
+            && bossIntroBlobulordActor == null && !bossIntroBlobulordRootDestroyed)
+        {
+            // BlobulordDeathController.cs:87 Object.Destroy(base.gameObject). The reading is the live
+            // reference; Unity reports a destroyed object as null. The fixture's own cleanup runs after
+            // validation, so it cannot stand in for this.
+            bossIntroBlobulordRootDestroyed = true;
+            bossIntroBlobulordRootDestroyFrame = frame;
+            bossIntroBlobulordRootDestroySeconds = now;
+            Log("BLOBULORD boss-root destroyed frame=" + frame + " seconds="
+                + now.ToString("R", CultureInfo.InvariantCulture));
+        }
     }
 
     private void ObserveBossIntroBlobulordIntro()
@@ -763,16 +1176,22 @@ public sealed partial class RealPlayProbe
         return roots;
     }
 
+    // The crawler channel, read from the live room on every frame after the boss's death started.
+    //
+    //   * The actor set present when the death began is snapshotted once (bossIntroBlobulordBaselineEnemyIds),
+    //     so a row can only be created for an actor that really appeared during the death show.
+    //   * A candidate becomes a row only when its own EnemyGuid equals the discovered death controller's
+    //     serialized crawlerGuid (BlobulordDeathController.cs:20/81-82). Nothing is assumed from the guid
+    //     alone: the object has to be in the live room list.
+    //   * The row keeps the live component and every later reading (alive, PreventAutoKillOnBossDeath,
+    //     position, on-screen projection, destruction) is taken from that object each frame.
+    //   * bossIntroBlobulordTrackedEnemyIds holds the ids of the rows this sampler really created, and the
+    //     per-frame update only touches ids in that set. It used to be empty forever, so the guard it
+    //     feeds rejected every candidate and no row was ever added.
     private void ObserveBossIntroBlobulordCrawlers()
     {
-        // The crawler is discovered from the live room's own active enemy list, not assumed from the
-        // death controller's guid field: a run in which the show never spawned one is then visible as
-        // a missing crawler rather than a pass.
         if (bossIntroBlobulordDeathTick < 0) return;
-        RoomHandler room = bossIntroBlobulordActor == null || bossIntroBlobulordActor.ParentRoom == null
-            ? (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null
-                ? null : GameManager.Instance.PrimaryPlayer.CurrentRoom)
-            : bossIntroBlobulordActor.ParentRoom;
+        RoomHandler room = BossIntroBlobulordRoom();
         if (room == null) return;
         // `RoomHandler.GetActiveEnemies` returns the room's own `activeEnemies` list *by reference* and
         // that field is null until the room's enemy set is built (decompiled/Dungeonator/RoomHandler.cs:3931-3943:
@@ -782,16 +1201,57 @@ public sealed partial class RealPlayProbe
         // FRAME_HEARTBEAT_STALLED while the game itself kept rendering.
         List<AIActor> activeCrawlerCandidates = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
         if (activeCrawlerCandidates == null) return;
-        foreach (AIActor candidate in activeCrawlerCandidates)
+        if (bossIntroBlobulordBaselineFrame < 0)
         {
+            bossIntroBlobulordBaselineFrame = Time.frameCount;
+            for (int i = 0; i < activeCrawlerCandidates.Count; i++)
+            {
+                AIActor present = activeCrawlerCandidates[i];
+                if (present != null) bossIntroBlobulordBaselineEnemyIds.Add(present.GetInstanceID());
+            }
+            Log("BLOBULORD crawler baseline frame=" + Time.frameCount + " actors="
+                + bossIntroBlobulordBaselineEnemyIds.Count);
+        }
+        for (int i = 0; i < activeCrawlerCandidates.Count; i++)
+        {
+            AIActor candidate = activeCrawlerCandidates[i];
             if (candidate == null || ReferenceEquals(candidate, bossIntroBlobulordActor)) continue;
-            if (!bossIntroBlobulordTrackedEnemyIds.Contains(candidate.GetInstanceID())) continue;
+            int id = candidate.GetInstanceID();
             BossIntroBlobulordCrawler row = null;
             foreach (BossIntroBlobulordCrawler existing in bossIntroBlobulordCrawlers)
-                if (existing.guid == null ? false : existing.guid == candidate.EnemyGuid) { row = existing; break; }
-            if (row == null) continue;
+                if (existing.id == id) { row = existing; break; }
+            if (row == null)
+            {
+                string guid = candidate.EnemyGuid;
+                bool matches = !String.IsNullOrEmpty(bossIntroBlobulordCrawlerGuid) && guid == bossIntroBlobulordCrawlerGuid;
+                bool appearedDuringDeath = !bossIntroBlobulordBaselineEnemyIds.Contains(id);
+                if (!matches || !appearedDuringDeath) continue;
+                if (bossIntroBlobulordCrawlers.Count >= BossIntroBlobulordMaximumCrawlers)
+                {
+                    bossIntroBlobulordCrawlerRowsDropped++;
+                    continue;
+                }
+                row = new BossIntroBlobulordCrawler {
+                    id = id, frame = Time.frameCount, spawnFrame = Time.frameCount,
+                    seconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted,
+                    spawnSeconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted,
+                    guid = guid,
+                    entry = bossIntroBlobulordCrawlerEntry ?? candidate.name,
+                    actor = candidate, alive = true };
+                bossIntroBlobulordCrawlers.Add(row);
+                bossIntroBlobulordTrackedEnemyIds.Add(id);
+                if (bossIntroBlobulordCrawlerActor == null) bossIntroBlobulordCrawlerActor = candidate;
+                Log("BLOBULORD crawler discovered id=" + id + " guid=" + guid + " entry=" + row.entry
+                    + " frame=" + Time.frameCount);
+            }
+            if (!bossIntroBlobulordTrackedEnemyIds.Contains(id)) continue;
             if (row.destroyed) continue;
-            row.poseFrames++;
+            row.actor = candidate;
+            row.alive = candidate.gameObject != null && candidate.gameObject.activeInHierarchy
+                && (candidate.healthHaver == null || candidate.healthHaver.IsAlive);
+            // poseFrames is the count of frames this crawler was really sampled as a LIVE object, which
+            // is what the ticket's "alive, moving" cell and the outliving check are scored on.
+            if (row.alive) row.poseFrames++;
             row.x = candidate.transform.position.x;
             row.y = candidate.transform.position.y;
             row.preventAutoKill = candidate.PreventAutoKillOnBossDeath;
@@ -804,24 +1264,31 @@ public sealed partial class RealPlayProbe
                 if (viewport.z > 0f && viewport.x >= 0f && viewport.x <= 1f && viewport.y >= 0f && viewport.y <= 1f)
                     row.onScreenSamples++;
             }
+            // The exit half of the ticket: a live crawler sample on a frame strictly after the frame the
+            // show destroyed the boss root is what "the associated body outlived the root" means.
+            if (bossIntroBlobulordRootDestroyFrame >= 0 && Time.frameCount > bossIntroBlobulordRootDestroyFrame
+                && row.alive)
+                bossIntroBlobulordCrawlerOutlivedRoot = true;
         }
         foreach (BossIntroBlobulordCrawler row in bossIntroBlobulordCrawlers)
         {
             if (row.destroyed || row.retireFrame >= 0) continue;
-            // "seen" is this file's own record of the row having been sampled in the live room
-            // (poseFrames is incremented at the one site above), so the guard is the first frame the
-            // crawler was really there and is no longer.
-            if (row.poseFrames > 0 && !BossIntroBlobulordCrawlerAlive(row)) { }
+            if (row.poseFrames <= 0) continue;
+            if (BossIntroBlobulordCrawlerAlive(row)) continue;
+            row.destroyed = true;
+            row.destroyedFrame = Time.frameCount;
+            row.destroyedSeconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted;
+            Log("BLOBULORD crawler destroyed id=" + row.id + " frame=" + Time.frameCount);
         }
     }
 
-    private bool bossIntroBlobulordCrawlerRetireSeen;
-
+    // The live component, not a copy: a destroyed actor reports null through Unity's own comparison.
     private bool BossIntroBlobulordCrawlerAlive(BossIntroBlobulordCrawler row)
     {
-        if (bossIntroBlobulordCrawlerActor == null) return false;
-        return row.guid != null && row.guid == bossIntroBlobulordCrawlerActor.EnemyGuid
-            && bossIntroBlobulordCrawlerActor.gameObject != null;
+        if (row == null) return false;
+        AIActor actor = row.actor;
+        if (actor == null || actor.gameObject == null || !actor.gameObject.activeInHierarchy) return false;
+        return actor.healthHaver == null || actor.healthHaver.IsAlive;
     }
 
     private void ObserveBossIntroBlobulordClient()
@@ -830,16 +1297,16 @@ public sealed partial class RealPlayProbe
         // actually saw. BlobulordIntroDoer is not in the product's mirrored-children whitelist, so
         // there is no per-child table to read for this ticket and none is invented.
         IDictionary sprites = Field<IDictionary>("bossIntroSprites");
-        IDictionary seen = Field<IDictionary>("bossIntroPhaseSeen");
         IDictionary states = Field<IDictionary>("enemyStates");
         bossIntroBlobulordClientIntroSprites = sprites == null ? 0 : sprites.Count;
         bossIntroBlobulordClientEnemies = states == null ? 0 : states.Count;
-        if (seen != null)
-            foreach (DictionaryEntry entry in seen)
-            {
-                int phase = Convert.ToInt32(entry.Value, CultureInfo.InvariantCulture);
-                if (phase > bossIntroBlobulordClientPhaseSeen) bossIntroBlobulordClientPhaseSeen = phase;
-            }
+        // The client's entrance-phase channel is the boss-frame table the product receives
+        // (src/EtgMultiplayerBosses.cs:247-308), never bossIntroPhaseSeen: the product only keeps that
+        // second table while a GatlingGull intro is running (src/EtgMultiplayerBosses.cs:511-519), so for
+        // this boss it can only ever be empty. Its entry count is still published, named for what it is.
+        IDictionary gullPhase = Field<IDictionary>("bossIntroPhaseSeen");
+        bossIntroBlobulordClientGullPhaseEntries = gullPhase == null ? 0 : gullPhase.Count;
+        ObserveBossIntroBlobulordClientPhase(states);
         bossIntroBlobulordClientActorPresent = false;
         bossIntroBlobulordClientActorGone = false;
         bossIntroBlobulordClientHealth = float.NaN;
@@ -889,6 +1356,63 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // The phase the client really received for this boss, from its own boss-frame table. Each accepted
+    // frame the host broadcast carries the authority's GenericIntroDoer.m_currentPhase (byte) and its
+    // m_isRunning flag (bit 0) — src/EtgMultiplayerBosses.cs:169-170 fills them and :258 reads them back —
+    // so a frame with bit 0 set is a replicated entrance phase, and the range/advance of those values is
+    // this peer's own observation rather than the authority's numbers.
+    private void ObserveBossIntroBlobulordClientPhase(IDictionary states)
+    {
+        IDictionary frames = Field<IDictionary>("bossFrames");
+        if (frames == null)
+        {
+            bossIntroBlobulordClientPhaseSource = "bossFrames:unavailable";
+            return;
+        }
+        // The boss's wire id on this peer, from its own enemyStates table: the entry whose replicated
+        // actor carries the discovered prefab's GUID.
+        if (bossIntroBlobulordClientWireId < 0 && states != null && bossIntroBlobulordGuid != null)
+            foreach (DictionaryEntry entry in states)
+            {
+                AIActor actor = null;
+                try { actor = Member<AIActor>(entry.Value, "actor"); }
+                catch (Exception) { continue; }
+                if (actor == null || actor.EnemyGuid != bossIntroBlobulordGuid) continue;
+                bossIntroBlobulordClientWireId = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+                break;
+            }
+        bool matched = false;
+        foreach (DictionaryEntry entry in frames)
+        {
+            int id = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+            if (bossIntroBlobulordClientWireId >= 0 && id != bossIntroBlobulordClientWireId) continue;
+            if (entry.Value == null) continue;
+            byte flags = Member<byte>(entry.Value, "flags");
+            // Bit 0 is the authority's m_isRunning (src/EtgMultiplayerBosses.cs:167): a frame carrying it
+            // is a frame of the entrance itself, not an idle boss's health bar.
+            if ((flags & 1) == 0) continue;
+            byte phase = Member<byte>(entry.Value, "phase");
+            matched = true;
+            bossIntroBlobulordClientPhaseFrames++;
+            if ((int)phase > bossIntroBlobulordClientPhaseSeen) bossIntroBlobulordClientPhaseSeen = (int)phase;
+            if (bossIntroBlobulordClientPhaseLow < 0 || (int)phase < bossIntroBlobulordClientPhaseLow)
+                bossIntroBlobulordClientPhaseLow = (int)phase;
+            if (bossIntroBlobulordClientPhases.Add((int)phase)) bossIntroBlobulordClientPhaseDistinct++;
+        }
+        // The source is frozen the first time a running frame really matched, so the published value says
+        // where the phase came from rather than where the last frame of the window came from. Until then it
+        // carries the current diagnostic, which names why nothing matched.
+        if (matched)
+        {
+            if (bossIntroBlobulordClientPhaseFrames == 1 || bossIntroBlobulordClientPhaseSource == null)
+                bossIntroBlobulordClientPhaseSource = bossIntroBlobulordClientWireId >= 0
+                    ? "bossFrames:" + bossIntroBlobulordClientWireId : "bossFrames:all";
+        }
+        else if (bossIntroBlobulordClientPhaseSource == null)
+            bossIntroBlobulordClientPhaseSource = bossIntroBlobulordClientWireId >= 0
+                ? "bossFrames:no-running-frame" : "bossFrames:no-boss-entry";
+    }
+
     private static Camera BossIntroBlobulordCamera()
     {
         if (!GameManager.HasInstance) return null;
@@ -916,14 +1440,21 @@ public sealed partial class RealPlayProbe
             return false;
         }
         if (Time.realtimeSinceStartup < bossIntroBlobulordNextCaptureAt) return false;
-        return bossIntroBlobulordSawRunning || bossIntroBlobulordScaler != null || bossIntroBlobulordCrawlerActor != null;
+        // "A live sequence is in front of this peer" is this frame's own reading: the authority's own
+        // intro/show flags on peer A, and on peer B the live room itself, which holds the replicated
+        // boss and its crawler. The old predicate could only ever be true on A, so the client never
+        // requested a capture at all and the screenVisible claim had nothing to land on for that peer.
+        if (bossIntroBlobulordSawRunning || bossIntroBlobulordScaler != null) return true;
+        if (BossIntroBlobulordCrawlerRows() > 0) return true;
+        return BossIntroBlobulordLiveEnemies() > 0;
     }
 
     private IEnumerator CaptureBossIntroBlobulordInFire(string tag)
     {
         if (!bossIntroBlobulordRunning) yield break;
         int live = BossIntroBlobulordLiveEnemies();
-        if (!bossIntroBlobulordSawRunning && live <= 0 && bossIntroBlobulordScaler == null) yield break;
+        if (!bossIntroBlobulordSawRunning && live <= 0 && bossIntroBlobulordScaler == null
+            && BossIntroBlobulordCrawlerRows() == 0) yield break;
         string name = "blobulord-" + role + "-" + tag + "-"
             + (bossIntroBlobulordInFireCaptures.Count + 1).ToString("D2", CultureInfo.InvariantCulture) + ".png";
         bossIntroBlobulordNextCaptureAt = Time.realtimeSinceStartup + BossIntroBlobulordCaptureSpacing;
@@ -1265,6 +1796,10 @@ public sealed partial class RealPlayProbe
                     WriteBossIntroBlobulordEvidence();
                     yield break;
                 }
+                // The room the live per-frame counts are taken in is the room the actor was really
+                // spawned into, kept for the rest of the window so the counts do not switch rooms (or
+                // lose their room) once the boss root is gone.
+                bossIntroBlobulordRoom = room;
                 bossIntroBlobulordGeneric = bossIntroBlobulordActor.GetComponent<GenericIntroDoer>();
                 bossIntroBlobulordSpecific = bossIntroBlobulordActor.GetComponent<BlobulordIntroDoer>();
                 bossIntroBlobulordDeath = bossIntroBlobulordActor.GetComponent<BlobulordDeathController>();
@@ -1301,6 +1836,7 @@ public sealed partial class RealPlayProbe
                     return false;
                 }, 10f);
             }
+            if (role != "A" && bossIntroBlobulordRoom == null) bossIntroBlobulordRoom = room;
             yield return Barrier("blobulord-ready");
             projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
             projectileCaseFrameDrops = 0;
@@ -1766,13 +2302,26 @@ public sealed partial class RealPlayProbe
         if (!bossIntroBlobulordCurtainDropped || !bossIntroBlobulordCurtainRestored)
             BossIntroBlobulordUnobserved("screenVisible", "the intro's own UI take-over and its restore",
                 "hidden=" + bossIntroBlobulordCurtainDropped + " restored=" + bossIntroBlobulordCurtainRestored);
-        Minimap minimap = Minimap.Instance;
-        BossIntroBlobulordCheck(bossIntroBlobulordGenericCompleted && (minimap == null || !minimap.TemporarilyPreventMinimap),
-            "the original's own EndSequence released the minimap after it completed");
-        BossIntroBlobulordCheck(bossIntroBlobulordGenericCompleted && GameManager.Instance != null
-            && GameManager.Instance.MainCameraController != null
-            && !GameManager.Instance.MainCameraController.ManualControl,
-            "the original's own EndSequence returned the camera to the player after it completed");
+        // Both halves are the per-frame readings the sampler took: the intro really took the minimap and
+        // the camera (lines 636/605-606) and EndSequence really gave them back (lines 874/801-802). A
+        // missing take is named first, because a "restore" of something the intro never took is not
+        // evidence about this sequence at all.
+        BossIntroBlobulordCheck(bossIntroBlobulordMinimapTaken && bossIntroBlobulordMinimapReleased,
+            "the original took the minimap and its own EndSequence released it again (taken="
+            + bossIntroBlobulordMinimapTakeFrame + " released=" + bossIntroBlobulordMinimapReleaseFrame + ")");
+        if (!bossIntroBlobulordMinimapTaken || !bossIntroBlobulordMinimapReleased)
+            BossIntroBlobulordUnobserved("screenVisible", "the minimap this intro takes and gives back",
+                "taken=" + bossIntroBlobulordMinimapTaken + " (frame " + bossIntroBlobulordMinimapTakeFrame
+                + ") released=" + bossIntroBlobulordMinimapReleased + " (frame " + bossIntroBlobulordMinimapReleaseFrame
+                + "); Minimap.TemporarilyPreventMinimap never showed the intro's own take and restore pair");
+        BossIntroBlobulordCheck(bossIntroBlobulordCameraTaken && bossIntroBlobulordCameraReturned,
+            "the original took manual camera control and its own EndSequence returned it (taken="
+            + bossIntroBlobulordCameraTakeFrame + " returned=" + bossIntroBlobulordCameraReturnFrame + ")");
+        if (!bossIntroBlobulordCameraTaken || !bossIntroBlobulordCameraReturned)
+            BossIntroBlobulordUnobserved("screenVisible", "the camera the intro takes and gives back",
+                "taken=" + bossIntroBlobulordCameraTaken + " (frame " + bossIntroBlobulordCameraTakeFrame
+                + ") returned=" + bossIntroBlobulordCameraReturned + " (frame " + bossIntroBlobulordCameraReturnFrame
+                + "); CameraController.ManualControl never showed the intro's own take and return pair");
         // Audio: the boss-card event and the death events, in the original's own order.
         BossIntroBlobulordValidateAudioOrder();
     }
@@ -1897,9 +2446,22 @@ public sealed partial class RealPlayProbe
             BossIntroBlobulordUnobserved("objectExists", "the boss root's own retirement",
                 "the boss root was still alive at the end of the window, so the show's own Object.Destroy"
                 + " (line 87) had not run; the fixture's own cleanup is not evidence for it");
-        // The boss health bar must have been active while alive and retired by the death path.
-        BossIntroBlobulordCheck(bossIntroBlobulordBossBarWasActive && !BossIntroBlobulordBossBarActive(),
-            "the boss health bar was active while alive and retired by the native death path");
+        // The boss health bar must have been active while the boss was alive and must have been retired by
+        // the native death path. Both readings are GameUIBossHealthController.IsActive samples taken by
+        // the sampler: one before the death chain started and one after it, never the current live value
+        // (which is trivially inactive once the boss root is gone).
+        BossIntroBlobulordCheck(bossIntroBlobulordBossBarWasActive && bossIntroBlobulordBossBarRetired,
+            "the boss health bar was active while the boss was alive (frame " + bossIntroBlobulordBossBarFrame
+            + ") and retired by the native death path (frame " + bossIntroBlobulordBossBarRetireFrame + ")");
+        if (!bossIntroBlobulordBossBarWasActive)
+            BossIntroBlobulordUnobserved("objectExists", "the boss health bar while the boss was alive",
+                "the controller IsActive was never observed true for this boss before its death, so the"
+                + " 'active while alive' half of the ticket's bar claim has no observation");
+        if (bossIntroBlobulordBossBarWasActive && !bossIntroBlobulordBossBarRetired)
+            BossIntroBlobulordUnobserved("objectExists", "the boss health bar retired by the native death path",
+                "the bar was observed active at frame " + bossIntroBlobulordBossBarFrame
+                + " but no later frame showed it inactive after the death chain started, so the retirement"
+                + " was never witnessed (HealthHaver.EndBossState, decompiled/HealthHaver.cs:978-996)");
     }
 
     private bool bossIntroBlobulordBossBarWasActive;
@@ -2037,6 +2599,9 @@ public sealed partial class RealPlayProbe
         // The client's numbers are its own replica table's, never the authority's.
         BossIntroBlobulordGroup("peersSync", bossIntroBlobulordClientEnemies > 0,
             "client registered a replicated enemy: " + bossIntroBlobulordClientEnemies);
+        BossIntroBlobulordGroup("peersSync", bossIntroBlobulordClientPhaseFrames > 0,
+            "client received boss frames of the running entrance: " + bossIntroBlobulordClientPhaseFrames
+            + " frame(s), source=" + (bossIntroBlobulordClientPhaseSource ?? "-"));
         BossIntroBlobulordGroup("peersSync", bossIntroBlobulordClientPhaseSeen >= 0,
             "client saw a boss phase from the stream: " + bossIntroBlobulordClientPhaseSeen);
         BossIntroBlobulordGroup("peersSync", bossIntroBlobulordReplicaSnapshotsDropped == 0,
@@ -2045,10 +2610,12 @@ public sealed partial class RealPlayProbe
             BossIntroBlobulordUnobserved("peersSync", "a replicated boss on the client",
                 "the client's own enemyStates table stayed empty for the whole window, so no received boss"
                 + " was ever validated on this peer");
-        if (bossIntroBlobulordClientPhaseSeen < 0)
-            BossIntroBlobulordUnobserved("peersSync", "a boss phase on the client's own table",
-                "bossIntroPhaseSeen carried no entry for this boss, so the intro phase the client actually"
-                + " saw was never validated");
+        if (bossIntroBlobulordClientPhaseSeen < 0 || bossIntroBlobulordClientPhaseFrames == 0)
+            BossIntroBlobulordUnobserved("peersSync", "the entrance phase the client's own boss-frame table carried",
+                "the client's received boss-frame table (src/EtgMultiplayerBosses.cs:247-308) never delivered a"
+                + " frame with the entrance running for this boss (source=" + (bossIntroBlobulordClientPhaseSource ?? "-")
+                + " frames=" + bossIntroBlobulordClientPhaseFrames + " maxPhase=" + bossIntroBlobulordClientPhaseSeen
+                + "), so no replicated entrance phase was ever validated on this peer");
         if (bossIntroBlobulordReplicaSnapshotsDropped > 0)
             BossIntroBlobulordUnobserved("peersSync", "every client replica snapshot",
                 bossIntroBlobulordReplicaSnapshotsDropped + " snapshot(s) were discarded after the table reached its "
@@ -2155,7 +2722,8 @@ public sealed partial class RealPlayProbe
         List<Dictionary<string, object>> crawlers = new List<Dictionary<string, object>>();
         foreach (BossIntroBlobulordCrawler row in bossIntroBlobulordCrawlers)
             crawlers.Add(ChancebulonObject("frame", row.frame, "seconds", row.seconds, "guid", row.guid,
-                "entry", row.entry, "preventAutoKillOnBossDeath", row.preventAutoKill,
+                "entry", row.entry, "instanceId", row.id, "spawnFrame", row.spawnFrame,
+                "spawnSeconds", row.spawnSeconds, "preventAutoKillOnBossDeath", row.preventAutoKill,
                 "x", row.x, "y", row.y, "alive", row.alive, "destroyed", row.destroyed,
                 "destroyedFrame", row.destroyedFrame, "destroyedSeconds", row.destroyedSeconds,
                 "poseFrames", row.poseFrames, "screenSamples", row.screenSamples, "onScreenSamples", row.onScreenSamples,
@@ -2203,6 +2771,7 @@ public sealed partial class RealPlayProbe
             "bankNoCrawlerGuid", bossIntroBlobulordBankNoCrawlerGuid,
             "bankScan", bossIntroBlobulordScan,
             "triggerExplicit", bossIntroBlobulordTriggered, "triggerFrame", bossIntroBlobulordIntroTriggerFrame,
+            "wireId", bossIntroBlobulordWireId,
             "triggerSeconds", bossIntroBlobulordIntroTriggerSeconds,
             "introFrames", bossIntroBlobulordPhases.Count, "introCompleted", bossIntroBlobulordGenericCompleted,
             "introEndFrame", bossIntroBlobulordGenericEndFrame, "introEndSeconds", bossIntroBlobulordGenericEndSeconds,
@@ -2216,12 +2785,23 @@ public sealed partial class RealPlayProbe
             "specificFinishedAtPreIntroAnim", bossIntroBlobulordSpecificFinishedAtGeneric,
             "preIntroClipPlayed", bossIntroBlobulordPreIntroPlayed, "introClipPlayed", bossIntroBlobulordIntroPlayed,
             "preIntroClip", BossIntroBlobulordPreIntroClip, "introClip", BossIntroBlobulordIntroClip,
-            "endIntroRan", bossIntroBlobulordEndIntroRan,
+            "preIntroClipSeen", bossIntroBlobulordPreIntroClipSeen,
+            "introClipSeen", bossIntroBlobulordIntroClipSeen,
+            "preIntroClipExpected", bossIntroBlobulordPreIntroClipExpected,
+            "introClipExpected", bossIntroBlobulordIntroClipExpected,
+            "preIntroCalls", bossIntroBlobulordPreIntroCalls, "introCalls", bossIntroBlobulordIntroCalls,
+            "preIntroFrame", bossIntroBlobulordPreIntroFrame, "introFrame", bossIntroBlobulordIntroFrame,
+            "endIntroRan", bossIntroBlobulordEndIntroRan, "endIntroCalls", bossIntroBlobulordEndIntroCalls,
+            "endIntroFrame", bossIntroBlobulordEndIntroFrame,
+            "endSequenceFrame", bossIntroBlobulordEndSequenceFrame,
             "facingLocked", bossIntroBlobulordFacingLocked, "facingRestored", bossIntroBlobulordFacingRestored,
+            "facingLockFrame", bossIntroBlobulordFacingLockFrame,
+            "facingReleaseFrame", bossIntroBlobulordFacingReleaseFrame,
             "facingSeen", bossIntroBlobulordFacingSeen,
             "shadowSpriteName", bossIntroBlobulordShadowSpriteName,
             "shadowAlphaZeroed", bossIntroBlobulordShadowAlphaZeroed,
             "shadowAlphaRestored", bossIntroBlobulordShadowRestored,
+            "shadowRestoreFrame", bossIntroBlobulordShadowRestoreFrame,
             "shadowAlphaFirst", bossIntroBlobulordShadowAlphaFirst, "shadowAlphaLast", bossIntroBlobulordShadowAlphaLast,
             "shadowAlphaMinimum", bossIntroBlobulordShadowAlphaMinimum,
             "shadowAlphaMaximum", bossIntroBlobulordShadowAlphaMaximum,
@@ -2231,7 +2811,11 @@ public sealed partial class RealPlayProbe
             "shadowRampSeconds", BossIntroBlobulordShadowRamp,
             "specificWaitSeconds", BossIntroBlobulordInitialWait + BossIntroBlobulordShadowRamp + BossIntroBlobulordHoldSeconds,
             "curtainHidden", bossIntroBlobulordCurtainDropped, "curtainRestored", bossIntroBlobulordCurtainRestored,
-            "minimapReleased", bossIntroBlobulordMinimapReleased, "cameraReturned", bossIntroBlobulordCameraReturned,
+            "curtainFrame", bossIntroBlobulordCurtainFrame, "curtainRestoreFrame", bossIntroBlobulordCurtainRestoreFrame,
+            "minimapTaken", bossIntroBlobulordMinimapTaken, "minimapTakeFrame", bossIntroBlobulordMinimapTakeFrame,
+            "minimapReleased", bossIntroBlobulordMinimapReleased, "minimapReleaseFrame", bossIntroBlobulordMinimapReleaseFrame,
+            "cameraTaken", bossIntroBlobulordCameraTaken, "cameraTakeFrame", bossIntroBlobulordCameraTakeFrame,
+            "cameraReturned", bossIntroBlobulordCameraReturned, "cameraReturnFrame", bossIntroBlobulordCameraReturnFrame,
             "endSequenceRan", bossIntroBlobulordEndSequenceRan,
             "audioPosts", bossIntroBlobulordAudioPosts, "audioRowsDropped", bossIntroBlobulordAudioRowsDropped,
             "audioRowLimit", BossIntroBlobulordMaximumAudioRows, "audioMissing", bossIntroBlobulordAudioMissing,
@@ -2266,16 +2850,22 @@ public sealed partial class RealPlayProbe
             "deathClip", bossIntroBlobulordDeathClip, "deathClipPlayed", bossIntroBlobulordDeathClipPlayed,
             "deathClipSeenAt", bossIntroBlobulordDeathClipSeenAt,
             "specRigidbodyDisabled", bossIntroBlobulordSpecRigidbodyDisabled,
-            "stealthDeath", bossIntroBlobulordStealthDeath, "persistsOnDeath", bossIntroBlobulordPersistsOnDeath,
+            "specRigidbodyDisabledFrame", bossIntroBlobulordRigidbodyFrame,
+            "stealthDeath", bossIntroBlobulordStealthDeath, "stealthDeathFrame", bossIntroBlobulordStealthFrame,
+            "persistsOnDeath", bossIntroBlobulordPersistsOnDeath,
             "bossBarWasActive", bossIntroBlobulordBossBarWasActive,
-            "bossBarRetired", bossIntroBlobulordActor != null && bossIntroBlobulordActor.healthHaver != null
-                && !BossIntroBlobulordBossBarActive(),
+            "bossBarActiveFrame", bossIntroBlobulordBossBarFrame,
+            "bossBarRetired", bossIntroBlobulordBossBarRetired,
+            "bossBarRetiredFrame", bossIntroBlobulordBossBarRetireFrame,
             "bossRootDestroyed", bossIntroBlobulordRootDestroyed,
             "bossRootDestroyFrame", bossIntroBlobulordRootDestroyFrame,
             "bossRootDestroySeconds", bossIntroBlobulordRootDestroySeconds,
             "crawlerGuid", bossIntroBlobulordCrawlerGuid, "crawlerEntry", bossIntroBlobulordCrawlerEntry,
             "crawlerRows", crawlers, "crawlerRowsDropped", bossIntroBlobulordCrawlerRowsDropped,
             "crawlerRowLimit", BossIntroBlobulordMaximumCrawlers,
+            "crawlerBaselineFrame", bossIntroBlobulordBaselineFrame,
+            "crawlerBaselineActors", bossIntroBlobulordBaselineEnemyIds.Count,
+            "crawlerTrackedIds", bossIntroBlobulordTrackedEnemyIds.Count,
             "crawlerOutlivedRoot", bossIntroBlobulordCrawlerOutlivedRoot,
             "colliderMinX", bossIntroBlobulordColliderMinX, "colliderMinY", bossIntroBlobulordColliderMinY,
             "colliderMaxX", bossIntroBlobulordColliderMaxX, "colliderMaxY", bossIntroBlobulordColliderMaxY,
@@ -2284,6 +2874,12 @@ public sealed partial class RealPlayProbe
             "clientIntroSprites", bossIntroBlobulordClientIntroSprites,
             "clientEnemies", bossIntroBlobulordClientEnemies,
             "clientPhaseSeen", bossIntroBlobulordClientPhaseSeen,
+            "clientPhaseLow", bossIntroBlobulordClientPhaseLow,
+            "clientPhaseFrames", bossIntroBlobulordClientPhaseFrames,
+            "clientPhaseDistinct", bossIntroBlobulordClientPhaseDistinct,
+            "clientPhaseSource", bossIntroBlobulordClientPhaseSource,
+            "clientWireId", bossIntroBlobulordClientWireId,
+            "clientGullPhaseTableEntries", bossIntroBlobulordClientGullPhaseEntries,
             "clientActorPresent", bossIntroBlobulordClientActorPresent,
             "clientActorGone", bossIntroBlobulordClientActorGone,
             "clientActorX", bossIntroBlobulordClientActorX, "clientActorY", bossIntroBlobulordClientActorY,
@@ -2298,7 +2894,9 @@ public sealed partial class RealPlayProbe
             "unobservedItems", bossIntroBlobulordUnobserved,
             "windowFrames", bossIntroBlobulordWindowFrames, "windowIntroFrames", bossIntroBlobulordWindowIntroFrames,
             "windowDeathFrames", bossIntroBlobulordWindowDeathFrames,
+            "windowBodyFrames", bossIntroBlobulordWindowBodyFrames,
             "windowPeakEnemies", bossIntroBlobulordWindowPeakEnemies,
+            "windowLiveCountSource", "each frame's RoomHandler.activeEnemies reading (no driver field)",
             "nonFiniteMeasurements", bossIntroBlobulordNonFinite,
             "inFireCaptures", bossIntroBlobulordInFireCaptures,
             "inFireCaptureLimit", BossIntroBlobulordCaptureLimit,
