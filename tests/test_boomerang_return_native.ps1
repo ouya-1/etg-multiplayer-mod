@@ -71,7 +71,10 @@ try{
             @($peer.checks|Where-Object passed -ne $true).Count -ne 0){throw 'Original boomerang native checks failed or are incomplete.'}
         if(-not($peer.arenaRequested -and $peer.arenaIdentityOk -and $peer.arenaEntrance)){throw 'Native fixture arena not established.'}
         if($peer.config.synergy){throw 'The chosen boomerang configuration is the CRAVE_THE_GLAIVE relaxation.'}
-        if($Measurement -eq 'Performance' -and $peer.rows -ne 0){throw 'Performance wrote detailed projectile trajectories.'}
+        # #37: the per-bullet row counter is `rows` on each `shots[]` entry
+        # (tests/RealPlayBoomerangInstance.cs:1518); the top-level `rows` is the shot count (line 1579).
+        $writtenRows=@($peer.shots|Where-Object {[int]$_.rows -ne 0}).Count
+        if($Measurement -eq 'Performance' -and $writtenRows -ne 0){throw 'Performance wrote detailed projectile trajectories.'}
     }
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
