@@ -54,3 +54,29 @@ p95 跨度 30.28 → 85.21（2.8×）、avg 跨度 18.22 → 25.89（1.42×）�
 - 严格关闭副本那两个组件后的分配与帧耗时（需要 ≥5 次重复，且要先让开关在有副本的跑测里打印一次）。
 - 为什么同一候选两次跑测 p95 差 2.8×——**成因未查**（可能是 RNG、走位、遭遇的房间不同）。
 - 图省事只跑了 run15 一轮来验证环境变量；开关在有副本场景下的实际生效仍属未验证。
+## 6. 追加（2026-10-19 晚）：`ETGM_REPLICA_STRICT_OFF` 三次尝试全部失败，停用
+
+- run13 / run14：日志行放在组件循环**之前**，计数器恒 0 ⇒ 不是有效处理组。
+- 修正日志位置后重建 `AD5EA9AA…` / `CBCC631D…`，run15 用 `-Floors 1 -Seconds 150` 只跑 1323 帧、`replica spawn` 0 条 ⇒ 无副本。
+- run19（`build/strictoff-run19-20261019-0815`，`-Floors 2 -Seconds 240`，env=1）：`native PASS`，但
+  `replica strict-off applied` **仍然一条都没有**——而同一候选 run15 已证明 `diag env ETGM_REPLICA_STRICT_OFF=1` 两端都到。
+  说明副本创建走的不止这一条代码路径（`src/EtgMultiplayerMod.cs` 里还有第二处 `Collider[] cols = go.GetComponentsInChildren…`），
+  本开关只挂在第一处。
+
+⇒ 结论：**这个开关不可依赖，停止使用**。要判定"客户端多出来的副本对象是不是分配源头"，需要重新设计开关（挂在所有副本创建路径上），
+  或者换用 `tests/run_four_player.ps1` 的确定性场景（当前被部署闸门挡住，见 §7）。
+
+## 7. 确定性场景夹具当前不可用（本轮实测）
+
+`tests/run_four_player.ps1` 有 `-Scenario gorgun-arena`（真实 boss 房里的非 Gull boss）与
+`-Scenario stutter -StutterSeconds/-StutterEnemies`（确定性卡顿档），正是本 Goal 缺的两项能力。但它第 133-136 行要求
+全局部署的 `BepInEx/plugins/EtgMultiplayerMod.dll` 与 `build/EtgMultiplayerMod.dll` **哈希相等**，而
+`& ./build_and_run.ps1 -DeployOnly` 被 `tests/ProbeRunRules.ps1:8` 拒绝：
+
+```
+NATIVE_STORAGE_ISOLATION_UNVERIFIED: native Analytics still uses the formal persistent directory;
+gameplay and startup probes remain blocked.
+```
+
+⇒ 目前唯一能跑的实机入口是 `test_floor_progression_native.ps1`（它走 `ProbeAuthorizedLive.ps1`）。
+要让确定性场景可用，必须先解掉部署闸门；在此之前，非 Gull boss 覆盖与可复现的卡顿 A/B **都做不了**。
