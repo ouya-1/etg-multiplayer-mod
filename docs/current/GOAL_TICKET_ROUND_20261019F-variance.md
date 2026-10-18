@@ -70,7 +70,10 @@ tests/test_floor_progression_native.ps1 -ProductPath ./build/EtgMultiplayerMod.d
 
 ## 7. 未提交/清理
 
-- 三个 run 目录保留为基线证据：`build/flowrun-20261019-0717`、`-0724`、`-0726`（每个约 1.8 GB，含两侧 frame-times.tsv、
-  progression JSON、截图与存档审计）。其余更早的同轮试跑目录已于本轮前清理。
+- 三个 run 目录保留为基线证据：`build/flowrun-20261019-0717`（178 MB）、`-0724`（186 MB）、`-0726`（185 MB），
+  各含两侧 `frame-times.tsv`、progression JSON、截图与存档审计。再加上小夹具证据 `hurtmove-run70`（241 MB）/ `run71`（228 MB）。
+- 本轮**未删除任何 run 目录**：这三个 flowrun 是本轮刚生成的当前基线，hurtmove-run70/71 是清理后唯一的合成夹具证据；
+  `build` 现在 17 GB，占用主要来自此前各票留下的目录（03:00–07:40 时段），删除它们需要先逐目录核对是否被其他票引用，
+  本轮不动，避免误删仍在引用的证据。按下次清理时统一核对。
 - 工作树里 `tests/RealPlayFloorProgressionInstance.cs` 有一处**未提交**的本地实验（`RunDamageStress`，35 行，
   本轮三轮均未调用、也没有任何调用点，不影响任何 run 的输入）。未提交、未验证，保留原样待后续决定是否接回。
