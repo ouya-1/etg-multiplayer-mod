@@ -43,6 +43,29 @@ public sealed partial class RealPlayProbe
     private float combatWalkUntil, combatWalkLogAt, combatWalkEmptySince;
     private RoomHandler combatWalkSegmentRoom;
     private Vector2 combatWalkSegment, combatWalkNearest;
+    // Walk progress gate. Everything above reacts to a query, never to the walk: the ladder is only
+    // armed when a query returns zero cells (CombatMoveTo), so a short but non-empty stub that the 1 s
+    // re-query keeps rebuilding around the walker can spend the whole room budget. The native query is
+    // boxed in by CellData.isOccupied (Pathfinder.cs:34/115: canPassOccupied=false), a placement flag a
+    // cleared room never releases, so the A* stops two cells away (Pathfinder.cs:608-613) and the stub
+    // is re-anchored on whatever cell the body occupies. Measured here: distance actually closed on the
+    // walk goal, never "the body moved" (combatProgressAt only answers the latter).
+    private const float c_combatWalkStallSeconds = 6f;
+    private const float c_combatWalkStallGain = 1f;
+    private const float c_combatWalkDoorBand = 2.5f;
+    private const int c_combatWalkStallLogBudget = 6;
+    private const int c_combatWalkStallRecoverBudget = 6;
+    private const int c_combatWalkStallRecoveries = 3;
+    private float combatWalkStallAt, combatWalkStallFromAt, combatWalkStallBase, combatWalkStallBest;
+    private Vector2 combatWalkStallFrom, combatWalkStallBestPoint, combatWalkStallNext;
+    private int combatWalkStallLogs, combatWalkStallOmitted, combatWalkStalls, combatWalkStallIndex;
+    private int combatWalkStallRecoverLogs, combatWalkStallRecoverOmitted, combatWalkStallArms;
+    private bool combatWalkStallHeld;
+    private string combatWalkStallReason = "none";
+    // Whether the last native query answered with a route that actually reaches the walk goal. The
+    // combat branch used to accept any non-null path (Pathfinder.cs:608-613 returns the nearest
+    // reachable node with WillReachFinalGoal=false), which is how a three-cell stub became "the route".
+    private bool combatPathReachesGoal;
     // Fight-phase targeting state. The tick used to pick "nearest enemy with a body" into a local and
     // keep nothing between frames, so a hold point that collapsed onto the walker's own cell looked
     // like a finished fight: input went to zero, the aim block still ran, and no living enemy was
@@ -626,6 +649,7 @@ public sealed partial class RealPlayProbe
                     if (alternate != null && alternate.WillReachFinalGoal) path = alternate;
                 }
             }
+            combatPathReachesGoal = path != null && path.WillReachFinalGoal;
             if (path != null)
                 foreach (IntVector2 cell in path.Positions)
                     combatPath.Add(Pathfinding.Pathfinder.GetClearanceOffset(cell, path.Clearance));
@@ -635,8 +659,10 @@ public sealed partial class RealPlayProbe
                     .ToString("F3", CultureInfo.InvariantCulture));
             // The cell-centre route alone can finish >0.6 units from the requested entrance point.
             // Walk the last sub-cell leg too, rather than replanning the same completed tile forever.
-            if (combatPath.Count > 0 && CombatClearLine(combatPath[combatPath.Count - 1], goal)) combatPath.Add(goal);
-            if (combatPath.Count == 0 && CombatClearLine(here, goal)) combatPath.Add(goal);
+            if (combatPath.Count > 0 && CombatClearLine(combatPath[combatPath.Count - 1], goal))
+            { combatPath.Add(goal); combatPathReachesGoal = true; }
+            if (combatPath.Count == 0 && CombatClearLine(here, goal))
+            { combatPath.Add(goal); combatPathReachesGoal = true; }
             if (tracePath) Log("FULLRUN path ready");
         }
         // Only a query that actually ran says anything about the path grid: count it so a single
@@ -651,14 +677,29 @@ public sealed partial class RealPlayProbe
             }
             else
             {
-                combatWalkEmptyQueries = 0; combatWalkLevel = 0;
-                combatWalkRetries = 0; combatWalkSegmentReady = false; combatWalkRetryIssued = false;
+                combatWalkEmptyQueries = 0;
+                // A non-empty answer normally means the native route leads again. While the progress gate
+                // holds the ladder, a fresh stub is exactly the answer that keeps the walker pinned, so
+                // the ladder is only stood down by a route that really reaches the walk goal.
+                if (!combatWalkStallHeld)
+                {
+                    combatWalkLevel = 0; combatWalkRetries = 0;
+                    combatWalkSegmentReady = false; combatWalkRetryIssued = false;
+                }
+                else if (combatPathReachesGoal) CombatWalkStallRelease(goal, "query-reaches-goal");
             }
         }
         combatPathAt = CombatAdvancePath(combatPath, combatPathAt, here, goal, finalTolerance);
         player.usingForcedInput = true;
         player.forcedInput = combatPathAt < combatPath.Count ? (combatPath[combatPathAt] - here).normalized : Vector2.zero;
-        if (combatPath.Count == 0 && combatWalkArmed) CombatWalkFallbackStep(here, goal);
+        if (combatWalkArmed)
+        {
+            // A non-empty path is not progress. Measure the walk goal first, then let the ladder own the
+            // walk while the stall gate holds it (the gate clears the path itself when it fires).
+            CombatWalkObserveProgress(here, goal);
+            if (combatPath.Count == 0 || combatWalkStallHeld)
+                CombatWalkFallbackStep(here, goal, combatWalkStallHeld ? combatWalkStallReason : "query-empty");
+        }
         if (Time.realtimeSinceStartup >= combatMoveLogAt)
         {
             combatMoveLogAt = Time.realtimeSinceStartup + 2f;
@@ -841,6 +882,11 @@ public sealed partial class RealPlayProbe
             + " emptyFor=" + (combatWalkEmptySince <= 0f ? "0"
                 : (Time.realtimeSinceStartup - combatWalkEmptySince).ToString("F1", CultureInfo.InvariantCulture))
             + " path=" + combatPathAt + "/" + combatPath.Count
+            + " stalls=" + combatWalkStalls + " stallHeld=" + combatWalkStallHeld
+            + " stallReason=" + combatWalkStallReason
+            + " stallLogs=" + combatWalkStallLogs + " stallOmitted=" + combatWalkStallOmitted
+            + " stallRecoveries=" + combatWalkStallArms
+            + " stallRecoverOmitted=" + combatWalkStallRecoverOmitted
             + " sealed=" + (here != null && here.IsSealed)
             + " data=" + (data == null ? "none" : "ok");
     }
@@ -852,6 +898,14 @@ public sealed partial class RealPlayProbe
         combatWalkRetryIssued = false; combatWalkSegmentReady = false;
         combatWalkSegmentRoom = null; combatWalkSegment = Vector2.zero; combatWalkNearest = Vector2.zero;
         combatWalkUntil = 0f; combatWalkLogAt = 0f; combatWalkEmptySince = 0f;
+        // The progress gate and its diagnostics are per room, like the ladder they feed.
+        combatWalkStallAt = 0f; combatWalkStallFromAt = 0f; combatWalkStallBase = 0f; combatWalkStallBest = 0f;
+        combatWalkStallFrom = Vector2.zero; combatWalkStallBestPoint = Vector2.zero;
+        combatWalkStallNext = Vector2.zero; combatWalkStallIndex = 0;
+        combatWalkStallLogs = 0; combatWalkStallOmitted = 0; combatWalkStalls = 0;
+        combatWalkStallRecoverLogs = 0; combatWalkStallRecoverOmitted = 0; combatWalkStallArms = 0;
+        combatWalkStallHeld = false; combatWalkStallReason = "none";
+        combatPathReachesGoal = false;
         // Full-run already searches every room cell and crosses pits with its own goal chain;
         // only the plain native query (combat and floor-progression fixtures) needs this ladder.
         combatWalkArmed = !FullRunMode && room != null;
@@ -861,25 +915,187 @@ public sealed partial class RealPlayProbe
         combatWalkArmed = false;
         combatWalkSegmentReady = false;
         combatWalkRetryIssued = false;
+        // Nothing here may outlive the walk phase: the fight loop calls CombatMoveTo too, and a stale
+        // held ladder would suppress its native route.
+        combatWalkStallHeld = false;
+        combatWalkStallAt = 0f;
+        combatWalkUntil = 0f;
     }
-    private void CombatWalkFallbackStep(Vector2 here, Vector2 goal)
+    // ------------------------------------------------------------------ walk progress gate
+    // The ladder below only ran when a query returned zero cells. A query that returns a short stub
+    // (the A* is boxed in by CellData.isOccupied, Pathfinder.cs:34/115, and returns the nearest reachable
+    // node with WillReachFinalGoal=false, Pathfinder.cs:608-613) is non-empty, so the walker followed a
+    // stub that the 1 s re-query rebuilt around wherever the body happened to stand: the goal stayed 25
+    // units away while next flipped between two equivalent first cells. Measured here instead: how much
+    // distance to the walk goal the last c_combatWalkStallSeconds actually closed. Zero gain is a stall
+    // and hands the walk to the existing three-level ladder unchanged - no second route, no teleport.
+    private void CombatWalkObserveProgress(Vector2 here, Vector2 goal)
+    {
+        PlayerController player = combatPlayer;
+        float now = Time.realtimeSinceStartup;
+        float gap = Vector2.Distance(here, goal);
+        Vector2 next = combatPathAt < combatPath.Count ? combatPath[combatPathAt] : goal;
+        if (combatWalkStallAt <= 0f)
+        {
+            combatWalkStallAt = now + c_combatWalkStallSeconds; combatWalkStallFromAt = now;
+            combatWalkStallFrom = here; combatWalkStallBase = gap;
+            combatWalkStallBest = gap; combatWalkStallBestPoint = here;
+            combatWalkStallIndex = combatPathAt; combatWalkStallNext = next;
+            return;
+        }
+        if (gap < combatWalkStallBest) { combatWalkStallBest = gap; combatWalkStallBestPoint = here; }
+        if (now < combatWalkStallAt) return;
+        if (now - combatWalkStallFromAt > 2f * c_combatWalkStallSeconds)
+        {
+            // The gate was not sampled for a whole window (product-owned input, dodge roll, sidestep,
+            // long frame). That is a pause, not a stall, so the window is restarted instead of judged.
+            combatWalkStallAt = now + c_combatWalkStallSeconds; combatWalkStallFromAt = now;
+            combatWalkStallFrom = here; combatWalkStallBase = gap;
+            combatWalkStallBest = gap; combatWalkStallBestPoint = here;
+            combatWalkStallIndex = combatPathAt; combatWalkStallNext = next;
+            return;
+        }
+        float seconds = now - combatWalkStallFromAt;
+        float gain = combatWalkStallBase - combatWalkStallBest;
+        string roomName = CombatRoomName(player == null ? null : player.CurrentRoom);
+        string targetName = CombatRoomName(CombatWalkTargetRoom(goal));
+        if (gain >= c_combatWalkStallGain)
+        {
+            // Real progress. A native route that got here needs nothing added. A ladder-held walk keeps
+            // the ladder and only refreshes its no-progress budget: handing the walk back to the native
+            // query now would just rebuild another three-cell stub around the body every few seconds.
+            if (combatWalkStallHeld)
+            {
+                combatWalkUntil = now + CombatWalkBudgetSeconds;
+                CombatWalkStallLog("COMBAT-WALK-STALL-PROGRESS from=" + here + " to=" + goal
+                    + " gain=" + gain.ToString("0.00", CultureInfo.InvariantCulture)
+                    + " seconds=" + seconds.ToString("0.00", CultureInfo.InvariantCulture)
+                    + " level=" + combatWalkLevel
+                    + " budget=" + CombatWalkBudgetSeconds.ToString("0", CultureInfo.InvariantCulture)
+                    + " room=" + roomName + " target=" + targetName);
+            }
+            combatWalkStallAt = now + c_combatWalkStallSeconds; combatWalkStallFromAt = now;
+            combatWalkStallFrom = here; combatWalkStallBase = gap;
+            combatWalkStallBest = gap; combatWalkStallBestPoint = here;
+            combatWalkStallIndex = combatPathAt; combatWalkStallNext = next;
+            return;
+        }
+        combatWalkStalls++;
+        string reason = CombatWalkStallReason(player, here, goal, next);
+        combatWalkStallReason = reason;
+        if (combatWalkStallLogs >= c_combatWalkStallLogBudget) combatWalkStallOmitted++;
+        else
+        {
+            combatWalkStallLogs++;
+            Log("COMBAT-WALK-STALL from=" + combatWalkStallFrom + " to=" + goal
+                + " noProgressSeconds=" + seconds.ToString("0.00", CultureInfo.InvariantCulture)
+                + " best=" + combatWalkStallBest.ToString("0.00", CultureInfo.InvariantCulture)
+                + " reason=" + reason
+                + " gain=" + gain.ToString("0.00", CultureInfo.InvariantCulture)
+                + " stop=" + here + " bestAt=" + combatWalkStallBestPoint
+                + " next=" + next + " was=" + combatWalkStallNext
+                + " index=" + combatWalkStallIndex + "->" + combatPathAt
+                + " path=" + combatPathAt + "/" + combatPath.Count
+                + " room=" + roomName + " target=" + targetName
+                + " level=" + combatWalkLevel + " stalls=" + combatWalkStalls
+                + " recoveries=" + combatWalkStallArms);
+        }
+        combatWalkStallAt = now + c_combatWalkStallSeconds; combatWalkStallFromAt = now;
+        combatWalkStallFrom = here; combatWalkStallBase = gap;
+        combatWalkStallBest = gap; combatWalkStallBestPoint = here;
+        combatWalkStallIndex = combatPathAt; combatWalkStallNext = next;
+        if (combatWalkStallHeld && combatWalkLevel == 1)
+        {
+            // Level 1 normally escalates by arriving at each segment point (CombatWalkFallbackStep:895);
+            // a walker that cannot reach one never arrives, so the stall advances the same counter and
+            // the same branch performs the level 2 transition on the next ladder step.
+            combatWalkRetries = c_combatWalkSegmentRetries + 1;
+            combatWalkSegmentReady = false;
+            return;
+        }
+        if (!combatWalkStallHeld)
+        {
+            // A room buys at most c_combatWalkStallRecoveries ladder arms; after that the room deadline
+            // (WalkCombatRoom) still fails the walk honestly instead of retrying forever.
+            if (combatWalkStallArms >= c_combatWalkStallRecoveries) return;
+            // Hand the stalled walk to the existing ladder: level 1 walks to the standable cell of this
+            // room nearest the next room on the room graph (CombatWalkRoomPoint), re-queries on arrival,
+            // and only then escalates to level 2/3. Native collision, the seal and the room deadline
+            // stay in force.
+            combatWalkStallHeld = true;
+            combatWalkStallArms++;
+        }
+        combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+    }
+    private string CombatWalkStallReason(PlayerController player, Vector2 here, Vector2 goal, Vector2 next)
+    {
+        // Door: the goal is in another room and the stall sits in the doorway band of the room the
+        // walker is still inside - the route has to cross a door cell to get anywhere. The inside-door
+        // standable cell is what CombatWalkRoomPoint already answers, so the label only names the case.
+        if (player != null)
+        {
+            RoomHandler room = player.CurrentRoom;
+            RoomHandler target = CombatWalkTargetRoom(goal);
+            if (room != null && target != null && room != target
+                && Vector2.Distance(here, CombatWalkRoomPoint(room, goal)) <= c_combatWalkDoorBand)
+                return "door";
+        }
+        // Oscillation: the accepted next waypoint moved to the other side of the walker while the
+        // distance to the goal did not improve - the re-query rebuilt the stub behind the body.
+        Vector2 was = combatWalkStallNext - combatWalkStallFrom;
+        Vector2 heading = next - here;
+        if (was.sqrMagnitude > .09f && heading.sqrMagnitude > .09f
+            && Vector2.Dot(was.normalized, heading.normalized) < 0f) return "oscillation";
+        return "blocked";
+    }
+    private void CombatWalkStallLog(string line)
+    {
+        if (combatWalkStallRecoverLogs >= c_combatWalkStallRecoverBudget) { combatWalkStallRecoverOmitted++; return; }
+        combatWalkStallRecoverLogs++;
+        Log(line);
+    }
+    private void CombatWalkStallRelease(Vector2 goal, string reason)
+    {
+        // Hand the walk back: the native query answered with a route that reaches the goal, so the
+        // ladder stops steering and every native rule (collision, seal, room deadline) decides again.
+        Vector2 here = combatPlayer == null ? Vector2.zero : combatPlayer.CenterPosition;
+        combatWalkStallHeld = false;
+        combatWalkLevel = 0; combatWalkRetries = 0;
+        combatWalkSegmentReady = false; combatWalkRetryIssued = false; combatWalkUntil = 0f;
+        CombatWalkStallLog("COMBAT-WALK-STALL-CLEAR from=" + here + " to=" + goal
+            + " handoff=native-route reason=" + reason + " level=0"
+            + " room=" + CombatRoomName(combatPlayer == null ? null : combatPlayer.CurrentRoom)
+            + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)));
+    }
+    private void CombatWalkFallbackStep(Vector2 here, Vector2 goal, string reason)
     {
         PlayerController player = combatPlayer;
         float now = Time.realtimeSinceStartup;
         if (combatWalkLevel == 0)
         {
-            // Level 1: the native query answered with zero cells for this walk goal.
+            // Level 1: the walk this ladder is taking over has no native route left to follow - either
+            // the query answered with zero cells, or the progress gate measured no gain on the goal.
             combatWalkLevel = 1; combatWalkRetries = 0; combatWalkSegmentReady = false;
             combatWalkUntil = now + CombatWalkBudgetSeconds;
-            Log("COMBAT-WALK-FALLBACK level=1 from=" + here + " to=" + goal + " reason=query-empty"
+            Log("COMBAT-WALK-FALLBACK level=1 from=" + here + " to=" + goal + " reason=" + reason
                 + " room=" + CombatRoomName(player.CurrentRoom) + " target=" + CombatRoomName(CombatWalkTargetRoom(goal))
                 + " emptyQueries=" + combatWalkEmptyQueries
                 + " budget=" + CombatWalkBudgetSeconds.ToString("0", CultureInfo.InvariantCulture));
+            if (reason != "query-empty")
+                CombatWalkStallLog("COMBAT-WALK-STALL-RECOVER level=1 from=" + here + " to=" + goal
+                    + " reason=" + reason + " room=" + CombatRoomName(player.CurrentRoom)
+                    + " target=" + CombatRoomName(CombatWalkTargetRoom(goal))
+                    + " segment=" + CombatWalkRoomPoint(player.CurrentRoom, goal)
+                    + " budget=" + CombatWalkBudgetSeconds.ToString("0", CultureInfo.InvariantCulture)
+                    + " arms=" + combatWalkStallArms);
         }
         if (now > combatWalkUntil)
         {
             combatWalkLevel = 3;
             string expired = CombatWalkDetail(goal);
+            if (combatWalkStallHeld)
+                CombatWalkStallLog("COMBAT-WALK-STALL-RECOVER level=3 from=" + here + " to=" + goal
+                    + " reason=budget stall=" + combatWalkStallReason + " " + expired);
             Log("COMBAT-WALK-FALLBACK level=3 from=" + here + " to=" + goal + " reason=budget " + expired);
             combatWalkArmed = false;
             throw new TimeoutException("Combat walk fallback exhausted " + expired);
@@ -901,6 +1117,12 @@ public sealed partial class RealPlayProbe
                     Log("COMBAT-WALK-FALLBACK level=2 from=" + here + " to=" + combatWalkNearest
                         + " reason=segments-exhausted room=" + CombatRoomName(player.CurrentRoom)
                         + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)) + " goal=" + goal);
+                    if (combatWalkStallHeld)
+                        CombatWalkStallLog("COMBAT-WALK-STALL-RECOVER level=2 from=" + here + " to=" + combatWalkNearest
+                            + " reason=segments-exhausted stall=" + combatWalkStallReason
+                            + " room=" + CombatRoomName(player.CurrentRoom)
+                            + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)) + " goal=" + goal
+                            + " retries=" + c_combatWalkSegmentRetries);
                     player.forcedInput = CombatWalkSteer(here, combatWalkNearest);
                     return;
                 }
@@ -953,9 +1175,21 @@ public sealed partial class RealPlayProbe
             // Level 3: every level answered empty inside the budget; fail with the detail.
             combatWalkLevel = 3;
             string exhausted = CombatWalkDetail(goal);
+            if (combatWalkStallHeld)
+                CombatWalkStallLog("COMBAT-WALK-STALL-RECOVER level=3 from=" + here + " to=" + goal
+                    + " reason=retry-empty stall=" + combatWalkStallReason + " " + exhausted);
             Log("COMBAT-WALK-FALLBACK level=3 from=" + here + " to=" + goal + " reason=retry-empty " + exhausted);
             combatWalkArmed = false;
             throw new TimeoutException("Combat walk fallback exhausted " + exhausted);
+        }
+        if (combatWalkStallHeld && combatPath.Count > 0)
+        {
+            // The single retry came back with cells while the gate held the ladder: the native route
+            // leads somewhere, so hand the walk back instead of standing here on a zero input. A retry
+            // that answered empty falls through to level 3 above, unchanged.
+            // forcedInput already carries this frame's native steer (CombatMoveTo).
+            CombatWalkStallRelease(goal, "retry-cells");
+            return;
         }
         player.forcedInput = Vector2.zero;
     }
