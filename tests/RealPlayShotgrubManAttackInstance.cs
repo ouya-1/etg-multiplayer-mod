@@ -1376,6 +1376,16 @@ public sealed partial class RealPlayProbe
             if (GameUIRoot.Instance != null)
                 GameUIRoot.Instance.UpdatePlayerHealthUI(player, player.healthHaver);
         });
+        yield return MeasureHurtWarm("debug-log", delegate { Debug.Log("etgm-hurt-warm"); });
+        yield return MeasureHurtWarm("flash-on-hit", delegate {
+            System.Reflection.MethodInfo flash = AccessTools.Method(typeof(HealthHaver), "FlashOnHit");
+            if (flash != null)
+                player.healthHaver.StartCoroutine((IEnumerator)flash.Invoke(player.healthHaver,
+                    new object[] { DamageCategory.Normal, null }));
+        });
+        yield return MeasureHurtWarm("hurt-audio", delegate {
+            AkSoundEngine.PostEvent("Play_CHR_general_hurt_01", player.gameObject);
+        });
         yield return MeasureHurtWarm("dot-hit", delegate {
             GameManager.Instance.PrimaryPlayer.healthHaver.ApplyDamage(0.001f, Vector2.zero,
                 "etgm-hurt-warm-dot", CoreDamageTypes.None, DamageCategory.DamageOverTime, false, null, false);

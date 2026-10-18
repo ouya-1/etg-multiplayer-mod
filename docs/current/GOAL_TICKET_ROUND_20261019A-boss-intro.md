@@ -606,3 +606,25 @@ ENV-MISS id=… kind=1 src=state ledgerDestroyed=1 listLive=112
 ### 下一步
 
 怪物必须只在主机 native 生成，客机只能通过产品复制体看到；若产品不复制 `AIActor.Spawn` 的临时怪，就不能用这个夹具声称“30 怪同步攻击”。破坏物同理（native 12 只才是同步的）。
+
+## 23. 首次受击 50 MB 归因进度（run55–57）
+
+在同一小夹具里逐项预热，单项都只有几十 KB：
+
+| 预热项 | frameMs | heapDelta |
+| --- | --- | --- |
+| vignette | 14–15 | 16–77 KB |
+| exploder | 15–16 | 4–65 KB |
+| screen shake | 16 | 0–57 KB |
+| health UI | 16–21 | 0–65 KB |
+| Debug.Log | 16.3 | 57 KB |
+| HealthHaver.FlashOnHit | 26–45 | 12–164 KB |
+| Play_CHR_general_hurt_01 | 14–17 | 4–164 KB |
+| **DOT hit** | **564–624 ms** | **46–50 MB，gc=1** |
+| DOT 之后的普通 hit | **15.6–16.5 ms** | 2.5–3.7 MB，gc=0 |
+
+⇒ 50 MB 发生在 HealthHaver.ApplyDamage 的剩余路径，不在已预热的视觉/UI/日志/音频分支。
+剩余候选（未测）：StickyFrictionManager.RegisterPlayerDamageStickyFriction、HandleInvulnerablePeriod、
+ModifyDamage 订阅者、OnLostArmor、玩家伤害后某个一次性子系统。
+
+新的接手提示词：docs/current/CLIENT_STUTTER_HANDOFF_20261019.md。
