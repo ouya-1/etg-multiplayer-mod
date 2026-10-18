@@ -226,6 +226,10 @@ namespace EtgMultiplayer
         private void TickPauseMenuLabel()
         {
             if (configuredPauseMenu == null || configuredPauseMenu.ExitToMainMenuButton == null) return;
+            // #19 R1：诊断日志上传那一行住在同一个暂停菜单里。TickPauseMenuLabel 是
+            // `Update()` 里已有的每帧入口（也由 PauseMenuStartedPostfix 调一次），
+            // 所以这一行不必新开一个 Update 钩子。
+            TickDiagnosticLogRow(configuredPauseMenu);
             if (sessionStarted || HasManualPeer || hosting)
             {
                 configuredPauseMenu.ExitToMainMenuButton.Text = hosting && !IsClient ? "解散房间" : "退出房间";
