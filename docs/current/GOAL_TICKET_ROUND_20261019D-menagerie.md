@@ -81,3 +81,40 @@ TankTreader 的 hugeBullet 爆炸 / MineFlayer 的雷把**弹幕源怪**（夹�
 - 混合场景只跑了 30 s 窗口；长时间（数分钟）稳定性未验证。
 - 客机窗口内堆仍会到 ~750 MB，GC 仍是长帧唯一来源；未做堆上限控制。
 - 源怪 \`PreventAllDamage\` 只作用于夹具仪器；真实玩法里敌人仍会互相伤害（产品行为未改）。
+
+## 8. 复现与开关表（补记 2026-10-19T08:0x）
+
+命令原文（run67–run71 逐字相同，只有 `-OutputDirectory` 变）：
+
+```
+$env:ETGM_HURT_MOVE='1'
+./tests/run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWaived `
+  -ProductPath ./build/EtgMultiplayerMod.dll -ProjectileInstance shotgrub-grub-wiggle `
+  -ProjectileInstanceArena -ProjectileSeconds 30 -ProjectileCount 6 `
+  -ProjectileObservation Performance -ProjectileFrameRate 60 `
+  -OutputDirectory build/<new> -RoleCount 2 -DifferentCharacters `
+  -ClockSource product -CameraView room -GraphicsBackend native -GraphicsThreading default `
+  -ScreenshotCapture unity -TimeoutSeconds 400
+```
+
+场景生效证据：主机 `HURT-MOVE menagerie role=A kinds=shotgrub,purpleWizard,leadMaiden,tankTreader,mineFlayer perKind=4 spawned=20`；
+客机 `clientReplicas=54 enemyStates=54`（20 只 + 雷变成的小怪 + 源怪，全部经产品复制体）。
+
+| 开关（默认全关） | 作用 | 是否跑过 / 结果 |
+| --- | --- | --- |
+| `ETGM_HURT_MOVE=1` | 选中移动受击夹具（30 s 窗口） | 是：run50–run71 |
+| `ETGM_HURT_NOSAMPLE=1` | 夹具采样器全关（量具自证） | run62：p99 85.84 vs 基准 83.58，波动内 |
+| `ETGM_HURT_DIAG=1` | 首次伤害逐项预热诊断 | 是：用于 50 MB/+600 ms 归因 |
+| `ETGM_REPLICA_OFF=1` | 客机完全不创建复制弹丸 | run72：毛分配 −24%、p99 48.33 |
+| `ETGM_REPLICA_NO_PROJECTILE=1` | 停用复制弹丸的原生 `Projectile` | run63：p99 76.22，波动内 |
+| `ETGM_REPLICA_NO_ANIMATOR=1` | 停用复制弹丸的 tk2d 动画器 | run64：p99 75.31，波动内 |
+| `ETGM_REPLICA_NO_RENDER=1` | 关复制弹丸 Renderer | **无可用数据**：客机看不到弹幕，判定作废 |
+| `ETGM_REPLICA_NO_RIGIDBODY=1` | 关复制弹丸 Rigidbody | **无可用数据**：客机弹幕不动，判定作废 |
+
+`REPLICA-AUDIT noProjectile=… noAnimator=… noRender=… noRigidbody=… applied to a client replica` 是开关真的生效的唯一证据，
+每次跑测先确认这一行再读数字。
+
+**补记原因**：`NO_RENDER`/`NO_RIGIDBODY` 两次 A/B 当时没有保留窗口数字和 run 目录，用户看到"客机弹幕不会动"后判定作废；
+`GOAL_TICKET_ROUND_20261019E` 第 2 节把它们概括成"Renderer、Rigidbody 全部为负"，那句话**没有数字支撑**，
+已改成"未验证"。以后开新开关必须同时留：命令、`REPLICA-AUDIT` 行、run 目录、窗口统计，否则不写结论。
+
