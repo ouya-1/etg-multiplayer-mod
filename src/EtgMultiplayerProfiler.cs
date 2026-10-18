@@ -1218,6 +1218,11 @@ namespace EtgMultiplayer
             if (window < 10.0) return;
             profileWindowStart = now;
             if (profileFrames > 0 && profileFrameMaxMs > 22.0) Report(window);
+            // 逐 tick 归因（纯加法，见 EtgMultiplayerTickSections.cs）：走**同一个**
+            // 10s 窗口边界，但不受上面 `profileFrameMaxMs > 22.0` 的打印门控 ——
+            // 主机侧 0.2/0.1ms 的窗口通常没有 >22ms 的帧，需要它照样出 TICKS 行，
+            // 才能和客机逐行 diff。调用点在 `Reset()` 之前，读的正是本窗口的累计值。
+            ReportTickSections(window);
             Reset();
         }
 
@@ -1350,6 +1355,7 @@ namespace EtgMultiplayer
             profileLoadFrames = 0;
             profileLoadMs = 0.0;
             for (int i = 0; i < QueueBuckets; i++) profileQueueHistogram[i] = 0;
+            ResetTickSectionWindow();
         }
 
         private static void Bump(Dictionary<byte, long> table, byte key, long amount)

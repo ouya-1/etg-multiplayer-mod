@@ -1473,31 +1473,37 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("net");
             workGovernor.Enter(FrameWorkGovernor.PhaseControl, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            // ---- 逐 tick 耗时归因（纯观测；机制与自身开销见 src/EtgMultiplayerTickSections.cs）----
+            // 形态固定：tickMark = TickSectionBegin(); TickX(...); TickSectionEnd(TickSlotX, tickMark);
+            // 每个 tick 两次 Stopwatch 读（≈20–50ns/次）、零分配；tick 顺序、节流、提前返回、
+            // 协议，以及下方 `ProfileMark("session")` / `ProfileMark("tail")` 的**聚合值**全部不变。
+            long tickMark;
             // 规格 B：原生"保存并退出"的检测与停发（必须排在 `TickSend` 之前），以及它的延迟清理。
-            TickNativeSessionExit();
-            TickNativeSessionExitTeardown();
-            TickPeerMaintenance(dt);
-            TickRecoveryBarrier();
-            TickParticipantHello(dt);
-            TickClientRecovery(dt);
-            TickHostCheckpoints(dt);
+            tickMark = TickSectionBegin(); TickNativeSessionExit(); TickSectionEnd(TickSlotNativeSessionExit, tickMark);
+            tickMark = TickSectionBegin(); TickNativeSessionExitTeardown(); TickSectionEnd(TickSlotNativeSessionExitTeardown, tickMark);
+            tickMark = TickSectionBegin(); TickPeerMaintenance(dt); TickSectionEnd(TickSlotPeerMaintenance, tickMark);
+            tickMark = TickSectionBegin(); TickRecoveryBarrier(); TickSectionEnd(TickSlotRecoveryBarrier, tickMark);
+            tickMark = TickSectionBegin(); TickParticipantHello(dt); TickSectionEnd(TickSlotParticipantHello, tickMark);
+            tickMark = TickSectionBegin(); TickClientRecovery(dt); TickSectionEnd(TickSlotClientRecovery, tickMark);
+            tickMark = TickSectionBegin(); TickHostCheckpoints(dt); TickSectionEnd(TickSlotHostCheckpoints, tickMark);
             // 测试专用的出站网络劣化层（ETGM_NET_*）：延迟包必须**在主循环**里按到期时间放出
             // （契约禁止 Thread.Sleep / 后台线程），所以由这里每帧驱动一次。这是本层唯一需要的
             // Mod 侧挂点：transport 自己没有 logger，统计行以返回值形式交给既有的 LogBoth。
             // 未启用时 TickNetworkEmulation 只读一个 bool 就返回 null——不读时钟、不分配、不打日志。
             if (udpTransport != null)
             {
-                string emulationLine = udpTransport.TickNetworkEmulation();
+                // 只量 `TickNetworkEmulation` 本体；随后的 LogBoth 落在 residual 里（不是 tick）。
+                tickMark = TickSectionBegin(); string emulationLine = udpTransport.TickNetworkEmulation(); TickSectionEnd(TickSlotNetworkEmulation, tickMark);
                 if (emulationLine != null) LogBoth(emulationLine);
             }
-            TickSend(dt);
-            TickSession(dt);
+            tickMark = TickSectionBegin(); TickSend(dt); TickSectionEnd(TickSlotSend, tickMark);
+            tickMark = TickSectionBegin(); TickSession(dt); TickSectionEnd(TickSlotSession, tickMark);
             // R13（计划 16.2）：Steam lobby/连接的每帧推进——消费状态机的决定、处理排队邀请、
             // 刷新菜单状态行。没有 `-etgm-steam-*` 时它只在菜单打开时做一次可用性探测。
-            TickSteamBridge(dt);
-            TickGroundLootSweep();
-            TickFoyerLobby(dt);
-            TickFoyerGate(dt);
+            tickMark = TickSectionBegin(); TickSteamBridge(dt); TickSectionEnd(TickSlotSteamBridge, tickMark);
+            tickMark = TickSectionBegin(); TickGroundLootSweep(); TickSectionEnd(TickSlotGroundLootSweep, tickMark);
+            tickMark = TickSectionBegin(); TickFoyerLobby(dt); TickSectionEnd(TickSlotFoyerLobby, tickMark);
+            tickMark = TickSectionBegin(); TickFoyerGate(dt); TickSectionEnd(TickSlotFoyerGate, tickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("session");
             workGovernor.Enter(FrameWorkGovernor.PhaseState, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -1636,31 +1642,35 @@ namespace EtgMultiplayer
             TickBlankRelay();
             TickSpectrePhase(dt);
             ProfileMark("world");
-            TickPlayerName(dt);
-            TickPauseMenuLabel();
-            TickReopenNetworkMenu();
-            TickFoyerRestart();
-            TickNativeKeyRebind();
+            tickMark = TickSectionBegin(); TickPlayerName(dt); TickSectionEnd(TickSlotPlayerName, tickMark);
+            tickMark = TickSectionBegin(); TickPauseMenuLabel(); TickSectionEnd(TickSlotPauseMenuLabel, tickMark);
+            tickMark = TickSectionBegin(); TickReopenNetworkMenu(); TickSectionEnd(TickSlotReopenNetworkMenu, tickMark);
+            tickMark = TickSectionBegin(); TickFoyerRestart(); TickSectionEnd(TickSlotFoyerRestart, tickMark);
+            tickMark = TickSectionBegin(); TickNativeKeyRebind(); TickSectionEnd(TickSlotNativeKeyRebind, tickMark);
+            // 注意：`ProfileMark("ui")` 仍在原位（既有相位口径不动），它自己的耗时落在
+            // TICKS 汇总行的 residual 里，不会被任何 slot 吸收。
             ProfileMark("ui");
-            TickExitGate(dt);
-            TickSharedPickups(dt);
-            TickCurrency(dt);
-            TickGoop();
-            TickGoopResend();
-            TickGoopRequest();
-            TickGoopRepair();
-            TickGoopBaselineOutbox();
+            tickMark = TickSectionBegin(); TickExitGate(dt); TickSectionEnd(TickSlotExitGate, tickMark);
+            tickMark = TickSectionBegin(); TickSharedPickups(dt); TickSectionEnd(TickSlotSharedPickups, tickMark);
+            tickMark = TickSectionBegin(); TickCurrency(dt); TickSectionEnd(TickSlotCurrency, tickMark);
+            tickMark = TickSectionBegin(); TickGoop(); TickSectionEnd(TickSlotGoop, tickMark);
+            tickMark = TickSectionBegin(); TickGoopResend(); TickSectionEnd(TickSlotGoopResend, tickMark);
+            tickMark = TickSectionBegin(); TickGoopRequest(); TickSectionEnd(TickSlotGoopRequest, tickMark);
+            tickMark = TickSectionBegin(); TickGoopRepair(); TickSectionEnd(TickSlotGoopRepair, tickMark);
+            tickMark = TickSectionBegin(); TickGoopBaselineOutbox(); TickSectionEnd(TickSlotGoopBaselineOutbox, tickMark);
             // R6-P10: a catalog publish is a bulk transfer that may have been
             // interrupted by the frame budget; it resumes here.
-            ServiceCatalogBroadcast();
-            TickGoopBaselineInstall();
-            TickPickupSharingInput();
-            TickDropInfoText();      // 掉落物信息卡文案的外置 JSON：1Hz mtime 热更新 + 失败回落
-                                     //（用户需求 2026-09-20 第③项）；实现见 src/EtgMultiplayerDropInfoText.cs
-            TickPickupHighlight();   // 掉落物靠近白描边（用户需求 2026-09-20 第①项）；实现见 src/EtgMultiplayerPickupHighlight.cs
-            TickSettlement(dt);
-            TickFlipMonitor();
-            ProcessTransportRecovery();
+            tickMark = TickSectionBegin(); ServiceCatalogBroadcast(); TickSectionEnd(TickSlotServiceCatalogBroadcast, tickMark);
+            tickMark = TickSectionBegin(); TickGoopBaselineInstall(); TickSectionEnd(TickSlotGoopBaselineInstall, tickMark);
+            tickMark = TickSectionBegin(); TickPickupSharingInput(); TickSectionEnd(TickSlotPickupSharingInput, tickMark);
+            // 掉落物信息卡文案的外置 JSON：1Hz mtime 热更新 + 失败回落
+            //（用户需求 2026-09-20 第③项）；实现见 src/EtgMultiplayerDropInfoText.cs
+            tickMark = TickSectionBegin(); TickDropInfoText(); TickSectionEnd(TickSlotDropInfoText, tickMark);
+            // 掉落物靠近白描边（用户需求 2026-09-20 第①项）；实现见 src/EtgMultiplayerPickupHighlight.cs
+            tickMark = TickSectionBegin(); TickPickupHighlight(); TickSectionEnd(TickSlotPickupHighlight, tickMark);
+            tickMark = TickSectionBegin(); TickSettlement(dt); TickSectionEnd(TickSlotSettlement, tickMark);
+            tickMark = TickSectionBegin(); TickFlipMonitor(); TickSectionEnd(TickSlotFlipMonitor, tickMark);
+            tickMark = TickSectionBegin(); ProcessTransportRecovery(); TickSectionEnd(TickSlotProcessTransportRecovery, tickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("tail");
             // R6 (plan 9.2.1/9.2.2): the frame closes with union, exclusive and
