@@ -114,6 +114,50 @@ namespace EtgMultiplayer
             public bool preventOutlines;
         }
 
+        // Bounded diagnostic: one line per slot per RemoteGunLogSeconds that answers, from the objects
+        // this process actually draws against, whether the teammate's gun exists and from which native
+        // sprite.  It is throttled per slot so a gated/unresolved gun cannot flood the log.
+        private const float RemoteGunLogSeconds = 5f;
+        private readonly Dictionary<int, float> remoteGunLogAt = new Dictionary<int, float>();
+
+        private void LogRemoteGun(int slot, Peer peer, string reason)
+        {
+            float last;
+            if (remoteGunLogAt.TryGetValue(slot, out last) && Time.unscaledTime - last < RemoteGunLogSeconds) return;
+            remoteGunLogAt[slot] = Time.unscaledTime;
+            string collection = "";
+            string sprite = "";
+            bool visible = false;
+            bool bound = false;
+            try
+            {
+                RemoteGunVisual visual;
+                if (remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.sprite != null)
+                {
+                    tk2dBaseSprite drawn = visual.sprite;
+                    tk2dSpriteCollectionData data = drawn.Collection;
+                    if (data != null)
+                    {
+                        collection = data.spriteCollectionName != null ? data.spriteCollectionName : "";
+                        int id = drawn.spriteId;
+                        if (data.spriteDefinitions != null && id >= 0 && id < data.spriteDefinitions.Length
+                            && data.spriteDefinitions[id] != null)
+                            sprite = data.spriteDefinitions[id].name != null ? data.spriteDefinitions[id].name : "";
+                    }
+                    visible = drawn.renderer != null && drawn.renderer.enabled;
+                    bound = data != null && sprite.Length > 0;
+                }
+            }
+            catch (Exception) { }
+            LogBoth("REMOTE-GUN slot=" + slot
+                + " gunId=" + (peer != null ? peer.remoteGunId : NoRemoteGun)
+                + " spriteId=" + (peer != null ? peer.remoteGunSprite : NoRemoteGun)
+                + " collection=" + collection + " sprite=" + sprite
+                + " visible=" + (visible ? "true" : "false")
+                + " bound=" + (bound ? "true" : "false")
+                + " reason=" + reason);
+        }
+
         private readonly Dictionary<int, RemoteGunVisual> remoteGunVisuals = new Dictionary<int, RemoteGunVisual>();
         private readonly Dictionary<ushort, GunVisualResource> gunVisualResources = new Dictionary<ushort, GunVisualResource>();
         // Offset quantisation: 1/256 of a world unit is far below one screen pixel at the game's
@@ -468,7 +512,15 @@ namespace EtgMultiplayer
             pkt[27] = variant;
             Array.Copy(BitConverter.GetBytes((uint)(Time.unscaledTime * 1000f)), 0, pkt, 28, 4);
             BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(pkt, 32);
-            BitConverter.GetBytes(localOriginBinding).CopyTo(pkt, 36);
+            // protocol 18: the binding this process's datagrams actually carry.  The
+            // `localOriginBinding` *field* is written only by the client's slot assignment
+            // (src/EtgMultiplayerSession.cs:186), so on a host it is 0 for the whole run
+            // (src/EtgMultiplayerIdentity.cs:42) - every host descriptor then named originBinding 0
+            // and the client refused it at WeaponDescriptorOriginCurrent (`descriptor.originBinding != 0`).
+            // The envelope these descriptors ride already uses LocalOriginBinding()
+            // (src/EtgMultiplayerWorld.cs:468, :478), and on a client that method returns the very same
+            // field, so naming it here changes nothing on the client and fixes the host.
+            BitConverter.GetBytes(LocalOriginBinding()).CopyTo(pkt, 36);
             // Native content/character changes can occur without a gun or atlas switch.
             if (lastBuiltWeaponDescriptor != null && !SameWeaponIdentity(lastBuiltWeaponDescriptor, pkt)
                 && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 8) == localEquipmentRevision)
@@ -489,12 +541,31 @@ namespace EtgMultiplayer
 
         private const float DescriptorResendSeconds = 2f;
 
+        // The record a weapon descriptor belongs to is the SLOT record (remotePlayers[slot]) on
+        // every end, never the *connection* record (peers[handle]).  The two are different objects
+        // in this product: a connection record is built at attach time (src/EtgMultiplayerIdentity.cs:432,
+        // :472) and the slot record is built from that connection's traffic
+        // (src/EtgMultiplayerSession.cs:601-607, src/EtgMultiplayerIdentityAnnouncements.cs:144-150).
+        // PeerForSlot() deliberately answers slot 0 with peers[manualPeer] (the connection), and a
+        // connection record's originBinding is only ever written by the host's BindPeerOrigin
+        // (src/EtgMultiplayerIdentity.cs:130-137) - on a client it stays 0, while the host's binding
+        // lives on remotePlayers[0] (src/EtgMultiplayerIdentityAnnouncements.cs:157).  Resolving the
+        // owner through PeerForSlot therefore made every descriptor look like it came from another
+        // peer (host side) or compared it against binding 0 (client side).
+        private Peer WeaponOwnerForSlot(int slot)
+        {
+            if (slot < 0 || slot > MaxPeers) return null;
+            Peer peer;
+            return remotePlayers.TryGetValue(slot, out peer) && peer != null && peer.assignedSlot == slot
+                ? peer : null;
+        }
+
         private bool WeaponDescriptorOriginCurrent(Peer peer, RemoteWeaponDescriptor descriptor)
         {
             return peer != null && descriptor != null && sessionStarted
                 && wireSessionId != Guid.Empty && sessionEpoch != 0
                 && peer.assignedSlot >= 0 && peer.assignedSlot <= MaxPeers
-                && ReferenceEquals(PeerForSlot(peer.assignedSlot), peer)
+                && ReferenceEquals(WeaponOwnerForSlot(peer.assignedSlot), peer)
                 && ReferenceEquals(descriptor.owner, peer)
                 && descriptor.wireSession == wireSessionId && descriptor.epoch == sessionEpoch
                 && descriptor.originBinding != 0 && descriptor.originBinding == peer.originBinding
@@ -639,7 +710,12 @@ namespace EtgMultiplayer
         {
             if (data == null || data.Length != WeaponDescriptorSize) { descriptorRefused++; return; }
             int slot = data[5];
-            Peer peer = PeerForSlot(slot);
+            // The descriptor describes a player, so it is installed on that player's slot record -
+            // the record the gun gate and the ghost drive read (see WeaponOwnerForSlot).  Slot 0 is
+            // the host: PeerForSlot(0) answers with the connection record, whose originBinding a
+            // client never learns, which is why a null/foreign answer here is a refusal and not a
+            // silent fallback.
+            Peer peer = WeaponOwnerForSlot(slot);
             if (peer == null) { descriptorRefused++; return; }
             IngestWeaponDescriptor(peer, data);
         }
@@ -669,10 +745,20 @@ namespace EtgMultiplayer
                 descriptorRefused++;
                 return;
             }
-            Peer peer = PeerForSlot(data[5]);
+            // The connection is authenticated here (peers[handle] must BE this connection and the
+            // authoring field must be the slot it was granted), but the record the descriptor is
+            // installed on is the SLOT record.  Those are different Peer objects
+            // (src/EtgMultiplayerSession.cs:601-607 builds the slot record; src/EtgMultiplayerIdentity.cs:432,
+            // :472 builds the connection record), so the previous `ReferenceEquals(PeerForSlot(slot),
+            // connection)` test could never be true and every client descriptor was counted as refused
+            // and dropped - the host then answered descriptor requests forever without ever drawing or
+            // relaying a gun (measured: `desc=ok0 ... req186/0:ref191` on both ends of
+            // build/native237-floors-clean6).
             Peer authenticated;
-            if (!ReferenceEquals(peer, connection) || !peers.TryGetValue(connection.handle, out authenticated)
-                || !ReferenceEquals(authenticated, connection)) { descriptorRefused++; return; }
+            Peer peer = WeaponOwnerForSlot(data[5]);
+            if (peer == null || !peers.TryGetValue(connection.handle, out authenticated)
+                || !ReferenceEquals(authenticated, connection)
+                || !peer.handle.Equals(connection.handle)) { descriptorRefused++; return; }
             // Resource availability is local to each renderer. Relay only a fresh,
             // authenticated sample even when this host cannot draw its atlas.
             if (!IngestWeaponDescriptor(peer, data)) return;
@@ -717,7 +803,7 @@ namespace EtgMultiplayer
         {
             RemoteWeaponDescriptor descriptor;
             return remoteGunDescriptors.TryGetValue(slot, out descriptor)
-                && WeaponDescriptorOriginCurrent(PeerForSlot(slot), descriptor) ? descriptor : null;
+                && WeaponDescriptorOriginCurrent(WeaponOwnerForSlot(slot), descriptor) ? descriptor : null;
         }
 
         private static bool WeaponFooterValid(byte[] data)
@@ -817,6 +903,7 @@ namespace EtgMultiplayer
                 bool byPhase = peer.remoteGunId != NoRemoteGun && (peer.remoteGunState & (16 | 32)) == 0;
                 if (byPhase) remoteGunOutOfHandFrames++;
                 if (exists) DisposeRemoteGunVisual(slot, byPhase ? "out-of-hand-phase" : "no-gun");
+                LogRemoteGun(slot, peer, byPhase ? "out-of-hand-phase" : "no-gun");
                 return;
             }
             // Plan 11.4.4: a gun is drawn only once the descriptor for it has arrived.  Drawing
@@ -833,6 +920,7 @@ namespace EtgMultiplayer
                     descriptorGated++;
                 }
                 RequestWeaponDescriptor(peer);
+                LogRemoteGun(slot, peer, "no-descriptor");
                 return;
             }
             peer.remoteGunGated = false;
@@ -851,6 +939,7 @@ namespace EtgMultiplayer
                 descriptorLastRefusal = "gun" + peer.remoteGunId + " atlas" + descriptor.collectionHash
                     + " unresolved at draw";
                 if (exists) DisposeRemoteGunVisual(slot, "resource-missing");
+                LogRemoteGun(slot, peer, "resource-missing");
                 return;
             }
             // The descriptor names the atlas it was drawn from: if this process resolves a
@@ -865,12 +954,14 @@ namespace EtgMultiplayer
                 descriptorLastRefusal = "draw gun" + peer.remoteGunId + " remote" + descriptor.collectionHash
                     + " local" + localCollectionHash + " sprite" + descriptor.baseSpriteId;
                 if (exists) DisposeRemoteGunVisual(slot, "collection-mismatch");
+                LogRemoteGun(slot, peer, "collection-mismatch");
                 return;
             }
             if (!GunSpriteDrawable(resource, peer.remoteGunSprite))
             {
                 remoteGunSpriteFallbacks++;
                 if (exists) DisposeRemoteGunVisual(slot, "sprite-unavailable");
+                LogRemoteGun(slot, peer, "sprite-unavailable");
                 return;
             }
             if (!exists || visual.gunId != peer.remoteGunId
@@ -879,7 +970,7 @@ namespace EtgMultiplayer
             {
                 if (exists) DisposeRemoteGunVisual(slot, "switch");
                 visual = CreateRemoteGunVisual(slot, peer, resource, ghost, descriptor);
-                if (visual.go == null) return;
+                if (visual.go == null) { LogRemoteGun(slot, peer, "create-failed"); return; }
             }
             else if (visual.sprite == null || visual.spriteId != peer.remoteGunSprite
                 || !object.ReferenceEquals(visual.sprite.Collection, resource.collection))
@@ -923,6 +1014,7 @@ namespace EtgMultiplayer
             {
                 if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
                 if (++remoteGunSpriteFallbacks <= 8) LogBoth("remote gun placement failed: " + e.Message);
+                LogRemoteGun(slot, peer, "placement-failed");
                 return;
             }
             visual.mirrored = mirrored;
@@ -930,6 +1022,7 @@ namespace EtgMultiplayer
             visual.stateFlags = peer.remoteGunState;
             visual.drawReady = true;
             remoteGunVisuals[slot] = visual;
+            LogRemoteGun(slot, peer, "drawn");
         }
 
         private static bool GunSpriteDrawable(GunVisualResource resource, int spriteId)
@@ -1016,6 +1109,7 @@ namespace EtgMultiplayer
             List<int> slots = new List<int>(remoteGunVisuals.Keys);
             for (int i = 0; i < slots.Count; i++) DisposeRemoteGunVisual(slots[i], reason);
             InvalidateGunVisualResources();
+            remoteGunLogAt.Clear();
             remoteGunDescriptors.Clear();
             remoteWeaponDescriptorHeads.Clear();
         }
