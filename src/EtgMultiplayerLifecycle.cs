@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
@@ -655,6 +655,15 @@ namespace EtgMultiplayer
             player.ToggleGunRenderers(true, CoopDownInput);
             ValidateCoopNative(validate);
             player.ToggleHandRenderers(true, CoopDownInput);
+            ValidateCoopNative(validate);
+            // 用户 2026-10-19 实机："开枪后自己视角的手持武器消失"。原生死亡路径
+            // `PlayerController.HandleCoopDeath` 调 `ToggleGunRenderers(false, "")`，走的是
+            // `OverridableBool` 的 **generic** 键；上面的 `CoopDownInput` 恢复只会删掉自己那个键，
+            // generic 仍留着 ⇒ `m_hideGunRenderers.Value` 继续为 true，复活后枪/手一直不画。
+            // 这里只清 generic（不动 bullet veil / katana / demon face 等其他 reason）。
+            player.ToggleGunRenderers(true, "generic");
+            ValidateCoopNative(validate);
+            player.ToggleHandRenderers(true, "generic");
             ValidateCoopNative(validate);
             if (ownsSnapshot) player.specRigidbody.CollideWithOthers = savedCollisions;
             ValidateCoopNative(validate);

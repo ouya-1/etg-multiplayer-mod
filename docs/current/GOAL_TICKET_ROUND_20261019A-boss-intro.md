@@ -469,3 +469,23 @@ run39（`build/combat-audio-off-run39-20261019-0555`，候选 `2228E096…`，`-
 - 客机 `AUDIO-HOOK` 仅 **1 call/10s**。
 
 ⇒ 抬血没有解决夹具的导航中止；音频快路径 A/B 仍无法在该夹具上成立。
+
+## 19. 手持武器消失：generic hide override（2026-10-19 06:2x）
+
+用户报告："自己视角武器开枪后，手持武器就消失了。"
+
+代码链：
+
+1. 原生死亡路径 `PlayerController.HandleCoopDeath` 调 `ToggleGunRenderers(false, "")`（`decompiled/PlayerController.cs:4643`），
+   空 reason 走 `m_hideGunRenderers.ClearOverrides()` + `SetOverride("generic", true)`（`decompiled/PlayerController.cs:7565-7579`）。
+2. `OverridableBool.Value` 只要有任意 override 就取反（`decompiled/OverridableBool.cs:17`），
+   于是 `value2 = !Value` ⇒ 枪 renderer 关闭（`:7580-7587`）。
+3. 产品复活路径 `RestoreCoopPlayerNative` 只调 `ToggleGunRenderers(true, CoopDownInput)`，
+   它只删 `CoopDownInput` 这个键，**不会删 generic** ⇒ 复活后枪/手仍然隐藏。
+
+修复：`src/EtgMultiplayerLifecycle.cs` 在恢复 `CoopDownInput` 之后追加
+`ToggleGunRenderers(true, "generic")` / `ToggleHandRenderers(true, "generic")`，只清 generic，
+不动 bullet veil / katana / demon face 等其他 reason。
+
+候选 `D41E24DA…`，`build_and_run.ps1 -BuildOnly` BUILD-OK。
+**未实机验证**：没有现成的"客机倒地→复活→开枪"夹具；需要下一次实机按这个路径复现并截图前后对比。
