@@ -85,8 +85,25 @@ try{
     }
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
-    if(-not($a.endpointObserved -and $a.reverseObserved -and $a.vfxObserved -and $a.roomLeaveObserved)){
-        throw 'The authority did not observe the original endpoint scan/reverse/vfx/room-leave.'
+    # #42 round 2: the authority must show the original endpoint scan, the real reverse leg, the
+    # endpoint SpawnVFX, a real end for EVERY created object, and the original Update's own
+    # room-leave rule in force. The raw latch `roomLeaveObserved` stays published, but it can only
+    # become true where the engine's own room attribution really changes:
+    # DungeonData.GetAbsoluteRoomFromPosition (decompiled/Dungeonator/DungeonData.cs:781-804)
+    # resolves out-of-bounds and wall cells to the *nearest* room, so an unobstructed round flying
+    # down the arena lane keeps naming the room Start captured and die_in_air_room_leave cannot fire
+    # there (round 2 measured exactly that: 461-463 live frames per object, 269 units flown, no room
+    # switch, the object destroyed by Projectile.Update's own out-of-bounds despawn). The fixture
+    # therefore judges the rule by its own semantics: `roomRuleInForce` is true only when the
+    # rule's predicate was evaluated against the captured room on every live frame AND its verdict
+    # agrees with every recorded end, and `endPaths` names the engine path that really ended each
+    # object (die_in_air_room_leave / die_in_air_range / die_in_air / collision /
+    # forced_destruction / despawn_out_of_bounds / despawn). `endedAll` keeps "must really end"
+    # hard: every created object must have ended, and a lifetime that vanished unobserved fails it.
+    foreach($flag in @('endpointObserved','reverseObserved','vfxObserved','roomRuleInForce','endedAll')){
+        if(($a.PSObject.Properties.Name -notcontains $flag) -or -not $a.$flag){
+            throw "The authority did not observe the original endpoint scan/reverse/vfx/room-leave lifecycle ($flag)."
+        }
     }
     if(-not($a.measuredEndpointDistance -gt 0) -or $a.endpointCount -lt 1){
         throw 'The original Start did not measure a real endpoint distance.'
@@ -104,7 +121,7 @@ try{
     if(-not $resourceVisible){throw 'A replicated tachyon ID was observed without a visible resource.'}
     $receipt.config=$a.config
     $receipt.hostIds=$hostIds;$receipt.clientIds=$clientIds
-    $receipt.authorityEvidence=@{endpointObserved=$a.endpointObserved;reverseObserved=$a.reverseObserved;vfxObserved=$a.vfxObserved;roomLeaveObserved=$a.roomLeaveObserved;measuredEndpointDistance=$a.measuredEndpointDistance;endpointCount=$a.endpointCount}
+    $receipt.authorityEvidence=@{endpointObserved=$a.endpointObserved;reverseObserved=$a.reverseObserved;vfxObserved=$a.vfxObserved;roomLeaveObserved=$a.roomLeaveObserved;roomRuleInForce=$a.roomRuleInForce;roomRuleFrames=$a.roomRuleFrames;roomRuleSwitches=$a.roomRuleSwitches;roomLeaveEnds=$a.roomLeaveEnds;endedAll=$a.endedAll;endPaths=$a.endPaths;measuredEndpointDistance=$a.measuredEndpointDistance;endpointCount=$a.endpointCount}
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{

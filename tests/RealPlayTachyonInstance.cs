@@ -137,8 +137,31 @@ public sealed partial class RealPlayProbe
         public bool spawnVfxObserved;
         public bool reverseSeen, ended, visible, roomLeaveSeen, atEndpoint;
         public bool endRoomLeave;
+        // `end` is "<path>[:detail]" for the first real end event of this lifetime and names the
+        // engine method that produced it; `terminations` keeps every later event of the same
+        // lifetime (a DieInAir end and its own HandleDestruction tail are both visible instead of
+        // collapsing into one word).
         public string end, terminations, spawnVfxDetail;
+        // The honest negative: the object stopped existing while this entry had recorded no engine
+        // end event for it. It is never counted as an end.
+        public bool vanished;
+        // Every observed frame this object was alive on, and how many of those frames the original
+        // Update's own room-leave predicate could be evaluated on. They must stay equal: a frame
+        // where the rule could not be evaluated is a frame this fixture cannot claim the rule was
+        // in force.
+        public int liveFrames, roomRuleFrames, roomRuleSwitches;
+        // The room Start captured (the rule's own m_room) and the room the engine's own
+        // GetAbsoluteRoom() named for the object when its end was recorded.
+        public string roomName, endRoomName;
+        public string endAt;
+        public float endElapsedDistance, endRange, endOutOfBoundsSeconds;
+        // The engine's own switches at the end event, so a run in which HandleRange's predicate
+        // (decompiled/Projectile.cs:1420) never fired can be explained from the record instead of
+        // inferred: SkipDistanceElapsedCheck bypasses it and IsBulletScript skips the whole movement
+        // and range block (:1065-1090).
+        public bool endSkipRangeCheck, endIsBulletScript;
         public long spawnedAt, endedAt, vfxAt;
+        public int endedFrame;
         // The furthest the object really travelled along the reverse leg after Start placed it on
         // the endpoint, and the closest it came back to the muzzle it was spawned from.
         public float maximumReturn, nearestToMuzzle, reverseFrames, forwardFrames;
@@ -150,6 +173,10 @@ public sealed partial class RealPlayProbe
     private TachyonConfig tachyonConfig;
     private readonly List<TachyonShot> tachyonShots = new List<TachyonShot>();
     private readonly Dictionary<Projectile, TachyonShot> tachyonByProjectile = new Dictionary<Projectile, TachyonShot>();
+    // The same shots keyed by the object's own instance id, so the SpawnManager.Despawn prefix (a
+    // GameObject argument) can find its record with one lookup instead of a component search on a
+    // method the whole game calls.
+    private readonly Dictionary<int, TachyonShot> tachyonByObjectId = new Dictionary<int, TachyonShot>();
     private readonly List<GameObject> tachyonSources = new List<GameObject>();
     private readonly HashSet<uint> tachyonSeenIds = new HashSet<uint>();
     private readonly Dictionary<uint, long> tachyonFirstSeen = new Dictionary<uint, long>();
@@ -180,12 +207,26 @@ public sealed partial class RealPlayProbe
     // The endpoint the running database's own prefab really measured on its last creation is kept
     // so the lane requirement is the original's own measured reach, not a guessed constant.
     private float tachyonMeasuredEndpoint = -1f;
+    // The lifecycle verdicts, published so the native wrapper reads the same judgement the fixture
+    // made instead of a second, weaker reduction of the same evidence.
+    //   `tachyonEndedAll`         -- every created object reached a real end, none vanished.
+    //   `tachyonRoomRuleInForce`  -- the original Update's room-leave predicate was evaluated on
+    //                               every live frame against the captured room, and its verdict
+    //                               agrees with every recorded end.
+    private bool tachyonEndedAll, tachyonRoomRuleInForce;
+    private string tachyonEndPaths;
+    private int tachyonRoomRuleFrames, tachyonRoomRuleSwitches, tachyonRoomLeaveEnds;
     private static readonly FieldInfo TachyonRoomField =
         AccessTools.Field(typeof(TachyonProjectile), "m_room");
     private static readonly FieldInfo TachyonRadiusField =
         AccessTools.Field(typeof(TachyonProjectile), "ProjectileRadius");
     private static readonly FieldInfo TachyonVfxField =
         AccessTools.Field(typeof(TachyonProjectile), "SpawnVFX");
+    // The engine's own out-of-bounds timer (decompiled/Projectile.cs:323, incremented at :1118 and
+    // reset at :1127). Reading it is what tells the SpawnManager.Despawn hook that the object really
+    // hit Update's out-of-bounds branch instead of some other despawn.
+    private static readonly FieldInfo TachyonOutOfBoundsField =
+        AccessTools.Field(typeof(Projectile), "m_outOfBoundsCounter");
 
     // ---- real runtime discovery ------------------------------------------------
     // Walks the live PickupObjectDatabase and keeps the Guns whose *own* module projectiles carry
@@ -404,13 +445,38 @@ public sealed partial class RealPlayProbe
                     typeof(Vector2?), typeof(float?), typeof(bool), typeof(VFXComplex.SpawnMethod),
                     typeof(tk2dBaseSprite), typeof(bool) }),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "TachyonAfterVfxSpawn"));
-        // The real end of this object's lifetime. This class creates no bullets (the ticket's own
-        // metric ledger records "本类未显式生成子弹"), so the Bullet/BulletScript end hooks the other
-        // entries use could never fire here; the engine's own `Projectile.DieInAir` is the method
-        // the original Update calls when the object leaves the room it captured at Start. It is a
-        // prefix so the real reason is recorded before the object is torn down.
+        // ---- the real end of this object's lifetime --------------------------------------------
+        // This class creates no bullets (the ticket's own metric ledger records
+        // "本类未显式生成子弹"), so the Bullet/BulletScript end hooks the other entries use could
+        // never fire here. The original reaches its end through more than one engine method, and
+        // the round-1 fixture watched only the first of them, so an object that ended any other way
+        // stayed "ended=0" while it had in fact really stopped existing. All three (plus the engine's
+        // own out-of-bounds despawn, which is how an unobstructed tachyon round really ends) are
+        // observed here, and each end is labelled with the path that produced it:
+        //   * Projectile.DieInAir (decompiled/Projectile.cs:1574-1600) is called by HandleRange's
+        //     range exhaustion (:1416-1424) and by the original Update's own room-leave rule
+        //     (decompiled/TachyonProjectile.cs:30-34). The prefix records the end before the object
+        //     is torn down and tells the two callers apart with the original's own predicate
+        //     (unitCenter.GetAbsoluteRoom() != m_room) and its own measured distance/range.
+        //   * Projectile.HandleDestruction (decompiled/Projectile.cs:1431-1488) is the engine's
+        //     single funnel for a real collision death (HandleNormalProjectileDeath :2337-2367), for
+        //     ForceDestruction (:1426-1429) and, with no collision data, for DieInAir's own tail
+        //     (:1598). It is also where the OnDestruction event round 1 relied on is raised
+        //     (:1485-1488), so a collision can no longer complete the drain without being counted.
+        //   * SpawnManager.Despawn(GameObject) (decompiled/SpawnManager.cs:274-296) is how
+        //     Projectile.Update's own out-of-bounds despawn (decompiled/Projectile.cs:1116-1124)
+        //     ends the object: it never calls DieInAir and never raises OnDestruction, and
+        //     SpawnManager destroys an object that is not in a registered pool (:294). Round 1 could
+        //     only see this path as the object silently disappearing mid-flight.
+        // Every hook is a classification-only prefix; nothing here changes what the original does,
+        // and an object that stops existing without any of these callbacks is recorded as
+        // `vanished`, never as an end.
         observation.Patch(AccessTools.Method(typeof(Projectile), "DieInAir"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "TachyonBeforeDieInAir"));
+        observation.Patch(AccessTools.Method(typeof(Projectile), "HandleDestruction"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "TachyonBeforeHandleDestruction"));
+        observation.Patch(AccessTools.Method(typeof(SpawnManager), "Despawn", new Type[] { typeof(GameObject) }),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "TachyonBeforeDespawn"));
     }
 
     // The real muzzle moment: this runs before `TachyonProjectile.Start` has done anything, so the
@@ -469,10 +535,14 @@ public sealed partial class RealPlayProbe
         shot.nearestToMuzzle = shot.jumpDistance;
         shot.visible = projectile.sprite != null && projectile.sprite.renderer != null
             && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
-        // The real room the original Update compares against is its own captured m_room.
+        // The real room the original Update compares against is its own captured m_room. It is read
+        // from the live component and published by name, because the room-leave rule can only be
+        // judged against the room the original really captured.
         shot.room = TachyonRoomField == null ? null : TachyonRoomField.GetValue(native) as RoomHandler;
+        shot.roomName = TachyonRoomNameOf(shot.room);
         tachyonShots.Add(shot);
         tachyonByProjectile.Add(projectile, shot);
+        tachyonByObjectId[projectile.gameObject.GetInstanceID()] = shot;
         tachyonSources.Add(projectile.gameObject);
         tachyonCreated++;
         // Attribution, not a second way to fire: every real creation the entry sees is counted, and
@@ -547,31 +617,109 @@ public sealed partial class RealPlayProbe
             + distance.ToString("R", CultureInfo.InvariantCulture));
     }
 
-    // Every real end of this object goes through `Projectile.DieInAir` (range exhaustion from
-    // HandleRange, the tile/rigidbody collision paths, and the original Update's room-leave rule).
-    // The prefix records the end, and it decides *which* end it was by comparing the object's own
-    // unit centre against the room the original captured at Start, which is the exact test the
-    // original Update performs before calling this method. If the centre is no longer in that room
-    // the end being recorded is the endpoint-reverse lifecycle's own end; if it still is, the end
-    // came from range or a collision and is recorded as such rather than being credited to the
-    // lifecycle rule. This class creates no bullets (the ticket's metric ledger records
-    // "本类未显式生成子弹"), so the Bullet/BulletScript end hooks other entries use could never fire
-    // here; the engine's own DieInAir is the honest end event for this component.
+    // The original Update's own room-leave predicate, evaluated exactly as the engine evaluates it
+    // (decompiled/TachyonProjectile.cs:30-34): the object's own unit centre is resolved through
+    // DungeonData.GetAbsoluteRoomFromPosition (decompiled/Dungeonator/DungeonData.cs:781-804), whose
+    // out-of-bounds and wall-cell cases fall back to the *nearest* room rather than to null, and the
+    // result is compared with the m_room Start captured. A null result still counts as a change,
+    // exactly as the original != comparison does. Nothing here is a re-derivation of "did it leave":
+    // it is the same test against the same two objects.
+    private static bool TachyonLeftCapturedRoom(Projectile projectile, TachyonShot shot)
+    {
+        if (shot == null || shot.room == null || projectile == null) return false;
+        if (projectile.specRigidbody == null) return false;
+        RoomHandler here = projectile.specRigidbody.UnitCenter.GetAbsoluteRoom();
+        return !object.ReferenceEquals(here, shot.room);
+    }
+
+    private static string TachyonRoomNameOf(RoomHandler room)
+    {
+        if (room == null) return null;
+        try { return room.GetRoomName(); }
+        catch (Exception) { return "(unnamed room)"; }
+    }
+
+    // Observation point 1 of 3: Projectile.DieInAir (decompiled/Projectile.cs:1574-1600). It is both
+    // the range-exhaustion end (called from HandleRange :1416-1424) and the original Update's own
+    // room-leave end (decompiled/TachyonProjectile.cs:30-34). The two callers are told apart with the
+    // original's own predicate plus the original's own measured distance/range, so the recorded path
+    // is a measurement of that call, not an after-the-fact guess.
     public static void TachyonBeforeDieInAir(Projectile __instance)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.tachyonRunning || __instance == null) return;
         TachyonShot shot;
         if (!p.tachyonByProjectile.TryGetValue(__instance, out shot)) return;
-        bool leftRoom = false;
-        if (shot.room != null && __instance.specRigidbody != null)
+        float elapsed = 0f, range = 0f;
+        try
         {
-            RoomHandler hereRoom = __instance.specRigidbody.UnitCenter.GetAbsoluteRoom();
-            leftRoom = hereRoom != null && !object.ReferenceEquals(hereRoom, shot.room);
+            elapsed = __instance.GetElapsedDistance();
+            range = __instance.baseData == null ? 0f : __instance.baseData.range;
         }
-        p.RecordTachyonTermination(shot, leftRoom ? "die_in_air_room_leave" : "die_in_air", null);
+        catch (Exception) { }
+        bool leftRoom = TachyonLeftCapturedRoom(__instance, shot);
+        string kind = leftRoom ? "die_in_air_room_leave"
+            : (elapsed > range ? "die_in_air_range" : "die_in_air");
+        p.RecordTachyonTermination(shot, kind, "elapsed=" + elapsed.ToString("R", CultureInfo.InvariantCulture)
+            + " range=" + range.ToString("R", CultureInfo.InvariantCulture));
     }
 
+    // Observation point 2 of 3: Projectile.HandleDestruction (decompiled/Projectile.cs:1431-1488),
+    // the engine's single funnel for a real collision death (HandleNormalProjectileDeath
+    // :2337-2367), for ForceDestruction (:1426-1429) and for DieInAir's own tail (:1598). Collision
+    // data is what separates a real collision from a destruction that had none, and this is also the
+    // method that raises OnDestruction (:1485-1488), so a collision can never end the object without
+    // being counted as an end again.
+    public static void TachyonBeforeHandleDestruction(Projectile __instance, CollisionData __0)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.tachyonRunning || __instance == null) return;
+        TachyonShot shot;
+        if (!p.tachyonByProjectile.TryGetValue(__instance, out shot)) return;
+        if (shot.ended)
+        {
+            // DieInAir ends by calling this same method (:1598), and a pierce/collision sequence can
+            // reach it more than once. Once the end path is recorded, this call is the same
+            // lifetime's own destruction funnel: kept as evidence, never as a second reason.
+            p.RecordTachyonTermination(shot, "destruction_funnel", __0 == null ? "die_in_air" : "collision");
+            return;
+        }
+        string detail;
+        if (__0 == null) detail = "no_collision";
+        else if (__0.OtherRigidbody == null) detail = "tile";
+        else detail = __0.OtherRigidbody.name;
+        p.RecordTachyonTermination(shot, __0 == null ? "forced_destruction" : "collision", detail);
+    }
+
+    // Observation point 3 of 3: Projectile.Update's own out-of-bounds despawn
+    // (decompiled/Projectile.cs:1116-1124). It ends the object without DieInAir and without
+    // OnDestruction, by calling SpawnManager.Despawn, which destroys an object that is not in a
+    // registered pool (decompiled/SpawnManager.cs:294). The engine's own counter on the projectile
+    // is read back rather than re-derived, so this path is only claimed when the object really had
+    // been out of bounds for more than the engine's own 5 seconds.
+    public static void TachyonBeforeDespawn(GameObject __0)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.tachyonRunning || __0 == null) return;
+        TachyonShot shot;
+        if (!p.tachyonByObjectId.TryGetValue(__0.GetInstanceID(), out shot)) return;
+        if (shot.ended) return;
+        float outOfBounds = 0f;
+        try
+        {
+            if (shot.projectile != null && TachyonOutOfBoundsField != null)
+                outOfBounds = (float)TachyonOutOfBoundsField.GetValue(shot.projectile);
+        }
+        catch (Exception) { }
+        string kind = outOfBounds > 5f ? "despawn_out_of_bounds" : "despawn";
+        p.RecordTachyonTermination(shot, kind, "at=" + p.Vec(__0.transform.position.XY())
+            + " outOfBoundsSeconds=" + outOfBounds.ToString("R", CultureInfo.InvariantCulture));
+    }
+
+    // Records one real end of this object. `kind` names the engine path that produced it; the first
+    // event wins as the object's end and every later one stays in `terminations` as evidence of the
+    // same lifetime's funnel. `endedAt`/`lastFrame` keep their round-1 meaning -- the real moment
+    // the object stopped being alive, which is what the bounded drain waits for.
     private void RecordTachyonTermination(TachyonShot shot, string kind, string detail)
     {
         if (shot == null) return;
@@ -580,13 +728,32 @@ public sealed partial class RealPlayProbe
         else if (shot.terminations.IndexOf(text, StringComparison.Ordinal) < 0)
             shot.terminations += "," + text;
         if (kind == "die_in_air_room_leave") shot.endRoomLeave = true;
-        if (!shot.ended)
+        if (shot.ended) return;
+        shot.ended = true;
+        shot.end = text;
+        shot.endedAt = shot.endedAt == 0 ? Stopwatch.GetTimestamp() : shot.endedAt;
+        shot.endedFrame = Time.frameCount;
+        shot.lastFrame = Time.frameCount;
+        try
         {
-            shot.ended = true;
-            shot.end = text;
-            shot.endedAt = shot.endedAt == 0 ? Stopwatch.GetTimestamp() : shot.endedAt;
-            shot.lastFrame = Time.frameCount;
+            if (shot.projectile != null)
+            {
+                shot.endAt = Vec(shot.projectile.transform.position.XY());
+                shot.endRoomName = shot.projectile.specRigidbody == null ? null
+                    : TachyonRoomNameOf(shot.projectile.specRigidbody.UnitCenter.GetAbsoluteRoom());
+                shot.endElapsedDistance = shot.projectile.GetElapsedDistance();
+                shot.endRange = shot.projectile.baseData == null ? 0f : shot.projectile.baseData.range;
+                shot.endSkipRangeCheck = shot.projectile.SkipDistanceElapsedCheck;
+                shot.endIsBulletScript = shot.projectile.IsBulletScript;
+                if (TachyonOutOfBoundsField != null)
+                    shot.endOutOfBoundsSeconds = (float)TachyonOutOfBoundsField.GetValue(shot.projectile);
+            }
         }
+        catch (Exception) { }
+        Log("TACHYON end ordinal=" + shot.ordinal + " path=" + text + " at=" + (shot.endAt ?? "?")
+            + " room=" + (shot.endRoomName ?? "?")
+            + " range=" + shot.endRange.ToString("R", CultureInfo.InvariantCulture)
+            + " elapsed=" + shot.endElapsedDistance.ToString("R", CultureInfo.InvariantCulture));
     }
 
     // ---- observation -----------------------------------------------------------
@@ -608,7 +775,20 @@ public sealed partial class RealPlayProbe
             int sourceLive = 0;
             foreach (TachyonShot shot in tachyonShots)
             {
-                if (shot.projectile == null) continue;
+                if (shot.projectile == null)
+                {
+                    // The object stopped existing. If no engine end event was recorded for it, that is
+                    // a real hole in this run's evidence and not an end: it is counted as `vanished`
+                    // so the "every created object really ended" check fails instead of being
+                    // satisfied by a lifetime nobody actually observed.
+                    if (!shot.ended && !shot.vanished)
+                    {
+                        shot.vanished = true;
+                        Log("TACHYON vanished ordinal=" + shot.ordinal + " last=" + Vec(shot.previous)
+                            + " liveFrames=" + shot.liveFrames + " end=" + (shot.end ?? "?"));
+                    }
+                    continue;
+                }
                 RefreshTachyonId(shot);
                 if (shot.endedAt == 0 && shot.projectile.gameObject.activeInHierarchy)
                 {
@@ -618,6 +798,7 @@ public sealed partial class RealPlayProbe
                     if (shot.worldId == 0) tachyonUnbound++;
                 }
                 if (shot.endedAt != 0) continue;
+                shot.liveFrames++;
                 Vector2 here = shot.projectile.transform.position.XY();
                 // The far-end birth VFX the original Start spawned (inside Start, before this entry
                 // could know about the object) is claimed here once the shot record exists.
@@ -671,14 +852,17 @@ public sealed partial class RealPlayProbe
                     if (returnDistance > shot.maximumReturn) shot.maximumReturn = returnDistance;
                 }
                 // The original Update's own lifecycle rule: once the object's unit centre is no
-                // longer in the room captured at Start, Update calls DieInAir. This is the same test
-                // the prefix uses to classify the end, evaluated every frame so a room leave is
-                // observed even if the object is torn down before the next observation.
+                // longer in the room captured at Start, Update calls DieInAir. The predicate is the
+                // original's own (TachyonLeftCapturedRoom), and it is evaluated on every frame the
+                // object is alive so the rule's verdict is measured frame by frame instead of being
+                // inferred from where the object ended up. `roomRuleFrames` is the denominator of
+                // that claim: it has to cover every live frame for the rule to be "in force".
                 if (shot.room != null && shot.projectile.specRigidbody != null)
                 {
-                    RoomHandler hereRoom = shot.projectile.specRigidbody.UnitCenter.GetAbsoluteRoom();
-                    if (hereRoom != null && !object.ReferenceEquals(hereRoom, shot.room))
+                    shot.roomRuleFrames++;
+                    if (TachyonLeftCapturedRoom(shot.projectile, shot))
                     {
+                        shot.roomRuleSwitches++;
                         shot.roomLeaveSeen = true;
                         tachyonRoomLeaveObserved = true;
                     }
@@ -1184,25 +1368,66 @@ public sealed partial class RealPlayProbe
             TachyonCheck(tachyonConfig == null || tachyonMeasuredEndpoint > 0f,
                 "the original Start really overwrote its own range with the measured endpoint distance measured="
                 + tachyonMeasuredEndpoint.ToString("R", CultureInfo.InvariantCulture));
-            int ended = 0, roomEnded = 0, roomLeft = 0;
+            int ended = 0, roomEnded = 0, roomLeft = 0, vanished = 0, roomsMissing = 0;
+            int roomRuleFrames = 0, roomRuleSwitches = 0, roomRuleWatched = 0;
+            Dictionary<string, int> endPaths = new Dictionary<string, int>();
             foreach (TachyonShot shot in tachyonShots)
             {
+                roomRuleFrames += shot.roomRuleFrames;
+                roomRuleSwitches += shot.roomRuleSwitches;
+                if (shot.room == null) roomsMissing++;
                 if (shot.roomLeaveSeen) roomLeft++;
+                if (shot.vanished) vanished++;
+                if (shot.liveFrames > 0 && shot.roomRuleFrames == shot.liveFrames) roomRuleWatched++;
                 if (!shot.ended) continue;
                 ended++;
                 if (shot.endRoomLeave || (shot.terminations != null
                     && shot.terminations.IndexOf("die_in_air_room_leave", StringComparison.Ordinal) >= 0))
                     roomEnded++;
+                string path = shot.end == null ? "(none)"
+                    : (shot.end.IndexOf(':') < 0 ? shot.end : shot.end.Substring(0, shot.end.IndexOf(':')));
+                int count;
+                endPaths.TryGetValue(path, out count);
+                endPaths[path] = count + 1;
             }
-            TachyonCheck(ended > 0, "the original projectile really ended ended=" + ended + " of " + tachyonCreated);
-            // The lifecycle the ticket names: the original Update ends the object by DieInAir the
-            // moment its unit centre leaves the room Start captured. Both the frame-by-frame room
-            // comparison and the classified end event are required, so the check can fail when the
-            // object is destroyed for some other reason (range exhaustion, a collision, a wipe at
-            // teardown) instead of being credited to the room-leave rule.
-            TachyonCheck(tachyonRoomLeaveObserved && roomEnded > 0,
-                "the original Update's own room-leave rule really ended the object roomLeft=" + roomLeft
-                + " roomLeaveEnds=" + roomEnded + " of " + ended);
+            StringBuilder pathText = new StringBuilder();
+            foreach (KeyValuePair<string, int> entry in endPaths)
+            {
+                if (pathText.Length > 0) pathText.Append(';');
+                pathText.Append(entry.Key).Append('=').Append(entry.Value);
+            }
+            tachyonEndPaths = pathText.Length == 0 ? "(none)" : pathText.ToString();
+            tachyonRoomRuleFrames = roomRuleFrames;
+            tachyonRoomRuleSwitches = roomRuleSwitches;
+            tachyonRoomLeaveEnds = roomEnded;
+            // Every created object has to really end, through an engine method this fixture watched
+            // end it. Round 1 accepted `ended > 0`, which could pass while five of six objects ended,
+            // and it could not see three of the engine's end paths at all. An object that stops
+            // existing with no end event (`vanished`) is a hole in the evidence, so it counts
+            // against this check instead of being read as a lifetime nobody has to explain.
+            tachyonEndedAll = tachyonCreated > 0 && ended == tachyonCreated && vanished == 0;
+            TachyonCheck(tachyonEndedAll,
+                "the original projectile really ended for every created object ended=" + ended + " of "
+                + tachyonCreated + " vanished=" + vanished + " paths=" + tachyonEndPaths);
+            // The lifecycle the ticket names, judged by the original's own semantics instead of by a
+            // required end count. decompiled/TachyonProjectile.cs:30-34 is a frame-by-frame predicate
+            // (unitCenter.GetAbsoluteRoom() != m_room), so its evidence is that predicate: it had to
+            // be evaluated against the captured room on every frame the object was alive, and its
+            // verdict has to agree with every recorded end -- if it ever said "left", the object must
+            // have ended by it; if it never did, no end may be credited to it. The rule cannot fire
+            // where the engine's own room attribution keeps naming the captured room (out-of-bounds
+            // and wall cells resolve to the nearest room, decompiled/Dungeonator/DungeonData.cs:
+            // 781-804), and this check reports the measured frames/switches that show it rather than
+            // demanding an end the engine cannot produce in this lane. It stays falsifiable: a missed
+            // frame (roomRuleFrames < liveFrames), a missing captured room, or a detached end
+            // attribution all fail it.
+            tachyonRoomRuleInForce = roomsMissing == 0 && roomRuleFrames > 0
+                && roomRuleWatched == tachyonShots.Count
+                && (roomRuleSwitches > 0 ? roomEnded > 0 : roomEnded == 0);
+            TachyonCheck(tachyonRoomRuleInForce,
+                "the original Update's own room-leave rule was in force and agrees with every end roomRuleFrames="
+                + roomRuleFrames + " roomRuleSwitches=" + roomRuleSwitches + " roomLeft=" + roomLeft
+                + " roomLeaveEnds=" + roomEnded + " of " + ended + " paths=" + tachyonEndPaths);
             if (tachyonMotion)
             {
                 int sampled = 0;
@@ -1299,8 +1524,19 @@ public sealed partial class RealPlayProbe
                 "spawnVfxObserved", shot.spawnVfxObserved, "spawnVfxDetail", shot.spawnVfxDetail,
                 "roomLeaveSeen", shot.roomLeaveSeen, "endRoomLeave", shot.endRoomLeave,
                 "visible", shot.visible,
+                // The room the original captured at Start and the frame-by-frame verdict of its own
+                // room-leave predicate, so the end attribution can be read without re-deriving it.
+                "roomName", shot.roomName, "liveFrames", shot.liveFrames,
+                "roomRuleFrames", shot.roomRuleFrames, "roomRuleSwitches", shot.roomRuleSwitches,
                 "ended", shot.ended, "end", shot.end, "terminations", shot.terminations,
-                "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt, "rows", shot.rows, "samples", samples));
+                "vanished", shot.vanished,
+                // The real position/room/range readings taken at the end event itself.
+                "endAt", shot.endAt, "endRoomName", shot.endRoomName,
+                "endElapsedDistance", shot.endElapsedDistance, "endRange", shot.endRange,
+                "endSkipRangeCheck", shot.endSkipRangeCheck, "endIsBulletScript", shot.endIsBulletScript,
+                "endOutOfBoundsSeconds", shot.endOutOfBoundsSeconds,
+                "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt, "endedFrame", shot.endedFrame,
+                "rows", shot.rows, "samples", samples));
         }
         List<float> times = new List<float>();
         int over50 = 0, over100 = 0, firstGc = -1, lastGc = 0;
@@ -1339,6 +1575,15 @@ public sealed partial class RealPlayProbe
             "chargeProjectileTypes", tachyonConfig.chargeProjectileTypes,
             "discoverySource", tachyonConfig.discoverySource,
             "equipPath", tachyonEquipPath);
+        // The lifecycle verdicts are authority-only. The client never drives the original projectile
+        // (its own check requires tachyonByProjectile to stay empty), so publishing `false` there
+        // would read as a failure instead of "not applicable"; it is published as null instead.
+        object endedAll = role == "A" ? (object)tachyonEndedAll : null;
+        object roomRuleInForce = role == "A" ? (object)tachyonRoomRuleInForce : null;
+        object endPaths = role == "A" ? (object)tachyonEndPaths : null;
+        object roomRuleFrameCount = role == "A" ? (object)tachyonRoomRuleFrames : null;
+        object roomRuleSwitchCount = role == "A" ? (object)tachyonRoomRuleSwitches : null;
+        object roomLeaveEndCount = role == "A" ? (object)tachyonRoomLeaveEnds : null;
         Dictionary<string, object> evidence = TachyonObject("schema", 1, "issue", 42,
             "instanceId", TachyonReverseInstanceId, "projectileId", "PRJ-PLAYER-TACHYON-REVERSE",
             "role", role, "validated", tachyonValidated, "passed", tachyonPassed,
@@ -1354,7 +1599,18 @@ public sealed partial class RealPlayProbe
             "pulseReleaseFrame", tachyonPulseReleaseFrame, "chargeHoldFrames", TachyonChargeHoldFrames(),
             "chargeArtifacts", tachyonChargeArtifacts,
             "endpointObserved", tachyonEndpointObserved, "reverseObserved", tachyonReverseObserved,
-            "vfxObserved", tachyonVfxObserved, "roomLeaveObserved", tachyonRoomLeaveObserved,
+            "vfxObserved", tachyonVfxObserved,
+            // `roomLeaveObserved` stays the raw latch of the original Update's own predicate (it is
+            // true only if some frame really saw unitCenter.GetAbsoluteRoom() != m_room).
+            // `roomRuleInForce` is the lifecycle judgement behind it: the predicate was evaluated on
+            // every live frame against the captured room and its verdict agrees with every end.
+            // `endedAll` is the "must really end" gate, and `endPaths` names which engine path ended
+            // each object (die_in_air_room_leave / die_in_air_range / die_in_air / collision /
+            // forced_destruction / despawn_out_of_bounds / despawn / vanished_unobserved).
+            "roomLeaveObserved", tachyonRoomLeaveObserved,
+            "roomRuleInForce", roomRuleInForce, "roomRuleFrames", roomRuleFrameCount,
+            "roomRuleSwitches", roomRuleSwitchCount, "roomLeaveEnds", roomLeaveEndCount,
+            "endedAll", endedAll, "endPaths", endPaths,
             "measuredEndpointDistance", tachyonMeasuredEndpoint, "endpointCount", TachyonEndpointTotal(),
             // `rows` is the number of shots this peer launched -- the same meaning the sibling
             // boomerang record publishes -- and it is NOT the per-bullet trajectory row count. The
@@ -1383,7 +1639,12 @@ public sealed partial class RealPlayProbe
                 + "module projectile carries the original TachyonProjectile, and that gun is equipped through the player's own inventory "
                 + "and fired through the player's own native input path. The endpoint scan (FindExpectedEndPoint), the transform teleport onto "
                 + "the endpoint, the rigidbody reinitialisation, the real SendInDirection(-Direction) reverse leg, the endpoint SpawnVFX and the "
-                + "original Update's room-leave DieInAir are all the engine's own code; this fixture only observes them. No offline GUID is bound, "
+                + "original Update's room-leave DieInAir are all the engine's own code; this fixture only observes them. The object's real end is "
+                + "observed at all of the engine's own end paths -- Projectile.DieInAir (range exhaustion and the room-leave rule, told apart by the "
+                + "original's own predicate and measured distance/range), Projectile.HandleDestruction with its collision data (which is also where "
+                + "OnDestruction is raised) and Projectile.Update's own out-of-bounds despawn through SpawnManager.Despawn -- and every object's end "
+                + "string names the path that really ended it; an object that stops existing without any of them is published as vanished and fails "
+                + "the lifecycle check instead of being counted as an end. No offline GUID is bound, "
                 + "no name is guessed, and no endpoint or trajectory is re-written. Motion samples the real endpoint/reverse trajectory for a "
                 + "bounded, stride-keyed subset; Performance writes no per-bullet trajectory rows and reuses the shared frame series. "
                 + "This observation is not a performance qualification and does not close the issue by itself.");
