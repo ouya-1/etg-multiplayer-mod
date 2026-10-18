@@ -498,6 +498,12 @@ namespace EtgMultiplayer
         //      4-byte item id (4..4+OrbitalVariantMax bytes).  A 131 peer rejects any defLength != 4
         //      and drops the whole companion state packet when one record fails to parse, so the
         //      two generations must never share a revision.
+        // #240（2026-10-18，**本批不动 `Revision`**，与 0x8E/0x8F、0x90/0x91 的加法型通道同例）：
+        //   `MsgEnemyHealth`（0xC2，主机 → 全体，floor，`8 + 14×count`，count ≤ 82）把每个敌人的
+        //   `HealthHaver` 的当前值与上限按**实例级线上 id**镜像给对端（mode = delta/snapshot/spawn，
+        //   逐实体 `seq` 防乱序）。既有报文一个字节都不改，旧端在 `IsCompletePacket` 的
+        //   `default: return false` 与 `IsWorldPayload` 白名单两处静默丢掉它（= 今天的行为），
+        //   所以不需要升版。长度/偏移的真源是 `EnemyHealthWire`，本段照抄它。
         public const byte Revision = 132;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;

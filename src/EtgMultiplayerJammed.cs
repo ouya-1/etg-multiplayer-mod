@@ -879,7 +879,14 @@ namespace EtgMultiplayer
                 // Capture before native BecomeBlackPhantom changes the same material.
                 if (!PrepareJammedShader(actor, mirror)) return;
                 // 先把原生冠军态摆正（`IsBlackPhantom` 是所有读取点的事实来源）。
-                if (jammed && !actor.IsBlackPhantom) actor.BecomeBlackPhantom();
+                if (jammed && !actor.IsBlackPhantom)
+                {
+                    actor.BecomeBlackPhantom();
+                    // #240：`BecomeBlackPhantom` 会按百分比抬上限（`decompiled/AIActor.cs:1926-1931`）。
+                    // 如果主机的血量读数已经先落地，这一步会把复制体的上限再乘一次 ⇒ 立刻按主机读数
+                    // 写回去，客机看到的上限始终等于主机，而不是"主机读数 × 本地 Jam 倍率"。
+                    ReapplyEnemyHealthMirror(id, actor);
+                }
                 else if (!jammed && actor.IsBlackPhantom) actor.UnbecomeBlackPhantom();
                 if (actor.IsBlackPhantom != jammed || !MirrorJammedShader(actor, jammed, mirror)) return;
             }

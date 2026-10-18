@@ -2407,6 +2407,9 @@ namespace EtgMultiplayer
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
             // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
             ApplyPendingEnemyStatus(id, st.actor);
+            // #240：血量读数可能比定义先到（新实体的定义晚一个往返）——建出镜像的这一刻落上去，
+            // 否则这一具会一直停在 prefab 的满血值上（实测 B 端 key=33 恒 90/90 的成因之一）。
+            ApplyPendingEnemyHealth(id, st.actor);
             PendingEnemyPose pose;
             if (pendingEnemyPoses.TryGetValue(id, out pose))
             {
@@ -2763,6 +2766,8 @@ namespace EtgMultiplayer
                     enemySnapTimer = EnemySnapInterval;
                     BroadcastEnemySnap();
                 }
+                // #240：血量镜像的采样/快照（只读本端 `HealthHaver`，不改变任何伤害链）。
+                TickEnemyHealth(dt);
             }
             else if (IsClient)
             {
@@ -2770,6 +2775,8 @@ namespace EtgMultiplayer
                 SendDeathAckIfDue();
                 TickDeathStreamGap(dt);
                 TickEnemyRecovery(dt);
+                // #240：等定义时先存下的血量读数按寿命过期（实体一直没来的那种）。
+                TickPendingEnemyHealth(dt);
                 if (CanCreateEnemyDummies())
                 {
                     List<int> pending = new List<int>(pendingEnemySpawns.Keys);
@@ -4033,6 +4040,8 @@ namespace EtgMultiplayer
             ResetCorpseState("floor or session reset");
             // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
             ResetEnemyStatusState();
+            // #240：血量镜像的逐实体表（上次发过的值/已见的序号/待定读数/日志节流）同样是楼层级。
+            ResetEnemyHealthState();
             // P5-26：Jammed 的镜像表/判定上下文/重发环也是楼层级（`nextEnemyId` 在同一处归零）。
             ResetJammedState("floor or session reset");
             // P5-5：LotJ 的 present/镜像/上报重发环同样是楼层级（原生 `Dungeon.CurseReaperActive`
@@ -5330,6 +5339,8 @@ namespace EtgMultiplayer
             else if (type == MsgCorpseKick) { if (hosting) HandleCorpseKick(data); }
             else if (type == MsgCorpseBlastFx) { if (IsClient) HandleCorpseBlastFx(data); }
             else if (type == MsgEnemyStatus) { if (IsClient) HandleEnemyStatus(data); }
+            // #240：主机权威的敌人血量（按实例级线上 id；既有的 Boss 帧通道只覆盖带血条的敌人）。
+            else if (type == EnemyHealthWire.Message) { if (IsClient) HandleEnemyHealth(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -5577,6 +5588,10 @@ namespace EtgMultiplayer
                 case MsgEnemyStatus:
                     return data.Length >= 8 && data[6] <= 60 && data[7] == ProtocolRevision
                         && data.Length == 8 + data[6] * 8;
+                // #240：敌人血量镜像。形状的真源在 `EnemyHealthWire`（Unity-free）：
+                // magic/type/mode/count/revision + 严格长度（截断的包绝不半解码成"某几个敌人的血量"）。
+                case EnemyHealthWire.Message:
+                    return EnemyHealthWire.Validate(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
@@ -7032,6 +7047,8 @@ namespace EtgMultiplayer
             sb.Append(", g=" + DescribeGoopCounters());
             sb.Append(", cells=" + DescribeGoopCellDigest());
             sb.Append(", " + DescribeEnemyStatus());
+            // #240：血量镜像的取证计数（tx 三路 / rx / 落写 / 拒收 / 待定 / 日志行数）。
+            sb.Append(", " + DescribeEnemyHealth());
             sb.Append(", pkc=" + DescribePickupCounters());
             sb.Append(", env=" + DescribeEnvironmentIndex());
             sb.Append(", " + DescribeReplicaPresentation());

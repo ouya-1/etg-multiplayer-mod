@@ -360,6 +360,9 @@ namespace EtgMultiplayer
                 || type == MsgCorpseBlastFx
                 // 敌人状态表现（毒/火/冻/魅惑的覆盖色）同样是楼层状态。
                 || type == MsgEnemyStatus
+                // #240：敌人血量的实例级镜像（主机 → 全体）也是楼层状态。少了这一行，
+                // 包会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉（与 0x8E/0x8F 同一种坑）。
+                || type == EnemyHealthWire.Message
                 // P5-10：Magnificence 的两个包都是楼层作用域的（状态整份 / 累计量上报）。
                 // 少了这一行，两个包都会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
                 || type == MsgMagnificenceState || type == MsgMagnificencePickup

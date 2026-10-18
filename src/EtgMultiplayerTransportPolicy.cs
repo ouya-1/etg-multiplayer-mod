@@ -337,6 +337,10 @@ namespace EtgMultiplayer
             Row(0xBF, ChannelId.Event, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDelivery"),
             Row(0xC0, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAuthoredAudioDeliveryAck"),
             Row(0xC1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileReflectionTransport"),
+            // #240：敌人血量的实例级镜像。State（高频、可丢、按最新覆盖）——丢一次由每秒的全量快照补回，
+            // 逐实体 `seq` 保证乱序数据报不会把血量往回滚。少了这一行，发送边界会按
+            // "unknownOpcodes" 显式拒发（`src/EtgMultiplayerMod.cs:6260-6267`），修复等于没接上。
+            Row(0xC2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyHealth"),
         };
 
         // 计划 §9.2：把 lane 配置写进调用方给的定长数组（`EgmNetLaneConfigRequest` 的
