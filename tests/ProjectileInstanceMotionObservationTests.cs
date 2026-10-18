@@ -78,6 +78,8 @@ namespace ProjectileInstanceMotionFixture
                 p.instanceProfileRows.Add(0);
                 p.instanceProfileMismatch.Add(0);
                 p.instanceTeleports.Add(0);
+                p.instanceStallFrames.Add(0);
+                p.instanceMaximumStep.Add(0f);
                 p.instanceReverseSegments.Add(0);
                 p.instanceMinimumSpeed.Add(float.PositiveInfinity);
                 p.instanceMaximumSpeed.Add(float.NegativeInfinity);
@@ -219,6 +221,29 @@ namespace ProjectileInstanceMotionFixture
                 catch (InvalidOperationException) { rejected = true; }
                 r.Check(rejected, "invalid-ppu-" + ppu + "-fails-observation");
             }
+            // g202 (#36): the engine's own hit pause freezes the script tick, the script position and the
+            // visible rigidbody together. Measured on the red shotgun entry: the middle shot of the volley
+            // hit the player, and the four survivors then stayed at tick 56 with an identical position for
+            // 18 consecutive samples, while their rigidbodies sat ~1.6 px behind the frozen prediction. The
+            // old rule ("the rigid is neither at the previous nor at the current prediction") fired once per
+            // paused sample, i.e. 18 teleports per bullet. A paused sample is not a jump, and both outcomes
+            // are published separately now.
+            p = CreateObserver();
+            p.SamplePredicted(0, 5, Offset(0f, 0f), Offset(0f, 0f), 9f, true, Offset(0f, 0.0625f));
+            p.SamplePredicted(0, 5, Offset(0f, 0f), Offset(0f, 0.0625f), 9f, true, Offset(0f, 0.15f));
+            r.Check(p.instanceTeleports[0] == 0 && p.instanceStallFrames[0] == 0,
+                "g202-frame-before-the-pause-is-not-a-jump");
+            for (int i = 0; i < 3; i++)
+                p.SamplePredicted(0, 5, Offset(0f, 0f), Offset(0f, 0.0625f), 9f, true, Offset(0f, 0.15f));
+            r.Check(p.instanceTeleports[0] == 0, "g202-paused-frames-are-not-teleports");
+            r.Check(p.instanceStallFrames[0] == 3, "g202-paused-frames-are-published-as-stalls");
+            r.Check(p.instanceMaximumStep[0] == 0f, "g202-paused-frames-publish-no-step");
+            // Negative control for the same rule: a rigidbody that really moves while the tick and the
+            // script position are frozen is still judged, and still fails.
+            p.SamplePredicted(0, 5, Offset(0f, 0f), Offset(0.3f, 0.0625f), 9f, true, Offset(0f, 0.15f));
+            r.Check(p.instanceTeleports[0] == 1, "g202-rigid-move-during-a-paused-tick-still-rejected");
+            r.Check(p.instanceStallFrames[0] == 3, "g202-rigid-move-is-not-counted-as-a-stall");
+
             p = CreateObserver();
             p.StartSample();
             PhysicsEngine.Instance = null;

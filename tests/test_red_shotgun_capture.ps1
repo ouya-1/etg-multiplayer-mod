@@ -18,7 +18,10 @@ function Method([string]$Marker){
  }
  throw "Unbounded method: $Marker"
 }
-$methods=@('private void BindRedShotgunBank','private void UnbindRedShotgunBank','private void FireRedShotgunVolley','private void OnRedShotgunBulletSpawned','private bool RedShotgunRootsEnded','private IEnumerator RunRedShotgunVolleys','private bool InstanceAllRedShotgunDrained','private int InstanceRedShotgunLiveCount','private bool InstanceRedShotgunReplicaSpreadMatches')|ForEach-Object {Method $_}
+# g202 (#36): the client spread judgement moved into the plain `RedShotgunReplicaSpread` class (it is
+# part of the trailing class block this harness compiles), so the old extracted method is gone and the
+# real class is exercised directly below.
+$methods=@('private void BindRedShotgunBank','private void UnbindRedShotgunBank','private void FireRedShotgunVolley','private void OnRedShotgunBulletSpawned','private bool RedShotgunRootsEnded','private IEnumerator RunRedShotgunVolleys','private bool InstanceAllRedShotgunDrained','private int InstanceRedShotgunLiveCount')|ForEach-Object {Method $_}
 $plan=$text.Substring($text.IndexOf('public sealed class RedShotgunWavePlan'))
 $prefix=@'
 using System;
@@ -67,6 +70,11 @@ public sealed partial class RealPlayProbe {
  Dictionary<UnityEngine.Transform,RedShotgunVolleyRecord> redShotgunSources=new Dictionary<UnityEngine.Transform,RedShotgunVolleyRecord>();List<UnityEngine.GameObject> redShotgunSourceObjects=new List<UnityEngine.GameObject>();
  void Log(string text){}void InstanceRefreshWorldIds(){}int RedShotgunLiveBulletCount(){return instanceBullets.Count;}
  float InstanceClearance(RoomHandler room,UnityEngine.Vector2 p,UnityEngine.Vector2 f){return 14f;}
+ // g202 (#36): OnRedShotgunBulletSpawned also records the lane measured with the fixture's native raycast
+ // (cached per shot direction); the stand-in returns a fixed lane so the capture contract stays observable
+ // offline without touching Unity physics.
+ float RedShotgunCachedLaneWall(RoomHandler room,UnityEngine.Vector2 origin,UnityEngine.Vector2 direction){return 16f;}
+ List<float> redShotgunLaneWalls=new List<float>();
  void OnInstanceBulletSpawned(Bullet b,Projectile p){if(!instanceCaptureArmed)return;instanceBullets.Add(b);instanceEnded.Add(true);instanceClearances.Add(0f);instanceFlights.Add(new UnityEngine.Vector2(1,0));}
 '@
 $checks=@'
@@ -91,22 +99,29 @@ $checks=@'
   // 64-volley/320-bullet plan because nothing stopped wave 64, 65, ...; the bound is now part of the
   // schedule contract that this extracted real code executes.
   Check(pressure.RequestedVolleys==64&&pressure.WaveDue(63,63*pressure.spacingTicks)&&!pressure.WaveDue(64,100000)&&!pressure.WaveDue(65,100000),"pressure-schedule-stops-at-its-own-plan");
-  // g201 (#36): the client-side spread judge is executed here on real replica direction sets. The old
-  // test walked windows of five CONSECUTIVE sorted directions, which can only pass for a single volley:
-  // the script-overlap load puts hundreds of IDENTICAL volleys in the client table (measured 3030
-  // replicas), so every consecutive pair inside one direction is ~0 degrees apart and no window passes.
-  // The judge now clusters by direction and requires exactly the five original slots, 6 degrees apart.
-  var spread=new RealPlayProbe();float[] original={-12f,-6f,0f,6f,12f};
+  // g202 (#36): the client-side spread judgement is executed here as real extracted code. The grouping
+  // basis is the VOLLEY (blocks of five in the host's world-ID order), because the source aim really
+  // jitters between volleys -- measured on the authority: 9 distinct centre directions over 64 volleys,
+  // 114.174..117.988 degrees -- so a global direction cluster is not a valid grouping and reported a
+  // failure that never happened. The feed below varies the centre per volley exactly like that, and the
+  // negative controls are the same ones the fixture proves at run time.
+  var ids=new List<uint>();var dirs=new Dictionary<uint,float>();var drift=new Dictionary<uint,float>();
+  float[] centres={115.31f,116.30f,114.17f};
   System.Action<int,float[]> feed=delegate(int copies,float[] slots){
-   spread.redShotgunReplicaDirection.Clear();uint id=1;
-   for(int c=0;c<copies;c++)foreach(float s in slots)spread.redShotgunReplicaDirection[id++]=s;
+   ids.Clear();dirs.Clear();drift.Clear();uint id=1;
+   for(int c=0;c<copies;c++){float centre=centres[c%3];foreach(float s in slots){ids.Add(id);dirs[id]=centre+s;drift[id]=0f;id++;}}
   };
-  feed(1,original);Check(spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-single-volley-five-slots");
-  feed(64,original);Check(spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-64-identical-volleys");
-  feed(606,original);Check(spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-606-identical-volleys");
-  feed(1,new float[]{-12f,-6f,0f,6f,13.5f});Check(!spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-rejects-a-re-aimed-slot");
-  feed(1,new float[]{-10f,-6f,0f,6f,12f});Check(!spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-rejects-a-changed-spread");
-  feed(3,new float[]{-12f,-6f,0f,6f});Check(!spread.InstanceRedShotgunReplicaSpreadMatches(),"replica-spread-rejects-a-missing-slot");
+  float[] original={-12f,-6f,0f,6f,12f};
+  feed(1,original);Check(RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-single-volley-five-slots");
+  feed(64,original);Check(RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-64-jittering-volleys");
+  feed(606,original);Check(RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-606-jittering-volleys");
+  feed(3,new float[]{-12f,-6f,0f,6f,13.5f});Check(!RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-rejects-a-re-aimed-slot");
+  feed(3,new float[]{-10f,-6f,0f,6f,12f});Check(!RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-rejects-a-changed-spread");
+  feed(3,new float[]{-12f,-6f,0f,6f});Check(!RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-rejects-a-missing-slot");
+  // The two controls that decide whether the judgement can go red at all: a volley re-aimed at one point,
+  // and a replica turned while it flies.
+  feed(3,original);for(int i=6;i<=10;i++)dirs[(uint)i]=centres[1];Check(!RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-rejects-a-volley-re-aimed-at-one-point");
+  feed(3,original);drift[3u]=RedShotgunReplicaSpread.AngleTolerance+2f;Check(!RedShotgunReplicaSpread.Judge(ids,dirs,drift,5).passed,"replica-spread-rejects-a-replica-turned-in-flight");
   Console.WriteLine("RED-SHOTGUN-CAPTURE checks="+checks+" failures="+failures);return failures==0?0:1;
  }
 }

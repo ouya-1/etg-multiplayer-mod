@@ -80,6 +80,14 @@ public sealed partial class RealPlayProbe
     private readonly List<int> instanceProfileRows = new List<int>();
     private readonly List<int> instanceProfileMismatch = new List<int>();
     private readonly List<int> instanceTeleports = new List<int>();
+    // g202 (#36): the two halves of what used to be one "teleport" counter, published per bullet so a
+    // reader can tell a product jump from a paused frame without re-deriving it. `stallFrames` counts
+    // the samples in which nothing at all moved (the script tick did not advance, the script position
+    // did not move and the visible rigidbody did not move); `maximumStep` is the largest single-sample
+    // script displacement that was really observed. A real product jump raises `maximumStep` far past
+    // the per-tick bound; the engine's own hit pause only raises `stallFrames`.
+    private readonly List<int> instanceStallFrames = new List<int>();
+    private readonly List<float> instanceMaximumStep = new List<float>();
     private readonly List<int> instanceReverseSegments = new List<int>();
     private readonly List<float> instanceMinimumSpeed = new List<float>();
     private readonly List<float> instanceMaximumSpeed = new List<float>();
@@ -280,6 +288,8 @@ public sealed partial class RealPlayProbe
         instanceProfileRows.Add(0);
         instanceProfileMismatch.Add(0);
         instanceTeleports.Add(0);
+        instanceStallFrames.Add(0);
+        instanceMaximumStep.Add(0f);
         instanceReverseSegments.Add(0);
         instanceMinimumSpeed.Add(float.MaxValue);
         instanceMaximumSpeed.Add(float.MinValue);
@@ -1088,6 +1098,9 @@ public sealed partial class RealPlayProbe
         float predictionBound = instanceDryMaximumSpeed / 60f + 0.0001f;
         bool predictionJump = Vector2.Distance(predicted, position) > predictionBound;
         bool rigidJump = false;
+        // g202 (#36): default true, so a bullet whose projectile is already gone is still judged by its
+        // script position only (a destroyed rigidbody is never read and never counted as motion).
+        bool rigidStill = true;
         if (alive)
         {
             PhysicsEngine physics = PhysicsEngine.Instance;
@@ -1105,8 +1118,22 @@ public sealed partial class RealPlayProbe
                 && Mathf.Abs(rigid.x - predicted.x) <= pixelTolerance
                 && Mathf.Abs(rigid.y - predicted.y) <= pixelTolerance;
             rigidJump = !rigidAtPrevious && !rigidAtCurrent;
+            rigidStill = Vector2.Distance(rigid, instancePreviousRigid[index]) <= pixelTolerance;
         }
-        if (moved > scriptBound || predictionJump || rigidJump) instanceTeleports[index]++;
+        // g202 (#36): a sample in which the script tick did not advance, the script position did not move
+        // AND the visible rigidbody did not move is a paused frame, not a jump. Measured on this entry:
+        // the middle shot of a volley hit the player, and the game's own hit pause then froze every live
+        // projectile for 18 consecutive samples (tick 56 and the position identical on all four
+        // survivors). During that pause the rigidbody sits a whole pixel behind the frozen prediction, so
+        // "neither at the previous nor at the current prediction" fired once per paused frame and was
+        // reported as 18 teleports per bullet. Nothing is widened here: the position, prediction and
+        // rigidbody tests are unchanged for every sample that moved, and a rigidbody that moves while the
+        // script is frozen is still judged (rigidStill is false, so the sample is not a pause). The two
+        // outcomes are published separately (stallFrames / maximumStep) so a real jump stays visible.
+        bool paused = advanced == 0 && moved == 0f && rigidStill;
+        if (paused) instanceStallFrames[index]++;
+        instanceMaximumStep[index] = Mathf.Max(instanceMaximumStep[index], moved);
+        if (!paused && (moved > scriptBound || predictionJump || rigidJump)) instanceTeleports[index]++;
         instancePreviousPosition[index] = position;
         instancePreviousPredicted[index] = predicted;
         if (alive) instancePreviousRigid[index] = rigid;
@@ -1288,6 +1315,10 @@ public sealed partial class RealPlayProbe
     private sealed class ProjectileInstanceBullet
     {
         public int ordinal, initialTick, firstTick, lastTick, profileRows, profileMismatches, teleports, reverseSegments;
+        // g202 (#36): the two halves of the continuity observation, published so a jump and a paused
+        // frame can be told apart from the evidence instead of from the reader's assumption.
+        public int stalls;
+        public float maximumStep;
         public long worldId;
         public float direction, excursion, clearance, minimumSpeed, maximumSpeed;
         public string end, engineEnds, prefab, owner, ownerName, sprite, components;
@@ -1357,6 +1388,17 @@ public sealed partial class RealPlayProbe
         public int requestedVolleys, peakAlive, motionSampleStride, overlapTransitions;
         public int loadFrames, loadFramesOver50, loadFramesOver100;
         public float loadP50Ms, loadP95Ms, loadP99Ms, loadMaximumMs;
+        // g202 (#36): the red shotgun client's spread diagnosis, in the same shared evidence the peer
+        // identity check already reads. `clientSpreadVolleys` is how many real volleys could be grouped
+        // by their host world IDs, `clientSpreadStepError` the worst deviation from the original
+        // 6-degree step inside a volley, `clientSpreadDrift` the worst direction change one replica
+        // showed during its own flight (re-aiming), and `clientSpreadCentres` the per-volley centre
+        // directions the client really measured. They stay 0 for every other entry.
+        public int clientSpreadVolleys, clientSpreadReplicas, clientSpreadUnmeasured;
+        public float clientSpreadStepError, clientSpreadDrift, clientSpreadMinimumCentre, clientSpreadMaximumCentre;
+        public float[] clientSpreadCentres;
+        public bool clientSpreadPassed;
+        public string clientSpreadFailure;
         // g138 fixture arena: requested by this launch, the generated room is this fixture's own
         // prototype and the floor's entrance, and the peers agree on prototype identity/index/layout.
         public bool arenaRequested, arenaIdentityOk, arenaEntrance;
@@ -1591,6 +1633,31 @@ public sealed partial class RealPlayProbe
             // count so 0/5 can be read without conflating "the fixture never fired" (harness) with
             // "the product did not deliver/capture" (product). Diagnostic only.
             evidence.instanceSelfSpawned = instanceSelfSpawned;
+            // g202 (#36): the load-window frame distribution, in the shared field group the Performance
+            // axis reads. It is filled by WriteRedShotgunFrameTiming, which runs before this writer on
+            // every status write; until then it stays 0 and is published as 0, never as a claim.
+            evidence.loadFrames = redShotgunLoadFrames;
+            evidence.loadFramesOver50 = redShotgunLoadOver50;
+            evidence.loadFramesOver100 = redShotgunLoadOver100;
+            evidence.loadP50Ms = redShotgunLoadP50;
+            evidence.loadP95Ms = redShotgunLoadP95;
+            evidence.loadP99Ms = redShotgunLoadP99;
+            evidence.loadMaximumMs = redShotgunLoadMaximum;
+            // g202 (#36): the client spread diagnosis. The authority has no replicas and publishes the
+            // default (passed=false, zero volleys) rather than a fabricated green.
+            if (redShotgunSpread != null)
+            {
+                evidence.clientSpreadPassed = redShotgunSpread.passed;
+                evidence.clientSpreadVolleys = redShotgunSpread.measuredVolleys;
+                evidence.clientSpreadReplicas = redShotgunSpread.replicas;
+                evidence.clientSpreadUnmeasured = redShotgunSpread.unmeasuredVolleys;
+                evidence.clientSpreadStepError = redShotgunSpread.maximumStepError;
+                evidence.clientSpreadDrift = redShotgunSpread.maximumDrift;
+                evidence.clientSpreadMinimumCentre = redShotgunSpread.minimumCentre;
+                evidence.clientSpreadMaximumCentre = redShotgunSpread.maximumCentre;
+                evidence.clientSpreadCentres = redShotgunSpread.centres;
+                evidence.clientSpreadFailure = redShotgunSpread.failure;
+            }
         }
         // g197: the pressure entry's load identity. It reuses the schedule field group the red
         // shotgun entry added (which stays null/zero for every other entry) and adds the load-level
@@ -1645,6 +1712,8 @@ public sealed partial class RealPlayProbe
             bullet.profileRows = instanceProfileRows[i];
             bullet.profileMismatches = instanceProfileMismatch[i];
             bullet.teleports = instanceTeleports[i];
+            bullet.stalls = i < instanceStallFrames.Count ? instanceStallFrames[i] : 0;
+            bullet.maximumStep = i < instanceMaximumStep.Count ? instanceMaximumStep[i] : 0f;
             bullet.reverseSegments = instanceReverseSegments[i];
             bullet.direction = instanceBullets[i] == null ? 0f : instanceBullets[i].Direction;
             bullet.excursion = instanceExcursion[i];

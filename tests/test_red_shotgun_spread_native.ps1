@@ -310,6 +310,20 @@ try {
                 ($summary.requestedCount -ne 320 -or $summary.trajectoryRows -ne 0 -or $plannedVolleys -ne 64)) {
                 throw 'Performance must retain all 320 native bullets (64 real volleys) without detailed trajectory rows.'
             }
+            # g202 (#36): the load-window frame distribution must really be produced. This entry used to
+            # write loadFrames=0 with every percentile 0 on both axes, so the ticket's "frame cost and
+            # stutter under the dense five-shot waves" question could not be answered from the run at all.
+            # An empty window or a distribution that does not increase now fails here instead of being
+            # published as a set of zeros that reads like a measurement.
+            $loadFrames = [int]$summary.loadFrames
+            $loadP50 = [double]$summary.loadP50Ms
+            $loadP95 = [double]$summary.loadP95Ms
+            $loadP99 = [double]$summary.loadP99Ms
+            $loadMax = [double]$summary.loadMaximumMs
+            if ($loadFrames -lt 1 -or $loadP50 -gt $loadP95 -or $loadP95 -gt $loadP99 -or $loadP99 -gt $loadMax) {
+                throw ("Load-window frame distribution is missing or inconsistent " +
+                    "(role=$peerRole loadFrames=$loadFrames p50=$loadP50 p95=$loadP95 p99=$loadP99 max=$loadMax)")
+            }
         }
         Assert-NativePeerIdentity -Native $native -Instance $Instance -Issue $instanceCase.issue_id `
             -VolleySize $volleySize -Receipt $receipt

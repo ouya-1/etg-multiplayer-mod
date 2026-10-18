@@ -48,9 +48,12 @@ try {
         $_.Identifier.ValueText -ceq 'RealPlayProbe'
     })
     if ($classes.Count -ne 1) { throw 'Expected one RealPlayProbe declaration.' }
+    # g202 (#36): instanceStallFrames / instanceMaximumStep are read by the real observer, so they have to
+    # be extracted with it; a paused frame is published as a stall instead of as a jump.
     $fields = @('instanceFlights', 'instanceFirstTick', 'instanceLastTick', 'instancePreviousTick',
         'instancePreviousPosition', 'instancePreviousRigid', 'instanceSpeedSign', 'instanceExcursion',
         'instanceProfileRows', 'instanceProfileMismatch', 'instanceTeleports', 'instanceReverseSegments',
+        'instanceStallFrames', 'instanceMaximumStep',
         'instanceMinimumSpeed', 'instanceMaximumSpeed', 'instanceDrySpeeds', 'instanceDryMaximumSpeed', 'instanceFirePoint')
     $spans = [Collections.Generic.List[object]]::new()
     $members = [Collections.Generic.List[string]]::new()

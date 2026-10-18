@@ -96,6 +96,26 @@ public sealed partial class RealPlayProbe
     private int redShotgunLoadFirstFrame, redShotgunLoadLastFrame;
     private readonly List<uint> redShotgunReplicaIds = new List<uint>();
     private readonly Dictionary<uint, float> redShotgunReplicaDirection = new Dictionary<uint, float>();
+    // g202 (#36): the client's own continuity of the shown direction: the largest change between two
+    // consecutive observations of the same replica, so "the client kept the direction it was given" and
+    // "the client re-aimed it" are two different published numbers instead of one overwritten value.
+    private readonly Dictionary<uint, float> redShotgunReplicaDrift = new Dictionary<uint, float>();
+    // g202 (#36): the load-window frame distribution of the shared per-frame probe series, published
+    // through the same evidence fields the pressure entry already uses (loadFrames / loadP50 / p95 / p99 /
+    // max / over50 / over100). These stayed 0 for this entry, so the Performance axis published
+    // `loadFrames=0` and no percentiles even though the series had thousands of real intervals.
+    private int redShotgunLoadFrames, redShotgunLoadOver50, redShotgunLoadOver100, redShotgunLoadPeakAlive;
+    private float redShotgunLoadP50, redShotgunLoadP95, redShotgunLoadP99, redShotgunLoadMaximum;
+    // Per-bullet lane length measured with the fixture's own projectile-layer raycast, aligned with
+    // instanceBullets. See RedShotgunLaneWallDistance for why the shared model clearance is not the lane.
+    // The lane only depends on the fire point and the shot's direction, and the Performance axis measures
+    // its frame cost inside the dispatch window, so the raycasts are cached per direction instead of being
+    // repeated for every one of the 320 bullets.
+    private readonly List<float> redShotgunLaneWalls = new List<float>();
+    private readonly Dictionary<int, float> redShotgunLaneWallCache = new Dictionary<int, float>();
+    // The client spread judgement, produced once from the measured replica directions so both the check
+    // and the evidence read the same numbers.
+    private RedShotgunReplicaSpread redShotgunSpread;
     // g170: the two-peer release.  Role A owns the actor and fires; it must not fire before role B
     // has really entered phase 2 and started observing, or B misses the first volley's creation
     // exactly as the case driver did.  The release is the real phase-2-ready barrier taken after
@@ -416,6 +436,10 @@ public sealed partial class RealPlayProbe
             if (found && dry) redShotgunSelector = selector;
             InstanceFatal(found && dry, "NOT_OBSERVED", "original " + RedShotgunScriptType
                 + " selector/dry run unavailable: " + (failure ?? "missing or ambiguous selector"));
+            // g202 (#36): the client spread judgement is proved able to go red on every run, with the same
+            // class the client check uses, before either peer observes anything.
+            InstanceFatal(RedShotgunProveSpreadJudgeRejectsReaim(), "NOT_OBSERVED",
+                "the client spread judgement rejects a re-aimed replica set (negative control)");
             // Straight flight: the volley needs a lane long enough to observe the spread separate
             // (the five shots fan at 6-degree steps) and to reach a real end. The bound is the
             // measured minimum reach plus a margin, NOT speed*seconds: a straight bullet that hits
@@ -634,8 +658,97 @@ public sealed partial class RealPlayProbe
         record.count++;
         RoomHandler room = GameManager.Instance.PrimaryPlayer.CurrentRoom;
         instanceClearances[index] = InstanceClearance(room, instanceFirePoint, instanceFlights[index]);
+        // g202 (#36): the lane the bullet really flies, measured with the fixture's own native raycast.
+        // `InstanceClearance` answers a different question: it stops `InstanceWallInset` (1 unit) inside
+        // the room rectangle, because that is where the observer and the lane search are placed. For a
+        // flight that is not parallel to a wall, that inset shortens the lane by (wall line - inset) /
+        // sin(angle), so the model value can never be the length of the lane the bullet used. Measured on
+        // this arena (40x30, centre 31,46): the four outer shots all end on the same wall line y=61.8125
+        // (HitTile) while the model clearance ends on the inset line y=60.0, i.e. 1.86/1.90/2.10/2.26
+        // units short. The raycast below is the same call InstanceObstacleBlocked already makes
+        // (projectile source layer, actors and this run's own projectiles excluded), cast across the
+        // bullet's own width to the first real collider, and it reports 0 when it finds none so the check
+        // fails loudly instead of passing vacuously.
+        while (redShotgunLaneWalls.Count <= index) redShotgunLaneWalls.Add(0f);
+        redShotgunLaneWalls[index] = RedShotgunCachedLaneWall(room, instanceFirePoint, instanceFlights[index]);
         if (planVolleys && record.count == RedShotgunVolley)
             Log("PROJECTILE-INSTANCE red-shotgun captured-volley=" + record.wave + " native-created=" + record.count);
+    }
+
+    private float RedShotgunCachedLaneWall(RoomHandler room, Vector2 origin, Vector2 direction)
+    {
+        int key = Mathf.RoundToInt(Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg * 100f);
+        float cached;
+        if (redShotgunLaneWallCache.TryGetValue(key, out cached)) return cached;
+        float lane = RedShotgunLaneWallDistance(room, origin, direction);
+        redShotgunLaneWallCache[key] = lane;
+        return lane;
+    }
+
+    private static float RedShotgunLaneWallDistance(RoomHandler room, Vector2 origin, Vector2 direction)
+    {
+        if (room == null || PhysicsEngine.Instance == null || direction.sqrMagnitude < 0.000001f) return 0f;
+        Vector2 lane = direction.normalized;
+        Vector2 across = new Vector2(-lane.y, lane.x);
+        float limit = InstanceMaximumScanDistance;
+        bool hitAny = false;
+        for (float offset = -InstanceBulletRadius; offset <= InstanceBulletRadius;
+            offset += PhysicsEngine.Instance.PixelUnitWidth)
+        {
+            RaycastResult hit = null;
+            try
+            {
+                if (PhysicsEngine.Instance.Raycast(origin + across * offset, lane, InstanceMaximumScanDistance,
+                    out hit, true, true, int.MaxValue, CollisionLayer.Projectile, false,
+                    InstanceExcludeDynamicBody, null))
+                {
+                    hitAny = true;
+                    limit = Mathf.Min(limit, hit.Distance);
+                }
+            }
+            finally
+            {
+                if (hit != null) RaycastResult.Pool.Free(ref hit);
+            }
+        }
+        return hitAny ? Mathf.Clamp(limit, 0f, InstanceMaximumScanDistance) : 0f;
+    }
+
+    // g202 (#36): the spread judgement must be able to go red, and it is proved so on every run with the
+    // same class the client check uses. Three synthetic replica sets are judged:
+    //   green                 : three volleys that really carry -12/-6/0/+6/+12 around their own centre,
+    //   re-aimed at one point : one volley whose five replicas all point at the same spot (the spacing a
+    //                           client-side re-aim collapses to),
+    //   re-aimed in flight    : the green set with one replica whose shown direction changes while it flies.
+    // The first must pass and the other two must fail. A judge that accepts a re-aimed set fails the run
+    // here instead of reporting a green check that could never have turned red.
+    private bool RedShotgunProveSpreadJudgeRejectsReaim()
+    {
+        List<uint> ids = new List<uint>();
+        Dictionary<uint, float> directions = new Dictionary<uint, float>();
+        Dictionary<uint, float> drift = new Dictionary<uint, float>();
+        float[] centres = new float[] { 115.31f, 116.30f, 114.17f };
+        for (int v = 0; v < centres.Length; v++)
+        {
+            for (int i = 0; i < RedShotgunVolley; i++)
+            {
+                uint id = (uint)(v * RedShotgunVolley + i + 1);
+                ids.Add(id);
+                directions[id] = centres[v] + (i - RedShotgunVolley / 2) * RedShotgunAngleStep;
+                drift[id] = 0f;
+            }
+        }
+        bool control = RedShotgunReplicaSpread.Judge(ids, directions, drift, RedShotgunVolley).passed;
+        Dictionary<uint, float> reaimed = new Dictionary<uint, float>(directions);
+        for (int i = 0; i < RedShotgunVolley; i++)
+            reaimed[(uint)(RedShotgunVolley + i + 1)] = centres[1];
+        bool reaimedAtPoint = RedShotgunReplicaSpread.Judge(ids, reaimed, drift, RedShotgunVolley).passed;
+        Dictionary<uint, float> turned = new Dictionary<uint, float>(drift);
+        turned[3u] = RedShotgunReplicaSpread.AngleTolerance + 2f;
+        bool reaimedInFlight = RedShotgunReplicaSpread.Judge(ids, directions, turned, RedShotgunVolley).passed;
+        Log("PROJECTILE-INSTANCE red-shotgun spread-judge-control green=" + control
+            + " reaimed-at-one-point=" + reaimedAtPoint + " reaimed-in-flight=" + reaimedInFlight);
+        return control && !reaimedAtPoint && !reaimedInFlight;
     }
 
     private bool RedShotgunRootsEnded()
@@ -921,51 +1034,109 @@ public sealed partial class RealPlayProbe
             }
         }
         measured.Sort();
-        Dictionary<string, object> evidence = new Dictionary<string, object> {
-            { "issue", 36 }, { "instanceId", RedShotgunInstanceId }, { "role", role },
-            { "measurement", redShotgunMotion ? "Motion" : "Performance" },
-            // g201 (#36): all three counts are published side by side, so "planned == requested ==
-            // dispatched" is readable from the run instead of being inferred.
-            //   requestedVolleys / requestedCount = the plan (what this run asked for),
-            //   volleysDispatched / capturedCount  = what was really dispatched / captured,
-            //   volleyCount                        = the authority's volley count (role B: read back).
-            { "requestedVolleys", redShotgunPlan == null ? 0 : redShotgunPlan.RequestedVolleys },
-            { "volleysDispatched", role == "A" ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys },
-            { "volleyCount", role == "A" ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys },
-            { "authorityVolleysKnown", redShotgunAuthorityVolleysKnown },
-            { "plannedVolleySize", RedShotgunVolley },
-            { "requestedCount", redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal },
-            { "capturedCount", role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count },
-            // #36 diagnosis: the fixture's own real generation census, published beside the
-            // network-side count so a 0/5 run can be told apart as FAIL_HARNESS (selfSpawned=0: the
-            // fixture never fired) or a product question (selfSpawned>0 while the network side
-            // stayed 0). Diagnostic only: no Check reads it.
-            { "instanceSelfSpawned", instanceSelfSpawned },
-            { "trajectoryRows", instanceRows },
-            // g201 (#36): peakAlive was always 0 for this entry because only the frame-window peak was
-            // published and that window can start after the peak. Both are published now: the live
-            // census peak measured per frame during the schedule, and the frame-window peak.
-            { "peakAlive", Math.Max(peak, redShotgunPeakAlive) },
-            { "peakAliveInFrameWindow", peak },
-            { "overlapTransitions", redShotgunOverlapTransitions },
-            { "remainingWorld", RedShotgunLiveBulletCount() },
-            { "missingCount", (redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal)
-                - (role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count) },
-            { "frames", measured.Count }, { "sampleSeconds", first == 0 ? 0d : (last - first) / (double)Stopwatch.Frequency },
-            { "p50Ms", ProjectileCasePercentile(measured, .5f) },
-            { "p95Ms", ProjectileCasePercentile(measured, .95f) },
-            { "p99Ms", ProjectileCasePercentile(measured, .99f) },
-            { "maximumMs", measured.Count == 0 ? 0f : measured[measured.Count - 1] },
-            { "framesOver50", over50 }, { "framesOver100", over100 },
-            { "gc0", GC.CollectionCount(0) },
-            // The raise now lives in the shared fixture-health path (InstanceFixtureHealth), which is what
-            // every driver registers with; the published number is that constant, not a copy of it.
-            { "healthMaximum", InstanceFixtureHealth }, { "healthScope", "every player this peer owns; per-player originals captured before the shared raise and restored at teardown" },
-            { "volleys", redShotgunVolleys == null ? new RedShotgunVolleyRecord[0] : redShotgunVolleys.ToArray() }
-        };
+        // g202 (#36): the load-window distribution of the shared per-frame probe series, in the same
+        // fields the pressure entry publishes and the Performance axis reads (loadFrames / loadP50 /
+        // loadP95 / loadP99 / loadMaximum / loadOver50 / loadOver100). Before this the entry only wrote
+        // them into red-shotgun-summary.json as frames/p50Ms/..., and the shared evidence that a reader
+        // actually consumes reported loadFrames=0 with every percentile 0 on both axes.
+        redShotgunLoadFrames = measured.Count;
+        redShotgunLoadP50 = ProjectileCasePercentile(measured, .5f);
+        redShotgunLoadP95 = ProjectileCasePercentile(measured, .95f);
+        redShotgunLoadP99 = ProjectileCasePercentile(measured, .99f);
+        redShotgunLoadMaximum = measured.Count == 0 ? 0f : measured[measured.Count - 1];
+        redShotgunLoadOver50 = over50;
+        redShotgunLoadOver100 = over100;
+        redShotgunLoadPeakAlive = peak;
+        // g202 (#36): a strongly typed summary, not a Dictionary<string, object>. FullSerializer wraps
+        // every object-typed dictionary value in {"$content": ..., "$type": ...}; the native wrapper reads
+        // this file as plain JSON ([int]$summary.requestedVolleys), so a green run would have thrown while
+        // reading it and no reader could reach the load distribution at all. Strongly typed fields are
+        // written as plain values, exactly like projectile-instance.json already is.
+        RedShotgunSummary summary = new RedShotgunSummary();
+        summary.issue = 36;
+        summary.instanceId = RedShotgunInstanceId;
+        summary.role = role;
+        summary.measurement = redShotgunMotion ? "Motion" : "Performance";
+        // g201 (#36): all three counts are published side by side, so "planned == requested ==
+        // dispatched" is readable from the run instead of being inferred.
+        //   requestedVolleys / requestedCount = the plan (what this run asked for),
+        //   volleysDispatched / capturedCount = what was really dispatched / captured,
+        //   volleyCount                        = the authority's volley count (role B: read back).
+        summary.requestedVolleys = redShotgunPlan == null ? 0 : redShotgunPlan.RequestedVolleys;
+        summary.volleysDispatched = role == "A"
+            ? (redShotgunVolleys == null ? 0 : redShotgunVolleys.Count) : redShotgunAuthorityVolleys;
+        summary.volleyCount = summary.volleysDispatched;
+        summary.authorityVolleysKnown = redShotgunAuthorityVolleysKnown;
+        summary.plannedVolleySize = RedShotgunVolley;
+        summary.requestedCount = redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal;
+        summary.capturedCount = role == "A" ? instanceBullets.Count : redShotgunReplicaIds.Count;
+        // #36 diagnosis: the fixture's own real generation census, published beside the network-side count
+        // so a 0/5 run can be told apart as FAIL_HARNESS (selfSpawned=0: the fixture never fired) or a
+        // product question (selfSpawned>0 while the network side stayed 0). Diagnostic only.
+        summary.instanceSelfSpawned = instanceSelfSpawned;
+        summary.trajectoryRows = instanceRows;
+        // g201 (#36): peakAlive was always 0 for this entry because only the frame-window peak was
+        // published and that window can start after the peak. Both are published now.
+        summary.peakAlive = Math.Max(peak, redShotgunPeakAlive);
+        summary.peakAliveInFrameWindow = peak;
+        summary.overlapTransitions = redShotgunOverlapTransitions;
+        summary.remainingWorld = RedShotgunLiveBulletCount();
+        summary.missingCount = (redShotgunPlan == null ? 0 : redShotgunPlan.RequestedTotal) - summary.capturedCount;
+        summary.frames = measured.Count;
+        summary.sampleSeconds = first == 0 ? 0d : (last - first) / (double)Stopwatch.Frequency;
+        summary.p50Ms = ProjectileCasePercentile(measured, .5f);
+        summary.p95Ms = ProjectileCasePercentile(measured, .95f);
+        summary.p99Ms = ProjectileCasePercentile(measured, .99f);
+        summary.maximumMs = measured.Count == 0 ? 0f : measured[measured.Count - 1];
+        summary.framesOver50 = over50;
+        summary.framesOver100 = over100;
+        // g202 (#36): the same load-window numbers under the names the shared evidence and the Performance
+        // axis use, plus the peak live projectile count inside that same window.
+        summary.loadFrames = redShotgunLoadFrames;
+        summary.loadFramesOver50 = redShotgunLoadOver50;
+        summary.loadFramesOver100 = redShotgunLoadOver100;
+        summary.loadP50Ms = redShotgunLoadP50;
+        summary.loadP95Ms = redShotgunLoadP95;
+        summary.loadP99Ms = redShotgunLoadP99;
+        summary.loadMaximumMs = redShotgunLoadMaximum;
+        summary.loadPeakAlive = redShotgunLoadPeakAlive;
+        // g202 (#36): teleports/stalls/maximumStep and the two lane readings per bullet, so the two
+        // hypotheses behind a continuity or lane failure are both readable from this run.
+        summary.bullets = RedShotgunBulletRecords();
+        summary.gc0 = GC.CollectionCount(0);
+        // The raise lives in the shared fixture-health path (InstanceFixtureHealth); the published number is
+        // that constant, not a copy of it.
+        summary.healthMaximum = InstanceFixtureHealth;
+        summary.healthScope = "every player this peer owns; per-player originals captured before the shared raise and restored at teardown";
+        summary.volleys = redShotgunVolleys == null ? new RedShotgunVolleyRecord[0] : redShotgunVolleys.ToArray();
+        // The judgement object itself (its numbers and its verdict) is published only by the peer that
+        // really ran it, so the authority never publishes an invented "not judged" placeholder.
+        summary.replicaSpread = redShotgunSpread;
         fsData serialized;
-        new fsSerializer().TrySerialize(evidence, out serialized).AssertSuccess();
+        new fsSerializer().TrySerialize(summary, out serialized).AssertSuccess();
         File.WriteAllText(Path.Combine(output, "red-shotgun-summary.json"), fsJsonPrinter.PrettyJson(serialized));
+    }
+
+    // g202 (#36): per-bullet continuity and lane record. Only the authority fires bullets, so the
+    // observer publishes an empty array rather than a table of zeros that would read like data.
+    private RedShotgunBulletRecord[] RedShotgunBulletRecords()
+    {
+        List<RedShotgunBulletRecord> records = new List<RedShotgunBulletRecord>();
+        if (role != "A" || instanceBullets == null) return records.ToArray();
+        for (int i = 0; i < instanceBullets.Count; i++)
+        {
+            RedShotgunBulletRecord record = new RedShotgunBulletRecord();
+            record.ordinal = i;
+            record.teleports = instanceTeleports[i];
+            record.stalls = i < instanceStallFrames.Count ? instanceStallFrames[i] : 0;
+            record.maximumStep = i < instanceMaximumStep.Count ? instanceMaximumStep[i] : 0f;
+            record.excursion = instanceExcursion[i];
+            record.clearance = instanceClearances[i];
+            record.lane = i < redShotgunLaneWalls.Count ? redShotgunLaneWalls[i] : 0f;
+            record.end = instanceEnds[i];
+            records.Add(record);
+        }
+        return records.ToArray();
     }
 
     private void RedShotgunCollectChecks()
@@ -1014,14 +1185,32 @@ public sealed partial class RealPlayProbe
             InstanceCheck(vanished + collided == ended,
                 "every end is a real script Vanish or a real collision vanished=" + vanished
                 + " collided=" + collided, "NOT_OBSERVED");
+            // g202 (#36): a jump and a paused frame are two different observations and are published as
+            // two different numbers. `teleports` counts only samples that really moved, `stalls` counts
+            // the samples in which the tick, the script position and the visible rigidbody were all
+            // unchanged, and `maximumStep` is the largest displacement that was really seen. A product
+            // jump still fails here, with a maximumStep far past the per-tick bound.
             for (int i = 0; i < instanceBullets.Count; i++)
                 InstanceCheck(instanceTeleports[i] == 0, "bullet " + i
-                    + " keeps continuous straight motion teleports=" + instanceTeleports[i], "FAIL_SCRIPT_PROFILE");
+                    + " keeps continuous straight motion teleports=" + instanceTeleports[i]
+                    + " stalls=" + (i < instanceStallFrames.Count ? instanceStallFrames[i] : 0)
+                    + " maximumStep=" + (i < instanceMaximumStep.Count
+                        ? instanceMaximumStep[i].ToString("F4", CultureInfo.InvariantCulture) : "-"),
+                    "FAIL_SCRIPT_PROFILE");
             for (int i = 0; i < instanceBullets.Count; i++)
-                InstanceCheck(instanceExcursion[i] + RedShotgunSafetyMargin <= instanceClearances[i],
+            {
+                // g202 (#36): the judged lane is the one the bullet really flew, measured with the
+                // fixture's own projectile-layer raycast. The model clearance that stopped one unit
+                // inside the room rectangle is published beside it, so both readings are visible and
+                // not only the one the check consumes. A lane that could not be measured reports 0 and
+                // always fails instead of passing vacuously.
+                float lane = i < redShotgunLaneWalls.Count ? redShotgunLaneWalls[i] : 0f;
+                InstanceCheck(lane > 0f && instanceExcursion[i] + RedShotgunSafetyMargin <= lane,
                     "bullet " + i + " stayed inside its measured arena lane excursion="
-                    + instanceExcursion[i].ToString("F3", CultureInfo.InvariantCulture) + " clearance="
+                    + instanceExcursion[i].ToString("F3", CultureInfo.InvariantCulture) + " lane="
+                    + lane.ToString("F3", CultureInfo.InvariantCulture) + " clearance="
                     + instanceClearances[i].ToString("F3", CultureInfo.InvariantCulture), "FAIL_ARENA");
+            }
         }
         else
         {
@@ -1046,8 +1235,17 @@ public sealed partial class RealPlayProbe
                 "client replicas drained after the source ended drained=" + drained + "/" + redShotgunReplicaIds.Count
                 + " waited=" + redShotgunReplicaDrainSeconds.ToString("F3", CultureInfo.InvariantCulture) + "s",
                 "NOT_OBSERVED");
-            InstanceCheck(InstanceRedShotgunReplicaSpreadMatches(),
-                "client keeps the same per-volley 6-degree spacing without re-aiming", "FAIL_SCRIPT_PROFILE");
+            // g202 (#36): the judgement and the numbers behind it are produced once, so the check message
+            // and the published evidence read the same measurement. The grouping basis and the two judged
+            // properties are documented on RedShotgunReplicaSpread.
+            // The judged direction per replica is the direction the client shows at the end of its flight
+            // (the steady state, not a spawn-frame velocity ramp), and the drift column is what catches a
+            // replica the client turned after it was fired.
+            redShotgunSpread = RedShotgunReplicaSpread.Judge(redShotgunReplicaIds,
+                redShotgunReplicaDirection, redShotgunReplicaDrift, RedShotgunVolley);
+            InstanceCheck(redShotgunSpread.passed,
+                "client keeps the same per-volley 6-degree spacing without re-aiming "
+                + redShotgunSpread.Describe(), "FAIL_SCRIPT_PROFILE");
         }
         InstanceCheck(instanceDrops == 0, "bounded observation rows have no overflow drops=" + instanceDrops, "NOT_OBSERVED");
         InstanceCheck(!redShotgunScheduleInterrupted, "the volley schedule drained inside its grace window"
@@ -1088,47 +1286,11 @@ public sealed partial class RealPlayProbe
         return instanceBullets.Count > 0;
     }
 
-    // Client-side spread: the replica directions the client shows must reproduce the original
-    // five-shot spacing. It is grouped by angle, not by arrival order, because `remoteProjectileIds`
-    // is a dictionary and its order is not a claim about the volley; five consecutive sorted
-    // directions spaced 6 degrees apart is the property the spread really has, for every full
-    // group of five replicas the client observed.
-    private bool InstanceRedShotgunReplicaSpreadMatches()
-    {
-        if (redShotgunReplicaDirection.Count < RedShotgunVolley) return false;
-        List<float> sorted = new List<float>();
-        foreach (KeyValuePair<uint, float> pair in redShotgunReplicaDirection) sorted.Add(pair.Value);
-        sorted.Sort();
-        // g201 (#36): the judged quantity is "the client's replicas still form the original five
-        // directions, 6 degrees apart, and it never re-aimed them". The old test walked every window of
-        // five CONSECUTIVE sorted directions and required a 6-degree step inside each window, which can
-        // only ever hold for a single volley: with the script-overlap load the client holds hundreds of
-        // IDENTICAL volleys, so consecutive sorted directions inside one direction are ~0 degrees apart
-        // and no window can pass (measured: 3030 replicas, check false on every run). The replica set is
-        // therefore clustered by direction (a cluster is one shared direction, tolerance = the same
-        // 1 degree the old step check used) and the CLUSTER CENTRES must be exactly the original five
-        // slots, RedShotgunAngleStep apart. That is stricter than the old "one window happened to pass":
-        // every replica has to fall into one of the five real slots, and a re-aimed or re-spread set
-        // changes the cluster count or the spacing and still fails.
-        List<float> clusters = new List<float>();
-        float sum = sorted[0];
-        int members = 1;
-        for (int i = 1; i < sorted.Count; i++)
-        {
-            if (Mathf.Abs(Mathf.DeltaAngle(sorted[i - 1], sorted[i])) <= 1f) { sum += sorted[i]; members++; continue; }
-            clusters.Add(sum / members);
-            sum = sorted[i];
-            members = 1;
-        }
-        clusters.Add(sum / members);
-        if (clusters.Count != RedShotgunVolley) return false;
-        for (int i = 1; i < clusters.Count; i++)
-        {
-            float delta = Mathf.DeltaAngle(clusters[i - 1], clusters[i]);
-            if (Mathf.Abs(Mathf.DeltaAngle(delta, RedShotgunAngleStep)) > 1f) return false;
-        }
-        return true;
-    }
+    // g202 (#36): what the client's own spread judgement needs from this fixture: every replica world ID
+    // the client ever saw (the grouping has to be over the complete set, never over whatever happened to
+    // have a measured direction), the direction it shows, and the largest direction change it showed while
+    // alive. `RedShotgunReplicaSpread` owns the grouping and the judgement, and is a plain managed class
+    // so the same code can be compiled and run offline against a re-aimed control.
 
     // Source-side frame observation: one row per live native bullet per frame, with the per-volley
     // intra-volley separation so the five-shot spacing can be read from the trajectory itself. The
@@ -1225,7 +1387,21 @@ public sealed partial class RealPlayProbe
             // check reflects what the client renders rather than a value it was told to store.
             Vector2 velocity = projectile.specRigidbody.Velocity;
             if (velocity.sqrMagnitude > 0.000001f)
-                redShotgunReplicaDirection[id] = Mathf.Atan2(velocity.y, velocity.x) * Mathf.Rad2Deg;
+            {
+                float shown = Mathf.Atan2(velocity.y, velocity.x) * Mathf.Rad2Deg;
+                float previousDirection;
+                if (redShotgunReplicaDirection.TryGetValue(id, out previousDirection))
+                {
+                    // g202 (#36): how far the shown direction moved between two observations of the SAME
+                    // replica. This is the "re-aimed during flight" observation; a replica that keeps the
+                    // direction it was created with reports 0 here.
+                    float changed = Mathf.Abs(Mathf.DeltaAngle(previousDirection, shown));
+                    float worst;
+                    redShotgunReplicaDrift.TryGetValue(id, out worst);
+                    if (changed > worst) redShotgunReplicaDrift[id] = changed;
+                }
+                redShotgunReplicaDirection[id] = shown;
+            }
         }
         if (!redShotgunMotion)
             foreach (uint id in instanceReplicaOrder)
@@ -1348,4 +1524,153 @@ public sealed class RedShotgunVolleyRecord
     public int wave, first, count, frame;
     public long qpc;
     public float seconds;
+}
+
+// g202 (#36): one bullet's continuity and lane record. A "teleport" and an "outside the lane" reading can
+// each come from two very different things, so both are published for every bullet:
+//   teleports   = samples that really moved further than the per-tick bound (a product jump),
+//   stalls      = samples in which the script tick, the script position and the visible rigidbody were
+//                 all unchanged (the engine's own hit pause), and maximumStep the largest real step,
+//   excursion   = the furthest the bullet's own flight got along its lane,
+//   lane        = the lane measured with the fixture's native projectile-layer raycast,
+//   clearance   = the shared model clearance, which stops InstanceWallInset inside the room rectangle.
+[Serializable]
+public sealed class RedShotgunBulletRecord
+{
+    public int ordinal, teleports, stalls;
+    public float maximumStep, excursion, clearance, lane;
+    public string end;
+}
+
+// g202 (#36): the summary this entry writes, as a strongly typed class so every number is plain JSON.
+// A Dictionary<string, object> made FullSerializer wrap each value in {"$content": ..., "$type": ...},
+// which the native wrapper does not read (it treats requestedVolleys as an int) and which no reader of
+// the load distribution could use without knowing the wrapper.
+[Serializable]
+public sealed class RedShotgunSummary
+{
+    public int issue;
+    public string instanceId, role, measurement, healthScope;
+    public int requestedVolleys, volleysDispatched, volleyCount, plannedVolleySize, requestedCount, capturedCount;
+    public bool authorityVolleysKnown;
+    public int instanceSelfSpawned, trajectoryRows, peakAlive, peakAliveInFrameWindow, overlapTransitions;
+    public int remainingWorld, missingCount, frames, gc0;
+    public double sampleSeconds;
+    public float p50Ms, p95Ms, p99Ms, maximumMs;
+    public int framesOver50, framesOver100;
+    public int loadFrames, loadFramesOver50, loadFramesOver100, loadPeakAlive;
+    public float loadP50Ms, loadP95Ms, loadP99Ms, loadMaximumMs;
+    public float healthMaximum;
+    public RedShotgunBulletRecord[] bullets;
+    public RedShotgunVolleyRecord[] volleys;
+    public RedShotgunReplicaSpread replicaSpread;
+}
+
+// g202 (#36): the client's spread judgement, as a plain managed class with no Unity type so the very same
+// code can be compiled and executed offline against a re-aimed control.
+//
+// Grouping basis: the VOLLEY, reconstructed from the host's own world-ID creation order. The original
+// script fires the five shots of one volley in order, so sorting the replicas by their real world ID and
+// taking blocks of five reproduces exactly the grouping the source-side check uses (volley.first + i).
+// A global direction cluster is NOT a valid grouping here: the source's aim is re-evaluated when each
+// volley is fired and really does jitter between volleys (measured on the host: 9 distinct centre
+// directions over 64 volleys, 114.174..117.988 degrees), so the 320 replicas genuinely do not fall into
+// five shared directions and a global five-cluster rule reports a failure that never happened.
+//
+// The two judged properties:
+//   spacing     - inside every volley the five replica directions are -12/-6/0/+6/+12 degrees around that
+//                 volley's own centre (a collapsed or re-spread volley changes the steps and fails),
+//   no re-aiming- no single replica's shown direction ever changes by more than the tolerance during its
+//                 own flight (a client that turns replicas after they were fired fails).
+// A whole volley rotated by one constant angle is not detectable from the client's own observation and is
+// not claimed here; that limit is stated in the published evidence instead of being implied away.
+[Serializable]
+public sealed class RedShotgunReplicaSpread
+{
+    public const float AngleStep = 6f;
+    public const float AngleTolerance = 1f;
+
+    public bool passed;
+    public int replicas, volleys, measuredVolleys, unmeasuredVolleys;
+    public float maximumStepError, maximumDrift, minimumCentre, maximumCentre;
+    public float[] centres;
+    public string failure;
+
+    // Same semantics as Mathf.DeltaAngle (shortest signed difference in degrees) without depending on it.
+    public static float Delta(float a, float b)
+    {
+        float difference = a - b;
+        while (difference > 180f) difference -= 360f;
+        while (difference < -180f) difference += 360f;
+        return difference;
+    }
+
+    public static RedShotgunReplicaSpread Judge(IList<uint> worldIds, IDictionary<uint, float> directions,
+        IDictionary<uint, float> drift, int volleySize)
+    {
+        RedShotgunReplicaSpread result = new RedShotgunReplicaSpread();
+        if (worldIds == null || directions == null || volleySize < 3 || worldIds.Count < volleySize)
+        {
+            result.failure = "no complete volley to group replicas="
+                + (worldIds == null ? 0 : worldIds.Count) + " volleySize=" + volleySize;
+            return result;
+        }
+        result.replicas = worldIds.Count;
+        List<uint> sorted = new List<uint>(worldIds);
+        sorted.Sort();
+        result.volleys = sorted.Count / volleySize;
+        List<float> centres = new List<float>();
+        int middle = volleySize / 2;
+        for (int v = 0; v + volleySize <= sorted.Count; v += volleySize)
+        {
+            bool complete = true;
+            for (int i = 0; i < volleySize && complete; i++)
+                if (!directions.ContainsKey(sorted[v + i])) complete = false;
+            if (!complete) { result.unmeasuredVolleys++; continue; }
+            float centre = directions[sorted[v + middle]];
+            for (int i = 0; i < volleySize; i++)
+            {
+                float expected = (i - middle) * AngleStep;
+                float actual = Delta(directions[sorted[v + i]], centre);
+                float error = Math.Abs(Delta(actual, expected));
+                if (error > result.maximumStepError) result.maximumStepError = error;
+            }
+            centres.Add(centre);
+            result.measuredVolleys++;
+        }
+        if (drift != null)
+            foreach (float value in drift.Values)
+                if (value > result.maximumDrift) result.maximumDrift = value;
+        result.centres = centres.ToArray();
+        if (centres.Count > 0)
+        {
+            float low = centres[0], high = centres[0];
+            for (int i = 1; i < centres.Count; i++)
+            {
+                if (centres[i] < low) low = centres[i];
+                if (centres[i] > high) high = centres[i];
+            }
+            result.minimumCentre = low;
+            result.maximumCentre = high;
+        }
+        result.passed = result.volleys > 0 && result.unmeasuredVolleys == 0
+            && result.measuredVolleys == result.volleys
+            && result.maximumStepError <= AngleTolerance && result.maximumDrift <= AngleTolerance;
+        if (!result.passed)
+            result.failure = result.unmeasuredVolleys == 0
+                ? "step or drift outside the " + AngleTolerance.ToString("F1", CultureInfo.InvariantCulture)
+                    + "-degree tolerance"
+                : result.unmeasuredVolleys + " volleys without a measured direction for all their replicas";
+        return result;
+    }
+
+    public string Describe()
+    {
+        return "volleys=" + measuredVolleys + "/" + volleys + " replicas=" + replicas
+            + " maxStepError=" + maximumStepError.ToString("F3", CultureInfo.InvariantCulture)
+            + " maxDrift=" + maximumDrift.ToString("F3", CultureInfo.InvariantCulture)
+            + " centres=" + measuredVolleys + "(" + minimumCentre.ToString("F3", CultureInfo.InvariantCulture)
+            + ".." + maximumCentre.ToString("F3", CultureInfo.InvariantCulture) + ")"
+            + (failure == null ? "" : " failure=" + failure);
+    }
 }
