@@ -544,18 +544,74 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         Check(count != 0, "Beholster " + direction + " charge has sprites");
     }
-    private IEnumerator Wait(string label, Func<bool> predicate, float seconds)
+    // A stalled floor transition used to leave exactly one "WAIT <label>" line behind. The runner's
+    // 20 s rule reads frame-heartbeat.txt, and that file is written from LateUpdate, so a stall report
+    // alone cannot say whether the probe was still being polled every frame or the game had stopped
+    // producing frames. This progress line is emitted from inside the waiting coroutine itself: when it
+    // keeps advancing, frames are advancing too and the predicate (not the main thread) is what has not
+    // become true; when it stops, nothing was polling anymore. Diagnostics only -- the predicate, the
+    // per-wait budget and every pass/fail decision are unchanged.
+    private const float WaitProgressSeconds = 5f;
+    private IEnumerator Wait(string label, Func<bool> predicate, float seconds, Func<string> detail = null)
     {
         Log("WAIT " + label);
-        float until = Time.realtimeSinceStartup + seconds;
+        float started = Time.realtimeSinceStartup;
+        float until = started + seconds;
+        int startedFrame = Time.frameCount;
+        float nextProgress = started + WaitProgressSeconds;
         while (!predicate())
         {
             if (mod != null && Field<long>("layoutMismatches") != 0)
                 throw new InvalidOperationException("Host detected a dungeon layout mismatch while waiting for " + label);
             if (Time.realtimeSinceStartup >= until) throw new TimeoutException(label);
+            if (Time.realtimeSinceStartup >= nextProgress)
+            {
+                nextProgress = Time.realtimeSinceStartup + WaitProgressSeconds;
+                Log("WAIT-PROGRESS " + label
+                    + " elapsed=" + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s"
+                    + " frames=" + (Time.frameCount - startedFrame)
+                    + " budget=" + seconds.ToString("0", CultureInfo.InvariantCulture) + "s"
+                    + (detail == null ? "" : " " + WaitDetail(detail)));
+            }
             yield return null;
         }
         Log("READY " + label);
+    }
+    private static string WaitDetail(Func<string> detail)
+    {
+        try { return detail() ?? "unavailable"; }
+        catch (Exception error) { return "detail-error " + error.GetType().Name; }
+    }
+    // The two sides enter the arena through the same floor transition, so a wait that names the peer
+    // still missing a barrier file separates "this side never got there" from "the other side never
+    // arrived" without guessing from process liveness.
+    private string BarrierWaitDetail(string label)
+    {
+        string missing = "";
+        foreach (string participant in roles)
+            if (!File.Exists(Path.Combine(root, participant + "-" + label + ".ok")))
+                missing = missing.Length == 0 ? participant : missing + "," + participant;
+        return "barrier=" + label + " missing=" + (missing.Length == 0 ? "none" : missing);
+    }
+    // The same clauses as the "native floor" predicate, reported one by one so a single stalled line
+    // names the clause that stayed false instead of costing another run to find out.
+    private string FloorWaitDetail(int expected)
+    {
+        GameManager gm = GameManager.Instance;
+        bool player = gm != null && gm.PrimaryPlayer != null;
+        return "expected=" + expected
+            + " sessionStarted=" + Field<bool>("sessionStarted")
+            + " floorCounter=" + Field<int>(role == "A" ? "hostFloorCounter" : "myFloor")
+            + " foyer=" + (gm != null && gm.IsFoyer)
+            + " loading=" + (gm != null && gm.IsLoadingLevel)
+            + " player=" + player
+            + " dungeon=" + (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+            + " room=" + (player && gm.PrimaryPlayer.CurrentRoom != null)
+            + " inputReady=" + (player && !gm.PrimaryPlayer.IsInputOverridden)
+            + " falling=" + (player && gm.PrimaryPlayer.IsFalling)
+            + " nativeFloorReady=" + Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor")))
+            + " " + (role == "A" ? "hostGenAuthorityFloor" : "lastFollowedFloor") + "="
+            + Field<int>(role == "A" ? "hostGenAuthorityFloor" : "lastFollowedFloor");
     }
     private IEnumerator Barrier(string label)
     {
@@ -564,7 +620,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             foreach (string participant in roles)
                 if (!File.Exists(Path.Combine(root, participant + "-" + label + ".ok"))) return false;
             return true;
-        }, 150f);
+        }, 150f, delegate { return BarrierWaitDetail(label); });
     }
     private void ObserveFossilizedGunPrefab()
     {
@@ -784,7 +840,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                     && Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor")))
                     && (role == "A" ? Field<int>("hostGenAuthorityFloor") == expected
                         : Field<int>("lastFollowedFloor") == expected);
-            }, 150f);
+            }, 150f, delegate { return FloorWaitDetail(expected); });
             if (role != "A")
             {
                 Check(Field<int>("clientGenAuthorityFloor") == floor && Field<bool>("clientGenAuthComplete"),

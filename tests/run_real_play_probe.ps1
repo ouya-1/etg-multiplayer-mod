@@ -235,6 +235,47 @@ if ($ClientSaveDirectory) {
 . (Join-Path $PSScriptRoot 'ProbeHostRestart.ps1')
 . (Join-Path $PSScriptRoot 'ProbeHostRestartWorld.ps1')
 $windowGrid = Get-ProbeWindowGrid -RoleCount $RoleCount -PrimaryDisplay:$PrimaryDisplay
+# frame-heartbeat.txt is written from the probe's LateUpdate, so a stale heartbeat means the game
+# stopped producing frames -- it says nothing about what the probe was waiting for. This detail is
+# appended to the existing failure label (label, 20 s rule and exit path unchanged) so the rejection
+# carries both halves: the stale frame count and the last probe line, which may be a WAIT-PROGRESS row.
+function Get-ProbeStallDetail {
+    param([string]$Runtime)
+    try {
+        $parts = @()
+        $heartbeat = Join-Path $Runtime 'frame-heartbeat.txt'
+        if (Test-Path -LiteralPath $heartbeat) {
+            $item = Get-Item -LiteralPath $heartbeat
+            $age = ((Get-Date).ToUniversalTime() - $item.LastWriteTimeUtc).TotalSeconds
+            $frame = (Get-Content -LiteralPath $heartbeat -Raw -ErrorAction Stop)
+            $parts += ('heartbeatStale={0:0.0}s' -f $age)
+            $parts += ('frame=' + ([string]$frame).Trim())
+        }
+        $frames = Join-Path $Runtime 'frame-times.tsv'
+        if (Test-Path -LiteralPath $frames) {
+            $last = @(Get-Content -LiteralPath $frames -Tail 1 -ErrorAction Stop)
+            if ($last.Count -gt 0 -and $last[0]) {
+                $columns = $last[0] -split "`t"
+                if ($columns.Count -ge 2) {
+                    $parts += ('lastFrameSeconds=' + $columns[0])
+                    $parts += ('lastFrameDeltaMs=' + $columns[1])
+                }
+                if ($columns.Count -ge 4) { $parts += ('lastFrameLoading=' + $columns[3]) }
+            }
+        }
+        $log = Join-Path $Runtime 'realplay.log'
+        if (Test-Path -LiteralPath $log) {
+            $tail = @(Get-Content -LiteralPath $log -Tail 1 -ErrorAction Stop)
+            if ($tail.Count -gt 0 -and $tail[0]) {
+                $line = ([string]$tail[0]).Trim()
+                if ($line.Length -gt 200) { $line = $line.Substring(0, 200) + '...' }
+                $parts += ('lastProbe="' + $line + '"')
+            }
+        }
+        if ($parts.Count -eq 0) { return '' }
+        return ' ' + ($parts -join ' ')
+    } catch { return '' }
+}
 function Assert-ProbeHealth {
     Assert-ProbeNetworkHealth -Links $networkLinks
     foreach ($owner in $owners) {
@@ -273,7 +314,7 @@ function Assert-ProbeHealth {
         $heartbeat = Join-Path $owner.Runtime 'frame-heartbeat.txt'
         if (Test-Path -LiteralPath $heartbeat) {
             if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -ge 20) {
-                throw "FRAME_HEARTBEAT_STALLED $($owner.Role)"
+                throw "FRAME_HEARTBEAT_STALLED $($owner.Role)$(Get-ProbeStallDetail -Runtime $owner.Runtime)"
             }
         } elseif (((Get-Date) - $owner.Start).TotalSeconds -ge 30) {
             throw "STARTUP_NO_FRAME_HEARTBEAT $($owner.Role)"
