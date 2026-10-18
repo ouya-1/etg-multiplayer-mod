@@ -34,3 +34,22 @@
 ## 四、已合入的 `#56` 上游修正
 
 `d9e9c99`（重瞄判据改为"确实复位"的比较，阈值由原版机制推导）与 `4d05422`（"必须命中玩家"只归 #54）此前只在分支 `w56-gap`/`w7-trunk` 上，从未进 main。本批已 cherry-pick 进 main（`7919f74`、`32c200e`）并推送，避免 #56 因为已知夹具假红再被误判。
+
+## 五、已关闭（通过）的票
+
+| 票 | 结局 | 关键读数 |
+|---|---|---|
+| **#41** robotech-lock-countercurve | **通过 / closed**（评论 5085） | 两轴 A 13+16 项、B 7+7 项，0 失败；`initialFlightObserved/targetLockedObserved/counterCurveBendObserved` 全 True；`created=12`，Performance `peakAlive=7`；p99 20.7-22.0ms、>100ms 0；gc0 1-2。未覆盖：`lockLossObserved=False`（六发均未失锁）。 |
+| **#42** tachyon-endpoint-reverse | **通过 / closed**（评论 5089） | 两轴 A 12+12、B 5+5，0 失败；**`endPaths=despawn_out_of_bounds=6`**（`created=6` 全部有真实结束）、`roomRuleInForce=True roomRuleFrames=2773`、`vanished=False`；`measuredEndpointDistance=36.888355255127`；p99 21.0-22.5ms、>100ms 0。未覆盖：room-leave 与碰撞两条结束路径本轮未触发。 |
+| **#57** gatlinggull-bigshot-death-ring | **通过 / closed**（评论 5093） | 两轴 A 1130+2961、B 15+15，0 失败；`roundsRun=8 hostCreatedCount=278 ringPhases=8`；`hostIds=264`；客机 `remoteReceived=275`。**真实卡顿**：客机 p99=231.5ms、35 帧 >100ms、max=574.5ms；权威端 20 帧 >100ms、max=320.0ms。未覆盖：禁止派生分支未单独构造。 |
+
+## 六、帧尖峰证据汇总（供 #23 主线）
+
+| 票/轴 | 负载 | A p99/max | A >100ms | B p99/max | B >100ms |
+|---|---|---|---|---|---|
+| #52 Performance | 12 样本、峰值 52 发 | 293.6 / 332.5 ms | 54 | 301.7 / 328.1 ms | 52 |
+| #57 Performance | 8 轮死亡环、278 个权威创建 | 27.2 / 320.0 ms | 20 | **231.5 / 574.5 ms** | **35** |
+| #57 Motion | 3 轮死亡环 | 22.1 / 94.8 ms | 0 | 77.1 / 562.6 ms | 8 |
+| #59 Motion | 单组地雷 | 22.3 / 110.8 ms | 3 | 32.0 / 518.3 ms | 5 |
+
+其余各轴 p99 均在 20-32ms、>100ms 为 0。⇒ **尖峰集中在"大量子体同时生成/复制"的负载上，且客机侧明显比权威端重**（#57 客机 35 帧 vs 权威 20 帧；#52 两端接近）。
