@@ -122,31 +122,41 @@ public static class ProjectileInstanceArenaTests
             "plan-frozen-guid", "guid=" + ProjectileInstanceArenaPlan.GuidText());
         Check(ProjectileInstanceArenaPlan.RoomId() == 1900348985, "plan-frozen-room-id",
             "roomId=" + ProjectileInstanceArenaPlan.RoomId().ToString());
-        Check(ProjectileInstanceArenaPlan.RoomWidth == 40 && ProjectileInstanceArenaPlan.RoomHeight == 30,
-            "plan-frozen-size", "size=" + ProjectileInstanceArenaPlan.RoomWidth + "x" + ProjectileInstanceArenaPlan.RoomHeight);
+        // ---- geometry, asserted **per layout**. The default layout keeps exactly the frozen g138
+        // numbers (and the top-level API - which reads the *selected* layout - is checked to return
+        // them before any selection), and the long-lane layout gets its own independent oracle.
+        Check(ProjectileInstanceArenaPlan.Current == ProjectileInstanceArenaPlan.Default
+            && ProjectileInstanceArenaPlan.LayoutFor(null) == ProjectileInstanceArenaPlan.Default
+            && ProjectileInstanceArenaPlan.LayoutFor("no-such-instance") == ProjectileInstanceArenaPlan.Default,
+            "plan-default-layout-before-any-selection",
+            "an unselected or unknown launch must keep the frozen default layout");
+
+        ProjectileInstanceArenaPlan.Layout frozen = ProjectileInstanceArenaPlan.Default;
+        Check(frozen.Key == "default" && frozen.Width == 40 && frozen.Height == 30,
+            "plan-frozen-size", "size=" + frozen.Width + "x" + frozen.Height + " key=" + frozen.Key);
 
         int openCells = 0;
-        for (int x = 0; x < ProjectileInstanceArenaPlan.RoomWidth; x++)
-            for (int y = 0; y < ProjectileInstanceArenaPlan.RoomHeight; y++)
-                if (ProjectileInstanceArenaPlan.CellIsFloor(x, y)) openCells++;
-        Check(openCells == ProjectileInstanceArenaPlan.CellCount()
+        for (int x = 0; x < frozen.Width; x++)
+            for (int y = 0; y < frozen.Height; y++)
+                if (frozen.CellIsFloor(x, y)) openCells++;
+        Check(openCells == frozen.CellCount()
+            && openCells == frozen.FloorCellCount()
             && openCells == ProjectileInstanceArenaPlan.FloorCellCount()
             && openCells == 1200, "plan-all-cells-open-floor",
-            "open=" + openCells + " cells=" + ProjectileInstanceArenaPlan.CellCount()
-                + " declared=" + ProjectileInstanceArenaPlan.FloorCellCount());
+            "open=" + openCells + " cells=" + frozen.CellCount()
+                + " declared=" + frozen.FloorCellCount());
 
         int exitCells = 0;
         bool exitShapeOk = ProjectileInstanceArenaPlan.ExitCount == 1
             && ProjectileInstanceArenaPlan.ExitCellCount == 2
             && ProjectileInstanceArenaPlan.ExitCellY == 0;
-        for (int x = 0; x < ProjectileInstanceArenaPlan.RoomWidth; x++)
-            for (int y = 0; y < ProjectileInstanceArenaPlan.RoomHeight; y++)
-                if (ProjectileInstanceArenaPlan.IsExitCell(x, y))
+        for (int x = 0; x < frozen.Width; x++)
+            for (int y = 0; y < frozen.Height; y++)
+                if (frozen.IsExitCell(x, y))
                 {
                     exitCells++;
-                    if (!ProjectileInstanceArenaPlan.CellIsFloor(x, y)) exitShapeOk = false;
-                    if (y != 0 || (x != ProjectileInstanceArenaPlan.ExitCellX0 && x != ProjectileInstanceArenaPlan.ExitCellX1))
-                        exitShapeOk = false;
+                    if (!frozen.CellIsFloor(x, y)) exitShapeOk = false;
+                    if (y != 0 || (x != frozen.ExitCellX0 && x != frozen.ExitCellX1)) exitShapeOk = false;
                 }
         Check(exitShapeOk && exitCells == ProjectileInstanceArenaPlan.ExitCellCount, "plan-exit-shape",
             "exitCells=" + exitCells + " declared=" + ProjectileInstanceArenaPlan.ExitCellCount
@@ -155,28 +165,25 @@ public static class ProjectileInstanceArenaTests
         // The measured g117/g121 requirement was 11.9166565 units. The arena's centre lane is
         // recomputed here by an independent oracle (inset rectangle + room diagonal, exactly the
         // fixture's `InstanceBoundsClearance` geometry) instead of trusting the plan's own number.
-        double roomWidth = ProjectileInstanceArenaPlan.RoomWidth;
-        double roomHeight = ProjectileInstanceArenaPlan.RoomHeight;
-        double inset = ProjectileInstanceArenaPlan.WallInset;
-        double length = Math.Sqrt(roomWidth * roomWidth + roomHeight * roomHeight);
-        double ax = roomWidth / length, ay = roomHeight / length;
-        double centerX = 0.5 * roomWidth, centerY = 0.5 * roomHeight;
-        double xMin = inset, xMax = roomWidth - inset, yMin = inset, yMax = roomHeight - inset;
-        double oracle = double.MaxValue;
-        if (ax > 0.000001) oracle = Math.Min(oracle, (xMax - centerX) / ax);
-        if (ax < -0.000001) oracle = Math.Min(oracle, (xMin - centerX) / ax);
-        if (ay > 0.000001) oracle = Math.Min(oracle, (yMax - centerY) / ay);
-        if (ay < -0.000001) oracle = Math.Min(oracle, (yMin - centerY) / ay);
-        oracle = Math.Min(oracle, ProjectileInstanceArenaPlan.MaximumScanDistance);
-        float clearance = ProjectileInstanceArenaPlan.CenterLaneClearance();
-        Check(Math.Abs(oracle - clearance) < 0.001, "plan-clearance-matches-oracle",
-            "plan=" + clearance.ToString("F6") + " oracle=" + oracle.ToString("F6"));
-        Check(Math.Abs(oracle - 23.333333) < 0.002, "plan-frozen-clearance",
-            "oracle=" + oracle.ToString("F6") + " expected 23.333333 for " + roomWidth + "x" + roomHeight + " inset " + inset);
+        double clearanceOracle = DiagonalOracle(frozen.Width, frozen.Height);
+        float clearance = frozen.CenterLaneClearance();
+        Check(Math.Abs(clearanceOracle - clearance) < 0.001, "plan-clearance-matches-oracle",
+            "plan=" + clearance.ToString("F6") + " oracle=" + clearanceOracle.ToString("F6"));
+        Check(Math.Abs(clearanceOracle - 23.333333) < 0.002, "plan-frozen-clearance",
+            "oracle=" + clearanceOracle.ToString("F6") + " expected 23.333333 for " + frozen.Width + "x" + frozen.Height
+                + " inset " + ProjectileInstanceArenaPlan.WallInset);
         Check(clearance >= ProjectileInstanceArenaPlan.RequiredClearanceFloor && clearance >= 12f,
             "plan-clearance-floor", "clearance=" + clearance.ToString("F3"));
         Check(clearance - 11.9166565f >= 4f, "plan-clearance-outruns-measured-requirement",
             "clearance=" + clearance.ToString("F3") + " measured requirement=11.9166565");
+        // The top-level API is the selected layout's, so the frozen number is what a launch that
+        // selected nothing really publishes - not a second copy of the same constant.
+        Check(ProjectileInstanceArenaPlan.CenterLaneClearance() == clearance
+            && ProjectileInstanceArenaPlan.GuidText() == frozen.GuidText()
+            && ProjectileInstanceArenaPlan.RoomId() == frozen.RoomId()
+            && ProjectileInstanceArenaPlan.IdentityLine() == frozen.IdentityLine(),
+            "plan-default-layout-is-what-an-unselected-launch-publishes",
+            "plan=" + ProjectileInstanceArenaPlan.IdentityLine());
 
         string line = ProjectileInstanceArenaPlan.IdentityLine();
         Check(line.IndexOf("name=T00ARENA33") >= 0
@@ -187,6 +194,8 @@ public static class ProjectileInstanceArenaTests
             && line.IndexOf("exits=1x2") >= 0
             && line.IndexOf("cells=1200") >= 0
             && line.IndexOf("decorations=none") >= 0, "plan-identity-line", "line=" + line);
+        Check(line.IndexOf("laneLong") < 0 && line.IndexOf("laneShort") < 0,
+            "plan-identity-line-has-no-long-lane-fields", "line=" + line);
 
         // Two independent peer evaluations must agree on every identity component.
         string peerA = ProjectileInstanceArenaPlan.GuidText() + "|" + ProjectileInstanceArenaPlan.RoomId()
@@ -199,6 +208,123 @@ public static class ProjectileInstanceArenaTests
             + ProjectileInstanceArenaPlan.FloorCellCount();
         Check(peerA == peerB && peerA.IndexOf("etgm-arena33-g138-77c98dcc6f820dcc") >= 0,
             "plan-peer-identity-equal", "A=" + peerA + " B=" + peerB);
+
+        LongLaneContract(frozen);
+    }
+
+    // The long-lane layout (#42 tachyon / #43 grenade), asserted on its own numbers: it is a
+    // genuinely bigger room, its exit stays inside its own border, its own clearance floor is
+    // really provided in **both** direction along the long axis (a short return lane may not hide
+    // behind a long outbound one), and its self-check really fails when that floor is not met.
+    private static void LongLaneContract(ProjectileInstanceArenaPlan.Layout frozen)
+    {
+        ProjectileInstanceArenaPlan.Layout lane = ProjectileInstanceArenaPlan.LongLane;
+        Check(lane != frozen && lane.Key == ProjectileInstanceArenaPlan.LongLaneKey
+            && lane.RoomName == "T00ARENA80" && lane.Width == 80 && lane.Height == 40,
+            "plan-long-lane-shape", "key=" + lane.Key + " name=" + lane.RoomName + " " + lane.Width + "x" + lane.Height);
+        Check(lane.Width > lane.Height && lane.Width * lane.Height > frozen.Width * frozen.Height,
+            "plan-long-lane-is-bigger", "long=" + lane.Width + "x" + lane.Height + " default=" + frozen.Width + "x" + frozen.Height);
+        // A different room must be a different prototype on every peer, or the client would replay
+        // the default room over the long one.
+        Check(lane.GuidText() != frozen.GuidText() && lane.RoomId() != frozen.RoomId(),
+            "plan-long-lane-identity-differs",
+            "long=" + lane.GuidText() + "/" + lane.RoomId() + " default=" + frozen.GuidText() + "/" + frozen.RoomId());
+        Check(lane.ExitCellX1 == lane.ExitCellX0 + 1 && lane.ExitCellX1 < lane.Width
+            && lane.ExitCellX0 > 0, "plan-long-lane-exit-inside-its-own-border",
+            "exitX0=" + lane.ExitCellX0 + " exitX1=" + lane.ExitCellX1 + " width=" + lane.Width);
+        Check(lane.CellCount() == 3200 && lane.FloorCellCount() == lane.CellCount(),
+            "plan-long-lane-all-cells-open-floor",
+            "cells=" + lane.CellCount() + " floor=" + lane.FloorCellCount());
+
+        // Independent oracle on the same inset rectangle the fixture scans: the long axis is x
+        // (80 >= 40), so the outbound and return distances are the two x edges from the centre.
+        double inset = ProjectileInstanceArenaPlan.WallInset;
+        double oraclePositive = (lane.Width - inset) - 0.5 * lane.Width;
+        double oracleNegative = 0.5 * lane.Width - inset;
+        double oracleShort = (lane.Height - inset) - 0.5 * lane.Height;
+        float positive = lane.LongAxisClearancePositive();
+        float negative = lane.LongAxisClearanceNegative();
+        float shortAxis = lane.ShortAxisClearance();
+        Check(Math.Abs(oraclePositive - positive) < 0.001 && Math.Abs(oracleNegative - negative) < 0.001
+            && Math.Abs(oracleShort - shortAxis) < 0.001, "plan-long-lane-clearance-matches-oracle",
+            "plan=" + positive + "/" + negative + " short=" + shortAxis
+                + " oracle=" + oraclePositive + "/" + oracleNegative + " short=" + oracleShort);
+        Check(Math.Abs(positive - 39) < 0.002 && Math.Abs(negative - 39) < 0.002,
+            "plan-long-lane-frozen-clearance",
+            "positive=" + positive.ToString("F6") + " negative=" + negative.ToString("F6")
+                + " expected 39/39 for " + lane.Width + "x" + lane.Height + " inset " + inset);
+        // Both directions, not just the outbound one: the return lane is reported, never hidden.
+        Check(positive >= lane.ClearanceFloor && negative >= lane.ClearanceFloor,
+            "plan-long-lane-both-directions-clear-its-floor",
+            "positive=" + positive.ToString("F3") + " negative=" + negative.ToString("F3")
+                + " floor=" + lane.ClearanceFloor.ToString("F3"));
+        // The entries this layout exists for: #42's measured endpoint distance and #43's measured
+        // plane reach. Neither driver's own requirement moves; the room has to be big enough.
+        Check(positive >= 32f && positive >= 28.8328152f, "plan-long-lane-covers-tachyon-and-grenade",
+            "longAxis=" + positive.ToString("F3") + " tachyon=32 grenade=28.8328152");
+        string laneFailure;
+        Check(lane.Validate(out laneFailure), "plan-long-lane-self-check",
+            "the long-lane layout must validate: " + (laneFailure == null ? "<none>" : laneFailure));
+
+        // The self-check is a real runtime check, not a folded-away branch: a layout whose own lane
+        // is below the floor it exists to provide must be refused.
+        string shortFailure;
+        ProjectileInstanceArenaPlan.Layout tooShort = new ProjectileInstanceArenaPlan.Layout(
+            "synthetic-too-short-lane", "T00ARENA80SHORT", 80, 40, 39, 40, 39.5f, true, "etgm-synthetic-", "etgm-synthetic");
+        Check(!tooShort.Validate(out shortFailure) && shortFailure != null
+            && shortFailure.IndexOf("long-lane clearance") >= 0, "plan-long-lane-self-check-refuses-short-lane",
+            "a long lane below its own floor must fail: failure=" + (shortFailure == null ? "<none>" : shortFailure));
+        string exitFailure;
+        ProjectileInstanceArenaPlan.Layout badExit = new ProjectileInstanceArenaPlan.Layout(
+            "synthetic-bad-exit", "T00ARENA80BAD", 80, 40, 79, 80, 32f, true, "etgm-synthetic-", "etgm-synthetic");
+        Check(!badExit.Validate(out exitFailure) && exitFailure != null
+            && exitFailure.IndexOf("exit cells") >= 0, "plan-long-lane-self-check-refuses-out-of-border-exit",
+            "an exit outside the room must fail: failure=" + (exitFailure == null ? "<none>" : exitFailure));
+
+        // The selection is a pure function of the instance id, so both peers derive the same room.
+        ProjectileInstanceArenaPlan.Layout first = ProjectileInstanceArenaPlan.LayoutFor("boom");
+        ProjectileInstanceArenaPlan.SelectFor("no-such-instance");
+        ProjectileInstanceArenaPlan.Layout second = ProjectileInstanceArenaPlan.LayoutFor("boom");
+        Check(first != null && ReferenceEquals(first, second)
+            && ProjectileInstanceArenaPlan.Current == ProjectileInstanceArenaPlan.Default,
+            "plan-layout-selection-is-pure",
+            "a foreign id must not disturb the decision, and an unknown id keeps the default");
+        ProjectileInstanceArenaPlan.Layout selected = ProjectileInstanceArenaPlan.SelectFor("bashellisk-side-wave");
+        Check(ReferenceEquals(selected, frozen) && ProjectileInstanceArenaPlan.Current == frozen
+            && ProjectileInstanceArenaPlan.GuidText() == "etgm-arena33-g138-77c98dcc6f820dcc",
+            "plan-layout-selection-keeps-the-frozen-identity",
+            "an admitted default entry must still publish the g138 guid, got " + ProjectileInstanceArenaPlan.GuidText());
+        // Nothing is wired onto the long lane yet: switching an entry there is the separate step,
+        // and until then every admitted id measures in the frozen room.
+        bool anyLongLane = false;
+        foreach (string id in new string[] { "bashellisk-side-wave", "grenade-height-bounce", "tachyon-endpoint-reverse",
+            "trail-zone-delayed-hit", "bossintro-blobulord", "boom" })
+            if (ProjectileInstanceArenaPlan.MatchesInstance(id)
+                && ProjectileInstanceArenaPlan.LayoutFor(id) == ProjectileInstanceArenaPlan.LongLane) anyLongLane = true;
+        Check(!anyLongLane, "plan-no-entry-uses-the-long-lane-yet",
+            "no admitted instance may inherit the long lane before it is wired to one");
+        ProjectileInstanceArenaPlan.SelectFor(null);
+        Check(ProjectileInstanceArenaPlan.Current == ProjectileInstanceArenaPlan.Default,
+            "plan-layout-selection-resets-to-default",
+            "a launch that named no instance must fall back to the frozen default layout");
+    }
+
+    // The fixture's own `InstanceBoundsClearance` geometry, restated independently: the inset
+    // rectangle's four edges and the room diagonal from the centre, clamped to the scan limit.
+    private static double DiagonalOracle(int width, int height)
+    {
+        double inset = ProjectileInstanceArenaPlan.WallInset;
+        double roomWidth = width, roomHeight = height;
+        double length = Math.Sqrt(roomWidth * roomWidth + roomHeight * roomHeight);
+        double ax = roomWidth / length, ay = roomHeight / length;
+        double centerX = 0.5 * roomWidth, centerY = 0.5 * roomHeight;
+        double xMin = inset, xMax = roomWidth - inset, yMin = inset, yMax = roomHeight - inset;
+        double oracle = double.MaxValue;
+        if (ax > 0.000001) oracle = Math.Min(oracle, (xMax - centerX) / ax);
+        if (ax < -0.000001) oracle = Math.Min(oracle, (xMin - centerX) / ax);
+        if (ay > 0.000001) oracle = Math.Min(oracle, (yMax - centerY) / ay);
+        if (ay < -0.000001) oracle = Math.Min(oracle, (yMin - centerY) / ay);
+        return Math.Min(oracle, ProjectileInstanceArenaPlan.MaximumScanDistance);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -255,11 +381,11 @@ public static class ProjectileInstanceArenaTests
             observation.Data = Data;
             observation.FloorName = FloorName;
             observation.Prototype = Prototype;
-            observation.PrototypeName = ProjectileInstanceArenaPlan.RoomName;
+            observation.PrototypeName = ProjectileInstanceArenaPlan.CurrentRoomName();
             observation.PrototypeGuid = ProjectileInstanceArenaPlan.GuidText();
             observation.PrototypeRoomId = ProjectileInstanceArenaPlan.RoomId();
-            observation.PrototypeWidth = ProjectileInstanceArenaPlan.RoomWidth;
-            observation.PrototypeHeight = ProjectileInstanceArenaPlan.RoomHeight;
+            observation.PrototypeWidth = ProjectileInstanceArenaPlan.CurrentWidth();
+            observation.PrototypeHeight = ProjectileInstanceArenaPlan.CurrentHeight();
             observation.PrototypeCategory = ProjectileInstanceArenaCleanupContract.EntranceCategory;
             observation.Rooms = Rooms;
             observation.RoomPrototypes = livePrototypes;
@@ -268,9 +394,9 @@ public static class ProjectileInstanceArenaTests
             observation.RoomIndex = room;
             observation.Area = Areas[room];
             observation.AreaLivePrototype = livePrototypes[room];
-            observation.AreaName = ProjectileInstanceArenaPlan.RoomName;
-            observation.AreaWidth = ProjectileInstanceArenaPlan.RoomWidth;
-            observation.AreaHeight = ProjectileInstanceArenaPlan.RoomHeight;
+            observation.AreaName = ProjectileInstanceArenaPlan.CurrentRoomName();
+            observation.AreaWidth = ProjectileInstanceArenaPlan.CurrentWidth();
+            observation.AreaHeight = ProjectileInstanceArenaPlan.CurrentHeight();
             observation.AreaCategory = ProjectileInstanceArenaCleanupContract.EntranceCategory;
             observation.Entrance = Entrance;
             observation.PrototypeIndex = IndexIn(Prototypes, Prototype);
@@ -656,18 +782,22 @@ public static class ProjectileInstanceArenaTests
             && arena.IndexOf("FloorPrefabCastle") >= 0 && arena.IndexOf("FloorPrefabGungeon") >= 0,
             "arena-floor-scope", "the flow may only replace the castle/gungeon floor generation, never the foyer");
 
-        // ---- prototype contract: identity, empty floor, decorations off, exits derived natively
-        Check(arena.IndexOf("room.name = ProjectileInstanceArenaPlan.RoomName;") >= 0
-            && arena.IndexOf("room.GUID = ProjectileInstanceArenaPlan.GuidText();") >= 0
+        // ---- prototype contract: identity, empty floor, decorations off, exits derived natively.
+        // The prototype must take its whole identity from the *selected layout*, which is the object
+        // that carries the geometry, so the room built and the room both peers publish cannot drift.
+        Check(arena.IndexOf("ProjectileInstanceArenaPlan.Layout layout = ProjectileInstanceArenaPlan.Current;") >= 0
+            && arena.IndexOf("room.name = layout.RoomName;") >= 0
+            && arena.IndexOf("room.GUID = layout.GuidText();") >= 0
             && arena.IndexOf("room.category = PrototypeDungeonRoom.RoomCategory.ENTRANCE;") >= 0
-            && arena.IndexOf("room.Width = ProjectileInstanceArenaPlan.RoomWidth;") >= 0
-            && arena.IndexOf("room.Height = ProjectileInstanceArenaPlan.RoomHeight;") >= 0,
-            "arena-prototype-identity", "the prototype must take its whole identity from the frozen plan");
+            && arena.IndexOf("room.Width = layout.Width;") >= 0
+            && arena.IndexOf("room.Height = layout.Height;") >= 0
+            && arena.IndexOf("int x = layout.ExitCellX0 + i;") >= 0,
+            "arena-prototype-identity", "the prototype must take its whole identity from the selected layout");
         Check(arena.IndexOf("room.allowFloorDecoration = false;") >= 0
             && arena.IndexOf("room.allowWallDecoration = false;") >= 0, "arena-decorations-off",
             "the arena must not allow floor/wall decoration");
         Check(arena.IndexOf("new PrototypeDungeonRoomCellData(string.Empty, CellType.FLOOR)") >= 0
-            && arena.IndexOf("!ProjectileInstanceArenaPlan.CellIsFloor(x, y)") >= 0, "arena-cells-all-open-floor",
+            && arena.IndexOf("!layout.CellIsFloor(x, y)") >= 0, "arena-cells-all-open-floor",
             "every prototype cell must be open floor or the build must fail");
         Check(arena.IndexOf("room.exitData.AddExitPosition(") >= 0
             && arena.IndexOf("room.exitData.exits.Count != ProjectileInstanceArenaPlan.ExitCount") >= 0,
@@ -690,7 +820,7 @@ public static class ProjectileInstanceArenaTests
             && arena.IndexOf("DestroyImmediate") < 0, "arena-ownership-release",
             "release must destroy exactly the registered fixture objects once and clear the registry");
         Check(arena.IndexOf("owned.Add(room);") > arena.IndexOf("ScriptableObject.CreateInstance<PrototypeDungeonRoom>()")
-            && arena.IndexOf("owned.Add(room);") < arena.IndexOf("room.name = ProjectileInstanceArenaPlan.RoomName;"),
+            && arena.IndexOf("owned.Add(room);") < arena.IndexOf("ProjectileInstanceArenaPlan.Layout layout = ProjectileInstanceArenaPlan.Current;"),
             "arena-prototype-owned-at-creation",
             "a half-built prototype must be registered before any throw-prone step");
         Check(arena.IndexOf("owned.Add(flow);") > arena.IndexOf("ScriptableObject.CreateInstance<DungeonFlow>()")

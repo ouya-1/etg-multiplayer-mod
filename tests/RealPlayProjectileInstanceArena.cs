@@ -134,12 +134,19 @@ public static class ProjectileInstanceArenaPlan
     // exact bound the fixture's own `InstanceBoundsClearance` formula gives for this size.
     // These are `static readonly`, not `const`, so the self-check below stays a real runtime check
     // instead of a branch the compiler folds away.
+    //
+    // These are the **default** layout's own geometry (`Layout.Key = "default"`): the room every
+    // already-admitted instance has measured in since g138. Nothing here moved, so the published
+    // identity (name, guid prefix, room id, 23.333333 diagonal clearance, `IdentityLine()`) is
+    // byte for byte the one the earlier rounds froze.
     public const string RoomName = "T00ARENA33";
     public static readonly int RoomWidth = 40;
     public static readonly int RoomHeight = 30;
     // A native room never defines a 1-cell exit (`TestDungeonFactory` measured this), so the arena
     // uses the same 2-cell south exit the R1 hand-built rooms use: one connection for the single
     // flow child (the native EXIT room) that makes the native generator finish the floor.
+    // The exit shape (one 2-cell south exit at y=0) is shared by every layout; only the two x cells
+    // are per layout, because they have to stay inside that layout's own width.
     public static readonly int ExitCount = 1;
     public static readonly int ExitCellCount = 2;
     public static readonly int ExitCellY = 0;
@@ -154,6 +161,268 @@ public static class ProjectileInstanceArenaPlan
 
     private const string GuidPrefix = "etgm-arena33-g138-";
     private const string IdentityNamespace = "etgm-arena33";
+
+    // -----------------------------------------------------------------------------------------
+    // The long-lane layout (#42 tachyon, #43 grenade). Their originals really travel: the tachyon
+    // endpoint distance the driver has to clear is 32 units and the grenade plane reach over two
+    // landing bounces is 28.8328152, while the default 40x30 room's whole usable long axis from the
+    // centre is 19. This is a **bigger room, not a weaker predicate**: no instance's
+    // `requiredClearance` moves, the clearance gate stays, and the lane search still refuses a
+    // short lane. `LongLaneRequiredClearanceFloor` is what this layout exists to provide and
+    // `Validate()` fails the run if the room does not really provide it.
+    public const string LongLaneKey = "lane80";
+    public const string LongLaneRoomName = "T00ARENA80";
+    public static readonly int LongLaneWidth = 80;
+    public static readonly int LongLaneHeight = 40;
+    // Expressed relative to the width, so the two exit cells stay centred and inside the room
+    // instead of being two literals that only happen to fit one size.
+    public static readonly int LongLaneExitCellX0 = LongLaneWidth / 2 - 1;
+    public static readonly int LongLaneExitCellX1 = LongLaneWidth / 2;
+    // 32 is the #42 tachyon endpoint distance measured for this entry; #43's measured 28.8328152
+    // clears the same floor, so one long layout serves both without lowering either requirement.
+    public static readonly float LongLaneRequiredClearanceFloor = 32f;
+    private const string LongLaneGuidPrefix = "etgm-arena80-g200-";
+    private const string LongLaneIdentityNamespace = "etgm-arena80";
+
+    // -----------------------------------------------------------------------------------------
+    // One arena layout. Every piece of geometry lives on the layout object, so the room the fixture
+    // builds, the identity both peers derive, the clearance the self-check reads and the exit cells
+    // are all the *same* layout's numbers instead of four places that have to agree by hand. The
+    // default layout is constructed from the literals above and reproduces them exactly, which is
+    // what keeps the g138 identity byte for byte.
+    public sealed class Layout
+    {
+        public readonly string Key;
+        public readonly string RoomName;
+        public readonly int Width;
+        public readonly int Height;
+        public readonly int ExitCellX0;
+        public readonly int ExitCellX1;
+        // The clearance this layout exists to provide, and the axis it is read along.
+        // `LongAxisMetric == false` (the default layout) is read on the centre diagonal exactly as
+        // the arena has always been; `true` (the long-lane layout) is read along the room's longer
+        // dimension, because that is the lane the entries it serves really throw down. Neither
+        // metric is the instances' own `requiredClearance`: those stay untouched in their drivers.
+        public readonly float ClearanceFloor;
+        public readonly bool LongAxisMetric;
+        private readonly string guidPrefix;
+        private readonly string identityNamespace;
+
+        public Layout(string key, string roomName, int width, int height, int exitCellX0, int exitCellX1,
+            float clearanceFloor, bool longAxisMetric, string guidPrefix, string identityNamespace)
+        {
+            Key = key;
+            RoomName = roomName;
+            Width = width;
+            Height = height;
+            ExitCellX0 = exitCellX0;
+            ExitCellX1 = exitCellX1;
+            ClearanceFloor = clearanceFloor;
+            LongAxisMetric = longAxisMetric;
+            this.guidPrefix = guidPrefix;
+            this.identityNamespace = identityNamespace;
+        }
+
+        public string GuidText()
+        {
+            return guidPrefix + Hash64(identityNamespace + "/guid/" + RoomName + "/" + Width + "x" + Height)
+                .ToString("x16", CultureInfo.InvariantCulture);
+        }
+
+        public int RoomId()
+        {
+            return 1900000000 + (int)(Hash64(identityNamespace + "/roomid/" + RoomName) % 900000UL);
+        }
+
+        public int CellCount()
+        {
+            return Width * Height;
+        }
+
+        // Every cell of the arena is plain open floor: no pit, no wall, no decoration override. The
+        // exits are the only special cells, and they are floor cells on the room border.
+        public bool CellIsFloor(int x, int y)
+        {
+            return x >= 0 && y >= 0 && x < Width && y < Height;
+        }
+
+        public bool IsExitCell(int x, int y)
+        {
+            return y == ExitCellY && (x == ExitCellX0 || x == ExitCellX1);
+        }
+
+        public int FloorCellCount()
+        {
+            int cells = 0;
+            for (int x = 0; x < Width; x++)
+                for (int y = 0; y < Height; y++)
+                    if (CellIsFloor(x, y)) cells++;
+            return cells;
+        }
+
+        // Same bound the fixture's `InstanceBoundsClearance` computes from the room centre along the
+        // room diagonal: the four inset rectangle edges are `WallInset` inside the room rectangle, and
+        // the lane stops at the nearest one. For 40x30 with inset 1 the y edges are nearer than the x
+        // edges (min(19/0.8, 14/0.6) = 23.333333), so a half-diagonal-minus-inset shortcut would be
+        // wrong; this method walks the four directions exactly like the fixture does.
+        public float CenterLaneClearance()
+        {
+            double length = Math.Sqrt((double)Width * Width + (double)Height * Height);
+            double ax = Width / length, ay = Height / length;
+            double x = 0.5 * Width, y = 0.5 * Height;
+            double minX = WallInset, maxX = Width - WallInset, minY = WallInset, maxY = Height - WallInset;
+            double distance = double.MaxValue;
+            if (ax > 0.000001) distance = Math.Min(distance, (maxX - x) / ax);
+            if (ax < -0.000001) distance = Math.Min(distance, (minX - x) / ax);
+            if (ay > 0.000001) distance = Math.Min(distance, (maxY - y) / ay);
+            if (ay < -0.000001) distance = Math.Min(distance, (minY - y) / ay);
+            return (float)Math.Min(distance, MaximumScanDistance);
+        }
+
+        // The straight-lane clearances from the room centre along the room's longer dimension (both
+        // directions) and along its shorter one, on the same inset rectangle and the same clamp the
+        // fixture's own scan uses. A layout that exists to give a long outbound lane has to report
+        // its opposite direction too, so a short return lane cannot hide behind a long outbound one.
+        public float LongAxisClearancePositive() { return AxisClearance(true, true); }
+        public float LongAxisClearanceNegative() { return AxisClearance(true, false); }
+        public float ShortAxisClearance() { return AxisClearance(false, true); }
+
+        private float AxisClearance(bool longAxis, bool positive)
+        {
+            bool xIsLong = Width >= Height;
+            bool useX = longAxis == xIsLong;
+            double centerX = 0.5 * Width, centerY = 0.5 * Height;
+            double distance = useX
+                ? (positive ? (Width - WallInset - centerX) : (centerX - WallInset))
+                : (positive ? (Height - WallInset - centerY) : (centerY - WallInset));
+            return (float)Math.Min(distance, MaximumScanDistance);
+        }
+
+        public string IdentityLine()
+        {
+            string line = "name=" + RoomName + " guid=" + GuidText() + " roomId=" + RoomId().ToString(CultureInfo.InvariantCulture)
+                + " size=" + Width.ToString(CultureInfo.InvariantCulture) + "x" + Height.ToString(CultureInfo.InvariantCulture)
+                + " category=ENTRANCE exits=" + ExitCount.ToString(CultureInfo.InvariantCulture) + "x" + ExitCellCount.ToString(CultureInfo.InvariantCulture)
+                + " cells=" + FloorCellCount().ToString(CultureInfo.InvariantCulture)
+                + " clearance=" + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture)
+                + " decorations=none";
+            // Only the long-lane layouts publish the straight lanes, so the default layout's line
+            // stays byte for byte the frozen g138 one while a long layout still reports both numbers.
+            if (!LongAxisMetric) return line;
+            return line + " laneLong=" + LongAxisClearancePositive().ToString("F3", CultureInfo.InvariantCulture)
+                + "/" + LongAxisClearanceNegative().ToString("F3", CultureInfo.InvariantCulture)
+                + " laneShort=" + ShortAxisClearance().ToString("F3", CultureInfo.InvariantCulture);
+        }
+
+        // Structural self-check of this layout. Runs on both ends before the arena is enabled and
+        // again in the offline contract entry, so a wrong size/exit/gate can never be "fixed" by a
+        // silent fallback to the natural room, and a layout can never serve an entry in a room that
+        // does not really give it the lane it was added for.
+        public bool Validate(out string failure)
+        {
+            failure = null;
+            if (Width <= 0 || Height <= 0) { failure = "arena size " + Width + "x" + Height; return false; }
+            if (ExitCellY != 0 || ExitCellX0 < 0 || ExitCellX1 != ExitCellX0 + 1 || ExitCellX1 >= Width)
+            { failure = "arena exit cells " + ExitCellX0 + "," + ExitCellX1 + "," + ExitCellY; return false; }
+            int cells = 0;
+            for (int x = 0; x < Width; x++)
+                for (int y = 0; y < Height; y++)
+                {
+                    if (!CellIsFloor(x, y)) { failure = "arena cell " + x + "," + y + " is not open floor"; return false; }
+                    cells++;
+                }
+            if (cells != CellCount()) { failure = "arena cell count " + cells + " != " + CellCount(); return false; }
+            if (LongAxisMetric)
+            {
+                float positive = LongAxisClearancePositive(), negative = LongAxisClearanceNegative();
+                if (positive < ClearanceFloor || negative < ClearanceFloor)
+                {
+                    failure = "arena long-lane clearance " + positive.ToString("F3", CultureInfo.InvariantCulture)
+                        + "/" + negative.ToString("F3", CultureInfo.InvariantCulture) + " < "
+                        + ClearanceFloor.ToString("F3", CultureInfo.InvariantCulture);
+                    return false;
+                }
+            }
+            else if (CenterLaneClearance() < ClearanceFloor)
+            { failure = "arena lane clearance " + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture); return false; }
+            if (!MatchesInstance(InstanceId) || !MatchesCase(HeavyPressureCaseId)
+                || !MatchesCase(TeammateStraightCaseId))
+            { failure = "arena entry binding " + InstanceId + "/" + HeavyPressureCaseId + "/" + TeammateStraightCaseId; return false; }
+            if (GuidText().Length < guidPrefix.Length + 16) { failure = "arena guid " + GuidText(); return false; }
+            if (RoomId() <= 0) { failure = "arena room id " + RoomId(); return false; }
+            return true;
+        }
+    }
+
+    // The room every instance admitted before this change has measured in, built from the literals
+    // above so its guid prefix, room id, 23.333333 diagonal clearance and identity line are the
+    // frozen g138 ones rather than a restatement of them.
+    public static readonly Layout Default = new Layout("default", RoomName, RoomWidth, RoomHeight,
+        ExitCellX0, ExitCellX1, RequiredClearanceFloor, false, GuidPrefix, IdentityNamespace);
+
+    // The long-lane room. Nothing admits it yet: switching an entry onto it is the separate wiring
+    // step, and until then `LayoutFor` returns `Default` for every admitted id.
+    public static readonly Layout LongLane = new Layout(LongLaneKey, LongLaneRoomName, LongLaneWidth,
+        LongLaneHeight, LongLaneExitCellX0, LongLaneExitCellX1, LongLaneRequiredClearanceFloor, true,
+        LongLaneGuidPrefix, LongLaneIdentityNamespace);
+
+    // The admission list *is* the layout decision: every admitted id carries the layout its entry
+    // measures in, so `MatchesInstance`, `LayoutFor` and the room the fixture really builds cannot
+    // disagree, and no id can silently inherit another entry's geometry.
+    private sealed class Admission
+    {
+        public readonly string Id;
+        public readonly Layout Layout;
+        public Admission(string id, Layout layout) { Id = id; Layout = layout; }
+    }
+
+    private static readonly Admission[] Admissions = {
+        new Admission(InstanceId, Default),
+        new Admission(RedShotgunInstanceId, Default),
+        new Admission(BulletKingInstanceId, Default),
+        new Admission(BulletKingPatternInstanceId, Default),
+        new Admission(CrazySpinInstanceId, Default),
+        new Admission(ChancebulonMouthInstanceId, Default),
+        new Admission(ChancebulonRingInstanceId, Default),
+        new Admission(BoomerangInstanceId, Default),
+        new Admission(InputGuidedInstanceId, Default),
+        new Admission(RobotechInstanceId, Default),
+        new Admission(GrenadeInstanceId, Default),
+        new Admission(InstantRoomInstanceId, Default),
+        new Admission(TachyonInstanceId, Default),
+        new Admission(InstantSingleInstanceId, Default),
+        new Admission(RaidenBeamInstanceId, Default),
+        new Admission(BlackHoleInstanceId, Default),
+        new Admission(TrailZoneInstanceId, Default),
+        new Admission(PurpleWizardKnightInstanceId, Default),
+        new Admission(PurpleWizardMageInstanceId, Default),
+        new Admission(PurpleWizardBardInstanceId, Default),
+        new Admission(PurpleWizardRogueInstanceId, Default),
+        new Admission(DraGunWiggleInstanceId, Default),
+        new Admission(DraGunPatternInstanceId, Default),
+        new Admission(BossIntroBlobulordInstanceId, Default)
+    };
+
+    // The layout this launch measures in. It is a pure function of the instance id, so both peers
+    // derive the same room from the same launch identity; before any selection it is the frozen
+    // default, which is what the offline contract entry reads.
+    private static Layout current = Default;
+
+    public static Layout Current { get { return current; } }
+
+    // Pure: no launch argument, no ticket number and no mutable preference decides the layout.
+    public static Layout LayoutFor(string instanceId)
+    {
+        for (int i = 0; i < Admissions.Length; i++)
+            if (string.Equals(instanceId, Admissions[i].Id, StringComparison.Ordinal)) return Admissions[i].Layout;
+        return Default;
+    }
+
+    public static Layout SelectFor(string instanceId)
+    {
+        current = LayoutFor(instanceId);
+        return current;
+    }
 
     // FNV-1a over UTF-8: the same text gives the same identity on every peer and every build.
     public static ulong Hash64(string text)
@@ -170,17 +439,24 @@ public static class ProjectileInstanceArenaPlan
 
     // Deterministic prototype identity: `DungeonLayoutCodec.PrototypeKey` is
     // GUID + "\n" + name + "\n" + Width + "x" + Height, so both ends resolving the same key is what
-    // makes the client's layout replay consume the same room the host generated.
+    // makes the client's layout replay consume the same room the host generated. Everything below
+    // reads the *selected* layout (`Current`); a launch that selected nothing keeps `Default`, i.e.
+    // exactly the frozen g138 identity.
     public static string GuidText()
     {
-        return GuidPrefix + Hash64(IdentityNamespace + "/guid/" + RoomName + "/" + RoomWidth + "x" + RoomHeight)
-            .ToString("x16", CultureInfo.InvariantCulture);
+        return current.GuidText();
     }
 
     public static int RoomId()
     {
-        return 1900000000 + (int)(Hash64(IdentityNamespace + "/roomid/" + RoomName) % 900000UL);
+        return current.RoomId();
     }
+
+    public static string CurrentRoomName() { return current.RoomName; }
+    public static int CurrentWidth() { return current.Width; }
+    public static int CurrentHeight() { return current.Height; }
+    public static int CurrentExitCellX0() { return current.ExitCellX0; }
+    public static int CurrentExitCellX1() { return current.ExitCellX1; }
 
     public static bool IsRequested(string value)
     {
@@ -189,31 +465,11 @@ public static class ProjectileInstanceArenaPlan
 
     public static bool MatchesInstance(string instanceId)
     {
-        // Named original-script entries share the unchanged deterministic arena geometry.
-        return string.Equals(instanceId, InstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, RedShotgunInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, BulletKingInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, BulletKingPatternInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, CrazySpinInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, ChancebulonMouthInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, ChancebulonRingInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, BoomerangInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, InputGuidedInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, RobotechInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, GrenadeInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, InstantRoomInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, TachyonInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, InstantSingleInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, RaidenBeamInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, BlackHoleInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, TrailZoneInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, PurpleWizardKnightInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, PurpleWizardMageInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, PurpleWizardBardInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, PurpleWizardRogueInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, DraGunWiggleInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, DraGunPatternInstanceId, StringComparison.Ordinal)
-            || string.Equals(instanceId, BossIntroBlobulordInstanceId, StringComparison.Ordinal);
+        // The admission list above is the only thing that decides who may measure here, so the gate
+        // and the layout this fixture would build for that id are read from the very same entry.
+        for (int i = 0; i < Admissions.Length; i++)
+            if (string.Equals(instanceId, Admissions[i].Id, StringComparison.Ordinal)) return true;
+        return false;
     }
 
     // The instance gate is unchanged (#33/#36): the explicit argument AND the admitted instance.
@@ -297,84 +553,46 @@ public static class ProjectileInstanceArenaPlan
 
     public static int CellCount()
     {
-        return RoomWidth * RoomHeight;
+        return current.CellCount();
     }
 
     // Every cell of the arena is plain open floor: no pit, no wall, no decoration override. The
     // exits are the only special cells, and they are floor cells on the room border.
     public static bool CellIsFloor(int x, int y)
     {
-        return x >= 0 && y >= 0 && x < RoomWidth && y < RoomHeight;
+        return current.CellIsFloor(x, y);
     }
 
     public static bool IsExitCell(int x, int y)
     {
-        return y == ExitCellY && (x == ExitCellX0 || x == ExitCellX1);
+        return current.IsExitCell(x, y);
     }
 
     public static int FloorCellCount()
     {
-        int cells = 0;
-        for (int x = 0; x < RoomWidth; x++)
-            for (int y = 0; y < RoomHeight; y++)
-                if (CellIsFloor(x, y)) cells++;
-        return cells;
+        return current.FloorCellCount();
     }
 
-    // Same bound the fixture's `InstanceBoundsClearance` computes from the room centre along the
-    // room diagonal: the four inset rectangle edges are`WallInset` inside the room rectangle, and
-    // the lane stops at the nearest one. For 40x30 with inset 1 the y edges are nearer than the x
-    // edges (min(19/0.8, 14/0.6) = 23.333333), so a half-diagonal-minus-inset shortcut would be
-    // wrong; this method walks the four directions exactly like the fixture does.
+    // The selected layout's own diagonal clearance. For the default 40x30 with inset 1 the y edges
+    // are nearer than the x edges (min(19/0.8, 14/0.6) = 23.333333), so a half-diagonal-minus-inset
+    // shortcut would be wrong; the layout walks the four directions exactly like the fixture does.
     public static float CenterLaneClearance()
     {
-        double length = Math.Sqrt((double)RoomWidth * RoomWidth + (double)RoomHeight * RoomHeight);
-        double ax = RoomWidth / length, ay = RoomHeight / length;
-        double x = 0.5 * RoomWidth, y = 0.5 * RoomHeight;
-        double minX = WallInset, maxX = RoomWidth - WallInset, minY = WallInset, maxY = RoomHeight - WallInset;
-        double distance = double.MaxValue;
-        if (ax > 0.000001) distance = Math.Min(distance, (maxX - x) / ax);
-        if (ax < -0.000001) distance = Math.Min(distance, (minX - x) / ax);
-        if (ay > 0.000001) distance = Math.Min(distance, (maxY - y) / ay);
-        if (ay < -0.000001) distance = Math.Min(distance, (minY - y) / ay);
-        return (float)Math.Min(distance, MaximumScanDistance);
+        return current.CenterLaneClearance();
     }
 
     public static string IdentityLine()
     {
-        return "name=" + RoomName + " guid=" + GuidText() + " roomId=" + RoomId().ToString(CultureInfo.InvariantCulture)
-            + " size=" + RoomWidth.ToString(CultureInfo.InvariantCulture) + "x" + RoomHeight.ToString(CultureInfo.InvariantCulture)
-            + " category=ENTRANCE exits=" + ExitCount.ToString(CultureInfo.InvariantCulture) + "x" + ExitCellCount.ToString(CultureInfo.InvariantCulture)
-            + " cells=" + FloorCellCount().ToString(CultureInfo.InvariantCulture)
-            + " clearance=" + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture)
-            + " decorations=none";
+        return current.IdentityLine();
     }
 
-    // Structural self-check of the frozen plan. Runs on both ends before the arena is enabled and
+    // Structural self-check of the selected layout. Runs on both ends before the arena is enabled and
     // again in the offline contract entry, so a wrong size/exit/gate can never be "fixed" by a
-    // silent fallback to the natural room.
+    // silent fallback to the natural room, and a long-lane entry can never be served by a room whose
+    // own lane is below what that layout exists to provide.
     public static bool Validate(out string failure)
     {
-        failure = null;
-        if (RoomWidth <= 0 || RoomHeight <= 0) { failure = "arena size " + RoomWidth + "x" + RoomHeight; return false; }
-        if (ExitCellY != 0 || ExitCellX0 < 0 || ExitCellX1 != ExitCellX0 + 1 || ExitCellX1 >= RoomWidth)
-        { failure = "arena exit cells " + ExitCellX0 + "," + ExitCellX1 + "," + ExitCellY; return false; }
-        int cells = 0;
-        for (int x = 0; x < RoomWidth; x++)
-            for (int y = 0; y < RoomHeight; y++)
-            {
-                if (!CellIsFloor(x, y)) { failure = "arena cell " + x + "," + y + " is not open floor"; return false; }
-                cells++;
-            }
-        if (cells != CellCount()) { failure = "arena cell count " + cells + " != " + CellCount(); return false; }
-        if (CenterLaneClearance() < RequiredClearanceFloor)
-        { failure = "arena lane clearance " + CenterLaneClearance().ToString("F3", CultureInfo.InvariantCulture); return false; }
-        if (!MatchesInstance(InstanceId) || !MatchesCase(HeavyPressureCaseId)
-            || !MatchesCase(TeammateStraightCaseId))
-        { failure = "arena entry binding " + InstanceId + "/" + HeavyPressureCaseId + "/" + TeammateStraightCaseId; return false; }
-        if (GuidText().Length < GuidPrefix.Length + 16) { failure = "arena guid " + GuidText(); return false; }
-        if (RoomId() <= 0) { failure = "arena room id " + RoomId(); return false; }
-        return true;
+        return current.Validate(out failure);
     }
 }
 
@@ -545,25 +763,26 @@ public static class ProjectileInstanceArenaCleanupContract
     }
 
     // Both the captured and the measured side must still carry the frozen arena identity: a wrong
-    // prototype object, a renamed same-shaped fake, or a drifted area all fail here.
+    // prototype object, a renamed same-shaped fake, or a drifted area all fail here. The expected
+    // geometry is read from the *selected* layout, i.e. the same room this launch is building.
     private static string FrozenIdentity(ProjectileInstanceArenaObservation observation, string side)
     {
-        if (!string.Equals(observation.PrototypeName, ProjectileInstanceArenaPlan.RoomName, StringComparison.Ordinal))
+        if (!string.Equals(observation.PrototypeName, ProjectileInstanceArenaPlan.CurrentRoomName(), StringComparison.Ordinal))
             return side + " prototype name " + (observation.PrototypeName == null ? "<none>" : observation.PrototypeName);
         if (!string.Equals(observation.PrototypeGuid, ProjectileInstanceArenaPlan.GuidText(), StringComparison.Ordinal))
             return side + " prototype guid " + (observation.PrototypeGuid == null ? "<none>" : observation.PrototypeGuid);
         if (observation.PrototypeRoomId != ProjectileInstanceArenaPlan.RoomId())
             return side + " prototype roomId " + observation.PrototypeRoomId.ToString(CultureInfo.InvariantCulture);
-        if (observation.PrototypeWidth != ProjectileInstanceArenaPlan.RoomWidth
-            || observation.PrototypeHeight != ProjectileInstanceArenaPlan.RoomHeight)
+        if (observation.PrototypeWidth != ProjectileInstanceArenaPlan.CurrentWidth()
+            || observation.PrototypeHeight != ProjectileInstanceArenaPlan.CurrentHeight())
             return side + " prototype size " + observation.PrototypeWidth.ToString(CultureInfo.InvariantCulture)
                 + "x" + observation.PrototypeHeight.ToString(CultureInfo.InvariantCulture);
         if (observation.PrototypeCategory != EntranceCategory)
             return side + " prototype category " + observation.PrototypeCategory.ToString(CultureInfo.InvariantCulture);
-        if (!string.Equals(observation.AreaName, ProjectileInstanceArenaPlan.RoomName, StringComparison.Ordinal))
+        if (!string.Equals(observation.AreaName, ProjectileInstanceArenaPlan.CurrentRoomName(), StringComparison.Ordinal))
             return side + " area name " + (observation.AreaName == null ? "<none>" : observation.AreaName);
-        if (observation.AreaWidth != ProjectileInstanceArenaPlan.RoomWidth
-            || observation.AreaHeight != ProjectileInstanceArenaPlan.RoomHeight)
+        if (observation.AreaWidth != ProjectileInstanceArenaPlan.CurrentWidth()
+            || observation.AreaHeight != ProjectileInstanceArenaPlan.CurrentHeight())
             return side + " area size " + observation.AreaWidth.ToString(CultureInfo.InvariantCulture)
                 + "x" + observation.AreaHeight.ToString(CultureInfo.InvariantCulture);
         if (observation.AreaCategory != EntranceCategory)
@@ -696,6 +915,10 @@ public static class ProjectileInstanceArena
             return false;
         }
         string failure;
+        // The layout is chosen from the admitted identity itself, before anything is validated or
+        // built, so the prototype, the identity line both peers publish and the self-check all read
+        // the same room. A launch admitted as a case (no instance id) keeps the default layout.
+        ProjectileInstanceArenaPlan.SelectFor(instanceId);
         if (!ProjectileInstanceArenaPlan.Validate(out failure))
         {
             Enabled = false;
@@ -1034,12 +1257,15 @@ public static class ProjectileInstanceArena
         PrototypeDungeonRoom room = ScriptableObject.CreateInstance<PrototypeDungeonRoom>();
         // Registered before any throw-prone step so a half-built prototype cannot be orphaned.
         owned.Add(room);
-        room.name = ProjectileInstanceArenaPlan.RoomName;
-        room.GUID = ProjectileInstanceArenaPlan.GuidText();
+        // The whole geometry comes from the layout this launch selected, so the room that is really
+        // built, the identity both peers publish and the self-check are one set of numbers.
+        ProjectileInstanceArenaPlan.Layout layout = ProjectileInstanceArenaPlan.Current;
+        room.name = layout.RoomName;
+        room.GUID = layout.GuidText();
         room.category = PrototypeDungeonRoom.RoomCategory.ENTRANCE;
-        room.Width = ProjectileInstanceArenaPlan.RoomWidth;
-        room.Height = ProjectileInstanceArenaPlan.RoomHeight;
-        room.RoomId = ProjectileInstanceArenaPlan.RoomId();
+        room.Width = layout.Width;
+        room.Height = layout.Height;
+        room.RoomId = layout.RoomId();
         // The arena exists to be empty: no floor/wall decoration is allowed to appear in it.
         room.allowFloorDecoration = false;
         room.allowWallDecoration = false;
@@ -1053,11 +1279,11 @@ public static class ProjectileInstanceArena
         room.additionalObjectLayers = new List<PrototypeRoomObjectLayer>();
         room.paths = new List<SerializedPath>();
         room.rectangularFeatures = new List<PrototypeRectangularFeature>();
-        PrototypeDungeonRoomCellData[] cells = new PrototypeDungeonRoomCellData[ProjectileInstanceArenaPlan.CellCount()];
+        PrototypeDungeonRoomCellData[] cells = new PrototypeDungeonRoomCellData[layout.CellCount()];
         for (int y = 0; y < room.Height; y++)
             for (int x = 0; x < room.Width; x++)
             {
-                if (!ProjectileInstanceArenaPlan.CellIsFloor(x, y))
+                if (!layout.CellIsFloor(x, y))
                     throw new InvalidOperationException("arena cell " + x + "," + y + " is not open floor");
                 PrototypeDungeonRoomCellData cell = new PrototypeDungeonRoomCellData(string.Empty, CellType.FLOOR);
                 cell.appearance = new PrototypeDungeonRoomCellAppearance
@@ -1071,9 +1297,10 @@ public static class ProjectileInstanceArena
         for (int i = 0; i < ProjectileInstanceArenaPlan.ExitCellCount; i++)
         {
             // `AddExitPosition` takes the room-space floor cell that touches the border and derives
-            // the outward exit direction itself.
-            int x = ProjectileInstanceArenaPlan.ExitCellX0 + i;
-            if (!ProjectileInstanceArenaPlan.IsExitCell(x, ProjectileInstanceArenaPlan.ExitCellY))
+            // the outward exit direction itself. The two x cells are the selected layout's own, so a
+            // wider room keeps its exit inside the border instead of at a default-room literal.
+            int x = layout.ExitCellX0 + i;
+            if (!layout.IsExitCell(x, ProjectileInstanceArenaPlan.ExitCellY))
                 throw new InvalidOperationException("arena exit cell " + x + "," + ProjectileInstanceArenaPlan.ExitCellY + " is not declared");
             room.exitData.AddExitPosition(x, ProjectileInstanceArenaPlan.ExitCellY, room);
         }
