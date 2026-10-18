@@ -1140,7 +1140,6 @@ public sealed partial class RealPlayProbe
             InstanceFatal(false, "FAIL_HARNESS", "no primary player is available for the leadmaiden entry");
             yield break;
         }
-        float maximum = player.healthHaver.GetMaxHealth(), health = player.healthHaver.GetCurrentHealth();
         bool adjusted = false;
         int oldFps = Application.targetFrameRate, oldVsync = QualitySettings.vSyncCount;
         int requestedGroups = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture);
@@ -1174,16 +1173,27 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
                 yield break;
             }
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
-            // The hit observation measures a real health DECREMENT, so the player must actually sit at
+            // The whole GameManager.AllPlayers set is raised, not just PrimaryPlayer. build/native49n ran
+            // the Performance axis on the CLIENT and its observation window ended at frame 5072 / 40.5 s
+            // while the authority's fourth round only spawned at 50.6 s: the client's own co-op character
+            // still had its real 3 hearts, was downed by the volley, and its per-frame hook stopped
+            // (its last window row is the same frame as the final spawn row). That is the fixture defect
+            // already recorded for this family -- a PrimaryPlayer-only raise leaves the peer's own
+            // character at real health. The shared helper re-scans AllPlayers every frame, which is what
+            // actually covers a character the game creates through its own join path after this setup.
+            InstanceCaptureFixtureHealth();
+            // The hit observation measures a real health DECREMENT, so every player must actually sit at
             // its maximum: ApplyDamageDirectional repairs an over-maximum health before any rejection
             // guard, and that repair would otherwise be read as a landed hit.
-            if (player.healthHaver.GetCurrentHealth() > player.healthHaver.GetMaxHealth() + .0001f)
+            foreach (PlayerController candidate in GameManager.Instance.AllPlayers)
             {
-                InstanceFatal(false, "FAIL_HARNESS", "the player is above its health maximum, so a health "
-                    + "repair could be mistaken for damage; the hit observation is not usable");
-                yield break;
+                if (candidate == null || candidate.healthHaver == null) continue;
+                if (candidate.healthHaver.GetCurrentHealth() > candidate.healthHaver.GetMaxHealth() + .0001f)
+                {
+                    InstanceFatal(false, "FAIL_HARNESS", "a player is above its health maximum, so a health "
+                        + "repair could be mistaken for damage; the hit observation is not usable");
+                    yield break;
+                }
             }
             adjusted = true;
             Vector2 center = room.area.UnitCenter;
@@ -1267,6 +1277,10 @@ public sealed partial class RealPlayProbe
             }
             while (Time.realtimeSinceStartup < until)
             {
+                // The game re-applies real health itself after a floor or session reset (and when a co-op
+                // character initializes), so a raise made once at setup does not survive the window.
+                // Re-asserted every frame, for every player, exactly like the shared instance path.
+                InstanceApplyFixtureHealth();
                 if (LeadMaidenCaptureDue())
                 {
                     yield return StartCoroutine(CaptureLeadMaidenInFire("tail"));
@@ -1310,11 +1324,9 @@ public sealed partial class RealPlayProbe
             foreach (GameObject obj in leadMaidenSourceObjects)
                 if (obj != null) UnityEngine.Object.Destroy(obj);
             if (leadMaidenActor != null) UnityEngine.Object.Destroy(leadMaidenActor.gameObject);
-            if (adjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
-            {
-                player.healthHaver.SetHealthMaximum(maximum);
-                player.healthHaver.ForceSetCurrentHealth(Mathf.Min(health, player.healthHaver.GetCurrentHealth()));
-            }
+            // Restores EVERY player the fixture raised to its own captured value, including any character
+            // the game created after setup and this helper adopted mid-window.
+            if (adjusted) InstanceRestoreFixtureHealth();
             WriteLeadMaidenEvidence();
         }
     }
@@ -2175,7 +2187,11 @@ public sealed partial class RealPlayProbe
             "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            // The raised maximum is the shared fixture health, and the count is how many players this
+            // run really raised -- published rather than assumed, because a peer whose own co-op
+            // character was never covered is exactly the defect build/native49n exposed.
+            "fixtureHealth", InstanceFixtureHealth, "fixtureHealthPlayers", fixtureHealthPlayers.Count,
+            "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "One complete original LeadMaidenSustain1 volley per recorded seed: the root script "
                 + "fires its own three waves of twelve SpikeBullets and every spike is the SAME bullet that "
                 + "stops on the wall and re-launches; the probe never constructs a SpikeBullet and never calls "
