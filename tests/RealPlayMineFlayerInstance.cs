@@ -334,10 +334,21 @@ public sealed partial class RealPlayProbe
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "MineFlayerBeforeDestroy"));
     }
 
-    public static void MineFlayerBeforeFire(Bullet bullet)
+    public static void MineFlayerBeforeFire(Bullet __instance, Bullet bullet)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.mineFlayerRunning || bullet == null) return;
+        if (p == null || !p.mineFlayerRunning || bullet == null || __instance == null) return;
+        // Bullet.Fire is patched on the TYPE, so this prefix runs for every bullet script in the world
+        // while a sample is running. These counters are meant to be the ORIGINAL's own root emissions,
+        // so the firing instance is checked against the root this driver registered for the active
+        // sample. decompiled/Brave.BulletScript/Bullet.cs:352-382 shows Fire is an INSTANCE method of
+        // Bullet (every overload converges on Fire(Offset, Direction, Speed, Bullet)), and
+        // decompiled/Brave.BulletScript/Script.cs:3 shows Script : Bullet -- so __instance is the bullet
+        // that called Fire, and for the original's own Top that is exactly
+        // BulletScriptSource.RootBullet, the object this driver stores as mineFlayerRoot. Without the
+        // identity test any other actor firing during the window was published as one of this ticket's
+        // fires, which is a wrong number rather than a missing one.
+        if (!ReferenceEquals(__instance, p.mineFlayerRoot)) return;
         // The probe never calls Fire itself; this counts the Fire calls the ORIGINAL's own root made,
         // published beside the bullets the bank really created so a gap between the two is visible.
         p.mineFlayerRootFireCalls++;
@@ -644,7 +655,14 @@ public sealed partial class RealPlayProbe
     private void MineFlayerDeriveIteration(MineFlayerSample sample, MineFlayerVolley volley)
     {
         if (!sample.healthFractionRead || volley.rootTick < 0) return;
-        int loopStart = MineFlayerLeadInTicks + MineFlayerMineIntervalTicks * sample.expectedMineCount;
+        // decompiled/MineFlayerMineSeeking1.cs:62-74 -- the arc loop is NOT entered right after the last
+        // mine's own Wait(21): the original runs `yield return Wait(63)` in between, so iteration j
+        // executes at 72 + 21*numMines + 63 + 21j. Leaving the 63 out shifted every derived iteration by
+        // exactly 3 (63 / 21), which is what made the published derivedIteration, facingAngle and
+        // facingGateHolds disagree with the iteration the arc was really fired on. The same sum is
+        // already used by MineFlayerArmKillWindow, so the two schedules now agree.
+        int loopStart = MineFlayerLeadInTicks + MineFlayerMineIntervalTicks * sample.expectedMineCount
+            + MineFlayerArcWaitTicks;
         int delta = volley.rootTick - loopStart;
         if (delta < 0 || delta % MineFlayerMineIntervalTicks != 0) return;
         int iteration = delta / MineFlayerMineIntervalTicks;
@@ -1688,6 +1706,7 @@ public sealed partial class RealPlayProbe
 
     private void ValidateMineFlayer()
     {
+        MineFlayerPublishHostIds();
         mineFlayerGroup = "objectExists";
         MineFlayerCheck(role != "A" || mineFlayerSamples.Count > 0,
             "at least one complete original root execution was recorded");
@@ -1832,10 +1851,18 @@ public sealed partial class RealPlayProbe
             "the mine's own Speed is the original's own Vector2.Distance(m_goalPos, Position) (expected "
             + mine.expectedSpeed + ", observed " + mine.speedAtFirstTick + ")" + tag);
         // The flight: 60 ticks of the original's own straight step, offset by its own sinusoidal arc.
+        // The per-tick collection that produces these two fields is gated on the Motion axis
+        // (MineFlayerAfterTick returns before it increments arcSamples, so the reference run keeps the
+        // frame budget the Performance axis is for). Requiring them under Performance would make the
+        // verdict false for a condition the chosen axis deliberately never measured, and the wrapper
+        // gates its own arc assertions on Motion for exactly that reason. So the requirement is gated
+        // here too -- never satisfied by a fabricated sample.
+        if (!mineFlayerMotion) return;
         if (!mine.arcCovered || mine.arcSamples == 0)
         {
             MineFlayerSampleUncovered(sample, "the mine's own 60-tick flight and its 3.5-unit arc" + tag,
-                "no per-tick arc sample was recorded (the Motion axis is the only one that samples ticks)");
+                "no per-tick arc sample was recorded while the run was on the Motion axis, which is the "
+                + "only axis that samples ticks");
             return;
         }
         MineFlayerSampleCheck(sample, "objectExists",
@@ -2100,6 +2127,33 @@ public sealed partial class RealPlayProbe
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
         foreach (uint id in ids) rows.Add(ChancebulonObject("worldId", id));
         return rows;
+    }
+
+    // The authority's own world ids for THIS ticket's bullets, built from the live id map once the run
+    // is over, the way every sibling driver builds its host id list: from the records whose world ids
+    // really resolved out of hostProjectileIds, de-duplicated, with the "not published yet" zero
+    // excluded rather than published as an id. Without this pass the two collections were declared,
+    // read and serialized but never filled, so the authority's own peersSync check could only ever see
+    // an empty set -- and the wrapper's independent empty-id refusal could only ever fire.
+    private void MineFlayerPublishHostIds()
+    {
+        mineFlayerHostIds.Clear();
+        mineFlayerHostArcIds.Clear();
+        foreach (MineFlayerMine mine in mineFlayerMines.Values)
+        {
+            // The id can still be zero here if the last per-tick sample predates the product's own id
+            // assignment; re-read it from the live map before deciding, so a resolved id is never
+            // dropped as unresolved.
+            RefreshMineFlayerMineId(mine);
+            if (mine.worldId != 0 && !mineFlayerHostIds.Contains(mine.worldId))
+                mineFlayerHostIds.Add(mine.worldId);
+        }
+        foreach (MineFlayerArcBullet arc in mineFlayerArcBullets.Values)
+        {
+            RefreshMineFlayerArcId(arc);
+            if (arc.worldId != 0 && !mineFlayerHostArcIds.Contains(arc.worldId))
+                mineFlayerHostArcIds.Add(arc.worldId);
+        }
     }
 
     private int MineFlayerCaptureLandings()
