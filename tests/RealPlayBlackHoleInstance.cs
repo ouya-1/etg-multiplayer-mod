@@ -135,6 +135,10 @@ public sealed partial class RealPlayProbe
         public Projectile projectile;
         public BlackHoleDoer doer;
         public uint worldId;
+        // Which real product table bound `worldId`: the player's own shot channel (`localPlayerShots`)
+        // or, for the same read the sibling drivers make, the world projectile table. Published so the
+        // receipt states the transport the identity really came from instead of leaving it assumed.
+        public string identityChannel;
         public int ordinal, firstFrame, lastFrame;
         public int samples;
         public float radius, damageRadius, gravitationalForce, gravitationalForceActors;
@@ -168,6 +172,10 @@ public sealed partial class RealPlayProbe
     private readonly HashSet<uint> blackHoleSeenIds = new HashSet<uint>();
     private readonly Dictionary<uint, long> blackHoleFirstSeen = new Dictionary<uint, long>();
     private readonly List<Dictionary<string, object>> blackHoleSightings = new List<Dictionary<string, object>>();
+    // The published sighting record of each observed id, so its own replica resource can be re-checked on
+    // later frames instead of being judged by the single frame its table entry first appeared on.
+    private readonly Dictionary<uint, Dictionary<string, object>> blackHoleSightingsById =
+        new Dictionary<uint, Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> blackHoleChecks = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> blackHoleLoads = new List<Dictionary<string, object>>();
     // The real distortion-pass lifecycle this entry's own material went through, keyed by material so
@@ -180,6 +188,11 @@ public sealed partial class RealPlayProbe
     // drained. It is a published boolean, not a fabricated exit.
     private bool blackHoleLoadCompleteObserved;
     private int blackHoleDispatched, blackHoleCreated, blackHoleUnbound, blackHoleDuplicate;
+    // Distinct entries of the observed peer's own player-shot table whose replicated description does not
+    // resolve to the black hole prefab. Counted so the sighting scan being narrowed to this ticket's own
+    // object is visible in the receipt instead of being an unstated filter.
+    private readonly HashSet<ulong> blackHoleForeignKeys = new HashSet<ulong>();
+    private int blackHoleForeignShots;
     private int blackHolePeakAlive, blackHoleSourcePeak, blackHoleRowsDropped, blackHoleSampled;
     private int blackHoleMotionStride, blackHolePullEvents, blackHoleSwallowEvents, blackHoleDamageEvents;
     private int blackHolePassRegistered, blackHolePassDeregistered;
@@ -717,15 +730,29 @@ public sealed partial class RealPlayProbe
     private void ObserveBlackHoleFrame()
     {
         if (!blackHoleRunning) return;
-        // The load count is the product's own real identity map, read only; the same map is what both
-        // peers use for the shared world IDs, so no parallel identity is invented here.
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
-            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (ids != null)
+        // The black hole field is the player's own gun projectile, so the product replicates it on its
+        // own player-shot channel and on no other: `localPlayerShots` on the sender, `teammateShots`
+        // on the receiver (EtgMultiplayerPlayerShots.cs:14-15). The world/enemy projectile tables
+        // (`hostProjectileIds` / `remoteProjectileIds`) only ever claim `Owner as AIActor` bullets
+        // (EtgMultiplayerProjectiles.cs:556-558, 1137) and can never hold one of these shots. The real
+        // table is read read-only: nothing is re-driven, re-aimed or given a parallel identity here.
+        IDictionary shots = Field<IDictionary>(role == "A" ? "localPlayerShots" : "teammateShots");
+        if (shots != null)
         {
             int live = 0;
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
-                if (pair.Value != 0) live++;
+            foreach (DictionaryEntry entry in shots)
+            {
+                object shot = entry.Value;
+                if (shot == null) continue;
+                object frame;
+                try { frame = Member<object>(shot, "frame"); }
+                catch (Exception) { continue; }
+                // Membership, not the channel: only an entry whose replicated description resolves to a
+                // prefab carrying the original BlackHoleDoer is this entry's object, so an unrelated
+                // teammate shot can never be published as a black hole.
+                if (!BlackHoleDescriptionIsField(ResolveBlackHoleShotDescription(frame))) continue;
+                live++;
+            }
             blackHolePeakAlive = Math.Max(blackHolePeakAlive, live);
         }
         if (role == "A")
@@ -814,10 +841,32 @@ public sealed partial class RealPlayProbe
         }
         else
         {
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
+            if (shots == null) return;
+            foreach (DictionaryEntry entry in shots)
             {
-                if (pair.Value == 0) continue;
-                RecordBlackHoleSighting(pair.Value, pair.Key);
+                ulong key;
+                try { key = Convert.ToUInt64(entry.Key, CultureInfo.InvariantCulture); }
+                catch (Exception) { continue; }
+                // The peer's table is keyed by the product's own (slot, id) pair, and the id put on the
+                // wire is its low half (EtgMultiplayerPlayerShots.cs:187-190, 583-584).
+                uint id = (uint)(key & 0xFFFFFFFFUL);
+                if (id == 0) continue;
+                object shot = entry.Value;
+                if (shot == null) continue;
+                object frame;
+                try { frame = Member<object>(shot, "frame"); }
+                catch (Exception) { continue; }
+                Projectile prefab = ResolveBlackHoleShotDescription(frame);
+                if (!BlackHoleDescriptionIsField(prefab))
+                {
+                    // Another weapon's replica: counted once per shot, never published as a sighting.
+                    if (blackHoleForeignKeys.Add(key)) blackHoleForeignShots++;
+                    continue;
+                }
+                tk2dBaseSprite visual;
+                try { visual = Member<tk2dBaseSprite>(shot, "visual"); }
+                catch (Exception) { visual = null; }
+                RecordBlackHoleSighting(id, visual, prefab.name);
             }
         }
     }
@@ -832,29 +881,119 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return -1; }
     }
 
+    // The identity this run really bound the field to. The field is the player's own gun projectile, so
+    // the product's own player-shot table is the table that carries it: `localPlayerShots` holds the
+    // per-projectile entry whose `frame.id` is the id the product puts on the 0x77 channel
+    // (EtgMultiplayerPlayerShots.cs:357-369). The world projectile table is tried afterwards as the same
+    // read the sibling drivers make; a player-owned projectile can never appear in it
+    // (EtgMultiplayerPlayerShots.cs:181-184 keeps the two tables disjoint), so no identity is invented.
     private void RefreshBlackHoleId(BlackHoleField field)
     {
         if (field.worldId != 0 || field.projectile == null) return;
+        IDictionary shots = Field<IDictionary>("localPlayerShots");
+        if (shots != null)
+        {
+            foreach (DictionaryEntry entry in shots)
+            {
+                if (!ReferenceEquals(entry.Key, field.projectile)) continue;
+                object local = entry.Value;
+                if (local == null) return;
+                object frame;
+                try { frame = Member<object>(local, "frame"); }
+                catch (Exception) { return; }
+                if (frame == null) return;
+                uint id;
+                try { id = Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture); }
+                catch (Exception) { return; }
+                if (id != 0)
+                {
+                    field.worldId = id;
+                    field.identityChannel = "localPlayerShots";
+                }
+                return;
+            }
+        }
         IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
-        if (ids != null) ids.TryGetValue(field.projectile, out field.worldId);
+        uint bound;
+        if (ids != null && ids.TryGetValue(field.projectile, out bound) && bound != 0)
+        {
+            field.worldId = bound;
+            field.identityChannel = "hostProjectileIds";
+        }
     }
 
-    private void RecordBlackHoleSighting(uint id, Projectile projectile)
+    // The replica's own description, resolved exactly the way the product's receiver resolves it
+    // (EtgMultiplayerPlayerShots.cs:260-275): template -> live Gun -> module -> variant. Resolving it
+    // against this peer's own running PickupObjectDatabase is what makes the object identifiable on the
+    // receiving peer, which never holds a Projectile for a replica.
+    private static Projectile ResolveBlackHoleShotDescription(object frame)
+    {
+        if (frame == null || !PickupObjectDatabase.HasInstance) return null;
+        int kind, template, module, variant;
+        try
+        {
+            kind = Convert.ToInt32(Member<object>(frame, "kind"), CultureInfo.InvariantCulture);
+            template = Convert.ToInt32(Member<object>(frame, "template"), CultureInfo.InvariantCulture);
+            module = Convert.ToInt32(Member<object>(frame, "module"), CultureInfo.InvariantCulture);
+            variant = Convert.ToInt32(Member<object>(frame, "variant"), CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return null; }
+        Gun gun = PickupObjectDatabase.GetById(template) as Gun;
+        if (gun == null) return null;
+        ProjectileModule slot = gun.Volley != null
+            ? (module >= 0 && module < gun.Volley.projectiles.Count ? gun.Volley.projectiles[module] : null)
+            : gun.DefaultModule;
+        if (slot == null || variant < 0) return null;
+        if (kind == 1) return variant < slot.projectiles.Count ? slot.projectiles[variant] : null;
+        if (kind == 2 && slot.chargeProjectiles != null && variant < slot.chargeProjectiles.Count)
+            return slot.chargeProjectiles[variant].Projectile;
+        return null;
+    }
+
+    // The member test that keeps this entry's population to its own object: the original component on
+    // the resolved prefab is the ticket's identity, not the channel and not a name.
+    private static bool BlackHoleDescriptionIsField(Projectile prefab)
+    {
+        return prefab != null && prefab.GetComponent<BlackHoleDoer>() != null;
+    }
+
+    // The observing peer holds the product's replica as a native sprite (0x77 carries a tk2d collection
+    // plus frame id), so the resource is read off the sprite the client really renders; the prefab name is
+    // the description's own resolution against this peer's live database.
+    //
+    // The record is opened on the frame the product's table first holds the id - that is the replication
+    // fact - and its resource is re-checked on every later frame, because the product builds the replica's
+    // sprite from the description on its own tick, which may be later in the same frame. `visible` is
+    // therefore "this replica's own sprite was really enabled and active on some observed frame", with
+    // `firstVisibleAt` saying when; a replica that never renders keeps it false.
+    private void RecordBlackHoleSighting(uint id, tk2dBaseSprite sprite, string prefabName)
     {
         if (id == 0) return;
         blackHoleSeenIds.Add(id);
-        if (blackHoleFirstSeen.ContainsKey(id)) return;
-        long now = Stopwatch.GetTimestamp();
-        blackHoleFirstSeen.Add(id, now);
-        bool visible = projectile != null && projectile.sprite != null && projectile.sprite.renderer != null
-            && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
-        blackHoleSightings.Add(BlackHoleObject("worldId", id, "firstSeenAt", now,
-            "prefab", projectile == null ? null : projectile.name,
-            "sprite", projectile == null || projectile.sprite == null ? null : projectile.sprite.name,
-            "material", projectile == null || projectile.sprite == null || projectile.sprite.renderer == null
-                || projectile.sprite.renderer.sharedMaterial == null ? null : projectile.sprite.renderer.sharedMaterial.name,
-            "visible", visible,
-            "position", projectile == null ? null : Vec(projectile.transform.position.XY())));
+        Dictionary<string, object> sighting;
+        if (!blackHoleSightingsById.TryGetValue(id, out sighting))
+        {
+            long now = Stopwatch.GetTimestamp();
+            sighting = BlackHoleObject("worldId", id, "firstSeenAt", now, "prefab", prefabName,
+                "sprite", (object)null, "material", (object)null, "visible", false,
+                "visibleOnFirstFrame", sprite != null && sprite.renderer != null && sprite.renderer.enabled
+                    && sprite.gameObject.activeInHierarchy,
+                "firstVisibleAt", 0L, "position", (object)null);
+            blackHoleSightingsById.Add(id, sighting);
+            blackHoleSightings.Add(sighting);
+            if (!blackHoleFirstSeen.ContainsKey(id)) blackHoleFirstSeen.Add(id, now);
+        }
+        if (sprite == null) return;
+        if (sighting["sprite"] == null) sighting["sprite"] = sprite.name;
+        if (sighting["material"] == null && sprite.renderer != null && sprite.renderer.sharedMaterial != null)
+            sighting["material"] = sprite.renderer.sharedMaterial.name;
+        if (sighting["position"] == null) sighting["position"] = Vec(sprite.transform.position.XY());
+        if (!(bool)sighting["visible"] && sprite.renderer != null && sprite.renderer.enabled
+            && sprite.gameObject.activeInHierarchy)
+        {
+            sighting["visible"] = true;
+            sighting["firstVisibleAt"] = Stopwatch.GetTimestamp();
+        }
     }
 
     // The native lane selector: reuse the shared instance clearance scan so the lane is a real measured
@@ -1462,6 +1601,7 @@ public sealed partial class RealPlayProbe
                 foreach (Vector2 point in field.samplePoints)
                     samples.Add(BlackHoleObject("x", point.x, "y", point.y));
             fields.Add(BlackHoleObject("ordinal", field.ordinal, "worldId", field.worldId,
+                "identityChannel", field.identityChannel,
                 "firstFrame", field.firstFrame, "lastFrame", field.lastFrame,
                 "radius", field.radius, "damageRadius", field.damageRadius,
                 "gravitationalForce", field.gravitationalForce,
@@ -1551,6 +1691,7 @@ public sealed partial class RealPlayProbe
             "requestedCount", blackHoleDispatched, "dispatched", blackHoleDispatched,
             "created", blackHoleCreated, "unbound", blackHoleUnbound, "duplicate", blackHoleDuplicate,
             "peakAlive", blackHolePeakAlive, "sourcePeak", blackHoleSourcePeak,
+            "foreignShots", blackHoleForeignShots,
             "fields", fields, "worldIds", new List<uint>(blackHoleSeenIds), "sightings", blackHoleSightings,
             "loads", blackHoleLoads, "checks", blackHoleChecks,
             "pulseStage", blackHolePulseStage, "pulseCharging", blackHolePulseCharging,

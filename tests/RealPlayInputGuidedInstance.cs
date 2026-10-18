@@ -20,6 +20,21 @@
 // are all the engine's own code. This entry drives them and observes them; it never rewrites the
 // trajectory, never re-aims a replica, and never invents an approximate curve.
 //
+// The owner-aim source: the original reads exactly ONE of two sources, selected by
+//   `IsKeyboardAndMouse()`: the owner's `unadjustedAimPoint` (keyboard/mouse) or
+//   `BraveInput...ActiveActions.Aim.Vector` (gamepad). `forceAimPoint` only feeds the first. This entry
+//   therefore drives BOTH real sources — the forced aim point the engine itself copies into
+//   `unadjustedAimPoint`, and the player's own native aim-axis bindings (`AimRight/AimLeft/AimUp/AimDown`,
+//   the same isolated-binding path the response/full-run entries use) that the gamepad branch reads — so
+//   whichever branch the engine really selected reads a direction this entry really drove. Which branch
+//   ran, whether that source was readable on each measured frame, and whether the drive was still
+//   installed are all published instead of assumed.
+//
+// The end: this prefab carries no `BulletScriptBehavior`, so its inherited end is raised by
+//   `Projectile`'s own destruction event and never by the scripted bullet-termination hook. The end is
+//   recorded where the engine raises it, the measured lifetime and sampled path are published next to
+//   the prefab's own `range`, and every shot this peer fired has to have really ended.
+//
 // Boundaries (what this file does *not* claim)
 //   * No offline prefab/GUID binding: the gun, module, variant, prefab, sprite, material and the
 //     runtime fields are discovered from the *running* `PickupObjectDatabase.Instance.Objects` by
@@ -61,6 +76,7 @@ using Brave.BulletScript;
 using Dungeonator;
 using FullSerializer;
 using HarmonyLib;
+using InControl;
 using UnityEngine;
 
 public sealed partial class RealPlayProbe
@@ -94,9 +110,11 @@ public sealed partial class RealPlayProbe
     // still in flight. It is the fixture's own boundary and is counted separately from an ordinal
     // that was given its whole pulse and still produced nothing.
     private const string InputGuidedFlushNote = "dispatch-window-ended";
-    // How far the driven aim sweeps in the guided window: enough to force a real, multi-frame turn
-    // while keeping the bullet inside the measured lane.
-    private const float InputGuidedSweepDegrees = 120f;
+    // How fast the driven aim sweeps once the dumbfire window closes, in degrees per second. It runs
+    // for the whole measurement window, so every ordinal's bullet has a moving owner aim to follow
+    // instead of a target that froze before that bullet was even fired; the per-frame target motion
+    // stays far inside the original's own trackingSpeed bound, so the turn is still the engine's own.
+    private const float InputGuidedSweepRateDegrees = 45f;
     // The two roles' aims differ by this much, so "the bullet follows its own shooter" is
     // observable: role B's own direction is far from role A's, and vice versa.
     private const float InputGuidedRoleDivergenceDegrees = 150f;
@@ -135,6 +153,12 @@ public sealed partial class RealPlayProbe
         public string end, terminations, identityChannel;
         public Vector2 origin;
         public long spawnedAt, endedAt;
+        // The real end of an inherited `Projectile`: the engine's own destruction event is where this
+        // prefab's end is raised, so the measured lifetime and the direction that event reported are
+        // kept apart from the last frame-observed direction instead of overwriting it. `baseRange` and
+        // `pathLength` are published next to each other so "it ended by collision, not by its range"
+        // is a computed fact rather than an assumption.
+        public float baseRange, pathLength, endedSeconds, directionOnDestruction;
         // Motion's bounded, pre-allocated per-object series: the capacity is computed from this run's
         // own window and stride, and the deliberate downsample count is kept apart from the real loss.
         public int stride = 1, downsampleSkipped, capacity;
@@ -204,6 +228,23 @@ public sealed partial class RealPlayProbe
     private int inputGuidedEquippedId;
     private bool inputGuidedWeaponGranted;
     private bool inputGuidedOtherShoots, inputGuidedLocalShoots, inputGuidedViewerIgnored;
+    // The native aim-axis drive. The original reads `ActiveActions.Aim.Vector` on the gamepad branch and
+    // nothing in this file used to write it, so that branch read a stick no fixture drove. These fields
+    // hold the player's own action set, the isolated per-axis bindings this entry installs on it, and the
+    // counts of frames on which that source was readable or unreadable, so a source no fixture drove can
+    // no longer read as "the branch is connected". The originals are captured per action and restored at
+    // teardown.
+    private GungeonActions inputGuidedActions;
+    private PlayerAction inputGuidedAimRight, inputGuidedAimLeft, inputGuidedAimUp, inputGuidedAimDown;
+    private readonly Dictionary<PlayerAction, List<BindingSource>> inputGuidedAimOriginals =
+        new Dictionary<PlayerAction, List<BindingSource>>();
+    private readonly Dictionary<PlayerAction, ResponseBinding> inputGuidedAimBindings =
+        new Dictionary<PlayerAction, ResponseBinding>();
+    private bool inputGuidedAimBindingsIsolated, inputGuidedAimBindingsCurrent, inputGuidedAimProbeLogged;
+    private int inputGuidedAimSourceReads, inputGuidedAimSourceMisses;
+    private string inputGuidedAimDrive, inputGuidedAimDriveFailure;
+    private float inputGuidedAimSweepDegrees, inputGuidedFixtureHealth, inputGuidedDrainSeconds;
+    private int inputGuidedFixtureHealthPlayers;
 
     // ---- real runtime discovery ------------------------------------------------
     // Walks the live PickupObjectDatabase and keeps the Guns whose *own* module projectiles carry
@@ -436,6 +477,9 @@ public sealed partial class RealPlayProbe
         shot.lastDirection = shot.initialDirection;
         shot.directionAtEnd = shot.initialDirection;
         shot.baseSpeed = projectile.baseData.speed;
+        // The prefab's own range, kept next to the sampled path so an end far inside the range is
+        // published as a collision instead of being attributed to the inherited range end.
+        shot.baseRange = projectile.baseData.range;
         shot.trackingSpeed = native.trackingSpeed;
         shot.dumbfireTime = native.dumbfireTime;
         shot.firstFrame = Time.frameCount;
@@ -480,12 +524,26 @@ public sealed partial class RealPlayProbe
                 inputGuidedSpawnedByFunction++;
             }
         }
+        // The inherited end of this bullet. The discovered prefab carries no BulletScriptBehavior, so its
+        // `Projectile` end is raised HERE and never through the scripted bullet-termination hook: this
+        // event is the only place the run can learn that the original really ended. It is therefore
+        // recorded as a real end (`ended`/`end`/`endedSeconds`), not only as a timestamp, which is what
+        // the previous run left at zero: sampling stopped at the end while the end itself was never
+        // written, so the evidence said "ended=False" for six bullets that had all ended.
         projectile.OnDestruction += delegate(Projectile ending) {
-            if (inputGuidedRunning && shot.endedAt == 0)
+            if (!inputGuidedRunning || shot.endedAt != 0) return;
+            shot.endedAt = Stopwatch.GetTimestamp();
+            shot.lastFrame = Time.frameCount;
+            // The pooled object's transform is already reset when this event runs, so the rotation it
+            // reports is published as its own field; `directionAtEnd` stays the last direction this
+            // entry actually observed on the live bullet.
+            if (ending != null) shot.directionOnDestruction = ending.transform.eulerAngles.z;
+            if (!shot.ended)
             {
-                shot.endedAt = Stopwatch.GetTimestamp();
-                shot.lastFrame = Time.frameCount;
-                shot.directionAtEnd = ending == null ? shot.lastDirection : ending.transform.eulerAngles.z;
+                shot.ended = true;
+                shot.end = "projectile_on_destruction";
+                shot.endedSeconds = Time.realtimeSinceStartup - inputGuidedStartedAt - shot.spawnedSeconds;
+                shot.terminations = shot.terminations == null ? shot.end : shot.terminations + "," + shot.end;
             }
         };
         Log("INPUT-GUIDED spawn ordinal=" + shot.ordinal + " owned=" + shot.owned + " prefab=" + projectile.name
@@ -518,6 +576,7 @@ public sealed partial class RealPlayProbe
             shot.end = text;
             shot.endedAt = shot.endedAt == 0 ? Stopwatch.GetTimestamp() : shot.endedAt;
             shot.lastFrame = Time.frameCount;
+            shot.endedSeconds = Time.realtimeSinceStartup - inputGuidedStartedAt - shot.spawnedSeconds;
         }
     }
 
@@ -525,10 +584,15 @@ public sealed partial class RealPlayProbe
     // The original chooses between two sources by `IsKeyboardAndMouse()`; this helper reproduces the
     // SAME selection so the recorded target angle is the one the engine itself computed, and it
     // publishes which branch really ran instead of assuming one.
+    //
+    // The branch label is assigned BEFORE the value is validated, so a run whose selected source returned
+    // no direction reports "gamepad:ActiveActions.Aim.Vector" together with a failed read instead of a
+    // branch label that is only ever written when the read succeeds. That was exactly how the previous
+    // run published "aimBranch=gamepad:..." while the aim error was never recorded even once.
     private bool InputGuidedAimAngleOf(PlayerController player, InputGuidedShot shot, out float angle, out string branch)
     {
         angle = 0f;
-        branch = inputGuidedAimBranch;
+        branch = "none:no-local-player";
         if (player == null) return false;
         BraveInput input = null;
         try { input = BraveInput.GetInstanceForPlayer(player.PlayerIDX); }
@@ -537,20 +601,22 @@ public sealed partial class RealPlayProbe
         Vector2 aim;
         if (!keyboardAndMouse)
         {
+            branch = "gamepad:ActiveActions.Aim.Vector";
             if (input == null || input.ActiveActions == null) return false;
             aim = input.ActiveActions.Aim.Vector;
-            branch = "gamepad:ActiveActions.Aim.Vector";
         }
         else
         {
+            branch = "keyboard-mouse:unadjustedAimPoint";
             // The original reads the owner's own unadjustedAimPoint (which the engine fills from
             // forceAimPoint); a live shot reads it against its own rigidbody centre exactly as the
             // original does, and the fixture uses the spawned shot when one exists.
             Vector2 center = shot != null && shot.projectile != null && shot.projectile.specRigidbody != null
                 ? shot.projectile.specRigidbody.UnitCenter : player.CenterPosition;
             aim = ((Vector2)(player.unadjustedAimPoint)) - center;
-            branch = "keyboard-mouse:unadjustedAimPoint";
         }
+        // The engine's own source returned no direction on this frame: the caller counts that as an
+        // unreadable frame, never as "there was nothing to turn toward".
         if (aim.sqrMagnitude < 0.000001f) return false;
         angle = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg;
         return true;
@@ -598,9 +664,14 @@ public sealed partial class RealPlayProbe
             }
             float aimAngle;
             string branch;
-            if (InputGuidedAimAngleOf(inputGuidedPlayer, shot, out aimAngle, out branch))
+            bool aimRead = InputGuidedAimAngleOf(inputGuidedPlayer, shot, out aimAngle, out branch);
+            // Published either way: the branch the engine's own `IsKeyboardAndMouse()` selected, and
+            // whether that source actually returned a direction on this frame. A source no fixture
+            // drove therefore shows up as a miss count, which the validation refuses to hide.
+            inputGuidedAimBranch = branch;
+            if (aimRead)
             {
-                inputGuidedAimBranch = branch;
+                inputGuidedAimSourceReads++;
                 // The engine's own turn always reduces the bullet's angle to its own shooter's aim.
                 // So a real owner-steer shows up as: the bullet turned this frame, and the turn went
                 // in the direction that closes the gap to that aim. A turn the OTHER way would mean
@@ -617,6 +688,7 @@ public sealed partial class RealPlayProbe
                     shot.initialAimError = shot.lastAimError;
                 shot.aimAngleAtEnd = aimAngle;
             }
+            else inputGuidedAimSourceMisses++;
             if (shot.turned && shot.trackingSpeed > 0f)
             {
                 // The original clamps every per-frame change with MoveTowardsAngle to at most
@@ -643,7 +715,16 @@ public sealed partial class RealPlayProbe
                 if (shot.stride <= 0 || shot.sampledFrames % shot.stride == 0)
                 {
                     if (shot.samples.Count < capacity)
-                    { shot.samples.Add(shot.projectile.transform.position.XY()); shot.rows++; }
+                    {
+                        Vector2 point = shot.projectile.transform.position.XY();
+                        // The sampled path is a lower bound (the stride skips frames), which is enough
+                        // to publish it next to the prefab's own range: an end that happens far inside
+                        // the range is a collision, and that is what the evidence then says.
+                        if (shot.samples.Count > 0)
+                            shot.pathLength += Vector2.Distance(shot.samples[shot.samples.Count - 1], point);
+                        shot.samples.Add(point);
+                        shot.rows++;
+                    }
                     else inputGuidedRowsDropped++;
                 }
                 else
@@ -805,8 +886,8 @@ public sealed partial class RealPlayProbe
         InstanceFatal(inputGuidedPlayer != null && inputGuidedPlayer.healthHaver != null
             && inputGuidedPlayer.CurrentRoom != null, "NOT_OBSERVED", "input-guided entry has a native current room");
         RoomHandler room = inputGuidedPlayer.CurrentRoom;
-        float oldMaximum = inputGuidedPlayer.healthHaver.GetMaxHealth();
-        float oldHealth = inputGuidedPlayer.healthHaver.GetCurrentHealth();
+        // No local health originals are taken any more: the raise and the restore both go through the
+        // shared per-player fixture-health path, which captures each player's own original value once.
         bool adjusted = false;
         int oldFps = Application.targetFrameRate, oldVsync = QualitySettings.vSyncCount;
         try
@@ -880,6 +961,8 @@ public sealed partial class RealPlayProbe
             inputGuidedShooters = inputGuidedOtherShoots ? 2 : 1;
             adjusted = true;
             RequestFixtureHealth();
+            // The window's real fixture health, read back per player instead of being claimed as a constant.
+            InputGuidedRecordFixtureHealth();
             Log("INPUT-GUIDED arena room=" + room.GetRoomName()
                 + " role=" + role + " origin=" + Vec(inputGuidedFirePoint) + " lane=" + inputGuidedLaneCandidate
                 + " candidates=" + inputGuidedLaneCandidates + " scans=" + inputGuidedLaneScans
@@ -920,6 +1003,12 @@ public sealed partial class RealPlayProbe
                 // that could have steered the observed bullet.
                 inputGuidedEquipPath = "observer:no-weapon-granted";
             }
+            // Both roles drive their OWN player's aim, so both owner-aim sources are driven on both peers:
+            // the forced aim point the engine copies into `unadjustedAimPoint`, and the player's own native
+            // aim-axis bindings that the gamepad branch of the original reads. A failed install is
+            // published here and fails the aim-source check later instead of passing as "connected".
+            if (!InputGuidedAttachAimBindings())
+                Log("INPUT-GUIDED aim-drive unavailable reason=" + inputGuidedAimDriveFailure);
             inputGuidedPlayer.WarpToPoint(inputGuidedFirePoint - inputGuidedAxis * 2f
                 + inputGuidedPerpendicular * (role == "A" ? 0f : 1.5f), false, true);
             yield return Barrier("input-guided-ready");
@@ -935,14 +1024,18 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             inputGuidedRunning = true;
             inputGuidedStartedAt = Time.realtimeSinceStartup;
-            // The aim source branch the engine really selected, published rather than assumed.
+            // The aim source branch the engine really selected, published rather than assumed. Only the
+            // branch is claimed here: whether that source really returned a direction is counted on every
+            // measured frame (`aimSourceReads`/`aimSourceMisses`) and required by the validation.
             float probeAngle;
             string probeBranch;
             InputGuidedAimAngleOf(inputGuidedPlayer, null, out probeAngle, out probeBranch);
             inputGuidedAimBranch = probeBranch;
             Log("INPUT-GUIDED begin requested=" + requested + " seconds=" + seconds + " measurement="
                 + inputGuidedObservation + " role=" + role + " aimBranch=" + inputGuidedAimBranch
-                + " health=1000 dumbfire=" + inputGuidedConfig.prefabDumbfire.ToString("R", CultureInfo.InvariantCulture)
+                + " aimDrive=" + (inputGuidedAimDrive == null ? inputGuidedAimDriveFailure : inputGuidedAimDrive)
+                + " health=" + (inputGuidedFixtureHealth > 0f ? inputGuidedFixtureHealth.ToString("R", CultureInfo.InvariantCulture) : "-")
+                + " dumbfire=" + inputGuidedConfig.prefabDumbfire.ToString("R", CultureInfo.InvariantCulture)
                 + " tracking=" + inputGuidedConfig.prefabTrackingSpeed.ToString("R", CultureInfo.InvariantCulture));
             yield return Barrier("input-guided-observers-ready");
             // The per-object Motion series is sized once, from this run's own window, frame rate and
@@ -968,12 +1061,36 @@ public sealed partial class RealPlayProbe
                 // The driven aim: straight along the lane while the dumbfire window is open, then
                 // swept continuously so the guided phase has a real, moving target to track. Every
                 // peer drives its OWN player's aim; the two roles' centres differ by 150 degrees.
-                float sweep = Mathf.Clamp((now - guidedWindowOpens) * 45f, 0f, InputGuidedSweepDegrees);
+                // It keeps sweeping for the whole window instead of freezing a few seconds in: a target
+                // that stopped moving left the later ordinals' bullets with nothing to follow, which is
+                // why their measured aim error could legitimately stay at zero.
+                float sweep = Mathf.Max(0f, now - guidedWindowOpens) * InputGuidedSweepRateDegrees;
+                inputGuidedAimSweepDegrees = sweep;
                 inputGuidedDrivenAimAngle = inputGuidedBaseAngle + inputGuidedOwnAimOffset + sweep;
                 Vector2 aim = inputGuidedPlayer.CenterPosition
                     + new Vector2(Mathf.Cos(inputGuidedDrivenAimAngle * Mathf.Deg2Rad),
                         Mathf.Sin(inputGuidedDrivenAimAngle * Mathf.Deg2Rad)) * 8f;
-                DriveInputGuidedAim(aim);
+                // Both real owner-aim sources are driven to this one direction, so whichever branch the
+                // engine's own `IsKeyboardAndMouse()` selected reads the direction this entry drove.
+                InputGuidedDriveAim(aim, inputGuidedDrivenAimAngle);
+                InputGuidedVerifyAimBindings();
+                // One probe of the source the original itself reads, taken after the engine's own action
+                // update has consumed the drive. It names the cause of a failing owner-steer row instead
+                // of leaving it to be inferred from a zero aim error next run.
+                if (!inputGuidedAimProbeLogged && now > 0.2f)
+                {
+                    inputGuidedAimProbeLogged = true;
+                    BraveInput probeInput = null;
+                    try { probeInput = BraveInput.GetInstanceForPlayer(inputGuidedPlayer.PlayerIDX); }
+                    catch (Exception) { probeInput = null; }
+                    Vector2 engineRead = probeInput == null || probeInput.ActiveActions == null
+                        ? Vector2.zero : probeInput.ActiveActions.Aim.Vector;
+                    Log("INPUT-GUIDED aim-drive probe drivenAngle="
+                        + inputGuidedDrivenAimAngle.ToString("R", CultureInfo.InvariantCulture)
+                        + " engineRead=" + Vec(engineRead)
+                        + " engineAngle=" + (Mathf.Atan2(engineRead.y, engineRead.x) * Mathf.Rad2Deg)
+                            .ToString("R", CultureInfo.InvariantCulture));
+                }
                 inputGuidedClientAimed++;
                 // One ordinal's press/hold/release is driven to its end before the next ordinal is
                 // dispatched, so a press is never overwritten by its successor and every ordinal's
@@ -1003,14 +1120,24 @@ public sealed partial class RealPlayProbe
                 {
                     // The pulse keeps being driven on the same real input path, so the release edge
                     // still lands on its own frame instead of being written and cleared at once.
-                    AdvanceInputGuidedPulse(inputGuidedPlayer.CenterPosition
+                    Vector2 holdAim = inputGuidedPlayer.CenterPosition
                         + new Vector2(Mathf.Cos(inputGuidedDrivenAimAngle * Mathf.Deg2Rad),
-                            Mathf.Sin(inputGuidedDrivenAimAngle * Mathf.Deg2Rad)) * 8f);
+                            Mathf.Sin(inputGuidedDrivenAimAngle * Mathf.Deg2Rad)) * 8f;
+                    // The grace keeps both owner-aim sources at the last driven direction, so the release
+                    // edge is aimed where the window's last measured frame aimed.
+                    InputGuidedDriveAim(holdAim, inputGuidedDrivenAimAngle);
+                    AdvanceInputGuidedPulse(holdAim);
                     yield return null;
                 }
                 FlushInputGuidedPulses(InputGuidedFlushNote);
             }
-            float drainUntil = Time.realtimeSinceStartup + 10f;
+            // The drain is the bounded grace after the window, and its length is the prefab's OWN maximum
+            // flight time: `range / speed` is the longest an inherited Projectile can live before its own
+            // range end, so waiting that long makes "every shot really ended" provable instead of being
+            // cut by a fixture constant. A run whose objects are already gone keeps the wait at zero.
+            inputGuidedDrainSeconds = Mathf.Clamp(inputGuidedConfig.prefabRange
+                / Mathf.Max(0.01f, inputGuidedConfig.prefabSpeed), 10f, 30f);
+            float drainUntil = Time.realtimeSinceStartup + inputGuidedDrainSeconds;
             while (Time.realtimeSinceStartup < drainUntil && InputGuidedSourceAlive()) yield return null;
             inputGuidedLoadCompleteObserved = !InputGuidedSourceAlive();
             if (!inputGuidedLoadCompleteObserved)
@@ -1040,6 +1167,7 @@ public sealed partial class RealPlayProbe
                 inputGuidedPlayer.usingForcedInput = false;
                 inputGuidedPlayer.forcedInput = Vector2.zero;
             }
+            InputGuidedRestoreAimBindings();
             if (inputGuidedWeaponGranted && inputGuidedEquipped != null && inputGuidedPlayer != null)
             {
                 if (inputGuidedPreviousGun != null && inputGuidedPlayer.inventory.AllGuns.Contains(inputGuidedPreviousGun))
@@ -1049,11 +1177,15 @@ public sealed partial class RealPlayProbe
                 Log("INPUT-GUIDED unequip gun=" + inputGuidedEquippedId);
             }
             foreach (GameObject obj in inputGuidedSources) if (obj != null) UnityEngine.Object.Destroy(obj);
-            if (adjusted && inputGuidedPlayer != null && inputGuidedPlayer.healthHaver != null && inputGuidedPlayer.healthHaver.IsAlive)
-            {
-                inputGuidedPlayer.healthHaver.SetHealthMaximum(oldMaximum);
-                inputGuidedPlayer.healthHaver.ForceSetCurrentHealth(Mathf.Min(oldHealth, inputGuidedPlayer.healthHaver.GetCurrentHealth()));
-            }
+            // The raise is the shared per-frame path (RequestFixtureHealth -> InstanceApplyFixtureHealth),
+            // so the restore is the shared restore too: it puts back each player's OWN captured original,
+            // including a co-op peer this driver never touched directly, instead of one one-shot write to
+            // the primary player only.
+            // Read back what the window really ran at first, then hand the players back through the same
+            // shared per-player restore the probe's own finish uses (idempotent, and it covers a co-op
+            // peer this driver never touched directly).
+            InputGuidedRecordFixtureHealth();
+            if (adjusted) InstanceRestoreFixtureHealth();
             WriteInputGuidedEvidence();
         }
     }
@@ -1067,6 +1199,153 @@ public sealed partial class RealPlayProbe
         inputGuidedPlayer.forceAimPoint = aimPoint;
         inputGuidedPlayer.ForceIdleFacePoint(aimPoint - inputGuidedPlayer.CenterPosition, false);
         if (inputGuidedEquipped != null) inputGuidedEquipped.HandleAimRotation(aimPoint);
+    }
+
+    // The other half of the same native input: the gamepad branch of the original reads
+    // `BraveInput.GetInstanceForPlayer(owner.PlayerIDX).ActiveActions.Aim.Vector`, which is the player's
+    // own action set's aim axis. Nothing in this file used to write it, so on a gamepad-selected run the
+    // original steered toward a stick no fixture drove. The aim axis is isolated exactly the way the
+    // response/full-run entries isolate theirs: the native bindings are captured, cleared, replaced by
+    // one polled binding per axis, and restored at teardown, so the engine's own action update still does
+    // all the work and no OS/device injection happens.
+    private bool InputGuidedAttachAimBindings()
+    {
+        inputGuidedAimBindingsIsolated = false;
+        inputGuidedAimBindingsCurrent = false;
+        inputGuidedAimRight = inputGuidedAimLeft = inputGuidedAimUp = inputGuidedAimDown = null;
+        if (inputGuidedPlayer == null)
+        {
+            inputGuidedAimDriveFailure = "no local player";
+            return false;
+        }
+        BraveInput input = BraveInput.GetInstanceForPlayer(inputGuidedPlayer.PlayerIDX);
+        GungeonActions actions = input == null ? null : input.ActiveActions;
+        if (actions == null)
+        {
+            inputGuidedAimDriveFailure = "no native action set for player " + inputGuidedPlayer.PlayerIDX;
+            return false;
+        }
+        // The aim axis actions are resolved from the live set by their own names, so the entry binds the
+        // actions this build really exposes instead of an assumed member.
+        List<string> names = new List<string>();
+        foreach (PlayerAction action in actions.Actions)
+        {
+            if (action == null) continue;
+            string name = action.Name == null ? "" : action.Name;
+            names.Add(name);
+            if (String.Equals(name, "AimRight", StringComparison.OrdinalIgnoreCase)) inputGuidedAimRight = action;
+            else if (String.Equals(name, "AimLeft", StringComparison.OrdinalIgnoreCase)) inputGuidedAimLeft = action;
+            else if (String.Equals(name, "AimUp", StringComparison.OrdinalIgnoreCase)) inputGuidedAimUp = action;
+            else if (String.Equals(name, "AimDown", StringComparison.OrdinalIgnoreCase)) inputGuidedAimDown = action;
+        }
+        if (inputGuidedAimRight == null || inputGuidedAimLeft == null
+            || inputGuidedAimUp == null || inputGuidedAimDown == null)
+        {
+            inputGuidedAimDriveFailure = "the native action set exposes no AimRight/AimLeft/AimUp/AimDown: "
+                + String.Join(",", names.ToArray());
+            return false;
+        }
+        inputGuidedActions = actions;
+        try
+        {
+            foreach (PlayerAction action in new PlayerAction[] {
+                inputGuidedAimRight, inputGuidedAimLeft, inputGuidedAimUp, inputGuidedAimDown })
+            {
+                inputGuidedAimOriginals.Add(action, new List<BindingSource>(action.UnfilteredBindings));
+                action.ClearBindings();
+                ResponseBinding binding = new ResponseBinding();
+                if (!action.AddBinding(binding))
+                    throw new InvalidOperationException("the native aim action " + action.Name
+                        + " refused the isolated binding");
+                inputGuidedAimBindings.Add(action, binding);
+            }
+        }
+        catch (Exception error)
+        {
+            inputGuidedAimDriveFailure = error.Message;
+            InputGuidedRestoreAimBindings();
+            return false;
+        }
+        inputGuidedAimBindingsIsolated = true;
+        inputGuidedAimBindingsCurrent = true;
+        inputGuidedAimDrive = "native-actions:AimRight+AimLeft+AimUp+AimDown;"
+            + "forceAimPoint(unadjustedAimPoint)";
+        Log("INPUT-GUIDED aim-drive installed actions=" + String.Join("/", new string[] {
+            inputGuidedAimRight.Name, inputGuidedAimLeft.Name, inputGuidedAimUp.Name, inputGuidedAimDown.Name })
+            + " player=" + inputGuidedPlayer.PlayerIDX + " drive=" + inputGuidedAimDrive);
+        return true;
+    }
+
+    // One frame of the driven owner aim, written to BOTH real sources so exactly one of them is read by
+    // the original with a direction this entry drove: the forced aim point the engine copies into
+    // `unadjustedAimPoint` (keyboard/mouse branch) and the native aim-axis bindings (gamepad branch).
+    private void InputGuidedDriveAim(Vector2 aimPoint, float angle)
+    {
+        DriveInputGuidedAim(aimPoint);
+        if (!inputGuidedAimBindingsIsolated) return;
+        float radians = angle * Mathf.Deg2Rad;
+        float x = Mathf.Cos(radians);
+        float y = Mathf.Sin(radians);
+        // The action set combines the four one-axis actions into the same right-stick vector the original
+        // reads, so the driven direction is expressed as its two axis components.
+        inputGuidedAimBindings[inputGuidedAimRight].value = Mathf.Max(0f, x);
+        inputGuidedAimBindings[inputGuidedAimLeft].value = Mathf.Max(0f, -x);
+        inputGuidedAimBindings[inputGuidedAimUp].value = Mathf.Max(0f, y);
+        inputGuidedAimBindings[inputGuidedAimDown].value = Mathf.Max(0f, -y);
+    }
+
+    // Whether the bindings this entry installed are still the ones the player's own action set is using.
+    // A hot-plugged device makes the game rebuild the action set, which silently removes them; that must
+    // invalidate the owner-steer observation instead of leaving it looking connected.
+    private void InputGuidedVerifyAimBindings()
+    {
+        if (!inputGuidedAimBindingsIsolated) return;
+        BraveInput input = null;
+        try { input = BraveInput.GetInstanceForPlayer(inputGuidedPlayer == null ? 0 : inputGuidedPlayer.PlayerIDX); }
+        catch (Exception) { input = null; }
+        if (input == null || !object.ReferenceEquals(input.ActiveActions, inputGuidedActions))
+        {
+            inputGuidedAimBindingsCurrent = false;
+            return;
+        }
+        foreach (KeyValuePair<PlayerAction, ResponseBinding> entry in inputGuidedAimBindings)
+            if (entry.Key.UnfilteredBindings == null || !entry.Key.UnfilteredBindings.Contains(entry.Value))
+            {
+                inputGuidedAimBindingsCurrent = false;
+                return;
+            }
+        inputGuidedAimBindingsCurrent = true;
+    }
+
+    private void InputGuidedRestoreAimBindings()
+    {
+        foreach (ResponseBinding binding in inputGuidedAimBindings.Values) binding.value = 0f;
+        foreach (KeyValuePair<PlayerAction, List<BindingSource>> entry in inputGuidedAimOriginals)
+        {
+            entry.Key.ClearBindings();
+            foreach (BindingSource binding in entry.Value) entry.Key.AddBinding(binding);
+        }
+        inputGuidedAimBindings.Clear();
+        inputGuidedAimOriginals.Clear();
+        inputGuidedAimBindingsIsolated = false;
+        inputGuidedActions = null;
+    }
+
+    // The fixture-health this window really ran at, per player: published instead of a constant, so a
+    // run whose raise was silently undone is visible in the evidence.
+    private void InputGuidedRecordFixtureHealth()
+    {
+        InstanceRecordFixtureHealth();
+        inputGuidedFixtureHealthPlayers = fixtureHealthPlayers.Count;
+        bool any = false;
+        for (int i = 0; i < fixtureHealthPlayers.Count && i < fixtureHealthObserved.Count; i++)
+        {
+            float maximum = fixtureHealthObserved[i];
+            if (maximum <= 0f) continue;
+            inputGuidedFixtureHealth = any ? Mathf.Min(inputGuidedFixtureHealth, maximum) : maximum;
+            any = true;
+        }
+        if (!any) inputGuidedFixtureHealth = 0f;
     }
 
     // The real fire, split across real frames: the player's own native input path (`forceFire*` plus
@@ -1337,10 +1616,27 @@ public sealed partial class RealPlayProbe
                 + inputGuidedTurnViolated);
             InputGuidedCheck(inputGuidedOwnerSteerObserved,
                 "the original turned toward its OWN shooter's driven aim source");
+            // The owner-steer row above is only meaningful if the source the original actually read was
+            // the one this entry drove. On the gamepad branch that source is the native aim axis, so the
+            // drive has to be installed, still current, and readable on every measured frame; on the
+            // keyboard/mouse branch it is the forced aim point, which is driven on every frame too.
+            bool gamepadBranch = inputGuidedAimBranch != null
+                && inputGuidedAimBranch.StartsWith("gamepad", StringComparison.Ordinal);
+            bool aimSourceDriven = !gamepadBranch
+                || (inputGuidedAimBindingsIsolated && inputGuidedAimBindingsCurrent);
+            InputGuidedCheck(aimSourceDriven && inputGuidedAimSourceReads > 0 && inputGuidedAimSourceMisses == 0,
+                "the owner-aim source the original reads was really driven and readable on every measured frame"
+                + " branch=" + (inputGuidedAimBranch == null ? "-" : inputGuidedAimBranch)
+                + " reads=" + inputGuidedAimSourceReads + " misses=" + inputGuidedAimSourceMisses
+                + " drive=" + (inputGuidedAimDrive == null ? (inputGuidedAimDriveFailure ?? "-") : inputGuidedAimDrive));
+            // Not "at least one": every shot this peer fired has to have really ended inside the
+            // observation window, recorded where the engine raises that end. The count is kept in the
+            // check text so a partial result can never read as a full one.
             int ended = 0;
             foreach (InputGuidedShot shot in inputGuidedShots)
                 if (shot.owned && shot.ended) ended++;
-            InputGuidedCheck(ended > 0, "the original projectiles really ended ended=" + ended
+            InputGuidedCheck(inputGuidedOwnCreated > 0 && ended == inputGuidedOwnCreated,
+                "every original projectile really ended inside the observation window ended=" + ended
                 + " of " + inputGuidedOwnCreated);
         }
         else
@@ -1433,6 +1729,7 @@ public sealed partial class RealPlayProbe
                 "identityChannel", shot.identityChannel,
                 "firstFrame", shot.firstFrame, "lastFrame", shot.lastFrame,
                 "initialDirection", shot.initialDirection, "baseSpeed", shot.baseSpeed,
+                "baseRange", shot.baseRange, "pathLength", shot.pathLength,
                 "trackingSpeed", shot.trackingSpeed, "dumbfireTime", shot.dumbfireTime,
                 "spawnedSeconds", shot.spawnedSeconds, "firstTurnSeconds", shot.firstTurnSeconds,
                 "maximumFrameDelta", shot.maximumFrameDelta,
@@ -1440,7 +1737,9 @@ public sealed partial class RealPlayProbe
                 "turned", shot.turned, "trackedAim", shot.trackedAim,
                 "minimumTurnBudget", shot.minimumTurnBudget,
                 "ended", shot.ended, "end", shot.end, "terminations", shot.terminations,
-                "directionAtEnd", shot.directionAtEnd, "aimAngleAtEnd", shot.aimAngleAtEnd,
+                "endedSeconds", shot.endedSeconds,
+                "directionAtEnd", shot.directionAtEnd, "directionOnDestruction", shot.directionOnDestruction,
+                "aimAngleAtEnd", shot.aimAngleAtEnd,
                 "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt, "rows", shot.rows,
                 "stride", shot.stride, "capacity", shot.capacity,
                 "downsampledFrames", shot.downsampleSkipped, "sampledFrames", shot.sampledFrames,
@@ -1467,7 +1766,13 @@ public sealed partial class RealPlayProbe
         }
         times.Sort();
         int trajectoryRows = 0;
-        foreach (InputGuidedShot shot in inputGuidedShots) if (shot.owned) trajectoryRows += shot.rows;
+        int endedShots = 0;
+        foreach (InputGuidedShot shot in inputGuidedShots)
+        {
+            if (!shot.owned) continue;
+            trajectoryRows += shot.rows;
+            if (shot.ended) endedShots++;
+        }
         List<Dictionary<string, object>> pulses = new List<Dictionary<string, object>>();
         foreach (InputGuidedPulse pulse in inputGuidedPulses)
             pulses.Add(InputGuidedObject("ordinal", pulse.ordinal,
@@ -1497,6 +1802,13 @@ public sealed partial class RealPlayProbe
             "status", inputGuidedPassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
             "measurement", inputGuidedObservation, "config", config,
             "aimBranch", inputGuidedAimBranch, "drivenAimAngle", inputGuidedDrivenAimAngle,
+            // The owner-aim source: which branch the engine selected, which real sources this entry drove,
+            // whether that drive was still installed, and how often the branch's own source was readable.
+            "aimDrive", inputGuidedAimDrive, "aimDriveFailure", inputGuidedAimDriveFailure,
+            "aimBindingsIsolated", inputGuidedAimBindingsIsolated,
+            "aimBindingsCurrent", inputGuidedAimBindingsCurrent,
+            "aimSourceReads", inputGuidedAimSourceReads, "aimSourceMisses", inputGuidedAimSourceMisses,
+            "aimSweepDegrees", inputGuidedAimSweepDegrees,
             "ownAimOffset", inputGuidedOwnAimOffset, "aimedFrames", inputGuidedClientAimed,
             "aimedSeconds", inputGuidedObservedSeconds, "shooters", inputGuidedShooters,
             "requestedCount", inputGuidedDispatched, "dispatched", inputGuidedDispatched,
@@ -1515,7 +1827,10 @@ public sealed partial class RealPlayProbe
             "pulses", pulses, "fireProbeInstalled", inputGuidedShootMethod != null,
             "minimumHoldFrames", InputGuidedMinimumHoldFrames,
             "unbound", inputGuidedUnbound, "duplicate", inputGuidedDuplicate,
+            // peakAlive is the product's own host/world-id map (empty for player shots, which travel on
+            // localPlayerShots); sourcePeak is the real count of this peer's own originals alive at once.
             "peakAlive", inputGuidedPeakAlive, "sourcePeak", inputGuidedSourcePeak,
+            "endedCount", endedShots,
             "shots", shots, "worldIds", new List<uint>(inputGuidedSeenIds), "sightings", inputGuidedSightings,
             "loads", inputGuidedLoads, "checks", inputGuidedChecks,
             "ownerSteerObserved", inputGuidedOwnerSteerObserved, "guidedObserved", inputGuidedGuidedObserved,
@@ -1527,6 +1842,7 @@ public sealed partial class RealPlayProbe
             "samplesPerSecond", InputGuidedSamplesPerSecond, "downsampledFrames", inputGuidedDownsampleSkipped,
             "rowDrops", inputGuidedRowsDropped, "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", inputGuidedObservedSeconds, "loadSeconds", inputGuidedLoadSeconds,
+            "drainSeconds", inputGuidedDrainSeconds,
             "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
             "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
             "maximumMs", times.Count == 0 ? 0f : times[times.Count - 1],
@@ -1540,14 +1856,20 @@ public sealed partial class RealPlayProbe
             "laneCandidate", inputGuidedLaneCandidate, "laneCandidates", inputGuidedLaneCandidates,
             "laneScans", inputGuidedLaneScans, "positiveClearance", inputGuidedPositiveClearance,
             "negativeClearance", inputGuidedNegativeClearance, "requiredClearance", inputGuidedRequiredClearance,
-            "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            "fixtureHealth", inputGuidedFixtureHealth, "fixtureHealthPlayers", inputGuidedFixtureHealthPlayers,
+            "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "boundary", "Original vanilla InputGuidedProjectile: the running PickupObjectDatabase is walked for a Gun whose own "
                 + "module projectile carries the original InputGuidedProjectile, and that gun is equipped through the player's own "
                 + "inventory and fired through the player's own native input path (forceFire/forceFireDown/forceFireUp plus "
-                + "forceAimPoint, which the engine itself copies into unadjustedAimPoint).  Both peers are shooters with deliberately "
+                + "forceAimPoint, which the engine itself copies into unadjustedAimPoint).  The owner aim is driven through BOTH real "
+                + "sources the original can select between (the forced aim point, and the player's own native aim-axis bindings that "
+                + "the gamepad branch reads), so the branch the engine's own IsKeyboardAndMouse() selected always reads a direction "
+                + "this entry really drove; the branch, the drive, and the per-frame read/miss counts are published.  Both peers are shooters with deliberately "
                 + "different aim directions, so each bullet follows its OWN shooter's input; the straight dumbfire phase, the "
                 + "trackingSpeed * DeltaTime MoveTowardsAngle turn and the inherited Projectile range/collision end are all the "
-                + "engine's own code.  The client never re-drives a trajectory and never re-aims a replica.  The source-side fire is a real "
+                + "engine's own code.  This prefab carries no BulletScriptBehavior, so the end of each original is recorded from "
+                + "Projectile's own destruction event, with the measured lifetime and sampled path published next to the prefab's own "
+                + "range, and every shot this peer fired is required to have really ended.  The client never re-drives a trajectory and never re-aims a replica.  The source-side fire is a real "
                 + "cross-frame press/hold/release (forceFireDown then forceFire then forceFireUp, each on its own frame, because "
                 + "PlayerController reads those flags once per Update), so dispatch, fire entry, ammo and the real spawned count are four "
                 + "separately measured numbers.  Motion pre-allocates each object's series from the run's own window and writes it on a "

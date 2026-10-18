@@ -101,12 +101,25 @@ Check ($module.Contains('GetNestedType("BigBullet", BindingFlags.NonPublic)')) '
 # The per-tick block is the Motion axis' own (#64's fix).
 Check ($module.Contains('if (!gatlingGullMotion) return rows;')) 'per-tick rows are gated on the Motion axis'
 Check ($module.Contains('"motionRowsPublished", gatlingGullMotion,')) 'every bullet states whether its per-tick rows were published'
+# The cross-peer id join is made against the authority's COMPLETE enemy-id set: the sweep is opened with
+# the session (not with the measured window), sampled per frame, and published with its own coverage
+# counters. The ticket's own ids stay a separate record, so the ring join is never widened or weakened.
+Check ($module.Contains('if (gatlingGullHostSweep) SweepGatlingGullHostIds();')) 'the complete enemy-id set is swept per frame'
+Check ($module.Contains('gatlingGullHostSweep = role == "A";')) 'the sweep opens with the session on the authority'
+Check ($module.Contains('"hostCreatedIds", GatlingGullIdRows(gatlingGullHostCreatedIds),')) 'the complete enemy-id set is published with the ticket ids'
+Check ($module.Contains('if (!gatlingGullHostCreatedIds.Contains(id)) gatlingGullHostCreatedIds.Add(id);')) 'the complete set is closed over this ticket''s own recorded ids'
+$wrapperText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $wrapper))
+Check ($wrapperText.Contains('$foreign=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostCreatedIds})')) 'the client ids are judged against the authority complete enemy-id set'
+Check (-not $wrapperText.Contains('$foreign=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostIds})')) 'the client ids are not judged against the ticket-only id set'
+Check ($wrapperText.Contains('$receipt.missingHostIds=@($receipt.hostIds|Where-Object {$_ -notin $receipt.clientIds})')) 'the ticket ids the client never received are published as evidence'
+Check ($wrapperText.Contains('if($match.Count -lt 1){throw ''No client projectile id matched an authority id.''}')) 'at least one ticket id must still match on the client'
 
 # Every observation the wrapper asserts must have a counter the driver really publishes.
 foreach($field in @('bankScanned','bankMatches','actorEntry','bigBulletKey','childBankKey','windowFrames',
     'windowBulletFrames','windowCoveredVolley','ringPhaseRounds','ringPhasesInOriginalRange','ringPhaseDistinct',
     'controlPerformed','controlRefused','controlEngineFireCalls','controlEngineChildren','controlFlagTrueFireCalls',
     'controlFlagTrueChildren','sawEngineRing','hostIds','hostParentIds','hostChildIds','remoteIdLimit',
+    'hostCreatedIds','hostCreatedCount','hostCreatedSweeps',
     'remoteReceived','remoteProjectiles','unobserved','uncovered','checks','conclusions')){
     Check ($module.Contains('"' + $field + '"')) "the driver publishes $field"
 }

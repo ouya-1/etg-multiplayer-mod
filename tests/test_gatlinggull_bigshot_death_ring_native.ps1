@@ -265,15 +265,32 @@ try{
     if($receipt.childIds.Count -lt 32){throw "The authority published only $($receipt.childIds.Count) ring child world ids."}
     if(@($receipt.childIds|Where-Object {$_ -in $receipt.parentIds}).Count -ne 0){throw 'A ring child world id is also the parent world id.'}
     if($receipt.clientIds.Count -eq 0){throw 'The client received no replicated projectile at all.'}
-    # The client's id set is legitimately a SUBSET: the product broadcasts at most 24 records per 0x30
-    # packet every ProjectileSnapshotInterval = 0.05 s (src/EtgMultiplayerProjectiles.cs
+    # The authority's COMPLETE enemy-id set for this window, published by the driver as the union of the
+    # product's own hostProjectileIds table over the frames it swept (src/EtgMultiplayerProjectiles.cs:614-631
+    # RegisterHostProjectile assigns on the authority only). The client's list is a list of ids the authority
+    # assigned, so the only authority set that can answer "the client published an id the authority never
+    # recorded" is this one. hostIds is this ticket's own 1+32 per round and stays a separate record.
+    $receipt.hostCreatedIds=@($a.hostCreatedIds|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    $receipt.hostCreatedSweeps=[int]$a.hostCreatedSweeps
+    if($receipt.hostCreatedIds.Count -lt 1){
+        throw "The authority published no complete enemy-id set for the window (sweeps=$($receipt.hostCreatedSweeps)), so the client's id list has nothing to be judged against."}
+    # The client's id set is legitimately a SUBSET of the ticket's own ids: the product broadcasts at most 24
+    # records per 0x30 packet every ProjectileSnapshotInterval = 0.05 s (src/EtgMultiplayerProjectiles.cs
     # TickProjectileSync) and expires a client entry after 0.75 s without a packet, so a 33-bullet volley
-    # fired in one tick cannot be held whole on the client. The join is therefore "every client id is a host
-    # id, at least one matches, the client id set is bounded" -- never a 1:1 count.
-    $foreign=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostIds})
+    # fired in one tick cannot be held whole on the client. The join is therefore "every client id was
+    # recorded by the authority, at least one of this ticket's ids matches, the client id set is bounded" --
+    # never a 1:1 count. Which of this ticket's ids the client never received is published as evidence
+    # below, not turned into a verdict: the broadcast bound makes a whole-ring client list impossible.
+    $foreign=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostCreatedIds})
+    $receipt.foreignClientIds=$foreign
     if($foreign.Count -ne 0){throw "The client published projectile id(s) the authority never recorded: $($foreign -join ',')"}
     $match=@($receipt.clientIds|Where-Object {$_ -in $receipt.hostIds})
+    $receipt.matchedHostIds=$match
     if($match.Count -lt 1){throw 'No client projectile id matched an authority id.'}
+    # Evidence, not a closing condition: the ids of this ticket's own volley the client never held, so the
+    # next run can read them instead of inferring them from a count.
+    $receipt.missingHostIds=@($receipt.hostIds|Where-Object {$_ -notin $receipt.clientIds})
+    $receipt.missingHostIdCount=$receipt.missingHostIds.Count
     if($receipt.clientIds.Count -gt [int]$a.remoteIdLimit){throw "The client id set $($receipt.clientIds.Count) exceeds its published bound $($a.remoteIdLimit)."}
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}

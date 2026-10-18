@@ -262,6 +262,20 @@ public sealed partial class RealPlayProbe
     private readonly List<uint> gatlingGullHostIds = new List<uint>();
     private readonly List<uint> gatlingGullHostParentIds = new List<uint>();
     private readonly List<uint> gatlingGullHostChildIds = new List<uint>();
+    // The COMPLETE authority-side enemy-id set for this session: every id the product itself published out
+    // of its own hostProjectileIds table at any sampled frame, not only this ticket's parent and ring. The
+    // product assigns replicated enemy ids on the authority alone (src/EtgMultiplayerProjectiles.cs:614-631
+    // RegisterHostProjectile, reached from the AIBulletBank creation hook, the AIShooter hook and the
+    // per-tick rescan), so an id the client publishes that is absent from this set is an id the authority
+    // never recorded -- which is the only form in which that claim can be asked. Judging it against
+    // hostIds, a set of exactly this ticket's 1+32 ids per round, asked a whole-arena question of one
+    // volley.
+    private readonly List<uint> gatlingGullHostCreatedIds = new List<uint>();
+    // The sweep opens with this session's observation and closes in the run's own finally, so it spans the
+    // same interval in which the client accumulates its replica rows (ObserveGatlingGullReplicas samples on
+    // this same per-frame cadence).
+    private bool gatlingGullHostSweep;
+    private int gatlingGullHostCreatedSweeps;
     private int gatlingGullRemoteReceived, gatlingGullRemoteMissingProjectile, gatlingGullRemoteMissingSprite;
     private int gatlingGullRemoteRendererDisabled, gatlingGullRemoteOnScreen, gatlingGullRemoteSampled;
     private int gatlingGullRemoteRowsDropped;
@@ -871,6 +885,25 @@ public sealed partial class RealPlayProbe
         return ids != null && ids.TryGetValue(projectile, out id) ? id : 0;
     }
 
+    // One frame of the authority's complete enemy-id set. hostProjectileIds is the product's own published
+    // table: RegisterHostProjectile writes the freshly assigned id there and broadcasts the record in the
+    // same call, and the entry is removed when the projectile ends, so the union over the sampled frames is
+    // every id this authority really published during the session. A single read at the end of the run
+    // would answer only what was still alive and would drop every id the ring outlived, which is why the
+    // sweep is per frame. Nothing is invented here: an id enters the set only because the product itself put
+    // it in its table.
+    private void SweepGatlingGullHostIds()
+    {
+        IDictionary<Projectile, uint> published = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
+        if (published == null) return;
+        gatlingGullHostCreatedSweeps++;
+        foreach (KeyValuePair<Projectile, uint> entry in published)
+        {
+            if (entry.Value == 0) continue;
+            if (!gatlingGullHostCreatedIds.Contains(entry.Value)) gatlingGullHostCreatedIds.Add(entry.Value);
+        }
+    }
+
     private void GatlingGullCheck(bool passed, string name)
     {
         gatlingGullChecks.Add(new Dictionary<string, object> { { "name", name }, { "passed", passed } });
@@ -964,6 +997,11 @@ public sealed partial class RealPlayProbe
     // received, and it counts how much of the measured window had bullets.
     private void ObserveGatlingGullFrame()
     {
+        // The authority's complete id set is swept before the running guard: it is the set the client's own
+        // id list is judged against, so it has to open with the session rather than with the measured
+        // window -- a bullet still in flight out of the idle baseline is a bullet the authority really
+        // created, and leaving it out would report it as an id the authority never recorded.
+        if (gatlingGullHostSweep) SweepGatlingGullHostIds();
         if (!gatlingGullRunning) return;
         // The idle baseline (phase 1) and the post-round tail (phase 3) are deliberately not part of the
         // measured window; only the live-volley phase is.
@@ -1527,6 +1565,10 @@ public sealed partial class RealPlayProbe
             projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
             projectileCaseFrameDrops = 0;
             projectileCaseMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+            // The authority's complete id set and the client's replica rows are collected over the same
+            // span: this line opens the session on both peers, so the sweep starts here and not at the
+            // measured window.
+            gatlingGullHostSweep = role == "A";
             projectileCaseStarted = Time.realtimeSinceStartup;
             BeginProjectileCasePhase(1); yield return new WaitForSeconds(2f);
             yield return Barrier("gatlinggull-idle");
@@ -1605,6 +1647,7 @@ public sealed partial class RealPlayProbe
         finally
         {
             gatlingGullRunning = false;
+            gatlingGullHostSweep = false;
             BeginProjectileCasePhase(0);
             Application.targetFrameRate = oldFps;
             QualitySettings.vSyncCount = oldVsync;
@@ -1664,6 +1707,17 @@ public sealed partial class RealPlayProbe
             if (gatlingGullHostIds.Count == 0)
                 GatlingGullUnobserved("peersSync", "the volley's world id on the authority",
                     "no recorded parent or ring child carried a non-zero world id");
+            // The complete set is the object the client's id list is joined against, so its own coverage is
+            // stated in this group: a session the authority never swept cannot answer "the client published
+            // an id the authority never recorded", and that must make the verdict false here instead of
+            // leaving the wrapper to compare a whole-arena list against an empty set.
+            GatlingGullGroupCheck("peersSync", gatlingGullHostCreatedSweeps > 0,
+                "authority swept its own complete enemy-id set: " + gatlingGullHostCreatedSweeps
+                + " frames, " + gatlingGullHostCreatedIds.Count + " ids");
+            if (gatlingGullHostCreatedSweeps == 0)
+                GatlingGullUnobserved("peersSync", "the authority's complete enemy-id set for the window",
+                    "hostProjectileIds was never readable while the session was open, so the client's id "
+                    + "list has no authority set to be joined against");
             return;
         }
         GatlingGullGroupCheck("peersSync", gatlingGullRemoteReceived > 0,
@@ -1860,6 +1914,11 @@ public sealed partial class RealPlayProbe
                 }
             }
         }
+        // Every id of this ticket's own two classes was read out of hostProjectileIds as well, so the
+        // complete set is closed over them by construction: a child that spawned and ended inside one frame
+        // interval would otherwise be missing from the sweep although its id was really recorded.
+        foreach (uint id in gatlingGullHostIds)
+            if (!gatlingGullHostCreatedIds.Contains(id)) gatlingGullHostCreatedIds.Add(id);
         gatlingGullSawEngineRing = false;
         foreach (GatlingGullBullet parent in GatlingGullRecords(gatlingGullRounds, true))
             if (parent.children.Count > 0 && parent.preventSpawnsSeen == 0) gatlingGullSawEngineRing = true;
@@ -2394,6 +2453,11 @@ public sealed partial class RealPlayProbe
             "hostIds", GatlingGullIdRows(gatlingGullHostIds),
             "hostParentIds", GatlingGullIdRows(gatlingGullHostParentIds),
             "hostChildIds", GatlingGullIdRows(gatlingGullHostChildIds),
+            // The complete authority-side set the client's id list is joined against, with its own coverage
+            // counters so a reader can tell a swept window from an unread one.
+            "hostCreatedIds", GatlingGullIdRows(gatlingGullHostCreatedIds),
+            "hostCreatedCount", gatlingGullHostCreatedIds.Count,
+            "hostCreatedSweeps", gatlingGullHostCreatedSweeps,
             "ringPhases", phases, "ringPhaseRounds", gatlingGullRingPhaseRounds,
             "ringPhasesInOriginalRange", gatlingGullRingPhaseInRange,
             "ringPhaseDistinct", distinctPhases,
@@ -2464,7 +2528,14 @@ public sealed partial class RealPlayProbe
                 + "never presented as evidence that a bullet reached the screen; onScreenSamples is the "
                 + "separate, real viewport evidence computed with camera.WorldToViewportPoint against the "
                 + "live main camera. The in-fire PNGs are the human-checkable artifact: their rows carry the "
-                + "request frame and say so. Per-tick motion rows are published on the Motion axis alone.");
+                + "request frame and say so. Per-tick motion rows are published on the Motion axis alone. The "
+                + "cross-peer id join is made against the authority's COMPLETE enemy-id set for the window "
+                + "(hostCreatedIds: the union of the product's own published table over the sampled frames, "
+                + "closed over this ticket's own parent/ring ids), never against this ticket's 1+32 ids "
+                + "alone; the ticket's own ids keep their separate hostIds record, and the ids the client "
+                + "never received are published as evidence rather than asserted, because the product "
+                + "broadcasts at most 24 records per 0.05 s packet and a 33-bullet volley fired in one tick "
+                + "cannot be held whole on the client.");
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed)

@@ -84,11 +84,36 @@ try{
     if(-not($a.guidedObserved -and $a.rateLimitObserved -and -not $a.turnViolated)){
         throw 'The authority did not observe the original dumbfire->guided turn inside the trackingSpeed bound.'
     }
+    # The owner-aim source the original reads has to have been the one this entry drove, on every measured
+    # frame: a branch label on its own is not evidence, and a source no fixture drove must fail here.
+    if([int]$a.aimSourceReads -le 0 -or [int]$a.aimSourceMisses -ne 0){
+        throw ('The authority never read a driven owner-aim direction on every measured frame reads=' +
+            $a.aimSourceReads + ' misses=' + $a.aimSourceMisses + ' branch=' + $a.aimBranch + ' drive=' + $a.aimDrive)
+    }
+    if([string]$a.aimBranch -like 'gamepad*' -and -not([bool]$a.aimBindingsIsolated -and [bool]$a.aimBindingsCurrent)){
+        throw ('The gamepad owner-aim branch was never driven through the native aim bindings isolated=' +
+            $a.aimBindingsIsolated + ' current=' + $a.aimBindingsCurrent + ' drive=' + $a.aimDrive)
+    }
     if($Measurement -eq 'Motion'){
         # The native main path: the shooter turns toward its OWN aim while the other peer holds a
         # different direction. A is the shooter, B drives its own aim elsewhere and observes A.
         if(-not($a.ownerSteerObserved -and $b.viewerIgnored)){
             throw 'Motion did not observe the original turning toward its own shooter while the viewer held a different aim.'
+        }
+        # Every original the authority fired has to have really ended inside the observation window, with a
+        # recorded lifetime and a named end. "At least one ended" is not the ticket's bar, and a bullet that
+        # is still alive when the evidence is written is not counted as ended.
+        $authorityShots=@($a.shots|Where-Object {$_.owned})
+        if($authorityShots.Count -eq 0){throw 'The authority fired no original input-guided projectile.'}
+        $openShots=@($authorityShots|Where-Object {
+            (-not $_.ended) -or ([long]$_.endedAt -le [long]$_.spawnedAt) -or [string]::IsNullOrEmpty([string]$_.end)
+        })
+        if($openShots.Count -ne 0){
+            throw ('The authority left ' + $openShots.Count + ' of ' + $authorityShots.Count +
+                ' original input-guided projectiles without a recorded end.')
+        }
+        if([int]$a.endedCount -ne [int]$a.ownCreated){
+            throw ('The authority ended ' + $a.endedCount + ' of the ' + $a.ownCreated + ' originals it created.')
         }
     }
     $hostIds=@($a.shots|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
@@ -119,7 +144,7 @@ try{
     if(-not $resourceVisible){throw 'A replicated input-guided ID was observed without a visible resource.'}
     $receipt.config=$a.config
     $receipt.hostIds=$hostIds;$receipt.clientIds=$clientIds
-    $receipt.authorityEvidence=@{guidedObserved=$a.guidedObserved;ownerSteerObserved=$a.ownerSteerObserved;rateLimitObserved=$a.rateLimitObserved;turnViolated=$a.turnViolated;viewerIgnored=$b.viewerIgnored;aimBranch=$a.aimBranch}
+    $receipt.authorityEvidence=@{guidedObserved=$a.guidedObserved;ownerSteerObserved=$a.ownerSteerObserved;rateLimitObserved=$a.rateLimitObserved;turnViolated=$a.turnViolated;viewerIgnored=$b.viewerIgnored;aimBranch=$a.aimBranch;aimDrive=$a.aimDrive;aimSourceReads=$a.aimSourceReads;aimSourceMisses=$a.aimSourceMisses;endedCount=$a.endedCount;ownCreated=$a.ownCreated}
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{
