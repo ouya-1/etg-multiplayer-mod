@@ -53,3 +53,54 @@
 | #59 Motion | 单组地雷 | 22.3 / 110.8 ms | 3 | 32.0 / 518.3 ms | 5 |
 
 其余各轴 p99 均在 20-32ms、>100ms 为 0。⇒ **尖峰集中在"大量子体同时生成/复制"的负载上，且客机侧明显比权威端重**（#57 客机 35 帧 vs 权威 20 帧；#52 两端接近）。
+
+## 七、第二批：再 4 票关闭、7 票退回，以及一条影响所有测量结论的发现
+
+### 已关闭（通过）
+| 票 | 结局 | 关键读数 |
+|---|---|---|
+| **#43** grenade-height-bounce | **通过 / closed**（评论 5117） | 两轴 A 16/B 5 全过；`totalBounces=20`、`wallBounces=6`、`heightResidualMaximum=0.0`、`gravityResidualMaximum=2.35e-07`、六发 `end=HandleDestruction:TileMap`；p99≈21ms、>100ms 0。 |
+
+累计已关闭：**#41、#42、#43、#57**（4 张）。
+
+### 本轮退回（含次数）
+| 票 | 次 | 卡点 |
+|---|---|---|
+| #36 | 3 | Performance 轴**已全绿**（A 652/0、64 波 320 发、峰值 181、loadFrames=5289）；Motion 剩 `teleports=1 stalls=76~83` 与 4 条 lane（excursion 仍比 lane 长 0.9~1.3） |
+| #46 | 3 | 场地已修好（`positive=39 > required=24.25`、`laneCandidate=0/1`）；剩 `unbound=2`、`changes=0`、光束未退场、`rowsDropped=1284` |
+| #59 | 3 | Performance 首次拿到读数；`ExplodeOnDeath` 移除 0/9、4/9、5/9，击杀源名不对，客机 16 窗口只有 2 个含活弹 |
+| #37 | 2 | Performance 首次拿到读数；`peakAlive=1 < floor=2`，load level 2/3 并发没保持 |
+| #44 | 1 | 只剩 `vfx=0` 一条（`created=2`、其余全过） |
+| #45 | 1 | 两轴 `created=0`（蓄力模块需按 ChargeTime 0.25s 真实按住） |
+| #48 | 1 | 产品缺口：客机无 `Projectile`，`ProjectileSpawnedTrailModifier` 客机永不执行 |
+| #51 | 1 | wiggle 波形残差 0.05~1.48；客机少收 6/280 个 host id |
+| #52 | 1 | 客机聚簇拒收（已改按波次分段） |
+| #56 | 1 | 判据全绿但缺票面第 1 条要求的隐藏窗口/VFX/剩余寿命（已补） |
+| #60 | 1 | 原版脚本未走到最后一对 double ring；客机到达帧恒 0 |
+| #66 / #67 | 1 / 1 | 火箭从不命中玩家、A 端 id 上限每轮差 1、B 端 0 轮 |
+| #81 | 1 | A 端没生成真正的 boss actor，12 条由其派生 |
+
+### **关键发现：此前所有「FRAME_HEARTBEAT_STALLED」都是看门狗门槛误判**
+
+跑测目录里的 `player.log`（Unity 侧）有 `FRAME-STATS` 行。把被判定卡死的运行逐个翻出来后：
+
+| 票/轴 | 口径 | 客机最长单帧 |
+|---|---|---|
+| #37 Performance | 心跳 20s / Responding 15s | **1709.17ms**（本来就不该判死） |
+| #59 Performance | 同上 | 21062.79ms |
+| #59 Performance | 45s / 45s | **45610.68ms** |
+| #59 Performance | **90s / 90s 且不并行编译** | **1573.71ms** |
+
+同一张票、同一候选，唯一变量是"同时有几个 csc 编译进程在抢 CPU"。⇒ 客机是在**主线程上同步生成整层**，机器被占满时单帧可拖到 21~46 秒；探针两道看门狗（心跳 20 秒、`Process.Responding` 15 秒）比它短，于是运行在加载完成前就被判死。
+
+处置：`tests/run_real_play_probe.ps1` 两道门统一放宽到 **90 秒**，慢加载改由 `FRAME-STATS` 的 `maxMs` 如实记录。**这条更正使 #37、#59 的 Performance 轴从「无读数」变为「有读数」**，且那几次卡死不计入票面失败次数。
+
+调度纪律补充：**跑原生时不得并行任何编译**。
+
+## 八、换层加载优化（票 #237，用户新需求）
+
+用户明确：「改加载是新需求，和卡住没关系」。
+
+已合入第一步：客机换层请求不再被 `ClientDelayedFloorGuard` 静默丢弃，改为**有界记账（3 槽，同类只留最新 1 条）+ 在 follow 装载的两个消费点重放**，并带 `FLOOR-DEFERRED*` 有界日志。反证同时记入票内：卡死样本里 `sessionStarted=False`，旧 guard 当时并未阻挡，所以该改动**不是**卡死的原因。
+
+下一步（进行中）：**描述符前移 + 两端并行生成**——在"目的地与种子已确定、主机尚未开始加载"时即广播 `MsgFloorDescriptor`，使客机与主机同时生成；布局一致性屏障（`MsgFloorReady` 布局指纹）保持不变；新增 `FLOOR-TIMING` 日志用于量出"客机开始加载 − 主机开始加载"的重叠时长。
