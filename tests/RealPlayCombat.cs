@@ -980,8 +980,117 @@ public sealed partial class RealPlayProbe
             return "protectionContextUnavailable=" + error.GetType().Name + ":" + error.Message;
         }
     }
+    // ------------------------------------------------------------------ bounded damage-authority wait
+    // Native run native237-floors-clean7, floor 1 step 5 (Castle_Hub_003, client 137.23 s): the fight
+    // was still live when the product took damage authority for the local player. ProtectForRecovery
+    // sets both the recovery protection owner and native damage-off in the same call
+    // (src/EtgMultiplayerReconnect.cs:238-245, host continuation src/EtgMultiplayerHostContinuation.cs:159-161),
+    // so overridden=True recoveryOwner=True PreventAllDamage=True is the product working, not the bot
+    // firing into nothing. The guard below is unchanged; the tick only waits that exact state out for a
+    // bounded window, and the wait itself is logged, capped and still fails when it runs out.
+    private const float c_combatDamageWaitLog = 2f;
+    private float combatDamageWaitSince = -1f, combatDamageWaitLogAt;
+    private string combatDamageWaitPhase = "none";
+    private float CombatDamageWaitSeconds
+    {
+        get
+        {
+            // Same -etgm-progression-seconds budget the floor fixture already carries
+            // (run_real_play_probe.ps1 -ProgressionSeconds, default 300 -> 20 s here), bounded so a wait
+            // can never outlive the 75 s room walk or 180 s fight deadline it is paused inside.
+            float seconds = FloorProgressionSeconds / 15f;
+            if (seconds < 5f) seconds = 5f;
+            if (seconds > 20f) seconds = 20f;
+            return seconds;
+        }
+    }
+    private static string CombatDamageWaitText(float seconds)
+    {
+        return seconds.ToString("F1", CultureInfo.InvariantCulture) + "s";
+    }
+    // Returns true while the tick must stay paused. Only the product's own recovery ownership is
+    // excused (owner is this player AND native input is overridden); everything else falls through to
+    // the unchanged strict guard in CombatTick.
+    private bool CombatDamageWaitHolds(string phase)
+    {
+        PlayerController protectedPlayer = combatPlayer;
+        if (protectedPlayer == null || protectedPlayer.healthHaver == null
+            || !protectedPlayer.healthHaver.PreventAllDamage)
+        {
+            CombatDamageWaitResume();
+            return false;
+        }
+        // Survival is never excused by the wait: a downed or dead local player is still a hard failure.
+        if (protectedPlayer.healthHaver.IsDead || Field<bool>("localDowned"))
+            throw new InvalidOperationException("Combat bot downed; survival not passed");
+        bool productOwned = protectedPlayer.IsInputOverridden
+            && Field<PlayerController>("recoveryProtectedPlayer") == protectedPlayer;
+        if (!productOwned)
+        {
+            // Damage is off but the product is not recovering this player: keep the strict verdict, and
+            // leave the abandoned wait visible instead of dropping it silently.
+            if (combatDamageWaitSince >= 0f)
+            {
+                float aborted = Time.realtimeSinceStartup - combatDamageWaitSince;
+                string abortedPhase = combatDamageWaitPhase;
+                combatDamageWaitSince = -1f; combatDamageWaitLogAt = 0f;
+                Log("COMBAT-DAMAGE-FAILED reason=not-product-owned waited=" + CombatDamageWaitText(aborted)
+                    + " phase=" + abortedPhase + " observedPhase=" + phase
+                    + " " + CombatProtectionContext(protectedPlayer));
+            }
+            return false;
+        }
+        float limit = CombatDamageWaitSeconds;
+        float now = Time.realtimeSinceStartup;
+        if (combatDamageWaitSince < 0f)
+        {
+            combatDamageWaitSince = now;
+            combatDamageWaitLogAt = now + c_combatDamageWaitLog;
+            combatDamageWaitPhase = phase;
+            Log("COMBAT-DAMAGE-WAIT reason=recovery-owner waited=0.0s limit=" + CombatDamageWaitText(limit)
+                + " phase=" + phase + " " + CombatProtectionContext(protectedPlayer));
+        }
+        float waited = now - combatDamageWaitSince;
+        if (waited >= limit)
+        {
+            string observed = CombatProtectionContext(protectedPlayer);
+            string startedPhase = combatDamageWaitPhase;
+            combatDamageWaitSince = -1f; combatDamageWaitLogAt = 0f;
+            Log("COMBAT-DAMAGE-TIMEOUT reason=recovery-owner waited=" + CombatDamageWaitText(waited)
+                + " limit=" + CombatDamageWaitText(limit) + " phase=" + phase + " " + observed);
+            // Keeps the guard's opening so an existing run log still greps the strict verdict, and adds
+            // the wait that preceded it plus the last flags observed.
+            throw new InvalidOperationException("Combat requires native damage enabled after recovery wait; waited="
+                + CombatDamageWaitText(waited) + " limit=" + CombatDamageWaitText(limit)
+                + " phase=" + phase + " startedPhase=" + startedPhase + " " + observed);
+        }
+        // Paused for the wait: no held trigger, no aim write, no forced walk. The product owns the
+        // character in this window (the same release the native-victory branch in WalkCombatRoom uses).
+        CombatTrigger(false);
+        protectedPlayer.forceAimPoint = null;
+        protectedPlayer.usingForcedInput = false; protectedPlayer.forcedInput = Vector2.zero;
+        if (now >= combatDamageWaitLogAt)
+        {
+            combatDamageWaitLogAt = now + c_combatDamageWaitLog;
+            Log("COMBAT-DAMAGE-WAIT reason=recovery-owner waited=" + CombatDamageWaitText(waited)
+                + " limit=" + CombatDamageWaitText(limit) + " phase=" + phase
+                + " " + CombatProtectionContext(protectedPlayer));
+        }
+        return true;
+    }
+    private void CombatDamageWaitResume()
+    {
+        if (combatDamageWaitSince < 0f) return;
+        float waited = Time.realtimeSinceStartup - combatDamageWaitSince;
+        string startedPhase = combatDamageWaitPhase;
+        combatDamageWaitSince = -1f; combatDamageWaitLogAt = 0f;
+        Log("COMBAT-DAMAGE-RESUME waited=" + CombatDamageWaitText(waited) + " startedPhase=" + startedPhase);
+    }
     private void CombatTick(string phase, Vector2 goal)
     {
+        // A product-owned damage window pauses the tick instead of failing it; every other frame still
+        // reaches the strict guard below unchanged.
+        if (CombatDamageWaitHolds(phase)) return;
         PlayerController player = combatPlayer;
         if (player.healthHaver.IsDead || Field<bool>("localDowned")) throw new InvalidOperationException("Combat bot downed; survival not passed");
         if (player.healthHaver.PreventAllDamage)
