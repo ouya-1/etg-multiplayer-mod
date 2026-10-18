@@ -31,6 +31,15 @@ if($record.issue_id -ne $issue -or $record.native_entry.admitted -ne $true -or
 if($record.projectile_id -cne $projectileId){throw 'TankTreader wrapper was pointed at another instance record.'}
 if($record.native_entry.source_sha256 -cne 'AFA0CC9301659D4C29771B12C146F1928DE5201CD5DF37D56047234B0AB327E4'){
     throw 'TankTreader wrapper was pointed at a record that names another decompiled source.'}
+# The record's own declared shape, never a constant invented here: Motion observes exactly one complete
+# original script, Performance observes the record's own eight overlapping ones. A request that does not
+# match it is refused before any output directory, product or process exists, so a Performance sample can
+# never be quietly reduced to a single script.
+if($Measurement -ceq 'Motion'){$declaredGroups=[int]$record.native_entry.groups_motion}
+else{$declaredGroups=[int]$record.native_entry.groups_performance}
+if($declaredGroups -lt 1){throw "The instance record declares no admitted script count for the $Measurement measurement."}
+if([int]$Groups -ne $declaredGroups){
+    throw "The $Measurement measurement observes $declaredGroups complete original script(s), not $Groups."}
 $Out=[IO.Path]::GetFullPath($Out)
 $build=[IO.Path]::GetFullPath((Join-Path $project 'build'))+'\'
 if(-not $Out.StartsWith($build,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)){throw 'Output must be a fresh build child.'}
@@ -47,7 +56,7 @@ if(-not $manifest.ok -or $manifest.stage -cne 'compiled' -or $manifest.retained.
 foreach($name in @('GIT_CONFIG_KEY_0','GIT_CONFIG_VALUE_0','GIT_CONFIG_COUNT')){[Environment]::SetEnvironmentVariable($name,$null,'Process')}
 $receipt=[ordered]@{
     schema=1;issue=$issue;projectileId=$projectileId;case=$instance;mode='Native';status='INCOMPLETE'
-    measurement=$Measurement;groups=$Groups;seconds=$Seconds;branch='hugeBullet'
+    measurement=$Measurement;groups=$Groups;declaredGroups=$declaredGroups;seconds=$Seconds;branch='hugeBullet'
     head=(git -C $project rev-parse HEAD);productSourceCommit=$manifest.baseline.head;productPath=$ProductPath;productSha256=$productHash
     productManifest=@{path=$manifestPath;sha256=(Get-FileHash -LiteralPath $manifestPath).Hash;sources=$manifest.identityFence.sources.digest;sourceCount=$manifest.identityFence.sources.count}
     instanceCaseSha256=$recordHash;sourceSha256=$record.source_sha256
@@ -152,11 +161,19 @@ try{
         if($p.fireDirectionType -cne 'Aim'){throw "The root fired the parent along $($p.fireDirectionType) instead of the original's Aim."}
         if([string]::IsNullOrEmpty($p.subBulletType) -or $p.subBulletType -notlike '*TankTreaderAreaDenial1+HugeBullet'){
             throw "The root's own fire did not carry the original's own HugeBullet sub-bullet (saw '$($p.subBulletType)')."}
-        # The parent's own deceleration and hang clocks, all read off the live object.
-        if([int]$p.firstZeroSpeedTick -ne 180){throw "The parent's ChangeSpeed reached zero on tick $($p.firstZeroSpeedTick) instead of the original's 180."}
-        if([int]$p.hangStartTick -ne ([int]$p.firstZeroSpeedTick+1)){throw "The parent's hang began on tick $($p.hangStartTick) instead of the tick after its deceleration."}
-        if([int]$p.emitterStopOffset -ne 256){
-            throw "The parent's own strict i > HugeBulletHangTime - 45f stopped the emitter at hang offset $($p.emitterStopOffset) instead of 256."}
+        # The parent's own deceleration and hang clocks. They are published on the run's own parent row
+        # (driver TankTreaderParentRow, :2122-2143), never on the per-bullet shot rows (TankTreaderShotRow,
+        # :2092-2120): read off a shot row they came back $null, and [int]$null is 0, which is how this
+        # wrapper used to report a parent that "reached zero on tick 0" for a clock it never mentioned.
+        # A clock the run's own parent row does not publish is a fixture defect and is refused here.
+        $pc=$run.parent
+        foreach($clock in @('firstZeroSpeedTick','positiveSpeedTicks','hangStartTick','firstEmissionTick','emitterStopTick','emitterStopOffset','firstRingTick','ringOffset')){
+            if($null -eq $pc.PSObject.Properties[$clock]){throw "The parent row of run $($run.round) published no '$clock' phase clock."}
+        }
+        if([int]$pc.firstZeroSpeedTick -ne 180){throw "The parent's ChangeSpeed reached zero on tick $($pc.firstZeroSpeedTick) instead of the original's 180."}
+        if([int]$pc.hangStartTick -ne ([int]$pc.firstZeroSpeedTick+1)){throw "The parent's hang began on tick $($pc.hangStartTick) instead of the tick after its deceleration."}
+        if([int]$pc.emitterStopOffset -ne 256){
+            throw "The parent's own strict i > HugeBulletHangTime - 45f stopped the emitter at hang offset $($pc.emitterStopOffset) instead of 256."}
         foreach($shot in $shots){
             if([uint32]$shot.worldId -eq 0){throw "A recorded $($shot.kind) bullet never received a native world id."}
             if([string]::IsNullOrEmpty($shot.nativeTermination)){throw "A recorded $($shot.kind) bullet never reported its native termination."}
@@ -170,7 +187,7 @@ try{
         if($semicircles.Count -ge 1){
             $ticks=@($semicircles|Group-Object fireTick|Sort-Object {[int]$_.Name}|ForEach-Object {[int]$_.Name})
             $emissionGroups+=$ticks.Count
-            if([int]$p.firstEmissionTick -ne 61){throw "The emitter's own Wait(60) released its first group on tick $($p.firstEmissionTick) instead of 61."}
+            if([int]$pc.firstEmissionTick -ne 61){throw "The emitter's own Wait(60) released its first group on tick $($pc.firstEmissionTick) instead of 61."}
             if([int]$ticks[0] -ne 60){throw "The emitter's first group left on fire tick $($ticks[0]) instead of the tick after its own 60-tick wait."}
             for($i=1;$i -lt $ticks.Count;$i++){
                 if(($ticks[$i]-$ticks[$i-1]) -ne 45){throw "Emitter groups $($i-1) and $i are $(($ticks[$i]-$ticks[$i-1])) ticks apart instead of the original's 45."}
@@ -199,21 +216,21 @@ try{
                 if($indices.Count -ne $expected.Count){throw 'An emission group did not carry its own phase partition.'}
                 for($i=0;$i -lt $indices.Count;$i++){if($indices[$i] -ne $expected[$i]){throw 'An emission group is not the original''s own i / 4 % 3 partition.'}}
             }
-            if([int]$p.emitterStopTick -lt 0){throw 'The emitter''s own stop was never observed.'}
-            if($p.ringOffset -ge 0 -and [int]$p.emitterStopTick -ge [int]$p.firstRingTick){
-                throw "The emitter stopped ($($p.emitterStopTick)) at or after the ring began ($($p.firstRingTick)), so the two phases were not distinct."}
+            if([int]$pc.emitterStopTick -lt 0){throw 'The emitter''s own stop was never observed.'}
+            if($pc.ringOffset -ge 0 -and [int]$pc.emitterStopTick -ge [int]$pc.firstRingTick){
+                throw "The emitter stopped ($($pc.emitterStopTick)) at or after the ring began ($($pc.firstRingTick)), so the two phases were not distinct."}
             $semicirclesShot+=$semicircles.Count
         }
         # The ring phase: exactly 36 bullets at Direction(j * 10) speed 12 plus 36 at Direction(5 + k * 10)
         # starting at speed 8 with a SpeedChangingBullet(12f, 30) behind each of them.
         if($fast.Count -eq 36 -and $slow.Count -eq 36){
             $ringRuns++
-            if([int]$p.ringOffset -ne 300){throw "The ring was fired at hang offset $($p.ringOffset) instead of the original's 300."}
+            if([int]$pc.ringOffset -ne 300){throw "The ring was fired at hang offset $($pc.ringOffset) instead of the original's 300."}
             $fastTicks=@($fast|Group-Object fireTick|ForEach-Object {[int]$_.Name})
             $slowTicks=@($slow|Group-Object fireTick|ForEach-Object {[int]$_.Name})
             if($fastTicks.Count -ne 1 -or $slowTicks.Count -ne 1 -or $fastTicks[0] -ne $slowTicks[0]){
                 throw 'The double ring did not leave the parent on one single fire tick.'}
-            if([int]$fastTicks[0] -ne ([int]$p.firstRingTick-1)){throw 'The ring''s own fire tick is not the tick before the parent''s observed ring tick.'}
+            if([int]$fastTicks[0] -ne ([int]$pc.firstRingTick-1)){throw 'The ring''s own fire tick is not the tick before the parent''s observed ring tick.'}
             foreach($shot in $fast){
                 if([Math]::Abs([double]$shot.fireSpeedArgument-12) -gt 0.001){throw "A fast ring bullet was fired at speed $($shot.fireSpeedArgument) instead of the original's 12."}
                 if([Math]::Abs(([double]$shot.direction-([int]$shot.ordinal*10))) -gt 0.001){throw "A fast ring bullet sat at direction $($shot.direction) instead of the original's j * 10."}
@@ -278,7 +295,43 @@ try{
     $receipt.hostRingSlowIds=@($a.hostRingSlowIds|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     $receipt.clientIds=@($b.remoteProjectiles|ForEach-Object {[uint32]$_.id}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     if($receipt.hostIds.Count -eq 0){throw 'The authority did not publish a hugeBullet world id.'}
-    if($receipt.hostParentIds.Count -ne 1){throw "The authority published $($receipt.hostParentIds.Count) parent world id(s) instead of the original's single one."}
+    # The number of parent bullets is a property of the measurement, never a constant and never "at least
+    # one": Motion observes the original's own single huge bullet, Performance observes the record's own
+    # eight overlapping complete scripts, each with its own parent (the driver starts one complete script
+    # per TankTreaderScriptSpacingSeconds = 1.25 s up to TankTreaderMaximumScripts = 8, :1326-1347).
+    if($Measurement -ceq 'Motion'){
+        if($keptRuns.Count -ne 1 -or $receipt.hostParentIds.Count -ne 1){
+            throw "The authority published $($receipt.hostParentIds.Count) parent world id(s) from $($keptRuns.Count) complete script(s) instead of the original's single one."}
+    }else{
+        if($keptRuns.Count -ne $declaredGroups -or $receipt.hostParentIds.Count -ne $declaredGroups){
+            throw "The authority published $($receipt.hostParentIds.Count) parent world id(s) from $($keptRuns.Count) complete script(s) instead of the $declaredGroups overlapping ones this Performance sample requires."}
+        # Each of the eight must be its own script's own parent: eight distinct world ids, eight distinct
+        # invocations (the driver spaces the starts and reseeds each one) and eight separately observed
+        # phase clocks, so no parent is counted twice and none answers another's phase.
+        $runParentIds=@($keptRuns|ForEach-Object { @($_.bullets|Where-Object kind -CEQ 'parent')|ForEach-Object {[uint32]$_.worldId} })
+        if($runParentIds.Count -ne $declaredGroups -or @($runParentIds|Where-Object {$_ -eq 0}).Count -ne 0){
+            throw "The $($keptRuns.Count) Performance scripts published $($runParentIds.Count) parent shot row(s), and not every one carried a native world id."}
+        if(@($runParentIds|Sort-Object -Unique).Count -ne $declaredGroups){
+            throw 'The Performance scripts shared a parent world id, so one parent was counted more than once.'}
+        if(@($runParentIds|Where-Object {$_ -notin $receipt.hostParentIds}).Count -ne 0){
+            throw 'A Performance script''s own parent is missing from the authority''s published parent ids.'}
+        $runRounds=@($keptRuns|ForEach-Object {[int]$_.round})
+        $runSeeds=@($keptRuns|ForEach-Object {[int]$_.seed})
+        $distinctRounds=@($runRounds|Sort-Object -Unique)
+        $distinctSeeds=@($runSeeds|Sort-Object -Unique)
+        if($distinctRounds.Count -ne $declaredGroups -or $distinctSeeds.Count -ne $declaredGroups){
+            throw "The Performance sample came from $($distinctRounds.Count) distinct round(s) and $($distinctSeeds.Count) distinct seed(s) instead of $declaredGroups distinct script invocations."}
+        foreach($run in $keptRuns){
+            if([int]$run.parent.emitterStopTick -lt 0 -or [int]$run.parent.firstRingTick -lt 0){
+                throw "Script $($run.round) never observed its own emitter stop or its own ring, so its phase clocks are not its own."}
+        }
+        if([int]$a.runsRun -ne $declaredGroups){
+            throw "The driver started $($a.runsRun) original script(s) instead of the $declaredGroups this sample requires."}
+        if([double]$a.scriptSpacingSeconds -le 0){
+            throw "The driver published no start spacing ($($a.scriptSpacingSeconds)), so the eight starts are not evidenced as separate moments."}
+        $receipt.performanceRounds=$runRounds;$receipt.performanceSeeds=$runSeeds
+        $receipt.performanceParentIds=$runParentIds;$receipt.scriptSpacingSeconds=[double]$a.scriptSpacingSeconds
+    }
     if(@($receipt.hostParentIds|Where-Object {$_ -in $receipt.hostSemicircleIds}).Count -ne 0){throw 'A semicircle world id is also the parent world id.'}
     if(@($receipt.hostParentIds|Where-Object {$_ -in $receipt.hostRingFastIds}).Count -ne 0){throw 'A fast ring world id is also the parent world id.'}
     if(@($receipt.hostRingFastIds|Where-Object {$_ -in $receipt.hostRingSlowIds}).Count -ne 0){throw 'A fast ring world id is also a slow ring world id.'}

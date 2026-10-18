@@ -207,6 +207,32 @@ try{& (Join-Path $PSScriptRoot $wrapper) -ProductPath 'not-read.dll' -Out (Join-
 catch{$refused=$_.Exception.Message -ceq 'Performance requires overlapping complete original scripts.'}
 Check ($refused -and -not(Test-Path -LiteralPath (Join-Path $Out 'must-not-exist'))) 'single-group Performance refused before output or product access'
 
+# The wrapper reads the parent's own phase clocks from the run's own parent row, because that is the only
+# place the driver publishes them (RealPlayTankTreaderInstance.cs:2122-2143, TankTreaderParentRow). Read off
+# a per-bullet shot row (TankTreaderShotRow, :2092-2120) they are $null and [int]$null is 0, which is how
+# both the Motion and the Performance sample used to fail with "reached zero on tick 0" before any clock
+# was ever compared.
+$wrapperText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $wrapper))
+Check ($wrapperText.Contains('$pc=$run.parent')) 'the phase clocks are read from the run''s own parent row'
+Check ($wrapperText.Contains('published no ''$clock'' phase clock')) 'a parent row without a clock is refused instead of read as zero'
+$clockReads=[regex]::Matches($wrapperText,'\$p\.(firstZeroSpeedTick|hangStartTick|emitterStopOffset|firstEmissionTick|emitterStopTick|firstRingTick|ringOffset)')
+Check ($clockReads.Count -eq 0) 'no phase clock is read off a parent shot row'
+# The number of parents is judged per measurement -- one for Motion, the record's own eight overlapping
+# complete scripts for Performance -- and never degenerates into "at least one".
+Check ($wrapperText.Contains('if($Measurement -ceq ''Motion''){') -and $wrapperText.Contains('$keptRuns.Count -ne $declaredGroups')) 'the parent count is judged per measurement, never as at least one'
+Check ($wrapperText.Contains('$runParentIds') -and $wrapperText.Contains('$distinctRounds') -and $wrapperText.Contains('$distinctSeeds')) 'the Performance parents must be distinct scripts with distinct parents'
+Check ($wrapperText.Contains('groups_performance') -and $wrapperText.Contains('groups_motion')) 'the admitted script count comes from the instance record itself'
+# A script count that is not the record's own is refused before any output, product or process exists, in
+# both measurements: a two-script Performance sample can never stand in for the ticket's eight, and a
+# Motion sample can never be padded to eight.
+$mismatch=$false
+try{& (Join-Path $PSScriptRoot $wrapper) -ProductPath 'not-read.dll' -Out (Join-Path $Out 'must-not-exist-2') -Measurement Performance -Groups 2}
+catch{$mismatch=$_.Exception.Message -ceq 'The Performance measurement observes 8 complete original script(s), not 2.'}
+Check ($mismatch -and -not(Test-Path -LiteralPath (Join-Path $Out 'must-not-exist-2'))) 'a Performance count that is not the record''s own is refused before output'
+$motionMismatch=$false
+try{& (Join-Path $PSScriptRoot $wrapper) -ProductPath 'not-read.dll' -Out (Join-Path $Out 'must-not-exist-3') -Measurement Motion -Groups 8}
+catch{$motionMismatch=$_.Exception.Message -ceq 'The Motion measurement observes 1 complete original script(s), not 8.'}
+Check ($motionMismatch -and -not(Test-Path -LiteralPath (Join-Path $Out 'must-not-exist-3'))) 'a Motion count that is not the record''s own is refused before output'
 $result=@{kind='offline-options-only';issue=$issue;instance=$instance;checks=$checks;gameLaunched=$false;nativeAcceptance=$false}
 $result|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
 $result|ConvertTo-Json -Depth 8

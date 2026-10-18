@@ -39,7 +39,11 @@ public sealed partial class RealPlayProbe
     private const string ShotgrubBranchArgument = "-etgm-shotgrub-branch";
     private const string ShotgrubGrossBranch = "gross";
     private const string ShotgrubGrubBranch = "grub";
-    private const int ShotgrubMaxRounds = 4;
+    // The wrapper admits -Groups 1..64 and the case record asks the performance axis for 8 overlapping
+    // volleys, so the seed budget covers the largest count the wrapper can request. It is a cap on
+    // starts, never a target: the schedule below fires exactly the requested number of complete rounds
+    // inside the window, and a run that cannot is a harness failure rather than a weaker run.
+    private const int ShotgrubMaxRounds = 64;
     private const int ShotgrubVolleyLength = 5;
     private const int ShotgrubSplitLength = 6;
     // The original's own constants (decompiled/ShotgrubManAttack1.cs): NumBullets 5, root base angle
@@ -50,8 +54,21 @@ public sealed partial class RealPlayProbe
     // One round budget in real seconds. The root fires its five parents immediately and each parent
     // waits 20 ticks before spreading, then flies until its own resource ends it; in the arena the
     // parents reach their collide-with-tile end within a few dozen ticks, so a whole round including
-    // every child's 360-tick flight fits well inside this.
+    // every child's 360-tick flight fits well inside this. It is read by the Motion axis' optional
+    // re-fire ("would one further whole round still fit before the deadline").
     private const float ShotgrubRoundSeconds = 30f;
+    // Rounds are STARTED on a schedule instead of being waited out one after the other: a stagger below
+    // one 360-tick flight keeps several real volleys in the air at once, which is the overlap the
+    // performance axis asks for. The last start keeps this much room before the measured window closes,
+    // so the last volley really starts and flies inside it, and the settle then waits for every bullet's
+    // own end tick OUTSIDE the window both peers measure. The settle bound is the same one round budget
+    // the old blocking loop used, because a tick is a frame: under load 360 ticks take longer than six
+    // real seconds, and a too-short bound would read a real flight as a missing end tick.
+    private const float ShotgrubSettleSeconds = 30f;
+    private const float ShotgrubStartRoomSeconds = 8f;
+    private const float ShotgrubStartMarginSeconds = 0.5f;
+    // A stagger above one flight would serialise the volleys again, so the slot never exceeds this.
+    private const float ShotgrubStaggerMaximum = 2f;
 
     private bool ShotgrubMode
     {
@@ -287,6 +304,10 @@ public sealed partial class RealPlayProbe
     private int shotgrubNonFiniteMeasurements;
     // How much of the measured window really had bullets in the world.
     private int shotgrubWindowFrames, shotgrubWindowBulletFrames, shotgrubWindowPeakBullets;
+    // How many of the window's frames had more than one original volley airborne at once. The
+    // performance axis asks for OVERLAPPING volleys, so the overlap is measured from the recorded
+    // bullets and published instead of being assumed from the launch argument.
+    private int shotgrubWindowOverlapFrames, shotgrubWindowPeakVolleys;
     private bool shotgrubVolleyCoveredWindow;
     // The in-fire screenshots. The PNG is the human-checkable artifact; the numeric viewport evidence
     // above is the machine-checkable one, and this list never claims to be the other.
@@ -892,6 +913,7 @@ public sealed partial class RealPlayProbe
             shotgrubWindowFrames++;
             shotgrubWindowPeakBullets = Math.Max(shotgrubWindowPeakBullets, alive);
             if (alive > 0) shotgrubWindowBulletFrames++;
+            ShotgrubCountLiveVolleys();
         }
         // The whole-room camera fixture's own ownership state, read from the fixture rather than
         // assumed from the launch argument.
@@ -927,6 +949,28 @@ public sealed partial class RealPlayProbe
             }
         }
         if (role == "B") ObserveShotgrubReplicas(camera);
+    }
+
+    // Counts how many recorded original volleys still have a bullet airborne. A volley is its own
+    // source object, so its five parents and the children those parents produced are one volley; two
+    // live volleys in the same frame is the overlap the performance axis asks for.
+    private void ShotgrubCountLiveVolleys()
+    {
+        int live = 0;
+        foreach (ShotgrubRound round in shotgrubRounds)
+        {
+            bool any = false;
+            foreach (ShotgrubBullet record in round.bullets)
+            {
+                if (record.endTick < 0 && record.projectile != null) { any = true; break; }
+                foreach (ShotgrubBullet child in record.children)
+                    if (child.endTick < 0 && child.projectile != null) { any = true; break; }
+                if (any) break;
+            }
+            if (any) live++;
+        }
+        if (live >= 2) shotgrubWindowOverlapFrames++;
+        shotgrubWindowPeakVolleys = Math.Max(shotgrubWindowPeakVolleys, live);
     }
 
     // Role B's real, by-id validation of the replicas it actually received. A replica whose Projectile
@@ -1154,9 +1198,11 @@ public sealed partial class RealPlayProbe
         return false;
     }
 
-    // One round = one complete original volley plus the split its parents really produce. The seed is
-    // fixed before BulletScriptSource.Initialize; the volley itself is never cropped or re-weighted.
-    private IEnumerator ShotgrubFireRound(int round, int seed)
+    // One round = one complete original volley plus the split its parents really produce. It is STARTED
+    // here and deliberately NOT waited out: the per-frame observer samples the volley's own bullets and
+    // the next round starts on its own slot, so several volleys really overlap. The seed is fixed before
+    // BulletScriptSource.Initialize; the volley itself is never cropped or re-weighted.
+    private void BeginShotgrubRound(int round, int seed)
     {
         ShotgrubRound run = new ShotgrubRound { round = round, seed = seed };
         shotgrubRounds.Add(run);
@@ -1173,30 +1219,53 @@ public sealed partial class RealPlayProbe
         UnityEngine.Random.InitState(seed);
         try { source.Initialize(); }
         finally { shotgrubInitializing = null; shotgrubPendingRound = null; }
-        float until = Time.realtimeSinceStartup + ShotgrubRoundSeconds;
-        while (Time.realtimeSinceStartup < until)
-        {
-            bool complete = run.bullets.Count >= ShotgrubVolleyLength;
-            bool ended = true;
-            foreach (ShotgrubBullet record in run.bullets) if (record.endTick < 0) ended = false;
-            if (complete && ended) break;
-            // The in-fire capture burst is taken from inside the round, while the volley's own bullets
-            // are really alive: a burst taken after the round would land on an empty arena.
-            if (ShotgrubCaptureDue())
-            {
-                yield return StartCoroutine(CaptureShotgrubInFire("round"
-                    + round.ToString("D2", CultureInfo.InvariantCulture)));
-                continue;
-            }
-            yield return null;
-        }
-        // Latches still open at the end of a round entered HandleDamage but never reached ApplyDamage at
-        // all (an early return before the call). Counted with the other rejections, never dropped.
+        shotgrubRoundsRun = Math.Max(shotgrubRoundsRun, round + 1);
+        Log("SHOTGRUB round-start=" + round + " seed=" + seed + " at="
+            + (Time.realtimeSinceStartup - shotgrubStarted).ToString("F3", CultureInfo.InvariantCulture));
+    }
+
+    // The gap between consecutive volley starts. Every requested volley must be launched inside the
+    // measured window with enough of the window left for its own 360-tick flight, so the start room is
+    // the window minus that reservation; inside the room the slot is short enough that consecutive
+    // volleys are airborne together (a slot above one flight would serialise them again).
+    private static float ShotgrubStagger(int wanted, int seconds)
+    {
+        float room = seconds - ShotgrubStartRoomSeconds - ShotgrubStartMarginSeconds;
+        if (room < .5f) room = .5f;
+        // One slot per requested volley, so the LAST start still lands inside the room even when the
+        // wrapper asks for its maximum group count.
+        float slot = wanted <= 1 ? ShotgrubStaggerMaximum : room / wanted;
+        return Mathf.Clamp(slot, .1f, ShotgrubStaggerMaximum);
+    }
+
+    private int ShotgrubCompleteRounds()
+    {
+        int kept = 0;
+        foreach (ShotgrubRound round in shotgrubRounds)
+            if (ShotgrubGrossCount(round) >= ShotgrubVolleyLength) kept++;
+        return kept;
+    }
+
+    // Every recorded bullet's own end tick is part of the evidence, so the settle waits for the last
+    // volley's children to end. It runs OUTSIDE the measured window (both peers close their window at
+    // their own `until`) and is bounded: a bullet that never ends is published as such instead of being
+    // waited on forever, and validation afterwards names it.
+    private IEnumerator SettleShotgrubRounds()
+    {
+        float until = Time.realtimeSinceStartup + ShotgrubSettleSeconds;
+        while (Time.realtimeSinceStartup < until && ShotgrubAnyBulletAlive()) yield return null;
+        // Latches still open at the end of the schedule entered HandleDamage but never reached
+        // ApplyDamage at all (an early return before the call). Counted, never dropped.
         shotgrubHitNotApplied += shotgrubPendingHits.Count;
         shotgrubPendingHits.Clear();
-        shotgrubRoundsRun = round + 1;
-        Log("SHOTGRUB round=" + round + " seed=" + seed + " parents=" + ShotgrubGrossCount(run)
-            + " children=" + ShotgrubChildCount(run));
+        Log("SHOTGRUB settle done alive=" + (ShotgrubAnyBulletAlive() ? 1 : 0) + " rounds=" + shotgrubRounds.Count);
+    }
+
+    private bool ShotgrubAnyBulletAlive()
+    {
+        foreach (ShotgrubBullet record in shotgrubBullets.Values)
+            if (record.endTick < 0 && record.projectile != null) return true;
+        return false;
     }
 
     private static int ShotgrubGrossCount(ShotgrubRound run)
@@ -1322,27 +1391,46 @@ public sealed partial class RealPlayProbe
             int roundsKept = 0, seedRound = 0;
             if (role == "A")
             {
-                // Motion keeps one complete round; Performance runs the requested number of overlapping
-                // rounds. Both are complete original volleys -- nothing is cropped to buy a stress gain.
+                // Motion keeps one complete round; Performance fires the requested number of volleys on
+                // a stagger, so they are really airborne together instead of one after another. Both are
+                // complete original volleys -- nothing is cropped to buy a stress gain.
                 int wanted = shotgrubMotion ? 1 : Math.Max(1, requestedGroups);
+                float stagger = ShotgrubStagger(wanted, seconds);
+                float fireUntil = until - ShotgrubStartRoomSeconds - ShotgrubStartMarginSeconds;
                 while (roundsKept < wanted && seedRound < ShotgrubMaxRounds)
                 {
-                    yield return StartCoroutine(ShotgrubFireRound(seedRound, 1000003 + seedRound * 7919));
-                    ShotgrubRound run = shotgrubRounds[shotgrubRounds.Count - 1];
-                    if (ShotgrubGrossCount(run) >= ShotgrubVolleyLength) roundsKept++;
+                    if (Time.realtimeSinceStartup > fireUntil) break;
+                    BeginShotgrubRound(seedRound, 1000003 + seedRound * 7919);
                     seedRound++;
-                    if (Time.realtimeSinceStartup < until && (roundsKept < wanted || shotgrubMotion))
-                        yield return new WaitForSeconds(1f);
+                    // The slot is what makes the next volley overlap this one: the round is never
+                    // waited out here, only sampled by the per-frame observer. The same slot gives the
+                    // volley's own first tick time to spawn its five parents before they are counted.
+                    yield return new WaitForSeconds(stagger);
+                    roundsKept = ShotgrubCompleteRounds();
+                    // The in-fire burst is requested while the scheduled volleys are really alive, and
+                    // it is started WITHOUT being waited for: the PNG's landing is recorded on its own
+                    // row, and waiting here would stretch the slot and serialise the volleys again.
+                    if (ShotgrubCaptureDue()) StartCoroutine(CaptureShotgrubInFire("schedule"
+                        + (seedRound - 1).ToString("D2", CultureInfo.InvariantCulture)));
                 }
-                if (shotgrubMotion)
-                    Log("SHOTGRUB motion rounds=" + roundsKept + " seeds=" + seedRound
-                        + " window-remaining=" + (until - Time.realtimeSinceStartup).ToString("F3", CultureInfo.InvariantCulture));
+                // A start made in the last slot may not have spawned its parents on the very frame the
+                // slot ended (the script ticks on its own first tick), so the count gets a bounded
+                // grace instead of failing a volley that is really there.
+                float graceUntil = Time.realtimeSinceStartup + 1f;
+                while (roundsKept < wanted && Time.realtimeSinceStartup < graceUntil)
+                {
+                    yield return null;
+                    roundsKept = ShotgrubCompleteRounds();
+                }
+                Log("SHOTGRUB volleys wanted=" + wanted + " started=" + seedRound + " complete="
+                    + roundsKept + " stagger=" + stagger.ToString("F3", CultureInfo.InvariantCulture)
+                    + " window-remaining=" + (until - Time.realtimeSinceStartup).ToString("F3", CultureInfo.InvariantCulture));
                 // Fewer complete rounds than requested is a harness shortfall, not a weaker product
-                // result: forcing the count later would let a run that asked for N pass on 1.
+                // result: forcing the count later would let a run that asked for N pass on fewer.
                 if (roundsKept < wanted)
                     ShotgrubHarnessFailure("only " + roundsKept + " of " + wanted
                         + " requested complete rounds fired five parents within " + seedRound
-                        + " seeds; the seeds and spawns are in the evidence");
+                        + " seeds inside the measured window; the seeds and spawns are in the evidence");
             }
             // The rest of the window is spent with bullets in the world. The in-fire capture burst is
             // taken from inside this loop, gated on the world really holding a projectile at the
@@ -1354,24 +1442,28 @@ public sealed partial class RealPlayProbe
                     yield return StartCoroutine(CaptureShotgrubInFire("tail"));
                     continue;
                 }
-                // A round is a blocking coroutine: starting one near the deadline would push the volley
-                // past the window both peers measure, so a re-fire only starts when a whole round still
-                // fits before `until`.
+                // A further Motion round is only started when a whole round still fits before the
+                // deadline, and it is started on the same schedule rather than waited out: a volley
+                // started near the end would push its own flight past the window both peers measure.
                 if (role == "A" && shotgrubMotion
                     && (projectileCaseMap == null ? 0 : projectileCaseMap.Count) == 0
                     && seedRound < ShotgrubMaxRounds
                     && Time.realtimeSinceStartup + ShotgrubRoundSeconds < until)
                 {
-                    yield return StartCoroutine(ShotgrubFireRound(seedRound, 1000003 + seedRound * 7919));
-                    ShotgrubRound more = shotgrubRounds[shotgrubRounds.Count - 1];
-                    if (ShotgrubGrossCount(more) >= ShotgrubVolleyLength) roundsKept++;
+                    BeginShotgrubRound(seedRound, 1000003 + seedRound * 7919);
                     seedRound++;
                 }
                 yield return null;
             }
             shotgrubObservedSeconds = Time.realtimeSinceStartup - shotgrubStarted;
             shotgrubVolleyCoveredWindow = shotgrubWindowBulletFrames > 0;
-            BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f);
+            // The measured window closes HERE, at both peers' own `until`. The volleys started late in
+            // it are still in the air at that instant, so their own end ticks are waited for OUTSIDE
+            // the window: leaving those frames in phase 2 would make the authority's window longer than
+            // the client's and the two peers' numbers would stop describing the same span.
+            BeginProjectileCasePhase(3);
+            yield return StartCoroutine(SettleShotgrubRounds());
+            yield return new WaitForSeconds(3f);
             ValidateShotgrub();
             WriteShotgrubEvidence();
             yield return Barrier("shotgrub-evidence");
@@ -1433,6 +1525,15 @@ public sealed partial class RealPlayProbe
             ShotgrubHarnessFailure("the measured window contained no frame with live bullets ("
                 + shotgrubWindowFrames + " frames sampled)");
         }
+        // The performance axis asks for OVERLAPPING original volleys, so more than one volley really
+        // airborne at the same instant is asserted where the frames are counted. The client never runs
+        // a volley of its own, and Motion deliberately keeps one round, so the check belongs to the
+        // authority's performance run only.
+        if (role == "A" && !shotgrubMotion)
+            ShotgrubGroupCheck(group, shotgrubWindowOverlapFrames > 0,
+                "more than one original volley was airborne at once inside the measured window: "
+                + shotgrubWindowOverlapFrames + " of " + shotgrubWindowFrames
+                + " frames, peak " + shotgrubWindowPeakVolleys + " volleys");
     }
 
     // What the client really received, by id. Nothing here is answered by the authority's own numbers.
@@ -2130,39 +2231,15 @@ public sealed partial class RealPlayProbe
         {
             List<Dictionary<string, object>> bullets = new List<Dictionary<string, object>>();
             foreach (ShotgrubBullet record in round.bullets)
-                bullets.Add(ChancebulonObject("ordinal", record.ordinal, "branch", record.branch, "bankKey", record.bankKey,
-                    "worldId", record.worldId, "direction", record.direction, "speed", record.speed,
-                    "prefab", record.prefab, "sprite", record.sprite, "spriteId", record.spriteId,
-                    "material", record.material,
-                    "components", record.components, "width", record.width, "height", record.height,
-                    // rendererEnabled is the component flag, onScreenSamples is the real viewport evidence,
-                    // and they are published as two different facts.
-                    "rendererEnabled", record.rendererEnabled, "damage", record.damage,
-                    "onScreenSamples", record.onScreenSamples, "screenSamples", record.screenSamples,
-                    "firstOnScreenTick", record.firstOnScreenTick, "lastOnScreenTick", record.lastOnScreenTick,
-                    "cameraSampled", record.cameraSampled, "cameraAvailable", record.cameraAvailable,
-                    "cameraOrthographicSize", record.cameraOrthographicSize, "cameraAspect", record.cameraAspect,
-                    "cameraPositionX", record.cameraPosition.x, "cameraPositionY", record.cameraPosition.y,
-                    "cameraPositionZ", record.cameraPosition.z,
-                    "originX", record.origin.x, "originY", record.origin.y,
-                    "collidesWithPlayer", record.hitsPlayer, "collidesWithTileMap", record.hitsTiles,
-                    "spawnTick", record.spawnTick, "endTick", record.endTick,
-                    "termination", record.termination, "nativeTermination", record.nativeTermination,
-                    "preventSpawnsSeen", record.preventSpawnsSeen,
-                    "samples", record.samples, "motionRows", ShotgrubMotionRows(record),
-                    "motionRowsBounded", record.motion.Count > ShotgrubMotionRowsPerBullet,
-                    "motionRowsTotal", record.motion.Count,
-                    "motionRowLimit", ShotgrubMotionRowsPerBullet,
-                    "deltaAngleReadable", record.deltaAngleReadable, "deltaAngle", record.deltaAngle,
-                    "manualControlSeen", record.manualControlSeen, "suppressVfxSeen", record.suppressVfxSeen,
-                    "wiggleSamples", record.wiggleSamples, "lateralFirst", record.lateralFirst,
-                    // The waveform fit's own result, and whether each sampled condition was observable at
-                    // all, so the wrapper asserts the measured number instead of re-deriving it.
-                    "waveformCovered", record.waveformCovered, "waveformPhase", record.waveformPhase,
-                    "waveformResidual", record.waveformResidual,
-                    "excursionCovered", record.excursionCovered, "excursionWorst", record.excursionWorst,
-                    "lateralLast", record.lateralLast,
-                    "children", ShotgrubChildRows(record)));
+            {
+                bullets.Add(ShotgrubBulletRow(record));
+                // #51's bullet is the child the parent's own split fired, and the per-tick wiggle
+                // evidence belongs to THAT record, so it is published at the same per-bullet level as
+                // its parent. The nested `children` row stays as the split's own identity row (16
+                // fields, no motion); a wiggle read from it would be a read of a row that never
+                // carries one. Nothing is dropped: the child's identity fields stay in both rows.
+                foreach (ShotgrubBullet child in record.children) bullets.Add(ShotgrubBulletRow(child));
+            }
             rounds.Add(ChancebulonObject("round", round.round, "seed", round.seed,
                 "parentsDeployed", round.parentsDeployed,
                 "parentCount", ShotgrubGrossCount(round), "childCount", ShotgrubChildCount(round),
@@ -2232,6 +2309,9 @@ public sealed partial class RealPlayProbe
             "windowFrames", shotgrubWindowFrames,
             "windowBulletFrames", shotgrubWindowBulletFrames,
             "windowPeakBullets", shotgrubWindowPeakBullets,
+            // How much of the window really held more than one volley at once.
+            "windowOverlapFrames", shotgrubWindowOverlapFrames,
+            "windowPeakVolleys", shotgrubWindowPeakVolleys,
             "windowCoveredVolley", shotgrubVolleyCoveredWindow,
             "roomCameraCertificateRead", shotgrubSawRoomCameraCertificate,
             "cameraFixtureFrames", shotgrubCameraFixtureFrames,
@@ -2306,6 +2386,50 @@ public sealed partial class RealPlayProbe
         return rows;
     }
 
+    // One per-bullet row. Every per-tick observation either ticket asserts lives here, so a GrubBullet
+    // child gets its own row at this level and is never answered by the lighter identity row nested
+    // under its parent. The keys are the same for both classes; a GrossBullet simply never sets the
+    // child-only fields and a GrubBullet never sets the gross-only ones.
+    private Dictionary<string, object> ShotgrubBulletRow(ShotgrubBullet record)
+    {
+        return ChancebulonObject("ordinal", record.ordinal, "branch", record.branch, "bankKey", record.bankKey,
+            "worldId", record.worldId, "direction", record.direction, "speed", record.speed,
+            "prefab", record.prefab, "sprite", record.sprite, "spriteId", record.spriteId,
+            "material", record.material,
+            "components", record.components, "width", record.width, "height", record.height,
+            // rendererEnabled is the component flag, onScreenSamples is the real viewport evidence,
+            // and they are published as two different facts.
+            "rendererEnabled", record.rendererEnabled, "damage", record.damage,
+            "onScreenSamples", record.onScreenSamples, "screenSamples", record.screenSamples,
+            "firstOnScreenTick", record.firstOnScreenTick, "lastOnScreenTick", record.lastOnScreenTick,
+            "cameraSampled", record.cameraSampled, "cameraAvailable", record.cameraAvailable,
+            "cameraOrthographicSize", record.cameraOrthographicSize, "cameraAspect", record.cameraAspect,
+            "cameraPositionX", record.cameraPosition.x, "cameraPositionY", record.cameraPosition.y,
+            "cameraPositionZ", record.cameraPosition.z,
+            "originX", record.origin.x, "originY", record.origin.y,
+            "collidesWithPlayer", record.hitsPlayer, "collidesWithTileMap", record.hitsTiles,
+            "spawnTick", record.spawnTick, "endTick", record.endTick,
+            "termination", record.termination, "nativeTermination", record.nativeTermination,
+            "preventSpawnsSeen", record.preventSpawnsSeen,
+            "samples", record.samples, "motionRows", ShotgrubMotionRows(record),
+            "motionRowsBounded", record.motion.Count > ShotgrubMotionRowsPerBullet,
+            "motionRowsTotal", record.motion.Count,
+            "motionRowLimit", ShotgrubMotionRowsPerBullet,
+            "deltaAngleReadable", record.deltaAngleReadable, "deltaAngle", record.deltaAngle,
+            "manualControlSeen", record.manualControlSeen, "suppressVfxSeen", record.suppressVfxSeen,
+            "wiggleSamples", record.wiggleSamples, "lateralFirst", record.lateralFirst,
+            // The waveform fit's own result, and whether each sampled condition was observable at
+            // all, so the wrapper asserts the measured number instead of re-deriving it.
+            "waveformCovered", record.waveformCovered, "waveformPhase", record.waveformPhase,
+            "waveformResidual", record.waveformResidual,
+            "excursionCovered", record.excursionCovered, "excursionWorst", record.excursionWorst,
+            "lateralLast", record.lateralLast,
+            "children", ShotgrubChildRows(record));
+    }
+
+    // The split's own identity row: the six children a destroyed parent fired, in fire order. It stays
+    // deliberately light (16 fields) and carries no motion; the child's per-tick wiggle is published by
+    // ShotgrubBulletRow above, which is the row the child's own ticket is answered from.
     private static List<Dictionary<string, object>> ShotgrubChildRows(ShotgrubBullet record)
     {
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();

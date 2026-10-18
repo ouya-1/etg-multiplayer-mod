@@ -132,19 +132,30 @@ try{
     $grossShots=@($a.rounds|ForEach-Object { $_.bullets }|Where-Object { $_.branch -ceq 'gross' })
     $collided=@($grossShots|Where-Object { $_.nativeTermination -ceq 'HitTile' -or $_.nativeTermination -ceq 'HitRigidbody' })
     if($collided.Count -lt 1){throw 'No gross parent reached a real collision end, so this ticket''s split was never produced.'}
-    $grubShots=@()
+    $grubChildren=@()
     foreach($shot in $collided){
         $children=@($shot.children)
         if($children.Count -ne 6){throw "A destroyed gross parent fired $($children.Count) children instead of the original's six."}
-        $grubShots+=@($children)
+        $grubChildren+=@($children)
     }
-    if($grubShots.Count -lt 6){throw "Only $($grubShots.Count) grub bullets were recorded."}
-    foreach($child in $grubShots){
+    if($grubChildren.Count -lt 6){throw "Only $($grubChildren.Count) grub bullets were recorded."}
+    foreach($child in $grubChildren){
         if([Math]::Abs([double]$child.speed - 8) -gt 0.01){throw "A grub bullet was fired at speed $($child.speed) instead of the original's 8."}
         if([double]$child.damage -le 0 -or -not $child.collidesWithPlayer){throw 'A grub bullet has no normal damage or no player collision.'}
         if([uint32]$child.worldId -eq 0){throw 'A grub bullet carries no replicated world id.'}
         if($child.sprite -eq $null -or $null -eq $child.prefab -or [double]$child.rendererEnabled -ne 1){throw 'A grub bullet has no real resource or its renderer is disabled.'}
     }
+    # #51's per-tick wiggle fields (ManualControl/SuppressVfx, wiggleSamples, the waveform fit, the
+    # lifetime, motionRows) are published on the PER-BULLET row, at the same level as the gross parents
+    # -- the split's identity row nested under a parent carries 16 fields and none of them. Reading the
+    # identity row therefore compared $null against 1 (always true) and could never observe a wiggle, so
+    # this ticket's rows are selected from the per-bullet list by the branch the driver records.
+    $grubShots=@($a.rounds|ForEach-Object { $_.bullets }|Where-Object { $_.branch -ceq $branch })
+    foreach($child in $grubChildren){
+        $row=@($grubShots|Where-Object { [uint32]$_.worldId -eq [uint32]$child.worldId })
+        if($row.Count -ne 1){throw "Split child worldId $($child.worldId) is published as $($row.Count) per-bullet rows instead of exactly one."}
+    }
+    if($grubShots.Count -lt 6){throw "Only $($grubShots.Count) grub per-bullet rows were published."}
     $receipt.actorEntry=$a.actorEntry;$receipt.bankMatches=$a.bankMatches;$receipt.roundsRun=$a.roundsRun
     $receipt.hostIds=@($a.hostIds|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     # The client's ids come from the replicas it really received, by world id. Deriving them from
@@ -164,12 +175,11 @@ try{
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
     # #51's 横向摆动: a property of the per-tick samples, so it is enforced where those samples exist
-    # and the driver's own presence check is asserted in both measurements.
-    foreach($shot in $grossShots){
-        foreach($child in @($shot.children)){
-            if([int]$child.manualControlSeen -ne 1){throw 'The original''s own GrubBullet.Top never set ManualControl on a live child.'}
-            if([int]$child.suppressVfxSeen -ne 1){throw 'The original''s own GrubBullet constructor never suppressed VFX on a live child.'}
-        }
+    # and the driver's own presence check is asserted in both measurements. Both keys are read from this
+    # ticket's own per-bullet row; the identity row never carried them.
+    foreach($shot in $grubShots){
+        if([int]$shot.manualControlSeen -ne 1){throw 'The original''s own GrubBullet.Top never set ManualControl on a live child.'}
+        if([int]$shot.suppressVfxSeen -ne 1){throw 'The original''s own GrubBullet constructor never suppressed VFX on a live child.'}
     }
     if($Measurement -ceq 'Motion'){
         $wiggled=@($grubShots|Where-Object { [int]$_.wiggleSamples -gt 0 })
