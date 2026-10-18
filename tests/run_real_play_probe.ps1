@@ -313,7 +313,11 @@ function Assert-ProbeHealth {
         }
         $heartbeat = Join-Path $owner.Runtime 'frame-heartbeat.txt'
         if (Test-Path -LiteralPath $heartbeat) {
-            if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -ge 20) {
+            # 2026-10-18: 原 20 秒门槛把"客机同步加载首层"误判成卡死。
+            # 六次被记为 STALLED 的运行，其 FRAME-STATS 记录的 maxMs 全部落在 20764.99~20980.75ms，
+            # 即游戏当时正处在一个约 20.8 秒的同步帧里（首层加载 + 生成），门槛恰好早 0.8 秒触发。
+            # 现在放宽到 45 秒：真卡死仍会被抓到，而"慢加载"改为由 FRAME-STATS 的 maxMs 如实记录。
+            if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -ge 45) {
                 throw "FRAME_HEARTBEAT_STALLED $($owner.Role)$(Get-ProbeStallDetail -Runtime $owner.Runtime)"
             }
         } elseif (((Get-Date) - $owner.Start).TotalSeconds -ge 30) {

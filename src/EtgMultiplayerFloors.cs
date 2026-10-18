@@ -57,6 +57,138 @@ namespace EtgMultiplayer
         private long pastDoorRefusals;       // 客户端：被拒的 Ark 交互次数（P5-18 防软锁）
         private const int PastDoorRefusalLogLimit = 3;
 
+        // #237：客机在**非 follow 窗口**收到的原生换层请求不能"吞掉就忘"。
+        // 旧语义：`ClientDelayedFloorGuard` / `LoadCustomLevelHook` 直接 `return false`，
+        // 而原生入口的调用者**已经把这次换层做了一半**：
+        //   `ExitController.cs:44-45`                    Pixelator.FadeToBlack(0.5f) 之后才调用
+        //   `FoyerGungeonDoor.cs:80-123`                 HideCoreUI + CurrentInputState=NoInput + FadeToBlack
+        //   `ElevatorDepartureController.cs:294-335`     PrepareForSceneTransition + FadeToBlack + Stop_MUS_All
+        // 调用被挡掉之后没有任何人记账，客机就停在"黑屏 + 无输入"里，日志上也读不出"它其实想换层"。
+        // 现在把请求记进下面的**有界**待办槽：按入口固定 3 个槽（同一种只留最新一条，覆盖时计
+        // superseded），由本端真正执行**宿主授权的 follow 装载**那一处消费（见
+        // `ConsumeDeferredFloorRequests`）。槽位数量是常量、每个入口最多 1 条 ⇒ 不可能堆积。
+        private const int DeferredFloorSlots = 3;
+        private const int DeferredFloorLogLimit = 8;
+        private const byte DeferredFloorDelayedNext = 0;
+        private const byte DeferredFloorDelayedCustom = 1;
+        private const byte DeferredFloorCustomLevel = 2;
+
+        private sealed class DeferredFloorRequest
+        {
+            public byte kind;
+            public float delay;
+            public string custom;
+            public uint epoch;
+            public int floor;
+            public long sequence;
+            public float at;
+        }
+
+        private readonly DeferredFloorRequest[] deferredFloorRequest = new DeferredFloorRequest[DeferredFloorSlots];
+        private long deferredFloorSequence, deferredFloorEnqueued, deferredFloorSuperseded;
+        private long deferredFloorConsumed, deferredFloorRearm, deferredFloorCleared, deferredFloorLogs;
+
+        private string DeferredFloorKindName(byte kind)
+        {
+            if (kind == DeferredFloorDelayedNext) return "DelayedLoadNextLevel";
+            if (kind == DeferredFloorDelayedCustom) return "DelayedLoadCustomLevel";
+            return "LoadCustomLevel";
+        }
+
+        private int DeferredFloorPending()
+        {
+            int pending = 0;
+            for (int i = 0; i < deferredFloorRequest.Length; i++)
+                if (deferredFloorRequest[i] != null) pending++;
+            return pending;
+        }
+
+        // 记录一条被挡下的原生换层请求。同一入口只留最新一条（新请求覆盖旧请求并计 superseded），
+        // 不同入口互不覆盖；日志另有 DeferredFloorLogLimit 行上限 ⇒ 这条链在本端有界。
+        private void DeferNativeFloorRequest(byte kind, float delay, string custom)
+        {
+            DeferredFloorRequest slot = deferredFloorRequest[kind];
+            if (slot == null)
+            {
+                slot = new DeferredFloorRequest();
+                deferredFloorRequest[kind] = slot;
+            }
+            else deferredFloorSuperseded++;
+            slot.kind = kind;
+            slot.delay = delay;
+            slot.custom = custom;
+            slot.epoch = sessionEpoch;
+            slot.floor = myFloor;
+            slot.sequence = ++deferredFloorSequence;
+            slot.at = Time.unscaledTime;
+            deferredFloorEnqueued++;
+            if (deferredFloorLogs >= DeferredFloorLogLimit) return;
+            deferredFloorLogs++;
+            LogBoth("FLOOR-DEFERRED pending=" + DeferredFloorPending() + " kind=" + DeferredFloorKindName(kind)
+                + " reason=no-follow-window epoch=" + slot.epoch + " floor=" + slot.floor
+                + " delay=" + delay.ToString("0.00")
+                + (string.IsNullOrEmpty(custom) ? "" : " scene=" + custom)
+                + " superseded=" + deferredFloorSuperseded + " consumed=" + deferredFloorConsumed
+                + " enqueued=" + deferredFloorEnqueued);
+        }
+
+        // 客机执行换层只有**一个**合法入口：宿主描述符驱动的那次 follow 装载。所以待办请求的消费点
+        // 就是那次装载（调用处见 `TickExplicitFloor` 的 follow-invoke / follow-complete 两处）：
+        //   · 记录时所在楼层 <= 本次装载世代 ⇒ 这次装载已经把它要的那次换层执行掉了，消费并记账；
+        //   · 记录时楼层**更晚**（在本端决定这次目的地之后才来）⇒ 这里不能假装完成，请求留在槽里，
+        //     并立刻重新武装本端下一次 follow（`followLoadTimer=0`、`pendingStartSeen=true`），
+        //     由宿主的下一个描述符执行。客机自行调用原生 `LoadNextLevel` 会产生一次**没有宿主
+        //     描述符**的原生装载，那正是既有判据（本文件 `LoadCustomLevelHook` 的客户端分支）
+        //     禁止的事，所以"再执行一次"落在 follow 装载上而不是原生入口上。
+        private void ConsumeDeferredFloorRequests(int loadedGeneration, string where)
+        {
+            if (deferredFloorRequest == null) return;
+            for (int i = 0; i < deferredFloorRequest.Length; i++)
+            {
+                DeferredFloorRequest slot = deferredFloorRequest[i];
+                if (slot == null) continue;
+                // 上一个会话世代留下的请求不可能再由本会话执行（`AcceptSessionControl` 换 epoch 时
+                // 不经过 `ResetFloorDescriptors`），显式丢弃并记账，不能让它一直重新武装。
+                if (slot.epoch != sessionEpoch)
+                {
+                    deferredFloorRequest[i] = null;
+                    deferredFloorCleared++;
+                    LogBoth("FLOOR-DEFERRED-CLEARED pending=" + DeferredFloorPending() + " kind="
+                        + DeferredFloorKindName(slot.kind) + " reason=cross-epoch epoch=" + slot.epoch
+                        + " session=" + sessionEpoch + " at=" + where + " cleared=" + deferredFloorCleared);
+                    continue;
+                }
+                if (slot.floor <= loadedGeneration)
+                {
+                    deferredFloorRequest[i] = null;
+                    deferredFloorConsumed++;
+                    LogBoth("FLOOR-DEFERRED-CONSUMED pending=" + DeferredFloorPending() + " kind="
+                        + DeferredFloorKindName(slot.kind) + " floor=" + slot.floor
+                        + " generation=" + loadedGeneration + " epoch=" + slot.epoch + " at=" + where);
+                    continue;
+                }
+                deferredFloorRearm++;
+                followLoadTimer = 0f;
+                pendingStartSeen = true;
+                if (deferredFloorLogs >= DeferredFloorLogLimit) continue;
+                deferredFloorLogs++;
+                LogBoth("FLOOR-DEFERRED-REPLAY-ARMED pending=" + DeferredFloorPending() + " kind="
+                    + DeferredFloorKindName(slot.kind) + " floor=" + slot.floor
+                    + " generation=" + loadedGeneration + " epoch=" + slot.epoch + " at=" + where
+                    + " rearm=" + deferredFloorRearm + " (kept for the next host-authorized follow load)");
+            }
+        }
+
+        private void ClearDeferredFloorRequests(string reason)
+        {
+            int pending = DeferredFloorPending();
+            for (int i = 0; i < deferredFloorRequest.Length; i++) deferredFloorRequest[i] = null;
+            if (pending == 0) return;
+            deferredFloorCleared += pending;
+            LogBoth("FLOOR-DEFERRED-CLEARED pending=" + pending + " reason=" + reason
+                + " cleared=" + deferredFloorCleared);
+        }
+
         internal static bool IsPastScene(string scene)
         {
             if (string.IsNullOrEmpty(scene)) return false;
@@ -84,10 +216,13 @@ namespace EtgMultiplayer
             harmony.Patch(typeof(GameManager).GetMethod("LoadCustomLevel"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelHook")),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")));
+            // #237：这两条入口改挂**记账版**前缀 —— 客机在非 follow 窗口仍然不许执行它们
+            // （判据与 `ClientDelayedFloorGuard` 逐项相同，没有放宽），但这一次会把引擎的请求
+            // 记进待办槽，而不是"挡掉就忘"。
             harmony.Patch(typeof(GameManager).GetMethod("DelayedLoadNextLevel"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorGuard")));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorNextGuard")));
             harmony.Patch(typeof(GameManager).GetMethod("DelayedLoadCustomLevel"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorGuard")));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorCustomGuard")));
             // P5-18（E1d）：Ark 是"决定全队去哪一层"的交互物，与本 mod 里电梯同性质
             // （`EtgMultiplayerExits.cs:64-70` 对客户端的 `DoDeparture` 也是直接拒绝）。
             // 客户端必须**在入口处**被拦住：原生在 `LoadCustomLevel` 之前已经跑完时空隧道 credits 与
@@ -129,16 +264,45 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // 无参数判据（boss-rush 的 `DelayedLoadBossrushFloor` 挂载与离线夹具都按这个名字调用）。
+        // #237 之后两条普通入口走下面两个**记账版**前缀，判据逐项相同，只是多记一条待办请求。
         public static bool ClientDelayedFloorGuard()
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.followingHostLoad;
         }
 
+        // #237：`DelayedLoadNextLevel` 是引擎自己发起的换层入口（`FoyerGungeonDoor.cs:122`、
+        // `ExitController.cs:45`、`ElevatorDepartureController.cs:333` …）。客机在非 follow 窗口
+        // 仍然**不能**执行它，但这一次把请求记进待办槽，等本端 follow 装载时消费。
+        public static bool ClientDelayedFloorNextGuard(float delay)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.followingHostLoad) return true;
+            plugin.DeferNativeFloorRequest(DeferredFloorDelayedNext, delay, null);
+            return false;
+        }
+
+        // #237：同上，`DelayedLoadCustomLevel` 的入口（`ElevatorDepartureController.cs:324/327`、
+        // `CrestDoorController.cs:138`、`TeleporterPrototypeItem.cs:168/174` …）。目的地由宿主决定，
+        // 这里的 custom 只作为取证字段记进待办槽。
+        public static bool ClientDelayedFloorCustomGuard(float delay, string customLevel)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.followingHostLoad) return true;
+            plugin.DeferNativeFloorRequest(DeferredFloorDelayedCustom, delay, customLevel);
+            return false;
+        }
+
         public static bool LoadCustomLevelHook(string custom, ref bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
+            // #237：客户端在这一行被挡下时，先把引擎的请求记进待办槽，再按**原判据**返回。
+            // 注意这里也覆盖"内层入口"：原生 `LoadCustomLevel` 自己会置 `m_loadingLevel = true`
+            // （`decompiled/GameManager.cs:1474`），挡在它外面既不会改这个标志，也不会留下半完成态。
+            if (plugin.IsClient && !plugin.followingHostLoad)
+                plugin.DeferNativeFloorRequest(DeferredFloorCustomLevel, 0f, custom);
             if (plugin.IsClient) return plugin.followingHostLoad;
             if (!plugin.hosting || plugin.nativeFloorLoadDepth > 0) return true;
             if (plugin.hostFloorLoading) return false;
@@ -739,6 +903,9 @@ namespace EtgMultiplayer
                 clientLoadingFloor = null;
                 // 布局屏障：就在"原生就绪"成立的这一刻固定本层指纹，之后的 MsgFloorReady 都带它。
                 LocalLayoutHash();
+                // #237：这次 follow 装载**执行完毕**了 —— 把被挡下的引擎请求按"是否已被这次装载覆盖"
+                // 结账（覆盖 ⇒ CONSUMED；更晚的请求 ⇒ 留在槽里并重新武装下一次 follow）。
+                ConsumeDeferredFloorRequests(lastFollowedFloor, "follow-complete");
             }
             if (lastFollowedFloor == currentFloorDescriptor.generation)
             {
@@ -845,6 +1012,9 @@ namespace EtgMultiplayer
             {
                 gm.SetNextLevelIndex(currentFloorDescriptor.nextIndex);
             }
+            // #237：把这次装载的世代固定下来 —— `finally` 里的待办槽结账要用它，而失败分支会把
+            // `clientLoadingFloor` 清空，不能拿它当世代来源。
+            int followedGeneration = currentFloorDescriptor.generation;
             clientLoadingFloor = currentFloorDescriptor;
             // Admission and native generation have separate budgets. Retries never renew either.
             if (!clientFloorNativeWaitStarted)
@@ -871,7 +1041,14 @@ namespace EtgMultiplayer
                 TraceFloorTransition("native-invoke-failed");
                 LogBoth("Explicit floor load failed: " + error);
             }
-            finally { followingHostLoad = false; }
+            finally
+            {
+                // #237：先关掉 follow 窗口，再给待办槽结账 —— 记账万一抛异常，也绝不能把挡板留在
+                // "开着"的状态。已被本次装载覆盖的引擎请求 ⇒ 消费；更晚的请求 ⇒ 留在槽里，
+                // 由下一次宿主授权的 follow 执行。
+                followingHostLoad = false;
+                ConsumeDeferredFloorRequests(followedGeneration, "follow-invoke");
+            }
         }
 
         private void HandleFloorReady(byte[] packet, PeerHandle source)
@@ -979,6 +1156,9 @@ namespace EtgMultiplayer
             nativeFloorLoadDepth = 0;
             hasPendingRoomSeal = false;
             floorReadySendTimer = 0f;
+            // #237：会话/世代被重置时，待办槽里的原生换层请求已经没有"宿主授权的 follow"可以承接，
+            // 必须显式丢弃并记账，不能留给下一个会话（跨 epoch 的请求正是旧代码静默丢失的那批）。
+            ClearDeferredFloorRequests("floor-descriptors-reset");
         }
     }
 }
