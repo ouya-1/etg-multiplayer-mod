@@ -735,7 +735,28 @@ namespace EtgMultiplayer
             myFloor = floor.generation;
             BeginClientFloorWait(floor);
             sessionSeedCache = floor.seed;
-            followLoadTimer = 1.5f;
+            // #237：描述符这条主线**不再有固定延时**，改成"条件满足即走"。
+            // 置 `0f` = 窗口已到期：下面 `TickExplicitFloor` 的 gate（:1238 `followLoadTimer > 0f`）
+            // 当场放行，本层唯一还要等的前置就是真实事件 —— `ClientGenAuthorityReadyForFloor`
+            // （:1252）：本层主机权威快照按 offset+位图收齐、SHA256 逐片校验通过、并且已装进覆盖表。
+            // 它比"等 1.5 秒"强：那份快照只有在**主机自己的楼层原生就绪、生成诊断关窗**那一刻才被
+            // 捕获（EtgMultiplayerLayoutBarrier.cs:324-331 → CaptureHostGenAuthoritySnapshot），也就是
+            // 它成立时"主机已经加载完这一层"；而 1.5 秒连"主机开始加载"都保证不了。
+            // 原来那个 1.5f 是"客机不要抢在主机前面自己 LoadNextLevel"的墙钟替代品（旧语义见
+            // EtgMultiplayerMod.cs:899 的 `delayed LoadNextLevel (client follow)`，唯一消费点曾是
+            // Mod.cs:3007-3019 那次客机自发的 `gm.LoadNextLevel()`）：今天"主机已经开始原生加载"
+            // 已经由描述符本身保证 —— 普通路径的广播就发生在 `BeginHostFloor` 里，而它由
+            // `LoadNextLevel`/`LoadCustomLevel` 的 Harmony 前缀同步调用（Floors.cs:338-356、:606-620）；
+            // 超前广播（`FLOOR-TIMING early=1`）时描述符早于主机加载，则由下面的快照门兜住。
+            // 协议里也没有"主机开始加载"这种单独报文（Msg* 表里描述符之后只有 MsgGenAuthority /
+            // MsgCheckpoint），所以快照门就是客机可观测的最强真实事件。
+            // 保留 `0f` 而不是 `-1f`：这个字段同时充当"客机正处于换层窗口"的既有判据
+            // （Currency.cs:447/516/618、DoorLock.cs:682、Goop.cs:1642、Vitals.cs:240、Pickups.cs:293、
+            // Mod.cs:1761/2776/2786/2845/6659 都按 `>= 0f` 判），置 -1 会放宽它们。
+            // 真正的定时器只保留在"必须靠时间退避"或"根本没有描述符可等"的路径上：本文件 :1326
+            // （原生入口抛异常后的有界重试）、Mod.cs:3031（客机回 Foyer 后的旧跟随）、
+            // Session.cs:1000（旧 MsgSessionStart/MsgFloorSync 跟随，当前构建只收不发，见 Mod.cs:5174）。
+            followLoadTimer = 0f;
             pendingStartSeen = gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel;
             floorReadySendTimer = 0f;
             hasPendingRoomSeal = false;
