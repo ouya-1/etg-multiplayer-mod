@@ -305,8 +305,11 @@ function Assert-ProbeHealth {
             if ($null -eq $bounds -or -not $bounds.fits) { throw "WINDOW_OUTSIDE_TEST_CELL $($owner.Role)" }
         }
         if (-not $p.Responding) {
+            # 2026-10-18: 与第 320 行的心跳门统一到同一预算。
+            # 客机同步加载并生成第 1 层时单帧实测 20.76~21.07 秒（见 player.log 的 FRAME-STATS maxMs），
+            # 会让 [Process].Responding 连续为 False，旧的 15 秒口径会在加载完成前 6 秒把运行判死。
             if ($null -eq $owner.HangAt) { $owner.HangAt = Get-Date }
-            if (((Get-Date) - $owner.HangAt).TotalSeconds -ge 15) { throw "UNRESPONSIVE $($owner.Role)" }
+            if (((Get-Date) - $owner.HangAt).TotalSeconds -ge 45) { throw "UNRESPONSIVE $($owner.Role)" }
         } else { $owner.HangAt = $null }
         if ((Test-Path -LiteralPath $done) -and [IO.File]::ReadAllText($done).StartsWith('FAIL')) {
             throw "PROBE_FAILED $($owner.Role): $([IO.File]::ReadAllText($done))"
