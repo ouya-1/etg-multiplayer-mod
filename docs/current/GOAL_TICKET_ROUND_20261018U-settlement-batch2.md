@@ -37,6 +37,38 @@ e2e673d fix(#41): Robotech 初始直飞改在 Start postfix 与首帧 Update pre
 
 操作结论（写入下一轮纪律）：**跑原生时不要让修正方同时做全量 csc 编译**；一次只跑一票、跑前确认没有并行编译任务。这一条比调大看门狗更接近根因。
 
+
+## 三补、启动期卡死的定论（跨票证据分析，只读，未改产品）
+
+由同一下载证据在 3 次卡死（`native36` B 端、`native40` A 端、`native47` A 端）上得到的结论：
+
+| 项 | 事实 |
+|---|---|
+| 等待打印点 | `tests/RealPlayProbe.cs:557`（`Wait` 内 `Log("WAIT "+label)`），调用点 `:833-843` |
+| 等待判据 | 10 条 AND（sessionStarted / 层计数==1 / !IsFoyer / !IsLoadingLevel / PrimaryPlayer / Dungeon.data / CurrentRoom / !IsInputOverridden / !IsFalling / `NativeFloorReady`） |
+| 探针预算 | `:566` 150 秒，**非阻塞**（`:576` 每帧 `yield return null`） |
+| 心跳写出点 | `:252-258` 在 **LateUpdate**，1 Hz 写 `Time.frameCount` ⇒ 心跳跟帧走，与探针是否在 Wait 无关 |
+| `FRAME_HEARTBEAT_STALLED` | `tests/run_real_play_probe.ps1:315-320`：心跳文件 LastWriteTimeUtc 距今 ≥ 20 秒 |
+
+三条互斥解释的判决：
+1. **不是探针挡住换层**：Wait 每帧 yield，唯一调用的产品函数是纯读 predicate。
+2. **不是两端抢同一次换层**：每次只有一端停帧，另一端在同一次 run 里持续出帧到 dump 时刻。
+3. **是主线程在换层期间卡死**：卡死端最后一帧耗时 ~2.0 秒后零帧；心跳与 `frame-times.tsv` mtime 相同（ms 级）⇒ `WAIT native floor 1` 只是它最后一条能写的日志，是卡死的**后果**不是原因。
+   - `native36` 的 B 端连楼层描述符都没收到（`FLOOR-TRANSITION` 行数 0，健康客机 7 行）；
+   - `native40/47` 的 A 端最后实质日志是 `Checkpoint barrier started: destination=tt_castle players=2`（`src/EtgMultiplayerCheckpointTransfer.cs:262`），之后没有 `Host world ready`（`src/EtgMultiplayerFloors.cs:700`）。
+   - **不是** #78 的 0 倍时标冻结（去抖救援客机自报已跑，且 timeScale=0 不会让帧表停走）。
+
+因此这是**产品侧跨票缺陷**（客机 foyer→第 1 层过渡期主循环间歇停住），不是任何一张票的夹具缺陷，`tests/` 内无法修。建议单独开票承接，并在其修好之前把"实机一次只跑一票、跑时不做并行全量 csc 编译"作为操作纪律。
+
+已落地的诊断增强（判据与 20 秒规则一行未改）：
+- `tests/RealPlayProbe.cs:555-579`：`Wait` 每 5 秒从等待协程内部打印 `WAIT-PROGRESS <label> elapsed=frames=budget=<detail>`；
+- `:598-615` `FloorWaitDetail` 逐项打印 10 条判据；`:588-624` 屏障等待打印缺哪个 peer 的 `.ok`；
+- `tests/run_real_play_probe.ps1:242-274` `Get-ProbeStallDetail`，`:317` 在同一个 `FRAME_HEARTBEAT_STALLED <role>` 标签后追加 `heartbeatStale/frame/lastFrameSeconds/lastFrameDeltaMs/lastFrameLastLoading/lastProbe`。
+
+## 三补二、`stall-threads.tsv` 的读法（避免重复踩坑）
+
+`tests/ProbeFailureDump.cs:44-63` 只写 threadId/state/waitReason/cpuMs，**没有任何栈帧**；而且健康端（`native36` 的 A 端，dump 前 0.5 秒还在出帧）与卡死端形状相同（主线程 `Wait/UserRequest`）。⇒ **该文件既不能定函数也不能判卡死**；`stall.dmp` 只有 ThreadInfo（0x1000），本机无 cdb/windbg，取不到托管栈。
+
 ## 四、并行审计结论（只读，未改文件）— 下一轮的待修清单
 
 | 票 | 需先修 | 关键缺陷（文件:行号） |
