@@ -123,6 +123,11 @@ public static class ProjectileInstanceArenaPlan
     public const string LeadMaidenInstanceId = "leadmaiden-wall-reaim";
     public const string DragunRocketBurstInstanceId = "dragun-rocket1-burst";
     public const string DragunRocketShrapnelInstanceId = "dragun-rocket1-shrapnel";
+    // #60: the original TankTreaderAreaDenial1 hugeBullet needs the same peer-identical, decoration-free
+    // room. Its parent decelerates in place over 180 ticks and its final rings are 36 bullets each, so the
+    // default 40x30 layout is large enough: no layout change is needed and Default is used, exactly like
+    // the other entries whose own excursion fits it.
+    public const string TankTreaderInstanceId = "tanktreader-area-denial-emitter";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -463,7 +468,8 @@ public static class ProjectileInstanceArenaPlan
         new Admission(ShotgrubGrubInstanceId, Default),
         new Admission(LeadMaidenInstanceId, Default),
         new Admission(DragunRocketBurstInstanceId, Default),
-        new Admission(DragunRocketShrapnelInstanceId, Default)
+        new Admission(DragunRocketShrapnelInstanceId, Default),
+        new Admission(TankTreaderInstanceId, Default)
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

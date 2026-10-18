@@ -1,0 +1,90 @@
+{
+  "schema":1,
+  "projectile_id":"PRJ-BOSS-TANKTREADER-HUGE",
+  "issue_id":60,
+  "test_id":"tanktreader-area-denial-emitter",
+  "source_file":"decompiled/TankTreaderAreaDenial1.cs",
+  "source_sha256":"AFA0CC9301659D4C29771B12C146F1928DE5201CD5DF37D56047234B0AB327E4",
+  "source_strings":[
+    "TankTreaderAreaDenial1",
+    "HugeBullet",
+    "hugeBullet",
+    "FireSemicircles",
+    "m_fireSemicircles",
+    "ManualControl",
+    "ChangeSpeed",
+    "SpeedChangingBullet",
+    "Vanish"
+  ],
+  "source_members":[
+    {"class":"TankTreaderAreaDenial1","method":"Top","calls":["Fire","Direction","DirectionType.Aim","Speed","HugeBullet"],"numbers":[0,6],"for_loops":0},
+    {"class":"HugeBullet","method":"ctor","calls":["base(\"hugeBullet\")"],"numbers":[],"for_loops":0},
+    {"class":"HugeBullet","method":"Top","calls":["StartTask","FireSemicircles","ChangeSpeed","Speed","Wait","ManualControl","Mathf.Sin","Mathf.PI","Fire","Direction","SpeedChangingBullet","Vanish"],"numbers":[180,300,45,0.12,5,1,36,10,12,5,8,30],"for_loops":3},
+    {"class":"HugeBullet","method":"FireSemicircles","calls":["Wait","Fire","Direction","Speed","m_fireSemicircles"],"numbers":[60,36,4,3,0,10,9,45,1],"for_loops":1}
+  ],
+  "runtime_discovery_required":true,
+  "runtime_discovery_note":"TankTreaderAreaDenial1 has zero referencers in decompiled/, so the actor and its AIBulletBank are discovered at runtime by scanning EnemyDatabase.Instance.Entries for a prefab whose real bank exposes the key \"hugeBullet\" with a non-null BulletObject and a health haver. Multiple matches use the lexicographically smallest entry name and only register the rest. Zero matches is FAIL_HARNESS (the ticket stays open) and is never recorded as a product failure. No GUID is guessed and no AssemblyQualifiedName is reverse-derived.",
+  "role_selection":{
+    "root_randomizes":false,
+    "mechanism":"the four kinds of bullet this ticket must keep apart are told apart by what the original's own Fire call really carried at the moment it ran: the optional sub-Bullet argument instance (HugeBullet for the single parent, the engine's own SpeedChangingBullet for the slow ring) and the firing bullet's own live ManualControl and m_fireSemicircles state (true for the emitter's own plain-Bullet groups, false by the time the fast ring is fired). Nothing is classified by a class name read out of the source text or by proximity.",
+    "never":"the emitter phase's verdict is never offered as the ring phase's and the other way round; a run that reached only one phase publishes the other phase's group as a failed check plus an uncovered item attributed to that same group; the two peers are A = host (drives and observes the real script) and B = client (observes replicated world ids and never re-drives)",
+    "exhaustion":"a firing HugeBullet whose own m_fireSemicircles field cannot be read yields no kind at all, so a missing field fails loudly as a harness gap instead of silently reclassifying a whole emission group as ring bullets"
+  },
+  "native_acceptance":[
+    "真实 TankTreaderAreaDenial1 经真实 AIBulletBank 运行；禁止探针自建弹体、自建 SpeedChangingBullet 或自行 Fire",
+    "root 自己那一次 Fire 带的是原版 HugeBullet 子弹与 DirectionType.Aim，按键 hugeBullet 取真实资源，速度恰为 6，方向等于原版 Direction(Aim) 自己解析出的角度",
+    "减速：原版自己的 ChangeSpeed 走满 180 tick 把速度降到恰好 0，速度单调不增；悬挂第 180 tick 之后 ManualControl 打开",
+    "悬挂：原版自己的 300 tick，位置按 0.12 * (i / 300) * sin(i / 5 * PI) 只做横向小摆；用观测到的悬挂锚点与悬挂序号对照原版自身公式逐 tick 计残差，锚点不参与拟合",
+    "半圆相位：36 个方向被原版自己的 i / 4 % 3 分成 3 组各 12 个，每 45 tick 发一组、间隔恰为 10 度、速度恰为 9；phase 按 (phase + 1) % 3 轮转；第一组在原版自己 Wait(60) 之后",
+    "相位区分：原版自己的严格 i > HugeBulletHangTime - 45f 在悬挂偏移 256 处停掉发射器，且停用发生在最终环之前；两相位各自独立判定，只到一个不能过另一个",
+    "末期双环：悬挂满 300 tick 之后一次 Fire 里 36 发 Direction(j * 10) 速度 12，加 36 发 Direction(5 + k * 10) 初速 8 且各自带引擎自己的 SpeedChangingBullet(12f, 30)，实测 30 tick 内真加速到 12",
+    "每个弹体各自有真实资源、可见尺寸、正常伤害、玩家碰撞、独立非零 worldId 与原生命终止",
+    "两端按真实 worldId 逐 id 比对；B 端不重跑脚本、不重述 A 端的相位结论"
+  ],
+  "native_acceptance_window":"观测窗默认 40 秒（wrapper -Seconds 40，runner -ProjectileSeconds）。理由：父弹自身在脚本时钟上活 180 + 300 = 480 tick（8.0 秒）才会发出末期 72 发，Motion 分支必须在窗内看到两个相位，因此窗长必须显著大于 8 秒；驱动另给单次脚本 30 秒上限并在窗内等到它自己发完环且每发弹都结束。Performance 每 1.25 秒启动一个完整脚本（上限 8 个），40 秒足以让它们真实重叠。窗结束时若仍有弹在世，另有 8 秒公开的 drain 上限等它们自己结束；越过该上限只记未观测，不记通过。",
+  "performance_acceptance":[
+    "重复完整原版脚本（-Groups 组），不减排、不裁剪、不隐藏特效，发射器与末期环都完整运行",
+    "记录 p50/p95/p99/max、>50ms 帧数、GC0、实际在世峰值与样本窗口",
+    "帧分位与运动判据分轴：逐 tick 行只在 Motion 轴产生，Performance 只回答代价"
+  ],
+  "closure_requires":["native","performance"],
+  "native_status":"wired_not_run",
+  "native_entry":{
+    "admitted":true,
+    "issue_id":60,
+    "test_id":"tanktreader-area-denial-emitter",
+    "instance":"tanktreader-area-denial-emitter",
+    "mode_parameter":"-etgm-projectile-instance tanktreader-area-denial-emitter",
+    "branch":"hugeBullet",
+    "branch_switch":"the instance id itself selects this entry; the wrapper passes no extra branch argument",
+    "script":"decompiled/TankTreaderAreaDenial1.cs:78",
+    "source":"decompiled/TankTreaderAreaDenial1.cs:78",
+    "source_sha256":"AFA0CC9301659D4C29771B12C146F1928DE5201CD5DF37D56047234B0AB327E4",
+    "runner":"tests/run_real_play_probe.ps1",
+    "wrapper":"tests/test_tanktreader_area_denial_emitter_native.ps1",
+    "options":"tests/test_tanktreader_area_denial_emitter_options.ps1",
+    "driver":"tests/RealPlayTankTreaderInstance.cs",
+    "roles":["A","B"],
+    "measurements":["Motion","Performance"],
+    "groups_motion":1,
+    "groups_performance":8,
+    "seconds":40,
+    "fixture_health":1000,
+    "arena_layout":"Default",
+    "implementation_note":"已实现可执行原生入口与 #51/#65 的观察形状（room 相机夹具、objectExists/emitterPhase/ringPhase/screenVisible/peersSync/performance 六组结论、unobserved 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列、窗口覆盖与内嵌 PNG 落地）。本票先把四种弹按原版自己 Fire 调用真正带的东西分开（子弹实例 + 发射者自己的 ManualControl/m_fireSemicircles），再对原版自己的静态常量逐条判定：6 初速、180 tick 减速、300 tick 悬挂与 0.12 横向正弦摆、36 方向 i / 4 % 3 三组各 12 个、45 tick 节奏、10 度步进、速度 9、悬挂偏移 256 处停发射器、末期 36 发速度 12 加 36 发初速 8 带 SpeedChangingBullet(12f, 30)。发射器相位与末期环相位各自独立出结论。尚未运行游戏，没有原生结果，不得读作通过。",
+    "status":"wired_not_run"
+  },
+  "native_status_detail":"尚未实机运行。已接线（驱动 + runner 源清单 + 六组结论 + 包装脚本 + 选项自测），native_status 为 wired_not_run；本票不得读作通过。驱动与包装只做离线切片编译，没有游戏进程被启动。",
+  "notes":"实机上第一件要核的事是 bank 键 hugeBullet 能否被扫到（0 命中即 FAIL_HARNESS，票保持 open）；第二件是父弹能否在 8 秒内真的走到末期环（走不到时 ringPhase 记 uncovered，不作通过）——父弹不会撞墙结束，它按原版自己的 300 tick 悬挂后自己 Vanish，所以这一条应当是稳定的。",
+  "uncovered":[
+    "逐 tick 断言（0.12 正弦摆残差、180 步减速的逐 tick 形状、末期 8 -> 12 的 30 tick 加速曲线）需要逐 tick 采样（Motion）；Performance 只核四类弹的存在、原版常量、相位时钟与代价",
+    "若 bank 扫描 0 命中，记 FAIL_HARNESS（票保持 open），不判产品失败",
+    "若父弹未在 30 秒上限内走到末期环，ringPhase 记 uncovered，绝不裁剪脚本或伪造环作答",
+    "SpinningBulletSpinSpeed = 180f 是原版文件里声明但在 AreaDenial1 这条路径上没有被任何成员读到的静态量，本票不据此断言任何旋转，也不把它当缺陷",
+    "两端时钟原点不同，B 端只按自己收到的 worldId 与其到达帧作答，不与 A 端的帧号直接相减",
+    "不覆盖关闭 issue 本身：原生与压力两轴都要有真实结果"
+  ],
+  "performance_status":"not_run",
+  "close_eligible":false,
+  "verification":{"source":"manual_review_only","resources":"not_run","test":"wired_not_run","native":"not_run","performance":"not_run"}
+}
