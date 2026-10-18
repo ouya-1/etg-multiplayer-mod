@@ -1712,10 +1712,15 @@ public sealed partial class RealPlayProbe
         }
         LeadMaidenCheck(record.collisionIsTile && !record.collisionOnRigidbody,
             "the stop was a real tile-map collision with no other rigidbody" + tag);
-        LeadMaidenCheck(record.stopTick >= 0 && record.speedAtCollision == 0f,
+        // Speed is latched live in both axes (it is read off the original's own OnCollision), so it is
+        // asserted unconditionally. Only stopTick and speedBeforeStop come from the per-tick series, so
+        // they are Motion-axis measurements: build/native49m read stopTick=-1 for all 134 stopped bullets
+        // in Performance and reported 268 failures for a number that axis never samples.
+        LeadMaidenCheck(record.speedAtCollision == 0f,
             "the original's own OnCollision really zeroed Speed (" + record.speedAtCollision + ")" + tag);
-        LeadMaidenCheck(record.stopTick >= 0 && LeadMaidenFinite(record.speedBeforeStop) && record.speedBeforeStop > 0f,
-            "the bullet was really moving before it stopped (" + record.speedBeforeStop + ")" + tag);
+        if (leadMaidenMotion)
+            LeadMaidenCheck(record.stopTick >= 0 && LeadMaidenFinite(record.speedBeforeStop) && record.speedBeforeStop > 0f,
+                "the bullet was really moving before it stopped (" + record.speedBeforeStop + ")" + tag);
         if (!record.hitNormalReadable)
             LeadMaidenUnobserved("objectExists", "the original's own m_hitNormal on the live bullet" + tag,
                 "the private m_hitNormal field was not readable after the bullet's own OnCollision ran");
@@ -1746,9 +1751,19 @@ public sealed partial class RealPlayProbe
                     LeadMaidenCheck(record.relaunchAimError <= record.relaunchAimBound + LeadMaidenAngleTolerance,
                         "the re-launch direction points at the player within the original's own 3-unit jitter bound "
                         + "(offset " + record.relaunchAimError + " degrees, bound " + record.relaunchAimBound + ")" + tag);
-                LeadMaidenCheck(record.endTick - record.relaunchTick >= LeadMaidenPostRelaunchWait - 2,
-                    "the bullet outlived the original's own 180-tick wait after its re-launch ("
-                    + (record.endTick - record.relaunchTick) + ")" + tag);
+                // The 180-tick terminal wait belongs to the script's OWN Vanish. A bullet that reached
+                // the re-launch and was then ended by the engine (a collision, or the projectile's own
+                // default range, which Projectile.HandleRange accumulates from SPAWN) legitimately has a
+                // shorter tail and is recorded as an early exit instead. build/native49m measured tails of
+                // 59..177 on ten such bullets and reported them here as product failures.
+                if (!record.scriptVanishSeen)
+                    LeadMaidenEarlyExit(record,
+                        "the bullet reached its re-launch and was then ended by the engine "
+                        + (record.endTick - record.relaunchTick) + " ticks later without the script's own Vanish");
+                else
+                    LeadMaidenCheck(record.endTick - record.relaunchTick >= LeadMaidenPostRelaunchWait - 2,
+                        "the bullet outlived the original's own 180-tick wait after its re-launch ("
+                        + (record.endTick - record.relaunchTick) + ")" + tag);
             }
             return;
         }
