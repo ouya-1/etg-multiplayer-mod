@@ -434,7 +434,10 @@ namespace EtgMultiplayer
                 string messageId = UploadDiagnosticPayload(payload, fileName);
                 string id = DiagnosticIdPrefix() + "-" + DiagnosticSessionTag() + "-" + messageId;
                 SetDiagnosticDone(id, detail);
-                LogBoth("Diagnostic upload complete: " + fileName + " (" + payload.Length + " bytes), id=" + id
+                // D9：ID **不持久化**。`LogBoth` 会把它写进 `etgm_logs/etgm_pid<pid>.log`
+                // （`EtgMultiplayerMod.cs:1261` 的 `fileLog.WriteLine`），那是持久文件，
+                // 所以完成行不记 ID —— ID 只走暂停菜单显示与剪贴板。
+                LogBoth("Diagnostic upload complete: " + fileName + " (" + payload.Length + " bytes)"
                     + (degraded ? ", TAIL-TRUNCATED" : ""));
             }
             catch (Exception e)
@@ -560,7 +563,10 @@ namespace EtgMultiplayer
                 int cut = kept.Length - (int)Math.Max(1L, (long)kept.Length * target / gzip.Length);
                 if (cut < 1) cut = Math.Max(1, kept.Length / 8);
                 cut = AlignAfterNewline(kept, cut);
-                if (cut <= 0 || cut >= kept.Length) cut = Math.Max(1, kept.Length / 2);
+                // 回退切点也必须是 UTF-8 安全边界：每行都带换行时走不到这里，
+                // 但一旦走到，`kept.Length / 2` 可能落在多字节字符中间，
+                // 下一轮顶部的严格解码（`new UTF8Encoding(false, true)`）会直接抛。
+                if (cut <= 0 || cut >= kept.Length) cut = AlignToCodePoint(kept, kept.Length / 2);
                 byte[] smaller = new byte[kept.Length - cut];
                 Buffer.BlockCopy(kept, cut, smaller, 0, smaller.Length);
                 kept = smaller;
@@ -582,6 +588,15 @@ namespace EtgMultiplayer
         }
 
         // 截断只在**行边界**上做：'\n' 不可能出现在多字节 UTF-8 序列内部，所以按它切分永远不会切碎字符。
+        // 把任意字节偏移向前推到**码点边界**：UTF-8 的后续字节都在 0x80..0xBF，
+        // 跳过它们就落在一个合法的起始字节上（越界则回退到 0，表示整段丢弃）。
+        private static int AlignToCodePoint(byte[] data, int from)
+        {
+            int i = Math.Max(0, Math.Min(from, data.Length));
+            while (i < data.Length && (data[i] & 0xC0) == 0x80) i++;
+            return i >= data.Length ? 0 : i;
+        }
+
         private static int AlignAfterNewline(byte[] data, int from)
         {
             int i = Math.Max(0, from);
