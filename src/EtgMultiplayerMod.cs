@@ -6714,6 +6714,7 @@ namespace EtgMultiplayer
             DrawNotices();
             DrawSteamNotice();
             DrawLobbyLoadNotice();
+            DrawClientFloorWaitNotice();   // #243：客机等待主机加载楼层的提示（实现见 src/EtgMultiplayerFloors.cs）
             DrawLayoutNotice();
             DrawSettlement();
             DrawRecoveryNotice();

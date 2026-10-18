@@ -736,9 +736,9 @@ namespace EtgMultiplayer
             BeginClientFloorWait(floor);
             sessionSeedCache = floor.seed;
             // #237：描述符这条主线**不再有固定延时**，改成"条件满足即走"。
-            // 置 `0f` = 窗口已到期：下面 `TickExplicitFloor` 的 gate（:1238 `followLoadTimer > 0f`）
+            // 置 `0f` = 窗口已到期：下面 `TickExplicitFloor` 的 gate（:1378 `followLoadTimer > 0f`）
             // 当场放行，本层唯一还要等的前置就是真实事件 —— `ClientGenAuthorityReadyForFloor`
-            // （:1252）：本层主机权威快照按 offset+位图收齐、SHA256 逐片校验通过、并且已装进覆盖表。
+            // （:1392）：本层主机权威快照按 offset+位图收齐、SHA256 逐片校验通过、并且已装进覆盖表。
             // 它比"等 1.5 秒"强：那份快照只有在**主机自己的楼层原生就绪、生成诊断关窗**那一刻才被
             // 捕获（EtgMultiplayerLayoutBarrier.cs:324-331 → CaptureHostGenAuthoritySnapshot），也就是
             // 它成立时"主机已经加载完这一层"；而 1.5 秒连"主机开始加载"都保证不了。
@@ -753,7 +753,7 @@ namespace EtgMultiplayer
             // 保留 `0f` 而不是 `-1f`：这个字段同时充当"客机正处于换层窗口"的既有判据
             // （Currency.cs:447/516/618、DoorLock.cs:682、Goop.cs:1642、Vitals.cs:240、Pickups.cs:293、
             // Mod.cs:1761/2776/2786/2845/6659 都按 `>= 0f` 判），置 -1 会放宽它们。
-            // 真正的定时器只保留在"必须靠时间退避"或"根本没有描述符可等"的路径上：本文件 :1326
+            // 真正的定时器只保留在"必须靠时间退避"或"根本没有描述符可等"的路径上：本文件 :1466
             // （原生入口抛异常后的有界重试）、Mod.cs:3031（客机回 Foyer 后的旧跟随）、
             // Session.cs:1000（旧 MsgSessionStart/MsgFloorSync 跟随，当前构建只收不发，见 Mod.cs:5174）。
             followLoadTimer = 0f;
@@ -1023,6 +1023,146 @@ namespace EtgMultiplayer
             }
             UiSkin.DrawBanner(UiSkin.BannerRect(Screen.width * 0.5f,
                 Screen.height * 0.18f, Mathf.Min(460f, Screen.width - 32f), 54f), text, 16);
+        }
+
+        // ================= #243：客机"等待主机加载楼层"提示 =================
+        // 背景（Gitea #243，用户原话："主机黑屏加载时，在客机视角主机会消失，能否增加一个等待提示"）：
+        // 换层时客机不生成楼层，只重放主机布局 —— 必须等主机加载完、权威快照按片收齐才动作
+        // （实测 snapshotWaitMs ≈ 主机 loadMs：floor 1 5042–5141ms vs 4936–5038ms，
+        //   floor 2 5792–6094ms vs 5686–5993ms）。这段等待里主机角色不再出现在客机画面上，
+        //   此前没有任何提示，容易被误认为掉线。
+        //
+        // 判据（**只读**，与 TickExplicitFloor 的真实等待路径逐项对齐）：客机、会话在跑、
+        // 这一层的等待窗口仍有效、客机自己的原生跟随装载还没开始、这一层还没被跟随过、
+        // 且主机权威布局快照尚未到齐。最后一项就是本文件 :1392 那条 snapshot-wait 的判据
+        // （EtgMultiplayerGenerationAuthority.cs:347）：它成立时客机**确实**在等主机加载，
+        // 一成立就立刻不等。这里没有任何"隔多久就算在等"的猜测，也没有新增/放宽任何既有判据。
+        //
+        // 超时上限 20 秒的依据：实测最坏一次是 floor 2 的 6094ms（snapshotWait）+ 5117ms
+        // （就绪时差），正常等待在 6 秒量级；20 秒 ≈ 3.3 倍余量，同时又明显低于本层等待窗口
+        // 的既有硬超时（ClientFloorWaitSeconds=180s，本文件 :31）与布局快照硬超时
+        // （GenAuthorityWaitSeconds=90s，EtgMultiplayerGenerationAuthority.cs:145），
+        // 所以"超时"提示一定先于会话被拆掉出现，且不会把正常等待误报成超时。
+        //
+        // 分配约束（#23 已查明卡顿根因是每帧数 MB 托管分配触发全堆回收）：本段每帧只做布尔与
+        // 浮点比较，外加两个栈上 struct（Rect），**不拼接字符串、不 new 任何对象**；
+        // 文案只在"整数秒变化"或"进入/离开超时"时重建一次（≈1 次/秒、不到 100 字节）。
+        private const float FloorWaitTimeoutSeconds = 20f;
+        // 超时后不再转圈的配色（沿用倒地提示的暖色，见 DrawCenteredHint）。
+        private static readonly Color FloorWaitTimeoutColor = new Color(1f, 0.55f, 0.4f);
+        private bool floorWaitNoticeShown;
+        private int floorWaitNoticeFloor = -1;
+        private uint floorWaitNoticeEpoch;
+        private float floorWaitNoticeStartedAt = -1f;
+        private int floorWaitNoticeSeconds = -1;
+        private bool floorWaitNoticeTimedOut, floorWaitNoticeTimeoutLogged;
+        private string floorWaitNoticeText;
+
+        // 本帧是否真的"在等主机加载这一层"。返回 false 时不产生任何分配。
+        private bool ClientWaitingForHostFloor(out int generation)
+        {
+            generation = 0;
+            if (!IsClient || !sessionStarted) return false;
+            FloorDescriptor floor = currentFloorDescriptor;
+            if (floor == null || floor.epoch != sessionEpoch) return false;
+            // 等待窗口已失效（超时/换代/换了连接）时不显示：那时 TickExplicitFloor 已经不再推进，
+            // 把失败画成"正在等待"才是误导。
+            if (!ClientFloorWaitAllowsReady()) return false;
+            // 客机自己的原生装载期间由游戏自己的加载画面负责，不叠加提示。
+            if (clientLoadingFloor != null) return false;
+            if (lastFollowedFloor == floor.generation) return false;
+            if (ClientGenAuthorityReadyForFloor(floor.generation)) return false;
+            generation = floor.generation;
+            return true;
+        }
+
+        // 只在"从显示翻到不显示"那一刻调用一次：每段等待最多一行 hide 日志。
+        private string FloorWaitEndReason()
+        {
+            if (!IsClient) return "host";
+            if (!sessionStarted) return "session-ended";
+            FloorDescriptor floor = currentFloorDescriptor;
+            if (floor == null || floor.epoch != sessionEpoch) return "session-ended";
+            if (clientFloorWaitFailed) return "wait-failed";
+            if (!ClientFloorWaitAllowsReady()) return "wait-invalidated";
+            if (clientLoadingFloor != null) return "native-start";
+            if (lastFollowedFloor == floor.generation) return "followed";
+            if (ClientGenAuthorityReadyForFloor(floor.generation)) return "snapshot-ready";
+            return "wait-cleared";
+        }
+
+        private static string FloorWaitMsText(float waited)
+        {
+            return Mathf.RoundToInt(waited * 1000f).ToString();
+        }
+
+        // 位置固定在下缘居中：距底 164×S .. 134×S（S=HudScale）。
+        // 该带避开了准心（屏幕中心）与原生血量（左上角 160×S 列，见 NativeHealthBottom）；
+        // 与本文件既有下缘提示分层：居中大字提示在 130×S..102×S、按键冲突框在 (h+18)×S 以内，
+        // 因此几条提示在任何分辨率下都不会叠在一起。样式跟随 UiSkin.DrawTip（深底金边的既有面板）。
+        private void DrawClientFloorWaitNotice()
+        {
+            int generation;
+            if (!ClientWaitingForHostFloor(out generation))
+            {
+                if (!floorWaitNoticeShown) return;
+                string reason = FloorWaitEndReason();
+                LogBoth("FLOOR-WAIT role=client phase=hide gen=" + floorWaitNoticeFloor
+                    + " epoch=" + floorWaitNoticeEpoch
+                    + " waitedMs=" + FloorWaitMsText(Time.unscaledTime - floorWaitNoticeStartedAt)
+                    + " reason=" + reason);
+                floorWaitNoticeShown = false;
+                floorWaitNoticeStartedAt = -1f;
+                floorWaitNoticeSeconds = -1;
+                floorWaitNoticeTimedOut = floorWaitNoticeTimeoutLogged = false;
+                floorWaitNoticeText = null;
+                return;
+            }
+            if (!floorWaitNoticeShown || floorWaitNoticeFloor != generation
+                || floorWaitNoticeEpoch != sessionEpoch)
+            {
+                // 新的一段等待（世代变了就是新的一层）：重置计时，并且只在这里打一行 show。
+                floorWaitNoticeShown = true;
+                floorWaitNoticeFloor = generation;
+                floorWaitNoticeEpoch = sessionEpoch;
+                floorWaitNoticeStartedAt = Time.unscaledTime;
+                floorWaitNoticeSeconds = -1;
+                floorWaitNoticeTimedOut = floorWaitNoticeTimeoutLogged = false;
+                floorWaitNoticeText = null;
+                LogBoth("FLOOR-WAIT role=client phase=show gen=" + generation
+                    + " epoch=" + sessionEpoch + " slot=" + mySlot
+                    + " waitedMs=0 reason=host-layout-pending");
+            }
+            float waited = Time.unscaledTime - floorWaitNoticeStartedAt;
+            bool timedOut = waited >= FloorWaitTimeoutSeconds;
+            int seconds = Mathf.Max(0, Mathf.FloorToInt(waited));
+            // 只有"整数秒"或"超时状态"变了才重建一次字符串：其余帧完全零分配。
+            if (floorWaitNoticeText == null || seconds != floorWaitNoticeSeconds
+                || timedOut != floorWaitNoticeTimedOut)
+            {
+                floorWaitNoticeSeconds = seconds;
+                floorWaitNoticeTimedOut = timedOut;
+                // 不显示进度百分比：主机真实进度客机看不到，编一个数字只会误导。
+                floorWaitNoticeText = timedOut
+                    ? MenuText("WAITING FOR HOST LOAD TIMED OUT", "等待主机加载楼层超时")
+                        + "  已等待 " + seconds + " 秒"
+                    : MenuText("WAITING FOR HOST TO LOAD THE FLOOR", "正在等待主机加载楼层")
+                        + "  已等待 " + seconds + " 秒";
+            }
+            if (timedOut && !floorWaitNoticeTimeoutLogged)
+            {
+                floorWaitNoticeTimeoutLogged = true;
+                LogBoth("FLOOR-WAIT role=client phase=timeout gen=" + generation
+                    + " epoch=" + sessionEpoch
+                    + " waitedMs=" + FloorWaitMsText(waited)
+                    + " reason=host-layout-not-ready");
+            }
+            float scale = HudScale();
+            Rect rect = new Rect((Screen.width - 460f * scale) * 0.5f,
+                Screen.height - 164f * scale, Mathf.Min(460f * scale, Screen.width - 32f * scale),
+                30f * scale);
+            UiSkin.DrawTip(rect, floorWaitNoticeText, Mathf.Max(14, Mathf.RoundToInt(14f * scale)),
+                timedOut ? FloorWaitTimeoutColor : UiSkin.InkColor);
         }
 
         // 同一个判据的**逐项**读数，只用在诊断行里：客户端在主机续局后等 `NativeFloorReady` 时，
