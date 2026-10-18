@@ -32,6 +32,17 @@ public sealed partial class RealPlayProbe
     private float combatStateLogAt;
     private PlayerController combatPlayer;
     private StreamWriter combatTrace;
+    // Room-walk fallback state. The native query is always tried first; these fields only
+    // describe what the walker did when one query came back with zero cells.
+    private const float c_combatWalkSegmentReach = .6f;
+    private const int c_combatWalkSegmentRetries = 4;
+    private bool combatWalkArmed;
+    private int combatWalkLevel, combatWalkRetries, combatWalkQueries, combatWalkEmptyQueries;
+    private int combatWalkEmptyAtArrival;
+    private bool combatWalkRetryIssued, combatWalkSegmentReady;
+    private float combatWalkUntil, combatWalkLogAt, combatWalkEmptySince;
+    private RoomHandler combatWalkSegmentRoom;
+    private Vector2 combatWalkSegment, combatWalkNearest;
     private bool CombatMode { get { return Arg("-etgm-real-combat") == "true"; } }
     private bool NativeCombatMode { get { return CombatMode || FullRunMode || FloorProgressionMode; } }
 
@@ -111,7 +122,10 @@ public sealed partial class RealPlayProbe
         PixelCollider collider = collision.OtherPixelCollider;
         if (!FullRunMode && other != null && collider != null && !collision.IsTriggerCollision && other.aiActor == null
             && other.GetComponent<PlayerController>() == null && other.GetComponentInParent<DungeonDoorController>() == null
-            && (!FullRunMode || other.GetComponent<Projectile>() == null)
+            // Same filter the full-run capture already applies (RealPlayFullRun.cs:1763): a
+            // transient bullet body inflated a 0.6-unit block that outlived the projectile and
+            // enclosed the walker for the rest of the run.
+            && other.GetComponent<Projectile>() == null
             && !combatObstacles.ContainsKey(other))
         {
             combatObstacles.Add(other, collider);
@@ -261,9 +275,11 @@ public sealed partial class RealPlayProbe
         foreach (KeyValuePair<SpeculativeRigidbody, PixelCollider> obstacle in combatObstacles)
         {
             if (obstacle.Key == null || !obstacle.Key.enabled || !obstacle.Key.CollideWithOthers) continue;
+            // A bullet body never blocks movement; treat it as no obstacle in every mode so a
+            // bullet captured in an older frame cannot close the cell grid around the walker.
+            if (obstacle.Key.GetComponent<Projectile>() != null) continue;
             PixelCollider collider = obstacle.Value;
-            if (FullRunMode && (!collider.Enabled || collider.IsTrigger || !obstacle.Key.gameObject.activeInHierarchy
-                || obstacle.Key.GetComponent<Projectile>() != null)) continue;
+            if (FullRunMode && (!collider.Enabled || collider.IsTrigger || !obstacle.Key.gameObject.activeInHierarchy)) continue;
             if (centre.x > collider.UnitLeft - 0.6f && centre.x < collider.UnitRight + 0.6f
                 && centre.y > collider.UnitBottom - 0.6f && centre.y < collider.UnitTop + 0.6f)
             {
@@ -378,8 +394,10 @@ public sealed partial class RealPlayProbe
         }
         // Empty/exhausted paths also respect the retry interval. Obstacle changes
         // explicitly invalidate combatRepathAt instead of retrying every frame.
+        bool queried = false;
         if (Time.realtimeSinceStartup >= combatRepathAt)
         {
+            queried = true;
             combatRepathAt = Time.realtimeSinceStartup + 1f;
             combatPath.Clear(); combatPathAt = 0;
             Pathfinding.Path path = null;
@@ -415,9 +433,26 @@ public sealed partial class RealPlayProbe
             if (combatPath.Count == 0 && CombatClearLine(here, goal)) combatPath.Add(goal);
             if (tracePath) Log("FULLRUN path ready");
         }
+        // Only a query that actually ran says anything about the path grid: count it so a single
+        // empty answer (not an exhausted path) is what arms the room-walk fallback below.
+        if (queried)
+        {
+            combatWalkQueries++;
+            if (combatPath.Count == 0)
+            {
+                if (combatWalkEmptyQueries == 0) combatWalkEmptySince = now;
+                combatWalkEmptyQueries++;
+            }
+            else
+            {
+                combatWalkEmptyQueries = 0; combatWalkLevel = 0;
+                combatWalkRetries = 0; combatWalkSegmentReady = false; combatWalkRetryIssued = false;
+            }
+        }
         combatPathAt = CombatAdvancePath(combatPath, combatPathAt, here, goal, finalTolerance);
         player.usingForcedInput = true;
         player.forcedInput = combatPathAt < combatPath.Count ? (combatPath[combatPathAt] - here).normalized : Vector2.zero;
+        if (combatPath.Count == 0 && combatWalkArmed) CombatWalkFallbackStep(here, goal);
         if (Time.realtimeSinceStartup >= combatMoveLogAt)
         {
             combatMoveLogAt = Time.realtimeSinceStartup + 2f;
@@ -425,6 +460,298 @@ public sealed partial class RealPlayProbe
                 + " next=" + (combatPathAt < combatPath.Count ? combatPath[combatPathAt].ToString() : "none")
                 + " forced=" + player.forcedInput + " override=" + player.IsInputOverridden);
         }
+    }
+    // ------------------------------------------------------------------ room walk fallbacks
+    // Why a query can return zero cells: Pathfinder.GetPath seeds the start node without a
+    // passability test, then VisitNode rejects every neighbour that fails IsPassable/
+    // HasClearance/CombatCellAllowed (decompiled/Pathfinding/Pathfinder.cs:642-651). When the
+    // whole neighbourhood is rejected the open list empties on the first expansion, no visited
+    // node beats the start node's estimate, and the call returns false with path == null
+    // (Pathfinder.cs:559-615, 608-614). The walk then had an empty combatPath and forcedInput
+    // zero for the rest of the room budget.
+    //
+    // The levels below only change how the walker moves; every native collision, room-seal and
+    // combat-clear rule above stays in force, and no coordinate is ever written.
+    private float CombatWalkBudgetSeconds
+    {
+        get
+        {
+            // Same -Seconds budget the floor fixture already carries; bounded so the fallback can
+            // never outlive the per-room deadline checked in WalkCombatRoom.
+            float seconds = FloorProgressionSeconds * .15f;
+            if (seconds < 20f) seconds = 20f;
+            if (seconds > 45f) seconds = 45f;
+            return seconds;
+        }
+    }
+    private static string CombatRoomName(RoomHandler room)
+    {
+        return room == null ? "none" : room.GetRoomName();
+    }
+    private RoomHandler CombatWalkTargetRoom(Vector2 goal)
+    {
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        return data == null ? null : data.GetAbsoluteRoomFromPosition(goal.ToIntVector2(VectorConversions.Floor));
+    }
+    private static bool CombatWalkStandable(DungeonData data, int x, int y)
+    {
+        if (data == null || !data.CheckInBoundsAndValid(x, y)) return false;
+        // FLOOR only: walls and pits are never standable, and isTopWall marks the upper face wall.
+        return data[x, y].type == CellType.FLOOR && !data.isTopWall(x, y);
+    }
+    private static RoomHandler CombatWalkNextRoom(RoomHandler from, RoomHandler to)
+    {
+        // Non-throwing room-graph hop; CombatRoute's Check() is a room-walk verdict, not a
+        // movement probe, so the fallback must not use it.
+        if (from == null || to == null || from == to) return null;
+        Queue<RoomHandler> queue = new Queue<RoomHandler>();
+        Dictionary<RoomHandler, RoomHandler> previous = new Dictionary<RoomHandler, RoomHandler>();
+        queue.Enqueue(from); previous[from] = null;
+        while (queue.Count > 0 && !previous.ContainsKey(to))
+        {
+            RoomHandler room = queue.Dequeue();
+            foreach (RoomHandler next in room.connectedRooms)
+                if (next != null && !next.IsSecretRoom && !previous.ContainsKey(next))
+                { previous[next] = room; queue.Enqueue(next); }
+        }
+        if (!previous.ContainsKey(to)) return null;
+        RoomHandler hop = to;
+        while (previous[hop] != null && previous[hop] != from) hop = previous[hop];
+        return previous[hop] == from ? hop : null;
+    }
+    private Vector2 CombatWalkRoomPoint(RoomHandler room, Vector2 goal)
+    {
+        // One segment point per room: the cell of this room closest to the next room on the
+        // room graph toward the goal. Pass 0 keeps the current navigation rules, pass 1 keeps
+        // terrain only, so a stale obstacle inflation cannot leave the room without a point.
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        if (room == null) return goal;
+        Vector2 desired = goal;
+        RoomHandler target = CombatWalkTargetRoom(goal);
+        if (target != null && target != room)
+        {
+            RoomHandler next = CombatWalkNextRoom(room, target);
+            if (next != null) desired = next.area.UnitCenter;
+        }
+        Vector2 best = room.area.UnitCenter;
+        bool found = false;
+        for (int pass = 0; pass < 2 && !found; pass++)
+            for (int x = room.area.basePosition.x + 1; x < room.area.basePosition.x + room.area.dimensions.x - 1; x++)
+                for (int y = room.area.basePosition.y + 1; y < room.area.basePosition.y + room.area.dimensions.y - 1; y++)
+                {
+                    if (!CombatWalkStandable(data, x, y)) continue;
+                    if (pass == 0 && (data[x, y].isOccupied || !CombatCellAllowed(new IntVector2(x, y)))) continue;
+                    Vector2 point = new Vector2(x + .5f, y + .5f);
+                    if (found && (point - desired).sqrMagnitude >= (best - desired).sqrMagnitude) continue;
+                    best = point; found = true;
+                }
+        return best;
+    }
+    private Vector2 CombatWalkNearestStandable(RoomHandler room, Vector2 goal)
+    {
+        // Level 2/3 point: closest standable cell of the current room, terrain only.
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        if (room == null) return goal;
+        Vector2 best = room.area.UnitCenter;
+        bool found = false;
+        for (int pass = 0; pass < 2 && !found; pass++)
+            for (int x = room.area.basePosition.x + 1; x < room.area.basePosition.x + room.area.dimensions.x - 1; x++)
+                for (int y = room.area.basePosition.y + 1; y < room.area.basePosition.y + room.area.dimensions.y - 1; y++)
+                {
+                    if (!CombatWalkStandable(data, x, y)) continue;
+                    if (pass == 0 && data[x, y].isOccupied) continue;
+                    Vector2 point = new Vector2(x + .5f, y + .5f);
+                    if (found && (point - goal).sqrMagnitude >= (best - goal).sqrMagnitude) continue;
+                    best = point; found = true;
+                }
+        return best;
+    }
+    private static Vector2 CombatWalkRotate(Vector2 direction, float degrees)
+    {
+        if (degrees == 0f) return direction;
+        float radians = degrees * Mathf.Deg2Rad;
+        float cos = Mathf.Cos(radians), sin = Mathf.Sin(radians);
+        return new Vector2(direction.x * cos - direction.y * sin, direction.x * sin + direction.y * cos);
+    }
+    private bool CombatWalkLine(Vector2 from, Vector2 to, int pass)
+    {
+        // pass 0 keeps every standing obstacle rule on the whole probe, pass 1 only on the
+        // probe end (an inflation shell may already contain the walker), pass 2 is terrain only.
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(from, to) * 4f));
+        for (int i = 1; i <= steps; i++)
+        {
+            IntVector2 cell = Vector2.Lerp(from, to, (float)i / steps).ToIntVector2(VectorConversions.Floor);
+            if (!CombatWalkStandable(data, cell.x, cell.y)) return false;
+            if (pass == 0 && !CombatCellAllowed(cell)) return false;
+            if (pass == 1 && i == steps && !CombatCellAllowed(cell)) return false;
+        }
+        return true;
+    }
+    private Vector2 CombatWalkSteer(Vector2 here, Vector2 point)
+    {
+        // Frame-by-frame approach: probe short rays around the direct heading and steer along
+        // the first acceptable one. Native collision still decides what the body can enter.
+        Vector2 direct = point - here;
+        float distance = direct.magnitude;
+        if (distance < .15f) return Vector2.zero;
+        direct /= distance;
+        float reach = distance < 1.2f ? distance : 1.2f;
+        for (int pass = 0; pass < 3; pass++)
+            for (int i = 0; i < 9; i++)
+            {
+                float degrees = i == 0 ? 0f : ((i + 1) / 2) * 22.5f * (i % 2 == 1 ? 1f : -1f);
+                Vector2 direction = CombatWalkRotate(direct, degrees);
+                if (CombatWalkLine(here, here + direction * reach, pass)) return direction;
+            }
+        return Vector2.zero;
+    }
+    private string CombatWalkDetail(Vector2 goal)
+    {
+        PlayerController player = combatPlayer;
+        DungeonData data = GameManager.Instance == null || GameManager.Instance.Dungeon == null
+            ? null : GameManager.Instance.Dungeon.data;
+        RoomHandler here = player == null ? null : player.CurrentRoom;
+        RoomHandler target = CombatWalkTargetRoom(goal);
+        string adjacency = "none";
+        if (here != null && here.connectedRooms != null)
+        {
+            adjacency = here.connectedRooms.Count + ":";
+            int written = 0;
+            foreach (RoomHandler next in here.connectedRooms)
+            {
+                if (written++ >= 6) { adjacency += ",..."; break; }
+                if (written > 1) adjacency += ",";
+                adjacency += CombatRoomName(next);
+            }
+        }
+        return "room=" + CombatRoomName(here) + " target=" + CombatRoomName(target)
+            + " goal=" + goal + " nearest=" + CombatWalkNearestStandable(here, goal)
+            + " next=" + CombatRoomName(here == null ? null : CombatWalkNextRoom(here, target))
+            + " adjacency=" + adjacency
+            + " level=" + combatWalkLevel + " retries=" + combatWalkRetries
+            + " queries=" + combatWalkQueries + " emptyQueries=" + combatWalkEmptyQueries
+            + " emptyFor=" + (combatWalkEmptySince <= 0f ? "0"
+                : (Time.realtimeSinceStartup - combatWalkEmptySince).ToString("F1", CultureInfo.InvariantCulture))
+            + " path=" + combatPathAt + "/" + combatPath.Count
+            + " sealed=" + (here != null && here.IsSealed)
+            + " data=" + (data == null ? "none" : "ok");
+    }
+    private void CombatWalkArm(RoomHandler room)
+    {
+        combatWalkArmed = false;
+        combatWalkLevel = 0; combatWalkRetries = 0; combatWalkQueries = 0;
+        combatWalkEmptyQueries = 0; combatWalkEmptyAtArrival = 0;
+        combatWalkRetryIssued = false; combatWalkSegmentReady = false;
+        combatWalkSegmentRoom = null; combatWalkSegment = Vector2.zero; combatWalkNearest = Vector2.zero;
+        combatWalkUntil = 0f; combatWalkLogAt = 0f; combatWalkEmptySince = 0f;
+        // Full-run already searches every room cell and crosses pits with its own goal chain;
+        // only the plain native query (combat and floor-progression fixtures) needs this ladder.
+        combatWalkArmed = !FullRunMode && room != null;
+    }
+    private void CombatWalkDisarm()
+    {
+        combatWalkArmed = false;
+        combatWalkSegmentReady = false;
+        combatWalkRetryIssued = false;
+    }
+    private void CombatWalkFallbackStep(Vector2 here, Vector2 goal)
+    {
+        PlayerController player = combatPlayer;
+        float now = Time.realtimeSinceStartup;
+        if (combatWalkLevel == 0)
+        {
+            // Level 1: the native query answered with zero cells for this walk goal.
+            combatWalkLevel = 1; combatWalkRetries = 0; combatWalkSegmentReady = false;
+            combatWalkUntil = now + CombatWalkBudgetSeconds;
+            Log("COMBAT-WALK-FALLBACK level=1 from=" + here + " to=" + goal + " reason=query-empty"
+                + " room=" + CombatRoomName(player.CurrentRoom) + " target=" + CombatRoomName(CombatWalkTargetRoom(goal))
+                + " emptyQueries=" + combatWalkEmptyQueries
+                + " budget=" + CombatWalkBudgetSeconds.ToString("0", CultureInfo.InvariantCulture));
+        }
+        if (now > combatWalkUntil)
+        {
+            combatWalkLevel = 3;
+            string expired = CombatWalkDetail(goal);
+            Log("COMBAT-WALK-FALLBACK level=3 from=" + here + " to=" + goal + " reason=budget " + expired);
+            combatWalkArmed = false;
+            throw new TimeoutException("Combat walk fallback exhausted " + expired);
+        }
+        player.usingForcedInput = true;
+        if (combatWalkLevel == 1)
+        {
+            bool refresh = !combatWalkSegmentReady || combatWalkSegmentRoom != player.CurrentRoom
+                || Vector2.Distance(here, combatWalkSegment) <= c_combatWalkSegmentReach;
+            if (refresh)
+            {
+                if (combatWalkSegmentReady) combatWalkRetries++;
+                if (combatWalkRetries > c_combatWalkSegmentRetries)
+                {
+                    // Level 2: the room-graph segments ran out without a usable query.
+                    combatWalkLevel = 2; combatWalkRetries = 0;
+                    combatWalkSegmentReady = false; combatWalkRetryIssued = false;
+                    combatWalkNearest = CombatWalkNearestStandable(player.CurrentRoom, goal);
+                    Log("COMBAT-WALK-FALLBACK level=2 from=" + here + " to=" + combatWalkNearest
+                        + " reason=segments-exhausted room=" + CombatRoomName(player.CurrentRoom)
+                        + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)) + " goal=" + goal);
+                    player.forcedInput = CombatWalkSteer(here, combatWalkNearest);
+                    return;
+                }
+                // Segment tail: ask the native query again before picking the next point.
+                combatRepathAt = 0f;
+                combatWalkSegmentRoom = player.CurrentRoom;
+                combatWalkSegment = CombatWalkRoomPoint(player.CurrentRoom, goal);
+                combatWalkSegmentReady = true;
+                if (now >= combatWalkLogAt)
+                {
+                    combatWalkLogAt = now + 4f;
+                    Log("COMBAT-WALK-FALLBACK level=1 from=" + here + " to=" + combatWalkSegment
+                        + " reason=segment retries=" + combatWalkRetries
+                        + " room=" + CombatRoomName(player.CurrentRoom)
+                        + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)) + " goal=" + goal);
+                }
+            }
+            player.forcedInput = CombatWalkSteer(here, combatWalkSegment);
+            return;
+        }
+        if (!combatWalkSegmentReady || combatWalkSegmentRoom != player.CurrentRoom)
+        {
+            combatWalkNearest = CombatWalkNearestStandable(player.CurrentRoom, goal);
+            combatWalkSegment = combatWalkNearest; combatWalkSegmentRoom = player.CurrentRoom;
+            combatWalkSegmentReady = true; combatWalkRetryIssued = false;
+            Log("COMBAT-WALK-FALLBACK level=2 from=" + here + " to=" + combatWalkNearest
+                + " reason=nearest-standable room=" + CombatRoomName(player.CurrentRoom)
+                + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)) + " goal=" + goal);
+            player.forcedInput = CombatWalkSteer(here, combatWalkSegment);
+            return;
+        }
+        if (Vector2.Distance(here, combatWalkSegment) > c_combatWalkSegmentReach)
+        {
+            player.forcedInput = CombatWalkSteer(here, combatWalkSegment);
+            return;
+        }
+        if (!combatWalkRetryIssued)
+        {
+            // Arrived at the nearest standable cell: retry the native query exactly once.
+            combatWalkRetryIssued = true;
+            combatWalkEmptyAtArrival = combatWalkEmptyQueries;
+            combatRepathAt = 0f;
+            Log("COMBAT-WALK-FALLBACK level=2 from=" + here + " to=" + goal + " reason=nearest-reached"
+                + " nearest=" + combatWalkNearest + " retry=1");
+            player.forcedInput = Vector2.zero;
+            return;
+        }
+        if (combatWalkEmptyQueries > combatWalkEmptyAtArrival)
+        {
+            // Level 3: every level answered empty inside the budget; fail with the detail.
+            combatWalkLevel = 3;
+            string exhausted = CombatWalkDetail(goal);
+            Log("COMBAT-WALK-FALLBACK level=3 from=" + here + " to=" + goal + " reason=retry-empty " + exhausted);
+            combatWalkArmed = false;
+            throw new TimeoutException("Combat walk fallback exhausted " + exhausted);
+        }
+        player.forcedInput = Vector2.zero;
     }
     private string CombatProtectionContext(PlayerController player)
     {
@@ -559,6 +886,7 @@ public sealed partial class RealPlayProbe
     {
         combatPath.Clear(); combatPathAt = 0;
         combatProgressAt = Time.realtimeSinceStartup; combatAvoidUntil = 0f;
+        CombatWalkArm(room);
         int seenBefore = combatSeen.Count, bossesBefore = combatBossSeen.Count;
         bool clearedBossRevisit = FullRunMode && fullRunClearedBossRooms.Contains(room);
         float until = Time.realtimeSinceStartup + 75f;
@@ -572,7 +900,12 @@ public sealed partial class RealPlayProbe
         Vector2 walkGoal = goal;
         while (combatPlayer.CurrentRoom != room || Vector2.Distance(combatPlayer.CenterPosition, goal) > 3f)
         {
-            if (Time.realtimeSinceStartup > until) throw new TimeoutException("Combat native room walk " + room.GetRoomName());
+            if (Time.realtimeSinceStartup > until)
+            {
+                // Keep the greppable throw text and record the fallback detail next to it.
+                Log("COMBAT-WALK-FAILED reason=room-deadline " + CombatWalkDetail(goal));
+                throw new TimeoutException("Combat native room walk " + room.GetRoomName());
+            }
             Vector2 nextGoal = FullRunMode ? FullRunBossWalkGoal(room, goal) : goal;
             if (Vector2.Distance(nextGoal, walkGoal) > .01f)
             {
@@ -583,6 +916,8 @@ public sealed partial class RealPlayProbe
             CombatTick("walk", walkGoal); yield return null;
             if (combatPlayer.CurrentRoom == room && CombatEnemies(room).Count > 0) break;
         }
+        // The ladder only owns room traversal; combat-clear behaviour after arrival is unchanged.
+        CombatWalkDisarm();
         bool sawEnemy = CombatEnemies(room).Count > 0;
         float clearSince = -1f, fightUntil = Time.realtimeSinceStartup + 180f;
         while (true)
