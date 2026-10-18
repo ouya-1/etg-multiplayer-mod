@@ -504,22 +504,35 @@ public sealed partial class RealPlayProbe
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenBeforeDestroy"));
         // The product's own deliberate beam handling on the projectile channel: this entry reads
         // whether the skip really happened instead of expecting an id that is designed not to come.
-        // `mod` is the probe's OWN field (`RealPlayProbe.cs:23`, assigned from
-        // `EtgMultiplayerPlugin.Instance` at `:584`); it is not a member of `EtgMultiplayerPlugin`,
-        // so `Field<object>("mod")` resolved to null and `AccessTools.Field(...).GetValue` threw a
-        // NullReferenceException inside Awake -- the probe died before its first frame, which is the
-        // ticket's `STARTUP_NO_FRAME_HEARTBEAT A`. The resolved instance is used directly.
-        if (mod != null)
-        {
-            Type shots = mod.GetType().Assembly.GetType("EtgMultiplayer.EtgMultiplayerPlayerShots");
-            Type projectiles = mod.GetType().Assembly.GetType("EtgMultiplayer.EtgMultiplayerProjectiles");
-            if (shots != null)
-                observation.Patch(AccessTools.Method(shots, "CapturePlayerShot"),
-                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenAfterPlayerShotCapture"));
-            if (projectiles != null && AccessTools.Method(projectiles, "CaptureEnemyProjectile") != null)
-                observation.Patch(AccessTools.Method(projectiles, "CaptureEnemyProjectile"),
-                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenAfterEnemyProjectileCapture"));
-        }
+        // This block used to sit behind `mod != null`, but `mod` is the probe's own field
+        // (`RealPlayProbe.cs:23`) and is only assigned in `Start` (`RealPlayProbe.cs:612`) while this
+        // installer runs from `Awake` (`RealPlayProbe.cs:138`): the instance is still null here, so
+        // nothing below was ever installed. The type names it looked up were also *file* names, not
+        // types -- `EtgMultiplayerPlayerShots`/`EtgMultiplayerProjectiles` are partials of
+        // `EtgMultiplayerPlugin` (`src/EtgMultiplayerPlayerShots.cs:9`,
+        // `src/EtgMultiplayerProjectiles.cs:9`), so `Assembly.GetType` returned null even when
+        // reached -- and the method it named, `CapturePlayerShot`, does not exist at all
+        // (`grep`: only `CapturePlayerShotNative`). The product's real path for a local player shot
+        // is `CaptureLocalPlayerShot` (`src/EtgMultiplayerPlayerShots.cs:298`) ->
+        // `CapturePlayerShotNative` (`:315`), and the BeamController skip this entry reads is
+        // `:329` inside that native method -- so the native method is what gets patched, on the type
+        // the probe already references, exactly as `RealPlayProjectileMotion.cs:103` and
+        // `FourPlayerNativeRangeScenario.cs:181` patch product members. Resolved by name and arity
+        // like the `ApplyDamage` guard above: a missing method means the patch is not installed and
+        // the run publishes that, instead of throwing in Awake or pretending it observed the skip.
+        MethodInfo raidenPlayerCapture = RaidenProbeMethod(typeof(EtgMultiplayer.EtgMultiplayerPlugin),
+            "CapturePlayerShotNative", 2);
+        if (raidenPlayerCapture != null)
+            observation.Patch(raidenPlayerCapture,
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "RaidenAfterPlayerShotCapture"));
+        else
+            Log("RAIDEN-HOOKS player-capture method missing: CapturePlayerShotNative(Projectile, PlayerShotProductionContext)");
+        // The enemy channel is deliberately not bound to this reading. `CaptureEnemyProjectile`
+        // returns before it registers anything whose component is a BeamController
+        // (`src/EtgMultiplayerProjectiles.cs:551`), and its only emitter is an AIActor's own shooter
+        // (`src/EtgMultiplayerProjectiles.cs:543`), so a postfix there could only ever see some other
+        // actor's beam and would credit it to this entry's player-fired beam. It was never installed
+        // either (same null-`mod`/file-name defect), and nothing in this entry's evidence needs it.
     }
 
     public static void RaidenAfterBeginFiringBeam(Gun __instance)
@@ -673,8 +686,12 @@ public sealed partial class RealPlayProbe
             : shot.endReason + ",object_destroy:" + shot.destructionSource;
     }
 
-    // The product's own counters. The postfix only reads them, and only when this entry's own beam
-    // existed, so a skip recorded for some other beam can never be read as this entry's skip.
+    // The product's own skip population, read after the fact: the postfix runs on
+    // `CapturePlayerShotNative` (`src/EtgMultiplayerPlayerShots.cs:315`), whose `:329` is the
+    // BeamController skip, and it counts a projectile whose component really is a BeamController.
+    // Attribution boundary: it identifies the channel-level skip, not one particular beam object --
+    // the postfix does not compare against `raidenShots[*].beam.gameObject`, so it says "a beam was
+    // skipped on the player shot channel during this run", which is what the check below asserts.
     public static void RaidenAfterPlayerShotCapture(Projectile projectile)
     {
         RealPlayProbe p = instance;
@@ -685,6 +702,10 @@ public sealed partial class RealPlayProbe
         p.RecordRaidenWorldHit("product_beam_skip_0x77", projectile.name);
     }
 
+    // Not installed by this entry: the enemy channel skips every BeamController before it registers
+    // anything (`src/EtgMultiplayerProjectiles.cs:551`) and is fed only by an AIActor's shooter
+    // (`:543`), so it could only credit some other actor's beam to this player-fired one. Kept as the
+    // shared shape for a future enemy-beam entry; nothing in this file patches it any more.
     public static void RaidenAfterEnemyProjectileCapture(Projectile projectile)
     {
         RealPlayProbe p = instance;

@@ -42,6 +42,13 @@
 //   * Two peers compare the same authority moments by the projectiles' real world IDs, their visual
 //     state, the normal damage/collision path and the real end events. The client never re-drives the
 //     trajectory.
+//   * The id transport is the product's own player-shot channel, because the object under test is a
+//     projectile the *player's* gun fired: the authority reads `localPlayerShots` (0x77) and the
+//     peer reads `teammateShots`, the live tables `src/EtgMultiplayerPlayerShots.cs:14-15` declares.
+//     The enemy/world channel (`hostProjectileIds`/`remoteProjectileIds`) refuses an object the
+//     player channel owns (`src/EtgMultiplayerProjectiles.cs:552-555`), so it is never the transport
+//     here; it is still tried first on the authority, and the table that really bound the id is
+//     published as `identityChannel`.
 //   * The original BounceProjModifier and ExplosiveModifier stay installed and enabled: a wall
 //     bounce and a real explosion are left alone and counted separately from the height bounce, so a
 //     landing reversal can never be read as a wall bounce.
@@ -130,6 +137,9 @@ public sealed partial class RealPlayProbe
         public Projectile projectile;
         public GrenadeProjectile native;
         public uint worldId;
+        // Which of the product's own live tables really bound `worldId`: `hostProjectileIds` for a
+        // world-tracked (enemy) projectile, `localPlayerShots` for the player's own 0x77 shot.
+        public string identityChannel;
         public int ordinal, firstFrame, lastFrame, frames, planRows, planRowDrops;
         public float initialDirection, initialSpeed, baseSpeed;
         public bool ended, visible, rigidModelObserved;
@@ -156,6 +166,10 @@ public sealed partial class RealPlayProbe
     private readonly HashSet<uint> grenadeSeenIds = new HashSet<uint>();
     private readonly Dictionary<uint, long> grenadeFirstSeen = new Dictionary<uint, long>();
     private readonly List<Dictionary<string, object>> grenadeSightings = new List<Dictionary<string, object>>();
+    // One row per real replicated id, kept by id so the frame the product actually draws the ghost
+    // can be folded into the same row the first 0x77 frame opened.
+    private readonly Dictionary<uint, Dictionary<string, object>> grenadeSightingRows =
+        new Dictionary<uint, Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> grenadeChecks = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> grenadeLoads = new List<Dictionary<string, object>>();
     // Per-sample count of live height phases (ascending / descending), so "several rounds coexist in
@@ -568,23 +582,17 @@ public sealed partial class RealPlayProbe
     private void ObserveGrenadeFrame()
     {
         if (!grenadeRunning) return;
-        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>(
-            role == "A" ? "hostProjectileIds" : "remoteProjectileIds");
-        if (ids != null)
-        {
-            int live = 0;
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
-                if (pair.Value != 0) live++;
-            grenadePeakAlive = Math.Max(grenadePeakAlive, live);
-        }
+        // The object under test is the *player's* projectile, so the live count comes from the
+        // product's own player-shot table (0x77: `localPlayerShots` on the sender, `teammateShots`
+        // on the receiver). The enemy/world-id map refuses any object the player channel already
+        // owns (`src/EtgMultiplayerProjectiles.cs:552-555`), so a player grenade is never counted
+        // there; both tables below are read only and no parallel identity is invented.
+        IDictionary live = Field<IDictionary>(role == "A" ? "localPlayerShots" : "teammateShots");
+        if (live != null) grenadePeakAlive = Math.Max(grenadePeakAlive, live.Count);
         grenadeObservationFrames++;
         if (role != "A")
         {
-            foreach (KeyValuePair<Projectile, uint> pair in ids)
-            {
-                if (pair.Value == 0) continue;
-                RecordGrenadeSighting(pair.Value, pair.Key);
-            }
+            ObserveGrenadeTeammateShots();
             return;
         }
         int sourceLive = 0;
@@ -615,29 +623,98 @@ public sealed partial class RealPlayProbe
         if (phases > grenadePhaseSpreadObserved) grenadePhaseSpreadObserved = phases;
     }
 
+    // The peer's own shots, read from the product's own live player-shot table (`teammateShots`,
+    // keyed by the product's (slot,id) key). It only publishes the ids the product really created
+    // here and the live sprite the product itself built for each of them; a replica is never
+    // re-driven, re-aimed or re-spawned by this entry.
+    private void ObserveGrenadeTeammateShots()
+    {
+        IDictionary shots = Field<IDictionary>("teammateShots");
+        if (shots == null) return;
+        foreach (DictionaryEntry entry in shots)
+        {
+            if (entry.Value == null) continue;
+            uint id = 0;
+            tk2dSprite visual = null;
+            try
+            {
+                object frame = Member<object>(entry.Value, "frame");
+                if (frame == null) continue;
+                id = Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture);
+                visual = Member<tk2dSprite>(entry.Value, "visual");
+            }
+            catch (Exception) { continue; }
+            RecordGrenadeSighting(id, visual);
+        }
+    }
+
+    // The identity this run really bound the shot to. A player projectile travels on the product's
+    // player-shot channel (0x77) rather than the enemy/world-id map, so BOTH real sources are tried
+    // and whichever one bound the shot is published instead of this entry assuming a transport.
     private void RefreshGrenadeId(GrenadeShot shot)
     {
         if (shot.worldId != 0 || shot.projectile == null) return;
-        IDictionary<Projectile, uint> ids = Field<IDictionary>("hostProjectileIds") as IDictionary<Projectile, uint>;
-        if (ids != null) ids.TryGetValue(shot.projectile, out shot.worldId);
+        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
+        uint id = 0;
+        if (ids != null && ids.TryGetValue(shot.projectile, out id) && id != 0)
+        {
+            shot.worldId = id;
+            shot.identityChannel = "hostProjectileIds";
+            return;
+        }
+        IDictionary shots = Field<IDictionary>("localPlayerShots");
+        if (shots == null) return;
+        foreach (DictionaryEntry entry in shots)
+        {
+            if (!ReferenceEquals(entry.Key, shot.projectile) || entry.Value == null) continue;
+            object frame;
+            try { frame = Member<object>(entry.Value, "frame"); }
+            catch (Exception) { return; }
+            if (frame == null) return;
+            shot.worldId = Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture);
+            shot.identityChannel = "localPlayerShots";
+            return;
+        }
     }
 
-    private void RecordGrenadeSighting(uint id, Projectile projectile)
+    // One real replicated id plus the live visual the product draws for it. The replica is the
+    // product's own 0x77 ghost, so there is no Projectile to name on this side and none is
+    // invented: the sprite, its material, whether its renderer is on and where it really is are all
+    // read from that ghost object. Its sprite is built on the render pass following its first 0x77
+    // frame, so `visible` is kept once the replica really was drawn (with that moment); an id that
+    // never became visible keeps visible=false and stays in the run instead of being dropped.
+    private void RecordGrenadeSighting(uint id, tk2dBaseSprite visual)
     {
         if (id == 0) return;
         grenadeSeenIds.Add(id);
-        if (grenadeFirstSeen.ContainsKey(id)) return;
         long now = Stopwatch.GetTimestamp();
-        grenadeFirstSeen.Add(id, now);
-        bool visible = projectile != null && projectile.sprite != null && projectile.sprite.renderer != null
-            && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
-        grenadeSightings.Add(GrenadeObject("worldId", id, "firstSeenAt", now,
-            "prefab", projectile == null ? null : projectile.name,
-            "sprite", projectile == null || projectile.sprite == null ? null : projectile.sprite.name,
-            "material", projectile == null || projectile.sprite == null || projectile.sprite.renderer == null
-                || projectile.sprite.renderer.sharedMaterial == null ? null : projectile.sprite.renderer.sharedMaterial.name,
-            "visible", visible,
-            "position", projectile == null ? null : projectile.transform.position.XY().ToString()));
+        bool visible = GrenadeVisible(visual);
+        Dictionary<string, object> row;
+        if (!grenadeSightingRows.TryGetValue(id, out row))
+        {
+            row = GrenadeObject("worldId", id, "channel", "teammateShots", "firstSeenAt", now,
+                "visible", false,
+                "visibleAtFirstSeen", visible,
+                "visualAtFirstSeen", visual == null ? null : visual.name,
+                "positionAtFirstSeen", visual == null ? null : visual.transform.position.XY().ToString());
+            grenadeSightingRows.Add(id, row);
+            grenadeSightings.Add(row);
+            grenadeFirstSeen[id] = now;
+        }
+        if (visible && !(bool)row["visible"])
+        {
+            row["visible"] = true;
+            row["firstVisibleAt"] = now;
+            row["visual"] = visual.name;
+            row["material"] = visual.renderer.sharedMaterial == null ? null : visual.renderer.sharedMaterial.name;
+            row["position"] = visual.transform.position.XY().ToString();
+        }
+    }
+
+    private static bool GrenadeVisible(tk2dBaseSprite visual)
+    {
+        return visual != null && visual.renderer != null && visual.renderer.enabled
+            && visual.gameObject.activeInHierarchy;
     }
 
     // The native lane selector: reuse the shared instance clearance scan so the lane is a real
@@ -1054,6 +1131,7 @@ public sealed partial class RealPlayProbe
                     "lastVelocity", new float[] { bounce.lastVelocityX, bounce.lastVelocityY },
                     "rigidVelocity", new float[] { bounce.rigidX, bounce.rigidY }));
             shots.Add(GrenadeObject("ordinal", shot.ordinal, "worldId", shot.worldId,
+                "identityChannel", shot.identityChannel,
                 "firstFrame", shot.firstFrame, "lastFrame", shot.lastFrame, "frames", shot.frames,
                 "initialDirection", shot.initialDirection, "baseSpeed", shot.baseSpeed,
                 "bounces", shot.bounces, "bounceRows", shot.bounceRows.Count, "wallBounces", shot.wallBounces,
@@ -1148,7 +1226,10 @@ public sealed partial class RealPlayProbe
                 + "real frame per original Move call and checks every frame against the original's own arithmetic (height, gravity "
                 + "and the rigidbody/LastVelocity interface). The original BounceProjModifier and ExplosiveModifier stay installed "
                 + "and enabled, and wall bounces are counted separately from landing bounces. No offline GUID is bound, no name is "
-                + "guessed, no source-field default is reported as a prefab value and no trajectory is re-written. Motion samples the "
+                + "guessed, no source-field default is reported as a prefab value and no trajectory is re-written. The published ids "
+                + "are the product's own 0x77 player-shot ids (localPlayerShots on the authority, teammateShots on the peer), because the "
+                + "object under test is player-fired and the enemy/world channel never claims such an object; the peer's sighting row is "
+                + "read from the ghost sprite the product really drew, never from a re-driven replica. Motion samples the "
                 + "real per-frame series for a bounded, stride-keyed subset; Performance writes no per-bullet trajectory rows and "
                 + "reuses the shared frame series. This observation is not a performance qualification and does not close the issue by itself.");
         fsData data;
