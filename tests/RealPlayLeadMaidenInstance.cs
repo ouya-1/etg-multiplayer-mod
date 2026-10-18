@@ -7,8 +7,8 @@
 //     the probe never constructs a SpikeBullet and never calls Fire itself. The root fires three waves
 //     of twelve SpikeBullets, and each of those bullets is the SAME bullet that stops on the wall and
 //     re-launches -- the original does not destroy one and create a second.
-//   * the bank is discovered from the LIVE EnemyDatabase by the entry stem the script's own class name
-//     carries, together with the bank key the original's own Bullet constructor leaves (null, which the
+//   * the bank is discovered from the LIVE EnemyDatabase by the ENEMY's own entry name (`LeadMaiden`),
+//     together with the bank key the original's own Bullet constructor leaves (null, which the
 //     game's own BulletSpawnedHandler resolves to "default"). No GUID is guessed and no source default
 //     is published as the prefab's value: the entry name, the resolved key and the prefab name are all
 //     read off the live objects and published verbatim.
@@ -941,10 +941,11 @@ public sealed partial class RealPlayProbe
     private const string LeadMaidenBankKey = "default";
 
     // Bank discovery: LeadMaidenSustain1 has zero referencers in decompiled/, so the only honest way to
-    // find the actor that carries it is to ask the live database. The name it is matched on is the stem
-    // of the script's OWN class name (the original declares itself `LeadMaidenSustain1`), never a
-    // hand-written GUID and never a source default; the bank must really expose the key the original's
-    // own bullet resolves to, with a non-null BulletObject. No GUID is published as the prefab's value.
+    // find the actor that carries it is to ask the live database. The name it is matched on is the
+    // ENEMY's own name (`LeadMaiden`), never a hand-written GUID and never a source default; the bank
+    // must really expose the key the original's own bullet resolves to, with a non-null BulletObject.
+    // No GUID is published as the prefab's value. See LeadMaidenEntryStem for why the script class
+    // name is the wrong key here.
     private bool DiscoverLeadMaidenBank(out string problem)
     {
         problem = null;
@@ -988,7 +989,7 @@ public sealed partial class RealPlayProbe
         leadMaidenBankMatches = candidates.Count;
         if (candidates.Count == 0)
         {
-            problem = "No EnemyDatabase prefab matching the script's own entry stem '" + leadMaidenEntryStem
+            problem = "No EnemyDatabase prefab matching the enemy entry name '" + leadMaidenEntryStem
                 + "' exposes the bank key " + LeadMaidenBankKey + " with a health haver.";
             return false;
         }
@@ -999,15 +1000,19 @@ public sealed partial class RealPlayProbe
         return true;
     }
 
-    // The stem of the script's own class name: `LeadMaidenSustain1` declares the actor it belongs to in
-    // its own name, and the trailing wave index is not part of the actor's entry name. Nothing here is a
-    // hand-written entry name -- it is derived from the live type the driver instantiates.
+    // The EnemyDatabase entry stem is the ENEMY's own name, which is NOT the script class name:
+    // the script is `LeadMaidenSustain1` but the prefab is `LeadMaiden`
+    // (`Assets/Data/Enemies/LeadMaiden.prefab`, guid cd4a4b7f612a4ba9a720b9f97c52f38c, per
+    // docs/current/enemy-presentation-discovery-20261016-resources.json). Deriving the stem from
+    // `typeof(LeadMaidenSustain1).Name` matched zero of the 257 live entries and failed the run as
+    // FAIL_HARNESS on the first native attempt (build/native49a). The caller still filters by the
+    // bank key the original really resolves and by a live health haver, and prefers an EXACT name
+    // match, so a variant entry (e.g. LeadMaiden_Fridge) can never silently stand in for it.
+    private const string LeadMaidenEnemyStem = "LeadMaiden";
+
     private static string LeadMaidenEntryStem()
     {
-        string name = typeof(LeadMaidenSustain1).Name;
-        int end = name.Length;
-        while (end > 0 && name[end - 1] >= '0' && name[end - 1] <= '9') end--;
-        return name.Substring(0, end);
+        return LeadMaidenEnemyStem;
     }
 
     private static bool LeadMaidenHasBankKey(AIBulletBank bank, string key)
