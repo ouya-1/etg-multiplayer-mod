@@ -1535,7 +1535,6 @@ public sealed partial class RealPlayProbe
                 "damagedVfxObserved", shot.damagedVfxObserved, "damagedVfxName", shot.damagedVfxName,
                 "instantWhiteFlash", shot.instantWhiteFlash, "instantCameraFlash", shot.instantCameraFlash,
                 "instantStickyFriction", shot.instantStickyFriction, "ambientStarted", shot.ambientStarted,
-                "oneFrameLife", shot.diedFrame != 0 && shot.diedFrame == shot.firstFrame,
                 "endReason", shot.endReason, "visible", shot.visible,
                 "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt,
                 "creationsSeenBeforeRelease", shot.creationsSeenBeforeRelease,
