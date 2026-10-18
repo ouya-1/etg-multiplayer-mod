@@ -269,3 +269,48 @@ grep -h BOSS-ANIM build/bossawake-run9-20261019-0350/native/B/player.log | grep 
   主机原生入场会把 `Time.timeScale` 压到 0。位移本身没有逐帧记录 ⇒ "客机入场时玩家能移动"**未验证**（只有 inputOverride 这个间接量）。
 - **验收口径要改**：boss 动画的"每秒不同帧数 / 最长连续相同帧"必须对**替身**或屏幕区域取，
   不能对 `actor.sprite` 取（本轮就是这么错的）。
+## 14. run20：首次观测到非 Gull boss —— 因为 `-Floors N` 只清 1..N-1 层的 boss
+
+### 14.1 为什么之前 5 轮都只有 Gatling Gull
+
+`tests/RealPlayFloorProgressionInstance.cs:1566-1580`：
+
+```csharp
+for (int floor = 1; floor <= floors; floor++)
+{
+    ...WaitFloorProgressionReady / Evidence / Exchange...
+    if (floor >= floors) break;          // ← 1577：最后一层**不清**，只验到场
+    yield return ClearFloorProgression(floor);   // :1579 这里才走 boss 房
+}
+```
+
+⇒ `-Floors 2` 永远只打 1 层 boss；`-Seconds` 加到 700 也没用（run17 实测）。
+**`-Floors 3` 才会走 2 层 boss 房**。这是本轮唯一需要的改动，不用改代码。
+
+### 14.2 run20 读数（`build/floors3-run20-20261019-0900`，候选 `CBCC631D…`，`-Floors 3 -Seconds 240`）
+
+```
+PROGRESSION-ASSEMBLY-ROUTE floor=2 role=B approach=Boss Foyer (south) boss=MeduziRoom01 rooms=8
+COMBAT-ROOM floor=2 step=9 name=MeduziRoom01 category=BOSS
+native status=PASS  floors=3
+```
+
+`BOSS-ANIM` 首次出现两个 id：`id=18`（132 条，2 层 Gorgun/Meduzi）+ `id=39`（155 条，1 层 Gull）。
+
+### 14.3 非 Gull boss 的客机动画（id=18）
+
+- **23 个不同 sprite id**；clip 取值 `intro / idle_gun / spin / spin_charge / spin_out / dive / surface / eye / fire_right / fire_left`；
+- `animOn=1` 且 `frameIdx` 取 13/5/4/2/1/7… ⇒ **客机本体动画在逐帧推进**；
+- 入场期 `flags=71 = 64+4+2+1`（影子+本体画+已交战+入场中）⇒ **Gorgun 入场期本体是画出来的**，
+  与 Gull 相反（Gull 入场期画替身、本体 `flags&4==0`）；
+- `introOn=1` 采样数 **0**、`introSpr=-1`：Gorgun **没有**入场替身对象，符合预期——替身通道本来就是 Gull 专属
+  （`src/EtgMultiplayerBosses.cs:208` `if (gull != null && gull.gullAnimator != null)`），不是缺陷。
+
+⇒ 结论：**非 Gull boss 的客机动画与入场动画都是通的**（首次实测）。
+
+### 14.4 仍然没有的对照
+
+- 主机（A）侧从不打 `BOSS-ANIM`（logminer：全库 17 个含该行的 player.log 全在 `/native/B/`），
+  所以"客机画得对不对"仍缺主机同窗口读数；
+- `boss-shots` 只在 1 层 Gull 触发（212 帧，143.027..155.013），2 层 boss 没有截图；
+  需要让截图通道对每层 boss 都开一次。
