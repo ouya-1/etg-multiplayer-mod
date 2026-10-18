@@ -72,7 +72,8 @@ Convict 初始携带 Enraging Photo（\`RagePassiveItem\`），第一次受击 \
 ## 4. 已确证：剩余长帧全部是 GC，且客机已不比主机差
 
 run61 客机前 8 长帧的 \`gc0\` 全部 +1（124–148 ms）；主机前 8 长帧同样全部 +1（156–194 ms）。
-本轮没有一帧 >100 ms 不是整堆回收帧。客机与主机在同一 30 s 高负载窗口：
+逐帧核对（\`local/long_frame_gc.py\`）：run61 B **12/12**、run61 A **19/19**、run62 B **7/7** 的 >100 ms 帧
+都伴随 \`gc0\` +1，**没有 GC 的长帧 = 0**。客机与主机在同一 30 s 高负载窗口：
 
 | 指标 | 主机 A | 客机 B | 谁更好 |
 | --- | --- | --- | --- |
@@ -122,5 +123,5 @@ wrapper 状态：run58/60/61/62 均为 \`RUNTIME_EXCEPTION A\`（30 只 shooter 
 1. 接 \`AllocAttribution\` 到 Update（phase 归因）→ 找客机 76–84 MB/s 毛分配的最大段；
    若落在复制弹丸路径，再拆「创建 vs 每帧驱动」。
 2. 用同一候选跑第二段真实实机（\`test_floor_progression_native.ps1 -Floors 2 -Seconds 180\` 或 \`ETGM_DIRECT_BOSS=1\`）。
-3. 清理：本轮只保留 run58–62 的 \`realplay.log\`、\`frame-times.tsv\`、\`shotgrub-frames.tsv\`、证据 JSON 与截图，
-   其余旧 hurtmove/directboss run 目录删除（清单在收尾记录里）。
+3. 清理（本轮已执行）：删除 \`build/hurtmove-run42…run57\`（15 个已出结论的旧 hurtmove 目录，共约 2.2 GB）
+   与临时编译文件，保留 run58–62；\`build\` 19 GB → 17 GB。更早的 2026-10-05/10-13 其他票目录未动（不属本轮所有权）。
