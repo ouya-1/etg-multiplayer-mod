@@ -842,8 +842,7 @@ public sealed partial class RealPlayProbe
                 + tachyonRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
             Vector2 perpendicular = new Vector2(-tachyonAxis.y, tachyonAxis.x);
             adjusted = true;
-            tachyonPlayer.healthHaver.SetHealthMaximum(1000f);
-            tachyonPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("TACHYON arena room=" + room.GetRoomName()
                 + " origin=" + Vec(tachyonFirePoint) + " lane=" + tachyonLaneCandidate
                 + " candidates=" + tachyonLaneCandidates + " scans=" + tachyonLaneScans

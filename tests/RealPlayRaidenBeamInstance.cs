@@ -1402,8 +1402,7 @@ public sealed partial class RealPlayProbe
             raidenFirstAimAngle = Mathf.Atan2(raidenAxis.y, raidenAxis.x) * Mathf.Rad2Deg;
             raidenSecondAimAngle = raidenFirstAimAngle + 30f;
             adjusted = true;
-            raidenPlayer.healthHaver.SetHealthMaximum(1000f);
-            raidenPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("RAIDEN arena room=" + room.GetRoomName()
                 + " origin=" + Vec(raidenFirePoint) + " lane=" + raidenLaneCandidate
                 + " candidates=" + raidenLaneCandidates + " scans=" + raidenLaneScans

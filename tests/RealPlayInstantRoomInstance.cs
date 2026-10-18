@@ -1109,8 +1109,7 @@ public sealed partial class RealPlayProbe
                 + instantRoomNegativeClearance.ToString("F3", CultureInfo.InvariantCulture));
             instantRoomPerpendicular = new Vector2(-instantRoomAxis.y, instantRoomAxis.x);
             adjusted = true;
-            instantRoomPlayer.healthHaver.SetHealthMaximum(1000f);
-            instantRoomPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("INSTANT-ROOM arena room=" + instantRoomPlayer.CurrentRoom.GetRoomName()
                 + " origin=" + Vec(instantRoomFirePoint) + " axis=" + Vec(instantRoomAxis)
                 + " lane=" + instantRoomLaneCandidate + " candidates=" + instantRoomLaneCandidates

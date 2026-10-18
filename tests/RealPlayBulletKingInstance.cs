@@ -273,8 +273,7 @@ public sealed partial class RealPlayProbe
             instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
             ProjectileInstanceArena.CountGeneratedCells(room, out instanceArenaOpenCells, out instanceArenaTotalCells);
             if (player.healthHaver.PreventAllDamage) throw new InvalidOperationException("Normal damage must remain enabled.");
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             healthAdjusted = true;
             Vector2 center = room.area.UnitCenter;
             // Initial placement only; throughout the load, the real player moves through normal

@@ -775,8 +775,7 @@ public sealed partial class RealPlayProbe
                 + " speed=" + grenadeConfig.prefabSpeed.ToString("R", CultureInfo.InvariantCulture)
                 + " airtime=" + grenadeAirtime.ToString("R", CultureInfo.InvariantCulture));
             adjusted = true;
-            grenadePlayer.healthHaver.SetHealthMaximum(1000f);
-            grenadePlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("GRENADE arena room=" + room.GetRoomName()
                 + " origin=" + Vec(grenadeFirePoint) + " lane=" + grenadeLaneCandidate
                 + " candidates=" + grenadeLaneCandidates + " scans=" + grenadeLaneScans

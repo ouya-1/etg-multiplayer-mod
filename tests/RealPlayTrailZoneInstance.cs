@@ -1061,8 +1061,7 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(trailZonePlayer.CurrentGun == trailZoneEquipped, "NOT_OBSERVED",
                     "the discovered original gun really became the current gun");
                 adjusted = true;
-                trailZonePlayer.healthHaver.SetHealthMaximum(1000f);
-                trailZonePlayer.healthHaver.ForceSetCurrentHealth(1000f);
+                RequestFixtureHealth();
             }
             yield return Barrier("trail-zone-ready");
             BeginProjectileCasePhase(1);

@@ -1460,8 +1460,7 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
                 yield break;
             }
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             // The hit observation measures a real health DECREMENT, so the player must actually sit at its
             // maximum: ApplyDamageDirectional repairs an over-maximum health before any rejection guard, and
             // that repair would otherwise be read as a landed hit.

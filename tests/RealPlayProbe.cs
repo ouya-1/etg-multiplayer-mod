@@ -100,6 +100,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         trace = new StreamWriter(Path.Combine(output, "realplay.log"));
         trace.AutoFlush = true;
         frameTiming = new StreamWriter(Path.Combine(output, "frame-times.tsv"));
+        // Fixture health is captured exactly once here, in Awake and therefore before any driver's setup
+        // can raise a player: that ordering is what makes "the captured value is the player's real value"
+        // a property of the construction instead of a convention. At this point GameManager may not even
+        // exist yet; the shared apply adopts every later player (and captures it) before it raises it.
+        InstanceCaptureFixtureHealth();
         frameTiming.WriteLine("seconds	deltaMs	frame	loading	wallClock	clockText	gc0");
         if (ProjectileInstanceArenaPlan.IsRequested(projectileArenaArgument)
             && !ProjectileInstanceArena.Request(projectileArenaArgument, projectileInstanceId, new Action<string>(Log)))
@@ -200,6 +205,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + "	" + Time.frameCount + "	" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
                 + "	" + probeClockIso + "	" + probeClockText + "	" + gc0);
         previousFrameTick = tick;
+        // The shared fixture-health path runs here, in the same per-frame dispatch as the observers and
+        // with no phase gate: a driver that requested the window (RequestFixtureHealth) keeps every
+        // player alive for the whole run, including after the game re-applies real health on a floor or
+        // session reset, so a downed player can no longer end an observation window early. It is a no-op
+        // until a driver requests it, so launches with no fixture window (full-run acceptance runs) are
+        // untouched.
+        InstanceApplyFixtureHealth();
         ObserveProjectileCaseFrame(tick, gc0);
         ObserveProjectileInstanceFrame();
         ObserveChancebulonMouthFrame();
@@ -626,6 +638,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void Finish(string result)
     {
         FinishProbeRoomCamera();
+        // Every player the fixture raised goes back to its own captured value here as well, so a driver
+        // whose own finally block never ran (or that raised through the shared path only) cannot leave a
+        // raised player behind. Idempotent: a per-player original applied twice is the same value.
+        if (fixtureHealthArmed) fixtureHealthRestored = InstanceRestoreFixtureHealth();
         // g165: the packet observer writes its own receipt only when it was really
         // installed, and an observer failure is converted into a non-PASS verdict
         // here instead of being left as a silent pass.

@@ -1181,7 +1181,10 @@ public sealed partial class RealPlayProbe
             // already recorded for this family -- a PrimaryPlayer-only raise leaves the peer's own
             // character at real health. The shared helper re-scans AllPlayers every frame, which is what
             // actually covers a character the game creates through its own join path after this setup.
-            InstanceCaptureFixtureHealth();
+            // RequestFixtureHealth is the one entry point: it arms the shared per-frame path, which adopts
+            // (capturing each player's real value) before it raises. The old direct capture raised once by
+            // itself; the raise now lives only in the shared apply.
+            RequestFixtureHealth();
             // The hit observation measures a real health DECREMENT, so every player must actually sit at
             // its maximum: ApplyDamageDirectional repairs an over-maximum health before any rejection
             // guard, and that repair would otherwise be read as a landed hit.

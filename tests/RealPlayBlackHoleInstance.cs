@@ -1015,8 +1015,7 @@ public sealed partial class RealPlayProbe
             // to rest inside the arena so its own field covers the target.
             Vector2 shooter = blackHoleFirePoint - blackHoleAxis * 2f;
             adjusted = true;
-            blackHolePlayer.healthHaver.SetHealthMaximum(1000f);
-            blackHolePlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("BLACKHOLE arena room=" + room.GetRoomName()
                 + " origin=" + Vec(blackHoleFirePoint) + " lane=" + blackHoleLaneCandidate
                 + " candidates=" + blackHoleLaneCandidates + " scans=" + blackHoleLaneScans

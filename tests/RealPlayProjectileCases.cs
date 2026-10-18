@@ -482,7 +482,9 @@ public sealed partial class RealPlayProbe
             p50Ms = ProjectileCasePercentile(active, .5f), p95Ms = ProjectileCasePercentile(active, .95f),
             p99Ms = ProjectileCasePercentile(active, .99f), maximumMs = active.Count == 0 ? 0 : active[active.Count - 1],
             idleP95Ms = ProjectileCasePercentile(idle, .95f), framesOver50 = over50, framesOver100 = over100,
-            fixtureHealth = 100, motionTrace = Arg("-etgm-projectile-motion") == "true",
+            // The raise now lives in the shared fixture-health path (InstanceFixtureHealth), which is what
+            // every driver registers with; the published number is that constant, not a copy of it.
+            fixtureHealth = InstanceFixtureHealth, motionTrace = Arg("-etgm-projectile-motion") == "true",
             allocationTrace = caseHeapEnabled, uniqueWorldIds = caseEventMask == null ? 0 : caseEventMask.Count,
             lifecycleObservationDrops = caseEventDrops, heapObservationDrops = caseHeapDrops,
             frameObservationDrops = projectileCaseFrameDrops,
@@ -582,8 +584,7 @@ public sealed partial class RealPlayProbe
         PrepareProjectileCaseDiagnostics(count, seconds);
         try
         {
-            player.healthHaver.SetHealthMaximum(100f);
-            player.healthHaver.ForceSetCurrentHealth(100f);
+            RequestFixtureHealth();
             player.WarpToPoint(center + new Vector2(role == "A" ? -1.2f : 1.2f, -3.5f), false, true);
             if (role == "A")
             {

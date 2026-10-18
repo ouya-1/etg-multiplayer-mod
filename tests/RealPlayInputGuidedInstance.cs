@@ -879,8 +879,7 @@ public sealed partial class RealPlayProbe
             inputGuidedOwnAimOffset = role == "A" ? 0f : InputGuidedRoleDivergenceDegrees;
             inputGuidedShooters = inputGuidedOtherShoots ? 2 : 1;
             adjusted = true;
-            inputGuidedPlayer.healthHaver.SetHealthMaximum(1000f);
-            inputGuidedPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("INPUT-GUIDED arena room=" + room.GetRoomName()
                 + " role=" + role + " origin=" + Vec(inputGuidedFirePoint) + " lane=" + inputGuidedLaneCandidate
                 + " candidates=" + inputGuidedLaneCandidates + " scans=" + inputGuidedLaneScans

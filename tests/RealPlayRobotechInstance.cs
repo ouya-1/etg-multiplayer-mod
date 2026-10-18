@@ -1015,8 +1015,7 @@ public sealed partial class RealPlayProbe
                 + robotechPositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " required="
                 + robotechRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
             adjusted = true;
-            robotechPlayer.healthHaver.SetHealthMaximum(1000f);
-            robotechPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("ROBOTECH arena room=" + room.GetRoomName() + " origin=" + Vec(robotechFirePoint)
                 + " lane=" + robotechLaneCandidate + " candidates=" + robotechLaneCandidates
                 + " scans=" + robotechLaneScans + " axis=" + Vec(robotechAxisAlignment)

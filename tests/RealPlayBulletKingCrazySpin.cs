@@ -298,7 +298,7 @@ public sealed partial class RealPlayProbe
             instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8", CultureInfo.InvariantCulture);
             ProjectileInstanceArena.CountGeneratedCells(room, out instanceArenaOpenCells, out instanceArenaTotalCells);
             if (player.healthHaver.PreventAllDamage) throw new InvalidOperationException("Normal damage must remain enabled.");
-            player.healthHaver.SetHealthMaximum(1000f); player.healthHaver.ForceSetCurrentHealth(1000f); adjusted = true;
+            RequestFixtureHealth(); adjusted = true;
             Vector2 center = room.area.UnitCenter;
             player.WarpToPoint(center + new Vector2(role == "A" ? 9f : -9f, -8f), false, true);
             BulletScriptSelector selector = null;

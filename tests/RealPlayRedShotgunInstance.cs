@@ -436,8 +436,7 @@ public sealed partial class RealPlayProbe
             InstanceFatal(instanceArenaValidated && perpendicularClearance >= 2f, "FAIL_ARENA",
                 "red shotgun fixed lane search has sufficient flight and observer clearance");
             healthAdjusted = true;
-            player.healthHaver.SetHealthMaximum(100f);
-            player.healthHaver.ForceSetCurrentHealth(100f);
+            RequestFixtureHealth();
             player.WarpToPoint(observer, false, true);
             if (role == "A")
             {
@@ -893,7 +892,9 @@ public sealed partial class RealPlayProbe
             { "maximumMs", measured.Count == 0 ? 0f : measured[measured.Count - 1] },
             { "framesOver50", over50 }, { "framesOver100", over100 },
             { "gc0", GC.CollectionCount(0) },
-            { "healthMaximum", 100f }, { "healthScope", "fixture primary on each peer; original maximum restored in finally when alive" },
+            // The raise now lives in the shared fixture-health path (InstanceFixtureHealth), which is what
+            // every driver registers with; the published number is that constant, not a copy of it.
+            { "healthMaximum", InstanceFixtureHealth }, { "healthScope", "every player this peer owns; per-player originals captured before the shared raise and restored at teardown" },
             { "volleys", redShotgunVolleys == null ? new RedShotgunVolleyRecord[0] : redShotgunVolleys.ToArray() }
         };
         fsData serialized;

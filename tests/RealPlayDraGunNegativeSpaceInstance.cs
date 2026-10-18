@@ -921,8 +921,7 @@ public sealed partial class RealPlayProbe
             // process-wide static, so the state the run really had is recorded rather than assumed
             // from the launch arguments.
             bool challenge = ChallengeManager.CHALLENGE_MODE_ACTIVE;
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             adjusted = true;
             Vector2 centre = room.area.UnitCenter;
             player.WarpToPoint(centre + new Vector2(role == "A" ? -3f : 3f, -11f), false, true);

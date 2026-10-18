@@ -985,8 +985,7 @@ public sealed partial class RealPlayProbe
                 + instantSingleNegativeClearance.ToString("F3", CultureInfo.InvariantCulture));
             instantSinglePerpendicular = new Vector2(-instantSingleAxis.y, instantSingleAxis.x);
             adjusted = true;
-            instantSinglePlayer.healthHaver.SetHealthMaximum(1000f);
-            instantSinglePlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("INSTANT-SINGLE arena room=" + instantSinglePlayer.CurrentRoom.GetRoomName()
                 + " origin=" + Vec(instantSingleFirePoint) + " axis=" + Vec(instantSingleAxis)
                 + " lane=" + instantSingleLaneCandidate + " candidates=" + instantSingleLaneCandidates

@@ -1054,8 +1054,7 @@ public sealed partial class RealPlayProbe
             // The shooter is fixed here; the *thrower object* is the player, and the player really
             // moves along the lane so the original return has to reach a moving thrower.
             adjusted = true;
-            boomerangPlayer.healthHaver.SetHealthMaximum(1000f);
-            boomerangPlayer.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             Log("BOOMERANG arena room=" + room.GetRoomName()
                 + " origin=" + Vec(boomerangFirePoint) + " lane=" + boomerangLaneCandidate
                 + " candidates=" + boomerangLaneCandidates + " scans=" + boomerangLaneScans

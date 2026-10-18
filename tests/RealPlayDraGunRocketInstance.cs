@@ -1162,8 +1162,7 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(false, "NOT_OBSERVED", "normal damage must remain enabled");
                 yield break;
             }
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             if (player.healthHaver.GetCurrentHealth() > player.healthHaver.GetMaxHealth() + .0001f)
             {
                 InstanceFatal(false, "FAIL_HARNESS", "the player is above its health maximum, so a health "

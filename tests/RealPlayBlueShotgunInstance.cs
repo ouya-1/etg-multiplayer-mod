@@ -706,8 +706,7 @@ public sealed partial class RealPlayProbe
             // The sample staging puts the shooter and the player a fixed radius apart and moves the
             // player around that radius, so the fixture only needs the player alive; the damage and
             // collision paths stay exactly as shipped.
-            player.healthHaver.SetHealthMaximum(1000f);
-            player.healthHaver.ForceSetCurrentHealth(1000f);
+            RequestFixtureHealth();
             adjusted = true;
             Vector2 center = room.area.UnitCenter;
             Vector2 shooterPoint = center;
@@ -1371,12 +1370,14 @@ public sealed partial class RealPlayProbe
         BlueShotgunValidateWaveBullets(first, "first wave",
             new float[] { -40f, -20f, 0f, 20f, 40f }, run, out firstCentreOk);
         run.firstCentreCovered = firstCentreOk;
-        // The measured wave-1 centre: the original's own `aimDirection` for that wave, read from the
-        // middle bullet's observed direction rather than from the staging.
+        // The measured wave-1 centre: the original's own `aimDirection` for that wave, taken from the
+        // live mirror of `base.AimDirection` recorded at the instant the wave fired. Reading it from
+        // the wave's own middle bullet would compare the wave with itself, so a wave that is uniformly
+        // off by any angle would still pass.
         if (first.Count == BlueShotgunFirstWaveLength)
         {
-            run.firstWaveCentre = first[2].direction;
             run.aimBefore = run.waves.Count > 0 ? run.waves[0].aimAtFire : float.NaN;
+            run.firstWaveCentre = run.aimBefore;
         }
         if (run.name == BlueShotgunStunned)
         {
@@ -1514,9 +1515,14 @@ public sealed partial class RealPlayProbe
         float centre = float.NaN;
         if (bullets.Count == expected.Length)
         {
-            if (expected.Length == BlueShotgunFirstWaveLength) centre = bullets[2].direction;
+            // The five-bullet wave's centre is the original's own captured `aimDirection` for that wave,
+            // never one of the bullets it is then used to judge -- otherwise the wave would be measured
+            // against itself. The four-bullet wave keeps the unit-circle mean of its symmetric offsets.
+            // A centre that is not a finite number stays uncovered below instead of passing silently.
+            if (expected.Length == BlueShotgunFirstWaveLength)
+                centre = run.waves.Count > 0 ? run.waves[0].aimAtFire : float.NaN;
             else centre = BlueShotgunMeanDirection(bullets);
-            centreCovered = true;
+            centreCovered = BlueShotgunFinite(centre);
         }
         foreach (BlueShotgunBullet record in bullets)
         {
@@ -1542,8 +1548,9 @@ public sealed partial class RealPlayProbe
             {
                 BlueShotgunUncovered("the original's own relative offset for " + wave + " ordinal "
                     + record.ordinal,
-                    "the wave did not carry exactly " + expected.Length
-                    + " bullets, so its centre could not be measured and the offset was not judged");
+                    "the wave did not carry exactly " + expected.Length + " bullets, or its centre was not "
+                    + "a finite number (" + centre + "), so its centre could not be measured and the offset "
+                    + "was not judged");
                 continue;
             }
             float offset = Mathf.DeltaAngle(centre, record.direction);
@@ -1749,11 +1756,16 @@ public sealed partial class RealPlayProbe
     private List<Dictionary<string, object>> BlueShotgunRemoteClusters()
     {
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
-        // The replica of wave 2 is created 40 native ticks after wave 1's, and the two waves are the
-        // only two spawn batches the original's own source can produce. One tick is one 60 Hz frame,
-        // so the gap is twice the wait: two replicas first seen inside that many frames of each other
-        // belong to the same wave. The number is published with the clustering it produced.
-        blueShotgunClusterGapTicks = Math.Max(1, BlueShotgunWaitTicks * 2);
+        // The replica of wave 2 is created one Wait(40) after wave 1's, and the two waves are the only
+        // two spawn batches the original's own source can produce. One tick is one 60 Hz frame, so the
+        // second wave is first seen about BlueShotgunWaitTicks (40) frames after the first. This number
+        // is only ever a cluster SPLIT threshold, so it must stay STRICTLY BELOW that real separation:
+        // half the wait (20 frames) still cuts the ~40-frame inter-wave gap while leaving the frames one
+        // spawn batch's own replicas appear in (a few at most) on the same side of the cut. A threshold
+        // at or above the wait -- the 2x this used to be, or even exactly the wait when latency trims a
+        // frame -- merges both waves into a single 9-bullet cluster, which the wrapper then refuses as a
+        // fabricated product failure. The number is published with the clustering it produced.
+        blueShotgunClusterGapTicks = Math.Max(1, BlueShotgunWaitTicks / 2);
         if (blueShotgunRemoteRows.Count == 0) return rows;
         List<uint> ordered = new List<uint>();
         Dictionary<uint, int> firstFrames = new Dictionary<uint, int>();

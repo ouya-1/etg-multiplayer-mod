@@ -675,8 +675,7 @@ public sealed partial class RealPlayProbe
         Check(peerRole != null, "the teammate case runs with exactly one other peer");
         try
         {
-            player.healthHaver.SetHealthMaximum(100f);
-            player.healthHaver.ForceSetCurrentHealth(100f);
+            RequestFixtureHealth();
             player.WarpToPoint(center + new Vector2(role == "A" ? -1.2f : 1.2f, -3.5f), false, true);
             // Both peers settle in the room before anything is fired, then the case's own window
             // opens through the one real phase entry point, so the interval that carries the

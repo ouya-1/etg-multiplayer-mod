@@ -192,10 +192,11 @@ try{
             if($shotsInWave.Count -ne $offsets.Count){throw "The '$name' sample's $label wave had $($shotsInWave.Count) bullets, not the original's $($offsets.Count)."}
             $sorted=$shotsInWave|Sort-Object { [int]$_.ordinal }
             # The wave's centre is the original's own aimDirection for that wave. For the five-bullet
-            # wave it is the middle bullet's observed heading; for the four-bullet wave it is the exact
-            # midpoint of the two central offsets (-10 and +10), which is the same number the driver's
-            # unit-circle mean produces.
-            $centre=if($label -ceq 'first'){[double]$sorted[2].direction}
+            # wave it is the driver's read-only mirror of base.AimDirection taken at the fire instant
+            # (waves[0].aimAtFire); taking the wave's own middle bullet would compare the wave with
+            # itself. For the four-bullet wave it is the exact midpoint of the two central offsets
+            # (-10 and +10), which is the same number the driver's unit-circle mean produces.
+            $centre=if($label -ceq 'first'){[double]$case.waves[0].aimAtFire}
                 else{[double]$sorted[1].direction + 10}
             for($i=0;$i -lt $offsets.Count;$i++){
                 $delta=(($sorted[$i].direction - $centre + 540) % 360) - 180
@@ -220,6 +221,15 @@ try{
         if($name -ceq 'small'){
             if([double]$case.aimDelta -le 0.5){throw "The small sample's measured aim change $($case.aimDelta) is zero, so its second wave shows nothing."}
             if([double]$case.aimDelta -gt 30.0001){throw "The small sample's measured aim change $($case.aimDelta) is outside the original's 30-degree threshold."}
+            # [Math]::Abs(NaN) -gt 0.01 is False in PowerShell, so an unmeasurable centre would clear
+            # the comparison below without judging anything. Both centres must be covered and finite
+            # first; the large branch refuses an uncovered centre the same way.
+            if(-not $case.firstCentreCovered -or -not $case.secondCentreCovered){
+                throw "The small sample's wave centres were not measurable (firstCentreCovered=$($case.firstCentreCovered), secondCentreCovered=$($case.secondCentreCovered))."
+            }
+            if([double]::IsNaN([double]$case.firstWaveCentre) -or [double]::IsNaN([double]$case.secondWaveCentre)){
+                throw "The small sample's wave centres are not finite numbers (firstWaveCentre=$($case.firstWaveCentre), secondWaveCentre=$($case.secondWaveCentre))."
+            }
             $delta=(($case.secondWaveCentre - $case.firstWaveCentre + 540) % 360) - 180
             if([Math]::Abs($delta) -gt 0.01){throw "The small sample's second wave centre $($case.secondWaveCentre) is not the original aim $($case.firstWaveCentre)."}
         }else{

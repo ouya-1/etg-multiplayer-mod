@@ -225,8 +225,7 @@ public sealed partial class RealPlayProbe
             InstanceFatal(instanceArenaValidated && perpendicularClearance >= 2f, "FAIL_ARENA",
                 "bashellisk pressure fixed lane search has sufficient flight and observer clearance");
             healthAdjusted = true;
-            player.healthHaver.SetHealthMaximum(100f);
-            player.healthHaver.ForceSetCurrentHealth(100f);
+            RequestFixtureHealth();
             player.WarpToPoint(observer, false, true);
             if (role == "A")
             {

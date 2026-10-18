@@ -52,7 +52,10 @@ public sealed partial class RealPlayProbe
     // raised (or never restored) is visible rather than assumed. Instance fields, not locals: the evidence
     // writer runs in a different method from the setup that raises and restores them. The originals are
     // captured per PlayerController so teardown restores exactly what each one had.
-    private bool fixtureHealthAdjusted, fixtureHealthRestored;
+    // fixtureHealthArmed: this launch really wants the fixture-health window (set only by a driver's
+    // RequestFixtureHealth). fixtureHealthCaptured: the pre-raise originals have been taken, either from
+    // Awake (before any driver setup) or from the first request when the probe started with no player yet.
+    private bool fixtureHealthAdjusted, fixtureHealthRestored, fixtureHealthArmed, fixtureHealthCaptured;
     private readonly List<PlayerController> fixtureHealthPlayers = new List<PlayerController>();
     private readonly List<float> fixtureHealthOriginalMaximum = new List<float>();
     private readonly List<float> fixtureHealthOriginalHealth = new List<float>();
@@ -701,7 +704,7 @@ public sealed partial class RealPlayProbe
             instanceAxis = new Vector2(room.area.dimensions.x, room.area.dimensions.y).normalized;
             instancePerpendicular = new Vector2(-instanceAxis.y, instanceAxis.x);
             instanceFirePoint = center;
-            InstanceCaptureFixtureHealth();
+            RequestFixtureHealth();
             AIActor prefab = EnemyDatabase.GetOrLoadByGuid(InstanceEnemyGuid);
             InstanceFatal(prefab != null, "NOT_OBSERVED", "projectile instance original enemy GUID resolves");
             BulletScriptSelector selector = null;
@@ -1364,7 +1367,11 @@ public sealed partial class RealPlayProbe
         fixtureHealthObserved.Clear();
         fixtureHealthAdjusted = false;
         fixtureHealthRestored = false;
-        GameManager manager = GameManager.Instance;
+        fixtureHealthCaptured = true;
+        // Awake runs before the game manager exists on a fresh launch: HasInstance is the safe probe (the
+        // same one the per-frame dispatch uses). No players yet simply means every player is adopted later,
+        // and adoption captures each one before it is raised, so nothing is lost by capturing zero here.
+        GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
         if (manager == null || manager.AllPlayers == null) return;
         for (int i = 0; i < manager.AllPlayers.Length; i++)
         {
@@ -1375,16 +1382,36 @@ public sealed partial class RealPlayProbe
             fixtureHealthOriginalHealth.Add(candidate.healthHaver.GetCurrentHealth());
             fixtureHealthObserved.Add(candidate.healthHaver.GetMaxHealth());
         }
-        InstanceApplyFixtureHealth();
+        // Capture ONLY. Raising happens exclusively in InstanceApplyFixtureHealth, which adopts a player
+        // (taking its then-current value as the original) before it raises it, so the value the game set
+        // before this probe touched anything is what teardown restores. This runs from Awake, before any
+        // driver's own setup can raise a player and be mistaken for an original.
         fixtureHealthAdjusted = fixtureHealthPlayers.Count > 0;
-        Log("PROJECTILE-INSTANCE fixture-health raised players=" + fixtureHealthPlayers.Count
-            + " maximum=" + InstanceFixtureHealth.ToString("F1", CultureInfo.InvariantCulture));
+        Log("PROJECTILE-INSTANCE fixture-health captured players=" + fixtureHealthPlayers.Count);
+    }
+
+    // The single entry point every driver uses instead of raising its own player. It arms the shared
+    // per-frame path and raises through InstanceApplyFixtureHealth, so "capture before raise" is a
+    // property of the construction rather than a rule each driver has to remember. Idempotent: a driver
+    // that requests twice (or that the probe already armed) raises the same per-player originals once.
+    private void RequestFixtureHealth()
+    {
+        fixtureHealthArmed = true;
+        if (!fixtureHealthCaptured) InstanceCaptureFixtureHealth();
+        InstanceApplyFixtureHealth();
+        Log("PROJECTILE-INSTANCE fixture-health requested maximum="
+            + InstanceFixtureHealth.ToString("F1", CultureInfo.InvariantCulture)
+            + " players=" + fixtureHealthPlayers.Count);
     }
 
     // Raised on every frame of the window, because the game's own PlayerController.HealthChanged
-    // re-applies the real value after a floor or session reset and would otherwise undo this.
+    // re-applies the real value after a floor or session reset and would otherwise undo this. Once a
+    // driver has requested the fixture window this is unconditional per frame: it is deliberately not
+    // gated on instancePhase or on any driver's own window flag, because the drivers that need it
+    // (BlueShotgun / MineFlayer / GatlingGull / TankTreader / Shotgrub ...) never set instancePhase.
     private void InstanceApplyFixtureHealth()
     {
+        if (!fixtureHealthArmed) return;
         InstanceAdoptNewFixturePlayers();
         for (int i = 0; i < fixtureHealthPlayers.Count; i++)
         {
