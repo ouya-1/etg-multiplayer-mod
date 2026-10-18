@@ -2340,6 +2340,14 @@ public sealed partial class RealPlayProbe
         combatPlayer = GameManager.Instance.PrimaryPlayer;
         if (FullRunMode) EnsureFullRunBindings(combatPlayer, "floor-" + floor);
         Check(!combatPlayer.healthHaver.PreventAllDamage, "COMBAT no invulnerability");
+        // Test-only: `-Combat` 的 bot 在密集房会倒地，把长窗口砍断。ETGM_FIXTURE_HEALTH=1 只抬高
+        // 血量上限（1000），伤害/碰撞/权限不变；用于跑完密集弹幕窗口，不作为正常难度验收。
+        if (Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH") == "1")
+        {
+            RequestFixtureHealth();
+            Log("COMBAT fixture health=" + InstanceFixtureHealth.ToString("0.0", CultureInfo.InvariantCulture)
+                + " damageAndCollisionUnmodified=True");
+        }
         combatPlayer.PostProcessProjectile += ObserveCombatPlayerShot;
         combatPlayer.specRigidbody.OnCollision += ObserveCombatCollision;
         combatActive = true; combatLastPosition = combatPlayer.CenterPosition;

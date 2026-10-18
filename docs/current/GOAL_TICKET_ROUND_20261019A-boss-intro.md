@@ -459,3 +459,13 @@ run39（`build/combat-audio-off-run39-20261019-0555`，候选 `2228E096…`，`-
 - 没有可比的 on/off 窗口。
 
 ⇒ 音频快路径在密集战斗中的收益**未验证**；当前 `-Combat` 夹具的 bot 存活不足，先要解决/绕过 bot 倒地才能做 A/B。
+
+## 18. run40：抬血后仍未到密集段
+
+`ETGM_FIXTURE_HEALTH=1` 只对 `-Combat` 抬血 1000；run40
+（`build/combat-health-run40-20261019-0600`，候选 `2228E096…`）跑到 154 s 时因`Combat walk fallback exhausted`（Castle_Monicas_Apartment_001 → Castle_Hub_003）中止，仍未进入 boss/高密度段：
+
+- 客机 `FRAME-STATS` 末窗 p99 **101.33 ms**、over100 **44/4096**；
+- 客机 `AUDIO-HOOK` 仅 **1 call/10s**。
+
+⇒ 抬血没有解决夹具的导航中止；音频快路径 A/B 仍无法在该夹具上成立。
