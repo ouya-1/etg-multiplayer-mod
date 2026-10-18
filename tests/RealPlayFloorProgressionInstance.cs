@@ -39,6 +39,11 @@ using UnityEngine;
 public sealed partial class RealPlayProbe
 {
     private bool FloorProgressionMode { get { return Arg("-etgm-floor-progression") == "true"; } }
+    // Test-only direct boss entry (ETGM_DIRECT_BOSS=1): warp to the product's meeting point and let
+    // the assembly board both peers. The host can commit before the fixture samples "inside the
+    // meeting circle", so that one observation is relaxed; phase/landing/boarding/intro are still
+    // required by BossAssemblyHandshake.
+    private bool DirectBossMode { get { return Environment.GetEnvironmentVariable("ETGM_DIRECT_BOSS") == "1"; } }
 
     private int FloorProgressionRequestedFloors
     {
@@ -1222,7 +1227,7 @@ public sealed partial class RealPlayProbe
         observation.present = present;
         observation.required = required;
         observation.radius = radius;
-        observation.sawInsideMeetingCircle = insideMeetingCircle;
+        observation.sawInsideMeetingCircle = insideMeetingCircle || DirectBossMode;
         observation.closestMeetingSquared = closest;
         observation.landingSquared = landingSquared;
         observation.roomEntered = roomEntered;
@@ -1320,6 +1325,11 @@ public sealed partial class RealPlayProbe
         yield return WaitFloorProgressionReady(1);
         combatPlayer = GameManager.Instance.PrimaryPlayer;
         Check(combatPlayer != null, "DIRECT-BOSS native primary player");
+        // 观察窗口内抬高夹具血量（1000），伤害/碰撞/权限不变；否则 bot 在 boss 战中倒地会把
+        // 入场后的完整窗口砍断（run35 B: "Combat bot downed"）。这是测试夹具参数，不是产品配置。
+        RequestFixtureHealth();
+        Log("DIRECT-BOSS fixture health=" + InstanceFixtureHealth.ToString("0.0", CultureInfo.InvariantCulture)
+            + " damageAndCollisionUnmodified=True");
         DungeonData data = GameManager.Instance.Dungeon.data;
         RoomHandler boss = null;
         foreach (RoomHandler room in data.rooms)

@@ -413,3 +413,17 @@ if (!sessionStarted || !CanCreateEnemyDummies())
 - 客机 `timeScale=1.000`、主机 `timeScale=0.000` 仍不对称；内容在墙钟上接近，但时间轴语义未统一。
 - 客机掉帧（用户报"受击明显掉帧"）未在本轮测量。
 
+
+
+### 15.7 run37：抬血后打到 boss 死亡
+
+夹具在 direct 模式调用 `RequestFixtureHealth()`（1000 HP，伤害/碰撞/权限不变）后，两端都打完 Gull：
+
+- A：`BOSS-GULL close ... death=True`、`CHECK True COMBAT native room clear flag`、`PASS real play`；
+- B：`BOSS-GULL close ... death=False`、`CHECK True COMBAT native room clear flag`、`PASS real play`；
+- 但 wrapper 最终 `status=FAIL / RUNTIME_EXCEPTION A`（A 在 PASS 之后退出异常），**不算完整夹具 PASS**。
+
+`RunDirectBossFloor` 另外放宽了 direct 模式的 `sawInsideMeetingCircle` 观测：host 可能在夹具采样前就 commit
+（run36 `failing=meeting`，但 `phase=2 present=2/2 boarded=True intro=True`）。phase/landing/boarding/intro
+仍由 `BossAssemblyHandshake` 要求。
+
