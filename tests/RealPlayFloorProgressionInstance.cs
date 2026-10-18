@@ -167,11 +167,20 @@ public sealed partial class RealPlayProbe
         public int acknowledgements;
         public long token;
         public int slot = -1;
+        public bool client;
         public string radius = "";
         public string meeting = "";
         public string closestMeeting = "";
         public string landing = "";
+        // Which cell of gate.landing was read ("slot=0"/"slot=1"), and why it could not be read when
+        // it could not. Never empty: an unreadable cell is published as a reason, not as silence.
+        public int landingSlot = -1;
+        public string landingRead = "";
         public string distanceToLanding = "";
+        public string distanceToLandingReason = "";
+        // Client staging while the host's own slot is not counted yet ("none"/"hold"/"released-*").
+        public string staging = "none";
+        public string stagedMs = "0";
         public bool insideMeetingCircle;
         public bool roomEntered;
         public bool boarded;
@@ -180,6 +189,52 @@ public sealed partial class RealPlayProbe
         public long introsStarted;
         public long boardingsApplied;
         public string waitedMs = "";
+        // The same observation published by the other end, read back from its own snapshot file so one
+        // receipt carries both ends' counters instead of a single process's local counter.
+        public string peerRole = "";
+        public string peerRecord = "missing";
+        public string peerSlot = "";
+        public bool peerPassed;
+        public int peerPhase = -1;
+        public int peerPresent;
+        public int peerRequired;
+        public int peerAcknowledgements;
+        public string peerClosestMeeting = "";
+        public string peerLanding = "";
+        public string peerDistanceToLanding = "";
+        public string peerDistanceToLandingReason = "";
+        public string peerStaging = "";
+        public long peerIntrosStarted = -1;
+        public long peerBoardingsApplied = -1;
+        public string peerWaitedMs = "";
+        public string peerFailure = "";
+    }
+
+    // One end's own boss-assembly observation, exchanged through the shared run root. It exists so a
+    // receipt can report the other end's boardingsApplied/introsStarted/distance as well; every value
+    // is the peer's own observation, never reconstructed here.
+    [Serializable]
+    private sealed class ProgressionAssemblyPeer
+    {
+        public int schema = 1;
+        public string role = "";
+        public int floor;
+        public int slot = -1;
+        public bool client;
+        public bool passed;
+        public int phase = -1;
+        public int present;
+        public int required;
+        public int acknowledgements;
+        public string closestMeeting = "";
+        public string landing = "";
+        public string distanceToLanding = "";
+        public string distanceToLandingReason = "";
+        public string staging = "";
+        public long introsStarted = -1;
+        public long boardingsApplied = -1;
+        public string waitedMs = "";
+        public string failure = "";
     }
 
     [Serializable]
@@ -661,6 +716,88 @@ public sealed partial class RealPlayProbe
         return evidence;
     }
 
+    private string BossAssemblyPeerPath(int floor, string who)
+    {
+        return Path.Combine(root, who + "-boss-assembly-"
+            + floor.ToString(CultureInfo.InvariantCulture) + ".json");
+    }
+
+    // Publish this end's own observation for the peer's receipt. Written after every assembly attempt,
+    // pass or fail, so the failing end can still show both sides.
+    private void WriteBossAssemblyPeerObservation(ProgressionBossAssembly record)
+    {
+        if (record == null) return;
+        try
+        {
+            ProgressionAssemblyPeer peer = new ProgressionAssemblyPeer();
+            peer.role = role;
+            peer.floor = record.floor;
+            peer.slot = record.slot;
+            peer.client = record.client;
+            peer.passed = record.passed;
+            peer.phase = record.phase;
+            peer.present = record.present;
+            peer.required = record.required;
+            peer.acknowledgements = record.acknowledgements;
+            peer.closestMeeting = record.closestMeeting;
+            peer.landing = record.landing;
+            peer.distanceToLanding = record.distanceToLanding;
+            peer.distanceToLandingReason = record.distanceToLandingReason;
+            peer.staging = record.staging;
+            peer.introsStarted = record.introsStarted;
+            peer.boardingsApplied = record.boardingsApplied;
+            peer.waitedMs = record.waitedMs;
+            peer.failure = record.failure;
+            File.WriteAllText(BossAssemblyPeerPath(record.floor, role),
+                JsonUtility.ToJson(peer), new UTF8Encoding(false));
+        }
+        catch (Exception error)
+        {
+            Log("PROGRESSION-ASSEMBLY-PEER-WRITE-ERROR floor=" + record.floor + " role=" + role
+                + " error=" + error.GetType().Name + ":" + error.Message);
+        }
+    }
+
+    // Read the other end's observation back into this end's row. Missing or unreadable files are
+    // published as such (peerRecord), never as a plausible-looking zero.
+    private void ReadBossAssemblyPeerObservation(ProgressionBossAssembly row)
+    {
+        if (row == null) return;
+        string peerRole = FloorProgressionPeerRole();
+        row.peerRole = peerRole;
+        if (string.IsNullOrEmpty(peerRole)) { row.peerRecord = "no-peer-role"; return; }
+        string path = BossAssemblyPeerPath(row.floor, peerRole);
+        if (!File.Exists(path)) { row.peerRecord = "missing"; return; }
+        ProgressionAssemblyPeer peer = null;
+        try { peer = JsonUtility.FromJson<ProgressionAssemblyPeer>(File.ReadAllText(path, Encoding.UTF8)); }
+        catch (Exception error)
+        {
+            row.peerRecord = "unreadable:" + error.GetType().Name;
+            return;
+        }
+        if (peer == null || peer.floor != row.floor || peer.role != peerRole)
+        {
+            row.peerRecord = "floor-or-role-mismatch";
+            return;
+        }
+        row.peerRecord = "present";
+        row.peerSlot = peer.slot.ToString(CultureInfo.InvariantCulture);
+        row.peerPassed = peer.passed;
+        row.peerPhase = peer.phase;
+        row.peerPresent = peer.present;
+        row.peerRequired = peer.required;
+        row.peerAcknowledgements = peer.acknowledgements;
+        row.peerClosestMeeting = peer.closestMeeting;
+        row.peerLanding = peer.landing;
+        row.peerDistanceToLanding = peer.distanceToLanding;
+        row.peerDistanceToLandingReason = peer.distanceToLandingReason;
+        row.peerStaging = peer.staging;
+        row.peerIntrosStarted = peer.introsStarted;
+        row.peerBoardingsApplied = peer.boardingsApplied;
+        row.peerWaitedMs = peer.waitedMs;
+        row.peerFailure = peer.failure;
+    }
+
     private void WriteFloorProgressionReceipt()
     {
         if (string.IsNullOrEmpty(output)) return;
@@ -694,6 +831,8 @@ public sealed partial class RealPlayProbe
             receipt.fixtureWarps = false;
             receipt.floors = progressionFloors.ToArray();
             receipt.departures = progressionDepartures.ToArray();
+            foreach (ProgressionBossAssembly assembly in progressionAssemblies)
+                ReadBossAssemblyPeerObservation(assembly);
             receipt.assemblies = progressionAssemblies.ToArray();
             File.WriteAllText(Path.Combine(output, "floor-progression.json"),
                 JsonUtility.ToJson(receipt, true), new UTF8Encoding(false));
@@ -723,7 +862,13 @@ public sealed partial class RealPlayProbe
             assemblyRows.Add("role\tfloor\tpassed\tgate\tphase\tpresent\trequired\tacked\tradius"
                 + "\tmeeting\tclosestMeeting\tlanding\tdistanceToLanding\tinsideMeetingCircle"
                 + "\troomEntered\tboarded\tintroObserved\tbypassed\tintrosStarted"
-                + "\tboardingsApplied\twaitedMs\tcriteria");
+                + "\tboardingsApplied\twaitedMs\tcriteria"
+                + "\tslot\tclient\tlandingSlot\tlandingRead\tdistanceToLandingReason"
+                + "\tstaging\tstagedMs"
+                + "\tpeerRole\tpeerRecord\tpeerSlot\tpeerPhase\tpeerPresent\tpeerRequired"
+                + "\tpeerAcked\tpeerClosestMeeting\tpeerLanding\tpeerDistanceToLanding"
+                + "\tpeerDistanceToLandingReason\tpeerStaging\tpeerIntrosStarted"
+                + "\tpeerBoardingsApplied\tpeerWaitedMs\tpeerPassed\tpeerFailure");
             foreach (ProgressionBossAssembly row in progressionAssemblies)
                 assemblyRows.Add(string.Join("\t", new string[] {
                     FloorProgressionCell(row.role), row.floor.ToString(CultureInfo.InvariantCulture),
@@ -738,7 +883,27 @@ public sealed partial class RealPlayProbe
                     row.roomEntered.ToString(), row.boarded.ToString(), row.introObserved.ToString(),
                     row.bypassed.ToString(), row.introsStarted.ToString(CultureInfo.InvariantCulture),
                     row.boardingsApplied.ToString(CultureInfo.InvariantCulture),
-                    FloorProgressionCell(row.waitedMs), FloorProgressionCell(row.criteria)
+                    FloorProgressionCell(row.waitedMs), FloorProgressionCell(row.criteria),
+                    row.slot.ToString(CultureInfo.InvariantCulture), row.client.ToString(),
+                    row.landingSlot.ToString(CultureInfo.InvariantCulture),
+                    FloorProgressionCell(row.landingRead),
+                    FloorProgressionCell(row.distanceToLandingReason),
+                    FloorProgressionCell(row.staging), FloorProgressionCell(row.stagedMs),
+                    FloorProgressionCell(row.peerRole), FloorProgressionCell(row.peerRecord),
+                    FloorProgressionCell(row.peerSlot),
+                    row.peerPhase.ToString(CultureInfo.InvariantCulture),
+                    row.peerPresent.ToString(CultureInfo.InvariantCulture),
+                    row.peerRequired.ToString(CultureInfo.InvariantCulture),
+                    row.peerAcknowledgements.ToString(CultureInfo.InvariantCulture),
+                    FloorProgressionCell(row.peerClosestMeeting),
+                    FloorProgressionCell(row.peerLanding),
+                    FloorProgressionCell(row.peerDistanceToLanding),
+                    FloorProgressionCell(row.peerDistanceToLandingReason),
+                    FloorProgressionCell(row.peerStaging),
+                    row.peerIntrosStarted.ToString(CultureInfo.InvariantCulture),
+                    row.peerBoardingsApplied.ToString(CultureInfo.InvariantCulture),
+                    FloorProgressionCell(row.peerWaitedMs), row.peerPassed.ToString(),
+                    FloorProgressionCell(row.peerFailure)
                 }));
             File.WriteAllLines(Path.Combine(output, "boss-assembly.tsv"), assemblyRows.ToArray(),
                 new UTF8Encoding(false));
@@ -762,10 +927,51 @@ public sealed partial class RealPlayProbe
     //   :225-241 counts a slot present only inside ExitGateRadius of gate.meeting,
     //   :389-398 with :527 require every connected slot's acknowledgement before the host commits,
     //   :445-465 commits phase 2 and starts the native intro,
-    //   :347-368 with :151-160 warp each participant onto its own gate.landing.
+    //   :347-368 with :151-160 board each participant onto its own gate.landing.
     // So the fixture walks to the product's meeting point, holds there, and waits for the product to
-    // carry both ends in. It never warps, never writes a gate and never walks into the boss room.
+    // carry both ends in. It never teleports a bot, never writes a gate and never walks into the boss
+    // room on its own.
+    //
+    // Two native timing facts decide whether the fixture can also *observe* that walk. Both were
+    // measured on build/native237-floors-clean4b (2026-10-18): the host end reported closest=2.57 and
+    // distanceToLanding=2.11 (failing=meeting;landing) although the product itself had counted it.
+    //
+    //   1. Presence and boarding happen in the same tick. The host's own centre is measured live
+    //      (:234 -> TryCoopPosition, src/EtgMultiplayerLifecycle.cs:326) and the tick it becomes
+    //      present the host boards itself (:515-519 -> :347-368). A coroutine samples after that
+    //      Update, so the frame in which the host finally crosses the radius is never visible: the
+    //      last pre-boarding sample stays just outside (2.57 against 2.50) while the product counts it.
+    //   2. The native intro then walks the host player away from its landing. The client never runs
+    //      the intro (:162-170), the host does: HandlePlayerWalkIn -> ForceWalkInDirectionWhilePaused
+    //      (decompiled/GatlingGullIntroDoer.cs:101,:226; decompiled/GenericIntroDoer.cs:603,:696;
+    //      decompiled/PlayerController.cs:6455-6469). Reading the landing only after phase 2 therefore
+    //      reports the intro's scripted walk (2.11), not the product's own arrival.
+    //
+    // Nothing about the judgement changes here -- same radius, same centre, same 0.5625 arrival
+    // tolerance, all read from the product -- only when the fixture drives and when it samples:
+    //
+    //   * the client holds outside the radius until the host's own slot is counted by the host
+    //     (gate.present from the host's broadcast). That makes the host the end that stands inside the
+    //     circle and waits, and it stays there for the whole time the client needs to close in; the
+    //     client then walks in and is sampled inside on its crossing frame because its own boarding
+    //     only starts when the host's answer arrives (:380-381, :389-398). The host's walk is thus
+    //     observed on the host and the client's walk on the client, which is the only order in which
+    //     both ends can ever be sampled inside.
+    //   * the landing arrival is sampled from the tick the product boards this end (:352-367), which
+    //     is where the product's own arrival test runs (:335-345, :380), and which is before the
+    //     intro's scripted walk starts.
     private const float BossAssemblyWaitSeconds = 90f;
+    // The client stops this far outside the product's own radius while it waits for the host's slot.
+    // radius + 1.0 keeps both its live centre and the host's lagged view of it outside the circle, so
+    // during the wait only the host's own slot can be present.
+    private const float BossAssemblyStagingMargin = 1f;
+    // The product keeps using a remote position for 1.5 s after its last packet
+    // (src/EtgMultiplayerLifecycle.cs:332), so a presence read is only trusted for the host's own slot
+    // after this end has been outside the circle longer than that window: until then the host's count
+    // may still contain this end itself.
+    private const float BossAssemblyStagingSettleSeconds = 1.6f;
+    // Bounded so a host that never arrives still fails as a timeout instead of hanging the client.
+    private const float BossAssemblyStagingSeconds = 25f;
 
     private float BossAssemblyRadius()
     {
@@ -823,6 +1029,19 @@ public sealed partial class RealPlayProbe
             + point.y.ToString("0.00", CultureInfo.InvariantCulture);
     }
 
+    // Stop this fixture's own drive without tearing down the run-level combat observation
+    // (ReleaseCombatInput also unsubscribes the shot/collision observers and is a run-level release).
+    // Used while the client stages outside the product's circle and once the product owns the player:
+    // a forcedInput left behind would move the player in any frame where the product has already
+    // cleared its own override, which is exactly the window the native intro opens.
+    private void SuspendCombatDrive()
+    {
+        if (combatPlayer == null) return;
+        combatPlayer.usingForcedInput = false;
+        combatPlayer.forcedInput = Vector2.zero;
+        CombatTrigger(false);
+    }
+
     private IEnumerator AssembleBossDoor(RoomHandler boss, int floor)
     {
         ProgressionBossAssembly record = new ProgressionBossAssembly();
@@ -832,8 +1051,10 @@ public sealed partial class RealPlayProbe
         // slot = IsClient ? mySlot : 0 (src/EtgMultiplayerBossAssembly.cs:349); IsClient is
         // HasManualPeer (src/EtgMultiplayerMod.cs:878-881, :481) and mySlot is the product's byte
         // slot (src/EtgMultiplayerMod.cs:535).
-        int slot = Field<bool>("HasManualPeer") ? (int)Field<byte>("mySlot") : 0;
+        bool isClient = Field<bool>("HasManualPeer");
+        int slot = isClient ? (int)Field<byte>("mySlot") : 0;
         record.slot = slot;
+        record.client = isClient;
         float radius = BossAssemblyRadius();
         int phase = -1, present = 0, required = 0, acknowledgements = 0;
         long token = 0;
@@ -841,12 +1062,22 @@ public sealed partial class RealPlayProbe
         bool insideMeetingCircle = false;
         float closest = float.MaxValue, landingSquared = float.MaxValue;
         Vector2 meeting = Vector2.zero, landing = Vector2.zero;
+        // This end's own cell of gate.landing plus why it was or was not readable. The product uses the
+        // same slot for its arrival test and for its boarding (:338-340, :349-354), so reading another
+        // cell would compare the player against a teammate's landing; a cell that cannot be read is
+        // recorded with its reason instead of silently publishing nothing.
+        int landingSlot = -1;
+        string landingRead = "gate-not-found";
+        // Client staging: see the block comment above BossAssemblyWaitSeconds.
+        float stagedSince = -1f;
+        bool stagingReleased = false, stagingHold = false;
+        string staging = "none";
         float started = Time.realtimeSinceStartup;
         float until = started + BossAssemblyWaitSeconds;
         float nextLog = started;
         bool done = false;
         Log("PROGRESSION-ASSEMBLY-BEGIN floor=" + floor + " role=" + role + " slot=" + slot
-            + " radius=" + radius.ToString("0.00", CultureInfo.InvariantCulture));
+            + " client=" + isClient + " radius=" + radius.ToString("0.00", CultureInfo.InvariantCulture));
         while (true)
         {
             CheckFloorProgressionPeerFailure();
@@ -859,9 +1090,11 @@ public sealed partial class RealPlayProbe
                 ? combatPlayer.specRigidbody.GetUnitCenter(ColliderType.HitBox)
                 : combatPlayer.CenterPosition;
             Vector2 origin = combatPlayer.transform.position;
+            float meetingNow = float.MaxValue;
             if (gate != null)
             {
                 gateFound = true;
+                landingRead = "gate-found-no-landing";
                 meeting = BossAssemblyField<Vector2>(gate, "meeting");
                 phase = BossAssemblyField<byte>(gate, "phase");
                 present = BossAssemblyField<byte>(gate, "present");
@@ -871,12 +1104,33 @@ public sealed partial class RealPlayProbe
                 if (gateToken != 0) token = gateToken;
                 if (token != 0 && BossAssemblyField<uint>(gate, "localToken") == token) boarded = true;
                 Vector2[] landings = BossAssemblyField<Vector2[]>(gate, "landing");
-                if (landings != null && slot >= 0 && slot < landings.Length) landing = landings[slot];
-                float distance = (body - meeting).sqrMagnitude;
-                if (distance < closest) closest = distance;
-                if (BossAssemblyHandshake.InsideMeetingCircle(distance, radius))
+                if (landings == null) landingRead = "landing-array-missing";
+                else if (slot < 0 || slot >= landings.Length)
+                    landingRead = "slot-out-of-range slot=" + slot.ToString(CultureInfo.InvariantCulture)
+                        + " cells=" + landings.Length.ToString(CultureInfo.InvariantCulture);
+                else
+                {
+                    // PrepareBossLanding only ever stores real boss-room floor cells (:247-276), so the
+                    // array's (0,0) default means "this slot has no cell yet", not a position; it is
+                    // published as a reason instead of as a fake distance to the map origin.
+                    landing = landings[slot];
+                    if (landing == Vector2.zero)
+                        landingRead = "slot-unassigned slot=" + slot.ToString(CultureInfo.InvariantCulture);
+                    else
+                    {
+                        landingSlot = slot;
+                        landingRead = "slot=" + slot.ToString(CultureInfo.InvariantCulture);
+                    }
+                }
+                meetingNow = (body - meeting).sqrMagnitude;
+                if (meetingNow < closest) closest = meetingNow;
+                if (BossAssemblyHandshake.InsideMeetingCircle(meetingNow, radius))
                     insideMeetingCircle = true;
-                if (phase >= 2)
+                // The product's own arrival window: it tests this end's transform against this end's
+                // landing while the gate is still at phase 1 (:335-345 evaluated at :380) and the
+                // native intro only starts at the commit (:445-465). Sampling from the boarding tick on
+                // therefore measures the product's arrival, not the intro's scripted walk.
+                if (boarded)
                 {
                     float arrival = (origin - landing).sqrMagnitude;
                     if (arrival < landingSquared) landingSquared = arrival;
@@ -892,9 +1146,60 @@ public sealed partial class RealPlayProbe
             if (done || bypassed) break;
             float now = Time.realtimeSinceStartup;
             if (now >= until) break;
+            // Past the token the product owns this player (:347-368 boards it and holds its input;
+            // the intro then holds BossIntro input), so the fixture stops feeding its own walk.
+            bool productOwnsPlayer = boarded || combatPlayer.IsInputOverridden;
             // Hold at the product's meeting point; the door itself stays held by the product. No
             // movement input is issued while the product owns the player (boarding/intro override).
-            if (gateFound && phase < 2 && !roomEntered) CombatTick("boss-assembly", meeting);
+            if (gateFound && phase < 2 && !roomEntered && !productOwnsPlayer)
+            {
+                stagingHold = false;
+                // Client staging: the host commits on the first tick its own live centre is present
+                // (:515-519) and boards itself in that same tick (:347-368), so an end that arrives
+                // second is never sampled inside. Waiting outside the radius until the host's own slot
+                // is counted makes the host the end that stands in the circle, and the client's own
+                // crossing is then observed while the host still has to be told about it.
+                // The band just outside the product's own circle. Stopping here is what keeps this
+                // end out of the host's presence count while it waits.
+                bool canStage = meetingNow > radius * radius
+                    && meetingNow <= (radius + BossAssemblyStagingMargin)
+                        * (radius + BossAssemblyStagingMargin);
+                if (isClient && required >= 2 && !stagingReleased && stagedSince < 0f && canStage)
+                {
+                    stagedSince = now;
+                    staging = "hold";
+                    Log("PROGRESSION-ASSEMBLY-STAGE floor=" + floor + " role=" + role + " stage=hold"
+                        + " distance=" + Math.Sqrt(meetingNow).ToString("0.00",
+                            CultureInfo.InvariantCulture)
+                        + " radius=" + radius.ToString("0.00", CultureInfo.InvariantCulture)
+                        + " present=" + present + "/" + required);
+                }
+                if (stagedSince >= 0f && !stagingReleased)
+                {
+                    bool othersCounted = present >= required - 1;
+                    bool settled = now - stagedSince >= BossAssemblyStagingSettleSeconds;
+                    if (othersCounted && settled)
+                    {
+                        stagingReleased = true; staging = "released-present";
+                        Log("PROGRESSION-ASSEMBLY-STAGE floor=" + floor + " role=" + role
+                            + " stage=released-present present=" + present + "/" + required
+                            + " stagedMs=" + ((now - stagedSince) * 1000f)
+                                .ToString("0", CultureInfo.InvariantCulture));
+                    }
+                    else if (now - stagedSince >= BossAssemblyStagingSeconds)
+                    {
+                        stagingReleased = true; staging = "released-timeout";
+                        Log("PROGRESSION-ASSEMBLY-STAGE floor=" + floor + " role=" + role
+                            + " stage=released-timeout present=" + present + "/" + required
+                            + " stagedMs=" + ((now - stagedSince) * 1000f)
+                                .ToString("0", CultureInfo.InvariantCulture));
+                    }
+                    else stagingHold = true;
+                }
+                if (stagingHold) SuspendCombatDrive();
+                else CombatTick("boss-assembly", meeting);
+            }
+            if (productOwnsPlayer) SuspendCombatDrive();
             if (now >= nextLog)
             {
                 nextLog = now + 5f;
@@ -904,6 +1209,9 @@ public sealed partial class RealPlayProbe
                     + " closest=" + (closest == float.MaxValue ? "none" : Math.Sqrt(closest)
                         .ToString("0.00", CultureInfo.InvariantCulture))
                     + " boarded=" + boarded + " room=" + roomEntered + " intro=" + intro
+                    + " staging=" + staging + " landingRead=" + landingRead
+                    + " distanceToLanding=" + (landingSquared == float.MaxValue ? "none"
+                        : Math.Sqrt(landingSquared).ToString("0.00", CultureInfo.InvariantCulture))
                     + " elapsed=" + (now - started).ToString("0.0", CultureInfo.InvariantCulture) + "s");
             }
             yield return null;
@@ -922,13 +1230,10 @@ public sealed partial class RealPlayProbe
         observation.introObserved = intro;
         observation.bypassed = bypassed;
         observation.timedOut = !done && !bypassed;
-        // Do not leave the fixture's own forced input behind once the product has released its
-        // boarding/intro override; WalkCombatRoom re-establishes its own goal on the next tick.
-        if (!combatPlayer.IsInputOverridden)
-        {
-            combatPlayer.usingForcedInput = false;
-            combatPlayer.forcedInput = Vector2.zero;
-        }
+        // Do not leave the fixture's own forced input behind; WalkCombatRoom re-establishes its own
+        // goal on the next tick. Clearing it while a product override is still held is harmless and
+        // keeps the fixture from moving a player it no longer drives.
+        SuspendCombatDrive();
         string failed = BossAssemblyHandshake.Failed(observation);
         record.passed = failed.Length == 0;
         record.criteria = BossAssemblyHandshake.Criteria(observation);
@@ -941,13 +1246,25 @@ public sealed partial class RealPlayProbe
         record.token = token;
         record.radius = radius.ToString("0.00", CultureInfo.InvariantCulture);
         record.meeting = BossAssemblyPoint(meeting);
-        record.landing = BossAssemblyPoint(landing);
+        record.landing = landingSlot < 0 ? "none" : BossAssemblyPoint(landing);
+        record.landingSlot = landingSlot;
+        record.landingRead = landingRead;
+        record.staging = staging;
+        record.stagedMs = stagedSince < 0f ? "0" : ((Time.realtimeSinceStartup - stagedSince) * 1000f)
+            .ToString("0", CultureInfo.InvariantCulture);
         // Published in world units; the pass/fail predicates compare squared distances exactly
         // like the product does.
         record.closestMeeting = closest == float.MaxValue ? "none"
             : Math.Sqrt(closest).ToString("0.00", CultureInfo.InvariantCulture);
+        // A landing distance is only absent when there is nothing honest to publish, and then the
+        // reason is carried next to it instead of being dropped.
         record.distanceToLanding = landingSquared == float.MaxValue ? "none"
             : Math.Sqrt(landingSquared).ToString("0.00", CultureInfo.InvariantCulture);
+        record.distanceToLandingReason = landingSquared != float.MaxValue ? ""
+            : !gateFound ? "gate-not-found"
+                : !boarded ? "not-boarded:" + landingRead
+                : landingSlot < 0 ? landingRead
+                : "boarded-without-sample:" + landingRead;
         record.insideMeetingCircle = insideMeetingCircle;
         record.roomEntered = roomEntered;
         record.boarded = boarded;
@@ -959,13 +1276,21 @@ public sealed partial class RealPlayProbe
         catch (Exception) { record.introsStarted = -1; }
         try { record.boardingsApplied = Field<long>("bossBoardingsApplied"); }
         catch (Exception) { record.boardingsApplied = -1; }
+        // Both ends' counters are recorded: bossBoardingsApplied is a per-process counter
+        // (src/EtgMultiplayerBossAssembly.cs:22 incremented at :367), so one end can never show the
+        // pair's total. The peer's own observation is published next to it.
+        WriteBossAssemblyPeerObservation(record);
         WriteFloorProgressionReceipt();
         Log("PROGRESSION-ASSEMBLY floor=" + floor + " role=" + role + " passed=" + record.passed
             + " phase=" + phase + " present=" + present + "/" + required
             + " acked=" + acknowledgements + " radius=" + record.radius
             + " meeting=" + record.meeting + " closest=" + record.closestMeeting
             + " landing=" + record.landing + " distanceToLanding=" + record.distanceToLanding
+            + " distanceToLandingReason=" + (string.IsNullOrEmpty(record.distanceToLandingReason)
+                ? "none" : record.distanceToLandingReason)
+            + " landingRead=" + record.landingRead
             + " room=" + roomEntered + " boarded=" + boarded + " intro=" + intro
+            + " staging=" + record.staging + " stagedMs=" + record.stagedMs
             + " introsStarted=" + record.introsStarted
             + " boardingsApplied=" + record.boardingsApplied + " waitedMs=" + record.waitedMs
             + " failing=" + (failed.Length == 0 ? "none" : failed));
@@ -975,8 +1300,13 @@ public sealed partial class RealPlayProbe
                 "gate=" + gateFound + " phase=" + phase + " present=" + present + "/" + required
                 + " acked=" + acknowledgements + " radius=" + record.radius
                 + " closest=" + record.closestMeeting + " landing=" + record.landing
-                + " distanceToLanding=" + record.distanceToLanding + " room=" + roomEntered
-                + " boarded=" + boarded + " intro=" + intro + " waitedMs=" + record.waitedMs
+                + " landingRead=" + record.landingRead
+                + " distanceToLanding=" + record.distanceToLanding
+                + " distanceToLandingReason=" + (string.IsNullOrEmpty(record.distanceToLandingReason)
+                    ? "none" : record.distanceToLandingReason)
+                + " room=" + roomEntered
+                + " boarded=" + boarded + " intro=" + intro + " staging=" + record.staging
+                + " waitedMs=" + record.waitedMs
                 + " failing=" + failed);
     }
 
