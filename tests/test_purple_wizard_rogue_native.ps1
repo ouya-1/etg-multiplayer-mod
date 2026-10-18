@@ -124,6 +124,27 @@ try{
     # The wizard's own bullets must have been inside the camera rectangle, not merely present.
     $onScreen=@($a.runs|ForEach-Object { $_.shots }|Where-Object { $_.branch -eq 'rogue' -and [int]$_.onScreenSamples -gt 0 })
     if($onScreen.Count -lt 1){throw 'No rogue bullet ever projected inside the camera viewport.'}
+    # #56 票面第 1 条点名的三项（隐藏窗口、VFX、剩余寿命）必须是实测值，而不是驱动自报的结论串。这里从原始
+    # 证据重算一遍：真瞬移的 rogue 弹体要有一条非零长度、长度贴住该 prefab 自己 teleportPauseTime 的隐藏窗口；
+    # 每次瞬移前后各一次 teleportVfx 调用；瞬移后的剩余寿命不超过原版钳制。任一项缺证据都判失败，不放行。
+    $teleported=@($a.runs|ForEach-Object { $_.shots }|Where-Object { $_.branch -eq 'rogue' -and [int]$_.teleports -gt 0 })
+    if($teleported.Count -lt 1){throw 'No rogue bullet with a real teleport was recorded, so the hidden window, VFX and remaining lifetime items were never produced.'}
+    foreach($shot in $teleported){
+        $pause=[double]$shot.teleportPauseTime
+        if($pause -le 0){throw 'The rogue prefab teleportPauseTime is zero, so the original hides nothing and this run cannot answer the hidden-window item.'}
+        if(-not $shot.hiddenSampled){throw 'The rogue bullet was never sampled per frame, so no hidden window was measured.'}
+        if(@($shot.hiddenWindows).Count -ne [int]$shot.teleports){throw 'The number of measured hidden windows does not match the number of real teleports.'}
+        foreach($window in @($shot.hiddenWindows)){
+            if(-not($window.rendererOff -and $window.projectileOff -and $window.rigidbodyOff -and $window.bulletScriptOff)){throw 'A measured hidden window did not have renderer, projectile, rigidbody and bullet script off together.'}
+            if(-not $window.restored){throw 'A measured hidden window never restored the switches the original turned off.'}
+            if([int]$window.frames -lt 1 -or [double]$window.seconds -le 0){throw 'A measured hidden window had zero length.'}
+            $slack=[Math]::Max(3.0/60.0,3.0*[double]$window.frameDelta)
+            if([Math]::Abs([double]$window.seconds-$pause) -gt $slack){throw 'A measured hidden window length does not match the prefab teleportPauseTime.'}
+        }
+        if(@($shot.vfxSpawns).Count -ne (2*[int]$shot.teleports)){throw 'The recorded teleportVfx spawn count is not one before and one after each teleport.'}
+        if([int]$shot.lifetime.remainingAfter -gt ([int]$shot.lifetime.clampTicks+2)){throw 'The remaining lifetime after the teleport exceeds the original clamp bound.'}
+        if([int]$shot.lifetime.remainingBefore -gt ([int]$shot.lifetime.budgetBefore+2)){throw 'The flight outlived the loop budget it still had before the teleport.'}
+    }
     $receipt.actorEntry=$a.actorEntry;$receipt.bankMatches=$a.bankMatches;$receipt.seedsTried=$a.seedsTried
     $receipt.hostIds=@($a.hostIds|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     # The client's ids come from the replicas it really received, by world id. Deriving them from

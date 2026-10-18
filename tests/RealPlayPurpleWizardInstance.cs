@@ -18,6 +18,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using Brave.BulletScript;
 using Dungeonator;
 using FullSerializer;
@@ -49,6 +50,14 @@ public sealed partial class RealPlayProbe
     // inside the advertised window at the fixture's 60-frame target. The bounded settle wait after
     // the window only collects native endings; it never extends the measured span.
     private const float PurpleWizardVolleySpanSeconds = 12f;
+    // #56, read off the original's own RogueBullet.Top (decompiled/WizardPurpleHomingShots1.cs):
+    // `int lifetime = 300;` at :212, the loop starting on the tick the 60-tick Wait releases (:208,
+    // i.e. bullet tick 61), and `lifetime = i + 80` when the clamp re-arms after a teleport
+    // (:220-227). They are mirrors of the original's constants, published in the evidence and used
+    // only to judge the measured remaining lifetime; they never drive the bullet.
+    private const int PurpleWizardRogueBudget = 300;
+    private const int PurpleWizardRogueClampTicks = 80;
+    private const int PurpleWizardRogueLoopStartTick = 61;
 
     private bool PurpleWizardMode
     {
@@ -147,6 +156,41 @@ public sealed partial class RealPlayProbe
         // Every fire-clip Play the original made, in order, so each child can be paired with the
         // animation that preceded it by exactly ShotCooldown - 12 ticks.
         public readonly List<int> fireAnimationTicks = new List<int>();
+        // #56: the live TeleportProjModifier and the values its own prefab serialized. The fixture
+        // sets none of them: they are read off the component the original prefab really
+        // instantiated, so the hidden window below is compared against the constraint the game
+        // carries instead of against a number this driver invented
+        // (decompiled/TeleportProjModifier.cs:20-41).
+        public TeleportProjModifier teleport;
+        public float teleportPauseConfigured = -1f;
+        public int teleportBudgetConfigured;
+        public float teleportCooldownConfigured, teleportMinAngleConfigured, teleportDistanceConfigured;
+        public string teleportTriggerConfigured, teleportTypeConfigured, teleportVfxPool;
+        public bool teleportVfxHasEffects;
+        // #56: every real OnTeleport, by bullet tick and by Unity frame. OnTeleport is raised at the
+        // end of DoTeleport (decompiled/TeleportProjModifier.cs:207-210), i.e. on the frame the pause
+        // resumed, so the frame is what binds a measured window to the teleport it belongs to.
+        public readonly List<int> teleportTicks = new List<int>();
+        public readonly List<int> teleportFrames = new List<int>();
+        // #56: the invisible/no-collision window(s) really measured on this bullet, plus the per-frame
+        // state machine that produces them. The flags are the components TeleportProjModifier itself
+        // switches (decompiled/TeleportProjModifier.cs:159-182); a frame only belongs to the window
+        // when all four of them read off at the same sampled frame.
+        public readonly List<PurpleWizardHiddenWindow> hiddenWindows = new List<PurpleWizardHiddenWindow>();
+        public bool hiddenSampled, hiddenInside, hiddenRendererNull, hiddenOpenAtEnd;
+        public int hiddenStartFrame = -1, hiddenStartTick = -1, hiddenFramesSeen, hiddenPartialFrames;
+        public float hiddenStartTime, hiddenStartDelta;
+        public bool hiddenStartRendererOff, hiddenStartSpriteOff, hiddenStartProjectileOff,
+            hiddenStartRigidbodyOff, hiddenStartScriptOff;
+        // #56: every VFXPool.SpawnAtPosition the original made with this projectile as its parent and
+        // this bullet's own teleportVfx pool as its pool, in call order.
+        public readonly List<PurpleWizardVfxSpawn> vfxSpawns = new List<PurpleWizardVfxSpawn>();
+        public int vfxSpawnOverflow;
+        // #56: the remaining-lifetime witness either side of the last teleport, filled by the
+        // validator from the real termination and the original's own loop budget.
+        public int lifetimeTickBefore = -1, lifetimeTickAfter = -1;
+        public int lifetimeBudgetBefore = -1, lifetimeBudgetAfter = -1;
+        public int lifetimeRemainingBefore = -1, lifetimeRemainingAfter = -1;
     }
 
     // One real hit: the product's own damage landing on a player, not the collision *config* flag
@@ -212,6 +256,30 @@ public sealed partial class RealPlayProbe
         public bool rendererEnabled, hitsPlayer;
         public Projectile projectile;
         public int onScreenSamples, screenSamples, firstOnScreenTick = -1, lastOnScreenTick = -1;
+    }
+
+    // #56: one measured hidden window. Every field is a reading taken on a sampled Unity frame: the
+    // frame the bullet was first seen with its renderer, its Projectile, its SpeculativeRigidbody and
+    // its BulletScriptBehavior all switched off, and the frame on which they were all back on. The
+    // length is published both in frames and in the game-clock seconds WaitForSeconds really waited,
+    // because teleportPauseTime is expressed in the latter.
+    private sealed class PurpleWizardHiddenWindow
+    {
+        public int startFrame, endFrame, frames, startTick, endTick;
+        public float startTime, endTime, seconds, frameDelta;
+        public bool rendererOff, spriteOff, projectileOff, rigidbodyOff, bulletScriptOff;
+        public bool restored;
+    }
+
+    // #56: one real VFXPool.SpawnAtPosition call the original made at a teleport, with the effect
+    // objects it really created during that call. The pool is matched by reference against the live
+    // modifier's own teleportVfx, so no other pool's effect can ever be counted here.
+    private sealed class PurpleWizardVfxSpawn
+    {
+        public int frame, tick, created, nullObjects;
+        public float x, y;
+        public string pool;
+        public readonly List<string> objects = new List<string>();
     }
 
     private sealed class PurpleWizardRun
@@ -317,6 +385,16 @@ public sealed partial class RealPlayProbe
     private readonly Dictionary<tk2dSpriteAnimator, PurpleWizardShot> purpleWizardMageAnimators =
         new Dictionary<tk2dSpriteAnimator, PurpleWizardShot>();
 
+    // #56: the rogue projectile transforms, so a VFXPool.SpawnAtPosition made *by* the bullet can be
+    // attributed to the shot that owns it (the original passes base.transform as the parent).
+    private readonly Dictionary<Transform, PurpleWizardShot> purpleWizardVfxParents =
+        new Dictionary<Transform, PurpleWizardShot>();
+    // The spawn call currently inside VFXPool.SpawnAtPosition. It is only ever non-null for the
+    // duration of one synchronous call, so SpawnManager.SpawnVFX early-outs for every other effect
+    // the game spawns while the probe is running.
+    private static PurpleWizardVfxSpawn purpleWizardVfxCapture;
+    private static PurpleWizardShot purpleWizardVfxCaptureShot;
+
     private static readonly FieldInfo PurpleWizardHorizontalOffset =
         AccessTools.Field(typeof(WizardPurpleHomingShots1.StoryBullet), "horizontalOffset");
     private static readonly FieldInfo PurpleWizardNoTurnTimer =
@@ -370,6 +448,165 @@ public sealed partial class RealPlayProbe
         // the clip were still playing when the script re-issued it, and so could fail a correct run.
         observation.Patch(AccessTools.Method(typeof(tk2dSpriteAnimator), "Play", new Type[] { typeof(string) }),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "PurpleWizardBeforeAnimatorPlay"));
+        // #56's teleport VFX. DoTeleport spawns teleportVfx.SpawnAtPosition once before the hidden
+        // window and once at the destination (decompiled/TeleportProjModifier.cs:155-158 and
+        // :186-189). The call is attributed by the live modifier's own teleportVfx *object* and by
+        // the projectile transform the original passes as the parent, never by a pool name, and the
+        // objects the pool really created are taken from SpawnManager.SpawnVFX, which is the default
+        // spawn method VFXComplex.InternalSpawnAtLocation uses (decompiled/VFXComplex.cs:194-216).
+        // That call site invokes the FOUR-argument overload through the VFXComplex.SpawnMethod
+        // delegate (decompiled/VFXComplex.cs:8,194-216), and the four-argument overload does not route
+        // through the three-argument one (decompiled/SpawnManager.cs:247-271); patching the
+        // three-argument overload -- the shape the Blobulord driver uses for a different call site --
+        // would therefore never see a teleport effect.
+        observation.Patch(AccessTools.Method(typeof(VFXPool), "SpawnAtPosition",
+                new Type[] { typeof(Vector3), typeof(float), typeof(Transform), typeof(Vector2?),
+                    typeof(Vector2?), typeof(float?), typeof(bool), typeof(VFXComplex.SpawnMethod),
+                    typeof(tk2dBaseSprite), typeof(bool) }),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "PurpleWizardBeforeTeleportVfx"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "PurpleWizardAfterTeleportVfx"));
+        observation.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnVFX",
+                new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) }),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "PurpleWizardAfterVfxObject"));
+    }
+
+    // The bullet's own teleport VFX, attributed by pool reference and parent transform. The call is
+    // recorded in the prefix, so its frame and tick are the ones the original made it on, and the
+    // created objects are collected by PurpleWizardAfterVfxObject while this call is in flight.
+    public static void PurpleWizardBeforeTeleportVfx(VFXPool __instance, Vector3 position, Transform parent)
+    {
+        RealPlayProbe p = instance;
+        purpleWizardVfxCapture = null;
+        purpleWizardVfxCaptureShot = null;
+        if (p == null || !p.purpleWizardRunning || __instance == null || parent == null) return;
+        PurpleWizardShot shot;
+        if (!p.purpleWizardVfxParents.TryGetValue(parent, out shot)) return;
+        // Reference identity, not a name: only this bullet's own teleportVfx pool is the one DoTeleport
+        // spawns, so an attached hit-effect pool on the same projectile can never be counted here.
+        if (shot.teleport == null || !object.ReferenceEquals(__instance, shot.teleport.teleportVfx)) return;
+        if (shot.projectile == null || shot.endTick >= 0) return;
+        PurpleWizardVfxSpawn spawn = new PurpleWizardVfxSpawn {
+            frame = Time.frameCount,
+            tick = shot.bullet == null ? -1 : shot.bullet.Tick,
+            x = position.x,
+            y = position.y,
+            pool = shot.teleportVfxPool
+        };
+        if (shot.vfxSpawns.Count < 32) shot.vfxSpawns.Add(spawn); else shot.vfxSpawnOverflow++;
+        purpleWizardVfxCapture = spawn;
+        purpleWizardVfxCaptureShot = shot;
+    }
+
+    public static void PurpleWizardAfterTeleportVfx()
+    {
+        purpleWizardVfxCapture = null;
+        purpleWizardVfxCaptureShot = null;
+    }
+
+    // Every effect object the pool's own spawn method really created during the teleport call. A null
+    // result is counted instead of dropped: a spawn that produced nothing is exactly the failure the
+    // ticket asks to see, and it must not be invisible to the check.
+    public static void PurpleWizardAfterVfxObject(GameObject __result)
+    {
+        PurpleWizardVfxSpawn spawn = purpleWizardVfxCapture;
+        if (spawn == null) return;
+        if (__result == null) { spawn.nullObjects++; return; }
+        spawn.created++;
+        if (spawn.objects.Count < 8) spawn.objects.Add(__result.name);
+    }
+
+    // #56: the per-frame reading of the bullet's own visibility and collision switches. It has to be
+    // per FRAME and not per bullet tick: DoTeleport switches braveBulletScript off
+    // (decompiled/TeleportProjModifier.cs:165-168), BulletScriptBehavior.Update is the only caller of
+    // Bullet.FrameUpdate (decompiled/BulletScriptBehavior.cs:24-30), so Bullet.DoTick -- and with it
+    // this driver's per-tick sampler -- simply stops for the length of the pause and can never see the
+    // window. The window is therefore measured where it really is: on the probe's own per-frame
+    // LateUpdate dispatch, against the live components of this bullet.
+    private static void PurpleWizardObserveHiddenFrame(PurpleWizardShot shot)
+    {
+        Projectile projectile = shot == null ? null : shot.projectile;
+        if (projectile == null || projectile.sprite == null || projectile.sprite.renderer == null)
+        {
+            if (shot != null) shot.hiddenRendererNull = true;
+            return;
+        }
+        tk2dBaseSprite sprite = projectile.sprite;
+        SpeculativeRigidbody rigidbody = projectile.specRigidbody;
+        BulletScriptBehavior script = projectile.braveBulletScript;
+        bool rendererOn = sprite.renderer.enabled;
+        bool spriteOn = sprite.enabled;
+        bool projectileOn = projectile.enabled;
+        bool rigidbodyOn = rigidbody == null || rigidbody.enabled;
+        bool scriptOn = script == null || script.enabled;
+        bool anyOff = !rendererOn || !spriteOn || !projectileOn || !rigidbodyOn || !scriptOn;
+        // The window the original creates: renderer, Projectile, SpeculativeRigidbody and
+        // BulletScriptBehavior all off at the same sampled frame. The tk2dSprite component itself is
+        // not one of the four the modifier switches; its state is published, never assumed.
+        bool hidden = !rendererOn && !projectileOn && !rigidbodyOn && !scriptOn;
+        shot.hiddenSampled = true;
+        if (anyOff) shot.hiddenFramesSeen++;
+        if (hidden)
+        {
+            if (!shot.hiddenInside)
+            {
+                shot.hiddenInside = true;
+                shot.hiddenStartFrame = Time.frameCount;
+                shot.hiddenStartTick = shot.bullet == null ? -1 : shot.bullet.Tick;
+                shot.hiddenStartTime = Time.time;
+                shot.hiddenStartDelta = Time.deltaTime;
+                shot.hiddenStartRendererOff = !rendererOn;
+                shot.hiddenStartSpriteOff = !spriteOn;
+                shot.hiddenStartProjectileOff = !projectileOn;
+                shot.hiddenStartRigidbodyOff = rigidbody != null && !rigidbodyOn;
+                shot.hiddenStartScriptOff = script != null && !scriptOn;
+            }
+            return;
+        }
+        if (anyOff) shot.hiddenPartialFrames++;
+        if (!shot.hiddenInside) return;
+        shot.hiddenInside = false;
+        if (shot.hiddenWindows.Count >= 16) return;
+        shot.hiddenWindows.Add(new PurpleWizardHiddenWindow {
+            startFrame = shot.hiddenStartFrame,
+            endFrame = Time.frameCount,
+            frames = Time.frameCount - shot.hiddenStartFrame,
+            startTick = shot.hiddenStartTick,
+            endTick = shot.bullet == null ? -1 : shot.bullet.Tick,
+            startTime = shot.hiddenStartTime,
+            endTime = Time.time,
+            seconds = Time.time - shot.hiddenStartTime,
+            frameDelta = Time.deltaTime,
+            rendererOff = shot.hiddenStartRendererOff,
+            spriteOff = shot.hiddenStartSpriteOff,
+            projectileOff = shot.hiddenStartProjectileOff,
+            rigidbodyOff = shot.hiddenStartRigidbodyOff,
+            bulletScriptOff = shot.hiddenStartScriptOff,
+            restored = rendererOn && spriteOn && projectileOn && rigidbodyOn && scriptOn
+        });
+    }
+
+    // The pool's own serialized identity: its type and the prefab names of every effect it can spawn.
+    // hasEffects answers whether the pool could produce any object at all -- a None pool, or one whose
+    // effects are all null, produces nothing even though SpawnAtPosition is still called.
+    private static string PurpleWizardDescribeVfxPool(VFXPool pool, out bool hasEffects)
+    {
+        hasEffects = false;
+        if (pool == null) return null;
+        StringBuilder text = new StringBuilder(pool.type.ToString());
+        if (pool.type != VFXPoolType.None && pool.effects != null)
+            for (int i = 0; i < pool.effects.Length; i++)
+            {
+                VFXComplex complex = pool.effects[i];
+                if (complex == null || complex.effects == null) continue;
+                for (int e = 0; e < complex.effects.Length; e++)
+                {
+                    VFXObject vfx = complex.effects[e];
+                    if (vfx == null || vfx.effect == null) continue;
+                    text.Append('|').Append(vfx.effect.name);
+                    hasEffects = true;
+                }
+            }
+        return text.ToString();
     }
 
     // Cheap first: the running flag is a static-field read, and the animator table is empty except
@@ -640,11 +877,36 @@ public sealed partial class RealPlayProbe
                 shot.bounces++;
             };
         if (teleport != null)
+        {
+            // #56: the prefab's own teleport configuration, read off the live component. It is
+            // published so the hidden window is compared with the pause the original really carries.
+            // A prefab whose pause is 0 is not a product defect: the fact that no window appears is
+            // asserted, and the ticket's non-zero window is reported as uncovered (verdict false,
+            // wrapper refuses) because this run cannot answer it.
+            shot.teleport = teleport;
+            shot.teleportPauseConfigured = teleport.teleportPauseTime;
+            shot.teleportBudgetConfigured = teleport.numTeleports;
+            shot.teleportCooldownConfigured = teleport.teleportCooldown;
+            shot.teleportMinAngleConfigured = teleport.minAngleToTeleport;
+            shot.teleportDistanceConfigured = teleport.distToTeleport;
+            shot.teleportTriggerConfigured = teleport.trigger.ToString();
+            shot.teleportTypeConfigured = teleport.type.ToString();
+            bool vfxHasEffects;
+            shot.teleportVfxPool = PurpleWizardDescribeVfxPool(teleport.teleportVfx, out vfxHasEffects);
+            shot.teleportVfxHasEffects = vfxHasEffects;
+            if (branch == "rogue" && projectile.transform != null)
+                purpleWizardVfxParents[projectile.transform] = shot;
             teleport.OnTeleport += delegate {
                 shot.teleports++;
                 shot.lastTeleportTick = bullet.Tick;
                 shot.teleportTimes.Add(Time.realtimeSinceStartup);
+                // #56: the tick and frame the jump completed on. OnTeleport is raised inside
+                // DoTeleport after the pause resumed and the transform moved (:183-210), so this
+                // frame is where the measured hidden window must end.
+                shot.teleportTicks.Add(bullet.Tick);
+                shot.teleportFrames.Add(Time.frameCount);
             };
+        }
         run.shots.Add(shot);
         purpleWizardShots.Add(bullet, shot);
         projectile.OnDestruction += delegate(Projectile ending) {
@@ -1015,6 +1277,9 @@ public sealed partial class RealPlayProbe
                     child.lastOnScreenTick = child.tick;
                 }
             }
+            // #56: the teleport's own invisible/no-collision window can only be seen from here -- the
+            // per-tick sampler stops while the original has the BulletScriptBehavior switched off.
+            if (shot.branch == "rogue") PurpleWizardObserveHiddenFrame(shot);
         }
         if (role == "B") ObservePurpleWizardReplicas(camera);
     }
@@ -2407,6 +2672,13 @@ public sealed partial class RealPlayProbe
                     + " degrees instead of merely drifting)" + tag);
             }
         }
+        // #56, the three observations the ticket names beside the positions: the hidden window the
+        // original really produced, the VFX it really spawned and the remaining lifetime either side
+        // of the jump. All three are unconditional checks on a real teleport -- none of them is
+        // answered by the uncovered channel when the teleport did happen.
+        PurpleWizardValidateTeleportWindow(shot, tag);
+        PurpleWizardValidateTeleportVfx(shot, tag);
+        PurpleWizardValidateTeleportLifetime(shot, tag);
         // The original clamps its own loop counter, not the projectile lifetime field, so the only
         // observable consequence is that the loop ends no later than 80 ticks after the teleport. Each
         // teleport re-arms the clamp, so the last teleport is the right anchor. The end must also be a
@@ -2424,6 +2696,208 @@ public sealed partial class RealPlayProbe
         }
         PurpleWizardCheck(shot.endTick <= shot.lastTeleportTick + 80 + 2,
             "the original lifetime ends within 80 ticks of the teleport" + tag);
+    }
+
+    // #56 隐藏窗口. DoTeleport only enters the hidden branch when the prefab's own teleportPauseTime is
+    // positive, and while it lasts it switches the renderer, the Projectile, the SpeculativeRigidbody
+    // and the BulletScriptBehavior off (decompiled/TeleportProjModifier.cs:159-182). The window is
+    // therefore judged against the pause the live component carries: a non-zero window per teleport,
+    // its length equal to that pause, the four flags really off in the same sampled frame, the flags
+    // restored afterwards, and the window closing on the very frame the teleport itself was raised.
+    private void PurpleWizardValidateTeleportWindow(PurpleWizardShot shot, string tag)
+    {
+        shot.hiddenOpenAtEnd = shot.hiddenInside;
+        bool pauseRead = shot.teleport != null && !float.IsNaN(shot.teleportPauseConfigured);
+        PurpleWizardCheck(pauseRead,
+            "TeleportProjModifier.teleportPauseTime was read from the live prefab ("
+            + (pauseRead ? shot.teleportPauseConfigured.ToString("R", CultureInfo.InvariantCulture) : "not read")
+            + " s)" + tag);
+        if (!pauseRead)
+        {
+            PurpleWizardUncovered("the measured teleport hidden window" + tag,
+                "teleportPauseTime was not readable on the live TeleportProjModifier, so the window could "
+                + "not be compared with the pause the original carries");
+            return;
+        }
+        if (!shot.hiddenSampled)
+        {
+            PurpleWizardUncovered("the measured teleport hidden window" + tag,
+                "not one frame of this bullet's own renderer/rigidbody/script state was sampled, so the "
+                + "hidden window was never observed");
+            return;
+        }
+        float pause = shot.teleportPauseConfigured;
+        int teleports = shot.teleports;
+        PurpleWizardCheck(!shot.hiddenOpenAtEnd,
+            "no hidden window was still open when the flight was validated" + tag);
+        if (pause <= 0f)
+        {
+            // teleportPauseTime <= 0 skips the whole hidden branch (:159), so this prefab never hides
+            // during a teleport. The fact itself is still asserted (a window here would mean something
+            // else switched the bullet off), but the ticket's non-zero hidden window was NOT produced
+            // by this run, so it is recorded as uncovered -- the verdict is false and the wrapper
+            // refuses the run -- rather than being read as a pass.
+            PurpleWizardCheck(shot.hiddenWindows.Count == 0,
+                "the prefab's teleportPauseTime is " + pause.ToString("R", CultureInfo.InvariantCulture)
+                + " s, so the original hides nothing and no window was measured ("
+                + shot.hiddenWindows.Count + " measured)" + tag);
+            PurpleWizardUncovered("a non-zero teleport hidden window" + tag,
+                "the live prefab's teleportPauseTime is " + pause.ToString("R", CultureInfo.InvariantCulture)
+                + " s, so the original never enters its hidden branch and this run cannot answer the "
+                + "ticket's hidden-window item");
+            return;
+        }
+        PurpleWizardCheck(shot.hiddenWindows.Count == teleports,
+            "each of the " + teleports + " teleports produced exactly one measured hidden window ("
+            + shot.hiddenWindows.Count + " measured)" + tag);
+        for (int i = 0; i < shot.hiddenWindows.Count && i < teleports; i++)
+        {
+            PurpleWizardHiddenWindow window = shot.hiddenWindows[i];
+            string at = " (window " + i + ", frames " + window.startFrame + ".." + window.endFrame + ")" + tag;
+            // One frame of sampling slack per side: WaitForSeconds resumes on the first frame at or
+            // after the pause, and the start frame is the first frame this sampler read the flags off
+            // on. The slack is published, not hidden: it is three times the frame time observed at
+            // the close of the window, with a floor of three fixture frames.
+            float slack = Mathf.Max(3f / 60f, 3f * window.frameDelta);
+            PurpleWizardCheck(window.frames >= 1 && window.seconds > 0f,
+                "the teleport produced a non-zero hidden window (" + window.frames + " frames, "
+                + window.seconds.ToString("R", CultureInfo.InvariantCulture) + " s)" + at);
+            PurpleWizardCheck(window.seconds >= pause - slack && window.seconds <= pause + slack,
+                "the hidden window lasted the prefab's own teleportPauseTime ("
+                + window.seconds.ToString("R", CultureInfo.InvariantCulture) + " s measured against "
+                + pause.ToString("R", CultureInfo.InvariantCulture) + " s configured, slack "
+                + slack.ToString("R", CultureInfo.InvariantCulture) + " s)" + at);
+            PurpleWizardCheck(window.rendererOff && window.projectileOff && window.rigidbodyOff
+                && window.bulletScriptOff,
+                "the hidden window really switched the renderer, the Projectile, the SpeculativeRigidbody "
+                + "and the BulletScriptBehavior off in the same frame (rendererOff=" + window.rendererOff
+                + " projectileOff=" + window.projectileOff + " rigidbodyOff=" + window.rigidbodyOff
+                + " bulletScriptOff=" + window.bulletScriptOff + ")" + at);
+            PurpleWizardCheck(window.restored,
+                "every switch the original turned off was back on when the window closed" + at);
+            int teleportFrame = i < shot.teleportFrames.Count ? shot.teleportFrames[i] : -1;
+            PurpleWizardCheck(teleportFrame >= window.endFrame - 1 && teleportFrame <= window.endFrame + 1,
+                "the window closes on the frame the teleport itself was raised (teleport frame "
+                + teleportFrame + ", window end frame " + window.endFrame + ")" + at);
+            // The bullet's own tick is frozen for the length of the window, because the same flag the
+            // modifier clears is what drives Bullet.FrameUpdate (decompiled/BulletScriptBehavior.cs:24-30
+            // -> decompiled/Brave.BulletScript/Bullet.cs:243-272). This is what makes the per-frame
+            // measurement, and not a per-tick one, the only place this window can appear. The bound is
+            // the resume frame's own cost -- FrameUpdate ticks once per 1/60 s of the frame it is
+            // re-enabled on -- and never the window's length, so a script that really kept running
+            // through the pause (one tick per frame) fails it by an order of magnitude.
+            int tickSpan = window.startTick < 0 || window.endTick < 0 ? -1 : window.endTick - window.startTick;
+            int tickLimit = 1 + (int)(window.frameDelta * 60f + 1f);
+            PurpleWizardCheck(tickSpan >= 0 && tickSpan <= tickLimit,
+                "the bullet's own tick stayed frozen while its BulletScriptBehavior was off ("
+                + tickSpan + " ticks across " + window.frames + " frames, bound " + tickLimit + ")" + at);
+        }
+    }
+
+    // #56 VFX. DoTeleport spawns teleportVfx.SpawnAtPosition once before the hidden window, at the
+    // position the bullet is about to leave, and once after the move, at the position it arrives at
+    // (decompiled/TeleportProjModifier.cs:155-158 and :186-189). Both calls are observed on the live
+    // pool object the modifier carries, and the effect objects each call really created are counted.
+    // "One before and one after" is asserted as structure (two calls per teleport), as position (each
+    // call's argument lands on that side of the jump) and as real output (a call that creates no
+    // object is a failed check, never a pass).
+    private void PurpleWizardValidateTeleportVfx(PurpleWizardShot shot, string tag)
+    {
+        int teleports = shot.teleports;
+        bool poolKnown = shot.teleport != null && shot.teleport.teleportVfx != null;
+        PurpleWizardCheck(poolKnown, "the live TeleportProjModifier carries its own teleportVfx pool" + tag);
+        int expected = teleports * 2;
+        PurpleWizardCheck(shot.vfxSpawnOverflow == 0,
+            "every teleport VFX call was recorded (overflow=" + shot.vfxSpawnOverflow + ")" + tag);
+        PurpleWizardCheck(shot.vfxSpawns.Count == expected,
+            "the original made one teleportVfx spawn before and one after each teleport ("
+            + shot.vfxSpawns.Count + " observed, " + expected + " expected)" + tag);
+        for (int i = 0; i < teleports; i++)
+        {
+            int before = i * 2, after = before + 1;
+            if (after >= shot.vfxSpawns.Count) break;
+            PurpleWizardVfxSpawn pre = shot.vfxSpawns[before], post = shot.vfxSpawns[after];
+            int tick = i < shot.teleportTicks.Count ? shot.teleportTicks[i] : -1;
+            int teleportFrame = i < shot.teleportFrames.Count ? shot.teleportFrames[i] : -1;
+            PurpleWizardSample left = tick < 0 ? null : PurpleWizardAt(shot, tick);
+            PurpleWizardSample arrived = tick < 0 ? null : PurpleWizardAt(shot, tick + 1);
+            string at = " (teleport " + i + " at tick " + tick + ")" + tag;
+            if (left == null || arrived == null)
+            {
+                PurpleWizardUncovered("the teleport VFX positions" + at,
+                    "no motion sample bracketed teleport " + i + " at tick " + tick
+                    + ", so the spawn positions cannot be placed on either side of the jump");
+                continue;
+            }
+            float preDistance = Vector2.Distance(new Vector2(pre.x, pre.y), new Vector2(left.x, left.y));
+            float postDistance = Vector2.Distance(new Vector2(post.x, post.y), new Vector2(arrived.x, arrived.y));
+            PurpleWizardCheck(preDistance <= .5f,
+                "the first teleport VFX was spawned where the bullet was about to leave (distance "
+                + preDistance.ToString("R", CultureInfo.InvariantCulture) + ")" + at);
+            PurpleWizardCheck(postDistance <= .5f,
+                "the second teleport VFX was spawned where the bullet arrived (distance "
+                + postDistance.ToString("R", CultureInfo.InvariantCulture) + ")" + at);
+            if (i < shot.hiddenWindows.Count && shot.hiddenWindows.Count == teleports)
+                PurpleWizardCheck(Mathf.Abs(pre.frame - shot.hiddenWindows[i].startFrame) <= 1,
+                    "the first teleport VFX was created on the frame the hidden window opened ("
+                    + pre.frame + " vs " + shot.hiddenWindows[i].startFrame + ")" + at);
+            if (teleportFrame >= 0)
+                PurpleWizardCheck(Mathf.Abs(post.frame - teleportFrame) <= 1,
+                    "the second teleport VFX was created on the frame the teleport was raised ("
+                    + post.frame + " vs " + teleportFrame + ")" + at);
+            if (!shot.teleportVfxHasEffects)
+            {
+                // The pool itself can produce nothing (a None pool or all-null effects). That is a
+                // fact of the prefab, not of the product, so it is recorded instead of being failed
+                // or passed -- the two calls above still had to happen.
+                PurpleWizardUncovered("the teleport VFX objects" + at,
+                    "the prefab's own teleportVfx pool (" + (shot.teleportVfxPool ?? "null")
+                    + ") can produce no effect object at all, so the original genuinely spawns nothing here");
+            }
+            else
+                PurpleWizardCheck(pre.created >= 1 && post.created >= 1,
+                    "both teleport VFX calls created a real effect object (before=" + pre.created
+                    + ", after=" + post.created + ")" + at);
+        }
+    }
+
+    // #56 剩余寿命. RogueBullet.Top runs at most 300 loop iterations from tick 61
+    // (decompiled/WizardPurpleHomingShots1.cs:212-213) and, after a teleport, lowers that counter to
+    // i+80 (:220-227) instead of restarting it. The remaining lifetime is recorded on both sides of
+    // the jump, measured against the real native termination, and judged with the original's own two
+    // numbers: a teleport that RESET the lifetime would end ~300 ticks after the jump (failing the
+    // clamp bound) and would push the flight past the budget left before the jump (failing the budget
+    // bound). Both checks are therefore able to go red on a real reset, and neither is a restatement
+    // of the per-tick trajectory.
+    private void PurpleWizardValidateTeleportLifetime(PurpleWizardShot shot, string tag)
+    {
+        int tick = shot.lastTeleportTick;
+        PurpleWizardSample left = tick < 0 ? null : PurpleWizardAt(shot, tick);
+        PurpleWizardSample arrived = tick < 0 ? null : PurpleWizardAt(shot, tick + 1);
+        if (left == null || arrived == null || shot.endTick < 0)
+        {
+            PurpleWizardUncovered("the remaining lifetime either side of the teleport" + tag,
+                "the teleport at tick " + tick + " was not bracketed by two samples and a real native end ("
+                + (shot.endTick < 0 ? "no end recorded" : "end " + shot.endTick + ")"));
+            return;
+        }
+        int budgetBefore = PurpleWizardRogueBudget - (left.tick - PurpleWizardRogueLoopStartTick);
+        int budgetAfter = PurpleWizardRogueBudget - (arrived.tick - PurpleWizardRogueLoopStartTick);
+        shot.lifetimeTickBefore = left.tick;
+        shot.lifetimeTickAfter = arrived.tick;
+        shot.lifetimeBudgetBefore = budgetBefore;
+        shot.lifetimeBudgetAfter = budgetAfter;
+        shot.lifetimeRemainingBefore = shot.endTick - left.tick;
+        shot.lifetimeRemainingAfter = shot.endTick - arrived.tick;
+        PurpleWizardCheck(budgetBefore > 0 && budgetAfter > 0,
+            "the teleport happened inside the original's own " + PurpleWizardRogueBudget
+            + "-tick budget (remaining loop ticks " + budgetBefore + " -> " + budgetAfter + ")" + tag);
+        PurpleWizardCheck(shot.lifetimeRemainingBefore <= budgetBefore + 2,
+            "the flight still ends inside the budget it had before the teleport ("
+            + shot.lifetimeRemainingBefore + " ticks left before the jump, budget " + budgetBefore + ")" + tag);
+        PurpleWizardCheck(shot.lifetimeRemainingAfter <= PurpleWizardRogueClampTicks + 2,
+            "the teleport did not reset the remaining lifetime (" + shot.lifetimeRemainingAfter
+            + " ticks left after the jump, clamp bound " + PurpleWizardRogueClampTicks + ")" + tag);
     }
 
     // First tick at which the teleport modifier was observed enabled, or int.MaxValue when it never
@@ -2530,7 +3004,30 @@ public sealed partial class RealPlayProbe
                     "fireAnimationCount", shot.fireAnimationCount,
                     "fireAnimationClip", shot.fireAnimationClip,
                     "fireAnimationTick", shot.fireAnimationTick,
-                    "fireAnimationTicks", PurpleWizardTickRows(shot.fireAnimationTicks)));
+                    "fireAnimationTicks", PurpleWizardTickRows(shot.fireAnimationTicks),
+                    // #56: the teleport's own prefab configuration, the measured hidden window, the
+                    // VFX calls the original made and the remaining lifetime either side of the jump.
+                    "teleportPauseTime", shot.teleportPauseConfigured,
+                    "teleportBudget", shot.teleportBudgetConfigured,
+                    "teleportCooldown", shot.teleportCooldownConfigured,
+                    "teleportMinAngle", shot.teleportMinAngleConfigured,
+                    "teleportDistance", shot.teleportDistanceConfigured,
+                    "teleportTrigger", shot.teleportTriggerConfigured,
+                    "teleportType", shot.teleportTypeConfigured,
+                    "teleportVfxPool", shot.teleportVfxPool,
+                    "teleportVfxHasEffects", shot.teleportVfxHasEffects,
+                    "teleportTicks", PurpleWizardTickRows(shot.teleportTicks),
+                    "teleportFrames", PurpleWizardFrameRows(shot.teleportFrames),
+                    "hiddenSampled", shot.hiddenSampled,
+                    "hiddenRendererNull", shot.hiddenRendererNull,
+                    "hiddenFramesSeen", shot.hiddenFramesSeen,
+                    "hiddenPartialFrames", shot.hiddenPartialFrames,
+                    "hiddenWindowOpenAtEnd", shot.hiddenOpenAtEnd,
+                    "hiddenWindowFrames", PurpleWizardHiddenWindowFrames(shot),
+                    "hiddenWindows", PurpleWizardHiddenWindowRows(shot),
+                    "vfxSpawnOverflow", shot.vfxSpawnOverflow,
+                    "vfxSpawns", PurpleWizardVfxRows(shot),
+                    "lifetime", PurpleWizardLifetimeRow(shot)));
             runs.Add(ChancebulonObject("round", run.round, "seed", run.seed, "firedBranches", run.firedBranches,
                 "targetPresent", run.targetPresent, "finalized", run.finalized, "shots", shots));
         }
@@ -2672,6 +3169,62 @@ public sealed partial class RealPlayProbe
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
         foreach (int tick in ticks) rows.Add(ChancebulonObject("tick", tick));
         return rows;
+    }
+
+    private static List<Dictionary<string, object>> PurpleWizardFrameRows(List<int> frames)
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        foreach (int frame in frames) rows.Add(ChancebulonObject("frame", frame));
+        return rows;
+    }
+
+    // #56: the measured hidden windows, one row per window, with the flag snapshot taken on the frame
+    // the window opened and the game-clock length WaitForSeconds really waited.
+    private static List<Dictionary<string, object>> PurpleWizardHiddenWindowRows(PurpleWizardShot shot)
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        if (shot == null) return rows;
+        foreach (PurpleWizardHiddenWindow window in shot.hiddenWindows)
+            rows.Add(ChancebulonObject("startFrame", window.startFrame, "endFrame", window.endFrame,
+                "frames", window.frames, "startTick", window.startTick, "endTick", window.endTick,
+                "startTime", window.startTime, "endTime", window.endTime, "seconds", window.seconds,
+                "frameDelta", window.frameDelta, "rendererOff", window.rendererOff,
+                "spriteOff", window.spriteOff, "projectileOff", window.projectileOff,
+                "rigidbodyOff", window.rigidbodyOff, "bulletScriptOff", window.bulletScriptOff,
+                "restored", window.restored));
+        return rows;
+    }
+
+    private static int PurpleWizardHiddenWindowFrames(PurpleWizardShot shot)
+    {
+        if (shot == null) return 0;
+        int frames = 0;
+        foreach (PurpleWizardHiddenWindow window in shot.hiddenWindows) frames += window.frames;
+        return frames;
+    }
+
+    // #56: every teleportVfx spawn the original made, in call order, with the objects it created.
+    private static List<Dictionary<string, object>> PurpleWizardVfxRows(PurpleWizardShot shot)
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        if (shot == null) return rows;
+        foreach (PurpleWizardVfxSpawn spawn in shot.vfxSpawns)
+            rows.Add(ChancebulonObject("frame", spawn.frame, "tick", spawn.tick, "x", spawn.x, "y", spawn.y,
+                "pool", spawn.pool, "created", spawn.created, "nullObjects", spawn.nullObjects,
+                "objects", new List<string>(spawn.objects)));
+        return rows;
+    }
+
+    // #56: the remaining lifetime either side of the last teleport, against the real native end and
+    // the original's own loop budget.
+    private static Dictionary<string, object> PurpleWizardLifetimeRow(PurpleWizardShot shot)
+    {
+        if (shot == null) return ChancebulonObject("tickBefore", -1, "tickAfter", -1);
+        return ChancebulonObject("tickBefore", shot.lifetimeTickBefore, "tickAfter", shot.lifetimeTickAfter,
+            "budgetBefore", shot.lifetimeBudgetBefore, "budgetAfter", shot.lifetimeBudgetAfter,
+            "remainingBefore", shot.lifetimeRemainingBefore, "remainingAfter", shot.lifetimeRemainingAfter,
+            "endTick", shot.endTick, "clampTicks", PurpleWizardRogueClampTicks,
+            "loopBudget", PurpleWizardRogueBudget, "loopStartTick", PurpleWizardRogueLoopStartTick);
     }
 
     // Wall-clock stamps of the real OnTeleport calls, one row per event.

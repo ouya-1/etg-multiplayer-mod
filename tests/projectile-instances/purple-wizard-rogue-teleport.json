@@ -63,7 +63,10 @@
     "原版 TeleportProjModifier 在出生时为禁用，60 tick 等待后启用",
     "60 tick 等待后 Speed 为 7",
     "真实瞬移发生后寿命被钳到该时刻 +80 tick，并在该点真实终止",
-    "真实原生终止被独立记录"
+    "真实原生终止被独立记录",
+    "隐蔽窗口：瞬移期间逐帧读该弹体自身 renderer / tk2dSprite / projectile / SpeculativeRigidbody / bulletScript 的启用状态，窗口长度是个非零值且与 prefab 自身 teleportPauseTime 相符",
+    "VFX：瞬移前后各一次 teleportVfx.SpawnAtPosition，位置分别贴合跳变前中心与跳变后中心，且两次调用都真的产生了效果对象",
+    "剩余寿命：瞬移前后各记一次，瞬移不重置寿命（真实终止仍落在原版 300 tick 循环预算内，瞬移后剩余不超过 80 tick 钳制）"
   ],
   "performance_acceptance": [
     "重复完整施法，rogue 指标单列",

@@ -125,6 +125,55 @@ if($branch -eq 'rogue'){
     $wrapperText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test_purple_wizard_rogue_native.ps1'))
     Check ($wrapperText.Contains('reached no verdict for a required condition')) 'rogue: the native wrapper refuses an uncovered item'
     Check ($wrapperText.Contains('The rogue volleys never overlapped')) 'rogue: the native wrapper refuses a non-overlapping stress run'
+    # #56 票面第 1 条点名的三项（隐藏窗口 / VFX / 剩余寿命）必须是真判据，而不是只写进 uncovered 的说明。
+    # 这里切驱动器自己的方法体，核对每一项都由真观测支撑，并核对判据的边界形状。
+    Check ($validatorBody.Contains('PurpleWizardValidateTeleportWindow(shot, tag);')) 'rogue: the hidden-window validator runs on a real teleport'
+    Check ($validatorBody.Contains('PurpleWizardValidateTeleportVfx(shot, tag);')) 'rogue: the teleport VFX validator runs on a real teleport'
+    Check ($validatorBody.Contains('PurpleWizardValidateTeleportLifetime(shot, tag);')) 'rogue: the remaining-lifetime validator runs on a real teleport'
+    Check (-not $validatorBody.Contains('if (purpleWizardMotion) PurpleWizardValidateTeleport')) 'rogue: the three teleport items are not Motion-only'
+    Check ($module.Contains('private static void PurpleWizardObserveHiddenFrame(')) 'rogue: the hidden state has a per-frame observer'
+    Check ($module.Contains('if (shot.branch == "rogue") PurpleWizardObserveHiddenFrame(shot);')) 'rogue: the per-frame observer is dispatched every frame'
+    Check ($module.Contains('typeof(VFXPool), "SpawnAtPosition"')) 'rogue: the teleportVfx spawn is observed on VFXPool itself'
+    Check ($module.Contains('typeof(SpawnManager), "SpawnVFX"')) 'rogue: the created effect objects are observed where they are created'
+    Check ($module.Contains('object.ReferenceEquals(__instance, shot.teleport.teleportVfx)')) 'rogue: the VFX is attributed by the live pool instance, not by a name'
+    $windowStart=$module.IndexOf('private void PurpleWizardValidateTeleportWindow(')
+    $windowStop=$module.IndexOf("`n    private ",$windowStart+1)
+    Check ($windowStart -ge 0 -and $windowStop -gt $windowStart) 'rogue: the hidden-window validator is present'
+    $windowBody=$module.Substring($windowStart,$windowStop-$windowStart)
+    Check ($windowBody.Contains('window.rendererOff && window.projectileOff && window.rigidbodyOff')) 'rogue: the window is judged on the switches the original clears'
+    Check ($windowBody.Contains('window.seconds >= pause - slack && window.seconds <= pause + slack')) 'rogue: the window length is compared with the live teleportPauseTime'
+    Check ($windowBody.Contains('PurpleWizardCheck(window.frames >= 1 && window.seconds > 0f')) 'rogue: a zero-length window fails'
+    Check ($windowBody.Contains('shot.hiddenWindows.Count == teleports')) 'rogue: one measured window per real teleport'
+    $vfxStart=$module.IndexOf('private void PurpleWizardValidateTeleportVfx(')
+    $vfxStop=$module.IndexOf("`n    private ",$vfxStart+1)
+    Check ($vfxStart -ge 0 -and $vfxStop -gt $vfxStart) 'rogue: the VFX validator is present'
+    $vfxBody=$module.Substring($vfxStart,$vfxStop-$vfxStart)
+    Check ($vfxBody.Contains('shot.vfxSpawns.Count == expected')) 'rogue: the spawn count is one before and one after each teleport'
+    Check ($vfxBody.Contains('pre.created >= 1 && post.created >= 1')) 'rogue: a teleport VFX call that creates nothing fails'
+    Check ($vfxBody.Contains('the first teleport VFX was spawned where the bullet was about to leave')) 'rogue: the pre-jump VFX is checked against the pre-jump position'
+    Check ($vfxBody.Contains('the second teleport VFX was spawned where the bullet arrived')) 'rogue: the post-jump VFX is checked against the post-jump position'
+    $lifeStart=$module.IndexOf('private void PurpleWizardValidateTeleportLifetime(')
+    $lifeStop=$module.IndexOf("`n    private ",$lifeStart+1)
+    Check ($lifeStart -ge 0 -and $lifeStop -gt $lifeStart) 'rogue: the remaining-lifetime validator is present'
+    $lifeBody=$module.Substring($lifeStart,$lifeStop-$lifeStart)
+    Check ($lifeBody.Contains('shot.lifetimeRemainingAfter <= PurpleWizardRogueClampTicks + 2')) 'rogue: a lifetime reset is refused by the clamp bound'
+    Check ($lifeBody.Contains('shot.lifetimeRemainingBefore <= budgetBefore + 2')) 'rogue: the flight may not outlive the budget it had before the jump'
+    Check ($module.Contains('PurpleWizardDescribeVfxPool(teleport.teleportVfx, out vfxHasEffects)')) 'rogue: the prefab own VFX pool is read at spawn'
+    Check ($wrapperText.Contains('teleportVfx spawn count is not one before and one after')) 'rogue: the native wrapper re-checks the VFX pair'
+    Check ($wrapperText.Contains('hidden window length does not match the prefab teleportPauseTime')) 'rogue: the native wrapper re-checks the window length'
+    Check ($wrapperText.Contains('remaining lifetime after the teleport exceeds the original clamp bound')) 'rogue: the native wrapper re-checks the remaining lifetime'
+    # 纯算术负控：按驱动器里同一形状重算三条判据的阈值，证明零长度窗口、忽略 pause 的窗口、少一次 VFX、
+    # 以及被重置到 ~300 tick 的寿命都会判假。这里不运行游戏，也不替代原生证据。
+    $hiddenOk={param([double]$seconds,[double]$pause,[int]$frames) $slack=[Math]::Max(3.0/60.0,0.05); return ($frames -ge 1 -and $seconds -gt 0 -and $seconds -ge $pause-$slack -and $seconds -le $pause+$slack)}
+    Check (-not (& $hiddenOk 0.0 0.2 0)) 'negative control: a zero-length hidden window is refused'
+    Check (-not (& $hiddenOk 0.0166 0.2 1)) 'negative control: a window that ignores teleportPauseTime is refused'
+    Check (& $hiddenOk 0.2 0.2 12) 'positive control: a window that matches teleportPauseTime passes'
+    $vfxCountOk={param([int]$observed,[int]$teleports) return ($observed -eq (2*$teleports))}
+    Check (-not (& $vfxCountOk 3 1)) 'negative control: one spawn for one teleport is refused'
+    Check (& $vfxCountOk 2 1) 'positive control: one before and one after is accepted'
+    $clampOk={param([int]$endTick,[int]$tickAfter,[int]$clamp) return (($endTick-$tickAfter) -le ($clamp+2))}
+    Check (-not (& $clampOk 433 134 80)) 'negative control: a lifetime reset to ~300 ticks is refused'
+    Check (& $clampOk 213 134 80) 'positive control: the clamped 79-tick remainder passes'
 }
 $runsOnce=$false
 try{& (Join-Path $PSScriptRoot ('test_purple_wizard_'+$branches[0].branch+'_native.ps1')) -ProductPath 'not-read.dll' -Out (Join-Path $Out 'must-not-exist') -Measurement Performance -Groups 1}
