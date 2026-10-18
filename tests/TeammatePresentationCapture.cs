@@ -31,9 +31,25 @@
 // extracts only primitives (prefab/event name, position, emitter name) and calls NoteVfx / NoteVfxPool
 // / NoteSound.  Nothing here patches, changes or re-sends anything.
 //
+// The enemy channel reads the product's own replica/authority cache, never a live scene scan:
+//   enemy cache ..... EtgMultiplayerPlugin.enemyStates (Dictionary<int, EnemyState>,
+//                     src/EtgMultiplayerMod.cs:875).  On the host an entry's actor is the native
+//                     AIActor registered in OnEnemyEnabled (src/EtgMultiplayerMod.cs:2222-2241); on a
+//                     client it is the frozen replica built in HandleEnemySpawn and named
+//                     "EtgmEnemy_<id>" (src/EtgMultiplayerMod.cs:2335-2405, rename at :2360).  Boss
+//                     replicas live in the same dictionary keyed by BossFrame.id
+//                     (src/EtgMultiplayerBosses.cs:364-368); the per-tick driver is TickEnemyGhosts
+//                     (src/EtgMultiplayerMod.cs:3755).
+//   enemy events .... a VFX/audio owner tag whose name prefix is "EtgmEnemy_" is attributed to that
+//                     replica key (the tag may be an ancestor chain such as
+//                     "BulletManHand(Clone)<-EtgmEnemy_3"); the owner label itself is unchanged.
+//
 // Bounds (all enforced, all recorded in the receipt):
 //   * sampling: one row per sampleIntervalSeconds, at most maxSamples rows and never past maxSeconds
 //   * event rows: at most maxEventRowsPerChannel rows per channel; excess is counted, not stored
+//   * enemy rows: at most maxEnemiesPerSample enemy rows per sample (default 64); excess is counted
+//   * enemy events: at most maxEnemyEventRowsPerChannel enemy rows per channel
+//   * enemy lifecycle: at most maxEnemyLifecycleRows appear/disappear entries
 //   * name tables: at most maxPrefabNames distinct names per channel; excess is counted
 //   * strings: at most maxStringLength characters before a "..." suffix
 //   * bytes: writing stops adding rows once maxBytes - 32 KiB is reached; the tail is bounded
@@ -70,6 +86,16 @@ public sealed class TeammatePresentationCaptureOptions
     // "remote-near".  It is an attribution HINT recorded next to the raw x/y, not a verdict.
     public float attributionRadius = 2f;
 
+    // Enemy-channel bounds.  maxEnemiesPerSample caps the full reflection read and the rows stored
+    // for one sample (the tracked count and the drop count are still recorded); the other four cap
+    // the enemy event streams, the appear/disappear ledger, the enemy name tables and the
+    // per-enemy event key table.
+    public int maxEnemiesPerSample = 64;
+    public int maxEnemyEventRowsPerChannel = 64;
+    public int maxEnemyLifecycleRows = 256;
+    public int maxEnemyNames = 48;
+    public int maxEnemyAttributionKeys = 256;
+
     public TeammatePresentationCaptureOptions Clone()
     {
         TeammatePresentationCaptureOptions copy = new TeammatePresentationCaptureOptions();
@@ -84,6 +110,11 @@ public sealed class TeammatePresentationCaptureOptions
         copy.maxStringLength = maxStringLength;
         copy.maxBytes = maxBytes;
         copy.attributionRadius = attributionRadius;
+        copy.maxEnemiesPerSample = maxEnemiesPerSample;
+        copy.maxEnemyEventRowsPerChannel = maxEnemyEventRowsPerChannel;
+        copy.maxEnemyLifecycleRows = maxEnemyLifecycleRows;
+        copy.maxEnemyNames = maxEnemyNames;
+        copy.maxEnemyAttributionKeys = maxEnemyAttributionKeys;
         return copy;
     }
 
@@ -105,6 +136,16 @@ public sealed class TeammatePresentationCaptureOptions
         if (maxBytes > 67108864) maxBytes = 67108864;
         if (attributionRadius < 0f) attributionRadius = 0f;
         if (attributionRadius > 50f) attributionRadius = 50f;
+        if (maxEnemiesPerSample < 0) maxEnemiesPerSample = 0;
+        if (maxEnemiesPerSample > 1024) maxEnemiesPerSample = 1024;
+        if (maxEnemyEventRowsPerChannel < 0) maxEnemyEventRowsPerChannel = 0;
+        if (maxEnemyEventRowsPerChannel > 4096) maxEnemyEventRowsPerChannel = 4096;
+        if (maxEnemyLifecycleRows < 0) maxEnemyLifecycleRows = 0;
+        if (maxEnemyLifecycleRows > 4096) maxEnemyLifecycleRows = 4096;
+        if (maxEnemyNames < 0) maxEnemyNames = 0;
+        if (maxEnemyNames > 512) maxEnemyNames = 512;
+        if (maxEnemyAttributionKeys < 0) maxEnemyAttributionKeys = 0;
+        if (maxEnemyAttributionKeys > 4096) maxEnemyAttributionKeys = 4096;
     }
 }
 
@@ -143,12 +184,18 @@ public sealed class TeammatePresentationCapture
 
     private const int TailReserveBytes = 32768;
 
+    // The product's replica game-object prefix (src/EtgMultiplayerMod.cs:2360).  An owner tag that
+    // contains it anywhere in its ancestor chain is attributed to that replica key.
+    private const string EnemyNamePrefix = "EtgmEnemy_";
+
     private static readonly Dictionary<string, FieldInfo> FieldCache =
         new Dictionary<string, FieldInfo>(StringComparer.Ordinal);
     private static readonly Dictionary<string, PropertyInfo> PropertyCache =
         new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
     private static readonly Dictionary<string, Type> TypeCache =
         new Dictionary<string, Type>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, MethodInfo> MethodCache =
+        new Dictionary<string, MethodInfo>(StringComparer.Ordinal);
     private static readonly HashSet<string> MissKeys = new HashSet<string>(StringComparer.Ordinal);
 
     private TeammatePresentationCaptureOptions options = new TeammatePresentationCaptureOptions();
@@ -208,6 +255,43 @@ public sealed class TeammatePresentationCapture
     private int samplesOmittedByBytes;
     private int eventRowsOmittedByBytes;
     private int countsOmittedByBytes;
+
+    // ---------------------------------------------------------------- enemy channel
+    // The tracked key set of the previous sample.  Two sets are swapped every sample so the diff
+    // costs no allocation; enemyKeysKnown stays false until the first sample has been taken.
+    private HashSet<int> lastEnemyKeys = new HashSet<int>();
+    private HashSet<int> enemyScratchKeys = new HashSet<int>();
+    private bool enemyKeysKnown;
+    private readonly List<LifecycleRow> enemyLifecycle = new List<LifecycleRow>();
+    private long enemySamples;
+    private int enemyActorsPeak;
+    private long enemyRowsDropped;
+    private long enemiesAppeared;
+    private long enemiesDisappeared;
+    private long enemyLifecycleDropped;
+    private long enemyVfxTotal;
+    private long enemyVfxPoolTotal;
+    private long enemySoundTotal;
+    private long enemyVfxDropped;
+    private long enemyVfxPoolDropped;
+    private long enemySoundDropped;
+    private long enemyVfxNameOverflow;
+    private long enemyVfxPoolNameOverflow;
+    private long enemySoundNameOverflow;
+    private long enemyUnkeyedEvents;
+    private long enemyAttributionKeysDropped;
+    private int enemyRowsOmittedByBytes;
+    private int enemyLifecycleOmittedByBytes;
+    private readonly HashSet<int> enemyKeysSeen = new HashSet<int>();
+    private readonly Dictionary<int, int> enemyVfxByKey = new Dictionary<int, int>();
+    private readonly Dictionary<int, int> enemyVfxPoolByKey = new Dictionary<int, int>();
+    private readonly Dictionary<int, int> enemySoundByKey = new Dictionary<int, int>();
+    private readonly List<EventRow> enemyVfxRows = new List<EventRow>();
+    private readonly List<EventRow> enemyVfxPoolRows = new List<EventRow>();
+    private readonly List<EventRow> enemySoundRows = new List<EventRow>();
+    private readonly Dictionary<string, int> enemyVfxByName = new Dictionary<string, int>(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> enemyVfxPoolByName = new Dictionary<string, int>(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> enemySoundByName = new Dictionary<string, int>(StringComparer.Ordinal);
 
     // ---------------------------------------------------------------- public API
 
@@ -288,6 +372,39 @@ public sealed class TeammatePresentationCapture
             samplesOmittedByBytes = 0;
             eventRowsOmittedByBytes = 0;
             countsOmittedByBytes = 0;
+            lastEnemyKeys.Clear();
+            enemyScratchKeys.Clear();
+            enemyKeysKnown = false;
+            enemyLifecycle.Clear();
+            enemySamples = 0;
+            enemyActorsPeak = 0;
+            enemyRowsDropped = 0;
+            enemiesAppeared = 0;
+            enemiesDisappeared = 0;
+            enemyLifecycleDropped = 0;
+            enemyVfxTotal = 0;
+            enemyVfxPoolTotal = 0;
+            enemySoundTotal = 0;
+            enemyVfxDropped = 0;
+            enemyVfxPoolDropped = 0;
+            enemySoundDropped = 0;
+            enemyVfxNameOverflow = 0;
+            enemyVfxPoolNameOverflow = 0;
+            enemySoundNameOverflow = 0;
+            enemyUnkeyedEvents = 0;
+            enemyAttributionKeysDropped = 0;
+            enemyRowsOmittedByBytes = 0;
+            enemyLifecycleOmittedByBytes = 0;
+            enemyKeysSeen.Clear();
+            enemyVfxByKey.Clear();
+            enemyVfxPoolByKey.Clear();
+            enemySoundByKey.Clear();
+            enemyVfxRows.Clear();
+            enemyVfxPoolRows.Clear();
+            enemySoundRows.Clear();
+            enemyVfxByName.Clear();
+            enemyVfxPoolByName.Clear();
+            enemySoundByName.Clear();
         }
         catch (Exception)
         {
@@ -535,6 +652,10 @@ public sealed class TeammatePresentationCapture
         public string spriteName = "";
         public int clipIndex = -1;
         public int clipFrame = -1;
+        // Read for enemy bodies only (a replica's own tk2dSpriteAnimator stays disabled); the
+        // teammate rows keep their old JSON shape, these two are written in the enemy body block.
+        public bool enabled;
+        public bool activeInHierarchy;
     }
 
     private sealed class GunSample
@@ -583,6 +704,53 @@ public sealed class TeammatePresentationCapture
         public GunSample gun = new GunSample();
     }
 
+    private sealed class EnemySample
+    {
+        public int key = -1;
+        public int wireId = -1;
+        public bool present;
+        public string name = "";
+        public string actorName = "";
+        public string actorType = "";
+        public string guid = "";
+        public string displayName = "";
+        public int floor = -1;
+        public int roomX = -1;
+        public int roomY = -1;
+        public bool hasRoom;
+        public float x;
+        public float y;
+        public bool hasPos;
+        public bool activeInHierarchy;
+        public float health = -1f;
+        public float maxHealth = -1f;
+        public bool boss;
+        public bool dead;
+        public bool vulnerable;
+        public bool targetable;
+        public bool gone;
+        public bool hittable;
+        public bool stateVisible;
+        public bool inactive;
+        public int phase = -1;
+        public string behavior = "";
+        public bool stunned;
+        public float ageSeconds = -1f;
+        public float lastPoseSeconds = -1f;
+        public int poses = -1;
+        public bool appearedNow;
+        public readonly BodySample body = new BodySample();
+    }
+
+    private sealed class LifecycleRow
+    {
+        public int key = -1;
+        public string name = "";
+        public string kind = "";
+        public int second;
+        public float at;
+    }
+
     private sealed class SampleRow
     {
         public int second;
@@ -590,6 +758,8 @@ public sealed class TeammatePresentationCapture
         public long frame;
         public ActorSample local;
         public readonly List<ActorSample> remotes = new List<ActorSample>();
+        public readonly List<EnemySample> enemies = new List<EnemySample>();
+        public int enemiesTotal;
     }
 
     private sealed class EventRow
@@ -602,6 +772,10 @@ public sealed class TeammatePresentationCapture
         public float x;
         public float y;
         public bool hasPos;
+        // Set only when the owner tag named an EtgmEnemy_<key> ancestor; the owner label itself is
+        // untouched, so every pre-existing owner statistic keeps its old value.
+        public bool hasEnemy;
+        public int enemy = -1;
     }
 
     private float RelativeSeconds(float seconds)
@@ -632,6 +806,20 @@ public sealed class TeammatePresentationCapture
             for (int i = 0; i < entries.Count; i++)
                 row.remotes.Add(BuildRemote(pluginNow, entries[i], absoluteSeconds));
         }
+        // Enemies are read from the product's own replica/authority cache (enemyStates), never by
+        // scanning the scene.  Every tracked key participates in the appear/disappear diff; only
+        // the first maxEnemiesPerSample entries get the full reflection read and a stored row, the
+        // rest are counted (enemyRowsDropped) so one crowded floor cannot make a sample expensive.
+        List<EnemySample> enemies = BuildEnemies(pluginNow, absoluteSeconds, options.maxEnemiesPerSample);
+        row.enemiesTotal = enemies.Count;
+        if (enemies.Count > enemyActorsPeak) enemyActorsPeak = enemies.Count;
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            if (i < options.maxEnemiesPerSample) row.enemies.Add(enemies[i]);
+            else enemyRowsDropped++;
+        }
+        enemySamples += row.enemies.Count;
+        TrackEnemyLifecycle(row, enemies);
         return row;
     }
 
@@ -820,6 +1008,170 @@ public sealed class TeammatePresentationCapture
         }
         actor.walking = actor.speed > 0.05f || ContainsWalk(actor.body.clip);
         return actor;
+    }
+
+    // ---------------------------------------------------------------- enemy sampling
+
+    // Host: an EnemyState per native enemy registered in OnEnemyEnabled.  Client: one per
+    // "EtgmEnemy_<id>" replica built in HandleEnemySpawn.  Bosses share the same dictionary, keyed
+    // by BossFrame.id.  Returns entries sorted by key so a receipt is byte-stable across runs.
+    // maxDetailed caps the expensive per-actor reads; beyond it only the key is kept (for the
+    // lifecycle difference and the peak counter).
+    private List<EnemySample> BuildEnemies(object pluginNow, float seconds, int maxDetailed)
+    {
+        List<EnemySample> result = new List<EnemySample>();
+        IDictionary states = AsDictionary(pluginNow, "enemyStates");
+        if (states == null) return result;
+        List<DictionaryEntry> entries = new List<DictionaryEntry>();
+        foreach (DictionaryEntry entry in states) entries.Add(entry);
+        entries.Sort(CompareEntries);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            EnemySample sample = new EnemySample();
+            TryIntStatic(entries[i].Key, out sample.key);
+            sample.name = EnemyNamePrefix + sample.key.ToString(CultureInfo.InvariantCulture);
+            if (i < maxDetailed) BuildEnemy(sample, entries[i].Value, seconds);
+            result.Add(sample);
+        }
+        return result;
+    }
+
+    private void BuildEnemy(EnemySample enemy, object state, float seconds)
+    {
+        enemy.wireId = IntValue(ReadMember(state, "wireId"), -1);
+        enemy.floor = IntValue(ReadMember(state, "floor"), -1);
+        enemy.guid = StringValue(ReadMember(state, "guid"));
+        enemy.hittable = BoolValue(ReadMember(state, "hittable"), true);
+        enemy.stateVisible = BoolValue(ReadMember(state, "visible"), true);
+        enemy.gone = BoolValue(ReadMember(state, "gone"), false);
+        enemy.inactive = BoolValue(ReadMember(state, "inactive"), false);
+        enemy.body.clipIndex = IntValue(ReadMember(state, "clipIndex"), -1);
+        enemy.body.clipFrame = IntValue(ReadMember(state, "frameIndex"), -1);
+        enemy.body.flipX = BoolValue(ReadMember(state, "flip"), false);
+        enemy.poses = IntValue(ReadMember(state, "poses"), -1);
+        float createdAt;
+        if (TryFloat(ReadMember(state, "createdAt"), out createdAt))
+            enemy.ageSeconds = Math.Max(0f, seconds - createdAt);
+        float lastPose;
+        if (TryFloat(ReadMember(state, "lastPoseAt"), out lastPose))
+            enemy.lastPoseSeconds = lastPose > 0f ? Math.Max(0f, seconds - lastPose) : -1f;
+
+        object actor = ReadMember(state, "actor");
+        enemy.present = actor != null;
+        enemy.name = EnemyNamePrefix + enemy.key.ToString(CultureInfo.InvariantCulture);
+        enemy.actorType = TypeName(actor);
+        if (!enemy.present) return;
+
+        object gameObject = ReadMember(actor, "gameObject");
+        // name stays the product's EtgmEnemy_<key> identity; actorName records what the object is
+        // really called (a host-side native actor has no EtgmEnemy_ prefix).
+        enemy.actorName = StringValue(ReadMember(gameObject, "name"));
+        enemy.activeInHierarchy = BoolValue(ReadMember(gameObject, "activeInHierarchy"), true);
+        if (enemy.guid.Length == 0) enemy.guid = StringValue(ReadMember(actor, "EnemyGuid"));
+        enemy.displayName = StringValue(ReadMember(actor, "OverrideDisplayName"));
+
+        float x, y;
+        if (TryVector(ReadMember(ReadMember(actor, "transform"), "position"), out x, out y))
+        {
+            enemy.x = x;
+            enemy.y = y;
+            enemy.hasPos = true;
+        }
+        // RoomHandler.area.basePosition is an IntVector2 (x/y ints).  A client replica has no
+        // native ParentRoom registration, so hasRoom=false there rather than a made-up (0,0).
+        object basePosition = ReadMember(ReadMember(ReadMember(actor, "ParentRoom"), "area"), "basePosition");
+        int roomX, roomY;
+        if (TryIntStatic(ReadMember(basePosition, "x"), out roomX)
+            && TryIntStatic(ReadMember(basePosition, "y"), out roomY))
+        {
+            enemy.roomX = roomX;
+            enemy.roomY = roomY;
+            enemy.hasRoom = true;
+        }
+
+        object animator = ReadMember(actor, "spriteAnimator");
+        enemy.body.present = animator != null;
+        enemy.body.animator = ObjectName(animator);
+        object clip = ReadMember(animator, "CurrentClip");
+        enemy.body.clip = StringValue(ReadMember(clip, "name"));
+        if (clip != null) enemy.body.frame = IntValue(ReadMember(animator, "CurrentFrame"), -1);
+        enemy.body.enabled = BoolValue(ReadMember(animator, "enabled"), false);
+        enemy.body.activeInHierarchy =
+            BoolValue(ReadMember(ReadMember(animator, "gameObject"), "activeInHierarchy"), false);
+        SpriteInfo bodySprite = DescribeSprite(ReadMember(actor, "sprite"));
+        ApplyBodySprite(enemy.body, bodySprite);
+        if (bodySprite.present) enemy.body.present = true;
+
+        object health = ReadMember(actor, "healthHaver");
+        if (health != null)
+        {
+            float current;
+            if (TryFloat(ReadMember(health, "currentHealth"), out current)
+                || TryFloat(ReadMethod(health, "GetCurrentHealth"), out current)) enemy.health = current;
+            float maximum;
+            if (TryFloat(ReadMember(health, "maximumHealth"), out maximum)
+                || TryFloat(ReadMethod(health, "GetMaxHealth"), out maximum)) enemy.maxHealth = maximum;
+            enemy.boss = BoolValue(ReadMember(health, "IsBoss"), false);
+            enemy.dead = BoolValue(ReadMember(health, "IsDead"), false);
+            enemy.vulnerable = BoolValue(ReadMember(health, "IsVulnerable"), false);
+        }
+        if (BoolValue(ReadMember(actor, "IsGone"), false)) enemy.gone = true;
+        // targetable is a derived HINT for the enemy channel (HealthHaver.IsVulnerable && !IsDead &&
+        // !GameActor.IsGone && EnemyState.hittable); the raw booleans are kept next to it.
+        enemy.targetable = enemy.vulnerable && !enemy.dead && !enemy.gone && enemy.hittable;
+
+        enemy.phase = IntValue(ReadMember(actor, "CurrentPhase"), -1);
+        object speculator = ReadMember(actor, "behaviorSpeculator");
+        enemy.stunned = BoolValue(ReadMember(speculator, "IsStunned"), false);
+        object group = ReadMember(speculator, "AttackBehaviorGroup");
+        object currentBehavior = ReadMember(group, "CurrentBehavior");
+        enemy.behavior = TypeName(currentBehavior);
+    }
+
+    private void TrackEnemyLifecycle(SampleRow row, List<EnemySample> enemies)
+    {
+        HashSet<int> current = enemyScratchKeys;
+        current.Clear();
+        for (int i = 0; i < enemies.Count; i++) current.Add(enemies[i].key);
+        if (enemyKeysKnown)
+        {
+            foreach (int key in lastEnemyKeys)
+            {
+                if (current.Contains(key)) continue;
+                enemiesDisappeared++;
+                AddEnemyLifecycle(key, "disappear", row.at, row.second);
+            }
+        }
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            int key = enemies[i].key;
+            if (!enemyKeysKnown || !lastEnemyKeys.Contains(key))
+            {
+                enemies[i].appearedNow = true;
+                enemiesAppeared++;
+                AddEnemyLifecycle(key, "appear", row.at, row.second);
+            }
+        }
+        HashSet<int> previous = lastEnemyKeys;
+        lastEnemyKeys = current;
+        enemyScratchKeys = previous;
+        enemyKeysKnown = true;
+    }
+
+    private void AddEnemyLifecycle(int key, string kind, float at, int second)
+    {
+        if (enemyLifecycle.Count >= options.maxEnemyLifecycleRows)
+        {
+            enemyLifecycleDropped++;
+            return;
+        }
+        LifecycleRow entry = new LifecycleRow();
+        entry.key = key;
+        entry.name = EnemyNamePrefix + key.ToString(CultureInfo.InvariantCulture);
+        entry.kind = kind;
+        entry.at = at;
+        entry.second = second;
+        enemyLifecycle.Add(entry);
     }
 
     private void DescribeLocalGun(GunSample gun, object nativeGun, object player)
@@ -1020,30 +1372,36 @@ public sealed class TeammatePresentationCapture
         if (float.IsNaN(seconds) || float.IsInfinity(seconds)) seconds = lastSeconds;
         // ownerTag is an ancestry hint (an object name such as "EtgmRemoteGun_2"), not a final
         // label: it goes through the same prefix/distance rule so both paths use one vocabulary.
-        string owner = Classify(x, y, string.IsNullOrEmpty(ownerTag) ? detail : ownerTag);
+        string hint = string.IsNullOrEmpty(ownerTag) ? detail : ownerTag;
+        string owner = Classify(x, y, hint);
         bool remote = owner == "remote" || owner == "remote-near";
         Count(ownerCounts, owner);
+        // Independent of the owner label above: an ancestor named EtgmEnemy_<key> in the same tag
+        // also counts the event against that enemy replica.  The owner statistics do not change.
+        bool hasEnemy;
+        int enemyKey = EnemyKeyFromTag(hint, out hasEnemy);
         if (channel == ChannelVfx)
         {
             vfxTotal++;
             if (remote) vfxRemote++;
             AddName(vfxByName, vfxRemoteByName, name, remote, ref vfxNameOverflow);
-            AddRow(vfxRows, name, detail, owner, x, y, hasPos, seconds, ref vfxDropped);
+            AddRow(vfxRows, name, detail, owner, x, y, hasPos, seconds, enemyKey, hasEnemy, ref vfxDropped);
         }
         else if (channel == ChannelPool)
         {
             vfxPoolTotal++;
             if (remote) vfxPoolRemote++;
             AddName(poolByName, poolRemoteByName, name, remote, ref vfxPoolNameOverflow);
-            AddRow(vfxPoolRows, name, detail, owner, x, y, hasPos, seconds, ref vfxPoolDropped);
+            AddRow(vfxPoolRows, name, detail, owner, x, y, hasPos, seconds, enemyKey, hasEnemy, ref vfxPoolDropped);
         }
         else
         {
             soundTotal++;
             if (remote) soundRemote++;
             AddName(soundByName, soundRemoteByName, name, remote, ref soundNameOverflow);
-            AddRow(soundRows, name, detail, owner, x, y, hasPos, seconds, ref soundDropped);
+            AddRow(soundRows, name, detail, owner, x, y, hasPos, seconds, enemyKey, hasEnemy, ref soundDropped);
         }
+        if (hasEnemy) RecordEnemyEvent(channel, name, detail, x, y, hasPos, seconds, enemyKey);
     }
 
     private void AddName(Dictionary<string, int> all, Dictionary<string, int> remote, string name,
@@ -1072,7 +1430,7 @@ public sealed class TeammatePresentationCapture
     }
 
     private void AddRow(List<EventRow> rows, string name, string detail, string owner, float x, float y,
-        bool hasPos, float seconds, ref long dropped)
+        bool hasPos, float seconds, int enemyKey, bool hasEnemy, ref long dropped)
     {
         if (rows.Count >= options.maxEventRowsPerChannel)
         {
@@ -1089,7 +1447,114 @@ public sealed class TeammatePresentationCapture
         row.x = x;
         row.y = y;
         row.hasPos = hasPos;
+        row.hasEnemy = hasEnemy;
+        row.enemy = enemyKey;
         rows.Add(row);
+    }
+
+    // "EtgmEnemy_" may appear as the whole tag or anywhere in an ancestor chain such as
+    // "BulletManHand(Clone)<-EtgmEnemy_3".  The digits after the prefix are the replica key; a tag
+    // with the prefix but no digits is still an enemy event (key -1) and is counted separately.
+    private static int EnemyKeyFromTag(string tag, out bool hasEnemy)
+    {
+        hasEnemy = false;
+        if (string.IsNullOrEmpty(tag)) return -1;
+        int at = tag.IndexOf(EnemyNamePrefix, StringComparison.Ordinal);
+        if (at < 0) return -1;
+        hasEnemy = true;
+        int cursor = at + EnemyNamePrefix.Length;
+        long value = 0L;
+        bool any = false;
+        while (cursor < tag.Length && tag[cursor] >= '0' && tag[cursor] <= '9' && value < 1000000L)
+        {
+            value = value * 10L + (long)(tag[cursor] - '0');
+            cursor++;
+            any = true;
+        }
+        if (!any || value > int.MaxValue) return -1;
+        return (int)value;
+    }
+
+    private void RecordEnemyEvent(int channel, string name, string detail, float x, float y,
+        bool hasPos, float seconds, int enemyKey)
+    {
+        if (enemyKey < 0) enemyUnkeyedEvents++;
+        if (channel == ChannelVfx)
+        {
+            enemyVfxTotal++;
+            AddEnemyName(enemyVfxByName, name, ref enemyVfxNameOverflow);
+            AddEnemyRow(enemyVfxRows, name, detail, x, y, hasPos, seconds, enemyKey, ref enemyVfxDropped);
+        }
+        else if (channel == ChannelPool)
+        {
+            enemyVfxPoolTotal++;
+            AddEnemyName(enemyVfxPoolByName, name, ref enemyVfxPoolNameOverflow);
+            AddEnemyRow(enemyVfxPoolRows, name, detail, x, y, hasPos, seconds, enemyKey, ref enemyVfxPoolDropped);
+        }
+        else
+        {
+            enemySoundTotal++;
+            AddEnemyName(enemySoundByName, name, ref enemySoundNameOverflow);
+            AddEnemyRow(enemySoundRows, name, detail, x, y, hasPos, seconds, enemyKey, ref enemySoundDropped);
+        }
+        if (enemyKey >= 0) CountEnemyKeyEvent(channel, enemyKey);
+    }
+
+    private void AddEnemyName(Dictionary<string, int> table, string name, ref long overflow)
+    {
+        string key = string.IsNullOrEmpty(name) ? "<none>" : name;
+        int count;
+        if (table.TryGetValue(key, out count))
+        {
+            table[key] = count + 1;
+            return;
+        }
+        if (table.Count >= options.maxEnemyNames)
+        {
+            overflow++;
+            return;
+        }
+        table[key] = 1;
+    }
+
+    private void AddEnemyRow(List<EventRow> rows, string name, string detail, float x, float y,
+        bool hasPos, float seconds, int enemyKey, ref long dropped)
+    {
+        if (rows.Count >= options.maxEnemyEventRowsPerChannel)
+        {
+            dropped++;
+            return;
+        }
+        EventRow row = new EventRow();
+        float at = RelativeSeconds(seconds);
+        row.second = (int)Math.Floor(at + 0.0001f);
+        row.at = at;
+        row.name = Bound(name);
+        row.detail = Bound(detail);
+        row.hasPos = hasPos;
+        row.x = x;
+        row.y = y;
+        row.hasEnemy = true;
+        row.enemy = enemyKey;
+        rows.Add(row);
+    }
+
+    private void CountEnemyKeyEvent(int channel, int enemyKey)
+    {
+        if (!enemyKeysSeen.Contains(enemyKey))
+        {
+            if (enemyKeysSeen.Count >= options.maxEnemyAttributionKeys)
+            {
+                enemyAttributionKeysDropped++;
+                return;
+            }
+            enemyKeysSeen.Add(enemyKey);
+        }
+        Dictionary<int, int> table = channel == ChannelVfx ? enemyVfxByKey
+            : (channel == ChannelPool ? enemyVfxPoolByKey : enemySoundByKey);
+        int count;
+        table.TryGetValue(enemyKey, out count);
+        table[enemyKey] = count + 1;
     }
 
     private static void Count(Dictionary<string, int> table, string key)
@@ -1162,6 +1627,25 @@ public sealed class TeammatePresentationCapture
         return ReadMemberStatic(target, name);
     }
 
+    // A few product facts (HealthHaver.GetCurrentHealth/GetMaxHealth) exist only as zero-argument
+    // getters.  They are pure field reads inside the game; invoking them is still read-only and is
+    // the last fallback after the backing field probe.  Everything else here stays field/property.
+    private object ReadMethod(object target, string name)
+    {
+        if (target == null || string.IsNullOrEmpty(name)) return null;
+        try
+        {
+            MethodInfo method = FindMethod(target.GetType(), name);
+            if (method == null) return null;
+            return method.Invoke(target, null);
+        }
+        catch (Exception)
+        {
+            readFailures++;
+            return null;
+        }
+    }
+
     private static object ReadMemberStatic(object target, string name)
     {
         if (target == null || string.IsNullOrEmpty(name)) return null;
@@ -1203,6 +1687,28 @@ public sealed class TeammatePresentationCapture
         FieldCache[key] = field;
         if (field == null && Current != null) Current.NoteMiss(key);
         return field;
+    }
+
+    private static MethodInfo FindMethod(Type type, string name)
+    {
+        string key = type.FullName + "|M|" + name;
+        MethodInfo method;
+        if (MethodCache.TryGetValue(key, out method)) return method;
+        Type cursor = type;
+        while (cursor != null && method == null)
+        {
+            try
+            {
+                method = cursor.GetMethod(name, BindingFlags.Instance | BindingFlags.Static
+                    | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                    null, Type.EmptyTypes, null);
+            }
+            catch (AmbiguousMatchException) { method = null; }
+            cursor = cursor.BaseType;
+        }
+        MethodCache[key] = method;
+        if (method == null && Current != null) Current.NoteMiss(key);
+        return method;
     }
 
     private static PropertyInfo FindProperty(Type type, string name)
@@ -1271,6 +1777,13 @@ public sealed class TeammatePresentationCapture
         if (component == null) return "";
         object gameObject = ReadMemberStatic(component, "gameObject");
         return StringValue(ReadMemberStatic(gameObject, "name"));
+    }
+
+    private static string TypeName(object value)
+    {
+        if (value == null) return "";
+        try { return value.GetType().Name; }
+        catch (Exception) { return ""; }
     }
 
     private static int IntValue(object value, int fallback)
@@ -1364,6 +1877,7 @@ public sealed class TeammatePresentationCapture
             builder.Name("counters"); WriteCounters(builder);
             builder.Name("samples"); WriteSamples(builder);
             builder.Name("events"); WriteEvents(builder);
+            builder.Name("enemyLifecycle"); WriteEnemyLifecycle(builder);
             builder.Name("counts"); WriteCounts(builder);
             // bounds is written after the arrays so its truncation counts describe this document.
             builder.Name("bounds"); WriteBounds(builder);
@@ -1389,11 +1903,18 @@ public sealed class TeammatePresentationCapture
         builder.Name("maxBytes"); builder.Integer(options.maxBytes);
         builder.Name("tailReserveBytes"); builder.Integer(TailReserveBytes);
         builder.Name("attributionRadius"); builder.Number(options.attributionRadius);
+        builder.Name("maxEnemiesPerSample"); builder.Integer(options.maxEnemiesPerSample);
+        builder.Name("maxEnemyEventRowsPerChannel"); builder.Integer(options.maxEnemyEventRowsPerChannel);
+        builder.Name("maxEnemyLifecycleRows"); builder.Integer(options.maxEnemyLifecycleRows);
+        builder.Name("maxEnemyNames"); builder.Integer(options.maxEnemyNames);
+        builder.Name("maxEnemyAttributionKeys"); builder.Integer(options.maxEnemyAttributionKeys);
         builder.Name("bounded"); builder.Bool(bounded);
         builder.Name("samples"); builder.Integer(samples.Count);
         builder.Name("samplesOmittedByBytes"); builder.Integer(samplesOmittedByBytes);
         builder.Name("eventRowsOmittedByBytes"); builder.Integer(eventRowsOmittedByBytes);
         builder.Name("countsOmittedByBytes"); builder.Integer(countsOmittedByBytes);
+        builder.Name("enemyRowsOmittedByBytes"); builder.Integer(enemyRowsOmittedByBytes);
+        builder.Name("enemyLifecycleOmittedByBytes"); builder.Integer(enemyLifecycleOmittedByBytes);
         builder.Name("sampleSlotsMissed"); builder.Integer(missedSampleSlots);
         builder.CloseObject();
     }
@@ -1410,6 +1931,9 @@ public sealed class TeammatePresentationCapture
         builder.String("remote"); builder.String("remote-near");
         builder.CloseArray();
         builder.Name("note"); builder.String("labels are hints; raw x/y and sampled positions are kept");
+        builder.Name("enemyNamePrefix"); builder.String(EnemyNamePrefix);
+        builder.Name("enemyRule");
+        builder.String("owner tag (or emitter name) containing EtgmEnemy_<key>; added beside the owner label, never instead of it");
         builder.CloseObject();
     }
 
@@ -1439,6 +1963,27 @@ public sealed class TeammatePresentationCapture
         builder.Name("soundRows"); builder.Integer(soundRows.Count);
         builder.Name("soundRowsDropped"); builder.Integer(soundDropped);
         builder.Name("soundNamesDropped"); builder.Integer(soundNameOverflow);
+        builder.Name("enemySamples"); builder.Integer(enemySamples);
+        builder.Name("enemyActorsPeak"); builder.Integer(enemyActorsPeak);
+        builder.Name("enemyRowsDropped"); builder.Integer(enemyRowsDropped);
+        builder.Name("enemiesAppeared"); builder.Integer(enemiesAppeared);
+        builder.Name("enemiesDisappeared"); builder.Integer(enemiesDisappeared);
+        builder.Name("enemyLifecycleRows"); builder.Integer(enemyLifecycle.Count);
+        builder.Name("enemyLifecycleRowsDropped"); builder.Integer(enemyLifecycleDropped);
+        builder.Name("enemyVfxTotal"); builder.Integer(enemyVfxTotal);
+        builder.Name("enemyVfxPoolTotal"); builder.Integer(enemyVfxPoolTotal);
+        builder.Name("enemySoundTotal"); builder.Integer(enemySoundTotal);
+        builder.Name("enemyVfxRows"); builder.Integer(enemyVfxRows.Count);
+        builder.Name("enemyVfxPoolRows"); builder.Integer(enemyVfxPoolRows.Count);
+        builder.Name("enemySoundRows"); builder.Integer(enemySoundRows.Count);
+        builder.Name("enemyVfxRowsDropped"); builder.Integer(enemyVfxDropped);
+        builder.Name("enemyVfxPoolRowsDropped"); builder.Integer(enemyVfxPoolDropped);
+        builder.Name("enemySoundRowsDropped"); builder.Integer(enemySoundDropped);
+        builder.Name("enemyVfxNamesDropped"); builder.Integer(enemyVfxNameOverflow);
+        builder.Name("enemyVfxPoolNamesDropped"); builder.Integer(enemyVfxPoolNameOverflow);
+        builder.Name("enemySoundNamesDropped"); builder.Integer(enemySoundNameOverflow);
+        builder.Name("enemyUnkeyedEvents"); builder.Integer(enemyUnkeyedEvents);
+        builder.Name("enemyAttributionKeysDropped"); builder.Integer(enemyAttributionKeysDropped);
         builder.CloseObject();
     }
 
@@ -1451,6 +1996,8 @@ public sealed class TeammatePresentationCapture
             if (builder.Length > options.maxBytes - TailReserveBytes)
             {
                 samplesOmittedByBytes = samples.Count - i;
+                for (int j = i; j < samples.Count; j++)
+                    enemyRowsOmittedByBytes += samples[j].enemies.Count;
                 break;
             }
             SampleRow row = samples[i];
@@ -1463,6 +2010,18 @@ public sealed class TeammatePresentationCapture
             builder.Name("remotes"); builder.OpenArray();
             for (int r = 0; r < row.remotes.Count; r++) WriteActor(builder, row.remotes[r]);
             builder.CloseArray();
+            builder.Name("enemies"); builder.OpenArray();
+            for (int e = 0; e < row.enemies.Count; e++)
+            {
+                if (builder.Length > options.maxBytes - TailReserveBytes)
+                {
+                    enemyRowsOmittedByBytes += row.enemies.Count - e;
+                    break;
+                }
+                WriteEnemy(builder, row.enemies[e]);
+            }
+            builder.CloseArray();
+            builder.Name("enemiesTotal"); builder.Integer(row.enemiesTotal);
             builder.CloseObject();
             written++;
         }
@@ -1525,12 +2084,76 @@ public sealed class TeammatePresentationCapture
         builder.CloseObject();
     }
 
+    // One enemy row.  "name" is the product's EtgmEnemy_<key> identity; "actorName" is the object
+    // name actually read, so a renamed/odd object is visible instead of silently normalized.
+    private void WriteEnemy(JsonBuilder builder, EnemySample enemy)
+    {
+        builder.OpenObject();
+        builder.Name("key"); builder.Integer(enemy.key);
+        builder.Name("name"); builder.String(Bound(enemy.name));
+        builder.Name("wireId"); builder.Integer(enemy.wireId);
+        builder.Name("present"); builder.Bool(enemy.present);
+        builder.Name("activeInHierarchy"); builder.Bool(enemy.activeInHierarchy);
+        builder.Name("actorName"); builder.String(Bound(enemy.actorName));
+        builder.Name("actorType"); builder.String(Bound(enemy.actorType));
+        builder.Name("guid"); builder.String(Bound(enemy.guid));
+        builder.Name("displayName"); builder.String(Bound(enemy.displayName));
+        builder.Name("floor"); builder.Integer(enemy.floor);
+        builder.Name("roomX"); builder.Integer(enemy.roomX);
+        builder.Name("roomY"); builder.Integer(enemy.roomY);
+        builder.Name("hasRoom"); builder.Bool(enemy.hasRoom);
+        builder.Name("x"); builder.Number(enemy.x);
+        builder.Name("y"); builder.Number(enemy.y);
+        builder.Name("hasPos"); builder.Bool(enemy.hasPos);
+        builder.Name("appeared"); builder.Bool(enemy.appearedNow);
+        builder.Name("body"); builder.OpenObject();
+        builder.Name("present"); builder.Bool(enemy.body.present);
+        builder.Name("animator"); builder.String(Bound(enemy.body.animator));
+        builder.Name("clip"); builder.String(Bound(enemy.body.clip));
+        builder.Name("frame"); builder.Integer(enemy.body.frame);
+        builder.Name("flipX"); builder.Bool(enemy.body.flipX);
+        builder.Name("visible"); builder.Bool(enemy.body.visible);
+        builder.Name("spriteId"); builder.Integer(enemy.body.spriteId);
+        builder.Name("sprite"); builder.String(Bound(enemy.body.spriteName));
+        builder.Name("clipIndex"); builder.Integer(enemy.body.clipIndex);
+        builder.Name("clipFrame"); builder.Integer(enemy.body.clipFrame);
+        builder.Name("enabled"); builder.Bool(enemy.body.enabled);
+        builder.Name("activeInHierarchy"); builder.Bool(enemy.body.activeInHierarchy);
+        builder.CloseObject();
+        builder.Name("combat"); builder.OpenObject();
+        builder.Name("health"); builder.Number(enemy.health);
+        builder.Name("maxHealth"); builder.Number(enemy.maxHealth);
+        builder.Name("boss"); builder.Bool(enemy.boss);
+        builder.Name("dead"); builder.Bool(enemy.dead);
+        builder.Name("vulnerable"); builder.Bool(enemy.vulnerable);
+        builder.Name("targetable"); builder.Bool(enemy.targetable);
+        builder.Name("gone"); builder.Bool(enemy.gone);
+        builder.Name("hittable"); builder.Bool(enemy.hittable);
+        builder.Name("stateVisible"); builder.Bool(enemy.stateVisible);
+        builder.Name("inactive"); builder.Bool(enemy.inactive);
+        builder.CloseObject();
+        builder.Name("behavior"); builder.OpenObject();
+        builder.Name("phase"); builder.Integer(enemy.phase);
+        builder.Name("name"); builder.String(Bound(enemy.behavior));
+        builder.Name("stunned"); builder.Bool(enemy.stunned);
+        builder.CloseObject();
+        builder.Name("age"); builder.Number(enemy.ageSeconds);
+        builder.Name("poses"); builder.Integer(enemy.poses);
+        builder.Name("lastPose"); builder.Number(enemy.lastPoseSeconds);
+        builder.CloseObject();
+    }
+
     private void WriteEvents(JsonBuilder builder)
     {
         builder.OpenObject();
         WriteEventRows(builder, "vfx", vfxRows);
         WriteEventRows(builder, "vfxPools", vfxPoolRows);
         WriteEventRows(builder, "sound", soundRows);
+        // Enemy-attributed copies of the same calls: the owner channels above stay exactly as they
+        // were, these per-enemy streams are the additive view.
+        WriteEventRows(builder, "enemyVfx", enemyVfxRows);
+        WriteEventRows(builder, "enemyVfxPools", enemyVfxPoolRows);
+        WriteEventRows(builder, "enemySound", enemySoundRows);
         builder.CloseObject();
     }
 
@@ -1552,6 +2175,10 @@ public sealed class TeammatePresentationCapture
             builder.Name("at"); builder.Number(row.at);
             builder.Name("name"); builder.String(row.name);
             builder.Name("owner"); builder.String(row.owner);
+            if (row.hasEnemy)
+            {
+                builder.Name("enemy"); builder.Integer(row.enemy);
+            }
             if (row.detail.Length > 0)
             {
                 builder.Name("detail"); builder.String(row.detail);
@@ -1575,6 +2202,10 @@ public sealed class TeammatePresentationCapture
         WriteNameTable(builder, "vfxByPrefab", vfxByName, vfxRemoteByName);
         WriteNameTable(builder, "vfxPoolsByPrefab", poolByName, poolRemoteByName);
         WriteNameTable(builder, "soundByEvent", soundByName, soundRemoteByName);
+        WriteEnemyNameTable(builder, "enemyVfxByPrefab", enemyVfxByName);
+        WriteEnemyNameTable(builder, "enemyVfxPoolsByPrefab", enemyVfxPoolByName);
+        WriteEnemyNameTable(builder, "enemySoundByEvent", enemySoundByName);
+        WriteEnemyKeyTable(builder, "enemyEventsByKey");
         builder.Name("byOwner"); builder.OpenArray();
         List<string> owners = new List<string>(ownerCounts.Keys);
         owners.Sort(StringComparer.Ordinal);
@@ -1592,6 +2223,55 @@ public sealed class TeammatePresentationCapture
         }
         builder.CloseArray();
         builder.CloseObject();
+    }
+
+    private void WriteEnemyNameTable(JsonBuilder builder, string name, Dictionary<string, int> table)
+    {
+        builder.Name(name); builder.OpenArray();
+        List<string> names = new List<string>(table.Keys);
+        names.Sort(StringComparer.Ordinal);
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (builder.Length > options.maxBytes - 8192)
+            {
+                countsOmittedByBytes += names.Count - i;
+                break;
+            }
+            builder.OpenObject();
+            builder.Name("name"); builder.String(Bound(names[i]));
+            builder.Name("count"); builder.Integer(table[names[i]]);
+            builder.CloseObject();
+        }
+        builder.CloseArray();
+    }
+
+    private void WriteEnemyKeyTable(JsonBuilder builder, string name)
+    {
+        builder.Name(name); builder.OpenArray();
+        List<int> keys = new List<int>(enemyKeysSeen);
+        keys.Sort();
+        for (int i = 0; i < keys.Count; i++)
+        {
+            if (builder.Length > options.maxBytes - 8192)
+            {
+                countsOmittedByBytes += keys.Count - i;
+                break;
+            }
+            int key = keys[i];
+            int vfx, pools, sound;
+            enemyVfxByKey.TryGetValue(key, out vfx);
+            enemyVfxPoolByKey.TryGetValue(key, out pools);
+            enemySoundByKey.TryGetValue(key, out sound);
+            builder.OpenObject();
+            builder.Name("enemy"); builder.Integer(key);
+            builder.Name("name"); builder.String(EnemyNamePrefix + key.ToString(CultureInfo.InvariantCulture));
+            builder.Name("vfx"); builder.Integer(vfx);
+            builder.Name("vfxPools"); builder.Integer(pools);
+            builder.Name("sound"); builder.Integer(sound);
+            builder.Name("total"); builder.Integer(vfx + pools + sound);
+            builder.CloseObject();
+        }
+        builder.CloseArray();
     }
 
     private void WriteNameTable(JsonBuilder builder, string name, Dictionary<string, int> all,
@@ -1618,6 +2298,32 @@ public sealed class TeammatePresentationCapture
         builder.CloseArray();
     }
 
+    private void WriteEnemyLifecycle(JsonBuilder builder)
+    {
+        builder.OpenArray();
+        int written = 0;
+        for (int i = 0; i < enemyLifecycle.Count; i++)
+        {
+            if (builder.Length > options.maxBytes - TailReserveBytes)
+            {
+                enemyLifecycleOmittedByBytes += enemyLifecycle.Count - i;
+                break;
+            }
+            LifecycleRow entry = enemyLifecycle[i];
+            builder.OpenObject();
+            builder.Name("key"); builder.Integer(entry.key);
+            builder.Name("name"); builder.String(Bound(entry.name));
+            builder.Name("event"); builder.String(entry.kind);
+            builder.Name("second"); builder.Integer(entry.second);
+            builder.Name("at"); builder.Number(entry.at);
+            builder.CloseObject();
+            written++;
+        }
+        if (written < enemyLifecycle.Count)
+            enemyLifecycleOmittedByBytes += enemyLifecycle.Count - written;
+        builder.CloseArray();
+    }
+
     private void WriteUncovered(JsonBuilder builder)
     {
         builder.OpenArray();
@@ -1636,6 +2342,13 @@ public sealed class TeammatePresentationCapture
         "reflection reads product private fields by name; a renamed field yields an absent value and increments counters.reflectionMisses",
         "body animation is read from the receiver's ghost animator (CurrentClip/CurrentFrame) and, when that cache is empty, from the raw Peer.clipIndex/clipFrame",
         "the local player is GameManager.Instance.PrimaryPlayer, the same reading the product's own footer uses; a multi-player-one-process setup is not distinguished",
+        "the enemy channel reads EtgMultiplayerPlugin.enemyStates only: host entries are native AIActors, client entries are EtgmEnemy_<id> replicas; scene actors the product does not track are not listed",
+        "a client replica has no native ParentRoom registration, so hasRoom=false there; roomX/roomY are only the authority's room cell when the product exposes it",
+        "enemy combat.targetable is a derived hint (HealthHaver.IsVulnerable && !IsDead && !GameActor.IsGone && EnemyState.hittable); the raw booleans are recorded next to it",
+        "enemy behavior.name is the type name of BehaviorSpeculator.AttackBehaviorGroup.CurrentBehavior when that group is present; enemies without an attack group report an empty name",
+        "enemy health is read from the HealthHaver backing fields (currentHealth/maximumHealth), falling back to GetCurrentHealth/GetMaxHealth; -1 means unreadable, not zero health",
+        "enemiesAppeared/enemiesDisappeared and enemyLifecycle are computed by key-set difference between captured samples only; a disappearance after the last sample is not observed",
+        "enemy VFX/sound attribution needs the wiring to pass an owner tag containing EtgmEnemy_<key>; the owner label, byOwner table and all pre-existing counters are unchanged",
         "no pass/fail is produced: missing data is recorded as absent/zero and this capture never aborts the run"
     };
 

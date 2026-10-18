@@ -7,6 +7,11 @@
 //   * local and remote actor extraction (body clip/frame/flip/visibility, gun sprite/angle/state/
 //     visibility/drawReady, charge progress)
 //   * event counts, attribution labels and per-channel row/name caps
+//   * the enemy channel: every field of a sampled replica row, the appear/disappear key
+//     difference and its ledger, the per-sample enemy row cap, enemy VFX/sound attribution
+//     (including an ancestor-chain tag and an unkeyed EtgmEnemy_ tag), and the enemy event caps
+//   * the legacy document shape and values: every pre-existing sample/actor/body/gun/event/
+//     counter/count/bounds field is asserted present and unchanged next to the additive fields
 //   * string truncation and byte/row bookkeeping
 //   * a throwing member is counted, never propagated
 //   * WriteReceipt never throws (bad path, empty world, before Start)
@@ -103,6 +108,7 @@ public sealed class FakeClip
 public sealed class FakeGameObject
 {
     public string name;
+    public bool activeInHierarchy = true;
     public FakeGameObject(string name) { this.name = name; }
 }
 
@@ -110,7 +116,83 @@ public sealed class FakeAnimator
 {
     public FakeClip CurrentClip;
     public int CurrentFrame;
+    public bool enabled = true;
     public FakeGameObject gameObject;
+}
+
+public sealed class FakeIntVector2
+{
+    public int x;
+    public int y;
+    public FakeIntVector2(int x, int y) { this.x = x; this.y = y; }
+}
+
+public sealed class FakeRoomArea
+{
+    public FakeIntVector2 basePosition;
+}
+
+public sealed class FakeRoom
+{
+    public FakeRoomArea area;
+}
+
+public sealed class FakeHealthHaver
+{
+    public float currentHealth = 100f;
+    public float maximumHealth = 100f;
+    public bool IsBoss;
+    public bool IsDead;
+    public bool IsVulnerable = true;
+}
+
+public sealed class FakeSpinBehavior
+{
+}
+
+public sealed class FakeAttackBehaviorGroup
+{
+    public object CurrentBehavior;
+}
+
+public sealed class FakeBehaviorSpeculator
+{
+    public bool IsStunned;
+    public FakeAttackBehaviorGroup AttackBehaviorGroup;
+}
+
+public sealed class FakeEnemyActor
+{
+    public FakeGameObject gameObject;
+    public FakeTransform transform = new FakeTransform();
+    public FakeSprite sprite;
+    public FakeAnimator spriteAnimator;
+    public FakeHealthHaver healthHaver;
+    public FakeBehaviorSpeculator behaviorSpeculator;
+    public FakeRoom ParentRoom;
+    public string EnemyGuid = "";
+    public string OverrideDisplayName = "";
+    public int CurrentPhase;
+    public bool IsGone;
+    public FakeEnemyActor(string name) { gameObject = new FakeGameObject(name); }
+}
+
+public sealed class FakeEnemyState
+{
+    public FakeEnemyActor actor;
+    public string guid = "";
+    public int floor = 1;
+    public bool hittable = true;
+    public bool visible = true;
+    public bool gone;
+    public bool inactive;
+    public int wireId;
+    public int clipIndex;
+    public int frameIndex;
+    public bool flip;
+    public float createdAt;
+    public float lastPoseAt;
+    public int poses;
 }
 
 public sealed class FakeModule
@@ -236,6 +318,7 @@ public sealed class FakePlugin
     public readonly Dictionary<int, FakeGhostBody> ghostBodies = new Dictionary<int, FakeGhostBody>();
     public readonly Dictionary<int, FakeGunVisual> remoteGunVisuals = new Dictionary<int, FakeGunVisual>();
     public readonly Dictionary<int, FakeCoopLife> coopLives = new Dictionary<int, FakeCoopLife>();
+    public readonly Dictionary<int, FakeEnemyState> enemyStates = new Dictionary<int, FakeEnemyState>();
     public readonly Dictionary<ushort, FakeGunResource> gunVisualResources =
         new Dictionary<ushort, FakeGunResource>();
 }
@@ -399,6 +482,60 @@ public static class TeammatePresentationCaptureTests
         options.sampleIntervalSeconds = 1f;
         world.capture.Start(options, world.plugin);
         return world;
+    }
+
+    // One fake enemy in the replica cache with every member the capture reads.  Keys also fix the
+    // row order (entries are sorted by key), so tests can address rows positionally.
+    private static FakeEnemyState AddEnemy(World world, int key, string actorName, float x, float y)
+    {
+        FakeEnemyActor actor = new FakeEnemyActor(actorName);
+        actor.transform.position = new FakeVector3(x, y, 0f);
+        actor.EnemyGuid = "guid-" + key.ToString(CultureInfo.InvariantCulture);
+        actor.OverrideDisplayName = "Enemy " + key.ToString(CultureInfo.InvariantCulture);
+        actor.CurrentPhase = 2;
+        actor.healthHaver = new FakeHealthHaver();
+        actor.healthHaver.currentHealth = 40f;
+        actor.healthHaver.maximumHealth = 80f;
+        actor.behaviorSpeculator = new FakeBehaviorSpeculator();
+        actor.behaviorSpeculator.AttackBehaviorGroup = new FakeAttackBehaviorGroup();
+        actor.behaviorSpeculator.AttackBehaviorGroup.CurrentBehavior = new FakeSpinBehavior();
+        actor.ParentRoom = new FakeRoom();
+        actor.ParentRoom.area = new FakeRoomArea();
+        actor.ParentRoom.area.basePosition = new FakeIntVector2(12, 34);
+
+        actor.sprite = new FakeSprite();
+        actor.sprite.spriteId = 2;
+        actor.sprite.collection = new FakeCollection("EnemyCollection",
+            "enemy_body_000", "enemy_body_001", "enemy_body_002", "enemy_body_003");
+        actor.sprite.FlipX = true;
+        actor.sprite.renderer.enabled = true;
+
+        actor.spriteAnimator = new FakeAnimator();
+        actor.spriteAnimator.CurrentClip = new FakeClip("attack_charge");
+        actor.spriteAnimator.CurrentFrame = 3;
+        actor.spriteAnimator.enabled = false;
+        actor.spriteAnimator.gameObject = new FakeGameObject(actorName);
+
+        FakeEnemyState state = new FakeEnemyState();
+        state.actor = actor;
+        state.guid = "guid-" + key.ToString(CultureInfo.InvariantCulture);
+        state.floor = 3;
+        state.wireId = key;
+        state.clipIndex = 5;
+        state.frameIndex = 6;
+        state.flip = true;
+        state.createdAt = 0f;
+        state.lastPoseAt = 1f;
+        state.poses = 4;
+        world.plugin.enemyStates[key] = state;
+        return state;
+    }
+
+    private static void RequireKeys(Dictionary<string, object> parent, params string[] names)
+    {
+        for (int i = 0; i < names.Length; i++)
+            if (!parent.ContainsKey(names[i]))
+                throw new InvalidOperationException("missing key " + names[i]);
     }
 
     private static Dictionary<string, object> Receipt(World world)
@@ -814,6 +951,316 @@ public static class TeammatePresentationCaptureTests
             Require(Str(gun["collection"]) == "GunCollection", "resource fallback collection");
             Require(!Bool(gun["visible"]), "no drawn gun means not visible");
             Require(!Bool(gun["drawReady"]), "no visual means not drawReady");
+        });
+
+        Case("enemy channel fields", delegate
+        {
+            World world = BuildWorld();
+            AddEnemy(world, 7, "EtgmEnemy_7", 11.5f, -4.25f);
+            FakeEnemyState boss = AddEnemy(world, 9, "EtgmEnemy_9", 0f, 0f);
+            boss.actor.healthHaver.IsBoss = true;
+            world.capture.Tick(2f);
+            Dictionary<string, object> root = Receipt(world);
+            Dictionary<string, object> sample = Obj(Arr(root["samples"])[0]);
+            List<object> enemies = Arr(sample["enemies"]);
+            Require(enemies.Count == 2, "two enemy rows");
+            Require(Num(sample["enemiesTotal"]) == 2, "enemiesTotal");
+            Dictionary<string, object> first = Obj(enemies[0]);
+            Require(Num(first["key"]) == 7, "enemy key");
+            Require(Str(first["name"]) == "EtgmEnemy_7", "enemy name");
+            Require(Bool(first["activeInHierarchy"]), "actor active in hierarchy");
+            Require(Str(first["actorName"]) == "EtgmEnemy_7", "actor name");
+            Require(Str(first["actorType"]) == "FakeEnemyActor", "actor type");
+            Require(Str(first["guid"]) == "guid-7", "enemy guid");
+            Require(Str(first["displayName"]) == "Enemy 7", "display name");
+            Require(Num(first["floor"]) == 3, "enemy floor");
+            Require(Num(first["wireId"]) == 7, "wire id");
+            Require(Num(first["roomX"]) == 12 && Num(first["roomY"]) == 34, "room cell");
+            Require(Bool(first["hasRoom"]), "has room");
+            Equal(11.5, Num(first["x"]), "enemy x");
+            Equal(-4.25, Num(first["y"]), "enemy y");
+            Require(Bool(first["hasPos"]), "enemy hasPos");
+            Require(Bool(first["appeared"]), "first sample appears");
+            Dictionary<string, object> body = Field(first, "body");
+            Require(Bool(body["present"]), "enemy body present");
+            Require(Str(body["animator"]) == "EtgmEnemy_7", "enemy animator name");
+            Require(Str(body["clip"]) == "attack_charge", "enemy clip");
+            Require(Num(body["frame"]) == 3, "enemy frame");
+            Require(Bool(body["flipX"]), "enemy flipX");
+            Require(Bool(body["visible"]), "enemy renderer visible");
+            Require(Num(body["spriteId"]) == 2, "enemy sprite id");
+            Require(Str(body["sprite"]) == "enemy_body_002", "enemy sprite name");
+            Require(Num(body["clipIndex"]) == 5, "raw clip index");
+            Require(Num(body["clipFrame"]) == 6, "raw clip frame");
+            Require(!Bool(body["enabled"]), "replica animator disabled");
+            Require(Bool(body["activeInHierarchy"]), "animator active in hierarchy");
+            Dictionary<string, object> combat = Field(first, "combat");
+            Equal(40, Num(combat["health"]), "enemy health");
+            Equal(80, Num(combat["maxHealth"]), "enemy max health");
+            Require(!Bool(combat["boss"]), "small enemy is not boss");
+            Require(!Bool(combat["dead"]), "enemy not dead");
+            Require(Bool(combat["vulnerable"]), "enemy vulnerable");
+            Require(Bool(combat["targetable"]), "enemy targetable");
+            Require(!Bool(combat["gone"]), "enemy not gone");
+            Require(Bool(combat["hittable"]), "enemy hittable");
+            Require(Bool(combat["stateVisible"]), "enemy state visible");
+            Require(!Bool(combat["inactive"]), "enemy not inactive");
+            Dictionary<string, object> behavior = Field(first, "behavior");
+            Require(Num(behavior["phase"]) == 2, "enemy current phase");
+            Require(Str(behavior["name"]) == "FakeSpinBehavior", "enemy behavior name");
+            Require(!Bool(behavior["stunned"]), "enemy not stunned");
+            Equal(2.0, Num(first["age"]), "enemy age");
+            Require(Num(first["poses"]) == 4, "enemy pose count");
+            Equal(1.0, Num(first["lastPose"]), "seconds since last pose");
+            Dictionary<string, object> second = Obj(enemies[1]);
+            Require(Num(second["key"]) == 9, "second enemy key");
+            Require(Bool(Field(second, "combat")["boss"]), "boss flag");
+            Dictionary<string, object> counters = Field(root, "counters");
+            Require(Num(counters["enemySamples"]) == 2, "enemySamples");
+            Require(Num(counters["enemyActorsPeak"]) == 2, "enemyActorsPeak");
+            Require(Num(counters["enemiesAppeared"]) == 2, "both enemies appeared");
+            Require(Num(counters["enemiesDisappeared"]) == 0, "none disappeared");
+        });
+
+        Case("enemy lifecycle appearance and disappearance", delegate
+        {
+            World world = BuildWorld();
+            AddEnemy(world, 1, "EtgmEnemy_1", 0f, 0f);
+            world.capture.Tick(0f);
+            AddEnemy(world, 2, "EtgmEnemy_2", 1f, 0f);
+            world.capture.Tick(1f);
+            world.plugin.enemyStates.Remove(1);
+            world.capture.Tick(2f);
+            Dictionary<string, object> root = Receipt(world);
+            Dictionary<string, object> counters = Field(root, "counters");
+            Require(Num(counters["enemiesAppeared"]) == 2, "two appearances");
+            Require(Num(counters["enemiesDisappeared"]) == 1, "one disappearance");
+            List<object> samples = Arr(root["samples"]);
+            Require(samples.Count == 3, "three samples");
+            Require(Arr(Obj(samples[0])["enemies"]).Count == 1, "sample 0 has one enemy");
+            Require(Arr(Obj(samples[1])["enemies"]).Count == 2, "sample 1 has two enemies");
+            Require(Arr(Obj(samples[2])["enemies"]).Count == 1, "sample 2 has one enemy");
+            List<object> secondRow = Arr(Obj(samples[1])["enemies"]);
+            Require(!Bool(Obj(secondRow[0])["appeared"]), "old key is not new");
+            Require(Bool(Obj(secondRow[1])["appeared"]), "new key is flagged");
+            List<object> lifecycle = Arr(root["enemyLifecycle"]);
+            Require(lifecycle.Count == 3, "lifecycle entries, got " + lifecycle.Count);
+            Dictionary<string, object> appear1 = Obj(lifecycle[0]);
+            Require(Str(appear1["event"]) == "appear" && Num(appear1["key"]) == 1
+                && Num(appear1["second"]) == 0, "appear 1 at second 0");
+            Dictionary<string, object> appear2 = Obj(lifecycle[1]);
+            Require(Str(appear2["event"]) == "appear" && Num(appear2["key"]) == 2
+                && Num(appear2["second"]) == 1, "appear 2 at second 1");
+            Dictionary<string, object> disappear1 = Obj(lifecycle[2]);
+            Require(Str(disappear1["event"]) == "disappear" && Num(disappear1["key"]) == 1
+                && Num(disappear1["second"]) == 2, "disappear 1 at second 2");
+            Require(Str(disappear1["name"]) == "EtgmEnemy_1", "lifecycle name");
+            Equal(2.0, Num(disappear1["at"]), "disappear seconds");
+        });
+
+        Case("enemy rows are bounded per sample", delegate
+        {
+            World world = BuildWorld();
+            TeammatePresentationCaptureOptions options = new TeammatePresentationCaptureOptions();
+            options.maxEnemiesPerSample = 2;
+            world.capture.Start(options, world.plugin);
+            for (int i = 1; i <= 4; i++) AddEnemy(world, i, "EtgmEnemy_" + i, i, 0f);
+            world.capture.Tick(0f);
+            Dictionary<string, object> root = Receipt(world);
+            Dictionary<string, object> sample = Obj(Arr(root["samples"])[0]);
+            Require(Arr(sample["enemies"]).Count == 2, "stored enemy rows capped");
+            Require(Num(sample["enemiesTotal"]) == 4, "tracked total recorded");
+            Dictionary<string, object> counters = Field(root, "counters");
+            Require(Num(counters["enemyRowsDropped"]) == 2, "dropped rows counted");
+            Require(Num(counters["enemySamples"]) == 2, "enemySamples counts stored rows");
+            Require(Num(counters["enemyActorsPeak"]) == 4, "peak is the tracked count");
+            Require(Num(counters["enemiesAppeared"]) == 4, "lifecycle uses every tracked key");
+        });
+
+        Case("enemy events are attributed to the enemy", delegate
+        {
+            World world = BuildWorld();
+            world.capture.Tick(0f);
+            world.capture.NoteVfx("enemy_muzzle", 10f, 20f, 0.2f, "EtgmEnemy_7");
+            world.capture.NoteVfx("enemy_charge", 10f, 20f, 0.3f, "BulletManHand(Clone)<-EtgmEnemy_9");
+            world.capture.NoteVfx("enemy_odd", 10f, 20f, 0.4f, "EtgmEnemy_");
+            world.capture.NoteVfxPool("EnemyPool", 10f, 20f, 0.5f, "EtgmEnemy_7");
+            world.capture.NoteSound("Play_enemy_shot", "EtgmEnemy_7", 10f, 20f, 0.6f, "EtgmEnemy_7");
+            Dictionary<string, object> root = Receipt(world);
+            Dictionary<string, object> counters = Field(root, "counters");
+            Require(Num(counters["enemyVfxTotal"]) == 3, "enemy vfx total");
+            Require(Num(counters["enemyVfxPoolTotal"]) == 1, "enemy pool total");
+            Require(Num(counters["enemySoundTotal"]) == 1, "enemy sound total");
+            Require(Num(counters["enemyUnkeyedEvents"]) == 1, "prefix without digits still counted");
+            Require(Num(counters["vfxTotal"]) == 3, "owner vfx total unchanged");
+            Require(Num(counters["vfxPoolTotal"]) == 1, "owner pool total unchanged");
+            Require(Num(counters["soundTotal"]) == 1, "owner sound total unchanged");
+            Dictionary<string, object> counts = Field(root, "counts");
+            Require(Arr(counts["enemyVfxByPrefab"]).Count == 3, "three enemy vfx names");
+            Dictionary<string, object> events = Field(root, "events");
+            List<object> enemyVfx = Arr(events["enemyVfx"]);
+            Require(enemyVfx.Count == 3, "enemy vfx rows");
+            Require(Num(Obj(enemyVfx[0])["enemy"]) == 7, "row attributed to 7");
+            Require(Num(Obj(enemyVfx[1])["enemy"]) == 9, "ancestor chain attributed to 9");
+            Require(Num(Obj(enemyVfx[2])["enemy"]) == -1, "unkeyed tag uses -1");
+            List<object> vfxRows = Arr(events["vfx"]);
+            Require(vfxRows.Count == 3, "legacy vfx rows unchanged");
+            Require(Str(Obj(vfxRows[0])["owner"]) == "local-near", "owner label unchanged");
+            Require(Num(Obj(vfxRows[0])["enemy"]) == 7, "legacy row carries enemy");
+            Require(Arr(events["enemyVfxPools"]).Count == 1, "enemy pool rows");
+            Require(Arr(events["enemySound"]).Count == 1, "enemy sound rows");
+            List<object> enemyKeys = Arr(counts["enemyEventsByKey"]);
+            Require(enemyKeys.Count == 2, "two keyed enemies");
+            Dictionary<string, object> key7 = Obj(enemyKeys[0]);
+            Require(Num(key7["enemy"]) == 7 && Num(key7["vfx"]) == 1 && Num(key7["vfxPools"]) == 1
+                && Num(key7["sound"]) == 1 && Num(key7["total"]) == 3, "key 7 event counts");
+            Dictionary<string, object> key9 = Obj(enemyKeys[1]);
+            Require(Num(key9["enemy"]) == 9 && Num(key9["vfx"]) == 1
+                && Num(key9["total"]) == 1, "key 9 event counts");
+            List<object> soundNames = Arr(counts["enemySoundByEvent"]);
+            Require(soundNames.Count == 1 && Str(Obj(soundNames[0])["name"]) == "Play_enemy_shot",
+                "enemy sound name table");
+        });
+
+        Case("enemy event rows are bounded", delegate
+        {
+            World world = BuildWorld();
+            TeammatePresentationCaptureOptions options = new TeammatePresentationCaptureOptions();
+            options.maxEnemyEventRowsPerChannel = 1;
+            world.capture.Start(options, world.plugin);
+            for (int i = 0; i < 3; i++)
+                world.capture.NoteVfx("enemy_vfx_" + i, 0f, 0f, i, "EtgmEnemy_1");
+            world.capture.NoteSound("enemy_sound_a", "x", 0f, 0f, 0.1f, "EtgmEnemy_1");
+            world.capture.NoteSound("enemy_sound_b", "x", 0f, 0f, 0.2f, "EtgmEnemy_1");
+            Dictionary<string, object> root = Receipt(world);
+            Dictionary<string, object> counters = Field(root, "counters");
+            Require(Num(counters["enemyVfxTotal"]) == 3, "all enemy vfx counted");
+            Require(Num(counters["enemyVfxRows"]) == 1, "enemy vfx rows capped");
+            Require(Num(counters["enemyVfxRowsDropped"]) == 2, "enemy vfx drops counted");
+            Require(Num(counters["enemySoundTotal"]) == 2, "all enemy sound counted");
+            Require(Num(counters["enemySoundRows"]) == 1, "enemy sound rows capped");
+            Require(Num(counters["enemySoundRowsDropped"]) == 1, "enemy sound drops counted");
+            Require(Arr(Field(root, "events")["enemyVfx"]).Count == 1, "one stored enemy vfx row");
+        });
+
+        Case("enemy name and key tables are bounded", delegate
+        {
+            World world = BuildWorld();
+            TeammatePresentationCaptureOptions options = new TeammatePresentationCaptureOptions();
+            options.maxEnemyNames = 1;
+            options.maxEnemyAttributionKeys = 1;
+            world.capture.Start(options, world.plugin);
+            world.capture.NoteVfx("enemy_a", 0f, 0f, 0.1f, "EtgmEnemy_1");
+            world.capture.NoteVfx("enemy_b", 0f, 0f, 0.2f, "EtgmEnemy_1");
+            world.capture.NoteVfx("enemy_c", 0f, 0f, 0.3f, "EtgmEnemy_2");
+            world.capture.NoteSound("enemy_s", "x", 0f, 0f, 0.4f, "EtgmEnemy_2");
+            Dictionary<string, object> root = Receipt(world);
+            Dictionary<string, object> counters = Field(root, "counters");
+            Require(Num(counters["enemyVfxTotal"]) == 3, "every enemy vfx counted");
+            Require(Num(counters["enemySoundTotal"]) == 1, "every enemy sound counted");
+            Require(Num(counters["enemyVfxNamesDropped"]) == 2, "enemy vfx name overflow counted");
+            Require(Num(counters["enemyAttributionKeysDropped"]) == 2,
+                "events whose enemy key was not admitted are counted");
+            Dictionary<string, object> counts = Field(root, "counts");
+            Require(Arr(counts["enemyVfxByPrefab"]).Count == 1, "one enemy vfx name kept");
+            Require(Arr(counts["enemyEventsByKey"]).Count == 1, "one enemy key kept");
+        });
+
+        Case("legacy fields are unchanged (regression)", delegate
+        {
+            World world = BuildWorld();
+            world.capture.Tick(0f);
+            world.capture.NoteVfx("muzzle_flash_001", 1.6f, 2.4f, 0.2f);
+            world.capture.NoteVfx("muzzle_flash_001", 1.6f, 2.4f, 0.3f, "EtgmRemoteGun_1");
+            world.capture.NoteVfx("distant_effect", 50f, 50f, 0.4f);
+            world.capture.NoteVfxPool("BlobulordTeleport", 1.6f, 2.4f, 0.5f);
+            world.capture.NoteSound("Play_WPN_gun_shot_01", "Gun", 1.6f, 2.4f, 0.6f);
+            world.capture.NoteSound("Play_UI_cooldown_ready_01", "EtgmGhost_slot1", 0f, 0f, 0.7f);
+            Dictionary<string, object> root = Receipt(world);
+            RequireKeys(root, "schema", "kind", "mode", "role", "note", "startedUtc", "completedUtc",
+                "captureSeconds", "autoStarted", "attribution", "counters", "samples", "events",
+                "counts", "bounds", "uncovered");
+            List<object> samples = Arr(root["samples"]);
+            Require(samples.Count == 1, "one sample");
+            Dictionary<string, object> sample = Obj(samples[0]);
+            RequireKeys(sample, "second", "at", "frame", "local", "remotes");
+            Dictionary<string, object> local = Field(sample, "local");
+            RequireKeys(local, "role", "slot", "key", "present", "character", "floor", "x", "y",
+                "hasPos", "staleSeconds", "speed", "hasSpeed", "downed", "bodyHidden", "stealthed",
+                "firing", "walking", "dodgeRolling", "body", "gun");
+            RequireKeys(Field(local, "body"), "present", "animator", "clip", "frame", "flipX",
+                "visible", "spriteId", "sprite", "clipIndex", "clipFrame");
+            RequireKeys(Field(local, "gun"), "present", "gunId", "spriteId", "sprite", "collection",
+                "angle", "angleRaw", "stateFlags", "phase", "firing", "charging", "reloading",
+                "chargeProgress", "visible", "drawReady", "mirrored", "inHand");
+            Dictionary<string, object> remote = Obj(Arr(sample["remotes"])[0]);
+            RequireKeys(remote, "role", "slot", "key", "present", "character", "floor", "x", "y",
+                "hasPos", "staleSeconds", "speed", "hasSpeed", "downed", "bodyHidden", "stealthed",
+                "firing", "walking", "dodgeRolling", "body", "gun");
+            RequireKeys(Field(remote, "body"), "present", "animator", "clip", "frame", "flipX",
+                "visible", "spriteId", "sprite", "clipIndex", "clipFrame");
+            RequireKeys(Field(remote, "gun"), "present", "gunId", "spriteId", "sprite", "collection",
+                "angle", "angleRaw", "stateFlags", "phase", "firing", "charging", "reloading",
+                "chargeProgress", "visible", "drawReady", "mirrored", "inHand");
+            Require(Str(Field(local, "body")["clip"]) == "idle_forward", "local clip unchanged");
+            Require(Str(Field(local, "body")["sprite"]) == "player_body_003", "local body sprite unchanged");
+            Require(Num(Field(local, "gun")["gunId"]) == 38, "local gun id unchanged");
+            Equal(42.5, Num(Field(local, "gun")["angle"]), "local gun angle unchanged");
+            Require(Str(Field(local, "gun")["sprite"]) == "gun_local_001", "local gun sprite unchanged");
+            Equal(0.5, Num(Field(local, "gun")["chargeProgress"]), "local charge progress unchanged");
+            Require(Str(Field(remote, "body")["clip"]) == "walk_right", "remote clip unchanged");
+            Require(Str(Field(remote, "body")["animator"]) == "PlayerSprite", "remote animator unchanged");
+            Require(Str(Field(remote, "gun")["sprite"]) == "gun_remote_002", "remote gun sprite unchanged");
+            Equal(180.0027, Num(Field(remote, "gun")["angle"]), "remote gun angle unchanged");
+            Dictionary<string, object> events = Field(root, "events");
+            List<object> vfx = Arr(events["vfx"]);
+            Require(vfx.Count == 3, "legacy vfx rows unchanged");
+            Require(Str(Obj(vfx[0])["owner"]) == "remote-near", "near label unchanged");
+            Require(Str(Obj(vfx[1])["owner"]) == "remote", "name label unchanged");
+            Require(Str(Obj(vfx[2])["owner"]) == "other", "far label unchanged");
+            Require(Str(Obj(Arr(events["vfxPools"])[0])["name"]) == "BlobulordTeleport", "pool name unchanged");
+            Require(Arr(events["sound"]).Count == 2, "sound rows unchanged");
+            Dictionary<string, object> counters = Field(root, "counters");
+            RequireKeys(counters, "ticks", "samples", "ticksAfterStop", "exceptions", "readFailures",
+                "reflectionMisses", "truncatedStrings", "invalidNumbers", "vfxTotal", "vfxRemote",
+                "vfxRows", "vfxRowsDropped", "vfxNamesDropped", "vfxPoolTotal", "vfxPoolRemote",
+                "vfxPoolRows", "vfxPoolRowsDropped", "vfxPoolNamesDropped", "soundTotal",
+                "soundRemote", "soundRows", "soundRowsDropped", "soundNamesDropped");
+            Require(Num(counters["ticks"]) == 1, "tick count unchanged");
+            Require(Num(counters["samples"]) == 1, "sample counter unchanged");
+            Require(Num(counters["vfxTotal"]) == 3, "vfx total unchanged");
+            Require(Num(counters["vfxRemote"]) == 2, "vfx remote unchanged");
+            Require(Num(counters["vfxPoolTotal"]) == 1, "pool total unchanged");
+            Require(Num(counters["soundTotal"]) == 2, "sound total unchanged");
+            Require(Num(counters["soundRemote"]) == 2, "sound remote unchanged");
+            Dictionary<string, object> counts = Field(root, "counts");
+            RequireKeys(counts, "vfxByPrefab", "vfxPoolsByPrefab", "soundByEvent", "byOwner");
+            Require(Arr(counts["vfxByPrefab"]).Count == 2, "vfx name table unchanged");
+            List<object> byOwner = Arr(counts["byOwner"]);
+            Require(byOwner.Count == 3, "owner table unchanged");
+            Require(Str(Obj(byOwner[0])["name"]) == "other" && Num(Obj(byOwner[0])["count"]) == 1,
+                "other owner count unchanged");
+            Require(Str(Obj(byOwner[1])["name"]) == "remote" && Num(Obj(byOwner[1])["count"]) == 2,
+                "remote owner count unchanged");
+            Require(Str(Obj(byOwner[2])["name"]) == "remote-near" && Num(Obj(byOwner[2])["count"]) == 3,
+                "remote-near owner count unchanged");
+            Dictionary<string, object> bounds = Field(root, "bounds");
+            RequireKeys(bounds, "maxSeconds", "sampleIntervalSeconds", "maxSamples",
+                "maxEventRowsPerChannel", "maxPrefabNames", "maxStringLength", "maxBytes",
+                "tailReserveBytes", "attributionRadius", "bounded", "samples",
+                "samplesOmittedByBytes", "eventRowsOmittedByBytes", "countsOmittedByBytes",
+                "sampleSlotsMissed");
+            Require(Num(bounds["maxSamples"]) == 30, "bounds maxSamples unchanged");
+            Require(!Bool(bounds["bounded"]), "bounds bounded unchanged");
+            // The new channel exists but is empty in an enemy-free, tag-free capture and must not
+            // have altered any of the values above.
+            Require(Arr(sample["enemies"]).Count == 0, "no enemies in the legacy world");
+            Require(Num(sample["enemiesTotal"]) == 0, "enemiesTotal is zero");
+            Require(Num(counters["enemySamples"]) == 0, "enemySamples is zero");
+            Require(Num(counters["enemyVfxTotal"]) == 0, "enemyVfxTotal is zero");
+            Require(Num(counters["enemySoundTotal"]) == 0, "enemySoundTotal is zero");
+            Require(Arr(events["enemyVfx"]).Count == 0, "no enemy vfx rows");
+            Require(Arr(root["enemyLifecycle"]).Count == 0, "no lifecycle rows");
         });
     }
 }
