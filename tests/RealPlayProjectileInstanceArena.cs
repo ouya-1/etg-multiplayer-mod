@@ -115,6 +115,12 @@ public static class ProjectileInstanceArenaPlan
     // ids were simply never added to the admission list, so a launch was refused before any probe
     // work started ("The deterministic fixture arena is admitted only for instance ...").
     public const string ShotgrubGrubInstanceId = "shotgrub-grub-wiggle";
+    // #49: the vanilla LeadMaidenSustain1 / SpikeBullet wall-stop-and-re-aim entry needs the same
+    // peer-identical, decoration-free room as the others: both peers must measure the same three waves
+    // of twelve against the same real walls for the per-ID comparison to mean anything. It measures in
+    // the DEFAULT layout -- its bullets fly at Speed 10 and stop dead on their first tile contact, so no
+    // longer lane is required, and no other entry's geometry moves.
+    public const string LeadMaidenInstanceId = "leadmaiden-wall-reaim";
     public const string DragunRocketBurstInstanceId = "dragun-rocket1-burst";
     public const string DragunRocketShrapnelInstanceId = "dragun-rocket1-shrapnel";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
@@ -455,6 +461,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(DraGunPatternInstanceId, TallLane),
         new Admission(BossIntroBlobulordInstanceId, Default),
         new Admission(ShotgrubGrubInstanceId, Default),
+        new Admission(LeadMaidenInstanceId, Default),
         new Admission(DragunRocketBurstInstanceId, Default),
         new Admission(DragunRocketShrapnelInstanceId, Default)
     };
