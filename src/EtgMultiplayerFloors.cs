@@ -44,6 +44,34 @@ namespace EtgMultiplayer
         private bool pendingRoomSealed;
         private long nativeDescriptorLoads;
 
+        // ================= #237 换层并行：描述符前移 + FLOOR-TIMING =================
+        // 前移用的幂等键：同一 epoch+generation 只前移广播一次（客机侧另有
+        // `generation <= currentFloorDescriptor.generation` 兜底，见 :686-687）。
+        private int earlyDescriptorFloor = -1;
+        private uint earlyDescriptorEpoch;
+        private float earlyDescriptorAt = -1f;
+        private int earlyDescriptorSkipFloor = -1;
+        private long earlyDescriptorSends, earlyDescriptorSkips;
+        // 主机：一次换层的计时锚点（本端单调时钟 + 当日墙钟毫秒）。
+        private int floorTimingHostFloor = -1;
+        private uint floorTimingHostEpoch;
+        private float floorTimingHostBroadcastAt = -1f;
+        private float floorTimingHostEarlyAt = -1f;
+        private long floorTimingHostBroadcastWall;
+        private bool floorTimingHostLogged;
+        private float floorTimingHostPeerReadyAt = -1f;
+        // 客机：同一次换层在接收端的计时锚点。
+        private int floorTimingClientFloor = -1;
+        private uint floorTimingClientEpoch;
+        private float floorTimingClientDescriptorAt = -1f;
+        private long floorTimingClientDescriptorWall;
+        private float floorTimingClientTimerAt = -1f;
+        private float floorTimingClientSnapshotAt = -1f;
+        private float floorTimingClientLoadStartAt = -1f;
+        private float floorTimingClientLoadEndAt = -1f;
+        private float floorTimingClientReadyAt = -1f;
+        private bool floorTimingClientLogged;
+
         // P5-18：六个角色 Past 的场景名，取自原生目的地分派表
         // （`decompiled/ArkController.cs:436-472` 的 switch；`fs_coop` 是邪教徒 Past，:427）。
         // 刻意**不含** `tt_bullethell`：它同时是"全 Past 通杀后的地狱触发器/Gunslinger Past"目的地
@@ -278,9 +306,16 @@ namespace EtgMultiplayer
         public static bool ClientDelayedFloorNextGuard(float delay)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.followingHostLoad) return true;
-            plugin.DeferNativeFloorRequest(DeferredFloorDelayedNext, delay, null);
-            return false;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient && !plugin.followingHostLoad)
+            {
+                plugin.DeferNativeFloorRequest(DeferredFloorDelayedNext, delay, null);
+                return false;
+            }
+            // 主机：目的地（`dungeonFloors[nextLevelIndex]`）此刻已经确定、原生装载还没开始，
+            // 这是描述符前移的真正注入点。客机不受影响（原判据逐项保留）。
+            if (!plugin.IsClient) plugin.TryEarlyFloorDescriptor(true, null);
+            return true;
         }
 
         // #237：同上，`DelayedLoadCustomLevel` 的入口（`ElevatorDepartureController.cs:324/327`、
@@ -289,9 +324,15 @@ namespace EtgMultiplayer
         public static bool ClientDelayedFloorCustomGuard(float delay, string customLevel)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.followingHostLoad) return true;
-            plugin.DeferNativeFloorRequest(DeferredFloorDelayedCustom, delay, customLevel);
-            return false;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient && !plugin.followingHostLoad)
+            {
+                plugin.DeferNativeFloorRequest(DeferredFloorDelayedCustom, delay, customLevel);
+                return false;
+            }
+            // 主机：custom 参数本身就是 `LoadCustomLevel` 的原样入参 ⇒ 目的地已定，同上去前移。
+            if (!plugin.IsClient) plugin.TryEarlyFloorDescriptor(false, customLevel);
+            return true;
         }
 
         public static bool LoadCustomLevelHook(string custom, ref bool __state)
@@ -363,6 +404,205 @@ namespace EtgMultiplayer
             return floor;
         }
 
+        // ================= #237 描述符前移：真正的"目的地已定"注入点 =================
+        // 注入点不是电梯交互 `DoDeparture`：那一刻目的地**还没定**。
+        //   `decompiled/ElevatorDepartureController.cs:494-513` 的 `DoDeparture` 只做
+        //   "关门动画 + 全员 NoInput + PreventAllTeleports"，目的地要到门关完的
+        //   `TransitionToDepart`（同文件 :287-341）才落到 `DelayedLoadNextLevel` /
+        //   `DelayedLoadCustomLevel`。
+        // 原生所有"团队换层"都汇聚到 `GameManager` 这两个入口，调用处为：
+        //   `ElevatorDepartureController.cs:333`（下潜，`DelayedLoadNextLevel(0.5f)`）
+        //   `ElevatorDepartureController.cs:324/327`（`tt_catacombs` / `tt_forge`）
+        //   `ExitController.cs:45`（房间出口，`DelayedLoadNextLevel(0.5f)`）
+        //   `FoyerGungeonDoor.cs:122` / `:118`（离开 Breach）
+        // 这两个方法被调用时目的地**已经确定**：
+        //   · custom 分支：参数本身就是 `LoadCustomLevel` 的原样入参（`GameManager.cs:1465`）；
+        //   · next 分支：目的地是 `dungeonFloors[nextLevelIndex]`（`GameManager.cs:1968-1986`），
+        //     而 `nextLevelIndex` 只由 `LoadNextLevel` 自己在 :1987 递增、或由 `SetNextLevelIndex`
+        //     改动；`DelayedLoadNextLevel_CR`（:1920-1933）只等 `delay`，中途不碰它。
+        // 因此此刻 `DescribeNativeDestination(...)` 的输入（hostSeed / hostFloorCounter+1 /
+        // nextLevelIndex / 场景名）与稍后 `BeginHostFloor` 那次完全相同 ⇒ epoch/generation/seed/
+        // scene 逐项一致，重复广播天然幂等（接收端 `AcceptFloorDescriptor` :686-687 只认更大的世代）。
+        //
+        // 但它**不能无条件前移**：主机在"目的地已定"和"原生装载开始"之间还会跑检查点屏障
+        // （`LoadNextLevelHook` → `TryBeginHostCheckpoint`，`EtgMultiplayerMod.cs:1839`），
+        // 而屏障的客机侧判据要求描述符晚于它的上传：
+        //   `EtgMultiplayerCheckpointTransfer.cs:286` 的 `floor != myFloor + 1`（描述符一旦被接受，
+        //   客机的 `myFloor` 就等于目的地世代，Prepare 会被静默拒收）；
+        //   `EtgMultiplayerCheckpointTransfer.cs:346` 的 `myFloor >= client.floor`（客机会在收到
+        //   描述符的那一刻释放屏障）。
+        // 前移与屏障同时成立 ⇒ 主机等满 20 秒（:387）丢检查点。所以只在**确定不会建屏障**的换层上
+        // 前移，判据一条没动（下面每条都与 `TryBeginHostCheckpoint` 的提前返回一一对应）。
+        private bool HostEarlyFloorDescriptorAllowed(FloorDescriptor floor)
+        {
+            if (floor == null) return false;
+            if (!recoveryRuntimeEnabled) return true;  // 整条检查点路径关闭
+            if (checkpointLoadBypass) return true;     // CheckpointTransfer.cs:229
+            if (floor.restart) return true;            // 同 :229
+            if (hostContinuationPending) return true;  // 同 :230
+            if (IsPastScene(floor.scene)) return true; // 同 :236（Past 不发检查点屏障）
+            return false;
+        }
+
+        // 只在"目的地已定、原生装载未开始"时被两个 DelayedLoad* 前缀调用。
+        private void TryEarlyFloorDescriptor(bool next, string custom)
+        {
+            if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0) return;
+            GameManager gm = GameManager.Instance;
+            // `DelayedLoad*_CR` 自己的前置条件（decompiled/GameManager.cs:1907、:1922）：
+            // 已经在加载时这次请求根本不会走到 `LoadNextLevel`/`LoadCustomLevel`，
+            // 前移出去等于让客机等一个永远不会开始的目的地（180 秒预算到期即退会话）。
+            if (gm == null || gm.IsLoadingLevel || gm.IsFoyer || hostFloorLoading || nativeFloorLoadDepth > 0) return;
+            // Boss Rush 的目的地不来自 `dungeonFloors[nextLevelIndex]`，而是
+            // `LoadCustomFlowForDebug` 的路由表（EtgMultiplayerBossRushFloors.cs:26 的
+            // `BossRushRoutes.TryDescribe`）。用 `DescribeNativeDestination` 前移会广播一个
+            // 形状不对的描述符，所以这两种模式一律不前移（它们本来走
+            // `DelayedLoadBossrushFloor`，挂的是另一个前缀）。
+            byte gameMode = (byte)gm.CurrentGameMode;
+            if (gameMode == BossRushRoutes.Normal || gameMode == BossRushRoutes.Super) return;
+            FloorDescriptor floor = DescribeNativeDestination(next ? null : custom, next);
+            // 世代 1 带着大厅冻结掩码，而 `lobbyMembers` 只有 `BeginHostFloor` 才填（本文件 :613），
+            // 前移会把首层的屏障语义改掉 ⇒ 首层永远不前移。
+            if (floor == null || floor.generation < 2) return;
+            if (floor.epoch == earlyDescriptorEpoch && floor.generation == earlyDescriptorFloor) return;
+            if (!HostEarlyFloorDescriptorAllowed(floor))
+            {
+                earlyDescriptorSkips++;
+                if (earlyDescriptorSkipFloor == floor.generation) return;
+                earlyDescriptorSkipFloor = floor.generation;
+                LogBoth("FLOOR-DESCRIPTOR-EARLY-SKIP gen=" + floor.generation + " scene=" + floor.scene
+                    + " reason=checkpoint-barrier-pending (descriptor stays at BeginHostFloor;"
+                    + " moving it earlier would cancel the client's checkpoint upload) skips="
+                    + earlyDescriptorSkips);
+                return;
+            }
+            earlyDescriptorEpoch = floor.epoch;
+            earlyDescriptorFloor = floor.generation;
+            int sent = SendEarlyFloorDescriptor(floor);
+            earlyDescriptorSends++;
+            earlyDescriptorAt = Time.unscaledTime;
+            LogBoth("FLOOR-DESCRIPTOR-EARLY gen=" + floor.generation + " epoch=" + floor.epoch
+                + " scene=" + floor.scene + " seed=" + floor.seed + " nativeNext=" + floor.nextIndex
+                + " peers=" + sent + " sends=" + earlyDescriptorSends
+                + " (destination fixed, host native load not started)");
+        }
+
+        // 与 `BroadcastSessionState`（EtgMultiplayerSession.cs:950-956）逐项相同的发送形状，
+        // 包括 `hostResumeRequired` 那一位；区别只是它不改主机自己的 `currentFloorDescriptor`。
+        private int SendEarlyFloorDescriptor(FloorDescriptor floor)
+        {
+            int sent = 0;
+            if (!hosting || IsClient || floor == null) return 0;
+            foreach (Peer peer in peers.Values)
+            {
+                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
+                byte[] packet = BuildFloorDescriptor(floor);
+                packet[25] = peer.hostResumeRequired ? (byte)1 : (byte)0;
+                SendTo(packet, peer.handle);
+                sent++;
+            }
+            return sent;
+        }
+
+        // ---- FLOOR-TIMING：两端各一条（外加两条里程碑），每层每端有界 ----
+        private static long FloorTimingWallMs()
+        {
+            return (long)DateTime.Now.TimeOfDay.TotalMilliseconds;
+        }
+
+        private static string FloorTimingDeltaMs(float later, float earlier)
+        {
+            if (later < 0f || earlier < 0f) return "none";
+            float delta = (later - earlier) * 1000f;
+            if (float.IsNaN(delta) || float.IsInfinity(delta)) return "none";
+            return Mathf.RoundToInt(delta).ToString();
+        }
+
+        private void BeginHostFloorTiming(FloorDescriptor floor)
+        {
+            floorTimingHostFloor = floor.generation;
+            floorTimingHostEpoch = floor.epoch;
+            floorTimingHostBroadcastAt = Time.unscaledTime;
+            floorTimingHostBroadcastWall = FloorTimingWallMs();
+            // 这一层的描述符是不是"前移"出去的，按前移时记下的幂等键判定（不是按时间先后猜）。
+            floorTimingHostEarlyAt =
+                earlyDescriptorEpoch == floor.epoch && earlyDescriptorFloor == floor.generation
+                    ? earlyDescriptorAt : -1f;
+            floorTimingHostLogged = false;
+            floorTimingHostPeerReadyAt = -1f;
+        }
+
+        private void LogHostFloorTiming()
+        {
+            if (floorTimingHostLogged || floorTimingHostBroadcastAt < 0f) return;
+            floorTimingHostLogged = true;
+            bool early = floorTimingHostEarlyAt >= 0f;
+            LogBoth("FLOOR-TIMING role=host event=load-end gen=" + floorTimingHostFloor
+                + " epoch=" + floorTimingHostEpoch
+                + " scene=" + (currentFloorDescriptor == null ? "?" : currentFloorDescriptor.scene)
+                + " early=" + (early ? 1 : 0)
+                + " earlyLeadMs=" + (early ? FloorTimingDeltaMs(floorTimingHostBroadcastAt, floorTimingHostEarlyAt)
+                    : "none")
+                + " descriptorWallMs=" + floorTimingHostBroadcastWall
+                // 主机这一端的"广播"就是原生装载入口本身（`BeginHostFloor` 由 `LoadNextLevel` /
+                // `LoadCustomLevel` 的 Harmony 前缀调用），所以它同时也是 load-start。
+                + " loadMs=" + FloorTimingDeltaMs(Time.unscaledTime, floorTimingHostBroadcastAt)
+                + " earlySendsTotal=" + earlyDescriptorSends + " earlySkipsTotal=" + earlyDescriptorSkips
+                + " peerReady=" + (floorTimingHostPeerReadyAt >= 0f
+                    ? FloorTimingDeltaMs(floorTimingHostPeerReadyAt, floorTimingHostBroadcastAt) : "none")
+                + " wallMs=" + FloorTimingWallMs());
+        }
+
+        private void BeginClientFloorTiming(FloorDescriptor floor)
+        {
+            floorTimingClientFloor = floor.generation;
+            floorTimingClientEpoch = floor.epoch;
+            floorTimingClientDescriptorAt = Time.unscaledTime;
+            floorTimingClientDescriptorWall = FloorTimingWallMs();
+            floorTimingClientTimerAt = -1f;
+            floorTimingClientSnapshotAt = -1f;
+            floorTimingClientLoadStartAt = -1f;
+            floorTimingClientLoadEndAt = -1f;
+            floorTimingClientReadyAt = -1f;
+            floorTimingClientLogged = false;
+        }
+
+        private void LogClientFloorTimingLoadEnd()
+        {
+            if (floorTimingClientLogged || floorTimingClientDescriptorAt < 0f) return;
+            floorTimingClientLogged = true;
+            LogBoth("FLOOR-TIMING role=client event=load-end gen=" + floorTimingClientFloor
+                + " epoch=" + floorTimingClientEpoch
+                + " scene=" + (currentFloorDescriptor == null ? "?" : currentFloorDescriptor.scene)
+                + " descriptorWallMs=" + floorTimingClientDescriptorWall
+                + " descriptorToLoadStartMs=" + FloorTimingDeltaMs(floorTimingClientLoadStartAt, floorTimingClientDescriptorAt)
+                + " startup=[timerMs=" + FloorTimingDeltaMs(floorTimingClientTimerAt, floorTimingClientDescriptorAt)
+                + ",snapshotWaitMs=" + FloorTimingDeltaMs(floorTimingClientSnapshotAt, floorTimingClientTimerAt)
+                + ",prepareMs=" + FloorTimingDeltaMs(floorTimingClientLoadStartAt, floorTimingClientSnapshotAt) + "]"
+                + " loadMs=" + FloorTimingDeltaMs(floorTimingClientLoadEndAt, floorTimingClientLoadStartAt)
+                + " wallMs=" + FloorTimingWallMs());
+        }
+
+        private void LogClientFloorTimingReadySent()
+        {
+            if (floorTimingClientReadyAt < 0f || floorTimingClientDescriptorAt < 0f) return;
+            LogBoth("FLOOR-TIMING role=client event=ready-sent gen=" + floorTimingClientFloor
+                + " epoch=" + floorTimingClientEpoch + " slot=" + mySlot
+                + " loadEndToReadyMs=" + FloorTimingDeltaMs(floorTimingClientReadyAt, floorTimingClientLoadEndAt)
+                + " descriptorToReadyMs=" + FloorTimingDeltaMs(floorTimingClientReadyAt, floorTimingClientDescriptorAt)
+                + " wallMs=" + FloorTimingWallMs());
+        }
+
+        private void LogHostPeerFloorTiming(int slot, float now)
+        {
+            if (floorTimingHostPeerReadyAt >= 0f || floorTimingHostBroadcastAt < 0f) return;
+            floorTimingHostPeerReadyAt = now;
+            LogBoth("FLOOR-TIMING role=host event=peer-ready gen=" + hostFloorCounter
+                + " epoch=" + sessionEpoch + " slot=" + slot
+                + " descriptorToPeerReadyMs=" + FloorTimingDeltaMs(now, floorTimingHostBroadcastAt)
+                + " wallMs=" + FloorTimingWallMs());
+        }
+
         private void BeginHostFloor(FloorDescriptor floor)
         {
             PrepareCoopFloorLoad(floor.generation);
@@ -375,6 +615,8 @@ namespace EtgMultiplayer
             hostFloorLoading = true;
             HoldLobbyLoadInput();
             InitializeSeed(floor.seed);
+            // FLOOR-TIMING：这一行就是主机"广播描述符 + 原生装载开始"的时刻（两者同一个调用栈）。
+            BeginHostFloorTiming(floor);
             BroadcastSessionState();
             LogBoth("World " + floor.generation + " destination=" + floor.scene + " seed=" + floor.seed
                 + " nativeNext=" + floor.nextIndex + " bossRushMode=" + floor.bossRushMode);
@@ -479,6 +721,8 @@ namespace EtgMultiplayer
             }
             ClearEnemies();
             currentFloorDescriptor = floor;
+            // FLOOR-TIMING：客机收到描述符的时刻（全部既有判据都已经过了才会走到这里）。
+            BeginClientFloorTiming(floor);
             if (lobbyFirstLoad)
             {
                 lobbyLoadMembers = floor.lobbyMembers;
@@ -862,6 +1106,7 @@ namespace EtgMultiplayer
                 {
                     hostFloorLoading = false;
                     LogBoth("Host world ready: " + currentFloorDescriptor.generation + " " + currentFloorDescriptor.scene);
+                    LogHostFloorTiming();
                 }
                 TickLayoutBarrier();
                 TickLobbyLoadBarrier();
@@ -899,6 +1144,11 @@ namespace EtgMultiplayer
                     + " epoch=" + clientLoadingFloor.epoch
                     + " waited=" + (Time.unscaledTime - clientNativeLoadStartedAt).ToString("0.0"));
                 TraceFloorTransition("native-ready");
+                if (floorTimingClientFloor == clientLoadingFloor.generation)
+                {
+                    floorTimingClientLoadEndAt = Time.unscaledTime;
+                    LogClientFloorTimingLoadEnd();
+                }
                 lastFollowedFloor = clientLoadingFloor.generation;
                 clientLoadingFloor = null;
                 // 布局屏障：就在"原生就绪"成立的这一刻固定本层指纹，之后的 MsgFloorReady 都带它。
@@ -946,6 +1196,12 @@ namespace EtgMultiplayer
                     Array.Copy(BitConverter.GetBytes(myFloor), 0, ready, 12, 4);
                     WriteLayoutHashToFloorReady(ready);
                     SendTo(ready, manualPeer);
+                    // FLOOR-TIMING：客机第一条 MsgFloorReady 发出的时刻（之后每 0.5 秒重发不再记）。
+                    if (floorTimingClientFloor == myFloor && floorTimingClientReadyAt < 0f)
+                    {
+                        floorTimingClientReadyAt = Time.unscaledTime;
+                        LogClientFloorTimingReadySent();
+                    }
                     TraceFloorTransition("ready-send-attempt", true);
                 }
                 return;
@@ -959,6 +1215,9 @@ namespace EtgMultiplayer
             }
             followLoadTimer = Mathf.Max(0f, followLoadTimer - dt);
             if (followLoadTimer > 0f) { TraceFloorTransition("initial-delay"); return; }
+            // FLOOR-TIMING：描述符已到 -> follow 延迟到期，这个分界点用于拆开启动耗时。
+            if (floorTimingClientFloor == currentFloorDescriptor.generation && floorTimingClientTimerAt < 0f)
+                floorTimingClientTimerAt = Time.unscaledTime;
             GameLevelDefinition destination = gm.GetLevelDefinitionFromName(currentFloorDescriptor.scene);
             if (destination == null || string.IsNullOrEmpty(destination.dungeonPrefabPath)
                 || !FloorDestinationAvailable(currentFloorDescriptor, gm))
@@ -987,6 +1246,9 @@ namespace EtgMultiplayer
                 TraceFloorTransition("snapshot-timeout", true);
                 return;
             }
+            // FLOOR-TIMING：本层主机权威快照到齐（客机可以开始生成的唯一前置）。
+            if (floorTimingClientFloor == currentFloorDescriptor.generation && floorTimingClientSnapshotAt < 0f)
+                floorTimingClientSnapshotAt = Time.unscaledTime;
             if (!PrepareHostContinuationForFloorLoad(true))
             {
                 TraceFloorTransition("continuation-prepare");
@@ -1025,6 +1287,9 @@ namespace EtgMultiplayer
             clientNativeLoadStartedAt = Time.unscaledTime;
             clientNativeLoadLogAt = clientNativeLoadStartedAt + 5f;
             clientNativeLoadErrors = 0;
+            // FLOOR-TIMING：客机真正开始原生生成的时刻（与主机同一锚点口径，可直接相减）。
+            if (floorTimingClientFloor == currentFloorDescriptor.generation)
+                floorTimingClientLoadStartAt = clientNativeLoadStartedAt;
             followingHostLoad = true;
             pendingStartSeen = false;
             try
@@ -1070,6 +1335,8 @@ namespace EtgMultiplayer
                 return;
             }
             peer.loadedFloor = hostFloorCounter;
+            // FLOOR-TIMING：主机侧观测到的客机 MsgFloorReady 时刻（每层只记第一条）。
+            if (hostFloorCounter == floorTimingHostFloor) LogHostPeerFloorTiming(peer.assignedSlot, Time.unscaledTime);
             // #12-D3/D4：把这份回执绑定到产出它的身份、连接与连接命名空间。
             lobbyLoadReadyOwner[peer.assignedSlot] = peer.participantId;
             lobbyLoadReadyHandle[peer.assignedSlot] = peer.handle;
@@ -1156,6 +1423,26 @@ namespace EtgMultiplayer
             nativeFloorLoadDepth = 0;
             hasPendingRoomSeal = false;
             floorReadySendTimer = 0f;
+            // 前移广播的幂等键与 FLOOR-TIMING 锚点跟着世代一起清，避免下一会话拿旧世代复用。
+            earlyDescriptorFloor = -1;
+            earlyDescriptorEpoch = 0u;
+            earlyDescriptorAt = -1f;
+            earlyDescriptorSkipFloor = -1;
+            floorTimingHostFloor = -1;
+            floorTimingHostEpoch = 0u;
+            floorTimingHostBroadcastAt = -1f;
+            floorTimingHostEarlyAt = -1f;
+            floorTimingHostPeerReadyAt = -1f;
+            floorTimingHostLogged = false;
+            floorTimingClientFloor = -1;
+            floorTimingClientEpoch = 0u;
+            floorTimingClientDescriptorAt = -1f;
+            floorTimingClientTimerAt = -1f;
+            floorTimingClientSnapshotAt = -1f;
+            floorTimingClientLoadStartAt = -1f;
+            floorTimingClientLoadEndAt = -1f;
+            floorTimingClientReadyAt = -1f;
+            floorTimingClientLogged = false;
             // #237：会话/世代被重置时，待办槽里的原生换层请求已经没有"宿主授权的 follow"可以承接，
             // 必须显式丢弃并记账，不能留给下一个会话（跨 epoch 的请求正是旧代码静默丢失的那批）。
             ClearDeferredFloorRequests("floor-descriptors-reset");

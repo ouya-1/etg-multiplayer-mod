@@ -18,7 +18,11 @@ namespace UnityEngine
 {
     public struct Vector3 { public static Vector3 zero { get { return new Vector3(); } } }
     public static class Time { public static float unscaledTime, realtimeSinceStartup, timeScale = 1f; public static int frameCount; }
-    public static class Mathf { public static float Max(float a, float b) { return Math.Max(a, b); } }
+    public static class Mathf
+    {
+        public static float Max(float a, float b) { return Math.Max(a, b); }
+        public static int RoundToInt(float value) { return (int)Math.Round((double)value); }
+    }
 }
 namespace UnityEngine.SceneManagement
 {
@@ -109,6 +113,9 @@ namespace EtgMultiplayer
         private const string RecoveryInput = "etgm-reconnect", DungeonLayoutKey = "DL:1";
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, sessionStarted = true, hosting, followingHostLoad, nextFloorRestartsRun;
+        // #237：描述符前移的三个门控来自别的 product 分片（Reconnect / CheckpointTransfer / HostContinuation），
+        // 夹具按"没有屏障"给默认值，前移判定与产品同一份代码。
+        private bool recoveryRuntimeEnabled = true, checkpointLoadBypass, hostContinuationPending;
         private uint sessionEpoch = 42;
         private int myFloor, hostFloorCounter, hostSeed = 123, sessionSeedCache, lastFollowedFloor;
         private byte mySlot = 1;
@@ -132,6 +139,7 @@ namespace EtgMultiplayer
             public int assignedSlot, loadedFloor, layoutFloor, layoutJudgedFloor;
             public float lastRx;
             public bool recoveryRequired;
+            public bool hostResumeRequired;
             public uint layoutHash;
             // #12-D3：席位绑定的两个身份维度（产品里由 attach 流程写 handle / participantId）。
             public PeerHandle handle;
@@ -877,11 +885,51 @@ namespace EtgMultiplayer
             Check(!p.RecoveryBaselineReady(baseline), "recovery handshake rejects missing layout fingerprint before floor tick");
         }
 #endif
+        // #237 描述符前移：只在这里验证"产品的前移判定 + 发送形状 + 幂等"，不复制算法。
+        private static void EarlyDescriptor()
+        {
+            // ① 检查点路径关闭 ⇒ 允许前移：一包，形状与 BroadcastSessionState 相同，且不动主机自身状态。
+            EtgMultiplayerPlugin p = New(true); p.recoveryRuntimeEnabled = false;
+            p.sessionEpoch = 42; p.hostFloorCounter = 1; p.hostSeed = 123; p.AddPeer(1);
+            p.TryEarlyFloorDescriptor(false, "tt_sewer");
+            Check(p.sent.Count == 1 && p.sent[0].Length == 36 && p.sent[0][4] == 0x0B
+                && BitConverter.ToUInt32(p.sent[0], 8) == 42 && BitConverter.ToInt32(p.sent[0], 12) == 2
+                && BitConverter.ToInt32(p.sent[0], 16) == 125 && BitConverter.ToInt32(p.sent[0], 20) == 2
+                && Encoding.ASCII.GetString(p.sent[0], 28, p.sent[0][6]) == "tt_sewer",
+                "early descriptor carries the same epoch/generation/seed/scene as BeginHostFloor would");
+            Check(p.currentFloorDescriptor == null && p.hostFloorCounter == 1 && !p.hostFloorLoading,
+                "early descriptor never mutates the host's own floor state");
+            // ② 同一 epoch+generation 只前移一次（重复触发不再发包）。
+            p.TryEarlyFloorDescriptor(false, "tt_sewer");
+            Check(p.sent.Count == 1, "early descriptor is idempotent for the same epoch and generation");
+            // ③ 检查点屏障可能会跑 ⇒ 拒绝前移，并且要留一条有界原因行。
+            p = New(true); p.sessionEpoch = 42; p.hostFloorCounter = 1; p.hostSeed = 123; p.AddPeer(1);
+            p.TryEarlyFloorDescriptor(false, "tt_sewer");
+            Check(p.sent.Count == 0 && p.logs.Exists(delegate(string line) { return line.Contains("FLOOR-DESCRIPTOR-EARLY-SKIP"); }),
+                "checkpoint barrier keeps the descriptor at BeginHostFloor and says why");
+            // ④ 首层（世代 1）带着大厅冻结掩码，永远不前移。
+            p = New(true); p.recoveryRuntimeEnabled = false; p.hostFloorCounter = 0; p.AddPeer(1);
+            p.TryEarlyFloorDescriptor(true, null);
+            Check(p.sent.Count == 0, "first floor or lobby descriptor is never moved ahead of BeginHostFloor");
+            // ⑤ Boss Rush 的目的地不来自 dungeonFloors[nextLevelIndex]，不前移。
+            p = New(true); p.recoveryRuntimeEnabled = false; p.hostFloorCounter = 1; p.AddPeer(1);
+            GameManager.Instance.CurrentGameMode = (GameManager.GameMode)BossRushRoutes.Normal;
+            p.TryEarlyFloorDescriptor(true, null);
+            Check(p.sent.Count == 0, "boss rush route never uses the ordinary early descriptor");
+            GameManager.Instance.CurrentGameMode = GameManager.GameMode.NORMAL;
+            // ⑥ 引擎已经在加载 ⇒ 这次请求根本不会走到 LoadNextLevel，不前移。
+            p = New(true); p.recoveryRuntimeEnabled = false; p.hostFloorCounter = 1; p.AddPeer(1);
+            GameManager.Instance.IsLoadingLevel = true;
+            p.TryEarlyFloorDescriptor(true, null);
+            Check(p.sent.Count == 0, "early descriptor is never sent while the engine is already loading");
+            GameManager.Instance.IsLoadingLevel = false;
+        }
         public static int Main()
         {
             Case("routes",Routes); Case("admission",Admission); Case("native-readiness",NativeReadiness);
             Case("loading",Loading); Case("supersession-resume",SupersessionAndResume); Case("route-chains",RouteChains);
             Case("peer-acks",PeerAcks); Case("chunk-faults",ChunkFaults); Case("lobby-locks",LobbyAndLocks);
+            Case("early-descriptor",EarlyDescriptor);
             Case("client-lobby-barrier",ClientLobbyBarrier); Case("lobby-seat-reservation",LobbySeatReservation);
 #if RECOVERY_FLOOR_INTEGRATION
             Case("recovery-projection",RecoveryProjection);

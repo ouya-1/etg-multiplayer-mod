@@ -78,6 +78,14 @@ foreach ($anchor in @(
     'private void HandleFloorReady(', 'private void ResetFloorDescriptors(')) {
     $parts += Extract $floors $anchor
 }
+# #237 描述符前移 + FLOOR-TIMING：这些方法被上面已抽取的 BeginHostFloor / AcceptFloorDescriptor /
+# TickExplicitFloor / HandleFloorReady / ResetFloorDescriptors 调用，必须一起抽取，否则夹具编译不过。
+foreach ($anchor in @('private bool HostEarlyFloorDescriptorAllowed(', 'private void TryEarlyFloorDescriptor(',
+    'private int SendEarlyFloorDescriptor(', 'private static long FloorTimingWallMs(',
+    'private static string FloorTimingDeltaMs(', 'private void BeginHostFloorTiming(',
+    'private void LogHostFloorTiming(', 'private void BeginClientFloorTiming(',
+    'private void LogClientFloorTimingLoadEnd(', 'private void LogClientFloorTimingReadySent(',
+    'private void LogHostPeerFloorTiming(')) { $parts += Extract $floors $anchor }
 # New private gates live in the same owned product file, not an algorithm copied to the fixture.
 foreach ($anchor in @('private static bool NativeFloorDestinationMatches(',
     'private bool ExplicitFloorRecoveryReady(',
