@@ -22,6 +22,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private long previousFrameTick;
     private EtgMultiplayerPlugin mod;
     private static RealPlayProbe instance;
+    // #216/#217/#220/#236: the teammate-presentation recorder this launch feeds. The class itself
+    // (tests/TeammatePresentationCapture.cs) is a RECORDER: it never decides pass/fail and every value
+    // it publishes is a reflection read of a field the product already maintains. Only the
+    // floor-progression entry constructs it (see Start), so no other launch pays for it.
+    private TeammatePresentationCapture teammateCapture;
     private readonly Dictionary<Component, Vector3> movingPlacements = new Dictionary<Component, Vector3>();
     [Serializable]
     private sealed class GraphicsEvidence
@@ -149,6 +154,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallMineFlayerDiagnostics(observation);
         InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
+        // #216/#217/#220/#236: the teammate-presentation recorder's read-only hooks. They are installed
+        // only when the floor-progression entry is the one this launch selected.
+        InstallTeammatePresentationObservation(observation);
         InstallProbeMusicTrace(observation);
         if (Arg("-etgm-recovery-completion") == "true") Log("RECOVERY startup room-camera");
         InstallProbeRoomCamera(observation);
@@ -249,6 +257,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (MineFlayerMode) ObserveMineFlayerFrame();
         if (DragunRocketMode) ObserveDragunRocketFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
+        // #216/#217/#220/#236: the recorder's own per-frame dispatch, ahead of the heartbeat. The field
+        // is null on every launch that is not the floor-progression entry.
+        if (teammateCapture != null) teammateCapture.Tick(Time.unscaledTime, Time.frameCount);
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
         {
             File.WriteAllText(Path.Combine(output, "frame-heartbeat.txt"), Time.frameCount.ToString());
@@ -666,6 +677,24 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private IEnumerator Start()
     {
         mod = EtgMultiplayerPlugin.Instance;
+        // #216/#217/#220/#236: the teammate-presentation recorder is started only for the
+        // floor-progression entry. Its window is that entry's own bounded window plus the 30 s its
+        // driver's deadline adds, sampled once per second (the recorder's default interval), so
+        // maxSamples is exactly maxSeconds. Time.unscaledTime is the clock the product itself uses for
+        // Peer.lastPacketTime (src/EtgMultiplayerMod.cs:295), which is what the recorder compares against.
+        if (FloorProgressionMode)
+        {
+            int teammateSeconds = (int)FloorProgressionSeconds + 30;
+            TeammatePresentationCaptureOptions teammateOptions = new TeammatePresentationCaptureOptions();
+            teammateOptions.mode = "floor-progression";
+            teammateOptions.role = role ?? "";
+            teammateOptions.maxSeconds = teammateSeconds;
+            teammateOptions.maxSamples = teammateSeconds;
+            teammateCapture = new TeammatePresentationCapture();
+            teammateCapture.Start(teammateOptions, mod);
+            Log("TEAMMATE-CAPTURE start role=" + teammateOptions.role
+                + " seconds=" + teammateSeconds.ToString(CultureInfo.InvariantCulture));
+        }
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
         stack.Push(DrainProbeCaptures());
         stack.Push(Run());
@@ -713,6 +742,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // Fixture-owned arena (prototype + flow + this helper's own Harmony owner) is released here,
         // after the run is decided and before the probe quits. Native assets are never destroyed.
         if (ProjectileInstanceArena.Enabled) ProjectileInstanceArena.Uninstall();
+        // #216/#217/#220/#236: the recorder's receipt is written here, i.e. after the floor-progression
+        // driver has written its own per-floor receipt (RunFloorProgression runs inside Run) and while
+        // realplay.log is still open, so its one line lands in the probe log.
+        WriteTeammateCaptureReceipt();
         Log(result);
         CloseProbeLogs();
         File.WriteAllText(Path.Combine(output, "done.txt"), result);
@@ -1321,4 +1354,166 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         tableTesting = false;
     }
+
+    // ------------------------------------------------------------ #216/#217/#220/#236 teammate capture
+
+    // The read-only hooks that feed the teammate-presentation recorder. Only the floor-progression
+    // entry installs them, so every other launch keeps exactly the patch table it had before.
+    private void InstallTeammatePresentationObservation(Harmony observation)
+    {
+        if (!FloorProgressionMode) return;
+        // SpawnManager.SpawnVFX carries two position overloads (Assembly-CSharp.dll, SpawnManager):
+        //   SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
+        //   SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools)
+        // and the four-argument overload does NOT route through the three-argument one: VFXComplex's
+        // default SpawnMethod delegate binds the four-argument shape (decompiled/VFXComplex.cs:194-216,
+        // the same note tests/RealPlayPurpleWizardInstance.cs:457-461 records for its own spawn call).
+        // Patching only the three-argument overload would therefore never see a pool-created effect.
+        TeammateCapturePatch(observation, typeof(SpawnManager), "SpawnVFX",
+            new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) },
+            "TeammateCaptureAfterSpawnVfx", false);
+        TeammateCapturePatch(observation, typeof(SpawnManager), "SpawnVFX",
+            new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) },
+            "TeammateCaptureAfterSpawnVfx", false);
+        TeammateCapturePatch(observation, typeof(VFXPool), "SpawnAtPosition",
+            new Type[] { typeof(Vector3), typeof(float), typeof(Transform), typeof(Vector2?),
+                typeof(Vector2?), typeof(float?), typeof(bool), typeof(VFXComplex.SpawnMethod),
+                typeof(tk2dBaseSprite), typeof(bool) },
+            "TeammateCaptureBeforeVfxPool", true);
+        TeammateCapturePatch(observation, typeof(AkSoundEngine), "PostEvent",
+            new Type[] { typeof(string), typeof(GameObject) },
+            "TeammateCaptureBeforeSound", true);
+    }
+
+    // A target that does not resolve is logged and skipped instead of aborting Awake: the recorder then
+    // reports that channel as empty instead of the launch dying before its first frame.
+    private void TeammateCapturePatch(Harmony observation, Type type, string name, Type[] signature,
+        string handler, bool prefix)
+    {
+        MethodInfo target = AccessTools.Method(type, name, signature);
+        if (target == null)
+        {
+            Log("TEAMMATE-CAPTURE hook-missing " + type.Name + "." + name + "/" + signature.Length);
+            return;
+        }
+        HarmonyMethod patch = new HarmonyMethod(AccessTools.Method(typeof(RealPlayProbe), handler));
+        if (prefix) observation.Patch(target, prefix: patch);
+        else observation.Patch(target, postfix: patch);
+        Log("TEAMMATE-CAPTURE hook " + type.Name + "." + name + "/" + signature.Length + " -> " + handler
+            + (prefix ? " prefix" : " postfix"));
+    }
+
+    // Every hook below is wrapped: a failure anywhere in the hook body is counted by NoteHookFailure and
+    // never reaches the patched product method, so a broken hook cannot change what the game does and
+    // cannot throw into the original. The recorder itself never throws either.
+    public static void TeammateCaptureAfterSpawnVfx(GameObject prefab, Vector3 position, GameObject __result)
+    {
+        RealPlayProbe probe = instance;
+        TeammatePresentationCapture capture = probe == null ? null : probe.teammateCapture;
+        if (capture == null) return;
+        try
+        {
+            if (prefab == null) return;
+            capture.NoteVfx(prefab.name, position.x, position.y, Time.unscaledTime,
+                TeammateCaptureOwnerTag(__result == null ? null : __result.transform));
+        }
+        catch (Exception) { capture.NoteHookFailure(); }
+    }
+
+    public static void TeammateCaptureBeforeVfxPool(VFXPool __instance, Vector3 position, Transform parent)
+    {
+        RealPlayProbe probe = instance;
+        TeammatePresentationCapture capture = probe == null ? null : probe.teammateCapture;
+        if (capture == null) return;
+        try
+        {
+            if (__instance == null) return;
+            // Building a pool label walks VFXPool.effects; the recorder publishes a hint for exactly that
+            // (tests/TeammatePresentationCapture.cs:224-226), so a full channel still counts the call
+            // without paying for a label it would drop.
+            string label = capture.WantsVfxPoolLabel ? TeammateCapturePoolLabel(__instance) : "pool";
+            capture.NoteVfxPool(label, position.x, position.y, Time.unscaledTime,
+                TeammateCaptureOwnerTag(parent));
+        }
+        catch (Exception) { capture.NoteHookFailure(); }
+    }
+
+    public static void TeammateCaptureBeforeSound(string in_pszEventName, GameObject in_gameObjectID)
+    {
+        RealPlayProbe probe = instance;
+        TeammatePresentationCapture capture = probe == null ? null : probe.teammateCapture;
+        if (capture == null) return;
+        try
+        {
+            if (String.IsNullOrEmpty(in_pszEventName)) return;
+            Transform emitter = in_gameObjectID == null ? null : in_gameObjectID.transform;
+            Vector3 at = emitter == null ? Vector3.zero : emitter.position;
+            capture.NoteSound(in_pszEventName, emitter == null ? "" : in_gameObjectID.name,
+                at.x, at.y, Time.unscaledTime, TeammateCaptureOwnerTag(emitter));
+        }
+        catch (Exception) { capture.NoteHookFailure(); }
+    }
+
+    // The recorder's ancestry rule (its Classify vocabulary, tests/TeammatePresentationCapture.cs:986-991):
+    // the product names its remote body and remote gun objects with these prefixes
+    // (src/EtgMultiplayerMod.cs:4220 and :4316, src/EtgMultiplayerWeapons.cs:973); the local player's own
+    // gun transform is the one other owner this wiring can name; everything else stays empty so the
+    // recorder falls back to its own distance hint. The walk is bounded to 8 ancestors and mutates
+    // nothing -- a failure escapes to the calling hook, which counts it as NoteHookFailure.
+    private static string TeammateCaptureOwnerTag(Transform start)
+    {
+        Transform gun = null;
+        if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+            && GameManager.Instance.PrimaryPlayer.CurrentGun != null)
+            gun = GameManager.Instance.PrimaryPlayer.CurrentGun.transform;
+        Transform cursor = start;
+        for (int depth = 0; cursor != null && depth < 8; depth++)
+        {
+            string name = cursor.name ?? "";
+            if (name.StartsWith("EtgmRemoteGun_", StringComparison.Ordinal)
+                || name.StartsWith("EtgmGhost_slot", StringComparison.Ordinal)) return name;
+            if (gun != null && object.ReferenceEquals(cursor, gun)) return "local:gun";
+            cursor = cursor.parent;
+        }
+        return "";
+    }
+
+    // A bounded label: the pool's own type plus the prefab names of the first four effects it can spawn.
+    private static string TeammateCapturePoolLabel(VFXPool pool)
+    {
+        string label = pool.type.ToString();
+        if (pool.effects == null) return label;
+        int names = 0;
+        for (int i = 0; i < pool.effects.Length && names < 4; i++)
+        {
+            VFXComplex complex = pool.effects[i];
+            if (complex == null || complex.effects == null) continue;
+            for (int e = 0; e < complex.effects.Length && names < 4; e++)
+            {
+                VFXObject effect = complex.effects[e];
+                if (effect == null || effect.effect == null) continue;
+                label += "|" + effect.effect.name;
+                names++;
+            }
+        }
+        return label;
+    }
+
+    // #216/#217/#220/#236: the recorder's receipt, written once at the end of the run. WriteReceipt
+    // never throws and stops the capture itself; the one line names path and size so the receipt can be
+    // found from realplay.log alone.
+    private void WriteTeammateCaptureReceipt()
+    {
+        if (teammateCapture == null) return;
+        TeammateCaptureWriteResult receipt = teammateCapture.WriteReceipt(output);
+        teammateCapture.Stop();
+        Log("TEAMMATE-CAPTURE " + (receipt.success ? "ok" : "fail")
+            + " path=" + (String.IsNullOrEmpty(receipt.path) ? "-" : receipt.path)
+            + " bytes=" + receipt.bytes.ToString(CultureInfo.InvariantCulture)
+            + " samples=" + receipt.samples.ToString(CultureInfo.InvariantCulture)
+            + " vfx=" + receipt.vfxRows.ToString(CultureInfo.InvariantCulture)
+            + " sound=" + receipt.soundRows.ToString(CultureInfo.InvariantCulture)
+            + (String.IsNullOrEmpty(receipt.error) ? "" : " error=" + receipt.error));
+    }
 }
+
