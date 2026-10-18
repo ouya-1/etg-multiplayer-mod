@@ -43,6 +43,31 @@ public sealed partial class RealPlayProbe
     private float combatWalkUntil, combatWalkLogAt, combatWalkEmptySince;
     private RoomHandler combatWalkSegmentRoom;
     private Vector2 combatWalkSegment, combatWalkNearest;
+    // Fight-phase targeting state. The tick used to pick "nearest enemy with a body" into a local and
+    // keep nothing between frames, so a hold point that collapsed onto the walker's own cell looked
+    // like a finished fight: input went to zero, the aim block still ran, and no living enemy was
+    // ever re-selected. Identity, a bounded re-vote cadence and the per-room log budgets live here.
+    private AIActor combatTarget;
+    private string combatTargetReason = "none";
+    private Vector2 combatHoldGoal, combatFightGoal;
+    private AIActor combatHoldGoalTarget;
+    private string combatGoalReason = "hold";
+    private bool combatArrivedRetarget;
+    private float combatRetargetAt, combatRetargetLogAt, combatGoalAt;
+    private int combatRetargetVotes, combatRetargetLogs, combatRetargetOmitted;
+    private int combatVolleyShots, combatVolleyLogs, combatVolleyOmitted, combatVolleyHoldLogs, combatFireClamps;
+    private float combatVolleyHoldSince, combatVolleyHoldLogAt, combatHoldSince;
+    private const float c_combatRetargetInterval = .25f;
+    private const float c_combatRetargetHeartbeat = 4f;
+    private const float c_combatStandoffMin = 1.2f;
+    private const float c_combatFireWaitMax = 1.5f;
+    private const float c_combatHoldMax = .5f;
+    private const float c_combatVolleyHoldLogInterval = 2f;
+    private const float c_combatVolleyHoldSeconds = 2f;
+    private const int c_combatRetargetCandidates = 4;
+    private const int c_combatRetargetLogBudget = 24;
+    private const int c_combatVolleyLogBudget = 40;
+    private const int c_combatVolleyHoldBudget = 12;
     private bool CombatMode { get { return Arg("-etgm-real-combat") == "true"; } }
     private bool NativeCombatMode { get { return CombatMode || FullRunMode || FloorProgressionMode; } }
 
@@ -200,6 +225,187 @@ public sealed partial class RealPlayProbe
                 actor.healthHaver.OnPreDeath += delegate(Vector2 direction) { combatDeaths++; };
         }
         return result;
+    }
+    // ------------------------------------------------------------------ fight-phase retargeting
+    // Why this exists: the fight tick re-derived a movement goal every frame but kept no target
+    // identity, and the goal it derived is a standoff point, not the enemy. CombatRoomGoal answers
+    // with the nearest eligible cell, and CombatCellAllowed always allows combatPathStart (the cell
+    // the walker already stands in), so the "hold" point could be the walker's own cell: the path
+    // advanced to 1/1, forcedInput became zero and the walker stood there for the rest of the room
+    // budget while CombatTick still aimed at a live enemy (Castle_Whirlydoos, t=73s..245s).
+    // Arriving is not clearing: the target is now re-voted and the hold point is re-derived.
+    private void CombatRetargetSummary(RoomHandler room)
+    {
+        Log("COMBAT-RETARGET-END room=" + CombatRoomName(room) + " votes=" + combatRetargetVotes
+            + " lines=" + combatRetargetLogs + " omitted=" + combatRetargetOmitted
+            + " target=" + CombatTargetKey(combatTarget) + " reason=" + combatTargetReason
+            + " volleys=" + combatVolleyLogs + " volleyOmitted=" + combatVolleyOmitted
+            + " heldLogs=" + combatVolleyHoldLogs);
+    }
+    private void CombatTargetReset()
+    {
+        combatTarget = null; combatTargetReason = "none";
+        combatHoldGoalTarget = null; combatGoalReason = "hold"; combatArrivedRetarget = false;
+        combatRetargetAt = 0f; combatRetargetLogAt = 0f; combatGoalAt = 0f;
+        combatRetargetVotes = 0; combatRetargetLogs = 0; combatRetargetOmitted = 0;
+        combatVolleyShots = combatShots; combatVolleyLogs = 0; combatVolleyOmitted = 0;
+        combatVolleyHoldLogs = 0; combatVolleyHoldSince = 0f; combatVolleyHoldLogAt = 0f;
+    }
+    private static string CombatTargetKey(AIActor actor)
+    {
+        if (actor == null) return "none";
+        return actor.name + "#" + actor.GetInstanceID().ToString(CultureInfo.InvariantCulture);
+    }
+    // Same predicate the COMBAT-ACTOR line already publishes as nativeHittable (RealPlayCombat.cs:254).
+    private static bool CombatHittable(AIActor actor)
+    {
+        if (actor == null || actor.IsGone || actor.specRigidbody == null) return false;
+        return actor.specRigidbody.enabled && actor.specRigidbody.CollideWithOthers;
+    }
+    // Bounded vote: one distance pass over the room list, then at most c_combatRetargetCandidates
+    // line-of-fire tests. Nearest stays the first rule; a body that can be hit beats one that cannot,
+    // and a clear native line of fire beats one a wall separates. FullRunMode keeps the original
+    // nearest-with-body pick so its boss/barrel contracts are untouched.
+    private AIActor CombatVoteTarget(List<AIActor> enemies, Vector2 here, out int compared)
+    {
+        AIActor[] near = new AIActor[c_combatRetargetCandidates];
+        float[] gaps = new float[c_combatRetargetCandidates];
+        int count = 0;
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            AIActor enemy = enemies[i];
+            if (enemy == null || enemy.specRigidbody == null) continue;
+            float gap = Vector2.Distance(here, enemy.CenterPosition);
+            int slot = count;
+            if (slot >= c_combatRetargetCandidates)
+            {
+                slot = c_combatRetargetCandidates - 1;
+                if (gaps[slot] <= gap) continue;
+            }
+            else count++;
+            while (slot > 0 && gaps[slot - 1] > gap)
+            { near[slot] = near[slot - 1]; gaps[slot] = gaps[slot - 1]; slot--; }
+            near[slot] = enemy; gaps[slot] = gap;
+        }
+        compared = count;
+        if (FullRunMode) return count > 0 ? near[0] : null;
+        for (int i = 0; i < count; i++)
+            if (CombatHittable(near[i]) && CombatClearLine(here, near[i].specRigidbody.UnitCenter)) return near[i];
+        for (int i = 0; i < count; i++)
+            if (CombatHittable(near[i])) return near[i];
+        return count > 0 ? near[0] : null;
+    }
+    private AIActor CombatSelectTarget(List<AIActor> enemies, Vector2 here, bool arrived, out string reason)
+    {
+        float now = Time.realtimeSinceStartup;
+        reason = "cadence";
+        bool alive = combatTarget != null && combatTarget.gameObject.activeInHierarchy
+            && combatTarget.healthHaver != null && !combatTarget.healthHaver.IsDead && !combatTarget.IsGone;
+        bool listed = false;
+        for (int i = 0; combatTarget != null && i < enemies.Count; i++)
+            if (enemies[i] == combatTarget) { listed = true; break; }
+        if (combatTarget != null && !alive)
+            reason = combatTarget.healthHaver != null && combatTarget.healthHaver.IsDead ? "dead" : "gone";
+        else if (combatTarget != null && !listed) reason = "gone";
+        else if (arrived) reason = "arrived";
+        if (combatTarget != null && alive && listed && !arrived && now < combatRetargetAt)
+        { reason = "keep"; return combatTarget; }
+        combatRetargetAt = now + (FullRunMode ? 0f : c_combatRetargetInterval);
+        combatRetargetVotes++;
+        int compared;
+        AIActor next = CombatVoteTarget(enemies, here, out compared);
+        string from = CombatTargetKey(combatTarget), to = CombatTargetKey(next);
+        bool changed = next != combatTarget;
+        combatTarget = next;
+        if (!changed && reason == "cadence" && now < combatRetargetLogAt) return combatTarget;
+        combatRetargetLogAt = now + c_combatRetargetHeartbeat;
+        if (combatRetargetLogs >= c_combatRetargetLogBudget) { combatRetargetOmitted++; return combatTarget; }
+        combatRetargetLogs++;
+        Log("COMBAT-RETARGET from=" + from + " to=" + to + " reason=" + reason
+            + " candidates=" + compared + " listed=" + enemies.Count + " vote=" + (changed ? "changed" : "same")
+            + " standoff=" + combatGoalReason + " votes=" + combatRetargetVotes);
+        return combatTarget;
+    }
+    private static bool CombatUnderfoot(Vector2 here, Vector2 point)
+    {
+        return Vector2.Distance(here, point) < c_combatStandoffMin;
+    }
+    // A hold point the walker already stands in is "arrived", not "done". Re-pick: mirrored strafe,
+    // then straight retreat, then close the distance to the live target. Every answer is still a
+    // world position the walker has to reach with CombatMoveTo, so native collision and the seal
+    // keep deciding what is possible; nothing here moves, damages or clears anything.
+    private Vector2 CombatStandoffGoal(RoomHandler room, Vector2 here, Vector2 aim, Vector2 away,
+        Vector2 held, ref Vector2 tangent, out string reason)
+    {
+        reason = "hold";
+        if (!CombatUnderfoot(here, held) && CombatClearLine(here, held)) return held;
+        reason = "mirror";
+        Vector2 mirrored = CombatRoomGoal(room, here - tangent * 3f + away * 3f);
+        if (!CombatUnderfoot(here, mirrored) && CombatClearLine(here, mirrored))
+        { tangent = -tangent; return mirrored; }
+        reason = "retreat";
+        Vector2 retreat = CombatRoomGoal(room, here + away * 3f);
+        if (!CombatUnderfoot(here, retreat) && CombatClearLine(here, retreat)) return retreat;
+        reason = "arrived";
+        Vector2 advance = CombatRoomGoal(room, aim);
+        if (!CombatUnderfoot(here, advance)) return advance;
+        return aim;
+    }
+    // Native gun cadence, floored at the old 0.20s and clamped: a NaN or absurd cooldown used to keep
+    // "now >= combatFireAt" false for the rest of the room, which stops firing without any native
+    // gate being closed. The clamp only brings the *attempt* forward; the gun still decides the shot.
+    private float CombatFireReadyAt(Gun gun, float now)
+    {
+        if (gun == null || gun.DefaultModule == null) return now + .20f;
+        float wait = gun.DefaultModule.cooldownTime + .06f;
+        if (float.IsNaN(wait) || wait < 0f) wait = 0f;
+        if (wait > c_combatFireWaitMax)
+        {
+            wait = c_combatFireWaitMax;
+            if (combatFireClamps++ == 0)
+                Log("COMBAT-VOLLEY clamp=cooldown max=" + c_combatFireWaitMax.ToString("0.00", CultureInfo.InvariantCulture)
+                    + " gun=" + gun.PickupObjectId);
+        }
+        return now + Math.Max(.20f, wait);
+    }
+    // Proof that the volley really happened (combatShots is incremented by the native
+    // PostProcessProjectile hook, RealPlayCombat.cs:155), plus a bounded note when the fire gate has
+    // been shut for a second or more while a live target and an uncleared room are both present.
+    // Observation only: nothing here presses or releases anything.
+    private void CombatObserveVolley(AIActor target, Vector2 aim, Vector2 here,
+        bool barrelShotClear, bool fireReady, float now)
+    {
+        if (combatShots != combatVolleyShots)
+        {
+            int delta = combatShots - combatVolleyShots;
+            combatVolleyShots = combatShots; combatVolleyHoldSince = 0f;
+            if (combatVolleyLogs >= c_combatVolleyLogBudget) { combatVolleyOmitted++; return; }
+            combatVolleyLogs++;
+            Log("COMBAT-VOLLEY shots=" + combatShots + " delta=" + delta + " target=" + CombatTargetKey(target)
+                + " range=" + Vector2.Distance(here, aim).ToString("0.00", CultureInfo.InvariantCulture)
+                + " clear=" + CombatClearLine(here, aim)
+                + " gun=" + (combatPlayer == null || combatPlayer.CurrentGun == null ? -1 : combatPlayer.CurrentGun.PickupObjectId));
+            return;
+        }
+        bool rolling = combatPlayer != null && combatPlayer.IsDodgeRolling;
+        bool overridden = combatPlayer != null && combatPlayer.IsInputOverridden;
+        if (target != null && barrelShotClear && fireReady && !rolling && !overridden && !combatHolding)
+        { combatVolleyHoldSince = 0f; return; }
+        if (combatVolleyHoldSince <= 0f) { combatVolleyHoldSince = now; return; }
+        // A normal cooldown is below this, so only a gate that really stays shut is reported.
+        if (now - combatVolleyHoldSince < c_combatVolleyHoldSeconds || now < combatVolleyHoldLogAt) return;
+        combatVolleyHoldLogAt = now + c_combatVolleyHoldLogInterval;
+        if (combatVolleyHoldLogs >= c_combatVolleyHoldBudget) { combatVolleyOmitted++; return; }
+        combatVolleyHoldLogs++;
+        Log("COMBAT-VOLLEY shots=" + combatShots + " delta=0 held="
+            + (target == null ? "no-target" : !barrelShotClear ? "barrel" : rolling ? "rolling"
+                : overridden ? "override" : !fireReady ? "cooldown" : combatHolding ? "holding" : "gate")
+            + " seconds=" + (now - combatVolleyHoldSince).ToString("0.00", CultureInfo.InvariantCulture)
+            + " target=" + CombatTargetKey(target)
+            + " range=" + Vector2.Distance(here, aim).ToString("0.00", CultureInfo.InvariantCulture)
+            + " fireIn=" + (combatFireAt - now).ToString("0.00", CultureInfo.InvariantCulture)
+            + " rolling=" + rolling + " override=" + overridden + " holding=" + combatHolding
+            + " clear=" + barrelShotClear);
     }
     private void ObserveCombatState(string phase, int targetable)
     {
@@ -792,10 +998,14 @@ public sealed partial class RealPlayProbe
         bool nativeControlsInput = FullRunMode && player.IsInputOverridden;
         if (nativeControlsInput) SuspendFullRunInput(player);
         if (FullRunMode) ObserveFullRunControl(player, enemies.Count);
-        AIActor target = null;
-        foreach (AIActor enemy in enemies)
-            if (enemy.specRigidbody != null && (target == null || Vector2.Distance(here, enemy.CenterPosition)
-                < Vector2.Distance(here, target.CenterPosition))) target = enemy;
+        // Re-vote the target before anything is aimed at or walked toward. The previous pick was a
+        // fresh local every frame with no identity and no record, so "the bot has a target" and "the
+        // bot stands on its own cell" could be true at the same time with nothing to show for it.
+        bool arrived = combatArrivedRetarget;
+        combatArrivedRetarget = false;
+        string targetReason;
+        AIActor target = CombatSelectTarget(enemies, here, arrived, out targetReason);
+        if (target != null) combatTargetReason = targetReason;
         float barrelClearance = 0f;
         bool barrelThreat = FullRunMode && FullRunBarrelThreats(enemies, out barrelClearance);
         if (FullRunMode) barrelClearance = FullRunBarrelStandClearance(barrelClearance);
@@ -813,17 +1023,42 @@ public sealed partial class RealPlayProbe
                 CaptureProbeScreenshot(Path.Combine(output, "combat-live-" + combatLiveCaptures + ".png"));
             }
             bool barrelShotClear = !barrelThreat && (!FullRunMode || FullRunBarrelInputClear(here, aim - here, 100f, true));
-            if (combatHolding && (now >= combatReleaseAt || !barrelShotClear)) CombatTrigger(false);
-            if (barrelShotClear && !combatHolding && now >= combatFireAt && !player.IsDodgeRolling && !player.IsInputOverridden)
+            // The pulse deadline releases the trigger. The watchdog covers a deadline that never
+            // advances; releasing the trigger cannot create a shot, so it cannot make the run accept
+            // anything the native gun would not have done on its own.
+            if (combatHolding && (now >= combatReleaseAt || !barrelShotClear || now - combatHoldSince >= c_combatHoldMax))
+                CombatTrigger(false);
+            bool fireReady = now >= combatFireAt;
+            if (barrelShotClear && !combatHolding && fireReady && !player.IsDodgeRolling && !player.IsInputOverridden)
             {
-                CombatTrigger(true); combatReleaseAt = now + 0.10f;
-                combatFireAt = now + Math.Max(0.20f, player.CurrentGun.DefaultModule.cooldownTime + 0.06f);
+                CombatTrigger(true); combatReleaseAt = now + 0.10f; combatHoldSince = now;
+                combatFireAt = CombatFireReadyAt(player.CurrentGun, now);
             }
+            // Logs the real volley count and, bounded, why a live target was left unfired at.
+            CombatObserveVolley(target, aim, here, barrelShotClear, fireReady, now);
             Vector2 away = (here - aim).normalized;
             if (away.sqrMagnitude < 0.1f) away = Vector2.down;
             Vector2 tangent = new Vector2(-away.y, away.x) * (role == "A" ? 1f : -1f);
             bool approach;
             goal = CombatTargetGoal(player.CurrentRoom, here, aim, away, ref tangent, out approach);
+            // A hold point that is already underfoot is "arrived", not "room clear": every retarget
+            // tick re-derives it (mirror the strafe, retreat, then close in on the live target), so a
+            // sealed room is never left standing still on the walker's own cell.
+            // FullRunMode keeps CombatTargetGoal alone.
+            if (!FullRunMode)
+            {
+                // Bounded: a new target is followed at once, everything else waits for the cadence,
+                // so the extra CombatRoomGoal scans can never run once per frame.
+                bool stale = combatHoldGoalTarget != target || now >= combatGoalAt;
+                if (stale)
+                {
+                    combatGoalAt = now + c_combatRetargetInterval;
+                    goal = CombatStandoffGoal(player.CurrentRoom, here, aim, away, goal, ref tangent, out combatGoalReason);
+                    combatHoldGoal = goal; combatHoldGoalTarget = target;
+                    if (combatGoalReason == "arrived") combatArrivedRetarget = true;
+                }
+                else if (Vector2.Distance(here, combatHoldGoal) >= c_combatStandoffMin) goal = combatHoldGoal;
+            }
             if (FullRunMode && barrelClearance > 0f)
             {
                 Vector2 retreat = FullRunBarrelFightGoal(player.CurrentRoom, goal, barrelClearance);
@@ -850,7 +1085,12 @@ public sealed partial class RealPlayProbe
             CombatTrigger(false);
             if (!nativeControlsInput && FullRunMode && barrelClearance > 0f)
                 goal = FullRunBarrelFightGoal(player.CurrentRoom, goal, barrelClearance);
+            // No target at all: keep the bounded note so a sealed room with nothing selectable is
+            // visible instead of looking like a quiet fight. A target that exists while the product
+            // owns input is not "no target", so that case publishes nothing here.
+            if (target == null) CombatObserveVolley(null, here, here, true, true, Time.realtimeSinceStartup);
         }
+        combatFightGoal = goal;
         if (!player.IsInputOverridden && !player.IsDodgeRolling) CombatMoveTo(goal);
         if (FullRunMode) FireFullRunThroneObstacle(phase, enemies.Count);
         if (Time.realtimeSinceStartup >= combatLogAt)
@@ -886,11 +1126,14 @@ public sealed partial class RealPlayProbe
     {
         combatPath.Clear(); combatPathAt = 0;
         combatProgressAt = Time.realtimeSinceStartup; combatAvoidUntil = 0f;
+        // A room owns its own target and its own bounded diagnostics; nothing here survives the room.
+        CombatTargetReset();
         CombatWalkArm(room);
         int seenBefore = combatSeen.Count, bossesBefore = combatBossSeen.Count;
         bool clearedBossRevisit = FullRunMode && fullRunClearedBossRooms.Contains(room);
         float until = Time.realtimeSinceStartup + 75f;
         Vector2 goal = CombatRoomGoal(room, room.area.UnitCenter);
+        combatFightGoal = goal;
         Log("COMBAT-ROOM floor=" + floor + " step=" + step + " name=" + room.GetRoomName() + " category=" + room.area.PrototypeRoomCategory);
         if (FullRunMode)
         {
@@ -941,7 +1184,9 @@ public sealed partial class RealPlayProbe
                 combatPlayer.usingForcedInput = false; combatPlayer.forcedInput = Vector2.zero;
                 combatHolding = false;
             }
-            else CombatTick("fight", goal);
+            // The fight tick publishes the goal it actually walked toward, so a target-less frame
+            // falls back to the live fight point instead of the room anchor the room was entered at.
+            else CombatTick("fight", combatFightGoal);
             int enemies = CombatEnemies(room).Count;
             sawEnemy |= enemies > 0;
             bool clear = enemies == 0 && !room.IsSealed;
@@ -957,9 +1202,16 @@ public sealed partial class RealPlayProbe
                 if (Time.realtimeSinceStartup - clearSince >= 2f) break;
             }
             else clearSince = -1f;
-            if (Time.realtimeSinceStartup > fightUntil) throw new TimeoutException("Combat room did not clear " + room.GetRoomName());
+            if (Time.realtimeSinceStartup > fightUntil)
+            {
+                // The failing frame must leave behind which target was last voted and whether any
+                // real volley happened; the greppable throw text itself is unchanged.
+                CombatRetargetSummary(room);
+                throw new TimeoutException("Combat room did not clear " + room.GetRoomName());
+            }
             yield return null;
         }
+        CombatRetargetSummary(room);
         CombatTrigger(false); combatPlayer.forcedInput = Vector2.zero;
         if (sawEnemy || combatSeen.Count > seenBefore) combatClears++;
         if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
