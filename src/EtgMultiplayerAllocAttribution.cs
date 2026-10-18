@@ -23,6 +23,17 @@ namespace EtgMultiplayer
         private long allocPrevD = -1;
         private long allocModSum, allocOtherSum, allocPreSum, allocMidSum, allocTailSum;
         private long allocFrames;
+        // #23 / 用户 2026-10-19 观察：可破坏物破碎 与 近距离多弹幕命中 会"突然卡一下"。
+        // 两件事的共同点是**同帧大量 Wwise PostEvent**，而 `PostAuthoredAudio` 是每个 PostEvent
+        // 都要走的 Harmony 钩子（还会沿 transform 父链找 NativeEnemyQuarantine）。
+        // 下面把钩子耗时按帧累计，并在长帧里记录"该帧钩子占多少"。
+        internal long aaHookTicks;
+        internal int aaHookCalls;
+        private float aaFrameStartRealtime;
+        private long aaWinCalls, aaWinTicks;
+        private float aaWinWorstFrameMs, aaWinWorstHookMs;
+        private int aaWinWorstCalls;
+        private float aaReportAt = -100f;
         private int allocGcPrev = -1;
         private int allocGcCount;
         private long allocNegativeFrames;
@@ -53,6 +64,9 @@ namespace EtgMultiplayer
         private void AllocFrameBegin()
         {
             AllocSelfTest();
+            aaFrameStartRealtime = Time.realtimeSinceStartup;
+            aaHookTicks = 0;
+            aaHookCalls = 0;
             allocMarkA = AllocNow();
         }
 
@@ -90,7 +104,38 @@ namespace EtgMultiplayer
             if (allocGcPrev >= 0 && gcNow > allocGcPrev) allocGcCount += gcNow - allocGcPrev;
             allocGcPrev = gcNow;
             float now = Time.unscaledTime;
+            float frameMs = (Time.realtimeSinceStartup - aaFrameStartRealtime) * 1000f;
+            double hookMs = aaHookTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            aaWinCalls += aaHookCalls;
+            aaWinTicks += aaHookTicks;
+            if (frameMs > aaWinWorstFrameMs)
+            {
+                aaWinWorstFrameMs = frameMs;
+                aaWinWorstHookMs = (float)hookMs;
+                aaWinWorstCalls = aaHookCalls;
+            }
+            if (now - aaReportAt >= 10f) AaReport(now);
             if (now - allocReportAt >= 10f) AllocReport(now);
+        }
+
+        private void AaReport(float now)
+        {
+            double f = allocFrames > 0 ? allocFrames : 1;
+            double totalHookMs = aaWinTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            LogBoth("AUDIO-HOOK role=" + (IsClient ? "client" : "host")
+                + " t=" + now.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " calls=" + aaWinCalls
+                + " perFrame=" + ((double)aaWinCalls / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " hookMsTotal=" + totalHookMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " worstFrameMs=" + aaWinWorstFrameMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " worstFrameHookMs=" + aaWinWorstHookMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                + " worstFrameCalls=" + aaWinWorstCalls);
+            aaReportAt = now;
+            aaWinCalls = 0;
+            aaWinTicks = 0;
+            aaWinWorstFrameMs = 0f;
+            aaWinWorstHookMs = 0f;
+            aaWinWorstCalls = 0;
         }
 
         private void AllocReport(float now)

@@ -226,3 +226,46 @@ boss 副本 `EtgmEnemy_39` **`boss=1` 但 `gone=1`**。链路：
 ⇒ 结论修正：#242 的"卡"**不是**"动画器没跑"，而是 (a) 副本没有被唤醒（已修）、
 (b) 入场窗口内主机不下发 `introSprite` 且本体 `bodyOn=0`、客机无替代画面。
 (b) 仍**未修**，也没有主机侧同窗口截图作对照（夹具只截 B 端）。
+## 13. 更正（2026-10-19，用户追问后复核）：入场替身动画其实在跑，§12.4 的判据测错了对象
+
+§12.4 写"入场窗口客机 boss 本体仍是静止贴片"，依据是 `boss-shots/index.tsv` 里 `spriteId=144` 恒定。
+**那个字段取的是 `actor.sprite`（boss 本体）**，而 Gatling Gull 的入场期本体是**隐藏**的（`flags&4==0`），
+屏幕上是另一具**替身**（`GatlingGullIntroDoer.gullAnimator.Sprite`）。所以那次度量测的是一个不在画面上的对象。
+
+换成替身自己的读数量（同一 run，`native/B/player.log` 的 `BOSS-ANIM`）：
+
+```
+grep -h BOSS-ANIM build/bossawake-run9-20261019-0350/native/B/player.log | grep -o "introSpr=[-0-9]* introOn=[-0-9]*" | sort | uniq -c
+    136 introSpr=-1  introOn=-1     ← 替身还没建立（入场前的大段）
+      1 introSpr=12  introOn=1
+      1 introSpr=127 introOn=1
+      1 introSpr=130 introOn=1
+      1 introSpr=143 introOn=1
+      1 introSpr=9   introOn=1      ← 5 个采样 5 个**不同**贴片 id
+      2 introSpr=92  introOn=0
+```
+
+⇒ 替身在 `introOn=1` 的 5 个采样里取了 5 个不同 sprite id ⇒ **客机的入场替身动画是在推进的**。
+结论更正：#242 里"动画器没跑/替身从不重放"这条**不成立**；当前**没有**已证实的入场动画缺陷。
+
+同一 run 的 `flags` 序列也支持这一点：
+
+```
+112 flags=8   phase=0     ← 入场前
+  1 flags=105 phase=1 / 1 flags=105 phase=2   ← 入场开始，本体仍不画
+  1 flags=123 phase=4
+  1 flags=91  phase=7 / 10 / 12（共 4 条）    ← bit4=16 置位 = 替身 renderer 开
+  2 flags=74 / 22 flags=78 phase=14
+```
+
+`flags=91 = 64+16+8+2+1`：影子/替身/gull/已交战/入场中 —— 替身这一段确实在画。
+
+### 13.1 仍然没解决的（不许混为一谈）
+
+- **非 Gull boss 的入场通道从未被观测到**：run9 / run11 / run12 / run16 / run17 的 `BOSS-ANIM` 全部只有 `id=39`
+  （Gatling Gull），尽管 run16/run17 的 `PROGRESSION-FLOOR floor=2 passed=True`。夹具走进 2 层后就停在 240/700 秒，
+  没走到 2 层 boss 房（`COMBAT-ROOM ... category=BOSS` 每轮只有 1 条），所以"2 层也卡"里的 boss 部分**至今零观测**。
+- **入场期玩家控制权不对称**：客机 150 帧全部 `timeScale=1.000`、`inputOverride=1`；
+  主机原生入场会把 `Time.timeScale` 压到 0。位移本身没有逐帧记录 ⇒ "客机入场时玩家能移动"**未验证**（只有 inputOverride 这个间接量）。
+- **验收口径要改**：boss 动画的"每秒不同帧数 / 最长连续相同帧"必须对**替身**或屏幕区域取，
+  不能对 `actor.sprite` 取（本轮就是这么错的）。

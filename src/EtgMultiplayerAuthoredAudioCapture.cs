@@ -159,6 +159,9 @@ namespace EtgMultiplayer
 
         public static uint PostAuthoredAudio(string eventName, GameObject emitter, UnityEngine.Object source, int site)
         {
+            // 用户 2026-10-19 观察：怪物砸可破坏物、近距离多弹幕命中角色时会"突然卡一下"。
+            // 这两个事件都是**同帧大量 PostEvent**。这里的计时就是判定"音效捕获钩子本身占多少"。
+            long audioHookStart = System.Diagnostics.Stopwatch.GetTimestamp();
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.IsClient && IsQuarantinedAuthoredAudioSource(source))
                 return 0;
@@ -194,6 +197,11 @@ namespace EtgMultiplayer
             {
                 if (origin.plugin != null) origin.plugin.authoredAudioPostsInFlight--;
                 if (journal != null) journal.Cancel(sequence);
+                if (plugin != null)
+                {
+                    plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;
+                    plugin.aaHookCalls++;
+                }
             }
         }
 
