@@ -165,6 +165,18 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.IsClient && IsQuarantinedAuthoredAudioSource(source))
                 return 0;
+            // 客机不产生 authored audio，CaptureAuthoredAudioOrigin() 在客机上恒为 default。
+            // 原实现仍继续跑 CaptureAuthoredAudioEnemyOwner（遍历全部 enemyStates）、
+            // CaptureAuthoredAudioEmitterOwner（必要时 AddComponent）和 journal Reserve——
+            // 每个 PostEvent 都付一次；受击/密集弹幕时同帧几十次 PostEvent，正好对应用户
+            // "客机受击明显掉帧"。客机只需要原生播放（隔离源仍返回 0）。
+            if (plugin != null && plugin.IsClient)
+            {
+                uint clientPlayingId = AkSoundEngine.PostEvent(eventName, emitter);
+                plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;
+                plugin.aaHookCalls++;
+                return clientPlayingId;
+            }
             AuthoredAudioOrigin origin = plugin == null ? default(AuthoredAudioOrigin) : plugin.CaptureAuthoredAudioOrigin();
             AuthoredAudioEnemyOwner owner = origin.plugin == null ? default(AuthoredAudioEnemyOwner)
                 : plugin.CaptureAuthoredAudioEnemyOwner(source, site);

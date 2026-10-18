@@ -427,3 +427,23 @@ if (!sessionStarted || !CanCreateEnemyDummies())
 （run36 `failing=meeting`，但 `phase=2 present=2/2 boarded=True intro=True`）。phase/landing/boarding/intro
 仍由 `BossAssemblyHandshake` 要求。
 
+
+## 16. 客机音频 PostEvent 快路径（2026-10-19 05:3x）
+
+`src/EtgMultiplayerAuthoredAudioCapture.cs` 的 `PostAuthoredAudio` 原先在客机也继续执行：
+
+- `CaptureAuthoredAudioOrigin()`（客机恒 default，但仍调用）；
+- `CaptureAuthoredAudioEnemyOwner()`（遍历全部 `enemyStates`）；
+- `CaptureAuthoredAudioEmitterOwner()`（必要时 `AddComponent`）；
+- `AuthoredAudioJournal.Reserve()`。
+
+客机不产生 authored audio；这些工作对客机没有语义。受击/密集弹幕时同帧几十次 `PostEvent`，
+正好对应用户"客机受击明显掉帧"。已加客机快路径：隔离源仍返回 0，其余直接原生 `PostEvent` 后返回。
+
+run38（`build/audiofast-run38-20261019-0545`，候选 `8B7DD4BE…`，direct-boss 夹具，1000 HP）：
+- wrapper `status=PASS`、`failure=""`；两端打完 Gull。
+- 入场起点 host commit 05:29:44.943 → client BEGIN 05:29:45.114（171 ms）。
+- 客机 `FRAME-STATS` 末窗：p99 **99.20 ms**、over100 37/4096；run37 同夹具 p99 96.93、over100 26/4096。
+- 客机 `AUDIO-HOOK` 仅 1–9 calls/10s ⇒ 该窗口音效密度太低，**测不出快路径的收益**；密集战斗未验证。
+
+⇒ 快路径是减少每事件开销的确定性改动，但本窗口没有可测帧耗时改善；不能声称"受击掉帧已修"。
