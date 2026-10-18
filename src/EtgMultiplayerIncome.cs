@@ -924,6 +924,14 @@ namespace EtgMultiplayer
         public const byte Rejected = 2;  // host refused (no origin, no replica, ...)
         public const byte Expired = 3;   // the coin's window closed
         public const byte Duplicate = 4; // answered from the record
+        // #239 R2: a rejection that is *final*.  `Rejected` stays retryable - the
+        // claimant may simply be too far away this instant - while this value says
+        // "this host has no such coin (any more)", which no retry can change.  The
+        // claimant must retire its local copy instead of re-claiming.  Additive on
+        // the wire: the outcome byte keeps its place and size, and a receiver that
+        // does not know the value ignores the answer exactly as before (the
+        // transaction stays open and retries).
+        public const byte RejectedGone = 5;
 
         public static string Name(byte outcome)
         {
@@ -933,6 +941,7 @@ namespace EtgMultiplayer
                 case Rejected: return "Rejected";
                 case Expired: return "Expired";
                 case Duplicate: return "Duplicate";
+                case RejectedGone: return "RejectedGone";
                 default: return "None";
             }
         }
@@ -1092,6 +1101,11 @@ namespace EtgMultiplayer
         // well-behaved participants, but the transaction must still end rather than
         // retry forever if it ever does (that was the pre-fix behaviour).
         public const byte Mismatched = 5;
+        // #239 R2: the host answered "the coin is gone" (final).  The caller stops
+        // claiming this coin and retires the local replica in
+        // `ReleaseRejectedCoinClaim`; the state exists so that transition cannot be
+        // confused with a retryable rejection.
+        public const byte Gone = 6;
 
         public uint ClaimId;
         public uint CoinId;
@@ -1140,7 +1154,8 @@ namespace EtgMultiplayer
         {
             if (result.ClaimId != ClaimId) return false;
             if (result.Outcome != CoinClaimOutcome.Accepted && result.Outcome != CoinClaimOutcome.Rejected
-                && result.Outcome != CoinClaimOutcome.Expired && result.Outcome != CoinClaimOutcome.Duplicate)
+                && result.Outcome != CoinClaimOutcome.Expired && result.Outcome != CoinClaimOutcome.Duplicate
+                && result.Outcome != CoinClaimOutcome.RejectedGone)
                 return false;
             if (result.Outcome == CoinClaimOutcome.Duplicate && result.CommitSeq == 0UL) return false;
             if (result.CoinId != CoinId)
@@ -1167,6 +1182,17 @@ namespace EtgMultiplayer
                 // The window closed without a decision: keep the latch, the
                 // caller must go through recovery rather than mint locally.
                 State = Expired;
+                return true;
+            }
+            if (result.Outcome == CoinClaimOutcome.RejectedGone)
+            {
+                // #239 R2: final answer.  Unlatch (the native pickup must never pay
+                // this coin locally) and let the caller retire the replica; retrying a
+                // coin the host does not have is what kept one client sending claims
+                // (clean9/clean7b: coin=27, distance=0.0, floor=0/0, claim id +15 per
+                // logged retry, for as long as the coin stayed in the world).
+                State = Gone;
+                Latched = false;
                 return true;
             }
             return false;

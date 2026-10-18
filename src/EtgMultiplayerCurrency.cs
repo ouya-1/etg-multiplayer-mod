@@ -39,6 +39,8 @@ namespace EtgMultiplayer
     //   MsgCoinClaim    client->host floor: coinId u32 | claimId u32 | x f32 | y f32 (22B)
     //   MsgCoinAnnounce client->host floor: token u32 | pickupId u16 | amount u16 | x f32 | y f32 | sourceEventId u64 | ordinal u32 (34B)
     //   MsgCoinResult   host->client floor: claimId u32 | coinId u32 | outcome u8 | revision u32 | amount u16 | commitSeq u64 | cumulative i64 (37B)
+    //                   outcome: 1 Accepted | 2 Rejected (retryable) | 3 Expired | 4 Duplicate |
+    //                            5 RejectedGone (final: the host has no such coin; #239 R2)
     //   MsgCoinGrant    host->all    run  : branch 16B | commitSeq u64 | cumulative i64 | coinId u32 | contentHash u32 | amount u16 | collectorSlot u8 | sourceEventId u64 | ordinal u32 | terminalRevision u32 (65B)
     //   MsgCoinGrantAck client->host run  : branch 16B | commitSeq u64 | durableCommit u64 | durableEarned i64 | walletRevision u32 | state u8 (51B)
     //   MsgCoinAdopt    host->client floor: token u32 | coinId u32 | revision u32 (22B; coinId 0 = explicit rejection)
@@ -133,6 +135,16 @@ namespace EtgMultiplayer
             public byte phase;
             public byte collectorSlot;
             public float claimRetryAt;
+            // #239 R2: claims this COIN opened on this client, counted across
+            // transactions.  `CoinClaimAttemptBudget` used to bound only one open
+            // transaction, and every refusal ends its transaction, so a host that
+            // refused each touch restarted the budget at one forever.
+            public int claimAttempts;
+            public bool claimStarved;
+            // Host side: claims refused for this coin (the `attempts=` field of the
+            // reject line) and the one-shot evidence line for a coin that starts
+            // being accepted after it had been refused.
+            public int claimRejects;
             public uint revision;
             public ulong sourceEventId;
             public uint ordinal;
@@ -371,6 +383,12 @@ namespace EtgMultiplayer
         private long coinClaimMismatched;
         private long coinClaimStalePoseAccepts;
         private long coinClaimsReceived;
+        // #239 R2: final "the coin is gone" answers (host: claims answered that way;
+        // client: replicas retired because of one).
+        private long coinClaimGoneRejects;
+        // #239 R1: coins that had been refused before the live pose let the claim
+        // land; the first few print the before/after distance evidence.
+        private long coinClaimLateAccepts;
         private long coinSpawnResends;
         private long incomeCoveredDuplicates;
         private long incomeProtocolErrors;
@@ -751,6 +769,28 @@ namespace EtgMultiplayer
                 if (coin.pickup != null) ResetCoinPickupLatch(coin.pickup);
                 return;
             }
+            // #239 R2: the 40-attempt budget only ever bounded ONE open transaction
+            // (the retry tick of `clientClaims`).  A refusal is an answer, so the
+            // refused transaction leaves `clientClaims` at once and the next touch
+            // opens a fresh one whose `Attempts` is 1 again - that is why the budget
+            // never fired for a coin the host kept refusing (clean9/clean7b: coin=27,
+            // a new claim id every logged retry, for minutes).  Count per coin here and
+            // fall back to the slow cadence past the budget.  The coin keeps retrying
+            // slowly instead of locking out, so a real touch still lands.
+            coin.claimAttempts++;
+            if (coin.claimAttempts > CoinClaimAttemptBudget)
+            {
+                coin.claimRetryAt = Time.unscaledTime + CoinClaimSlowRetrySeconds;
+                if (!coin.claimStarved)
+                {
+                    coin.claimStarved = true;
+                    coinClaimStarved++;
+                    LogBoth("Coin " + coin.coinId + " claim attempts reached the "
+                        + CoinClaimAttemptBudget + "-attempt budget: fast re-claims stop,"
+                        + " slow retry every " + CoinClaimSlowRetrySeconds + "s (attempts="
+                        + coin.claimAttempts + " refusals=" + coin.claimRejects + ")");
+                }
+            }
             CoinClaimTransaction txn = new CoinClaimTransaction();
             txn.ClaimId = NextCoinClaimId();
             txn.CoinId = coin.coinId;
@@ -784,11 +824,36 @@ namespace EtgMultiplayer
         private void ReleaseRejectedCoinClaim(CoinClaimTransaction txn)
         {
             WorldCoin coin;
+            // #239 R2: "the coin is gone" is final, so this process stops being the
+            // last holder of a replica nobody can settle: install the tombstone first
+            // (a late spawn/adopt must not revive it) and only then drop the display
+            // copy.  Without this the refusal below returned as if nothing happened and
+            // the very next touch opened another claim (`coin=27 distance=0.0 floor=0/0`).
+            if (txn.State == CoinClaimTransaction.Gone)
+            {
+                if (!coinTerminals.IsTerminal(txn.CoinId))
+                {
+                    bool tombstone = txn.ResultRevision != 0u
+                        && coinTerminals.InstallTerminal(txn.CoinId, CoinTerminalState.Expired,
+                            txn.ResultRevision);
+                    if (!tombstone)
+                        tombstone = coinTerminals.MarkTerminal(txn.CoinId, CoinTerminalState.Expired, 0UL);
+                    if (tombstone) DestroyCoinReplica(txn.CoinId);
+                    coinClaimGoneRejects++;
+                    LogBoth("Coin claim " + txn.ClaimId + " answered gone: coin=" + txn.CoinId
+                        + " replica retired=" + (tombstone ? 1 : 0) + " revision=" + txn.ResultRevision
+                        + " attempts=" + txn.Attempts + " (no further claims)");
+                }
+                return;
+            }
             if (!worldCoins.TryGetValue(txn.CoinId, out coin) || coin.pickup == null
                 || coinTerminals.IsTerminal(txn.CoinId) || coin.phase != CoinPhaseGrounded) return;
             foreach (CoinClaimTransaction pending in clientClaims.Values)
                 if (pending.CoinId == txn.CoinId) return;
-            coin.claimRetryAt = Time.unscaledTime + CoinRejectedTouchRetrySeconds;
+            float retryAt = Time.unscaledTime + CoinRejectedTouchRetrySeconds;
+            // #239 R2: the refusal that ends a starved coin's transaction must not
+            // shorten its slow cadence back to the ordinary touch cooldown.
+            if (retryAt > coin.claimRetryAt) coin.claimRetryAt = retryAt;
             ResetCoinPickupLatch(coin.pickup);
             coin.pickup.PreventPickup = false;
         }
@@ -824,10 +889,35 @@ namespace EtgMultiplayer
 
             WorldCoin coin;
             int slot = connection.assignedSlot;
-            bool valid = worldCoins.TryGetValue(coinId, out coin)
-                && !coinTerminals.IsTerminal(coinId) && slot > 0 && slot <= 3;
+            bool found = worldCoins.TryGetValue(coinId, out coin);
+            bool terminal = coinTerminals.IsTerminal(coinId);
+            // #239 R2: "this coin is not here (any more)" has to be answered
+            // differently from "you are too far away".  `Rejected` re-arms the claim,
+            // so answering a missing coin that way is what made one client re-claim a
+            // coin the host had already retired for as long as it stayed in the world.
+            // Coin ids are allocated monotonically and never reused, so an id below
+            // `nextCoinId` was minted here and cannot come back: final.  An id this
+            // host never minted is only an unknown/stale claim and stays retryable.
+            bool gone = terminal || (!found && coinId != 0u && coinId < nextCoinId);
+            bool valid = found && !terminal && slot > 0 && slot <= 3;
+            // #239 R1: `coin.position` is the entry pose, written once when the coin
+            // entered the world (`RegisterHostWorldCoin`).  `LootEngine` throws the
+            // pickup and `PickupMover` drags it afterwards
+            // (decompiled/LootEngine.cs:85-96/:127), so the live transform is the only
+            // pose that says where the coin is now; the registered pose is only the
+            // fallback for a process whose display copy is gone.  Widening
+            // `CoinClaimMaxDistanceSq` would accept claims from across the room instead
+            // of fixing the pose.
+            Vector2 registeredPos = found ? coin.position : at;
+            Vector2 livePos = registeredPos;
+            if (found && coin.pickup != null)
+            {
+                Vector2 live = coin.pickup.transform.position;
+                if (IsFinite(live.x) && IsFinite(live.y)) livePos = live;
+            }
             Vector2 claimerPos = at;
             int claimerFloor = coin != null ? coin.floor : myFloor;
+            float poseAge = -1f;
             Peer player;
             if (valid && remotePlayers.TryGetValue(slot, out player) && player.hasPos)
             {
@@ -840,29 +930,52 @@ namespace EtgMultiplayer
                 // rejection.
                 claimerPos = player.lastPos;
                 claimerFloor = player.floor;
-                if (Time.unscaledTime - player.poseUpdatedAt > CoinClaimPoseFreshSeconds
+                poseAge = Time.unscaledTime - player.poseUpdatedAt;
+                if (poseAge > CoinClaimPoseFreshSeconds
                     && IsFinite(at.x) && IsFinite(at.y)
-                    && (at - coin.position).sqrMagnitude <= CoinClaimMaxDistanceSq)
+                    && (at - livePos).sqrMagnitude <= CoinClaimMaxDistanceSq)
                 {
                     claimerPos = at;
                     coinClaimStalePoseAccepts++;
                 }
             }
             if (!valid || claimerFloor != coin.floor
-                || (claimerPos - coin.position).sqrMagnitude > CoinClaimMaxDistanceSq
+                || (claimerPos - livePos).sqrMagnitude > CoinClaimMaxDistanceSq
                 || IsCoopDown(slot))
             {
                 coinCollectRejects++;
+                if (coin != null) coin.claimRejects++;
                 // The rejection is recorded too: a duplicate of the same claim
                 // gets the same answer instead of a second look.
                 RecordAndSendClaimAnswer(new CoinClaimResult {
-                    ClaimId = claimId, CoinId = coinId, Outcome = CoinClaimOutcome.Rejected,
-                    ResultRevision = coin != null ? coinTerminals.RevisionOf(coinId) : 0u,
+                    ClaimId = claimId, CoinId = coinId,
+                    Outcome = gone ? CoinClaimOutcome.RejectedGone : CoinClaimOutcome.Rejected,
+                    ResultRevision = coinTerminals.RevisionOf(coinId),
                     Amount = coin != null ? coin.amount : 0 }, connection.handle);
+                // #239 R1/R2 diagnostics: `live` is the pose the check used, `reg` the
+                // registered entry pose (the old source of the check), `poseAge` the age
+                // of the authoritative player sample (- = no sample), and `attempts` how
+                // many claims this coin has been refused already (- = the coin is not in
+                // this host's live set, so there is no per-coin count to report).
                 if (ShouldLogCoinClaim()) LogBoth("Coin claim rejected: coin=" + coinId + " claim=" + claimId + " slot=" + slot
-                    + " distance=" + Vector2.Distance(claimerPos, coin != null ? coin.position : claimerPos).ToString("F1")
+                    + " gone=" + (gone ? 1 : 0)
+                    + " distance=" + Vector2.Distance(claimerPos, livePos).ToString("F1")
+                    + " live=" + livePos + " reg=" + registeredPos
+                    + " poseAge=" + (poseAge < 0f ? "-" : poseAge.ToString("F2"))
+                    + " attempts=" + (coin != null ? coin.claimRejects.ToString() : "-")
                     + " floor=" + claimerFloor + "/" + (coin != null ? coin.floor : 0));
                 return;
+            }
+            // #239 R1 evidence: a coin that used to be refused now lands, with the
+            // distance that the live pose produced next to the registered pose it was
+            // measured against before.
+            if (coin.claimRejects > 0 && coinClaimLateAccepts < 8)
+            {
+                coinClaimLateAccepts++;
+                LogBoth("Coin claim accepted after " + coin.claimRejects + " refusals: coin=" + coinId
+                    + " claim=" + claimId + " distance=" + Vector2.Distance(claimerPos, livePos).ToString("F1")
+                    + " live=" + livePos + " reg=" + registeredPos
+                    + " poseAge=" + (poseAge < 0f ? "-" : poseAge.ToString("F2")));
             }
             if (coin.isMeta)
             {
@@ -919,10 +1032,15 @@ namespace EtgMultiplayer
             }
             clientClaims.Remove(result.ClaimId);
             if (txn.State == CoinClaimTransaction.Rejected) ReleaseRejectedCoinClaim(txn);
+            // #239 R2: a final "the coin is gone" answer ends this coin on this process
+            // too - the transaction is already gone and the replica is retired instead
+            // of being re-claimed on the next touch.
+            if (txn.State == CoinClaimTransaction.Gone) ReleaseRejectedCoinClaim(txn);
             // Successful receipts wait for the authoritative commit/removal.
             // Rejection only re-arms another claim; it never credits a wallet.
             if (ShouldLogCoinClaim()) LogBoth("Coin claim " + result.ClaimId + " answered: coin=" + result.CoinId + " outcome="
                 + CoinClaimOutcome.Name(result.Outcome) + " commit=" + result.CommitSeq
+                + " attempts=" + txn.Attempts
                 + " (" + txn.Describe() + ")");
         }
 
@@ -974,9 +1092,12 @@ namespace EtgMultiplayer
                 if (claimId != 0u)
                 {
                     coinClaimTerminalRejects++;
+                    // #239 R2: the coin is already terminal, so this answer is final:
+                    // the claimant retires its replica instead of re-claiming a coin no
+                    // commit can ever pay.
                     RecordAndSendClaimAnswer(new CoinClaimResult {
                         ClaimId = claimId, CoinId = coin != null ? coin.coinId : 0u,
-                        Outcome = CoinClaimOutcome.Rejected,
+                        Outcome = CoinClaimOutcome.RejectedGone,
                         ResultRevision = coin != null ? coinTerminals.RevisionOf(coin.coinId) : 0u,
                         Amount = coin != null ? coin.amount : 0,
                         CommitSeq = 0UL, CumulativeEarned = 0L }, claimant);
@@ -2929,7 +3050,8 @@ namespace EtgMultiplayer
                 + "/tm" + coinTerminalStaleRejects + ":cap" + coinTerminalCapacityHolds
                 + "/cc" + coinCollectRejects
                 + "/rs" + coinSpawnResends + ":sp" + coinClaimStalePoseAccepts
-                + ":cr" + coinClaimsReceived;
+                + ":cr" + coinClaimsReceived
+                + "/gone" + coinClaimGoneRejects + ":late" + coinClaimLateAccepts;
         }
     }
 }
