@@ -72,14 +72,52 @@ try{
             -not $peer.validated -or -not $peer.passed -or $peer.checks.Count -eq 0 -or
             @($peer.checks|Where-Object passed -ne $true).Count -ne 0){throw 'Original instant single-target native checks failed or are incomplete.'}
         if(-not($peer.arenaRequested -and $peer.arenaIdentityOk -and $peer.arenaEntrance)){throw 'Native fixture arena not established.'}
-        if($peer.created -lt 1){throw 'No real InstantDamageOneEnemyProjectile was created by the bound producer.'}
-        if($peer.unbound -ne 0 -or $peer.duplicate -ne 0){throw 'A created projectile could not be bound to a live world id, or a world id was counted twice.'}
-        if($Measurement -eq 'Performance' -and $peer.rows -ne 0){throw 'Performance wrote detailed projectile trajectories.'}
+        # #44: only the authority (A) fires the gun, so only its own counters can carry "the engine
+        # really created the object".  Running the created>=1 gate on the observing peer (which never
+        # fires and publishes created=0 by construction) made both axes fail on a correct run.
+        if($peer.role -eq 'A' -and [int]$peer.created -lt 1){throw 'No real InstantDamageOneEnemyProjectile was created by the bound producer.'}
+        foreach($name in @('unbound','duplicate')){
+            if($peer.PSObject.Properties.Name -notcontains $name){throw "Instant single-target evidence has no $name counter."}
+        }
+        if([int]$peer.unbound -ne 0 -or [int]$peer.duplicate -ne 0){throw 'A created projectile could not be bound to a live world id, or a world id was counted twice.'}
+        # #44: the per-shot trajectory row counter is `rows` on each `shots[]` entry and the aggregate
+        # is `writtenRows`; the top-level `rows` is the created-shot count, never a trajectory row
+        # count.  Judging the shot count as if it were rows made this gate fire on every Performance
+        # run, and reading a missing key as 0 made a missing payload look like a pass -- both are now
+        # explicit, and both levels stay blocking.
+        if($peer.PSObject.Properties.Name -notcontains 'writtenRows'){throw 'Instant single-target evidence lacks its per-shot row total.'}
+        if($peer.PSObject.Properties.Name -notcontains 'shots'){throw 'Instant single-target evidence lacks its per-shot records.'}
+        foreach($shot in @($peer.shots)){
+            if($shot.PSObject.Properties.Name -notcontains 'rows'){throw 'An instant single-target shot record has no per-shot trajectory row counter.'}
+        }
+        $writtenShots=@($peer.shots|Where-Object {[int]$_.rows -ne 0}).Count
+        if($Measurement -eq 'Performance'){
+            if($writtenShots -ne 0){throw "Performance wrote detailed trajectories on $writtenShots instant single-target objects."}
+            if([int]$peer.writtenRows -ne 0){throw 'Performance published per-shot instant single-target trajectory rows.'}
+        }
     }
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
-    if(-not($a.created -ge 1 -and @($a.shots|Where-Object processed).Count -ge 1 -and @($a.shots|Where-Object damageObserved).Count -ge 1)){
+    if(-not($a.created -ge 1 -and @($a.shots|Where-Object {[bool]$_.processed}).Count -ge 1 -and
+        @($a.shots|Where-Object {[bool]$_.damageObserved}).Count -ge 1)){
         throw 'The authority did not observe the original creation/nearest-target selection/ProcessEnemy damage.'
+    }
+    # #44 independent pressure: the load lane has to have really issued its allotment, the authority has
+    # to have really carried the object, and the replicated population has to have really overlapped.
+    # The driver judges the same numbers (RealPlayInstantSingleInstance.cs: ValidateInstantSingle), and
+    # re-reading them here keeps the receipt itself failing if a later edit ever weakens that side.
+    if($Measurement -eq 'Performance'){
+        foreach($name in @('performanceFloor','peakWorldAlive','peakSourceAlive','coldAttempts')){
+            if($a.PSObject.Properties.Name -notcontains $name){throw "The authority evidence has no $name field."}
+        }
+        if($b.PSObject.Properties.Name -notcontains 'peakWorldAlive'){throw 'The observing peer published no peak population.'}
+        $floor=[int]$a.performanceFloor
+        if($floor -lt 2){throw 'Performance peak floor is not published.'}
+        if([int]$a.coldAttempts -lt $floor){throw "Performance issued fewer than $floor real fire attempts (coldAttempts=$($a.coldAttempts))."}
+        if([int]$a.peakSourceAlive -lt 1 -or [int]$a.peakWorldAlive -lt 1){
+            throw "The authority never carried the instant single-target object during the load (sourcePeak=$($a.peakSourceAlive) channelPeak=$($a.peakWorldAlive))."}
+        if([int]$b.peakWorldAlive -lt $floor){
+            throw "The replicated Performance load never held $floor simultaneous instant single-target replicas (peak=$($b.peakWorldAlive))."}
     }
     if(-not $a.pulseReleased -or [int]$a.pulseReleaseFrame -le [int]$a.pulsePressFrame){
         throw 'The press was not held across a real frame boundary and released, so the observation is not the engine''s own fire path.'
@@ -95,12 +133,26 @@ try{
         if($sighting.Count -ne 0 -and -not $sighting[0].visible){$resourceVisible=$false}
     }
     if(-not $resourceVisible){throw 'A replicated instant single-target ID was observed without a visible resource.'}
+    # #44: the per-shot verdicts live inside `shots[]` and the end records inside `endings`; the
+    # top-level object carries counters only.  The old receipt read `$a.damaged`, `$a.knockbacked`,
+    # `$a.vfx` and `$a.ended`, four properties that never exist on the driver's payload, so every one
+    # of those four fields was silently empty on every run.  They are now read from the level the
+    # driver really writes, and the counters are published next to them.
+    $authorityDamaged=@($a.shots|Where-Object {[bool]$_.damageObserved}).Count
+    $authorityKnockbacked=@($a.shots|Where-Object {[bool]$_.knockbackObserved}).Count
+    $authorityVfx=@($a.shots|Where-Object {[int]$_.damagedVfxObserved -gt 0}).Count
+    $authorityNearest=@($a.shots|Where-Object {[bool]$_.selectedChosenIsNearest}).Count
+    $authorityEnded=@($a.endings).Count
     $receipt.config=$a.config
     $receipt.hostIds=$hostIds;$receipt.clientIds=$clientIds
-    $receipt.authorityEvidence=@{created=$a.created;damaged=$a.damaged;knockbacked=$a.knockbacked;vfx=$a.vfx;
-        ambientPeak=$a.ambientPeak;ambientOutlivedObject=$a.ambientOutlivedObject;shotsEnded=$a.ended;
-        pulsePressFrame=$a.pulsePressFrame;pulseReleaseFrame=$a.pulseReleaseFrame;
-        criticalCompensations=$a.criticalCompensations;frameDrops=$a.frameDrops}
+    $receipt.authorityEvidence=@{created=$a.created;damaged=$authorityDamaged;knockbacked=$authorityKnockbacked;vfx=$authorityVfx;
+        nearestAtSelection=$authorityNearest;shots=$a.rows;shotsEnded=$authorityEnded;
+        ambientPeak=$a.ambientPeak;ambientOutlivedObject=$a.ambientOutlivedObject;
+        pulsePressFrame=$a.pulsePressFrame;pulseReleaseFrame=$a.pulseReleaseFrame;pulseReleased=$a.pulseReleased;
+        criticalCompensations=$a.criticalCompensations;frameDrops=$a.frameDrops;rowDrops=$a.rowDrops;
+        writtenRows=$a.writtenRows;
+        peakWorldAlive=$a.peakWorldAlive;peakSourceAlive=$a.peakSourceAlive;clientPeakWorldAlive=$b.peakWorldAlive;
+        performanceFloor=$a.performanceFloor;coldAttempts=$a.coldAttempts}
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{

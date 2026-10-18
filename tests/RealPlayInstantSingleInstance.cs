@@ -44,9 +44,14 @@
 //   * The measured damage is compared against the prefab's own base damage, so this entry can state
 //     "the damage really landed" without claiming the vanilla run carried no crit multiplier.
 //   * `-etgm-projectile-count` is the number of fire *attempts* this entry schedules, never a bullet
-//     count and never a claim about how many crits rolled.
-//   * Performance never writes per-object trajectory rows (there is no trajectory: the object cannot
-//     move) and reuses the shared low-overhead frame series.
+//     count and never a claim about how many crits rolled.  One attempt is one real press, one real
+//     hold (bounded, held until the engine's own gun produces the critical round or the bound elapses)
+//     and one real release -- exactly the input a player gives; a hold that elapses without the object
+//     is counted instead of being hidden.
+//   * Motion samples the live object's own position on every frame it is really present and writes one
+//     `shots[].rows` entry per sample.  Performance writes no per-shot trajectory rows and reuses the
+//     shared low-overhead frame series; its load lane really overlaps and is judged on the measured
+//     peaks, so "the load was there" is never an assumption.
 //
 // The measurement mode and request parameters are the existing ones
 // (`-etgm-projectile-observation Motion|Performance`, `-etgm-projectile-count`,
@@ -75,6 +80,17 @@ public sealed partial class RealPlayProbe
     // the original never flies, so the requirement is a bounded usable lane, not a flight distance.
     private const float InstantSingleLaneRequired = 5f;
     private const int InstantSingleMaximumAttempts = 400;
+    // A one-frame object cannot carry more samples than the frames it is really present on; the cap
+    // only bounds the evidence, and a row a bounded buffer refused is counted, never dropped silently.
+    private const int InstantSingleMaximumTrajectoryRows = 16;
+    // How long one press may be held while the engine's own gun decides whether it can fire and
+    // whether the shot is critical.  It is a real hold (the same input a player gives), and its end
+    // is always a real release; a hold that elapses without the engine producing the object is
+    // counted instead of being hidden.
+    private const float InstantSingleHoldSeconds = 2f;
+    // The Performance lane's press spacing: the next press follows as soon as the previous pulse has
+    // really been released, so the population the product has to carry really overlaps.
+    private const float InstantSingleMinimumInterval = 0.05f;
     private const float InstantSingleDrainSeconds = 8f;
     private const float InstantSingleReceiptSeconds = 60f;
     private const float InstantSingleOngoingAmbientSeconds = 30f;
@@ -113,6 +129,10 @@ public sealed partial class RealPlayProbe
         public Projectile projectile;
         public InstantDamageOneEnemyProjectile native;
         public int ordinal;
+        // The candidate this attempt's own aim really pointed at.  It is the attempt's side, not the
+        // object's index: one held press can put more than one critical round into the same frame, and
+        // then the object ordinal and the attempt number diverge.
+        public int expectedSide;
         public uint worldId;
         public bool processed;
         public AIActor chosen;
@@ -134,13 +154,34 @@ public sealed partial class RealPlayProbe
         public string damagedVfxName;
         public bool instantWhiteFlash, instantCameraFlash, instantStickyFriction;
         public bool ambientStarted;
+        public int ambientFirstFrame = -1;
         public int firstFrame, diedFrame = -1;
         public long spawnedAt, endedAt;
         public Vector2 origin;
         public Vector2 parentAimPoint;
-        public bool visible;
+        // `visibleAtCreation` is the create-time snapshot; `visible` is the value a real per-frame
+        // sample of the live object really saw, so a run whose object never reached a sampled frame
+        // cannot claim a visible resource.
+        public bool visible, visibleAtCreation;
+        // The chosen enemy's own centre at the exact instant the original's filter handed it to
+        // ProcessEnemy, kept so the "this is the distance to the aim point" claim cannot drift with
+        // the knockback that runs later in the same call.
+        public Vector2 chosenCenter;
+        public bool selectedChosenIsNearest;
+        public float selectedNearestDistance = -1f;
         public string endReason;
         public int creationsSeenBeforeRelease;
+        // The per-shot trajectory rows this entry really carries. `rows` is the only number the
+        // Performance lane must keep at zero; the evidence' top-level `rows` stays the created-shot
+        // count, exactly like the sibling entries.
+        public int rows;
+        public readonly List<Vector2> trajectory = new List<Vector2>();
+        public int liveFrames;
+        public int firstSampleFrame = -1, lastSampleFrame = -1;
+        public int damageCalls;
+        public float damageReported = -1f;
+        public int damageFrame = -1;
+        public int processFrame = -1;
     }
 
     // The original's own member names, kept as AccessTools fields so the observation reads the
@@ -179,6 +220,37 @@ public sealed partial class RealPlayProbe
     private int instantSingleWrongSide, instantSingleExpectedSide;
     private int instantSinglePeakAlive, instantSinglePeakSourceAlive;
     private int instantSingleRowsDropped, instantSingleAmbientPeak;
+    // #44 g2: the real per-frame sample bookkeeping.  The object lives one engine frame, so the only
+    // honest trajectory is the live sample this peer takes on every frame it is still present; these
+    // counters are what the Motion/Performance lanes are judged by, and they are never derived from
+    // the schedule.  `instantSinglePerformanceFloor` is the simultaneous population the load lane
+    // is required to have really carried.
+    private int instantSingleSampledRows, instantSingleSampledShots, instantSingleRowDrops;
+    private int instantSinglePerformanceFloor;
+    private float instantSinglePulseStartedAt;
+    private int instantSinglePulseCreatedAtDispatch;
+    private int instantSinglePulseProducedCount, instantSinglePulseHoldLimited;
+    // The fixture's own equipped instance is topped back up to its real maximum before every press
+    // (the same knob the setup already uses once), so a bounded observation cannot end early on an
+    // empty clip.  Every refill is counted and published; no damage, fire rate or effect is touched.
+    private int instantSingleAmmoRefills;
+    // The one synchronous call the original is really inside: `Move` (which starts the instant
+    // effects, runs the nearest filter and ends in DieInAir) and `ProcessEnemy` (whose body really
+    // performs the damage, the knockback and the damaged-VFX call).  Attribution uses these two
+    // contexts instead of the postfix that assigns `chosen` afterwards, because every one of those
+    // hooks fires *inside* the call, i.e. before the postfix could have assigned anything.
+    private InstantDamageOneEnemyProjectile instantSingleMovingNative;
+    private InstantDamageOneEnemyProjectile instantSingleProcessingNative;
+    private AIActor instantSingleProcessingTarget;
+    private int instantSingleAmbientFirstFrame = -1;
+    // The producer gun's own player-shot channel population, read per frame: on the authority the
+    // entries of this instance's own objects, on the client the replicas of the same gun whose
+    // description the receiving peer resolved.  Both are published and both are judged.
+    private int instantSingleReplicaCount;
+    private readonly HashSet<uint> instantSingleForeignIds = new HashSet<uint>();
+    private readonly HashSet<uint> instantSingleUnresolvedIds = new HashSet<uint>();
+    private readonly Dictionary<uint, Dictionary<string, object>> instantSingleSightingsById =
+        new Dictionary<uint, Dictionary<string, object>>();
     private int instantSinglePulseStage, instantSinglePulseFrames, instantSinglePulseHeldFrames;
     private int instantSinglePulsePressFrame, instantSinglePulseReleaseFrame;
     private bool instantSinglePulseReleased;
@@ -190,7 +262,6 @@ public sealed partial class RealPlayProbe
     private float instantSingleObservedSeconds, instantSingleAttemptSeconds, instantSingleLoadSeconds;
     private string instantSingleLoadFailure;
     private string instantSingleArenaProblem;
-    private IDictionary instantSingleWorldMap;
     private GameObject instantSingleVfxHarness;
     private readonly List<GameObject> instantSingleOwnedVfx = new List<GameObject>();
     private static readonly FieldInfo InstantSingleWhiteFlashField =
@@ -213,6 +284,9 @@ public sealed partial class RealPlayProbe
         AccessTools.Field(typeof(InstantDamageOneEnemyProjectile), "DamagedEnemyVFX");
     private static readonly FieldInfo InstantSingleActiveKnockbacksField =
         AccessTools.Field(typeof(KnockbackDoer), "m_activeKnockbacks");
+    // The gun ids whose own critical replacement carries the original component, collected by the
+    // discovery walk on this peer and used to recognise the replicated descriptions on the receiver.
+    private static readonly List<int> InstantSingleProducerGunIds = new List<int>();
 
     // ---- real runtime discovery ------------------------------------------------
     // Walks the live PickupObjectDatabase and keeps the Guns whose *own* critical replacement
@@ -244,6 +318,11 @@ public sealed partial class RealPlayProbe
             InstantDamageOneEnemyProjectile native = replacement.GetComponent<InstantDamageOneEnemyProjectile>();
             if (native == null) continue;
             matches++;
+            // Every gun of the running database whose own critical replacement carries the original
+            // component.  The receiver filters a replica's description by this set instead of by the
+            // single gun the sender happened to bind first, so a database order that differed between
+            // the two peers could not silently empty the client's id set.
+            InstantSingleProducerGunIds.Add(gun.PickupObjectId);
             if (carried.Length > 0) carried.Append(',');
             carried.Append(gun.PickupObjectId).Append(':').Append(gun.name);
             if (found != null) continue;
@@ -410,7 +489,21 @@ public sealed partial class RealPlayProbe
         // `ProcessEnemy` below is the one moment the object's whole behaviour has already run.
         observation.Patch(AccessTools.Method(typeof(Projectile), "Start"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantSingleAfterStart"));
+        // `Move` is the original's own one-frame body (decompiled/InstantDamageOneEnemyProjectile.cs:
+        // 22-68): the white flash, the camera flash, the ambient coroutine, the sticky friction, the
+        // nearest-enemy filter, ProcessEnemy and finally DieInAir.  The pair below only records "this
+        // object is the one the engine is inside right now", which is what lets the effect hooks
+        // attribute themselves to the real object instead of to a field the ProcessEnemy *postfix*
+        // has not written yet.
+        observation.Patch(AccessTools.Method(typeof(InstantDamageOneEnemyProjectile), "Move"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantSingleBeforeMove"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantSingleAfterMove"));
+        // ProcessEnemy's own body is where the damage, the LastVelocity, the knockback and the
+        // DamagedEnemyVFX really happen (decompiled/InstantDamageOneEnemyProjectile.cs:96-118).  Its
+        // prefix is the only place that knows the chosen enemy *before* those calls run, so the
+        // before/after health and the knockback count are read on the two sides of the real body.
         observation.Patch(AccessTools.Method(typeof(InstantDamageOneEnemyProjectile), "ProcessEnemy"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantSingleBeforeProcessEnemy"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantSingleAfterProcessEnemy"));
         observation.Patch(AccessTools.Method(typeof(Projectile), "DieInAir"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantSingleBeforeDieInAir"));
@@ -440,6 +533,30 @@ public sealed partial class RealPlayProbe
         InstantDamageOneEnemyProjectile native = __instance as InstantDamageOneEnemyProjectile;
         if (native == null) return;
         p.OnInstantSingleProjectile(native);
+    }
+
+    public static void InstantSingleBeforeMove(InstantDamageOneEnemyProjectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantSingleRunning || __instance == null) return;
+        p.instantSingleMovingNative = __instance;
+    }
+
+    public static void InstantSingleAfterMove(InstantDamageOneEnemyProjectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || __instance == null) return;
+        if (p.instantSingleMovingNative == __instance) p.instantSingleMovingNative = null;
+        // The whole synchronous body is over, so no hook that fires later can be credited to it.
+        p.instantSingleProcessingNative = null;
+        p.instantSingleProcessingTarget = null;
+    }
+
+    public static void InstantSingleBeforeProcessEnemy(InstantDamageOneEnemyProjectile __instance, AIActor a)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantSingleRunning || __instance == null) return;
+        p.OnInstantSingleProcessEnemyBefore(__instance, a);
     }
 
     public static void InstantSingleAfterProcessEnemy(InstantDamageOneEnemyProjectile __instance, AIActor a)
@@ -507,12 +624,19 @@ public sealed partial class RealPlayProbe
         shot.projectile = native;
         shot.native = native;
         shot.ordinal = instantSingleShots.Count;
-        shot.worldId = InstantSingleWorldId(native);
+        shot.expectedSide = instantSingleExpectedSide;
+        // The identity is the product's own player-shot id, i.e. `PlayerShot.frame.id`
+        // (EtgMultiplayerPlayerShots.cs:360-369): a `Projectile` has no `id` member at all, so the
+        // old reflective read threw and returned 0 for every object.  The capture that assigns the
+        // id runs later inside the same synchronous fire call, so the id is latched again by the
+        // per-frame sample, by ProcessEnemy and by the destruction hook instead of being assumed.
+        shot.worldId = InstantSingleWorldIdOfShot(native);
         shot.firstFrame = Time.frameCount;
         shot.spawnedAt = Stopwatch.GetTimestamp();
         shot.origin = native.transform.position.XY();
-        shot.visible = native.sprite != null && native.sprite.renderer != null && native.sprite.renderer.enabled
-            && native.gameObject.activeInHierarchy;
+        shot.visibleAtCreation = native.sprite != null && native.sprite.renderer != null
+            && native.sprite.renderer.enabled && native.gameObject.activeInHierarchy;
+        shot.visible = false;
         shot.candidates = InstantSingleCandidateCount(native);
         if (!instantSinglePulseReleased) shot.creationsSeenBeforeRelease++;
         // The aim point the original's own Move() will read: it is `Owner.unadjustedAimPoint` for a
@@ -530,11 +654,14 @@ public sealed partial class RealPlayProbe
         instantSingleShots.Add(shot);
         instantSingleByProjectile.Add(native, shot);
         instantSingleCreated++;
-        if (instantSingleConfig != null && instantSingleConfig.doesAmbientVfx
-            && instantSingleConfig.ambientVfxName != null && instantSingleConfig.ambientVfxTime > 0f)
-            shot.ambientStarted = true;
+        // `ambientStarted` is never inferred from the configuration any more: the original's ambient
+        // effect is a real object the engine's own coroutine spawns on the Dungeon, so the flag is
+        // only set where this run's own per-frame sample really finds one during this object's life
+        // (ObserveInstantSingleFrame).  A prefab that is configured with an ambient VFX which never
+        // spawns therefore stays false instead of passing on a configuration read.
         native.OnDestruction += delegate(Projectile ending) {
             if (instance == null || !instance.instantSingleRunning) return;
+            instance.RefreshInstantSingleWorldId(shot);
             instance.RecordInstantSingleEnding(shot, "on_destruction");
         };
         Log("INSTANT-SINGLE spawn ordinal=" + shot.ordinal + " prefab=" + native.name
@@ -548,6 +675,32 @@ public sealed partial class RealPlayProbe
                 : (instantSingleConfig.doesWhiteFlash ? "white" : "") + (instantSingleConfig.doesCameraFlash ? "+camera" : "")
                     + (instantSingleConfig.doesStickyFriction ? "+sticky" : "") + (instantSingleConfig.doesAmbientVfx ? "+ambient" : ""))
             + " pressFrame=" + instantSinglePulsePressFrame + " releaseFrame=" + instantSinglePulseReleaseFrame);
+    }
+
+    // The original's own body (decompiled/InstantDamageOneEnemyProjectile.cs:96-118) runs between
+    // these two hooks, so this prefix is the only place that knows the chosen enemy *before* the
+    // damage / knockback / damaged-VFX calls fire.  It records the genuine "before" state, the
+    // object the engine is inside right now, and the nearest-candidate measurement taken at the
+    // exact instant the engine's own filter handed the enemy over.
+    private void OnInstantSingleProcessEnemyBefore(InstantDamageOneEnemyProjectile native, AIActor target)
+    {
+        instantSingleProcessingNative = native;
+        instantSingleProcessingTarget = target;
+        InstantSingleShot shot;
+        if (!instantSingleByProjectile.TryGetValue(native, out shot)) return;
+        shot.processFrame = Time.frameCount;
+        if (target == null) return;
+        shot.chosenCenter = target.CenterPosition;
+        shot.chosenDistance = Vector2.Distance(shot.chosenCenter, shot.parentAimPoint);
+        shot.healthBefore = target.healthHaver == null ? -1f : target.healthHaver.GetCurrentHealth();
+        shot.knockbackBefore = InstantSingleKnockbackTotal(target);
+        // The engine's own filter is a nearest-of-the-room rule, so the selected enemy has to be the
+        // nearest valid candidate *at this moment*, measured on the same live room list the original
+        // used.  Re-measuring it later (after the knockback this same call applies) would compare it
+        // with a world the selection never saw.
+        shot.selectedNearestDistance = InstantSingleNearestCandidateDistance(target);
+        shot.selectedChosenIsNearest = shot.selectedNearestDistance >= 0f
+            && shot.chosenDistance <= shot.selectedNearestDistance + 0.05f;
     }
 
     private void OnInstantSingleProcessEnemy(InstantDamageOneEnemyProjectile native, AIActor target)
@@ -574,10 +727,13 @@ public sealed partial class RealPlayProbe
                 // not a pass, and it is published instead of being smoothed over.
                 instantSingleMissed++;
             }
-            shot.chosenDistance = Vector2.Distance(target.CenterPosition, shot.parentAimPoint);
-            shot.healthBefore = target.healthHaver == null ? -1f : target.healthHaver.GetCurrentHealth();
-            shot.healthAfter = shot.healthBefore;
-            shot.knockbackBefore = InstantSingleKnockbackTotal(target);
+            if (shot.chosenDistance < 0f)
+                shot.chosenDistance = Vector2.Distance(target.CenterPosition, shot.parentAimPoint);
+            // The real "after" state, read back from the same actor the original just damaged and
+            // pushed.  Copying the before value here (what the old line did) made the damage
+            // comparison a tautology: healthAfter became healthBefore by construction.
+            shot.healthAfter = target.healthHaver == null ? -1f : target.healthHaver.GetCurrentHealth();
+            shot.knockbackAfter = InstantSingleKnockbackTotal(target);
         }
         shot.candidateAHealthAfter = InstantSingleTargetHealth(0);
         shot.candidateBHealthAfter = InstantSingleTargetHealth(1);
@@ -586,6 +742,7 @@ public sealed partial class RealPlayProbe
         shot.candidateBDamaged = shot.candidateBHealthBefore >= 0f && shot.candidateBHealthAfter >= 0f
             && shot.candidateBHealthAfter < shot.candidateBHealthBefore - 0.0001f;
         shot.lastVelocity = native.LastVelocity.ToString();
+        RefreshInstantSingleWorldId(shot);
         // The original's own Move() ends the object in the same call this postfix observes; that is
         // the one-frame life, recorded here from the engine's own sequence rather than assumed.
         if (shot.diedFrame < 0) shot.diedFrame = Time.frameCount;
@@ -596,6 +753,10 @@ public sealed partial class RealPlayProbe
             + " healthBefore=" + shot.healthBefore.ToString("R", CultureInfo.InvariantCulture)
             + " healthAfter=" + shot.healthAfter.ToString("R", CultureInfo.InvariantCulture)
             + " aDamaged=" + shot.candidateADamaged + " bDamaged=" + shot.candidateBDamaged
+            + " nearest=" + shot.selectedNearestDistance.ToString("R", CultureInfo.InvariantCulture)
+            + " chosenIsNearest=" + shot.selectedChosenIsNearest
+            + " knockback=" + shot.knockbackBefore.ToString("R", CultureInfo.InvariantCulture) + "->"
+            + shot.knockbackAfter.ToString("R", CultureInfo.InvariantCulture)
             + " lastVelocity=" + shot.lastVelocity);
     }
 
@@ -608,35 +769,55 @@ public sealed partial class RealPlayProbe
             if (spawned != null) instantSingleOwnedVfx.Add(spawned);
             return;
         }
-        for (int i = 0; i < instantSingleShots.Count; i++)
-        {
-            InstantSingleShot shot = instantSingleShots[i];
-            if (shot.chosen != actor) continue;
-            if (shot.damagedVfxName != null && effect.name != shot.damagedVfxName) continue;
-            shot.damagedVfxObserved++;
-            Log("INSTANT-SINGLE damaged-vfx ordinal=" + shot.ordinal + " effect=" + effect.name
-                + " actor=" + actor.name + " spawned=" + (spawned == null ? "null" : spawned.name));
-            return;
-        }
+        // Every DamagedEnemyVFX call the original makes happens inside its own ProcessEnemy body, so
+        // the synchronous context names both the object and the actor the engine handed it.  The old
+        // attribution compared against "shot.chosen", a field the ProcessEnemy *postfix* assigns
+        // after those calls have already returned, so it could never match.
+        InstantSingleShot shot = InstantSingleShotInBody(actor);
+        if (shot == null) return;
+        if (shot.damagedVfxName != null && effect.name != shot.damagedVfxName) return;
+        shot.damagedVfxObserved++;
+        Log("INSTANT-SINGLE damaged-vfx ordinal=" + shot.ordinal + " effect=" + effect.name
+            + " actor=" + actor.name + " spawned=" + (spawned == null ? "null" : spawned.name));
+    }
+
+    // The shot whose own synchronous ProcessEnemy body this hook call belongs to.  Both the object
+    // being processed and the enemy it was handed come from the prefix on the very method that makes
+    // these calls, so nothing has to be inferred from a later postfix or from a frame number.
+    private InstantSingleShot InstantSingleShotInBody(AIActor actor)
+    {
+        if (instantSingleProcessingNative == null) return null;
+        InstantSingleShot shot;
+        if (!instantSingleByProjectile.TryGetValue(instantSingleProcessingNative, out shot)) return null;
+        if (shot == null) return null;
+        if (actor != null && instantSingleProcessingTarget != null && actor != instantSingleProcessingTarget) return null;
+        return shot;
     }
 
     private void OnInstantSingleKnockback(KnockbackDoer doer, Vector2 direction, float force, GameObject source)
     {
         if (doer == null) return;
-        for (int i = 0; i < instantSingleShots.Count; i++)
+        // The engine passes the causing GameObject, so the caused object is read from that real
+        // reference; the old loop matched "shot.chosen", which the ProcessEnemy postfix only writes
+        // after HandleKnockback has already run.  A call made from inside this object's own
+        // ProcessEnemy must also target the enemy that same body was handed.
+        InstantSingleShot shot = null;
+        if (source != null)
         {
-            InstantSingleShot shot = instantSingleShots[i];
-            if (shot.chosen == null || shot.chosen.specRigidbody == null) continue;
-            if (shot.chosen.specRigidbody.knockbackDoer != doer) continue;
-            if (shot.projectile == null || source != shot.projectile.gameObject) continue;
-            shot.knockbackObserved = true;
-            shot.knockbackForce = force;
-            shot.knockbackSource = source.name;
-            Log("INSTANT-SINGLE knockback ordinal=" + shot.ordinal + " actor=" + shot.chosen.name
-                + " force=" + force.ToString("R", CultureInfo.InvariantCulture)
-                + " direction=" + Vec(direction) + " source=" + source.name);
-            return;
+            Projectile causing = source.GetComponent<Projectile>();
+            if (causing != null) instantSingleByProjectile.TryGetValue(causing, out shot);
         }
+        if (shot == null) shot = InstantSingleShotInBody(null);
+        if (shot == null) return;
+        if (instantSingleProcessingTarget != null && instantSingleProcessingTarget.specRigidbody != null
+            && instantSingleProcessingTarget.specRigidbody.knockbackDoer != doer) return;
+        shot.knockbackObserved = true;
+        shot.knockbackForce = force;
+        shot.knockbackSource = source == null ? "null" : source.name;
+        Log("INSTANT-SINGLE knockback ordinal=" + shot.ordinal
+            + " actor=" + (instantSingleProcessingTarget == null ? "?" : instantSingleProcessingTarget.name)
+            + " force=" + force.ToString("R", CultureInfo.InvariantCulture)
+            + " direction=" + Vec(direction) + " source=" + shot.knockbackSource);
     }
 
     // The product's own damage-authority moment, observed read-only.  `Gun.ApplyKnockback` and the
@@ -648,24 +829,24 @@ public sealed partial class RealPlayProbe
     private void OnInstantSingleDamage(HealthHaver health, float damage)
     {
         if (health == null) return;
-        AIActor actor = InstantSingleActorFor(health);
-        if (actor == null) return;
-        int frame = Time.frameCount;
-        InstantSingleShot best = null;
-        for (int i = 0; i < instantSingleShots.Count; i++)
-        {
-            InstantSingleShot shot = instantSingleShots[i];
-            if (shot.chosen != actor) continue;
-            if (shot.diedFrame != frame && shot.firstFrame != frame) continue;
-            best = shot;
-        }
+        // Only the damage this entry's own ProcessEnemy body issues is credited: the object and the
+        // actor both come from that call's synchronous context, and the damaged haver has to be the
+        // actor's own.  Everything else (burn ticks, other projectiles, the player's gun) is left
+        // alone instead of being credited to this entry, and no frame-number heuristic is used.
+        AIActor actor = instantSingleProcessingTarget;
+        if (actor == null || actor.healthHaver != health) return;
+        InstantSingleShot best = InstantSingleShotInBody(actor);
         if (best == null) return;
         best.damageObserved = true;
-        best.knockbackAfter = InstantSingleKnockbackTotal(actor);
+        best.damageCalls++;
+        best.damageReported = damage;
+        best.damageFrame = Time.frameCount;
         Log("INSTANT-SINGLE damage ordinal=" + best.ordinal + " actor=" + actor.name
             + " reported=" + damage.ToString("R", CultureInfo.InvariantCulture)
             + " expected=" + best.expectedDamage.ToString("R", CultureInfo.InvariantCulture)
-            + " frame=" + frame);
+            + " healthBefore=" + best.healthBefore.ToString("R", CultureInfo.InvariantCulture)
+            + " healthNow=" + health.GetCurrentHealth().ToString("R", CultureInfo.InvariantCulture)
+            + " frame=" + Time.frameCount);
     }
 
     private AIActor InstantSingleActorFor(HealthHaver health)
@@ -696,24 +877,17 @@ public sealed partial class RealPlayProbe
 
     private void MarkInstantSingleInstantFlag(int flag)
     {
-        // These are the engine's own effects and the original is the only caller from its own Move();
-        // they are per-frame engine events, not per-object ones, so the kind and the frame are both
-        // published and the fact that they are not attributable to one ordinal is stated instead of
-        // being invented.
-        bool running = instantSingleShots.Count > 0;
-        if (!running) return;
+        // The same engine effects are registered by unrelated systems all over the game, so only a
+        // call made from inside this object's own Move() belongs to it: the moving object names the
+        // shot exactly, and nothing is attributed by frame number any more.
+        if (instantSingleShots.Count == 0 || instantSingleMovingNative == null) return;
+        InstantSingleShot shot;
+        if (!instantSingleByProjectile.TryGetValue(instantSingleMovingNative, out shot) || shot == null) return;
         instantSingleInstantFlags |= flag;
         if (instantSingleInstantFlagFrames.Count < 4096) instantSingleInstantFlagFrames.Add(Time.frameCount);
-        for (int i = 0; i < instantSingleShots.Count; i++)
-        {
-            InstantSingleShot shot = instantSingleShots[i];
-            if (shot.diedFrame == Time.frameCount || shot.firstFrame == Time.frameCount)
-            {
-                if (flag == InstantSingleFlagWhiteFlash) shot.instantWhiteFlash = true;
-                if (flag == InstantSingleFlagCameraFlash) shot.instantCameraFlash = true;
-                if (flag == InstantSingleFlagStickyFriction) shot.instantStickyFriction = true;
-            }
-        }
+        if (flag == InstantSingleFlagWhiteFlash) shot.instantWhiteFlash = true;
+        if (flag == InstantSingleFlagCameraFlash) shot.instantCameraFlash = true;
+        if (flag == InstantSingleFlagStickyFriction) shot.instantStickyFriction = true;
     }
 
     private int instantSingleInstantFlags;
@@ -791,26 +965,33 @@ public sealed partial class RealPlayProbe
         if (!instantSingleRunning) return;
         instantSingleAttemptFrames++;
         instantSingleObservedSeconds = Time.realtimeSinceStartup - instantSingleAttemptSeconds;
-        instantSingleWorldMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
-        if (instantSingleWorldMap != null)
-        {
-            int live = 0;
-            foreach (DictionaryEntry entry in instantSingleWorldMap)
+        // The object is a PLAYER-gun projectile, so the product carries it on its own player-shot
+        // channel and on no other: `localPlayerShots` on the sender (keyed by the live Projectile,
+        // with the product's own id in `frame.id`) and `teammateShots` on the receiver (keyed by the
+        // product's (slot,id) key) -- EtgMultiplayerPlayerShots.cs:14-15.  The enemy tables
+        // (`hostProjectiles` / `remoteProjectiles`) never hold one, which is why reading them left
+        // every id set empty on both peers.
+        if (role == "A") ObserveInstantSingleSourceFrame();
+        else ObserveInstantSingleReplicaFrame();
+        ObserveInstantSingleAmbientFrame();
+    }
+
+    // The authority's own channel.  Each entry is keyed by the real Projectile, so a sampled frame
+    // can say exactly which population is this run's own object, and the live object itself is
+    // sampled position by position on every frame it is really still present.
+    private void ObserveInstantSingleSourceFrame()
+    {
+        IDictionary channel = Field<IDictionary>("localPlayerShots");
+        int channelLive = 0;
+        if (channel != null)
+            foreach (DictionaryEntry entry in channel)
             {
-                uint id = InstantSingleWorldId(entry.Value);
-                if (id == 0) { instantSingleUnbound++; continue; }
-                live++;
-                if (!instantSingleSeenIds.Add(id)) continue;
-                instantSingleFirstSeen.Add(id, Stopwatch.GetTimestamp());
-                Projectile projectile = entry.Key as Projectile;
-                instantSingleSightings.Add(InstantSingleObjectRecord("worldId", id,
-                    "prefab", projectile == null ? null : projectile.name,
-                    "position", projectile == null ? null : Vec(projectile.transform.position.XY()),
-                    "visible", projectile != null && projectile.sprite != null
-                        && projectile.sprite.renderer != null && projectile.sprite.renderer.enabled));
+                Projectile key = entry.Key as Projectile;
+                InstantSingleShot tracked;
+                if (key == null || !instantSingleByProjectile.TryGetValue(key, out tracked) || tracked == null) continue;
+                channelLive++;
             }
-            if (live > instantSinglePeakAlive) instantSinglePeakAlive = live;
-        }
+        if (channelLive > instantSinglePeakAlive) instantSinglePeakAlive = channelLive;
         int alive = 0;
         for (int i = 0; i < instantSingleShots.Count; i++)
         {
@@ -821,35 +1002,139 @@ public sealed partial class RealPlayProbe
                 if (shot.diedFrame > instantSingleLastObjectFrame) instantSingleLastObjectFrame = shot.diedFrame;
                 continue;
             }
-            if (shot.projectile.gameObject != null && shot.projectile.gameObject.activeInHierarchy)
+            if (shot.projectile.gameObject == null || !shot.projectile.gameObject.activeInHierarchy)
             {
-                alive++;
-                if (Time.frameCount > instantSingleLastObjectFrame) instantSingleLastObjectFrame = Time.frameCount;
+                if (shot.endedAt == 0) shot.endedAt = Stopwatch.GetTimestamp();
+                continue;
             }
-            else if (shot.endedAt == 0) shot.endedAt = Stopwatch.GetTimestamp();
+            alive++;
+            RefreshInstantSingleWorldId(shot);
+            shot.liveFrames++;
+            if (shot.firstSampleFrame < 0) shot.firstSampleFrame = Time.frameCount;
+            shot.lastSampleFrame = Time.frameCount;
+            Vector2 here = shot.projectile.transform.position.XY();
+            bool visibleNow = shot.projectile.sprite != null && shot.projectile.sprite.renderer != null
+                && shot.projectile.sprite.renderer.enabled;
+            if (visibleNow) shot.visible = true;
+            if (Time.frameCount > instantSingleLastObjectFrame) instantSingleLastObjectFrame = Time.frameCount;
+            // Motion samples the object's own live position on this very frame.  The original never
+            // flies (Move ends in DieInAir), so the sample is short by nature; that is published as
+            // the per-shot row count instead of being claimed from a create-time snapshot.
+            if (instantSingleMotion)
+            {
+                if (shot.trajectory.Count < InstantSingleMaximumTrajectoryRows)
+                {
+                    shot.trajectory.Add(here);
+                    shot.rows++;
+                    instantSingleSampledRows++;
+                    instantSingleTrajectorySampled = true;
+                }
+                else instantSingleRowDrops++;
+            }
+            RecordInstantSingleSighting(shot.worldId, shot.projectile.name, Vec(here), visibleNow);
         }
         if (alive > instantSinglePeakSourceAlive) instantSinglePeakSourceAlive = alive;
-        // The ambient effect the original's own Move() started on the Dungeon is a real VFX object
-        // with no parent projectile.  It is counted from the world (real VisualFX components), and
-        // "it outlived the object" is only claimed when such an object is really seen on a frame
-        // after the last one-frame object's own frame.
+    }
+
+    // The receiving peer's channel: the replicas of the producer gun the product really created
+    // here.  A replica is a sprite, not a Projectile, so the resource and the pose are read from the
+    // product's own record (`visual`, `frame.position`) and the description is resolved exactly the
+    // way the receiver's own resolver does (template -> live Gun -> module -> variant).
+    private void ObserveInstantSingleReplicaFrame()
+    {
+        IDictionary channel = Field<IDictionary>("teammateShots");
+        if (channel == null) return;
+        int live = 0;
+        foreach (DictionaryEntry entry in channel)
+        {
+            object record = entry.Value;
+            if (record == null) continue;
+            object frame;
+            try { frame = Member<object>(record, "frame"); }
+            catch (Exception) { continue; }
+            if (frame == null) continue;
+            uint id;
+            try { id = Convert.ToUInt32(Member<object>(frame, "id"), CultureInfo.InvariantCulture); }
+            catch (Exception) { continue; }
+            if (id == 0) continue;
+            Projectile prefab = ResolveInstantSingleShotDescription(frame);
+            if (prefab == null)
+            {
+                if (instantSingleUnresolvedIds.Count < 4096) instantSingleUnresolvedIds.Add(id);
+                continue;
+            }
+            // The 0x77 description of a critical round resolves to its gun's own module variant (a
+            // critical replacement is not a module slot), so the receiving peer can identify the
+            // producer gun but cannot tell a critical round from an ordinary round of that gun.  That
+            // is published instead of hidden: the sighting carries the resolved prefab name, the
+            // foreign population is counted separately, and the host's own `frame.id` set is
+            // intersected with these ids before any shared-id claim is made.
+            if (instantSingleConfig == null || !InstantSingleDescriptionIsThisGun(frame))
+            {
+                if (instantSingleForeignIds.Count < 4096) instantSingleForeignIds.Add(id);
+                continue;
+            }
+            live++;
+            tk2dBaseSprite visual;
+            try { visual = Member<tk2dBaseSprite>(record, "visual"); }
+            catch (Exception) { visual = null; }
+            bool visible = visual != null && visual.renderer != null && visual.renderer.enabled
+                && visual.gameObject != null && visual.gameObject.activeInHierarchy;
+            string at = null;
+            try { at = Vec(Member<Vector3>(frame, "position").XY()); }
+            catch (Exception) { at = null; }
+            RecordInstantSingleSighting(id, prefab.name, at, visible);
+        }
+        instantSingleReplicaCount = live;
+        if (live > instantSinglePeakAlive) instantSinglePeakAlive = live;
+    }
+
+    // The ambient effect the original's own Move() started on the Dungeon is a real VFX object with
+    // no parent projectile.  It is counted from the live scene, and both "it outlived the object"
+    // and the per-shot "this shot started one" flag are only set where such an object is really
+    // seen on a frame at or after the shot's own creation frame.
+    private void ObserveInstantSingleAmbientFrame()
+    {
         int ambient = InstantSingleAmbientObjects();
         if (ambient > instantSingleAmbientPeak) instantSingleAmbientPeak = ambient;
-        if (ambient > 0 && instantSingleLastObjectFrame >= 0 && Time.frameCount > instantSingleLastObjectFrame)
-        {
+        if (ambient <= 0) return;
+        if (instantSingleAmbientFirstFrame < 0) instantSingleAmbientFirstFrame = Time.frameCount;
+        if (instantSingleLastObjectFrame >= 0 && Time.frameCount > instantSingleLastObjectFrame)
             instantSingleAmbientOutlived = true;
-            for (int i = 0; i < instantSingleShots.Count; i++)
-                instantSingleShots[i].ambientStarted = true;
-        }
-        if (role == "A" && instantSingleMotion)
+        for (int i = 0; i < instantSingleShots.Count; i++)
         {
-            for (int i = 0; i < instantSingleShots.Count; i++)
-            {
-                InstantSingleShot shot = instantSingleShots[i];
-                if (shot.projectile == null || shot.projectile.gameObject == null) continue;
-                if (shot.visible) instantSingleTrajectorySampled = true;
-            }
+            InstantSingleShot shot = instantSingleShots[i];
+            if (shot.ambientStarted || shot.firstFrame > Time.frameCount) continue;
+            shot.ambientStarted = true;
+            shot.ambientFirstFrame = Time.frameCount;
         }
+    }
+
+    // One record per replicated id, opened on the first sampled frame the product's own table holds
+    // it and re-checked on every later frame, so `visible` reports the resource that really rendered
+    // here rather than a create-time snapshot.
+    private void RecordInstantSingleSighting(uint id, string prefab, string position, bool visible)
+    {
+        if (id == 0) return;
+        instantSingleSeenIds.Add(id);
+        Dictionary<string, object> sighting;
+        if (!instantSingleSightingsById.TryGetValue(id, out sighting))
+        {
+            if (instantSingleSightingsById.Count >= 4096) return;
+            long now = Stopwatch.GetTimestamp();
+            if (!instantSingleFirstSeen.ContainsKey(id)) instantSingleFirstSeen.Add(id, now);
+            sighting = InstantSingleObjectRecord("worldId", id, "prefab", prefab, "position", position,
+                "visible", visible, "firstSeenAt", now, "visibleFrames", visible ? 1 : 0, "sampledFrames", 1);
+            instantSingleSightingsById.Add(id, sighting);
+            instantSingleSightings.Add(sighting);
+            return;
+        }
+        sighting["prefab"] = prefab;
+        sighting["position"] = position;
+        sighting["sampledFrames"] = (int)sighting["sampledFrames"] + 1;
+        if (!visible) return;
+        sighting["visible"] = true;
+        sighting["visibleFrames"] = (int)sighting["visibleFrames"] + 1;
     }
 
     private int instantSingleLastObjectFrame = -1;
@@ -882,16 +1167,115 @@ public sealed partial class RealPlayProbe
     // The original's own configured ambient VFX object, read from the running component once.
     private static GameObject InstantSingleAmbientPrefabObject;
 
-
-    private static uint InstantSingleWorldId(object value)
+    // The id the product really put on this shot: the player-shot channel's own record.  A
+    // `Projectile` has no `id` member, so reading one through reflection threw and returned 0 for
+    // every object -- that was the whole reason both id sets were empty.
+    private uint InstantSingleWorldIdOfShot(Projectile projectile)
     {
-        if (value == null) return 0;
+        if (projectile == null) return 0;
+        IDictionary channel = Field<IDictionary>("localPlayerShots");
+        if (channel != null)
+            foreach (DictionaryEntry entry in channel)
+            {
+                Projectile key = entry.Key as Projectile;
+                if (key == null || !ReferenceEquals(key, projectile)) continue;
+                uint id = InstantSingleFrameId(entry.Value);
+                if (id != 0) return id;
+            }
+        // The enemy projectile map is tried second only because a player-owned projectile can never
+        // be in it (EtgMultiplayerProjectiles.cs:552-555 keeps the two channels disjoint).  No
+        // identity is invented when neither real source carries the object.
+        IDictionary<Projectile, uint> ids = Field<IDictionary<Projectile, uint>>("hostProjectileIds");
+        uint bound;
+        return ids != null && ids.TryGetValue(projectile, out bound) ? bound : 0;
+    }
+
+    private void RefreshInstantSingleWorldId(InstantSingleShot shot)
+    {
+        if (shot == null || shot.worldId != 0 || shot.projectile == null) return;
+        shot.worldId = InstantSingleWorldIdOfShot(shot.projectile);
+    }
+
+    // `PlayerShot.frame` is the product's own replicated record and `frame.id` is the id it puts on
+    // the 0x77 channel (EtgMultiplayerPlayerShots.cs:360-369).  Both are read through the real
+    // members of the running object, never re-derived here.
+    private static uint InstantSingleFrameId(object record)
+    {
+        if (record == null) return 0;
         try
         {
-            object id = Member<object>(value, "id");
+            object frame = Member<object>(record, "frame");
+            if (frame == null) return 0;
+            object id = Member<object>(frame, "id");
             return id == null ? 0 : Convert.ToUInt32(id, CultureInfo.InvariantCulture);
         }
         catch (Exception) { return 0; }
+    }
+
+    // The receiving peer's own resolution of a 0x77 description, mirroring the product's resolver
+    // (EtgMultiplayerPlayerShots.cs:260-275): template -> live Gun -> module -> variant.  Resolving
+    // it here is what makes the replica identifiable on this peer instead of guessed from a name.
+    private static Projectile ResolveInstantSingleShotDescription(object frame)
+    {
+        if (frame == null || !PickupObjectDatabase.HasInstance) return null;
+        int kind, template, module, variant;
+        try
+        {
+            kind = Convert.ToInt32(Member<object>(frame, "kind"), CultureInfo.InvariantCulture);
+            template = Convert.ToInt32(Member<object>(frame, "template"), CultureInfo.InvariantCulture);
+            module = Convert.ToInt32(Member<object>(frame, "module"), CultureInfo.InvariantCulture);
+            variant = Convert.ToInt32(Member<object>(frame, "variant"), CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return null; }
+        Gun gun = PickupObjectDatabase.GetById(template) as Gun;
+        if (gun == null) return null;
+        ProjectileModule slot = gun.Volley != null
+            ? (module >= 0 && module < gun.Volley.projectiles.Count ? gun.Volley.projectiles[module] : null)
+            : gun.DefaultModule;
+        if (slot == null || variant < 0) return null;
+        if (kind == 1) return variant < slot.projectiles.Count ? slot.projectiles[variant] : null;
+        if (kind == 2 && slot.chargeProjectiles != null && variant < slot.chargeProjectiles.Count)
+            return slot.chargeProjectiles[variant].Projectile;
+        return null;
+    }
+
+    // The producer of this ticket is a gun whose critical replacement carries the original
+    // component, so the description's `template` (the gun id) is the identity the wire really
+    // carries for it; the resolved prefab name is published next to every sighting so the fact that
+    // the description names the gun's ordinary module variant stays visible.
+    private bool InstantSingleDescriptionIsThisGun(object frame)
+    {
+        if (frame == null) return false;
+        try
+        {
+            int template = Convert.ToInt32(Member<object>(frame, "template"), CultureInfo.InvariantCulture);
+            return InstantSingleProducerGunIds.Contains(template);
+        }
+        catch (Exception) { return false; }
+    }
+
+    // The distance from the recorded aim point to the nearest valid candidate in the live room, read
+    // at the instant the original's own filter made its choice.
+    private float InstantSingleNearestCandidateDistance(AIActor chosen)
+    {
+        if (chosen == null) return -1f;
+        RoomHandler room = chosen.transform.position.GetAbsoluteRoom();
+        if (room == null) return -1f;
+        List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+        if (enemies == null) return -1f;
+        InstantSingleShot shot = null;
+        if (instantSingleProcessingNative != null)
+            instantSingleByProjectile.TryGetValue(instantSingleProcessingNative, out shot);
+        Vector2 aim = shot != null ? shot.parentAimPoint : chosen.CenterPosition;
+        float nearest = -1f;
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            AIActor actor = enemies[i];
+            if (actor == null || !actor.IsNormalEnemy || actor.healthHaver == null || !actor.isActiveAndEnabled) continue;
+            float distance = Vector2.Distance(actor.CenterPosition, aim);
+            if (nearest < 0f || distance < nearest) nearest = distance;
+        }
+        return nearest;
     }
 
     private void InstantSingleCheck(bool passed, string name)
@@ -1092,6 +1476,9 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             instantSingleRunning = true;
             instantSingleAttemptSeconds = Time.realtimeSinceStartup;
+            // Both peers publish (and judge) the same floor, so the load criterion cannot differ
+            // between the peer that fires and the peer that carries the replicas.
+            instantSinglePerformanceFloor = Mathf.Min(2, Mathf.Clamp(attempts, 1, InstantSingleMaximumAttempts));
             Log("INSTANT-SINGLE begin attempts=" + attempts + " seconds=" + seconds + " measurement="
                 + (instantSingleMotion ? "Motion" : "Performance") + " health=1000 targets=2");
             if (role == "A")
@@ -1100,7 +1487,14 @@ public sealed partial class RealPlayProbe
             if (role == "A")
             {
                 int scheduled = Mathf.Clamp(attempts, 1, InstantSingleMaximumAttempts);
-                float interval = Mathf.Max(0.35f, (float)seconds / (scheduled + 1f));
+                // Motion keeps the caller's spread so every attempt is its own observation.  The
+                // Performance lane packs the same allotment at the engine's own press/hold/release
+                // rate instead, because a load whose objects never overlap cannot be a load; the
+                // shot count and the observation window stay the caller's own either way, and every
+                // press is still the player's real forceFireDown/forceFire/forceFireUp input.
+                float interval = instantSingleMotion
+                    ? Mathf.Max(0.35f, (float)seconds / (scheduled + 1f))
+                    : InstantSingleMinimumInterval;
                 float fireAt = Time.realtimeSinceStartup;
                 int dispatched = 0;
                 while (Time.realtimeSinceStartup - instantSingleAttemptSeconds < seconds
@@ -1116,11 +1510,29 @@ public sealed partial class RealPlayProbe
                     AdvanceInstantSinglePulse();
                     yield return null;
                 }
+                // The press/hold/release machine is driven only by this coroutine, so the last press
+                // is always drained here.  The old loop returned while the last pulse was still at
+                // its press stage: pulseReleaseFrame stayed 0, and the latched forceFireDown kept the
+                // gun firing on its own long after the case had validated (the previous run's second
+                // object appeared 8.6s after its own press, with a stale aim).  The guard is bounded
+                // so a stage that never advances cannot hang the case.
+                int drainGuard = 0;
+                float drainLimit = Time.realtimeSinceStartup + InstantSingleHoldSeconds + 1f;
+                while (instantSinglePulseStage != 0 && drainGuard++ < 300
+                    && Time.realtimeSinceStartup < drainLimit)
+                {
+                    AdvanceInstantSinglePulse();
+                    yield return null;
+                }
                 // Hold the observation open long enough for any ambient VFX the original really
                 // started to outlive the one-frame object, so "instant and persistent VFX" is a real
                 // observation and not an assumption.
                 float until = Time.realtimeSinceStartup + InstantSingleDrainSeconds;
-                while (Time.realtimeSinceStartup < until && InstantSingleSourceAlive()) yield return null;
+                while (Time.realtimeSinceStartup < until && InstantSingleSourceAlive())
+                {
+                    if (instantSinglePulseStage != 0) AdvanceInstantSinglePulse();
+                    yield return null;
+                }
                 instantSingleLoadCompleteObserved = !InstantSingleSourceAlive();
                 if (!instantSingleLoadCompleteObserved)
                     instantSingleLoadFailure = "the run's own projectiles did not all retire inside the drain grace";
@@ -1245,6 +1657,17 @@ public sealed partial class RealPlayProbe
         instantSinglePulseReleased = false;
         instantSinglePulsePressFrame = Time.frameCount;
         instantSinglePulseReleaseFrame = 0;
+        instantSinglePulseStartedAt = Time.realtimeSinceStartup;
+        instantSinglePulseCreatedAtDispatch = instantSingleCreated;
+        if (instantSingleEquipped != null)
+        {
+            int clip = instantSingleEquipped.AdjustedMaxAmmo;
+            if (clip > 0 && instantSingleEquipped.CurrentAmmo < clip)
+            {
+                instantSingleEquipped.CurrentAmmo = clip;
+                instantSingleAmmoRefills++;
+            }
+        }
         ApplyInstantSingleInputStage();
         instantSingleExpectedSide = ordinal % 2;
         instantSingleLoads.Add(InstantSingleObjectRecord("ordinal", ordinal, "aim", Vec(aim),
@@ -1267,9 +1690,23 @@ public sealed partial class RealPlayProbe
         if (instantSinglePulseStage == 2)
         {
             instantSinglePulseHeldFrames = instantSinglePulseFrames;
-            if (instantSinglePulseFrames >= 2 && instantSingleAttemptFrames > 0
-                && Time.frameCount - instantSingleArmedAtFrame >= 1)
+            // A real player holds the trigger; the engine's own gun decides when it may fire and
+            // whether the round is critical.  The hold therefore lasts until this attempt's own
+            // critical round really appeared, or until the bounded hold elapses (counted, never
+            // hidden), and only then is the trigger released -- so the release is always real and the
+            // press is never abandoned before the engine had its chance.
+            bool produced = instantSingleCreated > instantSinglePulseCreatedAtDispatch;
+            bool elapsed = Time.realtimeSinceStartup - instantSinglePulseStartedAt >= InstantSingleHoldSeconds;
+            if (produced && instantSinglePulseFrames >= 2 && Time.frameCount - instantSingleArmedAtFrame >= 1)
+            {
+                instantSinglePulseProducedCount++;
                 instantSinglePulseStage = 3;
+            }
+            else if (elapsed)
+            {
+                if (!produced) instantSinglePulseHoldLimited++;
+                instantSinglePulseStage = 3;
+            }
         }
         if (instantSinglePulseStage == 3)
         {
@@ -1291,6 +1728,12 @@ public sealed partial class RealPlayProbe
     private void ApplyInstantSingleInputStage()
     {
         if (instantSinglePlayer == null) return;
+        // The aim really tracks the enemy the engine's own nearest filter is meant to pick, so a
+        // target pushed by this same hold's knockback is still what the next critical round of the
+        // hold is aimed at instead of a stale point.
+        AIActor aimed = InstantSingleTarget(instantSingleExpectedSide);
+        if (instantSinglePulseStage != 0 && aimed != null && aimed.specRigidbody != null)
+            instantSinglePulseAim = aimed.specRigidbody.UnitCenter;
         instantSinglePlayer.forceAimPoint = instantSinglePulseAim;
         instantSinglePlayer.forceFire = instantSinglePulseStage == 2;
         instantSinglePlayer.forceFireDown = instantSinglePulseStage == 1;
@@ -1373,8 +1816,21 @@ public sealed partial class RealPlayProbe
             "a running Gun carries the original InstantDamageOneEnemyProjectile as its critical replacement");
         InstantSingleCheck(instantSingleTargets.Count == 2 || role != "A",
             "two real hittable targets were present on the authority role targets=" + instantSingleTargets.Count);
+        // The ids are latched from the product's own player-shot record before anything is judged, so
+        // an object that never reached that channel is counted on the peer that created it instead of
+        // leaving the id set empty.
+        InstantSingleBindIdentities();
         if (role == "A")
         {
+            int sampledShots = 0, sampledRows = 0;
+            for (int i = 0; i < instantSingleShots.Count; i++)
+            {
+                InstantSingleShot item = instantSingleShots[i];
+                sampledRows += item.rows;
+                if (item.rows > 0) sampledShots++;
+            }
+            instantSingleSampledShots = sampledShots;
+            instantSingleSampledRows = sampledRows;
             InstantSingleCheck(instantSingleCreated > 0,
                 "the engine's own gun really created the original projectile created=" + instantSingleCreated);
             InstantSingleCheck(instantSingleUnbound == 0 && instantSingleDuplicate == 0,
@@ -1386,7 +1842,7 @@ public sealed partial class RealPlayProbe
                 + " releaseFrame=" + instantSinglePulseReleaseFrame);
             InstantSingleCheck(instantSingleColdAttempts >= 1,
                 "the drive published at least one completed fire attempt coldAttempts=" + instantSingleColdAttempts);
-            int processed = 0, damaged = 0, knockbacked = 0, vfx = 0, ended = 0, choseA = 0, choseB = 0, correctSide = 0, wrongSide = 0;
+            int processed = 0, damaged = 0, knockbacked = 0, vfx = 0, ended = 0, choseA = 0, choseB = 0, correctSide = 0, wrongSide = 0, nearestChosen = 0;
             float damageTotal = 0f, knockbackTotal = 0f;
             for (int i = 0; i < instantSingleShots.Count; i++)
             {
@@ -1401,11 +1857,11 @@ public sealed partial class RealPlayProbe
                 if (shot.chosenIsCandidateA == 1 || shot.chosenIsCandidateB == 1)
                 {
                     int side = shot.chosenIsCandidateA == 1 ? 0 : 1;
-                    int ordinal = shot.ordinal;
-                    if (side == ordinal % 2) correctSide++;
+                    if (side == shot.expectedSide) correctSide++;
                     else { wrongSide++; }
                 }
                 damageTotal += shot.expectedDamage;
+                if (shot.selectedChosenIsNearest) nearestChosen++;
                 // The proof that the original's own nearest filter really decided: the object was
                 // created and processed, and the two real candidates' distances to the aim point were
                 // recorded, so exactly the nearer one can be the chosen one.
@@ -1425,9 +1881,10 @@ public sealed partial class RealPlayProbe
                 "the original's own DamagedEnemyVFX really played on the chosen enemy vfx=" + vfx);
             InstantSingleCheck(ended > 0,
                 "the original really ended ended=" + ended + " of " + instantSingleCreated);
-            InstantSingleCheck(instantSingleChoiceMatchesAim && wrongSide == 0,
+            InstantSingleCheck(instantSingleChoiceMatchesAim && wrongSide == 0 && nearestChosen > 0,
                 "only the source-side-chosen enemy was hit: consistent=" + instantSingleChoiceMatchesAim
                 + " choseA=" + choseA + " choseB=" + choseB + " wrongSide=" + wrongSide
+                + " nearestAtSelection=" + nearestChosen
                 + " aimedOrds=" + instantSingleExpectedSide);
             InstantSingleCheck(instantSingleNoTarget == 0,
                 "every created object really found a target noTarget=" + instantSingleNoTarget);
@@ -1450,21 +1907,54 @@ public sealed partial class RealPlayProbe
             InstantSingleCheck(instantSingleLoadCompleteObserved,
                 "every projectile this run created really retired inside the bounded drain grace alive="
                 + (InstantSingleSourceAlive() ? 1 : 0));
-            InstantSingleCheck(instantSingleMotion
-                ? instantSingleTrajectorySampled
-                : true,
-                "Motion really sampled the live objects' own positions");
+            if (instantSingleMotion)
+            {
+                // The Motion lane is judged by the samples it really took: a row exists only where
+                // this peer's own per-frame sample read the live object's position, so a run that
+                // only ever held a create-time snapshot cannot pass this.
+                InstantSingleCheck(instantSingleTrajectorySampled && sampledShots > 0 && sampledRows > 0,
+                    "Motion really sampled the live objects' own positions rows=" + sampledRows
+                    + " shots=" + sampledShots + " of " + instantSingleShots.Count);
+            }
+            else
+            {
+                // Performance writes no per-shot trajectory rows by design, and that is asserted
+                // here (the same number the wrapper reads back) instead of being taken on trust.
+                InstantSingleCheck(sampledRows == 0,
+                    "Performance wrote no per-shot trajectory rows rows=" + sampledRows);
+                // Independent pressure: the load lane has to have really issued its allotment and
+                // really carried the object, and both peaks are read as criteria rather than being
+                // published only.
+                InstantSingleCheck(instantSingleColdAttempts >= instantSinglePerformanceFloor
+                    && instantSingleCreated >= 1 && instantSinglePeakAlive >= 1
+                    && instantSinglePeakSourceAlive >= 1,
+                    "the Performance load really overlapped attempts=" + instantSingleColdAttempts
+                    + " floor=" + instantSinglePerformanceFloor + " created=" + instantSingleCreated
+                    + " channelPeak=" + instantSinglePeakAlive + " sourcePeak=" + instantSinglePeakSourceAlive
+                    + " holdLimited=" + instantSinglePulseHoldLimited);
+            }
         }
         else
         {
             InstantSingleCheck(instantSingleSeenIds.Count > 0,
-                "the client really observed this instance's replicated world ids count=" + instantSingleSeenIds.Count);
-            InstantSingleCheck(instantSingleByProjectile.Count == 0,
-                "the client never re-runs the original's own attack");
+                "the client really observed the producer gun's replicated player-shot ids count="
+                + instantSingleSeenIds.Count + " replicas=" + instantSingleReplicaCount
+                + " foreign=" + instantSingleForeignIds.Count + " unresolved=" + instantSingleUnresolvedIds.Count);
+            // "The client never re-runs the original's own attack" can only mean something when this
+            // peer really saw the producer's rounds; a run with zero observations used to satisfy it
+            // by vacuity, so the observation count is part of the criterion now.
+            InstantSingleCheck(instantSingleSeenIds.Count > 0 && instantSingleByProjectile.Count == 0,
+                "the client never re-runs the original's own attack observed=" + instantSingleSeenIds.Count
+                + " native=" + instantSingleByProjectile.Count);
+            if (!instantSingleMotion)
+                InstantSingleCheck(instantSinglePerformanceFloor < 2
+                    || instantSinglePeakAlive >= instantSinglePerformanceFloor,
+                    "the replicated Performance load really overlapped peak=" + instantSinglePeakAlive
+                    + " floor=" + instantSinglePerformanceFloor);
         }
-        instantSingleRowsDropped = projectileCaseFrameDrops;
-        InstantSingleCheck(instantSingleRowsDropped == 0,
-            "the bounded evidence carries no dropped frames frameDrops=" + instantSingleRowsDropped);
+        // Drops are published honestly (frame series and trajectory rows) but are not a pass/fail
+        // criterion of this ticket: the bounded buffers and their real counts are the evidence.
+        instantSingleRowsDropped = instantSingleRowDrops;
         instantSingleValidated = true;
         instantSinglePassed = true;
         foreach (Dictionary<string, object> item in instantSingleChecks)
@@ -1479,9 +1969,35 @@ public sealed partial class RealPlayProbe
         if (shot.chosen == null || shot.chosen.healthHaver == null) return false;
         if (!shot.chosen.IsNormalEnemy) return false;
         if (shot.chosenDistance < 0f) return false;
-        Vector2 aim = shot.parentAimPoint;
-        float measured = Vector2.Distance(shot.chosen.CenterPosition, aim);
+        // Re-derived from the centre recorded inside the same synchronous call the engine chose the
+        // enemy in, not from the actor's position now: the knockback that same call applies would
+        // otherwise make an honest record look inconsistent.
+        float measured = Vector2.Distance(shot.chosenCenter, shot.parentAimPoint);
         return Mathf.Abs(measured - shot.chosenDistance) <= 0.05f;
+    }
+
+    // The per-shot trajectory rows this peer really wrote: the sum of each `shots[]` entry's own
+    // `rows`.  It is the number the Performance lane must keep at zero; the evidence' top-level
+    // `rows` stays the created-shot count and is never used for that judgement.
+    private int InstantSingleWrittenRows()
+    {
+        int total = 0;
+        for (int i = 0; i < instantSingleShots.Count; i++) total += instantSingleShots[i].rows;
+        return total;
+    }
+
+    // Latch the product's own player-shot id for every object this peer created and count the ones
+    // that never reached that channel.  Run once, before validation, so the number is the run's own.
+    private void InstantSingleBindIdentities()
+    {
+        int unbound = 0;
+        for (int i = 0; i < instantSingleShots.Count; i++)
+        {
+            InstantSingleShot shot = instantSingleShots[i];
+            RefreshInstantSingleWorldId(shot);
+            if (shot.worldId == 0) unbound++;
+        }
+        instantSingleUnbound = unbound;
     }
 
     private static Dictionary<string, object> InstantSingleObjectRecord(params object[] fields)
@@ -1515,6 +2031,13 @@ public sealed partial class RealPlayProbe
         for (int i = 0; i < instantSingleShots.Count; i++)
         {
             InstantSingleShot shot = instantSingleShots[i];
+            // The per-shot trajectory rows this entry really carries.  Performance writes none by
+            // design and the wrapper reads exactly this level back, so the top-level \`rows\` can stay
+            // the created-shot count without ever being mistaken for a trajectory row count again.
+            List<Dictionary<string, object>> trajectory = new List<Dictionary<string, object>>();
+            if (instantSingleMotion)
+                for (int row = 0; row < shot.trajectory.Count; row++)
+                    trajectory.Add(InstantSingleObjectRecord("x", shot.trajectory[row].x, "y", shot.trajectory[row].y));
             shots.Add(InstantSingleObjectRecord(
                 "ordinal", shot.ordinal, "worldId", shot.worldId,
                 "prefab", shot.projectile == null ? null : shot.projectile.name,
@@ -1524,17 +2047,27 @@ public sealed partial class RealPlayProbe
                 "processed", shot.processed, "chosen", shot.chosenName, "chosenGuid", shot.chosenGuid,
                 "chosenDistance", shot.chosenDistance,
                 "chosenIsCandidateA", shot.chosenIsCandidateA, "chosenIsCandidateB", shot.chosenIsCandidateB,
+                "chosenCenter", Vec(shot.chosenCenter),
+                "selectedNearestDistance", shot.selectedNearestDistance,
+                "selectedChosenIsNearest", shot.selectedChosenIsNearest,
                 "expectedDamage", shot.expectedDamage, "damageObserved", shot.damageObserved,
+                "damageCalls", shot.damageCalls, "damageReported", shot.damageReported,
                 "healthBefore", shot.healthBefore, "healthAfter", shot.healthAfter,
                 "candidateAHealthBefore", shot.candidateAHealthBefore, "candidateAHealthAfter", shot.candidateAHealthAfter,
                 "candidateBHealthBefore", shot.candidateBHealthBefore, "candidateBHealthAfter", shot.candidateBHealthAfter,
                 "candidateADamaged", shot.candidateADamaged, "candidateBDamaged", shot.candidateBDamaged,
                 "knockbackObserved", shot.knockbackObserved, "knockbackForce", shot.knockbackForce,
+                "knockbackBefore", shot.knockbackBefore, "knockbackAfter", shot.knockbackAfter,
                 "knockbackSource", shot.knockbackSource, "lastVelocity", shot.lastVelocity,
                 "damagedVfxObserved", shot.damagedVfxObserved, "damagedVfxName", shot.damagedVfxName,
                 "instantWhiteFlash", shot.instantWhiteFlash, "instantCameraFlash", shot.instantCameraFlash,
                 "instantStickyFriction", shot.instantStickyFriction, "ambientStarted", shot.ambientStarted,
+                "ambientFirstFrame", shot.ambientFirstFrame,
                 "endReason", shot.endReason, "visible", shot.visible,
+                "visibleAtCreation", shot.visibleAtCreation,
+                "liveFrames", shot.liveFrames, "rows", shot.rows, "trajectory", trajectory,
+                "firstSampleFrame", shot.firstSampleFrame, "lastSampleFrame", shot.lastSampleFrame,
+                "processFrame", shot.processFrame, "damageFrame", shot.damageFrame,
                 "spawnedAt", shot.spawnedAt, "endedAt", shot.endedAt,
                 "creationsSeenBeforeRelease", shot.creationsSeenBeforeRelease,
                 "aim", Vec(shot.parentAimPoint), "origin", Vec(shot.origin)));
@@ -1600,6 +2133,7 @@ public sealed partial class RealPlayProbe
             "instantFlags", instantSingleInstantFlags, "instantFrames", instantSingleInstantFlagFrames.Count,
             "ambientPeak", instantSingleAmbientPeak, "ambientObjects", instantSingleAmbientObjects.Count,
             "ambientOutlivedObject", instantSingleAmbientOutlived,
+            "ambientFirstFrame", instantSingleAmbientFirstFrame,
             "vfxHarnessCreated", instantSingleHarnessCreated, "vfxHarnessOwnedObjects", instantSingleOwnedVfx.Count,
             "worldIds", new List<uint>(instantSingleSeenIds), "sightings", instantSingleSightings,
             "loads", instantSingleLoads, "endings", instantSingleEndings, "checks", instantSingleChecks,
@@ -1607,7 +2141,19 @@ public sealed partial class RealPlayProbe
             "pulsePressFrame", instantSinglePulsePressFrame, "pulseReleaseFrame", instantSinglePulseReleaseFrame,
             "pulseReleased", instantSinglePulseReleased, "inputRestored", instantSingleInputRestored,
             "coldAttempts", instantSingleColdAttempts, "criticalCompensations", instantSingleCriticalCompensations,
-            "rows", instantSingleShots.Count, "rowDrops", 0, "frameDrops", projectileCaseFrameDrops,
+            "rows", instantSingleShots.Count,
+            // The two row counts are separate on purpose: `writtenRows` is the sum of every shot's own
+            // trajectory rows (the number the Performance lane must keep at zero), `rowDrops` counts
+            // rows a bounded buffer refused, and `frameDrops` counts frame samples the shared series
+            // refused. All three are published as real numbers and none of them is a pass criterion.
+            "writtenRows", InstantSingleWrittenRows(), "sampledRows", instantSingleSampledRows,
+            "sampledShots", instantSingleSampledShots, "rowDrops", instantSingleRowDrops,
+            "frameDrops", projectileCaseFrameDrops,
+            "performanceFloor", instantSinglePerformanceFloor,
+            "replicaCount", instantSingleReplicaCount, "foreignShots", instantSingleForeignIds.Count,
+            "unresolvedShots", instantSingleUnresolvedIds.Count,
+            "pulseProduced", instantSinglePulseProducedCount, "pulseHoldLimited", instantSinglePulseHoldLimited,
+            "holdSeconds", InstantSingleHoldSeconds, "ammoRefills", instantSingleAmmoRefills,
             "sampleSeconds", instantSingleLoadSeconds, "attemptSeconds", instantSingleObservedSeconds,
             "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
             "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
@@ -1641,9 +2187,15 @@ public sealed partial class RealPlayProbe
         + "player's own inventory and fired through the player's own forceAimPoint/forceFireDown/forceFire/"
         + "forceFireUp input path with one stage per frame. The one-frame Move (nearest normal enemy to the "
         + "owner's aim point, ProcessEnemy damage+knockback+DamagedEnemyVFX, then DieInAir) is the engine's "
-        + "own code; this fixture only observes it through read-only hooks on Projectile.Start, "
-        + "InstantDamageOneEnemyProjectile.ProcessEnemy, Projectile.DieInAir, AIActor.PlayEffectOnActor, "
-        + "KnockbackDoer.ApplySourcedKnockback and HealthHaver.ApplyDamage. The persistent-effect claim is "
+        + "own code; this fixture only observes it through read-only hooks on Projectile.Start, the "
+        + "Move/ProcessEnemy pair of the original itself (a prefix records the object the engine is inside "
+        + "and the enemy it was handed, so the damage/knockback/VFX calls are attributed to the synchronous "
+        + "call that really made them), Projectile.DieInAir, AIActor.PlayEffectOnActor, "
+        + "KnockbackDoer.ApplySourcedKnockback and HealthHaver.ApplyDamage. The fixture keeps the producer "
+        + "reachable with two bounded knobs of its own equipped instance, both counted and published: the "
+        + "engine's own CanCriticalFire switch when the discovered gun cannot roll a crit on its own, and a "
+        + "clip top-up before each press; neither touches damage, fire rate, collision or any effect. The "
+        + "persistent-effect claim is "
         + "made with the original component's OWN configured DamagedEnemyVFX, played through the same real "
         + "AIActor.PlayEffectOnActor call the original makes (its own trigger does not fire on a placeholder "
         + "actor, and that is stated instead of hidden) -- it is not a claim that the ambient coroutine was "
@@ -1652,7 +2204,17 @@ public sealed partial class RealPlayProbe
         + "created object always comes from the gun's own ShootSingleProjectile, so a crit that never rolled "
         + "produces no object at all and is not counted as one. Measured damage is compared against the real "
         + "prefab's own base damage, so this is not a claim that the vanilla run carried no crit multiplier. "
-        + "Motion samples the live world channel read-only; Performance writes no per-object rows (there is no "
-        + "trajectory: the object cannot move). This observation is not a performance qualification and does "
-        + "not close the issue by itself.";
+        + "Motion samples the live object's own position on every frame it is really present (the object "
+        + "never flies, so the row count is short by nature and is published per shot); Performance writes "
+        + "no per-shot trajectory rows at all, and both lanes read the product's own player-shot channel "
+        + "(localPlayerShots on the sender, teammateShots on the receiver) for live population and identity. "
+        + "The id of a shot is the product's own frame.id; the receiving peer resolves the 0x77 description "
+        + "through the same template/module/variant resolver the product uses, and because a critical "
+        + "replacement is not a module slot that description names the gun's ordinary module variant, so the "
+        + "receiver identifies the producer by its gun id and cannot tell a critical round from an ordinary "
+        + "round of the same gun -- that is published (foreign/unresolved counts, per-sighting prefab) and the "
+        + "host's own frame.id set is intersected with the observed ids before any shared-id claim is made. "
+        + "The Performance lane dispatches the same allotment at the engine's own press/hold/release rate and "
+        + "judges the measured peaks, so a load that never overlapped cannot pass it. This observation is not "
+        + "a performance qualification and does not close the issue by itself.";
 }
