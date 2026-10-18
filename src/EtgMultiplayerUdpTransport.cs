@@ -46,6 +46,64 @@ namespace EtgMultiplayer
             public long SendsNotConnected;
             public long SendsInvalidPackets;
 
+            // ── 测试专用的出站网络劣化层（ETGM_NET_*，U6-net 换层夹具用）──────────────────
+            // 只在插件启动时按环境变量点亮：**未设置 / 全 0 / 非法时 networkEmulationEnabled 恒为 false**，
+            // 那时 TrySend 只多一次 bool 读取，出站字节、拷贝次数、分配次数与今天**逐字节相同**。
+            // 作用方向：**出站**（拦在 TrySend 里、client.Send 之前）。入站不劣化——两端都设环境变量
+            // 就得到双向效果，因为每一端都在丢/延迟自己的出站包。
+            // 延迟不走 Thread.Sleep、不另起线程：包进"到期时间队列"，由主循环每帧调用
+            // TickNetworkEmulation 按到期时间放出（挂点在 EtgMultiplayerMod.Update）。
+            private const int NetworkEmulationMaxPending = 2048;          // 有界队列：条数上限（超出即丢）
+            private const int NetworkEmulationMaxPendingBytes = 4 << 20;  // 有界队列：字节上限 4 MiB
+            private const int NetworkEmulationMaxDelayMs = 60000;         // 延迟/抖动的合法上限（60s）
+            private const double NetworkEmulationStatsSeconds = 5.0;      // 统计行周期：每进程每 5 秒一条
+
+            // 一条待发数据报。payload 是**本层自己复制**的缓冲：TrySend 返回后调用方仍可立刻复用
+            // 它的 buffer（与 UdpClient.Send "复制进内核即返回"的既有语义一致）。
+            private struct EmulatedDatagram
+            {
+                public byte[] payload;
+                public IPEndPoint endpoint;
+                public double dueAt;
+            }
+
+            private bool networkEmulationEnabled;
+            private string networkEmulationStartupLine;
+            private int networkEmulationLatencyMs;
+            private int networkEmulationJitterMs;
+            private int networkEmulationLossPct;
+            private int networkEmulationSeed;
+            // 只有启用时才分配：未设环境变量时启动期也**不多一个分配**。
+            private System.Random networkEmulationRandom;
+            private System.Diagnostics.Stopwatch networkEmulationClock;
+            private Queue<EmulatedDatagram> networkEmulationQueue;
+            private int networkEmulationPendingBytes;
+            private double networkEmulationLastDueAt;
+            private double networkEmulationLastStatsAt;
+            private long networkEmulationSubmitted;
+            private long networkEmulationDroppedLost;
+            private long networkEmulationDroppedFull;
+            private long networkEmulationDelayed;
+            private long networkEmulationReleased;
+            private long networkEmulationReleaseFailed;
+            private int networkEmulationPeakPending;
+
+            // 插件启动时（StartListen 里构造本 adapter）一次性决定这层是否生效。
+            public UdpTransport()
+            {
+                try
+                {
+                    ConfigureNetworkEmulation();
+                }
+                catch (Exception)
+                {
+                    // fail-closed：读环境变量本身出任何问题都按"非法"处理，绝不猜值。
+                    networkEmulationEnabled = false;
+                    networkEmulationQueue = null;
+                    networkEmulationStartupLine = "NET-EMULATION disabled reason=bad-env";
+                }
+            }
+
             private readonly Dictionary<IPEndPoint, int> handleIds = new Dictionary<IPEndPoint, int>();
 
             public TransportState State { get { return state; } }
@@ -180,6 +238,10 @@ namespace EtgMultiplayer
                     SendsNotConnected++;
                     return SendResult.NotConnected;
                 }
+                // 测试专用的出站劣化层：未启用时这一行只是一次 bool 读取，下面的发送块与改动前
+                // **逐字节相同**（不多一次拷贝、不多一个分配）。
+                if (networkEmulationEnabled)
+                    return TrySendEmulated(peer.endpoint, buffer, offset, count);
                 try
                 {
                     // `UdpClient.Send` 把字节复制进内核即返回：调用方在返回后可以立刻复用 buffer
@@ -210,6 +272,198 @@ namespace EtgMultiplayer
                     SendsFailed++;
                     return SendResult.Failed;
                 }
+            }
+
+            // 启动时一次性解析四个环境变量。任何一项非法 ⇒ 整层关闭（fail-closed），绝不"猜一个值"；
+            // 那条 NET-EMULATION disabled reason=bad-env 由第一次 TickNetworkEmulation 交给调用方打出
+            // （transport 自己没有 logger，日志出口与 TryBind 返回 log 字符串是同一种做法）。
+            private void ConfigureNetworkEmulation()
+            {
+                string latencyText = Environment.GetEnvironmentVariable("ETGM_NET_LATENCY_MS");
+                string jitterText = Environment.GetEnvironmentVariable("ETGM_NET_JITTER_MS");
+                string lossText = Environment.GetEnvironmentVariable("ETGM_NET_LOSS_PCT");
+                string seedText = Environment.GetEnvironmentVariable("ETGM_NET_SEED");
+                // 全未设置/全空：与没有这一层完全同形——不解析、不分配、不打日志、不读时钟。
+                if (string.IsNullOrEmpty(latencyText) && string.IsNullOrEmpty(jitterText)
+                    && string.IsNullOrEmpty(lossText) && string.IsNullOrEmpty(seedText))
+                {
+                    return;
+                }
+                int latency;
+                int jitter;
+                int loss;
+                int seedValue;
+                if (!TryParseNetworkEmulationInt(latencyText, 0, NetworkEmulationMaxDelayMs, out latency)
+                    || !TryParseNetworkEmulationInt(jitterText, 0, NetworkEmulationMaxDelayMs, out jitter)
+                    || !TryParseNetworkEmulationInt(lossText, 0, 100, out loss)
+                    || !TryParseNetworkEmulationInt(seedText, int.MinValue, int.MaxValue, out seedValue))
+                {
+                    networkEmulationStartupLine = "NET-EMULATION disabled reason=bad-env";
+                    return;
+                }
+                // 显式写 0 与未设置等价：契约要求"为 0 时完全不影响任何行为"，所以连日志都不打。
+                if (latency == 0 && jitter == 0 && loss == 0) return;
+                networkEmulationEnabled = true;
+                networkEmulationLatencyMs = latency;
+                networkEmulationJitterMs = jitter;
+                networkEmulationLossPct = loss;
+                networkEmulationSeed = seedValue;
+                networkEmulationRandom = new System.Random(seedValue);
+                networkEmulationClock = System.Diagnostics.Stopwatch.StartNew();
+                networkEmulationQueue = new Queue<EmulatedDatagram>();
+                networkEmulationStartupLine = "NET-EMULATION enabled side=out latencyMs=" + latency
+                    + " jitterMs=" + jitter + " lossPct=" + loss + " seed=" + seedValue
+                    + " queuePackets=" + NetworkEmulationMaxPending
+                    + " queueBytes=" + NetworkEmulationMaxPendingBytes;
+            }
+
+            // 未设置（null/空）按默认 0 处理，**不是**非法；其余必须解析成整数并落在 [minimum, maximum]。
+            private static bool TryParseNetworkEmulationInt(string text, int minimum, int maximum, out int value)
+            {
+                value = 0;
+                if (string.IsNullOrEmpty(text)) return true;
+                int parsed;
+                if (!int.TryParse(text, System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out parsed)) return false;
+                if (parsed < minimum || parsed > maximum) return false;
+                value = parsed;
+                return true;
+            }
+
+            // 主循环每帧调用一次：把到期的包放出去；必要时返回一行**有界**诊断文本（调用方写日志）。
+            // 返回 null = 这一拍没有话要说。未启用时只读一个 bool（加上启动期那一行的一次取出）。
+            public string TickNetworkEmulation()
+            {
+                if (!networkEmulationEnabled)
+                {
+                    string disabledLine = networkEmulationStartupLine;
+                    networkEmulationStartupLine = null;
+                    return disabledLine;
+                }
+                // 时钟只在启用时存在；Stopwatch 单调、与引擎帧率/暂停无关。
+                double now = networkEmulationClock.Elapsed.TotalSeconds;
+                while (networkEmulationQueue.Count > 0)
+                {
+                    EmulatedDatagram head = networkEmulationQueue.Peek();
+                    if (head.dueAt > now) break;
+                    networkEmulationQueue.Dequeue();
+                    networkEmulationPendingBytes -= head.payload.Length;
+                    if (networkEmulationPendingBytes < 0) networkEmulationPendingBytes = 0;
+                    ReleaseEmulatedDatagram(head);
+                }
+                if (networkEmulationStartupLine != null)
+                {
+                    string startupLine = networkEmulationStartupLine;
+                    networkEmulationStartupLine = null;
+                    return startupLine;
+                }
+                if (now - networkEmulationLastStatsAt < NetworkEmulationStatsSeconds) return null;
+                networkEmulationLastStatsAt = now;
+                return NetworkEmulationStatsLine();
+            }
+
+            private void ReleaseEmulatedDatagram(EmulatedDatagram datagram)
+            {
+                if (client == null)
+                {
+                    // socket 已关：延迟到期的包不可能再发出，计一次放出失败（发送端当时已经拿到 Sent，
+                    // 与真实链路上"发出去后对端收不到"不可区分）。
+                    networkEmulationReleaseFailed++;
+                    return;
+                }
+                try
+                {
+                    client.Send(datagram.payload, datagram.payload.Length, datagram.endpoint);
+                    SendsSent++;
+                    networkEmulationReleased++;
+                }
+                catch (SocketException) { SendsFailed++; networkEmulationReleaseFailed++; }
+                catch (ObjectDisposedException) { SendsFailed++; networkEmulationReleaseFailed++; }
+            }
+
+            // 出站劣化：丢包 → 立刻返回（发送端看不见，与真实链路一致）；需要延迟 → 复制进有界队列；
+            // 否则按今天的零拷贝路径立刻发出。返回 Sent 的语义不变：调用方可以立刻复用 buffer。
+            // 随机序列：固定 seed 后，同一调用顺序得到同一序列（先 loss 抽签、再用同一流抽抖动）。
+            private SendResult TrySendEmulated(IPEndPoint endpoint, byte[] buffer, int offset, int count)
+            {
+                networkEmulationSubmitted++;
+                if (networkEmulationLossPct > 0
+                    && networkEmulationRandom.Next(100) < networkEmulationLossPct)
+                {
+                    networkEmulationDroppedLost++;
+                    return SendResult.Sent;
+                }
+                int extraMs = networkEmulationLatencyMs;
+                if (networkEmulationJitterMs > 0)
+                    extraMs += networkEmulationRandom.Next(networkEmulationJitterMs + 1);
+                if (extraMs <= 0) return SendEmulatedNow(buffer, offset, count, endpoint);
+                // 有界队列：条数或字节任一超限就丢**这一个新包**（tail-drop），并计数。
+                if (networkEmulationQueue.Count >= NetworkEmulationMaxPending
+                    || networkEmulationPendingBytes > NetworkEmulationMaxPendingBytes - count)
+                {
+                    networkEmulationDroppedFull++;
+                    return SendResult.Sent;
+                }
+                byte[] payload = new byte[count];
+                Buffer.BlockCopy(buffer, offset, payload, 0, count);
+                double dueAt = networkEmulationClock.Elapsed.TotalSeconds + extraMs / 1000.0;
+                // FIFO + 单调到期时间：抖动只会把包推得更晚，不会在这个队列里制造重排。
+                if (dueAt < networkEmulationLastDueAt) dueAt = networkEmulationLastDueAt;
+                networkEmulationLastDueAt = dueAt;
+                EmulatedDatagram datagram = default(EmulatedDatagram);
+                datagram.payload = payload;
+                datagram.endpoint = endpoint;
+                datagram.dueAt = dueAt;
+                networkEmulationQueue.Enqueue(datagram);
+                networkEmulationPendingBytes += count;
+                networkEmulationDelayed++;
+                if (networkEmulationQueue.Count > networkEmulationPeakPending)
+                    networkEmulationPeakPending = networkEmulationQueue.Count;
+                return SendResult.Sent;
+            }
+
+            private SendResult SendEmulatedNow(byte[] buffer, int offset, int count, IPEndPoint endpoint)
+            {
+                try
+                {
+                    // 与生产路径同一形状：offset = 0 时零拷贝，非 0 才子段拷贝。
+                    byte[] payload = buffer;
+                    if (offset != 0)
+                    {
+                        payload = new byte[count];
+                        Buffer.BlockCopy(buffer, offset, payload, 0, count);
+                    }
+                    client.Send(payload, count, endpoint);
+                    SendsSent++;
+                    return SendResult.Sent;
+                }
+                catch (SocketException)
+                {
+                    SendsFailed++;
+                    return SendResult.Failed;
+                }
+                catch (ObjectDisposedException)
+                {
+                    SendsFailed++;
+                    return SendResult.Failed;
+                }
+            }
+
+            // 每个进程总量恒定的一条有界统计行；字段顺序是夹具契约。
+            private string NetworkEmulationStatsLine()
+            {
+                return "NET-EMULATION side=out latencyMs=" + networkEmulationLatencyMs
+                    + " jitterMs=" + networkEmulationJitterMs
+                    + " lossPct=" + networkEmulationLossPct
+                    + " seed=" + networkEmulationSeed
+                    + " sent=" + networkEmulationSubmitted
+                    // dropped = 本层吞掉的包总数：按概率丢 + 队满丢 + 到期放出时 socket 已关。
+                    + " dropped=" + (networkEmulationDroppedLost + networkEmulationDroppedFull
+                        + networkEmulationReleaseFailed)
+                    + " delayed=" + networkEmulationDelayed
+                    + " released=" + networkEmulationReleased
+                    + " pending=" + networkEmulationQueue.Count
+                    + " peakPending=" + networkEmulationPeakPending;
             }
 
             public void Close(PeerHandle peer, DisconnectReason reason)
@@ -244,6 +498,12 @@ namespace EtgMultiplayer
                 state = TransportState.Closed;
                 try { if (client != null) { client.Close(); client = null; } } catch { }
                 handleIds.Clear();
+                // 劣化层未启用时这里什么也不做（队列为 null）；启用时清掉待发包，别让它们留在内存里。
+                if (networkEmulationQueue != null)
+                {
+                    networkEmulationQueue.Clear();
+                    networkEmulationPendingBytes = 0;
+                }
             }
         }
     }

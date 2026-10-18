@@ -1477,6 +1477,15 @@ namespace EtgMultiplayer
             TickParticipantHello(dt);
             TickClientRecovery(dt);
             TickHostCheckpoints(dt);
+            // 测试专用的出站网络劣化层（ETGM_NET_*）：延迟包必须**在主循环**里按到期时间放出
+            // （契约禁止 Thread.Sleep / 后台线程），所以由这里每帧驱动一次。这是本层唯一需要的
+            // Mod 侧挂点：transport 自己没有 logger，统计行以返回值形式交给既有的 LogBoth。
+            // 未启用时 TickNetworkEmulation 只读一个 bool 就返回 null——不读时钟、不分配、不打日志。
+            if (udpTransport != null)
+            {
+                string emulationLine = udpTransport.TickNetworkEmulation();
+                if (emulationLine != null) LogBoth(emulationLine);
+            }
             TickSend(dt);
             TickSession(dt);
             // R13（计划 16.2）：Steam lobby/连接的每帧推进——消费状态机的决定、处理排队邀请、
