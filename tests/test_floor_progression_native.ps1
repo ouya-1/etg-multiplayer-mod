@@ -14,7 +14,13 @@ param(
     [ValidateRange(0,60000)][int]$NetLatencyMs = 0,
     [ValidateRange(0,60000)][int]$NetJitterMs = 0,
     [ValidateRange(0,100)][int]$NetLossPct = 0,
-    [int]$NetSeed = 0
+    # Test-only: seconds to hold both peers in the foyer before the run starts and again before the
+    # party-door walk (applied twice, so the total hold is 2x this value). 0 = previous behaviour.
+    [ValidateRange(0,600)][int]$FoyerDwell = 0,
+    [int]$NetSeed = 0,
+    # 'off' runs the identical floor progression with TeammatePresentationCapture never started; it is
+    # the A/B control for the recorder's own allocation share.
+    [ValidateSet('on','off')][string]$TeammateCapture = 'on'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -35,8 +41,8 @@ if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing EtG d
 $ProductPath = (Resolve-Path -LiteralPath $ProductPath).Path
 if (-not (Test-Path -LiteralPath $ProductPath -PathType Leaf)) { throw 'ProductPath is not a file.' }
 $productHash = (Get-FileHash -LiteralPath $ProductPath).Hash
-$runnerTimeout = [Math]::Min(1800, [Math]::Max(360, ($Floors * $Seconds) + 180))
-$timeoutClamped = (($Floors * $Seconds) + 180) -gt 1800
+$runnerTimeout = [Math]::Min(1800, [Math]::Max(360, ($Floors * $Seconds) + 180 + (2 * $FoyerDwell)))
+$timeoutClamped = (($Floors * $Seconds) + 180 + (2 * $FoyerDwell)) -gt 1800
 $netNames = @('ETGM_NET_LATENCY_MS','ETGM_NET_JITTER_MS','ETGM_NET_LOSS_PCT','ETGM_NET_SEED')
 $netRequested = [ordered]@{
     ETGM_NET_LATENCY_MS = $NetLatencyMs
@@ -47,7 +53,7 @@ $netRequested = [ordered]@{
 $netPrevious = @{}
 $receipt = [ordered]@{
     schema = 1; mode = 'NativeFloorProgression'; status = 'INCOMPLETE'
-    floors = $Floors; seconds = $Seconds
+    floors = $Floors; seconds = $Seconds; foyerDwell = $FoyerDwell
     netLatencyMs = $NetLatencyMs; netJitterMs = $NetJitterMs
     netLossPct = $NetLossPct; netSeed = $NetSeed
     netEnvironment = [ordered]@{ contract = 'ETGM_NET_* inherited by both child processes'
@@ -195,10 +201,11 @@ try {
     $arguments = @('-NoProfile','-File',(Join-Path $PSScriptRoot 'run_real_play_probe.ps1'),
         '-LaunchGame','-UserAuthorizedLive','-SaveProtectionWaived','-ProductPath',$ProductPath,
         '-FloorProgression','-ProgressionFloors',$Floors,'-ProgressionSeconds',$Seconds,
+        '-FoyerDwell',$FoyerDwell,
         '-OutputDirectory',$receipt.nativeRun,'-RoleCount',2,'-DifferentCharacters',
         '-ClockSource','product','-CameraView','native','-GraphicsBackend','native',
         '-GraphicsThreading','default','-ScreenshotCapture','unity',
-        '-TimeoutSeconds',$runnerTimeout)
+        '-TimeoutSeconds',$runnerTimeout,'-TeammateCapture',$TeammateCapture)
     & $pwsh @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) { throw "Native runner exited $LASTEXITCODE; inspect runner.log." }

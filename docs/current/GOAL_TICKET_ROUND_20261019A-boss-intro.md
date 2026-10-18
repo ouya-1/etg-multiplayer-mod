@@ -314,3 +314,102 @@ native status=PASS  floors=3
   所以"客机画得对不对"仍缺主机同窗口读数；
 - `boss-shots` 只在 1 层 Gull 触发（212 帧，143.027..155.013），2 层 boss 没有截图；
   需要让截图通道对每层 boss 都开一次。
+
+## 15. 直接 boss 夹具与客机镜头修复（2026-10-19 05:0x-05:2x）
+
+### 15.1 新夹具：入口后直接到 boss 门
+
+用户要求"进入 1 层后直接传送到 boss 房门口，然后进去打 boss"，不再用逐房间清场的长路线。
+测试入口：`ETGM_DIRECT_BOSS=1`（仅夹具读取，产品无此开关），实现在
+`tests/RealPlayFloorProgressionInstance.cs` 的 `RunDirectBossFloor()`：
+
+1. `WaitFloorProgressionReady(1)`；
+2. 取 `FLOOR_BOSS` 房与产品自己的 `BossAssembly.meeting` 点；
+3. `WarpToPoint(meeting)`，然后走原有的 `AssembleBossDoor(boss, 1)`；
+4. 原生产物按 `gate.landing` 把两端同时 board 进 boss 房，再 `WalkCombatRoom(boss, 1, 1)`。
+
+命令原文：
+
+```
+$env:ETGM_DIRECT_BOSS='1'
+& ./tests/run_real_play_probe.ps1 -LaunchGame -UserAuthorizedLive -SaveProtectionWaived \
+  -ProductPath ./build/EtgMultiplayerMod.dll -FloorProgression -ProgressionFloors 1 \
+  -ProgressionSeconds 60 -OutputDirectory build/directboss-run35-20261019-0530 \
+  -RoleCount 2 -DifferentCharacters -ClockSource product -CameraView native \
+  -GraphicsBackend native -GraphicsThreading default -ScreenshotCapture unity -TimeoutSeconds 300
+```
+
+该夹具不写 floor progression 的完整 per-floor 收据；`run35` 在 boss 窗口之后因
+`CombatDamageWaitHolds` 中止，**不是 PASS**。入场窗口的日志与截图完整，下面只用这一段。
+
+### 15.2 观测：入场开始同步，镜头不同步
+
+run35 墙钟：
+
+| 事件 | 主机 A | 客机 B | 差 |
+| --- | --- | --- | --- |
+| `Boss boarding` | 05:21:25.976 | 05:21:25.994 | 18 ms |
+| 入场起点 | `Boss assembly committed` 05:21:26.225 | `BOSS-CLIENT-INTRO-BEGIN` 05:21:26.333 | **108 ms** |
+| 入场终点 | — | `BOSS-CLIENT-INTRO-END` 05:21:52.064 | 未取主机同刻 |
+
+run32 逐秒截图（墙钟对齐，起始 `A_0001=05:14:37.271` / `B_0001=05:14:37.357`）：
+
+| 墙钟 | 主机 A | 客机 B |
+| --- | --- | --- |
+| 05:14:37.27 | boss 房，`timeScale=0`，巢+枪 | 走廊，`timeScale=1` |
+| 05:14:39.27 | boss 房巢中心 | 走廊，仍在“铅王的城堡主楼” |
+| 05:14:41.28 | boss 房巢中心 | 走廊 |
+
+同一时刻客机产品日志 `local=(117.4,165.5)`、`player.Room=(116,152)`、`BOSS-ROOM-MATCH match=1`
+⇒ **玩家已经在 boss 房，镜头还在走廊**。
+
+### 15.3 真因（代码级）
+
+`src/EtgMultiplayerBosses.cs:355` 的闸门：
+
+```csharp
+if (!sessionStarted || !CanCreateEnemyDummies())
+{
+    ... // 3 秒救援后 EndClientBossIntro()
+    return;
+}
+```
+
+客机原生入场把 `timeScale` 压到 0 后，`CanCreateEnemyDummies()` 翻假 ⇒ 每帧在这里 return；
+而写主机镜头的 `gm.MainCameraController.OverridePosition = running.camera`
+在同函数后段。入场期间永远走不到，客机镜头停在第一帧的走廊位置。
+
+另：run31 未加保护时，`BOSS-CLIENT-INTRO-BEGIN/END` 每 3.05 秒循环一次（3 秒救援把仍在进行的
+入场掐断），画面反复回到入场开头；这是"客机完全不播 boss 动画"的直接原因之一。
+
+### 15.4 改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/EtgMultiplayerBosses.cs` | 闸门关闭但 `clientBossIntro && HostBossIntroStillRunning()` 时**不再 return**，继续走客机分支（逐帧镜头/动画/血条）；新增 `HostBossIntroStillRunning()`；`BeginClientBossIntro/End` 加墙钟日志 |
+| `src/EtgMultiplayerBossAssembly.cs` | boarding 时把 `OverridePosition` 与渲染相机 transform 一起落到 `gate.landing`，避免原生入场把走廊位置当演出起点 |
+| `tests/RealPlayProbe.cs` | `ETGM_DIRECT_BOSS=1` 分支 |
+| `tests/RealPlayFloorProgressionInstance.cs` | `RunDirectBossFloor()` |
+
+### 15.5 修复后（run35，候选 `919C8247…`）
+
+- 客机截图在同一墙钟进入 boss 房：`B_0040` 05:21:28.431 已是 boss 房；`B_0170` 05:21:35.253
+  与主机 `A_0180` 05:21:35.235 都显示 Gull 展翅（**18 ms** 差）。
+- 客机 `BOSS-CLIENT-INTRO-BEGIN/END` 各 1 次，未再 3 秒循环。
+- `tests/analyze_boss_shots.py`（中央 480x270 裁剪）：
+
+| 指标 | 主机 A | 客机 B |
+| --- | --- | --- |
+| 采样帧 | 239 | 228 |
+| 每秒不同帧数 | 19–20 | **17–21** |
+| 最长连续相同帧 | 0.09 s | **0.26 s** |
+
+⇒ 客机 boss 动画已可见、逐秒在变；仍比主机多约 0.17 s 的最长静止，是不是网络/复制帧率造成**未验证**。
+
+### 15.6 未验证
+
+- run35 在 boss 窗口后中止，没有 boss 死亡/清房/退出的完整通过证据。
+- 非 Gull boss（Meduzi/Gorgun）未用该夹具跑到；`-Floors 3` 的旧路线才有 2 层。
+- 客机 `timeScale=1.000`、主机 `timeScale=0.000` 仍不对称；内容在墙钟上接近，但时间轴语义未统一。
+- 客机掉帧（用户报"受击明显掉帧"）未在本轮测量。
+

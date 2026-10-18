@@ -515,6 +515,7 @@ namespace EtgMultiplayer
         private readonly float[] runFrameRing = new float[4096];
         private int runFrameWrite;
         private long runFrameTotal;
+        private long runFramesOver100;
         private float runFrameNextLog;
 
         private void LogRunFrameStats()
@@ -534,11 +535,26 @@ namespace EtgMultiplayer
             for (int i = 0; i < copy.Length; i++) sum += copy[i];
             float avg = sum / copy.Length;
             float p95 = copy[Math.Min(copy.Length - 1, (int)(copy.Length * 0.95f))];
+            // #242 验收要的是 p99 与 >100ms 帧数。此前只有 p95/max，两个不同长度的窗口无法比较
+            // "p99=86.8 / >100ms=46" 这类基线；这里在已经排好序的窗口副本上直接数，零额外分配。
+            float p99 = copy[Math.Min(copy.Length - 1, (int)(copy.Length * 0.99f))];
+            int over50 = 0, over100 = 0;
+            for (int i = 0; i < copy.Length; i++)
+            {
+                if (copy[i] > 50f) over50++;
+                if (copy[i] > 100f) over100++;
+            }
             float max = copy[copy.Length - 1];
             LogBoth("FRAME-STATS tag=" + (Instance != null && !string.IsNullOrEmpty(Instance.tag) ? Instance.tag : "-")
+                // 时间戳让"同窗口"可以跨 run 对齐：没有它只能按 15s 行号猜窗口。
+                + " t=" + Time.unscaledTime.ToString("0.00", CultureInfo.InvariantCulture)
                 + " frames=" + runFrameTotal + " window=" + copy.Length
+                + " over100Total=" + runFramesOver100.ToString(CultureInfo.InvariantCulture)
                 + " avgMs=" + avg.ToString("0.##", CultureInfo.InvariantCulture)
                 + " p95Ms=" + p95.ToString("0.##", CultureInfo.InvariantCulture)
+                + " p99Ms=" + p99.ToString("0.##", CultureInfo.InvariantCulture)
+                + " over50=" + over50.ToString(CultureInfo.InvariantCulture)
+                + " over100=" + over100.ToString(CultureInfo.InvariantCulture)
                 + " maxMs=" + max.ToString("0.##", CultureInfo.InvariantCulture));
         }
 
@@ -548,6 +564,7 @@ namespace EtgMultiplayer
             runFrameRing[runFrameWrite] = (float)frameMs;
             runFrameWrite = (runFrameWrite + 1) % runFrameRing.Length;
             runFrameTotal++;
+            if (frameMs > 100.0) runFramesOver100++;
             if (runFrameNextLog <= 0f) runFrameNextLog = Time.unscaledTime + 15f;
             else if (Time.unscaledTime >= runFrameNextLog)
             {

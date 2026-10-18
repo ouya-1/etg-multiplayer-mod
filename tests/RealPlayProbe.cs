@@ -674,6 +674,37 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     // become true; when it stops, nothing was polling anymore. Diagnostics only -- the predicate, the
     // per-wait budget and every pass/fail decision are unchanged.
     private const float WaitProgressSeconds = 5f;
+    // Test-only foyer hold: the native fixture walks into the party door within a second of the
+    // roster barrier, so the pre-run foyer (character-select hall with both peers, live lobby UI and
+    // no enemies) never lasts long enough to measure. `-etgm-foyer-dwell N` yields N seconds at two
+    // points -- before the host starts the run and again before the door walk -- so the session-off
+    // and session-on halves of the foyer each get the same sample. It changes no product state: the
+    // probe only stops issuing input and keeps polling frames. Default 0 keeps every other launch
+    // doing exactly what it did before.
+    private int FoyerDwellSeconds
+    {
+        get
+        {
+            int value;
+            return int.TryParse(Arg("-etgm-foyer-dwell"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out value) && value > 0 ? value : 0;
+        }
+    }
+    private IEnumerator DwellFoyer(string label)
+    {
+        int seconds = FoyerDwellSeconds;
+        if (seconds <= 0) yield break;
+        Log("FOYER-DWELL begin label=" + label + " seconds=" + seconds
+            + " sessionStarted=" + Field<bool>("sessionStarted")
+            + " foyer=" + (GameManager.Instance != null && GameManager.Instance.IsFoyer));
+        float started = Time.realtimeSinceStartup;
+        float until = started + seconds;
+        int startedFrame = Time.frameCount;
+        while (Time.realtimeSinceStartup < until) yield return null;
+        Log("FOYER-DWELL end label=" + label
+            + " elapsed=" + (Time.realtimeSinceStartup - started).ToString("0.0", CultureInfo.InvariantCulture) + "s"
+            + " frames=" + (Time.frameCount - startedFrame));
+    }
     private IEnumerator Wait(string label, Func<bool> predicate, float seconds, Func<string> detail = null)
     {
         Log("WAIT " + label);
@@ -824,7 +855,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // driver's deadline adds, sampled once per second (the recorder's default interval), so
         // maxSamples is exactly maxSeconds. Time.unscaledTime is the clock the product itself uses for
         // Peer.lastPacketTime (src/EtgMultiplayerMod.cs:295), which is what the recorder compares against.
-        if (FloorProgressionMode)
+        // A/B allocation control (-etgm-teammate-capture off): the recorder is the only fixture code
+        // that allocates per VFX/sound event, so leaving it unstarted isolates its share of the
+        // process allocation from the product's. The floor progression itself is untouched.
+        bool teammateCaptureOff = string.Compare(Arg("-etgm-teammate-capture"), "off", StringComparison.OrdinalIgnoreCase) == 0;
+        if (FloorProgressionMode && !teammateCaptureOff)
         {
             int teammateSeconds = (int)FloorProgressionSeconds + 30;
             TeammatePresentationCaptureOptions teammateOptions = new TeammatePresentationCaptureOptions();
@@ -837,6 +872,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             Log("TEAMMATE-CAPTURE start role=" + teammateOptions.role
                 + " seconds=" + teammateSeconds.ToString(CultureInfo.InvariantCulture));
         }
+        else if (FloorProgressionMode && teammateCaptureOff)
+            Log("TEAMMATE-CAPTURE disabled -etgm-teammate-capture=off (A/B allocation control)");
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
         stack.Push(DrainProbeCaptures());
         stack.Push(Run());
@@ -968,8 +1005,13 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             return Field<byte>("lobbyFoyerMask") == mask && Field<byte>("lobbyMembers") == mask;
         }, 45f);
         Log("SAVE-INPUT runs=" + GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.TIMES_REACHED_GUNGEON));
+        // Session-off half of the test-only foyer sample (see DwellFoyer). Zero unless requested.
+        yield return DwellFoyer("pre-session");
         if (role == "A") GameManager.Instance.InitializeForRunWithSeed(
             int.Parse(Arg("-etgm-real-seed") ?? "892748981", CultureInfo.InvariantCulture));
+        // Session-on half: the host has just started the run, the peers are still standing in the
+        // foyer, and the party door has not been walked into yet.
+        yield return DwellFoyer("post-session");
         if (FullRunBossRush) yield return EnterFullRunBossRush();
         else
         {
@@ -994,6 +1036,15 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         if (FloorProgressionMode)
         {
+            // Test-only direct-boss fixture: skip normal room clearing, warp both peers to the
+            // product's own boss-door meeting point, let the native assembly board them together,
+            // then run the ordinary boss-room fight. It is selected by ETGM_DIRECT_BOSS=1 so the
+            // normal floor-progression receipt path is untouched.
+            if (Environment.GetEnvironmentVariable("ETGM_DIRECT_BOSS") == "1")
+            {
+                yield return RunDirectBossFloor();
+                yield break;
+            }
             // The per-floor driver owns its own 1..5 loop, receipts and native-departure evidence.
             yield return RunFloorProgression();
             yield break;

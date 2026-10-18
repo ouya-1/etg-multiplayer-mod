@@ -410,6 +410,8 @@ namespace EtgMultiplayer
                 && !Instance.BossAssemblyOwnsArrival(BossIntroRoom(__instance));
         }
 
+
+
         private RoomHandler ResolveRemoteRoom(Peer peer)
         {
             PlayerVitals vitals;

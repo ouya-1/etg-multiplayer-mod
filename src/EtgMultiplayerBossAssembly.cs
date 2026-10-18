@@ -365,6 +365,26 @@ namespace EtgMultiplayer
                 try { player.WarpToPoint(landing, false, true); }
                 finally { applyingBossBoarding = false; }
                 player.specRigidbody.Velocity = Vector2.zero;
+                // 入场镜头必须从 boss 房内开始。`WarpToPoint` 只动玩家，镜头仍在门外；
+                // 原生入场紧接着 `StopTrackingPlayer` 并冻结当前镜头位置，于是客机会把整段
+                // 入场固定在走廊（run32 逐秒截图：同一墙钟时刻 A 在 boss 房、B 仍在走廊）。
+                // 这里把镜头本体搬到落点，随后原生/复制入场都在房内接管。
+                CameraController camera = GameManager.Instance.MainCameraController;
+                if (camera != null)
+                {
+                    // CameraController 的 Rig transform 不是实际渲染相机；只改它会看到玩家已经在
+                    // boss 房、画面却仍停在走廊（run32/33 逐秒截图）。同时写 OverridePosition 和
+                    // Camera 子物体的 transform，原生入场随后的 SetManualControl 才不会把走廊
+                    // 位置当成演出起点。
+                    Vector3 at = camera.transform.position;
+                    camera.OverridePosition = new Vector3(landing.x, landing.y, at.z);
+                    if (camera.Camera != null)
+                    {
+                        Vector3 cam = camera.Camera.transform.position;
+                        camera.Camera.transform.position = new Vector3(landing.x, landing.y, cam.z);
+                    }
+                    camera.transform.position = new Vector3(landing.x, landing.y, at.z);
+                }
                 gate.localToken = gate.token;
                 localBossBoardingKey = gate.key;
                 bossBoardingsApplied++;

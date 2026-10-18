@@ -6,6 +6,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateRange(2,5)][int]$FloorCount = 2,
     [switch]$FloorProgression, [ValidateRange(1,5)][int]$ProgressionFloors = 5,
     [ValidateRange(30,900)][int]$ProgressionSeconds = 300,
+    # Test-only: hold both ends in the foyer for N seconds before the run starts and again before the
+    # party door walk, so the pre-run lobby phase can be measured. 0 (default) = previous behaviour.
+    [ValidateRange(0,600)][int]$FoyerDwell = 0,
     [ValidateSet('Mainline','Abbey','BossRush')][string]$FullRunRoute = 'Mainline',
     [switch]$BossRushSkipPayment,
     [switch]$FreshHost, [string]$HostSaveDirectory, [string]$ClientSaveDirectory, [switch]$PrimaryDisplay,
@@ -38,6 +41,10 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateSet('Motion','Performance')][string]$ProjectileObservation = 'Performance',
     [ValidateSet('Natural','Blank')][string]$ProjectilePatternScenario = 'Natural',
     [ValidateRange(16,65536)][int]$PacketObservationCapacity = 8192,
+    # A/B allocation control: 'off' keeps TeammatePresentationCapture from ever starting, so the
+    # recorder's per-event allocations (one row object plus a tag string per call) leave the process.
+    # Everything else - two peers, the same floor progression, the same window - is unchanged.
+    [ValidateSet('on','off')][string]$TeammateCapture = 'on',
     [string]$OutputDirectory,
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath)
@@ -720,6 +727,7 @@ try {
         $argsList += @('-etgm-graphics-backend',$GraphicsBackend)
         $argsList += @('-etgm-camera-view',$CameraView)
         $argsList += @('-etgm-clock-source',$ClockSource)
+        if ($TeammateCapture -eq 'off') { $argsList += @('-etgm-teammate-capture','off') }
         if ($ProjectileMotionTrace) { $argsList += @('-etgm-projectile-motion','true') }
         if ($ProjectileAllocationTrace) { $argsList += @('-etgm-projectile-allocation','true') }
         if ($ProjectileCase) {
@@ -776,6 +784,7 @@ try {
         if ($FloorProgression) {
             $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
                 '-etgm-progression-seconds',$ProgressionSeconds.ToString(),'-etgm-godmode','false')
+            if ($FoyerDwell -gt 0) { $argsList += @('-etgm-foyer-dwell',$FoyerDwell.ToString()) }
         }
         if ($BossRushSkipPayment) { $argsList += @('-etgm-bossrush-skip-payment','true') }
         if ($PickupHotfix) { $argsList += @('-etgm-pickup-hotfix','true') }

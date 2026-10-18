@@ -1310,6 +1310,43 @@ public sealed partial class RealPlayProbe
                 + " failing=" + failed);
     }
 
+    // Test-only: after floor 1 is ready, both peers warp to the product's own boss-door meeting
+    // point. The native BossAssembly already owns entry (it boards every living participant onto
+    // gate.landing and starts the native intro in one commit), so this fixture does not invent a
+    // second teleport path: it only removes the long walk that made the two ends arrive seconds
+    // apart. The ordinary boss-room fight then runs through WalkCombatRoom.
+    private IEnumerator RunDirectBossFloor()
+    {
+        yield return WaitFloorProgressionReady(1);
+        combatPlayer = GameManager.Instance.PrimaryPlayer;
+        Check(combatPlayer != null, "DIRECT-BOSS native primary player");
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        RoomHandler boss = null;
+        foreach (RoomHandler room in data.rooms)
+            if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
+                && room.area.PrototypeRoomBossSubcategory == PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS)
+            { boss = room; break; }
+        if (boss == null) FailFloorProgression(1, "boss-room-missing", "no native FLOOR_BOSS room generated");
+        object gate = BossAssemblyGate(boss);
+        Vector2 meeting = gate != null ? BossAssemblyField<Vector2>(gate, "meeting") : boss.area.UnitCenter;
+        Log("DIRECT-BOSS warp floor=1 role=" + role + " boss=" + boss.GetRoomName()
+            + " meeting=" + meeting.x.ToString("0.00", CultureInfo.InvariantCulture)
+            + "," + meeting.y.ToString("0.00", CultureInfo.InvariantCulture)
+            + " from=" + combatPlayer.CenterPosition.x.ToString("0.00", CultureInfo.InvariantCulture)
+            + "," + combatPlayer.CenterPosition.y.ToString("0.00", CultureInfo.InvariantCulture));
+        combatPlayer.SetInputOverride("etgm-direct-boss");
+        try { combatPlayer.WarpToPoint(meeting, false, true); }
+        finally { combatPlayer.ClearInputOverride("etgm-direct-boss"); }
+        if (combatPlayer.specRigidbody != null) combatPlayer.specRigidbody.Velocity = Vector2.zero;
+        yield return null;
+        BossGullObserveBegin(boss, 1);
+        yield return AssembleBossDoor(boss, 1);
+        yield return WalkCombatRoom(boss, 1, 1);
+        BossGullObserveEnd(1);
+        Log("DIRECT-BOSS done floor=1 role=" + role + " room=" + boss.GetRoomName()
+            + " bosses=" + combatBossSeen.Count);
+    }
+
     private IEnumerator ClearFloorProgression(int floor)
     {
         float now = Time.realtimeSinceStartup;

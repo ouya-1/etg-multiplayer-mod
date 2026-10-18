@@ -169,6 +169,16 @@ namespace EtgMultiplayer
                 : health.UsesSecondaryBossBar ? ui.bossController2 : ui.bossController;
         }
 
+        // 主机最近 3s 的帧里是否还有 bit0（入场中）。不能用"帧还新鲜"代替：主机入场结束后
+        // 仍会广播 flags=14（bit0=0）的帧，只看新鲜度会让客机永远停在这个早退分支里。
+        private bool HostBossIntroStillRunning()
+        {
+            if (Time.unscaledTime - bossReceivedAt > 3f) return false;
+            foreach (BossFrame frame in bossFrames.Values)
+                if ((frame.flags & 1) != 0) return true;
+            return false;
+        }
+
         private void BroadcastBossState()
         {
             List<BossFrame> frames = new List<BossFrame>();
@@ -195,6 +205,10 @@ namespace EtgMultiplayer
                 // 先把**主机自己**的三个值打出来：ParentRoom（发出去的）、actor 实际所在房间、
                 // 主机玩家所在房间。三者不一致就说明 frame.room 本身不是战斗房间，客户端永远等不到闸门。
                 ReportBossHostRoom(actor, frame);
+                // #242：主机侧同窗口采样。此前 BOSS-ANIM 只在客机 TickBossSync 里打，全库 17 份
+                // 含该行的 player.log 全在 native/B/，于是"客机画得对不对"没有主机参照。这里在
+                // 广播帧的同一处、对同一个 actor 每秒采一次，字段与客机相同（id/flags/clip/sprite）。
+                BossAnimSample(frame, actor, entry.Value);
                 frame.health = actor.healthHaver.GetCurrentHealth();
                 frame.maximum = actor.healthHaver.GetMaxHealth();
                 frame.camera = GameManager.Instance.MainCameraController.transform.position;
@@ -338,7 +352,8 @@ namespace EtgMultiplayer
 
         private void TickBossSync(float dt)
         {
-            if (!sessionStarted || !CanCreateEnemyDummies())
+            bool gateOpen = sessionStarted && CanCreateEnemyDummies();
+            if (!gateOpen)
             {
                 // 解除必须先于早退：`BeginClientBossIntro` 注册了 0 倍时间缩放
                 // （`BraveTime.RegisterTimeScaleMultiplier(0f, ...)`，`decompiled/BraveTime.cs` 的
@@ -357,17 +372,29 @@ namespace EtgMultiplayer
                 // 改为“**连续**关闭满 `BossGateClosedRescueSeconds` 秒”才释放：瞬时闭合忽略，
                 // 真卡死仍会被救援。3 秒沿用本文件既有的 Boss 帧新鲜窗口
                 // （`unscaledTime - bossReceivedAt <= 3f`），与“Boss 状态已经不再存活”同义。
-                bossGateClosedFrames++;
-                bossGateClosedSeconds += dt;
-                if (bossGateClosedSeconds >= BossGateClosedRescueSeconds)
+                // 客机原生入场会在本地注册 0 倍缩放，闸门 `CanCreateEnemyDummies()` 因此可能
+                // 瞬时翻假；只要主机最近 3s 的帧里仍有 bit0（入场中），就不是"主机已停发"的死锁。
+                // 不做这个区分时，`EndClientBossIntro` 会在 3s 后把仍在进行的入场掐断，下一帧
+                // 又 Begin：run31 实测 BOSS-CLIENT-INTRO-BEGIN/END 每 3.05s 循环，画面反复回到
+                // 入场开头（用户看到的就是"客机完全不播 boss 动画"）。
+                bool holdClientIntro = clientBossIntro && HostBossIntroStillRunning();
+                if (!holdClientIntro)
                 {
-                    // 越过阈值后每帧再调都是空操作（幂等），不额外加闩锁。
-                    bossGateClosedRescues++;
-                    EndClientBossIntro();
+                    bossGateClosedFrames++;
+                    bossGateClosedSeconds += dt;
+                    if (bossGateClosedSeconds >= BossGateClosedRescueSeconds)
+                    {
+                        // 越过阈值后每帧再调都是空操作（幂等），不额外加闩锁。
+                        bossGateClosedRescues++;
+                        EndClientBossIntro();
+                    }
+                    return;
                 }
-                return;
+                // 入场仍在进行且主机帧还在：**不能 return**。镜头写入在本函数后段的 :527，
+                // 早退会让整段入场只写一次镜头；实测 run32/34 客机 local=(117.4,165.5) 已在
+                // boss 房，画面却整段停在走廊。放行到下面的客机分支，逐帧刷新镜头/动画/血条。
             }
-            bossGateClosedSeconds = 0f;
+            else bossGateClosedSeconds = 0f;
             if (!IsClient)
             {
                 bossPartsSendTimer -= dt;
@@ -377,6 +404,7 @@ namespace EtgMultiplayer
                 return;
             }
             GameManager gm = GameManager.Instance;
+            if (gm == null) return;
             PlayerController player = gm.PrimaryPlayer;
             // 性能（v4 F.233）：客户端每帧都走这里；原来每帧 new 一个 List/StringBuilder/HashSet，
             // 外加末尾 `new List<int>(bossIntroSprites.Keys)` ⇒ 每帧 4 次托管分配（与有没有 Boss 无关）。
@@ -697,14 +725,32 @@ namespace EtgMultiplayer
             // #242：客机到底在画什么。boss 在入场期分三层：本体（host 侧隐藏）、入场替身
             // （host 侧由独立的 gullAnimator 逐帧画，客户端由 DrawBossIntroActors 按 10Hz 复制），
             // 以及枪。只报本体 spriteId 无法区分“本体没动”和“替身没动”。
-            tk2dSprite introSprite;
-            bossIntroSprites.TryGetValue(frame.id, out introSprite);
-            tk2dSprite gunSprite = null;
-            bossIntroGuns.TryGetValue(frame.id, out gunSprite);
+            tk2dBaseSprite introSprite = null;
+            tk2dSprite mappedIntro;
+            if (bossIntroSprites.TryGetValue(frame.id, out mappedIntro)) introSprite = mappedIntro;
+            tk2dBaseSprite gunSprite = null;
+            tk2dSprite mappedGun;
+            if (bossIntroGuns.TryGetValue(frame.id, out mappedGun)) gunSprite = mappedGun;
+            // 主机没有 DrawBossIntroActors 建立的替身表；它的替身就在 GatlingGullIntroDoer 上。
+            // 不补这条，主机侧的 introSpr/gunSpr 会恒为 -1，无法与客机同窗口对比。
+            if (introSprite == null || gunSprite == null)
+            {
+                GatlingGullIntroDoer gull = actor.GetComponent<GatlingGullIntroDoer>();
+                if (gull != null && gull.gullAnimator != null)
+                {
+                    if (introSprite == null) introSprite = gull.gullAnimator.Sprite;
+                    if (gunSprite == null)
+                    {
+                        GameObject gun = (GameObject)GullIntroGun.GetValue(gull);
+                        if (gun != null) gunSprite = gun.GetComponent<tk2dSprite>();
+                    }
+                }
+            }
             int bodyOn = (actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled) ? 1 : 0;
             LogBoth("BOSS-ANIM id=" + frame.id
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                 + " intro=" + (clientBossIntro ? 1 : 0)
+                + " gameIntro=" + (GameManager.IsBossIntro ? 1 : 0)
                 + " sprite=" + (actor.sprite == null ? -1 : actor.sprite.spriteId)
                 + " bodyOn=" + bodyOn
                 + " clip=" + (anim == null || anim.CurrentClip == null ? "null" : anim.CurrentClip.name)
@@ -807,6 +853,11 @@ namespace EtgMultiplayer
             if (clientBossIntro) return;
             GameManager gm = GameManager.Instance;
             clientBossIntro = true;
+            // 入场起点的唯一权威记录：客机这次 Begin 是主机 flags bit0 驱动的，时间要与主机
+            // BOSS-HOST-ROOM flags=9 的首次出现对齐（容差=一个 10Hz 广播周期）。
+            LogBoth("BOSS-CLIENT-INTRO-BEGIN t=" + Time.unscaledTime.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " gameIntro=" + (GameManager.IsBossIntro ? 1 : 0)
+                + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
             bossSavedPreventPausing = gm.PreventPausing;
             gm.PreventPausing = true;
             // 演出会改镜头缩放：先把本端自己的缩放存下来，演出结束后原样还回去（否则打完 Boss
@@ -815,20 +866,10 @@ namespace EtgMultiplayer
             bossSavedZoomCurrent = gm.MainCameraController.CurrentZoomScale;
             GameManager.IsBossIntro = true;
             gm.PrimaryPlayer.SetInputOverride("etgm-boss-intro");
-            // #242：这里**当前不冻结客机时间轴**（原先是 `RegisterTimeScaleMultiplier(0f)`）。
-            //
-            // 冻结的理由本来是"入场演出期间主机把时间压到 0"。但实测（2026-10-19）该理由不成立：
-            //   * `build/bossroom-run3-20261019-0240/native/B/boss-shots/index.tsv`：客机 boss 房
-            //     连续 169 帧 / 8.42 秒 `timeScale=1.000`，同时 `isBossIntro=1`、`inputOverride=1`
-            //     ⇒ 客机的入场流程**确实在跑**，且是在时间轴不冻结的前提下跑完的；
-            //   * 输入已经被上面那行 `SetInputOverride` 接管，不需要再停整条时间轴。
-            //
-            // 待定项（未验证）：冻结与不冻结都会让客机 boss 区域的表现与主机不同频，而本轮的
-            // 实测缺口是"本体从未进入播放状态"（同一份 index：`animPlaying=0`、`clip=none`、
-            // `spriteId=144` 全帧常量），那是复制体动画通道的问题，
-            // 与时间轴是否冻结无关。等动画通道修好、有"改前后"对比之后，再单独决定要不要恢复冻结。
-            // 旧记录：曾按 `COMBAT live native boss observed before first clear` 判定"解冻造成回归"，
-            // 该归因**未经验证**——同一条断言在 boss 房刚进入时就会抛（见 #242 记录），与解冻无因果证据。
+            // #242：客机**不改时间轴**。客机的原生 boss 入场（GenericIntroDoer/GatlingGullIntroDoer）
+            // 仍在本地播放，它自己会注册 0 倍缩放；如果再在这里注册一次，解除路径会互相打架。
+            // 主机/客机入场起点是否一致，改由夹具"门口集结 + 同时传送"保证，不从产品层压时间轴。
+            GameManager.IsBossIntro = true;
             gm.MainCameraController.StopTrackingPlayer();
             gm.MainCameraController.SetManualControl(true, false);
             GameUIRoot.Instance.HideCoreUI("etgm-boss-intro");
@@ -846,6 +887,8 @@ namespace EtgMultiplayer
         {
             if (!clientBossIntro) return;
             clientBossIntro = false;
+            LogBoth("BOSS-CLIENT-INTRO-END t=" + Time.unscaledTime.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
             if (bossIntroMinimap != null)
                 bossIntroMinimap.TemporarilyPreventMinimap = bossSavedPreventMinimap;
             bossIntroMinimap = null;
