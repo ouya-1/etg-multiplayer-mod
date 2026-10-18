@@ -649,7 +649,11 @@ public sealed partial class RealPlayProbe
             projectile = projectile,
             branch = ShotgrubGrubBranch,
             ordinal = parent.children.Count,
-            bankKey = bullet.BankName,
+            // `Bullet.BankName` is left null on this path, and `AIBulletBank.GetBullet` falls back to
+            // the literal "default" entry in that case (decompiled/AIBulletBank.cs:478-492), so the
+            // key the game really resolved this child through is that fallback -- not the null field,
+            // and not the prefab name (the ticket requires the two to stay separate facts).
+            bankKey = string.IsNullOrEmpty(bullet.BankName) ? "default" : bullet.BankName,
             origin = bullet.Position,
             direction = bullet.Direction,
             speed = bullet.Speed,
@@ -2309,6 +2313,9 @@ public sealed partial class RealPlayProbe
         foreach (ShotgrubBullet child in record.children)
             rows.Add(ChancebulonObject("ordinal", child.ordinal, "tick", child.spawnTick,
                 "direction", child.direction, "speed", child.speed, "damage", child.damage,
+                // `bankKey` is a separate fact from the prefab name (the ticket says so explicitly),
+                // and `ShotgrubValidateGrub` asserts both are recorded -- so the row has to carry it.
+                "bankKey", child.bankKey,
                 "prefab", child.prefab, "sprite", child.sprite, "spriteId", child.spriteId,
                 "rendererEnabled", child.rendererEnabled,
                 "onScreenSamples", child.onScreenSamples, "screenSamples", child.screenSamples,
