@@ -102,9 +102,12 @@ public sealed partial class RealPlayProbe
     // fires within about a second of its start and the burst's own bullets all end inside ~7 s, so a start
     // with less than this much window left could outlive the span both peers measure.
     private const float DragunRocketStartLeadSeconds = 8f;
-    // Bounded client evidence: one volley is up to 137 live bullets at once and a Performance window holds
-    // more than one volley, so the client's per-id table is bounded per scheduled round and the resolved
-    // bound is published (remoteIdLimit). A dropped id is counted and named, never silently absorbed.
+    // Bounded client evidence: one volley is up to 138 objects at once (#66's 137 bullets plus the rocket)
+    // and a Performance window holds more than one volley, so the client's per-id table is bounded and the
+    // resolved bound is published (remoteIdLimit). This per-round constant is #67's own published bound
+    // (160 per scheduled round); #66's branch in DragunRocketRemoteIdLimit uses the whole-family times
+    // round-ceiling form instead. A dropped id is counted and named, never silently absorbed, and it is
+    // counted once per id rather than once per frame.
     private const int DragunRocketRemoteIdsPerRound = 160;
     private const int DragunRocketRemoteMaximumSamples = 48;
     // Per-tick rows are published for a bounded number of ids per layer, and every shot publishes its
@@ -144,12 +147,14 @@ public sealed partial class RealPlayProbe
         return DragunRocketTicket == "shrapnel" ? "PRJ-BOSS-DRAGUN-SHRAPNEL" : "PRJ-BOSS-DRAGUN-ROCKET";
     }
 
-    // The size of the family THIS ticket answers for in ONE original invocation: #66's whole 137-bullet
-    // burst, or #67's 12 fragments. Published per round, so the fragment ticket is never judged against a
-    // 137 total it can never reach.
+    // The size of the family THIS ticket answers for in ONE original invocation: #66's whole 138-object
+    // burst (the 137 bullets plus the rocket itself, which is one more id inside the same death volley), or
+    // #67's 12 fragments. Published per round, so the fragment ticket is never judged against a 137 total
+    // it can never reach. The +1 is only ever appended AFTER the burst count, so the #67 branch and the
+    // shrapnel options check that pins this expression stay exactly what they were.
     private int DragunRocketHostIdLimitPerRound()
     {
-        return DragunRocketTicket == "shrapnel" ? DragunRocketShrapnelCount : DragunRocketBurstCount;
+        return DragunRocketTicket == "shrapnel" ? DragunRocketShrapnelCount : DragunRocketBurstCount + 1;
     }
 
     // The authority id set accumulates over every original invocation the window really ran, so the
@@ -163,8 +168,15 @@ public sealed partial class RealPlayProbe
     // The client's per-id table is bounded per SCHEDULED round: an overlapping Performance window
     // legitimately presents more than one volley's ids to the client at once, and the client never runs a
     // round of its own, so its bound cannot be derived from the rounds this peer recorded.
+    //
+    // H5: #66's burst is 138 objects per original invocation (137 bullets + the rocket) and a window may
+    // schedule up to DragunRocketMaxRounds invocations, so the burst ticket's bound is the whole family
+    // times that round ceiling. The old 160-per-round bound was written for #67's fragment family; it is
+    // kept verbatim on that branch and widened only here.
     private int DragunRocketRemoteIdLimit()
     {
+        if (DragunRocketTicket == "burst")
+            return (DragunRocketBurstCount + 1) * DragunRocketMaxRounds;
         return DragunRocketRemoteIdsPerRound * Math.Max(1, dragunRocketRequestedRounds);
     }
 
@@ -316,12 +328,28 @@ public sealed partial class RealPlayProbe
     private readonly List<string> dragunRocketGroupOrder =
         new List<string>(new string[] { "objectExists", "screenVisible", "peersSync", "performance" });
     // The client's per-id trajectory of the replicas it really received, plus the authority's own
-    // published id list so the wrapper's join needs no interpretation.
+    // published id list so the wrapper's join needs no interpretation. The rows are also indexed by world
+    // id (H5): with a whole overlapping burst the per-frame linear scan over up to 1104 rows would be the
+    // fixture's own cost, and the bound is now large enough that the scan would show up in the frame time
+    // this ticket measures. The published order stays the insertion order of the list.
     private readonly List<Dictionary<string, object>> dragunRocketRemoteRows = new List<Dictionary<string, object>>();
+    private readonly Dictionary<uint, Dictionary<string, object>> dragunRocketRemoteRowsById =
+        new Dictionary<uint, Dictionary<string, object>>();
+    // An id that arrived after the evidence bound is counted ONCE, not once per sampled frame: the old
+    // per-frame count inflated remoteRowsDropped into a number that described the frame count rather than
+    // the number of missing ids.
+    private readonly HashSet<uint> dragunRocketRemoteDroppedIds = new HashSet<uint>();
     private int dragunRocketRemoteReceived, dragunRocketRemoteMissingProjectile, dragunRocketRemoteMissingSprite;
     private int dragunRocketRemoteRendererDisabled, dragunRocketRemoteOnScreen, dragunRocketRemoteSampled;
     private int dragunRocketRemoteRowsDropped, dragunRocketRemoteSampleDrops;
     private int dragunRocketNonFiniteMeasurements;
+    // The rocket's prefab-side Projectile configuration, read independently of the spawned instance (H1).
+    // It is read once per run and published with the instance rows so the comparison is visible evidence
+    // instead of a claim asserted from the same object it compares.
+    private bool dragunRocketPrefabConfigRead, dragunRocketPrefabConfigOverrides;
+    private bool dragunRocketPrefabCollidesWithPlayer, dragunRocketPrefabCollidesWithTileMap;
+    private float dragunRocketPrefabDamage;
+    private string dragunRocketPrefabName, dragunRocketPrefabConfigProblem;
     // How much of the measured window really had bullets in the world.
     private int dragunRocketWindowFrames, dragunRocketWindowBulletFrames, dragunRocketWindowPeakBullets;
     // The overlap evidence of the same window: how many original invocations were alive at once (peak and
@@ -881,13 +909,15 @@ public sealed partial class RealPlayProbe
             foreach (DictionaryEntry entry in worlds)
             {
                 uint id = Convert.ToUInt32(entry.Key, CultureInfo.InvariantCulture);
-                Dictionary<string, object> row = null;
-                foreach (Dictionary<string, object> candidate in dragunRocketRemoteRows)
-                    if ((uint)candidate["id"] == id) { row = candidate; break; }
-                if (row == null)
+                Dictionary<string, object> row;
+                if (!dragunRocketRemoteRowsById.TryGetValue(id, out row))
                 {
                     if (dragunRocketRemoteRows.Count >= DragunRocketRemoteIdLimit())
-                    { dragunRocketRemoteRowsDropped++; continue; }
+                    {
+                        // Each new id is counted once, no matter how many frames it stays unrecorded.
+                        if (dragunRocketRemoteDroppedIds.Add(id)) dragunRocketRemoteRowsDropped++;
+                        continue;
+                    }
                     row = ChancebulonObject("id", id, "spriteId", -1, "spriteName", null, "collection", null,
                         "rendererEnabled", false, "samples", 0, "onScreenSamples", 0,
                         "missingProjectileSamples", 0, "missingSpriteSamples", 0,
@@ -895,6 +925,7 @@ public sealed partial class RealPlayProbe
                         "firstFrame", Time.frameCount, "lastFrame", Time.frameCount,
                         "positions", new List<Dictionary<string, object>>());
                     dragunRocketRemoteRows.Add(row);
+                    dragunRocketRemoteRowsById.Add(id, row);
                     dragunRocketRemoteReceived++;
                 }
                 object state = entry.Value;
@@ -1404,7 +1435,11 @@ public sealed partial class RealPlayProbe
                 }
                 yield return null;
             }
-            if (roundsKept < wanted)
+            // H4: rounds are the AUTHORITY's own bookkeeping. The client never starts an original
+            // invocation, so its roundsKept is a structural 0 and must never be read as a client failure --
+            // the old role-blind gate is exactly what turned the client's 0 into a FAIL_HARNESS. The
+            // client's own round attribution is published as the per-round id join instead.
+            if (role == "A" && roundsKept < wanted)
                 DragunRocketHarnessFailure("only " + roundsKept + " of " + wanted
                     + " requested burst rounds could be started inside the window");
             dragunRocketObservedSeconds = Time.realtimeSinceStartup - dragunRocketStarted;
@@ -1735,7 +1770,14 @@ public sealed partial class RealPlayProbe
         string tag = " round " + run.round;
         DragunRocketCheck(rocket.prefab != null && rocket.sprite != null && rocket.width > 0f && rocket.height > 0f
             && rocket.rendererEnabled, "original rocket resource with dimensions and an enabled renderer" + tag);
-        DragunRocketCheck(rocket.damage > 0f && rocket.hitsPlayer, "rocket normal damage and player collision" + tag);
+        // 5538 fix ①: the rocket is judged by two readings instead of by a prefab flag read as a hit. The
+        // launch reading is the rest of this method (the listed resource, the script's own bank key, the
+        // normal-mode -90-degree direction, speed 40, the native world id and the real air death); the
+        // hit-path reading is the real prefab's own Projectile configuration compared item by item with
+        // the spawned instance. "The rocket did not touch a player" is the honest reading when its own
+        // prefab does not collide with players -- the burst is what damages, and that is asserted on the
+        // burst's own children below, not faked by requiring a hit here.
+        DragunRocketPrefabReading(rocket, tag);
         DragunRocketCheck(rocket.bankKey == DragunRocketBankRocketKey, "rocket bank key is the script's own rocket key" + tag);
         DragunRocketCheck(Math.Abs(Math.Abs(Mathf.DeltaAngle(rocket.direction, -90f))) < .01f,
             "normal-mode rocket is fired straight down at -90 degrees" + tag);
@@ -1808,6 +1850,101 @@ public sealed partial class RealPlayProbe
             + " child(ren) with another value or no observation)" + tag);
         DragunRocketCheck(wrongFirstSample == 0,
             "every child's first DoTick was its own tick 1 (" + wrongFirstSample + " child(ren) differ)" + tag);
+    }
+
+    // The hit-path reading of the rocket (5538 fix ① option B). The real bank entry's BulletObject is the
+    // prefab the script's own Fire call instantiates, and AIBulletBank.SpawnBullet applies
+    // entry.OverrideProjectile's ProjectileData over that prefab (decompiled/AIBulletBank.cs:419-424).
+    // Reading the prefab here, independently of the spawned instance, turns "the instance carries the
+    // prefab's own configuration" into a comparison instead of a tautology. Exactly as SpawnBullet does,
+    // the override is applied before the two readings are compared; ProjectileData carries only
+    // damage/speed/range/force/damping (decompiled/ProjectileData.cs:11-19), so the collision flags stay
+    // the prefab's own serialized Projectile fields. A prefab that cannot be read is recorded as an
+    // unobserved required observation, never as a pass.
+    private bool DragunRocketReadPrefabProjectileConfig()
+    {
+        if (dragunRocketPrefabConfigRead) return dragunRocketPrefabConfigProblem == null;
+        dragunRocketPrefabConfigRead = true;
+        AIBulletBank bank = dragunRocketBank;
+        if (bank == null && dragunRocketPrefabToSpawn != null) bank = dragunRocketPrefabToSpawn.bulletBank;
+        AIBulletBank.Entry entry = null;
+        try { if (bank != null) entry = bank.GetBullet(DragunRocketBankRocketKey); }
+        catch (Exception) { entry = null; }
+        if (entry == null || entry.BulletObject == null)
+        {
+            dragunRocketPrefabConfigProblem =
+                "the live bank did not resolve the script's own 'rocket' entry to a BulletObject";
+            return false;
+        }
+        dragunRocketPrefabName = entry.BulletObject.name;
+        Projectile prefab = entry.BulletObject.GetComponent<Projectile>();
+        if (prefab == null) prefab = entry.BulletObject.GetComponentInChildren<Projectile>(true);
+        if (prefab == null || prefab.baseData == null)
+        {
+            dragunRocketPrefabConfigProblem = "the 'rocket' prefab '" + dragunRocketPrefabName
+                + "' carries no readable Projectile";
+            return false;
+        }
+        SpeculativeRigidbody body = prefab.specRigidbody;
+        if (body == null)
+        {
+            dragunRocketPrefabConfigProblem = "the 'rocket' prefab '" + dragunRocketPrefabName
+                + "' carries no SpeculativeRigidbody, so its tile collision cannot be read";
+            return false;
+        }
+        dragunRocketPrefabConfigOverrides = entry.OverrideProjectile;
+        dragunRocketPrefabDamage = dragunRocketPrefabConfigOverrides && entry.ProjectileData != null
+            ? entry.ProjectileData.damage : prefab.baseData.damage;
+        dragunRocketPrefabCollidesWithPlayer = prefab.collidesWithPlayer;
+        dragunRocketPrefabCollidesWithTileMap = body.CollideWithTileMap;
+        return true;
+    }
+
+    private void DragunRocketPrefabReading(DragunRocketShot rocket, string tag)
+    {
+        if (!DragunRocketReadPrefabProjectileConfig())
+        {
+            DragunRocketUnobserved("objectExists", "the rocket's own prefab-side Projectile configuration" + tag,
+                dragunRocketPrefabConfigProblem);
+            return;
+        }
+        DragunRocketCheck(dragunRocketPrefabDamage > 0f
+                && Math.Abs(rocket.damage - dragunRocketPrefabDamage) <= .0001f,
+            "rocket damage matches its own prefab's Projectile damage (" + rocket.damage + " vs "
+            + dragunRocketPrefabDamage + ")" + tag);
+        DragunRocketCheck(rocket.hitsPlayer == dragunRocketPrefabCollidesWithPlayer,
+            "rocket player collision matches its own prefab's collidesWithPlayer (" + rocket.hitsPlayer
+            + " vs " + dragunRocketPrefabCollidesWithPlayer + ")" + tag);
+        DragunRocketCheck(rocket.hitsTiles == dragunRocketPrefabCollidesWithTileMap,
+            "rocket tile collision matches its own prefab's CollideWithTileMap (" + rocket.hitsTiles
+            + " vs " + dragunRocketPrefabCollidesWithTileMap + ")" + tag);
+    }
+
+    // The prefab-side half of the rocket's double reading, published whether or not it could be read: the
+    // row names the prefab, the override flag and the three compared values, plus one row per spawned
+    // rocket instance so a mismatch is located in the evidence instead of only being asserted.
+    private Dictionary<string, object> DragunRocketPrefabConfigRow()
+    {
+        bool read = DragunRocketReadPrefabProjectileConfig();
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        foreach (DragunRocketRun run in dragunRocketRuns)
+            foreach (DragunRocketShot shot in run.shots)
+            {
+                if (shot.layer != "rocket") continue;
+                rows.Add(ChancebulonObject("round", run.round, "worldId", shot.worldId,
+                    "damage", shot.damage, "collidesWithPlayer", shot.hitsPlayer,
+                    "collidesWithTileMap", shot.hitsTiles,
+                    "damageMatches", read && Math.Abs(shot.damage - dragunRocketPrefabDamage) <= .0001f,
+                    "playerCollisionMatches", read && shot.hitsPlayer == dragunRocketPrefabCollidesWithPlayer,
+                    "tileCollisionMatches", read && shot.hitsTiles == dragunRocketPrefabCollidesWithTileMap));
+            }
+        return ChancebulonObject("read", read, "prefab", dragunRocketPrefabName,
+            "source", "live AIBulletBank.GetBullet(\"rocket\").BulletObject",
+            "overrideProjectile", dragunRocketPrefabConfigOverrides,
+            "damage", dragunRocketPrefabDamage,
+            "collidesWithPlayer", dragunRocketPrefabCollidesWithPlayer,
+            "collidesWithTileMap", dragunRocketPrefabCollidesWithTileMap,
+            "problem", dragunRocketPrefabConfigProblem, "instances", rows);
     }
 
     // #66: the whole death volley -- 125 fan bullets across its three speed layers plus the 12 shrapnel,
@@ -2365,11 +2502,21 @@ public sealed partial class RealPlayProbe
             "boundBankKeys", DragunRocketBoundBankKeys(),
             "boundBankKeyRows", DragunRocketBoundBankKeyRows(),
             "firedBankKeys", DragunRocketFiredBankKeys(),
+            // The prefab-side half of the rocket's double reading (H1), published whether or not it could be
+            // read so a missing prefab is an unobserved item rather than a silent pass.
+            "rocketPrefabConfig", DragunRocketPrefabConfigRow(),
             "burstCount", DragunRocketBurstCount,
             // #67's own family size, published separately from the 137 so the fragment count is never
             // read out of the burst total it is also a part of.
             "shrapnelCount", DragunRocketShrapnelCount,
-            "roundsKept", dragunRocketRoundsKept, "runs", runs,
+            // H4: these are the authority's own round bookkeeping. The client never starts an original
+            // invocation, so its 0 must never be read back as a client failure; the marker is published so
+            // no reader can turn the structural zero into a verdict again.
+            "roundsKept", dragunRocketRoundsKept,
+            "authorityOnlyFields", new List<string>(new string[] {
+                "roundsKept", "windowPeakRounds", "windowOverlapFrames", "windowSingleRoundPeak",
+                "windowPeakFloor" }),
+            "runs", runs,
             "conclusions", groups,
             "unobserved", dragunRocketUnobserved.Count > 0, "unobservedCount", dragunRocketUnobserved.Count,
             "unobservedItems", dragunRocketUnobserved,

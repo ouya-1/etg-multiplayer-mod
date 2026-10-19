@@ -200,6 +200,35 @@ try{
     # The client is never allowed to run its own copy of the root script: a second unsynchronised
     # burst would be a product defect, not a second observation.
     if(-not $b.remoteReceived -or [int]$b.remoteReceived -lt 1){throw 'The client recorded no received replica of the burst.'}
+    # H4 / 退回修正② 修法③: the client's burst-round attribution is published as a join of the authority's
+    # own per-round world ids against the ids the client really received. It is evidence, not a new gate:
+    # a round whose ids the client never saw is reported as 0 received rather than guessed away, and the
+    # existing subset/matching gates above are unchanged.
+    $roundMatches=@()
+    foreach($run in $a.runs){
+        $roundIds=@($run.shots|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+        $got=@($roundIds|Where-Object {$_ -in $receipt.clientIds})
+        $roundMatches+=[ordered]@{
+            round=[int]$run.round
+            hostIds=$roundIds.Count
+            received=$got.Count
+            unmatched=$roundIds.Count-$got.Count
+        }
+    }
+    $roundMatchHost=0;$roundMatchReceived=0;$roundMatchWithAny=0
+    foreach($match in $roundMatches){
+        $roundMatchHost+=[int]$match.hostIds
+        $roundMatchReceived+=[int]$match.received
+        if([int]$match.received -gt 0){$roundMatchWithAny++}
+    }
+    $receipt.clientRoundMatches=$roundMatches
+    $receipt.clientRoundMatchesSummary=[ordered]@{
+        rounds=$roundMatches.Count
+        roundsWithAnyReceived=$roundMatchWithAny
+        hostIds=$roundMatchHost
+        received=$roundMatchReceived
+        unmatched=$roundMatchHost-$roundMatchReceived
+    }
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
 }catch{
