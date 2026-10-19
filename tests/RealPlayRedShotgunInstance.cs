@@ -113,6 +113,11 @@ public sealed partial class RealPlayProbe
     // repeated for every one of the 320 bullets.
     private readonly List<float> redShotgunLaneWalls = new List<float>();
     private readonly Dictionary<int, float> redShotgunLaneWallCache = new Dictionary<int, float>();
+    // g203 (#36): the judged lane is the arena envelope, i.e. the fixture's own 40x30 floor plus the
+    // one-cell wall ring the native builder puts around it. It depends only on the fire point and the
+    // shot direction, so it is cached per direction exactly like the raycast reading beside it.
+    private readonly List<float> redShotgunArenaLanes = new List<float>();
+    private readonly Dictionary<int, float> redShotgunArenaLaneCache = new Dictionary<int, float>();
     // The client spread judgement, produced once from the measured replica directions so both the check
     // and the evidence read the same numbers.
     private RedShotgunReplicaSpread redShotgunSpread;
@@ -440,6 +445,10 @@ public sealed partial class RealPlayProbe
             // class the client check uses, before either peer observes anything.
             InstanceFatal(RedShotgunProveSpreadJudgeRejectsReaim(), "NOT_OBSERVED",
                 "the client spread judgement rejects a re-aimed replica set (negative control)");
+            // g203 (#36): the arena lane judgement is proved able to go red on every run, with the same
+            // function the per-bullet check uses, before either peer observes anything.
+            InstanceFatal(RedShotgunProveLaneJudgeRejectsEscape(), "NOT_OBSERVED",
+                "the arena lane judgement rejects an escaping bullet and a missing lane (negative control)");
             // Straight flight: the volley needs a lane long enough to observe the spread separate
             // (the five shots fan at 6-degree steps) and to reach a real end. The bound is the
             // measured minimum reach plus a margin, NOT speed*seconds: a straight bullet that hits
@@ -671,6 +680,10 @@ public sealed partial class RealPlayProbe
         // fails loudly instead of passing vacuously.
         while (redShotgunLaneWalls.Count <= index) redShotgunLaneWalls.Add(0f);
         redShotgunLaneWalls[index] = RedShotgunCachedLaneWall(room, instanceFirePoint, instanceFlights[index]);
+        // g203 (#36): the judged lane is the arena envelope; the raycast above stays published as
+        // the rayLane diagnostic so the old and the new reading can be compared per bullet.
+        while (redShotgunArenaLanes.Count <= index) redShotgunArenaLanes.Add(0f);
+        redShotgunArenaLanes[index] = RedShotgunCachedArenaLane(room, instanceFirePoint, instanceFlights[index]);
         if (planVolleys && record.count == RedShotgunVolley)
             Log("PROJECTILE-INSTANCE red-shotgun captured-volley=" + record.wave + " native-created=" + record.count);
     }
@@ -714,6 +727,35 @@ public sealed partial class RealPlayProbe
         return hitAny ? Mathf.Clamp(limit, 0f, InstanceMaximumScanDistance) : 0f;
     }
 
+    // g203 (#36): arena-envelope lane. The fixture builds an all-floor prototype and the native builder
+    // wraps it in a one-cell wall ring, so a projectile centre can reach the room rectangle expanded by
+    // one cell on every side. That is the container the run really built; it does not depend on which
+    // collider the projectile layer reports. It reuses the same four-plane form as the shared model
+    // clearance (tests/RealPlayProjectileInstance.cs:374-386), with the inset replaced by the expansion.
+    private static float RedShotgunArenaLane(RoomHandler room, Vector2 origin, Vector2 direction)
+    {
+        if (room == null || direction.sqrMagnitude < 0.000001f) return 0f;
+        Vector2 lane = direction.normalized;
+        Vector2 minimum = room.area.UnitBottomLeft - new Vector2(1f, 1f);
+        Vector2 maximum = room.area.UnitTopRight + new Vector2(1f, 1f);
+        float distance = float.MaxValue;
+        if (lane.x > 0.0001f) distance = Mathf.Min(distance, (maximum.x - origin.x) / lane.x);
+        if (lane.x < -0.0001f) distance = Mathf.Min(distance, (minimum.x - origin.x) / lane.x);
+        if (lane.y > 0.0001f) distance = Mathf.Min(distance, (maximum.y - origin.y) / lane.y);
+        if (lane.y < -0.0001f) distance = Mathf.Min(distance, (minimum.y - origin.y) / lane.y);
+        return Mathf.Clamp(distance, 0f, InstanceMaximumScanDistance);
+    }
+
+    private float RedShotgunCachedArenaLane(RoomHandler room, Vector2 origin, Vector2 direction)
+    {
+        int key = Mathf.RoundToInt(Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg * 100f);
+        float cached;
+        if (redShotgunArenaLaneCache.TryGetValue(key, out cached)) return cached;
+        float lane = RedShotgunArenaLane(room, origin, direction);
+        redShotgunArenaLaneCache[key] = lane;
+        return lane;
+    }
+
     // g202 (#36): the spread judgement must be able to go red, and it is proved so on every run with the
     // same class the client check uses. Three synthetic replica sets are judged:
     //   green                 : three volleys that really carry -12/-6/0/+6/+12 around their own centre,
@@ -749,6 +791,30 @@ public sealed partial class RealPlayProbe
         Log("PROJECTILE-INSTANCE red-shotgun spread-judge-control green=" + control
             + " reaimed-at-one-point=" + reaimedAtPoint + " reaimed-in-flight=" + reaimedInFlight);
         return control && !reaimedAtPoint && !reaimedInFlight;
+    }
+
+    // g203 (#36): the arena lane judgement, kept as one pure function so the run can prove it rejects an
+    // escaping bullet and a missing measurement with the same code the per-bullet check uses.
+    private static bool RedShotgunLaneKept(float excursion, float lane, float tickBound)
+    {
+        // A lane that could not be measured never passes: a missing bound is not a green bound.
+        if (lane <= 0f) return false;
+        // The observer samples once per frame while the native tick can advance inside that frame, so a
+        // real bullet can progress by at most one tick of its own dry speed past the sampled envelope.
+        return excursion <= lane + tickBound;
+    }
+
+    private bool RedShotgunProveLaneJudgeRejectsEscape()
+    {
+        float tickBound = instanceDryMaximumSpeed / 60f;
+        float lane = 10f;
+        bool inside = RedShotgunLaneKept(lane, lane, tickBound);
+        bool escape = RedShotgunLaneKept(lane + tickBound + 1f, lane, tickBound);
+        bool missing = RedShotgunLaneKept(0f, 0f, tickBound);
+        Log("PROJECTILE-INSTANCE red-shotgun lane-judge-control inside=" + inside + " escape=" + escape
+            + " missing-lane=" + missing + " tickBound="
+            + tickBound.ToString("F5", CultureInfo.InvariantCulture));
+        return inside && !escape && !missing;
     }
 
     private bool RedShotgunRootsEnded()
@@ -1132,7 +1198,8 @@ public sealed partial class RealPlayProbe
             record.maximumStep = i < instanceMaximumStep.Count ? instanceMaximumStep[i] : 0f;
             record.excursion = instanceExcursion[i];
             record.clearance = instanceClearances[i];
-            record.lane = i < redShotgunLaneWalls.Count ? redShotgunLaneWalls[i] : 0f;
+            record.lane = i < redShotgunArenaLanes.Count ? redShotgunArenaLanes[i] : 0f;
+            record.rayLane = i < redShotgunLaneWalls.Count ? redShotgunLaneWalls[i] : 0f;
             record.end = instanceEnds[i];
             records.Add(record);
         }
@@ -1199,17 +1266,25 @@ public sealed partial class RealPlayProbe
                     "FAIL_SCRIPT_PROFILE");
             for (int i = 0; i < instanceBullets.Count; i++)
             {
-                // g202 (#36): the judged lane is the one the bullet really flew, measured with the
-                // fixture's own projectile-layer raycast. The model clearance that stopped one unit
-                // inside the room rectangle is published beside it, so both readings are visible and
-                // not only the one the check consumes. A lane that could not be measured reports 0 and
-                // always fails instead of passing vacuously.
-                float lane = i < redShotgunLaneWalls.Count ? redShotgunLaneWalls[i] : 0f;
-                InstanceCheck(lane > 0f && instanceExcursion[i] + RedShotgunSafetyMargin <= lane,
+                // g203 (#36): the judged lane is the arena envelope the native builder really created
+                // (room rectangle expanded by its one-cell wall ring). The projectile-layer raycast is
+                // kept beside it as rayLane, because it measures the wall's inner face rather than the
+                // surface the projectile centre can reach; the old 0.5 margin made that rule impossible
+                // to satisfy on this arena. Both readings stay published so they can be compared. The
+                // per-frame observer may sample across one native tick, so the bullet's own progress
+                // can exceed the sampled envelope by at most one tick of its dry speed. A lane that
+                // could not be measured reports 0 and always fails instead of passing vacuously.
+                float lane = i < redShotgunArenaLanes.Count ? redShotgunArenaLanes[i] : 0f;
+                float rayLane = i < redShotgunLaneWalls.Count ? redShotgunLaneWalls[i] : 0f;
+                float tickBound = instanceDryMaximumSpeed / 60f;
+                InstanceCheck(RedShotgunLaneKept(instanceExcursion[i], lane, tickBound),
                     "bullet " + i + " stayed inside its measured arena lane excursion="
                     + instanceExcursion[i].ToString("F3", CultureInfo.InvariantCulture) + " lane="
-                    + lane.ToString("F3", CultureInfo.InvariantCulture) + " clearance="
-                    + instanceClearances[i].ToString("F3", CultureInfo.InvariantCulture), "FAIL_ARENA");
+                    + lane.ToString("F3", CultureInfo.InvariantCulture) + " rayLane="
+                    + rayLane.ToString("F3", CultureInfo.InvariantCulture) + " clearance="
+                    + instanceClearances[i].ToString("F3", CultureInfo.InvariantCulture) + " tickBound="
+                    + tickBound.ToString("F5", CultureInfo.InvariantCulture) + " end=" + instanceEnds[i],
+                    "FAIL_ARENA");
             }
         }
         else
@@ -1532,13 +1607,14 @@ public sealed class RedShotgunVolleyRecord
 //   stalls      = samples in which the script tick, the script position and the visible rigidbody were
 //                 all unchanged (the engine's own hit pause), and maximumStep the largest real step,
 //   excursion   = the furthest the bullet's own flight got along its lane,
-//   lane        = the lane measured with the fixture's native projectile-layer raycast,
+//   lane        = the arena envelope the native builder really created (room rectangle + one-cell wall ring),
+//   rayLane     = the fixture's projectile-layer raycast reading, kept beside the judged lane as a diagnostic,
 //   clearance   = the shared model clearance, which stops InstanceWallInset inside the room rectangle.
 [Serializable]
 public sealed class RedShotgunBulletRecord
 {
     public int ordinal, teleports, stalls;
-    public float maximumStep, excursion, clearance, lane;
+    public float maximumStep, excursion, clearance, lane, rayLane;
     public string end;
 }
 

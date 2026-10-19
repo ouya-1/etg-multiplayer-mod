@@ -1130,8 +1130,15 @@ public sealed partial class RealPlayProbe
             bool rigidAtCurrent = !predictionJump
                 && Mathf.Abs(rigid.x - predicted.x) <= pixelTolerance
                 && Mathf.Abs(rigid.y - predicted.y) <= pixelTolerance;
-            rigidJump = !rigidAtPrevious && !rigidAtCurrent;
+            // g203 (#36): a rigidbody that did not move cannot be a rigid jump. The engine's own hit
+            // pause leaves the visible body where the pause started while the script has already advanced
+            // one tick, so the first moving sample after a pause finds the body neither at the previous
+            // nor at the current prediction although it never moved. Measured on the red shotgun entry
+            // (frames 2799-2803): that recovery sample produced one teleport per bullet. Only samples in
+            // which the body really moved are judged by the prediction pair; the script displacement and
+            // prediction branches above are unchanged for every moving sample.
             rigidStill = Vector2.Distance(rigid, instancePreviousRigid[index]) <= pixelTolerance;
+            rigidJump = !rigidStill && !rigidAtPrevious && !rigidAtCurrent;
         }
         // g202 (#36): a sample in which the script tick did not advance, the script position did not move
         // AND the visible rigidbody did not move is a paused frame, not a jump. Measured on this entry:

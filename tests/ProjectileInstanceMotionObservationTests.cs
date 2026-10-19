@@ -243,6 +243,31 @@ namespace ProjectileInstanceMotionFixture
             p.SamplePredicted(0, 5, Offset(0f, 0f), Offset(0.3f, 0.0625f), 9f, true, Offset(0f, 0.15f));
             r.Check(p.instanceTeleports[0] == 1, "g202-rigid-move-during-a-paused-tick-still-rejected");
             r.Check(p.instanceStallFrames[0] == 3, "g202-rigid-move-is-not-counted-as-a-stall");
+            // g203 (#36): the first moving sample after the engine's own hit pause. Measured on the red
+            // shotgun entry (frames 2799-2803): tick 56 is frozen with the script position and the visible
+            // rigidbody parked, then tick 57 advances one tick while the rigidbody is still exactly where
+            // the pause left it. The old rule treated that recovery sample as a rigid jump because the
+            // body was neither at the previous nor at the current prediction; a body that did not move
+            // cannot be a jump. The dry speed is the entry's own 5, so the per-tick bound is the real one.
+            p = CreateObserver();
+            p.instanceDryMaximumSpeed = 5f;
+            for (int i = 0; i < p.instanceDrySpeeds.Length; i++) p.instanceDrySpeeds[i] = 5f;
+            p.SamplePredicted(0, 56, new Vector2(29.92537f, 50.54120f), new Vector2(29.93750f, 50.50000f),
+                5f, true, new Vector2(29.91402f, 50.58914f));
+            for (int i = 0; i < 2; i++)
+                p.SamplePredicted(0, 56, new Vector2(29.92537f, 50.54120f), new Vector2(29.93750f, 50.50000f),
+                    5f, true, new Vector2(29.91402f, 50.58914f));
+            r.Check(p.instanceTeleports[0] == 0 && p.instanceStallFrames[0] == 2,
+                "g203-paused-window-publishes-stalls-not-teleports");
+            p.SamplePredicted(0, 57, new Vector2(29.90618f, 50.62229f), new Vector2(29.93750f, 50.50000f),
+                5f, true, new Vector2(29.90441f, 50.62976f));
+            r.Check(p.instanceTeleports[0] == 0, "g203-first-move-after-pause-is-not-a-rigid-jump");
+            r.Check(p.instanceStallFrames[0] == 2, "g203-recovery-sample-is-not-a-stall");
+            // Negative control: the same parked rigidbody with a script displacement past the per-tick
+            // bound is still a real jump and must still be counted.
+            p.SamplePredicted(0, 58, new Vector2(30.20618f, 50.62229f), new Vector2(29.93750f, 50.50000f),
+                5f, true, new Vector2(30.20618f, 50.62229f));
+            r.Check(p.instanceTeleports[0] == 1, "g203-script-jump-after-pause-still-rejected");
 
             p = CreateObserver();
             p.StartSample();
