@@ -108,6 +108,8 @@ public static class ProjectileInstanceArenaPlan
     public const string DraGunPatternInstanceId = "dragun-negative-space-pattern";
     // #69: the concurrent wall/wave pattern is measured in the same peer-identical empty arena.
     public const string DemonWallSpewInstanceId = "demonwall-spew-wall";
+    // #72: the CircleBurstChallengeModifier's warn-then-close electric chain ring entry.
+    public const string CircleBurstChallengeInstanceId = "circleburst-challenge-links";
     // #81: the Blobulord entrance/death driver needs the same peer-identical, decoration-free room.
     // Its own recorded trigger (BossIntroBlobulordInstance.cs:1092) is entered through the intro
     // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
@@ -525,6 +527,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(MineFlayerInstanceId, Default),
         new Admission(MetalGearRatLaserInstanceId, Default),
         new Admission(DemonWallSpewInstanceId, Default),
+        new Admission(CircleBurstChallengeInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

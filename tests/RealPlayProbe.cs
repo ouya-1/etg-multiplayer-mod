@@ -197,6 +197,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBossIntroBlobulordDiagnostics(observation);
         InstallChainGunnerDiagnostics(observation);
         InstallChainGunnerObserver(observation);
+        // #72: this entry's own diagnostic install. It returns immediately unless
+        // circleburst-challenge-links is the instance this launch selected.
+        InstallCircleBurstDiagnostics(observation);
         // #68: this entry's own diagnostic install. It returns immediately unless this launch selected
         // metalgearrat-laser-hold, so every other launch's hooks are unchanged.
         InstallMetalGearRatLaserDiagnostics(observation);
@@ -338,6 +341,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (MetalGearRatLaserMode) ObserveMetalGearRatLaserFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
         if (ChainGunnerMode) ObserveChainGunnerFrame();
+        // #72: this entry's own per-frame sampler, a no-op unless circleburst-challenge-links is the
+        // instance this launch selected.
+        if (CircleBurstMode) ObserveCircleBurstFrame();
         // P1 live-like #238 entry "chaingunner-chain-spin-live": two staggered GunNut_Chain actors plus
         // the moving client. The legacy single-enemy entry above keeps its own dispatch untouched.
         if (ChainGunnerLiveMode) ObserveChainGunnerLiveFrame();
@@ -1397,6 +1403,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
+                // #72: the challenge modifier's own check group; every other entry keeps its branch.
+                else if (CircleBurstMode) yield return CircleBurstChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }
