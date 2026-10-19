@@ -62,6 +62,14 @@ namespace EtgMultiplayer
         private static readonly long allocSpikeBytes = ReadAllocSpikeBytes();
         private static readonly float allocSpikeMs = ReadAllocSpikeMs();
         private long allocSpikeCount, allocSpikeOmitted;
+        private float allocSummaryAt = -100f;
+        // 分段毫秒：每次探针记一次时间，用来回答“671 ms 里有多少被探针盖住”。
+        private float allocT0, allocTB, allocTC, allocTD, allocTLate, allocTPre, allocTPost, allocTDprev;
+        private float allocTPostFirst = -1f, allocTPostLast = -1f;
+        private float allocMaxMs, allocMaxAllocMB;
+        private long allocMaxAlloc;
+        private bool allocUsedProbeOk, allocUsedProbeTried;
+        private long allocUsedA;
 
         private static bool ReadAllocSpikeEnabled()
         {
@@ -129,6 +137,8 @@ namespace EtgMultiplayer
             aaFrameStartRealtime = Time.realtimeSinceStartup;
             aaHookTicks = 0;
             aaHookCalls = 0;
+            AllocRecorderFrameBegin(Time.realtimeSinceStartup);
+            allocT0 = Time.realtimeSinceStartup;
             allocMarkA = AllocNow();
         }
 
@@ -142,16 +152,22 @@ namespace EtgMultiplayer
 
         private void AllocCameraPreRender(Camera camera)
         {
-            if (allocMarkPreRender < 0) allocMarkPreRender = AllocNow();
+            if (allocMarkPreRender < 0) { allocTPre = Time.realtimeSinceStartup; allocMarkPreRender = AllocNow(); }
         }
 
         private void AllocCameraPostRender(Camera camera)
         {
+            float renderNow = Time.realtimeSinceStartup;
+            allocRenderCamera = camera;
+            if (allocTPostFirst < 0f) allocTPostFirst = renderNow;
+            allocTPostLast = renderNow;
+            allocTPost = renderNow;
             allocMarkPostRender = AllocNow();
         }
 
         private void AllocLateProbe()
         {
+            allocTLate = Time.realtimeSinceStartup;
             allocMarkLate = AllocNow();
             if (allocMarkD >= 0)
             {
@@ -162,16 +178,20 @@ namespace EtgMultiplayer
 
         private void AllocMarkSession()
         {
+            allocTB = Time.realtimeSinceStartup;
             allocMarkB = AllocNow();
         }
 
         private void AllocMarkTail()
         {
+            allocTC = Time.realtimeSinceStartup;
             allocMarkC = AllocNow();
         }
 
         private void AllocFrameEnd()
         {
+            allocTDprev = allocTD;
+            allocTD = Time.realtimeSinceStartup;
             long prevD = allocPrevD;
             // 桶直方图要的是“本帧”的标记值，而下面的代码区会把 preRender/postRender 标记复位，
             // 所以在复位之前先把它们抄下来。
@@ -210,6 +230,7 @@ namespace EtgMultiplayer
             }
             allocMarkPreRender = -1;
             allocMarkPostRender = -1;
+            allocTPostFirst = -1f; allocTPostLast = -1f;
             allocPrevD = allocMarkD;
             if (mod < 0) { allocNegativeFrames++; mod = 0; }
             long pre = allocMarkB - allocMarkA; if (pre < 0) pre = 0;
@@ -235,49 +256,8 @@ namespace EtgMultiplayer
                 aaWinWorstHookMs = (float)hookMs;
                 aaWinWorstCalls = aaHookCalls;
             }
-            // #23：飞行记录仪输出。条件满足才写一行，然后计数+1；上限 20 行，超过只累加省略数。
-            if (allocSpikeEnabled && prevD >= 0)
-            {
-                long frameDelta = allocMarkD - prevD;
-                // 帧时长要用引擎给的整帧 delta，不是我们 Update 自己的窗口：671 ms 那种卡顿
-                // 往往发生在我们的 Update 之外（原生/渲染），只看 Update 时长会漏掉。
-                float frameDurationMs = Time.unscaledDeltaTime * 1000f;
-                bool heapSpike = frameDelta >= allocSpikeBytes;
-                bool timeSpike = frameDurationMs >= allocSpikeMs || frameMs >= allocSpikeMs;
-                if (heapSpike || timeSpike)
-                {
-                    if (allocSpikeCount >= 20) allocSpikeOmitted++;
-                    else
-                    {
-                        allocSpikeCount++;
-                        long otherFrame = markA - prevD;
-                        long renderFrame = lateFired ? markA - markLate : -1;
-                        long preRenderFrame = (lateFired && preFired) ? markPre - markLate : -1;
-                        long inRenderFrame = (preFired && postFired) ? markPost - markPre : -1;
-                        long postRenderFrame = postFired ? markA - markPost : -1;
-                        LogBoth("ALLOC-SPIKE role=" + (IsClient ? "client" : "host")
-                            + " t=" + now.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + " ms=" + frameDurationMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + " updateMs=" + frameMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + " alloc=" + frameDelta.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                            + " gc0=" + gcDelta
-                            + " buckets modKB=" + (mod / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + ",preKB=" + (pre / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + ",midKB=" + (mid / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + ",tailKB=" + (tail / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + ",otherKB=" + (otherFrame / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                            + ",renderKB=" + BucketKb(renderFrame)
-                            + ",preRenderKB=" + BucketKb(preRenderFrame)
-                            + ",inRenderKB=" + BucketKb(inRenderFrame)
-                            + ",postRenderKB=" + BucketKb(postRenderFrame)
-                            + " hookMs=" + hookMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
-                            + " hookCalls=" + aaHookCalls
-                            + " probes=" + (lateFired ? "late" : "-") + "/" + (preFired ? "pre" : "-") + "/" + (postFired ? "post" : "-")
-                            + " largeRing=unavailable types=unavailable stacks=unavailable"
-                            + " basis=heapSizeDelta spikes=" + allocSpikeCount);
-                    }
-                }
-            }
+            AllocRecorderFrameEnd(prevD, mod, pre, mid, tail, Time.unscaledDeltaTime * 1000f, gcDelta, now);
+            GapMark(0, null);
             if (now - aaReportAt >= 10f) AaReport(now);
             // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more
             // than six samples for a regression, and the default 10 s stays for normal play.
@@ -302,6 +282,26 @@ namespace EtgMultiplayer
             aaWinWorstFrameMs = 0f;
             aaWinWorstHookMs = 0f;
             aaWinWorstCalls = 0;
+        }
+
+        private static string MsOrNa(float ms)
+        {
+            return ms < 0f ? "n/a" : ms.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "ms";
+        }
+
+        // Profiler.GetMonoUsedSizeLong 只在开发版可用；不可用就永久记 n/a，不影响其它路径。
+        private long AllocUsedBytes()
+        {
+            if (allocUsedProbeTried && !allocUsedProbeOk) return -1;
+            allocUsedProbeTried = true;
+            try
+            {
+                long used = (long)UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
+                if (used <= 0) { allocUsedProbeOk = false; return -1; }
+                allocUsedProbeOk = true;
+                return used;
+            }
+            catch (Exception) { allocUsedProbeOk = false; return -1; }
         }
 
         private static string BucketKb(long bytes)

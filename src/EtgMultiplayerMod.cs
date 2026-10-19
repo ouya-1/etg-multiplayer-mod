@@ -7447,10 +7447,12 @@ namespace EtgMultiplayer
         private void OnApplicationQuit()
         {
             applicationQuitting = true;
+            try { AllocRecorderFlush("quit"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
         }
 
         private void OnDestroy()
         {
+            try { AllocRecorderFlush("destroy"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
             Application.logMessageReceived -= CaptureNativeFloorError;
             CloseCrestConversation(crestConversation);
             TickNpcResponses(true);
