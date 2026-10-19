@@ -110,6 +110,9 @@ public static class ProjectileInstanceArenaPlan
     public const string DemonWallSpewInstanceId = "demonwall-spew-wall";
     // #72: the CircleBurstChallengeModifier's warn-then-close electric chain ring entry.
     public const string CircleBurstChallengeInstanceId = "circleburst-challenge-links";
+    // #71: the original Meduzi StoneEyesBehavior expanding wave, measured in the same peer-identical
+    // empty room because the ring has to reach the measured player at a fixed distance.
+    public const string MeduziStoneEyesInstanceId = "meduzi-stone-eyes-wave";
     // #81: the Blobulord entrance/death driver needs the same peer-identical, decoration-free room.
     // Its own recorded trigger (BossIntroBlobulordInstance.cs:1092) is entered through the intro
     // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
@@ -528,6 +531,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(MetalGearRatLaserInstanceId, Default),
         new Admission(DemonWallSpewInstanceId, Default),
         new Admission(CircleBurstChallengeInstanceId, Default),
+        new Admission(MeduziStoneEyesInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

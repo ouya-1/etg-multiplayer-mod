@@ -187,6 +187,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallNegativeSpaceDiagnostics(observation);
         InstallShotgrubDiagnostics(observation);
         InstallDemonWallSpewDiagnostics(observation);
+        // #71: this ticket has its own diagnostics install; it returns immediately when this instance
+        // was not the one the launch selected.
+        InstallMeduziStoneEyesDiagnostics(observation);
 
         InstallLeadMaidenDiagnostics(observation);
         InstallTankTreaderDiagnostics(observation);
@@ -332,6 +335,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (NegativeSpaceMode) ObserveNegativeSpaceFrame();
         if (ShotgrubMode) ObserveShotgrubFrame();
         if (DemonWallSpewMode) ObserveDemonWallSpewFrame();
+        // #71: this ticket has its own per-frame pump and sampler; a no-op unless meduzi-stone-eyes-wave
+        // is the instance this launch selected.
+        if (MeduziStoneEyesMode) ObserveMeduziStoneEyesFrame();
 
         if (LeadMaidenMode) ObserveLeadMaidenFrame();
         if (TankTreaderMode) ObserveTankTreaderFrame();
@@ -1413,6 +1419,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
                 // #72: the challenge modifier's own check group; every other entry keeps its branch.
                 else if (CircleBurstMode) yield return CircleBurstChecks();
+                // #71: the original Meduzi stone-eyes instance has its own check group.
+                else if (MeduziStoneEyesMode) yield return MeduziStoneEyesChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }
