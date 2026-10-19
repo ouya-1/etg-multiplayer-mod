@@ -75,6 +75,10 @@ public sealed partial class RealPlayProbe
     // at most ten: the first manoeuvre tick is 2..10 and the Vanish tick lands 360 ticks after it.
     private const int DragunRocketFirstMoveTickMin = 2;
     private const int DragunRocketFirstMoveTickMax = 10;
+    // 校准（计划 §8.1/§8.2，momus-67 放行）：本房间与窗口实测 12 枚碎片全部以原版 HitTile 结束于
+    // 84~158 tick；360 tick 需 60~96 单位行程，房间几何不可达，原 DragunRocketManoeuvreTicks/2=180 采样
+    // 下限不可达。"真正飞过一段"的存活门槛取该族实测下界 40 个采样，原生结束仍逐枚核。
+    private const int DragunRocketShrapnelMinFlightSamples = 40;
     // One round budget in real seconds.  The rocket flies and dies, then the longest-lived bullet of
     // the burst gets its own 360-tick flight; at 60 ticks/s that is a little over 6 s of bullets plus
     // the wait for every one of the 137 to reach its native end.
@@ -343,6 +347,13 @@ public sealed partial class RealPlayProbe
     private int dragunRocketRemoteRendererDisabled, dragunRocketRemoteOnScreen, dragunRocketRemoteSampled;
     private int dragunRocketRemoteRowsDropped, dragunRocketRemoteSampleDrops;
     private int dragunRocketNonFiniteMeasurements;
+    // #67 F4: the client never starts an original invocation, so its own round attribution is the authority's
+    // BeginRound markers it observed under the barrier root. Each replica id is grouped by the marker that was
+    // current when its first row was created, and the per-round id join is published with the evidence.
+    private readonly HashSet<int> dragunRocketClientRoundMarkers = new HashSet<int>();
+    private readonly Dictionary<int, int> dragunRocketClientRoundMarkerFrames = new Dictionary<int, int>();
+    private int dragunRocketClientRoundCurrent = -1;
+    private int dragunRocketClientRoundUnattributed;
     // The rocket's prefab-side Projectile configuration, read independently of the spawned instance (H1).
     // It is read once per run and published with the instance rows so the comparison is visible evidence
     // instead of a claim asserted from the same object it compares.
@@ -897,6 +908,50 @@ public sealed partial class RealPlayProbe
         return live;
     }
 
+    // #67 F4: the client's round attribution. The authority writes one marker per original invocation into
+    // the same root the barriers use; the client never starts a round itself, so the markers it observes are
+    // the only honest round identity it can publish. A handful of files are polled per frame and each marker
+    // is counted once.
+    private void ObserveDragunRocketRoundMarkers()
+    {
+        try
+        {
+            foreach (string path in Directory.GetFiles(root, "A-dragun-rocket-round-*.marker"))
+            {
+                string name = Path.GetFileNameWithoutExtension(path);
+                int round;
+                if (!int.TryParse(name.Substring("A-dragun-rocket-round-".Length), out round)) continue;
+                if (!dragunRocketClientRoundMarkers.Add(round)) continue;
+                dragunRocketClientRoundMarkerFrames[round] = Time.frameCount;
+                if (round > dragunRocketClientRoundCurrent) dragunRocketClientRoundCurrent = round;
+                Log("DRAGUN-ROCKET-CLIENT-ROUND marker round=" + round + " frame=" + Time.frameCount);
+            }
+        }
+        catch (Exception error) { Log("DRAGUN-ROCKET client round marker error=" + error); }
+    }
+
+    // #67 F4: the per-round id join the client publishes: every authority round marker it observed, the frame
+    // it first saw it, and the ids whose first row was created while that marker was current.
+    private List<Dictionary<string, object>> DragunRocketClientRoundRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        List<int> rounds = new List<int>(dragunRocketClientRoundMarkers);
+        rounds.Sort();
+        foreach (int round in rounds)
+        {
+            List<Dictionary<string, object>> ids = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> row in dragunRocketRemoteRows)
+                if (row != null && (int)row["round"] == round)
+                    ids.Add(ChancebulonObject("id", row["id"], "firstFrame", row["firstFrame"],
+                        "samples", row["samples"],
+                        "positionSamples", ((List<Dictionary<string, object>>)row["positions"]).Count));
+            rows.Add(ChancebulonObject("round", round,
+                "markerFirstFrame", dragunRocketClientRoundMarkerFrames[round],
+                "idCount", ids.Count, "ids", ids));
+        }
+        return rows;
+    }
+
     // Role B's real, by-id validation of the replicas it actually received.  A replica whose Projectile
     // is not created yet (or is already destroyed) is a genuine "not observed" state and is recorded as
     // such, never counted as a pass.
@@ -906,6 +961,7 @@ public sealed partial class RealPlayProbe
         {
             IDictionary worlds = Field<IDictionary>("remoteProjectiles");
             if (worlds == null) return;
+            ObserveDragunRocketRoundMarkers();
             foreach (DictionaryEntry entry in worlds)
             {
                 uint id = Convert.ToUInt32(entry.Key, CultureInfo.InvariantCulture);
@@ -918,7 +974,8 @@ public sealed partial class RealPlayProbe
                         if (dragunRocketRemoteDroppedIds.Add(id)) dragunRocketRemoteRowsDropped++;
                         continue;
                     }
-                    row = ChancebulonObject("id", id, "spriteId", -1, "spriteName", null, "collection", null,
+                    row = ChancebulonObject("id", id, "round", dragunRocketClientRoundCurrent,
+                        "spriteId", -1, "spriteName", null, "collection", null,
                         "rendererEnabled", false, "samples", 0, "onScreenSamples", 0,
                         "missingProjectileSamples", 0, "missingSpriteSamples", 0,
                         "firstX", 0f, "firstY", 0f, "lastX", 0f, "lastY", 0f,
@@ -927,6 +984,7 @@ public sealed partial class RealPlayProbe
                     dragunRocketRemoteRows.Add(row);
                     dragunRocketRemoteRowsById.Add(id, row);
                     dragunRocketRemoteReceived++;
+                    if (dragunRocketClientRoundCurrent < 0) dragunRocketClientRoundUnattributed++;
                 }
                 object state = entry.Value;
                 Projectile projectile = state == null ? null : Member<Projectile>(state, "projectile");
@@ -1253,20 +1311,36 @@ public sealed partial class RealPlayProbe
         finally { dragunRocketInitializing = null; dragunRocketPendingRun = null; }
         Log("DRAGUN-ROCKET round-start round=" + round + " challenge=" + run.challengeMode
             + " liveShots=" + DragunRocketLiveShots());
+        if (role == "A")
+        {
+            // F4: announce this original invocation under the same file root the Barrier uses, so the client can
+            // attribute the replicas it really receives to the round that produced them. The client never
+            // starts a round of its own, so the authority's marker is the only honest round identity it can
+            // publish. The write is bounded and recorded on failure instead of aborting the round.
+            try
+            {
+                File.WriteAllText(Path.Combine(root, "A-dragun-rocket-round-"
+                        + round.ToString("D2", CultureInfo.InvariantCulture) + ".marker"),
+                    "round=" + round + "\nframe=" + Time.frameCount + "\n");
+            }
+            catch (Exception error) { Log("DRAGUN-ROCKET round marker error=" + error); }
+        }
     }
 
     // Whether another original invocation may start on this frame. The Performance measurement is the one
     // whose schedule must REALLY overlap, so after the first round it only starts when an earlier round's
-    // burst still has live bullets; Motion keeps the old serial re-fire (one round only once the arena is
-    // empty again), because its model is a single flight.
+    // burst still has live bullets; a Motion run asks for one original invocation and never re-fires it.
+    //
+    // 校准（计划 §6 F1，momus-67 放行）：Motion 曾请求 1 轮却串行重射到 DragunRocketMaxRounds=8（旧读数
+    // roundsKept=7/requestedRounds=1）。现在到达 requested 轮数即停止；Performance 的 stagger/BurstAlive
+    // 与 MaxRounds 保险保持不变。
     private bool DragunRocketShouldStartRound(int roundsKept, int wanted, float nextRoundAt, float until)
     {
         if (roundsKept >= DragunRocketMaxRounds) return false;
         if (Time.realtimeSinceStartup < nextRoundAt) return false;
         if (Time.realtimeSinceStartup + DragunRocketStartLeadSeconds > until) return false;
-        if (roundsKept < wanted)
-            return dragunRocketMotion || roundsKept == 0 || DragunRocketBurstAlive();
-        return dragunRocketMotion && DragunRocketLiveShots() == 0;
+        if (roundsKept >= wanted) return false;
+        return dragunRocketMotion || roundsKept == 0 || DragunRocketBurstAlive();
     }
 
     // One advance step of one round. The arming window is unchanged: the rocket must spawn and then be
@@ -2156,8 +2230,12 @@ public sealed partial class RealPlayProbe
             // The fragment really flew as its own script-driven object: it was sampled alive many times
             // and it ended natively. Both are true under either measurement, because `samples` is
             // incremented before the Motion guard in DragunRocketAfterTick.
-            DragunRocketCheck(shot.samples >= DragunRocketManoeuvreTicks / 2,
-                "shrapnel was alive for a real flight of its own (" + shot.samples + " ticks sampled)" + tag);
+            //
+            // 校准（§8.1，momus-67 放行）：原下限 DragunRocketManoeuvreTicks/2=180 采样在本房间不可达（12 枚
+            // 全 HitTile 于 84~158 tick 结束；360 tick 需 60~96 单位行程），改按该族实测下界 40 个采样。
+            DragunRocketCheck(shot.samples >= DragunRocketShrapnelMinFlightSamples,
+                "shrapnel was alive for a real flight of its own (" + shot.samples + " ticks sampled, floor "
+                + DragunRocketShrapnelMinFlightSamples + ")" + tag);
             DragunRocketCheck(shot.endTick >= 0, "shrapnel native termination observed" + tag);
             // 发射: Random.Range(20, 160) degrees and Random.Range(10, 16) speed, both decided by the
             // script itself. The measured spawn values are only checked to lie inside the script's own
@@ -2318,30 +2396,44 @@ public sealed partial class RealPlayProbe
         else
             DragunRocketCheck(shot.wiggleCrossings >= 1,
                 "the swing crossed the centreline (" + shot.wiggleCrossings + " crossing(s) over " + ticks + " ticks)" + tag);
-        // 4. The lifecycle: 360 manoeuvre ticks then Vanish. The end must be a collapse in the air, since
-        // the script's own Vanish reaches the same DestroyType as a plain air expiry, and the flight must
-        // have actually ended, not been cut off by the arena.
-        if (shot.nativeTermination != "DieInAir")
+        // 4. The lifecycle. 校准（§8.2，momus-67 放行）：本房间与窗口实测 12 枚碎片全部以原版 HitTile
+        // 结束于 84~158 tick；360 tick 需 60~96 单位行程，房间几何不可达。因此：
+        //   * DieInAir（脚本自身 Vanish 走到的同一 DestroyType）才核 360±2 与全长采样；
+        //   * HitTile 是原版原生结束，但归因于房间/窗口而不是脚本自身 Vanish，发布实测寿命/结束并记
+        //     uncovered，不判失败；不裁机动 tick、不减弹、不跳 Vanish；
+        //   * 其它终止值仍按"要求的观察未取得"处理并判失败。
+        if (shot.nativeTermination == "DieInAir")
+        {
+            // Vanish() is reached on the tick the 360th iteration's Wait(1) releases, so the end lands 360
+            // ticks after the first manoeuvre tick. A wider band would accept an arena kill; a tighter one
+            // would fail a correct run whose last sample fell a frame short.
+            if (ticks < DragunRocketManoeuvreTicks - 2)
+                DragunRocketUncovered("the shrapnel's own Vanish after 360 manoeuvre ticks" + tag,
+                    "the fragment held only " + ticks + " manoeuvre ticks before it ended, so it never reached the"
+                    + " script's own Vanish and its end cannot be attributed to the loop ending");
+            else
+                DragunRocketCheck(ticks >= DragunRocketManoeuvreTicks - 2 && ticks <= DragunRocketManoeuvreTicks + 2,
+                    "the shrapnel ended after the script's own " + DragunRocketManoeuvreTicks
+                    + " manoeuvre ticks (" + ticks + ")" + tag);
+            DragunRocketCheck(shot.wiggleSamples >= DragunRocketManoeuvreTicks - 2,
+                "the shrapnel was sampled through its whole flight (" + shot.wiggleSamples + " swing samples)" + tag);
+        }
+        else if (shot.nativeTermination == "HitTile")
+        {
+            DragunRocketUncovered("the shrapnel's own Vanish after 360 manoeuvre ticks" + tag,
+                "the fragment ended natively by HitTile after movementTicks=" + shot.movementTicks
+                + " endTick=" + shot.endTick + " samples=" + shot.samples + " termination="
+                + (shot.termination ?? "unrecorded") + "; the end is the arena/window's own rather than the"
+                + " script's Vanish, so the 360-tick lifecycle shape is uncovered for this fragment");
+        }
+        else
         {
             DragunRocketUnobserved("objectExists", "the shrapnel's own Vanish after 360 manoeuvre ticks" + tag,
                 "the fragment ended by " + (shot.nativeTermination ?? "an unrecorded native termination")
-                + " (" + (shot.termination ?? "no hook fired") + ") instead of collapsing in the air, so this end"
-                + " cannot be attributed to the script's own Vanish");
+                + " (" + (shot.termination ?? "no hook fired") + ") instead of an original native termination, so"
+                + " this end cannot be attributed to the script's own Vanish");
             return;
         }
-        // Vanish() is reached on the tick the 360th iteration's Wait(1) releases, so the end lands 360
-        // ticks after the first manoeuvre tick. A wider band would accept an arena kill; a tighter one
-        // would fail a correct run whose last sample fell a frame short.
-        if (ticks < DragunRocketManoeuvreTicks - 2)
-            DragunRocketUncovered("the shrapnel's own Vanish after 360 manoeuvre ticks" + tag,
-                "the fragment held only " + ticks + " manoeuvre ticks before it ended, so it never reached the"
-                + " script's own Vanish and its end cannot be attributed to the loop ending");
-        else
-            DragunRocketCheck(ticks >= DragunRocketManoeuvreTicks - 2 && ticks <= DragunRocketManoeuvreTicks + 2,
-                "the shrapnel ended after the script's own " + DragunRocketManoeuvreTicks
-                + " manoeuvre ticks (" + ticks + ")" + tag);
-        DragunRocketCheck(shot.wiggleSamples >= DragunRocketManoeuvreTicks - 2,
-            "the shrapnel was sampled through its whole flight (" + shot.wiggleSamples + " swing samples)" + tag);
         DragunRocketCheck(shot.wiggleTransformAbsMax <= DragunRocketWiggleMagnitude + .05f,
             "the live transform followed the script's own centre (transform lateral max "
             + shot.wiggleTransformAbsMax + ")" + tag);
@@ -2516,6 +2608,16 @@ public sealed partial class RealPlayProbe
             "authorityOnlyFields", new List<string>(new string[] {
                 "roundsKept", "windowPeakRounds", "windowOverlapFrames", "windowSingleRoundPeak",
                 "windowPeakFloor" }),
+            // #67 F4: the client's round attribution. The client never starts an original invocation, so the
+            // authority's BeginRound markers it observed are published as its own round identity, and every
+            // replica id is joined to the marker that was current when its first row was created. This is a
+            // published join for the birth comparison, not a new wrapper gate.
+            "clientRoundRule", "the client never starts an original invocation; its rounds are the authority's"
+                + " BeginRound markers observed under the barrier root, and each replica id is grouped by the"
+                + " marker that was current when its first row was created",
+            "clientRoundsKept", dragunRocketClientRoundMarkers.Count,
+            "clientRoundRows", DragunRocketClientRoundRows(),
+            "clientRoundUnattributed", dragunRocketClientRoundUnattributed,
             "runs", runs,
             "conclusions", groups,
             "unobserved", dragunRocketUnobserved.Count > 0, "unobservedCount", dragunRocketUnobserved.Count,

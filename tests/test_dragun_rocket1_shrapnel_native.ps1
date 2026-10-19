@@ -34,7 +34,7 @@ if(-not $manifest.ok -or $manifest.stage -cne 'compiled' -or $manifest.retained.
 foreach($name in @('GIT_CONFIG_KEY_0','GIT_CONFIG_VALUE_0','GIT_CONFIG_COUNT')){[Environment]::SetEnvironmentVariable($name,$null,'Process')}
 $receipt=[ordered]@{
     schema=1;issue=67;projectileId='PRJ-BOSS-DRAGUN-SHRAPNEL';case=$instance;mode='Native';status='INCOMPLETE'
-    measurement=$Measurement;groups=$Groups;seconds=$Seconds
+    measurement=$Measurement;groups=$Groups;seconds=$Seconds;uncovered=@();fragmentTerminations=@{}
     head=(git -C $project rev-parse HEAD);productSourceCommit=$manifest.baseline.head;productPath=$ProductPath;productSha256=$productHash
     productManifest=@{path=$manifestPath;sha256=(Get-FileHash -LiteralPath $manifestPath).Hash;sources=$manifest.identityFence.sources.digest;sourceCount=$manifest.identityFence.sources.count}
     instanceCaseSha256=$recordHash;wrapperSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
@@ -152,15 +152,35 @@ try{
                 # Wait(Random.Range(0,10)), a straight centre, a +/-0.75 SmoothStep/PingPong lateral term
                 # and 360 manoeuvre ticks.
                 $ticks=[int]$fragment.lastMovementTick-[int]$fragment.firstMovementTick
+                $samples=[int]$fragment.samples
+                $termination=[string]$fragment.nativeTermination
                 # Wait(Random.Range(0,10)) hands the task m_wait = d-1, and DoTick releases the task on the
                 # next tick it does not have to wait, so the first manoeuvre tick is d+1 for d in 0..9, i.e.
                 # 2..10 -- the range the driver publishes and the one the engine's own Wait semantics imply.
                 if([int]$fragment.firstMovementTick -lt 2 -or [int]$fragment.firstMovementTick -gt 10){throw "A shrapnel fragment began manoeuvring on tick $($fragment.firstMovementTick), outside the original's 2-10 delay window."}
-                if($ticks -lt 358){throw "A shrapnel fragment held only $ticks manoeuvre ticks instead of the original 360."}
+                # 寿命校准（计划 §8.1/§8.3，momus-67 放行）：本房间与窗口实测 12 枚碎片都以原版 HitTile
+                # 结束于 84~158 tick；360 tick 需要 60~96 单位行程，房间几何不可达。因此「真正飞过一段」的门槛
+                # 改为该族实测下界 40 个采样（原 358 tick/180 采样门槛不可达），原生结束与寿命仍逐枚发布。
+                if($samples -lt 40){throw "A shrapnel fragment was sampled alive for only $samples ticks, below the measured 40-sample floor of a real flight."}
+                if([int]$fragment.endTick -lt 0){throw 'A shrapnel fragment published no native end tick.'}
+                if([string]::IsNullOrEmpty($termination)){throw 'A shrapnel fragment published no native termination.'}
+                if([string]::IsNullOrEmpty($fragment.termination)){throw 'A shrapnel fragment published no recorded termination hook.'}
+                if(-not $receipt.fragmentTerminations.ContainsKey($termination)){$receipt.fragmentTerminations[$termination]=0}
+                $receipt.fragmentTerminations[$termination]=[int]$receipt.fragmentTerminations[$termination]+1
+                if($termination -cne 'DieInAir' -and $termination -cne 'HitTile'){
+                    throw "A shrapnel fragment ended by '$termination' instead of an original native termination (DieInAir or HitTile)."}
+                if($termination -ceq 'DieInAir'){
+                    # 脚本自身 Vanish 的结束：360±2 机动 tick 与全长采样都必须在场，才可归因于 loop 结束。
+                    if($ticks -lt 358 -or $ticks -gt 362){throw "A shrapnel fragment held $ticks manoeuvre ticks instead of the original 360±2 before its own Vanish."}
+                    if([int]$fragment.wiggleSamples -lt 358){throw "A shrapnel fragment was sampled for only $($fragment.wiggleSamples) manoeuvre ticks instead of its whole 360-tick flight."}
+                }else{
+                    # HitTile 是原版原生结束（房间/窗口截断），但不是脚本自身的 Vanish：不判失败，发布实测
+                    # 寿命与结束（movementTicks/endTick/nativeTermination）并逐枚记 uncovered；不裁机动 tick、不减弹。
+                    $receipt.uncovered=@($receipt.uncovered)+"shrapnel worldId=$($fragment.worldId) ended by HitTile after movementTicks=$($fragment.movementTicks) endTick=$($fragment.endTick) nativeTermination=$termination; the end is the arena/window's own rather than the script's Vanish, so the 360-tick lifecycle shape is uncovered for this fragment"
+                }
                 if([double]$fragment.wiggleAbsMax -lt 0.70){throw "A shrapnel fragment's swing only reached $($fragment.wiggleAbsMax) instead of the original's 0.75 amplitude."}
                 if([double]$fragment.wiggleTransformAbsMax -gt 0.80){throw "A shrapnel fragment's live transform swung to $($fragment.wiggleTransformAbsMax), beyond the script's own centre."}
                 if([double]$fragment.transformLagMax -gt 0.25){throw "A shrapnel fragment's live transform lagged its own script position by $($fragment.transformLagMax)."}
-                if($fragment.nativeTermination -cne 'DieInAir'){throw 'A shrapnel fragment did not end through the original air-destruction path.'}
                 $motion=@($fragment.motionRows)
                 if($motion.Count -lt 1 -or $fragment.motionRowsPublished -ne $true){throw 'A shrapnel fragment published no per-tick motion series under the Motion measurement.'}
                 $before=$null

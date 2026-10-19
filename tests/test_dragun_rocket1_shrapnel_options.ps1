@@ -67,6 +67,23 @@ Check ($module.Contains('private const int DragunRocketFirstMoveTickMin = 2;') -
     $module.Contains('private const int DragunRocketFirstMoveTickMax = 10;')) 'F6 the driver still publishes the same 2..10 window'
 # The fragment family is still counted without cropping the 137-bullet burst it belongs to.
 Check ($wrapper.Contains('if($shots.Count -ne 138)') -and $wrapper.Contains('12*$a.runs.Count')) 'the wrapper still requires the whole 138-object round and 12 fragments per round'
+# --- §8 判据调整（momus-67 放行清单；本轮唯一被授权的判据放宽，逐条钉住校准后的形状）---
+Check ($module.Contains('private const int DragunRocketShrapnelMinFlightSamples = 40;')) '§8.1 the fragment flight gate is the measured 40-sample floor'
+Check (-not $module.Contains('shot.samples >= DragunRocketManoeuvreTicks / 2')) '§8.1 the unreachable 180-sample flight gate is gone'
+Check ($wrapper.Contains('if($samples -lt 40)')) '§8.3 the wrapper gates a real flight on the same 40-sample floor'
+Check (-not $wrapper.Contains('if($ticks -lt 358)')) '§8.3 the wrapper no longer requires unreachable 358 manoeuvre ticks'
+Check ($module.Contains('shot.nativeTermination == "DieInAir"') -and $module.Contains('shot.nativeTermination == "HitTile"')) '§8.2 the driver branches on both original native terminations'
+Check ($module.Contains('ended natively by HitTile after movementTicks=')) '§8.2 a HitTile end publishes movementTicks/endTick/samples and is recorded uncovered'
+Check ($wrapper.Contains('$receipt.fragmentTerminations[$termination]')) '§8.3 the wrapper publishes every fragment termination'
+Check ($wrapper.Contains('$receipt.uncovered=@($receipt.uncovered)+"shrapnel worldId=')) '§8.3 a HitTile fragment end is published as uncovered, not failed'
+Check ($wrapper.Contains('-cne ''DieInAir'' -and $termination -cne ''HitTile''')) '§8.4 the wrapper admits DieInAir and HitTile only, and still refuses other ends'
+Check (-not $module.Contains('rocket.damage > 0f && rocket.hitsPlayer')) '§8.5 the rocket gate no longer demands a player hit'
+Check ($module.Contains('rocketPrefabConfig')) '§8.5 the prefab-side collision/damage readings stay published'
+# F1: Motion 只跑 requested 轮，不再串行重射（旧行为：requests=1 跑了 7 轮）。
+Check ($module.Contains('if (roundsKept >= wanted) return false;')) 'F1 no round is started once the requested count is reached'
+# F4: 客户端轮次归属来自 A 的 BeginRound marker，逐轮 join 发布；wrapper 不加 B 门槛。
+Check ($module.Contains('A-dragun-rocket-round-') -and $module.Contains('clientRoundRule')) 'F4 the client attributes replicas to the authority round markers'
+Check (-not $wrapper.Contains('clientRoundRule')) 'F4 the wrapper adds no client round gate'
 $runner=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') -Raw
 Check (([regex]::Matches($runner,[regex]::Escape("'$instance'"))).Count -ge 2) 'the runner admits the instance id in its gates'
 Check ($runner.Contains('RealPlayDraGunRocketInstance.cs')) 'the runner freezes the shared driver in the probe compile'

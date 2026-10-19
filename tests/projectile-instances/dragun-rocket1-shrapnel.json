@@ -22,7 +22,7 @@
     "ManualControl 为真：驱动按 tick 记录位置、方向与 Projectile.transform.position，位置只由脚本自己的写决定",
     "初始随机等待 0 到 9 tick 按配对锚定测量：首个机动 tick 之前的每个采样点都必须停在出生点，首个机动步长等于脚本自身 Speed/60 的一 tick 位移",
     "中心沿初方向直行的残差逐采样测量；横向项与脚本自身的 SmoothStep(-0.75, 0.75, PingPong(0.5 + i/60*3, 1)) 逐采样比对，幅值达到 ±0.75 并两侧过零",
-    "360 个机动 tick 后由脚本自己的 Vanish 结束；结束必须归因于脚本的 Vanish，且真实资源、尺寸、伤害与玩家碰撞被独立记录"
+    "结束必须由原版原生路径产生并逐枚发布：脚本自身 Vanish（DieInAir）时核 360±2 个机动 tick 与全长采样；本房间实测 12 枚碎片以原版 HitTile 于 84~158 tick 结束（360 tick 需 60~96 单位行程、房间几何不可达），HitTile 发布 movementTicks/endTick/nativeTermination 并记 uncovered，不判失败；真实资源、尺寸、伤害与玩家碰撞仍独立记录"
   ],
   "performance_acceptance":[
     "保留 12 发碎片完整爆发：压力轮不减少碎片、不裁剪机动 tick、不跳过 Vanish 以改善结果",
@@ -52,7 +52,7 @@
   },
   "native_status_detail":"已实现可执行原生入口（运行时发现真实生产者与 bank、火箭自身 OnBulletDestruction 发出的 12 发真实碎片、逐 id 与逐 bank 键校验、ManualControl 下的逐 tick 摆动与 360 tick 后自身 Vanish、两端真实 worldId 比对）。未运行游戏，因此没有原生结果，不得读作通过。",
   "uncovered":[
-    "在测量窗口内未走完 360 个机动 tick 的碎片：若飞行被 arena 或窗口截断，它的结束不能归因于脚本自身的 Vanish，记 uncovered（既非通过也非失败）并点名发布",
+    "在测量窗口内未走完 360 个机动 tick 的碎片：若飞行被 arena 或窗口截断（实测本房间 12 枚全以原版 HitTile 于 84~158 tick 结束），它的结束不能归因于脚本自身的 Vanish，记 uncovered（既非通过也非失败）并按枚发布 movementTicks/endTick/nativeTermination",
     "在测量窗口内摆动未跨越中心线的碎片：PingPong 的半周期是 20 机动 tick，短于该半周期的飞行不欠一次过零，记 uncovered 而不是判失败",
     "Performance 测量下碎片的逐 tick 摆动与生命周期：该测量按设计不存逐 tick 序列，形状由 Motion 入口回答，不在此处声称",
     "客户端是否收到全部 12 个碎片 id：产品每 0x30 包最多 24 条记录、ProjectileSnapshotInterval = 0.05 s（src/EtgMultiplayerProjectiles.cs TickProjectileSync），客户端条目 0.75 s 无包即过期，所以客户端 id 集合法地是主机 id 集的子集；包装脚本只核「每个客户端 id 都是主机 id、至少一条匹配、客户端 id 集有界」，绝不做 1:1 计数",
