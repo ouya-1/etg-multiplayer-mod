@@ -491,8 +491,7 @@ BT-ProjectileCount 48 -ProjectileSeconds 60 -ProjectileFrameRate 60BT，BTETGM_F
 1. `frame-times.tsv` 在 ProjectileCase 模式按夹具设计不写数据行，只有 87 字节表头（见第 16 节）；
    本轮用的是替代口径 `projectile-case-frames.tsv`，**没有 loading 列**，加载/非加载无法区分，
    因此也没有“非加载期”这个筛选，六轮都是全行统计。
-2. 六轮均**没有 `ALLOC-SPIKE-SUMMARY` 行**（记录仪在 OnApplicationQuit/OnDestroy 才 flush，
-   该模式进程是被 runner 结束的），所以本轮无法用记录仪自身的会话汇总交叉验证。
+2. ~~六轮均没有 `ALLOC-SPIKE-SUMMARY` 行~~ **此条已更正，见第 18 节：12 份汇总全都在。**
 3. 客机各有 1 条 `ALLOC-SPIKE ` 行缺 `usedMB` 字段，中位数按可得行计算。
 4. 只有 3 对、1 个场景、未做显著性检验，因此**不追加轮数、不下总体性能结论**。
 
@@ -501,3 +500,33 @@ BT-ProjectileCount 48 -ProjectileSeconds 60 -ProjectileFrameRate 60BT，BTETGM_F
 每轮保留 `evidence/` 8 个文件（客机 frame-times.tsv 空表头也保留，另有客机 case 逐帧表、两端 case JSON、
 ALLOC-SPIKE 抽取、PROBE-CHUNK 抽取、runner.log、退出码），6 轮共 54 个文件 5,880,961 B；
 各行 `native/` 重型目录已逐个绝对路径删除，回收约 217.0 MB。
+
+## 18. 更正：记录仪会话汇总是有的，而且给了第三个独立信号
+
+第 17.4 节第 2 条写“六轮均没有 ALLOC-SPIKE-SUMMARY 行”，**这一条错了**。跑测方的结论里有这句，
+我在复算时只看了 case 逐帧表，没有回头核对 evidence 里的 alloc-spike.txt。实际核对：**6 轮 12 份汇总全都在**，
+每轮主机与客机各一条，reason=quit。已按实际数据重写，第 17.4 节第 2 条作废。
+
+按轮读出的记录仪自身汇总（`gameplaySpikes` = 本轮的合格游戏内帧数：wallMs >= 100 或 heapDelta >= 8 MiB）：
+
+| 轮 | 臂 | 客机 gameplaySpikes | 客机 stored | 主机 gameplaySpikes | 主机 stored |
+| --- | --- | --- | --- | --- | --- |
+| p1-A | A | 27 | 20（满） | 23 | 20（满） |
+| p1-B | B | 15 | 15 | 13 | 13 |
+| p2-A | A | 24 | 20（满） | 19 | 19 |
+| p2-B | B | 14 | 14 | 7 | 7 |
+| p3-A | A | 30 | 20（满） | 27 | 20（满） |
+| p3-B | B | 14 | 14 | 14 | 14 |
+
+三对同向：客机 A 24–30 对 B 14–15（约 1.7–2.1 倍），主机 A 19–27 对 B 7–14。
+`stored` 也随之不同：A 客机三轮全部打满 20 条，B 从未打满（14–15 条），说明 B 连“存满名额”的机会都更少。
+
+这一条与第 17 章的两个信号（case 逐帧表 >100 ms 帧数 A 21–25 / B 11–12；回收帧数 A 25–26 / B 12）方向一致，
+且**来源独立**：前者是产品记录仪自己的会话汇总，后者是夹具的 case 逐帧表。三个信号互相印证，
+可以确定差异不是单一口径的伪影。
+
+仍然不变的边界：
+- 这只是“记录仪每帧构造摘要的开销”被去掉后的效果，不等于产品整体性能改善；
+- p50/p90/p99/max、used/heapSize 中位仍然**未分辨**；
+- 只有 3 对、1 个场景（enemy-ring，48 发/60 s，legacy 波次模式），不做显著性检验、不追加轮数。
+- `>150 ms` 帧六轮全 0，本场景无样本。
