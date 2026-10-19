@@ -419,3 +419,11 @@ RECORDER-AB-ARMS VERIFIED base=1cb7f7d4807394eeca664675aa668784bde7c8c3
 
 本轮只交付“未入选帧不构造诊断摘要”的实现与离线验证，**不宣称零分配、不宣称性能收益**；
 旧 671 ms、148 s 的无回收 105.5 ms、1000 心形控件的占用贡献均不据此结案。#23 保持 open。
+
+### 15.6 本轮清理
+
+- 本轮改动没有产生新的重型运行目录（只编译、只跑离线测试）。
+- 心形对照实验的重型目录 build/flowrun-20261019-2200-hp1000b（175 MB）已提取轻量件后删除：
+  build/hp1000-evidence/probe-chunks.txt（2,162 B，含 `hearts=`/`maxHp=` 的 14 条采样）与
+  build/hp1000-evidence/alloc-spike-summary.txt（189 B）。
+- build 总量 19,400 MB → 19,225 MB。冻结的两臂 DLL 共 8 MB、本轮证据 build/hp20obs-evidence（293 KB）保留。
