@@ -284,6 +284,10 @@ public sealed partial class RealPlayProbe
     private int shotgrubRemoteReceived, shotgrubRemoteMissingProjectile, shotgrubRemoteMissingSprite;
     private int shotgrubRemoteRendererDisabled, shotgrubRemoteOnScreen, shotgrubRemoteSampled;
     private int shotgrubRemoteRowsDropped;
+    // #23 诊断（只读）：复制弹丸冻结的那几帧，游戏时间是否也停了。冻结帧与 Time.timeScale 的
+    // 对应关系决定「客机弹幕跳变」是本地 hit-stop 造成的采样时钟错位，还是主机侧停包。
+    private int shotgrubScaleSlowFrames, shotgrubScaleLogs;
+    private float shotgrubScaleMin = 1f;
     // Evidence-row budget, not a product property. The original 4096 covered the volley alone (35 ids per
     // volley, worst case 2240), but the #23 high-load add-on (30 host-native shooters) publishes thousands
     // more ids: at 4096 the client's list was truncated and its grub verdict failed on the truncation
@@ -1022,6 +1026,22 @@ public sealed partial class RealPlayProbe
     {
         try
         {
+            // #23：每帧只读一次缩放与缓存增量；命中 hit-stop/慢动作时记一行（上限 200 行）。
+            float scale = Time.timeScale;
+            if (scale < shotgrubScaleMin) shotgrubScaleMin = scale;
+            if (scale < 0.999f)
+            {
+                shotgrubScaleSlowFrames++;
+                if (shotgrubScaleLogs < 200)
+                {
+                    shotgrubScaleLogs++;
+                    Log("SHOTGRUB-TIMESCALE frame=" + Time.frameCount
+                        + " scale=" + scale.ToString("0.0000", CultureInfo.InvariantCulture)
+                        + " dt=" + Time.deltaTime.ToString("0.00000", CultureInfo.InvariantCulture)
+                        + " brave=" + BraveTime.DeltaTime.ToString("0.00000", CultureInfo.InvariantCulture)
+                        + " slowFrames=" + shotgrubScaleSlowFrames);
+                }
+            }
             IDictionary worlds = Field<IDictionary>("remoteProjectiles");
             if (worlds == null) return;
             foreach (DictionaryEntry entry in worlds)
