@@ -37,11 +37,16 @@
 //
 // Boundaries (what this file does NOT claim)
 //   * No offline prefab name, GUID or BulletBank key is bound here. The prefab is discovered at
-//     runtime by walking the LIVE `Dungeon.PatternSettings.flows` room prototypes and keeping the
-//     `placedObjects[].nonenemyBehaviour` whose own game object really carries a
-//     `ForgeFlamePipeController`. The published prefab name, its serialized field values, its
-//     sprite/animation names, its `ShootPoint` and its collider shapes are the ones the live
-//     object returned. A decompiled default or a bank key is never published as a prefab value.
+//     runtime by actively opening the game's own forge-floor resource
+//     (`DungeonDatabase.GetOrLoadByName("Base_Forge")`, then the flow resource, then a scan of the
+//     `dungeons/base_forge` bundle) and keeping the `placedObjects[].nonenemyBehaviour` whose own
+//     game object really carries a `ForgeFlamePipeController`. The live dungeon's own flows are only
+//     a last-resort fallback: `Dungeon.PostDungeonGenerationCleanup()` unloads them before a ready
+//     room is ever observed. The published prefab name, its serialized field values, its
+//     sprite/animation names, its `ShootPoint` and its collider shapes are the ones the real prefab
+//     returned; one real runtime copy is held because the loaded resource may be unloaded, and
+//     placement uses the game's own `DungeonPlaceableBehaviour.InstantiateObject` on it. A
+//     decompiled default or a bank key is never published as a prefab value.
 //   * `FireBullet` and any external animation event that might call it: uncovered, published as
 //     such, never asserted.
 //   * Damage and collision are never weakened. The player's health floor is raised only so the run
@@ -235,9 +240,27 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo ForgeFlamePipeLatchedField =
         AccessTools.Field(typeof(ForgeFlamePipeController), "m_hasBurst");
 
+    // #74 fixture adaptation (discovery sampling): the floor's own flow assets are unloaded by
+    // `Dungeon.PostDungeonGenerationCleanup()` before this driver observes, so a discovery executed
+    // from the finished room reads an empty live dungeon -- the two Motion runs measured exactly
+    // "0 room prototypes and 0 placed objects". The prefab is therefore constructed ACTIVELY from
+    // the game's own resource databases: the forge floor's Dungeon asset carries the very
+    // `SemioticDungeonGenSettings.flows` the native generator builds forge rooms from. The fixture
+    // keeps one real runtime copy of the discovered prefab because the loaded resource may be
+    // unloaded again, and the plugin placement still goes through the game's own
+    // `DungeonPlaceableBehaviour.InstantiateObject` path on that copy.
+    // These are the game's own resource identifiers (a floor resource and its asset bundle), never
+    // the flame pipe's prefab name, GUID or BulletBank key.
+    private const string ForgeFlamePipeDungeonResource = "Base_Forge";
+    private const string ForgeFlamePipeDungeonBundle = "dungeons/base_forge";
+    private static GameObject forgeFlamePipeTemplateCopy;
+
     // ---- discovery ----------------------------------------------------------------
     // The room prototypes the live dungeon carries, reached exactly the way the engine reaches them
-    // (`Dungeon.PatternSettings.flows`), never from an asset name or a decompiled default.
+    // (`Dungeon.PatternSettings.flows`), never from an asset name or a decompiled default. This is
+    // only the last-resort fallback: `Dungeon.PostDungeonGenerationCleanup()` unloads these flows
+    // and nulls `Dungeon.PatternSettings` as soon as the floor is assembled, so a ready room
+    // normally reads an empty live dungeon.
     private static List<PrototypeDungeonRoom> ForgeFlamePipeCollectPrototypes()
     {
         List<PrototypeDungeonRoom> into = new List<PrototypeDungeonRoom>();
@@ -286,13 +309,13 @@ public sealed partial class RealPlayProbe
     }
 
     // Keeps the first placed object, ordered by prefab name then by prototype name, whose own game
-    // object really carries a `ForgeFlamePipeController`. Both peers walk the same live data and
-    // apply the same total order, so both keep the same prefab.
-    private static bool DiscoverForgeFlamePipeConfig(out ForgeFlamePipeConfig config, out string failure)
+    // object really carries a `ForgeFlamePipeController`. Both peers walk the same data and apply
+    // the same total order, so both keep the same prefab.
+    private static bool ForgeFlamePipeDiscoverConfig(List<PrototypeDungeonRoom> prototypes, string source,
+        out ForgeFlamePipeConfig config, out string failure)
     {
         config = null;
         failure = null;
-        List<PrototypeDungeonRoom> prototypes = ForgeFlamePipeCollectPrototypes();
         SortedDictionary<string, ForgeFlamePipeConfig> matches =
             new SortedDictionary<string, ForgeFlamePipeConfig>(StringComparer.Ordinal);
         int placedScanned = 0;
@@ -311,7 +334,7 @@ public sealed partial class RealPlayProbe
         }
         if (matches.Count == 0)
         {
-            failure = "the live dungeon's " + prototypes.Count + " room prototypes and " + placedScanned
+            failure = source + ": its " + prototypes.Count + " room prototypes and " + placedScanned
                 + " placed objects carry no DungeonPlaceableBehaviour with a real ForgeFlamePipeController";
             return false;
         }
@@ -327,12 +350,203 @@ public sealed partial class RealPlayProbe
         found.prototypesScanned = prototypes.Count;
         found.placedScanned = placedScanned;
         found.pipesFound = matches.Count;
-        found.discoverySource = "Dungeon.PatternSettings.flows -> PrototypeDungeonRoom.placedObjects[]"
+        found.discoverySource = source + " -> PrototypeDungeonRoom.placedObjects[]"
             + " and .additionalObjectLayers[].placedObjects[] -> PrototypePlacedObjectData.nonenemyBehaviour"
             + " -> GetComponent<ForgeFlamePipeController>(); first in ordinal order of "
             + matches.Count + " hit(s)";
         config = found;
         return true;
+    }
+
+    private static List<PrototypeDungeonRoom> ForgeFlamePipeUniquePrototypes(List<PrototypeDungeonRoom> prototypes)
+    {
+        List<PrototypeDungeonRoom> unique = new List<PrototypeDungeonRoom>();
+        HashSet<object> seen = new HashSet<object>();
+        if (prototypes == null) return unique;
+        foreach (PrototypeDungeonRoom prototype in prototypes)
+            if (prototype != null && seen.Add(prototype)) unique.Add(prototype);
+        return unique;
+    }
+
+    private static List<PrototypeDungeonRoom> ForgeFlamePipePrototypesOfFlows(List<DungeonFlow> flows)
+    {
+        List<PrototypeDungeonRoom> prototypes = new List<PrototypeDungeonRoom>();
+        HashSet<object> seen = new HashSet<object>();
+        if (flows != null)
+            foreach (DungeonFlow flow in flows)
+                ForgeFlamePipeWalkFlow(flow, prototypes, seen, 0);
+        return ForgeFlamePipeUniquePrototypes(prototypes);
+    }
+
+    // #74 fixture adaptation: actively construct the prefab from the game's own resource databases
+    // instead of depending on which placements a live floor happened to carry (or on how late the
+    // driver observes it). Every source below is the game's own data; the flame pipe's prefab name,
+    // GUID and BulletBank key are still never used.
+    private static bool ForgeFlamePipeDiscoverActive(out ForgeFlamePipeConfig config, out string failure)
+    {
+        config = null;
+        failure = null;
+        // 1) The forge floor's Dungeon resource: its own SemioticDungeonGenSettings carries the very
+        //    flow/room prototypes the native generator builds forge rooms from. Read-only here.
+        try
+        {
+            Dungeon resource = DungeonDatabase.GetOrLoadByName(ForgeFlamePipeDungeonResource);
+            if (resource != null && resource.PatternSettings != null
+                && resource.PatternSettings.flows != null && resource.PatternSettings.flows.Count > 0)
+            {
+                List<PrototypeDungeonRoom> prototypes =
+                    ForgeFlamePipePrototypesOfFlows(resource.PatternSettings.flows);
+                if (ForgeFlamePipeDiscoverConfig(prototypes,
+                        "DungeonDatabase.GetOrLoadByName(" + ForgeFlamePipeDungeonResource
+                        + ") -> Dungeon.PatternSettings.flows", out config, out failure)
+                    && ForgeFlamePipeHoldPrefabCopy(config, out failure))
+                    return true;
+            }
+            else if (failure == null)
+            {
+                failure = "DungeonDatabase.GetOrLoadByName(" + ForgeFlamePipeDungeonResource
+                    + ") returned no SemioticDungeonGenSettings.flows";
+            }
+        }
+        catch (Exception error)
+        {
+            failure = "loading the " + ForgeFlamePipeDungeonResource + " dungeon resource threw: "
+                + error.Message;
+        }
+        // 2) The flow resource database, in case only the flow asset is loadable by that name.
+        try
+        {
+            DungeonFlow flow = FlowDatabase.GetOrLoadByName(ForgeFlamePipeDungeonResource);
+            if (flow != null)
+            {
+                List<PrototypeDungeonRoom> prototypes = ForgeFlamePipePrototypesOfFlows(
+                    new List<DungeonFlow> { flow });
+                if (ForgeFlamePipeDiscoverConfig(prototypes,
+                        "FlowDatabase.GetOrLoadByName(" + ForgeFlamePipeDungeonResource + ")",
+                        out config, out failure)
+                    && ForgeFlamePipeHoldPrefabCopy(config, out failure))
+                    return true;
+            }
+        }
+        catch (Exception error)
+        {
+            failure = (failure == null ? "" : failure + "; ")
+                + "loading the " + ForgeFlamePipeDungeonResource + " flow resource threw: " + error.Message;
+        }
+        // 3) Last resource path: scan the forge dungeon asset bundle for the real prefabs themselves.
+        try
+        {
+            AssetBundle bundle = ResourceManager.LoadAssetBundle(ForgeFlamePipeDungeonBundle);
+            UnityEngine.Object[] assets = bundle == null ? null : bundle.LoadAllAssets(typeof(GameObject));
+            List<GameObject> hits = new List<GameObject>();
+            int scanned = 0;
+            if (assets != null)
+                foreach (UnityEngine.Object asset in assets)
+                {
+                    GameObject candidate = asset as GameObject;
+                    if (candidate == null) continue;
+                    scanned++;
+                    if (candidate.GetComponent<ForgeFlamePipeController>() == null
+                        && candidate.GetComponentInChildren<ForgeFlamePipeController>(true) == null) continue;
+                    hits.Add(candidate);
+                }
+            if (hits.Count > 0)
+            {
+                hits.Sort(delegate(GameObject a, GameObject b) { return String.CompareOrdinal(a.name, b.name); });
+                List<ForgeFlamePipeConfig> foundConfigs = new List<ForgeFlamePipeConfig>();
+                foreach (GameObject hit in hits)
+                {
+                    DungeonPlaceableBehaviour behaviour = hit.GetComponent<DungeonPlaceableBehaviour>();
+                    if (behaviour == null) behaviour = hit.GetComponentInChildren<DungeonPlaceableBehaviour>(true);
+                    ForgeFlamePipeConfig candidateConfig = ForgeFlamePipeDescribePrefab(behaviour);
+                    if (candidateConfig != null) foundConfigs.Add(candidateConfig);
+                }
+                if (foundConfigs.Count > 0)
+                {
+                    ForgeFlamePipeConfig found = foundConfigs[0];
+                    StringBuilder keys = new StringBuilder();
+                    for (int i = 0; i < foundConfigs.Count; i++)
+                    {
+                        if (i > 0) keys.Append('|');
+                        keys.Append(foundConfigs[i].prefabName);
+                    }
+                    found.sortedKeys = keys.ToString();
+                    found.prototypesScanned = Math.Max(1, scanned);
+                    found.placedScanned = foundConfigs.Count;
+                    found.pipesFound = foundConfigs.Count;
+                    found.discoverySource = "ResourceManager.LoadAssetBundle(" + ForgeFlamePipeDungeonBundle
+                        + ") -> AssetBundle.LoadAllAssets(GameObject) -> the GameObject carrying a real"
+                        + " ForgeFlamePipeController; first in ordinal order of " + foundConfigs.Count
+                        + " hit(s) among " + scanned + " scanned GameObject asset(s)";
+                    if (ForgeFlamePipeHoldPrefabCopy(found, out failure))
+                    {
+                        config = found;
+                        return true;
+                    }
+                }
+            }
+            failure = (failure == null ? "" : failure + "; ")
+                + "the " + ForgeFlamePipeDungeonBundle + " bundle scan found no ForgeFlamePipeController prefab"
+                + (assets == null ? " (bundle unavailable)" : " among " + scanned + " GameObject asset(s)");
+        }
+        catch (Exception error)
+        {
+            failure = (failure == null ? "" : failure + "; ")
+                + "scanning the " + ForgeFlamePipeDungeonBundle + " bundle threw: " + error.Message;
+        }
+        return false;
+    }
+
+    // Holds one real runtime copy of the discovered prefab, because the resource it was discovered
+    // from may be unloaded again. The copy is inactive so no trap logic runs outside a room; the
+    // instance the game's placement path creates from it is activated by the caller.
+    private static bool ForgeFlamePipeHoldPrefabCopy(ForgeFlamePipeConfig config, out string failure)
+    {
+        failure = null;
+        if (config == null || config.behaviour == null)
+        {
+            failure = "the discovered prefab has no DungeonPlaceableBehaviour to copy";
+            return false;
+        }
+        try
+        {
+            GameObject template = UnityEngine.Object.Instantiate(config.behaviour.gameObject);
+            template.name = config.prefabName + "#forgeflamepipe-runtime-template";
+            template.SetActive(false);
+            UnityEngine.Object.DontDestroyOnLoad(template);
+            DungeonPlaceableBehaviour behaviour = template.GetComponent<DungeonPlaceableBehaviour>();
+            if (behaviour == null) behaviour = template.GetComponentInChildren<DungeonPlaceableBehaviour>(true);
+            if (behaviour == null)
+            {
+                UnityEngine.Object.Destroy(template);
+                failure = "the runtime prefab copy carries no DungeonPlaceableBehaviour";
+                return false;
+            }
+            config.behaviour = behaviour;
+            if (forgeFlamePipeTemplateCopy != null) UnityEngine.Object.Destroy(forgeFlamePipeTemplateCopy);
+            forgeFlamePipeTemplateCopy = template;
+            return true;
+        }
+        catch (Exception error)
+        {
+            failure = "copying the discovered prefab threw: " + error.Message;
+            return false;
+        }
+    }
+
+    private static bool DiscoverForgeFlamePipeConfig(out ForgeFlamePipeConfig config, out string failure)
+    {
+        // Active construction from the game's own resources first: it never depends on which
+        // placements a live floor happened to carry, nor on how late this driver observes.
+        if (ForgeFlamePipeDiscoverActive(out config, out failure)) return true;
+        // Last resort only: a floor that is still being assembled keeps its flows readable.
+        List<PrototypeDungeonRoom> live = ForgeFlamePipeCollectPrototypes();
+        if (live.Count > 0 && ForgeFlamePipeDiscoverConfig(live,
+                "the live Dungeon.PatternSettings.flows", out config, out failure)
+            && ForgeFlamePipeHoldPrefabCopy(config, out failure))
+            return true;
+        config = null;
+        return false;
     }
 
     private static void ForgeFlamePipeScanLayer(PrototypeDungeonRoom prototype,
@@ -923,6 +1137,12 @@ public sealed partial class RealPlayProbe
                     InstanceFatal(false, "NOT_OBSERVED", "pipe copy " + i + " instantiated through the engine's own placement path");
                     continue;
                 }
+                // The discovered prefab is held as one real runtime copy (the loaded resource may be
+                // unloaded again), so the engine's placement path instantiated a copy of an inactive
+                // template. Activating it is what lets the original's own Awake/Start run exactly as
+                // they would on the real prefab; the published prefab name stays the real one.
+                created.name = forgeFlamePipeConfig.prefabName;
+                if (!created.activeSelf) created.SetActive(true);
                 forgeFlamePipeOwned.Add(created);
                 ForgeFlamePipeController controller = created.GetComponentInChildren<ForgeFlamePipeController>(true);
                 SpeculativeRigidbody rigidbody = created.GetComponentInChildren<SpeculativeRigidbody>(true);
@@ -1085,6 +1305,11 @@ public sealed partial class RealPlayProbe
             forgeFlamePipeTargets.Clear();
             forgeFlamePipeTargetPositions.Clear();
             foreach (GameObject owned in forgeFlamePipeOwned) if (owned != null) UnityEngine.Object.Destroy(owned);
+            if (forgeFlamePipeTemplateCopy != null)
+            {
+                UnityEngine.Object.Destroy(forgeFlamePipeTemplateCopy);
+                forgeFlamePipeTemplateCopy = null;
+            }
             if (adjusted && forgeFlamePipePlayer != null && forgeFlamePipePlayer.healthHaver != null
                 && forgeFlamePipePlayer.healthHaver.IsAlive)
             {
@@ -1878,6 +2103,11 @@ public sealed partial class RealPlayProbe
             "placementCandidates", forgeFlamePipePlacementCandidates,
             "placementScans", forgeFlamePipePlacementScans,
             "placementSource", forgeFlamePipePlacementSource,
+            // #74 fixture adaptation: the discovery is an active construction from the game's own
+            // resource databases, not a read of whatever a live floor happened to place.
+            "discoveryMethod", forgeFlamePipeConfig == null ? null : forgeFlamePipeConfig.discoverySource,
+            "templateCopyHeld", forgeFlamePipeTemplateCopy != null,
+            "templateCopyActive", forgeFlamePipeTemplateCopy != null && forgeFlamePipeTemplateCopy.activeSelf,
             "config", configRow, "pipes", pipes,
             "sparks", ForgeFlamePipeSparksRows(),
             "sparksTotal", forgeFlamePipeSparks.Count, "sparksDropped", forgeFlamePipeSparksDropped,
@@ -1918,8 +2148,10 @@ public sealed partial class RealPlayProbe
             "selectorSource", forgeFlamePipeSelectorSource,
             "boundary", "Original ForgeFlamePipeController only. The prefab, its serialized field"
                 + " values, its sprite and animation names, its ShootPoint and both of its pixel"
-                + " colliders are read from the live placed object, never from a decompiled default"
-                + " or a BulletBank key. The activation is the engine's own OnRigidbodyCollision and"
+                + " colliders are read from the real prefab the game's own forge-floor resource"
+                + " yields (one runtime copy is held because that resource may be unloaded), never"
+                + " from a decompiled default or a BulletBank key. The activation is the engine's own"
+                + " OnRigidbodyCollision and"
                 + " OnBeamCollision delegates; a projectile that never reaches the pipe's non-trigger"
                 + " collider publishes a negative latch instead of a fabricated burst."
                 + " FireBullet is never called from HandleBurst and whether an external animation"
