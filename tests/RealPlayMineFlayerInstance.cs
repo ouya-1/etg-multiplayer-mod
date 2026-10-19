@@ -73,6 +73,12 @@ public sealed partial class RealPlayProbe
     private const float MineFlayerMineCountLowHealth = 12f;
     private const float MineFlayerHealthThreshold = .5f;
     private const string MineFlayerKillSourceName = "Claymore Death";
+    // decompiled/MineFlayerMineSeeking1.cs:98 -- the loop's own kill is exactly this damage value with
+    // this source name. It is the ONLY thing counted as the root's kill: the landed enemy's own
+    // self-immolation (float.MaxValue, Unstoppable), a chain explosion and the game's BossKillCam
+    // (10000f, "Boss Kill") are all published as non-loop events instead.
+    private const float MineFlayerLoopKillDamage = 1E+10f;
+    private const string MineFlayerBossKillSourceName = "Boss Kill";
     // The mine's own straight track is the original's own model (truePosition += DegreesToVector(
     // Direction, Speed/60f) per tick, offset by (0, sin(i/60*PI) * 3.5f)). The residual is measured
     // against it from the OBSERVED spawn state and the observed goal, never fitted to the samples.
@@ -155,6 +161,15 @@ public sealed partial class RealPlayProbe
         public List<string> uncovered = new List<string>();
         public bool passed, insufficient;
         public string insufficientReason;
+        // D1: the fixture source is isolated for the sampling window, and each sample publishes the
+        // facts that let an empty or short sample be attributed instead of silently read as "no load".
+        public GameObject sourceObject;
+        public bool sourceAliveAtSampleStart;
+        public float playerHealthBefore = -1f, playerHealthAfter = -1f;
+        public int killStartTick = -1, killSnapshotTick = -1;
+        public bool killSnapshotOnSchedule;
+        public int loopKillCount, nonLoopDeathCount;
+        public int cleanedMines, cleanedArcBullets, cleanedActors, cleanedSourceObjects;
     }
 
     // One observation window: a span both peers measured at the same time, carrying one complete
@@ -240,6 +255,17 @@ public sealed partial class RealPlayProbe
         public Vector2 spawnPosition;
         public float healthAtSpawn = -1f, healthAfterKill = -1f;
         public int samples;
+        // D2: which sample this actor belongs to, and what the original's own kill loop did to it.
+        // A loop kill is only the loop's Claymore Death; anything else is a non-loop death whose own
+        // source name is published. The gate is reconstructed from the pre-loop snapshot and the
+        // observed turn order, not from a reading taken after the loop already ran.
+        public int sampleOrdinal = -1;
+        public int loopKillCount, nonLoopDamageCount;
+        public int loopKillTick = -1;
+        public int firstDeathRootTick = -1;
+        public string firstDeathSource;
+        public bool gateReconstructed;
+        public int gateTurnTick = -1;
     }
 
     private sealed class MineFlayerRemoteRow
@@ -286,6 +312,9 @@ public sealed partial class RealPlayProbe
     private readonly List<Dictionary<string, object>> mineFlayerInFireCaptures = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> mineFlayerDestroyEvents = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> mineFlayerKillEvents = new List<Dictionary<string, object>>();
+    // D2: damage that is not the root's own Claymore Death (self-immolation, chain explosions, the game's
+    // BossKillCam) is published here with its own source name instead of being counted as a loop kill.
+    private readonly List<Dictionary<string, object>> mineFlayerNonLoopEvents = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> mineFlayerGoopEvents = new List<Dictionary<string, object>>();
     // The original's own spawned-actor list, read by reflection from the live MineBullet instance it
     // hands to every mine. It is the list the original itself appends to, so the actors attributed to
@@ -324,6 +353,14 @@ public sealed partial class RealPlayProbe
     private float mineFlayerNextCaptureAt, mineFlayerStarted, mineFlayerObservedSeconds;
     private int mineFlayerSequence, mineFlayerKillNotApplied, mineFlayerKillUnrelated;
     private bool mineFlayerKillWindowArmed;
+    // D1: the fixture source is the real boss, and its own mines' explosions can kill it. Its damage
+    // gate is saved before sampling, held closed for the sampling window, and restored in the same
+    // finally; the before/after values are published so the isolation is a receipt, not a claim.
+    private bool mineFlayerSourcePreventAllDamageBefore, mineFlayerSourcePreventAllDamageAfter;
+    private bool mineFlayerSourceImmune, mineFlayerSourceRestored, mineFlayerSourceDestroyedByGame;
+    private bool mineFlayerBossKillCamTriggered;
+    private float mineFlayerSourceHealthAtStart = -1f, mineFlayerSourceHealthAtEnd = -1f;
+    private Vector3 mineFlayerSourcePoint;
     // The original's own emission calls, counted at the Fire call the ORIGINAL's root makes and
     // published beside the bullets the bank really created. The probe never calls Fire itself.
     private int mineFlayerRootFireCalls, mineFlayerRootMineFires, mineFlayerRootArcFires, mineFlayerRootOtherFires;
@@ -513,7 +550,8 @@ public sealed partial class RealPlayProbe
         if (record == null) return;
         record.explodeOnDeathRemoved = true;
         record.removalSequence = sequence;
-        mineFlayerDestroyEvents.Add(ChancebulonObject("actor", record.ordinal, "sequence", sequence,
+        mineFlayerDestroyEvents.Add(ChancebulonObject("sample", record.sampleOrdinal,
+            "actor", record.ordinal, "sequence", sequence,
             "frame", Time.frameCount, "rootTick", mineFlayerRoot == null ? -1 : mineFlayerRoot.Tick));
     }
 
@@ -524,27 +562,52 @@ public sealed partial class RealPlayProbe
         MineFlayerActor record = p.FindMineFlayerActorByHealth(__instance);
         if (record == null) return;
         int sequence = ++p.mineFlayerSequence;
-        record.killObserved = true;
-        record.damageSequence = sequence;
-        record.killFrame = Time.frameCount;
-        p.mineFlayerKillEvents.Add(ChancebulonObject("actor", record.ordinal, "guid", record.guid,
-            "damage", damage, "sourceName", sourceName, "sequence", sequence,
-            "frame", Time.frameCount, "rootTick", p.mineFlayerRoot == null ? -1 : p.mineFlayerRoot.Tick,
-            "hadExplodeOnDeath", record.explodeOnDeathAtSpawn,
-            "explodeOnDeathRemovedFirst", record.explodeOnDeathRemoved
-                && record.removalSequence > 0 && record.removalSequence < sequence));
-        if (!String.Equals(sourceName, MineFlayerKillSourceName, StringComparison.Ordinal))
-            p.mineFlayerKillUnrelated++;
+        int rootTick = p.mineFlayerRoot == null ? -1 : p.mineFlayerRoot.Tick;
+        // decompiled/MineFlayerMineSeeking1.cs:98 -- only this exact damage/source pair is the root's
+        // own kill. Anything else that hits a landed actor is a non-loop event (the enemy's own
+        // self-immolation, a chain explosion, or the game's BossKillCam) and is published as such.
+        bool loopKill = damage == MineFlayerLoopKillDamage
+            && String.Equals(sourceName, MineFlayerKillSourceName, StringComparison.Ordinal);
+        if (loopKill)
+        {
+            record.killObserved = true;
+            record.loopKillCount++;
+            record.loopKillTick = rootTick;
+            record.damageSequence = sequence;
+            record.killFrame = Time.frameCount;
+            p.mineFlayerKillEvents.Add(ChancebulonObject("sample", record.sampleOrdinal,
+                "actor", record.ordinal, "guid", record.guid, "damage", damage, "sourceName", sourceName,
+                "sequence", sequence, "frame", Time.frameCount, "rootTick", rootTick,
+                "hadExplodeOnDeath", record.explodeOnDeathAtSpawn,
+                "explodeOnDeathRemovedFirst", record.explodeOnDeathRemoved
+                    && record.removalSequence > 0 && record.removalSequence < sequence));
+            return;
+        }
+        record.nonLoopDamageCount++;
+        p.mineFlayerKillUnrelated++;
+        if (String.Equals(sourceName, MineFlayerBossKillSourceName, StringComparison.Ordinal))
+            p.mineFlayerBossKillCamTriggered = true;
+        p.mineFlayerNonLoopEvents.Add(ChancebulonObject("sample", record.sampleOrdinal,
+            "actor", record.ordinal, "guid", record.guid, "damage", damage, "sourceName", sourceName,
+            "sequence", sequence, "frame", Time.frameCount, "rootTick", rootTick,
+            "hadExplodeOnDeath", record.explodeOnDeathAtSpawn));
     }
 
-    public static void MineFlayerAfterApplyDamage(HealthHaver __instance)
+    public static void MineFlayerAfterApplyDamage(HealthHaver __instance, float damage, string sourceName)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.mineFlayerRunning || __instance == null) return;
         MineFlayerActor record = p.FindMineFlayerActorByHealth(__instance);
         if (record == null) return;
         record.healthAfterKill = __instance.GetCurrentHealth();
-        if (record.healthAfterKill > 0f) p.mineFlayerKillNotApplied++;
+        bool loopKill = damage == MineFlayerLoopKillDamage
+            && String.Equals(sourceName, MineFlayerKillSourceName, StringComparison.Ordinal);
+        if (loopKill && record.healthAfterKill > 0f) p.mineFlayerKillNotApplied++;
+        if (record.healthAfterKill <= 0f && record.firstDeathRootTick < 0)
+        {
+            record.firstDeathRootTick = p.mineFlayerRoot == null ? -1 : p.mineFlayerRoot.Tick;
+            record.firstDeathSource = sourceName;
+        }
     }
 
     private MineFlayerActor FindMineFlayerActor(AIActor actor)
@@ -964,6 +1027,7 @@ public sealed partial class RealPlayProbe
                 {
                     actor = actor,
                     ordinal = i,
+                    sampleOrdinal = sample.ordinal,
                     name = actor.name,
                     guid = actor.EnemyGuid,
                     aliveAtSpawn = actor.healthHaver != null && actor.healthHaver.IsAlive,
@@ -1000,9 +1064,6 @@ public sealed partial class RealPlayProbe
                             sample.rootTickAtLastMine = mine.landTick;
                     }
                 }
-                if (mineFlayerKillWindowArmed)
-                    record.aliveAtKillWindow = record.aliveAtKillWindow
-                        || (actor.healthHaver != null && actor.healthHaver.IsAlive);
                 Log("MINEFLAYER actor ordinal=" + record.ordinal + " name=" + record.name + " guid=" + record.guid
                     + " alive=" + record.aliveAtSpawn + " behavior=" + record.movementBehaviorType
                     + " explode=" + record.explodeOnDeathAtSpawn + " replica=" + record.isReplica);
@@ -1167,22 +1228,45 @@ public sealed partial class RealPlayProbe
     // arithmetic is the Task's own: a `yield return Wait(n)` resumed at tick R resumes again at R + n,
     // so the lead-in lands at 72, mine k fires at 72 + 21k, the arc wait closes at 72 + 21*numMines + 63
     // and iteration j of the arc runs at that tick + 21j, leaving the kill loop's first body at
-    // 72 + 21*numMines + 63 + 21*19. The window is armed once the root's own Tick really reaches it, so
-    // "was this actor alive when the original decided to kill it" is an observation, not a guess.
+    // 72 + 21*numMines + 63 + 21*19.
+    //
+    // The gate has to be read BEFORE that first body runs: the loop's first check and its first
+    // Claymore death happen inside the same script tick, so a snapshot taken once the probe notices
+    // root.Tick >= killStart already sees the first actor killed (that is exactly what the old
+    // aliveAtKillWindow=False readings were). The snapshot is therefore taken on the last tick before
+    // the loop (root.Tick == killStart - 1), which is the state the original's own
+    // `actor && actor.healthHaver.IsAlive` guard reads when it reaches each actor.
+    private static int MineFlayerKillStartTick(MineFlayerSample sample)
+    {
+        if (sample == null || sample.expectedMineCount <= 0) return -1;
+        return MineFlayerLeadInTicks + MineFlayerMineIntervalTicks * sample.expectedMineCount
+            + MineFlayerArcWaitTicks + MineFlayerMineIntervalTicks * MineFlayerArcIterations;
+    }
+
     private void MineFlayerArmKillWindow()
     {
         if (mineFlayerKillWindowArmed || mineFlayerRoot == null || mineFlayerActiveSample == null) return;
         MineFlayerSample sample = mineFlayerActiveSample;
         if (!sample.healthFractionRead) return;
-        int killStart = MineFlayerLeadInTicks + MineFlayerMineIntervalTicks * sample.expectedMineCount
-            + MineFlayerArcWaitTicks + MineFlayerMineIntervalTicks * MineFlayerArcIterations;
-        if (mineFlayerRoot.Tick < killStart) return;
+        int killStart = MineFlayerKillStartTick(sample);
+        if (killStart <= 0) return;
+        int tick = mineFlayerRoot.Tick;
+        if (tick < killStart - 1) return;
         mineFlayerKillWindowArmed = true;
         sample.killWindowOpened = true;
-        sample.rootTickAtFirstKill = mineFlayerRoot.Tick;
-        foreach (MineFlayerActor record in mineFlayerActors)
+        sample.killStartTick = killStart;
+        sample.killSnapshotTick = tick;
+        sample.killSnapshotOnSchedule = tick == killStart - 1;
+        sample.rootTickAtFirstKill = tick;
+        foreach (MineFlayerActor record in sample.actors)
             record.aliveAtKillWindow = record.actor != null && record.actor.healthHaver != null
                 && record.actor.healthHaver.IsAlive;
+        Log("MINEFLAYER-GATE sample=" + sample.ordinal + " killStart=" + killStart + " snapshotTick=" + tick
+            + " onSchedule=" + sample.killSnapshotOnSchedule);
+        if (!sample.killSnapshotOnSchedule)
+            MineFlayerHarnessFailure("the kill loop's gate snapshot for sample " + sample.ordinal
+                + " was taken at root tick " + tick + " instead of " + (killStart - 1)
+                + ", so its pre-loop state cannot be attributed to the original's own gate");
     }
 
     // Role B's real, by-id validation of the replicas it actually received. A replica whose Projectile
@@ -1462,77 +1546,205 @@ public sealed partial class RealPlayProbe
 
     // One sample = one complete original root execution at one health fraction. Nothing is cropped and
     // no mine is removed: the branch only decides the health the original's own first tick reads.
+    //
+    // D1: the sample only starts when the fixture it is about to fire from still exists. A source the
+    // game has destroyed (its own mines' explosions killed the real boss, whose death runs
+    // BossKillCam.KillAllEnemies) is a named harness shortfall, never a NullReferenceException that
+    // silently ends the coroutine and leaves the remaining windows empty.
     private IEnumerator MineFlayerRunSample(string branch, int ordinal, int seed, float deadline)
     {
         MineFlayerSample sample = new MineFlayerSample { ordinal = ordinal, branch = branch, seed = seed };
         mineFlayerSamples.Add(sample);
+        string setupProblem = MineFlayerSampleSetupProblem();
+        if (setupProblem != null)
+        {
+            sample.completed = false;
+            sample.insufficient = true;
+            sample.insufficientReason = setupProblem;
+            MineFlayerHarnessFailure("sample " + ordinal + " (" + branch + ") could not start: " + setupProblem);
+            Log("MINEFLAYER-SAMPLE not-started sample=" + ordinal + " branch=" + branch + " reason=" + setupProblem);
+            yield break;
+        }
         GameObject obj = new GameObject("etgm-mineflayer-source-" + ordinal);
         mineFlayerSourceObjects.Add(obj);
-        obj.transform.position = mineFlayerActor.transform.position;
+        sample.sourceObject = obj;
+        obj.transform.position = mineFlayerSourcePoint;
         BulletScriptSource source = obj.AddComponent<BulletScriptSource>();
         source.BulletManager = mineFlayerBank;
         source.BulletScript = new BulletScriptSelector {
             scriptTypeName = typeof(MineFlayerMineSeeking1).AssemblyQualifiedName
         };
+        // D1: the player is put back on the fixture's own ceiling before each sample and the values
+        // before/after are published. Normal damage stays enabled; the player is never made immune.
+        PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        float playerBefore = player == null || player.healthHaver == null ? -1f : player.healthHaver.GetCurrentHealth();
+        RequestFixtureHealth();
+        float playerAfter = player == null || player.healthHaver == null ? -1f : player.healthHaver.GetCurrentHealth();
+        sample.playerHealthBefore = playerBefore;
+        sample.playerHealthAfter = playerAfter;
+        sample.sourceAliveAtSampleStart = mineFlayerActor != null && mineFlayerActor.healthHaver != null
+            && mineFlayerActor.healthHaver.IsAlive;
         // The health the original's own first tick will read. The ceiling is raised first so a low
         // fraction is really reachable (ForceSetCurrentHealth clamps to GetMaxHealth, and the fixture
         // health raise would otherwise hold the current value at 1000), then the fraction is read back
         // immediately, so the value that decided the count is an observation of the same instant.
         float maximum = mineFlayerActor.healthHaver.GetMaxHealth();
         float priorHealth = mineFlayerActor.healthHaver.GetCurrentHealth();
-        float target = branch == MineFlayerBranchLow ? MineFlayerLowHealthFraction : MineFlayerHighHealthFraction;
-        mineFlayerActor.healthHaver.SetHealthMaximum(100f);
-        mineFlayerActor.healthHaver.ForceSetCurrentHealth(Mathf.Max(1f, target * 100f));
-        sample.healthFraction = mineFlayerActor.healthHaver.GetCurrentHealthPercentage();
-        sample.healthFractionRead = MineFlayerFinite(sample.healthFraction);
-        sample.expectedMineCount = sample.healthFraction > MineFlayerHealthThreshold
-            ? (int)MineFlayerMineCountHighHealth : (int)MineFlayerMineCountLowHealth;
-        sample.healthBranchMatched = (branch == MineFlayerBranchLow)
-            == (sample.healthFraction <= MineFlayerHealthThreshold);
-        mineFlayerSpawnedActors = null;
-        mineFlayerActiveSample = sample;
-        mineFlayerSource = source;
-        mineFlayerRoot = null;
-        mineFlayerKillWindowArmed = false;
-        // The seed is fixed before BulletScriptSource.Initialize; the root execution itself is never
-        // cropped or re-weighted, so the random parts of the flight are the original's own draws.
-        UnityEngine.Random.InitState(seed);
-        source.Initialize();
-        mineFlayerRoot = source.RootBullet;
-        sample.started = true;
-        sample.startTick = mineFlayerRoot == null ? -1 : mineFlayerRoot.Tick;
-        sample.startFrame = Time.frameCount;
-        // The observation window bounds the sample: the launch caps one sample at its own window, so a
-        // sample that cannot finish inside the span both peers were asked to measure is a shortfall
-        // (the sample never reaches the deregistration) instead of silently overrunning that span.
-        float until = Time.realtimeSinceStartup + deadline;
-        while (Time.realtimeSinceStartup < until)
+        try
         {
-            MineFlayerPollActors();
-            bool done = sample.goopDeregistered && sample.goopRegistered;
-            if (!done && sample.goopRegistrations == 0 && mineFlayerRoot != null && mineFlayerRoot.Tick > 240)
-                done = true;
-            if (done) break;
-            if (MineFlayerCaptureDue())
+            float target = branch == MineFlayerBranchLow ? MineFlayerLowHealthFraction : MineFlayerHighHealthFraction;
+            mineFlayerActor.healthHaver.SetHealthMaximum(100f);
+            mineFlayerActor.healthHaver.ForceSetCurrentHealth(Mathf.Max(1f, target * 100f));
+            sample.healthFraction = mineFlayerActor.healthHaver.GetCurrentHealthPercentage();
+            sample.healthFractionRead = MineFlayerFinite(sample.healthFraction);
+            sample.expectedMineCount = sample.healthFraction > MineFlayerHealthThreshold
+                ? (int)MineFlayerMineCountHighHealth : (int)MineFlayerMineCountLowHealth;
+            sample.healthBranchMatched = (branch == MineFlayerBranchLow)
+                == (sample.healthFraction <= MineFlayerHealthThreshold);
+            mineFlayerSpawnedActors = null;
+            mineFlayerActiveSample = sample;
+            mineFlayerSource = source;
+            mineFlayerRoot = null;
+            mineFlayerKillWindowArmed = false;
+            // The seed is fixed before BulletScriptSource.Initialize; the root execution itself is never
+            // cropped or re-weighted, so the random parts of the flight are the original's own draws.
+            UnityEngine.Random.InitState(seed);
+            source.Initialize();
+            mineFlayerRoot = source.RootBullet;
+            sample.started = true;
+            sample.startTick = mineFlayerRoot == null ? -1 : mineFlayerRoot.Tick;
+            sample.startFrame = Time.frameCount;
+            // The observation window bounds the sample: the launch caps one sample at its own window, so a
+            // sample that cannot finish inside the span both peers were asked to measure is a shortfall
+            // (the sample never reaches the deregistration) instead of silently overrunning that span.
+            float until = Time.realtimeSinceStartup + deadline;
+            while (Time.realtimeSinceStartup < until)
             {
-                yield return StartCoroutine(CaptureMineFlayerInFire("sample"
-                    + ordinal.ToString("D2", CultureInfo.InvariantCulture)));
-                continue;
+                MineFlayerPollActors();
+                bool done = sample.goopDeregistered && sample.goopRegistered;
+                if (!done && sample.goopRegistrations == 0 && mineFlayerRoot != null && mineFlayerRoot.Tick > 240)
+                    done = true;
+                if (done) break;
+                if (MineFlayerCaptureDue())
+                {
+                    yield return StartCoroutine(CaptureMineFlayerInFire("sample"
+                        + ordinal.ToString("D2", CultureInfo.InvariantCulture)));
+                    continue;
+                }
+                yield return null;
             }
-            yield return null;
         }
-        sample.timedOut = !sample.goopDeregistered;
-        sample.endTick = mineFlayerRoot == null ? -1 : mineFlayerRoot.Tick;
-        sample.completed = sample.goopDeregistered;
-        mineFlayerActor.healthHaver.SetHealthMaximum(maximum);
-        mineFlayerActor.healthHaver.ForceSetCurrentHealth(priorHealth);
-        mineFlayerActiveSample = null;
-        mineFlayerSource = null;
-        Log("MINEFLAYER sample=" + ordinal + " branch=" + branch + " seed=" + seed
-            + " fraction=" + sample.healthFraction + " mines=" + sample.mines.Count
-            + " actors=" + sample.actors.Count + " volleys=" + sample.volleys.Count
-            + " goop=" + sample.goopRegistered + "/" + sample.goopDeregistered
-            + " startTick=" + sample.startTick + " endTick=" + sample.endTick + " timedOut=" + sample.timedOut);
+        finally
+        {
+            sample.timedOut = !sample.goopDeregistered;
+            sample.endTick = mineFlayerRoot == null ? -1 : mineFlayerRoot.Tick;
+            sample.completed = sample.goopDeregistered;
+            // Restored in a finally so a sample cut short by an exception cannot leave the source boss
+            // at a branch health or at the 100 ceiling for the next window.
+            if (mineFlayerActor != null && mineFlayerActor.healthHaver != null)
+            {
+                mineFlayerActor.healthHaver.SetHealthMaximum(maximum);
+                mineFlayerActor.healthHaver.ForceSetCurrentHealth(priorHealth);
+            }
+            mineFlayerActiveSample = null;
+            mineFlayerSource = null;
+            Log("MINEFLAYER sample=" + ordinal + " branch=" + branch + " seed=" + seed
+                + " fraction=" + sample.healthFraction + " mines=" + sample.mines.Count
+                + " actors=" + sample.actors.Count + " volleys=" + sample.volleys.Count
+                + " goop=" + sample.goopRegistered + "/" + sample.goopDeregistered
+                + " startTick=" + sample.startTick + " endTick=" + sample.endTick + " timedOut=" + sample.timedOut
+                + " playerHealth=" + sample.playerHealthBefore + "->" + sample.playerHealthAfter
+                + " sourceAlive=" + sample.sourceAliveAtSampleStart);
+        }
+    }
+
+    // D1: gives the fixture source its own damage gate back, once, after the sampling window. The
+    // before/after values are published so the isolation is a receipt rather than a claim.
+    private void MineFlayerRestoreSourceGate()
+    {
+        if (!mineFlayerSourceImmune) return;
+        if (mineFlayerActor != null && mineFlayerActor.healthHaver != null)
+        {
+            mineFlayerSourceHealthAtEnd = mineFlayerActor.healthHaver.GetCurrentHealth();
+            mineFlayerActor.healthHaver.PreventAllDamage = mineFlayerSourcePreventAllDamageBefore;
+            mineFlayerSourcePreventAllDamageAfter = mineFlayerActor.healthHaver.PreventAllDamage;
+            mineFlayerSourceImmune = false;
+            mineFlayerSourceRestored = true;
+            Log("MINEFLAYER-SOURCE restore preventAllDamage=" + mineFlayerActor.healthHaver.PreventAllDamage
+                + " prior=" + mineFlayerSourcePreventAllDamageBefore
+                + " healthAtStart=" + mineFlayerSourceHealthAtStart
+                + " healthAtEnd=" + mineFlayerSourceHealthAtEnd);
+            return;
+        }
+        mineFlayerSourceImmune = false;
+        mineFlayerSourceDestroyedByGame = true;
+        Log("MINEFLAYER-SOURCE destroyed-by-game before its damage gate could be restored");
+    }
+
+    // D1: the fixture state each window depends on, re-read immediately before that window's sample.
+    // Anything that changed (the source boss died, its bank is gone, the arena/room identity is lost,
+    // the player is down) is a named harness shortfall, not an exception and not an empty window.
+    private string MineFlayerSampleSetupProblem()
+    {
+        if (mineFlayerActor == null || mineFlayerActor.gameObject == null)
+            return "the fixture source actor no longer exists";
+        if (mineFlayerActor.healthHaver == null)
+            return "the fixture source actor has no HealthHaver";
+        if (!mineFlayerActor.healthHaver.IsAlive)
+            return "the fixture source actor died during the run";
+        if (mineFlayerBank == null || mineFlayerActor.bulletBank == null
+            || !ReferenceEquals(mineFlayerActor.bulletBank, mineFlayerBank))
+            return "the fixture source actor's AIBulletBank is no longer the bank the original fires through";
+        if (mineFlayerRoom == null || mineFlayerRoom.area == null)
+            return "the fixture room is no longer available";
+        if (!instanceArenaRequested || !instanceArenaIdentityOk)
+            return "the fixture arena identity is no longer established";
+        PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        if (player == null || player.healthHaver == null)
+            return "the fixture player is not available";
+        if (!player.healthHaver.IsAlive)
+            return "the fixture player died during the run";
+        return null;
+    }
+
+    // D1: after the window's close barrier, the window's own source object, any leftover bullets and the
+    // actors its mines landed as stop existing before the next window starts. This runs strictly after
+    // the window is closed and its sample recorded, so nothing already measured is removed or hidden;
+    // the counts are published in the window's own sample row.
+    private void MineFlayerCleanupWindow(MineFlayerSample sample)
+    {
+        if (sample == null) return;
+        int mines = 0, arcs = 0, actors = 0, sources = 0;
+        foreach (MineFlayerMine mine in sample.mines)
+            if (mine.projectile != null)
+            {
+                try { mine.projectile.DieInAir(); mines++; }
+                catch (Exception error) { Log("MINEFLAYER-WINDOW cleanup mine error=" + error.Message); }
+            }
+        foreach (MineFlayerVolley volley in sample.volleys)
+            foreach (MineFlayerArcBullet arc in volley.bullets)
+                if (arc.projectile != null)
+                {
+                    try { arc.projectile.DieInAir(); arcs++; }
+                    catch (Exception error) { Log("MINEFLAYER-WINDOW cleanup arc error=" + error.Message); }
+                }
+        foreach (MineFlayerActor record in sample.actors)
+            if (record.actor != null && record.actor.gameObject != null)
+            {
+                UnityEngine.Object.Destroy(record.actor.gameObject);
+                actors++;
+            }
+        if (sample.sourceObject != null)
+        {
+            UnityEngine.Object.Destroy(sample.sourceObject);
+            sources++;
+        }
+        sample.cleanedMines = mines;
+        sample.cleanedArcBullets = arcs;
+        sample.cleanedActors = actors;
+        sample.cleanedSourceObjects = sources;
+        Log("MINEFLAYER-WINDOW cleanup sample=" + sample.ordinal + " mines=" + mines + " arcBullets=" + arcs
+            + " actors=" + actors + " sourceObjects=" + sources);
     }
 
     private int MineFlayerIssue() { return 59; }
@@ -1618,6 +1830,22 @@ public sealed partial class RealPlayProbe
                     yield break;
                 }
                 mineFlayerBank = mineFlayerActor.bulletBank;
+                // D1: the fixture source is the real boss this script fires from, so the landed enemies'
+                // own explosions (a Normal-damage radial hit, decompiled/Exploder.cs) can kill it; that
+                // death runs BossKillCam.KillAllEnemies and destroys the source mid-run (the boss died in
+                // sample 2 of the 113806Z run). The source's own damage gate is therefore held closed for
+                // the sampling window only: the original value is saved here and restored in the same
+                // finally that tears the actor down, and both values are published.
+                mineFlayerSourcePoint = mineFlayerActor.transform.position;
+                mineFlayerSourceHealthAtStart = mineFlayerActor.healthHaver.GetCurrentHealth();
+                mineFlayerSourcePreventAllDamageBefore = mineFlayerActor.healthHaver.PreventAllDamage;
+                mineFlayerActor.healthHaver.PreventAllDamage = true;
+                mineFlayerSourcePreventAllDamageAfter = mineFlayerActor.healthHaver.PreventAllDamage;
+                mineFlayerSourceImmune = true;
+                Log("MINEFLAYER-SOURCE immune=" + mineFlayerActor.healthHaver.PreventAllDamage
+                    + " prior=" + mineFlayerSourcePreventAllDamageBefore
+                    + " health=" + mineFlayerSourceHealthAtStart
+                    + " x=" + mineFlayerSourcePoint.x + " y=" + mineFlayerSourcePoint.y);
                 mineFlayerBank.OnBulletSpawned += OnMineFlayerSpawned;
                 yield return Wait("MineFlayer native source registered", delegate {
                     foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
@@ -1686,6 +1914,11 @@ public sealed partial class RealPlayProbe
                     }
                     yield return MineFlayerWindowBarrier(label + "-close");
                     MineFlayerEndWindow(w);
+                    // D1: this window's own source object, leftover bullets and landed actors stop
+                    // existing before the next window opens. It runs after the close barrier, so
+                    // nothing that was measured in this window is removed early.
+                    if (role == "A" && mineFlayerSamples.Count > 0)
+                        MineFlayerCleanupWindow(mineFlayerSamples[mineFlayerSamples.Count - 1]);
                 }
             }
             if (role == "A")
@@ -1704,6 +1937,8 @@ public sealed partial class RealPlayProbe
                             + " s each; the samples, seeds and spawns are in the evidence");
                 }
             }
+            // D1: the source's own damage gate stays closed through the validation and is restored in
+            // the finally (idempotent), so the receipt's final write carries the restored value.
             mineFlayerObservedSeconds = Time.realtimeSinceStartup - mineFlayerStarted;
             BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f);
             ValidateMineFlayer();
@@ -1732,6 +1967,12 @@ public sealed partial class RealPlayProbe
                 if (obj != null) UnityEngine.Object.Destroy(obj);
             foreach (MineFlayerActor record in mineFlayerActors)
                 if (record.actor != null) UnityEngine.Object.Destroy(record.actor.gameObject);
+            // D1: the source's own damage gate is restored (idempotent: the normal path already did it
+            // after the last window) and the values are in the evidence before the actor is torn down.
+            MineFlayerRestoreSourceGate();
+            if (mineFlayerSourceDestroyedByGame && !mineFlayerHarnessFailed)
+                MineFlayerHarnessFailure("the fixture source actor was destroyed by the game during sampling, "
+                    + "so the sampled windows are not attributable to the ticket");
             if (mineFlayerActor != null) UnityEngine.Object.Destroy(mineFlayerActor.gameObject);
             if (adjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
             {
@@ -1935,6 +2176,23 @@ public sealed partial class RealPlayProbe
         MineFlayerCheck(role != "A" || mineFlayerUnbound == 0,
             "every native spawn belonged to the original's own mine or arc bullet class");
         MineFlayerCheck(mineFlayerDuplicates == 0, "no bullet was recorded twice");
+        if (role == "A")
+        {
+            // D1: the fixture source must have survived with its own damage gate restored. A source the
+            // game destroyed (its own mines' explosions killed the real boss, whose death runs
+            // BossKillCam.KillAllEnemies) or a BossKillCam kill of a landed actor is a fixture failure,
+            // never a product verdict on this ticket.
+            if (mineFlayerSourceDestroyedByGame)
+                MineFlayerHarnessFailure("the fixture source actor was destroyed by the game during sampling, "
+                    + "so the sampled windows are not attributable to the ticket");
+            if (mineFlayerBossKillCamTriggered)
+                MineFlayerHarnessFailure("the game's BossKillCam killed landed actors during sampling, so the "
+                    + "fixture source isolation did not hold");
+            MineFlayerCheck(mineFlayerSourceImmune || mineFlayerSourceDestroyedByGame,
+                "the fixture source's own damage gate stayed closed for the whole sampling window "
+                + "(before=" + mineFlayerSourcePreventAllDamageBefore + ", sourceImmune="
+                + mineFlayerSourceImmune + ", sourceDestroyed=" + mineFlayerSourceDestroyedByGame + ")");
+        }
         if (role == "B")
         {
             MineFlayerCheck(mineFlayerSamples.Count == 0 && mineFlayerMines.Count == 0 && mineFlayerArcBullets.Count == 0,
@@ -1957,6 +2215,26 @@ public sealed partial class RealPlayProbe
         MineFlayerPublishGroups();
         mineFlayerValidated = true;
         mineFlayerPassed = MineFlayerAllChecks();
+    }
+
+    // D2: the gate the original's own kill loop must have seen, reconstructed from the pre-loop
+    // snapshot (root tick killStart-1) and the loop's own turn order. decompiled/MineFlayerMineSeeking1.cs:99
+    // waits Wait(3) only after it found an actor alive, so actor ordinal k is checked at
+    // killStart + 3 * (number of actors the loop really killed before it). A loop-killed actor was
+    // necessarily alive at the gate; a skipped actor must be explained by a non-loop death at or before
+    // its own turn, which is exactly the state the loop's IsAlive guard reads.
+    private void MineFlayerReconstructGates(MineFlayerSample sample)
+    {
+        int killStart = MineFlayerKillStartTick(sample);
+        int passed = 0;
+        foreach (MineFlayerActor record in sample.actors)
+        {
+            int turn = killStart < 0 ? -1 : killStart + 3 * passed;
+            record.gateTurnTick = turn;
+            record.gateReconstructed = record.killObserved
+                || (record.aliveAtKillWindow && (record.firstDeathRootTick < 0 || record.firstDeathRootTick > turn));
+            if (record.killObserved) passed++;
+        }
     }
 
     // Everything a single health branch's sample asserts. A required condition the arena did not
@@ -1982,6 +2260,10 @@ public sealed partial class RealPlayProbe
             + " -> " + sample.expectedMineCount + ", observed " + sample.mines.Count + at);
         MineFlayerSampleCheck(sample, "objectExists", sample.completed,
             "the sample ran to the original's own ungoopable-circle deregistration" + at);
+        if (sample.completed && !sample.killWindowOpened)
+            MineFlayerHarnessFailure("sample " + sample.ordinal + " completed without the pre-loop gate "
+                + "snapshot, so the original's own kill loop cannot be judged");
+        MineFlayerReconstructGates(sample);
         MineFlayerSampleCheck(sample, "objectExists", sample.goopRegistered,
             "the original registered its own ungoopable circle of radius " + MineFlayerGoopRadius + at);
         MineFlayerSampleCheck(sample, "objectExists", sample.goopDeregistered,
@@ -2144,12 +2426,14 @@ public sealed partial class RealPlayProbe
             "the landed enemy was alive when the original spawned it" + tag);
         // Whether the original's own kill loop found this actor alive is an OBSERVATION, not a
         // requirement: the loop is guarded by that very state, so an actor that died of something else
-        // first is legitimately skipped. It is published per actor and drives what the kill loop below
-        // is allowed to require.
-        MineFlayerSampleCheck(sample, "objectExists", !sample.killWindowOpened || actor.aliveAtKillWindow
-            || !actor.aliveAtSpawn,
+        // first is legitimately skipped. The reconstructed gate (pre-loop snapshot at killStart-1 plus
+        // the loop's own turn order) is published per actor and checked against what was observed; the
+        // consolidated assertions live in MineFlayerValidateActors.
+        MineFlayerSampleCheck(sample, "objectExists", !sample.killWindowOpened
+            || actor.gateReconstructed == actor.killObserved,
             "the landed enemy's state at the kill loop's own start matches what the loop would have seen "
-            + "(aliveAtKillWindow " + actor.aliveAtKillWindow + ")" + tag);
+            + "(aliveAtKillWindow " + actor.aliveAtKillWindow + ", gate " + actor.gateReconstructed
+            + ", loop kill " + actor.killObserved + ", gate tick " + actor.gateTurnTick + ")" + tag);
         MineFlayerSampleCheck(sample, "objectExists",
             mine.actorAddedOnLanding && actor.ordinal == (mine.index >= 0 ? mine.index : actor.ordinal),
             "the original's own shared actor list gained this mine's landing at the index the original "
@@ -2172,11 +2456,15 @@ public sealed partial class RealPlayProbe
     }
 
     // The root's later kill of the actors its own mines spawned, with each actor's ExplodeOnDeath
-    // removed first. The original's own loop guard is `actor && actor.healthHaver.IsAlive`, so an actor
-    // it decides to skip is legitimately skipped and is never failed here. What IS asserted is the
-    // loop's own closure, which is exact: every actor the original spawned must be dead once the loop
-    // has drained the list, and the actors it did find alive must have been killed through its own
-    // Claymore damage with their ExplodeOnDeath removed first.
+    // removed first. decompiled/MineFlayerMineSeeking1.cs:88-101 guards each actor with
+    // `actor && actor.healthHaver.IsAlive`, so an actor that died of something else first (its own
+    // self-immolation, a chain explosion) is legitimately skipped by the original's own loop; only the
+    // loop's own Claymore Death at the actor's own turn counts as the loop's kill. What is asserted:
+    //   * a gate-passing actor got exactly one Claymore Death at its reconstructed turn tick, had its
+    //     ExplodeOnDeath removed before that damage, and ended dead;
+    //   * a skipped actor is accounted for by a published non-loop death at or before its turn, with
+    //     its own source name;
+    //   * the loop left none of its spawned actors alive and killed at least one.
     private void MineFlayerValidateActors(MineFlayerSample sample, string at)
     {
         mineFlayerGroup = "objectExists";
@@ -2190,20 +2478,23 @@ public sealed partial class RealPlayProbe
                 + "after the kill loop, so the loop's outcome was not observed");
             return;
         }
-        int killed = 0, stillAlive = 0, removed = 0, expectedRemovals = 0, bothSeen = 0, ordered = 0;
+        int killed = 0, stillAlive = 0, loopRemovedFirst = 0, loopExplode = 0, loopAliveAfter = 0;
+        int nonLoopDeaths = 0, nonLoopPublished = 0;
         foreach (MineFlayerActor record in sample.actors)
         {
             if (record.killObserved) killed++;
             if (record.aliveAtEnd) stillAlive++;
-            if (record.explodeOnDeathAtSpawn)
-            {
-                expectedRemovals++;
-                if (record.explodeOnDeathRemoved) removed++;
-            }
+            if (record.killObserved && record.healthAfterKill > 0f) loopAliveAfter++;
             if (record.explodeOnDeathAtSpawn && record.killObserved)
             {
-                bothSeen++;
-                if (record.removalSequence > 0 && record.removalSequence < record.damageSequence) ordered++;
+                loopExplode++;
+                if (record.removalSequence > 0 && record.removalSequence < record.damageSequence) loopRemovedFirst++;
+            }
+            if (!record.killObserved)
+            {
+                nonLoopDeaths++;
+                if (record.nonLoopDamageCount > 0 && !String.IsNullOrEmpty(record.firstDeathSource))
+                    nonLoopPublished++;
             }
         }
         MineFlayerSampleCheck(sample, "objectExists", killed > 0,
@@ -2212,20 +2503,73 @@ public sealed partial class RealPlayProbe
         MineFlayerSampleCheck(sample, "objectExists", stillAlive == 0,
             "the original's own kill loop left none of its spawned actors alive (" + stillAlive
             + " still alive of " + sample.actors.Count + ")" + at);
-        MineFlayerSampleCheck(sample, "objectExists", removed == expectedRemovals,
-            "every actor whose ExplodeOnDeath was present had it removed (" + removed + " of "
-            + expectedRemovals + ")" + at);
-        MineFlayerSampleCheck(sample, "objectExists", ordered == bothSeen,
-            "the ExplodeOnDeath removal really happened before the Claymore damage on every actor that had "
-            + "one and was killed (" + ordered + " of " + bothSeen + ")" + at);
-        MineFlayerSampleCheck(sample, "objectExists", mineFlayerKillNotApplied == 0,
-            "no Claymore damage left its actor still alive" + at);
-        bool source = true;
+        MineFlayerSampleCheck(sample, "objectExists", loopAliveAfter == 0,
+            "no Claymore damage left its actor still alive (" + loopAliveAfter + " of " + killed + ")" + at);
+        MineFlayerSampleCheck(sample, "objectExists", loopRemovedFirst == loopExplode,
+            "every actor whose ExplodeOnDeath was present and that the loop itself killed had it removed "
+            + "before the Claymore damage (" + loopRemovedFirst + " of " + loopExplode + ")" + at);
+        MineFlayerSampleCheck(sample, "objectExists", nonLoopPublished == nonLoopDeaths,
+            "every actor the loop skipped was already dead and its non-loop death published with its own "
+            + "source name (" + nonLoopPublished + " of " + nonLoopDeaths + ")" + at);
+        int loopEvents = 0, loopEventsWrongName = 0;
         foreach (Dictionary<string, object> row in mineFlayerKillEvents)
+        {
+            if (Convert.ToInt32(row["sample"], CultureInfo.InvariantCulture) != sample.ordinal) continue;
+            loopEvents++;
             if (!String.Equals((string)row["sourceName"], MineFlayerKillSourceName, StringComparison.Ordinal))
-                source = false;
-        MineFlayerSampleCheck(sample, "objectExists", source,
-            "every kill was applied under the original's own source name '" + MineFlayerKillSourceName + "'" + at);
+                loopEventsWrongName++;
+        }
+        MineFlayerSampleCheck(sample, "objectExists", loopEventsWrongName == 0,
+            "every loop kill was applied under the original's own source name '" + MineFlayerKillSourceName
+            + "' (" + loopEvents + " event(s))" + at);
+        MineFlayerSampleCheck(sample, "objectExists", loopEvents == killed,
+            "the loop's own Claymore Death appears exactly once for each actor it killed (" + loopEvents
+            + " event(s) for " + killed + " actor(s))" + at);
+        int destroyed = 0;
+        foreach (Dictionary<string, object> row in mineFlayerDestroyEvents)
+            if (Convert.ToInt32(row["sample"], CultureInfo.InvariantCulture) == sample.ordinal) destroyed++;
+        MineFlayerSampleCheck(sample, "objectExists", destroyed == loopExplode,
+            "the loop's own ExplodeOnDeath removal ran once for each actor it killed (" + destroyed
+            + " removal(s) for " + loopExplode + " actor(s) with one at spawn)" + at);
+        foreach (MineFlayerActor record in sample.actors)
+            MineFlayerValidateActorGate(sample, record, at);
+        sample.loopKillCount = killed;
+        sample.nonLoopDeathCount = nonLoopDeaths;
+    }
+
+    // D2: the per-actor gate assertions. The original's own loop reads `actor && healthHaver.IsAlive`
+    // when it reaches an actor, and only an actor it found alive consumes its Wait(3); so a loop kill
+    // must be the loop's own Claymore Death at exactly that actor's reconstructed turn, and an actor the
+    // loop skipped must already be dead by its turn. Neither statement can be satisfied by a reading
+    // taken after the loop already ran.
+    private void MineFlayerValidateActorGate(MineFlayerSample sample, MineFlayerActor record, string at)
+    {
+        string tag = at + " actor " + record.ordinal;
+        if (record.killObserved)
+        {
+            MineFlayerSampleCheck(sample, "objectExists", record.aliveAtKillWindow,
+                "the actor the loop killed was alive at the pre-loop gate snapshot (snapshot tick "
+                + sample.killSnapshotTick + ", gate turn " + record.gateTurnTick + ")" + tag);
+            MineFlayerSampleCheck(sample, "objectExists",
+                record.loopKillCount == 1 && record.loopKillTick == record.gateTurnTick,
+                "the loop applied its Claymore Death exactly once at this actor's own turn (turn "
+                + record.gateTurnTick + ", observed " + record.loopKillCount + " kill(s) at tick "
+                + record.loopKillTick + ")" + tag);
+            MineFlayerSampleCheck(sample, "objectExists",
+                record.firstDeathRootTick == record.loopKillTick,
+                "the actor's recorded first death is that same Claymore Death (first death tick "
+                + record.firstDeathRootTick + ")" + tag);
+            return;
+        }
+        MineFlayerSampleCheck(sample, "objectExists",
+            record.firstDeathRootTick >= 0 && record.firstDeathRootTick <= record.gateTurnTick,
+            "the actor the loop skipped was already dead at its own turn, as the original's own IsAlive "
+            + "guard decides (first death tick " + record.firstDeathRootTick + ", turn "
+            + record.gateTurnTick + ")" + tag);
+        MineFlayerSampleCheck(sample, "objectExists",
+            record.nonLoopDamageCount > 0 && !String.IsNullOrEmpty(record.firstDeathSource),
+            "the skipped actor's non-loop death is published with its own source name (source "
+            + (record.firstDeathSource ?? "null") + ", damage events " + record.nonLoopDamageCount + ")" + tag);
     }
 
     // The original's own 5-bullet arc: `SubdivideArc(targetAngle - 25f, 50f, 5, l)` at Speed 12, fired
@@ -2445,6 +2789,10 @@ public sealed partial class RealPlayProbe
                     "explodeOnDeathRemoved", record.explodeOnDeathRemoved,
                     "killObserved", record.killObserved, "isReplica", record.isReplica,
                     "removalSequence", record.removalSequence, "damageSequence", record.damageSequence,
+                    "sampleOrdinal", record.sampleOrdinal, "loopKillCount", record.loopKillCount,
+                    "loopKillTick", record.loopKillTick, "firstDeathRootTick", record.firstDeathRootTick,
+                    "firstDeathSource", record.firstDeathSource, "nonLoopDamageCount", record.nonLoopDamageCount,
+                    "gateReconstructed", record.gateReconstructed, "gateTurnTick", record.gateTurnTick,
                     "firstFrame", record.firstFrame, "lastFrame", record.lastFrame, "samples", record.samples,
                     "spawnX", record.spawnPosition.x, "spawnY", record.spawnPosition.y));
             List<Dictionary<string, object>> volleys = new List<Dictionary<string, object>>();
@@ -2474,6 +2822,13 @@ public sealed partial class RealPlayProbe
                 "goopCenterInRoom", sample.goopCenterInRoom,
                 "goopRegistrations", sample.goopRegistrations, "goopDeregistrations", sample.goopDeregistrations,
                 "killWindowOpened", sample.killWindowOpened,
+                "killStartTick", sample.killStartTick, "killSnapshotTick", sample.killSnapshotTick,
+                "killSnapshotOnSchedule", sample.killSnapshotOnSchedule,
+                "sourceAliveAtSampleStart", sample.sourceAliveAtSampleStart,
+                "playerHealthBefore", sample.playerHealthBefore, "playerHealthAfter", sample.playerHealthAfter,
+                "loopKillCount", sample.loopKillCount, "nonLoopDeathCount", sample.nonLoopDeathCount,
+                "cleanedMines", sample.cleanedMines, "cleanedArcBullets", sample.cleanedArcBullets,
+                "cleanedActors", sample.cleanedActors, "cleanedSourceObjects", sample.cleanedSourceObjects,
                 "rootTickAtLastMine", sample.rootTickAtLastMine,
                 "rootTickAtFirstKill", sample.rootTickAtFirstKill,
                 "completed", sample.completed, "timedOut", sample.timedOut,
@@ -2589,6 +2944,7 @@ public sealed partial class RealPlayProbe
             "goopEvents", mineFlayerGoopEvents,
             "destroyEvents", mineFlayerDestroyEvents,
             "killEvents", mineFlayerKillEvents,
+            "nonLoopDamageEvents", mineFlayerNonLoopEvents,
             "killNotApplied", mineFlayerKillNotApplied,
             "killUnrelatedSource", mineFlayerKillUnrelated,
             "unbound", mineFlayerUnbound, "duplicates", mineFlayerDuplicates,
@@ -2606,6 +2962,17 @@ public sealed partial class RealPlayProbe
             "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
             "arenaPrototypeIndex", instanceArenaPrototypeIndex,
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
+            // D1: the fixture source isolation receipt. The source is the real boss; its own mines'
+            // explosions were killing it, and its death destroyed the source mid-run. The damage gate is
+            // saved, held closed for the sampling window and restored, and both values are published.
+            "sourceImmune", mineFlayerSourceImmune,
+            "sourcePreventAllDamageBefore", mineFlayerSourcePreventAllDamageBefore,
+            "sourcePreventAllDamageAfter", mineFlayerSourcePreventAllDamageAfter,
+            "sourceRestored", mineFlayerSourceRestored,
+            "sourceDestroyedByGame", mineFlayerSourceDestroyedByGame,
+            "sourceHealthAtStart", mineFlayerSourceHealthAtStart,
+            "sourceHealthAtEnd", mineFlayerSourceHealthAtEnd,
+            "bossKillCamTriggered", mineFlayerBossKillCamTriggered,
             "boundary", MineFlayerBoundary());
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
@@ -2636,8 +3003,15 @@ public sealed partial class RealPlayProbe
             + "(9 - m_index) * 0.35f + 0.7f * m_index delay are asserted from the original's own constants. "
             + "The RANDOM parts -- Random.Range(-60f, 60f) and its parity offset, BraveUtility.RandomBool and "
             + "the aim angle at each of the 19 arc iterations -- are measured and published, never compared "
-            + "against a fabricated value. Two health branches are independently selectable samples with "
-            + "their own verdicts, and one branch's pass never stands in for the other's. This observation is "
-            + "not a performance qualification and does not close the issue by itself.";
+            + "against a fabricated value. During the sampling window the fixture source (the real boss the "
+            + "script fires from) has its own HealthHaver.PreventAllDamage held closed and restored afterwards "
+            + "with the before/after values published, so a landed enemy's normal-damage explosion can no "
+            + "longer kill the source and trigger the game's BossKillCam; the root's own kill is identified by "
+            + "its exact Claymore Death damage/source pair and every other damage or death on a landed actor "
+            + "(self-immolation, chain explosion, BossKillCam) is published as a non-loop event with its own "
+            + "source name instead of being counted as the loop's kill. Two health branches are independently "
+            + "selectable samples with their own verdicts, and one branch's pass never stands in for the "
+            + "other's. This observation is not a performance qualification and does not close the issue by "
+            + "itself.";
     }
 }

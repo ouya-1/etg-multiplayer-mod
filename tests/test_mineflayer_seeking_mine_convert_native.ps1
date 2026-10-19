@@ -257,8 +257,12 @@ try{
             throw "A landed enemy's Delay is $($actor.movementDelay) instead of the original's own $($actor.expectedDelay)."}
     }
     # The root's own kill of the actors its mines spawned, with ExplodeOnDeath removed first. The
-    # original's own loop guard is `actor && actor.healthHaver.IsAlive`, so which actors it skips is its
-    # own decision; the loop's closure is exact and is what is asserted here.
+    # original's own loop guard is `actor && actor.healthHaver.IsAlive` (decompiled
+    # MineFlayerMineSeeking1.cs:88-101), so which actors it skips is its own decision: a landed enemy that
+    # self-immolated or was killed by a chain explosion before its turn is legitimately skipped, and the
+    # driver publishes that miss as a non-loop death with its own source name. Only the loop's own
+    # Claymore Death is `killObserved`, so the removal assertions below are scoped to the actors the loop
+    # itself really killed; the loop's closure (at least one kill, none left alive) is unchanged.
     foreach($sample in @($a.samples)){
         if(-not $sample.completed){throw 'A sample did not run to the original''s own circle deregistration.'}
         $killed=@($sample.actors|Where-Object {$_.killObserved})
@@ -268,28 +272,33 @@ try{
         foreach($actor in @($sample.actors)){
             if([double]$actor.healthAfterKill -gt 0 -and $actor.killObserved){
                 throw 'A killed actor was still alive after the original''s own damage.'}
-            if($actor.explodeOnDeathAtSpawn -and -not $actor.explodeOnDeathRemoved){
-                throw 'An actor''s ExplodeOnDeath was not removed before the original''s own damage.'}
+            # The removal applies only to an actor the loop itself found alive and killed; an actor that
+            # died of something else first is legitimately skipped by the original's own IsAlive guard.
+            if($actor.explodeOnDeathAtSpawn -and $actor.killObserved -and -not $actor.explodeOnDeathRemoved){
+                throw 'An actor the loop itself killed had its ExplodeOnDeath not removed before that damage.'}
             if($actor.explodeOnDeathAtSpawn -and $actor.killObserved -and
                 -not ([int]$actor.removalSequence -gt 0 -and [int]$actor.removalSequence -lt [int]$actor.damageSequence)){
-                throw 'An actor''s ExplodeOnDeath removal did not happen before the original''s own damage.'}
+                throw 'An actor the loop itself killed had its ExplodeOnDeath removal out of order.'}
         }
         if(-not $sample.goopRegistered -or -not $sample.goopDeregistered){
             throw 'The original did not register and deregister its own ungoopable circle.'}
         if([Math]::Abs([double]$sample.goopRadius - 2) -gt 0.0001){
             throw "The registered ungoopable circle has radius $($sample.goopRadius) instead of the original's own 2."}
     }
-    # Every kill the driver saw must carry the original's own source name.
+    # Every loop kill the driver saw must carry the original's own source name. The driver now publishes
+    # only the loop's own Claymore Death in killEvents; self-immolation, chain explosions and the game's
+    # BossKillCam are published in nonLoopDamageEvents with their own source name and are not asserted
+    # here as if the loop had applied them.
     foreach($event in @($a.killEvents)){
         if($event.sourceName -cne 'Claymore Death'){
-            throw "A kill was applied under source name '$($event.sourceName)' instead of the original's own."}
+            throw "A loop kill was applied under source name '$($event.sourceName)' instead of the original's own."}
     }
-    if(@($a.killEvents).Count -lt 1){throw 'The driver observed no kill event at all.'}
+    if(@($a.killEvents).Count -lt 1){throw 'The driver observed no loop kill event at all.'}
     # The removal only applies to an actor that HAD an ExplodeOnDeath; the driver publishes whether each
-    # kill's actor had one, so an actor without one is not read as a missing removal.
+    # loop kill's actor had one, so an actor without one is not read as a missing removal.
     foreach($event in @($a.killEvents)){
         if($event.hadExplodeOnDeath -and -not $event.explodeOnDeathRemovedFirst){
-            throw 'A kill event happened without the actor''s ExplodeOnDeath having been removed first.'}
+            throw 'A loop kill event happened without the actor''s ExplodeOnDeath having been removed first.'}
     }
     # The original's own five-bullet arc geometry, in whichever samples fired one.
     $arcVolleys=@($a.samples|ForEach-Object { $_.volleys })
