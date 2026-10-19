@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$Quiet,
     # 默认产品源；只有"证明本套件真的会红"的自检才把它指向注入过洞的副本（不碰 src/）。
     [string]$ProductDir = ''
@@ -33,8 +33,12 @@ $references = @(
     "$managed\mscorlib.dll", "$managed\System.dll", "$managed\System.Core.dll",
     (Join-Path $root 'BepInEx\core\BepInEx.dll'), (Join-Path $root 'BepInEx\core\0Harmony.dll'),
     "$managed\Assembly-CSharp.dll", "$managed\Assembly-CSharp-firstpass.dll",
+    # 2026-10-20（#73 H0 补缺口）：build_and_run.ps1 已加入 PlayMaker（NPC 的 Fsm/FsmStateAction）
+    # 与 Physics2DModule；本用例声称“同一套引用”却漏了这两条，全量 src 编译必红 CS0246。
+    "$managed\PlayMaker.dll",
     "$managed\UnityEngine.dll", "$managed\UnityEngine.CoreModule.dll",
     "$managed\UnityEngine.ImageConversionModule.dll", "$managed\UnityEngine.PhysicsModule.dll",
+    "$managed\UnityEngine.Physics2DModule.dll",
     "$managed\UnityEngine.IMGUIModule.dll", "$managed\UnityEngine.ParticleSystemModule.dll",
     "$managed\UnityEngine.TextRenderingModule.dll",
     # 与 `build_and_run.ps1:16,32` 同一套引用：掉落物信息卡文案的 JSON 装载
@@ -48,27 +52,50 @@ $productDir = if ($ProductDir) { [IO.Path]::GetFullPath($ProductDir) } else { Jo
 if (-not (Test-Path -LiteralPath (Join-Path $productDir 'EtgMultiplayerProjectiles.cs'))) { throw ('product dir has no EtgMultiplayerProjectiles.cs: ' + $productDir) }
 $productSources = @(Get-ChildItem -LiteralPath $productDir -Filter '*.cs' -File | Sort-Object Name | ForEach-Object { $_.FullName })
 
+# 2026-10-20（#73 H0 缺口）：317 个 src/*.cs 的全量 csc 命令行实测 35,179 字符 > Windows
+# 32,767 上限 ⇒ CreateProcess 失败（ApplicationFailedException）。改为 response file（.rsp）：
+# 只有源列表/引用进 rsp，短选项仍留在命令行；判定与输出不变。
+# 注意 -noconfig 不能放进 rsp：csc 会忽略 rsp 里的该选项（CS2023），一旦忽略就落入 csc.cfg 的
+# 默认引用，与游戏 Managed 引用重复（CS1703）。所以它必须留在命令行。
+function Compile-Response([string]$label, [string]$exe, [string[]]$flags, [string[]]$arguments) {
+    $rsp = Join-Path $full ($label + '.rsp')
+    $rspLines = New-Object System.Collections.Generic.List[string]
+    foreach ($argument in $arguments) {
+        $rspLines.Add('"' + ([string]$argument).Replace('"', '\"') + '"')
+    }
+    [IO.File]::WriteAllLines($rsp, $rspLines, (New-Object Text.UTF8Encoding($false)))
+    $log = & $compiler @flags ('@' + $rsp) 2>&1
+    return [pscustomobject]@{ exit = $LASTEXITCODE; log = @($log); exe = $exe }
+}
 function Compile-Sources([string]$exeName, [string[]]$sources) {
     $exe = Join-Path $full $exeName
-    $log = & $compiler -nologo -codepage:65001 -noconfig -nostdlib+ -langversion:5 -target:exe "-out:$exe" @($sources + $contract) @references 2>&1
-    return [pscustomobject]@{ exit = $LASTEXITCODE; log = @($log); exe = $exe }
+    $flags = @('-nologo', '-codepage:65001', '-noconfig', '-nostdlib+', '-langversion:5', '-target:exe', "-out:$exe")
+    $arguments = @($sources + $contract) + $references
+    return Compile-Response $exeName $exe $flags $arguments
 }
 function Compile-Standalone([string]$exeName, [string[]]$sources, [string[]]$extraReferences) {
     $exe = Join-Path $full $exeName
-    $log = & $compiler -nologo -codepage:65001 -noconfig -nostdlib+ -langversion:5 -target:exe "-out:$exe" @sources @extraReferences 2>&1
-    return [pscustomobject]@{ exit = $LASTEXITCODE; log = @($log); exe = $exe }
+    $flags = @('-nologo', '-codepage:65001', '-noconfig', '-nostdlib+', '-langversion:5', '-target:exe', "-out:$exe")
+    $arguments = @($sources) + @($extraReferences)
+    return Compile-Response $exeName $exe $flags $arguments
 }
 function Run-Exe([string]$exe, [string]$label) {
     $lines = & $exe 2>&1 | ForEach-Object { [string]$_ }
     $exit = $LASTEXITCODE
-    if (-not $Quiet) { foreach ($line in $lines) { Write-Output ('[' + $label + '] ' + $line) } }
+    # 2026-10-20（#73 H0 后续）：原先用 Write-Output 回显，会被调用处「$truthRun = Run-Exe ...」
+    # 的赋值当成函数输出吞进变量（plan §2 期望的 TRAP-SUPPRESSION-TRUTH 因此不回显）。
+    # 改为直接写 stdout：不进入函数输出，用例语义与返回值不变。
+    if (-not $Quiet) { foreach ($line in $lines) { [Console]::Out.WriteLine('[' + $label + '] ' + $line) } }
     return [pscustomobject]@{ exit = $exit; lines = $lines }
 }
 
 # ---- 1) 编译期契约：与产品源同编 ⇒ internal 可见 ⇒ 成功 ----
-$nice = & $compiler -nologo -codepage:65001 -noconfig -nostdlib+ -langversion:5 -target:library `
-    "-out:$(Join-Path $full 'ProductWithContract.dll')" @($productSources + $contract) @references 2>&1
-$cleanCompileExit = $LASTEXITCODE
+$cleanExe = Join-Path $full 'ProductWithContract.dll'
+$cleanFlags = @('-nologo', '-codepage:65001', '-noconfig', '-nostdlib+', '-langversion:5', '-target:library', "-out:$cleanExe")
+$cleanArguments = @($productSources + $contract) + $references
+$clean = Compile-Response 'ProductWithContract' $cleanExe $cleanFlags $cleanArguments
+$nice = $clean.log
+$cleanCompileExit = $clean.exit
 if (-not $Quiet) { $nice | Select-Object -First 3 | ForEach-Object { Write-Output ('[clean-compile] ' + $_) } }
 
 # ---- 2) 负控①：把函数**改名**的变异体 ⇒ 编译期契约必须编不过 ----
