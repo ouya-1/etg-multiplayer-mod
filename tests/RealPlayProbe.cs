@@ -187,6 +187,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallNegativeSpaceDiagnostics(observation);
         InstallShotgrubDiagnostics(observation);
         InstallDemonWallSpewDiagnostics(observation);
+        // #70: this ticket's own diagnostics install; it returns immediately when this instance was
+        // not the one the launch selected.
+        InstallHelicopterLightningDiagnostics(observation);
         // #71: this ticket has its own diagnostics install; it returns immediately when this instance
         // was not the one the launch selected.
         InstallMeduziStoneEyesDiagnostics(observation);
@@ -335,6 +338,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (NegativeSpaceMode) ObserveNegativeSpaceFrame();
         if (ShotgrubMode) ObserveShotgrubFrame();
         if (DemonWallSpewMode) ObserveDemonWallSpewFrame();
+        if (HelicopterLightningMode) ObserveHelicopterLightningFrame();
         // #71: this ticket has its own per-frame pump and sampler; a no-op unless meduzi-stone-eyes-wave
         // is the instance this launch selected.
         if (MeduziStoneEyesMode) ObserveMeduziStoneEyesFrame();
@@ -1404,6 +1408,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (NegativeSpaceMode) yield return NegativeSpaceChecks();
                 else if (ShotgrubMode) yield return ShotgrubChecks();
                 else if (DemonWallSpewMode) yield return DemonWallSpewChecks();
+                else if (HelicopterLightningMode) yield return HelicopterLightningChecks();
 
         else if (LeadMaidenMode) yield return LeadMaidenChecks();
         else if (TankTreaderMode) yield return TankTreaderChecks();

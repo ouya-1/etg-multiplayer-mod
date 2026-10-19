@@ -108,6 +108,9 @@ public static class ProjectileInstanceArenaPlan
     public const string DraGunPatternInstanceId = "dragun-negative-space-pattern";
     // #69: the concurrent wall/wave pattern is measured in the same peer-identical empty arena.
     public const string DemonWallSpewInstanceId = "demonwall-spew-wall";
+    // #70: the recursive short-lived node chain, measured in the same peer-identical empty room
+    // because its nodes travel across the whole room.
+    public const string HelicopterLightningInstanceId = "helicopter-lightning-chain";
     // #72: the CircleBurstChallengeModifier's warn-then-close electric chain ring entry.
     public const string CircleBurstChallengeInstanceId = "circleburst-challenge-links";
     // #71: the original Meduzi StoneEyesBehavior expanding wave, measured in the same peer-identical
@@ -530,6 +533,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(MineFlayerInstanceId, Default),
         new Admission(MetalGearRatLaserInstanceId, Default),
         new Admission(DemonWallSpewInstanceId, Default),
+        new Admission(HelicopterLightningInstanceId, Default),
         new Admission(CircleBurstChallengeInstanceId, Default),
         new Admission(MeduziStoneEyesInstanceId, Default),
     };
