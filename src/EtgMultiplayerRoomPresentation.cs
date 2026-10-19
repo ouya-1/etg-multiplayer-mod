@@ -92,51 +92,52 @@ namespace EtgMultiplayer
         // ETGM-DEBUG-BLACK (用户 2026-10-12 主机进地图全黑) 临时取证
         // ---------------------------------------------------------------------
         // 只在收集 Pixelator 遮挡收敛后的静态证据，不改任何游戏状态。
-        // 输出节流：每 2s 一行，直到该行"黑格数+最黑房名"稳定。
+        // 2026-10-20（#21 Stage A）：旧实现的采样入口只在未跟踪的
+        // `decompiled/Pixelator.cs:774/:800` 注入里，而产品构建只编 `src/*.cs`（评论
+        // 4932 的更正）⇒ 产品 DLL 里采样恒不执行（历史日志 53 行全部 black=0/0）。
+        // 现在改为**构建内真实扫描**：每 2 s 遍历本端 `Dungeon.data`，按
+        // `decompiled/Pixelator.cs:775-799` 的决策链用公开字段同构算出每格有效
+        // target（face wall 借用下方两格 = 原生 :757-760；`overrideOcclusion` 置 0 =
+        // 原生 :796-799；FOYER 时各房按 visible 档 = 原生 :733）；只读，不写回任何
+        // occlusion 字段，不装 Harmony patch、不改协议。
+        // 输出节流：每 2 s 一行。
+        // 行格式固定（prometheus 门依赖）：
+        //   [occ-diag] tag=- src=host|client scans=<n> cells=<n> black=<n>/<total>
+        //   full=<n> dim=<n> rooms=<n> worst=<room>x<n> ownRoom=<r> ownVis=<v>
+        //   footRoom=<r> footVis=<v> top=[<room>:<n>/<cells>@<vis>,...] stable=<n>
+        // 字段语义：cells=本轮扫描到的格数（含 unmapped）；total=可映射（target 可算）
+        // 的格数，也是 black 的分母；unmapped=cells-total（未单列字段，避免改动固定
+        // 行格式）；black=target>=0.7（遮挡档），full=target>=0.99（原生 REOBSCURED
+        // 全黑档），dim=0.7<=target<0.99，full+dim=black；top 恒含 footRoom 与
+        // ownRoom 条目（即使为 0）；stable=与上一次完全相同行的连续次数。
+        private const float OccDiagInterval = 2f;
+        private const float OccDiagBlackTarget = 0.7f;
+        private const float OccDiagFullTarget = 0.99f;
+        private const int OccDiagTopRooms = 6;
         private float occDiagNextAt;
         private string occDiagLast = "";
         private int occDiagStable;
-        private static long occDiagSamples;
+        private long occDiagScans;
+        private readonly Dictionary<RoomHandler, int> occDiagRoomBlack = new Dictionary<RoomHandler, int>();
+        private readonly Dictionary<RoomHandler, int> occDiagRoomMapped = new Dictionary<RoomHandler, int>();
+        private readonly List<OccDiagRoomStat> occDiagRooms = new List<OccDiagRoomStat>();
 
-        // 由 `decompiled/Pixelator.cs` 在写 `cellData.occlusionData.cellOcclusion` 之前调用。
+        private sealed class OccDiagRoomStat
+        {
+            public RoomHandler room;
+            public int black;
+            public int mapped;
+        }
+
+        // Stage B（验收 4 清理提交）随 `decompiled/Pixelator.cs` 两处注入一起移除。
+        // 产品构建不编 decompiled/，这两个入口在构建内没有调用点；保留签名只为本地
+        // 参考副本仍能与产品源码对上，真实采样已改到 TickOcclusionDiagnostic。
         public static void DebugOcclusionApply(CellData cell, float targetOcclusion)
         {
-            try
-            {
-                EtgMultiplayerPlugin plugin = Instance;
-                if (plugin == null || !plugin.sessionStarted) return;
-                if (occDiagSamples++ % 64 != 0) return; // 抽样：每帧每 64 个格
-                CellOcclusionData o = cell.occlusionData;
-                plugin.NoteOcclusion(cell, targetOcclusion, o.cellOcclusion,
-                    o.cellVisibleTargetOcclusion, o.cellVisitedTargetOcclusion,
-                    o.cellRoomVisiblityCount, o.cellRoomVisitedCount);
-            }
-            catch (Exception) { }
         }
 
         public static void DebugOcclusionSample(CellData cell, CellData source, RoomHandler parentRoom, float preset)
         {
-        }
-
-        private readonly Dictionary<string, int> occDiagByRoom = new Dictionary<string, int>();
-        private readonly Dictionary<string, float> occDiagMinTarget = new Dictionary<string, float>();
-        private int occDiagBlackCells;
-        private int occDiagTotalCells;
-
-        private void NoteOcclusion(CellData cell, float target, float current, float visible, float visited, int visCount, int visitedCount)
-        {
-            RoomHandler room = cell != null ? cell.parentRoom : null;
-            string name = room != null ? room.GetRoomName() : "(no-room)";
-            occDiagTotalCells++;
-            if (target <= 0.01f && visible <= 0.01f && visited <= 0.01f)
-            {
-                occDiagBlackCells++;
-                int c;
-                if (!occDiagByRoom.TryGetValue(name, out c)) c = 0;
-                occDiagByRoom[name] = c + 1;
-                float m;
-                if (!occDiagMinTarget.TryGetValue(name, out m) || target < m) occDiagMinTarget[name] = target;
-            }
         }
 
         private readonly Dictionary<int, RoomWater> roomWaterHelpers = new Dictionary<int, RoomWater>();
@@ -206,35 +207,242 @@ namespace EtgMultiplayer
             TickOcclusionDiagnostic(room);
         }
 
-        // ETGM-DEBUG-BLACK：周期性把"哪些房是黑的 + 主机 CurrentRoom 名"落进日志。
-        private void TickOcclusionDiagnostic(RoomHandler room)
+        // ETGM-DEBUG-BLACK：每 2 s 全量扫描本端 Dungeon.data，只记录、不写回。
+        private void TickOcclusionDiagnostic(RoomHandler ownRoom)
         {
             try
             {
                 float now = Time.unscaledTime;
                 if (now < occDiagNextAt) return;
-                occDiagNextAt = now + 2f;
-                string owner = room != null ? room.GetRoomName() : "-";
-                // 找最黑的房
-                string worst = "-";
-                int worstCount = 0;
-                foreach (KeyValuePair<string, int> kv in occDiagByRoom)
+                occDiagNextAt = now + OccDiagInterval;
+
+                GameManager gm = GameManager.Instance;
+                Dungeon dungeon = gm != null ? gm.Dungeon : null;
+                DungeonData data = dungeon != null ? dungeon.data : null;
+                PlayerController local = gm != null ? gm.PrimaryPlayer : null;
+                if (data == null || local == null) return;
+                // 原生 Pixelator.cs:733 每次迭代都读一次；读不到由外层 catch 吞掉，
+                // 不把"读不到"折成"不是 FOYER"再继续算。
+                bool isFoyer = gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER;
+
+                occDiagScans++;
+                int scanned = 0;
+                int mapped = 0;
+                int black = 0;
+                int full = 0;
+                int dim = 0;
+                occDiagRoomBlack.Clear();
+                occDiagRoomMapped.Clear();
+                int width = data.Width;
+                int height = data.Height;
+                for (int x = 0; x < width; x++)
                 {
-                    if (kv.Value > worstCount) { worstCount = kv.Value; worst = kv.Key; }
+                    for (int y = 0; y < height; y++)
+                    {
+                        if (!data.CheckInBounds(x, y)) continue;
+                        CellData cell = data[x, y];
+                        if (cell == null) continue;
+                        scanned++;
+                        float target;
+                        RoomHandler room;
+                        // 不可读分支（异常 / 原生此处会 NRE 的 feature-cell 无房）只计
+                        // unmapped：不折成 0、也不折进 black（unmapped = cells-total）。
+                        if (!TryOccDiagTarget(data, x, y, cell, isFoyer, out target, out room))
+                        {
+                            continue;
+                        }
+                        mapped++;
+                        if (room != null)
+                        {
+                            int c;
+                            if (!occDiagRoomMapped.TryGetValue(room, out c)) c = 0;
+                            occDiagRoomMapped[room] = c + 1;
+                        }
+                        if (target < OccDiagBlackTarget) continue;
+                        black++;
+                        if (target >= OccDiagFullTarget) full++;
+                        else dim++;
+                        if (room != null)
+                        {
+                            int c;
+                            if (!occDiagRoomBlack.TryGetValue(room, out c)) c = 0;
+                            occDiagRoomBlack[room] = c + 1;
+                        }
+                    }
                 }
-                string line = "black=" + occDiagBlackCells + "/" + occDiagTotalCells
-                    + " rooms=" + occDiagByRoom.Count + " worst=" + worst + "x" + worstCount
-                    + " ownRoom=" + owner;
-                if (line == occDiagLast) { occDiagStable++; }
-                else { occDiagStable = 0; occDiagLast = line; }
-                LogBoth("[occ-diag] tag=- src="
-                    + (IsClient ? "client" : "host") + " " + line + " stable=" + occDiagStable);
-                occDiagBlackCells = 0;
-                occDiagTotalCells = 0;
-                occDiagByRoom.Clear();
-                occDiagMinTarget.Clear();
+                RoomHandler footRoom = ResolveOccDiagFootRoom(data, local);
+                EmitOccDiagLine(ownRoom, footRoom, scanned, mapped, black, full, dim);
             }
             catch (Exception) { }
+        }
+
+        // 与原生 Pixelator.cs:775-799 同构：分支判定用 decider（face wall 时借用下方
+        // 两格，原生 :757-760），target 取值与 override 用本格（原生写入对象
+        // cellData），FOYER 时各房按 visible 档（原生 :733/:777/:781/:786）。
+        // 返回 false = 该格不可读（异常，或原生此处会 NRE 的 feature-cell 无房）。
+        private static bool TryOccDiagTarget(DungeonData data, int x, int y, CellData cell,
+            bool isFoyer, out float target, out RoomHandler room)
+        {
+            target = 0.7f; // 原生 Pixelator.cs:772 的初值（不是 0）
+            room = cell.parentRoom;
+            try
+            {
+                CellData decider = cell;
+                if (cell.IsAnyFaceWall() && data.CheckInBoundsAndValid(x, y - 2)) decider = data[x, y - 2];
+                CellOcclusionData occ = cell.occlusionData;
+                CellOcclusionData dec = decider.occlusionData;
+                if (room == null) room = decider.parentRoom;
+                RuntimeExitDefinition definition = dec.occlusionParentDefintion;
+                RoomHandler deciderRoom = decider.parentRoom;
+                if (deciderRoom != null && definition != null)
+                {
+                    target = deciderRoom.visibility != RoomHandler.VisibilityStatus.CURRENT && !isFoyer
+                        ? occ.cellVisitedTargetOcclusion : occ.cellVisibleTargetOcclusion;
+                }
+                else if (definition != null)
+                {
+                    bool notSecret = (definition.downstreamRoom == null || !definition.downstreamRoom.IsSecretRoom)
+                        && (definition.upstreamRoom == null || !definition.upstreamRoom.IsSecretRoom);
+                    target = notSecret
+                        ? (definition.Visibility != RoomHandler.VisibilityStatus.CURRENT && !isFoyer
+                            ? occ.cellVisitedTargetOcclusion : occ.cellVisibleTargetOcclusion)
+                        : occ.cellVisibleTargetOcclusion;
+                }
+                else if (deciderRoom != null || decider.cellVisualData.IsFeatureCell)
+                {
+                    RoomHandler roomHandler = decider.cellVisualData.IsFeatureCell ? decider.nearestRoom : deciderRoom;
+                    if (roomHandler == null) return false;
+                    target = roomHandler.visibility != RoomHandler.VisibilityStatus.CURRENT && !isFoyer
+                        ? occ.cellVisitedTargetOcclusion : occ.cellVisibleTargetOcclusion;
+                }
+                else if (occ.cellRoomVisiblityCount > 0)
+                {
+                    target = occ.cellVisibleTargetOcclusion;
+                }
+                else if (occ.cellRoomVisitedCount > 0)
+                {
+                    target = occ.cellVisitedTargetOcclusion;
+                }
+                if (occ.overrideOcclusion) target = 0f;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // footRoom = 本机 PrimaryPlayer 所在格的 parentRoom（本轮计划口径）。用现有脚点
+        // 采样：碰撞体像素四角 → 中心像素 → 本格；中心格没有 parentRoom（门框/出口格
+        // 等）时退回 ResolveFootprintRoom 的"四角同房"语义，而不是猜一个房。
+        private RoomHandler ResolveOccDiagFootRoom(DungeonData data, PlayerController local)
+        {
+            try
+            {
+                RoomFootprint footprint = SampleRoomFootprint(local);
+                if (!footprint.Present) return null;
+                int cx = (footprint.MinX + footprint.MaxX) / 2;
+                int cy = (footprint.MinY + footprint.MaxY) / 2;
+                CellData cell = FootprintCell(data, cx, cy);
+                if (cell != null && cell.parentRoom != null) return cell.parentRoom;
+                return ResolveFootprintRoom(footprint, null);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private void EmitOccDiagLine(RoomHandler ownRoom, RoomHandler footRoom,
+            int scanned, int mapped, int blackCount, int full, int dim)
+        {
+            occDiagRooms.Clear();
+            foreach (KeyValuePair<RoomHandler, int> kv in occDiagRoomMapped)
+            {
+                OccDiagRoomStat stat = new OccDiagRoomStat();
+                stat.room = kv.Key;
+                stat.mapped = kv.Value;
+                stat.black = OccDiagRoomCount(occDiagRoomBlack, kv.Key);
+                occDiagRooms.Add(stat);
+            }
+            occDiagRooms.Sort(CompareOccDiagRooms);
+            StringBuilder top = new StringBuilder();
+            bool footListed = false;
+            bool ownListed = false;
+            for (int i = 0; i < occDiagRooms.Count && i < OccDiagTopRooms; i++)
+            {
+                OccDiagRoomStat stat = occDiagRooms[i];
+                AppendOccDiagRoom(top, stat.room, stat.black, stat.mapped);
+                if (stat.room == footRoom) footListed = true;
+                if (stat.room == ownRoom) ownListed = true;
+            }
+            // 固定行格式要求 top 恒含 footRoom 与 ownRoom 条目（即使为 0）。
+            if (footRoom != null && !footListed)
+            {
+                AppendOccDiagRoom(top, footRoom,
+                    OccDiagRoomCount(occDiagRoomBlack, footRoom),
+                    OccDiagRoomCount(occDiagRoomMapped, footRoom));
+            }
+            if (ownRoom != null && ownRoom != footRoom && !ownListed)
+            {
+                AppendOccDiagRoom(top, ownRoom,
+                    OccDiagRoomCount(occDiagRoomBlack, ownRoom),
+                    OccDiagRoomCount(occDiagRoomMapped, ownRoom));
+            }
+            string worstName = "-";
+            int worstBlack = 0;
+            if (occDiagRooms.Count > 0 && occDiagRooms[0].black > 0)
+            {
+                worstName = SafeRoomName(occDiagRooms[0].room);
+                worstBlack = occDiagRooms[0].black;
+            }
+            string line = "tag=- src=" + Side()
+                + " scans=" + occDiagScans
+                + " cells=" + scanned
+                + " black=" + blackCount + "/" + mapped
+                + " full=" + full
+                + " dim=" + dim
+                + " rooms=" + occDiagRooms.Count
+                + " worst=" + worstName + "x" + worstBlack
+                + " ownRoom=" + SafeRoomName(ownRoom)
+                + " ownVis=" + OccDiagVisibility(ownRoom)
+                + " footRoom=" + SafeRoomName(footRoom)
+                + " footVis=" + OccDiagVisibility(footRoom)
+                + " top=[" + top.ToString() + "]";
+            if (line == occDiagLast) occDiagStable++;
+            else { occDiagStable = 0; occDiagLast = line; }
+            LogBoth("[occ-diag] " + line + " stable=" + occDiagStable);
+        }
+
+        private static void AppendOccDiagRoom(StringBuilder top, RoomHandler room, int black, int mapped)
+        {
+            if (top.Length > 0) top.Append(',');
+            top.Append(SafeRoomName(room)).Append(':').Append(black).Append('/').Append(mapped)
+                .Append('@').Append(OccDiagVisibility(room));
+        }
+
+        private static int OccDiagRoomCount(Dictionary<RoomHandler, int> counts, RoomHandler room)
+        {
+            int value;
+            if (room == null || counts == null || !counts.TryGetValue(room, out value)) return 0;
+            return value;
+        }
+
+        private static int CompareOccDiagRooms(OccDiagRoomStat a, OccDiagRoomStat b)
+        {
+            if (a.black != b.black) return b.black.CompareTo(a.black);
+            if (a.mapped != b.mapped) return b.mapped.CompareTo(a.mapped);
+            IntVector2 pa = a.room != null && a.room.area != null ? a.room.area.basePosition : default(IntVector2);
+            IntVector2 pb = b.room != null && b.room.area != null ? b.room.area.basePosition : default(IntVector2);
+            if (pa.x != pb.x) return pa.x.CompareTo(pb.x);
+            return pa.y.CompareTo(pb.y);
+        }
+
+        private static string OccDiagVisibility(RoomHandler room)
+        {
+            if (room == null) return "-";
+            try { return room.visibility.ToString(); }
+            catch (Exception) { return "(err)"; }
         }
 
         // 发现 helper：两条途经都走，顺序固定、主机与客户端完全一致、且**不依赖"此刻有活跃敌人"**。
