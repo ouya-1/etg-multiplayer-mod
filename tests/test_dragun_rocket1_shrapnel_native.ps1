@@ -179,8 +179,21 @@ try{
                     $receipt.uncovered=@($receipt.uncovered)+"shrapnel worldId=$($fragment.worldId) ended by HitTile after movementTicks=$($fragment.movementTicks) endTick=$($fragment.endTick) nativeTermination=$termination; the end is the arena/window's own rather than the script's Vanish, so the 360-tick lifecycle shape is uncovered for this fragment"
                 }
                 if([double]$fragment.wiggleAbsMax -lt 0.70){throw "A shrapnel fragment's swing only reached $($fragment.wiggleAbsMax) instead of the original's 0.75 amplitude."}
-                if([double]$fragment.wiggleTransformAbsMax -gt 0.80){throw "A shrapnel fragment's live transform swung to $($fragment.wiggleTransformAbsMax), beyond the script's own centre."}
-                if([double]$fragment.transformLagMax -gt 0.25){throw "A shrapnel fragment's live transform lagged its own script position by $($fragment.transformLagMax)."}
+                # 阈值同步（2026-10-20，task-152）：driver 已按每枚弹速发布 transformLagThreshold /
+                # transformLateralThreshold（公式见 driver 证据根 transformThresholdRule）。wrapper 必须读同一份
+                # 数值再比较，不能硬编码 0.80/0.25：高速弹一帧行程就超过硬编码值，r3d 的 ord127 lag 0.30556 与
+                # ord137 lateral 0.81988 在 driver 校准阈值（0.31465 / 1.10890）内却被误拒。缺失/非数值 →
+                # fail-closed；并校验阈值不低于原先 0.80/0.25 的判据底线，防止校准被反向放宽。
+                if($null -eq $fragment.transformLateralThreshold -or $null -eq $fragment.transformLagThreshold){
+                    throw 'A shrapnel fragment published no per-shot transform thresholds; the calibrated transform checks cannot be replayed (fail-closed).'}
+                $lateralThreshold=[double]$fragment.transformLateralThreshold
+                $lagThreshold=[double]$fragment.transformLagThreshold
+                if([double]::IsNaN($lateralThreshold) -or [double]::IsNaN($lagThreshold) -or
+                    [double]::IsInfinity($lateralThreshold) -or [double]::IsInfinity($lagThreshold) -or
+                    $lateralThreshold -lt 0.80 -or $lagThreshold -lt 0.25){
+                    throw "A shrapnel fragment published invalid transform thresholds (lateral=$lateralThreshold, lag=$lagThreshold)."}
+                if([double]$fragment.wiggleTransformAbsMax -gt $lateralThreshold){throw "A shrapnel fragment's live transform swung to $($fragment.wiggleTransformAbsMax), beyond its published centre bound $lateralThreshold."}
+                if([double]$fragment.transformLagMax -gt $lagThreshold){throw "A shrapnel fragment's live transform lagged its own script position by $($fragment.transformLagMax), beyond its published lag bound $lagThreshold."}
                 $motion=@($fragment.motionRows)
                 if($motion.Count -lt 1 -or $fragment.motionRowsPublished -ne $true){throw 'A shrapnel fragment published no per-tick motion series under the Motion measurement.'}
                 $before=$null
