@@ -427,3 +427,21 @@ RECORDER-AB-ARMS VERIFIED base=1cb7f7d4807394eeca664675aa668784bde7c8c3
   build/hp1000-evidence/probe-chunks.txt（2,162 B，含 `hearts=`/`maxHp=` 的 14 条采样）与
   build/hp1000-evidence/alloc-spike-summary.txt（189 B）。
 - build 总量 19,400 MB → 19,225 MB。冻结的两臂 DLL 共 8 MB、本轮证据 build/hp20obs-evidence（293 KB）保留。
+
+## 16. 固定弹幕专项跑测的一个夹具限制（跑测中发现，未修）
+
+独立跑测方在 p1-A 轮发现：`-ProjectileCase` 模式下 `tests/RealPlayProbe.cs` 的逐帧写入被
+`!ProjectileCaseMode` 条件挡住（该文件第 258 行附近的 `if (frameTiming != null && previousFrameTick != 0 && !ProjectileCaseMode)`），
+因此 `native/<role>/frame-times.tsv` **只有表头、零数据行**。
+
+后果（本轮交付的口径差异，如实记录）：
+
+| 计划口径 | 该模式下是否可得 | 替代来源 |
+| --- | --- | --- |
+| 全帧 `deltaMs`、`gc0`、`loading` | 不可得（frame-times.tsv 为空） | `projectile-case-frames.tsv`：`frameMs`、`gc0` 列可得，**无 loading 列** |
+| 全帧 `heapBytes`（used）、`heapSizeBytes`（容量） | 不可得（该表无这两列） | 产品日志 `[ALLOC-SPIKE]`/`-LOADING`/`-HEAPMAX` 行的 `usedMB=`/`heapSizeMB=`，**只覆盖 top-20 + 加载 1 条 + HEAPMAX 1 条，不是全帧序列** |
+
+处理：不改夹具、不在跑测中途换口径（否则同一批 A/B 不可比），6 轮统一使用替代口径，
+报告里把“规定口径不可得”与“替代口径”分列，缺的写未覆盖。
+若后续要让固定弹幕专项也能出全帧 heap 口径，应作为**独立的小改动**一次改到位（给该模式的逐帧表补 used/heapSize 两列），
+再对 A/B 双方统一重跑，而不是在本次三对运行中间改。
