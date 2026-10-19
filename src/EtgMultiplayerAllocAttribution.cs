@@ -52,6 +52,19 @@ namespace EtgMultiplayer
         private float allocReportAt = -100f;
         private bool allocSelfTested;
         private long allocProbeNs;
+        private static readonly float allocReportIntervalSeconds = ReadAllocReportInterval();
+
+        private static float ReadAllocReportInterval()
+        {
+            string raw = Environment.GetEnvironmentVariable("ETGM_ALLOC_INTERVAL");
+            float seconds;
+            if (!string.IsNullOrEmpty(raw)
+                && float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out seconds)
+                && seconds >= 0.5f && seconds <= 60f)
+                return seconds;
+            return 10f;
+        }
 
         private static long AllocNow()
         {
@@ -178,7 +191,9 @@ namespace EtgMultiplayer
                 aaWinWorstCalls = aaHookCalls;
             }
             if (now - aaReportAt >= 10f) AaReport(now);
-            if (now - allocReportAt >= 10f) AllocReport(now);
+            // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more
+            // than six samples for a regression, and the default 10 s stays for normal play.
+            if (now - allocReportAt >= allocReportIntervalSeconds) AllocReport(now);
         }
 
         private void AaReport(float now)
@@ -222,7 +237,8 @@ namespace EtgMultiplayer
                 + " postRenderKB/f=" + ((allocPostRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " gc=" + allocGcCount
                 + " negFrames=" + allocNegativeFrames
-                + " probeNs=" + allocProbeNs);
+                + " probeNs=" + allocProbeNs
+                + DescribeAllocHooks(f));
             allocReportAt = now;
             allocFrames = 0;
             allocModSum = allocOtherSum = allocPreSum = allocMidSum = allocTailSum = 0;

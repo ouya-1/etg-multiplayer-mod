@@ -1177,6 +1177,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Blank hooks failed: " + e); }
                 try { InstallActiveItemHooks(h); }
                 catch (Exception e) { LogBoth("Active-item hooks failed: " + e); }
+                try { InstallAllocHooks(h); }
+                catch (Exception e) { LogBoth("Alloc hooks failed: " + e); }
                 try { InstallConsumablesHudHooks(h); }
                 catch (Exception e) { LogBoth("Coin counter hooks failed: " + e); }
                 try { InstallDeathSummaryHooks(h); }

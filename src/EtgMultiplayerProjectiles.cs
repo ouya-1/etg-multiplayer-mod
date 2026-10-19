@@ -796,6 +796,16 @@ namespace EtgMultiplayer
                     float x, y, z;
                     Vector2 target = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay, out x, out y, out z)
                         ? new Vector2(x, y) : (Vector2)state.position;
+                    if (visualOnlyReplicas)
+                    {
+                        // Visual-only: the same sampled target, written straight into the
+                        // transform. No physics step, no swept collision, no native movement.
+                        Vector3 placed = projectile.transform.position;
+                        placed.x = target.x;
+                        placed.y = target.y;
+                        projectile.transform.position = placed;
+                        continue;
+                    }
                     // Use the native step for swept collision, including slow motion
                     // and pause. Do not teleport/reinitialize to repair prediction drift.
                     projectile.specRigidbody.Velocity = IsFinite(nativeDelta) && nativeDelta > 0f
@@ -1069,6 +1079,13 @@ namespace EtgMultiplayer
         // No replica is visible and no replica hit can be reported in this mode.
         private static readonly bool auditNoReplicaCreation =
             Environment.GetEnvironmentVariable("ETGM_REPLICA_OFF") == "1";
+        // Visual-only replicas (ETGM_REPLICA_VISUAL_ONLY=1): the same prefab and the same sampled
+        // positions, but the native movement and the physics body are switched off and this mod
+        // writes the transform itself. Every bullet stays visible and keeps its sprite; what goes
+        // away is the per-bullet Projectile.Update and Rigidbody2D physics step that the client
+        // pays on top of the host's own bullets (the measured 45% allocation share of replicas).
+        internal static readonly bool visualOnlyReplicas =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_VISUAL_ONLY") == "1";
         private static bool auditLogged;
 
         private bool CreateRemoteProjectile(NetworkProjectile state)
@@ -1238,6 +1255,13 @@ namespace EtgMultiplayer
                     for (int i = 0; i < replicaColliders.Length; i++) replicaColliders[i].enabled = false;
                 }
                 projectile.specRigidbody.Velocity = Vector2.zero;
+                if (visualOnlyReplicas)
+                {
+                    projectile.specRigidbody.enabled = false;
+                    Rigidbody2D[] replicaBodies = go.GetComponentsInChildren<Rigidbody2D>(true);
+                    for (int i = 0; i < replicaBodies.Length; i++) replicaBodies[i].simulated = false;
+                    projectile.enabled = false;
+                }
                 return true;
             }
             catch (Exception e)

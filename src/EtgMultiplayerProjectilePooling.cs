@@ -91,6 +91,16 @@ namespace EtgMultiplayer
         internal void RestoreReusedComponentState(Projectile projectile)
         {
             if (projectile == null) return;
+            // Visual-only replicas switched the native movement and the physics body off; the
+            // object goes back to the engine pool, so every part of that has to be undone before
+            // the game can borrow it for one of its own bullets.
+            if (visualOnlyReplicas)
+            {
+                projectile.enabled = true;
+                if (projectile.specRigidbody != null) projectile.specRigidbody.enabled = true;
+                Rigidbody2D[] bodies = projectile.GetComponentsInChildren<Rigidbody2D>(true);
+                for (int i = 0; i < bodies.Length; i++) bodies[i].simulated = true;
+            }
             List<MonoBehaviour> disabled;
             if (pooledDisabledComponents.TryGetValue(projectile, out disabled))
             {
