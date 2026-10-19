@@ -135,8 +135,9 @@ namespace EtgMultiplayer
         // read through src/EtgMultiplayerIdentity.cs:24).  The product reads the revision at
         // runtime; this stub only has to agree with it, and the runner FAILS when it does not.
         // 2026-10-13: the shared tree moved Revision 131 -> 132 for the companion creator-slot
-        // suffix, so this constant was re-frozen to 132.
-        private const byte ProtocolRevision = 132;
+        // suffix; 2026-10-20 the #207 batch moved it 132 -> 133 (new additive 0xC4 channel), so this
+        // constant was re-frozen to 133.
+        private const byte ProtocolRevision = 133;
         private const uint Magic = 1;
         private class Peer { public int assignedSlot; public uint originBinding=77; public PeerHandle handle; public float lastRx; public int floor=1; }
         private bool IsClient = true, sessionStarted = true;
@@ -571,7 +572,7 @@ namespace EtgMultiplayer
             });
             // 合法 "p1" 的**完整接收链**正控：模板/live 独立，走产品**默认**开关
             // （`companionExtendedVariantWireEnabled = ProtocolRevision >= CompanionVariantWireRevision`，
-            // 本夹具把 `ProtocolRevision` 钉在 132），**不经任何手工置位**。链路必须真的经过
+            // 本夹具把 `ProtocolRevision` 钉在 133），**不经任何手工置位**。链路必须真的经过
             // `RefreshLocalCompanions -> SendCompanionState -> HandleCompanionState` 才构造代理，
             // 而不是拿变体直接调解析器；构造出来的对象必须是**第二槽**那一具，第一槽不得顶替。
             Case("legal p1 survives the full receive chain on the product default",delegate {
@@ -588,7 +589,7 @@ namespace EtgMultiplayer
                 LiveProcessor(gun,1).Bind(orbital.gameObject,t1.OrbitalPrefab);
                 owner.inventory.AllGuns.Add(gun);owner.orbitals.Add(orbital);
                 Check(EtgMultiplayerPlugin.companionExtendedVariantWireEnabled,
-                    "the product default enables the extended form at protocol 132");
+                    "the product default enables the extended form at protocol 133");
                 host.RefreshLocalCompanions();
                 Check(host.companionLocalLive.Count==1&&host.companionLocalLive[0].itemId==60
                     &&host.companionLocalLive[0].guid=="p1",
@@ -637,7 +638,7 @@ namespace EtgMultiplayer
                 // 旧 4 字节形式在这件物品上解出的是**第一个**非空 processor，而命中的是第二个
                 // ⇒ 两者不是同一具 ⇒ 旧形式会画错。放行开关没开时，这条身份的唯一正确处置是
                 // **不上线**（计数可见），而不是退回旧形式让对端挑一个别的可见对象顶上。
-                // 131 语义必须**显式**关掉扩展形式：产品默认由协议号派生（本夹具 132 ⇒ 默认开），
+                // 131 语义必须**显式**关掉扩展形式：产品默认由协议号派生（本夹具 133 ⇒ 默认开），
                 // 不能再依赖别处泄漏下来的 false 来冒充"默认关闭"。
                 bool extendedWasEnabled=EtgMultiplayerPlugin.companionExtendedVariantWireEnabled;
                 EtgMultiplayerPlugin.companionExtendedVariantWireEnabled=false;

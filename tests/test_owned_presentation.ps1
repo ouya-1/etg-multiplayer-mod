@@ -136,8 +136,8 @@ try {
     # 协议源身份同轮保存：将来协议号变了，不得仍冒称"当前版本通过"。
     $protocolIdentity = Get-Identity $protocolPath
     # 这个 gate 放在**正式执行之前**：先跑完再拒等于白跑一轮，还丢证据。
-    if ($protocolRevision -ne 132) {
-        throw ('The R13 compatibility controls are bound to revision 132, but the fenced source now declares ' + $protocolRevision)
+    if ($protocolRevision -ne 133) {
+        throw ('The R13 compatibility controls are bound to revision 133, but the fenced source now declares ' + $protocolRevision)
     }
 
     $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -200,7 +200,7 @@ try {
     Copy-Item -LiteralPath $protocolPath -Destination $work
     Copy-Item -LiteralPath $PSCommandPath -Destination $work
     $fixtureText = [IO.File]::ReadAllText($fixture)
-    # 把 fixture 里钉死的协议号**改写成真实值**，改不动就是 BLOCKED：不能手填一个数就声称验证了 132。
+    # 把 fixture 里钉死的协议号**改写成真实值**，改不动就是 BLOCKED：不能手填一个数就声称验证了 133。
     $pinPattern = 'private const byte ProtocolRevision = \d+;'
     if (![regex]::IsMatch($fixtureText, $pinPattern)) { throw "Protocol pin not found in $fixture" }
     $fixtureText = [regex]::Replace($fixtureText, $pinPattern, "private const byte ProtocolRevision = $protocolRevision;")
@@ -484,7 +484,7 @@ try {
         $output += @(Get-Content -LiteralPath (Join-Path $work 'run.log') -ErrorAction SilentlyContinue)
         $output += @(Get-Content -LiteralPath (Join-Path $work 'run.err.log') -ErrorAction SilentlyContinue)
     }
-    # ── R13 兼容补齐：131 对 132 拒绝 + 132 对 132 合法正控 ─────────────────
+    # ── R13 兼容补齐：132 对 133 拒绝 + 133 对 133 合法正控 ─────────────────
     # 独立第二次编译 / 第二次运行，两个 child 都走**同一个**有界助手、进**同一张**登记表。
     # 编译参数显式 `-noconfig` + 显式框架引用：不读任何 rsp，不隐式引入未围栏输入。
     $r13Exe = Join-Path $work 'R13Contracts.exe'
@@ -566,15 +566,15 @@ try {
         $r13Log = @(Get-Content -LiteralPath $r13LogPath)
         $r13Pass = @($r13Log | Where-Object { $_ -match '^PASS ' }).Count
         $r13FailLines = @($r13Log | Where-Object { $_ -match '^FAIL ' }).Count
-        # 两条 131/132 控制必须**本轮实际输出精确 PASS 标签、各恰 1 条**。
-        $r13Legal132Label = 'PASS join: the current protocol (132) and matching metadata open the transport'
-        $r13Reject131Label = 'PASS join: a 131 peer is refused by a 132 session and releases the half-built state'
+        # 两条 132/133 控制必须**本轮实际输出精确 PASS 标签、各恰 1 条**。
+        $r13Legal132Label = 'PASS join: the current protocol (133) and matching metadata open the transport'
+        $r13Reject131Label = 'PASS join: a 132 peer is refused by a 133 session and releases the half-built state'
         $r13Legal132 = @($r13Log | Where-Object { $_ -ceq $r13Legal132Label }).Count
         $r13Reject131 = @($r13Log | Where-Object { $_ -ceq $r13Reject131Label }).Count
         # 源字串证明也在清理前捕获（不许事后读 live 源）。
         $r13CopyText = [IO.File]::ReadAllText((Join-Path $work 'R13ContractTests.cs'))
-        $r13SourceHasControls = ($r13CopyText -match 'GoodMetadata\(131, 5\), 2, 132, 5') -and
-            ($r13CopyText -match 'GoodMetadata\(132, 5\), 2, 132, 5')
+        $r13SourceHasControls = ($r13CopyText -match 'GoodMetadata\(132, 5\), 2, 133, 5') -and
+            ($r13CopyText -match 'GoodMetadata\(133, 5\), 2, 133, 5')
         # 副本冻结证明：跑完后仍比**同一份最初 before 身份**（不是复制后重采样的值）。
         foreach ($c in $r13Copies) {
             $now = Get-Identity (Join-Path $work $c.name)
@@ -816,16 +816,16 @@ if (($r13Pass + $r13FailLines) -le 0) { throw 'The R13 suite reported no checks;
 if ($r13FailLines -ne $r13Reported) {
     throw ('R13 snapshot has ' + $r13FailLines + ' FAIL lines but its summary reported ' + $r13Reported)
 }
-# 两条 131/132 控制：必须本轮**实际输出**精确 PASS 标签，各恰 1 条。
+# 两条 132/133 控制：必须本轮**实际输出**精确 PASS 标签，各恰 1 条。
 if ($r13Legal132 -ne 1) {
-    throw ('The 132-vs-132 legal control must emit exactly one PASS label; observed ' + $r13Legal132)
+    throw ('The 133-vs-133 legal control must emit exactly one PASS label; observed ' + $r13Legal132)
 }
 if ($r13Reject131 -ne 1) {
-    throw ('The 131-vs-132 rejection control must emit exactly one PASS label; observed ' + $r13Reject131)
+    throw ('The 132-vs-133 rejection control must emit exactly one PASS label; observed ' + $r13Reject131)
 }
 # 源字串证明读的是**本轮冻结副本**在清理前捕获的文本，不是 live 源。
 if (-not $r13SourceHasControls) {
-    throw 'Both 131/132 controls must be present in this round frozen copy of R13ContractTests.cs'
+    throw 'Both 132/133 controls must be present in this round frozen copy of R13ContractTests.cs'
 }
 if (@($r13Copies).Count -ne 4) {
     throw ('Expected four frozen R13 copies with before/copy identity; observed ' + @($r13Copies).Count)

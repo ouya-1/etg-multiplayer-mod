@@ -193,27 +193,27 @@ public static class R13ContractTests
             "cancel: no host session can start from a stale callback");
 
         // ---- S-04：metadata 校验（协议/资产/内容白名单）----------------
-        // 协议号取**当前真实的一对**：132 是本候选的 revision（`src/EtgMultiplayerProtocol.cs`
-        // `public const byte Revision`），131 是上一代。会话侧与 metadata 侧都必须显式写出，
+        // 协议号取**当前真实的一对**：133 是本候选的 revision（`src/EtgMultiplayerProtocol.cs`
+        // `public const byte Revision`），132 是上一代。会话侧与 metadata 侧都必须显式写出，
         // 否则这条控制只是在比两个历史占位号，冒充"当前版本准入已验"。
         SteamLobbySession joiner = new SteamLobbySession(true);
         int joinGen = joiner.BeginJoinLobby("109775241000000001");
         SteamLobbyDecision decision = joiner.HandleLobbyEnter(joinGen, true, "109775241000000001",
-            GoodMetadata(132, 5), 2, 132, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
+            GoodMetadata(133, 5), 2, 133, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
         Check(decision.OpenTransport && joiner.Phase == SteamLobbyPhase.OpeningTransport,
-            "join: the current protocol (132) and matching metadata open the transport");
+            "join: the current protocol (133) and matching metadata open the transport");
 
         SteamLobbySession wrongProtocol = new SteamLobbySession(true);
         int wpGen = wrongProtocol.BeginJoinLobby("109775241000000001");
         SteamLobbyDecision wp = wrongProtocol.HandleLobbyEnter(wpGen, true, "109775241000000001",
-            GoodMetadata(131, 5), 2, 132, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
+            GoodMetadata(132, 5), 2, 133, 5, "A1B2C3D4", SteamTransportCapabilities.Sockets);
         Check(!wp.OpenTransport && wp.ReleaseHalfBuilt && wrongProtocol.MetadataRejected == 1,
-            "join: a 131 peer is refused by a 132 session and releases the half-built state");
+            "join: a 132 peer is refused by a 133 session and releases the half-built state");
 
         SteamLobbySession wrongAssets = new SteamLobbySession(true);
         int waGen = wrongAssets.BeginJoinLobby("109775241000000001");
         SteamLobbyDecision wa = wrongAssets.HandleLobbyEnter(waGen, true, "109775241000000001",
-            GoodMetadata(132, 5), 2, 132, 4, "A1B2C3D4", SteamTransportCapabilities.Sockets);
+            GoodMetadata(133, 5), 2, 133, 4, "A1B2C3D4", SteamTransportCapabilities.Sockets);
         Check(!wa.OpenTransport && wrongAssets.MetadataRejected == 1,
             "join: a recovery revision mismatch is refused");
 

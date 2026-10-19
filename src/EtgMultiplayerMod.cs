@@ -738,6 +738,23 @@ namespace EtgMultiplayer
             // send interval.  F2: enemy snapshots run at 10Hz, so same-frame
             // backlog drains keep 100ms of source spacing between samples.
             public readonly PositionSampleHistory history = new PositionSampleHistory(0.1f);
+            // #207：SnakeGuy vfx 子物体的独立相位（主机 = 最后发出的采样，客机 = 最后施加的采样；
+            // seq wrap-safe）。Transform/Animator/Sprite 是两端的解析缓存；x/y/z/rot/scale 是线上
+            // 量化后的 last-sent/last-applied 值，也是证据里子相位行的真源。
+            public uint childAnimPathHash;
+            public Transform childAnimTransform;
+            public tk2dSpriteAnimator childAnimAnimator;
+            public tk2dBaseSprite childAnimSprite;
+            public uint childAnimSeq;
+            public uint childAnimHostUtcMs;
+            public uint childAnimAppliedUtcMs;
+            public uint childAnimClipHash;
+            public byte childAnimClipIndex;
+            public byte childAnimFrame;
+            public bool childAnimVisible;
+            public bool childAnimPrimed;
+            public int childAnimSentFrame;
+            public short childAnimX, childAnimY, childAnimZ, childAnimRot, childAnimScale;
         }
 
         // Plain-data copy of one enemy record.  The decode phase fills these
@@ -2470,6 +2487,8 @@ namespace EtgMultiplayer
             // #240：血量读数可能比定义先到（新实体的定义晚一个往返）——建出镜像的这一刻落上去，
             // 否则这一具会一直停在 prefab 的满血值上（实测 B 端 key=33 恒 90/90 的成因之一）。
             ApplyPendingEnemyHealth(id, st.actor);
+            // #207：子相位读数可能比定义先到（新实体的定义晚一个往返）——建出镜像的这一刻落上去。
+            ApplyPendingEnemyChildAnim(id, st.actor);
             PendingEnemyPose pose;
             if (pendingEnemyPoses.TryGetValue(id, out pose))
             {
@@ -2828,6 +2847,8 @@ namespace EtgMultiplayer
                 }
                 // #240：血量镜像的采样/快照（只读本端 `HealthHaver`，不改变任何伤害链）。
                 TickEnemyHealth(dt);
+                // #207：SnakeGuy vfx 子物体相位的采样（变化即发 + 30 帧心跳；不改根 0x10）。
+                TickEnemyChildAnim();
             }
             else if (IsClient)
             {
@@ -2837,6 +2858,8 @@ namespace EtgMultiplayer
                 TickEnemyRecovery(dt);
                 // #240：等定义时先存下的血量读数按寿命过期（实体一直没来的那种）。
                 TickPendingEnemyHealth(dt);
+                // #207：等定义时先存下的子相位记录同样按寿命过期（实体/路径一直没来的那种）。
+                TickPendingEnemyChildAnim(dt);
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -4087,6 +4110,470 @@ namespace EtgMultiplayer
             }
         }
 
+        // =========================================================================================
+        // #207：SnakeGuy 的 vfx 子物体独立相位通道（0xC4，主机 → 全体，floor 作用域）。
+        //
+        // 票面 5327 的退回原文要求补一条独立子物体相位通道：子物体路径/挂点 + clip 名 + frame
+        // （含局部变换），并且不得用根身体 0x10 顶替。SnakeGuy（GUID e861e59012954ab2b9b6977da85cb83c）
+        // 的 vfx 子物体上有自己的 tk2dSpriteAnimator（可渲染 clip 仅 attack_vfx，19 帧 @ 12fps；
+        // 根是 attack，15 帧 @ 12fps），所以这里单独为它记一份相位：
+        //   * 主机：每一帧读子物体自己的 clip 名/帧/可见性/局部变换，只有变化或 30 帧心跳才发一条
+        //     记录（逐实体 seq 递增，≤ MaxRecords 一条数据报）；只采样注册表里的 guid。
+        //   * 客机：收到后按路径 hash 解析本端复制体上的同一个子物体，用子动画器自己的
+        //     Play + SetFrame 手工贴相位（不启用副本动画器、不跑 AI），并按可见位切 renderer。
+        //   * 既有 0x10 一个字节都不改：本通道是加法型，旧端在 IsCompletePacket 的 default 与
+        //     IsWorldPayload 白名单两处静默丢掉它（行为退回到今天）。
+        // 线上布局/量化的真源是 EtgMultiplayerEnemyChildAnimWire；本段只做采样/应用与有界计数。
+        // =========================================================================================
+
+        private const int EnemyChildAnimHeartbeatFrames = 30;
+        private const float EnemyChildAnimPendingSeconds = 6f;
+        private const int EnemyChildAnimPendingMax = 64;
+        private const int EnemyChildAnimLogCap = 12;
+        private const float EnemyChildAnimLogSeconds = 1f;
+
+        private sealed class PendingEnemyChildAnim
+        {
+            public uint pathHash;
+            public uint clipHash;
+            public byte clipIndex;
+            public byte frame;
+            public byte flags;
+            public short x;
+            public short y;
+            public short z;
+            public short rot;
+            public short scale;
+            public uint seq;
+            public uint hostUtcMs;
+            public float until;
+        }
+
+        private readonly List<EnemyChildAnimWire.Record> enemyChildAnimBatch =
+            new List<EnemyChildAnimWire.Record>();
+        private readonly EnemyChildAnimWire.Record enemyChildAnimScratchRecord = new EnemyChildAnimWire.Record();
+        private readonly Dictionary<int, PendingEnemyChildAnim> enemyChildAnimPending =
+            new Dictionary<int, PendingEnemyChildAnim>();
+        private readonly List<int> enemyChildAnimScratch = new List<int>();
+        private readonly Dictionary<int, float> enemyChildAnimLogAt = new Dictionary<int, float>();
+        private int enemyChildAnimQueued;
+        private float enemyChildAnimPendingTimer;
+        private long enemyChildAnimSentRecords, enemyChildAnimReceived, enemyChildAnimApplied;
+        private long enemyChildAnimStaleSeq, enemyChildAnimUnknownPath, enemyChildAnimUnknownClip;
+        private long enemyChildAnimMissingActor, enemyChildAnimResolveFailed, enemyChildAnimIndexMismatch;
+        private long enemyChildAnimRejected, enemyChildAnimLogLines;
+
+        private static uint EnemyChildAnimNowUtcMs()
+        {
+            return (uint)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond);
+        }
+
+        private EnemyChildAnimWire.Record GetEnemyChildAnimRecord(int index)
+        {
+            while (enemyChildAnimBatch.Count <= index) enemyChildAnimBatch.Add(new EnemyChildAnimWire.Record());
+            return enemyChildAnimBatch[index];
+        }
+
+        // 解析/缓存子物体与动画器。路径来自注册表（本票只有 SnakeGuy → vfx），找不到就保持未绑定、
+        // 下一帧重试；不臆造挂点、不退化成根动画器（票面失败条：不得用根 0x10 顶替）。
+        private bool BindEnemyChildAnimState(EnemyState state, string path)
+        {
+            if (state == null || state.actor == null) return false;
+            state.childAnimPathHash = EnemyChildAnimWire.HashText(path);
+            if (state.childAnimTransform != null && state.childAnimAnimator != null && state.childAnimSprite != null)
+                return true;
+            Transform child = null;
+            try { child = state.actor.transform.Find(path); }
+            catch (Exception) { child = null; }
+            if (child == null)
+            {
+                try
+                {
+                    Transform[] all = state.actor.GetComponentsInChildren<Transform>(true);
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        if (all[i] == null) continue;
+                        if (!String.Equals(all[i].name, path, StringComparison.Ordinal)) continue;
+                        child = all[i];
+                        break;
+                    }
+                }
+                catch (Exception) { child = null; }
+            }
+            if (child == null)
+            {
+                enemyChildAnimResolveFailed++;
+                return false;
+            }
+            tk2dSpriteAnimator animator = null;
+            try { animator = child.GetComponent<tk2dSpriteAnimator>(); }
+            catch (Exception) { animator = null; }
+            if (animator == null)
+            {
+                try
+                {
+                    AIAnimator ai = child.GetComponent<AIAnimator>();
+                    if (ai != null) animator = ai.spriteAnimator;
+                }
+                catch (Exception) { animator = null; }
+            }
+            tk2dBaseSprite sprite = null;
+            try { sprite = child.GetComponent<tk2dBaseSprite>(); }
+            catch (Exception) { sprite = null; }
+            if (sprite == null && animator != null) sprite = animator.sprite;
+            if (animator == null || sprite == null)
+            {
+                enemyChildAnimResolveFailed++;
+                return false;
+            }
+            state.childAnimTransform = child;
+            state.childAnimAnimator = animator;
+            state.childAnimSprite = sprite;
+            return true;
+        }
+
+        // 主机：只采样注册表里的 enemy，变化或心跳才排队；组包成功才记账（会话未开时下一帧重试）。
+        private void TickEnemyChildAnim()
+        {
+            if (enemyStates.Count == 0) { enemyChildAnimQueued = 0; return; }
+            // 会话未开时单机不该为这一票的怪反复组包：没有接收方，广播必然失败，
+            // 记账也不会前进（childAnimSentFrame 不动 → 每帧都“变化”）。直接跳过，
+            // 会话一旦开始 childAnimPrimed 仍是 false，第一条变化记录会把当前相位补齐。
+            if (!sessionStarted) { enemyChildAnimQueued = 0; return; }
+            int frame = Time.frameCount;
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            {
+                EnemyState state = kv.Value;
+                if (state == null || state.actor == null) continue;
+                string path;
+                if (!EnemyChildAnimWire.TryGetChildPath(state.guid, out path)) continue;
+                if (sessionStarted && state.floor != hostFloorCounter) continue;
+                if (!BindEnemyChildAnimState(state, path)) continue;
+                tk2dSpriteAnimator animator = state.childAnimAnimator;
+                Transform child = state.childAnimTransform;
+                if (animator == null || child == null) continue;
+                tk2dSpriteAnimationClip clip = animator.CurrentClip;
+                if (clip == null || clip.frames == null || clip.frames.Length == 0) continue;
+                if (clip.name == null) continue;
+                uint clipHash = EnemyChildAnimWire.HashText(clip.name);
+                byte clipIndex = 0;
+                if (animator.Library != null && animator.Library.clips != null)
+                {
+                    int index = Array.IndexOf(animator.Library.clips, clip);
+                    if (index >= 0 && index <= 255) clipIndex = (byte)index;
+                }
+                int frameIndex = Mathf.Clamp(animator.CurrentFrame, 0, clip.frames.Length - 1);
+                bool visible = false;
+                tk2dBaseSprite sprite = state.childAnimSprite;
+                if (sprite != null && sprite.renderer != null)
+                    visible = sprite.renderer.enabled && sprite.gameObject.activeInHierarchy;
+                Vector3 localPosition = child.localPosition;
+                Vector3 localEuler = child.localEulerAngles;
+                Vector3 localScale = child.localScale;
+                short x = EnemyChildAnimWire.QuantizePosition(localPosition.x);
+                short y = EnemyChildAnimWire.QuantizePosition(localPosition.y);
+                short z = EnemyChildAnimWire.QuantizePosition(localPosition.z);
+                short rot = EnemyChildAnimWire.QuantizeRotationZ(localEuler.z);
+                short scale = EnemyChildAnimWire.QuantizeScale(localScale.x);
+                bool changed = !state.childAnimPrimed
+                    || state.childAnimClipHash != clipHash
+                    || state.childAnimClipIndex != clipIndex
+                    || state.childAnimFrame != (byte)frameIndex
+                    || state.childAnimVisible != visible
+                    || state.childAnimX != x || state.childAnimY != y || state.childAnimZ != z
+                    || state.childAnimRot != rot || state.childAnimScale != scale;
+                bool heartbeat = frame - state.childAnimSentFrame >= EnemyChildAnimHeartbeatFrames;
+                if (!changed && !heartbeat) continue;
+                if (enemyChildAnimQueued >= EnemyChildAnimWire.MaxRecords) FlushEnemyChildAnimBatch();
+                EnemyChildAnimWire.Record record = GetEnemyChildAnimRecord(enemyChildAnimQueued);
+                record.id = (ushort)kv.Key;
+                record.pathHash = state.childAnimPathHash;
+                record.clipHash = clipHash;
+                record.clipIndex = clipIndex;
+                record.frame = (byte)frameIndex;
+                record.flags = (byte)(EnemyChildAnimWire.FlagClipValid
+                    | (visible ? EnemyChildAnimWire.FlagVisible : 0)
+                    | EnemyChildAnimWire.FlagTransformValid);
+                record.x = x;
+                record.y = y;
+                record.z = z;
+                record.rot = rot;
+                record.scale = scale;
+                record.seq = state.childAnimSeq + 1u;
+                record.hostUtcMs = EnemyChildAnimNowUtcMs();
+                enemyChildAnimQueued++;
+            }
+            FlushEnemyChildAnimBatch();
+        }
+
+        private void FlushEnemyChildAnimBatch()
+        {
+            int queued = enemyChildAnimQueued;
+            enemyChildAnimQueued = 0;
+            int start = 0;
+            while (start < queued)
+            {
+                int count = Math.Min(EnemyChildAnimWire.MaxRecords, queued - start);
+                byte[] packet = EnemyChildAnimWire.Build(ProtocolRevision, enemyChildAnimBatch, start, count);
+                if (packet == null) break;
+                if (!BroadcastWorldPacket(packet)) break;   // 会话未开：不留账，下一帧重来
+                for (int i = 0; i < count; i++) CommitEnemyChildAnimHost(enemyChildAnimBatch[start + i]);
+                enemyChildAnimSentRecords += count;
+                start += count;
+            }
+        }
+
+        private void CommitEnemyChildAnimHost(EnemyChildAnimWire.Record record)
+        {
+            EnemyState state;
+            if (!enemyStates.TryGetValue(record.id, out state) || state == null) return;
+            state.childAnimPathHash = record.pathHash;
+            state.childAnimClipHash = record.clipHash;
+            state.childAnimClipIndex = record.clipIndex;
+            state.childAnimFrame = record.frame;
+            state.childAnimVisible = (record.flags & EnemyChildAnimWire.FlagVisible) != 0;
+            state.childAnimX = record.x;
+            state.childAnimY = record.y;
+            state.childAnimZ = record.z;
+            state.childAnimRot = record.rot;
+            state.childAnimScale = record.scale;
+            state.childAnimSeq = record.seq;
+            state.childAnimHostUtcMs = record.hostUtcMs;
+            state.childAnimSentFrame = Time.frameCount;
+            state.childAnimPrimed = true;
+        }
+
+        private void HandleEnemyChildAnim(byte[] data)
+        {
+            if (!IsClient) return;
+            if (!EnemyChildAnimWire.Validate(data, ProtocolRevision)) { enemyChildAnimRejected++; return; }
+            int count = data[EnemyChildAnimWire.CountOffset];
+            for (int i = 0; i < count; i++)
+            {
+                EnemyChildAnimWire.Record record = enemyChildAnimScratchRecord;
+                if (!EnemyChildAnimWire.ReadRecord(data, i, record)) continue;
+                enemyChildAnimReceived++;
+                int id = record.id;
+                EnemyState state;
+                AIActor actor = null;
+                if (enemyStates.TryGetValue(id, out state) && state != null) actor = state.actor;
+                if (actor == null) { DeferEnemyChildAnim(record); continue; }
+                ApplyEnemyChildAnimRecord(id, state, actor, record);
+            }
+        }
+
+        private void DeferEnemyChildAnim(EnemyChildAnimWire.Record record)
+        {
+            enemyChildAnimMissingActor++;
+            PendingEnemyChildAnim existing;
+            if (enemyChildAnimPending.TryGetValue(record.id, out existing)
+                && !IsEnemySampleNewer(record.seq, existing.seq)) return;
+            if (!enemyChildAnimPending.ContainsKey(record.id)
+                && enemyChildAnimPending.Count >= EnemyChildAnimPendingMax) return;
+            PendingEnemyChildAnim pending = new PendingEnemyChildAnim();
+            pending.pathHash = record.pathHash;
+            pending.clipHash = record.clipHash;
+            pending.clipIndex = record.clipIndex;
+            pending.frame = record.frame;
+            pending.flags = record.flags;
+            pending.x = record.x;
+            pending.y = record.y;
+            pending.z = record.z;
+            pending.rot = record.rot;
+            pending.scale = record.scale;
+            pending.seq = record.seq;
+            pending.hostUtcMs = record.hostUtcMs;
+            pending.until = Time.unscaledTime + EnemyChildAnimPendingSeconds;
+            enemyChildAnimPending[record.id] = pending;
+        }
+
+        // 定义比读数晚到（新实体的 MsgEnemySpawn 晚一个往返）：建出镜像时把等着的那条落上去。
+        private void ApplyPendingEnemyChildAnim(int id, AIActor actor)
+        {
+            if (actor == null) return;
+            PendingEnemyChildAnim pending;
+            if (!enemyChildAnimPending.TryGetValue(id, out pending)) return;
+            enemyChildAnimPending.Remove(id);
+            if (Time.unscaledTime >= pending.until) return;
+            EnemyState state;
+            if (!enemyStates.TryGetValue(id, out state) || state == null) return;
+            EnemyChildAnimWire.Record record = enemyChildAnimScratchRecord;
+            record.id = (ushort)id;
+            record.pathHash = pending.pathHash;
+            record.clipHash = pending.clipHash;
+            record.clipIndex = pending.clipIndex;
+            record.frame = pending.frame;
+            record.flags = pending.flags;
+            record.x = pending.x;
+            record.y = pending.y;
+            record.z = pending.z;
+            record.rot = pending.rot;
+            record.scale = pending.scale;
+            record.seq = pending.seq;
+            record.hostUtcMs = pending.hostUtcMs;
+            ApplyEnemyChildAnimRecord(id, state, actor, record);
+        }
+
+        private void TickPendingEnemyChildAnim(float dt)
+        {
+            enemyChildAnimPendingTimer += dt;
+            if (enemyChildAnimPendingTimer < 0.5f) return;
+            enemyChildAnimPendingTimer = 0f;
+            if (enemyChildAnimPending.Count == 0) return;
+            enemyChildAnimScratch.Clear();
+            foreach (KeyValuePair<int, PendingEnemyChildAnim> kv in enemyChildAnimPending)
+                if (Time.unscaledTime >= kv.Value.until) enemyChildAnimScratch.Add(kv.Key);
+            for (int i = 0; i < enemyChildAnimScratch.Count; i++) enemyChildAnimPending.Remove(enemyChildAnimScratch[i]);
+            enemyChildAnimScratch.Clear();
+        }
+
+        // 客机落写：clip 名 hash 是真源（clipIndex 交叉校验）、seq 拒乱序，Play+SetFrame 手工贴帧，
+        // 不启用副本动画器、不跑 AI；可见位与局部变换照抄权威端。
+        private void ApplyEnemyChildAnimRecord(int id, EnemyState state, AIActor actor,
+            EnemyChildAnimWire.Record record)
+        {
+            if (actor == null || state == null) return;
+            string path;
+            if (!EnemyChildAnimWire.TryGetChildPath(state.guid, out path))
+            {
+                enemyChildAnimUnknownPath++;
+                return;
+            }
+            if (record.pathHash != EnemyChildAnimWire.HashText(path))
+            {
+                enemyChildAnimUnknownPath++;
+                return;
+            }
+            if (!BindEnemyChildAnimState(state, path)) return;
+            if (state.childAnimPrimed && !IsEnemySampleNewer(record.seq, state.childAnimSeq))
+            {
+                enemyChildAnimStaleSeq++;
+                return;
+            }
+            tk2dSpriteAnimator animator = state.childAnimAnimator;
+            tk2dSpriteAnimationClip clip = null;
+            bool clipValid = (record.flags & EnemyChildAnimWire.FlagClipValid) != 0;
+            if (clipValid)
+            {
+                if (animator == null || animator.Library == null || animator.Library.clips == null)
+                {
+                    enemyChildAnimUnknownClip++;
+                    return;
+                }
+                tk2dSpriteAnimationClip[] clips = animator.Library.clips;
+                for (int i = 0; i < clips.Length; i++)
+                {
+                    if (clips[i] == null || clips[i].name == null) continue;
+                    if (EnemyChildAnimWire.HashText(clips[i].name) != record.clipHash) continue;
+                    clip = clips[i];
+                    break;
+                }
+                if (clip == null)
+                {
+                    enemyChildAnimUnknownClip++;
+                    return;
+                }
+                if (clips.Length > 0)
+                {
+                    int expected = Array.IndexOf(clips, clip);
+                    if (expected >= 0 && expected != record.clipIndex) enemyChildAnimIndexMismatch++;
+                }
+                int frameIndex = Mathf.Clamp((int)record.frame, 0, clip.frames.Length - 1);
+                try
+                {
+                    // 只在换 clip 时 Play：同一 clip 内逐条 SetFrame 贴相位，避免每包重播动画事件。
+                    if (animator.CurrentClip != clip) animator.Play(clip);
+                    animator.SetFrame(frameIndex, false);
+                }
+                catch (Exception)
+                {
+                    enemyChildAnimUnknownClip++;
+                    return;
+                }
+                state.childAnimClipHash = record.clipHash;
+                state.childAnimClipIndex = record.clipIndex;
+                state.childAnimFrame = (byte)frameIndex;
+            }
+            if ((record.flags & EnemyChildAnimWire.FlagVisible) != 0)
+            {
+                if (state.childAnimSprite != null && state.childAnimSprite.renderer != null)
+                    state.childAnimSprite.renderer.enabled = true;
+                state.childAnimVisible = true;
+            }
+            else
+            {
+                if (state.childAnimSprite != null && state.childAnimSprite.renderer != null)
+                    state.childAnimSprite.renderer.enabled = false;
+                state.childAnimVisible = false;
+            }
+            if ((record.flags & EnemyChildAnimWire.FlagTransformValid) != 0 && state.childAnimTransform != null)
+            {
+                Transform child = state.childAnimTransform;
+                child.localPosition = new Vector3(
+                    EnemyChildAnimWire.DequantizePosition(record.x),
+                    EnemyChildAnimWire.DequantizePosition(record.y),
+                    EnemyChildAnimWire.DequantizePosition(record.z));
+                float scale = EnemyChildAnimWire.DequantizeScale(record.scale);
+                if (scale > 0f) child.localScale = new Vector3(scale, scale, scale);
+                child.localRotation = Quaternion.Euler(0f, 0f, EnemyChildAnimWire.DequantizeRotationZ(record.rot));
+                state.childAnimX = record.x;
+                state.childAnimY = record.y;
+                state.childAnimZ = record.z;
+                state.childAnimRot = record.rot;
+                state.childAnimScale = record.scale;
+            }
+            state.childAnimPathHash = record.pathHash;
+            state.childAnimSeq = record.seq;
+            state.childAnimHostUtcMs = record.hostUtcMs;
+            state.childAnimAppliedUtcMs = EnemyChildAnimNowUtcMs();
+            state.childAnimPrimed = true;
+            enemyChildAnimApplied++;
+            LogEnemyChildAnimClient(id, state);
+        }
+
+        private void LogEnemyChildAnimClient(int id, EnemyState state)
+        {
+            if (enemyChildAnimLogLines >= EnemyChildAnimLogCap) return;
+            float now = Time.unscaledTime;
+            float last;
+            if (enemyChildAnimLogAt.TryGetValue(id, out last) && now - last < EnemyChildAnimLogSeconds) return;
+            enemyChildAnimLogAt[id] = now;
+            enemyChildAnimLogLines++;
+            LogBoth("ENEMY-CHILD-ANIM key=" + id
+                + " clip=" + state.childAnimClipHash.ToString("X8")
+                + " index=" + state.childAnimClipIndex
+                + " frame=" + state.childAnimFrame
+                + " visible=" + (state.childAnimVisible ? 1 : 0)
+                + " seq=" + state.childAnimSeq
+                + " hostUtcMs=" + state.childAnimHostUtcMs
+                + " appliedUtcMs=" + state.childAnimAppliedUtcMs);
+        }
+
+        // 楼层/会话级清理：与 ResetEnemyHealthState 同一处调用（逐实体表按层重开）。
+        private void ResetEnemyChildAnimState()
+        {
+            enemyChildAnimQueued = 0;
+            enemyChildAnimPending.Clear();
+            enemyChildAnimScratch.Clear();
+            enemyChildAnimLogAt.Clear();
+            enemyChildAnimPendingTimer = 0f;
+        }
+
+        private string DescribeEnemyChildAnim()
+        {
+            return "echild[tx=" + enemyChildAnimSentRecords
+                + ":rx" + enemyChildAnimReceived
+                + ":app" + enemyChildAnimApplied
+                + ":stale" + enemyChildAnimStaleSeq
+                + ":nopath" + enemyChildAnimUnknownPath
+                + ":noclip" + enemyChildAnimUnknownClip
+                + ":noactor" + enemyChildAnimMissingActor
+                + ":resolve" + enemyChildAnimResolveFailed
+                + ":idx" + enemyChildAnimIndexMismatch
+                + ":rej" + enemyChildAnimRejected
+                + ":pend" + enemyChildAnimPending.Count
+                + ":log" + enemyChildAnimLogLines + "]";
+        }
         private void ClearEnemies()
         {
             ClearAuthoredAudioCapture();
@@ -4154,6 +4641,8 @@ namespace EtgMultiplayer
             ResetEnemyStatusState();
             // #240：血量镜像的逐实体表（上次发过的值/已见的序号/待定读数/日志节流）同样是楼层级。
             ResetEnemyHealthState();
+            // #207：子相位通道的待定记录/日志节流也是楼层级（逐实体字段随 EnemyState 一起清）。
+            ResetEnemyChildAnimState();
             // P5-26：Jammed 的镜像表/判定上下文/重发环也是楼层级（`nextEnemyId` 在同一处归零）。
             ResetJammedState("floor or session reset");
             // P5-5：LotJ 的 present/镜像/上报重发环同样是楼层级（原生 `Dungeon.CurseReaperActive`
@@ -5453,6 +5942,9 @@ namespace EtgMultiplayer
             else if (type == MsgEnemyStatus) { if (IsClient) HandleEnemyStatus(data); }
             // #240：主机权威的敌人血量（按实例级线上 id；既有的 Boss 帧通道只覆盖带血条的敌人）。
             else if (type == EnemyHealthWire.Message) { if (IsClient) HandleEnemyHealth(data); }
+            // #207：主机权威的 SnakeGuy vfx 子物体相位（子路径 + clip 名 + frame + 局部变换，
+            // 独立于根 0x10；旧端在两处静默丢弃该 opcode）。
+            else if (type == EnemyChildAnimWire.Message) { if (IsClient) HandleEnemyChildAnim(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -5704,6 +6196,10 @@ namespace EtgMultiplayer
                 // magic/type/mode/count/revision + 严格长度（截断的包绝不半解码成"某几个敌人的血量"）。
                 case EnemyHealthWire.Message:
                     return EnemyHealthWire.Validate(data, ProtocolRevision);
+                // #207：SnakeGuy vfx 子物体相位。形状的真源是 `EnemyChildAnimWire`（Unity-free）：
+                // magic/type/count/revision/保留位 + 严格长度（截断的包绝不半解码成"某几个子相位"）。
+                case EnemyChildAnimWire.Message:
+                    return EnemyChildAnimWire.Validate(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
@@ -7162,6 +7658,8 @@ namespace EtgMultiplayer
             sb.Append(", " + DescribeEnemyStatus());
             // #240：血量镜像的取证计数（tx 三路 / rx / 落写 / 拒收 / 待定 / 日志行数）。
             sb.Append(", " + DescribeEnemyHealth());
+            // #207：子相位通道的取证计数（tx / rx / 落写 / 拒收 / 未知路径·clip / 待定 / 日志行数）。
+            sb.Append(", " + DescribeEnemyChildAnim());
             sb.Append(", pkc=" + DescribePickupCounters());
             sb.Append(", env=" + DescribeEnvironmentIndex());
             sb.Append(", " + DescribeReplicaPresentation());

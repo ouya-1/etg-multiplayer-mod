@@ -119,6 +119,9 @@ public static class ProjectileInstanceArenaPlan
     // #71: the original Meduzi StoneEyesBehavior expanding wave, measured in the same peer-identical
     // empty room because the ring has to reach the measured player at a fixed distance.
     public const string MeduziStoneEyesInstanceId = "meduzi-stone-eyes-wave";
+    // #207: the SnakeGuy vfx child-phase entry needs the same peer-identical decoration-free room:
+    // the child clip/frame/latency rows only join when both peers measure the same arena geometry.
+    public const string SnakeGuyPartsPoseInstanceId = "snake-guy-parts-pose";
     // #81: the Blobulord entrance/death driver needs the same peer-identical, decoration-free room.
     // Its own recorded trigger (BossIntroBlobulordInstance.cs:1092) is entered through the intro
     // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
@@ -540,6 +543,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(HelicopterLightningInstanceId, Default),
         new Admission(CircleBurstChallengeInstanceId, Default),
         new Admission(MeduziStoneEyesInstanceId, Default),
+        new Admission(SnakeGuyPartsPoseInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

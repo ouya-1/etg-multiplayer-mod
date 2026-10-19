@@ -248,10 +248,10 @@ public class tk2dSpriteCollectionData : UnityEngine.MonoBehaviour { }
 namespace EtgMultiplayer
 {
     // Controlled stand-in for the shared WireProtocol revision carrier. The real
-    // file is owned by another worker (now 132); this fixture only needs a
+    // file is owned by another worker (the #207 batch moved it to 133); this fixture only needs a
     // self-consistent value because Encode/TryRead take the revision as an
     // argument, so the channel is exercised without binding to that file.
-    public static class WireProtocol { public const uint Magic = 0x4554474Du; public const byte Revision = 132; }
+    public static class WireProtocol { public const uint Magic = 0x4554474Du; public const byte Revision = 133; }
 
     public partial class EtgMultiplayerPlugin
     {

@@ -504,7 +504,13 @@ namespace EtgMultiplayer
         //   逐实体 `seq` 防乱序）。既有报文一个字节都不改，旧端在 `IsCompletePacket` 的
         //   `default: return false` 与 `IsWorldPayload` 白名单两处静默丢掉它（= 今天的行为），
         //   所以不需要升版。长度/偏移的真源是 `EnemyHealthWire`，本段照抄它。
-        public const byte Revision = 132;
+        // 133（2026-10-20，本批唯一一次升版；#207 是本批最先落地票）：新增 0xC4 = MsgEnemyChildAnim，
+        // SnakeGuy 的 vfx 子物体独立相位通道（子物体路径 hash + clip 名 hash + frame + 可见位 +
+        // 局部变换量化 + 逐实体 seq，主机 → 全体，State 线上可丢、30 帧心跳覆盖）。既有报文一个
+        // 字节都不改；旧端在 IsCompletePacket 的 default 与 IsWorldPayload 白名单两处静默丢掉 0xC4
+        // （= 今天的行为）。opcode 分配：#203=0xC3、#207=0xC4、#205=0x1B、#208=0x1C、#196=0x1D；
+        // 0xC5 作废、任何票不得使用。形状真源是 `EtgMultiplayerEnemyChildAnimWire`。
+        public const byte Revision = 133;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -358,6 +358,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #74: this entry's own per-frame sampler, dispatched from the same LateUpdate chain and a
         // no-op unless forge-flame-pipe-contact is the instance this launch selected.
         if (ForgeFlamePipeMode) ObserveForgeFlamePipeFrame();
+        // #207: the SnakeGuy vfx child-phase entry's own per-frame sampler (a no-op unless the
+        // snake-guy-parts-pose instance selected this launch).
+        if (SnakeGuyPartsPoseMode) ObserveSnakeGuyPartsPoseFrame();
         // #68: this entry's own per-frame sampler, dispatched from the same LateUpdate chain and a
         // no-op unless metalgearrat-laser-hold is the instance this launch selected.
         if (MetalGearRatLaserMode) ObserveMetalGearRatLaserFrame();
@@ -1425,6 +1428,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (DragunRocketMode) yield return DragunRocketChecks();
                 // #74: the flame pipe contact entry's own check group; every other entry keeps its branch.
                 else if (ForgeFlamePipeMode) yield return ForgeFlamePipeChecks();
+                // #207: the SnakeGuy vfx child-phase entry owns its own check group.
+                else if (SnakeGuyPartsPoseMode) yield return SnakeGuyPartsPoseChecks();
                 else if (MetalGearRatLaserMode) yield return MetalGearRatLaserChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
