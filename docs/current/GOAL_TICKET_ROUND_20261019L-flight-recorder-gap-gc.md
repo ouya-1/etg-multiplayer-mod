@@ -615,7 +615,7 @@ if (phase == 0) cullT = t; else if (phase == 1) preT = t; else postT = t;
 | 记录仪保留的 20 条 ALLOC-SPIKE | 18 条 `gc0=1` + 2 条 `gc0=0` | 18 条回收相关样本：`wallMs` 130.8–158.2、`cpuMs` 125.0–156.3、GAP 124–151 ms |
 
 记录仪的 `cpuMs`/`GAP` **只能描述这 18 条记录仪样本**，不能套给 TSV 的 6 条（采样边界不同）。
-TSV 五条回收长帧的 used 353–357 MB、容量 491 MB 恒定，回收各释放 104–130 MB。
+TSV 五条回收长帧的 used 353–357 MB、容量 491 MB 恒定，**区间 used-size 估计下降 111.1–129.7 MiB**（这是两次采样之间的 used-size 估计差，不是精确回收量）。
 新增的每帧 `gc0` 字段在这轮出现 0 与 1 两种取值（t=10.1 那条 wallMs=547.7、cpuMs=531.3、gc=0），
 说明区间改正后行首字段不再与 GAP 自相矛盾。
 
