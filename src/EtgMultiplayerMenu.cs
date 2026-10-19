@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net;
 using HarmonyLib;
@@ -327,12 +327,7 @@ namespace EtgMultiplayer
             order.Add(entry);
             order.Add(menu.ControlsButton);
             order.Add(menu.QuitGameButton);
-            // #19 R1（5277）：标题主菜单也要能点到上传行。行挂在原生按钮栈顶上方，
-            // 导航按"栈尾 QuitGameButton.down ↔ 本行 ↔ 原第一行"并入同一条循环链。
-            EnsureDiagnosticTitleRow(menu);
-            LinkDiagnosticTitleNavigation(order);
             SetMenuNavigation(order);
-            MarkDiagnosticTitleNavigation(order);
         }
 
         private static void SetMenuNavigation(List<dfControl> controls)
@@ -1208,8 +1203,6 @@ namespace EtgMultiplayer
                 button.IsVisible = visible && button.IsEnabled;
                 button.AutoFocus = autoFocus;
             }
-            // #19 R1：标题画面的诊断上传行与原生按钮同显同隐（打开联机面板时一起收起）。
-            if (diagnosticTitleRow != null) diagnosticTitleRow.IsVisible = visible;
         }
 
         private void CloseNativeNetworkMenu(bool restore)
@@ -1231,24 +1224,14 @@ namespace EtgMultiplayer
 
         public static void NetworkMenuDisabledPrefix(MainMenuFoyerController __instance)
         {
-            if (Instance == null || Instance.networkMainMenu != __instance) return;
-            Instance.CloseNativeNetworkMenu(false);
-            // 原生 DisableMainMenu 会禁用标题按钮的 UIKeyControls；诊断行必须一起隐藏并离链，
-            // 否则它会成为链上唯一可聚焦的控件，随后场景切换时还会指向已失效对象。
-            Instance.HideDiagnosticTitleRow();
+            if (Instance != null && Instance.networkMainMenu == __instance) Instance.CloseNativeNetworkMenu(false);
         }
 
         public static bool NetworkMenuUpdatePrefix(MainMenuFoyerController __instance)
         {
             EtgMultiplayerPlugin mod = Instance;
-            if (mod == null || mod.networkMainMenu != __instance) return true;
-            if (mod.networkMenuView == NetworkMenuView.Closed)
-            {
-                // #19 R1：标题画面没有 PauseMenuPanel，本行只能在这里每帧刷新状态/文案并接好导航链。
-                if (Foyer.DoMainMenu && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel)
-                    mod.TickDiagnosticTitleRow(__instance);
+            if (mod == null || mod.networkMainMenu != __instance || mod.networkMenuView == NetworkMenuView.Closed)
                 return true;
-            }
             mod.TickNativeNetworkMenu();
             return mod.networkMenuView == NetworkMenuView.Closed;
         }
@@ -1377,8 +1360,6 @@ namespace EtgMultiplayer
         private void ClearNativeNetworkMenu()
         {
             CloseNativeNetworkMenu(false);
-            // #19 R1：标题行属于旧的 MainMenuFoyerController，实例更换时先摘掉，避免孤控件。
-            ResetDiagnosticTitleRow(false);
             if (networkMenu != null) UnityEngine.Object.Destroy(networkMenu.gameObject);
             if (networkInputMaterial != null) UnityEngine.Object.Destroy(networkInputMaterial);
             networkMenu = null;
