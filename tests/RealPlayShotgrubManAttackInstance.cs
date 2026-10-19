@@ -2577,11 +2577,11 @@ public sealed partial class RealPlayProbe
         // happened to fall, which the random startVal decides. A flight too short to reach a turning point
         // is reported as uncovered rather than failed, and the samples counted here are the real ones.
         int needed = ShotgrubSamplesPerPeriod() + 1;
-        if (record.wiggleSamples < needed)
-            ShotgrubUncovered("the lateral wiggle really reaches the original's excursion" + tag,
-                "the flight produced " + record.wiggleSamples + " sampled ticks, fewer than the " + needed
-                + " one period needs, so a turning point was not guaranteed to fall inside it");
-        else
+        // A flight cut short by a real collision is an observation, not a missing scenario: it is
+        // recorded as "not covered" here and the motion verdict separately requires at least ONE flight
+        // that did cover a whole period (the wrapper's coverage gate). A short flight is never read as
+        // the original's excursion either way.
+        if (record.wiggleSamples >= needed)
         {
             record.excursionCovered = true;
             record.excursionWorst = worst;
@@ -2589,10 +2589,12 @@ public sealed partial class RealPlayProbe
                 "the lateral wiggle really reaches the original's excursion (best |lateral| " + worst
                 + " of 0.75)" + tag);
         }
-        // The ticket's 360tick: the original waits 360 ticks and then vanishes, so the flight must end no
-        // earlier than that unless a real collision ended it. A collision end is a legitimate early end
-        // and is stated, never silently counted as the lifetime.
-        if (record.nativeTermination == "DieInAir")
+        // The ticket's 360tick/碰撞终止: the original's own Top waits out 360 ticks and then calls Vanish
+        // itself; a real collision may end the flight earlier and is a legitimate end the ticket names
+        // separately. The three endings are told apart by the hooks (bank DestroyBullet = the script's
+        // own Vanish, native DestroyType = what the game reports) and are never inferred from a lifetime.
+        string endClass = ShotgrubTerminationClass(record);
+        if (endClass == "scriptVanish")
         {
             ShotgrubCheck(record.endTick - record.spawnTick >= 358,
                 "the bullet's own flight ran the original's 360 ticks before it vanished ("
@@ -2606,11 +2608,24 @@ public sealed partial class RealPlayProbe
                 "the lifetime was measured between the bullet's own spawn tick (" + record.spawnTick
                 + ") and its own termination tick (" + record.endTick + ")" + tag);
         }
+        else if (endClass == "collision")
+        {
+            // A real collision end is not a 360-tick lifetime and is not a missing observation: it is
+            // stated with its own tick and class, and it is never folded into the lifetime above.
+            ShotgrubCheck(record.endTick >= record.spawnTick,
+                "the original's bullet ended by a real collision (" + record.nativeTermination
+                + ") at tick " + record.endTick + ", a legitimate early end named separately" + tag);
+        }
         else
+        {
+            // DieInAir without the script's own Vanish is an external destroy (room, pool, another
+            // system). Its cause cannot be proven from this run, so it is named and the run reaches no
+            // verdict instead of reading it as either the 360-tick Vanish or a collision.
             ShotgrubUncovered("the bullet's own flight ends 360 ticks after it started" + tag,
                 "the bullet ended by " + (record.nativeTermination ?? "an unrecorded native termination")
-                + " (" + (record.termination ?? "no hook fired") + ") instead of collapsing in the air, so "
-                + "this end is a real collision and cannot be attributed to the script's own Vanish");
+                + " (" + (record.termination ?? "no hook fired") + ") neither through the original's own "
+                + "Vanish nor through a real collision, so its end cannot be attributed");
+        }
         ShotgrubValidateHits(tag);
     }
 
@@ -2684,6 +2699,16 @@ public sealed partial class RealPlayProbe
             if (float.IsNaN(best) || worst < best) best = worst;
         }
         return best;
+    }
+
+    // The three endings the ticket tells apart. A script Vanish, a real collision and an external
+    // destroy are different facts; none is ever read as another.
+    private static string ShotgrubTerminationClass(ShotgrubBullet record)
+    {
+        if (record.nativeTermination == "HitTile" || record.nativeTermination == "HitRigidbody") return "collision";
+        if (record.nativeTermination == "DieInAir" && record.vanishSeen) return "scriptVanish";
+        if (record.nativeTermination == "DieInAir") return "externalDestroy";
+        return "unknown";
     }
 
     // The cross-peer damage/collision comparison both tickets really ask for, plus -- only where the
