@@ -109,22 +109,33 @@ try{
         @($a.shots|Where-Object {[bool]$_.damageObserved}).Count -ge 1)){
         throw 'The authority did not observe the original creation/nearest-target selection/ProcessEnemy damage.'
     }
-    # #44 independent pressure: the load lane has to have really issued its allotment, the authority has
-    # to have really carried the object, and the replicated population has to have really overlapped.
-    # The driver judges the same numbers (RealPlayInstantSingleInstance.cs: ValidateInstantSingle), and
-    # re-reading them here keeps the receipt itself failing if a later edit ever weakens that side.
+    # #44 independent pressure (metis-44 ruling, 2026-10-20): the load window is the run of real
+    # attack events, not a same-frame population.  The ticket's condition 2 requires repeated real
+    # attacks at the engine's legal cadence with recorded events/targets/VFX/frame cost -- it never
+    # requires two simultaneous projectiles.  The component lives one frame and the legal cadence is
+    # the bound gun's own cooldown, so a same-frame replica peak above 1 is structurally unreachable
+    # without an illegal fire rate or a faked population; the same-frame peaks stay published as
+    # boundary facts.  The driver judges the same numbers (RealPlayInstantSingleInstance.cs:
+    # ValidateInstantSingle), and re-reading them here keeps the receipt itself failing if a later
+    # edit ever weakens that side.
     if($Measurement -eq 'Performance'){
-        foreach($name in @('performanceFloor','peakWorldAlive','peakSourceAlive','coldAttempts')){
+        foreach($name in @('performanceFloor','peakWorldAlive','peakSourceAlive','coldAttempts','loadWindowEventCount','loadWindowFirstFrame','loadWindowLastFrame','loadWindowSeconds')){
             if($a.PSObject.Properties.Name -notcontains $name){throw "The authority evidence has no $name field."}
         }
-        if($b.PSObject.Properties.Name -notcontains 'peakWorldAlive'){throw 'The observing peer published no peak population.'}
+        foreach($name in @('worldIds','sightings','peakWorldAlive','replicaEventCount','replicaVisibleEventCount')){
+            if($b.PSObject.Properties.Name -notcontains $name){throw "The observing peer evidence has no $name field."}
+        }
         $floor=[int]$a.performanceFloor
-        if($floor -lt 2){throw 'Performance peak floor is not published.'}
+        if($floor -lt 2){throw 'Performance event floor is not published.'}
         if([int]$a.coldAttempts -lt $floor){throw "Performance issued fewer than $floor real fire attempts (coldAttempts=$($a.coldAttempts))."}
+        if([int]$a.loadWindowEventCount -lt $floor){throw "The authority load window carried fewer than $floor real attack events (loadWindowEventCount=$($a.loadWindowEventCount))."}
+        if([double]$a.loadWindowSeconds -le 0){throw "The authority load window has no measurable duration (loadWindowSeconds=$($a.loadWindowSeconds))."}
         if([int]$a.peakSourceAlive -lt 1 -or [int]$a.peakWorldAlive -lt 1){
             throw "The authority never carried the instant single-target object during the load (sourcePeak=$($a.peakSourceAlive) channelPeak=$($a.peakWorldAlive))."}
-        if([int]$b.peakWorldAlive -lt $floor){
-            throw "The replicated Performance load never held $floor simultaneous instant single-target replicas (peak=$($b.peakWorldAlive))."}
+        $replicatedEvents=@($b.worldIds).Count
+        if($replicatedEvents -lt $floor){throw "The replicated Performance load carried fewer than $floor real attack events (replicatedEvents=$replicatedEvents)."}
+        $visibleReplicatedEvents=@($b.sightings|Where-Object {[bool]$_.visible -and [int]$_.visibleFrames -ge 1}).Count
+        if($visibleReplicatedEvents -lt $floor){throw "The replicated Performance load carried fewer than $floor visible replicated events (visibleEvents=$visibleReplicatedEvents)."}
     }
     if(-not $a.pulseReleased -or [int]$a.pulseReleaseFrame -le [int]$a.pulsePressFrame){
         throw 'The press was not held across a real frame boundary and released, so the observation is not the engine''s own fire path.'

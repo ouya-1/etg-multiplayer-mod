@@ -229,10 +229,19 @@ public sealed partial class RealPlayProbe
     // #44 g2: the real per-frame sample bookkeeping.  The object lives one engine frame, so the only
     // honest trajectory is the live sample this peer takes on every frame it is still present; these
     // counters are what the Motion/Performance lanes are judged by, and they are never derived from
-    // the schedule.  `instantSinglePerformanceFloor` is the simultaneous population the load lane
-    // is required to have really carried.
+    // the schedule.  `instantSinglePerformanceFloor` is the number of real attack events the load lane
+    // is required to have really carried.  #44 g3 (metis-44 ruling): the floor keeps its value (2) but
+    // counts events over the load window, not a same-frame population -- the component is
+    // one-frame-lived and the engine's legal cadence is the bound gun's own cooldown, so two
+    // parseable replicas can never be live in one frame without violating the ticket's legal-cadence
+    // and no-hidden-effects rules.
     private int instantSingleSampledRows, instantSingleSampledShots, instantSingleRowDrops;
     private int instantSinglePerformanceFloor;
+    // #44 g3: the load window is the real event window, published as frames and seconds.  On the
+    // authority it opens on the first real press; on the observing peer it spans the first/last
+    // replicated event sighting.  Same-frame peaks stay published as boundary facts only.
+    private int instantSingleLoadWindowFirstFrame = -1;
+    private long instantSingleLoadWindowStartedAt = -1;
     private float instantSinglePulseStartedAt;
     private float instantSinglePulseIntervalSeconds;
     private int instantSinglePulseCreatedAtDispatch;
@@ -1168,9 +1177,13 @@ public sealed partial class RealPlayProbe
         {
             if (instantSingleSightingsById.Count >= 4096) return;
             long now = Stopwatch.GetTimestamp();
+            int frameNow = Time.frameCount;
             if (!instantSingleFirstSeen.ContainsKey(id)) instantSingleFirstSeen.Add(id, now);
+            // #44 g3 (metis-44): the replicated load window is measured from the first/last event
+            // sighting frames, so every sighting carries its own frame markers.
             sighting = InstantSingleObjectRecord("worldId", id, "prefab", prefab, "position", position,
-                "visible", visible, "firstSeenAt", now, "visibleFrames", visible ? 1 : 0, "sampledFrames", 1);
+                "visible", visible, "firstSeenAt", now, "firstSeenFrame", frameNow,
+                "lastSeenFrame", frameNow, "visibleFrames", visible ? 1 : 0, "sampledFrames", 1);
             instantSingleSightingsById.Add(id, sighting);
             instantSingleSightings.Add(sighting);
             return;
@@ -1178,6 +1191,7 @@ public sealed partial class RealPlayProbe
         sighting["prefab"] = prefab;
         sighting["position"] = position;
         sighting["sampledFrames"] = (int)sighting["sampledFrames"] + 1;
+        sighting["lastSeenFrame"] = Time.frameCount;
         if (!visible) return;
         sighting["visible"] = true;
         sighting["visibleFrames"] = (int)sighting["visibleFrames"] + 1;
@@ -1737,6 +1751,10 @@ public sealed partial class RealPlayProbe
         instantSinglePulseReleaseFrame = 0;
         instantSinglePulseStartedAt = Time.realtimeSinceStartup;
         instantSinglePulseCreatedAtDispatch = instantSingleCreated;
+        // #44 g3 (metis-44): the load window opens on the first real press, not on a frame where a
+        // population happens to overlap; the window is published as frames and seconds.
+        if (instantSingleLoadWindowFirstFrame < 0) instantSingleLoadWindowFirstFrame = Time.frameCount;
+        if (instantSingleLoadWindowStartedAt < 0) instantSingleLoadWindowStartedAt = Stopwatch.GetTimestamp();
         if (instantSingleEquipped != null)
         {
             int clip = instantSingleEquipped.AdjustedMaxAmmo;
@@ -2029,10 +2047,11 @@ public sealed partial class RealPlayProbe
                 InstantSingleCheck(instantSingleColdAttempts >= instantSinglePerformanceFloor
                     && instantSingleCreated >= 1 && instantSinglePeakAlive >= 1
                     && instantSinglePeakSourceAlive >= 1,
-                    "the Performance load really overlapped attempts=" + instantSingleColdAttempts
-                    + " floor=" + instantSinglePerformanceFloor + " created=" + instantSingleCreated
-                    + " channelPeak=" + instantSinglePeakAlive + " sourcePeak=" + instantSinglePeakSourceAlive
-                    + " holdLimited=" + instantSinglePulseHoldLimited);
+                    "the Performance load really issued " + instantSingleColdAttempts
+                    + " real attack events in the load window floor=" + instantSinglePerformanceFloor
+                    + " created=" + instantSingleCreated + " channelPeak=" + instantSinglePeakAlive
+                    + " sourcePeak=" + instantSinglePeakSourceAlive + " holdLimited=" + instantSinglePulseHoldLimited
+                    + " windowSeconds=" + InstantSingleLoadWindowSeconds().ToString("R", CultureInfo.InvariantCulture));
             }
         }
         else
@@ -2048,10 +2067,22 @@ public sealed partial class RealPlayProbe
                 "the client never re-runs the original's own attack observed=" + instantSingleSeenIds.Count
                 + " native=" + instantSingleByProjectile.Count);
             if (!instantSingleMotion)
-                InstantSingleCheck(instantSinglePerformanceFloor < 2
-                    || instantSinglePeakAlive >= instantSinglePerformanceFloor,
-                    "the replicated Performance load really overlapped peak=" + instantSinglePeakAlive
-                    + " floor=" + instantSinglePerformanceFloor);
+            {
+                // #44 g3 (metis-44 ruling): the replicated load is judged by the real attack events
+                // it carried over the window, not by a same-frame population.  The component lives
+                // one frame and the authority fires at the engine's own legal cadence, so the
+                // receiving peer can only ever parse one replica in any single frame; requiring two
+                // simultaneous ones would need an illegal fire rate or a faked population.  The
+                // same-frame peak stays published as a boundary fact.
+                int replicatedEvents = instantSingleSeenIds.Count;
+                int visibleReplicatedEvents = InstantSingleReplicaVisibleEvents();
+                InstantSingleCheck(replicatedEvents >= instantSinglePerformanceFloor
+                    && visibleReplicatedEvents >= instantSinglePerformanceFloor,
+                    "the replicated Performance load carried " + replicatedEvents + " attack events floor="
+                    + instantSinglePerformanceFloor + " visible=" + visibleReplicatedEvents
+                    + " (peak=" + instantSinglePeakAlive + " is a boundary fact only: one-frame component"
+                    + " at the engine's legal cadence cannot hold two same-frame replicas)");
+            }
         }
         // Drops are published honestly (frame series and trajectory rows) but are not a pass/fail
         // criterion of this ticket: the bounded buffers and their real counts are the evidence.
@@ -2099,6 +2130,77 @@ public sealed partial class RealPlayProbe
             if (shot.worldId == 0) unbound++;
         }
         instantSingleUnbound = unbound;
+    }
+
+    // #44 g3 (metis-44 ruling): the load window is the run of real attack events, published as
+    // frames and seconds.  Same-frame peaks are boundary facts, not load criteria: the component
+    // lives one frame and the engine's legal cadence is the gun's own cooldown.
+    private int InstantSingleLoadWindowLastFrame()
+    {
+        int last = instantSingleLoadWindowFirstFrame;
+        for (int i = 0; i < instantSingleShots.Count; i++)
+        {
+            InstantSingleShot shot = instantSingleShots[i];
+            if (shot.diedFrame > last) last = shot.diedFrame;
+        }
+        return last;
+    }
+
+    private float InstantSingleLoadWindowSeconds()
+    {
+        if (instantSingleLoadWindowStartedAt < 0) return 0f;
+        long last = instantSingleLoadWindowStartedAt;
+        for (int i = 0; i < instantSingleShots.Count; i++)
+            if (instantSingleShots[i].endedAt > last) last = instantSingleShots[i].endedAt;
+        if (last <= instantSingleLoadWindowStartedAt) return 0f;
+        return (float)((double)(last - instantSingleLoadWindowStartedAt) / Stopwatch.Frequency);
+    }
+
+    private int InstantSingleReplicaVisibleEvents()
+    {
+        int count = 0;
+        for (int i = 0; i < instantSingleSightings.Count; i++)
+        {
+            Dictionary<string, object> sighting = instantSingleSightings[i];
+            if (sighting == null || !(bool)sighting["visible"]) continue;
+            if ((int)sighting["visibleFrames"] < 1) continue;
+            count++;
+        }
+        return count;
+    }
+
+    private int InstantSingleSightingWindowFirstFrame()
+    {
+        int first = -1;
+        for (int i = 0; i < instantSingleSightings.Count; i++)
+        {
+            int frame = (int)instantSingleSightings[i]["firstSeenFrame"];
+            if (frame > 0 && (first < 0 || frame < first)) first = frame;
+        }
+        return first;
+    }
+
+    private int InstantSingleSightingWindowLastFrame()
+    {
+        int last = -1;
+        for (int i = 0; i < instantSingleSightings.Count; i++)
+        {
+            int frame = (int)instantSingleSightings[i]["firstSeenFrame"];
+            if (frame > last) last = frame;
+        }
+        return last;
+    }
+
+    private float InstantSingleSightingWindowSeconds()
+    {
+        long first = -1, last = -1;
+        foreach (KeyValuePair<uint, long> pair in instantSingleFirstSeen)
+        {
+            if (first < 0 || pair.Value < first) first = pair.Value;
+            if (pair.Value > last) last = pair.Value;
+        }
+        if (first < 0 || last <= first) return 0f;
+        return (float)((double)(last - first) / Stopwatch.Frequency);
     }
 
     private static Dictionary<string, object> InstantSingleObjectRecord(params object[] fields)
@@ -2233,8 +2335,22 @@ public sealed partial class RealPlayProbe
             "attemptsScheduled", instantSingleColdAttempts, "attemptFrames", instantSingleAttemptFrames,
             "created", instantSingleCreated, "unbound", instantSingleUnbound, "duplicate", instantSingleDuplicate,
             "noTarget", instantSingleNoTarget, "missed", instantSingleMissed, "wrongSide", instantSingleWrongSide,
+            // #44 g3 (metis-44 ruling): the same-frame peaks are boundary facts, not load-formation
+            // criteria; the load window counts the real attack events the ticket's condition 2
+            // records.  The authority publishes the issued-attack window, the observing peer the
+            // replicated-event window; the wrapper reads each peer's own set fail-closed.
             "peakWorldAlive", instantSinglePeakAlive,
-            "peakSourceAlive", instantSinglePeakSourceAlive, "shots", shots,
+            "peakSourceAlive", instantSinglePeakSourceAlive,
+            "loadWindowEventCount", instantSingleCreated,
+            "loadWindowFirstFrame", instantSingleLoadWindowFirstFrame,
+            "loadWindowLastFrame", InstantSingleLoadWindowLastFrame(),
+            "loadWindowSeconds", InstantSingleLoadWindowSeconds(),
+            "replicaEventCount", instantSingleSeenIds.Count,
+            "replicaVisibleEventCount", InstantSingleReplicaVisibleEvents(),
+            "replicaWindowFirstFrame", InstantSingleSightingWindowFirstFrame(),
+            "replicaWindowLastFrame", InstantSingleSightingWindowLastFrame(),
+            "replicaWindowSeconds", InstantSingleSightingWindowSeconds(),
+            "shots", shots,
             "instantFlags", instantSingleInstantFlags, "instantFrames", instantSingleInstantFlagFrames.Count,
             "ambientPeak", instantSingleAmbientPeak, "ambientObjects", instantSingleAmbientObjects.Count,
             "ambientOutlivedObject", instantSingleAmbientOutlived,
@@ -2283,6 +2399,19 @@ public sealed partial class RealPlayProbe
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "inputPath", "PlayerController.forceAimPoint + forceFireDown/forceFire/forceFireUp, one stage per frame",
             "boundary", InstantSingleBoundary);
+        // #44 g3: each peer publishes the load-window fields its own evidence can really carry.
+        if (role == "A")
+        {
+            foreach (string name in new string[] { "replicaEventCount", "replicaVisibleEventCount",
+                "replicaWindowFirstFrame", "replicaWindowLastFrame", "replicaWindowSeconds" })
+                evidence.Remove(name);
+        }
+        else
+        {
+            foreach (string name in new string[] { "loadWindowEventCount", "loadWindowFirstFrame",
+                "loadWindowLastFrame", "loadWindowSeconds" })
+                evidence.Remove(name);
+        }
         fsData data;
         fsResult result = new fsSerializer().TrySerialize(evidence, out data);
         if (result.Failed) throw new InvalidDataException("Instant single target evidence serialization failed: " + result.FormattedMessages);
