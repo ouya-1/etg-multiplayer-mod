@@ -229,6 +229,13 @@ public sealed partial class RealPlayProbe
         public int firstTickChangedSpeed = -1;
         public float directionDeviationMax;
         public float transformLagMax;
+        // 帧对齐的 transform 滞后（#67 C2 时序归因修复，见 DragunRocketAfterTick）：Bullet.FrameUpdate 的
+        // catch-up 循环可在同一帧内 DoTick 多次，而 BulletScriptBehavior.Update 每帧只把脚本位置写进
+        // transform 一次。因此 transform 只在每帧第一个 tick 与上一帧最后一个 tick 的脚本位置配对，
+        // pairs 是实际配对次数（发布出来，0 次按 unobserved 处理，不空过）。
+        public int transformLagPairs;
+        public int lastSampleFrame = -1;
+        public float lastSampleX, lastSampleY;
         // The shrapnel's own lateral term: the signed perpendicular offset of the bullet's script
         // position from the straight line through its spawn point along its spawn direction. The
         // perpendicular is built exactly the way the script builds it (DegreesToVector(direction - 90)),
@@ -635,8 +642,20 @@ public sealed partial class RealPlayProbe
         }
         Vector2 position = __instance.Position;
         Vector3 live = shot.projectile == null ? (Vector3)position : shot.projectile.transform.position;
-        float lag = shot.projectile == null ? 0f : Vector2.Distance(new Vector2(live.x, live.y), position);
-        if (lag > shot.transformLagMax) shot.transformLagMax = lag;
+        // 时序归因（与 #45 damage 假阴性同型）：Bullet.FrameUpdate 的 catch-up 循环允许同一帧内 DoTick 多次，
+        // 而 BulletScriptBehavior.Update 每帧只把脚本位置写进 transform 一次。旧写法把同帧后续 tick 的脚本位置
+        // 与尚未更新的 transform 相比，一个长帧就能把 6 个 tick 的合法滞后累计成 1.0~1.6（#67 C2 的 12 个假
+        // 失败）。正确配对：只在每帧第一个 tick 观察一次，并与上一帧最后一个 tick 的脚本位置相比——那正是
+        // transform 此刻应有的位置；同帧后续 tick 没有新的 transform 写，不计入。
+        int frame = Time.frameCount;
+        bool newFrame = shot.lastSampleFrame >= 0 && frame != shot.lastSampleFrame;
+        float lag = 0f;
+        if (newFrame && shot.projectile != null)
+        {
+            lag = Vector2.Distance(new Vector2(live.x, live.y), new Vector2(shot.lastSampleX, shot.lastSampleY));
+            shot.transformLagPairs++;
+            if (lag > shot.transformLagMax) shot.transformLagMax = lag;
+        }
         // #67's own motion model.  ShrapnelBullet sets ManualControl, so DoTick's bare Tick++ is the
         // only thing that advances the script: what this reads is entirely the script's own writes.
         // The centreline is the straight line through the spawn point along the spawn direction, and the
@@ -656,7 +675,8 @@ public sealed partial class RealPlayProbe
                 if (wiggle < shot.wiggleMin) shot.wiggleMin = wiggle;
                 if (wiggle > shot.wiggleMax) shot.wiggleMax = wiggle;
                 if (Math.Abs(wiggle) > shot.wiggleAbsMax) shot.wiggleAbsMax = Math.Abs(wiggle);
-                if (Math.Abs(wiggleTransform) > shot.wiggleTransformAbsMax)
+                // 同上：transform 侧只在每帧第一个 tick 参与判据（同帧后续 tick 的 transform 仍未更新）。
+                if (newFrame && Math.Abs(wiggleTransform) > shot.wiggleTransformAbsMax)
                     shot.wiggleTransformAbsMax = Math.Abs(wiggleTransform);
                 if (wiggle > .001f) shot.wigglePositive = true;
                 if (wiggle < -.001f) shot.wiggleNegative = true;
@@ -674,6 +694,9 @@ public sealed partial class RealPlayProbe
         // per-tick series by the validators, so the event, the pair that straddles it and the assertion
         // all come from the same recorded numbers instead of from two independent re-derivations.
         shot.lastSpeed = speed;
+        shot.lastSampleFrame = frame;
+        shot.lastSampleX = position.x;
+        shot.lastSampleY = position.y;
         if (!p.dragunRocketMotion) return;
         if (shot.storedSamples >= DragunRocketStoredSamplesPerShot) { shot.seriesDrops++; return; }
         shot.motion.Add(new DragunRocketSample {
@@ -2434,11 +2457,18 @@ public sealed partial class RealPlayProbe
                 + " this end cannot be attributed to the script's own Vanish");
             return;
         }
+        // transform 侧的两条判据只取帧对齐样本（见 DragunRocketAfterTick 的时序归因）：transform 每帧只写一次，
+        // 同帧 catch-up tick 与它比较是假阴性。配对数为 0 说明这次观察没有发生，按 unobserved 处理而不是空过。
+        if (shot.transformLagPairs < 1)
+            DragunRocketUnobserved("objectExists", "a frame-aligned live-transform pair" + tag,
+                "no frame boundary was observed between this fragment's samples, so the transform keep-up could"
+                + " not be paired with the previous frame's script position");
         DragunRocketCheck(shot.wiggleTransformAbsMax <= DragunRocketWiggleMagnitude + .05f,
-            "the live transform followed the script's own centre (transform lateral max "
-            + shot.wiggleTransformAbsMax + ")" + tag);
+            "the live transform followed the script's own centre (frame-aligned transform lateral max "
+            + shot.wiggleTransformAbsMax + " over " + shot.transformLagPairs + " pairs)" + tag);
         DragunRocketCheck(shot.transformLagMax <= .25f,
-            "the live transform kept up with the script's position (worst lag " + shot.transformLagMax + ")" + tag);
+            "the live transform kept up with the script's position (worst frame-aligned lag "
+            + shot.transformLagMax + " over " + shot.transformLagPairs + " pairs)" + tag);
     }
 
     // The script's own lateral term at a recorded sample. The manoeuvre index is the sample's own tick
@@ -2543,6 +2573,10 @@ public sealed partial class RealPlayProbe
                     "wiggleTransformAbsMax", shot.wiggleTransformAbsMax,
                     "directionDeviationMax", shot.directionDeviationMax,
                     "transformLagMax", shot.transformLagMax,
+                    "transformLagPairs", shot.transformLagPairs,
+                    "transformLagRule", "paired once per frame: the live transform is compared with the"
+                        + " previous frame's last script position; catch-up DoTicks inside one frame have no new"
+                        + " transform write and are not compared",
                     "motionRows", published ? DragunRocketMotionRows(shot) : new List<Dictionary<string, object>>(),
                     "motionRowsPublished", published,
                     "motionRowsBounded", shot.motion.Count > DragunRocketMotionRowsPerShot,
