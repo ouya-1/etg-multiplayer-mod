@@ -1154,9 +1154,90 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             combatPlayer = GameManager.Instance.PrimaryPlayer;
             combatPlayer.specRigidbody.OnCollision += ObserveCombatCollision;
             float walkUntil = Time.realtimeSinceStartup + 60f;
-            while (GameManager.Instance.IsFoyer && Vector2.Distance(combatPlayer.CenterPosition, entranceGoal) > 0.6f)
+            // #21 C21-FIX（fixture-only）：foyer 入场走位的有界恢复。实测（build/issue21-live-a-20261020-
+            // 030057/、-030331/）host 在 NPC/facewall 旁卡成 path=0/0 恒定直至 60 s 超时；#245 的
+            // room-walk 兜底只在 WalkCombatRoom（CombatWalkArm）内生效，这段 foyer 走位没有恢复路径。
+            // 这里只加：连续 ≥5 s path=0/0 且相对窗口起点位移 <0.5 单位 → 垂直侧移一次；再连续
+            // ≥5 s 无前进 → WarpToPoint(entranceGoal) 兜底一次（与 :1164 非战斗路径同一个原生调用），
+            // 随后等真实进房；60 s 超时保留。不改 RealPlayCombat.cs / runner / 产品 src。
+            const float foyerEmptyPathSeconds = 5f;
+            const float foyerNoProgressGain = .5f;
+            const float foyerSidestepSeconds = .6f;
+            const float foyerSidestepReach = 1.4f;
+            float foyerEmptyPathSince = -1f;
+            Vector2 foyerEmptyPathAt = Vector2.zero;
+            bool foyerSidestepDone = false, foyerWarpDone = false;
+            int foyerSidesteps = 0, foyerWarps = 0;
+            while (GameManager.Instance.IsFoyer
+                && (Vector2.Distance(combatPlayer.CenterPosition, entranceGoal) > 0.6f || foyerWarpDone))
             {
                 if (Time.realtimeSinceStartup > walkUntil) throw new TimeoutException("Combat native foyer entrance walk");
+                if (!foyerWarpDone)
+                {
+                    Vector2 here = combatPlayer.CenterPosition;
+                    float now = Time.realtimeSinceStartup;
+                    bool emptyPath = combatPath.Count == 0 && combatPathAt == 0;
+                    if (!emptyPath || combatPlayer.IsInputOverridden)
+                    {
+                        foyerEmptyPathSince = -1f;
+                    }
+                    else if (foyerEmptyPathSince < 0f)
+                    {
+                        foyerEmptyPathSince = now; foyerEmptyPathAt = here;
+                    }
+                    else if (now - foyerEmptyPathSince >= foyerEmptyPathSeconds)
+                    {
+                        float gained = Vector2.Distance(here, foyerEmptyPathAt);
+                        if (gained >= foyerNoProgressGain)
+                        {
+                            // 仍在挪动：只重新起算窗口，不做恢复。
+                            foyerEmptyPathSince = now; foyerEmptyPathAt = here;
+                        }
+                        else if (!foyerSidestepDone)
+                        {
+                            // 恢复①：相对目标方向垂直侧移重试一次，优先选清空线的一侧。
+                            foyerSidestepDone = true; foyerSidesteps++;
+                            Vector2 forward = (entranceGoal - here).normalized;
+                            Vector2 side = new Vector2(-forward.y, forward.x);
+                            if (!CombatClearLine(here, here + side * foyerSidestepReach)) side = -side;
+                            Log("COMBAT-FOYER-WALK-RECOVERY step=sidestep here=" + here + " goal=" + entranceGoal
+                                + " path=" + combatPathAt + "/" + combatPath.Count
+                                + " emptyFor=" + (now - foyerEmptyPathSince).ToString("F1", CultureInfo.InvariantCulture)
+                                + " gained=" + gained.ToString("F2", CultureInfo.InvariantCulture)
+                                + " threshold=" + foyerNoProgressGain.ToString("F2", CultureInfo.InvariantCulture)
+                                + " dir=" + side
+                                + " clear=" + CombatClearLine(here, here + side * foyerSidestepReach)
+                                + " sidesteps=" + foyerSidesteps + "/1 warps=" + foyerWarps + "/1");
+                            combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+                            combatProgressAt = now; combatAvoidUntil = 0f;
+                            combatPlayer.usingForcedInput = true;
+                            float sidestepUntil = now + foyerSidestepSeconds;
+                            while (Time.realtimeSinceStartup < sidestepUntil)
+                            {
+                                combatPlayer.forcedInput = side;
+                                yield return null;
+                                if (!GameManager.Instance.IsFoyer) break;
+                            }
+                            foyerEmptyPathSince = -1f;
+                        }
+                        else
+                        {
+                            // 恢复②：侧移后仍无前进 → 原生 WarpToPoint 兜底一次，随后等真实进房。
+                            foyerWarpDone = true; foyerWarps++;
+                            Log("COMBAT-FOYER-WALK-RECOVERY step=warp here=" + here + " goal=" + entranceGoal
+                                + " path=" + combatPathAt + "/" + combatPath.Count
+                                + " emptyFor=" + (now - foyerEmptyPathSince).ToString("F1", CultureInfo.InvariantCulture)
+                                + " gained=" + gained.ToString("F2", CultureInfo.InvariantCulture)
+                                + " threshold=" + foyerNoProgressGain.ToString("F2", CultureInfo.InvariantCulture)
+                                + " dir=none sidesteps=" + foyerSidesteps + "/1 warps=" + foyerWarps + "/1");
+                            combatPlayer.WarpToPoint(entranceGoal, false, true);
+                            combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+                            combatProgressAt = Time.realtimeSinceStartup; combatAvoidUntil = 0f;
+                            foyerEmptyPathSince = -1f;
+                        }
+                    }
+                }
+                if (!GameManager.Instance.IsFoyer) break;
                 CombatMoveTo(entranceGoal); yield return null;
             }
             ReleaseCombatInput();
