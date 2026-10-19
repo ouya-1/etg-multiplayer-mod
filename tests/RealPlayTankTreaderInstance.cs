@@ -632,6 +632,27 @@ public sealed partial class RealPlayProbe
         tankTreaderBullets.Add(bullet, record);
         if (kind == TankTreaderKindParent) run.parent = record;
         else if (parent != null && kind == TankTreaderKindSemicircle) parent.semicircles.Add(record);
+        // #60 F1: the original fires its own final double ring from the very Top() segment that Vanishes the
+        // parent (decompiled/TankTreaderAreaDenial1.cs:40-48), so after that Fire call the parent never gets
+        // another DoTick postfix and ObserveTankTreaderParent -- which reads these clocks off the parent's own
+        // next tick -- could never see the ring at all. The ring is therefore counted and stamped here, at the
+        // spawn the original's own Fire call really produced, on the same +1 clock the semicircle's own
+        // firstEmissionTick uses: a shot whose Fire call ran on the parent's tick N is observed on the
+        // parent's own tick N + 1. The tick path in ObserveTankTreaderParent stays as the fallback for a run
+        // whose parent really does take another DoTick; it never overwrites a clock stamped here.
+        if ((kind == TankTreaderKindRingFast || kind == TankTreaderKindRingSlow) && run.parent != null)
+        {
+            if (kind == TankTreaderKindRingFast) run.parent.observedRingFastCount++;
+            else run.parent.observedRingSlowCount++;
+            if (run.parent.firstRingTick < 0)
+            {
+                int ringFireTick = info == null ? bullet.Tick : info.tick;
+                run.parent.firstRingTick = ringFireTick + 1;
+                Log("TANKTREADER ring tick=" + run.parent.firstRingTick + " fireTick=" + ringFireTick
+                    + " fast=" + run.parent.observedRingFastCount + " slow=" + run.parent.observedRingSlowCount
+                    + " hangStart=" + run.parent.hangStartTick + " emitterStop=" + run.parent.emitterStopTick);
+            }
+        }
         projectile.OnDestruction += delegate(Projectile ending) {
             if (tankTreaderRunning && record.endTick < 0) record.endTick = bullet.Tick;
         };
@@ -1433,6 +1454,12 @@ public sealed partial class RealPlayProbe
             // phase verdicts. What it does answer is its own replica arrival timeline, and each of those
             // checks carries its own measured number. With no replicated projectile at all there is no
             // arrival to judge, so the check below fails on its own measurement rather than being skipped.
+            // #60 F2: the two client arrival checks below read the timeline TankTreaderObserveClientArrivals
+            // publishes. PublishGroups recomputes that timeline as part of its own group pass, but that pass
+            // ran AFTER these checks, so they read the untouched -1/0 fields (and the log printed 0) while the
+            // very next line printed the real frames. Recompute it here from the rows already collected: the
+            // call is a pure function of those rows, so no other group's publish order or value changes.
+            TankTreaderObserveClientArrivals();
             TankTreaderValidateEmitterClients(" run " + (tankTreaderRuns.Count == 0 ? 0 : tankTreaderRuns.Count));
             TankTreaderValidateRingClients(" run " + (tankTreaderRuns.Count == 0 ? 0 : tankTreaderRuns.Count));
             TankTreaderPublishGroups();

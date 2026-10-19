@@ -340,6 +340,13 @@ try{
     if([int]$b.remoteSampled -lt 1){throw 'No received replica resolved a live Projectile.'}
     if([int]$b.remoteMissingSpriteSamples -ne 0){throw 'A received replica resolved no real sprite.'}
     if([int]$b.remoteRendererDisabledSamples -ne 0){throw 'A received replica had a disabled renderer.'}
+    # #60 condition 5 asks the two peers to be compared by the SAME authoritative ids, not only each to
+    # publish a non-empty list of its own. Every hugeBullet world id the client really received must be one
+    # the authority really published; the counts are recorded so the evidence states what was joined. This is
+    # the cross-peer birth correspondence inside the already-required ⑤, not a new closure condition.
+    $clientOnly=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostIds})
+    if($clientOnly.Count -ne 0){throw "The client received $($clientOnly.Count) world id(s) the authority never published (first: $($clientOnly[0]))."}
+    $receipt.crossPeer=@{hostIds=$receipt.hostIds.Count;clientIds=$receipt.clientIds.Count;clientOnly=$clientOnly.Count}
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
     # A real bullet must have been inside the camera rectangle, not merely present.
