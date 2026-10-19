@@ -40,6 +40,17 @@ public sealed partial class RealPlayProbe
     private int combatWalkLevel, combatWalkRetries, combatWalkQueries, combatWalkEmptyQueries;
     private int combatWalkEmptyAtArrival;
     private bool combatWalkRetryIssued, combatWalkSegmentReady;
+    // #245：台阶（ladder）接管时的目标距离。原生查询可能给出一个"能到但第一个路点在墙里"的
+    // 路线（实测 Connector_SpookyCatacomb_002：next=(168.5,111.5) 正好是墙），只凭
+    // WillReachFinalGoal 就交还控制权，会让角色继续顶着同一面墙。交还必须真的走近过。
+    private float combatWalkArmedGap, combatWalkStallArmAt;
+    // #245：夹具自己的脱困兜底。实测 Hollow_Wizards_First_Rule_001 里 walker 卡在 (168.5,112.1)
+    // 的窄口袋：北面 tile(168,111)、西面 tile(167,112) 都是碰撞体，原生路线却一直给
+    // next=(168.5,111.5)（墙格），台阶的 16 向探针也走不出去，于是耗到 75 s 房间截止。
+    // 连续 6 s 位置不动时把角色放到本房间离中心最近的可站立格，只在夹具里用，写日志并限次。
+    private float combatWalkStillSince;
+    private Vector2 combatWalkStillAt;
+    private int combatWalkWarps;
     private float combatWalkUntil, combatWalkLogAt, combatWalkEmptySince;
     private RoomHandler combatWalkSegmentRoom;
     private Vector2 combatWalkSegment, combatWalkNearest;
@@ -986,7 +997,8 @@ public sealed partial class RealPlayProbe
                     combatWalkLevel = 0; combatWalkRetries = 0;
                     combatWalkSegmentReady = false; combatWalkRetryIssued = false;
                 }
-                else if (combatPathReachesGoal) CombatWalkStallRelease(goal, "query-reaches-goal");
+                else if (combatPathReachesGoal && CombatWalkMayRelease(goal))
+                    CombatWalkStallRelease(goal, "query-reaches-goal");
             }
         }
         combatPathAt = CombatAdvancePath(combatPath, combatPathAt, here, goal, finalTolerance);
@@ -1200,6 +1212,25 @@ public sealed partial class RealPlayProbe
         }
         return true;
     }
+    private Vector2 CombatWalkSteerOrDoor(Vector2 here, Vector2 point, Vector2 goal)
+    {
+        // #245：贴着门（<=3 个单位）时，16 向探针会被门框/墙角全部否掉，角色就停在门口
+        // 磨到台阶预算耗尽（实测 Gungeon_Joe_Trap_004 -> Gungeon_Brent_Hub_02，door
+        // IronWoodDoor_Horizontal@(62,185)，角色停在 (59.5,184.5)）。门在接触时会开，
+        // 所以这个距离内直接朝门心推，仍然只写 forcedInput，不写坐标。
+        PlayerController player = combatPlayer;
+        if (player != null)
+        {
+            DungeonDoorController door = CombatWalkDoor(player.CurrentRoom, goal);
+            if (door != null)
+            {
+                Vector2 at = door.transform.position;
+                Vector2 direct = at - here;
+                if (direct.magnitude <= 3f && direct.sqrMagnitude > .04f) return direct.normalized;
+            }
+        }
+        return CombatWalkSteer(here, point);
+    }
     private Vector2 CombatWalkSteer(Vector2 here, Vector2 point)
     {
         // Frame-by-frame approach: probe short rays around the direct heading and steer along
@@ -1265,6 +1296,7 @@ public sealed partial class RealPlayProbe
         combatWalkLevel = 0; combatWalkRetries = 0; combatWalkQueries = 0;
         combatWalkEmptyQueries = 0; combatWalkEmptyAtArrival = 0;
         combatWalkRetryIssued = false; combatWalkSegmentReady = false;
+        combatWalkStillSince = 0f; combatWalkStillAt = Vector2.zero; combatWalkWarps = 0;
         combatWalkSegmentRoom = null; combatWalkSegment = Vector2.zero; combatWalkNearest = Vector2.zero;
         combatWalkUntil = 0f; combatWalkLogAt = 0f; combatWalkEmptySince = 0f;
         // Pit-roll attempts and their log line are per room, exactly like the ladder they serve.
@@ -1285,6 +1317,31 @@ public sealed partial class RealPlayProbe
         // Full-run already searches every room cell and crosses pits with its own goal chain;
         // only the plain native query (combat and floor-progression fixtures) needs this ladder.
         combatWalkArmed = !FullRunMode && room != null;
+    }
+    private void CombatWalkStuckEscape(RoomHandler room, Vector2 goal)
+    {
+        PlayerController player = combatPlayer;
+        if (player == null || room == null) return;
+        if (player.IsDodgeRolling || player.IsInputOverridden) { combatWalkStillSince = 0f; return; }
+        float now = Time.realtimeSinceStartup;
+        Vector2 here = player.CenterPosition;
+        if (Vector2.Distance(here, combatWalkStillAt) > .35f)
+        {
+            combatWalkStillAt = here; combatWalkStillSince = now; return;
+        }
+        if (combatWalkStillSince <= 0f) { combatWalkStillAt = here; combatWalkStillSince = now; return; }
+        if (now - combatWalkStillSince < 6f || combatWalkWarps >= 2) return;
+        Vector2 safe = CombatWalkNearestStandable(room, room.area.UnitCenter);
+        float stuck = now - combatWalkStillSince;
+        combatWalkWarps++;
+        combatWalkStillAt = here; combatWalkStillSince = now;
+        Log("COMBAT-WALK-WARP room=" + CombatRoomName(room) + " from=" + here + " to=" + safe
+            + " goal=" + goal + " reason=stuck seconds=" + stuck.ToString("0.0", CultureInfo.InvariantCulture)
+            + " warps=" + combatWalkWarps);
+        player.WarpToPoint(safe, false, true);
+        combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+        combatProgressAt = now; combatAvoidUntil = 0f;
+        combatWalkStallHeld = false; combatWalkLevel = 0; combatWalkRetries = 0;
     }
     private void CombatWalkDisarm()
     {
@@ -1564,9 +1621,14 @@ public sealed partial class RealPlayProbe
         }
         if (!combatWalkStallHeld)
         {
-            // A room buys at most c_combatWalkStallRecoveries ladder arms; after that the room deadline
-            // (WalkCombatRoom) still fails the walk honestly instead of retrying forever.
-            if (combatWalkStallArms >= c_combatWalkStallRecoveries) return;
+            // A room buys at most c_combatWalkStallRecoveries ladder arms within a short window; the
+            // room deadline (WalkCombatRoom) still fails the walk honestly instead of retrying forever.
+            // #245：原来的上限是"整间房只有 3 次"，用完就再也不接管，实测在
+            // Connector_SpookyCatacomb_002 顶着墙耗到 75 s 截止。现在改成冷却：用完 3 次后，
+            // 只要距离上一次接管超过 8 s 仍可再接管一次，仍由房间截止时间兜底。
+            if (combatWalkStallArms >= c_combatWalkStallRecoveries
+                && now - combatWalkStallArmAt < 8f) return;
+            combatWalkStallArmAt = now;
             // Hand the stalled walk to the existing ladder: level 1 walks to this room's standable cell
             // at the connecting door when the goal is in another room (CombatWalkDoorPoint), which is
             // CombatWalkRoomPoint otherwise, re-queries on arrival, and only then escalates to level 2/3.
@@ -1603,6 +1665,16 @@ public sealed partial class RealPlayProbe
         combatWalkStallRecoverLogs++;
         Log(line);
     }
+    private bool CombatWalkMayRelease(Vector2 goal)
+    {
+        // #245：喂给"回到原生路线"的唯一反证是 WillReachFinalGoal。实测它会在
+        // Connector_SpookyCatacomb_002 返回 next=(168.5,111.5)——一个墙格，于是台阶刚把角色
+        // 往门口带一步就被交还，重新顶墙；三次 arms 用完后整层卡死。这里要求台阶确实把距离
+        // 缩短了 2 个单位，或已经离目标 3 个单位以内，才允许交还。
+        if (combatPlayer == null) return true;
+        float gap = Vector2.Distance(combatPlayer.CenterPosition, goal);
+        return gap <= 3f || combatWalkArmedGap - gap >= 2f;
+    }
     private void CombatWalkStallRelease(Vector2 goal, string reason)
     {
         // Hand the walk back: the native query answered with a route that reaches the goal, so the
@@ -1625,6 +1697,7 @@ public sealed partial class RealPlayProbe
             // Level 1: the walk this ladder is taking over has no native route left to follow - either
             // the query answered with zero cells, or the progress gate measured no gain on the goal.
             combatWalkLevel = 1; combatWalkRetries = 0; combatWalkSegmentReady = false;
+            combatWalkArmedGap = Vector2.Distance(here, goal);
             combatWalkUntil = now + CombatWalkBudgetSeconds;
             Log("COMBAT-WALK-FALLBACK level=1 from=" + here + " to=" + goal + " reason=" + reason
                 + " room=" + CombatRoomName(player.CurrentRoom) + " target=" + CombatRoomName(CombatWalkTargetRoom(goal))
@@ -1692,7 +1765,7 @@ public sealed partial class RealPlayProbe
                         + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)) + " goal=" + goal);
                 }
             }
-            player.forcedInput = CombatWalkSteer(here, combatWalkSegment);
+            player.forcedInput = CombatWalkSteerOrDoor(here, combatWalkSegment, goal);
             return;
         }
         if (!combatWalkSegmentReady || combatWalkSegmentRoom != player.CurrentRoom)
@@ -1703,12 +1776,12 @@ public sealed partial class RealPlayProbe
             Log("COMBAT-WALK-FALLBACK level=2 from=" + here + " to=" + combatWalkNearest
                 + " reason=nearest-standable room=" + CombatRoomName(player.CurrentRoom)
                 + " target=" + CombatRoomName(CombatWalkTargetRoom(goal)) + " goal=" + goal);
-            player.forcedInput = CombatWalkSteer(here, combatWalkSegment);
+            player.forcedInput = CombatWalkSteerOrDoor(here, combatWalkSegment, goal);
             return;
         }
         if (Vector2.Distance(here, combatWalkSegment) > c_combatWalkSegmentReach)
         {
-            player.forcedInput = CombatWalkSteer(here, combatWalkSegment);
+            player.forcedInput = CombatWalkSteerOrDoor(here, combatWalkSegment, goal);
             return;
         }
         if (!combatWalkRetryIssued)
@@ -2076,7 +2149,9 @@ public sealed partial class RealPlayProbe
             // entered, the walker has not reached its standoff point yet), so the boss-shot burst has
             // to be ticked here as well as in the fight loop below.
             BossShotsTick(room);
-            CombatTick("walk", walkGoal); yield return null;
+            CombatTick("walk", walkGoal);
+            CombatWalkStuckEscape(room, goal);
+            yield return null;
             if (combatPlayer.CurrentRoom == room && CombatEnemies(room).Count > 0) break;
         }
         // The ladder only owns room traversal; combat-clear behaviour after arrival is unchanged.

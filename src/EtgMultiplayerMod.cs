@@ -1179,6 +1179,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Active-item hooks failed: " + e); }
                 try { InstallAllocHooks(h); }
                 catch (Exception e) { LogBoth("Alloc hooks failed: " + e); }
+                try { InstallBackgroundInputGuard(h); }
+                catch (Exception e) { LogBoth("Background input guard failed: " + e); }
                 try { InstallConsumablesHudHooks(h); }
                 catch (Exception e) { LogBoth("Coin counter hooks failed: " + e); }
                 try { InstallDeathSummaryHooks(h); }

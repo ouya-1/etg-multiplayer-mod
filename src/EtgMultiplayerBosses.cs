@@ -378,6 +378,16 @@ namespace EtgMultiplayer
                 // 又 Begin：run31 实测 BOSS-CLIENT-INTRO-BEGIN/END 每 3.05s 循环，画面反复回到
                 // 入场开头（用户看到的就是"客机完全不播 boss 动画"）。
                 bool holdClientIntro = clientBossIntro && HostBossIntroStillRunning();
+                // 主机帧新鲜、且已经不带 bit0 ⇒ 主机那边入场结束了：立即解锁，不再等 3 s 救援
+                // 窗口。2026-10-19 实机报告"boss 入场后主机能动、客机还要冻结几秒"，日志里客机
+                // BOSS-GULL intro end 比主机晚 3.02 s，正好等于这里的连续关闭阈值。
+                if (clientBossIntro && !holdClientIntro && bossReceivedAt > 0f
+                    && Time.unscaledTime - bossReceivedAt <= 3f)
+                {
+                    bossGateClosedRescues++;
+                    EndClientBossIntro();
+                    return;
+                }
                 if (!holdClientIntro)
                 {
                     bossGateClosedFrames++;
