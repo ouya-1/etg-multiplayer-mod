@@ -202,6 +202,15 @@ public sealed partial class RealPlayProbe
         // Whether the flight was long enough for a turning point to be guaranteed inside it.
         public bool excursionCovered;
         public float excursionWorst;
+        // How this bullet's flight really ended. The script's own 360-tick Vanish is told apart from an
+        // external destroy (room/pool cleanup) by the bank's DestroyBullet hook, and from a real collision
+        // by the native DestroyType. The three endings are never read as each other, and only the
+        // script's own Vanish may be asserted as the original's 360-tick lifetime.
+        public bool vanishSeen;
+        public int vanishTick = -1;
+        // The last position the original itself wrote, published so the authority's end can be bound to
+        // the client's last observed replica without inferring it from a tick count.
+        public float endX, endY;
     }
 
     private sealed class ShotgrubRound
@@ -278,12 +287,16 @@ public sealed partial class RealPlayProbe
         new Dictionary<string, List<Dictionary<string, object>>>();
     private readonly List<string> shotgrubUnobserved = new List<string>();
     private readonly List<string> shotgrubGroupOrder =
-        new List<string>(new string[] { "objectExists", "screenVisible", "peersSync", "performance" });
+        new List<string>(new string[] { "objectExists", "screenVisible", "peersSync", "performance", "perIdCompare" });
     private readonly List<Dictionary<string, object>> shotgrubRemoteRows = new List<Dictionary<string, object>>();
     private readonly List<uint> shotgrubHostIds = new List<uint>();
+    // The split phase/spacing summary of the measured load (authority only), and the driver's own
+    // waveform-formula self-check with its negative control. Both are published, never inferred.
+    private Dictionary<string, object> shotgrubPressure;
+    private Dictionary<string, object> shotgrubWaveformSelfCheck;
     private int shotgrubRemoteReceived, shotgrubRemoteMissingProjectile, shotgrubRemoteMissingSprite;
     private int shotgrubRemoteRendererDisabled, shotgrubRemoteOnScreen, shotgrubRemoteSampled;
-    private int shotgrubRemoteRowsDropped;
+    private int shotgrubRemoteRowsDropped, shotgrubRemoteRemoved;
     // #23 诊断（只读）：复制弹丸冻结的那几帧，游戏时间是否也停了。冻结帧与 Time.timeScale 的
     // 对应关系决定「客机弹幕跳变」是本地 hit-stop 造成的采样时钟错位，还是主机侧停包。
     private int shotgrubScaleSlowFrames, shotgrubScaleLogs;
@@ -590,6 +603,16 @@ public sealed partial class RealPlayProbe
         ShotgrubBullet record;
         if (!shotgrubRunning || bullet == null || !shotgrubBullets.TryGetValue(bullet, out record)) return;
         RefreshShotgrubId(record);
+        // AIBulletBank.DestroyBullet is the path the script's own Vanish() takes (Bullet.Vanish ->
+        // BulletManager.DestroyBullet -> AIBulletBank.DestroyBullet, decompiled/Brave.BulletScript/Bullet.cs:467-471
+        // and decompiled/AIBulletBank.cs:655-681); a projectile killed by a collision or by the room never
+        // passes through it. That marker is what distinguishes the script's own 360-loop Vanish from an
+        // external destroy that also reports DieInAir.
+        if (reason == "script_vanish" && !record.vanishSeen)
+        {
+            record.vanishSeen = true;
+            record.vanishTick = bullet.Tick;
+        }
         // Vanish() is DestroyBullet -> DieInAir -> HandleBulletDestruction, so the script_vanish marker
         // and a genuine range expiry both arrive here as DieInAir. Only the native DestroyType can tell
         // a collapse in the air apart from a collision, so it is recorded on its own and always wins.
@@ -601,6 +624,10 @@ public sealed partial class RealPlayProbe
         if (record.endTick < 0)
         {
             record.endTick = bullet.Tick;
+            // Bullet.Position is the original's own last written position (a plain property, never a
+            // transform read), so the end position is the real one at the moment the game ended it.
+            record.endX = bullet.Position.x;
+            record.endY = bullet.Position.y;
             if (record.termination == null) record.termination = reason;
         }
     }
@@ -661,7 +688,12 @@ public sealed partial class RealPlayProbe
         round.bullets.Add(record);
         shotgrubBullets.Add(bullet, record);
         projectile.OnDestruction += delegate(Projectile ending) {
-            if (shotgrubRunning && record.endTick < 0) record.endTick = bullet.Tick;
+            if (shotgrubRunning && record.endTick < 0)
+            {
+                record.endTick = bullet.Tick;
+                record.endX = bullet.Position.x;
+                record.endY = bullet.Position.y;
+            }
         };
         Log("SHOTGRUB spawn round=" + round.round + " ordinal=" + record.ordinal + " branch=" + record.branch
             + " bank=" + record.bankKey + " type=" + bullet.GetType().FullName + " prefab=" + record.prefab
@@ -723,7 +755,12 @@ public sealed partial class RealPlayProbe
         parent.children.Add(child);
         shotgrubBullets.Add(bullet, child);
         projectile.OnDestruction += delegate(Projectile ending) {
-            if (shotgrubRunning && child.endTick < 0) child.endTick = bullet.Tick;
+            if (shotgrubRunning && child.endTick < 0)
+            {
+                child.endTick = bullet.Tick;
+                child.endX = bullet.Position.x;
+                child.endY = bullet.Position.y;
+            }
         };
         RefreshShotgrubChildId(child, projectile);
         Log("SHOTGRUB child parent=" + parent.ordinal + " ordinal=" + child.ordinal + " tick=" + child.spawnTick
@@ -1044,6 +1081,10 @@ public sealed partial class RealPlayProbe
             }
             IDictionary worlds = Field<IDictionary>("remoteProjectiles");
             if (worlds == null) return;
+            // A replica row that is absent from remoteProjectiles this frame was really removed by the
+            // product; its removal frame is published so the cross-peer per-id join has an end on the
+            // client side as well as on the authority's tick clock.
+            foreach (Dictionary<string, object> seen in shotgrubRemoteRows) seen["aliveThisFrame"] = false;
             foreach (DictionaryEntry entry in worlds)
             {
                 uint id = Convert.ToUInt32(entry.Key, CultureInfo.InvariantCulture);
@@ -1065,6 +1106,13 @@ public sealed partial class RealPlayProbe
                         "rendererEnabled", false, "samples", 0, "onScreenSamples", 0,
                         "missingProjectileSamples", 0, "missingSpriteSamples", 0,
                         "firstX", 0f, "firstY", 0f, "lastX", 0f, "lastY", 0f,
+                        // The replica's own geometry, read from the real replicated object: the spawn
+                        // rotation the client itself built from the authority's angle, and the speed
+                        // the product wrote into its baseData. Both are recorded once and published.
+                        "direction", null, "speed", null,
+                        // The frame the product removed the replica from remoteProjectiles (-1 = still
+                        // present when the run ended), and this frame's membership flag.
+                        "removedFrame", -1, "aliveThisFrame", false,
                         "firstFrame", Time.frameCount, "lastFrame", Time.frameCount,
                         "positions", new List<Dictionary<string, object>>());
                     shotgrubRemoteRows.Add(row);
@@ -1077,12 +1125,21 @@ public sealed partial class RealPlayProbe
                     shotgrubRemoteProjectileField = AccessTools.Field(state.GetType(), "projectile");
                 Projectile projectile = state == null || shotgrubRemoteProjectileField == null
                     ? null : shotgrubRemoteProjectileField.GetValue(state) as Projectile;
+                row["aliveThisFrame"] = true;
                 row["lastFrame"] = Time.frameCount;
                 if (projectile == null)
                 {
                     row["missingProjectileSamples"] = (int)row["missingProjectileSamples"] + 1;
                     shotgrubRemoteMissingProjectile++;
                     continue;
+                }
+                // The replica's real geometry is read as soon as the live Projectile exists, before
+                // the sprite gate, so a visible replica's heading/speed is never lost to a frame in
+                // which the sprite was briefly absent.
+                if (row["direction"] == null)
+                {
+                    row["direction"] = Mathf.Repeat(projectile.transform.eulerAngles.z, 360f);
+                    row["speed"] = projectile.baseData.speed;
                 }
                 tk2dBaseSprite sprite = projectile.sprite;
                 if (sprite == null)
@@ -1128,6 +1185,15 @@ public sealed partial class RealPlayProbe
                     shotgrubRemoteOnScreen++;
                 }
             }
+            // A row whose id was absent from the whole frame was really retired by the product. The
+            // frame is recorded once; a still-present replica keeps removedFrame -1 and says so.
+            int removalFrame = Time.frameCount;
+            foreach (Dictionary<string, object> seen in shotgrubRemoteRows)
+                if (!(bool)seen["aliveThisFrame"] && (int)seen["removedFrame"] < 0)
+                {
+                    seen["removedFrame"] = removalFrame;
+                    shotgrubRemoteRemoved++;
+                }
         }
         catch (Exception error) { Log("SHOTGRUB replica observation error=" + error); }
     }
@@ -2471,13 +2537,14 @@ public sealed partial class RealPlayProbe
         ShotgrubCheck(worst <= .75f + .002f,
             "the lateral wiggle stays inside the original's +/-0.75 (worst |lateral| " + worst + ")" + tag);
         // The ticket's 横向摆动: the offset must really oscillate, not sit at one place. The original's
-        // expression is SmoothStep(-.75, .75, PingPong(startVal + i/60*3, 1)); Pi = PingPong(s,1) is the
-        // triangle wave 1 - |1 - 2*frac(s)| and SmoothStep(-.75,.75,x) = .75 * (3x^2 - 2x^3), so
-        // lateral(t) = .75 * (3*Pi(t)^2 - 2*Pi(t)^3) is fixed once the bullet's one random startVal is
-        // chosen. That makes the whole waveform a ONE-PARAMETER family, and the parameter can be
-        // recovered from the observed samples alone: Pi(0) = lateral(0)/.75 solves
-        // 3p^2 - 2p^3 = v in closed form, and frac(startVal) = (1 - Pi(0))/2. The recovered phase is then
-        // checked against every sample the flight really produced.
+        // expression is SmoothStep(-.75, .75, PingPong(startVal + i/60*3, 1)) with
+        // PingPong(x,1) = 1 - |Repeat(x,2) - 1| (decompiled/ShotgrubManAttack1.cs:52), so lateral(t) is
+        // fixed once the bullet's one random startVal is chosen: the whole waveform is a ONE-PARAMETER
+        // family and the parameter is recovered from the first observed sample alone (see
+        // ShotgrubRecoverPhase; the sampled tick t is loop iteration i = t-1). The recovered phase is
+        // then checked against every sample the flight really produced. The old read used a period-1
+        // triangle (1 - |1 - 2*frac|), which is a different function from Unity's PingPong and failed a
+        // correct flight; the driver's own self-check below proves the two are not interchangeable.
         //
         // This replaces a sign-change count that was wrong in principle: an envelope that oscillates four
         // times per period can legitimately reach only one turning point, and a child whose flight a real
@@ -2555,30 +2622,32 @@ public sealed partial class RealPlayProbe
         return (int)Math.Round(2f / (3f / 60f));
     }
 
-    // The original's own lateral waveform, evaluated at a tick.
-    //   Pi(t) = PingPong(phase + t/60*3, 1) = 1 - |1 - 2*frac| is the triangle wave, and
-    //   SmoothStep(-.75,.75,x) = -.75 + 1.5*(3x^2 - 2x^3), because Mathf.SmoothStep(from, to, t)
-    //   interpolates between from and to, i.e. from + (to - from)*(3x^2 - 2x^3) with x = clamp01(t).
-    // Only the observable `lateral` and the recovered phase go in; nothing here is fitted to the
-    // samples it is later compared against.
+    // The original's own lateral waveform, evaluated at one of the bullet's own sampled ticks.
+    //   offset(i) = SmoothStep(-.75, .75, PingPong(startVal + i/60*3, 1))   (decompiled/ShotgrubManAttack1.cs:52)
+    // PingPong(x,1) = 1 - |Repeat(x,2) - 1| is a triangle of PERIOD 2 in its argument: Unity's
+    // Mathf.PingPong repeats every length*2, so the earlier 1 - |1 - 2*frac(x)| (period 1) was a
+    // different function, and a fit built on it could only ever score the original's own flight as a
+    // departure. The sampled tick t is loop iteration i = t-1: the i-th body runs inside the same
+    // DoTick that then increments Bullet.Tick (decompiled/Brave.BulletScript/Bullet.cs:253-272), so the
+    // tick postfix observes Tick=1 for i=0. Only the observable lateral and the recovered phase go in;
+    // nothing here is fitted to the samples it is later compared against.
     private static float ShotgrubWaveform(float phase, int tick)
     {
-        float argument = phase + (float)tick / 60f * 3f;
-        float triangle = 1f - Mathf.Abs(1f - 2f * (argument - Mathf.Floor(argument)));
+        float argument = phase + (float)(tick - 1) / 60f * 3f;
+        float triangle = 1f - Mathf.Abs(Mathf.Repeat(argument, 2f) - 1f);
         float smooth = 3f * triangle * triangle - 2f * triangle * triangle * triangle;
         return -.75f + 1.5f * smooth;
     }
 
-    // Recovers the bullet's own random startVal phase from its FIRST observed lateral value, by
-    // inverting v = 3p^2 - 2p^3, where p = Pi(0) is the triangle wave at the first sample and
-    // v = (lateral + .75)/1.5: SmoothStep(-.75,.75,Pi) = -.75 + 1.5*(3Pi^2 - 2Pi^3), so the offset is
-    // strictly increasing in Pi on [0,1] and inverts uniquely.
-    //   * the small root in [0, 1] sits on the rising branch of SmoothStep, so
-    //     x = .5 - sin(asin(1 - 2v)/3), which spans exactly [0, 1];
-    //   * the large root is 1 - (that root), the falling branch, and spans [1, 0].
-    // The original's own PingPong argument starts at startVal in [0,1), so the rising branch is the one
-    // the first tick can be on; the falling branch is kept as the alternate hypothesis and the fit below
-    // reports whichever matches, so a correct flight can never be failed by this choice.
+    // Recovers the bullet's own random startVal phase from its FIRST observed lateral value.
+    // SmoothStep(-.75,.75,Pi) = -.75 + 1.5*(3Pi^2 - 2Pi^3) is strictly increasing in Pi on [0,1], so
+    // v = (lateral + .75)/1.5 inverts uniquely to Pi = .5 - sin(asin(1 - 2v)/3) -- that is the triangle
+    // wave's VALUE at the first sample, not a phase yet.
+    // PingPong(x,1) = 1 - |Repeat(x,2) - 1| maps two argument residues to the same value, so the first
+    // sample admits BOTH Repeat(arg,2) = Pi and Repeat(arg,2) = 2 - Pi (the falling branch). Each is
+    // reduced back to a startVal in [0,1): the original's argument is startVal + (t-1)/60*3, so
+    // startVal = Repeat(candidate - (t-1)/60*3, 1). Both candidates are kept and the fit below reports
+    // the smaller residual, so a correct flight can never be failed by the branch choice.
     private static float ShotgrubRecoverPhase(ShotgrubBullet record)
     {
         ShotgrubSample first = null;
@@ -2587,10 +2656,10 @@ public sealed partial class RealPlayProbe
         if (first == null) return float.NaN;
         float v = (first.lateral + .75f) / 1.5f;
         if (v < 0f || v > 1f) return float.NaN;
-        float rising = .5f - Mathf.Sin(Mathf.Asin(1f - 2f * v) / 3f);
-        // frac(startVal) = (1 - Pi(0)) / 2, because Pi(0) = 1 - |1 - 2*frac| with frac in [0,1).
-        record.phaseAlternate = rising / 2f;
-        return (1f - rising) / 2f;
+        float triangle = .5f - Mathf.Sin(Mathf.Asin(1f - 2f * v) / 3f);
+        float advance = (float)(first.tick - 1) / 60f * 3f;
+        record.phaseAlternate = Mathf.Repeat(2f - triangle - advance, 1f);
+        return Mathf.Repeat(triangle - advance, 1f);
     }
 
     // The worst departure between the observed lateral series and the reconstructed waveform, over the
