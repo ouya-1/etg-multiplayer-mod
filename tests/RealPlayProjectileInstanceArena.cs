@@ -106,6 +106,8 @@ public static class ProjectileInstanceArenaPlan
     // like the four wizard roles, and every other id is still refused.
     public const string DraGunWiggleInstanceId = "dragun-negative-wiggle";
     public const string DraGunPatternInstanceId = "dragun-negative-space-pattern";
+    // #69: the concurrent wall/wave pattern is measured in the same peer-identical empty arena.
+    public const string DemonWallSpewInstanceId = "demonwall-spew-wall";
     // #81: the Blobulord entrance/death driver needs the same peer-identical, decoration-free room.
     // Its own recorded trigger (BossIntroBlobulordInstance.cs:1092) is entered through the intro
     // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
@@ -522,6 +524,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(GatlingGullBigShotInstanceId, Default),
         new Admission(MineFlayerInstanceId, Default),
         new Admission(MetalGearRatLaserInstanceId, Default),
+        new Admission(DemonWallSpewInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

@@ -186,6 +186,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallPurpleWizardDiagnostics(observation);
         InstallNegativeSpaceDiagnostics(observation);
         InstallShotgrubDiagnostics(observation);
+        InstallDemonWallSpewDiagnostics(observation);
 
         InstallLeadMaidenDiagnostics(observation);
         InstallTankTreaderDiagnostics(observation);
@@ -324,6 +325,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // driver is not the one this launch selected.
         if (NegativeSpaceMode) ObserveNegativeSpaceFrame();
         if (ShotgrubMode) ObserveShotgrubFrame();
+        if (DemonWallSpewMode) ObserveDemonWallSpewFrame();
 
         if (LeadMaidenMode) ObserveLeadMaidenFrame();
         if (TankTreaderMode) ObserveTankTreaderFrame();
@@ -1383,6 +1385,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (PurpleWizardMode) yield return PurpleWizardChecks();
                 else if (NegativeSpaceMode) yield return NegativeSpaceChecks();
                 else if (ShotgrubMode) yield return ShotgrubChecks();
+                else if (DemonWallSpewMode) yield return DemonWallSpewChecks();
 
         else if (LeadMaidenMode) yield return LeadMaidenChecks();
         else if (TankTreaderMode) yield return TankTreaderChecks();
