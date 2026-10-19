@@ -195,6 +195,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallMineFlayerDiagnostics(observation);
         InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
+        // #74: this entry's own diagnostic install. It returns immediately unless
+        // forge-flame-pipe-contact is the instance this launch selected.
+        InstallForgeFlamePipeDiagnostics(observation);
         InstallChainGunnerDiagnostics(observation);
         InstallChainGunnerObserver(observation);
         // #72: this entry's own diagnostic install. It returns immediately unless
@@ -336,6 +339,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (GatlingGullMode) ObserveGatlingGullFrame();
         if (MineFlayerMode) ObserveMineFlayerFrame();
         if (DragunRocketMode) ObserveDragunRocketFrame();
+        // #74: this entry's own per-frame sampler, dispatched from the same LateUpdate chain and a
+        // no-op unless forge-flame-pipe-contact is the instance this launch selected.
+        if (ForgeFlamePipeMode) ObserveForgeFlamePipeFrame();
         // #68: this entry's own per-frame sampler, dispatched from the same LateUpdate chain and a
         // no-op unless metalgearrat-laser-hold is the instance this launch selected.
         if (MetalGearRatLaserMode) ObserveMetalGearRatLaserFrame();
@@ -1399,6 +1405,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else if (GatlingGullMode) yield return GatlingGullChecks();
         else if (MineFlayerMode) yield return MineFlayerChecks();
                 else if (DragunRocketMode) yield return DragunRocketChecks();
+                // #74: the flame pipe contact entry's own check group; every other entry keeps its branch.
+                else if (ForgeFlamePipeMode) yield return ForgeFlamePipeChecks();
                 else if (MetalGearRatLaserMode) yield return MetalGearRatLaserChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();

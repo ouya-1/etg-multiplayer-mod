@@ -1,0 +1,246 @@
+{
+  "schema": 1,
+  "projectile_id": "AREA-ENV-FORGE-FLAME",
+  "issue_id": 74,
+  "source_strings": [
+    "ForgeFlamePipeController",
+    "BraveBehaviour",
+    "IPlaceConfigurable",
+    "DamageToEnemies",
+    "TimeToSpew",
+    "ConeAngle",
+    "TimeBetweenBullets",
+    "DirectionToSpew",
+    "ShootPoint",
+    "EndSpriteName",
+    "LoopAnimationName",
+    "OutAnimationName",
+    "vfxAnimators",
+    "m_hasBurst",
+    "HandleRigidbodyCollision",
+    "HandleBeamCollision",
+    "HandleBurst",
+    "FireBullet",
+    "OnDestroy",
+    "ConfigureOnPlacement",
+    "Play_TRP_flame_torch_01",
+    "DoLinearParticleBurst",
+    "EMBERS_SWIRLING",
+    "TriggerCollisions",
+    "ApplyDamage",
+    "CoreDamageTypes.Fire",
+    "DamageCategory.Environment",
+    "#TRAP",
+    "GetIntVector2FromDirection",
+    "BraveTime.DeltaTime",
+    "PlayAndDisableRenderer",
+    "containsObjectSpaceStamp",
+    "CreateProjectileFromBank",
+    "default"
+  ],
+  "source_members": [
+    {
+      "class": "ForgeFlamePipeController",
+      "method": "Start",
+      "calls": [
+        "base.specRigidbody",
+        "Delegate.Combine",
+        "OnRigidbodyCollision",
+        "HandleRigidbodyCollision",
+        "OnBeamCollision",
+        "HandleBeamCollision"
+      ],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "ForgeFlamePipeController",
+      "method": "HandleRigidbodyCollision",
+      "calls": [
+        "m_hasBurst",
+        "rigidbodyCollision.OtherRigidbody.projectile",
+        "StartCoroutine",
+        "HandleBurst"
+      ],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "ForgeFlamePipeController",
+      "method": "HandleBeamCollision",
+      "calls": [
+        "m_hasBurst",
+        "StartCoroutine",
+        "HandleBurst"
+      ],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "ForgeFlamePipeController",
+      "method": "HandleBurst",
+      "calls": [
+        "EndSpriteName",
+        "sprite.SetSprite",
+        "AkSoundEngine.PostEvent",
+        "Play_TRP_flame_torch_01",
+        "BraveTime.DeltaTime",
+        "vfxAnimators[i].renderer.enabled",
+        "vfxAnimators[i].Play",
+        "LoopAnimationName",
+        "GlobalSparksDoer.DoLinearParticleBurst",
+        "Mathf.Max",
+        "ShootPoint.position",
+        "DungeonData.GetIntVector2FromDirection",
+        "DirectionToSpew",
+        "ToVector3",
+        "specRigidbody.PixelColliders[1].TriggerCollisions",
+        "healthHaver.ApplyDamage",
+        "StringTableManager.GetEnemiesString",
+        "#TRAP",
+        "CoreDamageTypes.Fire",
+        "DamageCategory.Environment",
+        "TimeBetweenBullets",
+        "vfxAnimators[k].PlayAndDisableRenderer",
+        "OutAnimationName"
+      ],
+      "numbers": [
+        4,
+        80,
+        2,
+        120,
+        1.5,
+        0.75,
+        1,
+        0.5
+      ],
+      "for_loops": 3
+    },
+    {
+      "class": "ForgeFlamePipeController",
+      "method": "FireBullet",
+      "calls": [
+        "base.bulletBank.CreateProjectileFromBank",
+        "ShootPoint.position",
+        "BraveMathCollege.Atan2Degrees",
+        "DungeonData.GetIntVector2FromDirection",
+        "DirectionToSpew",
+        "ToVector2",
+        "UnityEngine.Random.Range",
+        "ConeAngle",
+        "default"
+      ],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "ForgeFlamePipeController",
+      "method": "OnDestroy",
+      "calls": [
+        "Delegate.Remove",
+        "OnRigidbodyCollision",
+        "HandleRigidbodyCollision",
+        "OnBeamCollision",
+        "HandleBeamCollision",
+        "base.OnDestroy"
+      ],
+      "numbers": [],
+      "for_loops": 0
+    },
+    {
+      "class": "ForgeFlamePipeController",
+      "method": "ConfigureOnPlacement",
+      "calls": [
+        "base.transform.position.IntXY",
+        "VectorConversions.Floor",
+        "GameManager.Instance.Dungeon.data",
+        "cellVisualData.containsObjectSpaceStamp"
+      ],
+      "numbers": [
+        2
+      ],
+      "for_loops": 1
+    }
+  ],
+  "runtime_discovery_required": true,
+  "runtime_discovery_note": "ForgeFlamePipeController is an environment contact zone, not an enemy, and there is no RobotDave getter for it and no BraveResources name to load it by, so no prefab name, GUID or BulletBank key is bound offline. The prefab is discovered from the LIVE dungeon exactly the way the engine reaches it: Dungeon.PatternSettings.flows is walked into PrototypeDungeonRoom, then PrototypeDungeonRoom.placedObjects[] and .additionalObjectLayers[].placedObjects[] are scanned for a PrototypePlacedObjectData.nonenemyBehaviour whose own game object really carries a ForgeFlamePipeController (GetComponent, then GetComponentInChildren). Matches are keyed 'prefabName#prototypeName#prototypeIndex#layer#placedIndex' in a SortedDictionary with StringComparer.Ordinal, the first key in ordinal order is used and every key is published as config.sortedKeys; the prototype/placed counts and the hit count are published beside it. A live dungeon that yields zero matches is a harness shortfall (the ticket stays open) and is never recorded as a product failure. Every published prefab value -- damage, timeToSpew, coneAngle, timeBetweenBullets, direction, the three sprite/animation names, the vfx animator count, the ShootPoint path and both pixel colliders -- is read back from the live component; a decompiled default is never published as a prefab value.",
+  "role_selection": {
+    "root_randomizes": false,
+    "mechanism": "There is no spawner and no cadence to leave alone: the original latches its own private m_hasBurst from its own specRigidbody delegates, which Start() combines in decompiled/ForgeFlamePipeController.cs:30-36. The authority therefore drives the ORIGINAL's own reachable activation -- the player's native input path (forceAimPoint + forceFire/forceFireDown/forceFireUp, which PlayerController itself reads once per Update) aimed at each placed pipe's own non-trigger body collider in placement order, so a real bullet of the player's own weapon collides with it and the engine calls HandleRigidbodyCollision with OtherRigidbody.projectile set. Nothing calls HandleRigidbodyCollision, HandleBeamCollision, HandleBurst or FireBullet, and nothing spawns a projectile directly; a run where the shot never reaches a pipe publishes latchedFrame = -1 and an empty burst for that pipe instead of a fabricated one.",
+    "never": "no damage, duration, period, cone, direction, sprite, animation, collider, particle or state value is synthesized, and the pipe's own Start/HandleBurst/coroutine is never substituted, disabled or re-implemented",
+    "exhaustion": "a window in which no pipe latched is a required observation that was never made: it is named in unobservedItems, it makes the verdict false and it is never a pass; the drive attempt count and the engine's own projectile-table growth are published with it",
+    "peer_asymmetry": "only the authority drives the activation input; the client must show driveAttempts = 0, pulseStage = 0 and zero latched pipes, and is judged from its own replica table"
+  },
+  "native_acceptance": [
+    "真实 ForgeFlamePipeController prefab 从活着的 Dungeon.PatternSettings.flows -> 房间原型 placedObjects[] 与 additionalObjectLayers[].placedObjects[] -> nonenemyBehaviour -> GetComponent<ForgeFlamePipeController> 中发现；命中键、原型数、放置物数与命中数全部发布，零命中是 harness 缺口而非产品失败",
+    "每个实例都经游戏自身的 DungeonPlaceableBehaviour.InstantiateObject 放置，因此 BasicTrapController/PlacedWallDecorator 之外的 ConfigureOnPlacement 也照常跑；落地位置与确定性格子逐实例核对",
+    "真实 prefab 的自有数值从活组件读回并逐实例与 config 比对：damageToEnemies、timeToSpew、coneAngle、timeBetweenBullets、direction、三个精灵/动画名、vfx 动画器数量、ShootPoint 路径、两个像素碰撞体（层、trigger、enabled、mode、宽高、偏移）",
+    "配置档必须自带正 damage/timeToSpew/timeBetweenBullets、至少一个 vfx 动画器、非空 EndSpriteName 与 OutAnimationName、至少两个像素碰撞体且其中至少一个是 trigger；少于这些即判负，绝不静默接受",
+    "激活只走原版自己的两条入口：真实子弹命中管道自身的非 trigger 体碰撞体（PhysicsEngine 只对非 trigger 碰撞回调 OnRigidbodyCollision），因此 HandleRigidbodyCollision 收到的 OtherRigidbody.projectile 非空；每个已 latch 的管道发布它真实被哪一次激活（activatorPrefab、activatorComponents、activatorWasProjectile/activatorWasBeam、activatorWorldId）",
+    "原版自己的 latch 真的只 latch 一次：每个已 latch 管道的 burstStarts 必须恰好为 1，第二次激活不得再起一次爆发",
+    "爆发起点由原版自己的 HandleBurst 观测：真实帧号与时间被记录，且 EndSpriteName 确实被设为自己当前精灵（fireSpriteSet），精灵名与 EndSpriteName 一并发布",
+    "原版自己的喷发循环被逐帧观测：vfx 渲染器被真的打开（framesRendererOn >= 1）并播放 LoopAnimationName（loopClipPlayed >= 1），并按原版自己传出的原点（ShootPoint.position，容差 1.5 单位）归属到该管道的 DoLinearParticleBurst 火花（sparksAttributed >= 1）",
+    "原版自己的循环真的终止：exitFrame >= 1 且退出后渲染器确实被关掉（framesRendererOff >= 1），退出时播放了 OutAnimationName（outClipPlayed >= 1），喷发时长 spewSeconds 由真实起止时间算出",
+    "真实伤害走原版自己的 PixelColliders[1].TriggerCollisions 遍历：在 HealthHaver.ApplyDamage 上观测，只认 CoreDamageTypes.Fire + DamageCategory.Environment，且伤害值只能是该管道自己的 DamageToEnemies（对 AIActor）或 0.5（对其它 GameActor），伤害归因到当时正在喷发且真实接触体在该管道自己的 trigger 列表里的那一个管道",
+    "权威端有真实可被伤害的对照物：每一条放置管道自己的 trigger 带里各放一只来自活 EnemyDatabase 的普通敌人（非 boss、非同伴、有 healthHaver 与 rigidbody），玩家自己站在第 0 管带内，全部逐帧保持真实速度使引擎持续重登记 trigger 项；双方都保留正常伤害权威，夹具只抬高自己的生命下限",
+    "权威端每个已 latch 的管道都真的造成过至少一次自有数值的伤害（damageEvents >= 1，且 damageRows 中存在 amount 等于该管道 damageToEnemies 或 0.5 的真实行），接触体名与 trigger 帧数一并发布",
+    "按 id 的权威端/客机对照：权威端发布它自己真实见过的 world id；客机按 remoteProjectiles 的 worldId 逐 id 与权威端比对，且客机不得自己 latch、不得自己驱动输入；两端都发布 remoteReceived/remoteSampled/缺精灵数/渲染器被关数/屏内样本数与有界行预算",
+    "运动与性能分别测量：测量窗口必须真的包含有活弹的帧（两端）与真正喷发的管道（仅权威端；客机按设计不得 latch），发布 p50/p95/p99/max、超过 50ms/100ms 帧数、GC0 与 rows/rowCap/rowDrops；两轴的长帧/GC 指标都从真实 page-2 帧系列计算，Performance 不写逐管道时间线（rows = 0），Motion 必须写（rows >= 1），且不删管道、不隐藏特效、不改原生的伤害与状态机",
+    "两端必须发布它们真正测量的房间名与布局哈希，且逐实例核对放置格、方向与全部配置档数值一致，使两端不是在两套几何里各测一次"
+  ],
+  "performance_acceptance": [
+    "重复放置真实管道的真实副本来形成压力；每条放置副本都必须被真实子弹合法 latch（latched == placed），只放下而未激活的副本不算压力；场地能容纳的数量上限即请求上限，被截断的数量必须记入 uncovered",
+    "不删管道、不隐藏特效、不缩短 TimeToSpew、不改原生的 0.5 秒伤害周期来伪造压力收益",
+    "Performance 测量不写逐管道时间线行，逐帧 trigger 计数形状由 Motion 入口回答，不在此处声称"
+  ],
+  "closure_requires": [
+    "native",
+    "performance"
+  ],
+  "native_status": "wired_not_run",
+  "native_entry": {
+    "admitted": true,
+    "issue_id": 74,
+    "instance": "forge-flame-pipe-contact",
+    "mode_parameter": "-ProjectileInstance forge-flame-pipe-contact",
+    "ticket_switch": "-etgm-projectile-instance (the driver derives the ticket from the instance id alone; the wrapper passes no separate branch)",
+    "runner": "tests/run_real_play_probe.ps1",
+    "wrapper": "tests/test_forge_flame_pipe_native.ps1",
+    "options_test": null,
+    "source": "tests/ForgeFlamePipeInstance.cs",
+    "roles": 2,
+    "measurements": [
+      "Motion",
+      "Performance"
+    ],
+    "groups_motion": 1,
+    "groups_performance": 2,
+    "seconds": 20,
+    "seconds_performance": 20,
+    "fixture_health": 1000,
+    "arena_requested": false,
+    "implementation_note": "已实现可执行原生入口（Motion 1 管 / Performance 2 管真实副本），镜像 #73/#54/#75 的观察形状（objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、喷发期间的真实截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体）。本票的主体是命中激活的接触带而不是飞行子弹：驱动从活着的房间原型发现真实 prefab、用游戏自身的 InstantiateObject 放置真实副本，随后按序逐管用玩家自己的原生输入瞄准该管自身，让真实子弹打到它自己的非 trigger 体碰撞体上，并要求每条放置副本都被真实 latch（wrapper 判 latched == placed）；其余全部交给原版自己的 m_hasBurst、HandleBurst 协程与 PixelColliders[1].TriggerCollisions 伤害循环。每管 trigger 带内各放一只来自活 EnemyDatabase 的普通敌人作为可伤害对照体，玩家固定在第 0 管带内保留 0.5 玩家伤害证据。判据作用域：喷发、喷发期截图与 Motion 逐帧 timeline 只要求权威端（A 端）满足，客机按设计不得 latch，其四组结论由 camera/onScreen/windowFrames/副本判据支撑。性能指标修正为两轴都从共享 page-2 帧系列真实计算 framesOver50/framesOver100/gc0（此前 Performance 恒 0），逐帧 timeline 仍只在 Motion 写盘。因此本入口不请求确定性夹具竞技场（驱动在 InstanceFatal(!instanceArenaRequested, FAIL_ARENA, ...) 上明文拒收它），而是在自然生成的起始房间里测量并发布房间名与布局哈希。尚未运行游戏，没有原生结果，不得读作通过。",
+    "status": "wired_not_run"
+  },
+  "native_status_detail": "已从本地分支 w7w15 移植 driver/wrapper/record + 当前 main 共享文件按符号接线（tests/RealPlayProbe.cs 3 处、tests/run_real_play_probe.ps1 4 处；竞技场 RealPlayProjectileInstanceArena.cs 不接，保持零改动）；离线编译自检 exit=0；未运行，无原生/压力数据。",
+  "notes": "本入口不请求 -ProjectileInstanceArena：驱动自己断言 instanceArenaRequested 必须为假，请求了就以 FAIL_ARENA 判负（驱动内 InstanceFatal(!instanceArenaRequested, FAIL_ARENA, ...) 断言，行号随修改漂移故不写死），因为本票按票面是接触带而不是飞行子弹，确定性空竞技场留给投射物实例。source_strings 里的 \"default\" 是原版 FireBullet 调用 CreateProjectileFromBank(..., \"default\") 的字面量（decompiled/ForgeFlamePipeController.cs:110），驱动从不调用 FireBullet，也从不绑定任何 BulletBank key；这个字符串只是如实反映源码。原版的伤害对 AIActor 用该管道自己的 DamageToEnemies、对其它 GameActor 用硬编码 0.5，两者都是 Fire/Environment；写入系统会重写 != 0.5f 的数值，所以本入口只断言观测到的伤害值等于这两个自有值之一。驱动只上报权威端 hostProjectileIds 与客机 remoteProjectiles 的真实数量与逐 id 比对结果，绝不假设管道自己的喷发被复制：原版喷发不是投射物，被复制的是权威端玩家自己的子弹。尚未运行，不得读作通过。",
+  "uncovered": [
+    "FireBullet 与任何外部动画事件是否调用它：原版 HandleBurst 从不调用 FireBullet（decompiled/ForgeFlamePipeController.cs:56-106），驱动因此不把该方法的存在当作飞行子弹通路，也从不调用它；这条边界按票面记为 uncovered，不作断言",
+    "喷射家族的其它变体（不同 DirectionToSpew / 精灵名的 SpraysLeft/SpraysDown 一类）：驱动只取排序后的第一个命中键，其余只登记在 config.sortedKeys 里，它们的方向与外观不在本票观测内",
+    "Beam 激活分支：原版 HandleBeamCollision 同样会 latch，驱动按 activatorWasProjectile || activatorWasBeam 接受它并给 Beam 计数，但本入口不驱动任何光束武器，因此该分支是否可达不作断言",
+    "玩家以正常移动（而非 WarpToPoint）走进接触带的真实对局路径不覆盖；夹具是把两端送到真实位置并抬起自己的生命下限",
+    "本票不覆盖产品侧对这条通路的复制实现：驱动只如实报告 hostProjectileIds/remoteProjectiles 的真实数量与逐 id 比对结果，不声称管道自己的伤害或喷发被同步",
+    "Performance 测量下的逐帧 trigger 计数与接触体形状：该测量按设计不存逐管道时间线（rows = 0），逐帧形状由 Motion 入口回答，不在此处声称",
+    "自然起始房间的几何：本入口不使用确定性夹具竞技场，两端的同一性只由房间名、布局哈希、放置格与逐实例配置档比对来支撑，房间地形本身不另作断言",
+    "不覆盖关闭 issue 本身：原生与压力两轴都要有真实结果"
+  ],
+  "performance_status": "not_run",
+  "close_eligible": false,
+  "verification": {
+    "source": "manual_review_only",
+    "resources": "not_verified",
+    "test": "planned_not_implemented",
+    "native": "not_run",
+    "performance": "not_run"
+  }
+}
