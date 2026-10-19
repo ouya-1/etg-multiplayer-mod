@@ -206,6 +206,7 @@ while ($true) {
         $cursor = $index + $call.Length
     } else { $cursor = $index + 8 }
 }
+# 2026-10-20 R1 撤销清理删除标题行安装/失败两处 LogBoth 调用（原 9 → 7）。
 Assert-That 'logboth-call-sites-found' ($logBothCalls.Count -ge 7) ('count=' + $logBothCalls.Count)
 foreach ($call in $logBothCalls) {
     Assert-That 'logboth-args-carry-no-id' (-not ($call -cmatch '(?<![A-Za-z0-9_])id(?![A-Za-z0-9_])|diagnosticUploadId|messageId|DiagnosticIdPrefix')) $call

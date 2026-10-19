@@ -39,6 +39,17 @@ function Write-JsonFile {
     param([string]$Path, $Value)
     $Value | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Path -Encoding utf8
 }
+function Format-ArgumentLine {
+    # Start-Process -ArgumentList 传数组时 PowerShell 只用空格拼接、不加引号：
+    # 游戏/仓库/输出目录路径含空格会把 -logFile / -etgm-issue19-out 拆碎（prometheus-19 void 根因）。
+    param([string[]]$Arguments)
+    $parts = foreach ($argument in $Arguments) {
+        if ($null -eq $argument) { continue }
+        if ($argument -match '\s') { '"' + $argument + '"' } else { $argument }
+    }
+    return ($parts -join ' ')
+}
+
 function Get-TreeSnapshot {
     param([string]$Root)
     $entries = [Collections.Generic.List[object]]::new()
@@ -278,13 +289,14 @@ try {
     $logPath = Join-Path $outDir 'player.log'
     $arguments = @('-windowed', '-screen-width', '1280', '-screen-height', '720', '-screen-fullscreen', '0',
         '-etgm-issue19-out', $outDir, '-logFile', $logPath)
+    $argumentLine = Format-ArgumentLine $arguments
     $launchAttempted = $true
-    $gameProcess = Start-Process -FilePath $gameExe -WorkingDirectory $game -ArgumentList $arguments -PassThru
+    $gameProcess = Start-Process -FilePath $gameExe -WorkingDirectory $game -ArgumentList $argumentLine -PassThru
     $ownedPid = $gameProcess.Id
     $ownedStart = $gameProcess.StartTime
     Write-JsonFile (Join-Path $outDir 'launch.json') ([ordered]@{
         schema = 1; pid = $ownedPid; started = $ownedStart.ToString('o'); executable = $gameExe
-        arguments = @($arguments); productSha256 = $productHash; fixtureSha256 = $fixtureHash
+        arguments = @($arguments); argumentLine = $argumentLine; productSha256 = $productHash; fixtureSha256 = $fixtureHash
     })
     Write-Output ('LAUNCHED pid=' + $ownedPid)
 
