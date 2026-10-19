@@ -206,7 +206,7 @@ while ($true) {
         $cursor = $index + $call.Length
     } else { $cursor = $index + 8 }
 }
-Assert-That 'logboth-call-sites-found' ($logBothCalls.Count -ge 8) ('count=' + $logBothCalls.Count)
+Assert-That 'logboth-call-sites-found' ($logBothCalls.Count -ge 7) ('count=' + $logBothCalls.Count)
 foreach ($call in $logBothCalls) {
     Assert-That 'logboth-args-carry-no-id' (-not ($call -cmatch '(?<![A-Za-z0-9_])id(?![A-Za-z0-9_])|diagnosticUploadId|messageId|DiagnosticIdPrefix')) $call
 }

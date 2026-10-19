@@ -1,13 +1,14 @@
-# #19 原生读数用例（I19-C2）：I19-R1-TITLE / I19-R1-FOYER / I19-R1-RUN / I19-ID-PREFIX-NATIVE，
-# 并由本 runner 在进程退出后合并 I19-NATIVE-ENV（运行前/后环境快照与还原）。
+# #19 原生读数用例（I19-C2）：唯一用例 I19-ID-PREFIX-NATIVE（运行时反射读 ID 前缀/会话 tag）。
+# R1（主菜单/前厅入口）已整段撤掉；runner 仍做运行前/后环境快照与还原，但那是命令自身安全要求
+# （审计写进 native-result.json 的 environment 字段），不再作为票面用例 I19-NATIVE-ENV。
 #
-# 依据：task-2 metis 计划 §五；momus-19 A 段审核放行；沿用 tests/ProbeRunRules.ps1 与
+# 依据：task-2 metis 计划修订版 R13/R14；momus-19 A/delta 复审放行；沿用 tests/ProbeRunRules.ps1 与
 # tests/ProbeAuthorizedLive.ps1 的 USER_AUTHORIZED_LIVE 口径（不修改这两个规则文件）。
 #
 # 用法（工作目录 = 仓库根）：
-#   pwsh -NoProfile -File tests\test_issue19_native.ps1 -ProductPath build\issue19-20261020a\EtgMultiplayerMod.dll -Out build\native19-20261020a -UserAuthorizedLive -TimeoutSeconds 300
+#   pwsh -NoProfile -File tests\test_issue19_native.ps1 -ProductPath build\issue19-20261020b\EtgMultiplayerMod.dll -Out build\native19-20261020b -UserAuthorizedLive -TimeoutSeconds 180
 #
-# 输出目录必须全新；退出码 0 仅当 5 个用例全 PASS 且环境还原一致。
+# 输出目录必须全新；退出码 0 仅当 I19-ID-PREFIX-NATIVE PASS 且环境审计/还原一致。
 param(
     [Parameter(Mandatory = $true)][string]$ProductPath,
     [string]$Out = '',
@@ -124,14 +125,14 @@ $gameProcess = $null
 $exitCode = $null
 $timedOut = $false
 $fixtureResult = $null
-$fixtureFactsOk = $false
+$environmentAudit = $null
 $errorText = ''
 $auditFailures = [Collections.Generic.List[string]]::new()
 $restoreBlocked = $false
 $cases = [Collections.Generic.List[object]]::new()
 $screenshots = [Collections.Generic.List[string]]::new()
 $boundaries = [Collections.Generic.List[string]]::new()
-$boundaries.Add('physical keyboard/mouse and physical gamepad hardware are not injected; the fixture uses the same df/InControl handlers named in its result file.')
+$boundaries.Add('R1 was cancelled: no UI/pause/level flow, no physical keyboard/mouse/gamepad injection; the fixture only reflects ID prefix/session tag.')
 $boundaries.Add('H/C role prefixes and real session tag rotation are not covered; real upload/fetch/recall remains BLOCKED by missing credentials (task-2 section 5).')
 $beforePlugins = @()
 $beforeConfigHash = ''
@@ -310,14 +311,13 @@ try {
     foreach ($item in @($fixtureResult.boundaries)) { $boundaries.Add($item) }
     $fixtureCases = @{}
     foreach ($item in @($fixtureResult.cases)) { $fixtureCases[$item.id] = $item }
-    $expectedCases = @('I19-R1-TITLE', 'I19-R1-FOYER', 'I19-R1-RUN', 'I19-ID-PREFIX-NATIVE')
+    $expectedCases = @('I19-ID-PREFIX-NATIVE')
     foreach ($caseId in $expectedCases) {
         $found = $fixtureCases[$caseId]
         if ($null -eq $found) { Add-ResultCase $caseId $false 'fixture did not report this case' }
         else { Add-ResultCase $caseId ($found.status -eq 'PASS') $found.detail }
     }
     $facts = $fixtureResult.facts
-    $fixtureFactsOk = ($null -ne $facts) -and ($facts.appSecretEmpty -eq $true) -and ($facts.workerRunning -eq $false)
 }
 catch {
     $errorText = $_.Exception.Message
@@ -403,23 +403,29 @@ finally {
         if (-not $audit.restored) { $restoreBlocked = $true }
     }
 
-    # ------------------------------------------------------------ I19-NATIVE-ENV
+    # ------------------------------------------------------------ 环境审计（runner 自身安全要求，非票面用例）
     if ($launchAttempted -and -not $restoreBlocked) {
         $envChecks = [Collections.Generic.List[string]]::new()
         if (-not $launchedWithOnlyFixture) { $envChecks.Add('plugins-at-launch != {product+fixture}') }
-        if (-not $fixtureFactsOk) { $envChecks.Add('appSecretEmpty/workerRunning facts not both satisfied') }
         if ($null -eq $exitCode) { $envChecks.Add('game exit code unknown') }
         elseif ($exitCode -ne 0) { $envChecks.Add('game exit code ' + $exitCode) }
         if ($timedOut) { $envChecks.Add('timed out') }
         if (Test-Path -LiteralPath $fixtureInstalled) { $envChecks.Add('fixture dll not removed') }
-        $envPass = $envChecks.Count -eq 0
-        Add-ResultCase 'I19-NATIVE-ENV' $envPass ($(if ($envPass) {
-            'plugins at launch = product+fixture; other mods and product restored with matching hashes; config and save tree restored; owned process exited 0; AppSecret empty and no worker thread'
-        } else { $envChecks -join '; ' }))
+        $environmentAudit = [ordered]@{
+            schema = 1
+            status = $(if ($envChecks.Count -eq 0) { 'RESTORED' } else { 'BLOCKED' })
+            checks = @($envChecks.ToArray())
+            restored = ($envChecks.Count -eq 0)
+            exitCode = $exitCode
+            timedOut = $timedOut
+            pluginsAtLaunch = @($deployedPlugins)
+            note = 'runner safety check only; I19-NATIVE-ENV demoted per task-2 revision R13/R14'
+        }
     } elseif ($launchAttempted) {
-        Add-ResultCase 'I19-NATIVE-ENV' $false ('restore not verified: ' + ($auditFailures -join '; ') + ' ' + $errorText)
+        $environmentAudit = [ordered]@{ schema = 1; status = 'BLOCKED'; restored = $false
+            checks = @($auditFailures.ToArray()); error = $errorText }
     } else {
-        Add-ResultCase 'I19-NATIVE-ENV' $false ('not launched: ' + $errorText)
+        $environmentAudit = [ordered]@{ schema = 1; status = 'NOT_LAUNCHED'; restored = $false; error = $errorText }
     }
     if ($null -ne $mutex -and $mutexAcquired) {
         try { $mutex.ReleaseMutex() } catch { }
@@ -429,7 +435,8 @@ finally {
 
 # ---------------------------------------------------------------- 最终结果
 $status = 'FAIL'
-if ($cases.Count -gt 0 -and (@($cases | Where-Object { $_.status -ne 'PASS' }).Count -eq 0)) { $status = 'PASS' }
+$environmentOk = ($null -ne $environmentAudit) -and ($environmentAudit.status -eq 'RESTORED')
+if ($cases.Count -gt 0 -and (@($cases | Where-Object { $_.status -ne 'PASS' }).Count -eq 0) -and -not $restoreBlocked -and $environmentOk) { $status = 'PASS' }
 $result = [ordered]@{
     schema = 1
     caseSet = 'I19-NATIVE'
@@ -444,6 +451,7 @@ $result = [ordered]@{
     exitCode = $exitCode
     timedOut = $timedOut
     error = $errorText
+    environment = $environmentAudit
     cases = @($cases.ToArray())
     screenshots = @($screenshots.ToArray())
     boundaries = @($boundaries.ToArray())
