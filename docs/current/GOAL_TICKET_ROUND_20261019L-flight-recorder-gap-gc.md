@@ -154,3 +154,64 @@ GAP 链路现在是：update-end → beforeRender-in/out → preRender → preRe
 - 因此第 10 节里“卡顿主群体是 Boehm 全量回收”保留，“复制对象是驱动因素”这条**不成立**。
 
 要做真正的 A/B，先得让夹具在同样时长内推进同样的房间序列（或按房间对齐统计），否则只会在噪声里打转。
+
+## 12. 收回与更正（2026-10-19 外部复核后）
+
+外部复核指出了四处口径错误，逐条更正，并补上复核建议的三项测量。
+
+### 12.1 收回
+
+- **“分配 168 MB/s”作废**。正向堆差分之和不是分配吞吐量，只能说“正向占用变化率”，且已实测同开关跨轮 126–194 MB/s，
+  连量级都不能当判据。
+- **三个 GC 计数器不是三份证据**。本机 `mono_gc_max_generation()` 返回 0，`CollectionCount(0/1/2)` 读同一个计数器，
+  同时 +1 是同一个事件。以后只写“回收帧”，不再写“gen0/gen1/gen2 同时”。
+- **137–148 ms 是“回收帧的帧时长”，不是测得的 GC 停顿**。它包含该帧正常的游戏工作和等待。
+- **`GC.GetTotalMemory(false)` 是 used-size 估计**：`mono_gc_get_used_size()` = `GC_get_heap_size()` − `GC_get_free_bytes()`，
+  而 free_bytes 只是下界，所以它含未回收垃圾、块内空闲与保守扫描误保留，既不是活跃集，也不是进程 RSS。
+
+### 12.2 新增的三项测量（已实现并跑通）
+
+1. **容量与占用同点采样**：`DllImport("mono", EntryPoint="mono_gc_get_heap_size")` 读容量，与 used 一起写进
+   `ALLOC-SPIKE` 行的 `usedMB=` / `heapSizeMB=`，并在 `frame-times.tsv` 末尾追加第 11 列（容量）。
+2. **CPU 与等待分离**：`GetThreadTimes(GetCurrentThread())` 取主线程 CPU 时间，和 wallMs 同一区间，写进 `cpuMs=`。
+3. **GAP 带回收标记**：`GapMark` 同时记 `GC.CollectionCount(0)`，GAP 行新增 `gc=`（该间隙内发生的回收次数）。
+
+另把夹具 `LateUpdate` 拆成 8 段（`ETGM_PROBE_CHUNKS=1`）：tsv+spike / focus / health / observers / modes / recorders / heartbeat / tail。
+
+### 12.3 跑到的新数字（两轮，客机）
+
+| 轮次 | 帧数 | p50 | 回收帧数 | 回收帧 p50 / p90 | >150 ms 帧 | 其中回收帧 | used 中位 | 容量中位 | 容量−占用 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2045-cpu | 13517 | 12.9 ms | 149 | 141.7 / 180.9 ms | 63 | 49（78%） | 698 MB | 923 MB | 121 MB |
+| 2120-chunk2 | 11477 | 13.5 ms | 173 | 152.4 / 225.8 ms | 158 | 92（58%） | 710 MB | 875 MB | 106 MB |
+
+- 回收帧里 `usedMB` 中位 590 MB、容量中位 1147 MB ⇒ 回收时刻分配器手里约有 550 MB 余量。
+- **单帧容量增长从未超过 50 MB**（两轮各只有 1 帧 >50 MB，帧时长 12 ms）⇒ 长帧不是“扩堆缺页”造成的。
+- 最慢的十几帧 `cpuMs ≈ wallMs`（638.3/593.8、545.1/546.9、519.9/515.6、498.3/484.4）⇒ **CPU 忙，不是等待**；
+  这些帧 `gc=` 为 0，即同帧内没有回收。
+
+### 12.4 夹具那 200–260 ms 的来源已经定位（非 GC、非渲染）
+
+分段计时把 `RealPlayProbe.LateUpdate` 里 197–263 ms 全部落在 `InstanceApplyFixtureHealth()`，
+其余段（focus / observers / modes / heartbeat）都是 0.0–5.3 ms。原因在游戏侧：
+
+```csharp
+// tests/RealPlayProjectileInstance.cs:1475-1480
+if (candidate.healthHaver.GetMaxHealth() != InstanceFixtureHealth)
+    candidate.healthHaver.SetHealthMaximum(InstanceFixtureHealth);
+if (candidate.healthHaver.GetCurrentHealth() < InstanceFixtureHealth)
+    candidate.healthHaver.ForceSetCurrentHealth(InstanceFixtureHealth);
+```
+
+`SetHealthMaximum`/`ForceSetCurrentHealth` 都会触发 `OnHealthChanged`（decompiled/HealthHaver.cs:511-571、360-368），
+而 `PlayerController` 在 `decompiled/PlayerController.cs:3572` 订阅了它（`base.healthHaver.OnHealthChanged += HealthChanged`），
+即**每次写玩家血量都会重建心之容器 UI**，实测 197–263 ms。这条是夹具抬高血量带来的，不是产品每帧行为；
+但它同时说明：产品里任何一次写玩家血量（`EtgMultiplayerRecoveryState.cs:457`、`EtgMultiplayerDeathSummary.cs:738/780`）
+都要付这个量级的 UI 重建。
+
+### 12.5 仍然没答完的
+
+- **#23 原回执那次 671 ms 仍然没有归因**。它是 `gc0=0`；本轮两轮里最慢的帧同样 `gc=0`、`cpuMs≈wallMs`、
+  容量不涨，而它们的时间落在夹具血量子段里。真实对局没有夹具血量子段，所以不能把这批帧替那次 671 ms 结案。
+- **模组尚未被排除为内存压力源**：普查只数了集合条目数，没有证明保留对象图大小；窗口内回收、其他回调分配、
+  间接保留都还没测。

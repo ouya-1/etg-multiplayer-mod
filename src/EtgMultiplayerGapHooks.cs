@@ -17,6 +17,10 @@ namespace EtgMultiplayer
         private static int[] gapCam = new int[GapSlots];
         private static long gapLastTick;
         private static int gapLastId = -1, gapLastCam = -1;
+        // 每个间隙同时记下其中发生的 GC 次数（Boehm 只有 0 代，count 就是全量次数），
+        // 这样 GAP 行可以直接回答“这段墙钟里有没有回收”。
+        private static int gapLastGc = -1;
+        private static int[] gapGc = new int[GapSlots];
         private static readonly List<string> gapCamNames = new List<string>();
         // 相机回调成对埋点：进入用 3/4/5，返回用 +10（13/14/15），所以名字表要覆盖到 15。
         private static readonly string[] gapMarkNames =
@@ -55,6 +59,7 @@ namespace EtgMultiplayer
         {
             long now = Stopwatch.GetTimestamp();
             int cam = GapCamIndex(camera);
+            int gcNow = GC.CollectionCount(0);
             if (gapLastId >= 0)
             {
                 long ms = (now - gapLastTick) * 1000L / Stopwatch.Frequency;
@@ -65,15 +70,20 @@ namespace EtgMultiplayer
                     slot = 0;
                     for (int i = 1; i < GapSlots; i++) if (gapMs[i] < gapMs[slot]) slot = i;
                 }
-                if (ms > gapMs[slot]) { gapMs[slot] = ms; gapFrom[slot] = gapLastId; gapTo[slot] = markId; gapCam[slot] = cam; }
+                if (ms > gapMs[slot])
+                {
+                    gapMs[slot] = ms; gapFrom[slot] = gapLastId; gapTo[slot] = markId; gapCam[slot] = cam;
+                    gapGc[slot] = gcNow >= 0 && gapLastGc >= 0 ? gcNow - gapLastGc : -1;
+                }
             }
-            gapLastTick = now; gapLastId = markId; gapLastCam = cam;
+            gapLastTick = now; gapLastId = markId; gapLastCam = cam; gapLastGc = gcNow;
         }
 
         internal void GapReset()
         {
-            for (int i = 0; i < GapSlots; i++) { gapMs[i] = 0L; gapFrom[i] = -1; gapTo[i] = -1; gapCam[i] = -1; }
+            for (int i = 0; i < GapSlots; i++) { gapMs[i] = 0L; gapFrom[i] = -1; gapTo[i] = -1; gapCam[i] = -1; gapGc[i] = -1; }
             gapLastTick = Stopwatch.GetTimestamp(); gapLastId = -1; gapLastCam = -1;
+            gapLastGc = GC.CollectionCount(0);
         }
 
         internal string GapSummary()
@@ -88,7 +98,8 @@ namespace EtgMultiplayer
                 sb.Append(" GAP ms=").Append(gapMs[best])
                   .Append(" from=").Append(GapMarkName(gapFrom[best]))
                   .Append(" to=").Append(GapMarkName(gapTo[best]))
-                  .Append(" cam=").Append(GapCamName(gapCam[best]));
+                  .Append(" cam=").Append(GapCamName(gapCam[best]))
+                  .Append(" gc=").Append(gapGc[best] < 0 ? "?" : gapGc[best].ToString());
                 gapMs[best] = 0L;
             }
             return sb.ToString();

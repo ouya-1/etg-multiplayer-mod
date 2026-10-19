@@ -22,6 +22,25 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private float nextHeartbeat;
     private StreamWriter trace, frameTiming;
     private long previousFrameTick;
+    // #23: GC.GetTotalMemory(false) 在 Unity 旧 Mono 上是 used-size 估计
+    // （mono_gc_get_used_size = mono_gc_get_heap_size - GC_get_free_bytes），不是容量。
+    // 把 mono.dll 导出的容量单独读一次，和 used 一起写进 frame-times.tsv 的末尾两列，
+    // 才能区分"容量扩张"与"占用增长"；不引入 profiler，也不改任何 GC 参数。
+    [System.Runtime.InteropServices.DllImport("mono", EntryPoint = "mono_gc_get_heap_size")]
+    private static extern long MonoGcHeapSizeNative();
+    private static long ProbeHeapSize()
+    {
+        try { return MonoGcHeapSizeNative(); } catch (Exception) { return -1L; }
+    }
+    // #23: 夹具自己的 LateUpdate 分块计时。默认关闭（ETGM_PROBE_CHUNKS=1 才采样），
+    // 用一条分支换取"哪一块吃掉了那 200-370 ms"的答案。
+    private static readonly bool probeChunks = Environment.GetEnvironmentVariable("ETGM_PROBE_CHUNKS") == "1";
+    private static readonly long[] probeChunkAt = new long[10];
+    private static int probeChunkLines;
+    private static void ChunkStamp(int index)
+    {
+        if (probeChunks) probeChunkAt[index] = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
     private EtgMultiplayerPlugin mod;
     private static RealPlayProbe instance;
     // #216/#217/#220/#236: the teammate-presentation recorder this launch feeds. The class itself
@@ -226,6 +245,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private T Field<T>(string name) { return (T)AccessTools.Field(typeof(EtgMultiplayerPlugin), name).GetValue(mod); }
     private void LateUpdate()
     {
+        ChunkStamp(0);
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
         int gc0 = GC.CollectionCount(0);
         SampleProbeClock(DateTimeOffset.Now);
@@ -246,15 +266,18 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + frameMs.ToString("F3", CultureInfo.InvariantCulture)
                 + "	" + Time.frameCount + "	" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
                 + "	" + probeClockIso + "	" + probeClockText + "	" + gc0
-                + "	" + gc1 + "	" + gc2 + "	" + heapBytes);
+                + "	" + gc1 + "	" + gc2 + "	" + heapBytes
+                + "	" + ProbeHeapSize());
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
             ObserveHeapSpike(heapBytes, frameMs);
         }
         previousFrameTick = tick;
+        ChunkStamp(1);
         // #241: the stall detector runs every frame (it has to: the first frame after a stall is the
         // only frame that can see the gap), while the periodic FOCUS line is written from the ~1 s
         // heartbeat block below, so the two share the same cadence as the rest of the diagnostics.
         ObserveFrameFocus(Time.realtimeSinceStartup, frameMs);
+        ChunkStamp(2);
         // The shared fixture-health path runs here, in the same per-frame dispatch as the observers and
         // with no phase gate: a driver that requested the window (RequestFixtureHealth) keeps every
         // player alive for the whole run, including after the game re-applies real health on a floor or
@@ -262,6 +285,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // until a driver requests it, so launches with no fixture window (full-run acceptance runs) are
         // untouched.
         InstanceApplyFixtureHealth();
+        ChunkStamp(3);
         ObserveProjectileCaseFrame(tick, gc0);
         ObserveProjectileInstanceFrame();
         ObserveChancebulonMouthFrame();
@@ -282,6 +306,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ObserveFullRunRushFrames();
         ObserveFullRunBossExit();
         ObserveEnemyLaserPresentation();
+        ChunkStamp(4);
         // #53/#54/#55/#56: the purple wizard driver's own per-frame sampler. It is called from the
         // same LateUpdate dispatch the other presentation observers use, and it returns
         // immediately when that driver is not the one this launch selected.
@@ -299,6 +324,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (MineFlayerMode) ObserveMineFlayerFrame();
         if (DragunRocketMode) ObserveDragunRocketFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
+        ChunkStamp(5);
         // #216/#217/#220/#236: the recorder's own per-frame dispatch, ahead of the heartbeat. The field
         // is null on every launch that is not the floor-progression entry.
         if (teammateCapture != null) teammateCapture.Tick(Time.unscaledTime, Time.frameCount);
@@ -306,6 +332,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // (tests/RealPlayBossGullObservation.cs). It is null on every launch that is not the
         // floor-progression entry, so this adds one branch to launches that never arm it.
         if (bossGullRun != null) ObserveBossGullFrame();
+        ChunkStamp(6);
         if (Time.realtimeSinceStartup >= nextHeartbeat && output != null)
         {
             File.WriteAllText(Path.Combine(output, "frame-heartbeat.txt"), Time.frameCount.ToString());
@@ -314,8 +341,31 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             LogFocus();
             nextHeartbeat = Time.realtimeSinceStartup + 1f;
         }
+        ChunkStamp(7);
         if (tableTesting && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
             GameManager.Instance.PrimaryPlayer.healthHaver.TriggerInvulnerabilityPeriod();
+        ChunkStamp(8);
+        if (probeChunks) LogProbeChunks();
+    }
+
+    // 一段一行只在超过阈值时写，且整轮最多 60 行，避免把日志变成新的噪声源。
+    private void LogProbeChunks()
+    {
+        if (probeChunkAt[0] == 0L || probeChunkAt[8] == 0L) return;
+        double totalMs = 1000.0 * (probeChunkAt[8] - probeChunkAt[0]) / System.Diagnostics.Stopwatch.Frequency;
+        if (totalMs < 60.0 || probeChunkLines >= 60) return;
+        probeChunkLines++;
+        StringBuilder text = new StringBuilder(200);
+        text.Append("PROBE-CHUNK totalMs=").Append(totalMs.ToString("F1", CultureInfo.InvariantCulture));
+        string[] names = { "tsv+spike", "focus", "health", "observers", "modes", "recorders", "heartbeat", "tail" };
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (probeChunkAt[i] == 0L || probeChunkAt[i + 1] == 0L) continue;
+            double ms = 1000.0 * (probeChunkAt[i + 1] - probeChunkAt[i]) / System.Diagnostics.Stopwatch.Frequency;
+            text.Append(' ').Append(names[i]).Append('=')
+                .Append(ms.ToString("F1", CultureInfo.InvariantCulture));
+        }
+        Log(text.ToString());
     }
     private object Call(string name, params object[] args)
     { return AccessTools.Method(typeof(EtgMultiplayerPlugin), name).Invoke(mod, args); }

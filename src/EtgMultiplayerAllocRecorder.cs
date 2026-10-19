@@ -31,6 +31,12 @@ namespace EtgMultiplayer
             public float managedMs;
             public long animCalls, projCalls;
             public long heapDelta;
+            // GC.GetTotalMemory(false) 是 used-size 估计（heap_size − free_bytes 下界），
+            // 不能当活跃集；heapSizeBytes 是同一时刻 GC 分配器报告的总容量，
+            // 两个值一起才能区分“容量扩张”和“占用增长”。cpuMs 是主线程 CPU 时间，
+            // 用来把“CPU 忙”与“等待/停转”分开。
+            public long heapSizeBytes, usedBytes;
+            public float cpuMs;
             public int gc0;
             public long modKB, preKB, midKB, tailKB, otherKB, renderKB, preRenderKB, inRenderKB, postRenderKB;
             public double t;
@@ -54,6 +60,35 @@ namespace EtgMultiplayer
         private long allocRecPrevMod, allocRecPrevPre, allocRecPrevMid, allocRecPrevTail;
         private long allocRecPrevOther, allocRecPrevRender, allocRecPrevPreR, allocRecPrevInR, allocRecPrevPostR;
         private bool allocRecFlushed;
+
+        // mono.dll 导出的 Boehm 计数：mono_gc_get_heap_size() 就是 Unity 旧 Mono 里
+        // GC.GetTotalMemory(false) 的减数里的被减数，单独读它不经过 managed 层。
+        [System.Runtime.InteropServices.DllImport("mono", EntryPoint = "mono_gc_get_heap_size")]
+        private static extern long MonoGcHeapSize();
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentThread();
+
+        // FILETIME 是 8 字节，直接用 long 承接；kernel + user 即线程累计 CPU 时间（100 ns）。
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetThreadTimes(IntPtr thread, out long creation, out long exit,
+            out long kernel, out long user);
+
+        // 主线程 CPU 时间（100 ns 单位）。失败返回 -1，绝不抛异常进热路径。
+        private static long ThreadCpuTicks()
+        {
+            try
+            {
+                long creation, exit, kernel, user;
+                if (!GetThreadTimes(GetCurrentThread(), out creation, out exit, out kernel, out user)) return -1L;
+                return kernel + user;
+            }
+            catch (Exception) { return -1L; }
+        }
+
+        // 帧首采样：cpuMs 用“本帧起点 → 下帧起点”的线程 CPU 差，和 wallMs 同一区间；
+        // usedBytes/heapSizeBytes 在同一时点各取一次，才能算“占用 / 容量”。
+        private long allocRecPrevCpuTicks = -1L;
 
         private bool AllocRecorderLoadingNow()
         {
@@ -172,6 +207,10 @@ namespace EtgMultiplayer
             // 结算顺序：先读上一帧的累加器（managedMs/hook/GAP 都从这里取），再清零。
             // 之前清零写在函数开头、读取写在后面，读到的永远是 0/空环——managedMs=0.0 与
             // 没有 GAP 行都是这个顺序造成的，不是“没有数据”。
+            long cpuTicksNow = ThreadCpuTicks();
+            long heapSizeNow = -1L;
+            try { heapSizeNow = MonoGcHeapSize(); } catch (Exception) { heapSizeNow = -1L; }
+            long usedNow = AllocNow();
             if (allocRecPending)
             {
                 float wall = (t0 - allocRecPrevT0) * 1000f;
@@ -243,6 +282,10 @@ namespace EtgMultiplayer
                     + Math.Max(0f, rec.lateMs) + Math.Max(0f, rec.preRenderMs)
                     + Math.Max(0f, rec.inRenderMs) + Math.Max(0f, rec.postRenderMs) + rec.presentMs;
                 rec.gapMs = wall - sum;
+                rec.cpuMs = allocRecPrevCpuTicks >= 0L && cpuTicksNow >= 0L
+                    ? (float)((cpuTicksNow - allocRecPrevCpuTicks) / 10000.0) : -1f;
+                rec.usedBytes = usedNow;
+                rec.heapSizeBytes = heapSizeNow;
 
                 bool loading = allocRecPrevLoading;
                 if (loading)
@@ -264,6 +307,7 @@ namespace EtgMultiplayer
             AllocResetMethodCounters();
             GapReset();
             HookReset();
+            allocRecPrevCpuTicks = cpuTicksNow;
             allocRecPending = true;
             allocRecPrevT0 = t0;
             allocRecPrevEngineMs = Time.unscaledDeltaTime * 1000f;
@@ -321,6 +365,9 @@ namespace EtgMultiplayer
                 + " hookMsTotal=" + r.hookTotalMs.ToString("0.0", CultureInfo.InvariantCulture)
                 + r.gapSummary + r.hookSummary
                 + " gapMs=" + r.gapMs.ToString("0.0", CultureInfo.InvariantCulture)
+                + " cpuMs=" + r.cpuMs.ToString("0.0", CultureInfo.InvariantCulture)
+                + " usedMB=" + (r.usedBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)
+                + " heapSizeMB=" + (r.heapSizeBytes < 0 ? -1 : r.heapSizeBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)
                 + " usedDelta=n/a"
                 + " buckets modKB=" + r.modKB + ",preKB=" + r.preKB + ",midKB=" + r.midKB + ",tailKB=" + r.tailKB
                 + ",otherKB=" + r.otherKB + ",renderKB=" + r.renderKB + ",preRenderKB=" + r.preRenderKB
