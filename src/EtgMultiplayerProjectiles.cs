@@ -75,6 +75,23 @@ namespace EtgMultiplayer
         private float trapAuthorityLogAt;
         private readonly Dictionary<string, float> trapAuthorityLogLast = new Dictionary<string, float>();
         private long trapAuthorityLogSuppressed;
+        // #73：ProjectileTrapController 的机关弹走它自己的 ProjectileModule，Owner=null 且没有
+        // AIBulletBank，既到不了 EnemyBankProjectileCreated 也过不了 CaptureEnemyProjectile；它的
+        // TriggerTrap 会同步调 SpawnManager.SpawnProjectile（decompiled/ProjectileTrapController.cs:33-58）。
+        // 因此在这个入口置 host 上下文，用同一次调用内的 spawn 后缀捕获真实对象，再复用既有
+        // TrapOwnerFamily 通道（kind=0 + 内容指纹）登记广播；客户端索引追加同一模块的弹 prefab。
+        // 不改 kind/接收校验/0x30/0x31/Revision，也不做客户端本地抑制（D6 修订）。
+        private int trapModuleShotDepth;
+        private int trapModuleShotFrame = -1;
+        private readonly List<Projectile> trapModuleShotSpawns = new List<Projectile>();
+        private readonly List<GameObject> trapModuleShotPrefabs = new List<GameObject>();
+        private readonly List<uint> trapModuleShotHashes = new List<uint>();
+        private long hostTrapModuleShots, clientTrapModuleReplicas;
+        // 与内容指纹并行的类别索引：0=bank（炮塔/LotJ/四柱），1=ProjectileTrapController 的模块弹。
+        // 只有 bank 类复制体可以更新炮塔 authority 窗口；模块弹不能把炮塔的 fail-open 抑制门撑开。
+        private const byte TrapBulletKindBank = 0;
+        private const byte TrapBulletKindModule = 1;
+        private readonly Dictionary<uint, byte> trapBulletKinds = new Dictionary<uint, byte>();
 
         private sealed class NetworkProjectile
         {
@@ -128,6 +145,26 @@ namespace EtgMultiplayer
             if (turretUpdate != null)
                 harmony.Patch(turretUpdate, postfix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("CartTurretUpdatePostfix")));
+            // #73：ProjectileTrapController 的模块弹。原生 Update 直接调 TriggerTrap(null)，不经过
+            // 产品已挂的 public Trigger()（decompiled/BasicTrapController.cs:190-200、
+            // decompiled/ProjectileTrapController.cs:33-58）；这里在它自己的 TriggerTrap 上置上下文，
+            // 用同一次触发里同步完成的 SpawnManager.SpawnProjectile 捕获真实 spawn。SpawnProjectile
+            // 是全游戏弹丸热路径，后缀必须在上下文为空时第一行返回，本票不把该钩子当性能证据。
+            MethodInfo projectileTrapFire = AccessTools.Method(typeof(ProjectileTrapController), "TriggerTrap",
+                new Type[] { typeof(SpeculativeRigidbody) });
+            if (projectileTrapFire != null)
+                harmony.Patch(projectileTrapFire,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileTrapFirePrefix")),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ProjectileTrapFirePostfix")));
+            else
+                LogBoth("ProjectileTrapController.TriggerTrap missing: module-shot capture disabled.");
+            MethodInfo spawnProjectile = AccessTools.Method(typeof(SpawnManager), "SpawnProjectile",
+                new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
+            if (spawnProjectile != null)
+                harmony.Patch(spawnProjectile,
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SpawnProjectileCapturePostfix")));
+            else
+                LogBoth("SpawnManager.SpawnProjectile missing: module-shot capture disabled.");
             LogBoth("Enemy projectile capture and replica hooks applied"
                 + (turretUpdate != null ? "" : " [CartTurretController.Update missing]") + ".");
         }
@@ -260,6 +297,89 @@ namespace EtgMultiplayer
             return bank.gameObject == reaper.gameObject || bank.transform.IsChildOf(reaper.transform);
         }
 
+        // #73：机关模块弹的 host 捕获上下文。TriggerTrap 前缀只在 host 的会话里置位；后缀登记并清零；
+        // 上下文带帧号，跨帧即视为陈旧（异常路径残留），SpawnProjectile 后缀会先在第一行返回。
+        public static void ProjectileTrapFirePrefix(out bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            __state = plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient;
+            if (!__state) return;
+            plugin.trapModuleShotDepth++;
+            plugin.trapModuleShotFrame = Time.frameCount;
+        }
+
+        public static void ProjectileTrapFirePostfix(bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (!__state) return;
+            plugin.RegisterProjectileTrapModuleShots();
+        }
+
+        // 全游戏弹丸热路径：触发上下文为空时第一行返回（一次 null 判断 + 一次 int 判断）。
+        public static void SpawnProjectileCapturePostfix(GameObject __0, GameObject __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.trapModuleShotDepth == 0) return;
+            plugin.NoteProjectileTrapModuleSpawn(__0, __result);
+        }
+
+        private void NoteProjectileTrapModuleSpawn(GameObject prefab, GameObject created)
+        {
+            if (created == null || prefab == null) return;
+            // 陈旧上下文（只在置位那一帧内有效）：清掉，避免影响后续无关 spawn。
+            if (trapModuleShotDepth <= 0 || Time.frameCount != trapModuleShotFrame)
+            {
+                trapModuleShotDepth = 0;
+                trapModuleShotSpawns.Clear();
+                trapModuleShotPrefabs.Clear();
+                trapModuleShotHashes.Clear();
+                return;
+            }
+            if (!sessionStarted || !hosting || IsClient) return;
+            Projectile projectile = created.GetComponent<Projectile>();
+            if (projectile == null) return;
+            // 内容指纹取 SpawnProjectile 的 prefab 实参：spawn 出的 clone 名带 "(Clone)"，
+            // 与客户端索引里的 prefab 名不一致（TrapBulletResourceHash 吃 prefab.name）。
+            uint hash = TrapBulletResourceHash(prefab);
+            if (hash == 0u) return;
+            trapModuleShotSpawns.Add(projectile);
+            trapModuleShotPrefabs.Add(prefab);
+            trapModuleShotHashes.Add(hash);
+        }
+
+        private void RegisterProjectileTrapModuleShots()
+        {
+            if (!sessionStarted || !hosting || IsClient)
+            {
+                trapModuleShotDepth = 0;
+                trapModuleShotSpawns.Clear();
+                trapModuleShotPrefabs.Clear();
+                trapModuleShotHashes.Clear();
+                return;
+            }
+            for (int i = 0; i < trapModuleShotSpawns.Count; i++)
+            {
+                Projectile projectile = trapModuleShotSpawns[i];
+                if (projectile == null) continue;
+                uint hash = trapModuleShotHashes[i];
+                if (hash == 0u) continue;
+                hostTrapShots++;
+                hostTrapModuleShots++;
+                TrapAuthorityLog("host-shot", "ProjectileTrap module shot authored by the host ("
+                    + (trapModuleShotPrefabs[i] != null ? trapModuleShotPrefabs[i].name : "?")
+                    + "): hash=" + hash + " shots=" + hostTrapShots);
+                // 与炮塔/LotJ 同一通道：kind=0 + 32 位内容指纹；在 TriggerTrap 返回后才登记，
+                // 这样首次广播读到的是 overrideProjectileData 生效后的 baseData。
+                RegisterHostProjectile(projectile, TrapOwnerFamily, 0,
+                    (ushort)hash, (byte)(hash >> 16), (byte)(hash >> 24));
+            }
+            trapModuleShotDepth = 0;
+            trapModuleShotSpawns.Clear();
+            trapModuleShotPrefabs.Clear();
+            trapModuleShotHashes.Clear();
+        }
+
         // 抑制决策（**纯函数，可离线判**）：只有"主机在打（窗口内）"**且**"本端索引能解析这一发"
         // 同时成立才允许销毁本端那一份。`(true, false) => false` 就是"上一版那个洞"的反例：
         // 离线层直接断言这一条，就能在不起游戏的情况下把"抑制未解析弹丸"判出来
@@ -339,6 +459,7 @@ namespace EtgMultiplayer
             trapBulletIndexNextScanAt = Time.unscaledTime + TrapBulletIndexCooldownSeconds;
             trapBulletIndexScans++;
             trapBulletTemplates.Clear();
+            trapBulletKinds.Clear();
             foreach (AIBulletBank bank in UnityEngine.Object.FindObjectsOfType<AIBulletBank>())
             {
                 if (bank == null || bank.Bullets == null) continue;
@@ -354,10 +475,46 @@ namespace EtgMultiplayer
                     if (prefab == null) continue;
                     if (trapBulletTemplates.Count >= TrapBulletTemplateCapacity) break;
                     trapBulletTemplates[hash] = prefab;
+                    trapBulletKinds[hash] = TrapBulletKindBank;
                 }
+            }
+            // #73：ProjectileTrapController 的模块弹不是 bank，上面的扫描收不到它；这里从场景里的
+            // 活机关追加 module.projectiles 与 chargeProjectiles[].Projectile（decompiled/ProjectileModule.cs:97/103），
+            // 并按 bank/module 记类别（bank 已有同 hash 时 bank 优先）。
+            foreach (ProjectileTrapController trap in UnityEngine.Object.FindObjectsOfType<ProjectileTrapController>())
+            {
+                if (trap == null || trap.projectileModule == null) continue;
+                List<Projectile> moduleShots = trap.projectileModule.projectiles;
+                if (moduleShots != null)
+                    for (int i = 0; i < moduleShots.Count; i++)
+                        AddTrapModuleBullet(moduleShots[i]);
+                List<ProjectileModule.ChargeProjectile> charges = trap.projectileModule.chargeProjectiles;
+                if (charges != null)
+                    for (int i = 0; i < charges.Count; i++)
+                        if (charges[i] != null) AddTrapModuleBullet(charges[i].Projectile);
             }
             trapBulletIndexEntries = trapBulletTemplates.Count;
             return true;
+        }
+
+        // #73：把一台活机关的模块弹加入内容指纹索引（容量与 bank 共用，bank 已有同 hash 时 bank 优先）。
+        private bool AddTrapModuleBullet(Projectile prefab)
+        {
+            if (prefab == null || prefab.gameObject == null) return false;
+            uint hash = TrapBulletResourceHash(prefab.gameObject);
+            if (hash == 0u) return false;
+            if (trapBulletTemplates.ContainsKey(hash)) return false;
+            if (trapBulletTemplates.Count >= TrapBulletTemplateCapacity) return false;
+            trapBulletTemplates[hash] = prefab;
+            trapBulletKinds[hash] = TrapBulletKindModule;
+            return true;
+        }
+
+        // #73：复制体类别（未知按 bank 处理，保持既有炮塔行为）。
+        private byte TrapBulletKindOf(uint hash)
+        {
+            byte kind;
+            return trapBulletKinds.TryGetValue(hash, out kind) ? kind : TrapBulletKindBank;
         }
 
         // 与 `MineCartLog` 同一套有界日志：每条通道 1s 最多一行，其余只计数。
@@ -397,6 +554,7 @@ namespace EtgMultiplayer
                 + " replicaTotal=" + clientTrapReplicas + " skip=" + clientTrapSuppressSkipped
                 + " replicas=" + replicas + " index=" + trapBulletIndexEntries
                 + " scans=" + trapBulletIndexScans + " misses=" + trapBulletIndexMisses
+                + " moduleShots=" + hostTrapModuleShots + " moduleReplicas=" + clientTrapModuleReplicas
                 + " authority=" + (Time.unscaledTime - trapAuthoritySeenAt <= TrapAuthorityWindowSeconds ? 1 : 0));
         }
 
@@ -1294,8 +1452,14 @@ namespace EtgMultiplayer
                 RememberClientReflectionProjection(projectile, state.id);
                 if (IsTrapOwner(state.owner))
                 {
-                    trapAuthoritySeenAt = Time.unscaledTime;
+                    // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
+                    // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：
+                    // 机关模块弹不是炮塔开火，不能把它的 fail-open 抑制门撑开（#73 D6 修订）。
                     clientTrapReplicas++;
+                    if (TrapBulletKindOf(TrapBulletHash(state)) == TrapBulletKindModule)
+                        clientTrapModuleReplicas++;
+                    else
+                        trapAuthoritySeenAt = Time.unscaledTime;
                 }
                 if (state.receivedAt > 0f) PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
                 PerfRemoteProjectileSpawn();
@@ -1605,9 +1769,15 @@ namespace EtgMultiplayer
             ownerResourceKeys.Clear();
             ownerResourceIndexSize = 0;
             trapBulletTemplates.Clear();
+            trapBulletKinds.Clear();
             trapBulletIndexEntries = 0;
             trapBulletIndexNextScanAt = 0f;
             trapAuthoritySeenAt = 0f;
+            trapModuleShotDepth = 0;
+            trapModuleShotFrame = -1;
+            trapModuleShotSpawns.Clear();
+            trapModuleShotPrefabs.Clear();
+            trapModuleShotHashes.Clear();
             trapAuthorityLogLast.Clear();
             trapAuthorityLogSuppressed = 0;
             cartTurretAimLogAt.Clear();
