@@ -38,7 +38,20 @@ public sealed partial class RealPlayProbe
     //     "changing health to: N|N") after a floor/session reset, which overwrites a single change made
     //     once at setup. So the value is re-asserted every observation frame, not only once.
     // The per-player originals are captured before the first change and restored at teardown.
-    private const float InstanceFixtureHealth = 1000f;
+    // 2026-10-19 复核：1000 点血会让 GameUIHeartController.UpdateHealth 按
+    // CeilToInt(maxHealth) 生成约 1000 个心形控件（decompiled/GameUIHeartController.cs:342），
+    // 每次写血量都付这个代价，是夹具自带的强干扰源。默认值保持不变，
+    // 但允许 ETGM_FIXTURE_HEALTH 覆盖，用来做“原始血量 / 20 / 1000”的固定场景对照。
+    private static readonly float InstanceFixtureHealth = FixtureHealthFromEnvironment();
+    private static float FixtureHealthFromEnvironment()
+    {
+        string raw = Environment.GetEnvironmentVariable("ETGM_FIXTURE_HEALTH");
+        float parsed;
+        if (raw != null && float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
+            && parsed > 0f)
+            return parsed;
+        return 1000f;
+    }
     // 10x10 px 原版弹体 = 0.625 单位直径 → 半径为 0.3125；扫描按此半径加宽。
     private const float InstanceBulletRadius = 0.3125f;
     private const float InstanceScanStep = 0.5f;

@@ -89,6 +89,9 @@ namespace EtgMultiplayer
         // 帧首采样：cpuMs 用“本帧起点 → 下帧起点”的线程 CPU 差，和 wallMs 同一区间；
         // usedBytes/heapSizeBytes 在同一时点各取一次，才能算“占用 / 容量”。
         private long allocRecPrevCpuTicks = -1L;
+        // 帧首边界的上一帧采样：gc 与 used 都用这两个值做差，区间与 wallMs/cpuMs 完全一致。
+        private int allocRecPrevGcBegin = -1;
+        private long allocRecPrevUsed = -1L;
 
         private bool AllocRecorderLoadingNow()
         {
@@ -211,14 +214,19 @@ namespace EtgMultiplayer
             long heapSizeNow = -1L;
             try { heapSizeNow = MonoGcHeapSize(); } catch (Exception) { heapSizeNow = -1L; }
             long usedNow = AllocNow();
+            int gcNowBegin = GC.CollectionCount(0);
+            int gcDeltaFrame = allocRecPrevGcBegin >= 0 && gcNowBegin >= allocRecPrevGcBegin
+                ? gcNowBegin - allocRecPrevGcBegin : -1;
+            long usedDeltaFrame = allocRecPrevUsed >= 0L ? usedNow - allocRecPrevUsed : -1L;
             if (allocRecPending)
             {
                 float wall = (t0 - allocRecPrevT0) * 1000f;
                 AllocRec rec = default(AllocRec);
                 rec.wallMs = wall;
                 rec.engineMs = allocRecPrevEngineMs;
-                rec.heapDelta = allocRecPrevHeapDelta;
-                rec.gc0 = allocRecPrevGc;
+                // 逐帧记录用的差分全部来自帧首边界，和 wallMs/cpuMs 同一区间。
+                rec.heapDelta = usedDeltaFrame;
+                rec.gc0 = gcDeltaFrame;
                 rec.t = Time.unscaledTime;
                 rec.modKB = allocRecPrevMod / 1024L;
                 rec.preKB = allocRecPrevPre / 1024L;
@@ -308,6 +316,8 @@ namespace EtgMultiplayer
             GapReset();
             HookReset();
             allocRecPrevCpuTicks = cpuTicksNow;
+            allocRecPrevGcBegin = gcNowBegin;
+            allocRecPrevUsed = usedNow;
             allocRecPending = true;
             allocRecPrevT0 = t0;
             allocRecPrevEngineMs = Time.unscaledDeltaTime * 1000f;

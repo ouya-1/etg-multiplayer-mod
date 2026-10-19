@@ -241,6 +241,11 @@ namespace EtgMultiplayer
             allocMidSum += mid;
             allocTailSum += tail;
             allocFrames++;
+            // 口径统一（2026-10-19 复核）：wallMs/cpuMs 是“帧首到帧首”，所以 gc/used 的差分
+            // 也在 FrameBegin 边界取（见 AllocRecorderFrameBegin 的 gcDeltaFrame/usedDeltaFrame）。
+            // 这里这个计数只用于 10 s 窗口累计（ALLOC-ATTR 的 gc=），不再写进单帧记录——
+            // 之前它来自“Update 结束到结束”，与 wallMs 不同源，曾让 ALLOC-SPIKE 行出现
+            // “行首 gc0=0、同行 GAP 却 gc=1” 的矛盾。
             int gcNow = GC.CollectionCount(0);
             int gcDelta = allocGcPrev >= 0 && gcNow > allocGcPrev ? gcNow - allocGcPrev : 0;
             if (gcDelta > 0) allocGcCount += gcDelta;

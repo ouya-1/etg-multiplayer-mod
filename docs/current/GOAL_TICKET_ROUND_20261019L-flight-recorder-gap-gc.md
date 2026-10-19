@@ -215,3 +215,61 @@ if (candidate.healthHaver.GetCurrentHealth() < InstanceFixtureHealth)
   容量不涨，而它们的时间落在夹具血量子段里。真实对局没有夹具血量子段，所以不能把这批帧替那次 671 ms 结案。
 - **模组尚未被排除为内存压力源**：普查只数了集合条目数，没有证明保留对象图大小；窗口内回收、其他回调分配、
   间接保留都还没测。
+
+## 13. 区间错位修复 + 心形控件实验（2026-10-19 复核第二轮）
+
+### 13.1 已修：GC/used 与 wallMs 的区间错位
+
+复核指出的矛盾（同行 `gc0=0`、GAP 里 `gc=1`）原因确认：`gcDelta` 在 `EtgMultiplayerAllocAttribution.cs:244`
+按“Update 结束→结束”计算，而 `wallMs`/`cpuMs` 是“帧首→帧首”。现在改为：
+
+```csharp
+// src/EtgMultiplayerAllocRecorder.cs（AllocRecorderFrameBegin）
+long usedNow = AllocNow();
+int gcNowBegin = GC.CollectionCount(0);
+int gcDeltaFrame = allocRecPrevGcBegin >= 0 && gcNowBegin >= allocRecPrevGcBegin
+    ? gcNowBegin - allocRecPrevGcBegin : -1;
+long usedDeltaFrame = allocRecPrevUsed >= 0L ? usedNow - allocRecPrevUsed : -1L;
+```
+
+`ALLOC-SPIKE` 的 `gc0=` 与 `heapDelta=` 现在都来自这两个帧首差分，与 `wallMs`/`cpuMs` 同区间；
+`ALLOC-ATTR` 的 10 s 窗口累计仍用 Update 末尾计数，但不再写进单帧记录。记录仪结构未重写。
+
+### 13.2 已撤回：“回收时还有 550 MB 余量”
+
+采样点是回收**之后**的状态，而且两个中位数相减不等于差值的中位数。按复核给的算法（相邻两端非 loading 的
+171 个回收区间），前一次采样余量中位 20.2 MiB、回收后 336.9 MiB——接受这个数字，不再用 550 MB。
+
+### 13.3 已修：frame-times.tsv 表头补齐第 11 列
+
+```csharp
+frameTiming.WriteLine("seconds\tdeltaMs\tframe\tloading\twallClock\tclockText\tgc0\tgc1\tgc2\theapBytes\theapSizeBytes");
+```
+
+### 13.4 夹具血量对照实验（本轮新增，直接回答“产品是否每次写血量都付 197–263 ms”）
+
+新增 `ETGM_FIXTURE_HEALTH` 覆盖夹具常量（默认仍 1000），并在 `PROBE-CHUNK` 行加 `hearts=`（`GameUIRoot.heartControllers`
+各玩家 `extantHearts` 总数）与 `maxHp=`。三个臂都跑 2 层夹具、`ETGM_PROBE_CHUNKS=1`、其余开关全关：
+
+| 臂 | maxHp | 心形控件数 | health 子段（中位） | health 子段（最大） | >1 ms 的采样行 |
+| --- | --- | --- | --- | --- | --- |
+| hp=3 | 3 | 0 | **0.0 ms** | 0.0 ms | 0 / 2 |
+| hp=20 | 20 | 20 | **0.0 ms** | 0.0 ms | 0 / 2 |
+| hp=1000 | 1000 | 1000 | **256.7 ms** | 402.0 ms | 11 / 13 |
+
+结论：
+
+- 那段 200–400 ms **完全由心形控件数量决定**，与 `GameUIHeartController.UpdateHealth` 的
+  `CeilToInt(maxHealth)` 补控件一致（decompiled/GameUIHeartController.cs:342-360）。
+- **“产品每次写玩家血量也要付 197–263 ms”撤回**：真实最大血量（3、20）下这个子段是 0.0 ms。
+  之前那句话把夹具的 1000 点血当成了产品行为，是错的。
+- 因此本轮之前所有 `>150 ms 但 gc=0` 的帧，只要落在 health 子段，**都是夹具噪声**，不能算产品长帧。
+- 仍未证明：1000 点血的心形控件对那 1 GB 占用贡献多少（控件是 UI 对象，数量 1000 不是 10^5 量级，预计不大，
+  但没有测）。
+
+### 13.5 保留图取证：接受复核结论，不造半成品堆分析器
+
+明确区分三个量并承认边界：直接存储量（集合后备数组/字符串/缓冲）可以数；从模组可达的图只能部分接近；
+模组独占保留量必须切断根引用做对照，通用反射遍历拿不到，也看不到完整原生根、栈根和保守误保留。
+后续若做，按复核给的四步（单一可疑生命周期、弱引用取样、已知大存储去重计量、配对回收后占用趋势），
+不把占用差值命名为“模组精确 retained size”。

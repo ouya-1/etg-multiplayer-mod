@@ -148,7 +148,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstanceCaptureFixtureHealth();
         // #238: the gen1/gen2 collection counts and the managed heap total are appended after gc0,
         // so every column an older analyzer already knows keeps its name and its meaning.
-        frameTiming.WriteLine("seconds	deltaMs	frame	loading	wallClock	clockText	gc0	gc1	gc2	heapBytes");
+        // 第 11 列是 mono_gc_get_heap_size()（容量），与第 10 列的 used 同点采样；
+        // 之前数据已经有 11 列而表头只写了 10 列，复核时按列位置读会错位。
+        frameTiming.WriteLine("seconds	deltaMs	frame	loading	wallClock	clockText	gc0	gc1	gc2	heapBytes	heapSizeBytes");
         if (ProjectileInstanceArenaPlan.IsRequested(projectileArenaArgument)
             && !ProjectileInstanceArena.Request(projectileArenaArgument, projectileInstanceId, new Action<string>(Log)))
         {
@@ -348,6 +350,37 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (probeChunks) LogProbeChunks();
     }
 
+    // 只统计数量，不改动控件；找不到就返回 -1。
+    private static int HeartWidgetCount()
+    {
+        try
+        {
+            // GameUIRoot 持有的是列表（decompiled/GameUIRoot.cs:16 heartControllers），
+            // 每个玩家的心形控件各一套；这里报总数，正是 UpdateHealth 要维护的量。
+            if (GameUIRoot.Instance == null || GameUIRoot.Instance.heartControllers == null) return -1;
+            int total = 0;
+            for (int i = 0; i < GameUIRoot.Instance.heartControllers.Count; i++)
+            {
+                GameUIHeartController controller = GameUIRoot.Instance.heartControllers[i];
+                if (controller == null || controller.extantHearts == null) continue;
+                total += controller.extantHearts.Count;
+            }
+            return total;
+        }
+        catch (Exception) { return -1; }
+    }
+
+    private static float PrimaryPlayerMaxHealth()
+    {
+        try
+        {
+            GameManager manager = GameManager.Instance;
+            if (manager == null || manager.PrimaryPlayer == null || manager.PrimaryPlayer.healthHaver == null) return -1f;
+            return manager.PrimaryPlayer.healthHaver.GetMaxHealth();
+        }
+        catch (Exception) { return -1f; }
+    }
+
     // 一段一行只在超过阈值时写，且整轮最多 60 行，避免把日志变成新的噪声源。
     private void LogProbeChunks()
     {
@@ -357,6 +390,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         probeChunkLines++;
         StringBuilder text = new StringBuilder(200);
         text.Append("PROBE-CHUNK totalMs=").Append(totalMs.ToString("F1", CultureInfo.InvariantCulture));
+        // 心形控件数是这一段耗时的直接解释项：GameUIHeartController.UpdateHealth 按
+        // CeilToInt(maxHealth) 增减控件，1000 点血就是约 1000 个控件。
+        text.Append(" hearts=").Append(HeartWidgetCount())
+            .Append(" maxHp=").Append(PrimaryPlayerMaxHealth().ToString("F0", CultureInfo.InvariantCulture));
         string[] names = { "tsv+spike", "focus", "health", "observers", "modes", "recorders", "heartbeat", "tail" };
         for (int i = 0; i < names.Length; i++)
         {
