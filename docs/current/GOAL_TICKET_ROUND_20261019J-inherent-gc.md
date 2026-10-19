@@ -121,3 +121,37 @@ run82 客机 10 s 窗口（`hookProjCalls/f` → `gc`）：0 颗/帧 0.5–0.8 �
 
 未验证：主机侧冻结占比只有间接证据（时间戳口径），没有 host 侧 hit-stop 的逐帧记录；
 本节没有改动任何产品源码，只加夹具探针。
+
+## 8. 产品改动：复制弹丸表现时钟（`89064f5`）+ 同 DLL A/B
+
+改了三处，都在复制弹丸的插值路径上，没有动伤害/碰撞/权限/数量：
+
+1. `src/EtgMultiplayerProjectileMotion.cs`：历史样本 4 → **8**（同一组固定字段，零逐帧分配）。
+   依据：快照间隔中位数 50.8 ms、p90 135.5 ms、最长 503 ms；4 样本只覆盖 ~152 ms，
+   而「75 ms 延迟 + p90 抖动」需要 ~210 ms。
+2. `src/EtgMultiplayerProjectiles.cs`：新增 `replicaPresentationTime`，按 **`BraveTime.DeltaTime`**
+   推进（本地 hit-stop 期间 `DeltaTime=0` ⇒ 时钟停住，不再让真实时间把目标甩到前面），
+   并用有界追赶回到 `real - Delay`（正常 1.15 倍、落后 >250 ms 时 2 倍）。
+3. 对照开关 `ETGM_REPLICA_LEGACY_CLOCK=1`（默认关）：恢复旧口径，用于同 DLL 的 A/B。
+
+同夹具、同 DLL 家族、只差开关（run92 新口径 DLL `0191D050…`，run93 旧口径 DLL `9E522797…`，
+两端日志都有 `REPLICA-CLOCK legacy=1`）：
+
+| 口径（可见 freeze-then-jump） | run92 新时钟 | run93 旧时钟 |
+| --- | --- | --- |
+| 事件数 | 3205 | 3514 |
+| 跳跃幅度 p50 / p90 / p99 / max | **0.44 / 0.80 / 1.25 / 1.53** | 0.99 / 1.63 / 2.12 / **4.77** |
+| 采样帧步 | 491466 | 436108 |
+
+对照前两轮旧实现（run89 p90 1.39 / max 2.26，run91 p90 1.33 / max 2.52）：跳跃幅度 p90 约减半、
+max 降到 1.5 左右；**事件数没有同比例下降**（3205 vs 3514），说明「弹丸停住」本身还没解决，
+只是恢复时的瞬移幅度小了。
+
+帧耗时没有退化（客机 p99 61.15 vs 58.16 ms，GC 27 vs 30，堆峰值 755 vs 724 MB）。
+
+**正常路径回归**：`tests/test_floor_progression_native.ps1 -Floors 2 -Seconds 180` →
+`build/flowrun-20261019-1510-clock`：`PROGRESSION PASS floors=2 departures=1`，
+两端 `layoutMismatches=0`，native result `PASS`。
+
+未验证：五层全通（#245 走路失败仍未修）、真实实机、长会话；也没证明事件数下降。
+下一步：在 8 样本基础上做「样本不足时的有界外推 + 平滑回正」，验收仍是同一口径的事件数。
