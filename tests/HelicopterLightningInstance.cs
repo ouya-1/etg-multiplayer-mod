@@ -165,6 +165,11 @@ public sealed partial class RealPlayProbe
         // The geometry the original's own expressions require of this node, computed from its parent.
         public float expectedTrueX, expectedTrueY, trueResidual;
         public float lateral;
+        // The parent's own m_truePosition read live at the instant this node's Fire ran -- the exact
+        // input of the original's child-position expression -- and whether that read succeeded.
+        public float parentTrueX, parentTrueY;
+        public bool parentTrueFromLiveRead;
+        public string trueReference;
         public float positionDriftWorst;
         public bool childFired;
         public HelicopterLightningNode child;
@@ -408,6 +413,21 @@ public sealed partial class RealPlayProbe
         return Vector2.Dot(spawn - expectedTrue, left);
     }
 
+    // The original evaluates its child-position expression on the parent's m_truePosition at the
+    // instant the child is fired (decompiled/HelicopterLightning1.cs:45-51). The parent has just
+    // assigned that field inside the same Top(), so it is read live from the parent bullet here.
+    // Nullable<Vector2> boxes as its value when it has one and as null when it does not; a null is a
+    // harness failure, never a substituted zero.
+    private static bool HelicopterLightningReadTruePosition(Bullet bullet, out Vector2 truePosition)
+    {
+        truePosition = Vector2.zero;
+        if (bullet == null || HelicopterLightningTruePositionField == null) return false;
+        object raw = HelicopterLightningTruePositionField.GetValue(bullet);
+        if (raw == null) return false;
+        truePosition = (Vector2)raw;
+        return true;
+    }
+
     private void OnHelicopterLightningSpawned(Bullet bullet, Projectile projectile)
     {
         if (!helicopterLightningRunning || bullet == null || projectile == null) return;
@@ -521,20 +541,42 @@ public sealed partial class RealPlayProbe
             node.previousTurn = parentNode.scriptTimeSinceLastTurn;
             node.previousMaxRemaining = parentNode.scriptMaxRemaining;
         }
-        // The geometry the original's own expressions require of this node, computed from its parent's
-        // true position (a first-generation node sets m_truePosition to its own spawn position).
-        Vector2 parentTrue = parentNode == null ? node.spawn : parentNode.scriptTrue;
+        // The geometry the original's own expressions require of this node, computed from the parent's
+        // TRUE position as it stands at the instant this child is fired. A first-generation node's
+        // parent is the root script, which has no chain state, and the original sets the node's own
+        // m_truePosition to its own spawn position. A deeper node's parent has just assigned
+        // m_truePosition inside the same Top() that fires this child, so it is read live from the
+        // parent bullet -- the previous version used the parent's AfterTick sample, which is still
+        // unset for the first generation at this exact instant and one tick stale for the rest.
+        Vector2 parentTrue;
         if (parentNode == null)
         {
-            // The first-generation node's parent is the root script, which has no chain state: the
-            // original fires it at Offset(+-0.5, 0.5) and the node's own true position is its own
-            // spawn position (m_truePosition = base.Position on its first move).
+            parentTrue = node.spawn;
+            node.parentTrueX = node.spawn.x;
+            node.parentTrueY = node.spawn.y;
+            node.parentTrueFromLiveRead = false;
+            node.trueReference = "ownSpawn";
             node.expectedTrueX = node.spawn.x;
             node.expectedTrueY = node.spawn.y;
             node.lateral = 0f;
         }
         else
         {
+            node.parentTrueFromLiveRead = HelicopterLightningReadTruePosition(parentNode.bullet, out parentTrue);
+            if (!node.parentTrueFromLiveRead)
+            {
+                // A missing reference point is a harness failure, not a product verdict: it is flagged
+                // here and the value is only ever carried into evidence, never reported as a pass.
+                HelicopterLightningHarnessFailure(
+                    "the parent node's live m_truePosition could not be read while its child was fired");
+                node.trueReference = "parentLiveUnreadable";
+            }
+            else
+            {
+                node.trueReference = "parentLiveTruePosition";
+            }
+            node.parentTrueX = parentTrue.x;
+            node.parentTrueY = parentTrue.y;
             Vector2 expected = HelicopterLightningExpectedTrue(parentTrue, parentNode.scriptDirection, sign);
             node.expectedTrueX = expected.x;
             node.expectedTrueY = expected.y;
@@ -1798,6 +1840,8 @@ public sealed partial class RealPlayProbe
                         "previousTurn", node.previousTurn, "previousMaxRemaining", node.previousMaxRemaining,
                         "scriptTrueX", node.scriptTrue.x, "scriptTrueY", node.scriptTrue.y,
                         "expectedTrueX", node.expectedTrueX, "expectedTrueY", node.expectedTrueY,
+                        "parentTrueX", node.parentTrueX, "parentTrueY", node.parentTrueY,
+                        "parentTrueFromLiveRead", node.parentTrueFromLiveRead, "trueReference", node.trueReference,
                         "trueResidual", node.trueResidual, "lateral", node.lateral,
                         "positionDriftWorst", node.positionDriftWorst,
                         "onScreenSamples", node.onScreenSamples, "screenSamples", node.screenSamples,
