@@ -35,6 +35,23 @@
 //     and `matrix[2]` (EnemyHitBox) both include Projectile, so a real player body and a real
 //     enemy body standing in the band really do land in that trigger list.
 //
+// How the drive works after the #74 activation-input failure (task-153)
+//   * The primary drive is the trap's own damage geometry: the player's real body is warped onto
+//     the placed pipe's own `PixelColliders[trigger]` rect (read back from the live collider, never
+//     an offline offset) and held there while the fixture samples the real trigger list, the
+//     component's own state and every damage row. That is how the flame band is meant to be
+//     measured, and it needs no shooting input at all.
+//   * The player's own shot is kept as the CONTROL record, never as the primary drive: the
+//     component's own only latch path is a real projectile/beam hitting its non-trigger collider
+//     (`HandleRigidbodyCollision` requires `OtherRigidbody.projectile`), so a trigger hold alone
+//     does not start a burst in the shipped component. Nothing here calls `HandleBurst`,
+//     `FireBullet` or any other private method, and nothing spawns a projectile directly; the
+//     fixture only reports which native path really started a burst (`activationSource`).
+//   * The player is armed, when the probe's own character-select run start left it without a
+//     weapon, only through its own native inventory path and its own serialized `startingGunIds`
+//     (`inventory.AddGunToInventory`, the same call `PlayerController.ResetToFactorySettings`
+//     makes). No projectile is fabricated and the weapon's fire methods are never touched.
+//
 // Boundaries (what this file does NOT claim)
 //   * No offline prefab name, GUID or BulletBank key is bound here. The prefab is discovered at
 //     runtime by actively opening the game's own forge-floor resource
@@ -167,6 +184,14 @@ public sealed partial class RealPlayProbe
         // at it and on which frame the press happened.
         public int driveAttempts;
         public int drivePressFrame = -1;
+        // #74 drive fix: the primary drive holds the player's real body on this pipe's own trigger
+        // collider and samples what the component and the trigger list really do; the player's own
+        // shot stays as the control record and says which path really latched the burst.
+        public int triggerHoldFrames, triggerHoldOverlaps;
+        public int triggerHoldFirstOverlapFrame = -1;
+        public bool triggerHoldLatched;
+        public int fireBulletCalls;
+        public string activationSource = "none";
     }
 
     // Every spark burst the original `HandleBurst` asked for, with the real origin it asked for it
@@ -236,6 +261,26 @@ public sealed partial class RealPlayProbe
     private readonly List<Dictionary<string, object>> forgeFlamePipeLoads = new List<Dictionary<string, object>>();
     private string forgeFlamePipeSelectorSource;
     private int forgeFlamePipeLatchSequence;
+
+    // ---- the drive fix (task-153) ------------------------------------------------------------
+    // Primary drive: hold the player's real body on the placed pipe's own trigger collider, where
+    // the original's damage band really is, and sample the real trigger list/component state. The
+    // player's own shot is the control record below. Nothing here starts a burst by hand.
+    private const float ForgeFlamePipeTriggerHoldSeconds = 3f;
+    private const int ForgeFlamePipeTriggerHoldSampleEvery = 12;
+    private const int ForgeFlamePipeTriggerHoldRowsCap = 96;
+    private bool forgeFlamePipeTriggerHoldStarted, forgeFlamePipeTriggerHoldDone;
+    private float forgeFlamePipeTriggerHoldStartedAt;
+    private int forgeFlamePipeTriggerHoldFrames, forgeFlamePipeTriggerHoldOverlaps, forgeFlamePipeTriggerHoldLatched;
+    private int forgeFlamePipeTriggerHoldFirstOverlapFrame = -1, forgeFlamePipeTriggerHoldFirstLatchFrame = -1;
+    private int forgeFlamePipeTriggerHoldRowsDropped;
+    private readonly List<Dictionary<string, object>> forgeFlamePipeTriggerHoldRows =
+        new List<Dictionary<string, object>>();
+    private string forgeFlamePipeActivationSource = "none";
+    private int forgeFlamePipeFireBulletCalls;
+    private bool forgeFlamePipePlayerArmed;
+    private readonly List<Dictionary<string, object>> forgeFlamePipePlayerArmRows =
+        new List<Dictionary<string, object>>();
 
     private static readonly FieldInfo ForgeFlamePipeLatchedField =
         AccessTools.Field(typeof(ForgeFlamePipeController), "m_hasBurst");
@@ -664,6 +709,10 @@ public sealed partial class RealPlayProbe
         // The one place the burst ever starts.
         observation.Patch(AccessTools.Method(typeof(ForgeFlamePipeController), "HandleBurst"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "ForgeFlamePipeBeforeBurst"));
+        // The original's own bank-projectile method: counted when it really runs (it is never called
+        // from HandleBurst), never invoked by the fixture.
+        observation.Patch(AccessTools.Method(typeof(ForgeFlamePipeController), "FireBullet"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "ForgeFlamePipeBeforeFireBullet"));
         // The real particle emission the original asks for, so a burst is attributed by the origin
         // the original itself passed, not by a timer.
         observation.Patch(AccessTools.Method(typeof(GlobalSparksDoer), "DoLinearParticleBurst"),
@@ -719,6 +768,10 @@ public sealed partial class RealPlayProbe
         record.burstStartedAt = Time.realtimeSinceStartup;
         record.latchedFrame = Time.frameCount;
         record.latchedAt = Time.realtimeSinceStartup;
+        record.activationSource = p.forgeFlamePipeTriggerHoldStarted && !p.forgeFlamePipeTriggerHoldDone
+            ? "trigger-hold" : "control-fire";
+        if (p.forgeFlamePipeActivationSource == "none")
+            p.forgeFlamePipeActivationSource = record.activationSource;
         record.liveSpriteName = __instance.sprite == null ? null : __instance.sprite.CurrentSprite.name;
         record.fireSpriteSet = !String.IsNullOrEmpty(__instance.EndSpriteName)
             && __instance.sprite != null && __instance.sprite.CurrentSprite.name == __instance.EndSpriteName;
@@ -726,6 +779,16 @@ public sealed partial class RealPlayProbe
         p.Log("FORGEFLAMEPIPE-BURST pipe=" + record.ordinal + " frame=" + Time.frameCount
             + " sprite=" + record.liveSpriteName + " endSprite=" + __instance.EndSpriteName
             + " fireSpriteSet=" + record.fireSpriteSet);
+    }
+
+    public static void ForgeFlamePipeBeforeFireBullet(ForgeFlamePipeController __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || __instance == null) return;
+        p.forgeFlamePipeFireBulletCalls++;
+        ForgeFlamePipeRecord record;
+        if (p.forgeFlamePipeByObject.TryGetValue(__instance, out record)) record.fireBulletCalls++;
+        p.Log("FORGEFLAMEPIPE-FIREBULLET frame=" + Time.frameCount);
     }
 
     public static void ForgeFlamePipeBeforeSparks(int __0, Vector3 __1, Vector3 __2)
@@ -1164,6 +1227,10 @@ public sealed partial class RealPlayProbe
             InstanceFatal(forgeFlamePipeRecords.Count == forgeFlamePipeRequested, "NOT_OBSERVED",
                 "every requested pipe copy is really instantiated through the engine's own placement path records="
                 + forgeFlamePipeRecords.Count + " requested=" + forgeFlamePipeRequested);
+            // #74 drive fix: the control shot needs the player's own real weapon; the run was started
+            // from the character-select hall, so arm through the player's own native inventory path
+            // before the fixture raises its own health floor.
+            if (role == "A") ForgeFlamePipeArmPlayer();
             float maximum = forgeFlamePipePlayer.healthHaver.GetMaxHealth();
             float health = forgeFlamePipePlayer.healthHaver.GetCurrentHealth();
             forgeFlamePipePlayer.healthHaver.SetHealthMaximum(1000f);
@@ -1268,7 +1335,9 @@ public sealed partial class RealPlayProbe
             Log("FORGEFLAMEPIPE begin pipes=" + forgeFlamePipeRecords.Count + " measurement="
                 + (forgeFlamePipeMotion ? "Motion" : "Performance") + " role=" + role
                 + " health=1000 normal-damage=true discovered-prefab=" + forgeFlamePipeConfig.prefabName);
-            if (role == "A") forgeFlamePipePulseStage = 1;
+            // #74 drive fix: the trigger hold is the primary drive; the player's own shot below is
+            // the control record. Stage 6 warps the real body onto the trigger rect first.
+            if (role == "A") forgeFlamePipePulseStage = 6;
             while (Time.realtimeSinceStartup - forgeFlamePipeStartedAt < seconds)
             {
                 if (role == "A") AdvanceForgeFlamePipePulse();
@@ -1494,8 +1563,173 @@ public sealed partial class RealPlayProbe
         return false;
     }
 
+    // ---- the player's own weapon (control record) ----------------------------------------------
+    private Dictionary<string, object> ForgeFlamePipePlayerArmRow(string stage)
+    {
+        PlayerController player = forgeFlamePipePlayer;
+        Gun gun = player == null ? null : player.CurrentGun;
+        StringBuilder starting = new StringBuilder();
+        if (player != null && player.startingGunIds != null)
+            for (int i = 0; i < player.startingGunIds.Count; i++)
+            {
+                if (i > 0) starting.Append(',');
+                starting.Append(player.startingGunIds[i].ToString(CultureInfo.InvariantCulture));
+            }
+        return ForgeFlamePipeObject(
+            "stage", stage, "at", Time.realtimeSinceStartup, "frame", Time.frameCount,
+            "gun", gun == null ? null : gun.name,
+            "ammo", gun == null ? -1 : gun.CurrentAmmo,
+            "maxAmmo", gun == null ? -1 : gun.AdjustedMaxAmmo,
+            "isEmpty", gun == null || gun.IsEmpty,
+            "gunsHeld", player == null || player.inventory == null ? 0 : player.inventory.AllGuns.Count,
+            "startingGunIds", starting.ToString(),
+            "inputState", player == null ? null : player.CurrentInputState.ToString(),
+            "gunLocked", player != null && player.IsGunLocked,
+            "inputOverridden", player != null && player.IsInputOverridden,
+            "dodgeRolling", player != null && player.IsDodgeRolling,
+            "alive", player != null && player.healthHaver != null && player.healthHaver.IsAlive);
+    }
+
+    // The probe starts the run directly from the character-select hall, so the measured player can
+    // reach the room before the engine's own "first dungeon entry" equipment step has armed it. The
+    // repair only uses the player's own native inventory path with its own serialized
+    // `startingGunIds`; it never spawns a projectile and never touches the weapon's fire methods.
+    private void ForgeFlamePipeArmPlayer()
+    {
+        forgeFlamePipePlayerArmRows.Add(ForgeFlamePipePlayerArmRow("before"));
+        PlayerController player = forgeFlamePipePlayer;
+        if (player != null && player.inventory != null)
+        {
+            try
+            {
+                if (player.CurrentGun == null)
+                {
+                    if (player.inventory.AllGuns.Count > 0)
+                        player.inventory.ChangeGun(1, true);
+                    else if (player.startingGunIds != null)
+                        for (int i = 0; i < player.startingGunIds.Count; i++)
+                        {
+                            Gun gun = PickupObjectDatabase.GetById(player.startingGunIds[i]) as Gun;
+                            if (gun == null) continue;
+                            player.inventory.AddGunToInventory(gun, true);
+                        }
+                }
+            }
+            catch (Exception error) { Log("FORGEFLAMEPIPE-ARM error " + error.Message); }
+        }
+        forgeFlamePipePlayerArmRows.Add(ForgeFlamePipePlayerArmRow("after"));
+        forgeFlamePipePlayerArmed = player != null && player.CurrentGun != null
+            && player.inventory != null && player.inventory.AllGuns.Count > 0;
+        Dictionary<string, object> row = forgeFlamePipePlayerArmRows[forgeFlamePipePlayerArmRows.Count - 1];
+        Log("FORGEFLAMEPIPE-ARM armed=" + forgeFlamePipePlayerArmed
+            + " gun=" + (row["gun"] == null ? "none" : row["gun"].ToString())
+            + " guns=" + row["gunsHeld"] + " startingGunIds=" + row["startingGunIds"]
+            + " state=" + row["inputState"] + " gunLocked=" + row["gunLocked"]
+            + " ammo=" + row["ammo"]);
+    }
+
+    // ---- the trigger-hold primary drive ---------------------------------------------------------
+    // The flame band is the placed pipe's own trigger collider: the original's `HandleBurst` only
+    // ever damages bodies that are inside `PixelColliders[trigger].TriggerCollisions`. The spot is
+    // read back from that live collider, never from an offline offset.
+    private Vector2 ForgeFlamePipeTriggerSpot(ForgeFlamePipeRecord record)
+    {
+        if (record == null) return Vector2.zero;
+        if (record.rigidbody == null || record.rigidbody.PixelColliders == null
+            || record.triggerColliderIndex < 0
+            || record.triggerColliderIndex >= record.rigidbody.PixelColliders.Count)
+            return record.spawnPosition;
+        PixelCollider collider = record.rigidbody.PixelColliders[record.triggerColliderIndex];
+        if (collider == null) return record.spawnPosition;
+        // Stand on the bottom part of the band so the player's own body overlaps the trigger rect
+        // without being pushed out of the pipe's solid collider every frame.
+        return new Vector2(collider.UnitCenter.x, collider.UnitBottom + 0.30f);
+    }
+
+    private void ForgeFlamePipeWarpOntoTrigger()
+    {
+        ForgeFlamePipeRecord first = forgeFlamePipeRecords.Count == 0 ? null : forgeFlamePipeRecords[0];
+        if (first == null || forgeFlamePipePlayer == null) return;
+        Vector2 spot = ForgeFlamePipeTriggerSpot(first);
+        forgeFlamePipePlayer.WarpToPoint(spot, false, true);
+        forgeFlamePipePlayer.usingForcedInput = true;
+        forgeFlamePipePlayer.forcedInput = Vector2.zero;
+        Log("FORGEFLAMEPIPE-TRIGGER-HOLD start pipe=" + first.ordinal + " spot=" + Vec(spot)
+            + " triggerIndex=" + first.triggerColliderIndex);
+    }
+
+    private void ForgeFlamePipeSampleTriggerHold()
+    {
+        ForgeFlamePipeRecord first = forgeFlamePipeRecords.Count == 0 ? null : forgeFlamePipeRecords[0];
+        if (first == null) return;
+        forgeFlamePipeTriggerHoldFrames++;
+        first.triggerHoldFrames++;
+        PixelCollider collider = null;
+        if (first.rigidbody != null && first.rigidbody.PixelColliders != null
+            && first.triggerColliderIndex >= 0
+            && first.triggerColliderIndex < first.rigidbody.PixelColliders.Count)
+            collider = first.rigidbody.PixelColliders[first.triggerColliderIndex];
+        List<TriggerCollisionData> triggers = collider == null ? null : collider.TriggerCollisions;
+        bool overlap = first.rigidbody != null
+            && forgeFlamePipePlayer != null && first.contactBodies.Contains(forgeFlamePipePlayer.specRigidbody);
+        if (overlap)
+        {
+            forgeFlamePipeTriggerHoldOverlaps++;
+            first.triggerHoldOverlaps++;
+            if (forgeFlamePipeTriggerHoldFirstOverlapFrame < 0)
+                forgeFlamePipeTriggerHoldFirstOverlapFrame = Time.frameCount;
+            if (first.triggerHoldFirstOverlapFrame < 0)
+                first.triggerHoldFirstOverlapFrame = Time.frameCount;
+        }
+        bool latched = first.burstStartFrame >= 0;
+        if (latched && !first.triggerHoldLatched)
+        {
+            first.triggerHoldLatched = true;
+            forgeFlamePipeTriggerHoldLatched++;
+            if (forgeFlamePipeTriggerHoldFirstLatchFrame < 0)
+                forgeFlamePipeTriggerHoldFirstLatchFrame = Time.frameCount;
+            if (forgeFlamePipeActivationSource == "none")
+                forgeFlamePipeActivationSource = "trigger-hold";
+        }
+        if (forgeFlamePipeTriggerHoldFrames % ForgeFlamePipeTriggerHoldSampleEvery != 0) return;
+        if (forgeFlamePipeTriggerHoldRows.Count >= ForgeFlamePipeTriggerHoldRowsCap)
+        {
+            forgeFlamePipeTriggerHoldRowsDropped++;
+            return;
+        }
+        forgeFlamePipeTriggerHoldRows.Add(ForgeFlamePipeObject(
+            "frame", Time.frameCount, "at", Time.realtimeSinceStartup,
+            "overlap", overlap, "overlaps", forgeFlamePipeTriggerHoldOverlaps,
+            "triggerCount", triggers == null ? 0 : triggers.Count,
+            "latched", latched, "rendererOn", first.framesRendererOn > 0,
+            "damageEvents", first.damageEvents));
+    }
+
+    private Dictionary<string, object> ForgeFlamePipeTriggerDriveRow()
+    {
+        return ForgeFlamePipeObject(
+            "primary", "trigger-hold",
+            "holdSeconds", ForgeFlamePipeTriggerHoldSeconds,
+            "started", forgeFlamePipeTriggerHoldStarted,
+            "done", forgeFlamePipeTriggerHoldDone,
+            "frames", forgeFlamePipeTriggerHoldFrames,
+            "overlaps", forgeFlamePipeTriggerHoldOverlaps,
+            "firstOverlapFrame", forgeFlamePipeTriggerHoldFirstOverlapFrame,
+            "latched", forgeFlamePipeTriggerHoldLatched,
+            "firstLatchFrame", forgeFlamePipeTriggerHoldFirstLatchFrame,
+            "activationSource", forgeFlamePipeActivationSource,
+            "rowsDropped", forgeFlamePipeTriggerHoldRowsDropped,
+            "rows", forgeFlamePipeTriggerHoldRows,
+            // The original's only bank-projectile path is the private `FireBullet()`, which its own
+            // `HandleBurst` never calls (decompiled/ForgeFlamePipeController.cs:56-106); the hook
+            // counts real invocations instead of assuming the method implies a projectile.
+            "bulletsFromBank", forgeFlamePipeFireBulletCalls,
+            "fireBulletCalls", forgeFlamePipeFireBulletCalls,
+            "damageCarrier", "PixelColliders[trigger].TriggerCollisions walk inside HandleBurst");
+    }
+
     // ---- the drive -----------------------------------------------------------------------------
-    // The activation input is the player's own native path: `forceAimPoint` + `forceFire*`, which
+    // The player's own native input path: `forceAimPoint` + `forceFire*`, which
     // `PlayerController` itself reads once per Update (decompiled/PlayerController.cs:8434/8456/8481).
     // Nothing here calls the weapon's fire methods and nothing spawns a projectile directly; a run
     // where the shot never reaches the pipe reports a latch of -1 instead of a fabricated one.
@@ -1519,6 +1753,34 @@ public sealed partial class RealPlayProbe
             if (target == null || target.specRigidbody == null) continue;
             if (!target.specRigidbody.Velocity.Equals(Vector2.zero)) forgeFlamePipeTargetFramesNonZeroVelocity++;
             target.specRigidbody.Velocity = perpendicular * wobble * 0.5f;
+        }
+        if (forgeFlamePipePulseStage == 6)
+        {
+            // Primary drive: stand the player's real body on the pipe's own trigger collider, where
+            // the original's damage band really is, and sample what the component and trigger list
+            // really do. Nothing here starts the burst or invokes a private method; the player's own
+            // shot below stays the control record of the component's only latch path.
+            if (!forgeFlamePipeTriggerHoldStarted)
+            {
+                forgeFlamePipeTriggerHoldStarted = true;
+                forgeFlamePipeTriggerHoldStartedAt = Time.realtimeSinceStartup;
+                ForgeFlamePipeWarpOntoTrigger();
+            }
+            forgeFlamePipePlayer.usingForcedInput = true;
+            forgeFlamePipePlayer.forcedInput = Vector2.zero;
+            forgeFlamePipePlayer.forceFire = false;
+            forgeFlamePipePlayer.forceFireDown = false;
+            forgeFlamePipePlayer.forceFireUp = false;
+            ForgeFlamePipeSampleTriggerHold();
+            if (Time.realtimeSinceStartup - forgeFlamePipeTriggerHoldStartedAt < ForgeFlamePipeTriggerHoldSeconds)
+                return;
+            forgeFlamePipeTriggerHoldDone = true;
+            forgeFlamePipePulseStage = 1;
+            Log("FORGEFLAMEPIPE-TRIGGER-HOLD done frames=" + forgeFlamePipeTriggerHoldFrames
+                + " overlaps=" + forgeFlamePipeTriggerHoldOverlaps
+                + " latched=" + forgeFlamePipeTriggerHoldLatched
+                + " activationSource=" + forgeFlamePipeActivationSource);
+            return;
         }
         if (forgeFlamePipePulseStage == 1)
         {
@@ -1567,7 +1829,12 @@ public sealed partial class RealPlayProbe
         {
             forgeFlamePipePlayer.forceAimPoint = forgeFlamePipePulseAim;
             forgeFlamePipePlayer.forceFire = true;
-            forgeFlamePipePlayer.forceFireDown = false;
+            // Keep the control press down for the whole bounded window: the engine reads one press
+            // state per Update and only sets its own "continue firing" flag after a successful
+            // attack, so a single press frame is not enough if that frame was gated (weapon just
+            // equipped, a queued animation or a reload). The window is still bounded by the observed
+            // shot table growth and the timeout below.
+            forgeFlamePipePlayer.forceFireDown = true;
             forgeFlamePipePlayer.forceFireUp = false;
             // Stop holding once the engine's own projectile table really grew, so the drive is
             // driven by the observed shot rather than by a fixed frame count.
@@ -2008,6 +2275,14 @@ public sealed partial class RealPlayProbe
                 // aimed at it and on which frame, beside its own activator world id above.
                 row.Add("driveAttempts", record.driveAttempts);
                 row.Add("drivePressFrame", record.drivePressFrame);
+                // #74 drive fix: the trigger hold is the primary drive; these fields say how much of
+                // it this pipe really saw and which native path really latched its burst.
+                row.Add("activationSource", record.activationSource);
+                row.Add("triggerHoldFrames", record.triggerHoldFrames);
+                row.Add("triggerHoldOverlaps", record.triggerHoldOverlaps);
+                row.Add("triggerHoldFirstOverlapFrame", record.triggerHoldFirstOverlapFrame);
+                row.Add("triggerHoldLatched", record.triggerHoldLatched);
+                row.Add("fireBulletCalls", record.fireBulletCalls);
             }
             row.Add("framesObserved", record.framesObserved);
             row.Add("framesRendererOn", record.framesRendererOn);
@@ -2103,6 +2378,14 @@ public sealed partial class RealPlayProbe
             "placementCandidates", forgeFlamePipePlacementCandidates,
             "placementScans", forgeFlamePipePlacementScans,
             "placementSource", forgeFlamePipePlacementSource,
+            // #74 drive fix: publish both native drive paths, the real weapon state the control
+            // record started from, and the real count of the original's only bank-projectile
+            // method, so a hold that never activates is explained instead of hidden.
+            "driveMode", "trigger-hold-primary+control-fire",
+            "activationSource", forgeFlamePipeActivationSource,
+            "playerArmed", forgeFlamePipePlayerArmed,
+            "playerArm", forgeFlamePipePlayerArmRows,
+            "triggerDrive", ForgeFlamePipeTriggerDriveRow(),
             // #74 fixture adaptation: the discovery is an active construction from the game's own
             // resource databases, not a read of whatever a live floor happened to place.
             "discoveryMethod", forgeFlamePipeConfig == null ? null : forgeFlamePipeConfig.discoverySource,
@@ -2158,9 +2441,14 @@ public sealed partial class RealPlayProbe
                 + " event calls it is NOT verified here; it is recorded as uncovered."
                 + " The damage goes through the original's own PixelColliders[1].TriggerCollisions"
                 + " walk, with the original's own DamageToEnemies for an AIActor and 0.5 for any"
-                + " other GameActor, as Fire/Environment. Both peers place their own copy at the same"
-                + " deterministic cell; only the authority drives the activation input, and it aims"
-                + " at and latches every placed pipe with its own real bullet."
+                + " other GameActor, as Fire/Environment. The primary drive is the trigger hold: the"
+                + " player's real body is warped onto the placed pipe's own trigger collider and the"
+                + " fixture samples the real trigger list, the component's own state and every damage"
+                + " row; the player's own shot is kept as the control record (activationSource says"
+                + " which native path really started a burst, and bulletsFromBank counts real"
+                + " FireBullet invocations instead of assuming the method spawns one). Both peers"
+                + " place their own copy at the same deterministic cell; only the authority drives,"
+                + " and any burst it reports came through the pipe's own delegates."
                 + " Performance never records per-pipe timelines and never reduces the pipes, the"
                 + " particles or the effects.");
         fsData data;
