@@ -330,6 +330,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (DragunRocketMode) ObserveDragunRocketFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
         if (ChainGunnerMode) ObserveChainGunnerFrame();
+        // P1 live-like #238 entry "chaingunner-chain-spin-live": two staggered GunNut_Chain actors plus
+        // the moving client. The legacy single-enemy entry above keeps its own dispatch untouched.
+        if (ChainGunnerLiveMode) ObserveChainGunnerLiveFrame();
         ChunkStamp(5);
         // #216/#217/#220/#236: the recorder's own per-frame dispatch, ahead of the heartbeat. The field
         // is null on every launch that is not the floor-progression entry.
@@ -1302,6 +1305,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (DragunRocketMode) yield return DragunRocketChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
+                else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }
@@ -2367,7 +2371,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
 
     private void InstallChainGunnerObserver(Harmony observation)
     {
-        if (!ChainGunnerMode) return;
+        if (!ChainGunnerMode && !ChainGunnerLiveMode) return;
         chainGunnerObserverEnabled = true;
         chainGunnerObserverRows = new ChainGunnerObserverFrame[ChainGunnerObserverFrameLimit];
         chainGunnerObserverEvents = new ChainGunnerObserverEvent[ChainGunnerObserverEventLimit];
@@ -2721,6 +2725,21 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         chainGunnerObserverWritten = true;
         Log("CHAIN-GUNNER-OBSERVER write " + ChainGunnerObserverStatus());
         return chainGunnerObserverRowCount;
+    }
+
+    // P round: the live two-actor driver attributes the created replicas to the authority manifest
+    // world ids, so it needs the ids the observer actually saw created (bounded, one CSV string).
+    private string ChainGunnerObserverCreatedIds()
+    {
+        if (!chainGunnerObserverEnabled || chainGunnerObserverEvents == null) return null;
+        StringBuilder text = new StringBuilder(chainGunnerObserverEventCount * 12 + 16);
+        for (int i = 0; i < chainGunnerObserverEventCount; i++)
+        {
+            if (chainGunnerObserverEvents[i].stage != ChainGunnerObserverStageReplicaCreated) continue;
+            if (text.Length > 0) text.Append(',');
+            text.Append(chainGunnerObserverEvents[i].id.ToString(CultureInfo.InvariantCulture));
+        }
+        return text.ToString();
     }
 
     private void ChainGunnerObserverFinishWrite()

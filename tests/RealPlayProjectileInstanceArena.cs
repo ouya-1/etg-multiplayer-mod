@@ -126,6 +126,10 @@ public static class ProjectileInstanceArenaPlan
     // peer-identical, decoration-free room: the client's replicated chain balls and the attack's frame
     // cost are only comparable when both peers measure the same deterministic geometry.
     public const string ChainGunnerInstanceId = "chaingunner-chain-spin";
+    // P1 live-like extension of #238: two staggered GunNut_Chain actors plus a moving client measure
+    // in the same peer-identical, decoration-free room; only the admitted id set grows, every other
+    // id and the admission logic are unchanged.
+    public const string ChainGunnerLiveInstanceId = "chaingunner-chain-spin-live";
     public const string BlueShotgunInstanceId = "blue-shotgun-staggered-waves";
     public const string DragunRocketBurstInstanceId = "dragun-rocket1-burst";
     public const string DragunRocketShrapnelInstanceId = "dragun-rocket1-shrapnel";
@@ -498,6 +502,7 @@ public static class ProjectileInstanceArenaPlan
 
         new Admission(LeadMaidenInstanceId, Default),
         new Admission(ChainGunnerInstanceId, Default),
+        new Admission(ChainGunnerLiveInstanceId, Default),
         // #52: both waves are 4-5 bullets at speed 5 fired from the room centre, so the default 40x30
         // room holds the whole two-wave pattern (the widest offset is 40 degrees at 5 units/s, i.e.
         // well inside the room's half-extents over the observed flight).

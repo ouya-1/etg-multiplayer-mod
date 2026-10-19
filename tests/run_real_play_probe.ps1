@@ -39,6 +39,13 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateSet('legacy','script-overlap')][string]$ProjectileWaveMode = 'legacy',
     [ValidateRange(1,4096)][int]$ProjectileWaveCount = 256,
     [ValidateSet('Motion','Performance')][string]$ProjectileObservation = 'Performance',
+    # P1 live-like chain-gunner entry (issue 238): two staggered actors and a moving client.
+    # Every value is admitted only for the chaingunner-chain-spin-live record; defaults keep the
+    # old single-enemy entry byte-for-byte unchanged (no new argv on any old instance launch).
+    [ValidateRange(1,4)][int]$ProjectileActors = 1,
+    [ValidateRange(0,64)][int]$ProjectilePerActorAttacks = 0,
+    [ValidateRange(0,30)][double]$ProjectileStaggerSeconds = 0,
+    [switch]$ProjectileClientMove,
     [ValidateSet('Natural','Blank')][string]$ProjectilePatternScenario = 'Natural',
     [ValidateRange(16,65536)][int]$PacketObservationCapacity = 8192,
     # A/B allocation control: 'off' keeps TeammatePresentationCapture from ever starting, so the
@@ -139,7 +146,7 @@ if ($ProjectilePatternScenario -ne 'Natural' -and $ProjectileInstance -cne 'bull
     throw 'ProjectilePatternScenario Blank belongs only to the original HomingRing1 pattern.'
 }
 if ($ProjectileObservation -cne 'Performance' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin') -and
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin','chaingunner-chain-spin-live') -and
     -not ($ProjectileInstance -ceq 'bashellisk-side-wave' -and $ProjectileWaveMode -ne 'legacy')) {
     throw 'ProjectileObservation requires bashellisk pressure or the original BulletKing instance.'
 }
@@ -152,7 +159,7 @@ if ($FullRun -and ($Combat -or $Response -or $Round2 -or $Tables -or $PreplacedT
 # side wave; both entries need the peer-identical room, and every other instance is still refused.
 if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave' -and
     $ProjectileInstance -cne 'red-shotgun-spread' -and
-    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin')) {
+    $ProjectileInstance -cnotin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','tanktreader-area-denial-emitter','leadmaiden-wall-reaim','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin','chaingunner-chain-spin-live')) {
     throw 'The deterministic fixture arena requires an admitted original projectile instance.'
 }
 # g190 (#25) / g193 (#23): the two projectile cases that really measure in the deterministic empty
@@ -160,6 +167,10 @@ if ($ProjectileInstanceArena -and $ProjectileInstance -cne 'bashellisk-side-wave
 # and the gate runs before any output directory, save backup or process exists.
 if ($ProjectileCaseArena -and $ProjectileCase -cnotin @('enemy-ring','teammate-straight')) {
     throw 'The deterministic fixture arena is admitted only for the enemy-ring and teammate-straight projectile cases.'
+}
+if (-not $ProjectileInstance -and ($ProjectileActors -ne 1 -or $ProjectilePerActorAttacks -ne 0 -or
+    $ProjectileStaggerSeconds -ne 0 -or $ProjectileClientMove)) {
+    throw 'The live chain-gunner parameters belong only to the live instance.'
 }
 if ($ProjectileInstance) {
     if ($ProjectileInstance -cnotmatch '^[a-z0-9\-]{1,64}$') { throw 'Unknown native projectile instance.' }
@@ -179,6 +190,31 @@ if ($ProjectileInstance) {
         $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or
         $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2) {
         throw 'ProjectileInstance is an independent two-peer native observation, not a gameplay completion run.'
+    }
+    $liveInstance = 'chaingunner-chain-spin-live'
+    if ($ProjectileInstance -ceq $liveInstance) {
+        # P1 live-like entry (issue 238): the record is the single source of truth for the
+        # two-staggered-actor, moving-client shape.  The wrapper passes these four switches; they
+        # are compared against the admitted record and forwarded to the probe as explicit argv.
+        $entry = $instanceCase.native_entry
+        $movement = $entry.client_movement
+        if ($null -eq $movement -or $movement.enabled -ne $true) { throw 'The live chain-gunner record does not admit client movement.' }
+        if ([int]$entry.actors -ne 2 -or [int]$entry.per_actor_attacks -ne 10 -or [double]$entry.stagger_seconds -ne 2.2 -or
+            [int]$entry.attacks -ne 20 -or [int]$entry.seconds -ne 90) {
+            throw 'The live chain-gunner record does not match the frozen two-actor/20-attack/90s shape.'
+        }
+        if (@($entry.actor_offsets).Count -ne 2) { throw 'The live chain-gunner record must publish two actor offsets.' }
+        if ($ProjectileActors -ne 2 -or $ProjectilePerActorAttacks -ne 10 -or
+            $ProjectileStaggerSeconds -ne 2.2 -or -not $ProjectileClientMove) {
+            throw 'The live chain-gunner launch must request actors=2, perActorAttacks=10, stagger=2.2 and client movement.'
+        }
+        if ($ProjectileCount -ne 20 -or $ProjectileSeconds -ne 90 -or $ProjectileObservation -cne 'Performance' -or
+            -not $ProjectileInstanceArena) {
+            throw 'The live chain-gunner launch must request count=20, seconds=90, Performance observation and the fixture arena.'
+        }
+    } elseif ($ProjectileActors -ne 1 -or $ProjectilePerActorAttacks -ne 0 -or
+        $ProjectileStaggerSeconds -ne 0 -or $ProjectileClientMove) {
+        throw 'The live chain-gunner parameters belong only to the live instance.'
     }
 }
 if (Get-Process -Name EtG -ErrorAction SilentlyContinue) { throw 'Existing EtG detected; nothing stopped or launched.' }
@@ -758,7 +794,7 @@ try {
                 $argsList += @('-etgm-projectile-wave-count',$ProjectileWaveCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }
-            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','leadmaiden-wall-reaim','tanktreader-area-denial-emitter','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin')) {
+            if ($ProjectileInstance -cin @('bulletking-homing-ring-projectile','bulletking-homing-ring-pattern','bulletking-crazy-spin-pattern','chancebulon-mouth','chancebulon-ring','red-shotgun-spread','boomerang-return','input-guided-owner-aim','robotech-lock-countercurve','grenade-height-bounce','instant-room-damage','tachyon-endpoint-reverse','instant-single-target','raiden-multitarget-beam','black-hole-base-field','trail-zone-delayed-hit','purple-wizard-knight','purple-wizard-mage-emitter','purple-wizard-bard-bounce','purple-wizard-rogue-teleport','dragun-negative-wiggle','dragun-negative-space-pattern','bossintro-blobulord','dragun-rocket1-burst','dragun-rocket1-shrapnel','shotgrub-grub-wiggle','leadmaiden-wall-reaim','tanktreader-area-denial-emitter','blue-shotgun-staggered-waves','gatlinggull-bigshot-death-ring','mineflayer-seeking-mine-convert','chaingunner-chain-spin','chaingunner-chain-spin-live')) {
                 $argsList += @('-etgm-projectile-count',$ProjectileCount.ToString(),
                     '-etgm-projectile-observation',$ProjectileObservation.ToLowerInvariant())
             }
@@ -769,6 +805,14 @@ try {
                 '-etgm-projectile-seconds',$ProjectileSeconds.ToString(),
                 '-etgm-projectile-wave-mode',$ProjectileWaveMode,
                 '-etgm-projectile-fps',$ProjectileFrameRate.ToString(),'-etgm-godmode','false')
+            if ($ProjectileInstance -ceq 'chaingunner-chain-spin-live') {
+                # Only the live entry carries these four switches; every old instance launch keeps
+                # exactly the argv it had before this round.
+                $argsList += @('-etgm-projectile-actors',$ProjectileActors.ToString(),
+                    '-etgm-projectile-per-actor-attacks',$ProjectilePerActorAttacks.ToString(),
+                    '-etgm-projectile-stagger-seconds',$ProjectileStaggerSeconds.ToString([Globalization.CultureInfo]::InvariantCulture),
+                    '-etgm-projectile-client-move','true')
+            }
         }
         $argsList += @('-etgm-screenshot-capture',$ScreenshotCapture)
         if ($PerfCounters) { $argsList += '-etgm-perf' }
@@ -1089,6 +1133,10 @@ try {
                 projectileInstanceCase=$(if ($ProjectileInstance) { $instancePath } else { $null });
                 projectileInstanceCaseSha256=$(if ($ProjectileInstance) { $instanceCaseStartSha256 } else { $null });
                 projectileInstanceFrozenCase=$(if ($ProjectileInstance) { $instanceFrozenPath } else { $null });
+                projectileInstanceActors=$ProjectileActors;
+                projectileInstancePerActorAttacks=$ProjectilePerActorAttacks;
+                projectileInstanceStaggerSeconds=$ProjectileStaggerSeconds;
+                projectileInstanceClientMove=[bool]$ProjectileClientMove;
                 perfCounters=[bool]$PerfCounters;
                 screenshotCapture=$ScreenshotCapture;
                 isolationOnly=[bool]$IsolationOnly; platformIsolationVersion=1;

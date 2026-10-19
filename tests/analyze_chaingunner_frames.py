@@ -39,9 +39,27 @@ import hashlib
 import sys
 
 PHASE_RULE_VERSION = "238-chain-gunner-v1"
+# P1 live-like extension (two staggered actors + moving client).  It is enabled only when the
+# evidence really carries actors/actorId; the v1 primary series and the old single-enemy output
+# stay byte-for-byte unchanged.
+LIVE_RULE_VERSION = "238-chain-gunner-live-v1"
+LIVE_INSTANCE_ID = "chaingunner-chain-spin-live"
 PRIMARY_SOURCE = "frame-times.tsv"
 CROSS_TABLE_DEFAULT = "chaingunner-frames.tsv"
+MOVEMENT_TABLE_DEFAULT = "chaingunner-movement.tsv"
 EVIDENCE_NAME = "projectile-instance.json"
+# P1 reproduction diagnostic thresholds (from C's P-T3 finding: old pre-M live candidate showed a
+# client-only non-GC stall series).  These only describe shape; they never change the primary rule.
+REPRO_WINDOW_SECONDS = 2.5
+REPRO_MIN_SLOW_FRAMES = 3
+REPRO_SLOW_MS = 100.0
+REPRO_OVER_350_MS = 350.0
+REPRO_OVER_200_MS = 200.0
+REPRO_NON_GC_RATIO = 2.0 / 3.0
+REPRO_PERIOD_MIN_SECONDS = 6.0
+REPRO_PERIOD_MAX_SECONDS = 7.0
+REPRO_CHAIN_ALIGN_SECONDS = 2.0
+REPRO_CRITERIA_VERSION = "238-chain-gunner-live-repro-v1"
 
 FROZEN_RULE_TEXT = (
     "primary=frame-times.tsv (instance mode writes it; two peers, full table, gc0/gc1/gc2); "
@@ -140,7 +158,7 @@ def load_frame_times(peer_dir):
             "hasHeapBytes": "heapBytes" in header}, None
 
 
-def attack_windows(evidence, role):
+def attack_windows(evidence, role, allow_overlap=False):
     attacks = evidence.get("attacks")
     if not isinstance(attacks, list) or not attacks:
         raise SystemExit("peer %s evidence has no 'attacks' array (expected attacks[].startSeconds/endSeconds)" % role)
@@ -156,27 +174,35 @@ def attack_windows(evidence, role):
         end = float(end)
         if end < start:
             raise SystemExit("peer %s attacks[%d] ends before it starts (%.6f < %.6f)" % (role, index, end, start))
-        if windows and start < windows[-1]["endSeconds"] - 0.001:
+        if windows and start < windows[-1]["endSeconds"] - 0.001 and not allow_overlap:
             raise SystemExit("peer %s attacks[%d] starts before attack %d ended; the frozen windows must not overlap"
                              % (role, index, index - 1))
+        actor = attack.get("actorId")
+        if actor is None and isinstance(attack.get("actor"), int):
+            actor = attack.get("actor")
         windows.append({"ordinal": attack.get("ordinal"), "startSeconds": start, "endSeconds": end,
                         "startTick": attack.get("startTick"), "endTick": attack.get("endTick"),
-                        "worldIds": attack.get("worldIds")})
+                        "worldIds": attack.get("worldIds"), "actorId": actor})
+    windows.sort(key=lambda window: (window["startSeconds"], window["ordinal"] if window["ordinal"] is not None else 0))
     return windows
 
 
 def classify(seconds, windows):
+    # Deterministic overlapping-window rule (live extension): a frame inside several actor windows is
+    # labelled by the earliest-starting window only, so every primary row is counted exactly once and
+    # the four v1 windows still partition the table.  Overlap is reported as an auxiliary count.
     first = windows[0]
     if seconds < first["startSeconds"]:
-        return "prep_load", None
-    if first["startSeconds"] <= seconds <= first["endSeconds"]:
-        return "first_attack", 1
-    for window in windows[1:]:
-        if window["startSeconds"] <= seconds <= window["endSeconds"]:
-            return "repeat_attacks", window["ordinal"] if window["ordinal"] is not None else None
-    if seconds > windows[-1]["endSeconds"]:
-        return "tail", None
-    return "between_attacks", None
+        return "prep_load", None, None, 0
+    matches = [window for window in windows if window["startSeconds"] <= seconds <= window["endSeconds"]]
+    if matches:
+        chosen = min(matches, key=lambda window: (window["startSeconds"],
+                                                  window["ordinal"] if window["ordinal"] is not None else 0))
+        phase = "first_attack" if chosen is first else "repeat_attacks"
+        return phase, chosen["ordinal"], chosen.get("actorId"), max(0, len(matches) - 1)
+    if seconds > max(window["endSeconds"] for window in windows):
+        return "tail", None, None, 0
+    return "between_attacks", None, None, 0
 
 
 def window_stats(rows):
@@ -202,6 +228,320 @@ def window_stats(rows):
     }
 
 
+def movement_moving(row):
+    segment = (row.get("segment") or "").strip().lower()
+    speed = row.get("speed")
+    if segment in ("static", "stop", "stopped", "tail", "idle", "0", "false"):
+        return False
+    if segment in ("move", "moving", "path", "localpath", "localpathmove", "receivedremotepose",
+                   "remote", "waypoint", "walk"):
+        return True
+    if speed is not None:
+        return speed > 0.05
+    return segment not in ("", "unspecified")
+
+
+def load_movement_table(peer_dir, evidence):
+    """Auxiliary live movement table (never a primary percentile source)."""
+    table = evidence.get("movementTable") or MOVEMENT_TABLE_DEFAULT
+    path = os.path.join(peer_dir, table)
+    result = {"available": False, "table": table, "path": path,
+              "note": "live movement samples; auxiliary cross source, never merged into the primary percentile series"}
+    if not os.path.isfile(path):
+        result["reason"] = "movement table missing: " + path
+        return result, []
+    header, raw_rows = read_tsv(path)
+    missing = [name for name in ("seconds", "frame", "x", "y") if name not in header]
+    if missing:
+        result["reason"] = "movement table misses column(s) " + ",".join(missing)
+        return result, []
+    has_pos = "hasPos" in header
+    rows = []
+    for raw in raw_rows:
+        row = {"seconds": as_float(raw.get("seconds")), "frame": as_int(raw.get("frame")),
+               "x": as_float(raw.get("x")), "y": as_float(raw.get("y")),
+               "speed": as_float(raw.get("speed")), "segment": raw.get("segment"),
+               "attackOrdinal": as_int(raw.get("attackOrdinal")),
+               "distanceToAnchor": as_float(raw.get("distanceToAnchor")),
+               "source": raw.get("source"), "role": raw.get("role")}
+        if has_pos:
+            row["hasPos"] = raw.get("hasPos", "").strip().lower() in ("1", "true", "yes")
+        if row["seconds"] is None:
+            continue
+        rows.append(row)
+    rows.sort(key=lambda item: item["seconds"])
+    moving_rows = [row for row in rows if movement_moving(row)]
+    intervals = []
+    current = None
+    for row in moving_rows:
+        if current is None or row["seconds"] - current["endSeconds"] > 0.35:
+            if current is not None:
+                intervals.append(current)
+            current = {"startSeconds": row["seconds"], "endSeconds": row["seconds"], "rows": 1}
+        else:
+            current["endSeconds"] = row["seconds"]
+            current["rows"] += 1
+    if current is not None:
+        intervals.append(current)
+    segments = {}
+    for row in rows:
+        key = str(row.get("segment") if row.get("segment") not in (None, "") else "unspecified")
+        item = segments.setdefault(key, {"rows": 0, "movingRows": 0, "startSeconds": None, "endSeconds": None,
+                                         "maxDistanceToAnchor": None, "maxSpeed": None})
+        item["rows"] += 1
+        if movement_moving(row):
+            item["movingRows"] += 1
+        if item["startSeconds"] is None or row["seconds"] < item["startSeconds"]:
+            item["startSeconds"] = row["seconds"]
+        if item["endSeconds"] is None or row["seconds"] > item["endSeconds"]:
+            item["endSeconds"] = row["seconds"]
+        if row["distanceToAnchor"] is not None:
+            item["maxDistanceToAnchor"] = max(filter(lambda value: value is not None,
+                                                     [item["maxDistanceToAnchor"], row["distanceToAnchor"]]))
+        if row["speed"] is not None:
+            item["maxSpeed"] = max(filter(lambda value: value is not None, [item["maxSpeed"], row["speed"]]))
+    distances = [row["distanceToAnchor"] for row in rows if row["distanceToAnchor"] is not None]
+    result.update({"available": True, "rows": len(rows), "movingRows": len(moving_rows),
+                   "sha256": sha256_file(path), "header": header,
+                   "segments": segments, "movementIntervals": intervals,
+                   "maxDistanceToAnchor": max(distances) if distances else None,
+                   "startSeconds": rows[0]["seconds"] if rows else None,
+                   "endSeconds": rows[-1]["seconds"] if rows else None})
+    return result, rows
+
+
+def movement_phase_counts(labelled):
+    counts = {}
+    for row in labelled:
+        if not row.get("moving"):
+            continue
+        key = row.get("phase", "?")
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def live_gc_frames(labelled):
+    frames = []
+    for row in labelled:
+        gc0 = row.get("gc0Delta") or 0
+        gc1 = row.get("gc1Delta") or 0
+        gc2 = row.get("gc2Delta") or 0
+        if gc0 <= 0 and gc1 <= 0 and gc2 <= 0:
+            continue
+        frames.append({"seconds": round(row["seconds"], 4), "frame": row["frame"],
+                       "deltaMs": round(row["deltaMs"], 3), "phase": row.get("phase"),
+                       "attackOrdinal": row.get("attackOrdinal"), "actorId": row.get("attackActor"),
+                       "moving": row.get("moving"), "gc0Delta": gc0, "gc1Delta": gc1, "gc2Delta": gc2,
+                       "heapDelta": row.get("heapDelta")})
+    return frames
+
+
+def live_slow_frame_separation(labelled, thresholds=(100, 150, 250)):
+    attack_rows = [row for row in labelled if row.get("phase") in ("first_attack", "repeat_attacks")]
+    result = {}
+    for threshold in thresholds:
+        slow = [row for row in attack_rows if row["deltaMs"] > threshold]
+        slow_ids = {id(row) for row in slow}
+        gc_rows = [row for row in slow if (row.get("gc0Delta") or 0) > 0 or (row.get("gc1Delta") or 0) > 0
+                   or (row.get("gc2Delta") or 0) > 0]
+        gc_ids = {id(row) for row in gc_rows}
+        non_gc = [row for row in slow if id(row) not in gc_ids]
+        result["over%dMs" % threshold] = {
+            "total": len(slow), "gc": len(gc_rows), "nonGc": len(non_gc),
+            "nonGcFrames": [{"seconds": round(row["seconds"], 4), "frame": row["frame"],
+                             "deltaMs": round(row["deltaMs"], 3), "phase": row.get("phase"),
+                             "attackOrdinal": row.get("attackOrdinal"), "actorId": row.get("attackActor"),
+                             "moving": row.get("moving")} for row in non_gc],
+        }
+    return result
+
+
+def actor_summaries(windows, labelled):
+    actor_ids = sorted({window.get("actorId") for window in windows if window.get("actorId") is not None})
+    summaries = []
+    for actor in actor_ids:
+        attacks = [window for window in windows if window.get("actorId") == actor]
+        rows = [row for row in labelled if row.get("attackActor") == actor]
+        summaries.append({"actorId": actor, "attacksSeen": len(attacks),
+                          "attackOrdinals": sorted({window.get("ordinal") for window in attacks
+                                                     if window.get("ordinal") is not None}),
+                          "worldIds": sum(len(window.get("worldIds") or []) for window in attacks),
+                          "frames": len(rows),
+                          "windowStats": window_stats(rows) if rows else None})
+    return summaries
+
+
+def analyse_movement_alignment(peer_a, peer_b):
+    """Join the host-received remote pose samples to the client's own path by attack-ordinal clock offset."""
+    rows_a = peer_a.get("_movementRows") or []
+    rows_b = peer_b.get("_movementRows") or []
+    windows_a = peer_a.get("_attackWindowsRaw") or []
+    windows_b = peer_b.get("_attackWindowsRaw") or []
+
+    def usable(rows, sources):
+        picked = [row for row in rows if row.get("x") is not None and row.get("y") is not None
+                  and (row.get("hasPos") is not False)]
+        if sources:
+            filtered = [row for row in picked if (row.get("source") or "").strip().lower() in sources]
+            if filtered:
+                picked = filtered
+        return picked
+
+    remote_a = usable(rows_a, ("receivedremotepose", "remote", "received"))
+    local_b = usable(rows_b, ("localpath", "local", "path", "localpathmove"))
+    if not remote_a or not local_b:
+        return {"available": False,
+                "reason": "missing usable movement samples (host remote pose=%d, client local path=%d)"
+                          % (len(remote_a), len(local_b))}
+    start_b = {window.get("ordinal"): window["startSeconds"] for window in windows_b
+               if window.get("ordinal") is not None}
+    offsets = []
+    for window in windows_a:
+        ord_ = window.get("ordinal")
+        if ord_ in start_b:
+            offsets.append(start_b[ord_] - window["startSeconds"])
+    offsets.sort()
+    offset = offsets[len(offsets) // 2] if offsets else 0.0
+    local_b.sort(key=lambda row: row["seconds"])
+    times_b = [row["seconds"] for row in local_b]
+    import bisect
+    matched = 0
+    distances = []
+    unmatched = 0
+    for row in remote_a:
+        target = row["seconds"] + offset
+        index = bisect.bisect_left(times_b, target)
+        candidates = [pos for pos in (index - 1, index, index + 1) if 0 <= pos < len(local_b)]
+        if not candidates:
+            unmatched += 1
+            continue
+        best = min(candidates, key=lambda pos: abs(local_b[pos]["seconds"] - target))
+        if abs(local_b[best]["seconds"] - target) > 0.20:
+            unmatched += 1
+            continue
+        distance = math.hypot(row["x"] - local_b[best]["x"], row["y"] - local_b[best]["y"])
+        distances.append(distance)
+        matched += 1
+    distances.sort()
+    return {"available": matched > 0, "method": "attack-ordinal clock offset + nearest local-path sample (<=0.2s)",
+            "attackOffsetsUsed": len(offsets), "offsetSecondsMedian": round(offset, 4),
+            "hostRemoteSamples": len(remote_a), "clientLocalSamples": len(local_b),
+            "matchedSamples": matched, "unmatchedHostSamples": unmatched,
+            "worstDistance": round(distances[-1], 4) if distances else None,
+            "maxDistance": round(distances[-1], 4) if distances else None,
+            "p50Distance": round(percentile_nearest_rank(distances, 0.50), 4) if distances else None,
+            "note": "distance is |host received remote pose - client own path| at the aligned time; "
+                    "auxiliary live evidence, never a primary percentile"}
+
+
+def gc_related(row):
+    return ((row.get("gc0Delta") or 0) > 0 or (row.get("gc1Delta") or 0) > 0
+            or (row.get("gc2Delta") or 0) > 0)
+
+
+def reproduction_criteria(labelled, windows, role):
+    """Describe (never enforce) C's old live-triple shape on this peer's attack-window rows."""
+    attack_rows = [row for row in labelled if row.get("phase") in ("first_attack", "repeat_attacks")]
+    candidates = []
+    for row in attack_rows:
+        start = row["seconds"]
+        members = [item for item in attack_rows if start <= item["seconds"] <= start + REPRO_WINDOW_SECONDS]
+        slow = [item for item in members if (item.get("deltaMs") or 0) > REPRO_SLOW_MS]
+        if len(slow) < REPRO_MIN_SLOW_FRAMES:
+            continue
+        if not any((item.get("deltaMs") or 0) > REPRO_OVER_350_MS for item in slow):
+            continue
+        if not any((item.get("deltaMs") or 0) > REPRO_OVER_200_MS for item in slow):
+            continue
+        non_gc = [item for item in slow if not gc_related(item)]
+        if len(non_gc) / float(len(slow)) < REPRO_NON_GC_RATIO:
+            continue
+        candidates.append({"startSeconds": start, "endSeconds": start + REPRO_WINDOW_SECONDS,
+                           "slowCount": len(slow), "maxMs": max(item.get("deltaMs") or 0 for item in slow),
+                           "nonGcCount": len(non_gc), "gcCount": len(slow) - len(non_gc),
+                           "nonGcRatio": round(len(non_gc) / float(len(slow)), 3),
+                           "anchorSeconds": min(item["seconds"] for item in slow),
+                           "actorIds": sorted({item.get("attackActor") for item in slow
+                                               if item.get("attackActor") is not None})})
+    clusters = []
+    for candidate in sorted(candidates, key=lambda item: item["startSeconds"]):
+        if clusters and candidate["startSeconds"] <= clusters[-1]["endSeconds"]:
+            clusters[-1]["endSeconds"] = max(clusters[-1]["endSeconds"], candidate["endSeconds"])
+            clusters[-1]["slowCount"] = max(clusters[-1]["slowCount"], candidate["slowCount"])
+            clusters[-1]["maxMs"] = max(clusters[-1]["maxMs"], candidate["maxMs"])
+            clusters[-1]["nonGcCount"] = max(clusters[-1]["nonGcCount"], candidate["nonGcCount"])
+            clusters[-1]["nonGcRatio"] = round(clusters[-1]["nonGcCount"] / float(clusters[-1]["slowCount"]), 3)
+        else:
+            clusters.append(dict(candidate))
+    anchors = sorted(cluster["anchorSeconds"] for cluster in clusters)
+    periods = [round(anchors[index] - anchors[index - 1], 4) for index in range(1, len(anchors))]
+    periods.sort()
+    period = periods[len(periods) // 2] if periods else None
+    chain_starts = [window["startSeconds"] for window in windows]
+    chain_aligned = None
+    if anchors and chain_starts:
+        chain_aligned = all(min(abs(anchor - start) for start in chain_starts) <= REPRO_CHAIN_ALIGN_SECONDS
+                            for anchor in anchors)
+    return {
+        "criteriaVersion": REPRO_CRITERIA_VERSION,
+        "role": role,
+        "note": "diagnostic shape only; never a primary percentile and never a wrapper pass condition",
+        "attackWindowFrames": len(attack_rows),
+        "clusterCount": len(clusters),
+        "clusters": clusters,
+        "anchors": anchors,
+        "periodSeconds": period,
+        "periodsSeconds": periods,
+        "periodInRange6to7": (period is not None and REPRO_PERIOD_MIN_SECONDS <= period <= REPRO_PERIOD_MAX_SECONDS),
+        "chainAlignedWithin2s": chain_aligned,
+        "slowThresholdsMs": {"over100": REPRO_SLOW_MS, "over200": REPRO_OVER_200_MS,
+                             "over350": REPRO_OVER_350_MS, "nonGcRatio": round(REPRO_NON_GC_RATIO, 3)},
+    }
+
+
+def old_bug_residual(evidence, attacks_evidence, role):
+    """C's old pre-M live residual markers, recorded read-only (never a pass condition by themselves)."""
+    replica = {key: value for key, value in evidence.items() if key.startswith("replica")}
+    targets = []
+    for attack in attacks_evidence:
+        if not isinstance(attack, dict):
+            continue
+        entry = {"ordinal": attack.get("ordinal"), "actorId": attack.get("actorId")}
+        for key in ("targetSource", "targetKind", "target", "targetRole", "targetX", "targetY",
+                    "actorX", "actorY", "hostX", "hostY", "hostDistance", "clientDistance",
+                    "anchorX", "anchorY", "anchorDistance", "worldIds", "receivedIds", "createdIds"):
+            if key in attack:
+                entry[key] = attack.get(key)
+        targets.append(entry)
+    received = evidence.get("remoteReceived")
+    created = evidence.get("remoteCreated")
+    diff = None
+    if isinstance(received, int) and isinstance(created, int):
+        diff = created - received
+    return {
+        "role": role,
+        "clientRootsSeen": evidence.get("rootsSeen"),
+        "localRootsObserved": evidence.get("localRootsObserved"),
+        "remoteReceived": received,
+        "remoteCreated": created,
+        "receivedCreatedDiff": diff,
+        "remoteCreateReceiveDelta": evidence.get("remoteCreateReceiveDelta"),
+        "remoteUnbound": evidence.get("remoteUnbound"),
+        "remoteRowsDropped": evidence.get("remoteRowsDropped"),
+        "unboundRoots": evidence.get("unboundRoots"),
+        "duplicateSpawns": evidence.get("duplicateSpawns"),
+        "replica": replica,
+        "replicas": evidence.get("replicas"),
+        "replicaWorstDistance": evidence.get("replicaWorstDistance"),
+        "movement": evidence.get("movement"),
+        "attackTargets": evidence.get("attackTargets"),
+        "actorsEvidence": evidence.get("actors"),
+        "perAttackTargets": targets,
+        "note": "read-only residual markers from C P-T3 (old pre-M candidate had a client-only non-GC stall "
+                "series); recorded for diagnosis, not a primary metric",
+    }
+
+
 def analyse_peer(peer, peer_dir, threshold_ms):
     frame_data, error = load_frame_times(peer_dir)
     if frame_data is None:
@@ -215,13 +555,23 @@ def analyse_peer(peer, peer_dir, threshold_ms):
     instance_id = evidence.get("instanceId")
     issue = evidence.get("issue")
     measurement = evidence.get("measurement")
-    windows = attack_windows(evidence, role)
+    attacks_evidence = evidence.get("attacks") if isinstance(evidence.get("attacks"), list) else []
+    actors_evidence = evidence.get("actors") if isinstance(evidence.get("actors"), list) else []
+    live = bool(actors_evidence) or any(isinstance(attack, dict) and attack.get("actorId") is not None
+                                        for attack in attacks_evidence) \
+        or instance_id == LIVE_INSTANCE_ID
+    windows = attack_windows(evidence, role, allow_overlap=live)
     rows = frame_data["rows"]
     labelled = []
+    overlap_frames = 0
     for row in rows:
-        phase, ordinal = classify(row["seconds"], windows)
+        phase, ordinal, actor, overlaps = classify(row["seconds"], windows)
         row["phase"] = phase
         row["attackOrdinal"] = ordinal
+        row["attackActor"] = actor
+        row["overlapWindows"] = overlaps
+        if overlaps > 0:
+            overlap_frames += 1
         labelled.append(row)
     groups = {"prep_load": [], "first_attack": [], "repeat_attacks": [], "tail": [], "between_attacks": []}
     for row in labelled:
@@ -233,6 +583,10 @@ def analyse_peer(peer, peer_dir, threshold_ms):
         row = {"ordinal": window["ordinal"], "startSeconds": round(window["startSeconds"], 4),
                "endSeconds": round(window["endSeconds"], 4)}
         row.update(window_stats(members))
+        if live:
+            row["actorId"] = window.get("actorId")
+            row["overlapFrames"] = sum(1 for item in members if (item.get("overlapWindows") or 0) > 0)
+            row["worldIdCount"] = len(window.get("worldIds") or [])
         per_attack.append(row)
     long_frames = []
     for row in labelled:
@@ -245,7 +599,30 @@ def analyse_peer(peer, peer_dir, threshold_ms):
             })
     cross = cross_table(peer_dir, evidence, windows, labelled)
     observer = create_observer(peer_dir, labelled, long_frames, evidence)
-    return {
+    live_block = None
+    movement_rows = []
+    if live:
+        movement, movement_rows = load_movement_table(peer_dir, evidence)
+        intervals = movement.get("movementIntervals") or []
+        for row in labelled:
+            row["moving"] = any(interval["startSeconds"] <= row["seconds"] <= interval["endSeconds"]
+                                for interval in intervals)
+        live_block = {
+            "ruleVersion": LIVE_RULE_VERSION,
+            "note": "live extension only; the four v1 primary windows and their percentiles are unchanged. "
+                    "Overlapping actor windows are assigned to the earliest-starting window exactly once.",
+            "overlapFrames": overlap_frames,
+            "actors": actor_summaries(windows, labelled),
+            "movement": dict(movement, phaseCounts=movement_phase_counts(labelled)),
+            "gcFrames": live_gc_frames(labelled),
+            "attackWindowSlowFrames": live_slow_frame_separation(labelled),
+            "reproductionCriteria": reproduction_criteria(labelled, windows, role),
+            "oldBugResidual": old_bug_residual(evidence, attacks_evidence, role),
+            "evidenceLive": {key: evidence.get(key) for key in
+                             ("perActorAttacksCompleted", "remoteCreated", "remoteBound", "clientMovement")
+                             if key in evidence},
+        }
+    result = {
         "peer": peer, "role": role, "instanceId": instance_id, "issue": issue,
         "measurement": measurement,
         "attacksCompleted": evidence.get("attacksCompleted"),
@@ -274,6 +651,11 @@ def analyse_peer(peer, peer_dir, threshold_ms):
         "cross": cross,
         "createObserver": observer,
     }
+    if live_block is not None:
+        result["live"] = live_block
+        result["_movementRows"] = movement_rows
+        result["_attackWindowsRaw"] = windows
+    return result
 
 
 def cross_table(peer_dir, evidence, windows, labelled):
@@ -542,6 +924,55 @@ def render_text(report):
             lines.append("  t=%.4f frame=%s ms=%.3f phase=%s attack=%s gc0=%s gc1=%s gc2=%s"
                          % (row["seconds"], row["frame"], row["deltaMs"], row["phase"], row["attackOrdinal"],
                             row["gc0Delta"], row["gc1Delta"], row["gc2Delta"]))
+    if report.get("liveRuleVersion"):
+        lines.append("")
+        lines.append("## live rule %s (auxiliary; four v1 primary windows unchanged)" % report["liveRuleVersion"])
+        alignment = (report.get("live") or {}).get("movementAlignment") or {}
+        lines.append("movement alignment: available=%s matched=%s worstDistance=%s method=%s"
+                     % (alignment.get("available"), alignment.get("matchedSamples"),
+                        alignment.get("worstDistance"), alignment.get("method")))
+        for peer in report["peers"]:
+            live = peer.get("live")
+            if not live:
+                continue
+            lines.append("")
+            lines.append("### live peer %s" % peer["peer"])
+            for actor in live.get("actors") or []:
+                stats = actor.get("windowStats") or {}
+                lines.append("actor %s attacks=%s frames=%s worldIds=%s p50=%.3f p95=%.3f >100=%s"
+                             % (actor.get("actorId"), actor.get("attacksSeen"), actor.get("frames"),
+                                actor.get("worldIds"), stats.get("p50Ms", 0.0), stats.get("p95Ms", 0.0),
+                                stats.get("framesOver100")))
+            movement = live.get("movement") or {}
+            lines.append("movement: available=%s rows=%s movingRows=%s maxDistanceToAnchor=%s phaseCounts=%s"
+                         % (movement.get("available"), movement.get("rows"), movement.get("movingRows"),
+                            movement.get("maxDistanceToAnchor"), movement.get("phaseCounts")))
+            separation = live.get("attackWindowSlowFrames") or {}
+            for key in ("over100Ms", "over150Ms", "over250Ms"):
+                item = separation.get(key) or {}
+                lines.append("attack-window slow frames %s: total=%s gc=%s nonGC=%s"
+                             % (key, item.get("total"), item.get("gc"), item.get("nonGc")))
+                for row in item.get("nonGcFrames") or []:
+                    lines.append("  nonGC t=%.4f frame=%s ms=%.3f phase=%s attack=%s actor=%s"
+                                 % (row.get("seconds"), row.get("frame"), row.get("deltaMs"),
+                                    row.get("phase"), row.get("attackOrdinal"), row.get("actorId")))
+            lines.append("gc frames: %d" % len(live.get("gcFrames") or []))
+            repro = live.get("reproductionCriteria") or {}
+            lines.append("reproduction shape: clusters=%s anchors=%s period=%s period6to7=%s chainAligned=%s"
+                         % (repro.get("clusterCount"), repro.get("anchors"), repro.get("periodSeconds"),
+                            repro.get("periodInRange6to7"), repro.get("chainAlignedWithin2s")))
+            residual = live.get("oldBugResidual") or {}
+            lines.append("old-bug residual: clientRootsSeen=%s remoteReceived=%s remoteCreated=%s diff=%s unbound=%s"
+                         % (residual.get("clientRootsSeen"), residual.get("remoteReceived"),
+                            residual.get("remoteCreated"), residual.get("receivedCreatedDiff"),
+                            residual.get("remoteUnbound")))
+        diagnosis = (report.get("live") or {}).get("reproductionDiagnosis") or {}
+        if diagnosis:
+            lines.append("")
+            lines.append("reproduction diagnosis: hostHasSameShape=%s clientClusters=%s hostClusters=%s"
+                         % (diagnosis.get("hostHasSameShape"),
+                            ((diagnosis.get("client") or {}).get("clusterCount")),
+                            ((diagnosis.get("host") or {}).get("clusterCount"))))
     return "\n".join(lines) + "\n"
 
 
@@ -577,6 +1008,37 @@ def main(argv=None):
         if not os.path.isdir(peer_dir):
             raise SystemExit("peer directory not found: " + peer_dir)
         report["peers"].append(analyse_peer(peer, peer_dir, args.threshold_ms))
+    live_peers = [peer for peer in report["peers"] if peer.get("live")]
+    if live_peers:
+        report["liveRuleVersion"] = LIVE_RULE_VERSION
+        alignment = {"available": False, "reason": "need two live peers for the movement clock join"}
+        if len(live_peers) == 2:
+            alignment = analyse_movement_alignment(live_peers[0], live_peers[1])
+        by_role = {peer.get("role"): peer for peer in report["peers"] if peer.get("live")}
+        client = by_role.get("B") or {}
+        host = by_role.get("A") or {}
+        client_repro = (client.get("live") or {}).get("reproductionCriteria")
+        host_repro = (host.get("live") or {}).get("reproductionCriteria")
+        report["live"] = {
+            "ruleVersion": LIVE_RULE_VERSION,
+            "movementAlignment": alignment,
+            "reproductionDiagnosis": {
+                "criteriaVersion": REPRO_CRITERIA_VERSION,
+                "clientRole": "B",
+                "hostRole": "A",
+                "client": client_repro,
+                "host": host_repro,
+                "hostHasSameShape": bool(host_repro and host_repro.get("clusterCount", 0) > 0),
+                "note": "C P-T3 old live-triple shape: client-only >=3 frames >100ms within 2.5s, at least one "
+                        ">350ms and one >200ms, >=2/3 non-GC, 6-7s period, chain +/-2s alignment, host no same "
+                        "shape. Diagnostic only; never a primary metric and never a wrapper pass condition.",
+            },
+            "note": "live extension only; primary=frame-times.tsv and the four v1 windows are unchanged; "
+                    "movement/gc/actor tables are auxiliary and never merged into the primary percentiles",
+        }
+        for peer in report["peers"]:
+            peer.pop("_movementRows", None)
+            peer.pop("_attackWindowsRaw", None)
     text = render_text(report)
     os.makedirs(out_dir, exist_ok=True)
     json_path = os.path.join(out_dir, "chaingunner-analysis.json")

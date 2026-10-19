@@ -1,5 +1,15 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-20（P 轮，#238 live-like 受控夹具）：2 链锤错峰 + 客机移动跑通且不复现三连；旧候选同夹具也不复现；#238 保持 open
+
+- 夹具：新 instance `chaingunner-chain-spin-live`——2 只真实 GunNut_Chain 错峰 2.2s、各 10 次真实 GunNutSpin1（20 攻/90s），客机攻击窗内沿 native 输入通路移动、主机静止对照；host 瞄准用产品自身的 `Peer.netPos` 经 `AIBulletBank.FixedPlayerPosition` 注入（人工喂 aim，已记边界）。旧单敌用例与证据格式不变。
+- 入口/护栏：新 live wrapper + 新 options（172 checks）、旧 options（129）全绿；新 `tests/verify_chaingunner_live_evidence.py` 可在不启动游戏时校验硬门禁与 driver/probe 反射成员；analyzer 增 live 规则而 run4 输出逐字节不变（golden diff）。
+- 结果（detector BC0981C0，同版本）：主臂 `build/238-live-p3-main-20261020-0032` **PASS + NOT_REPRODUCED**（20 攻、A rootsSeen=20、280 worldId、B received=created=280、unbound=0、rootsSeen=0；attack >150/>250=0，无 >100ms 非 GC 帧）；旧候选 0459FEF7 的 legacy 臂 `build/238-live-p5-legacy-20261020-0042` **PASS + NOT_REPRODUCED**（max≈105ms）。而 clean5b 历史（180s 本地双开整层推进）是 REPRODUCED（strict=17、周期 6.63s、host=0）。
+- 判定：**live-like 90s 夹具不是 #238 三连的充分复现条件**，换旧候选也不复现；本轮不做产品修复、不宣称修复，攻击期卡顿仍为"未通过/未定位"，**#238 保持 open**。客机运动跟随只覆盖"攻击窗内移动 + 主机静止"的部分场景。
+- 诚实记录：本轮共 5 次原生启动、2 次有效；3 次是 harness 缺陷（uncovered null 判定、driver 反射名笔误、cross-table 20000 容量溢出），均已定位到行并修复，且每次都补了离线护栏后才进 native。
+- 身份：P5 冻结 `6092E73A…`（10 输入全 match）、产品主候选 `9D2FA938…` 与 legacy `0459FEF7…`（派生 manifest `38DC108F…`）；产品源码改动 0。
+- 详情见 [P 轮记录](GOAL_TICKET_ROUND_20261020P-livelike.md)。
+
 ## 2026-10-19（O 轮，#23/#238 周期性整堆 GC 基线归因）：引擎/环境基线，非夹具专属、非产品窄修点；#238 保持 open
 
 - 目标：查清 N 轮 run4 双端基线里约每 2.4–2.5s 一次、100–135ms 的整堆 GC 单帧（`maxGeneration=0`、tail 空闲段同样发生）来源，区分夹具/观测器/测试入口开销 vs 游戏/产品基线；不改产品、离线优先，最多 2 次短原生对照，实际只用 1 次（O1 诊断跑）。

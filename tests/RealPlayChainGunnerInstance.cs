@@ -305,7 +305,7 @@ public sealed partial class RealPlayProbe
 
     private void InstallChainGunnerDiagnostics(Harmony observation)
     {
-        if (!ChainGunnerMode) return;
+        if (!ChainGunnerMode && !ChainGunnerLiveMode) return;
         // BulletScriptSource.Initialize assigns RootBullet = BulletScript.CreateInstance() and calls
         // Bullet.Initialize on it; this prefix therefore sees the live root the moment it exists.
         observation.Patch(AccessTools.Method(typeof(Bullet), "Initialize"),
@@ -318,10 +318,16 @@ public sealed partial class RealPlayProbe
     public static void ChainGunnerBeforeInitialize(Bullet __instance)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.chainGunnerRunning || __instance == null) return;
+        if (p == null || __instance == null) return;
         if (__instance.GetType() != typeof(GunNutSpin1)) return;
         GunNutSpin1 root = __instance as GunNutSpin1;
         if (root == null) return;
+        if (p.ChainGunnerLiveMode)
+        {
+            p.ChainGunnerLiveBeforeInitialize(root);
+            return;
+        }
+        if (!p.chainGunnerRunning) return;
         if (String.Equals(p.role, "B", StringComparison.Ordinal)) p.chainGunnerLocalRootsObserved++;
         p.chainGunnerRootsSeen++;
         if (p.chainGunnerPendingAttack == null)
@@ -335,7 +341,13 @@ public sealed partial class RealPlayProbe
     public static void ChainGunnerAfterTick(Bullet __instance)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.chainGunnerRunning || __instance == null) return;
+        if (p == null || __instance == null) return;
+        if (p.ChainGunnerLiveMode)
+        {
+            p.ChainGunnerLiveAfterTick(__instance as GunNutSpin1);
+            return;
+        }
+        if (!p.chainGunnerRunning) return;
         if (!ReferenceEquals(__instance, p.chainGunnerRoot)) return;
         ChainGunnerAttack attack = p.chainGunnerCurrentAttack;
         if (attack == null) return;
@@ -845,7 +857,10 @@ public sealed partial class RealPlayProbe
                 }
             }
             yield return Barrier("chaingunner-ready");
-            projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
+            // 65536: a high-fps run (the old 0459FEF7 candidate measured ~300 fps across the 90 s window,
+            // i.e. ~28000 cross-table rows) must fit here. ObserveProjectileCaseFrame drops instead of
+            // growing once Count reaches the initial list capacity, so the old 20000 hard-stopped mid-run.
+            projectileCaseFrames = new List<ProjectileCaseFrame>(65536);
             projectileCaseFrameDrops = 0;
             projectileCaseMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
             chainGunnerCaseStartSeconds = Time.realtimeSinceStartup;
@@ -2689,4 +2704,2467 @@ public sealed partial class RealPlayProbe
         return value;
     }
 
+    // =============================================================================================
+    // P round: live-like two-actor chain-gunner fixture (instance "chaingunner-chain-spin-live").
+    //
+    // Two real GunNut_Chain actors run their own real GunNutSpin1 roots with staggered starts while
+    // the CLIENT player keeps walking a native-input waypoint loop in the arena; the HOST player
+    // stays still as the stationary control. The legacy single-enemy driver above is untouched: this
+    // block is entered only when the launch selects the live instance id, all published fields are
+    // new, and the frozen v4 / O-round evidence formats are never rewritten.
+    //
+    // Boundary (published in the live evidence):
+    //   * the trigger is still the fixture's real root on the prefab behavior's own ShootPoint; the
+    //     natural AI attack selection stays off, exactly as in the single-enemy driver;
+    //   * the host has no native PlayerController for the client, so the live aim point is fed from
+    //     the product's own replicated remote pose (Peer.netPos) through AIBulletBank.FixedPlayerPosition.
+    //     This reproduces "a moving player is the target" without changing product code or AI scripts,
+    //     and is labelled targetSource=fixedClientPose in the evidence; if no pose is available the
+    //     actor falls back to the host player and the attack row says hostFallback;
+    //   * the second actor is marked IgnoreForRoomClear=true so the original room gate
+    //     (parent room RoomClear active enemies < 2) keeps seeing one live target, exactly like the
+    //     single-enemy fixture; the flag is published. Both actors are real spawned AIActors.
+    private const string ChainGunnerLiveInstanceId = "chaingunner-chain-spin-live";
+    private const int ChainGunnerLiveDefaultActors = 2;
+    private const int ChainGunnerLiveDefaultPerActor = 10;
+    private const float ChainGunnerLiveDefaultStagger = 2.2f;
+    private const float ChainGunnerLiveDefaultSeconds = 90f;
+    private const float ChainGunnerLiveMoveDelaySeconds = 1.0f;
+    private const float ChainGunnerLiveTailStopSeconds = 3.0f;
+    private const float ChainGunnerLiveMoveArrive = 0.45f;
+    private const float ChainGunnerLiveMoveMaxRadiusX = 3.0f;
+    private const float ChainGunnerLiveMoveAnchorY = 6.5f;
+    private const string ChainGunnerLiveManifestPrefix = "chaingunner-attacks-A.tsv";
+    private const string ChainGunnerLiveLastAttackSignalName = "chaingunner-live-last-attack.ok";
+    private const string ChainGunnerLiveMovementTable = "chaingunner-movement.tsv";
+    private const string ChainGunnerLiveWindowRule = "238-chain-gunner-live-v1";
+    private const int ChainGunnerLiveMaximumMovementRows = 30000;
+    private const int ChainGunnerLiveMaximumPoseRows = 30000;
+    private const int ChainGunnerLiveMaximumReplicaRows = 4096;
+    private const int ChainGunnerLiveMaximumOpenAttacks = 8;
+
+    private bool ChainGunnerLiveMode
+    {
+        get { return String.Equals(projectileInstanceId, ChainGunnerLiveInstanceId, StringComparison.Ordinal); }
+    }
+
+    private bool ChainGunnerLegacyMode
+    {
+        get
+        {
+            return !ChainGunnerLiveMode
+                && String.Equals(projectileInstanceId, ChainGunnerInstanceId, StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class ChainGunnerLiveActor
+    {
+        public int actorId;
+        public AIActor actor;
+        public AIBulletBank bank;
+        public BulletScriptSelector selector;
+        public AttackBehaviorBase behavior;
+        public ShootBehavior shootBehavior;
+        public GameObject shootPoint;
+        public BulletScriptSource source;
+        public string shootPointName;
+        public Vector2 shootPointPosition;
+        public int actorKey = -1;
+        public bool registered;
+        public bool ignoreForRoomClear;
+        public float cooldown, cooldownVariance;
+        public string cooldownSource;
+        public GunNutSpin1 root;
+        public ChainGunnerLiveAttack pendingAttack;
+        public ChainGunnerLiveAttack currentAttack;
+        public int rootsSeen, unboundRoots, duplicateSpawns;
+        public int attacksStarted, attacksCompleted;
+        public float actorX, actorY;
+        public float nextStartSeconds;
+        public bool finished;
+        public Action<Bullet, Projectile> spawnHandler;
+    }
+
+    private sealed class ChainGunnerLiveAttack
+    {
+        public int ordinal, actorId, seed;
+        public int startTick, endTick, lastRootTick;
+        public float startSeconds, endSeconds, cooldownSeconds, cooldownWait;
+        public long startUtcTicks, endUtcTicks;
+        public bool completed, isTellingBolas, shouldThrowBolas;
+        public int spinCount, linkCount, ballCount, bolasCount, bolasLinkCount, bolasBallTrailCount;
+        public int childRendererSampledFrames, childRendererEnabledFrames;
+        public bool childRendererWentOn, childRendererWentOff;
+        public float actorX, actorY, targetX, targetY, hostX, hostY;
+        public float hostDistance, clientDistance, bolasAimX, bolasAimY;
+        public string targetSource, targetKind;
+        public readonly List<uint> worldIds = new List<uint>();
+    }
+
+    private sealed class ChainGunnerLiveBullet
+    {
+        public Bullet bullet;
+        public Projectile projectile;
+        public uint worldId;
+        public int actorId, attackOrdinal, spawnRootTick;
+        public string className, bankKey;
+        public float direction, speed;
+        public int endTick = -1;
+        public int screenSamples, onScreenSamples;
+    }
+
+    private sealed class ChainGunnerLiveRemote
+    {
+        public uint id;
+        public int firstFrame = -1, lastFrame = -1;
+        public float firstSeconds, lastSeconds;
+        public bool alive, sampled, bound;
+        public int attackOrdinal, actorId;
+        public int positionSamples;
+        public float maxPositionStep;
+        public bool sampledOnScreen;
+        public string prefab, sprite;
+        public int spriteId;
+        public float damage;
+    }
+
+    private sealed class ChainGunnerLiveManifestAttack
+    {
+        public int ordinal, actorId, actorKey;
+        public int startTick, endTick;
+        public float startSeconds, endSeconds, actorX, actorY;
+        public long startUtcTicks, endUtcTicks;
+        public string targetSource, targetKind;
+        public float targetX, targetY;
+        public readonly List<uint> worldIds = new List<uint>();
+    }
+
+    private sealed class ChainGunnerLiveManifestBullet
+    {
+        public int attackOrdinal, actorId, spawnRootTick;
+        public uint worldId;
+        public string className, bankKey;
+    }
+
+    private sealed class ChainGunnerLiveWindow
+    {
+        public int ordinal, actorId;
+        public float startSeconds, endSeconds;
+        public int startTick, endTick;
+        public bool fromBursts;
+        public readonly List<uint> worldIds = new List<uint>();
+        public readonly List<uint> receivedIds = new List<uint>();
+        public readonly List<uint> createdIds = new List<uint>();
+    }
+
+    private sealed class ChainGunnerLiveReplica
+    {
+        public AIActor actor;
+        public string name;
+        public int key = -1;
+        public int sampleFrames;
+        public readonly List<float> seconds = new List<float>();
+        public readonly List<float> x = new List<float>();
+        public readonly List<float> y = new List<float>();
+        public string lastClip;
+        public int clipSamples;
+    }
+
+    private sealed class ChainGunnerLiveMovementRow
+    {
+        public string role, source, segment;
+        public float seconds, x, y, speed, distanceToAnchor;
+        public long utcTicks;
+        public int frame, attackOrdinal, inputActive, hasPos;
+    }
+
+    // Run state.
+    private bool chainGunnerLiveRunning;
+    private bool chainGunnerLiveHarnessFailed;
+    private string chainGunnerLiveHarnessReason;
+    private bool chainGunnerLiveValidated, chainGunnerLivePassed;
+    private int chainGunnerLiveActorsRequested = ChainGunnerLiveDefaultActors;
+    private int chainGunnerLivePerActorRequested = ChainGunnerLiveDefaultPerActor;
+    private int chainGunnerLiveRequested;
+    private float chainGunnerLiveStaggerRequested = ChainGunnerLiveDefaultStagger;
+    private bool chainGunnerLiveClientMoveRequested;
+    private float chainGunnerLiveSecondsRequested = ChainGunnerLiveDefaultSeconds;
+    private float chainGunnerLivePhase2StartSeconds, chainGunnerLiveWindowSeconds;
+    private long chainGunnerLivePhase2StartUtcTicks;
+    private string chainGunnerLivePhase2StartIso;
+    private float chainGunnerLiveCaseStartSeconds;
+    private int chainGunnerLiveWindowFrames, chainGunnerLiveWindowBulletFrames, chainGunnerLiveWindowPeakBullets;
+    private bool chainGunnerLiveWindowCovered;
+    private int chainGunnerLiveFrameNonFinite;
+    private readonly List<ChainGunnerLiveActor> chainGunnerLiveActors = new List<ChainGunnerLiveActor>();
+    private readonly List<ChainGunnerLiveAttack> chainGunnerLiveAttacks = new List<ChainGunnerLiveAttack>();
+    private readonly List<ChainGunnerLiveBullet> chainGunnerLiveBullets = new List<ChainGunnerLiveBullet>();
+    private int chainGunnerLiveUnboundSpawns, chainGunnerLiveDuplicateSpawns;
+    private int chainGunnerLiveRootsSeen, chainGunnerLiveUnboundRoots, chainGunnerLiveLocalRootsObserved;
+    private int chainGunnerLiveAttacksStarted, chainGunnerLiveAttacksCompleted;
+    private PlayerController chainGunnerLivePlayer;
+    private float chainGunnerLiveActorOffsetX;
+    private Vector2 chainGunnerLiveActor1Position, chainGunnerLiveActor2Position;
+    private float chainGunnerLivePlayerStagingX, chainGunnerLivePlayerStagingY;
+    private float chainGunnerLiveMoveStartSeconds, chainGunnerLiveMoveStopSeconds;
+    private int chainGunnerLiveMoveSamples, chainGunnerLiveMoveInputFrames, chainGunnerLiveTailSamples;
+    private int chainGunnerLiveTailInputFrames, chainGunnerLiveMoveDrops;
+    private float chainGunnerLiveMoveDistance, chainGunnerLiveMoveMaxSpeed;
+    private Vector2 chainGunnerLiveMovementAnchor;
+    private readonly List<ChainGunnerLiveMovementRow> chainGunnerLiveMovementRows = new List<ChainGunnerLiveMovementRow>();
+    private int chainGunnerLivePoseSamples, chainGunnerLivePoseHasPos, chainGunnerLivePoseDrops;
+    private float chainGunnerLivePoseMaxGapSeconds;
+    private float chainGunnerLivePoseLastSeconds = -1f;
+    private bool chainGunnerLiveClientPoseValid;
+    private Vector2 chainGunnerLiveClientPose;
+    private float chainGunnerLiveClientPoseSeconds;
+    private long chainGunnerLiveClientPoseUtcTicks;
+    private int chainGunnerLiveAimFallbackFrames;
+    private readonly Dictionary<uint, ChainGunnerLiveRemote> chainGunnerLiveRemotes =
+        new Dictionary<uint, ChainGunnerLiveRemote>();
+    private readonly List<ChainGunnerLiveRemote> chainGunnerLiveRemoteOrder = new List<ChainGunnerLiveRemote>();
+    private int chainGunnerLiveRemoteUnbound, chainGunnerLiveRemoteIdCapDropped, chainGunnerLiveRemoteObservationErrors;
+    private readonly List<ChainGunnerLiveReplica> chainGunnerLiveReplicas = new List<ChainGunnerLiveReplica>();
+    private int chainGunnerLiveReplicaSampleFrames;
+    private readonly List<ChainGunnerLiveManifestAttack> chainGunnerLiveManifestAttacks = new List<ChainGunnerLiveManifestAttack>();
+    private readonly List<ChainGunnerLiveManifestBullet> chainGunnerLiveManifestBullets = new List<ChainGunnerLiveManifestBullet>();
+    private readonly List<ChainGunnerLiveWindow> chainGunnerLiveWindows = new List<ChainGunnerLiveWindow>();
+    private bool chainGunnerLiveManifestSeen;
+    private int chainGunnerLiveManifestCompleted, chainGunnerLiveManifestActors;
+    private string chainGunnerLiveManifestProblem, chainGunnerLiveManifestPath;
+    private float chainGunnerLiveClockSampleSeconds;
+    private long chainGunnerLiveClockSampleUtcTicks;
+    private float chainGunnerLiveClockJoinResidualMs;
+    private bool chainGunnerLiveClockJoinOk;
+    private int chainGunnerLiveRemoteCreated, chainGunnerLiveRemoteReceived;
+    private string chainGunnerLiveRemoteCreatedProblem;
+    private int chainGunnerLiveCameraFrames;
+    private bool chainGunnerLiveCameraSampled;
+    private float chainGunnerLiveCameraSize, chainGunnerLiveCameraAspect;
+    private int chainGunnerLiveCaptureFailures;
+    private readonly List<Dictionary<string, object>> chainGunnerLiveChecks = new List<Dictionary<string, object>>();
+    private readonly List<string> chainGunnerLiveGroupOrder = new List<string>(new string[] {
+        "objectExists", "screenVisible", "peersSync", "performance" });
+    private readonly Dictionary<string, List<Dictionary<string, object>>> chainGunnerLiveGroups =
+        new Dictionary<string, List<Dictionary<string, object>>>();
+    private bool chainGunnerLiveHarnessSeen;
+    private readonly List<float> chainGunnerLiveFixtureObserved = new List<float>();
+    private int chainGunnerLiveFixturePlayers;
+    private bool chainGunnerLiveFixtureAdjusted, chainGunnerLiveFixtureRestored;
+
+    // ---------------------------------------------------------------------------------------------
+    // Live entry: same fixed arena, fixture health, phase barriers and evidence ownership as the
+    // single-enemy driver, with two actors and the client movement arm.
+
+    private IEnumerator ChainGunnerLiveChecks()
+    {
+        PlayerController player = null;
+        bool restored = false;
+        try
+        {
+            chainGunnerLiveActorsRequested = ChainGunnerLiveConfigInt("-etgm-projectile-actors",
+                ChainGunnerLiveDefaultActors, 1, 4);
+            chainGunnerLivePerActorRequested = ChainGunnerLiveConfigInt("-etgm-projectile-per-actor-attacks",
+                ChainGunnerLiveDefaultPerActor, 1, 50);
+            chainGunnerLiveStaggerRequested = ChainGunnerLiveConfigFloat("-etgm-projectile-stagger-seconds",
+                ChainGunnerLiveDefaultStagger, 0f, 30f);
+            chainGunnerLiveClientMoveRequested = String.Equals(Arg("-etgm-projectile-client-move"), "true",
+                StringComparison.OrdinalIgnoreCase);
+            chainGunnerLiveRequested = chainGunnerLiveActorsRequested * chainGunnerLivePerActorRequested;
+            chainGunnerLiveSecondsRequested = ChainGunnerLiveConfigFloat("-etgm-projectile-seconds",
+                ChainGunnerLiveDefaultSeconds, 1f, ChainGunnerWindowCapSeconds);
+            string countArg = Arg("-etgm-projectile-count");
+            int parsedCount;
+            if (countArg != null && int.TryParse(countArg, NumberStyles.Integer, CultureInfo.InvariantCulture,
+                out parsedCount) && parsedCount > 0)
+                chainGunnerLiveRequested = parsedCount;
+            projectileInstanceIssue = ChainGunnerIssue;
+            player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+            InstanceFatal(player != null && player.healthHaver != null && player.CurrentRoom != null
+                && player.CurrentRoom.area != null, "NOT_OBSERVED",
+                "projectile instance has a native current room");
+            RoomHandler room = player.CurrentRoom;
+            instanceRoomName = room.GetRoomName();
+            instanceArenaRequested = ProjectileInstanceArena.Enabled;
+            string arenaProblem = null;
+            instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(
+                room, out arenaProblem, out instanceArenaRoomIndex, out instanceArenaPrototypeIndex);
+            instanceArenaProblem = arenaProblem;
+            instanceArenaEntrance = instanceArenaRequested && ProjectileInstanceArena.IsGeneratedEntrance(room);
+            instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash")).ToString("X8",
+                CultureInfo.InvariantCulture);
+            instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+            if (!(instanceArenaRequested && instanceArenaIdentityOk && instanceArenaEntrance))
+                ChainGunnerLiveHarnessFailure("fixture arena identity/entrance is not verified: "
+                    + (instanceArenaProblem == null ? "arena not requested or not the entrance" : instanceArenaProblem));
+            InstanceFatal(!player.healthHaver.PreventAllDamage, "NOT_OBSERVED",
+                "projectile instance keeps normal damage authority");
+            RequestFixtureHealth();
+            chainGunnerLiveFixturePlayers = fixtureHealthPlayers.Count;
+            chainGunnerLiveFixtureAdjusted = fixtureHealthAdjusted;
+            Vector2 center = room.area.UnitCenter;
+            Vector2 half = new Vector2(room.area.dimensions.x, room.area.dimensions.y) * 0.5f;
+            chainGunnerLiveActorOffsetX = Mathf.Min(2.5f, Mathf.Max(1.0f, half.x - 2.0f));
+            chainGunnerLiveActor1Position = center + new Vector2(0f - chainGunnerLiveActorOffsetX, 0f);
+            chainGunnerLiveActor2Position = center + new Vector2(chainGunnerLiveActorOffsetX, 0f);
+            Vector2 playerPoint = center + new Vector2(0f, ChainGunnerPlayerOffsetY);
+            Vector2 warpTarget;
+            Vector2 warpOffset;
+            ChainGunnerWarpPlayer(player, playerPoint, out warpTarget, out warpOffset);
+            chainGunnerLivePlayerStagingX = playerPoint.x;
+            chainGunnerLivePlayerStagingY = playerPoint.y;
+            chainGunnerLivePlayer = player;
+            Log("CHAINGUNNER-LIVE-STAGING center=" + ChainGunnerF(center.x) + "," + ChainGunnerF(center.y)
+                + " player=" + ChainGunnerF(playerPoint.x) + "," + ChainGunnerF(playerPoint.y)
+                + " warp=" + ChainGunnerF(warpTarget.x) + "," + ChainGunnerF(warpTarget.y)
+                + " offset=" + ChainGunnerF(warpOffset.x) + "," + ChainGunnerF(warpOffset.y)
+                + " seed=" + ChainGunnerSeed.ToString(CultureInfo.InvariantCulture)
+                + " actors=" + chainGunnerLiveActorsRequested.ToString(CultureInfo.InvariantCulture)
+                + " perActor=" + chainGunnerLivePerActorRequested.ToString(CultureInfo.InvariantCulture)
+                + " stagger=" + ChainGunnerF(chainGunnerLiveStaggerRequested)
+                + " clientMove=" + (chainGunnerLiveClientMoveRequested ? "1" : "0")
+                + " actor1=" + ChainGunnerF(chainGunnerLiveActor1Position.x) + ","
+                + ChainGunnerF(chainGunnerLiveActor1Position.y)
+                + " actor2=" + ChainGunnerF(chainGunnerLiveActor2Position.x) + ","
+                + ChainGunnerF(chainGunnerLiveActor2Position.y));
+            UnityEngine.Random.InitState(ChainGunnerSeed);
+            string discoveryProblem;
+            bool discovered = DiscoverChainGunnerActor(out discoveryProblem);
+            chainGunnerDiscoveryProblem = discoveryProblem;
+            Log("CHAINGUNNER-LIVE-DISCOVERY found=" + (discovered ? 1 : 0)
+                + " entry=" + (chainGunnerMatchedEntry == null ? "<none>" : chainGunnerMatchedEntry)
+                + " prefab=" + (chainGunnerPrefabName == null ? "<none>" : chainGunnerPrefabName)
+                + " matches=" + chainGunnerBehaviorMatches.ToString(CultureInfo.InvariantCulture)
+                + (discovered ? "" : " problem=" + chainGunnerDiscoveryProblem));
+            if (!discovered)
+            {
+                ChainGunnerLiveHarnessFailure("runtime discovery failed: " + chainGunnerDiscoveryProblem);
+                yield break;
+            }
+            if (role == "A")
+            {
+                if (!ChainGunnerLiveSpawnActor(room, player, 1, chainGunnerLiveActor1Position)
+                    || !ChainGunnerLiveSpawnActor(room, player, 2, chainGunnerLiveActor2Position))
+                    ChainGunnerLiveHarnessFailure("one of the two matched prefabs did not spawn as a real AIActor");
+                else
+                {
+                    chainGunnerLiveActors[1].actor.IgnoreForRoomClear = true;
+                    chainGunnerLiveActors[1].ignoreForRoomClear = true;
+                    ChainGunnerReadGateInputs(chainGunnerLiveActors[0].actor);
+                    ChainGunnerApplyGateOverride(chainGunnerLiveActors[0].actor);
+                    if (chainGunnerGateProblem != null)
+                        ChainGunnerLiveHarnessFailure("CanThrowBolas gate setup: " + chainGunnerGateProblem);
+                    else if (!chainGunnerGateMirror)
+                        ChainGunnerLiveHarnessFailure("CanThrowBolas gate is closed and is not faked: "
+                            + chainGunnerGateReason);
+                }
+            }
+            yield return Barrier("chaingunner-ready");
+            // 65536: same capacity headroom as the legacy arm above (old candidate ~300 fps/90 s would
+            // overflow the old 20000 initial-capacity buffer and publish frameDrops > 0).
+            projectileCaseFrames = new List<ProjectileCaseFrame>(65536);
+            projectileCaseFrameDrops = 0;
+            projectileCaseMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+            chainGunnerLiveCaseStartSeconds = Time.realtimeSinceStartup;
+            projectileCaseStarted = chainGunnerLiveCaseStartSeconds;
+            BeginProjectileCasePhase(1);
+            yield return new WaitForSeconds(ChainGunnerPhaseOneSeconds);
+            yield return Barrier("chaingunner-idle");
+            chainGunnerLivePhase2StartSeconds = Time.realtimeSinceStartup;
+            chainGunnerLivePhase2StartUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+            chainGunnerLivePhase2StartIso = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            chainGunnerLiveRunning = true;
+            try
+            {
+                string stale = Path.Combine(root, ChainGunnerLiveLastAttackSignalName);
+                if (File.Exists(stale)) File.Delete(stale);
+            }
+            catch (Exception) { }
+            ChainGunnerObserverCall("ChainGunnerObserverReset");
+            BeginProjectileCasePhase(2);
+            float until = chainGunnerLivePhase2StartSeconds + chainGunnerLiveSecondsRequested;
+            Log("CHAINGUNNER-LIVE-PHASE2 start=" + ChainGunnerF(chainGunnerLivePhase2StartSeconds)
+                + " seconds=" + ChainGunnerF(chainGunnerLiveSecondsRequested)
+                + " role=" + role + " requested=" + chainGunnerLiveRequested.ToString(CultureInfo.InvariantCulture));
+            yield return Barrier("chaingunner-observers-ready");
+            if (role == "A") yield return ChainGunnerLiveRunAttacks(until);
+            else yield return ChainGunnerLiveMoveClient(until, room, player);
+            if (role == "A") ChainGunnerLiveWriteManifest();
+            yield return Barrier("chaingunner-phase2-end");
+            chainGunnerLiveWindowSeconds = Time.realtimeSinceStartup - chainGunnerLivePhase2StartSeconds;
+            if (role != "A") ChainGunnerLiveReadManifest();
+            ChainGunnerLiveBuildWindows();
+            ChainGunnerLiveValidate(player);
+            BeginProjectileCasePhase(3);
+            yield return new WaitForSeconds(ChainGunnerPhaseThreeSeconds);
+            BeginProjectileCasePhase(0);
+            chainGunnerLiveRunning = false;
+            yield return Barrier("chaingunner-evidence");
+        }
+        finally
+        {
+            chainGunnerLiveRunning = false;
+            BeginProjectileCasePhase(0);
+            InstanceRecordFixtureHealth();
+            chainGunnerLiveFixturePlayers = fixtureHealthPlayers.Count;
+            chainGunnerLiveFixtureAdjusted = fixtureHealthAdjusted;
+            chainGunnerLiveFixtureObserved.Clear();
+            for (int i = 0; i < fixtureHealthObserved.Count; i++)
+                chainGunnerLiveFixtureObserved.Add(fixtureHealthObserved[i]);
+            ChainGunnerLiveTeardown();
+            ChainGunnerRestoreGateOverride();
+            restored = fixtureHealthArmed && InstanceRestoreFixtureHealth();
+            chainGunnerLiveFixtureRestored = restored;
+            ChainGunnerLiveWriteEvidence();
+        }
+    }
+
+    private int ChainGunnerLiveConfigInt(string name, int fallback, int minimum, int maximum)
+    {
+        int parsed;
+        string value = Arg(name);
+        if (value != null && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)
+            && parsed >= minimum && parsed <= maximum)
+            return parsed;
+        return fallback;
+    }
+
+    private float ChainGunnerLiveConfigFloat(string name, float fallback, float minimum, float maximum)
+    {
+        float parsed;
+        string value = Arg(name);
+        if (value != null && float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
+            && parsed >= minimum && parsed <= maximum)
+            return parsed;
+        return fallback;
+    }
+
+    private void ChainGunnerLiveHarnessFailure(string reason)
+    {
+        if (String.IsNullOrEmpty(chainGunnerLiveHarnessReason)) chainGunnerLiveHarnessReason = reason;
+        chainGunnerLiveHarnessFailed = true;
+        Log("CHAINGUNNER-LIVE-HARNESS " + reason);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Spawn: two real AIActors from the same runtime-discovered prefab, each with its own bank,
+    // behavior clone, ShootPoint and BulletScriptSource.
+
+    private bool ChainGunnerLiveSpawnActor(RoomHandler room, PlayerController player, int actorId, Vector2 point)
+    {
+        ChainGunnerLiveActor state = new ChainGunnerLiveActor();
+        state.actorId = actorId;
+        AIActor actor = AIActor.Spawn(chainGunnerPrefabToSpawn, point, room, false,
+            AIActor.AwakenAnimationType.Default, false);
+        if (actor == null)
+        {
+            Log("CHAINGUNNER-LIVE-SPAWN failed actor=" + actorId.ToString(CultureInfo.InvariantCulture));
+            return false;
+        }
+        state.actor = actor;
+        if (actor.behaviorSpeculator != null) actor.behaviorSpeculator.enabled = false;
+        if (actor.aiShooter != null) actor.aiShooter.enabled = false;
+        actor.State = AIActor.ActorState.Normal;
+        actor.IsGone = false;
+        actor.PlayerTarget = player;
+        state.bank = actor.bulletBank;
+        state.actorX = actor.transform.position.x;
+        state.actorY = actor.transform.position.y;
+        if (state.bank == null)
+        {
+            Log("CHAINGUNNER-LIVE-SPAWN bank missing actor=" + actorId.ToString(CultureInfo.InvariantCulture));
+            return false;
+        }
+        BulletScriptSelector selector;
+        AttackBehaviorBase behavior;
+        string source;
+        int matches;
+        bool found = ChainGunnerFindSelector(actor, out selector, out behavior, out source, out matches);
+        if (!found || matches != 1)
+        {
+            Log("CHAINGUNNER-LIVE-SPAWN clone behavior resolution failed actor="
+                + actorId.ToString(CultureInfo.InvariantCulture) + " found=" + found
+                + " matches=" + matches.ToString(CultureInfo.InvariantCulture));
+            return false;
+        }
+        state.selector = selector;
+        state.behavior = behavior;
+        state.shootBehavior = behavior as ShootBehavior;
+        BasicAttackBehavior basic = behavior as BasicAttackBehavior;
+        if (basic != null)
+        {
+            state.cooldown = basic.Cooldown;
+            state.cooldownVariance = basic.CooldownVariance;
+            state.cooldownSource = behavior.GetType().Name + ".Cooldown/CooldownVariance (serialized by the prefab)";
+        }
+        state.shootPoint = state.shootBehavior == null ? null : state.shootBehavior.ShootPoint;
+        GameObject sourceObject = null;
+        if (state.shootPoint != null)
+        {
+            sourceObject = state.shootPoint;
+            state.shootPointName = state.shootPoint.name;
+        }
+        else
+        {
+            sourceObject = new GameObject("etgm-chaingunner-live-source-" + actorId.ToString(CultureInfo.InvariantCulture));
+            sourceObject.transform.position = actor.transform.position;
+            state.shootPointName = "<actor position fallback>";
+        }
+        state.shootPointPosition = sourceObject.transform.position;
+        BulletScriptSource existing = sourceObject.GetComponent<BulletScriptSource>();
+        state.source = existing == null ? sourceObject.AddComponent<BulletScriptSource>() : existing;
+        state.source.enabled = false;
+        state.source.BulletManager = state.bank;
+        state.source.BulletScript = state.selector;
+        ChainGunnerLiveActor captured = state;
+        state.spawnHandler = delegate(Bullet bullet, Projectile projectile)
+        {
+            ChainGunnerLiveOnSpawned(captured, bullet, projectile);
+        };
+        state.bank.OnBulletSpawned += state.spawnHandler;
+        state.registered = false;
+        float deadline = Time.realtimeSinceStartup + 10f;
+        while (Time.realtimeSinceStartup < deadline && !state.registered)
+        {
+            IDictionary states = null;
+            try { states = Field<IDictionary>("enemyStates"); }
+            catch (Exception) { states = null; }
+            if (states != null)
+            {
+                foreach (DictionaryEntry entry in states)
+                {
+                    AIActor stateActor = null;
+                    try { stateActor = Member<AIActor>(entry.Value, "actor"); }
+                    catch (Exception) { stateActor = null; }
+                    if (ReferenceEquals(stateActor, actor))
+                    {
+                        state.registered = true;
+                        state.actorKey = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+                        break;
+                    }
+                }
+            }
+            if (!state.registered) System.Threading.Thread.Sleep(50);
+        }
+        chainGunnerLiveActors.Add(state);
+        Log("CHAINGUNNER-LIVE-SPAWN actor=" + actorId.ToString(CultureInfo.InvariantCulture)
+            + " name=" + actor.name + " guid=" + actor.EnemyGuid
+            + " key=" + state.actorKey.ToString(CultureInfo.InvariantCulture)
+            + " registered=" + (state.registered ? 1 : 0)
+            + " bank=" + state.bank.name
+            + " shootPoint=" + state.shootPointName
+            + " cooldown=" + ChainGunnerF(state.cooldown)
+            + " variance=" + ChainGunnerF(state.cooldownVariance)
+            + " pos=" + ChainGunnerF(state.actorX) + "," + ChainGunnerF(state.actorY));
+        return true;
+    }
+
+    private void ChainGunnerLiveBeforeInitialize(GunNutSpin1 root)
+    {
+        if (!chainGunnerLiveRunning || root == null) return;
+        if (String.Equals(role, "B", StringComparison.Ordinal)) chainGunnerLiveLocalRootsObserved++;
+        chainGunnerLiveRootsSeen++;
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+        {
+            ChainGunnerLiveActor actor = chainGunnerLiveActors[i];
+            if (actor.pendingAttack == null) continue;
+            actor.root = root;
+            actor.rootsSeen++;
+            return;
+        }
+        chainGunnerLiveUnboundRoots++;
+    }
+
+    private void ChainGunnerLiveAfterTick(GunNutSpin1 live)
+    {
+        if (!chainGunnerLiveRunning || live == null) return;
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+        {
+            ChainGunnerLiveActor actor = chainGunnerLiveActors[i];
+            if (!ReferenceEquals(live, actor.root)) continue;
+            ChainGunnerLiveAttack attack = actor.currentAttack;
+            if (attack == null) return;
+            if (live.IsTellingBolas && !attack.isTellingBolas) attack.isTellingBolas = true;
+            if (live.ShouldThrowBolas && !attack.shouldThrowBolas) attack.shouldThrowBolas = true;
+            return;
+        }
+    }
+
+    private void ChainGunnerLiveOnSpawned(ChainGunnerLiveActor actor, Bullet bullet, Projectile projectile)
+    {
+        if (!chainGunnerLiveRunning || bullet == null || projectile == null || actor == null) return;
+        ChainGunnerLiveAttack attack = actor.currentAttack;
+        if (attack == null)
+        {
+            chainGunnerLiveUnboundSpawns++;
+            actor.unboundRoots++;
+            return;
+        }
+        for (int i = 0; i < chainGunnerLiveBullets.Count; i++)
+            if (ReferenceEquals(chainGunnerLiveBullets[i].bullet, bullet))
+            {
+                chainGunnerLiveDuplicateSpawns++;
+                actor.duplicateSpawns++;
+                return;
+            }
+        ChainGunnerLiveBullet record = new ChainGunnerLiveBullet();
+        record.bullet = bullet;
+        record.projectile = projectile;
+        record.actorId = actor.actorId;
+        record.attackOrdinal = attack.ordinal;
+        record.spawnRootTick = actor.root == null ? -1 : actor.root.Tick;
+        Type type = bullet.GetType();
+        record.className = type.Name;
+        record.bankKey = bullet.BankName;
+        record.direction = bullet.Direction;
+        record.speed = bullet.Speed;
+        record.worldId = ChainGunnerWorldId(projectile);
+        chainGunnerLiveBullets.Add(record);
+        Projectile ending = projectile;
+        Bullet endingBullet = bullet;
+        projectile.OnDestruction += delegate
+        {
+            if (record.endTick < 0) record.endTick = endingBullet == null ? -1 : endingBullet.Tick;
+        };
+        attack.worldIds.Add(record.worldId);
+        if (String.Equals(record.className, "SpinBullet", StringComparison.Ordinal))
+        {
+            attack.spinCount++;
+            if (String.Equals(record.bankKey, "ball", StringComparison.OrdinalIgnoreCase)) attack.ballCount++;
+            else attack.linkCount++;
+        }
+        else if (String.Equals(record.className, "BolasBullet", StringComparison.Ordinal))
+        {
+            attack.bolasCount++;
+            if (String.Equals(record.bankKey, "ball_trail", StringComparison.OrdinalIgnoreCase))
+                attack.bolasBallTrailCount++;
+            else attack.bolasLinkCount++;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Scheduling: one frame loop drives both actors' state machines. Actor i's first attack starts
+    // at phase2 + i*stagger; windows may overlap across actors but never inside one actor.
+
+    private IEnumerator ChainGunnerLiveRunAttacks(float until)
+    {
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+        {
+            ChainGunnerLiveActor actor = chainGunnerLiveActors[i];
+            actor.nextStartSeconds = chainGunnerLivePhase2StartSeconds
+                + chainGunnerLiveStaggerRequested * (actor.actorId - 1);
+            actor.finished = false;
+        }
+        float attackLife = ChainGunnerLoopTicks / 60f + 0.4f;
+        while (true)
+        {
+            bool anyActive = false;
+            bool anyPending = false;
+            float now = Time.realtimeSinceStartup;
+            for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+            {
+                ChainGunnerLiveActor actor = chainGunnerLiveActors[i];
+                if (actor.finished) continue;
+                if (actor.root == null)
+                {
+                    if (actor.attacksStarted >= chainGunnerLivePerActorRequested)
+                    {
+                        actor.finished = true;
+                        continue;
+                    }
+                    float required = attackLife;
+                    if (now + required > until)
+                    {
+                        actor.finished = true;
+                        Log("CHAINGUNNER-LIVE-WINDOW actor=" + actor.actorId.ToString(CultureInfo.InvariantCulture)
+                            + " remaining=" + ChainGunnerF(until - now)
+                            + " required=" + ChainGunnerF(required)
+                            + " started=" + actor.attacksStarted.ToString(CultureInfo.InvariantCulture));
+                        continue;
+                    }
+                    if (now < actor.nextStartSeconds)
+                    {
+                        anyPending = true;
+                        continue;
+                    }
+                    ChainGunnerLiveStartAttack(actor);
+                    if (actor.root == null)
+                    {
+                        actor.finished = true;
+                        continue;
+                    }
+                }
+                if (actor.root != null)
+                {
+                    anyActive = true;
+                    ChainGunnerLiveTickAttack(actor);
+                }
+            }
+            if (!anyActive && !anyPending) break;
+            yield return null;
+        }
+        while (Time.realtimeSinceStartup < until) yield return null;
+        Log("CHAINGUNNER-LIVE-ATTACKS started=" + chainGunnerLiveAttacksStarted.ToString(CultureInfo.InvariantCulture)
+            + " completed=" + chainGunnerLiveAttacksCompleted.ToString(CultureInfo.InvariantCulture)
+            + " requested=" + chainGunnerLiveRequested.ToString(CultureInfo.InvariantCulture)
+            + " perActor=" + chainGunnerLivePerActorRequested.ToString(CultureInfo.InvariantCulture));
+        if (chainGunnerLiveAttacksCompleted < chainGunnerLiveRequested)
+            ChainGunnerLiveHarnessFailure("only " + chainGunnerLiveAttacksCompleted.ToString(CultureInfo.InvariantCulture)
+                + " of " + chainGunnerLiveRequested.ToString(CultureInfo.InvariantCulture)
+                + " attacks completed inside the " + ChainGunnerF(chainGunnerLiveSecondsRequested) + "s window");
+    }
+
+    private void ChainGunnerLiveStartAttack(ChainGunnerLiveActor actor)
+    {
+        if (actor.bank == null || actor.selector == null || actor.source == null)
+        {
+            ChainGunnerLiveHarnessFailure("actor " + actor.actorId.ToString(CultureInfo.InvariantCulture)
+                + " has no bank/selector/source");
+            actor.finished = true;
+            return;
+        }
+        ChainGunnerLiveSampleClientPose();
+        ChainGunnerLiveApplyAimTargets();
+        ChainGunnerLiveAttack attack = new ChainGunnerLiveAttack();
+        attack.ordinal = chainGunnerLiveAttacks.Count + 1;
+        attack.actorId = actor.actorId;
+        attack.seed = ChainGunnerSeed + attack.ordinal * 17 + actor.actorId * 101;
+        attack.actorX = actor.actor == null ? actor.actorX : actor.actor.transform.position.x;
+        attack.actorY = actor.actor == null ? actor.actorY : actor.actor.transform.position.y;
+        attack.hostX = chainGunnerLivePlayer == null ? actor.actorX : chainGunnerLivePlayer.CenterPosition.x;
+        attack.hostY = chainGunnerLivePlayer == null ? actor.actorY : chainGunnerLivePlayer.CenterPosition.y;
+        attack.targetSource = chainGunnerLiveClientPoseValid ? "fixedClientPose" : "hostPlayerFallback";
+        attack.targetX = chainGunnerLiveClientPoseValid ? chainGunnerLiveClientPose.x : attack.hostX;
+        attack.targetY = chainGunnerLiveClientPoseValid ? chainGunnerLiveClientPose.y : attack.hostY;
+        attack.hostDistance = Vector2.Distance(new Vector2(attack.actorX, attack.actorY),
+            new Vector2(attack.hostX, attack.hostY));
+        attack.clientDistance = Vector2.Distance(new Vector2(attack.actorX, attack.actorY),
+            new Vector2(attack.targetX, attack.targetY));
+        attack.targetKind = attack.targetSource;
+        chainGunnerLiveAttacks.Add(attack);
+        if (attack.ordinal == chainGunnerLiveRequested)
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(root, ChainGunnerLiveLastAttackSignalName), "last attack started");
+                Log("CHAINGUNNER-LIVE-LAST-ATTACK-SIGNAL ordinal=" + attack.ordinal.ToString(CultureInfo.InvariantCulture));
+            }
+            catch (Exception error) { Log("CHAINGUNNER-LIVE-LAST-ATTACK-SIGNAL failed " + error); }
+        }
+        actor.pendingAttack = attack;
+        actor.currentAttack = attack;
+        actor.root = null;
+        actor.source.enabled = true;
+        actor.source.BulletManager = actor.bank;
+        actor.source.BulletScript = actor.selector;
+        UnityEngine.Random.InitState(attack.seed);
+        attack.startSeconds = Time.realtimeSinceStartup;
+        attack.startUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+        attack.startTick = 0;
+        try { actor.source.Initialize(); }
+        finally { actor.pendingAttack = null; }
+        actor.attacksStarted++;
+        chainGunnerLiveAttacksStarted++;
+        if (actor.root == null)
+        {
+            ChainGunnerLiveHarnessFailure("attack " + attack.ordinal.ToString(CultureInfo.InvariantCulture)
+                + " did not create a GunNutSpin1 root (selector resolved, source did not start)");
+            actor.currentAttack = null;
+            return;
+        }
+        Log("CHAINGUNNER-LIVE-ATTACK begin ordinal=" + attack.ordinal.ToString(CultureInfo.InvariantCulture)
+            + " actor=" + attack.actorId.ToString(CultureInfo.InvariantCulture)
+            + " seed=" + attack.seed.ToString(CultureInfo.InvariantCulture)
+            + " start=" + ChainGunnerF(attack.startSeconds)
+            + " target=" + attack.targetSource
+            + " rootPos=" + ChainGunnerF(actor.root.Position.x) + "," + ChainGunnerF(actor.root.Position.y));
+    }
+
+    private void ChainGunnerLiveTickAttack(ChainGunnerLiveActor actor)
+    {
+        ChainGunnerLiveAttack attack = actor.currentAttack;
+        if (attack == null || actor.root == null) return;
+        if (actor.bank != null && actor.bank.aiAnimator != null)
+        {
+            AIAnimator child = actor.bank.aiAnimator.ChildAnimator;
+            if (child != null && child.renderer != null)
+            {
+                attack.childRendererSampledFrames++;
+                if (child.renderer.enabled)
+                {
+                    attack.childRendererEnabledFrames++;
+                    if (!attack.childRendererWentOn) attack.childRendererWentOn = true;
+                }
+                else if (attack.childRendererWentOn && !attack.childRendererWentOff)
+                {
+                    attack.childRendererWentOff = true;
+                }
+            }
+        }
+        if (!actor.root.IsEnded)
+        {
+            if (Time.realtimeSinceStartup - attack.startSeconds > 12f)
+                ChainGunnerLiveHarnessFailure("attack " + attack.ordinal.ToString(CultureInfo.InvariantCulture)
+                    + " did not end within 12 real seconds");
+            return;
+        }
+        attack.lastRootTick = actor.root.Tick;
+        attack.endSeconds = Time.realtimeSinceStartup;
+        attack.endUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+        attack.endTick = actor.root.Tick;
+        attack.completed = true;
+        ChainGunnerLiveClassifyTarget(attack);
+        actor.root = null;
+        actor.currentAttack = null;
+        actor.attacksCompleted++;
+        chainGunnerLiveAttacksCompleted++;
+        if (actor.attacksCompleted < chainGunnerLivePerActorRequested)
+        {
+            float cooldown = actor.cooldown;
+            if (actor.cooldownVariance > 0f)
+                cooldown += UnityEngine.Random.Range(0f - actor.cooldownVariance, actor.cooldownVariance);
+            cooldown = Mathf.Max(0f, cooldown);
+            attack.cooldownSeconds = actor.cooldown;
+            attack.cooldownWait = cooldown;
+            actor.nextStartSeconds = attack.endSeconds + cooldown;
+        }
+        else
+        {
+            actor.finished = true;
+        }
+        Log("CHAINGUNNER-LIVE-ATTACK end ordinal=" + attack.ordinal.ToString(CultureInfo.InvariantCulture)
+            + " actor=" + attack.actorId.ToString(CultureInfo.InvariantCulture)
+            + " end=" + ChainGunnerF(attack.endSeconds) + " rootTicks=" + attack.endTick
+            + " spins=" + attack.spinCount + " link=" + attack.linkCount + " ball=" + attack.ballCount
+            + " bolas=" + attack.bolasCount + " bolasLink=" + attack.bolasLinkCount
+            + " bolasBallTrail=" + attack.bolasBallTrailCount
+            + " telling=" + (attack.isTellingBolas ? 1 : 0) + " shouldThrow=" + (attack.shouldThrowBolas ? 1 : 0)
+            + " target=" + attack.targetKind
+            + " childOn=" + attack.childRendererEnabledFrames);
+    }
+
+    private void ChainGunnerLiveClassifyTarget(ChainGunnerLiveAttack attack)
+    {
+        float ax = 0f, ay = 0f;
+        int count = 0;
+        for (int i = 0; i < chainGunnerLiveBullets.Count; i++)
+        {
+            ChainGunnerLiveBullet bullet = chainGunnerLiveBullets[i];
+            if (bullet.attackOrdinal != attack.ordinal) continue;
+            if (!String.Equals(bullet.className, "BolasBullet", StringComparison.Ordinal)) continue;
+            ax += Mathf.Cos(bullet.direction * Mathf.Deg2Rad);
+            ay += Mathf.Sin(bullet.direction * Mathf.Deg2Rad);
+            count++;
+        }
+        if (count == 0)
+        {
+            attack.targetKind = attack.targetSource;
+            return;
+        }
+        float aim = Mathf.Atan2(ay, ax) * Mathf.Rad2Deg;
+        attack.bolasAimX = ax;
+        attack.bolasAimY = ay;
+        float toClient = Mathf.Atan2(attack.targetY - attack.actorY, attack.targetX - attack.actorX) * Mathf.Rad2Deg;
+        float toHost = Mathf.Atan2(attack.hostY - attack.actorY, attack.hostX - attack.actorX) * Mathf.Rad2Deg;
+        float clientError = Mathf.Abs(Mathf.DeltaAngle(aim, toClient));
+        float hostError = Mathf.Abs(Mathf.DeltaAngle(aim, toHost));
+        if (clientError <= hostError && String.Equals(attack.targetSource, "fixedClientPose", StringComparison.Ordinal))
+            attack.targetKind = "client";
+        else
+            attack.targetKind = "host";
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Per-frame observation: host samples the replicated client pose (aim source + movement table),
+    // client samples its own native path and the frozen replicas/remotes; both write the movement
+    // table they own into their own peer output directory.
+
+    private void ObserveChainGunnerLiveFrame()
+    {
+        if (!chainGunnerLiveRunning) return;
+        if (projectileCasePhase == 2)
+        {
+            chainGunnerLiveWindowFrames++;
+            int alive = projectileCaseMap == null ? 0 : projectileCaseMap.Count;
+            if (alive > 0) chainGunnerLiveWindowBulletFrames++;
+            if (alive > chainGunnerLiveWindowPeakBullets) chainGunnerLiveWindowPeakBullets = alive;
+            if (alive > 0) chainGunnerLiveWindowCovered = true;
+            if (!chainGunnerLiveCameraSampled) ChainGunnerLiveSampleCamera();
+        }
+        if (String.Equals(role, "A", StringComparison.Ordinal))
+        {
+            ChainGunnerLiveSampleClientPose();
+            ChainGunnerLiveApplyAimTargets();
+            ChainGunnerLiveSampleHostFrame();
+            ChainGunnerLiveRecordPoseRow();
+            return;
+        }
+        ChainGunnerLiveObserveReplicas();
+        ChainGunnerLiveObserveRemotes();
+    }
+
+    private void ChainGunnerLiveSampleCamera()
+    {
+        try
+        {
+            CameraController controller = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            Camera camera = controller == null ? null : controller.Camera;
+            if (camera == null) return;
+            chainGunnerLiveCameraSampled = true;
+            chainGunnerLiveCameraSize = camera.orthographicSize;
+            chainGunnerLiveCameraAspect = camera.aspect;
+            chainGunnerLiveCameraFrames++;
+        }
+        catch (Exception) { }
+    }
+
+    private bool ChainGunnerLiveSampleClientPose()
+    {
+        chainGunnerLiveClientPoseValid = false;
+        try
+        {
+            IDictionary peers = Field<IDictionary>("peers");
+            if (peers == null) return false;
+            foreach (DictionaryEntry entry in peers)
+            {
+                object peer = entry.Value;
+                if (peer == null) continue;
+                bool hasPos = false;
+                try
+                {
+                    object value = Member<object>(peer, "hasPos");
+                    hasPos = value is bool && (bool)value;
+                }
+                catch (Exception) { hasPos = false; }
+                if (!hasPos) continue;
+                Vector3 position;
+                try { position = Member<Vector3>(peer, "netPos"); }
+                catch (Exception) { continue; }
+                chainGunnerLiveClientPose = new Vector2(position.x, position.y);
+                chainGunnerLiveClientPoseValid = true;
+                chainGunnerLiveClientPoseSeconds = Time.realtimeSinceStartup;
+                chainGunnerLiveClientPoseUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+                chainGunnerLivePoseHasPos++;
+                if (chainGunnerLivePoseLastSeconds >= 0f)
+                {
+                    float gap = chainGunnerLiveClientPoseSeconds - chainGunnerLivePoseLastSeconds;
+                    if (gap > chainGunnerLivePoseMaxGapSeconds) chainGunnerLivePoseMaxGapSeconds = gap;
+                }
+                chainGunnerLivePoseLastSeconds = chainGunnerLiveClientPoseSeconds;
+                return true;
+            }
+        }
+        catch (Exception) { }
+        return false;
+    }
+
+    private void ChainGunnerLiveApplyAimTargets()
+    {
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+        {
+            ChainGunnerLiveActor actor = chainGunnerLiveActors[i];
+            if (actor.bank == null) continue;
+            if (chainGunnerLiveClientPoseValid)
+            {
+                actor.bank.FixedPlayerPosition = new Vector2?(chainGunnerLiveClientPose);
+            }
+            else
+            {
+                chainGunnerLiveAimFallbackFrames++;
+            }
+        }
+    }
+
+    private void ChainGunnerLiveSampleHostFrame()
+    {
+        int frame = Time.frameCount;
+        if ((frame & 3) != 0) return;
+        CameraController controller = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+        Camera camera = controller == null ? null : controller.Camera;
+        for (int i = 0; i < chainGunnerLiveBullets.Count; i++)
+        {
+            ChainGunnerLiveBullet record = chainGunnerLiveBullets[i];
+            if (record.projectile == null || record.endTick >= 0) continue;
+            if (record.screenSamples >= 300) continue;
+            record.screenSamples++;
+            if (camera == null) continue;
+            Vector3 view = camera.WorldToViewportPoint(record.projectile.transform.position);
+            if (view.z > 0f && view.x >= 0f && view.x <= 1f && view.y >= 0f && view.y <= 1f)
+                record.onScreenSamples++;
+        }
+    }
+
+    private void ChainGunnerLiveRecordPoseRow()
+    {
+        if (projectileCasePhase != 2 || !chainGunnerLiveClientPoseValid) return;
+        if (chainGunnerLiveMovementRows.Count >= ChainGunnerLiveMaximumPoseRows)
+        {
+            chainGunnerLivePoseDrops++;
+            return;
+        }
+        ChainGunnerLiveMovementRow row = new ChainGunnerLiveMovementRow();
+        row.role = role;
+        row.source = "remotePose";
+        row.seconds = chainGunnerLiveClientPoseSeconds;
+        row.utcTicks = chainGunnerLiveClientPoseUtcTicks;
+        row.frame = Time.frameCount;
+        row.x = chainGunnerLiveClientPose.x;
+        row.y = chainGunnerLiveClientPose.y;
+        row.speed = -1f;
+        row.inputActive = 0;
+        row.hasPos = 1;
+        int ordinal = ChainGunnerLiveOverlappingAttackOrdinal(chainGunnerLiveClientPoseSeconds);
+        row.attackOrdinal = ordinal;
+        if (ordinal > 0)
+        {
+            ChainGunnerLiveAttack attack = ChainGunnerLiveAttackByOrdinal(ordinal);
+            if (attack != null)
+            {
+                row.segment = "remote";
+                row.distanceToAnchor = Vector2.Distance(chainGunnerLiveClientPose,
+                    new Vector2(attack.actorX, attack.actorY));
+            }
+        }
+        if (String.IsNullOrEmpty(row.segment)) row.segment = "between";
+        chainGunnerLiveMovementRows.Add(row);
+        chainGunnerLivePoseSamples++;
+    }
+
+    private int ChainGunnerLiveOverlappingAttackOrdinal(float seconds)
+    {
+        int best = -1;
+        float bestStart = float.MaxValue;
+        for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+        {
+            ChainGunnerLiveAttack attack = chainGunnerLiveAttacks[i];
+            if (attack.startSeconds <= 0f) continue;
+            if (seconds < attack.startSeconds) continue;
+            if (attack.completed && seconds > attack.endSeconds) continue;
+            if (attack.startSeconds < bestStart)
+            {
+                bestStart = attack.startSeconds;
+                best = attack.ordinal;
+            }
+        }
+        return best;
+    }
+
+    private ChainGunnerLiveAttack ChainGunnerLiveAttackByOrdinal(int ordinal)
+    {
+        for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+            if (chainGunnerLiveAttacks[i].ordinal == ordinal) return chainGunnerLiveAttacks[i];
+        return null;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Client movement arm: native forced-input waypoint loop, only inside the attack window, stopped
+    // and cleared for the tail. The host player never moves in this arm.
+
+    private IEnumerator ChainGunnerLiveMoveClient(float until, RoomHandler room, PlayerController player)
+    {
+        string stopSignal = Path.Combine(root, ChainGunnerLiveLastAttackSignalName);
+        bool stopSignalSeen = false;
+        List<Vector2> waypoints = ChainGunnerLiveWaypoints(room);
+        if (player == null)
+        {
+            ChainGunnerLiveHarnessFailure("the client has no PlayerController for the movement arm");
+            yield break;
+        }
+        chainGunnerLiveMoveStartSeconds = chainGunnerLivePhase2StartSeconds + ChainGunnerLiveMoveDelaySeconds;
+        chainGunnerLiveMoveStopSeconds = until - ChainGunnerLiveTailStopSeconds;
+        int index = 0;
+        Vector2 last = player.CenterPosition;
+        chainGunnerLiveMovementAnchor = last;
+        bool inputActive = false;
+        Log("CHAINGUNNER-LIVE-MOVE start=" + ChainGunnerF(chainGunnerLiveMoveStartSeconds)
+            + " stop=" + ChainGunnerF(chainGunnerLiveMoveStopSeconds)
+            + " waypoints=" + ChainGunnerLiveWaypointText(waypoints));
+        while (Time.realtimeSinceStartup < until)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (!stopSignalSeen && File.Exists(stopSignal))
+            {
+                stopSignalSeen = true;
+                Log("CHAINGUNNER-LIVE-MOVE stop-signal at " + ChainGunnerF(now));
+            }
+            Vector2 position = player.CenterPosition;
+            chainGunnerLiveMoveDistance += Vector2.Distance(position, last);
+            last = position;
+            float speed = player.specRigidbody == null ? 0f : player.specRigidbody.Velocity.magnitude;
+            if (speed > chainGunnerLiveMoveMaxSpeed) chainGunnerLiveMoveMaxSpeed = speed;
+            if (now < chainGunnerLiveMoveStartSeconds)
+            {
+                if (inputActive)
+                {
+                    player.usingForcedInput = false;
+                    player.forcedInput = Vector2.zero;
+                    inputActive = false;
+                }
+                ChainGunnerLiveAddPathRow("pre", -1, 0, position, speed);
+            }
+            else if (now < chainGunnerLiveMoveStopSeconds && !stopSignalSeen)
+            {
+                Vector2 target = waypoints[index];
+                Vector2 delta = target - player.CenterPosition;
+                if (delta.magnitude < ChainGunnerLiveMoveArrive)
+                {
+                    index++;
+                    if (index >= waypoints.Count) index = 0;
+                    target = waypoints[index];
+                    delta = target - player.CenterPosition;
+                }
+                Vector2 direction = delta.sqrMagnitude > 0.0001f ? delta.normalized : Vector2.zero;
+                player.usingForcedInput = true;
+                player.forcedInput = direction;
+                inputActive = true;
+                chainGunnerLiveMoveInputFrames++;
+                ChainGunnerLiveAddPathRow("move", -1, 1, position, speed);
+            }
+            else
+            {
+                if (inputActive)
+                {
+                    player.usingForcedInput = false;
+                    player.forcedInput = Vector2.zero;
+                    inputActive = false;
+                }
+                chainGunnerLiveTailSamples++;
+                ChainGunnerLiveAddPathRow("tail", -1, 0, position, speed);
+            }
+            yield return null;
+        }
+        player.usingForcedInput = false;
+        player.forcedInput = Vector2.zero;
+        Log("CHAINGUNNER-LIVE-MOVE end samples=" + chainGunnerLiveMoveSamples.ToString(CultureInfo.InvariantCulture)
+            + " inputFrames=" + chainGunnerLiveMoveInputFrames.ToString(CultureInfo.InvariantCulture)
+            + " distance=" + ChainGunnerF(chainGunnerLiveMoveDistance)
+            + " maxSpeed=" + ChainGunnerF(chainGunnerLiveMoveMaxSpeed)
+            + " tailSamples=" + chainGunnerLiveTailSamples.ToString(CultureInfo.InvariantCulture)
+            + " tailInputFrames=" + chainGunnerLiveTailInputFrames.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void ChainGunnerLiveAddPathRow(string segment, int attackOrdinal, int inputActive,
+        Vector2 position, float speed)
+    {
+        if (chainGunnerLiveMovementRows.Count >= ChainGunnerLiveMaximumMovementRows)
+        {
+            chainGunnerLiveMoveDrops++;
+            return;
+        }
+        if (segment == "move") chainGunnerLiveMoveSamples++;
+        if (segment == "tail" && inputActive != 0) chainGunnerLiveTailInputFrames++;
+        ChainGunnerLiveMovementRow row = new ChainGunnerLiveMovementRow();
+        row.role = role;
+        row.source = "localPath";
+        row.seconds = Time.realtimeSinceStartup;
+        row.utcTicks = DateTimeOffset.UtcNow.UtcTicks;
+        row.frame = Time.frameCount;
+        row.x = position.x;
+        row.y = position.y;
+        row.speed = speed;
+        row.inputActive = inputActive;
+        row.hasPos = 1;
+        row.segment = segment;
+        row.attackOrdinal = attackOrdinal;
+        row.distanceToAnchor = Vector2.Distance(position, chainGunnerLiveMovementAnchor);
+        chainGunnerLiveMovementRows.Add(row);
+    }
+
+    private List<Vector2> ChainGunnerLiveWaypoints(RoomHandler room)
+    {
+        Vector2 center = room.area.UnitCenter;
+        Vector2 half = new Vector2(room.area.dimensions.x, room.area.dimensions.y) * 0.5f;
+        float x = Mathf.Min(ChainGunnerLiveMoveMaxRadiusX, Mathf.Max(1.0f, half.x - 1.5f));
+        float anchorY = -Mathf.Min(ChainGunnerLiveMoveAnchorY, Mathf.Max(1.0f, half.y - 1.5f));
+        List<Vector2> points = new List<Vector2>(4);
+        points.Add(new Vector2(center.x + x, center.y + anchorY));
+        points.Add(new Vector2(center.x - x, center.y + anchorY));
+        points.Add(new Vector2(center.x - x, center.y + anchorY + 1.5f));
+        points.Add(new Vector2(center.x + x, center.y + anchorY + 1.5f));
+        return points;
+    }
+
+    private string ChainGunnerLiveWaypointText(List<Vector2> points)
+    {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < points.Count; i++)
+        {
+            if (i > 0) text.Append(';');
+            text.Append(ChainGunnerF(points[i].x)).Append(',').Append(ChainGunnerF(points[i].y));
+        }
+        return text.ToString();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Client-side replicas (frozen EtgmEnemy_* copies) and remote projectiles.
+
+    private void ChainGunnerLiveObserveReplicas()
+    {
+        if (chainGunnerLiveReplicas.Count < chainGunnerLiveActorsRequested)
+        {
+            if ((Time.frameCount & 15) != 0) return;
+            ChainGunnerLiveFindReplicas();
+        }
+        chainGunnerLiveReplicaSampleFrames++;
+        for (int i = 0; i < chainGunnerLiveReplicas.Count; i++)
+        {
+            ChainGunnerLiveReplica replica = chainGunnerLiveReplicas[i];
+            if (replica.actor == null || replica.actor.transform == null) continue;
+            replica.sampleFrames++;
+            if (replica.x.Count < ChainGunnerLiveMaximumReplicaRows)
+            {
+                replica.seconds.Add(Time.realtimeSinceStartup);
+                replica.x.Add(replica.actor.transform.position.x);
+                replica.y.Add(replica.actor.transform.position.y);
+            }
+            if ((Time.frameCount & 7) == 0)
+            {
+                replica.clipSamples++;
+                try
+                {
+                    tk2dSpriteAnimator animator = replica.actor.spriteAnimator;
+                    replica.lastClip = animator == null || animator.CurrentClip == null ? null : animator.CurrentClip.name;
+                }
+                catch (Exception) { replica.lastClip = null; }
+            }
+        }
+    }
+
+    private void ChainGunnerLiveFindReplicas()
+    {
+        string wanted = chainGunnerPrefabGuid;
+        if (String.IsNullOrEmpty(wanted)) wanted = ChainGunnerCrossCheckGuid;
+        List<AIActor> all = StaticReferenceManager.AllEnemies;
+        if (all == null) return;
+        for (int i = 0; i < all.Count; i++)
+        {
+            AIActor candidate = all[i];
+            if (candidate == null || candidate.gameObject == null) continue;
+            string name = candidate.name;
+            if (name == null || !name.StartsWith("EtgmEnemy_", StringComparison.Ordinal)) continue;
+            if (!String.Equals(candidate.EnemyGuid, wanted, StringComparison.OrdinalIgnoreCase)) continue;
+            bool known = false;
+            for (int j = 0; j < chainGunnerLiveReplicas.Count; j++)
+                if (ReferenceEquals(chainGunnerLiveReplicas[j].actor, candidate)) known = true;
+            if (known) continue;
+            ChainGunnerLiveReplica replica = new ChainGunnerLiveReplica();
+            replica.actor = candidate;
+            replica.name = name;
+            replica.key = ChainGunnerReplicaKey(candidate);
+            chainGunnerLiveReplicas.Add(replica);
+            if (chainGunnerLiveReplicas.Count >= chainGunnerLiveActorsRequested) return;
+        }
+    }
+
+    private void ChainGunnerLiveObserveRemotes()
+    {
+        try
+        {
+            IDictionary worlds = projectileCaseMap;
+            if (worlds == null) return;
+            int frame = Time.frameCount;
+            bool sample = (frame % ChainGunnerSampleEveryFrames) == 0;
+            CameraController controller = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            Camera camera = controller == null ? null : controller.Camera;
+            foreach (DictionaryEntry entry in worlds)
+            {
+                uint id = Convert.ToUInt32(entry.Key, CultureInfo.InvariantCulture);
+                ChainGunnerLiveRemote remote;
+                bool fresh = false;
+                if (!chainGunnerLiveRemotes.TryGetValue(id, out remote))
+                {
+                    if (chainGunnerLiveRemotes.Count >= ChainGunnerMaximumRemoteIds)
+                    {
+                        chainGunnerLiveRemoteIdCapDropped++;
+                        continue;
+                    }
+                    remote = new ChainGunnerLiveRemote();
+                    remote.id = id;
+                    remote.firstFrame = frame;
+                    remote.firstSeconds = Time.realtimeSinceStartup;
+                    chainGunnerLiveRemotes.Add(id, remote);
+                    chainGunnerLiveRemoteOrder.Add(remote);
+                    fresh = true;
+                }
+                remote.lastFrame = frame;
+                remote.lastSeconds = Time.realtimeSinceStartup;
+                remote.alive = true;
+                if (!fresh && !sample) continue;
+                object state = entry.Value;
+                Projectile projectile = null;
+                try { projectile = state == null ? null : Member<Projectile>(state, "projectile"); }
+                catch (Exception) { projectile = null; }
+                if (projectile == null) continue;
+                remote.sampled = true;
+                if (fresh)
+                {
+                    remote.prefab = projectile.gameObject == null ? null : projectile.gameObject.name;
+                    remote.sprite = projectile.sprite == null ? null : projectile.sprite.name;
+                    remote.spriteId = projectile.sprite == null ? 0 : projectile.sprite.spriteId;
+                    if (projectile.baseData != null) remote.damage = projectile.baseData.damage;
+                }
+                Vector3 position = projectile.transform.position;
+                if (camera != null)
+                {
+                    Vector3 view = camera.WorldToViewportPoint(position);
+                    if (view.z > 0f && view.x >= 0f && view.x <= 1f && view.y >= 0f && view.y <= 1f)
+                        remote.sampledOnScreen = true;
+                }
+                remote.positionSamples++;
+            }
+            for (int i = 0; i < chainGunnerLiveRemoteOrder.Count; i++)
+            {
+                ChainGunnerLiveRemote remote = chainGunnerLiveRemoteOrder[i];
+                if (remote.alive && remote.lastFrame != frame) remote.alive = false;
+            }
+        }
+        catch (Exception error)
+        {
+            chainGunnerLiveRemoteObservationErrors++;
+            if (chainGunnerLiveRemoteObservationErrors <= 3)
+                Log("CHAINGUNNER-LIVE-REMOTE observation error=" + error);
+        }
+    }
+
+
+    private void ChainGunnerLiveBuildWindows()
+    {
+        chainGunnerLiveWindows.Clear();
+        if (String.Equals(role, "A", StringComparison.Ordinal))
+        {
+            for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+            {
+                ChainGunnerLiveAttack attack = chainGunnerLiveAttacks[i];
+                ChainGunnerLiveWindow window = new ChainGunnerLiveWindow();
+                window.ordinal = attack.ordinal;
+                window.actorId = attack.actorId;
+                window.startSeconds = attack.startSeconds;
+                window.endSeconds = attack.endSeconds;
+                window.startTick = attack.startTick;
+                window.endTick = attack.endTick;
+                window.worldIds.AddRange(attack.worldIds);
+                window.receivedIds.AddRange(attack.worldIds);
+                window.createdIds.AddRange(attack.worldIds);
+                chainGunnerLiveWindows.Add(window);
+            }
+            return;
+        }
+        Dictionary<uint, int> idToAttack = new Dictionary<uint, int>();
+        Dictionary<uint, int> idToActor = new Dictionary<uint, int>();
+        for (int i = 0; i < chainGunnerLiveManifestBullets.Count; i++)
+        {
+            idToAttack[chainGunnerLiveManifestBullets[i].worldId] = chainGunnerLiveManifestBullets[i].attackOrdinal;
+            idToActor[chainGunnerLiveManifestBullets[i].worldId] = chainGunnerLiveManifestBullets[i].actorId;
+        }
+        for (int i = 0; i < chainGunnerLiveRemoteOrder.Count; i++)
+        {
+            ChainGunnerLiveRemote remote = chainGunnerLiveRemoteOrder[i];
+            int ordinal;
+            if (idToAttack.TryGetValue(remote.id, out ordinal))
+            {
+                remote.bound = true;
+                remote.attackOrdinal = ordinal;
+                int actorId;
+                if (idToActor.TryGetValue(remote.id, out actorId)) remote.actorId = actorId;
+            }
+            else
+            {
+                chainGunnerLiveRemoteUnbound++;
+            }
+        }
+        for (int i = 0; i < chainGunnerLiveManifestAttacks.Count; i++)
+        {
+            ChainGunnerLiveManifestAttack host = chainGunnerLiveManifestAttacks[i];
+            ChainGunnerLiveWindow window = new ChainGunnerLiveWindow();
+            window.ordinal = host.ordinal;
+            window.actorId = host.actorId;
+            window.startTick = host.startTick;
+            window.endTick = host.endTick;
+            for (int b = 0; b < chainGunnerLiveRemoteOrder.Count; b++)
+            {
+                ChainGunnerLiveRemote remote = chainGunnerLiveRemoteOrder[b];
+                if (remote.attackOrdinal != host.ordinal) continue;
+                window.receivedIds.Add(remote.id);
+                if (window.startSeconds <= 0f || remote.firstSeconds < window.startSeconds)
+                    window.startSeconds = remote.firstSeconds;
+                if (remote.lastSeconds > window.endSeconds) window.endSeconds = remote.lastSeconds;
+            }
+            for (int b = 0; b < host.worldIds.Count; b++) window.worldIds.Add(host.worldIds[b]);
+            if (window.startSeconds <= 0f)
+            {
+                window.fromBursts = false;
+                window.startSeconds = ChainGunnerLiveHostToClientSeconds(host.startUtcTicks);
+                window.endSeconds = ChainGunnerLiveHostToClientSeconds(host.endUtcTicks);
+            }
+            else
+            {
+                window.fromBursts = true;
+                float cap = window.startSeconds + ChainGunnerClientWindowLifetimeSeconds;
+                if (window.endSeconds > cap) window.endSeconds = cap;
+            }
+            if (window.endSeconds <= window.startSeconds) window.endSeconds = window.startSeconds + 0.02f;
+            chainGunnerLiveWindows.Add(window);
+        }
+        chainGunnerLiveWindows.Sort(delegate(ChainGunnerLiveWindow left, ChainGunnerLiveWindow right)
+        { return left.startSeconds.CompareTo(right.startSeconds); });
+        if (!String.Equals(role, "A", StringComparison.Ordinal))
+        {
+            chainGunnerLiveAttacksCompleted = chainGunnerLiveWindows.Count;
+            chainGunnerLiveAttacksStarted = chainGunnerLiveWindows.Count;
+        }
+        chainGunnerLiveClockJoinResidualMs = float.NaN;
+        if (chainGunnerLiveManifestAttacks.Count > 0)
+        {
+            float converted = ChainGunnerLiveHostToClientSeconds(chainGunnerLiveManifestAttacks[0].startUtcTicks);
+            for (int i = 0; i < chainGunnerLiveWindows.Count; i++)
+            {
+                ChainGunnerLiveWindow window = chainGunnerLiveWindows[i];
+                if (!window.fromBursts) continue;
+                if (window.ordinal == chainGunnerLiveManifestAttacks[0].ordinal)
+                {
+                    chainGunnerLiveClockJoinResidualMs = (window.startSeconds - converted) * 1000f;
+                    break;
+                }
+            }
+            chainGunnerLiveClockJoinOk = !float.IsNaN(chainGunnerLiveClockJoinResidualMs)
+                && chainGunnerLiveClockJoinResidualMs >= -250f && chainGunnerLiveClockJoinResidualMs <= 1500f;
+        }
+    }
+
+    private void ChainGunnerLiveValidate(PlayerController player)
+    {
+        chainGunnerLiveValidated = chainGunnerDiscoveryProblem == null && chainGunnerLiveAttacksStarted > 0;
+        int perActorCompleted = 0;
+        int attackWorldIds = 0;
+        int nonzeroWorldIds = 0;
+        bool spinShape = true;
+        bool bolasShape = true;
+        for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+        {
+            ChainGunnerLiveAttack attack = chainGunnerLiveAttacks[i];
+            if (attack.completed) perActorCompleted++;
+            attackWorldIds += attack.worldIds.Count;
+            for (int w = 0; w < attack.worldIds.Count; w++) if (attack.worldIds[w] != 0) nonzeroWorldIds++;
+            if (attack.spinCount < ChainGunnerSpinBullets || attack.linkCount < ChainGunnerLinkBullets
+                || attack.ballCount < 1) spinShape = false;
+            if (attack.endTick - attack.startTick < ChainGunnerLoopTicks) spinShape = false;
+            if (attack.bolasCount != ChainGunnerBolasBullets
+                || attack.bolasLinkCount != ChainGunnerBolasLinks
+                || attack.bolasBallTrailCount != ChainGunnerBolasBallTrails) bolasShape = false;
+        }
+        int expectedWorldIds = chainGunnerLiveRequested * 14;
+        int createdInManifest = 0;
+        int receivedInManifest = 0;
+        if (String.Equals(role, "B", StringComparison.Ordinal))
+        {
+            Dictionary<uint, int> manifestIds = new Dictionary<uint, int>();
+            for (int i = 0; i < chainGunnerLiveManifestBullets.Count; i++)
+                manifestIds[chainGunnerLiveManifestBullets[i].worldId] = chainGunnerLiveManifestBullets[i].attackOrdinal;
+            chainGunnerLiveRemoteReceived = 0;
+            for (int i = 0; i < chainGunnerLiveRemoteOrder.Count; i++)
+                if (chainGunnerLiveRemoteOrder[i].bound) chainGunnerLiveRemoteReceived++;
+            receivedInManifest = chainGunnerLiveRemoteReceived;
+            object createdObject = ChainGunnerObserverCall("ChainGunnerObserverCreatedIds");
+            string createdCsv = createdObject as string;
+            if (createdCsv == null)
+            {
+                chainGunnerLiveRemoteCreatedProblem = "the probe's ChainGunnerObserverCreatedIds accessor did not return a string";
+            }
+            else
+            {
+                HashSet<uint> created = new HashSet<uint>();
+                string[] pieces = createdCsv.Split(',');
+                for (int i = 0; i < pieces.Length; i++)
+                {
+                    uint id;
+                    if (pieces[i].Length == 0) continue;
+                    if (uint.TryParse(pieces[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out id))
+                        if (manifestIds.ContainsKey(id)) created.Add(id);
+                }
+                chainGunnerLiveRemoteCreated = created.Count;
+                createdInManifest = created.Count;
+                for (int i = 0; i < chainGunnerLiveWindows.Count; i++)
+                {
+                    ChainGunnerLiveWindow window = chainGunnerLiveWindows[i];
+                    for (int b = 0; b < chainGunnerLiveManifestBullets.Count; b++)
+                    {
+                        ChainGunnerLiveManifestBullet bullet = chainGunnerLiveManifestBullets[b];
+                        if (bullet.attackOrdinal != window.ordinal) continue;
+                        if (created.Contains(bullet.worldId)) window.createdIds.Add(bullet.worldId);
+                    }
+                }
+            }
+        }
+        else
+        {
+            chainGunnerLiveRemoteCreated = attackWorldIds;
+            chainGunnerLiveRemoteReceived = attackWorldIds;
+            createdInManifest = attackWorldIds;
+            receivedInManifest = attackWorldIds;
+        }
+        // objectExists.
+        ChainGunnerLiveCheck("objectExists", chainGunnerBankMatches > 0,
+            "a live EnemyDatabase prefab's configured attack behaviour resolves GunNutSpin1");
+        ChainGunnerLiveCheck("objectExists", chainGunnerBehaviorMatches == 1,
+            "exactly one configured selector on the live prefab resolves GunNutSpin1");
+        ChainGunnerLiveCheck("objectExists", chainGunnerHasLink && chainGunnerHasBall && chainGunnerHasBallTrail,
+            "the live bank exposes link/ball/ball_trail as real bullet objects");
+        ChainGunnerLiveCheck("objectExists", chainGunnerChildAnimatorPresent,
+            "the matched bank's AIAnimator.ChildAnimator exists");
+        if (String.Equals(role, "A", StringComparison.Ordinal))
+        {
+            ChainGunnerLiveCheck("objectExists", chainGunnerLiveActors.Count == chainGunnerLiveActorsRequested,
+                "both configured actors spawned as real AIActors (actors="
+                + chainGunnerLiveActors.Count.ToString(CultureInfo.InvariantCulture) + ")");
+            bool allRegistered = chainGunnerLiveActors.Count > 0;
+            for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+                if (!chainGunnerLiveActors[i].registered) allRegistered = false;
+            ChainGunnerLiveCheck("objectExists", allRegistered,
+                "every spawned actor is registered in the product's enemyStates table");
+            bool rootsOk = chainGunnerLiveActors.Count > 0;
+            for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+                if (chainGunnerLiveActors[i].rootsSeen != chainGunnerLiveActors[i].attacksStarted) rootsOk = false;
+            ChainGunnerLiveCheck("objectExists", rootsOk,
+                "every attack of every actor ran exactly one GunNutSpin1 root (roots="
+                + chainGunnerLiveRootsSeen.ToString(CultureInfo.InvariantCulture) + " started="
+                + chainGunnerLiveAttacksStarted.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("objectExists", chainGunnerLiveAttacksCompleted == chainGunnerLiveRequested,
+                "all " + chainGunnerLiveRequested.ToString(CultureInfo.InvariantCulture)
+                + " complete attacks ran inside the measured window (completed="
+                + chainGunnerLiveAttacksCompleted.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("objectExists", spinShape,
+                "every live attack spawned the original 9-bullet chain and ran its 192-tick loop");
+            ChainGunnerLiveCheck("objectExists", bolasShape,
+                "every live attack threw the original 5 bolas (3 link + 2 ball_trail)");
+            ChainGunnerLiveCheck("objectExists", nonzeroWorldIds == expectedWorldIds,
+                "every live chain bullet carries a non-zero network world id (worldIds="
+                + nonzeroWorldIds.ToString(CultureInfo.InvariantCulture) + " expected="
+                + expectedWorldIds.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("objectExists", chainGunnerLiveUnboundSpawns == 0 && chainGunnerLiveUnboundRoots == 0,
+                "every live root/bullet spawn belongs to a measured attack (unboundSpawns="
+                + chainGunnerLiveUnboundSpawns.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("objectExists", chainGunnerGateMirror,
+                "the CanThrowBolas gate is open in this isolated fixture session (roomEnemies="
+                + chainGunnerRoomEnemies.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("objectExists", chainGunnerLiveActors.Count > 1 && chainGunnerLiveActors[1].ignoreForRoomClear,
+                "the second actor is published IgnoreForRoomClear=true so the original room gate stays open");
+        }
+        else
+        {
+            ChainGunnerLiveCheck("objectExists", chainGunnerLiveReplicas.Count == chainGunnerLiveActorsRequested,
+                "the client owns a frozen EtgmEnemy replica for every authority actor (replicas="
+                + chainGunnerLiveReplicas.Count.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("objectExists", chainGunnerLiveLocalRootsObserved == 0,
+                "the client never ran a GunNutSpin1 script locally (localRoots="
+                + chainGunnerLiveLocalRootsObserved.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("objectExists", chainGunnerLiveRemoteOrder.Count > 0,
+                "the client received replicated chain bullets in remoteProjectiles (ids="
+                + chainGunnerLiveRemoteOrder.Count.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+        // screenVisible.
+        int screenOn = 0;
+        if (String.Equals(role, "A", StringComparison.Ordinal))
+        {
+            for (int i = 0; i < chainGunnerLiveBullets.Count; i++) screenOn += chainGunnerLiveBullets[i].onScreenSamples;
+        }
+        else
+        {
+            for (int i = 0; i < chainGunnerLiveRemoteOrder.Count; i++)
+                if (chainGunnerLiveRemoteOrder[i].sampledOnScreen) screenOn++;
+        }
+        ChainGunnerLiveCheck("screenVisible", chainGunnerLiveCameraSampled,
+            "a real MainCamera was sampled in this run");
+        ChainGunnerLiveCheck("screenVisible", screenOn > 0,
+            "at least one live chain bullet was inside the live camera viewport");
+        ChainGunnerLiveCheck("screenVisible", chainGunnerLiveWindowBulletFrames > 0,
+            "the phase-2 window really contained live world projectiles");
+        // peersSync.
+        if (String.Equals(role, "A", StringComparison.Ordinal))
+        {
+            ChainGunnerLiveCheck("peersSync", chainGunnerLiveAttacks.Count == chainGunnerLiveRequested,
+                "the authority published one real attack window per requested attack (attacks="
+                + chainGunnerLiveAttacks.Count.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+        else
+        {
+            bool windowsOk = chainGunnerLiveWindows.Count == chainGunnerLiveRequested;
+            ChainGunnerLiveCheck("peersSync", chainGunnerLiveManifestSeen,
+                "the host live attack manifest was readable");
+            ChainGunnerLiveCheck("peersSync", windowsOk,
+                "the client reconstructed every requested live attack window (windows="
+                + chainGunnerLiveWindows.Count.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("peersSync", createdInManifest == expectedWorldIds,
+                "the client created every manifest chain world id (created="
+                + createdInManifest.ToString(CultureInfo.InvariantCulture) + " expected="
+                + expectedWorldIds.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("peersSync", receivedInManifest == expectedWorldIds,
+                "the client received every manifest chain world id (received="
+                + receivedInManifest.ToString(CultureInfo.InvariantCulture) + " expected="
+                + expectedWorldIds.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("peersSync", chainGunnerLiveRemoteUnbound == 0,
+                "no replicated live chain bullet was left unbound (unbound="
+                + chainGunnerLiveRemoteUnbound.ToString(CultureInfo.InvariantCulture) + ")");
+            ChainGunnerLiveCheck("peersSync", chainGunnerLiveLocalRootsObserved == 0,
+                "the client did not run a chain root locally (legacy frozen-replica bug marker=0)");
+            ChainGunnerLiveCheck("peersSync", chainGunnerLiveClockJoinOk,
+                "the host attack clock was joined to this peer's realtime clock (residualMs="
+                + ChainGunnerF(chainGunnerLiveClockJoinResidualMs) + ")");
+            float worst = ChainGunnerLiveWorstReplicaDistance();
+            ChainGunnerLiveCheck("peersSync", !float.IsNaN(worst) && worst <= ChainGunnerReplicaPositionTolerance,
+                "the frozen replicas sit on the authority actor anchor at every attack start (worstDistance="
+                + ChainGunnerF(worst) + " tolerance=" + ChainGunnerF(ChainGunnerReplicaPositionTolerance) + ")");
+        }
+        // performance.
+        ChainGunnerLiveCheck("performance", chainGunnerLiveAttacksCompleted == chainGunnerLiveRequested,
+            "all requested live attacks completed inside the phase-2 window");
+        ChainGunnerLiveCheck("performance", chainGunnerLiveWindowFrames > 0,
+            "phase 2 really sampled frames (frames="
+            + chainGunnerLiveWindowFrames.ToString(CultureInfo.InvariantCulture) + ")");
+        ChainGunnerLiveCheck("performance", chainGunnerLiveWindowCovered,
+            "the phase-2 window is covered by live world projectiles");
+        ChainGunnerLiveCheck("performance", chainGunnerLiveWindowSeconds > 0f,
+            "the phase-2 window really elapsed (seconds=" + ChainGunnerF(chainGunnerLiveWindowSeconds) + ")");
+        ChainGunnerLiveCheck("performance", projectileCaseFrameDrops == 0,
+            "the driver cross table dropped no frame interval");
+        ChainGunnerLiveCheck("performance", chainGunnerLiveCameraFrames > 0,
+            "the camera certificate was sampled inside the window");
+        ChainGunnerLiveCheck("performance", chainGunnerLiveFrameNonFinite == 0,
+            "no non-finite frame measurement was published");
+        if (chainGunnerLiveClientMoveRequested && role == "B")
+        {
+            ChainGunnerLiveCheck("performance", chainGunnerLiveMoveSamples > 0 && chainGunnerLiveMoveDistance > 0.5f,
+                "the client really walked the attack window with native input (moveSamples="
+                + chainGunnerLiveMoveSamples.ToString(CultureInfo.InvariantCulture) + " distance="
+                + ChainGunnerF(chainGunnerLiveMoveDistance) + ")");
+            ChainGunnerLiveCheck("performance", chainGunnerLiveTailSamples > 0 && chainGunnerLiveTailInputFrames == 0,
+                "the client input stopped for the tail (tailSamples="
+                + chainGunnerLiveTailSamples.ToString(CultureInfo.InvariantCulture) + " tailInputFrames="
+                + chainGunnerLiveTailInputFrames.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+        chainGunnerLivePassed = !chainGunnerLiveHarnessFailed
+            && ChainGunnerLiveGroupPassed("objectExists") && ChainGunnerLiveGroupPassed("screenVisible")
+            && ChainGunnerLiveGroupPassed("peersSync") && ChainGunnerLiveGroupPassed("performance");
+        Log("CHAINGUNNER-LIVE-VALIDATE passed=" + (chainGunnerLivePassed ? 1 : 0)
+            + " harnessFailed=" + (chainGunnerLiveHarnessFailed ? 1 : 0)
+            + " checks=" + chainGunnerLiveChecks.Count.ToString(CultureInfo.InvariantCulture)
+            + " second=" + ChainGunnerF(chainGunnerLiveWindowSeconds));
+    }
+
+    private float ChainGunnerLiveWorstReplicaDistance()
+    {
+        float worst = float.NaN;
+        for (int i = 0; i < chainGunnerLiveManifestAttacks.Count; i++)
+        {
+            ChainGunnerLiveManifestAttack attack = chainGunnerLiveManifestAttacks[i];
+            ChainGunnerLiveReplica replica = null;
+            for (int j = 0; j < chainGunnerLiveReplicas.Count; j++)
+            {
+                if (chainGunnerLiveReplicas[j].key < 0 || attack.actorKey < 0) continue;
+                if (chainGunnerLiveReplicas[j].key == attack.actorKey) { replica = chainGunnerLiveReplicas[j]; break; }
+            }
+            if (replica == null || replica.x.Count == 0) continue;
+            int best = -1;
+            float bestDelta = float.MaxValue;
+            for (int s = 0; s < replica.seconds.Count; s++)
+            {
+                float delta = Mathf.Abs(replica.seconds[s] - attack.startSeconds);
+                if (delta < bestDelta) { bestDelta = delta; best = s; }
+            }
+            if (best < 0 || bestDelta > 0.5f) continue;
+            float distance = Vector2.Distance(new Vector2(replica.x[best], replica.y[best]),
+                new Vector2(attack.actorX, attack.actorY));
+            if (float.IsNaN(worst) || distance > worst) worst = distance;
+        }
+        return worst;
+    }
+
+    private void ChainGunnerLiveCheck(string group, bool passed, string name)
+    {
+        Dictionary<string, object> row = ChancebulonObject("name", name, "passed", passed, "group", group);
+        chainGunnerLiveChecks.Add(row);
+        List<Dictionary<string, object>> rows;
+        if (!chainGunnerLiveGroups.TryGetValue(group, out rows))
+        {
+            rows = new List<Dictionary<string, object>>();
+            chainGunnerLiveGroups.Add(group, rows);
+        }
+        rows.Add(row);
+        if (!passed)
+        {
+            Log("CHAINGUNNER-LIVE-CHECK false group=" + group + " " + name);
+            if (!chainGunnerLiveHarnessSeen) chainGunnerLiveHarnessSeen = true;
+        }
+    }
+
+    private bool ChainGunnerLiveGroupPassed(string group)
+    {
+        List<Dictionary<string, object>> rows;
+        if (!chainGunnerLiveGroups.TryGetValue(group, out rows) || rows.Count == 0) return false;
+        for (int i = 0; i < rows.Count; i++) if (!(bool)rows[i]["passed"]) return false;
+        return true;
+    }
+
+    private Dictionary<string, object> ChainGunnerLiveConclusionRow(string group, string notes)
+    {
+        List<Dictionary<string, object>> rows;
+        if (!chainGunnerLiveGroups.TryGetValue(group, out rows)) rows = new List<Dictionary<string, object>>();
+        return ChancebulonObject("passed", ChainGunnerLiveGroupPassed(group), "checks", rows, "notes", notes);
+    }
+
+
+    // ---------------------------------------------------------------------------------------------
+    // Live manifest: host writes the real attack rows (actor id + target fields) and every world id.
+    // The client reads it after the phase-2 barrier and joins created/received ids to it.
+
+    private void ChainGunnerLiveWriteManifest()
+    {
+        chainGunnerLiveManifestPath = Path.Combine(root, ChainGunnerLiveManifestPrefix);
+        try
+        {
+            StringBuilder text = new StringBuilder();
+            text.AppendLine("M\tinstance\t" + ChainGunnerLiveInstanceId);
+            text.AppendLine("M\tphase2StartSeconds\t" + chainGunnerLivePhase2StartSeconds.ToString("R", CultureInfo.InvariantCulture));
+            text.AppendLine("M\tphase2StartUtcTicks\t" + chainGunnerLivePhase2StartUtcTicks.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("M\tphase2StartIso\t" + chainGunnerLivePhase2StartIso);
+            text.AppendLine("M\trequested\t" + chainGunnerLiveRequested.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("M\tcompleted\t" + chainGunnerLiveAttacksCompleted.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("M\tactors\t" + chainGunnerLiveActorsRequested.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("M\tperActorAttacks\t" + chainGunnerLivePerActorRequested.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("M\tstaggerSeconds\t" + ChainGunnerF(chainGunnerLiveStaggerRequested));
+            text.AppendLine("M\twindowRule\t" + ChainGunnerLiveWindowRule);
+            text.AppendLine("M\tcooldownSeconds\t" + ChainGunnerF(chainGunnerCooldown));
+            text.AppendLine("M\tcanThrowBolas\t" + (chainGunnerGateMirror ? "1" : "0"));
+            for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+            {
+                ChainGunnerLiveActor actor = chainGunnerLiveActors[i];
+                text.AppendLine("M\tactor" + actor.actorId.ToString(CultureInfo.InvariantCulture)
+                    + "\t" + actor.actorKey.ToString(CultureInfo.InvariantCulture)
+                    + "|" + ChainGunnerF(actor.actorX) + "|" + ChainGunnerF(actor.actorY)
+                    + "|" + (actor.ignoreForRoomClear ? "1" : "0")
+                    + "|" + ChainGunnerF(actor.cooldown));
+            }
+            for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+            {
+                ChainGunnerLiveAttack attack = chainGunnerLiveAttacks[i];
+                text.Append("A\t").Append(attack.ordinal.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.startSeconds.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.startUtcTicks.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.endSeconds.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.endUtcTicks.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.startTick.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.endTick.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.actorX.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.actorY.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.actorId.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.targetSource == null ? "" : attack.targetSource)
+                    .Append('\t').Append(attack.targetKind == null ? "" : attack.targetKind)
+                    .Append('\t').Append(attack.targetX.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.targetY.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.hostX.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(attack.hostY.ToString("R", CultureInfo.InvariantCulture))
+                    .Append('\t').Append(ChainGunnerLiveActorKey(attack.actorId).ToString(CultureInfo.InvariantCulture))
+                    .AppendLine();
+                for (int b = 0; b < chainGunnerLiveBullets.Count; b++)
+                {
+                    ChainGunnerLiveBullet record = chainGunnerLiveBullets[b];
+                    if (record.attackOrdinal != attack.ordinal) continue;
+                    text.Append("W\t").Append(attack.ordinal.ToString(CultureInfo.InvariantCulture))
+                        .Append('\t').Append(record.worldId.ToString(CultureInfo.InvariantCulture))
+                        .Append('\t').Append(record.className)
+                        .Append('\t').Append(record.bankKey == null ? "" : record.bankKey)
+                        .Append('\t').Append(record.spawnRootTick.ToString(CultureInfo.InvariantCulture))
+                        .Append('\t').Append(record.actorId.ToString(CultureInfo.InvariantCulture))
+                        .AppendLine();
+                }
+            }
+            File.WriteAllText(chainGunnerLiveManifestPath, text.ToString(), Encoding.UTF8);
+            Log("CHAINGUNNER-LIVE-MANIFEST path=" + chainGunnerLiveManifestPath
+                + " attacks=" + chainGunnerLiveAttacks.Count.ToString(CultureInfo.InvariantCulture)
+                + " bullets=" + chainGunnerLiveBullets.Count.ToString(CultureInfo.InvariantCulture));
+        }
+        catch (Exception error)
+        {
+            ChainGunnerLiveHarnessFailure("host live attack manifest write failed: " + error);
+        }
+    }
+
+    private int ChainGunnerLiveActorKey(int actorId)
+    {
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+            if (chainGunnerLiveActors[i].actorId == actorId) return chainGunnerLiveActors[i].actorKey;
+        return -1;
+    }
+
+    private void ChainGunnerLiveReadManifest()
+    {
+        chainGunnerLiveManifestAttacks.Clear();
+        chainGunnerLiveManifestBullets.Clear();
+        chainGunnerLiveManifestProblem = null;
+        chainGunnerLiveManifestSeen = false;
+        chainGunnerLiveClockSampleSeconds = Time.realtimeSinceStartup;
+        chainGunnerLiveClockSampleUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+        string path = Path.Combine(root, ChainGunnerLiveManifestPrefix);
+        if (!File.Exists(path))
+        {
+            chainGunnerLiveManifestProblem = "host live attack manifest missing: " + path;
+            Log("CHAINGUNNER-LIVE-MANIFEST " + chainGunnerLiveManifestProblem);
+            return;
+        }
+        try
+        {
+            string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (line == null || line.Length == 0) continue;
+                string[] parts = line.Split('\t');
+                if (parts.Length < 2) continue;
+                if (String.Equals(parts[0], "M", StringComparison.Ordinal) && parts.Length >= 3)
+                {
+                    if (String.Equals(parts[1], "completed", StringComparison.Ordinal))
+                        chainGunnerLiveManifestCompleted = ChainGunnerInt(parts[2]);
+                    else if (String.Equals(parts[1], "actors", StringComparison.Ordinal))
+                        chainGunnerLiveManifestActors = ChainGunnerInt(parts[2]);
+                    else if (String.Equals(parts[1], "phase2StartSeconds", StringComparison.Ordinal))
+                        chainGunnerLivePhase2StartSeconds = ChainGunnerFloat(parts[2]);
+                    else if (String.Equals(parts[1], "phase2StartUtcTicks", StringComparison.Ordinal))
+                        chainGunnerLivePhase2StartUtcTicks = ChainGunnerLong(parts[2]);
+                    else if (String.Equals(parts[1], "phase2StartIso", StringComparison.Ordinal))
+                        chainGunnerLivePhase2StartIso = parts[2];
+                    continue;
+                }
+                if (String.Equals(parts[0], "A", StringComparison.Ordinal) && parts.Length >= 18)
+                {
+                    ChainGunnerLiveManifestAttack attack = new ChainGunnerLiveManifestAttack();
+                    attack.ordinal = ChainGunnerInt(parts[1]);
+                    attack.startSeconds = ChainGunnerFloat(parts[2]);
+                    attack.startUtcTicks = ChainGunnerLong(parts[3]);
+                    attack.endSeconds = ChainGunnerFloat(parts[4]);
+                    attack.endUtcTicks = ChainGunnerLong(parts[5]);
+                    attack.startTick = ChainGunnerInt(parts[6]);
+                    attack.endTick = ChainGunnerInt(parts[7]);
+                    attack.actorX = ChainGunnerFloat(parts[8]);
+                    attack.actorY = ChainGunnerFloat(parts[9]);
+                    attack.actorId = ChainGunnerInt(parts[10]);
+                    attack.targetSource = parts[11];
+                    attack.targetKind = parts[12];
+                    attack.targetX = ChainGunnerFloat(parts[13]);
+                    attack.targetY = ChainGunnerFloat(parts[14]);
+                    attack.actorKey = ChainGunnerInt(parts[17]);
+                    chainGunnerLiveManifestAttacks.Add(attack);
+                    continue;
+                }
+                if (String.Equals(parts[0], "W", StringComparison.Ordinal) && parts.Length >= 6)
+                {
+                    ChainGunnerLiveManifestBullet bullet = new ChainGunnerLiveManifestBullet();
+                    bullet.attackOrdinal = ChainGunnerInt(parts[1]);
+                    bullet.worldId = ChainGunnerUInt(parts[2]);
+                    bullet.className = parts[3];
+                    bullet.bankKey = parts[4];
+                    bullet.spawnRootTick = ChainGunnerInt(parts[5]);
+                    if (parts.Length >= 7) bullet.actorId = ChainGunnerInt(parts[6]);
+                    chainGunnerLiveManifestBullets.Add(bullet);
+                }
+            }
+            chainGunnerLiveManifestSeen = chainGunnerLiveManifestAttacks.Count > 0;
+            if (!chainGunnerLiveManifestSeen)
+                ChainGunnerLiveHarnessFailure("the host live attack manifest was not readable: "
+                    + (chainGunnerLiveManifestProblem == null ? "empty manifest" : chainGunnerLiveManifestProblem));
+            for (int i = 0; i < chainGunnerLiveManifestAttacks.Count; i++)
+                for (int b = 0; b < chainGunnerLiveManifestBullets.Count; b++)
+                    if (chainGunnerLiveManifestBullets[b].attackOrdinal == chainGunnerLiveManifestAttacks[i].ordinal)
+                    {
+                        chainGunnerLiveManifestAttacks[i].worldIds.Add(chainGunnerLiveManifestBullets[b].worldId);
+                        if (chainGunnerLiveManifestAttacks[i].actorId <= 0)
+                            chainGunnerLiveManifestAttacks[i].actorId = chainGunnerLiveManifestBullets[b].actorId;
+                    }
+            Log("CHAINGUNNER-LIVE-MANIFEST read attacks=" + chainGunnerLiveManifestAttacks.Count.ToString(CultureInfo.InvariantCulture)
+                + " bullets=" + chainGunnerLiveManifestBullets.Count.ToString(CultureInfo.InvariantCulture)
+                + " completed=" + chainGunnerLiveManifestCompleted.ToString(CultureInfo.InvariantCulture));
+        }
+        catch (Exception error)
+        {
+            chainGunnerLiveManifestProblem = "host live attack manifest read failed: " + error;
+            Log("CHAINGUNNER-LIVE-MANIFEST " + chainGunnerLiveManifestProblem);
+        }
+    }
+
+    private float ChainGunnerLiveHostToClientSeconds(long hostUtcTicks)
+    {
+        double delta = (hostUtcTicks - chainGunnerLiveClockSampleUtcTicks) / (double)TimeSpan.TicksPerSecond;
+        return chainGunnerLiveClockSampleSeconds + (float)delta;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Tables and evidence.
+
+    private int ChainGunnerLiveWriteFrameTable()
+    {
+        int rows = 0;
+        List<float> times = new List<float>();
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, ChainGunnerFrameTable)))
+        {
+            writer.WriteLine("seconds\tphase\tframeMs\tworldProjectiles\tgc0\tframe\tstartTick\tendTick\tstartPhase\tendPhase\tstartGc0");
+            List<ProjectileCaseFrame> frames = projectileCaseFrames;
+            float rebase = chainGunnerLivePhase2StartSeconds - chainGunnerLiveCaseStartSeconds;
+            if (frames != null)
+                for (int i = 0; i < frames.Count; i++)
+                {
+                    ProjectileCaseFrame frame = frames[i];
+                    writer.WriteLine((frame.seconds - rebase).ToString("R", CultureInfo.InvariantCulture) + "\t" + frame.phase
+                        + "\t" + frame.ms.ToString("R", CultureInfo.InvariantCulture) + "\t" + frame.count
+                        + "\t" + frame.gc0 + "\t" + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick
+                        + "\t" + frame.startPhase + "\t" + frame.endPhase + "\t" + frame.startGc0);
+                    rows++;
+                    if (frame.phase == 2)
+                    {
+                        times.Add(frame.ms);
+                        if (float.IsNaN(frame.ms) || float.IsInfinity(frame.ms)) chainGunnerLiveFrameNonFinite++;
+                    }
+                }
+        }
+        return rows;
+    }
+
+    private void ChainGunnerLiveWriteMovementTable()
+    {
+        try
+        {
+            StringBuilder text = new StringBuilder(chainGunnerLiveMovementRows.Count * 100 + 160);
+            text.Append("role\tsource\tseconds\tutcTicks\tframe\tx\ty\tspeed\tinputActive\thasPos\tsegment\tattackOrdinal\tdistanceToAnchor\n");
+            for (int i = 0; i < chainGunnerLiveMovementRows.Count; i++)
+            {
+                ChainGunnerLiveMovementRow row = chainGunnerLiveMovementRows[i];
+                text.Append(row.role == null ? "" : row.role).Append('\t')
+                    .Append(row.source == null ? "" : row.source).Append('\t')
+                    .Append(row.seconds.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.utcTicks.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.frame.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.x.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.y.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.speed.ToString("R", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.inputActive.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.hasPos.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.segment == null ? "" : row.segment).Append('\t')
+                    .Append(row.attackOrdinal.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(row.distanceToAnchor.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
+            }
+            File.WriteAllText(Path.Combine(output, ChainGunnerLiveMovementTable), text.ToString(), Encoding.UTF8);
+        }
+        catch (Exception error)
+        {
+            Log("CHAINGUNNER-LIVE-MOVEMENT write failed " + error);
+        }
+    }
+
+    private Dictionary<string, object> ChainGunnerLiveAttackRow(ChainGunnerLiveAttack attack)
+    {
+        return ChancebulonObject(
+            "ordinal", attack.ordinal,
+            "actorId", attack.actorId,
+            "seed", attack.seed,
+            "startSeconds", attack.startSeconds,
+            "endSeconds", attack.endSeconds,
+            "startTick", attack.startTick,
+            "endTick", attack.endTick,
+            "startUtcTicks", attack.startUtcTicks,
+            "endUtcTicks", attack.endUtcTicks,
+            "rootTicks", attack.lastRootTick,
+            "completed", attack.completed,
+            "isTellingBolas", attack.isTellingBolas,
+            "shouldThrowBolas", attack.shouldThrowBolas,
+            "spinCount", attack.spinCount,
+            "linkCount", attack.linkCount,
+            "ballCount", attack.ballCount,
+            "bolasCount", attack.bolasCount,
+            "bolasLinkCount", attack.bolasLinkCount,
+            "bolasBallTrailCount", attack.bolasBallTrailCount,
+            "childRendererEnabledFrames", attack.childRendererEnabledFrames,
+            "childRendererSampledFrames", attack.childRendererSampledFrames,
+            "actorX", attack.actorX,
+            "actorY", attack.actorY,
+            "targetSource", attack.targetSource,
+            "targetKind", attack.targetKind,
+            "targetX", attack.targetX,
+            "targetY", attack.targetY,
+            "hostX", attack.hostX,
+            "hostY", attack.hostY,
+            "hostDistance", attack.hostDistance,
+            "clientDistance", attack.clientDistance,
+            "targetAimX", attack.bolasAimX,
+            "targetAimY", attack.bolasAimY,
+            "cooldownSeconds", attack.cooldownSeconds,
+            "cooldownWait", attack.cooldownWait,
+            "worldIds", attack.worldIds);
+    }
+
+    private Dictionary<string, object> ChainGunnerLiveActorRow(ChainGunnerLiveActor actor)
+    {
+        int targetClient = 0, targetHost = 0;
+        for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+        {
+            ChainGunnerLiveAttack attack = chainGunnerLiveAttacks[i];
+            if (attack.actorId != actor.actorId) continue;
+            if (String.Equals(attack.targetKind, "client", StringComparison.Ordinal)) targetClient++;
+            else if (String.Equals(attack.targetKind, "host", StringComparison.Ordinal)) targetHost++;
+        }
+        return ChancebulonObject(
+            "actorId", actor.actorId,
+            "actorKey", actor.actorKey,
+            "registered", actor.registered,
+            "ignoreForRoomClear", actor.ignoreForRoomClear,
+            "actorX", actor.actorX,
+            "actorY", actor.actorY,
+            "bankName", actor.bank == null ? null : actor.bank.name,
+            "shootPointName", actor.shootPointName,
+            "shootPointX", actor.shootPointPosition.x,
+            "shootPointY", actor.shootPointPosition.y,
+            "cooldownSeconds", actor.cooldown,
+            "cooldownVariance", actor.cooldownVariance,
+            "cooldownSource", actor.cooldownSource,
+            "rootsSeen", actor.rootsSeen,
+            "unboundRoots", actor.unboundRoots,
+            "unboundSpawns", actor.unboundRoots,
+            "attacksStarted", actor.attacksStarted,
+            "attacksCompleted", actor.attacksCompleted,
+            "targetClientAttacks", targetClient,
+            "targetHostAttacks", targetHost);
+    }
+
+    private List<Dictionary<string, object>> ChainGunnerLiveReplicaRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        for (int i = 0; i < chainGunnerLiveReplicas.Count; i++)
+        {
+            ChainGunnerLiveReplica replica = chainGunnerLiveReplicas[i];
+            float maxStep = 0f;
+            int distinct = 0;
+            float lastX = float.NaN, lastY = float.NaN;
+            for (int s = 0; s < replica.x.Count; s++)
+            {
+                if (s > 0)
+                {
+                    float step = Vector2.Distance(new Vector2(replica.x[s - 1], replica.y[s - 1]),
+                        new Vector2(replica.x[s], replica.y[s]));
+                    if (step > maxStep) maxStep = step;
+                    int dx = Mathf.RoundToInt(replica.x[s] * 100f);
+                    int dy = Mathf.RoundToInt(replica.y[s] * 100f);
+                    int lx = Mathf.RoundToInt(lastX * 100f);
+                    int ly = Mathf.RoundToInt(lastY * 100f);
+                    if (dx != lx || dy != ly) distinct++;
+                }
+                else
+                {
+                    distinct = 1;
+                }
+                lastX = replica.x[s];
+                lastY = replica.y[s];
+            }
+            rows.Add(ChancebulonObject(
+                "name", replica.name,
+                "key", replica.key,
+                "sampleFrames", replica.sampleFrames,
+                "positionSamples", replica.x.Count,
+                "distinctPositions", distinct,
+                "maxPositionStep", maxStep,
+                "positionFrozen", replica.x.Count > 1 && maxStep < 0.001f,
+                "clipSamples", replica.clipSamples,
+                "lastClip", replica.lastClip,
+                "firstX", replica.x.Count > 0 ? replica.x[0] : 0f,
+                "firstY", replica.y.Count > 0 ? replica.y[0] : 0f,
+                "lastX", replica.x.Count > 0 ? replica.x[replica.x.Count - 1] : 0f,
+                "lastY", replica.y.Count > 0 ? replica.y[replica.y.Count - 1] : 0f));
+        }
+        return rows;
+    }
+
+    private List<Dictionary<string, object>> ChainGunnerLiveRemoteRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        for (int i = 0; i < chainGunnerLiveRemoteOrder.Count; i++)
+        {
+            ChainGunnerLiveRemote remote = chainGunnerLiveRemoteOrder[i];
+            rows.Add(ChancebulonObject(
+                "worldId", remote.id,
+                "attackOrdinal", remote.attackOrdinal,
+                "actorId", remote.actorId,
+                "bound", remote.bound,
+                "firstSeconds", remote.firstSeconds,
+                "lastSeconds", remote.lastSeconds,
+                "positionSamples", remote.positionSamples,
+                "sampledOnScreen", remote.sampledOnScreen,
+                "prefab", remote.prefab,
+                "sprite", remote.sprite,
+                "damage", remote.damage));
+        }
+        return rows;
+    }
+
+    private List<Dictionary<string, object>> ChainGunnerLiveWindowRows()
+    {
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        for (int i = 0; i < chainGunnerLiveWindows.Count; i++)
+        {
+            ChainGunnerLiveWindow window = chainGunnerLiveWindows[i];
+            rows.Add(ChancebulonObject(
+                "ordinal", window.ordinal,
+                "actorId", window.actorId,
+                "startSeconds", window.startSeconds,
+                "endSeconds", window.endSeconds,
+                "startTick", window.startTick,
+                "endTick", window.endTick,
+                "fromBursts", window.fromBursts,
+                "worldIds", window.worldIds,
+                "receivedIds", window.receivedIds,
+                "createdIds", window.createdIds,
+                "received", window.receivedIds.Count,
+                "created", window.createdIds.Count,
+                "missing", Mathf.Max(0, window.worldIds.Count - window.receivedIds.Count)));
+        }
+        return rows;
+    }
+
+    private Dictionary<string, object> ChainGunnerLiveTargetCounts()
+    {
+        Dictionary<string, int> counts = new Dictionary<string, int>();
+        string[] order = new string[] { "client", "host", "fixedClientPose", "hostPlayerFallback" };
+        for (int i = 0; i < order.Length; i++) counts[order[i]] = 0;
+        for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+        {
+            string kind = chainGunnerLiveAttacks[i].targetKind;
+            if (kind == null) kind = "unknown";
+            if (!counts.ContainsKey(kind)) counts[kind] = 0;
+            counts[kind]++;
+        }
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        foreach (KeyValuePair<string, int> pair in counts)
+            rows.Add(ChancebulonObject("kind", pair.Key, "attacks", pair.Value));
+        return ChancebulonObject("attacks", chainGunnerLiveAttacks.Count,
+            "clientTargeted", counts.ContainsKey("client") ? counts["client"] : 0,
+            "hostTargeted", counts.ContainsKey("host") ? counts["host"] : 0,
+            "rows", rows);
+    }
+
+    private Dictionary<string, object> ChainGunnerLiveMovementSummary()
+    {
+        return ChancebulonObject(
+            "enabled", chainGunnerLiveClientMoveRequested,
+            "table", ChainGunnerLiveMovementTable,
+            "role", role,
+            "hostStatic", true,
+            "hostSamples", 0,
+            "samples", chainGunnerLiveMoveSamples,
+            "inputFrames", chainGunnerLiveMoveInputFrames,
+            "distanceUnits", chainGunnerLiveMoveDistance,
+            "maxSpeed", chainGunnerLiveMoveMaxSpeed,
+            "moveStartSeconds", chainGunnerLiveMoveStartSeconds,
+            "moveStopSeconds", chainGunnerLiveMoveStopSeconds,
+            "tailSamples", chainGunnerLiveTailSamples,
+            "tailInputFrames", chainGunnerLiveTailInputFrames,
+            "rowDrops", chainGunnerLiveMoveDrops,
+            "poseSamples", chainGunnerLivePoseSamples,
+            "poseHasPosSamples", chainGunnerLivePoseHasPos,
+            "poseDrops", chainGunnerLivePoseDrops,
+            "poseMaxGapSeconds", chainGunnerLivePoseMaxGapSeconds,
+            "aimFallbackFrames", chainGunnerLiveAimFallbackFrames);
+    }
+
+    private void ChainGunnerLiveWriteEvidence()
+    {
+        int frameRows = 0;
+        List<float> times = new List<float>();
+        try
+        {
+            frameRows = ChainGunnerLiveWriteFrameTable();
+            for (int i = 0; i < projectileCaseFrames.Count; i++)
+                if (projectileCaseFrames[i].phase == 2) times.Add(projectileCaseFrames[i].ms);
+        }
+        catch (Exception error) { Log("CHAINGUNNER-LIVE-EVIDENCE frame table failed " + error); }
+        try { ChainGunnerLiveWriteMovementTable(); }
+        catch (Exception error) { Log("CHAINGUNNER-LIVE-EVIDENCE movement table failed " + error); }
+        times.Sort();
+        float p50 = ProjectileCasePercentile(times, .5f);
+        float p95 = ProjectileCasePercentile(times, .95f);
+        float p99 = ProjectileCasePercentile(times, .99f);
+        float maximum = times.Count == 0 ? 0f : times[times.Count - 1];
+        int over100 = 0;
+        for (int i = 0; i < times.Count; i++) if (times[i] > 100f) over100++;
+        int phase1 = 0, phase2 = 0, phase3 = 0;
+        if (projectileCaseFrames != null)
+            for (int i = 0; i < projectileCaseFrames.Count; i++)
+            {
+                ProjectileCaseFrame frame = projectileCaseFrames[i];
+                if (frame.startPhase == 1) phase1++;
+                else if (frame.startPhase == 2) phase2++;
+                else if (frame.startPhase == 3) phase3++;
+            }
+        int perActorCompleted = 0;
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+            perActorCompleted += chainGunnerLiveActors[i].attacksCompleted;
+        object createWritten = ChainGunnerObserverCall("ChainGunnerObserverWrite", output);
+        int createFrameRows = createWritten is int ? (int)createWritten : -1;
+        bool createInstalled = ChainGunnerObserverFlag("ChainGunnerObserverInstalled");
+        bool createSnapshot = ChainGunnerObserverFlag("ChainGunnerObserverSnapshotInstalled");
+        bool createCreate = ChainGunnerObserverFlag("ChainGunnerObserverCreateInstalled");
+        bool createHostRegister = ChainGunnerObserverFlag("ChainGunnerObserverHostRegisterInstalled");
+        bool createDeferred = ChainGunnerObserverFlag("ChainGunnerObserverGovernorDeferredInstalled");
+        string createInstallFailure = ChainGunnerObserverText("ChainGunnerObserverInstallFailure");
+        object createStatusObject = ChainGunnerObserverCall("ChainGunnerObserverStatus");
+        string createStatus = createStatusObject as string;
+        if (String.IsNullOrEmpty(createInstallFailure) && !createInstalled)
+            createInstallFailure = createStatus == null
+                ? "the instance-mode create observer API was not found on the probe" : createStatus;
+        Dictionary<string, object> conclusions = new Dictionary<string, object>();
+        conclusions.Add("objectExists", ChainGunnerLiveConclusionRow("objectExists",
+            "two live GunNut_Chain actors were spawned from the runtime-discovered prefab; every attack of every actor ran one real GunNutSpin1 root and its real bullets are published with world ids"));
+        conclusions.Add("screenVisible", ChainGunnerLiveConclusionRow("screenVisible",
+            "a real MainCamera viewport sample saw at least one live chain bullet of this peer"));
+        conclusions.Add("peersSync", ChainGunnerLiveConclusionRow("peersSync", String.Equals(role, "A", StringComparison.Ordinal)
+            ? "the authority published every live attack window and the world id of every live chain bullet"
+            : "the client observed only the product's remoteProjectiles by world id and the frozen EtgmEnemy replicas; created/received counts and windows are joined to the authority manifest"));
+        conclusions.Add("performance", ChainGunnerLiveConclusionRow("performance",
+            "the phase-2 window really ran the requested live attacks; the probe's frame-times.tsv is the frozen primary source and this driver's cross table chaingunner-frames.tsv is written beside it"));
+        List<Dictionary<string, object>> attackRows = new List<Dictionary<string, object>>();
+        if (String.Equals(role, "A", StringComparison.Ordinal))
+        {
+            for (int i = 0; i < chainGunnerLiveAttacks.Count; i++)
+                attackRows.Add(ChainGunnerLiveAttackRow(chainGunnerLiveAttacks[i]));
+        }
+        else
+        {
+            attackRows.AddRange(ChainGunnerLiveWindowRows());
+        }
+        List<Dictionary<string, object>> actorRows = new List<Dictionary<string, object>>();
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+            actorRows.Add(ChainGunnerLiveActorRow(chainGunnerLiveActors[i]));
+        object movementSummary = ChainGunnerLiveMovementSummary();
+        bool createDeferAvailable = ChainGunnerObserverFlag("ChainGunnerObserverDeferCountAvailable");
+        List<Dictionary<string, object>> createPoints = new List<Dictionary<string, object>>();
+        createPoints.Add(ChancebulonObject("name", "HandleProjectileSnapshot", "installed", createSnapshot,
+            "reason", createSnapshot ? null : createInstallFailure));
+        createPoints.Add(ChancebulonObject("name", "CreateRemoteProjectile", "installed", createCreate,
+            "reason", createCreate ? null : createInstallFailure));
+        createPoints.Add(ChancebulonObject("name", "RegisterHostProjectile", "installed", createHostRegister,
+            "reason", createHostRegister ? null : createInstallFailure));
+        createPoints.Add(ChancebulonObject("name", "NoteCreateDeferred", "installed", createDeferred,
+            "reason", createDeferred ? null : createInstallFailure));
+        int createEventRows = ChainGunnerFileRows(Path.Combine(output, "chaingunner-create-events.tsv"));
+        int remoteBound = 0;
+        for (int i = 0; i < chainGunnerLiveRemoteOrder.Count; i++)
+            if (chainGunnerLiveRemoteOrder[i].bound) remoteBound++;
+        Dictionary<string, object> oldBugResidual = ChancebulonObject(
+            "role", role,
+            "localRootsObserved", chainGunnerLiveLocalRootsObserved,
+            "rootsSeen", chainGunnerLiveRootsSeen,
+            "remoteReceived", chainGunnerLiveRemoteReceived,
+            "remoteCreated", chainGunnerLiveRemoteCreated,
+            "remoteCreateReceiveDelta", chainGunnerLiveRemoteCreated - chainGunnerLiveRemoteReceived,
+            "remoteUnbound", chainGunnerLiveRemoteUnbound,
+            "remoteBound", remoteBound,
+            "replicas", ChainGunnerLiveReplicaRows(),
+            "replicaWorstDistance", ChainGunnerLiveWorstReplicaDistance(),
+            "movement", ChainGunnerLiveMovementSummary(),
+            "attackTargets", ChainGunnerLiveTargetCounts(),
+            "note", "read-only residual markers for C P-T3's old pre-M live bug: a client-side local chain root, a created-vs-received id gap, or a frozen replica that does not sit on the authority anchor");
+        List<Dictionary<string, object>> checks = new List<Dictionary<string, object>>();
+        for (int i = 0; i < chainGunnerLiveChecks.Count; i++) checks.Add(chainGunnerLiveChecks[i]);
+        Dictionary<string, object> evidence = ChancebulonObject(
+            "schema", 1,
+            "issue", ChainGunnerIssue,
+            "instanceId", ChainGunnerLiveInstanceId,
+            "projectileId", ChainGunnerProjectileId,
+            "role", role,
+            "measurement", "Performance",
+            "validated", chainGunnerLiveValidated,
+            "passed", chainGunnerLivePassed,
+            "harnessFailed", chainGunnerLiveHarnessFailed,
+            "harnessReason", chainGunnerLiveHarnessReason,
+            "status", chainGunnerLiveHarnessFailed ? "FAIL_HARNESS"
+                : chainGunnerLivePassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
+            "actorCount", chainGunnerLiveActorsRequested,
+            "perActorAttacks", chainGunnerLivePerActorRequested,
+            "staggerSeconds", chainGunnerLiveStaggerRequested,
+            "clientMovementRequested", chainGunnerLiveClientMoveRequested,
+            "attacksRequested", chainGunnerLiveRequested,
+            "attacksStarted", chainGunnerLiveAttacksStarted,
+            "attacksCompleted", chainGunnerLiveAttacksCompleted,
+            "perActorAttacksCompleted", perActorCompleted,
+            "attacks", attackRows,
+            "actors", actorRows,
+            "attackTargets", ChainGunnerLiveTargetCounts(),
+            "localRootsObserved", chainGunnerLiveLocalRootsObserved,
+            "windowRuleVersion", ChainGunnerLiveWindowRule,
+            "hostWindows", role == "A" ? ChainGunnerLiveWindowRows() : new List<Dictionary<string, object>>(),
+            "clientWindows", role == "A" ? new List<Dictionary<string, object>>() : ChainGunnerLiveWindowRows(),
+            "clockJoinResidualMs", chainGunnerLiveClockJoinResidualMs,
+            "clockJoinOk", chainGunnerLiveClockJoinOk,
+            "clockSampleSeconds", chainGunnerLiveClockSampleSeconds,
+            "clockSampleUtcTicks", chainGunnerLiveClockSampleUtcTicks,
+            "phase2StartSeconds", chainGunnerLivePhase2StartSeconds,
+            "phase2StartUtcTicks", chainGunnerLivePhase2StartUtcTicks,
+            "phase2StartIso", chainGunnerLivePhase2StartIso,
+            "windowSeconds", chainGunnerLiveWindowSeconds,
+            "windowFrames", chainGunnerLiveWindowFrames,
+            "windowBulletFrames", chainGunnerLiveWindowBulletFrames,
+            "windowPeakBullets", chainGunnerLiveWindowPeakBullets,
+            "windowCovered", chainGunnerLiveWindowCovered,
+            "frameTable", ChainGunnerFrameTable,
+            "frameRows", frameRows,
+            "frameDrops", projectileCaseFrameDrops,
+            "phase1Frames", phase1,
+            "phase2Frames", phase2,
+            "phase3Frames", phase3,
+            "frameCrossP50Ms", p50,
+            "frameCrossP95Ms", p95,
+            "frameCrossP99Ms", p99,
+            "frameCrossMaximumMs", maximum,
+            "frameCrossOver100", over100,
+            "movement", movementSummary,
+            "fixtureHealthMaximum", InstanceFixtureHealth,
+            "fixtureHealthAdjusted", chainGunnerLiveFixtureAdjusted,
+            "fixtureHealthRestored", chainGunnerLiveFixtureRestored,
+            "fixtureHealthPlayers", chainGunnerLiveFixturePlayers,
+            "fixtureHealthObserved", chainGunnerLiveFixtureObserved,
+            "arenaRequested", instanceArenaRequested,
+            "arenaIdentityOk", instanceArenaIdentityOk,
+            "arenaEntrance", instanceArenaEntrance,
+            "arenaIdentity", instanceArenaIdentity,
+            "arenaLayoutHash", instanceArenaLayoutHash,
+            "arenaRoomIndex", instanceArenaRoomIndex,
+            "arenaPrototypeIndex", instanceArenaPrototypeIndex,
+            "arenaProblem", instanceArenaProblem,
+            "roomName", instanceRoomName,
+            "playerStagingX", chainGunnerLivePlayerStagingX,
+            "playerStagingY", chainGunnerLivePlayerStagingY,
+            "actorOffsetX", chainGunnerLiveActorOffsetX,
+            "seed", ChainGunnerSeed,
+            "matchedEntry", chainGunnerMatchedEntry,
+            "matchedEntryGuid", chainGunnerMatchedEntryGuid,
+            "prefabName", chainGunnerPrefabName,
+            "prefabGuid", chainGunnerPrefabGuid,
+            "historicalGuidCrossCheck", ChainGunnerCrossCheckGuid,
+            "selectorSource", chainGunnerSelectorSource,
+            "selectorMatches", chainGunnerBehaviorMatches,
+            "bankScanned", chainGunnerBankScanned,
+            "bankMatches", chainGunnerBankMatches,
+            "bankKeys", chainGunnerBankKeys,
+            "hasLink", chainGunnerHasLink,
+            "hasBall", chainGunnerHasBall,
+            "hasBallTrail", chainGunnerHasBallTrail,
+            "childAnimatorPresent", chainGunnerChildAnimatorPresent,
+            "cooldownSeconds", chainGunnerCooldown,
+            "cooldownVariance", chainGunnerCooldownVariance,
+            "canThrowBolas", chainGunnerGateMirror,
+            "canThrowBolasReason", chainGunnerGateReason,
+            "canThrowBolasInputs", ChancebulonObject(
+                "timesReachedCatacombsBefore", chainGunnerCatacombsBefore,
+                "timesReachedCatacombsAfter", chainGunnerCatacombsAfter,
+                "encounterCount", chainGunnerEncounters,
+                "roomActiveEnemies", chainGunnerRoomEnemies,
+                "levelOverrideState", chainGunnerLevelOverrideState,
+                "gateOverrideApplied", chainGunnerGateOverrideApplied),
+            "roomGateIgnoreActor2", chainGunnerLiveActors.Count > 1 && chainGunnerLiveActors[1].ignoreForRoomClear,
+            "unboundSpawns", chainGunnerLiveUnboundSpawns,
+            "duplicateSpawns", chainGunnerLiveDuplicateSpawns,
+            "unboundRoots", chainGunnerLiveUnboundRoots,
+            "rootsSeen", chainGunnerLiveRootsSeen,
+            "remoteReceived", chainGunnerLiveRemoteReceived,
+            "remoteCreated", chainGunnerLiveRemoteCreated,
+            "remoteCreateReceiveDelta", chainGunnerLiveRemoteCreated - chainGunnerLiveRemoteReceived,
+            "remoteCreatedProblem", chainGunnerLiveRemoteCreatedProblem,
+            "remoteUnbound", chainGunnerLiveRemoteUnbound,
+            "remoteBound", remoteBound,
+            "remoteIdCapDropped", chainGunnerLiveRemoteIdCapDropped,
+            "remoteRowsDropped", 0,
+            "remoteObservationErrors", chainGunnerLiveRemoteObservationErrors,
+            "clientMovement", chainGunnerLiveClientMoveRequested,
+            "movementTable", ChainGunnerLiveMovementTable,
+            "oldBugResidual", oldBugResidual,
+            "remoteProjectiles", ChainGunnerLiveRemoteRows(),
+            "replicas", ChainGunnerLiveReplicaRows(),
+            "replicaSampleFrames", chainGunnerLiveReplicaSampleFrames,
+            "replicaWorstDistance", ChainGunnerLiveWorstReplicaDistance(),
+            "manifestPath", chainGunnerLiveManifestPath,
+            "manifestSeen", chainGunnerLiveManifestSeen,
+            "manifestProblem", chainGunnerLiveManifestProblem,
+            "manifestRequested", chainGunnerLiveManifestCompleted,
+            "cameraSize", chainGunnerLiveCameraSize,
+            "cameraAspect", chainGunnerLiveCameraAspect,
+            "captureFailures", chainGunnerLiveCaptureFailures,
+            "createObserverInstalled", createInstalled,
+            "createObserverPoints", createPoints,
+            "createObserverDeferCountAvailable", createDeferAvailable,
+            "createObserverFrameTable", "chaingunner-create-frames.tsv",
+            "createObserverEventTable", "chaingunner-create-events.tsv",
+            "createObserverEventRows", createEventRows < 0 ? 0 : createEventRows,
+            "createObserverOverhead", "read-only Harmony; fixture overhead, not product time",
+            "createObserverFrameRows", createFrameRows < 0 ? 0 : createFrameRows,
+            "createObserverFrameDrops", ChainGunnerObserverInt("ChainGunnerObserverFrameRowDrops"),
+            "createObserverEventDrops", ChainGunnerObserverInt("ChainGunnerObserverEventDrops"),
+            "createObserverFailure", createInstallFailure,
+            "createObserverStatus", createStatus,
+            "checks", checks,
+            "conclusions", conclusions,
+            "unobserved", false,
+            "unobservedItems", new List<string>(),
+            "uncovered", false,
+            "uncoveredItems", new List<string>(),
+            "boundary", "Live-like two-actor fixture. Natural AI attack selection stays off: every "
+                + "attack is the original GunNutSpin1 root started on the prefab behavior's own ShootPoint "
+                + "with its own Cooldown. The host has no native PlayerController for the client, so the "
+                + "live aim point is fed from the product's own replicated remote pose (Peer.netPos) via "
+                + "AIBulletBank.FixedPlayerPosition (targetSource=fixedClientPose); when no pose exists the "
+                + "actor falls back to the host player (hostPlayerFallback). The second actor is published "
+                + "IgnoreForRoomClear=true so the original room gate keeps seeing one RoomClear enemy. The "
+                + "host player is the stationary control; only the client player walks. Frozen replicas are "
+                + "sampled, never driven; a client-side local chain root or a created-without-received id "
+                + "would be published as the legacy frozen-replica bug marker.");
+        fsData data;
+        fsResult result = new fsSerializer().TrySerialize(evidence, out data);
+        if (result.Failed)
+            throw new InvalidDataException("Live chain gunner evidence serialization failed: " + result.FormattedMessages);
+        File.WriteAllText(Path.Combine(output, "projectile-instance.json"),
+            fsJsonPrinter.PrettyJson(ChancebulonPlainJson(data)));
+        Log("CHAINGUNNER-LIVE-EVIDENCE written rows=" + frameRows.ToString(CultureInfo.InvariantCulture)
+            + " attacks=" + chainGunnerLiveAttacksCompleted.ToString(CultureInfo.InvariantCulture)
+            + " passed=" + (chainGunnerLivePassed ? 1 : 0)
+            + " harnessFailed=" + (chainGunnerLiveHarnessFailed ? 1 : 0));
+    }
+
+    private void ChainGunnerLiveTeardown()
+    {
+        chainGunnerLiveRunning = false;
+        try
+        {
+            for (int i = 0; i < chainGunnerLiveBullets.Count; i++)
+            {
+                ChainGunnerLiveBullet record = chainGunnerLiveBullets[i];
+                if (record.projectile != null) record.projectile.DieInAir();
+            }
+        }
+        catch (Exception) { }
+        for (int i = 0; i < chainGunnerLiveActors.Count; i++)
+        {
+            ChainGunnerLiveActor actor = chainGunnerLiveActors[i];
+            try { if (actor.bank != null && actor.spawnHandler != null) actor.bank.OnBulletSpawned -= actor.spawnHandler; }
+            catch (Exception) { }
+            try
+            {
+                if (actor.source != null && actor.source.RootBullet != null && !actor.source.RootBullet.IsEnded)
+                    actor.source.ForceStop();
+            }
+            catch (Exception) { }
+            try
+            {
+                if (actor.bank != null) actor.bank.FixedPlayerPosition = null;
+            }
+            catch (Exception) { }
+            try { if (actor.actor != null && actor.actor.gameObject != null) UnityEngine.Object.Destroy(actor.actor.gameObject); }
+            catch (Exception) { }
+            actor.actor = null;
+            actor.bank = null;
+            actor.root = null;
+        }
+        chainGunnerLivePlayer = null;
+    }
 }
