@@ -70,6 +70,18 @@ namespace EtgMultiplayer
         private int diagnosticRowNativeMask = -1;
         private readonly List<dfButton> diagnosticRowScan = new List<dfButton>();
 
+        // R1（5277）：标题主菜单（Foyer.DoMainMenu 的标题画面）不显示 PauseMenuPanel，
+        // 暂停菜单那行在这里点不到；所以同一行上传控件还要挂到原生标题按钮栈顶上，
+        // 键鼠/手柄同样走 df 的 UIKeyControls 上下导航链。
+        private MainMenuFoyerController diagnosticTitleRowOwner;
+        private dfButton diagnosticTitleRow;
+        private dfButton diagnosticTitleRowAnchor;
+        private dfControl diagnosticTitleRowAnchorDown;
+        private bool diagnosticTitleRowLinked;
+        private float diagnosticTitleRowRetryAt = -1f;
+        private int diagnosticTitleRowNativeMask = -1;
+        private readonly List<dfButton> diagnosticTitleRowScan = new List<dfButton>();
+
         private bool diagnosticConfigBound;
         private ConfigEntry<string> cfgDiagEndpoint, cfgDiagAppId, cfgDiagAppSecret, cfgDiagChatId;
 
@@ -304,10 +316,9 @@ namespace EtgMultiplayer
         }
 
         // D8：只报步骤，不报百分比。R5：截断要在文案里说出来。R6：ID 可复制。
-        private void RefreshDiagnosticLogRow()
+        private void SnapshotDiagnosticRowState(out DiagnosticUploadState state, out string message,
+            out string id, out string detail)
         {
-            DiagnosticUploadState state;
-            string message, id, detail;
             lock (diagnosticLock)
             {
                 state = diagnosticState;
@@ -315,10 +326,21 @@ namespace EtgMultiplayer
                 id = diagnosticUploadId;
                 detail = diagnosticDetail;
             }
+        }
+
+        private static bool DiagnosticStateBusy(DiagnosticUploadState state)
+        {
+            return state == DiagnosticUploadState.Collecting || state == DiagnosticUploadState.Compressing
+                || state == DiagnosticUploadState.Uploading;
+        }
+
+        private string DiagnosticRowText()
+        {
+            DiagnosticUploadState state;
+            string message, id, detail;
+            SnapshotDiagnosticRowState(out state, out message, out id, out detail);
             EnsureDiagnosticConfig();
             bool configured = cfgDiagAppSecret != null && !string.IsNullOrEmpty(cfgDiagAppSecret.Value);
-            bool busy = state == DiagnosticUploadState.Collecting || state == DiagnosticUploadState.Compressing
-                || state == DiagnosticUploadState.Uploading;
             // R6：ID 只活在界面里（D9），出现即写系统剪贴板，免得玩家手抄 40 位字符串。
             if (state == DiagnosticUploadState.Done && !diagnosticIdCopied && !string.IsNullOrEmpty(id))
             {
@@ -326,33 +348,61 @@ namespace EtgMultiplayer
                 diagnosticCopiedUntil = Time.unscaledTime + 4f;
                 if (!ClipboardBridge.SetText(id)) { diagnosticCopiedUntil = -1f; LogBoth("Diagnostic ID clipboard write failed."); }
             }
+            string text;
             if (state == DiagnosticUploadState.Done && !string.IsNullOrEmpty(id)
                 && Time.unscaledTime < diagnosticCopiedUntil)
-                diagnosticRow.Text = MenuText("Diagnostic ID copied to clipboard: ", "诊断日志 ID 已复制到剪贴板：") + id;
+                text = MenuText("Diagnostic ID copied to clipboard: ", "诊断日志 ID 已复制到剪贴板：") + id;
             else if (state == DiagnosticUploadState.Done && !string.IsNullOrEmpty(id))
-                diagnosticRow.Text = MenuText("Diagnostic ID ", "诊断日志 ID ") + id
+                text = MenuText("Diagnostic ID ", "诊断日志 ID ") + id
                     + MenuText(" (click to copy)", "（点击复制）");
             else if (state == DiagnosticUploadState.Collecting)
-                diagnosticRow.Text = MenuText("Diagnostic log: collecting (1/4)", "诊断日志：正在采集（1/4）");
+                text = MenuText("Diagnostic log: collecting (1/4)", "诊断日志：正在采集（1/4）");
             else if (state == DiagnosticUploadState.Compressing)
-                diagnosticRow.Text = MenuText("Diagnostic log: compressing (2/4)", "诊断日志：正在压缩（2/4）");
+                text = MenuText("Diagnostic log: compressing (2/4)", "诊断日志：正在压缩（2/4）");
             else if (state == DiagnosticUploadState.Uploading)
-                diagnosticRow.Text = MenuText("Diagnostic log: uploading (3/4)", "诊断日志：正在上传（3/4）");
+                text = MenuText("Diagnostic log: uploading (3/4)", "诊断日志：正在上传（3/4）");
             else if (state == DiagnosticUploadState.Failed)
-                diagnosticRow.Text = MenuText("Diagnostic log upload failed: ", "诊断日志上传失败：")
+                text = MenuText("Diagnostic log upload failed: ", "诊断日志上传失败：")
                     + (string.IsNullOrEmpty(message) ? MenuText("unknown", "原因未知") : message)
                     + MenuText(" (click to retry)", "（点击重试）");
             else
-                diagnosticRow.Text = configured
+                text = configured
                     ? MenuText("Upload diagnostic log", "上传诊断日志")
                     : MenuText("Upload diagnostic log (upload credentials not configured)",
                         "上传诊断日志（未配置上传凭据）");
             // 完成态那一行必须把 R5 的**截断降级**或保留范围说出来，不能让玩家以为拿到的是全文。
             if (state == DiagnosticUploadState.Done && !string.IsNullOrEmpty(detail))
-                diagnosticRow.Text += "  [" + detail + "]";
-            // R1：上传中禁用本行（步骤状态始终可见）；完成后仍可点击（复制 ID）。
-            diagnosticRow.IsEnabled = !busy;
-            diagnosticRow.IsInteractive = !busy;
+                text += "  [" + detail + "]";
+            return text;
+        }
+
+        // R1：上传中禁用本行（步骤状态始终可见）；完成后仍可点击（复制 ID）。
+        // 两张入口（暂停菜单 / 标题主菜单）共用这一份状态与文案，各自的导航链由调用方接/摘。
+        private bool ApplyDiagnosticRowState(dfButton row)
+        {
+            if (row == null) return false;
+            DiagnosticUploadState state;
+            string message, id, detail;
+            SnapshotDiagnosticRowState(out state, out message, out id, out detail);
+            bool busy = DiagnosticStateBusy(state);
+            row.Text = DiagnosticRowText();
+            row.IsEnabled = !busy;
+            row.IsInteractive = !busy;
+            return busy;
+        }
+
+        private bool DiagnosticRowBusy()
+        {
+            DiagnosticUploadState state;
+            string message, id, detail;
+            SnapshotDiagnosticRowState(out state, out message, out id, out detail);
+            return DiagnosticStateBusy(state);
+        }
+
+        private void RefreshDiagnosticLogRow()
+        {
+            if (diagnosticRow == null) return;
+            bool busy = ApplyDiagnosticRowState(diagnosticRow);
             LinkDiagnosticLogRow(!busy);
         }
 
@@ -420,6 +470,270 @@ namespace EtgMultiplayer
                 diagnosticDetail = detail;
                 diagnosticMessage = detail;
             }
+        }
+
+        // ------------------------------------------------------------------ R1：标题主菜单一行
+        // 标题画面（Foyer.DoMainMenu）不显示 PauseMenuPanel，暂停菜单那行在这里点不到；
+        // 5277 要求主菜单/前厅都能点，所以同一套上传控件还要挂在 MainMenuFoyerController
+        // 原生按钮栈的最上面一行，键鼠/手柄同样走 df 的 UIKeyControls 上下导航链。
+        private void TickDiagnosticTitleRow(MainMenuFoyerController menu)
+        {
+            if (menu == null || menu.QuitGameButton == null) return;
+            if (diagnosticTitleRowOwner != menu)
+            {
+                ResetDiagnosticTitleRow(false);
+                diagnosticTitleRowOwner = menu;
+            }
+            if (diagnosticTitleRow == null)
+            {
+                // 原生 layout 钩子还没跑过时 ConfigureNetworkMenuEntry 会建行；
+                // 这里再兜一次，失败后 2 秒退避（df 层次未激活时 AddControl 会抛）。
+                if (Time.unscaledTime >= diagnosticTitleRowRetryAt) ConfigureNetworkMenuEntry(menu);
+                if (diagnosticTitleRow == null) return;
+            }
+            if (diagnosticTitleRowNativeMask != NativeTitleRowMask(menu))
+            {
+                // 原生行集合变了（ContinueGame 出现/消失…）：本行跟着重排并重连导航。
+                if (!RelayoutDiagnosticTitleRow(menu)) { ResetDiagnosticTitleRow(true); return; }
+            }
+            RefreshDiagnosticTitleRow(menu);
+        }
+
+        private void ResetDiagnosticTitleRow(bool deferRetry)
+        {
+            if (diagnosticTitleRow != null)
+            {
+                try
+                {
+                    LinkDiagnosticTitleRow(false);
+                    // 与暂停菜单行同一套路：先从父面板摘掉再 Destroy，
+                    // 否则销毁队列里的控件仍会被 df 布局算进去。
+                    dfControl control = diagnosticTitleRow;
+                    if (control.Parent != null) control.Parent.RemoveControl(control);
+                    control.gameObject.SetActive(false);
+                    UnityEngine.Object.Destroy(control.gameObject);
+                }
+                catch (Exception) { }
+            }
+            diagnosticTitleRow = null;
+            diagnosticTitleRowAnchor = null;
+            diagnosticTitleRowAnchorDown = null;
+            diagnosticTitleRowLinked = false;
+            diagnosticTitleRowNativeMask = -1;
+            diagnosticTitleRowOwner = null;
+            diagnosticTitleRowRetryAt = deferRetry ? Time.unscaledTime + 2f : -1f;
+        }
+
+        private static dfButton[] TitleNativeRows(MainMenuFoyerController menu)
+        {
+            return new dfButton[] { menu.ContinueGameButton, menu.NewGameButton,
+                menu.XboxLiveButton, menu.ControlsButton, menu.QuitGameButton };
+        }
+
+        private static int NativeTitleRowMask(MainMenuFoyerController menu)
+        {
+            int mask = 0;
+            dfButton[] all = TitleNativeRows(menu);
+            for (int i = 0; i < all.Length; i++)
+                if (all[i] != null && all[i].IsVisible) mask |= 1 << i;
+            return mask;
+        }
+
+        // dfGUI 的 y **向下**增大（标题按钮沿 QuitGameButton 往上依次 -51/-102/…），
+        // 所以"最上面一行"是 y 最小、且可见的那一行。
+        private dfButton TopNativeTitleRow(MainMenuFoyerController menu)
+        {
+            diagnosticTitleRowScan.Clear();
+            foreach (dfButton button in TitleNativeRows(menu))
+                if (button != null && button.IsVisible) diagnosticTitleRowScan.Add(button);
+            if (diagnosticTitleRowScan.Count == 0) return null;
+            diagnosticTitleRowScan.Sort(delegate(dfButton a, dfButton b)
+            {
+                return a.RelativePosition.y.CompareTo(b.RelativePosition.y);
+            });
+            return diagnosticTitleRowScan[0];
+        }
+
+        private bool RelayoutDiagnosticTitleRow(MainMenuFoyerController menu)
+        {
+            if (diagnosticTitleRow == null) return false;
+            dfButton top = TopNativeTitleRow(menu);
+            if (top == null) return false;
+            // 行距取原生行之间的最小正间距（简中/英文下就是 51），不写死以免跟原生错位。
+            float pitch = 51f;
+            for (int i = 1; i < diagnosticTitleRowScan.Count; i++)
+            {
+                float gap = Mathf.Abs(diagnosticTitleRowScan[i].RelativePosition.y
+                    - diagnosticTitleRowScan[i - 1].RelativePosition.y);
+                if (gap > 20f && gap < pitch) pitch = gap;
+            }
+            bool anchorChanged = top != diagnosticTitleRowAnchor;
+            if (anchorChanged)
+            {
+                LinkDiagnosticTitleRow(false);
+                diagnosticTitleRowAnchor = top;
+                diagnosticTitleRowAnchorDown = null;
+                if (!LinkDiagnosticTitleRow(true)) return false;
+            }
+            diagnosticTitleRow.RelativePosition = new Vector3(menu.QuitGameButton.RelativePosition.x,
+                top.RelativePosition.y - pitch, top.RelativePosition.z);
+            diagnosticTitleRowNativeMask = NativeTitleRowMask(menu);
+            return true;
+        }
+
+        // 与暂停菜单行同一语义：上传中把导航指针绕过本行（dfGUI 的 Focus() 不交给禁用行，
+        // 否则上下键会卡在栈顶下不去/回不来）。原生标题链是循环链：QuitGameButton.down 指第一行。
+        private bool LinkDiagnosticTitleRow(bool linked)
+        {
+            if (diagnosticTitleRow == null || diagnosticTitleRowOwner == null) return false;
+            dfButton quit = diagnosticTitleRowOwner.QuitGameButton;
+            if (quit == null) return false;
+            if (linked == diagnosticTitleRowLinked) return true;
+            UIKeyControls quitKeys = quit.GetComponent<UIKeyControls>();
+            if (quitKeys == null) return false;
+            UIKeyControls rowKeys = diagnosticTitleRow.GetComponent<UIKeyControls>();
+            if (rowKeys == null) rowKeys = diagnosticTitleRow.gameObject.AddComponent<UIKeyControls>();
+            if (linked)
+            {
+                diagnosticTitleRowAnchorDown = quitKeys.down;
+                rowKeys.up = quit;
+                rowKeys.down = diagnosticTitleRowAnchorDown != null ? diagnosticTitleRowAnchorDown : quit;
+                rowKeys.left = rowKeys.right = null;
+                rowKeys.selectOnAction = true;
+                quitKeys.down = diagnosticTitleRow;
+                UIKeyControls below = rowKeys.down.GetComponent<UIKeyControls>();
+                if (below != null) below.up = diagnosticTitleRow;
+            }
+            else
+            {
+                quitKeys.down = diagnosticTitleRowAnchorDown;
+                if (diagnosticTitleRowAnchorDown != null)
+                {
+                    UIKeyControls below = diagnosticTitleRowAnchorDown.GetComponent<UIKeyControls>();
+                    if (below != null) below.up = quit;
+                }
+                rowKeys.up = null;
+                rowKeys.down = null;
+            }
+            diagnosticTitleRowLinked = linked;
+            return true;
+        }
+
+        private bool EnsureDiagnosticTitleRow(MainMenuFoyerController menu)
+        {
+            if (menu == null || menu.NewGameButton == null || menu.QuitGameButton == null) return false;
+            if (diagnosticTitleRowOwner != menu)
+            {
+                ResetDiagnosticTitleRow(false);
+                diagnosticTitleRowOwner = menu;
+            }
+            if (diagnosticTitleRow != null) return true;
+            if (Time.unscaledTime < diagnosticTitleRowRetryAt) return false;
+            try
+            {
+                dfButton source = menu.NewGameButton;
+                dfControl parent = source.Parent;
+                if (parent == null || parent.gameObject == null || !parent.gameObject.activeInHierarchy) return false;
+                dfButton row = parent.AddControl<dfButton>();
+                row.name = "EtgmDiagnosticUploadTitleRow";
+                row.Font = source.Font;
+                row.Atlas = source.Atlas;
+                row.TextScale = ApplyNetworkMenuTextScale(source.TextScale);
+                row.TextScaleMode = source.TextScaleMode;
+                row.TextColor = source.TextColor;
+                row.FocusTextColor = source.FocusTextColor;
+                row.HoverTextColor = source.HoverTextColor;
+                row.PressedTextColor = source.PressedTextColor;
+                row.DisabledTextColor = source.DisabledTextColor;
+                row.Shadow = source.Shadow;
+                row.ShadowColor = source.ShadowColor;
+                row.ShadowOffset = source.ShadowOffset;
+                row.Padding = new RectOffset(source.Padding.left, source.Padding.right,
+                    source.Padding.top, source.Padding.bottom);
+                row.AutoSize = false;
+                row.Pivot = source.Pivot;
+                row.TextAlignment = source.TextAlignment;
+                row.VerticalAlignment = source.VerticalAlignment;
+                row.Size = new Vector2(source.Size.x, source.Size.y);
+                row.IsVisible = true;
+                row.IsInteractive = true;
+                row.CanFocus = true;
+                row.Click += delegate { OnDiagnosticLogRowClicked(); };
+                row.GotFocus += delegate
+                {
+                    AkSoundEngine.PostEvent("Play_UI_menu_select_01", menu.gameObject);
+                };
+                SetLayerRecursive(row, source.gameObject.layer);
+                // 本行落在原生按钮栈顶上方；面板若开着裁剪会被整行切掉，与暂停菜单行同一个坑。
+                dfPanel panel = parent as dfPanel;
+                if (panel != null) panel.ClipChildren = false;
+                diagnosticTitleRow = row;
+                if (!RelayoutDiagnosticTitleRow(menu))
+                {
+                    ResetDiagnosticTitleRow(true);
+                    return false;
+                }
+                ApplyDiagnosticRowState(row);
+                LogBoth("Diagnostic upload row installed in the native title menu.");
+                return true;
+            }
+            catch (Exception e)
+            {
+                ResetDiagnosticTitleRow(true);
+                LogBoth("Diagnostic upload title row failed: " + e.Message);
+                return false;
+            }
+        }
+
+        // 并入 ConfigureNetworkMenuEntry 的同一条循环链：栈尾 QuitGameButton.down → 本行 → 原第一行。
+        // 上传中禁用或联机面板打开时从链里摘掉（本行仍显示步骤文案）。
+        private void LinkDiagnosticTitleNavigation(List<dfControl> order)
+        {
+            if (order == null || diagnosticTitleRow == null || DiagnosticRowBusy()) return;
+            if (networkMenuView != NetworkMenuView.Closed) return;
+            order.Insert(0, diagnosticTitleRow);
+        }
+
+        // SetMenuNavigation 重新写过原生链之后，同步本行的链接状态与撤销快照。
+        private void MarkDiagnosticTitleNavigation(List<dfControl> order)
+        {
+            if (diagnosticTitleRow == null) return;
+            bool included = order != null && order.Count > 0 && order[0] == diagnosticTitleRow;
+            if (included)
+            {
+                diagnosticTitleRowLinked = true;
+                diagnosticTitleRowAnchorDown = order.Count > 1 ? order[1] : null;
+                return;
+            }
+            diagnosticTitleRowLinked = false;
+            diagnosticTitleRowAnchorDown = null;
+            UIKeyControls rowKeys = diagnosticTitleRow.GetComponent<UIKeyControls>();
+            if (rowKeys != null)
+            {
+                rowKeys.up = null;
+                rowKeys.down = null;
+            }
+        }
+
+        private void RefreshDiagnosticTitleRow(MainMenuFoyerController menu)
+        {
+            if (diagnosticTitleRow == null) return;
+            bool busy = ApplyDiagnosticRowState(diagnosticTitleRow);
+            // 原生菜单空闲 20 秒会整体淡出（PREVENT_MAIN_MENU_TEXT 时整栈透明），
+            // 本行跟着同源按钮一起淡，避免标题画面上挂着一块永远亮着的行。
+            if (menu != null && menu.NewGameButton != null)
+                diagnosticTitleRow.Opacity = menu.NewGameButton.Opacity;
+            diagnosticTitleRow.IsVisible = networkMenuView == NetworkMenuView.Closed;
+            if (!diagnosticTitleRow.IsVisible || busy) LinkDiagnosticTitleRow(false);
+            else LinkDiagnosticTitleRow(true);
+        }
+
+        // 原生 DisableMainMenu 会禁用/隐藏标题按钮；本行必须一起离链并隐藏，
+        // 否则它会成为链上唯一可聚焦控件，随后场景切换还会指向已失效对象。
+        private void HideDiagnosticTitleRow()
+        {
+            LinkDiagnosticTitleRow(false);
+            if (diagnosticTitleRow != null) diagnosticTitleRow.IsVisible = false;
         }
 
         // ------------------------------------------------------------------ 后台执行体
