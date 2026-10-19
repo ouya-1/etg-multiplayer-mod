@@ -60,7 +60,10 @@
 //     really measured.
 //   * The object lives exactly one frame, which is why the observation hook is a Harmony postfix on
 //     `Projectile.Start` (the moment `SpawnManager.SpawnProjectile` instantiates it, still inside the
-//     synchronous fire call) and a Harmony postfix on `InstantlyDamageAllProjectile.ProcessEnemy`.
+//     synchronous fire call) and a Harmony PREFIX on `InstantlyDamageAllProjectile.ProcessEnemy` (the
+//     row must exist before that body's own `HealthHaver.ApplyDamage`, whose postfix credits the live
+//     health delta to that exact row; a postfix-written row would not exist yet, and a
+//     diedFrame/firstFrame window misses the same-frame Move as well).
 //     A LateUpdate sample can never see this object, so the live moments that are sampled are the
 //     original's own `Move()` (prefix: the object is positioned and alive) and its own `DieInAir`
 //     (prefix: the last live position); Motion records a real position row at each of them.
@@ -214,6 +217,10 @@ public sealed partial class RealPlayProbe
         public bool instantWhiteFlash, instantCameraFlash;
         public bool ambientStarted;
         public int firstFrame, diedFrame = -1;
+        // #45 FI-003: the frame this object's own Move() really ran on -- the frame the original's own
+        // ProcessEnemy/ApplyDamage chain executes in.  Damage attribution uses this row plus the live
+        // health delta it really produced, never a diedFrame/firstFrame window.
+        public int moveFrame = -1;
         public long spawnedAt, endedAt;
         public Vector2 origin;
         public bool visible;
@@ -317,6 +324,22 @@ public sealed partial class RealPlayProbe
     private int instantRoomPulseCreatedAtDispatch;
     private int instantRoomPulseHoldLimited, instantRoomPulseProducedCount;
     private Vector2 instantRoomPulseAim;
+    // #45 FI-003: the original's own HealthHaver.ApplyDamage call is synchronous inside its own
+    // ProcessEnemy call, so the ProcessEnemy prefix records the row and this pending (shot, actor, row)
+    // attribution; only that exact pending row may be credited with the live health delta.
+    private InstantRoomShot instantRoomPendingDamageShot;
+    private AIActor instantRoomPendingDamageActor;
+    private Dictionary<string, object> instantRoomPendingDamageRow;
+    private int instantRoomPendingDamageFrame = -1;
+    private float instantRoomPendingDamageHealthBefore = -1f;
+    private int instantRoomDamageCalls, instantRoomDamageAttributed, instantRoomDamageUnattributed;
+    private float instantRoomHealthDeltaTotal;
+    // #45 FI-004: the original's own ambient effect is spawned through SpawnManager.SpawnVFX and the
+    // returned object is parented under SpawnManager's own VFX root.  The generation callsite is the
+    // observation root; each matched spawn is recorded with the root check.
+    private int instantRoomAmbientSpawnCalls, instantRoomAmbientMatchedSpawns, instantRoomAmbientRootMismatch;
+    private int instantRoomAmbientFirstFrame = -1, instantRoomAmbientLastFrame = -1;
+    private readonly List<Dictionary<string, object>> instantRoomAmbientSpawns = new List<Dictionary<string, object>>();
     private Vector2 instantRoomFirePoint, instantRoomAxis, instantRoomPerpendicular;
     private float instantRoomPositiveClearance, instantRoomNegativeClearance, instantRoomRequiredClearance;
     private int instantRoomLaneCandidate, instantRoomLaneCandidates, instantRoomLaneScans;
@@ -330,6 +353,12 @@ public sealed partial class RealPlayProbe
         AccessTools.Field(typeof(InstantlyDamageAllProjectile), "DamagedEnemyVFX");
     private static readonly FieldInfo InstantRoomAmbientPrefabField =
         AccessTools.Field(typeof(InstantlyDamageAllProjectile), "AmbientVFX");
+    // #45 FI-004: the ambient objects the original really spawns are parented under SpawnManager's own
+    // VFX root (decompiled/SpawnManager.cs:19/:247-254/:412-417); these fields read that live root.
+    private static readonly FieldInfo InstantRoomSpawnManagerInstanceField =
+        AccessTools.Field(typeof(SpawnManager), "m_instance");
+    private static readonly FieldInfo InstantRoomSpawnManagerVfxField =
+        AccessTools.Field(typeof(SpawnManager), "VFX");
 
     // ---- real runtime discovery ------------------------------------------------
     // Walks the live PickupObjectDatabase and keeps every Gun that can really produce the original:
@@ -625,8 +654,22 @@ public sealed partial class RealPlayProbe
         // every actor the original's own 100-unit room query really reached.
         observation.Patch(AccessTools.Method(typeof(Projectile), "Start"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterStart"));
+        // #45 FI-003: the row must exist BEFORE the original's own body calls HealthHaver.ApplyDamage
+        // (decompiled/InstantlyDamageAllProjectile.cs:121-132), so the recording hook is a PREFIX: it
+        // writes the row with the true pre-damage health and the pending (shot, actor, row) attribution.
+        // The postfix only clears that pending attribution after the body returns.
+        observation.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "ProcessEnemy"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomBeforeProcessEnemy"));
         observation.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "ProcessEnemy"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterProcessEnemy"));
+        // #45 FI-004: the original's ambient effect is spawned through SpawnManager.SpawnVFX and the
+        // returned object is parented under SpawnManager's own VFX root.  Recording the live instance
+        // at that generation callsite is the generation-root observation; the previous Dungeon.transform
+        // sprite scan could only ever report 0.  Each overload is resolved separately and a miss is
+        // logged, never guessed.
+        InstantRoomPatchSpawnVfx(observation, new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) });
+        InstantRoomPatchSpawnVfx(observation, new Type[] { typeof(GameObject), typeof(bool) });
+        InstantRoomPatchSpawnVfx(observation, new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
         // The original's own Move is where a live position sample is possible (see the comment on the
         // handler). It is patched defensively: a missing method must not abort the whole entry, and the
         // gap is reported instead of being hidden.
@@ -650,6 +693,21 @@ public sealed partial class RealPlayProbe
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomBeforeTimedFreezeFrame"));
     }
 
+    // #45 FI-004: a missing SpawnVFX overload must not abort the entry; the unobserved generation path
+    // is logged and the ambient counters stay honest zeros instead of a guessed scene-root count.
+    private void InstantRoomPatchSpawnVfx(Harmony observation, Type[] signature)
+    {
+        MethodInfo spawnVfx = AccessTools.Method(typeof(SpawnManager), "SpawnVFX", signature);
+        if (spawnVfx == null)
+        {
+            Log("INSTANT-ROOM no SpawnManager.SpawnVFX with " + signature.Length
+                + " parameters to observe; ambient spawn calls stay unobserved");
+            return;
+        }
+        observation.Patch(spawnVfx,
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "InstantRoomAfterSpawnVfx"));
+    }
+
     public static void InstantRoomAfterStart(Projectile __instance)
     {
         RealPlayProbe p = instance;
@@ -662,7 +720,7 @@ public sealed partial class RealPlayProbe
     // Parameters are read through `__args` on purpose: a Harmony injection by name silently yields
     // null/0 when the native parameter is called something else, which would turn the whole target-set
     // observation into "nothing was ever received" without any error.
-    public static void InstantRoomAfterProcessEnemy(InstantlyDamageAllProjectile __instance,
+    public static void InstantRoomBeforeProcessEnemy(InstantlyDamageAllProjectile __instance,
         object[] __args)
     {
         RealPlayProbe p = instance;
@@ -675,6 +733,27 @@ public sealed partial class RealPlayProbe
             catch (Exception) { b = 0f; }
         }
         p.OnInstantRoomProcessEnemy(__instance, a, b);
+    }
+
+    // The original's own ProcessEnemy body has returned (its own ApplyDamage, when the actor satisfied
+    // its own filter, has already been credited from the pending row): clear the pending attribution so
+    // a later health call can never be credited to this row.
+    public static void InstantRoomAfterProcessEnemy(InstantlyDamageAllProjectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning || __instance == null) return;
+        p.ClearInstantRoomPendingDamage(__instance);
+    }
+
+    // #45 FI-004: postfix on SpawnManager.SpawnVFX (all three overloads).  The first argument is the
+    // prefab the caller passed; the result is the live instance really parented under SpawnManager's
+    // own VFX root.
+    public static void InstantRoomAfterSpawnVfx(object[] __args, ref GameObject __result)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.instantRoomRunning) return;
+        GameObject prefab = __args != null && __args.Length > 0 ? __args[0] as GameObject : null;
+        p.OnInstantRoomSpawnVfx(prefab, __result);
     }
 
     // The original's own Move runs inside Projectile.Update and ends with DieInAir, so a LateUpdate
@@ -702,6 +781,7 @@ public sealed partial class RealPlayProbe
         InstantRoomShot shot;
         if (!instantRoomByProjectile.TryGetValue(native, out shot)) return;
         shot.liveFrames++;
+        if (shot.moveFrame < 0) shot.moveFrame = Time.frameCount;
         if (Time.frameCount > instantRoomLastObjectFrame) instantRoomLastObjectFrame = Time.frameCount;
         if (instantRoomMotion) SampleInstantRoomPosition(shot, "move");
     }
@@ -838,12 +918,24 @@ public sealed partial class RealPlayProbe
             "valid", valid,
             "healthBefore", healthBefore,
             "healthAfter", -1f,
+            "healthDelta", -1f,
+            "damageObserved", false,
+            "moveFrame", shot.moveFrame < 0 ? Time.frameCount : shot.moveFrame,
             "placement", InstantRoomPlacement(target),
             "placedIndex", InstantRoomPlacedIndex(target));
         shot.received.Add(row);
         shot.receivedActors.Add(target);
         if (valid) shot.validActors.Add(target);
         shot.receivedOrder.Add(target);
+        // #45 FI-003: this row exists BEFORE the original's own body runs, so the ApplyDamage postfix
+        // inside that same synchronous ProcessEnemy call can credit this exact row by the live health
+        // delta.  (A postfix-written row would not exist yet; a diedFrame/firstFrame window misses the
+        // same-frame Move as well.)  The ProcessEnemy postfix clears this pending attribution again.
+        instantRoomPendingDamageShot = shot;
+        instantRoomPendingDamageActor = target;
+        instantRoomPendingDamageRow = row;
+        instantRoomPendingDamageFrame = Time.frameCount;
+        instantRoomPendingDamageHealthBefore = healthBefore;
         if (distance >= 0f && (shot.nearestDistance < 0f || distance < shot.nearestDistance))
             shot.nearestDistance = distance;
         if (distance > shot.farthestDistance) shot.farthestDistance = distance;
@@ -935,39 +1027,62 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    // The product's own damage-authority moment, observed read-only.  A call is attributed to this
-    // entry's own object only when that object really passed this actor to its own ProcessEnemy in
-    // the same frame, and the attribution is published; a call with no such object is left alone
-    // rather than credited.
+    // #45 FI-003: the original's own HealthHaver.ApplyDamage call is made synchronously from inside its
+    // own ProcessEnemy call (decompiled/InstantlyDamageAllProjectile.cs:121-132), and the ProcessEnemy
+    // PREFIX has just written that call's received row with the true pre-damage health.  The damage is
+    // therefore credited only to that exact pending (shot, actor, row) record, with the health delta the
+    // call really produced; no diedFrame/firstFrame window and no postfix-written row is involved.  A
+    // call that matches no pending row is counted and logged, never credited.
     private void OnInstantRoomDamage(HealthHaver health, float damage)
     {
         if (health == null) return;
         AIActor actor = InstantRoomActorFor(health);
         if (actor == null) return;
-        int frame = Time.frameCount;
-        InstantRoomShot best = null;
-        for (int i = 0; i < instantRoomShots.Count; i++)
+        instantRoomDamageCalls++;
+        InstantRoomShot shot = instantRoomPendingDamageShot;
+        Dictionary<string, object> row = instantRoomPendingDamageRow;
+        if (shot == null || row == null || instantRoomPendingDamageActor != actor
+            || Time.frameCount != instantRoomPendingDamageFrame)
         {
-            InstantRoomShot shot = instantRoomShots[i];
-            if (!shot.validActors.Contains(actor)) continue;
-            if (shot.diedFrame != frame && shot.firstFrame != frame) continue;
-            best = shot;
+            instantRoomDamageUnattributed++;
+            Log("INSTANT-ROOM damage unattributed actor=" + actor.name
+                + " reported=" + damage.ToString("R", CultureInfo.InvariantCulture)
+                + " frame=" + Time.frameCount);
+            return;
         }
-        if (best == null) return;
-        best.damageObserved = true;
-        best.damagedActors.Add(actor);
-        // The row is the one this object really appended for this actor inside its own Move().
-        int rowIndex = best.receivedOrder.IndexOf(actor);
-        if (rowIndex >= 0 && rowIndex < best.received.Count)
-        {
-            best.received[rowIndex]["healthAfter"] =
-                actor.healthHaver == null ? -1f : actor.healthHaver.GetCurrentHealth();
-            best.received[rowIndex]["damageObserved"] = true;
-        }
-        Log("INSTANT-ROOM damage ordinal=" + best.ordinal + " actor=" + actor.name
+        float healthBefore = instantRoomPendingDamageHealthBefore;
+        float healthAfter = health.GetCurrentHealth();
+        float delta = healthBefore - healthAfter;
+        shot.damageObserved = true;
+        shot.damagedActors.Add(actor);
+        row["healthAfter"] = healthAfter;
+        row["healthDelta"] = delta;
+        row["damageObserved"] = true;
+        row["damageReported"] = damage;
+        row["damageFrame"] = Time.frameCount;
+        instantRoomDamageAttributed++;
+        instantRoomHealthDeltaTotal += delta;
+        // One ApplyDamage per ProcessEnemy call: consume the pending attribution so a later health call
+        // is never double-credited to this row.
+        ClearInstantRoomPendingDamage(shot.native);
+        Log("INSTANT-ROOM damage ordinal=" + shot.ordinal + " actor=" + actor.name
             + " reported=" + damage.ToString("R", CultureInfo.InvariantCulture)
-            + " expected=" + best.expectedDamage.ToString("R", CultureInfo.InvariantCulture)
-            + " frame=" + frame);
+            + " expected=" + shot.expectedDamage.ToString("R", CultureInfo.InvariantCulture)
+            + " healthBefore=" + healthBefore.ToString("R", CultureInfo.InvariantCulture)
+            + " healthAfter=" + healthAfter.ToString("R", CultureInfo.InvariantCulture)
+            + " delta=" + delta.ToString("R", CultureInfo.InvariantCulture)
+            + " frame=" + Time.frameCount);
+    }
+
+    private void ClearInstantRoomPendingDamage(InstantlyDamageAllProjectile native)
+    {
+        if (instantRoomPendingDamageShot == null) return;
+        if (native != null && instantRoomPendingDamageShot.native != native) return;
+        instantRoomPendingDamageShot = null;
+        instantRoomPendingDamageActor = null;
+        instantRoomPendingDamageRow = null;
+        instantRoomPendingDamageFrame = -1;
+        instantRoomPendingDamageHealthBefore = -1f;
     }
 
     private AIActor InstantRoomActorFor(HealthHaver health)
@@ -1262,28 +1377,88 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    // The real ambient objects: sprites in the world playing the original's own configured ambient
-    // prefab and not parented to any projectile of this entry.  Read from the live scene.
+    // #45 FI-004: the original's own ambient effect is a real SpawnManager.SpawnVFX call from the
+    // coroutine its own Move starts (decompiled/InstantlyDamageAllProjectile.cs:50-53/:91-108), and the
+    // returned object is parented under SpawnManager's own VFX root
+    // (decompiled/SpawnManager.cs:19/:247-254/:412-417).  The generation callsite is therefore the only
+    // observation root: a spawn is recorded when the caller's prefab reference IS the live component's
+    // own AmbientVFX object, and the returned instance's ancestor chain is checked against that root.
+    // A scan that only walks Dungeon.transform can never see these objects (the 0 it reported was an
+    // observation-root miss, not a missing effect).
+    private void OnInstantRoomSpawnVfx(GameObject prefab, GameObject spawned)
+    {
+        instantRoomAmbientSpawnCalls++;
+        if (prefab == null || instantRoomAmbientPrefabObject == null || prefab != instantRoomAmbientPrefabObject) return;
+        instantRoomAmbientMatchedSpawns++;
+        Transform root = InstantRoomSpawnVfxRoot();
+        bool underRoot = spawned != null && root != null && InstantRoomTransformIsUnder(spawned.transform, root);
+        if (!underRoot) instantRoomAmbientRootMismatch++;
+        if (spawned != null)
+        {
+            instantRoomAmbientObjects.Add(spawned);
+            if (instantRoomAmbientFirstFrame < 0)
+            {
+                instantRoomAmbientFirstFrame = Time.frameCount;
+                Log("INSTANT-ROOM ambient first spawn object=" + spawned.name
+                    + " parent=" + (spawned.transform.parent == null ? "none" : spawned.transform.parent.name)
+                    + " underVfxRoot=" + underRoot + " frame=" + Time.frameCount);
+            }
+            instantRoomAmbientLastFrame = Time.frameCount;
+            if (instantRoomAmbientSpawns.Count < 4096)
+                instantRoomAmbientSpawns.Add(InstantRoomObjectRecord(
+                    "frame", Time.frameCount, "object", spawned.name,
+                    "parent", spawned.transform.parent == null ? null : spawned.transform.parent.name,
+                    "underVfxRoot", underRoot,
+                    "liveAfterSpawn", InstantRoomAmbientCount()));
+        }
+        Log("INSTANT-ROOM ambient spawn object=" + (spawned == null ? "null" : spawned.name)
+            + " prefabMatched=true underVfxRoot=" + underRoot
+            + " frame=" + Time.frameCount);
+    }
+
+    private static Transform InstantRoomSpawnVfxRoot()
+    {
+        try
+        {
+            if (InstantRoomSpawnManagerInstanceField == null || InstantRoomSpawnManagerVfxField == null) return null;
+            object manager = InstantRoomSpawnManagerInstanceField.GetValue(null);
+            if (manager == null) return null;
+            return InstantRoomSpawnManagerVfxField.GetValue(manager) as Transform;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static bool InstantRoomTransformIsUnder(Transform child, Transform root)
+    {
+        if (child == null || root == null) return false;
+        Transform current = child;
+        for (int i = 0; i < 64 && current != null; i++)
+        {
+            if (current == root) return true;
+            current = current.parent;
+        }
+        return false;
+    }
+
+    // Alive ambient instances recorded at the generation callsite.  A destroyed or pool-despawned
+    // object is pruned here, so the count and the peak describe the real live effect window.
     private int InstantRoomAmbientCount()
     {
-        if (instantRoomConfig == null || instantRoomConfig.ambientVfxName == null) return 0;
-        if (instantRoomAmbientPrefabObject == null) return 0;
-        Transform root = GameManager.Instance == null || GameManager.Instance.Dungeon == null
-            ? null : GameManager.Instance.Dungeon.transform;
-        if (root == null) return 0;
-        tk2dBaseSprite[] sprites = root.GetComponentsInChildren<tk2dBaseSprite>(true);
+        if (instantRoomAmbientObjects.Count == 0) return 0;
+        List<GameObject> dead = null;
         int count = 0;
-        for (int i = 0; i < sprites.Length; i++)
-        {
-            tk2dBaseSprite sprite = sprites[i];
-            if (sprite == null || sprite.gameObject == null) continue;
-            if (sprite.gameObject.name.IndexOf(instantRoomAmbientPrefabObject.name,
-                    StringComparison.Ordinal) < 0) continue;
-            if (sprite.transform.GetComponentInParent<Projectile>() != null) continue;
-            if (sprite.gameObject.activeInHierarchy) instantRoomAmbientObjects.Add(sprite.gameObject);
-        }
         foreach (GameObject obj in instantRoomAmbientObjects)
-            if (obj != null && obj.activeInHierarchy) count++;
+        {
+            if (obj == null || !obj.activeInHierarchy)
+            {
+                if (dead == null) dead = new List<GameObject>();
+                dead.Add(obj);
+                continue;
+            }
+            count++;
+        }
+        if (dead != null)
+            for (int i = 0; i < dead.Count; i++) instantRoomAmbientObjects.Remove(dead[i]);
         return count;
     }
 
@@ -2121,7 +2296,11 @@ public sealed partial class RealPlayProbe
             InstantRoomCheck(damaged > 0,
                 "the original's own direct damage really landed through HealthHaver.ApplyDamage damaged="
                 + damaged + " of " + processed + " totalBaseDamage="
-                + damageTotal.ToString("R", CultureInfo.InvariantCulture));
+                + damageTotal.ToString("R", CultureInfo.InvariantCulture)
+                + " damageCalls=" + instantRoomDamageCalls
+                + " attributed=" + instantRoomDamageAttributed
+                + " unattributed=" + instantRoomDamageUnattributed
+                + " healthDeltaTotal=" + instantRoomHealthDeltaTotal.ToString("R", CultureInfo.InvariantCulture));
             // The previous gate here read `receivedNoTarget == 0`: RoomHandler.ApplyActionToNearbyEnemies
             // only ever passes a live actor to its callback (it iterates the room's own activeEnemies
             // list), so that counter was 0 whenever the query ran at all and 0 when it never ran --
@@ -2162,7 +2341,12 @@ public sealed partial class RealPlayProbe
             InstantRoomCheck(instantRoomAmbientOutlived || instantRoomConfig == null
                 || !instantRoomConfig.doesAmbientVfx || instantRoomConfig.ambientVfxName == null,
                 "the original's ambient effect really outlived the one-frame object ambientObjects="
-                + instantRoomAmbientObjects.Count + " peak=" + instantRoomAmbientPeak);
+                + instantRoomAmbientObjects.Count + " peak=" + instantRoomAmbientPeak
+                + " spawnCalls=" + instantRoomAmbientSpawnCalls
+                + " matchedSpawns=" + instantRoomAmbientMatchedSpawns
+                + " rootMismatch=" + instantRoomAmbientRootMismatch
+                + " firstFrame=" + instantRoomAmbientFirstFrame
+                + " lastFrame=" + instantRoomAmbientLastFrame);
             // The radius bound: the original's own 100-unit radius exceeds this arena, so no
             // out-of-radius witness is claimed.  What IS checked is that every distance the original's
             // own query measured stays inside its own radius, which is the bound it really enforced.
@@ -2360,7 +2544,7 @@ public sealed partial class RealPlayProbe
             shots.Add(InstantRoomObjectRecord(
                 "ordinal", shot.ordinal, "worldId", shot.worldId,
                 "prefab", shot.projectile == null ? null : shot.projectile.name,
-                "firstFrame", shot.firstFrame, "diedFrame", shot.diedFrame,
+                "firstFrame", shot.firstFrame, "diedFrame", shot.diedFrame, "moveFrame", shot.moveFrame,
                 "oneFrameLife", shot.diedFrame != 0 && shot.diedFrame == shot.firstFrame,
                 "queryPosition", Vec(shot.queryPosition),
                 "expectedSet", shot.expectedSet, "receivedSet", shot.receivedSet,
@@ -2495,6 +2679,17 @@ public sealed partial class RealPlayProbe
             "instantFlags", instantRoomInstantFlags, "instantFrames", instantRoomInstantFlagFrames.Count,
             "ambientPeak", instantRoomAmbientPeak, "ambientObjects", instantRoomAmbientObjects.Count,
             "ambientOutlivedObject", instantRoomAmbientOutlived,
+            "ambientSpawnCalls", instantRoomAmbientSpawnCalls,
+            "ambientMatchedSpawns", instantRoomAmbientMatchedSpawns,
+            "ambientRootMismatch", instantRoomAmbientRootMismatch,
+            "ambientFirstFrame", instantRoomAmbientFirstFrame,
+            "ambientLastFrame", instantRoomAmbientLastFrame,
+            "ambientObservation", "SpawnManager.SpawnVFX postfix at the generation callsite: a spawn is recorded only when the caller's prefab reference is the live component's own AmbientVFX object, and the returned object's ancestor chain is checked against SpawnManager's own VFX root",
+            "ambientSpawns", instantRoomAmbientSpawns,
+            "damageCalls", instantRoomDamageCalls,
+            "damageAttributed", instantRoomDamageAttributed,
+            "damageUnattributed", instantRoomDamageUnattributed,
+            "healthDeltaTotal", instantRoomHealthDeltaTotal,
             "vfxHarnessCreated", instantRoomHarnessCreated, "vfxHarnessOwnedObjects", instantRoomOwnedVfx.Count,
             "vfxHarnessAvailable", instantRoomVfxHarnessAvailable,
             "damagedVfxConfigured", instantRoomConfig != null && instantRoomConfig.damagedEnemyVfxName != null,
