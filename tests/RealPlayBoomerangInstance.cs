@@ -110,6 +110,12 @@ public sealed partial class RealPlayProbe
         public bool collidesWithPlayer, collideWithTileMap;
         public bool synergy;
         public string discoverySource;
+        // #37 independent pressure (F5): the reload rhythm read from the live gun/module when the
+        // configuration was discovered, published in the run evidence so the observed creation rate
+        // can be checked against the real one instead of the offline dump.
+        public float runtimeReloadTime;
+        public int runtimeClipSize;
+        public float runtimeCooldownTime;
     }
 
     private sealed class BoomerangShot
@@ -167,6 +173,10 @@ public sealed partial class RealPlayProbe
     {
         public int level, throws, targetCount, concurrency;
         public int dispatched, peakAlive, peakSource;
+        // #37 independent pressure (F2/F5): presses issued for this level and presses that created
+        // nothing. "dispatched" counts confirmed throws only; these two keep the failed attempts
+        // readable next to it.
+        public int attempts, throwRetries;
         public float interval;
         // The real press times of this level throws (seconds, realtime), so the spacing that was
         // really issued is publishable instead of only the one that was intended.
@@ -221,6 +231,17 @@ public sealed partial class RealPlayProbe
     // attributed to the press that really made it instead of to whatever the level cursor reads a
     // few frames later (a charged module creates its projectile only on the release).
     private BoomerangLoadLevel boomerangPendingLevel;
+    // #37 independent pressure (F1/F2): one Performance press is one planned throw's attempt. The
+    // throw is counted only when the engine's own input path really created the projectile, and a
+    // press that created nothing is retried once on the next fresh gun copy instead of being counted.
+    // If that retry also creates nothing the drive stops, so the published load is honestly short and
+    // the existing checks fail instead of an unissued throw becoming a dispatched one.
+    private bool boomerangAttemptOpen, boomerangDriveAborted;
+    private BoomerangLoadLevel boomerangAttemptLevel;
+    private float boomerangAttemptPressAt;
+    private int boomerangAttemptShotsBefore, boomerangAttemptCount;
+    private int boomerangThrowRetries, boomerangRearmCount;
+    private readonly List<GameObject> boomerangRotatedGuns = new List<GameObject>();
     // Per-level live counts of the frames being sampled: this entry own live objects and the same
     // objects that the product own player-shot channel really carries. Both are cleared every frame,
     // so a level peak is a frame-sampled simultaneous count of that level own shots.
@@ -340,6 +361,12 @@ public sealed partial class RealPlayProbe
             ? 0 : chargeModule.chargeProjectiles.Count;
         config.longestChargeTime = chargeModule == null ? 0f : chargeModule.LongestChargeTime;
         config.moduleMaxChargeTime = chargeModule == null ? 0f : chargeModule.maxChargeTime;
+        // #37 independent pressure (F5): the reload rhythm of the live objects, read here so it is in
+        // every run's evidence. The rearm path (F1) never reads these: it reloads the real gun through
+        // the player's own inventory. The published values make the observed creation rate checkable.
+        config.runtimeReloadTime = gun.reloadTime;
+        config.runtimeClipSize = chargeModule == null ? -1 : chargeModule.numberOfShotsInClip;
+        config.runtimeCooldownTime = chargeModule == null ? -1f : chargeModule.cooldownTime;
         if (chargeModule != null && chargeModule.chargeProjectiles != null)
         {
             StringBuilder chargeTimes = new StringBuilder();
@@ -1258,7 +1285,9 @@ public sealed partial class RealPlayProbe
                 "targets", level.targetCount, "concurrency", level.concurrency,
                 "intervalMs", level.interval * 1000f,
                 "pressGapP50Ms", gaps.Count == 0 ? 0f : gaps[gaps.Count / 2],
-                "shots", shots, "peakSource", level.peakSource, "peakAlive", level.peakAlive,
+                "shots", shots, "created", shots, "attempts", level.attempts,
+                "throwRetries", level.throwRetries,
+                "peakSource", level.peakSource, "peakAlive", level.peakAlive,
                 "peakQueue", peakQueue,
                 "flightP50Ms", flights.Count == 0 ? 0f : flights[flights.Count / 2],
                 "returnSamples", returnSamples,
@@ -1335,8 +1364,14 @@ public sealed partial class RealPlayProbe
             where = boomerangFirePoint + boomerangAxis * (3.5f + index * 3.5f)
                 + perpendicular * (index == 0 ? 1.6f : -1.6f);
         else
-            where = boomerangFirePoint + boomerangAxis * ((index - 1) * 1f)
-                + perpendicular * (index % 2 == 0 ? 3.2f : -3.2f);
+            // #37 independent pressure (F4): a Performance level's extra targets sit further down the
+            // lane (5.0 / 6.5 units on the axis, alternating sides) instead of hugging the shooter, so
+            // the original "GatherTargetEnemies" chain really queues them and the outbound/return path
+            // is longer. 0/1 -- the only targets Motion ever uses -- keep their placement above, and
+            // every extra target stays inside the discovered maximumTraversalDistance (8.0) of the
+            // previously selected target.
+            where = boomerangFirePoint + boomerangAxis * (3.5f + (index - 1) * 1.5f)
+                + perpendicular * (index % 2 == 0 ? 1.6f : -1.6f);
         AIActor target = AIActor.Spawn(boomerangTargetPrefab, where, room, false,
             AIActor.AwakenAnimationType.Default, false);
         if (target == null)
@@ -1537,7 +1572,7 @@ public sealed partial class RealPlayProbe
             float fired = 0f;
             float interval = requested <= 0 ? 1f : Mathf.Max(0.35f, (float)seconds / (requested + 1f));
             float windowEnd = boomerangStartedAt + boomerangWindowSeconds;
-            while (Time.realtimeSinceStartup < windowEnd)
+            while (Time.realtimeSinceStartup < windowEnd && !boomerangDriveAborted)
             {
                 if (role == "A" && boomerangDispatched < requested && Time.realtimeSinceStartup >= boomerangFireAt)
                 {
@@ -1545,32 +1580,68 @@ public sealed partial class RealPlayProbe
                     // before the next press begins, so the charged stages never overlap.
                     if (boomerangPulseStage == 0)
                     {
-                        // #37 independent pressure: in Performance every press belongs to a level, and a
-                        // level's own real targets are spawned before its first press so the original
-                        // `GatherTargetEnemies` really queues them. Motion keeps the one serial schedule.
-                        BoomerangLoadLevel level = boomerangMotion ? null : BoomerangNextLevel(room);
-                        // The press owns the level: the projectile it creates is attributed to it when
-                        // the engine really starts the object, whatever frame that lands on.
-                        boomerangPendingLevel = level;
-                        DispatchBoomerang(room, fired, level);
-                        fired += 1f;
-                        boomerangDispatched++;
-                        if (level == null)
+                        if (boomerangMotion)
                         {
+                            // Motion keeps the serial schedule it always had: one gun, one throw at a
+                            // time; the level schedule and the gun rotation are Performance only.
+                            boomerangPendingLevel = null;
+                            DispatchBoomerang(room, fired, null);
+                            fired += 1f;
+                            boomerangDispatched++;
                             boomerangFireAt = Time.realtimeSinceStartup + interval;
                         }
-                        else
+                        else if (BoomerangArmLoadGun())
                         {
-                            level.dispatched++;
-                            level.presses.Add(Time.realtimeSinceStartup);
-                            level.interval = BoomerangLoadInterval(level);
-                            boomerangFireAt = Time.realtimeSinceStartup + level.interval;
+                            // #37 independent pressure (F1/F2): in Performance every press belongs to a
+                            // level and is a real attempt on a freshly loaded copy of the original gun.
+                            // A level's own real targets are spawned before its first press so the
+                            // original `GatherTargetEnemies` really queues them. The throw is counted
+                            // only when that press really created a projectile, settled by
+                            // BoomerangCloseAttempt once the pulse has returned to stage 0.
+                            BoomerangLoadLevel level = boomerangAttemptLevel != null
+                                ? boomerangAttemptLevel : BoomerangNextLevel(room);
+                            if (level == null)
+                            {
+                                boomerangLoadFailure = "the Performance schedule had no level left for a"
+                                    + " planned throw dispatched=" + boomerangDispatched
+                                    + " requested=" + requested;
+                                boomerangDriveAborted = true;
+                                Log("BOOMERANG load-aborted " + boomerangLoadFailure);
+                            }
+                            else
+                            {
+                                if (boomerangAttemptLevel == null)
+                                {
+                                    boomerangAttemptLevel = level;
+                                    boomerangAttemptCount = 0;
+                                }
+                                // The press owns the level: the projectile it creates is attributed to
+                                // it when the engine really starts the object, whatever frame that is.
+                                boomerangPendingLevel = level;
+                                boomerangAttemptShotsBefore = boomerangShots.Count;
+                                boomerangAttemptPressAt = Time.realtimeSinceStartup;
+                                boomerangAttemptOpen = true;
+                                boomerangAttemptCount++;
+                                level.attempts++;
+                                DispatchBoomerang(room, fired, level);
+                                fired += 1f;
+                            }
                         }
                     }
                 }
                 AdvanceBoomerangPulse();
                 boomerangObservedSeconds = Time.realtimeSinceStartup - boomerangStartedAt;
                 yield return null;
+            }
+            // The window can close in the middle of a press; settle that press before validation so the
+            // published counts and the checks read the same attempt state, and clear the forced input
+            // instead of leaving a pulse half-driven through the drain grace.
+            if (boomerangAttemptOpen || boomerangPulseStage != 0)
+            {
+                Log("BOOMERANG window-close pulseStage=" + boomerangPulseStage
+                    + " attemptOpen=" + boomerangAttemptOpen);
+                EndBoomerangPulse();
+                BoomerangCloseAttempt();
             }
             // The return must really finish: wait a bounded grace for the world to retire this
             // entry's own objects, and report an honest non-drain instead of a silent pass.
@@ -1595,6 +1666,9 @@ public sealed partial class RealPlayProbe
         {
             boomerangRunning = false;
             EndBoomerangPulse();
+            // A press still open at teardown is settled against what it really created, so the final
+            // published counts never silently lose the last attempt.
+            if (boomerangAttemptOpen) BoomerangCloseAttempt();
             BeginProjectileCasePhase(0);
             Application.targetFrameRate = oldFps;
             QualitySettings.vSyncCount = oldVsync;
@@ -1605,14 +1679,28 @@ public sealed partial class RealPlayProbe
                 boomerangPlayer.usingForcedInput = false;
                 boomerangPlayer.forcedInput = Vector2.zero;
             }
-            if (boomerangWeaponGranted && boomerangEquipped != null && boomerangPlayer != null)
+            // #37 independent pressure (F1/F6): the rearm rotates through real gun copies. The previous
+            // gun is restored first, the final copy is unequipped and every rotated-out copy is
+            // destroyed, so no fixture object is left behind to pollute the frame/GC readings.
+            if (boomerangWeaponGranted && boomerangPlayer != null)
             {
-                if (boomerangPreviousGun != null && boomerangPlayer.inventory.AllGuns.Contains(boomerangPreviousGun))
-                    boomerangPlayer.ChangeToGunSlot(boomerangPlayer.inventory.AllGuns.IndexOf(boomerangPreviousGun), false);
-                boomerangPlayer.inventory.RemoveGunFromInventory(boomerangEquipped);
-                UnityEngine.Object.Destroy(boomerangEquipped.gameObject);
-                Log("BOOMERANG unequip gun=" + boomerangEquippedSlot);
+                GunInventory inventory = boomerangPlayer.inventory;
+                if (boomerangPreviousGun != null && inventory != null && inventory.AllGuns != null
+                    && inventory.AllGuns.Contains(boomerangPreviousGun))
+                    boomerangPlayer.ChangeToGunSlot(inventory.AllGuns.IndexOf(boomerangPreviousGun), false);
+                if (boomerangEquipped != null)
+                {
+                    if (inventory != null && inventory.AllGuns != null
+                        && inventory.AllGuns.Contains(boomerangEquipped))
+                        inventory.RemoveGunFromInventory(boomerangEquipped);
+                    if (boomerangEquipped.gameObject != null)
+                        boomerangRotatedGuns.Add(boomerangEquipped.gameObject);
+                    Log("BOOMERANG unequip gun=" + boomerangEquippedSlot + " rearms=" + boomerangRearmCount);
+                    boomerangEquipped = null;
+                }
             }
+            foreach (GameObject rotated in boomerangRotatedGuns) if (rotated != null) UnityEngine.Object.Destroy(rotated);
+            boomerangRotatedGuns.Clear();
             foreach (GameObject obj in boomerangSources) if (obj != null) UnityEngine.Object.Destroy(obj);
             foreach (AIActor target in boomerangTargets) if (target != null) UnityEngine.Object.Destroy(target.gameObject);
             if (adjusted && boomerangPlayer != null && boomerangPlayer.healthHaver != null && boomerangPlayer.healthHaver.IsAlive)
@@ -1680,6 +1768,103 @@ public sealed partial class RealPlayProbe
             + " target=" + (target == null ? "lane" : target.name));
     }
 
+    // #37 independent pressure (F1): a real attempt needs a fully loaded copy of the original gun.
+    // The discovered configuration cannot carry two throws at once on one gun (single-shot clip and a
+    // one-second reload), so the fixture rotates through copies of the same running-database prefab
+    // through the player's own inventory path. This is not a second way to fire: the copy is created
+    // and initialised by the product, and the projectile is still produced by the engine's own input
+    // path. The previous copy is removed (never destroyed here, so the object it made is untouched)
+    // and retired in teardown. A frame that cannot arm a copy simply does not press and retries the
+    // next frame; the attempt is still not counted until a real projectile appears.
+    private bool BoomerangArmLoadGun()
+    {
+        if (boomerangPlayer == null || boomerangConfig == null || boomerangConfig.gun == null) return false;
+        GunInventory inventory = boomerangPlayer.inventory;
+        if (inventory == null) return false;
+        try
+        {
+            if (boomerangEquipped != null)
+            {
+                if (inventory.AllGuns != null && inventory.AllGuns.Contains(boomerangEquipped))
+                    inventory.RemoveGunFromInventory(boomerangEquipped);
+                if (boomerangEquipped.gameObject != null)
+                    boomerangRotatedGuns.Add(boomerangEquipped.gameObject);
+                boomerangEquipped = null;
+            }
+            Gun fresh = inventory.AddGunToInventory(boomerangConfig.gun, true);
+            if (fresh == null)
+            {
+                Log("BOOMERANG rearm-failed reason=inventory-refused copy rearms=" + boomerangRearmCount);
+                return false;
+            }
+            fresh.CurrentAmmo = fresh.AdjustedMaxAmmo;
+            boomerangEquipped = fresh;
+            boomerangRearmCount++;
+            if (boomerangPlayer.CurrentGun != fresh)
+            {
+                int slot = inventory.AllGuns.IndexOf(fresh);
+                if (slot >= 0) boomerangPlayer.ChangeToGunSlot(slot, true);
+            }
+            if (boomerangPlayer.CurrentGun != fresh)
+            {
+                Log("BOOMERANG rearm-failed reason=copy-not-current gun=" + fresh.PickupObjectId);
+                return false;
+            }
+            Log("BOOMERANG rearm count=" + boomerangRearmCount + " gun=" + fresh.PickupObjectId
+                + " ammo=" + fresh.CurrentAmmo + " guns=" + inventory.AllGuns.Count);
+            return true;
+        }
+        catch (Exception error)
+        {
+            Log("BOOMERANG rearm-failed reason=" + error.GetType().Name + " copy rearms=" + boomerangRearmCount);
+            return false;
+        }
+    }
+
+    // #37 independent pressure (F2): a Performance press is settled by what the engine really created,
+    // not by the press. A throw whose pulse produced no projectile is not counted; it is retried once
+    // on the next fresh gun copy, and after that the drive stops so the load is published as short and
+    // the existing checks fail. An unissued throw is never turned into a dispatched one.
+    private void BoomerangCloseAttempt()
+    {
+        if (!boomerangAttemptOpen) return;
+        boomerangAttemptOpen = false;
+        BoomerangLoadLevel level = boomerangAttemptLevel;
+        int created = boomerangShots.Count - boomerangAttemptShotsBefore;
+        if (created > 0)
+        {
+            boomerangDispatched++;
+            if (level != null)
+            {
+                level.dispatched++;
+                level.presses.Add(boomerangAttemptPressAt);
+                level.interval = BoomerangLoadInterval(level);
+                // The spacing is measured from the press that really created the object, exactly the
+                // same way the pre-rearm drive paced its throws; the pulse stays the engine's own floor.
+                boomerangFireAt = boomerangAttemptPressAt + level.interval;
+            }
+            else boomerangFireAt = Time.realtimeSinceStartup + BoomerangPilotSpacingSeconds;
+            Log("BOOMERANG throw-confirmed level=" + (level == null ? 0 : level.level)
+                + " attempt=" + boomerangAttemptCount + " created=" + created
+                + " dispatched=" + boomerangDispatched + " retries=" + boomerangThrowRetries);
+            boomerangAttemptLevel = null;
+            boomerangAttemptCount = 0;
+            return;
+        }
+        boomerangThrowRetries++;
+        if (level != null) level.throwRetries++;
+        Log("BOOMERANG throw-unconfirmed level=" + (level == null ? 0 : level.level)
+            + " attempt=" + boomerangAttemptCount + " retries=" + boomerangThrowRetries);
+        if (boomerangAttemptCount >= 2)
+        {
+            boomerangLoadFailure = "a planned Performance throw created no real boomerang after "
+                + boomerangAttemptCount + " presses level=" + (level == null ? 0 : level.level);
+            boomerangDriveAborted = true;
+            Log("BOOMERANG load-aborted " + boomerangLoadFailure);
+        }
+        else boomerangFireAt = Time.realtimeSinceStartup + BoomerangPilotSpacingSeconds;
+    }
+
     // One frame of the drive. Called once per loop iteration, so each stage occupies at least one
     // whole frame: the coroutine resumes after that frame's Update, so the value written here is the
     // one the next frame's Update reads.
@@ -1718,6 +1903,9 @@ public sealed partial class RealPlayProbe
                 // (decompiled/PlayerController.cs:8481), so ending the pulse here is what lets the
                 // next press reach a gun that is no longer firing.
                 EndBoomerangPulse();
+                // #37 independent pressure (F2): the pulse is over, so the attempt it carried can now
+                // be settled against what the engine really created.
+                BoomerangCloseAttempt();
                 return;
             }
         }
@@ -2027,6 +2215,11 @@ public sealed partial class RealPlayProbe
             "chargeProjectileCount", boomerangConfig.chargeProjectileCount,
             "longestChargeTime", boomerangConfig.longestChargeTime,
             "moduleMaxChargeTime", boomerangConfig.moduleMaxChargeTime,
+            // #37 independent pressure (F5): the reload rhythm read from the live gun/module at
+            // discovery, so the observed creation rate is checkable inside the run evidence.
+            "reloadTime", boomerangConfig.runtimeReloadTime,
+            "moduleNumberOfShotsInClip", boomerangConfig.runtimeClipSize,
+            "moduleCooldownTime", boomerangConfig.runtimeCooldownTime,
             "chargeProjectileTimes", boomerangConfig.chargeProjectileTimes,
             "chargeProjectileTypes", boomerangConfig.chargeProjectileTypes,
             "discoverySource", boomerangConfig.discoverySource,
@@ -2048,6 +2241,9 @@ public sealed partial class RealPlayProbe
             "performanceFloor", BoomerangPerformanceFloor,
             "loadLevels", BoomerangLoadLevelRows(),
             "loadTargetsSpawned", boomerangLoadTargetsSpawned,
+            // #37 independent pressure (F5): presses that created nothing and gun copies armed, so a
+            // reader can tell a short load from a drive that never issued its throws.
+            "throwRetries", boomerangThrowRetries, "rearmCount", boomerangRearmCount,
             "windowSeconds", boomerangWindowSeconds,
             "returnError", BoomerangObject(
                 "referenceRadius", BoomerangReturnRadius,
