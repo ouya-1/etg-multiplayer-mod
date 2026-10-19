@@ -390,8 +390,21 @@ ALLOC-RECORDER-PLAN-TESTS exit=0
 
 | 臂 | 源码 | DLL | SHA256 |
 | --- | --- | --- | --- |
-| A（修改前记录仪） | 784a8b7 的两个计时文件（无 Plan 模块） | build/A-recorder-before/EtgMultiplayerMod.dll | E9B187C54F115DD19C316CC536062D2D3E4E481DD4CB1EB80D9EF3FE561B2624 |
-| B（仅含上述修正） | 工作树 HEAD + 本轮改动 | build/B-recorder-after/EtgMultiplayerMod.dll | 47E3E2E4754221C09BB3F5C18C3CE7923C3EE8DDA26D865EE3076DF278AF60B8 |
+| A（修改前记录仪） | 784a8b7 的两个计时文件（无 Plan 模块） | build/A-recorder-before/EtgMultiplayerMod.dll | EB57AC7A19CE5C9046825FE13A5A165A2DA8D837DB6B2AC4D2693DF46CEC559D（4,004,352 B） |
+| B（仅含上述修正） | 1cb7f7d 的两个计时文件 + Plan 模块 | build/B-recorder-after/EtgMultiplayerMod.dll | E4BB6FE5202003EDBD228A3FC2D277BF18856F942523E1C5724B32DEC051A456（4,006,400 B） |
+
+身份账本 build/recorder-ab-arms.json（含 baseCommit、两臂源码出处、编译器命令行、字节数）；
+核对入口 `tests/verify_recorder_ab_arms.ps1`（只读，跑测方每对运行前执行）：
+
+```
+OK armA EB57AC7A…559D bytes=4004352
+OK armB E4BB6FE5…A456 bytes=4006400
+RECORDER-AB-ARMS VERIFIED base=1cb7f7d4807394eeca664675aa668784bde7c8c3
+```
+
+**编译器非确定性说明**：`.NET Framework 4.0 csc` 每次编译写入新的 MVID，重建会产生不同字节。
+因此身份口径是“已提交源码 + 冻结的 rsp + 账本里的 SHA256”；冻结后不再重建这两只 DLL，
+若重跑核对出现 DRIFT，说明文件被动过而不是源码变了。
 
 两臂由同一份 `build/product-compile.rsp` 派生（只替换上面两个文件、移除 Plan 模块、改 `-out`），
 除记录仪外源码完全相同。
