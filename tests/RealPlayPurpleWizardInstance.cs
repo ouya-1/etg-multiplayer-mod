@@ -360,7 +360,17 @@ public sealed partial class RealPlayProbe
     private int purpleWizardRemoteReceived, purpleWizardRemoteMissingProjectile, purpleWizardRemoteMissingSprite;
     private int purpleWizardRemoteRendererDisabled, purpleWizardRemoteOnScreen, purpleWizardRemoteSampled;
     private int purpleWizardRemoteRowsDropped;
-    private const int PurpleWizardRemoteMaximumIds = 64;
+    private int purpleWizardRemoteIdCapDropped;
+    private int purpleWizardRemoteSampleRowsDropped;
+    private readonly List<uint> purpleWizardRemoteIdCapDroppedIds = new List<uint>();
+    // #56 P4 (HelicopterLightning precedent, #70): the received-id set is bounded, but the bound has
+    // to sit above this case's true worst case or a busy overlap window truncates the client's id list
+    // and manufactures a "never received host id" gap. 64 was below the real P4 peak (a 20 s eight-way
+    // overlap run reaches world id 118), so the P4 rerun lost ids 112/118 and the wrapper read the
+    // truncation as a product defect. 256 covers the observed peak with margin; anything refused
+    // beyond it is remembered BY ID and published as an uncovered truncation, never silently dropped.
+    private const int PurpleWizardRemoteMaximumIds = 256;
+    private const int PurpleWizardRemoteMaximumIdDrops = 512;
     private const int PurpleWizardRemoteMaximumSamples = 2400;
     // C6: a non-finite measurement is unusable, so it is counted and published instead of being
     // silently coerced into a failed product comparison.
@@ -1313,7 +1323,8 @@ public sealed partial class RealPlayProbe
     private void ObservePurpleWizardReplicas(Camera camera)
     {
         // The id set is bounded: the per-id guard below refuses to record a new id once the bound is
-        // reached and counts the refusal, so a busy world cannot grow the evidence without limit.
+        // reached, counts the refusal and remembers the refused id, so a busy world cannot grow the
+        // evidence without limit and a truncated list is never mistaken for a complete one.
         try
         {
             IDictionary worlds = Field<IDictionary>("remoteProjectiles");
@@ -1326,7 +1337,20 @@ public sealed partial class RealPlayProbe
                     if ((uint)candidate["id"] == id) { row = candidate; break; }
                 if (row == null)
                 {
-                    if (purpleWizardRemoteRows.Count >= PurpleWizardRemoteMaximumIds) { purpleWizardRemoteRowsDropped++; continue; }
+                    if (purpleWizardRemoteRows.Count >= PurpleWizardRemoteMaximumIds)
+                    {
+                        // A refused id is remembered by id, not just counted: the wrapper must be able
+                        // to tell "the list was truncated before this host id arrived" from "this host
+                        // id was really never received" (the distinction HelicopterLightning draws).
+                        purpleWizardRemoteRowsDropped++;
+                        if (purpleWizardRemoteIdCapDroppedIds.Count < PurpleWizardRemoteMaximumIdDrops
+                            && !purpleWizardRemoteIdCapDroppedIds.Contains(id))
+                        {
+                            purpleWizardRemoteIdCapDroppedIds.Add(id);
+                            purpleWizardRemoteIdCapDropped++;
+                        }
+                        continue;
+                    }
                     row = ChancebulonObject("id", id, "spriteId", -1, "spriteName", null, "collection", null,
                         "rendererEnabled", false, "samples", 0, "onScreenSamples", 0,
                         "missingProjectileSamples", 0, "missingSpriteSamples", 0,
@@ -1374,7 +1398,7 @@ public sealed partial class RealPlayProbe
                     positions.Add(ChancebulonObject("frame", Time.frameCount,
                         "x", world.x, "y", world.y,
                         "onScreen", PurpleWizardOnScreen(camera, world)));
-                else purpleWizardRemoteRowsDropped++;
+                else { purpleWizardRemoteRowsDropped++; purpleWizardRemoteSampleRowsDropped++; }
                 if (PurpleWizardOnScreen(camera, world))
                 {
                     row["onScreenSamples"] = (int)row["onScreenSamples"] + 1;
@@ -2014,6 +2038,16 @@ public sealed partial class RealPlayProbe
         if (purpleWizardRemoteSampled == 0)
             PurpleWizardUnobserved("peersSync", "a replica whose Projectile really existed",
                 "every received replica had a null or destroyed Projectile, which is a not-observed state");
+        // #56 P4: an id list that refused replicas is a truncated list, and a truncated list cannot
+        // answer whether the client received every host id. It is published as an uncovered item (no
+        // verdict) instead of being read as "everything was received"; the bound now sits above the
+        // observed peak, so this only fires if a future run really outgrows it.
+        if (purpleWizardRemoteIdCapDroppedIds.Count > 0)
+            PurpleWizardUncovered("the client's complete received-id set",
+                purpleWizardRemoteIdCapDroppedIds.Count + " distinct replicated id(s) were refused by "
+                + "PurpleWizardRemoteMaximumIds (" + PurpleWizardRemoteMaximumIds
+                + "), so remoteProjectiles is a truncated list and cannot answer whether the client"
+                + " received every host id");
         if (purpleWizardRemoteOnScreen == 0)
             PurpleWizardUnobserved("peersSync", "a received replica seen inside the viewport",
                 "no replica projected inside the camera rectangle at any sampled frame");
@@ -3138,6 +3172,11 @@ public sealed partial class RealPlayProbe
             "remoteMissingSpriteSamples", purpleWizardRemoteMissingSprite,
             "remoteRendererDisabledSamples", purpleWizardRemoteRendererDisabled,
             "remoteRowsDropped", purpleWizardRemoteRowsDropped,
+            "remoteIdLimit", PurpleWizardRemoteMaximumIds,
+            "remoteIdCapDropped", purpleWizardRemoteIdCapDropped,
+            "remoteIdCapDroppedIds", new List<uint>(purpleWizardRemoteIdCapDroppedIds),
+            "remoteSampleRowsDropped", purpleWizardRemoteSampleRowsDropped,
+            "remoteTruncated", purpleWizardRemoteIdCapDropped > 0,
             "remoteSampleLimit", PurpleWizardRemoteMaximumSamples,
             // C1/C4: what view the on-screen judgement used, and how much of the window had bullets.
             "windowFrames", purpleWizardWindowFrames,

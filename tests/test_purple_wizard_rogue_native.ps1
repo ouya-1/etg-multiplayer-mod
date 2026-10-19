@@ -151,10 +151,25 @@ try{
     # B's own runs was structurally always empty, which made a client that received nothing
     # indistinguishable from one that received everything.
     $receipt.clientIds=@($b.remoteProjectiles|ForEach-Object {[uint32]$_.id}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    # #56 P4: the client's received-id list is bounded. A truncated list must never be read as "the
+    # client never received this id" -- that false claim is what failed the 20 s overlap run. The
+    # driver publishes the bound and the ids it refused; a missing host id inside that refused list is
+    # explained by the truncation (recorded, not judged never-received), while a missing host id
+    # outside it is still a real fail-closed never-received failure.
+    $receipt.clientIdLimit=[int]$b.remoteIdLimit
+    $receipt.clientRowsDropped=[int]$b.remoteRowsDropped
+    $receipt.clientSampleRowsDropped=[int]$b.remoteSampleRowsDropped
+    $receipt.clientTruncated=[bool]$b.remoteTruncated
+    $receipt.clientIdCapDropped=@($b.remoteIdCapDroppedIds|ForEach-Object {[uint32]$_}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     if($receipt.hostIds.Count -eq 0){throw 'The authority did not publish a rogue world id.'}
     if($receipt.clientIds.Count -eq 0){throw 'The client received no replicated projectile at all.'}
     $missing=@($receipt.hostIds|Where-Object {$_ -notin $receipt.clientIds})
-    if($missing.Count -ne 0){throw "The client never received host projectile id(s): $($missing -join ',')"}
+    if($missing.Count -ne 0){
+        $unexplained=@($missing|Where-Object {$_ -notin $receipt.clientIdCapDropped})
+        if($unexplained.Count -ne 0){throw "The client never received host projectile id(s): $($unexplained -join ',')"}
+        throw ("The client's received-id evidence is truncated at the fixture's own bound ("+$receipt.clientIdLimit+
+            " distinct ids); host id(s) "+($missing -join ',')+" were refused by that bound, so they cannot be judged never-received.")
+    }
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
     # The stress axis is the ticket's own overlapping condition, not merely N complete volleys run one
