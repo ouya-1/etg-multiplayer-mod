@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-19（N 轮，#238 单敌甩链锤夹具与双端原生基线）：夹具交付并 PASS，攻击期卡顿未复现三连、无产品定位，#238 保持 open
+
+- 交付单敌真实攻击夹具（`tests/RealPlayChainGunnerInstance.cs` + `tests/projectile-instances/chaingunner-chain-spin.json` + `tests/test_chaingunner_chain_spin_native.ps1` + `tests/analyze_chaingunner_frames.py`）：运行时按 EnemyDatabase 配置 selector 发现 `GunNut_Chain`，同一 `AICharacter`/`AIBulletBank`/真实 `AttackBehavior` 的 ShootPoint 上由 prefab 自己的 `GunNutSpin1` selector 驱动，10 次完整攻击、90s、fixture_health=20、固定 arena，不改伤害/碰撞/权限。
+- 冻结 v4 + run4 `build/238-chaingunner-baseline-v4-20261019-2251`：wrapper 成功状态 `NATIVE_OBSERVED_REVIEW_REQUIRED`、native runner PASS、双端 26/26、attacks 10/10；A 140 个非零 worldId（每攻 9 spin+5 bolas）、B received=created=140、unbound=0；20 次跨表 join 全匹配（overTolerance=0）。v1→run1（fixture 两处驱动缺陷）、v2→run2（wrapper `$type` 计数）、v3→run3（wrapper `$attacks` 遮蔽）三次 FAIL_NATIVE 均归因夹具/wrapper，不是产品失败；全部原始证据保留。
+- 性能事实（**不充当验收通过**）：攻击窗 >250ms=0、>150ms=0，无“450+250+250 三连”；但双端存在周期性整堆 GC 单帧约 100–135ms（约 2.4–2.5s 一次，tail 空闲段同样发生，`maxGeneration=0`），非甩链攻击专属。C 只读判据：no-localization（C1 无 CREATE 型、C2 方向是长帧→预算推迟、C3 GC-FULL、C4/C6 闭合），本轮不发生 T7 产品修复。
+- #238 四项验收：位置/同步层通过（仅攻击起点 anchor，worstDistance≈4.26e-06；静止夹具未覆盖运动跟随）；甩链肢体动画未覆盖归 #159；攻击期卡顿未通过/未定位；弹丸来源通过；独立小测试通过。**#238 保持 open**；“三连未再出现”只限本夹具 4 次双端跑测，“零 >100ms 帧”未达成（whole-run A50/B51、攻击窗 A13/B10）。
+- 产品源码改动 0（src/ 空，HEAD=origin/main=`3e11d87`）。清理：run 副本 351MB→46MB、compile/options/freeze 中间目录与预览约 0.2GB，本轮合计约 0.58GB；旧 local/ 2.6GB 未动。
+- 细节见 [N 轮记录](GOAL_TICKET_ROUND_20261019N-chain-gunner.md)；#23 记 N 轮完成，接回弹幕专项主线；#159 未派未改。
+
 ## 2026-10-19（#23 记录仪子任务收口）：记录仪修复已接受，HP20 单轮定位观察完成，总体性能未验收
 
 - 记录仪修复已接受：未入选帧不再构造诊断摘要（`AllocRecorderFrameBegin` 先判定后生成）；

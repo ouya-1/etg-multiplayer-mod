@@ -122,6 +122,10 @@ public static class ProjectileInstanceArenaPlan
     // the DEFAULT layout -- its bullets fly at Speed 10 and stop dead on their first tile contact, so no
     // longer lane is required, and no other entry's geometry moves.
     public const string LeadMaidenInstanceId = "leadmaiden-wall-reaim";
+    // #238: one GunNut_Chain switching to its original GunNutSpin1 chain attack needs the same
+    // peer-identical, decoration-free room: the client's replicated chain balls and the attack's frame
+    // cost are only comparable when both peers measure the same deterministic geometry.
+    public const string ChainGunnerInstanceId = "chaingunner-chain-spin";
     public const string BlueShotgunInstanceId = "blue-shotgun-staggered-waves";
     public const string DragunRocketBurstInstanceId = "dragun-rocket1-burst";
     public const string DragunRocketShrapnelInstanceId = "dragun-rocket1-shrapnel";
@@ -493,6 +497,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(ShotgrubGrubInstanceId, Default),
 
         new Admission(LeadMaidenInstanceId, Default),
+        new Admission(ChainGunnerInstanceId, Default),
         // #52: both waves are 4-5 bullets at speed 5 fired from the room centre, so the default 40x30
         // room holds the whole two-wave pattern (the widest offset is 40 degrees at 5 units/s, i.e.
         // well inside the room's half-extents over the observed flight).

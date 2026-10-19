@@ -194,6 +194,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallMineFlayerDiagnostics(observation);
         InstallDragunRocketDiagnostics(observation);
         InstallBossIntroBlobulordDiagnostics(observation);
+        InstallChainGunnerDiagnostics(observation);
+        InstallChainGunnerObserver(observation);
         // #216/#217/#220/#236: the teammate-presentation recorder's read-only hooks. They are installed
         // only when the floor-progression entry is the one this launch selected.
         InstallTeammatePresentationObservation(observation);
@@ -289,6 +291,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstanceApplyFixtureHealth();
         ChunkStamp(3);
         ObserveProjectileCaseFrame(tick, gc0);
+        ChainGunnerObserverSampleFrame();
         ObserveProjectileInstanceFrame();
         ObserveChancebulonMouthFrame();
         ObserveBoomerangFrame();
@@ -326,6 +329,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (MineFlayerMode) ObserveMineFlayerFrame();
         if (DragunRocketMode) ObserveDragunRocketFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
+        if (ChainGunnerMode) ObserveChainGunnerFrame();
         ChunkStamp(5);
         // #216/#217/#220/#236: the recorder's own per-frame dispatch, ahead of the heartbeat. The field
         // is null on every launch that is not the floor-progression entry.
@@ -1043,6 +1047,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // driver has written its own per-floor receipt (RunFloorProgression runs inside Run) and while
         // realplay.log is still open, so its one line lands in the probe log.
         WriteTeammateCaptureReceipt();
+        // #238: the receive/create/defer observer's two bounded tables are guaranteed to land from the
+        // shared shutdown point even when the chain-gunner driver did not call the write itself. The
+        // observer is fixture-side (read-only, declared overhead); a write failure is logged and the
+        // run is not turned into a pass by a missing table (the wrapper requires both tables).
+        ChainGunnerObserverFinishWrite();
         Log(result);
         CloseProbeLogs();
         File.WriteAllText(Path.Combine(output, "done.txt"), result);
@@ -1292,6 +1301,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else if (MineFlayerMode) yield return MineFlayerChecks();
                 else if (DragunRocketMode) yield return DragunRocketChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
+                else if (ChainGunnerMode) yield return ChainGunnerChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }
@@ -2272,5 +2282,460 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         if (!any) text.Append('-');
     }
-}
 
+    // -----------------------------------------------------------------------------------------
+    // #238 chain-gunner minimal receive/create/defer observer (fixture-side, read-only Harmony).
+    //
+    // Scope (Lead 2026-10-19 narrowed): instance mode only, installed only in ChainGunnerMode, one
+    // row per observed call at most, all buffers bounded with counted drops. It provides the two
+    // things the ticket's open question needs that neither frame-times.tsv nor FRAME-SPIKE has:
+    //   * chaingunner-create-events.tsv: per-id first-event lifecycle rows
+    //     stage snapshot_received / replica_created / replica_deferred (client) and
+    //     source_created (host), with id/stage/frame/seconds/attack;
+    //   * chaingunner-create-frames.tsv: per-frame aggregation
+    //     frame/deltaMs/received/created/deferred/createReturnedFalse/pending/liveRemote/liveHost/
+    //     createCallCount/createElapsedMsSum/createElapsedMsMax.
+    // received counts the ids carried by each received snapshot packet (HandleProjectileSnapshot);
+    // created/deferred count CreateRemoteProjectile's own returned bool and the governor's
+    // NoteCreateDeferred for the projectile class; createCallCount counts CreateRemoteProjectile
+    // entries; createElapsedMsSum/Max are the CreateRemoteProjectile call envelope (native
+    // materialize: Instantiate/resources/audio), an envelope that may contain nested calls and other
+    // patches' postfix work and is never a labelled-method exclusive cost.
+    //
+    // Every point is resolved through AccessTools/the product assembly. A missing *required* point
+    // (snapshot/create/host-register) is published as installed=false with a reason, never silently
+    // skipped; the two optional points (governor create-class gate and NoteCreateDeferred) only
+    // disable the defer counters and are published through createObserverDeferCountAvailable, so an
+    // unavailable defer counter can never turn a run into a pass or a failure. The observer changes
+    // no argument and no return value. Declared overhead, honestly: one object[] Harmony binds per
+    // CreateRemoteProjectile call (its __args array), two Stopwatch reads on the same call, one int
+    // increment per observed call and one bounded array write per frame. pending/liveRemote/liveHost
+    // are sampled in the probe's LateUpdate, i.e. after that frame's Update: a create attempt inside
+    // a frame is visible to the per-id events and the per-frame counters, but not to the sampled
+    // collection sizes. Frame column deferred counts FrameWorkGovernor.NoteCreateDeferred(projectile)
+    // budget denials only; event stage replica_deferred counts every CreateRemoteProjectile false
+    // return (template/registry/half-created). Closure: created + createReturnedFalse == createCallCount
+    // and deferred <= createReturnedFalse, hence created + deferred <= createCallCount; the three terms
+    // must not be summed because one budget-denied call increments both deferred and createReturnedFalse.
+    private static readonly string[] ChainGunnerObserverStageNames = {
+        "snapshot_received", "replica_created", "replica_deferred", "source_created"
+    };
+    private struct ChainGunnerObserverFrame
+    {
+        public int frame;
+        public float seconds;
+        public double deltaMs;
+        public int received, created, deferred, createCallCount, createReturnedFalse;
+        public int pending, liveRemote, liveHost;
+        public double createElapsedMsSum, createElapsedMsMax;
+    }
+    private struct ChainGunnerObserverEvent
+    {
+        public uint id;
+        public int stage, frame, attack;
+        public float seconds;
+    }
+    private const int ChainGunnerObserverFrameLimit = 60000;
+    private const int ChainGunnerObserverEventLimit = 32768;
+    private const int ChainGunnerObserverIdentityLimit = 8192;
+    private const int ChainGunnerObserverStageSnapshotReceived = 0;
+    private const int ChainGunnerObserverStageReplicaCreated = 1;
+    private const int ChainGunnerObserverStageReplicaDeferred = 2;
+    private const int ChainGunnerObserverStageSourceCreated = 3;
+    private ChainGunnerObserverFrame[] chainGunnerObserverRows;
+    private ChainGunnerObserverEvent[] chainGunnerObserverEvents;
+    private Dictionary<uint, int> chainGunnerObserverEventMask;
+    private int chainGunnerObserverRowCount, chainGunnerObserverRowDrops;
+    private int chainGunnerObserverEventCount, chainGunnerObserverEventDrops;
+    private int chainGunnerObserverCallbackErrors;
+    private ChainGunnerObserverFrame chainGunnerObserverCurrent;
+    private bool chainGunnerObserverHasCurrent;
+    private bool chainGunnerObserverEnabled;
+    private string chainGunnerObserverFailure;
+    private string chainGunnerObserverOptionalFailure;
+    private bool chainGunnerObserverPointSnapshot, chainGunnerObserverPointCreate, chainGunnerObserverPointHostRegister;
+    private bool chainGunnerObserverPointGovernorDeferred;
+    private long chainGunnerObserverCreatePrefixTick;
+    private bool chainGunnerObserverCreateScopeActive;
+    private bool chainGunnerObserverWritten;
+    private FieldInfo chainGunnerObserverProjectileIdField;
+    private FieldInfo chainGunnerObserverPendingField, chainGunnerObserverRemoteIdsField, chainGunnerObserverHostIdsField;
+    private int chainGunnerObserverProjectileCreateClass = 1;
+    private int chainGunnerObserverAttack = -1;
+    private long chainGunnerObserverPreviousTick;
+    private float chainGunnerObserverStarted;
+
+    private void InstallChainGunnerObserver(Harmony observation)
+    {
+        if (!ChainGunnerMode) return;
+        chainGunnerObserverEnabled = true;
+        chainGunnerObserverRows = new ChainGunnerObserverFrame[ChainGunnerObserverFrameLimit];
+        chainGunnerObserverEvents = new ChainGunnerObserverEvent[ChainGunnerObserverEventLimit];
+        chainGunnerObserverEventMask = new Dictionary<uint, int>(ChainGunnerObserverIdentityLimit);
+        chainGunnerObserverStarted = UnityEngine.Time.realtimeSinceStartup;
+        chainGunnerObserverPreviousTick = System.Diagnostics.Stopwatch.GetTimestamp();
+        StringBuilder requiredFailures = new StringBuilder();
+        StringBuilder optionalFailures = new StringBuilder();
+        try
+        {
+            Type product = typeof(EtgMultiplayerPlugin);
+            chainGunnerObserverPendingField = AccessTools.Field(product, "pendingProjectiles");
+            chainGunnerObserverRemoteIdsField = AccessTools.Field(product, "remoteProjectileIds");
+            chainGunnerObserverHostIdsField = AccessTools.Field(product, "hostProjectileIds");
+            if (chainGunnerObserverPendingField == null) requiredFailures.Append(" pendingProjectiles=missing");
+            MethodInfo snapshot = AccessTools.Method(product, "HandleProjectileSnapshot");
+            if (snapshot == null) requiredFailures.Append(" HandleProjectileSnapshot=missing");
+            else
+            {
+                observation.Patch(snapshot, prefix: new HarmonyMethod(typeof(RealPlayProbe), "ChainGunnerObserverSnapshotPrefix"));
+                chainGunnerObserverPointSnapshot = true;
+            }
+            MethodInfo create = AccessTools.Method(product, "CreateRemoteProjectile");
+            if (create == null) requiredFailures.Append(" CreateRemoteProjectile=missing");
+            else
+            {
+                Type stateType = create.GetParameters()[0].ParameterType;
+                chainGunnerObserverProjectileIdField = AccessTools.Field(stateType, "id");
+                if (chainGunnerObserverProjectileIdField == null) requiredFailures.Append(" NetworkProjectile.id=missing");
+                observation.Patch(create,
+                    prefix: new HarmonyMethod(typeof(RealPlayProbe), "ChainGunnerObserverCreatePrefix"),
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "ChainGunnerObserverCreatePostfix"));
+                chainGunnerObserverPointCreate = true;
+            }
+            MethodInfo hostRegister = AccessTools.Method(product, "RegisterHostProjectile");
+            if (hostRegister == null) requiredFailures.Append(" RegisterHostProjectile=missing");
+            else
+            {
+                observation.Patch(hostRegister, postfix: new HarmonyMethod(typeof(RealPlayProbe), "ChainGunnerObserverHostRegisterPostfix"));
+                chainGunnerObserverPointHostRegister = true;
+            }
+            Type governor = typeof(EtgMultiplayerPlugin).Assembly.GetType("EtgMultiplayer.FrameWorkGovernor", false);
+            if (governor == null) governor = AccessTools.TypeByName("FrameWorkGovernor");
+            if (governor == null) optionalFailures.Append(" FrameWorkGovernor=missing");
+            else
+            {
+                FieldInfo projectileClass = AccessTools.Field(governor, "CreateClassProjectile");
+                if (projectileClass != null) chainGunnerObserverProjectileCreateClass = Convert.ToInt32(projectileClass.GetValue(null), CultureInfo.InvariantCulture);
+                MethodInfo deferred = null;
+                foreach (MethodInfo candidate in AccessTools.GetDeclaredMethods(governor))
+                {
+                    if (candidate.Name != "NoteCreateDeferred" || candidate.GetParameters().Length != 1) continue;
+                    if (deferred != null) { optionalFailures.Append(" NoteCreateDeferred(ambiguous)"); break; }
+                    deferred = candidate;
+                }
+                if (deferred == null) optionalFailures.Append(" NoteCreateDeferred=missing(defer count unavailable)");
+                else
+                {
+                    observation.Patch(deferred, prefix: new HarmonyMethod(typeof(RealPlayProbe), "ChainGunnerObserverGovernorDeferred"));
+                    chainGunnerObserverPointGovernorDeferred = true;
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            if (requiredFailures.Length > 0) requiredFailures.Append(';');
+            requiredFailures.Append(' ').Append(error.GetType().Name).Append(':').Append(error.Message);
+        }
+        if (requiredFailures.Length > 0) chainGunnerObserverFailure = requiredFailures.ToString().Trim();
+        if (optionalFailures.Length > 0) chainGunnerObserverOptionalFailure = optionalFailures.ToString().Trim();
+        Log("CHAIN-GUNNER-OBSERVER install " + ChainGunnerObserverStatus());
+    }
+
+    private void ChainGunnerObserverEnsureFrame()
+    {
+        if (chainGunnerObserverRows == null) return;
+        int frame = UnityEngine.Time.frameCount;
+        if (chainGunnerObserverHasCurrent && chainGunnerObserverCurrent.frame == frame) return;
+        ChainGunnerObserverFlushFrame();
+        chainGunnerObserverCurrent = new ChainGunnerObserverFrame();
+        chainGunnerObserverCurrent.frame = frame;
+        chainGunnerObserverCurrent.seconds = UnityEngine.Time.realtimeSinceStartup;
+        chainGunnerObserverHasCurrent = true;
+    }
+
+    private void ChainGunnerObserverFlushFrame()
+    {
+        if (!chainGunnerObserverHasCurrent) return;
+        if (chainGunnerObserverRowCount < chainGunnerObserverRows.Length)
+            chainGunnerObserverRows[chainGunnerObserverRowCount++] = chainGunnerObserverCurrent;
+        else chainGunnerObserverRowDrops++;
+        chainGunnerObserverHasCurrent = false;
+    }
+
+    private void ChainGunnerObserverSampleFrame()
+    {
+        if (!chainGunnerObserverEnabled) return;
+        try
+        {
+            long tick = System.Diagnostics.Stopwatch.GetTimestamp();
+            double deltaMs = (tick - chainGunnerObserverPreviousTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            chainGunnerObserverPreviousTick = tick;
+            ChainGunnerObserverEnsureFrame();
+            chainGunnerObserverCurrent.deltaMs = deltaMs;
+            chainGunnerObserverCurrent.pending = ChainGunnerObserverCollectionCount(chainGunnerObserverPendingField);
+            chainGunnerObserverCurrent.liveRemote = ChainGunnerObserverCollectionCount(chainGunnerObserverRemoteIdsField);
+            chainGunnerObserverCurrent.liveHost = ChainGunnerObserverCollectionCount(chainGunnerObserverHostIdsField);
+        }
+        catch (Exception) { chainGunnerObserverCallbackErrors++; }
+    }
+
+    private int ChainGunnerObserverCollectionCount(FieldInfo field)
+    {
+        if (field == null || mod == null) return -1;
+        object value = field.GetValue(mod);
+        ICollection collection = value as ICollection;
+        if (collection != null) return collection.Count;
+        return -1;
+    }
+
+    private void ChainGunnerObserverRecordEvent(uint id, int stage)
+    {
+        if (id == 0u || chainGunnerObserverEventMask == null) return;
+        int mask;
+        if (!chainGunnerObserverEventMask.TryGetValue(id, out mask) && chainGunnerObserverEventMask.Count >= ChainGunnerObserverIdentityLimit)
+        {
+            chainGunnerObserverEventDrops++;
+            return;
+        }
+        if ((mask & (1 << stage)) != 0) return;
+        chainGunnerObserverEventMask[id] = mask | (1 << stage);
+        if (chainGunnerObserverEventCount >= chainGunnerObserverEvents.Length) { chainGunnerObserverEventDrops++; return; }
+        chainGunnerObserverEvents[chainGunnerObserverEventCount++] = new ChainGunnerObserverEvent {
+            id = id, stage = stage, frame = UnityEngine.Time.frameCount,
+            seconds = UnityEngine.Time.realtimeSinceStartup, attack = chainGunnerObserverAttack };
+    }
+
+    // Every callback below is reader-only and wrapped: an observer failure is counted, never thrown
+    // into the product call it observes.
+    public static void ChainGunnerObserverSnapshotPrefix(byte[] __0)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.chainGunnerObserverEnabled) return;
+        try
+        {
+            if (__0 == null || __0.Length < 12 || __0[4] != 0x30) return;
+            int count = __0[6];
+            if (__0.Length < 12 + count * 48) { probe.chainGunnerObserverEventDrops++; return; }
+            probe.ChainGunnerObserverEnsureFrame();
+            for (int i = 0; i < count; i++)
+            {
+                uint id = BitConverter.ToUInt32(__0, 12 + i * 48);
+                if (id == 0u) continue;
+                probe.chainGunnerObserverCurrent.received++;
+                probe.ChainGunnerObserverRecordEvent(id, ChainGunnerObserverStageSnapshotReceived);
+            }
+        }
+        catch (Exception) { probe.chainGunnerObserverCallbackErrors++; }
+    }
+
+    public static void ChainGunnerObserverCreatePrefix()
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.chainGunnerObserverEnabled) return;
+        try
+        {
+            probe.chainGunnerObserverCreatePrefixTick = System.Diagnostics.Stopwatch.GetTimestamp();
+            probe.chainGunnerObserverCreateScopeActive = true;
+            probe.ChainGunnerObserverEnsureFrame();
+            probe.chainGunnerObserverCurrent.createCallCount++;
+        }
+        catch (Exception) { probe.chainGunnerObserverCallbackErrors++; }
+    }
+
+    public static void ChainGunnerObserverCreatePostfix(object[] __args, bool __result)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.chainGunnerObserverEnabled || !probe.chainGunnerObserverCreateScopeActive) return;
+        try
+        {
+            probe.chainGunnerObserverCreateScopeActive = false;
+            long tick = System.Diagnostics.Stopwatch.GetTimestamp();
+            double ms = (tick - probe.chainGunnerObserverCreatePrefixTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            probe.ChainGunnerObserverEnsureFrame();
+            if (__result) probe.chainGunnerObserverCurrent.created++;
+            else probe.chainGunnerObserverCurrent.createReturnedFalse++;
+            probe.chainGunnerObserverCurrent.createElapsedMsSum += ms;
+            if (ms > probe.chainGunnerObserverCurrent.createElapsedMsMax) probe.chainGunnerObserverCurrent.createElapsedMsMax = ms;
+            uint id = 0u;
+            if (probe.chainGunnerObserverProjectileIdField != null && __args != null && __args.Length > 0 && __args[0] != null)
+            {
+                try
+                {
+                    object value = probe.chainGunnerObserverProjectileIdField.GetValue(__args[0]);
+                    if (value is uint) id = (uint)value;
+                }
+                catch (Exception) { probe.chainGunnerObserverCallbackErrors++; }
+            }
+            probe.ChainGunnerObserverRecordEvent(id, __result ? ChainGunnerObserverStageReplicaCreated : ChainGunnerObserverStageReplicaDeferred);
+        }
+        catch (Exception) { probe.chainGunnerObserverCallbackErrors++; }
+    }
+
+    public static void ChainGunnerObserverHostRegisterPostfix(Projectile projectile)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.chainGunnerObserverEnabled) return;
+        try
+        {
+            if (projectile == null || probe.chainGunnerObserverHostIdsField == null || probe.mod == null) return;
+            object value = probe.chainGunnerObserverHostIdsField.GetValue(probe.mod);
+            IDictionary ids = value as IDictionary;
+            if (ids == null || !ids.Contains(projectile)) return;
+            uint id = Convert.ToUInt32(ids[projectile], CultureInfo.InvariantCulture);
+            probe.ChainGunnerObserverRecordEvent(id, ChainGunnerObserverStageSourceCreated);
+        }
+        catch (Exception) { probe.chainGunnerObserverCallbackErrors++; }
+    }
+
+    public static void ChainGunnerObserverGovernorDeferred(int createClass)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.chainGunnerObserverEnabled) return;
+        try
+        {
+            if (createClass != probe.chainGunnerObserverProjectileCreateClass) return;
+            probe.ChainGunnerObserverEnsureFrame();
+            probe.chainGunnerObserverCurrent.deferred++;
+        }
+        catch (Exception) { probe.chainGunnerObserverCallbackErrors++; }
+    }
+
+    private bool ChainGunnerObserverCoreInstalled
+    {
+        get
+        {
+            return chainGunnerObserverEnabled && chainGunnerObserverPointSnapshot
+                && chainGunnerObserverPointCreate && chainGunnerObserverPointHostRegister;
+        }
+    }
+    private bool ChainGunnerObserverInstalled { get { return ChainGunnerObserverCoreInstalled && chainGunnerObserverFailure == null; } }
+    private bool ChainGunnerObserverSnapshotInstalled { get { return chainGunnerObserverPointSnapshot; } }
+    private bool ChainGunnerObserverCreateInstalled { get { return chainGunnerObserverPointCreate; } }
+    private bool ChainGunnerObserverHostRegisterInstalled { get { return chainGunnerObserverPointHostRegister; } }
+    private bool ChainGunnerObserverGovernorDeferredInstalled { get { return chainGunnerObserverPointGovernorDeferred; } }
+    private bool ChainGunnerObserverDeferCountAvailable { get { return chainGunnerObserverPointGovernorDeferred; } }
+    private string ChainGunnerObserverInstallFailure { get { return chainGunnerObserverFailure; } }
+    private int ChainGunnerObserverFrameRowDrops { get { return chainGunnerObserverRowDrops; } }
+    private int ChainGunnerObserverEventDrops { get { return chainGunnerObserverEventDrops; } }
+
+    private string ChainGunnerObserverStatus()
+    {
+        return "installed=" + (ChainGunnerObserverInstalled ? "1" : "0")
+            + " points snapshot=" + (chainGunnerObserverPointSnapshot ? "1" : "0")
+            + " create=" + (chainGunnerObserverPointCreate ? "1" : "0")
+            + " hostRegister=" + (chainGunnerObserverPointHostRegister ? "1" : "0")
+            + " governorDeferred=" + (chainGunnerObserverPointGovernorDeferred ? "1" : "0")
+            + " deferCountAvailable=" + (ChainGunnerObserverDeferCountAvailable ? "1" : "0")
+            + " failure=" + (chainGunnerObserverFailure == null ? "-" : chainGunnerObserverFailure)
+            + " optionalFailure=" + (chainGunnerObserverOptionalFailure == null ? "-" : chainGunnerObserverOptionalFailure)
+            + " frames=" + chainGunnerObserverRowCount.ToString(CultureInfo.InvariantCulture)
+            + " frameDrops=" + chainGunnerObserverRowDrops.ToString(CultureInfo.InvariantCulture)
+            + " events=" + chainGunnerObserverEventCount.ToString(CultureInfo.InvariantCulture)
+            + " eventDrops=" + chainGunnerObserverEventDrops.ToString(CultureInfo.InvariantCulture)
+            + " callbackErrors=" + chainGunnerObserverCallbackErrors.ToString(CultureInfo.InvariantCulture)
+            + " overhead=\"read-only Harmony prefix/postfix; one object[] __args array + Stopwatch.GetTimestamp 2 per"
+            + " CreateRemoteProjectile call, one int increment per observed call, one bounded row flush per frame;"
+            + " pending/live sampled at LateUpdate after that frame's Update; fixture overhead, not product time\"";
+    }
+
+    // Called once per measured window by the driver before phase 2 opens.
+    private void ChainGunnerObserverReset()
+    {
+        chainGunnerObserverRowCount = 0;
+        chainGunnerObserverRowDrops = 0;
+        chainGunnerObserverEventCount = 0;
+        chainGunnerObserverEventDrops = 0;
+        chainGunnerObserverCallbackErrors = 0;
+        chainGunnerObserverHasCurrent = false;
+        chainGunnerObserverCreateScopeActive = false;
+        chainGunnerObserverAttack = -1;
+        if (chainGunnerObserverEventMask != null) chainGunnerObserverEventMask.Clear();
+        chainGunnerObserverPreviousTick = System.Diagnostics.Stopwatch.GetTimestamp();
+        chainGunnerObserverStarted = UnityEngine.Time.realtimeSinceStartup;
+        Log("CHAIN-GUNNER-OBSERVER reset " + ChainGunnerObserverStatus());
+    }
+
+    // Called by the driver at each real attack start (k>=1) and -1 after it ends. Per-id rows carry
+    // this value as their attack column; -1 means the observer could not attribute that event.
+    private void ChainGunnerObserverSetAttack(int ordinal)
+    {
+        chainGunnerObserverAttack = ordinal < 1 ? -1 : ordinal;
+    }
+
+    private string ChainGunnerObserverFrameRows()
+    {
+        try { ChainGunnerObserverEnsureFrame(); }
+        catch (Exception) { chainGunnerObserverCallbackErrors++; }
+        try { ChainGunnerObserverFlushFrame(); }
+        catch (Exception) { chainGunnerObserverCallbackErrors++; }
+        StringBuilder text = new StringBuilder(chainGunnerObserverRowCount * 110 + 200);
+        text.Append("frame\tdeltaMs\treceived\tcreated\tdeferred\tcreateReturnedFalse\tpending\tliveRemote\tliveHost"
+            + "\tcreateCallCount\tcreateElapsedMsSum\tcreateElapsedMsMax\n");
+        for (int i = 0; i < chainGunnerObserverRowCount; i++)
+        {
+            ChainGunnerObserverFrame row = chainGunnerObserverRows[i];
+            text.Append(row.frame.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.deltaMs.ToString("F4", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.received.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.created.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.deferred.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.createReturnedFalse.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.pending.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.liveRemote.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.liveHost.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.createCallCount.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.createElapsedMsSum.ToString("F5", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.createElapsedMsMax.ToString("F5", CultureInfo.InvariantCulture)).Append('\n');
+        }
+        return text.ToString();
+    }
+
+    private string ChainGunnerObserverEventRows()
+    {
+        StringBuilder text = new StringBuilder(chainGunnerObserverEventCount * 64 + 120);
+        text.Append("id\tstage\tframe\tseconds\tattack\n");
+        for (int i = 0; i < chainGunnerObserverEventCount; i++)
+        {
+            ChainGunnerObserverEvent row = chainGunnerObserverEvents[i];
+            text.Append(row.id.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(ChainGunnerObserverStageNames[row.stage]).Append('\t')
+                .Append(row.frame.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.seconds.ToString("F4", CultureInfo.InvariantCulture)).Append('\t')
+                .Append(row.attack.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        }
+        return text.ToString();
+    }
+
+    // Called by the chain-gunner driver at evidence time with its own peer output directory, and again
+    // (idempotently) from the shared Finish when the driver did not write. Writes the two bounded
+    // tables and returns the per-frame row count; -1 means the observer was never installed for this
+    // launch, so a missing table is visible instead of looking empty.
+    private int ChainGunnerObserverWrite(string directory)
+    {
+        if (!chainGunnerObserverEnabled || chainGunnerObserverRows == null) return -1;
+        // A failed required install publishes installed=false and writes nothing: the evidence gate in
+        // the wrapper and in the analyzer must see "not installed", never an empty-but-available table.
+        if (!ChainGunnerObserverInstalled) return -1;
+        File.WriteAllText(Path.Combine(directory, "chaingunner-create-frames.tsv"), ChainGunnerObserverFrameRows());
+        File.WriteAllText(Path.Combine(directory, "chaingunner-create-events.tsv"), ChainGunnerObserverEventRows());
+        chainGunnerObserverWritten = true;
+        Log("CHAIN-GUNNER-OBSERVER write " + ChainGunnerObserverStatus());
+        return chainGunnerObserverRowCount;
+    }
+
+    private void ChainGunnerObserverFinishWrite()
+    {
+        if (!chainGunnerObserverEnabled || chainGunnerObserverRows == null) return;
+        if (chainGunnerObserverWritten) return;
+        try
+        {
+            int rows = ChainGunnerObserverWrite(output);
+            Log("CHAIN-GUNNER-OBSERVER shutdown-write rows=" + rows.ToString(CultureInfo.InvariantCulture));
+        }
+        catch (Exception error)
+        {
+            chainGunnerObserverCallbackErrors++;
+            Log("CHAIN-GUNNER-OBSERVER shutdown-write FAILED " + error.GetType().Name + ": " + error.Message);
+        }
+    }
+}
