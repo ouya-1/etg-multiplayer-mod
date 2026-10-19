@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-19（O 轮，#23/#238 周期性整堆 GC 基线归因）：引擎/环境基线，非夹具专属、非产品窄修点；#238 保持 open
+
+- 目标：查清 N 轮 run4 双端基线里约每 2.4–2.5s 一次、100–135ms 的整堆 GC 单帧（`maxGeneration=0`、tail 空闲段同样发生）来源，区分夹具/观测器/测试入口开销 vs 游戏/产品基线；不改产品、离线优先，最多 2 次短原生对照，实际只用 1 次（O1 诊断跑）。
+- 证据链：① run4 帧表：GC 间隔 p50 2.467/2.316s、pause p50 116.7/113.8ms，fixture spawn 前已有同节奏 GC（A 30.71/32.71/34.57s）、攻击窗与 tail 空闲同节拍、pluginFrame 同帧 p50≈1ms；② 历史 40 个 run 的产品自有 ALLOC-ATTR：mod（插件 Update）份额 p50 2.62–4.23%、p90 8.95–20.13%，GC 频率与总分配 r=0.686–0.823、与 mod 份额 r=−0.114；foyer 低活动负对照 4MB/s → GC 20–25s/54–64ms；③ 测试入口静态上界典型 0.3–0.8MB/s、最坏 <1.3MB/s，不可能解释 27–29MB/s；④ O1 诊断跑（freeze-o1，`ETGM_ALLOC_INTERVAL=2`，保留 player.log）：total A 27.66/B 30.47MB/s、mod A 0.95(3.44%)/B 0.70(2.30%)、other 26.71/29.77，相位 pre/attacks/tail 几乎不变；ALLOC-SPIKE 首次落盘，游戏期 GC 尖峰 wallMs 113–131ms、engineMs p50 5.0ms，暂停可落任意相位。
+- 判定：周期整堆 GC 是**引擎/游戏环境基线**，与 #238 夹具/observer/probe 无因果，产品插件 Update 仅 2.3–3.4%，不是产品可窄修点；不做 T7 产品修复，#238 四项验收结论不变、保持 open（live 三连与客机运动跟随/甩链动画仍未覆盖）。
+- 环境口径（供 #23 弹幕性能票复用）：本机 ETG/Mono Boehm 非分代整堆；轻场景约 10MB/s→20–25s/55–65ms，重场景 27–31MB/s→2.1–2.5s/110–135ms；性能测量必须把 GC 帧单列，不把环境 GC 当弹幕/网络回归，也不用降弹丸/特效“消除”。
+- 身份：freeze-o1 `A40C5440…`（9 输入全 match、product `9D2FA938…` 不变、HEAD=origin/main=`ee63e79`）；O1 run `build/238-chaingunner-baseline-o1-20261019-2323`，wrapper `NATIVE_OBSERVED_REVIEW_REQUIRED`、A/B 26/26、attacks 10/10、unbound=0、residual EtG=0；产品源码改动 0。
+- 清理：O1 run 85MB→约 10MB（保留 logs 7MB/d-analysis/analysis/case-result/frame-times/realplay，删除 native 游戏副本 62MB 等），freeze-o1 1MB 与 run4 12MB 保留；local/ 轻量文本保留。细节见 [O 轮记录](GOAL_TICKET_ROUND_20261019O-gc-baseline.md)。
+
 ## 2026-10-19（N 轮，#238 单敌甩链锤夹具与双端原生基线）：夹具交付并 PASS，攻击期卡顿未复现三连、无产品定位，#238 保持 open
 
 - 交付单敌真实攻击夹具（`tests/RealPlayChainGunnerInstance.cs` + `tests/projectile-instances/chaingunner-chain-spin.json` + `tests/test_chaingunner_chain_spin_native.ps1` + `tests/analyze_chaingunner_frames.py`）：运行时按 EnemyDatabase 配置 selector 发现 `GunNut_Chain`，同一 `AICharacter`/`AIBulletBank`/真实 `AttackBehavior` 的 ShootPoint 上由 prefab 自己的 `GunNutSpin1` selector 驱动，10 次完整攻击、90s、fixture_health=20、固定 arena，不改伤害/碰撞/权限。
