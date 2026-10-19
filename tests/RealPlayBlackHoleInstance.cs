@@ -177,6 +177,9 @@ public sealed partial class RealPlayProbe
         public long spawnedAt, endedAt, registeredAt, deregisteredAt;
         public int swallowEvents, damageEvents, pullEvents;
         public float maximumDamageToEnemy;
+        // B: the real seconds (from the observation window start) at which this field was created, so
+        // the achieved cadence of the drive is published instead of assumed.
+        public float spawnSeconds;
         public readonly List<Vector2> samplePoints = new List<Vector2>();
     }
 
@@ -186,6 +189,8 @@ public sealed partial class RealPlayProbe
     {
         public string name;
         public int requestedFields, incomingTotal, incomingPerField, debris;
+        // The fixed observation window of this tier.
+        public int seconds;
     }
 
     private BlackHoleConfig blackHoleConfig;
@@ -255,8 +260,13 @@ public sealed partial class RealPlayProbe
     // starts, so the last pulse of a run could read false even though the engine really charged and
     // released before; these are never reset inside the run.
     private bool blackHoleChargingSeen, blackHoleChargeReadySeen;
-    private int blackHoleReleases, blackHoleReleasesReady, blackHoleDispatchDeferred;
+    private int blackHoleReleases, blackHoleReleasesReady;
     private float blackHoleChargeAtReleaseMaximum;
+    // B: the real drive cadence. The engine's own reload/cooldown are read live, and every created
+    // field records the seconds it appeared at inside the window, so the achieved tier cadence is
+    // published instead of assumed.
+    private float blackHoleChargeMin, blackHoleCycleFirstSpawn, blackHoleCycleLastSpawn;
+    private int blackHoleCycleSamples;
 
     // A2/B: the fixed incoming source, the fixed pressure tier and the real per-frame load series.
     private BlackHoleLoadTier blackHoleTier;
@@ -611,10 +621,15 @@ public sealed partial class RealPlayProbe
         if (requestedFields == 6)
         {
             tier.name = "L"; tier.incomingTotal = 12; tier.incomingPerField = 2; tier.debris = 0;
+            tier.seconds = 20;
         }
         else if (requestedFields == 12)
         {
+            // Lead ruling 2026-10-20: the approved H tier keeps 12 fields / 48 incoming / 32 debris;
+            // only its observation window is 40s (the window parameter was corrected from 30s) so the
+            // real charged module's reload+cooldown+charge chain can fit all 12 shots.
             tier.name = "H"; tier.incomingTotal = 48; tier.incomingPerField = 4; tier.debris = 32;
+            tier.seconds = 40;
         }
         else
         {
@@ -642,23 +657,31 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return -1f; }
     }
 
-    // A1: the live module cooldown/reload state. The dispatch waits on it instead of firing into a
-    // cooling module: a press during cooldown is refused by the engine's own initial-shoot path, the
-    // pulse would release with zero charge, and one requested field would be lost.
-    private bool BlackHoleModuleOnCooldown()
+    // B: the engine's own reload time and the discovered module's own cooldown, read live. They are
+    // only used to bound the pulse's hang guard and are published, so the achieved cadence can be read
+    // against the engine's real numbers instead of being assumed.
+    private float BlackHoleReloadSeconds()
+    {
+        try { return blackHoleEquipped == null ? 0f : Mathf.Max(0f, blackHoleEquipped.reloadTime); }
+        catch (Exception) { return 0f; }
+    }
+
+    private float BlackHoleModuleCooldownSeconds()
     {
         try
         {
-            if (blackHoleEquipped == null || blackHoleConfig == null) return false;
-            Dictionary<ProjectileModule, ModuleShootData> data = blackHoleEquipped.RuntimeModuleData;
-            if (data == null) return false;
+            if (blackHoleEquipped == null || blackHoleConfig == null) return 0f;
             ProjectileModule module = FindBlackHoleModuleObject(blackHoleEquipped, blackHoleConfig.moduleIndex);
-            if (module == null) return false;
-            ModuleShootData shootData;
-            if (!data.TryGetValue(module, out shootData) || shootData == null) return false;
-            return shootData.onCooldown || shootData.needsReload;
+            return module == null ? 0f : Mathf.Max(0f, module.cooldownTime);
         }
-        catch (Exception) { return false; }
+        catch (Exception) { return 0f; }
+    }
+
+    private float BlackHoleChargeGuardSeconds()
+    {
+        float chosen = blackHoleConfig == null ? 0.4f : blackHoleConfig.chosenChargeTime;
+        float chain = Mathf.Max(BlackHoleReloadSeconds(), BlackHoleModuleCooldownSeconds());
+        return Mathf.Clamp(chosen + chain + 1f, chosen + BlackHoleChargeMarginSeconds, 8f);
     }
 
     // A2: bind the fixed incoming projectile source. Preferred is the spawned target's own real
@@ -909,6 +932,11 @@ public sealed partial class RealPlayProbe
         field.origin = projectile.transform.position.XY();
         field.firstFrame = Time.frameCount;
         field.spawnedAt = Stopwatch.GetTimestamp();
+        field.spawnSeconds = blackHoleStartedAt <= 0f ? 0f
+            : Mathf.Max(0f, Time.realtimeSinceStartup - blackHoleStartedAt);
+        if (blackHoleCycleSamples == 0) blackHoleCycleFirstSpawn = field.spawnSeconds;
+        blackHoleCycleLastSpawn = field.spawnSeconds;
+        blackHoleCycleSamples++;
         field.visible = projectile.sprite != null && projectile.sprite.renderer != null
             && projectile.sprite.renderer.enabled && projectile.gameObject.activeInHierarchy;
         // Every published value is read off the live component on the projectile the engine just
@@ -1712,6 +1740,7 @@ public sealed partial class RealPlayProbe
                 + " chargeHoldFrames=" + BlackHoleChargeHoldFrames());
             Log("BLACKHOLE load tier=" + blackHoleTier.name
                 + " requestedFields=" + blackHoleRequestedFields + " seconds=" + seconds
+                + " tierSeconds=" + blackHoleTier.seconds
                 + " incomingTotal=" + blackHoleTier.incomingTotal
                 + " incomingPerField=" + blackHoleTier.incomingPerField
                 + " debrisRequested=" + blackHoleDebrisRequested
@@ -1723,12 +1752,17 @@ public sealed partial class RealPlayProbe
             float fired = 0f;
             // One field at a time: a second field never begins while the previous pulse is still being
             // staged, because the observed behaviour is one field's own
-            // pull/swallow/damage/distortion lifecycle. The engine's own fire cooldown still gates how
-            // fast a second one can come.
-            float interval = requested <= 0 ? 1f : Mathf.Max(0.35f, (float)seconds / (requested + 1f));
+            // pull/swallow/damage/distortion lifecycle. The pulses are packed as tightly as the
+            // engine's own reload+cooldown+charge chain really allows: the next pulse starts the frame
+            // the previous one retired, so the fixed tier's fields all appear inside its window. The
+            // previous round's cooldown gate dead-locked here - a module that needs a reload is only
+            // reloaded by a real press, so skipping the press kept the gate closed for the whole window
+            // (dispatchDeferred=1010/1009/1643, created=1). The holding pulse performs that press and
+            // waits the real engine chain out.
+            float interval = 0.05f;
             while (Time.realtimeSinceStartup - blackHoleStartedAt < seconds)
             {
-                if (role == "A" && blackHoleDispatched < requested
+                if (role == "A" && blackHoleCreated < requested && blackHoleDispatched < requested * 4
                     && Time.realtimeSinceStartup >= blackHoleFireAt && blackHolePulseStage == 0)
                 {
                     if (DispatchBlackHole(fired))
@@ -1843,16 +1877,9 @@ public sealed partial class RealPlayProbe
     private bool DispatchBlackHole(float ordinal)
     {
         if (blackHolePlayer == null || blackHoleEquipped == null) return false;
-        // A1: the engine's own module cooldown/reload gates the press. A press that lands while the
-        // module is still cooling down is refused by HandleSpecificInitialGunShoot (Gun.cs:3989), so
-        // the pulse would hold a dead press until its guard expired and one requested field would be
-        // lost. The dispatch waits for the live module state instead of assuming the fixed interval is
-        // longer than the engine's own cooldown.
-        if (BlackHoleModuleOnCooldown())
-        {
-            blackHoleDispatchDeferred++;
-            return false;
-        }
+        // A1/B: no cooldown gate here. A press while the module is cooling down or needs a reload is
+        // exactly what starts the engine's own reload; skipping that press is what kept the previous
+        // round's gate closed for the whole window. The holding pulse below waits the chain out.
         // The field is aimed down the lane so it comes to rest inside the arena; the aim distance is
         // the shooter's own standoff plus half the component's own pull radius, so the field really
         // covers the target beside the lane and the shooter stays outside its own field.
@@ -1888,6 +1915,7 @@ public sealed partial class RealPlayProbe
             blackHoleChargeReady = false;
             blackHoleChargeAtRelease = 0f;
             blackHoleChargePeak = 0f;
+            blackHoleChargeMin = float.MaxValue;
         }
         if (blackHolePulseStage == 2)
         {
@@ -1911,14 +1939,20 @@ public sealed partial class RealPlayProbe
             if (liveCharge >= 0f)
             {
                 if (liveCharge > blackHoleChargePeak) blackHoleChargePeak = liveCharge;
+                if (liveCharge < blackHoleChargeMin) blackHoleChargeMin = liveCharge;
                 blackHoleChargeAtRelease = liveCharge;
                 if (blackHoleConfig != null && liveCharge >= blackHoleConfig.chosenChargeTime)
                     blackHoleChargeReady = true;
             }
             float heldSeconds = Time.realtimeSinceStartup - blackHoleChargeStageStart;
-            bool release = blackHoleChargeReady
-                || (blackHoleConfig != null
-                    && heldSeconds >= blackHoleConfig.chosenChargeTime + BlackHoleChargeMarginSeconds)
+            // B: the release only fires on a charge that really started from empty inside this pulse.
+            // The live chargeTime still carries the previous shot's value until the engine's own
+            // cooldown coroutine clears it (Gun.cs:4753-4757), so a stale reading can never be taken
+            // for a fresh charge: this pulse must have seen a low reading first.
+            bool freshCharge = blackHoleChargeReady && blackHoleConfig != null
+                && blackHoleChargeMin <= blackHoleConfig.chosenChargeTime * 0.5f;
+            bool release = freshCharge
+                || heldSeconds >= BlackHoleChargeGuardSeconds()
                 || (blackHolePulseFrames >= BlackHoleChargeHoldFrames()
                     && heldSeconds >= BlackHoleChargeMarginSeconds);
             if (release)
@@ -2003,8 +2037,12 @@ public sealed partial class RealPlayProbe
         float target = blackHoleConfig.chosenChargeTime > 0f
             ? blackHoleConfig.chosenChargeTime : blackHoleConfig.longestChargeTime;
         if (target <= 0f) target = 0.4f;
+        // B: the holding pulse now waits the engine's own reload/cooldown chain out before the charge
+        // can start, so the frame guard covers that chain as well; it stays a hang guard and is never
+        // a release threshold.
+        float chain = Mathf.Max(BlackHoleReloadSeconds(), BlackHoleModuleCooldownSeconds());
         int fps = blackHoleTargetFps > 0 ? blackHoleTargetFps : 60;
-        int frames = Mathf.CeilToInt((target + BlackHoleChargeMarginSeconds + 0.4f) * fps) + margin;
+        int frames = Mathf.CeilToInt((target + chain + BlackHoleChargeMarginSeconds + 0.4f) * fps) + margin;
         return Mathf.Clamp(frames, margin, 1200);
     }
 
@@ -2045,6 +2083,21 @@ public sealed partial class RealPlayProbe
         {
             BlackHoleCheck(blackHoleCreated > 0,
                 "the engine really created original black hole projectiles created=" + blackHoleCreated);
+            // B: the fixed tier's load must really have been generated. The requested values come from
+            // the fixed tier table and the actual values from this run; a run that silently degrades
+            // the load can no longer pass as a smaller test.
+            BlackHoleCheck(blackHoleTier != null && blackHoleCreated == blackHoleTier.requestedFields,
+                "the fixed " + (blackHoleTier == null ? "?" : blackHoleTier.name)
+                + " tier really created every requested field created=" + blackHoleCreated
+                + "/requested=" + (blackHoleTier == null ? 0 : blackHoleTier.requestedFields));
+            BlackHoleCheck(blackHoleTier != null && blackHoleIncomingSpawned == blackHoleTier.incomingTotal,
+                "the fixed " + (blackHoleTier == null ? "?" : blackHoleTier.name)
+                + " tier really spawned its incoming load incoming=" + blackHoleIncomingSpawned
+                + "/requested=" + (blackHoleTier == null ? 0 : blackHoleTier.incomingTotal));
+            BlackHoleCheck(blackHoleTier != null && blackHoleDebrisSpawned == blackHoleTier.debris,
+                "the fixed " + (blackHoleTier == null ? "?" : blackHoleTier.name)
+                + " tier really spawned its debris load debris=" + blackHoleDebrisSpawned
+                + "/requested=" + (blackHoleTier == null ? 0 : blackHoleTier.debris));
             BlackHoleCheck(blackHoleUnbound == 0 && blackHoleDuplicate == 0,
                 "no unbound or duplicate native black hole unbound=" + blackHoleUnbound
                 + " duplicate=" + blackHoleDuplicate);
@@ -2187,6 +2240,7 @@ public sealed partial class RealPlayProbe
                 "ended", field.ended, "end", field.end, "terminations", field.terminations,
                 "visible", field.visible,
                 "originX", field.origin.x, "originY", field.origin.y,
+                "spawnSeconds", field.spawnSeconds,
                 "spawnedAt", field.spawnedAt, "endedAt", field.endedAt,
                 "samples", field.samples, "samplePoints", samples));
         }
@@ -2292,7 +2346,11 @@ public sealed partial class RealPlayProbe
             "status", blackHolePassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
             "measurement", blackHoleObservation, "config", config,
             "scenario", scenario, "load", loadRecord, "incomingWaves", blackHoleIncomingWaves,
-            "requestedCount", blackHoleDispatched, "dispatched", blackHoleDispatched,
+            "requestedCount", blackHoleTier == null ? 0 : blackHoleTier.requestedFields,
+            "requestedIncoming", blackHoleTier == null ? 0 : blackHoleTier.incomingTotal,
+            "requestedDebris", blackHoleTier == null ? 0 : blackHoleTier.debris,
+            "requestedSeconds", blackHoleTier == null ? 0 : blackHoleTier.seconds,
+            "dispatched", blackHoleDispatched,
             "created", blackHoleCreated, "unbound", blackHoleUnbound, "duplicate", blackHoleDuplicate,
             "peakAlive", blackHolePeakAlive, "sourcePeak", blackHoleSourcePeak,
             "foreignShots", blackHoleForeignShots,
@@ -2302,7 +2360,14 @@ public sealed partial class RealPlayProbe
             "chargingSeen", blackHoleChargingSeen, "chargeReadySeen", blackHoleChargeReadySeen,
             "releases", blackHoleReleases, "releasesReady", blackHoleReleasesReady,
             "chargeAtReleaseMax", blackHoleChargeAtReleaseMaximum,
-            "dispatchDeferred", blackHoleDispatchDeferred,
+            "reloadSeconds", BlackHoleReloadSeconds(),
+            "cooldownSeconds", BlackHoleModuleCooldownSeconds(),
+            "chargeGuardSeconds", BlackHoleChargeGuardSeconds(),
+            "firstSpawnSeconds", blackHoleCycleFirstSpawn,
+            "lastSpawnSeconds", blackHoleCycleLastSpawn,
+            "spawnSamples", blackHoleCycleSamples,
+            "cycleSeconds", blackHoleCycleSamples > 1
+                ? (blackHoleCycleLastSpawn - blackHoleCycleFirstSpawn) / (blackHoleCycleSamples - 1) : 0f,
             "pulseHeldFrames", blackHolePulseHeldFrames, "pulsePressFrame", blackHolePulsePressFrame,
             "pulseReleaseFrame", blackHolePulseReleaseFrame, "chargeHoldFrames", BlackHoleChargeHoldFrames(),
             "chargeArtifacts", blackHoleChargeArtifacts,

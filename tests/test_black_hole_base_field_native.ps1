@@ -13,6 +13,12 @@ $ErrorActionPreference='Stop'
 # The real field's own intro+core+outro window is bounded (the component retires at 9 elapsed seconds
 # on a projectile), so a shorter observation cannot cover the whole lifecycle it must compare.
 if($Seconds -lt 15){throw 'The black hole field lifecycle needs at least 15 seconds of observation.'}
+# B: the fixed tier table is the only admitted load, and the window is part of the tier (lead ruling
+# 2026-10-20: L = -Fields 6 / 20s, H = -Fields 12 / 40s; the H tier values are unchanged).
+if($Fields -eq 6){$tier=@{name='L';fields=6;incoming=12;debris=0;seconds=20}}
+elseif($Fields -eq 12){$tier=@{name='H';fields=12;incoming=48;debris=32;seconds=40}}
+else{throw 'The fixed black hole load tiers are defined only for -Fields 6 (L) and 12 (H).'}
+if($Seconds -ne $tier.seconds){throw "The fixed $($tier.name) tier runs for $($tier.seconds)s, not $($Seconds)s."}
 $project=Split-Path $PSScriptRoot -Parent
 $instance='black-hole-base-field'
 $recordPath=Join-Path $PSScriptRoot "projectile-instances\$instance.json"
@@ -81,6 +87,17 @@ try{
     # The authority must have observed every one of the component's own real behaviours, and the drive
     # itself must have been real (the engine's own Gun.IsCharging was true, so the press reached it).
     if(-not $a.pulseCharging){throw 'The engine never considered the discovered weapon charging; the press never reached it.'}
+    # B: the fixed tier must really have been generated end to end. The driver publishes the tier's
+    # requested values and the actual created/spawned counts; a run that silently degrades the load or
+    # measured a different window fails here instead of passing as a smaller test.
+    if([int]$a.requestedCount -ne $tier.fields -or [int]$a.requestedIncoming -ne $tier.incoming -or
+        [int]$a.requestedDebris -ne $tier.debris -or [int]$a.requestedSeconds -ne $tier.seconds){
+        throw "The driver's requested load (requestedCount=$($a.requestedCount), incoming=$($a.requestedIncoming), debris=$($a.requestedDebris), seconds=$($a.requestedSeconds)) is not the fixed $($tier.name) tier."
+    }
+    if([int]$a.created -ne $tier.fields -or [int]$a.incomingSpawned -ne $tier.incoming -or
+        [int]$a.debrisSpawned -ne $tier.debris){
+        throw "The fixed $($tier.name) load tier was not reached (created=$($a.created)/$($tier.fields), incoming=$($a.incomingSpawned)/$($tier.incoming), debris=$($a.debrisSpawned)/$($tier.debris))."
+    }
     if(-not($a.coreObserved -and $a.pullObserved -and $a.swallowObserved -and $a.damageObserved -and
         $a.distortionObserved -and $a.retireObserved)){
         throw 'The authority did not observe the original core/pull/swallow/damage/distortion/retire.'
@@ -109,7 +126,13 @@ try{
     $receipt.authorityEvidence=@{
         pulseCharging=$a.pulseCharging;pulseHeldFrames=$a.pulseHeldFrames;pulsePressFrame=$a.pulsePressFrame
         pulseReleaseFrame=$a.pulseReleaseFrame;chargeHoldFrames=$a.chargeHoldFrames;chargeArtifacts=$a.chargeArtifacts
-        created=$a.created;coreObserved=$a.coreObserved;pullObserved=$a.pullObserved;pullEvents=$a.pullEvents
+        created=$a.created;requestedCount=$a.requestedCount;requestedIncoming=$a.requestedIncoming
+        requestedDebris=$a.requestedDebris;requestedSeconds=$a.requestedSeconds
+        incomingSpawned=$a.incomingSpawned;debrisSpawned=$a.debrisSpawned
+        reloadSeconds=$a.reloadSeconds;cooldownSeconds=$a.cooldownSeconds
+        firstSpawnSeconds=$a.firstSpawnSeconds;lastSpawnSeconds=$a.lastSpawnSeconds
+        cycleSeconds=$a.cycleSeconds;spawnSamples=$a.spawnSamples
+        coreObserved=$a.coreObserved;pullObserved=$a.pullObserved;pullEvents=$a.pullEvents
         swallowObserved=$a.swallowObserved;swallowEvents=$a.swallowEvents;damageObserved=$a.damageObserved
         damageEvents=$a.damageEvents;maximumDamageToEnemy=$a.maximumDamageToEnemy
         distortionObserved=$a.distortionObserved;passRegistered=$a.passRegistered;passDeregistered=$a.passDeregistered
