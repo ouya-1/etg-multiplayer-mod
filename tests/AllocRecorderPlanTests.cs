@@ -170,6 +170,31 @@ internal static class AllocRecorderPlanTests
             Check(!cullOk && !preOk && !postOk, "unstamped entry (frame 0) is never usable");
         }
 
+        // --- 9. 实际更新序列：上帧三段齐全，本帧只收到一个回调（复核指出的串用路径） ---
+        {
+            int frameId = 0, frame = 7;
+            float cullT = 0f, preT = 0f, postT = 0f;
+            AllocRecorderPlan.CameraTouch(ref frameId, ref cullT, ref preT, ref postT, frame, 0, 1.00f);
+            AllocRecorderPlan.CameraTouch(ref frameId, ref cullT, ref preT, ref postT, frame, 1, 1.01f);
+            AllocRecorderPlan.CameraTouch(ref frameId, ref cullT, ref preT, ref postT, frame, 2, 1.02f);
+            bool cullOk, preOk, postOk;
+            AllocRecorderPlan.CameraEndpoints(frameId, 7, cullT, preT, postT, out cullOk, out preOk, out postOk);
+            Check(cullOk && preOk && postOk, "frame 7 has all three endpoints");
+
+            frame = 8;
+            AllocRecorderPlan.CameraTouch(ref frameId, ref cullT, ref preT, ref postT, frame, 1, 2.00f);
+            AllocRecorderPlan.CameraEndpoints(frameId, 8, cullT, preT, postT, out cullOk, out preOk, out postOk);
+            Check(!cullOk, "stale preCull endpoint from frame 7 is cleared on the new frame");
+            Check(preOk, "the endpoint that really fired this frame is usable");
+            Check(!postOk, "stale postRender endpoint from frame 7 is cleared on the new frame");
+            Check(postT == 0f && cullT == 0f, "stale timestamps are zeroed, not carried over");
+
+            AllocRecorderPlan.CameraTouch(ref frameId, ref cullT, ref preT, ref postT, frame, 2, 2.05f);
+            AllocRecorderPlan.CameraEndpoints(frameId, 8, cullT, preT, postT, out cullOk, out preOk, out postOk);
+            Check(preOk && postOk, "a later callback in the same frame is added, not replacing the frame");
+            Check(preT == 2.00f && postT == 2.05f, "both same-frame timestamps survive");
+        }
+
         Console.WriteLine("CHECKS " + checks + " failures " + failures);
         return failures == 0 ? 0 : 1;
     }

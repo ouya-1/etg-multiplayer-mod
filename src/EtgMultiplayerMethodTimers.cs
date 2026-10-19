@@ -180,14 +180,15 @@ namespace EtgMultiplayer
             {
                 if (allocCameras[i].id != id) continue;
                 CameraTiming e = allocCameras[i];
-                if (phase == 0) e.cullT = t; else if (phase == 1) e.preT = t; else e.postT = t;
-                e.frameId = allocCameraFrameId;
+                // 进入新帧时先清空另外两个端点，避免上一帧的时间被当成本帧有效值。
+                AllocRecorderPlan.CameraTouch(ref e.frameId, ref e.cullT, ref e.preT, ref e.postT,
+                    allocCameraFrameId, phase, t);
                 allocCameras[i] = e;
                 return;
             }
             CameraTiming fresh = new CameraTiming { id = id, name = camera.name, cullT = 0f, preT = 0f, postT = 0f };
-            if (phase == 0) fresh.cullT = t; else if (phase == 1) fresh.preT = t; else fresh.postT = t;
-            fresh.frameId = allocCameraFrameId;
+            AllocRecorderPlan.CameraTouch(ref fresh.frameId, ref fresh.cullT, ref fresh.preT, ref fresh.postT,
+                allocCameraFrameId, phase, t);
             allocCameras.Add(fresh);
         }
 

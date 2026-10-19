@@ -63,6 +63,22 @@ namespace EtgMultiplayer
             return d;
         }
 
+        // 记录一次相机回调。条目第一次进入新帧时必须先清掉另外两个端点，否则
+        // “上一帧三段齐全、本帧只收到一个回调”会让旧端点被当成这一帧的有效值
+        // （复核 2026-10-19 指出；旧实现只刷新 frameId，没清旧时间）。
+        internal static void CameraTouch(ref int frameId, ref float cullT, ref float preT, ref float postT,
+            int frameIdNow, int phase, float t)
+        {
+            if (frameId != frameIdNow)
+            {
+                frameId = frameIdNow;
+                cullT = 0f;
+                preT = 0f;
+                postT = 0f;
+            }
+            if (phase == 0) cullT = t; else if (phase == 1) preT = t; else postT = t;
+        }
+
         // 相机条目只有在本帧真的收到过回调时才可用于摘要；上一帧出现、本帧缺席的条目
         // 一律不输出（不跨帧拼接耗时）。缺端点输出 n/a 而不是拿旧时间补。
         internal static void CameraEndpoints(int entryFrameId, int frameId,
