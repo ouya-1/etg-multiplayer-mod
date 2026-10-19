@@ -68,7 +68,38 @@ GAP 链路现在是：update-end → beforeRender-in/out → preRender → preRe
   LateUpdate 分块计时才能定论。
 - 真实对局（无探针）是否同样每 1.7 s 一次 150 ms 停顿——本轮夹具带双实例+记录仪，不能直接外推。
 
-## 5. 清理
+## 6. 增量：分配churn 速率（本轮同一份数据的再计算）
+
+按 frame-times.tsv 的 `heapBytes`（Boehm 堆大小）逐帧求正向增量之和，得到“本轮累计分配量”的代理量：
+
+| 角色 | 时长 | 正向堆增量合计 | 释放合计 | 速率 | 堆范围 |
+| --- | --- | --- | --- | --- | --- |
+| 客户端 | 204.7 s | 36.0 GB | 35.6 GB | **≈168 MB/s** | 172–1218 MB |
+| 主机 | 217.2 s | 21.3 GB | 20.9 GB | ≈94 MB/s | 171–891 MB |
+
+这解释了 0.6 次/秒的全量回收：以 ~170 MB/s 的分配速率，Boehm 很快就吃完余量。也能解释
+单帧几十 MB 的堆跳变（500 ms 的帧 × 170 MB/s ≈ 85 MB，实测最大单帧 +82 MB）。
+
+`FRAME-SPIKE` 行（夹具既有能力）给出了同一帧里模组自己的耗时：最慢的 14 帧 `pluginFrame` 只有
+0.6–23.5 ms，而 `ms` 是 371–3998 ms、`gcAllocDelta` 是 +8…+82 MB 或 −66…−321 MB。
+**即：模组每帧只花 1–24 ms，卡顿时间不在模组代码里，而在内存管理（堆扩张/全量回收）里。**
+
+已排除/已做过的方向（避免重复）：
+- 记录仪分桶显示模组自己 Update 窗口的堆增量只有 20–34 KB/帧 ⇒ 分配大头不在模组 Update。
+- 复制弹丸早已走游戏自己的 `SpawnManager` 池（`src/EtgMultiplayerProjectiles.cs:1275`，Issue #25/g178），
+  不是每颗子弹一次 `Instantiate`。
+- `ETGM_REPLICA_VISUAL_ONLY=1` 在 2026-10-19 I 轮做过同窗口 60 s 公平 A/B：分配桶降了约 1/3，
+  但客机 p99 反而更差（70.88 vs 62.02），已判定无效。
+
+## 7. 清理执行
+
+- 本轮删除 build/flowrun-20261019-* 中已被取代的 25 个目录（0717/0724/0726/0746/0945/1010/1230/1310/
+  1510-clock/1525-jumpcap5/1540-jumpcap/1545-walkfix5/1555-doorpush5/1615-guard2/1630-guard2b/1645-guard5/
+  1705-heapspike5/1710-recorder2b/1720-recorder2c/1730-recorder2/1740-subseg2/1750-subseg3/1800-mt2/1810-mt3/1830-gap1），
+  合计 6429 MB；build 目录 25829 MB → 19399 MB。删除前逐个核对是 build 下普通目录、非重解析点、无游戏进程。
+- 保留 build/flowrun-20261019-1845-gap2（184 MB）作为本轮唯一有效证据（METHOD-PATCHES 有效、GAP 有效）。
+
+## 5. 清理（原始条目，见第 7 节的执行结果）
 
 - 本轮新增 build/flowrun-20261019-1845-gap2（184 MB），作为本轮证据暂时保留；同批 20261019 的
   guard2 / guard2b / recorder2b / recorder2c / subseg2 / subseg3 / mt2 / mt3 / gap1 等已被后续轮次取代。
