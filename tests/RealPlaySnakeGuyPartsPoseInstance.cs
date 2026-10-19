@@ -670,13 +670,23 @@ public sealed partial class RealPlayProbe
                 SnakeGuyHarnessFailure("fixture arena identity/entrance is not verified: "
                     + (instanceArenaProblem == null ? "arena not requested" : instanceArenaProblem));
             RequestFixtureHealth();
+            // 2 人直连时每端只看到 **1** 个远端连接（实测日志 peers=1/remotes=1）；旧判据
+            // `SnakeGuyPeers() >= 2` 把“连接数”当“人数”，必然超时（#207 Motion FAIL_HARNESS
+            // 根因）。期望值从 probe 自己的角色表推出：本票只准入 RoleCount=2 ⇒ direct-2p
+            // 期望 1 个远端连接 + 1 个远端玩家；将来若准入更大 RoleCount，这里随之变化而不是 2。
             float sessionSeconds = snakeGuySecondsRequested + 20f;
             yield return Wait("snake-guy-parts-pose session",
-                delegate { return Field<bool>("sessionStarted"); }, sessionSeconds,
-                delegate { return "peers=" + SnakeGuyPeers(); });
-            yield return Wait("snake-guy-parts-pose peers",
-                delegate { return SnakeGuyPeers() >= 2; }, sessionSeconds,
-                delegate { return "peers=" + SnakeGuyPeers(); });
+                delegate { return SnakeGuySessionReady(); }, sessionSeconds,
+                delegate
+                {
+                    return "sessionStarted=" + Field<bool>("sessionStarted")
+                        + " peers=" + SnakeGuyPeers() + "/" + SnakeGuyExpectedRemotePeers()
+                        + " remotes=" + SnakeGuyRemotePlayers() + "/" + SnakeGuyExpectedRemotePeers();
+                });
+            Log("SNAKE-GUY-PARTS-POSE SESSION-READY role=" + role
+                + " sessionStarted=" + Field<bool>("sessionStarted")
+                + " peers=" + SnakeGuyPeers() + "/" + SnakeGuyExpectedRemotePeers()
+                + " remotes=" + SnakeGuyRemotePlayers() + "/" + SnakeGuyExpectedRemotePeers());
 
             if (role == "A")
             {
@@ -792,6 +802,31 @@ public sealed partial class RealPlayProbe
             return peers == null ? 0 : peers.Count;
         }
         catch (Exception) { return 0; }
+    }
+
+    // 本票只准入 2 人直连：每端看到的“远端连接/远端玩家”各 1，而不是“人数 2”。
+    // 期望值由 probe 自己的角色表给出，避免再次把连接数当成玩家数。
+    private int SnakeGuyExpectedRemotePeers()
+    {
+        if (roles != null && roles.Length > 1) return roles.Length - 1;
+        return 1;
+    }
+
+    private int SnakeGuyRemotePlayers()
+    {
+        try
+        {
+            IDictionary remotes = Field<IDictionary>("remotePlayers");
+            return remotes == null ? 0 : remotes.Count;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private bool SnakeGuySessionReady()
+    {
+        int expected = SnakeGuyExpectedRemotePeers();
+        return Field<bool>("sessionStarted") && SnakeGuyPeers() >= expected
+            && SnakeGuyRemotePlayers() >= expected;
     }
 
     private IEnumerator SnakeGuyPartsPoseSettle()
@@ -1098,6 +1133,9 @@ public sealed partial class RealPlayProbe
             "measurement", String.Equals(Arg("-etgm-projectile-observation"), "Motion",
                 StringComparison.OrdinalIgnoreCase) ? "Motion" : "Performance",
             "requestedWaves", snakeGuyWavesRequested, "requestedSeconds", snakeGuySecondsRequested,
+            // direct-2p 的期望值与实际读数一起发布（连接数 vs 玩家数，防止再次把连接数当人数）。
+            "expectedRemotePeers", SnakeGuyExpectedRemotePeers(),
+            "remotePeers", SnakeGuyPeers(), "remotePlayers", SnakeGuyRemotePlayers(),
             "validated", snakeGuyValidated, "passed", snakeGuyPassed,
             "harnessFailed", snakeGuyHarnessFailed, "harnessReason", snakeGuyHarnessReason,
             "status", snakeGuyHarnessFailed ? "FAIL_HARNESS"
