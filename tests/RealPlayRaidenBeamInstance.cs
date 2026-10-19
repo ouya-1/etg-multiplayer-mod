@@ -111,6 +111,18 @@ public sealed partial class RealPlayProbe
     private const int RaidenMaximumSamples = 512;
     private const float RaidenDeliverySeconds = 8f;
     private const float RaidenDamageEpsilon = 0.0001f;
+    // The fixture's own deliberate kill of one real target while the beam is alive (ticket
+    // condition [1] "目标死亡后的路径更新"). The damage is the fixture's, not the product's: the
+    // sentinel source name lets the ApplyDamage prefix list it as its own event and keep it out of
+    // the product damage/health evidence. K/M are fixed, not discovered at run time: holdFrames is
+    // clamped to 900, at least 300 held frames prove the cross-frame drive, and 6 real geometry
+    // samples (stride 129 -> sample frames 0/129/258/387/516/645) prove the three-target bone chain
+    // was really observed before the death; the 7th sample (frame 774) then compares the rebuilt
+    // two-target chain while the same beam is still alive.
+    private const string RaidenFixtureKillSource = "raiden-fixture-kill";
+    private const int RaidenFixtureKillHeldFrames = 300;
+    private const int RaidenFixtureKillMinGeometrySamples = 6;
+    private const int RaidenFixtureKillTargetOrdinal = 1;
 
     // The two private members the original keeps its own state in. They are read only: this entry
     // never appends, removes or reorders a bone or a target.
@@ -169,6 +181,13 @@ public sealed partial class RealPlayProbe
         public int ordinal, firstFrame, lastFrame;
         public int framesObserved, geometryChangedFrames, dirtyFrames, geometrySamples;
         public int continuedFrames, lastUvIndex = -1;
+        public bool boundToPress;
+        public int holdStartFrame = -1;
+        public int geometryRows;
+        public int ownerMissingFrames;
+        public int firstVisibleFrame = -1;
+        public int visibleLatencyFrames = -1;
+        public float visibleLatencyMs = -1f;
         public bool impactVisible;
         public int segmentCountPeak, bonePeak, vertexPeak, indexPeak;
         public int targetPeak, longestChain, pathChanges;
@@ -191,6 +210,10 @@ public sealed partial class RealPlayProbe
         public int ordinal;
         public float healthAtSpawn, healthMinimum, healthMaximum;
         public int damageObservations, damageFrames;
+        // The fixture's own sentinel kill is counted here only; it never enters damageObservations,
+        // damageFrames, everDamaged, healthMinimum or healthMaximum (P2-F3-A attribution).
+        public int fixtureKillCalls;
+        public float fixtureKillDamage;
         public bool everDamaged, damagedWhileBeamAlive, dead, deathObserved;
         public long spawnedAt;
         public Vector2 position;
@@ -214,9 +237,25 @@ public sealed partial class RealPlayProbe
     private bool raidenGeometryObserved, raidenDamageObserved, raidenCeaseObserved, raidenDestroyObserved;
     private bool raidenUvAnimationObserved, raidenRaycastFallbackObserved, raidenBeamSkippedObserved;
     private bool raidenDeliveryObserved;
-    private int raidenCreated, raidenDuplicate, raidenUnbound, raidenCeased, raidenDestroyed;
+    private int raidenCreated, raidenDuplicate, raidenUnbound, raidenBound, raidenCeased, raidenDestroyed;
     private int raidenPeakLive, raidenSourcePeak, raidenGeometryRows, raidenRowsDropped;
+    // P2-F1: the row budget is derived before the drive from the loaded maximum geometry, and every
+    // number that sizes the Motion sampling series is published with the evidence.
+    private int raidenRequestedBeams, raidenPerShotRowBudget, raidenRowsPerSampleWorst, raidenSamplesPerShot;
     private int raidenMotionStride;
+    // P2-F3: the fixture's single deliberate target death. One target, the first beam only, once.
+    private bool raidenFixtureKillTriggered, raidenFixtureKillObserved, raidenFixtureKillShotAlive;
+    private bool raidenFixtureKillPathChangeWhileAlive, raidenFixtureKillTargetCountObserved;
+    private int raidenFixtureKillFrame = -1, raidenFixtureKillFirstPathChangeFrame = -1;
+    private int raidenFixtureKillTargetCountBefore, raidenFixtureKillTargetCountAfter;
+    private int raidenFixtureKillBonesBefore, raidenFixtureKillVerticesBefore;
+    private int raidenFixtureKillPathChangesBefore, raidenFixtureKillPathChangesAfter;
+    private int raidenPostKillBonePeak, raidenPostKillVertexPeak, raidenPostKillBonesLast;
+    private float raidenFixtureKillDamageTotal;
+    // P2-F4: load retirement is three independent readings, never the old alive-peak that could
+    // never come back down.
+    private int raidenLoadOwnLive;
+    private bool raidenLoadEndedCreated, raidenLoadGunBeamsCleared;
     private int raidenProjectileSightings, raidenBeamSkippedAfterFire;
     // The real drive. It is a per-frame stage machine, never a same-call pulse: PlayerController
     // reads forceFire/forceFireDown/forceFireUp exactly once per frame
@@ -227,6 +266,10 @@ public sealed partial class RealPlayProbe
     private int raidenPulseStage, raidenPulseFrames, raidenPulseHeldFrames;
     private int raidenPulsePressFrame, raidenPulseReleaseFrame;
     private bool raidenPulseReleased, raidenPulseDownSeen, raidenPulseUpSeen, raidenPulseContinueSeen;
+    // The press epoch (P2-F2): a beam spawn binds to the press that is genuinely waiting for it. A
+    // spawn with no waiting press is the only way a creation counts as unbound, so an object the
+    // engine spawns for another reason can never be read as this drive's success.
+    private bool raidenAwaitingSpawn;
     private Vector2 raidenPulseAim;
     private float raidenStartedAt, raidenObservedSeconds, raidenLoadSeconds;
     private string raidenDeliveryOrder, raidenDeliveryNote, raidenLoadFailure;
@@ -598,6 +641,22 @@ public sealed partial class RealPlayProbe
         if (p == null || !p.raidenRunning || __instance == null) return;
         RaidenBeamTarget target;
         if (!p.raidenByHealth.TryGetValue(__instance, out target)) return;
+        // The fixture's own sentinel kill (P2-F3-A): listed as a separate fixture_kill event and kept
+        // out of every product-damage reading, so the real beam damage evidence stays unpolluted.
+        if (string.Equals(sourceName, RaidenFixtureKillSource, StringComparison.Ordinal))
+        {
+            target.fixtureKillCalls++;
+            target.fixtureKillDamage += damage;
+            p.raidenFixtureKillObserved = true;
+            p.raidenFixtureKillDamageTotal += damage;
+            if (p.raidenEvents.Count < RaidenMaximumSamples * 4)
+                p.raidenEvents.Add(RaidenObject("kind", "fixture_kill", "beat", p.raidenBeats,
+                    "frame", Time.frameCount, "ordinal", target.ordinal, "actor", target.name,
+                    "amount", damage, "before", __instance.GetCurrentHealth(),
+                    "source", sourceName));
+            p.raidenBeats++;
+            return;
+        }
         RaidenBeamShot owner = p.LiveRaidenShotForTarget(target.actor);
         if (owner == null) return;
         float before = __instance.GetCurrentHealth();
@@ -784,10 +843,17 @@ public sealed partial class RealPlayProbe
         if (beam.gameObject != null) raidenOwnedObjects.Add(beam.gameObject);
         raidenCreated++;
         raidenPeakLive = Math.Max(raidenPeakLive, 1);
-        // Attribution, not a second way to fire: a creation seen before this drive ever released
-        // the trigger is counted separately, so a creation the drive did not cause can never be read
-        // as this drive's success.
-        if (!raidenPulseReleased) raidenUnbound++;
+        // Attribution, not a second way to fire (P2-F2): the spawn binds to the press epoch that is
+        // waiting for it; only a creation with no waiting press is unbound, so a creation the drive
+        // did not cause can never be read as this drive's success.
+        if (raidenAwaitingSpawn)
+        {
+            raidenAwaitingSpawn = false;
+            shot.boundToPress = true;
+            raidenBound++;
+            if (raidenPulseShot == null) raidenPulseShot = shot;
+        }
+        else raidenUnbound++;
         Log("RAIDEN spawn ordinal=" + shot.ordinal + " source=" + source
             + " prefab=" + (raidenConfig == null ? "<none>" : raidenConfig.prefabName)
             + " gun=" + (gun == null ? 0 : gun.PickupObjectId)
@@ -897,7 +963,9 @@ public sealed partial class RealPlayProbe
             live++;
             shot.framesObserved++;
             // The controller's own live state.
-            if (shot.beam.Owner == null || shot.beam.Gun == null) raidenUnbound++;
+            // A transient missing owner/gun is published per shot as ownerMissingFrames; it is no
+            // longer folded into unbound, whose definition is now the press epoch (P2-F2).
+            if (shot.beam.Owner == null || shot.beam.Gun == null) shot.ownerMissingFrames++;
             if (RaidenDirtyField != null)
             {
                 try { if ((bool)RaidenDirtyField.GetValue(shot.beam)) shot.dirtyFrames++; }
@@ -936,6 +1004,20 @@ public sealed partial class RealPlayProbe
             for (int t = 0; t < targets.Count; t++) if (targets[t] != null) targetCount++;
             if (targetCount > shot.targetPeak) shot.targetPeak = targetCount;
             if (targetCount > 1) { shot.everMultiTarget = true; raidenMultiTargetObserved = true; }
+            // P2-F3: the killed target must really drop out of the controller's own live target list
+            // (3 -> 2), and the samples after the death are what publish the rebuilt two-target chain.
+            if (raidenFixtureKillTriggered && Time.frameCount > raidenFixtureKillFrame)
+            {
+                int bonesNow = RaidenBoneCount(shot);
+                raidenPostKillBonesLast = bonesNow;
+                if (bonesNow > raidenPostKillBonePeak) raidenPostKillBonePeak = bonesNow;
+                if (shot.vertexPeak > raidenPostKillVertexPeak) raidenPostKillVertexPeak = shot.vertexPeak;
+                if (!raidenFixtureKillTargetCountObserved && shot.ordinal == 0 && targetCount == 2)
+                {
+                    raidenFixtureKillTargetCountAfter = targetCount;
+                    raidenFixtureKillTargetCountObserved = true;
+                }
+            }
             foreach (AIActor target in targets)
             {
                 RaidenBeamTarget row = TargetOf(target);
@@ -962,6 +1044,14 @@ public sealed partial class RealPlayProbe
                 {
                     shot.pathChanges++;
                     shot.lastPathKey = key;
+                    if (raidenFixtureKillTriggered && shot.ordinal == 0 && raidenFixtureKillFirstPathChangeFrame < 0
+                        && Time.frameCount > raidenFixtureKillFrame)
+                    {
+                        raidenFixtureKillFirstPathChangeFrame = Time.frameCount;
+                        raidenFixtureKillPathChangesAfter = shot.pathChanges;
+                        raidenFixtureKillPathChangeWhileAlive = !shot.destroyed && !shot.ceased
+                            && shot.gameObject != null && shot.gameObject.activeInHierarchy;
+                    }
                 }
                 if (key != null && shot.firstPathKey == null) shot.firstPathKey = key;
                 shot.pathCentres.Clear();
@@ -1003,6 +1093,16 @@ public sealed partial class RealPlayProbe
                     else if (segments > 0) { vertices = segments * 4; indices = segments * 6; }
                     if (vertices > shot.vertexPeak) shot.vertexPeak = vertices;
                     if (indices > shot.indexPeak) shot.indexPeak = indices;
+                    if (vertices > 0 && shot.firstVisibleFrame < 0)
+                    {
+                        // P2-F5: the first frame the controller's own tiled geometry really emitted
+                        // vertices is the visible-latency anchor. ImpactRenderer.enabled is almost
+                        // true from the first frame, so it is published separately and never ORed.
+                        shot.firstVisibleFrame = Time.frameCount;
+                        shot.visibleLatencyFrames = shot.firstVisibleFrame - shot.firstFrame;
+                        shot.visibleLatencyMs = (float)((Stopwatch.GetTimestamp() - shot.spawnedAt)
+                            * 1000.0 / (double)Stopwatch.Frequency);
+                    }
                     if (vertices == segments * 4) shot.geometryChangedFrames++;
                     if (segments > 0 && vertices == segments * 4) { raidenGeometryObserved = true; }
                 }
@@ -1049,6 +1149,35 @@ public sealed partial class RealPlayProbe
         raidenBeats++;
     }
 
+    // P2-F4: the three independent retirement readings. A destroyed Unity object compares null, so a
+    // shot whose beam GameObject is gone is not live and cannot still be in the gun's beam list.
+    private int RaidenOwnLiveCount()
+    {
+        int live = 0;
+        foreach (RaidenBeamShot shot in raidenShots)
+        {
+            if (shot.beam == null || shot.gameObject == null) continue;
+            if (shot.destroyed || shot.ceased) continue;
+            if (shot.gameObject.activeInHierarchy) live++;
+        }
+        return live;
+    }
+
+    private bool RaidenGunActiveBeamsClear()
+    {
+        foreach (RaidenBeamShot shot in raidenShots)
+        {
+            if (shot.beam == null) continue;
+            Gun gun = shot.beam.Gun;
+            if (gun == null) continue;
+            List<ModuleShootData> active = RaidenActiveBeams(gun);
+            if (active == null) continue;
+            for (int i = 0; i < active.Count; i++)
+                if (active[i] != null && object.ReferenceEquals(active[i].beam, shot.beam)) return false;
+        }
+        return true;
+    }
+
     private static tk2dTiledSprite RaidenTiledSprite(RaidenBeamShot shot)
     {
         if (shot == null || shot.beam == null || RaidenTiledSpriteField == null) return null;
@@ -1082,8 +1211,14 @@ public sealed partial class RealPlayProbe
     private void RecordRaidenGeometry(RaidenBeamShot shot)
     {
         if (!raidenMotion || shot == null) return;
+        if (shot.holdStartFrame < 0) return;
         int stride = raidenMotionStride <= 0 ? 1 : raidenMotionStride;
-        if (shot.ordinal % stride != 0) return;
+        // P2-F1: a per-shot, hold-keyed sample series. Each shot records at most samplesPerShot
+        // samples, at holdStart + i*stride (i < samplesPerShot), and the worst-case row count is
+        // requested * samplesPerShot * rowsPerSampleWorst <= the shared budget by construction. The
+        // 2048/512 hard bounds are kept: exceeding them still increments the drop count and fails.
+        if (shot.geometrySamples >= raidenSamplesPerShot) return;
+        if (Time.frameCount - shot.holdStartFrame < shot.geometrySamples * stride) return;
         if (raidenGeometryRows >= RaidenMaximumSamples * 4 || shot.geometrySamples >= RaidenMaximumSamples)
         {
             raidenRowsDropped++;
@@ -1095,13 +1230,50 @@ public sealed partial class RealPlayProbe
         List<Vector2> normals;
         List<Vector2> points = RaidenBonePositions(shot, out normals);
         shot.geometrySamples++;
-        raidenGeometryRows += 1 + centres.Count + points.Count;
+        int rowCount = 1 + centres.Count + points.Count;
+        shot.geometryRows += rowCount;
+        raidenGeometryRows += rowCount;
         raidenGeometry.Add(RaidenObject("ordinal", shot.ordinal, "sample", shot.geometrySamples,
             "frame", Time.frameCount, "seconds", Time.realtimeSinceStartup - raidenStartedAt,
             "origin", Vec(shot.beam.Origin), "direction", Vec(shot.beam.Direction),
             "targets", Vec(centres), "bones", Vec(points), "normals", Vec(normals),
             "vertices", shot.vertexPeak, "indices", shot.indexPeak,
             "impactVisible", shot.impactVisible, "dirty", shot.dirtyFrames > 0));
+    }
+
+    // P2-F3: the fixture's own single target death, fixed by K=300 held frames and M=6 real geometry
+    // samples. Only the first beam, only the middle target, only once. The kill is a real
+    // HealthHaver.ApplyDamage through the original's own method; the fixture only names its source so
+    // the ApplyDamage prefix can list it separately and the product damage evidence stays clean.
+    private void MaybeApplyRaidenFixtureKill(RaidenBeamShot shot)
+    {
+        if (role != "A" || raidenFixtureKillTriggered || shot == null) return;
+        if (raidenShots.Count != 1) return;
+        if (raidenTargets.Count < RaidenRequiredTargets) return;
+        if (raidenPulseHeldFrames < RaidenFixtureKillHeldFrames) return;
+        if (shot.geometrySamples < RaidenFixtureKillMinGeometrySamples) return;
+        if (shot.destroyed || shot.ceased || shot.gameObject == null || !shot.gameObject.activeInHierarchy) return;
+        RaidenBeamTarget target = raidenTargets[RaidenFixtureKillTargetOrdinal];
+        if (target == null || target.actor == null || target.actor.healthHaver == null) return;
+        raidenFixtureKillTriggered = true;
+        raidenFixtureKillShotAlive = true;
+        raidenFixtureKillFrame = Time.frameCount;
+        raidenFixtureKillTargetCountBefore = RaidenTargetCount(shot);
+        raidenFixtureKillBonesBefore = RaidenBoneCount(shot);
+        raidenFixtureKillVerticesBefore = shot.vertexPeak;
+        raidenFixtureKillPathChangesBefore = shot.pathChanges;
+        Log("RAIDEN fixture-kill target=" + RaidenFixtureKillTargetOrdinal + " actor=" + target.name
+            + " frame=" + raidenFixtureKillFrame + " heldFrames=" + raidenPulseHeldFrames
+            + " geometrySamples=" + shot.geometrySamples + " targetCount=" + raidenFixtureKillTargetCountBefore
+            + " bones=" + raidenFixtureKillBonesBefore + " vertices=" + raidenFixtureKillVerticesBefore);
+        try
+        {
+            target.actor.healthHaver.ApplyDamage(200000f, Vector2.zero, RaidenFixtureKillSource);
+        }
+        catch (Exception error)
+        {
+            Log("RAIDEN fixture-kill-failed " + error.GetType().Name + ":" + error.Message);
+        }
     }
 
     private List<Vector2> RaidenBonePositions(RaidenBeamShot shot, out List<Vector2> normals)
@@ -1152,6 +1324,8 @@ public sealed partial class RealPlayProbe
         {
             raidenPulseDownSeen = true;
             raidenPulseStage = 2;   // the press was consumed by the engine's own Update
+            // The hold epoch the Motion sampling series is keyed from (P2-F1).
+            if (raidenPulseShot != null) raidenPulseShot.holdStartFrame = Time.frameCount;
         }
         if (raidenPulseStage == 2)
         {
@@ -1191,6 +1365,10 @@ public sealed partial class RealPlayProbe
     {
         raidenPulseStage = 0;
         raidenPulseFrames = 0;
+        // A press that never produced a beam must not leak its awaiting epoch into the next press
+        // (P2-F2: release stage and the abort teardown both clear it here).
+        raidenAwaitingSpawn = false;
+        raidenPulseShot = null;
         if (raidenPlayer != null)
         {
             raidenPlayer.forceFire = false;
@@ -1278,6 +1456,7 @@ public sealed partial class RealPlayProbe
         raidenPulseUpSeen = false;
         raidenPulseContinueSeen = false;
         raidenPulseShot = shot;
+        raidenAwaitingSpawn = true;
         ApplyRaidenInputStage();
     }
 
@@ -1536,8 +1715,6 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             raidenRunning = true;
             raidenProjectileObservationFrame = Time.frameCount + 1;
-            raidenMotionStride = requested <= RaidenMaximumSamples ? 1
-                : Mathf.CeilToInt((float)requested / RaidenMaximumSamples);
             raidenHoldFrames = Mathf.Clamp(seconds * Math.Max(1, Application.targetFrameRate), 20, 900);
             raidenStartedAt = Time.realtimeSinceStartup;
             // The plan of the first shot: the measured curve decides how much real clearance the
@@ -1569,8 +1746,25 @@ public sealed partial class RealPlayProbe
                     + raidenPositiveClearance.ToString("F3", CultureInfo.InvariantCulture) + " required="
                     + raidenRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
             }
+            // P2-F1: the Motion row budget is fixed from the loaded maximum geometry before the drive.
+            // rowsPerSampleWorst = summary row + the three target centres + the measured bones
+            // (expectedBonesAtRun, the fixture's own prediction for this curve); perShotRowBudget =
+            // floor(2048 / requested); samplesPerShot = min(512, floor(perShotRowBudget / worst));
+            // stride = ceil(holdFrames / samplesPerShot). The hard bounds are never relaxed: a row
+            // beyond them is counted and fails the run.
+            raidenRequestedBeams = Math.Max(1, requested);
+            int rowsPerSampleWorst = 1 + RaidenRequiredTargets + Math.Max(0, raidenExpectedBonesAtRun);
+            if (rowsPerSampleWorst < 1) rowsPerSampleWorst = 1;
+            raidenRowsPerSampleWorst = rowsPerSampleWorst;
+            raidenPerShotRowBudget = Math.Max(1, (RaidenMaximumSamples * 4) / raidenRequestedBeams);
+            int samplesPerShot = Math.Min(RaidenMaximumSamples, raidenPerShotRowBudget / rowsPerSampleWorst);
+            if (samplesPerShot < 1) samplesPerShot = 1;
+            raidenSamplesPerShot = samplesPerShot;
+            raidenMotionStride = Math.Max(1, Mathf.CeilToInt((float)raidenHoldFrames / (float)samplesPerShot));
             Log("RAIDEN begin requested=" + requested + " seconds=" + seconds + " measurement="
                 + (raidenMotion ? "Motion" : "Performance") + " stride=" + raidenMotionStride
+                + " samplesPerShot=" + raidenSamplesPerShot + " rowsPerSampleWorst=" + raidenRowsPerSampleWorst
+                + " perShotRowBudget=" + raidenPerShotRowBudget
                 + " targets=" + RaidenRequiredTargets + " holdFrames=" + raidenHoldFrames
                 + " required=" + raidenRequiredClearance.ToString("F3", CultureInfo.InvariantCulture));
             yield return Barrier("raiden-observers-ready");
@@ -1591,10 +1785,14 @@ public sealed partial class RealPlayProbe
                     Log("RAIDEN fire ordinal=" + fired + " aimDegrees=" + degrees.ToString("F2", CultureInfo.InvariantCulture));
                     fired++;
                 }
-                if (role == "A" && raidenPulseStage == 2 && raidenSourcePeak > 0)
+                if (role == "A" && raidenPulseStage == 2)
                 {
                     RaidenBeamShot live = LiveRaidenShot();
-                    if (live != null) RecordRaidenGeometry(live);
+                    if (live != null)
+                    {
+                        RecordRaidenGeometry(live);
+                        MaybeApplyRaidenFixtureKill(live);
+                    }
                 }
                 AdvanceRaidenPulse();
                 raidenObservedSeconds = Time.realtimeSinceStartup - raidenStartedAt;
@@ -1611,13 +1809,19 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(3);
             yield return new WaitForSeconds(3f);
             raidenLoadSeconds = Time.realtimeSinceStartup - raidenStartedAt;
-            if (role == "A")
-            {
-                raidenLoadCompleteObserved = raidenSourcePeak == 0;
-                if (!raidenLoadCompleteObserved)
-                    raidenLoadFailure = "the load ended with this entry's own beam objects still alive";
-            }
             ObserveRaidenBeamFrame();
+            // P2-F4: the load is retired only when all three independent readings hold - no own live
+            // beam, every created beam ended, and no own beam still in the gun's own active-beam list.
+            // The old check read the alive *peak*, which could never return to zero once a beam
+            // existed, so it was false by construction rather than by load state.
+            raidenLoadOwnLive = RaidenOwnLiveCount();
+            raidenLoadEndedCreated = raidenEndedTotal() >= raidenCreated;
+            raidenLoadGunBeamsCleared = RaidenGunActiveBeamsClear();
+            raidenLoadCompleteObserved = raidenLoadOwnLive == 0 && raidenLoadEndedCreated
+                && raidenLoadGunBeamsCleared;
+            if (!raidenLoadCompleteObserved)
+                raidenLoadFailure = "ownLive=" + raidenLoadOwnLive + " endedCreated=" + raidenLoadEndedCreated
+                    + " gunBeamsCleared=" + raidenLoadGunBeamsCleared;
             ValidateRaiden();
             WriteRaidenEvidence();
             yield return Barrier("raiden-evidence");
@@ -1794,6 +1998,17 @@ public sealed partial class RealPlayProbe
                 "the original's own path really joined consecutive real target centres segments=" + raidenPathSegmentTotal());
             RaidenCheck(raidenPathChangeObserved && raidenPathChangesTotal() > 0,
                 "the original's own path really changed after a target set change changes=" + raidenPathChangesTotal());
+            // Ticket condition [1] in its own words: a real target death while the beam is alive must
+            // be followed by the original rebuilding its path (the two-target chain), in the same beam.
+            RaidenCheck(raidenFixtureKillTriggered && raidenFixtureKillObserved && raidenFixtureKillTargetCountObserved
+                && raidenFixtureKillTargetCountAfter == 2
+                && raidenFixtureKillFirstPathChangeFrame > raidenFixtureKillFrame
+                && raidenFixtureKillPathChangesAfter > raidenFixtureKillPathChangesBefore
+                && raidenFixtureKillPathChangeWhileAlive,
+                "a real target death during the beam lifetime rebuilt the original path deathFrame="
+                + raidenFixtureKillFrame + " firstPathChangeFrame=" + raidenFixtureKillFirstPathChangeFrame
+                + " targets=" + raidenFixtureKillTargetCountBefore + "->" + raidenFixtureKillTargetCountAfter
+                + " pathChanges=" + raidenFixtureKillPathChangesBefore + "->" + raidenFixtureKillPathChangesAfter);
             RaidenCheck(raidenGeometryObserved && raidenVertexPeak() > 0,
                 "the controller's own tiled-sprite geometry really emitted vertices vertices=" + raidenVertexPeak());
             RaidenCheck(raidenGeometryMatchesMeasure(),
@@ -1879,6 +2094,27 @@ public sealed partial class RealPlayProbe
         return peak;
     }
 
+    private int raidenSegmentPeak()
+    {
+        int peak = 0;
+        foreach (RaidenBeamShot shot in raidenShots) peak = Math.Max(peak, shot.segmentCountPeak);
+        return peak;
+    }
+
+    private int raidenIndexPeak()
+    {
+        int peak = 0;
+        foreach (RaidenBeamShot shot in raidenShots) peak = Math.Max(peak, shot.indexPeak);
+        return peak;
+    }
+
+    private int raidenOwnerMissingFrames()
+    {
+        int total = 0;
+        foreach (RaidenBeamShot shot in raidenShots) total += shot.ownerMissingFrames;
+        return total;
+    }
+
     private int raidenUvChanges()
     {
         int total = 0;
@@ -1900,7 +2136,19 @@ public sealed partial class RealPlayProbe
         return total;
     }
 
+    // P2-F3-A: the product-damage health drop is measured from the per-target healthMinimum the
+    // beam damage really observed. The fixture sentinel kill never updates healthMinimum, so the
+    // 200000 fixture damage cannot leak into this figure (it was ~1569.89 last round).
     private float raidenHealthDrop()
+    {
+        float drop = 0f;
+        foreach (RaidenBeamTarget target in raidenTargets)
+            drop += Mathf.Max(0f, target.healthAtSpawn - target.healthMinimum);
+        return drop;
+    }
+
+    // Kept as a separate published figure so the fixture's own kill is visible instead of hidden.
+    private float raidenHealthDropIncludingFixtureKill()
     {
         float drop = 0f;
         foreach (RaidenBeamTarget target in raidenTargets)
@@ -1978,6 +2226,11 @@ public sealed partial class RealPlayProbe
                 "initialOrigin", Vec(shot.initialOrigin), "initialDirection", Vec(shot.initialDirection),
                 "originAtSpawn", Vec(shot.originAtSpawn), "originExtreme", Vec(shot.originExtreme),
                 "globalTimer", shot.lastGlobalTimer - shot.firstGlobalTimer,
+                "holdStartFrame", shot.holdStartFrame, "boundToPress", shot.boundToPress,
+                "geometrySamples", shot.geometrySamples, "geometryRows", shot.geometryRows,
+                "ownerMissingFrames", shot.ownerMissingFrames,
+                "firstVisibleFrame", shot.firstVisibleFrame, "visibleLatencyFrames", shot.visibleLatencyFrames,
+                "visibleLatencyMs", shot.visibleLatencyMs,
                 "dirtyFrames", shot.dirtyFrames, "geometryChangedFrames", shot.geometryChangedFrames,
                 "targetPeak", shot.targetPeak, "longestChain", shot.longestChain,
                 "targetOrdinals", new List<int>(shot.targetOrdinals),
@@ -2065,6 +2318,16 @@ public sealed partial class RealPlayProbe
             "raycastMask", raidenConfig.raycastMask,
             "candidateGuns", raidenConfig.candidateGuns, "discoverySource", raidenConfig.discoverySource,
             "equipPath", raidenEquipPath);
+        List<int> geometrySamplesByShot = new List<int>();
+        List<int> geometryRowsByShot = new List<int>();
+        foreach (RaidenBeamShot shot in raidenShots)
+        {
+            geometrySamplesByShot.Add(shot.geometrySamples);
+            geometryRowsByShot.Add(shot.geometryRows);
+        }
+        int authorityVisibleFrame = raidenShots.Count == 0 ? -1 : raidenShots[0].firstVisibleFrame;
+        int authorityLatencyFrames = raidenShots.Count == 0 ? -1 : raidenShots[0].visibleLatencyFrames;
+        float authorityLatencyMs = raidenShots.Count == 0 ? -1f : raidenShots[0].visibleLatencyMs;
         Dictionary<string, object> evidence = RaidenObject("schema", 1, "issue", 46,
             "instanceId", RaidenBeamInstanceId, "projectileId", "BEAM-PLAYER-RAIDEN",
             "role", role, "validated", raidenValidated, "passed", raidenPassed,
@@ -2084,12 +2347,20 @@ public sealed partial class RealPlayProbe
                     "meshChannel", "0x79/0x7A (not driven or verified by this entry)",
                     "claim", "no projectile per bone; this entry reads the beam controller instead"),
             "requestedCount", Math.Max(1, raidenDeliveries.Count), "dispatched", raidenDeliveries.Count,
-            "created", raidenCreated, "unbound", raidenUnbound, "duplicate", raidenDuplicate,
+            "created", raidenCreated, "bound", raidenBound, "unbound", raidenUnbound, "duplicate", raidenDuplicate,
             "ended", raidenEndedTotal(), "ceased", raidenCeased, "destroyed", raidenDestroyed,
             "peakAlive", raidenPeakLive, "sourcePeak", raidenSourcePeak,
             "loadCompleteObserved", raidenLoadCompleteObserved, "loadFailure", raidenLoadFailure,
+            "loadOwnLive", raidenLoadOwnLive, "loadEndedCreated", raidenLoadEndedCreated,
+            "loadGunBeamsCleared", raidenLoadGunBeamsCleared,
             "beamReach", raidenBeamReach, "expectedBonesAtRun", raidenExpectedBonesAtRun,
             "bonesPeak", raidenBonePeak(), "vertexPeak", raidenVertexPeak(),
+            "segmentsPeak", raidenSegmentPeak(), "indexPeak", raidenIndexPeak(),
+            "ownerMissingFrames", raidenOwnerMissingFrames(),
+            "visibleLatency", RaidenObject("authorityFirstVisibleFrame", authorityVisibleFrame,
+                "authorityLatencyFrames", authorityLatencyFrames, "authorityLatencyMs", authorityLatencyMs,
+                "measure", "first tiled-sprite vertices>0 observation frame minus spawn frame",
+                "impactRendererStateSeparate", true),
             "multiTargetObserved", raidenMultiTargetObserved, "longestChain", RaidenLongestChain(),
             "pathChangeObserved", raidenPathChangeObserved, "pathChanges", raidenPathChangesTotal(),
             "pathSegmentObserved", raidenPathSegmentObserved, "pathCentres", raidenPathSegmentTotal(),
@@ -2099,11 +2370,36 @@ public sealed partial class RealPlayProbe
             "raycastFallbackFrames", raidenRaycastFallbackFramesTotal(),
             "damageObserved", raidenDamageObserved, "damageEvents", raidenDamageEvents(),
             "targetsDamaged", raidenTargetsDamaged(), "healthDrop", raidenHealthDrop(),
+            "healthDropIncludingFixtureKill", raidenHealthDropIncludingFixtureKill(),
+            "fixtureKillDamage", raidenFixtureKillDamageTotal,
+            "fixtureKill", RaidenObject("triggered", raidenFixtureKillTriggered,
+                "observed", raidenFixtureKillObserved, "targetOrdinal", RaidenFixtureKillTargetOrdinal,
+                "heldFramesGate", RaidenFixtureKillHeldFrames,
+                "geometrySamplesGate", RaidenFixtureKillMinGeometrySamples,
+                "deathFrame", raidenFixtureKillFrame,
+                "firstPathChangeFrame", raidenFixtureKillFirstPathChangeFrame,
+                "targetCountBefore", raidenFixtureKillTargetCountBefore,
+                "targetCountAfter", raidenFixtureKillTargetCountAfter,
+                "pathChangesBefore", raidenFixtureKillPathChangesBefore,
+                "pathChangesAfter", raidenFixtureKillPathChangesAfter,
+                "bonesBefore", raidenFixtureKillBonesBefore, "verticesBefore", raidenFixtureKillVerticesBefore,
+                "postKillBonePeak", raidenPostKillBonePeak, "postKillVertexPeak", raidenPostKillVertexPeak,
+                "postKillBonesLast", raidenPostKillBonesLast,
+                "shotAliveAtDeath", raidenFixtureKillShotAlive,
+                "pathChangeWhileBeamAlive", raidenFixtureKillPathChangeWhileAlive,
+                "damageSource", RaidenFixtureKillSource,
+                "attribution", "fixture-owned HealthHaver.ApplyDamage; excluded from target_damage/healthDrop/damageEvents"),
             "ceaseObserved", raidenCeaseObserved, "destroyObserved", raidenDestroyObserved,
             "beams", shots, "targets", targets, "geometry", raidenGeometry,
             "events", raidenEvents, "deliveries", raidenDeliveries, "checks", raidenChecks,
             "rows", raidenGeometryRows, "rowDrops", raidenRowsDropped, "frameDrops", projectileCaseFrameDrops,
-            "sampleSeconds", raidenObservedSeconds, "loadSeconds", raidenLoadSeconds,
+            "requestedBeams", raidenRequestedBeams, "perShotRowBudget", raidenPerShotRowBudget,
+            "rowsPerSampleWorst", raidenRowsPerSampleWorst, "samplesPerShot", raidenSamplesPerShot,
+            "geometryStride", raidenMotionStride,
+            "geometrySamplesByShot", geometrySamplesByShot, "geometryRowsByShot", geometryRowsByShot,
+            "targetsObserved", raidenTargets.Count,
+            "sampleSeconds", raidenObservedSeconds, "observedSeconds", raidenObservedSeconds,
+            "loadSeconds", raidenLoadSeconds,
             "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
             "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
             "maximumMs", times.Count == 0 ? 0f : times[times.Count - 1],
