@@ -103,3 +103,31 @@ GAP 链路现在是：update-end → beforeRender-in/out → preRender → preRe
 
 - 本轮新增 build/flowrun-20261019-1845-gap2（184 MB），作为本轮证据暂时保留；同批 20261019 的
   guard2 / guard2b / recorder2b / recorder2c / subseg2 / subseg3 / mt2 / mt3 / gap1 等已被后续轮次取代。
+
+## 8. Boehm 没有可调参数（静态核对，不需要运行）
+
+对游戏自带 `EtG_Data/Mono/EmbedRuntime/mono.dll`（2,633,160 B）做字符串核对：
+`GC_FREE_SPACE_DIVISOR`、`GC_INITIAL_HEAP_SIZE`、`GC_MAXIMUM_HEAP_SIZE`、`GC_PRINT_STATS`、
+`MONO_GC_PARAMS`、`GC_getenv`、`getenv` **全部不存在**（搜索返回 -1），只有 `GC_DONT_GC`
+和 `MONO_THREADS_PER_CPU` 这类字符串。即这个 Boehm 构建不读取这些环境变量，
+**运行期 GC 调参这条路不存在**——是核对过的不存在，不是没试过。
+
+## 9. 模组自己的常驻集合：量级不够解释那 1 GB
+
+新增 `src/EtgMultiplayerCacheCensus.cs`（`ETGM_CACHE_CENSUS=1` 时每 10 s 一行，
+反射只取 Count，不枚举内容、不发枚举回调）。运行 build/flowrun-20261019-1935-census2（2 层，exit 0）：
+
+- 静态集合 41 个、实例集合约 700 个；条目总数 14,105 → 87,673（主机）/ 63,970（客机）。
+- 口径提醒：这一版把数组也按“元素个数”统计，于是 `hostGenAuthorityBytes=46511`（46 KB 字节缓冲）、
+  `hostDungeonLayout=22064` 这些条目其实是字节数；新版已排除数组，只统计真正的集合。
+- 真正的大项是定长环形缓冲（`runFrameRing=4096`、`tickSectionHistogram=3360`）和模组自己的
+  小字节缓冲（≤46 KB）。按每条约 100 B 粗算，全部集合合计 ~9 MB 量级。
+- ⇒ **1 GB 常驻不是模组簿记造成的**：它来自游戏/引擎对象（客机还额外为每颗敌方子弹建了一份复制对象）。
+
+## 10. 本轮的结论边界
+
+- 可归因的部分已经在模组之外：主群体是 Boehm 全量回收（约 0.6 次/s、140–190 ms、占 9.6% 墙钟），
+  触发条件是 ~170 MB/s 的分配 churn；模组每帧只花 1–24 ms，自身簿记只有 ~9 MB 量级。
+- 已排除且不要重做：GC 调参（无入口）、压堆（无入口）、`ETGM_REPLICA_VISUAL_ONLY`（I 轮公平 A/B 更差）、
+  复制对象池化（早已走 SpawnManager 池）、减少弹丸/隐藏特效（用户明令禁止）。
+- 未验证：无模组的基线（本仓库的记录仪只能随模组装载，取不到纯游戏本体的同一组指标）。

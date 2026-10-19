@@ -261,7 +261,11 @@ namespace EtgMultiplayer
             if (now - aaReportAt >= 10f) AaReport(now);
             // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more
             // than six samples for a regression, and the default 10 s stays for normal play.
-            if (now - allocReportAt >= allocReportIntervalSeconds) AllocReport(now);
+            if (now - allocReportAt >= allocReportIntervalSeconds)
+            {
+                AllocReport(now);
+                try { LogCacheCensus(); } catch (Exception e) { LogBoth("cache census failed: " + e.Message); }
+            }
         }
 
         private void AaReport(float now)
