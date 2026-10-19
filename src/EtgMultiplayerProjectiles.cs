@@ -700,6 +700,17 @@ namespace EtgMultiplayer
         internal static readonly bool legacyReplicaClock =
             Environment.GetEnvironmentVariable("ETGM_REPLICA_LEGACY_CLOCK") == "1";
 
+        // 诊断（默认关，ETGM_REPLICA_STARVE_DIAG=1）：统计「查询时间超过最新样本」的复制体，
+        // 用来判定剩余冻结是不是样本饥饿。只有开关打开时才进入这段代码。
+        internal static readonly bool replicaStarveDiag =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_STARVE_DIAG") == "1";
+        // 单帧修正限速（默认开）。ETGM_REPLICA_NO_JUMP_CAP=1 用于同 DLL A/B。
+        internal static readonly bool replicaJumpCap =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_JUMP_CAP") != "1";
+        private bool replicaStarveActive;
+        private float replicaStarveSince, replicaStarveMaxAge;
+        private int replicaStarveEvents, replicaStarveFrames, replicaStarveCoalesced, replicaStarveLogs;
+
         private float replicaPresentationTime = -1f;
         private bool replicaClockLogged;
         private void AdvanceReplicaPresentationClock()
@@ -726,6 +737,38 @@ namespace EtgMultiplayer
             float rate = gap > 0.25f ? 2f : 1.15f;
             float step = game * rate;
             replicaPresentationTime += step > gap ? gap : step;
+        }
+
+        private void ReplicaStarveObserve(int starved, float maxAge)
+        {
+            float now = Time.unscaledTime;
+            if (starved > 0)
+            {
+                replicaStarveFrames++;
+                if (maxAge > replicaStarveMaxAge) replicaStarveMaxAge = maxAge;
+                if (replicaStarveActive) return;
+                replicaStarveActive = true; replicaStarveSince = now; replicaStarveEvents++;
+                if (replicaStarveLogs < 300)
+                {
+                    replicaStarveLogs++;
+                    LogBoth("REPLICA-STARVE begin t=" + now + " starved=" + starved
+                        + " ageMs=" + Mathf.RoundToInt(maxAge * 1000f)
+                        + " scale=" + Time.timeScale);
+                }
+                return;
+            }
+            if (!replicaStarveActive) return;
+            replicaStarveActive = false;
+            if (replicaStarveLogs < 300)
+            {
+                replicaStarveLogs++;
+                LogBoth("REPLICA-STARVE end t=" + now
+                    + " durMs=" + Mathf.RoundToInt((now - replicaStarveSince) * 1000f)
+                    + " maxAgeMs=" + Mathf.RoundToInt(replicaStarveMaxAge * 1000f)
+                    + " coalesced=" + replicaStarveCoalesced
+                    + " events=" + replicaStarveEvents + " frames=" + replicaStarveFrames);
+            }
+            replicaStarveMaxAge = 0f; replicaStarveCoalesced = 0;
         }
 
         private void TickProjectileSync(float dt)
@@ -822,6 +865,8 @@ namespace EtgMultiplayer
                 List<uint> expired = scratchExpiredProjectileIds;
                 foreach (NetworkProjectile state in remoteProjectiles.Values) scratchRemoteProjectileStates.Add(state);
                 float nativeDelta = BraveTime.DeltaTime;
+                int starvedNow = 0;
+                float starvedMaxAge = 0f;
                 foreach (NetworkProjectile state in scratchRemoteProjectileStates)
                 {
                     NetworkProjectile current;
@@ -832,6 +877,21 @@ namespace EtgMultiplayer
                     Projectile projectile = state.projectile;
                     if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
                         || !ReferenceEquals(current, state)) continue;
+                    if (replicaStarveDiag)
+                    {
+                        float newest = state.motion.NewestTime;
+                        float age = newest < 0f ? 0f : replicaPresentationTime - newest;
+                        if (age > 0.002f)
+                        {
+                            starvedNow++;
+                            if (age > starvedMaxAge) starvedMaxAge = age;
+                        }
+                        if (state.motion.coalescedArrivals != 0)
+                        {
+                            replicaStarveCoalesced += state.motion.coalescedArrivals;
+                            state.motion.coalescedArrivals = 0;
+                        }
+                    }
                     float x, y, z;
                     Vector2 target = state.motion.TrySample(replicaPresentationTime, out x, out y, out z)
                         ? new Vector2(x, y) : (Vector2)state.position;
@@ -845,11 +905,26 @@ namespace EtgMultiplayer
                         projectile.transform.position = placed;
                         continue;
                     }
+                    // #23：单帧修正限速。冻结/断包恢复时，目标可能一次领先好几个帧；原来直接
+                    // 用「(target - pos) / dt」会把它写成一次瞬移。这里把单帧位移限制在
+                    // 「历史平均速度 × dt × 2」以内，余量在随后几帧里按同样上限追上，
+                    // 正常运动（误差 < 一半）完全不受影响。
+                    if (replicaJumpCap && state.motion.Count >= 3)
+                    {
+                        Vector2 here = projectile.transform.position;
+                        float recent = state.motion.RecentSpeed();
+                        float limit = recent * nativeDelta * 2f;
+                        if (!(limit > 0.02f)) limit = 0.02f;
+                        Vector2 delta = target - here;
+                        float distance = delta.magnitude;
+                        if (distance > limit) target = here + delta * (limit / distance);
+                    }
                     // Use the native step for swept collision, including slow motion
                     // and pause. Do not teleport/reinitialize to repair prediction drift.
                     projectile.specRigidbody.Velocity = IsFinite(nativeDelta) && nativeDelta > 0f
                         ? (target - (Vector2)projectile.transform.position) / nativeDelta : Vector2.zero;
                 }
+                if (replicaStarveDiag) ReplicaStarveObserve(starvedNow, starvedMaxAge);
                 foreach (uint id in expired) DestroyRemoteProjectile(id, false);
             }
             finally

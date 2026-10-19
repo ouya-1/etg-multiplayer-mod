@@ -22,6 +22,22 @@ namespace EtgMultiplayer
 
         internal int Count { get { return count; } }
 
+        // #23 诊断：最新样本的时间戳、被合并（同一帧到达）的样本数。只读，逐帧读取不分配。
+        internal float NewestTime { get { return count > 0 ? At(count - 1).time : -1f; } }
+        internal int coalescedArrivals;
+
+        // #23：历史窗口内的平均速度（单位/秒）。用来给"单帧修正"设上限，避免把冻结后的
+        // 追赶写成一次瞬移；脚本弹（同步速度为 0）也有可用上限。
+        internal float RecentSpeed()
+        {
+            if (count < 2) return 0f;
+            Sample first = At(0), last = At(count - 1);
+            float span = last.time - first.time;
+            if (!(span > 0.0001f)) return 0f;
+            float dx = last.x - first.x, dy = last.y - first.y, dz = last.z - first.z;
+            return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz) / span;
+        }
+
         private Sample At(int index)
         {
             switch (index)
@@ -64,6 +80,7 @@ namespace EtgMultiplayer
                 // a future clock or derive a velocity by dividing by near-zero time.
                 sample.time = At(count - 1).time;
                 Set(count - 1, sample);
+                coalescedArrivals++;
             }
             else if (count < Capacity) Set(count++, sample);
             else
