@@ -151,6 +151,11 @@ public static class ProjectileInstanceArenaPlan
     // and the per-id comparison only means anything in identical geometry. The default 40x30 room's own
     // usable half-diagonal is 23.333333 units and the flight is 14, so Default already contains it.
     public const string MineFlayerInstanceId = "mineflayer-seeking-mine-convert";
+    // #68: MetalGearRatLaserBullets1 is the original laser-tip bullet the multi-beam attack fires at
+    // the real end of a real AIBeamShooter beam. The beams are aimed at the live player and the tip
+    // spawns follow them, so the per-ID comparison only means anything when both peers measure the
+    // identical peer-identical empty room; the whole-room camera keeps the beam run inside one view.
+    public const string MetalGearRatLaserInstanceId = "metalgearrat-laser-hold";
     // g190: the #25 heavy-pressure projectile case (tests/projectile-cases.json id "enemy-ring") is
     // the third entry that needs this arena: its authored ring has to be measured in a peer-identical,
     // decoration-free room exactly like the two single-instance entries. The id is admitted as a
@@ -516,6 +521,7 @@ public static class ProjectileInstanceArenaPlan
         // default room already provides, so this entry keeps the default layout.
         new Admission(GatlingGullBigShotInstanceId, Default),
         new Admission(MineFlayerInstanceId, Default),
+        new Admission(MetalGearRatLaserInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

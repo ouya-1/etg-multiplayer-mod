@@ -196,6 +196,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallBossIntroBlobulordDiagnostics(observation);
         InstallChainGunnerDiagnostics(observation);
         InstallChainGunnerObserver(observation);
+        // #68: this entry's own diagnostic install. It returns immediately unless this launch selected
+        // metalgearrat-laser-hold, so every other launch's hooks are unchanged.
+        InstallMetalGearRatLaserDiagnostics(observation);
         // #216/#217/#220/#236: the teammate-presentation recorder's read-only hooks. They are installed
         // only when the floor-progression entry is the one this launch selected.
         InstallTeammatePresentationObservation(observation);
@@ -328,6 +331,9 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (GatlingGullMode) ObserveGatlingGullFrame();
         if (MineFlayerMode) ObserveMineFlayerFrame();
         if (DragunRocketMode) ObserveDragunRocketFrame();
+        // #68: this entry's own per-frame sampler, dispatched from the same LateUpdate chain and a
+        // no-op unless metalgearrat-laser-hold is the instance this launch selected.
+        if (MetalGearRatLaserMode) ObserveMetalGearRatLaserFrame();
         if (BossIntroBlobulordMode) ObserveBossIntroBlobulordFrame();
         if (ChainGunnerMode) ObserveChainGunnerFrame();
         // P1 live-like #238 entry "chaingunner-chain-spin-live": two staggered GunNut_Chain actors plus
@@ -1384,6 +1390,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else if (GatlingGullMode) yield return GatlingGullChecks();
         else if (MineFlayerMode) yield return MineFlayerChecks();
                 else if (DragunRocketMode) yield return DragunRocketChecks();
+                else if (MetalGearRatLaserMode) yield return MetalGearRatLaserChecks();
                 else if (BossIntroBlobulordMode) yield return BossIntroBlobulordChecks();
                 else if (ChainGunnerMode) yield return ChainGunnerChecks();
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
