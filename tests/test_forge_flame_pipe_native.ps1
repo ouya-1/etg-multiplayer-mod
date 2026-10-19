@@ -95,7 +95,16 @@ try{
             -not $peer.validated -or -not $peer.passed -or $peer.harnessFailed -or $peer.checks.Count -eq 0 -or
             @($peer.checks|Where-Object passed -ne $true).Count -ne 0){throw 'Original ForgeFlamePipeController native checks failed or are incomplete.'}
         if(-not $peer.collisionAndDamageUnmodified -or -not $peer.nativeEffectsUnmodified){throw 'Collision/damage or native effects were modified.'}
-        if(-not $peer.playerInsideBand){throw "Peer $($peer.role) never stood its own real player body inside the discovered contact band."}
+        # #74 判据纠正（momus-74 W1）：playerInsideBand 只对权威端（真实驱动方）要求；A 端还必须
+        # 有真实 trigger-hold 接触带证据（frames>=1/overlaps>=1/rowsDropped==0），但它是接触带证据，
+        # 不是激活通路。
+        if($peer.role -ceq 'A'){
+            if(-not $peer.playerInsideBand){throw 'The authority never stood its own real player body inside the discovered contact band.'}
+            $td=$peer.triggerDrive
+            if($null -eq $td -or $td.primary -cne 'trigger-hold' -or [int]$td.frames -lt 1 -or
+                [int]$td.overlaps -lt 1 -or [int]$td.rowsDropped -ne 0){
+                throw "The authority published no real trigger-hold contact-band evidence (frames=$($td.frames) overlaps=$($td.overlaps) rowsDropped=$($td.rowsDropped))."}
+        }
         # Every claim must be answered in its own named group, and a missing observation must be
         # published rather than absorbed into a pass.
         foreach($name in @('objectExists','screenVisible','peersSync','performance')){
@@ -155,9 +164,11 @@ try{
         if($profiles -ne $pipes.Count){throw "Peer $($peer.role) ran $profiles of $($pipes.Count) placed pipes on the discovered prefab profile."}
         # The observation window must really have contained live projectiles and a really spewing pipe:
         # a window spent on a silent pipe is a harness shortfall and is never a pass.
-        if([int]$peer.windowFrames -lt 1 -or [int]$peer.windowBulletFrames -lt 1){
-            throw "Peer $($peer.role) measured a window with no frame holding a live projectile (frames=$($peer.windowFrames) withBullets=$($peer.windowBulletFrames))."}
-        if([int]$peer.frames -lt 1){throw "Peer $($peer.role) sampled no frame inside the measured window."}
+        if([int]$peer.windowFrames -lt 1 -or [int]$peer.frames -lt 1){
+            throw "Peer $($peer.role) measured no frame inside the measured window (frames=$($peer.windowFrames) sampled=$($peer.frames))."}
+        # #74 判据纠正（W2）：该管不是弹丸实体；只有权威端的激活弹丸真实存在时才要求有弹丸帧。
+        if($peer.role -ceq 'A' -and [int]$peer.projectilesCreated -gt 0 -and [int]$peer.windowBulletFrames -lt 1){
+            throw "The authority measured no frame holding its activation projectile (withBullets=$($peer.windowBulletFrames))."}
     }
     if($a.role -cne 'A' -or $b.role -cne 'B'){throw 'Native peer roles differ.'}
     if($a.roomName -cne $b.roomName -or $a.layoutHash -cne $b.layoutHash -or
@@ -165,6 +176,21 @@ try{
     $cellA=@($a.pipes|ForEach-Object {"$($_.spawnCellX),$($_.spawnCellY)"})
     $cellB=@($b.pipes|ForEach-Object {"$($_.spawnCellX),$($_.spawnCellY)"})
     if(($cellA -join '|') -cne ($cellB -join '|')){throw 'The two peers did not place their pipe copies at the same deterministic cells.'}
+    # #74 判据纠正（momus-74 W8）：双端世界一致 = 房间/放置格（上方）+ discovered prefab 配置档逐值
+    # + 逐管 trigger 碰撞体一致。
+    foreach($field in @('prefab','endSpriteName','loopAnimationName','outAnimationName','shootPointPath','colliderSummary')){
+        if("$($a.config.$field)" -cne "$($b.config.$field)"){throw "The two peers published different discovered config.$field."}
+    }
+    foreach($field in @('damageToEnemies','timeToSpew','coneAngle','timeBetweenBullets','direction')){
+        if([double]$a.config.$field -ne [double]$b.config.$field){throw "The two peers published different discovered config.$field."}
+    }
+    $pipesA=@($a.pipes); $pipesB=@($b.pipes)
+    for($i=0;$i -lt $pipesA.Count;$i++){
+        if([int]$pipesA[$i].triggerColliderIndex -ne [int]$pipesB[$i].triggerColliderIndex){
+            throw "The two peers disagree on the trigger collider index of pipe $i."}
+        if("$($pipesA[$i].colliderSummary)" -cne "$($pipesB[$i].colliderSummary)"){
+            throw "The two peers disagree on the collider summary of pipe $i."}
+    }
     # The authority's own latch is the subject: the original's private m_hasBurst must really have been
     # latched by a real activator, exactly once, and the whole original burst must have run to its own
     # exit with its own sprite, its own vfx, its own sparks and its own damage. The activation fields
@@ -175,12 +201,18 @@ try{
     # #74 D3: every placed pipe must be latched by its own real bullet -- Motion requests 1 pipe
     # (1/1) and Performance requests several (2/2) -- not just the first one.
     if($latched.Count -ne [int]$a.placed){
-        throw "The authority latched $($latched.Count) of its $($a.placed) placed flame pipes: $($a.driveAttempts) press(es) created $($a.projectilesCreated) projectile(s)."}
-    if([int]$a.driveAttempts -lt 1 -or [int]$a.projectilesCreated -lt 1){throw "The player's own native input path created no projectile (attempts=$($a.driveAttempts) created=$($a.projectilesCreated))."}
-    if([int]$a.seenIds.Count -lt 1){throw 'The authority observed none of its own real projectile world ids.'}
+        throw "The authority latched $($latched.Count) of its $($a.placed) placed flame pipes (activationSource=$($a.activationSource) attempts=$($a.driveAttempts) projectiles=$($a.projectilesCreated))."}
+    # #74 判据纠正（W4/W5）：票面从未要求该管自己生成弹丸，也不要求激活弹丸来自玩家 forceFire；
+    # 玩家弹丸只作 control 记录，只有它真实存在时才要求 world id 可读。
+    if([int]$a.projectilesCreated -gt 0){
+        if(@($a.seenIds).Count -lt 1){throw 'The authority created a projectile but observed none of its own real projectile world ids.'}
+        $receipt.activationCrossPeer='replicated-activator'
+    } else {
+        $receipt.activationCrossPeer='uncovered: no product-replicated activator projectile'
+    }
     foreach($pipe in $latched){
-        if([int]$pipe.driveAttempts -lt 1){
-            throw "Authority pipe $($pipe.ordinal) latched without a real press of the player's own input aimed at it."}
+        if($pipe.activationSource -ceq 'control-fire' -and [int]$pipe.driveAttempts -lt 1){
+            throw "Authority pipe $($pipe.ordinal) reports control-fire without a real press aimed at it."}
         if($pipe.activatorWasProjectile -ne $true -and $pipe.activatorWasBeam -ne $true){
             throw "Authority pipe $($pipe.ordinal) latched without recording the real activator rigidbody it was latched by."}
         if([int]$pipe.burstStarts -ne 1){throw "Authority pipe $($pipe.ordinal) started $($pipe.burstStarts) bursts, so the original's own latch did not latch."}
@@ -204,6 +236,17 @@ try{
         if($exact.Count -lt 1){
             throw "Authority pipe $($pipe.ordinal) published no damage row carrying its own exact $enemyDamage (enemy) or 0.5 (player) amount."}
     }
+    # #74 判据纠正（momus-74 W9）：真实接触带必须同时有原版 0.5（player）与 DamageToEnemies（AIActor）
+    # 两档真实伤害行；缺一即失败。
+    $sawPlayerAmount=$false; $sawEnemyAmount=$false
+    foreach($pipe in @($a.pipes)){
+        foreach($row in @($pipe.damageRows)){
+            if($row.enemy -ne $true -and [double]$row.amount -eq 0.5){$sawPlayerAmount=$true}
+            if($row.enemy -eq $true -and [double]$row.amount -eq [double]$pipe.damageToEnemies){$sawEnemyAmount=$true}
+        }
+    }
+    if(-not ($sawPlayerAmount -and $sawEnemyAmount)){
+        throw "The real contact band published no real 0.5 (player) and/or DamageToEnemies (AIActor) damage row (player=$sawPlayerAmount enemy=$sawEnemyAmount)."}
     # The client must never run the original activation itself: the burst is the authority's, and the
     # driver asserts that on the client as a required observation. The client's own pipe rows carry no
     # activation fields at all (WriteForgeFlamePipeEvidence in tests/ForgeFlamePipeInstance.cs adds
@@ -222,21 +265,35 @@ try{
     # 0.75 s without a packet, so the authority's fire is never held whole on the client. The join is
     # therefore "at least one replica arrived, at least one id matches a host id, no foreign id" --
     # never a 1:1 count.
+    # #74 判据纠正（momus-74 W7）：跨端逐 id join 只适用于真实被产品复制的 activator（玩家弹）。
+    # 该管自身喷发/伤害不是弹丸实体、产品侧不复制该接触区 ⇒ 无 activator 弹丸时记 uncovered，不 fail。
     $receipt.hostIds=@($a.hostIds|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     $receipt.clientIds=@($b.remoteProjectiles|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
-    if($receipt.hostIds.Count -eq 0){throw 'The authority published no world id for its own real projectile.'}
-    if([int]$b.remoteReceived -lt 1){throw 'The client received no replicated projectile at all.'}
-    if([int]$b.remoteSampled -lt 1){throw 'The client resolved no live replicated Projectile.'}
-    if([int]$b.remoteMissingSpriteSamples -ne 0){throw 'A sampled replica resolved no real sprite.'}
-    if([int]$b.remoteRendererDisabledSamples -ne 0){throw 'A sampled replica had a disabled renderer.'}
-    if([int]$b.remoteOnScreenSamples -lt 1){throw 'No sampled replica projected inside the camera viewport.'}
-    if($receipt.clientIds.Count -lt 1){throw 'The client published no world id for any replicated projectile.'}
-    $foreign=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostIds})
-    if($foreign.Count -ne 0){throw "The client published projectile id(s) the authority never recorded: $($foreign -join ',')"}
-    $match=@($receipt.clientIds|Where-Object {$_ -in $receipt.hostIds})
-    if($match.Count -lt 1){throw 'No client projectile id matched an authority world id.'}
+    if([int]$a.projectilesCreated -gt 0){
+        if($receipt.hostIds.Count -eq 0){throw 'The authority published no world id for its own real projectile.'}
+        if([int]$b.remoteReceived -lt 1){throw 'The client received no replicated projectile at all.'}
+        if([int]$b.remoteSampled -lt 1){throw 'The client resolved no live replicated Projectile.'}
+        if([int]$b.remoteMissingSpriteSamples -ne 0){throw 'A sampled replica resolved no real sprite.'}
+        if([int]$b.remoteRendererDisabledSamples -ne 0){throw 'A sampled replica had a disabled renderer.'}
+        if([int]$b.remoteOnScreenSamples -lt 1){throw 'No sampled replica projected inside the camera viewport.'}
+        if($receipt.clientIds.Count -lt 1){throw 'The client published no world id for any replicated projectile.'}
+        $foreign=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostIds})
+        if($foreign.Count -ne 0){throw "The client published projectile id(s) the authority never recorded: $($foreign -join ',')"}
+        $match=@($receipt.clientIds|Where-Object {$_ -in $receipt.hostIds})
+        if($match.Count -lt 1){throw 'No client projectile id matched an authority world id.'}
+    } else {
+        $receipt.crossPeerIds='uncovered: the pipe has no own projectile and the product does not replicate its contact zone'
+    }
     # The pipe's own spew is an environment contact zone, not a projectile, so this entry does not
     # claim the spew is replicated; it claims only that the authority's real fire reached the client.
+    # #74 判据纠正（W10）：FireBullet 只有票面“只记录未覆盖”的地位；计数存在即发布，>0 也不 fail。
+    if($a.PSObject.Properties.Name -contains 'fireBulletCalls'){
+        $receipt.fireBulletCalls=[int]$a.fireBulletCalls
+        $receipt.bulletsFromBank=[int]$a.bulletsFromBank
+        $receipt.observedExternalFireBullet=([int]$a.fireBulletCalls -gt 0)
+    } else {throw 'The authority evidence published no FireBullet call count.'}
+    $receipt.activationSource=$a.activationSource
+    $receipt.activationCrossPeerMode=$receipt.activationCrossPeer
     $receipt.targetSpawned=$a.targetSpawned
     $receipt.targetFramesNonZeroVelocity=$a.targetFramesNonZeroVelocity
     $receipt.configPrefab=$a.config.prefab

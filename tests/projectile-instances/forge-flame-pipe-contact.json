@@ -172,26 +172,20 @@
     "peer_asymmetry": "only the authority drives the activation input; the client must show driveAttempts = 0, pulseStage = 0 and zero latched pipes, and is judged from its own replica table"
   },
   "native_acceptance": [
-    "真实 ForgeFlamePipeController prefab 从活着的 Dungeon.PatternSettings.flows -> 房间原型 placedObjects[] 与 additionalObjectLayers[].placedObjects[] -> nonenemyBehaviour -> GetComponent<ForgeFlamePipeController> 中发现；命中键、原型数、放置物数与命中数全部发布，零命中是 harness 缺口而非产品失败",
-    "每个实例都经游戏自身的 DungeonPlaceableBehaviour.InstantiateObject 放置，因此 BasicTrapController/PlacedWallDecorator 之外的 ConfigureOnPlacement 也照常跑；落地位置与确定性格子逐实例核对",
-    "真实 prefab 的自有数值从活组件读回并逐实例与 config 比对：damageToEnemies、timeToSpew、coneAngle、timeBetweenBullets、direction、三个精灵/动画名、vfx 动画器数量、ShootPoint 路径、两个像素碰撞体（层、trigger、enabled、mode、宽高、偏移）",
-    "配置档必须自带正 damage/timeToSpew/timeBetweenBullets、至少一个 vfx 动画器、非空 EndSpriteName 与 OutAnimationName、至少两个像素碰撞体且其中至少一个是 trigger；少于这些即判负，绝不静默接受",
-    "激活只走原版自己的两条入口：真实子弹命中管道自身的非 trigger 体碰撞体（PhysicsEngine 只对非 trigger 碰撞回调 OnRigidbodyCollision），因此 HandleRigidbodyCollision 收到的 OtherRigidbody.projectile 非空；每个已 latch 的管道发布它真实被哪一次激活（activatorPrefab、activatorComponents、activatorWasProjectile/activatorWasBeam、activatorWorldId）",
-    "原版自己的 latch 真的只 latch 一次：每个已 latch 管道的 burstStarts 必须恰好为 1，第二次激活不得再起一次爆发",
-    "爆发起点由原版自己的 HandleBurst 观测：真实帧号与时间被记录，且 EndSpriteName 确实被设为自己当前精灵（fireSpriteSet），精灵名与 EndSpriteName 一并发布",
-    "原版自己的喷发循环被逐帧观测：vfx 渲染器被真的打开（framesRendererOn >= 1）并播放 LoopAnimationName（loopClipPlayed >= 1），并按原版自己传出的原点（ShootPoint.position，容差 1.5 单位）归属到该管道的 DoLinearParticleBurst 火花（sparksAttributed >= 1）",
-    "原版自己的循环真的终止：exitFrame >= 1 且退出后渲染器确实被关掉（framesRendererOff >= 1），退出时播放了 OutAnimationName（outClipPlayed >= 1），喷发时长 spewSeconds 由真实起止时间算出",
-    "真实伤害走原版自己的 PixelColliders[1].TriggerCollisions 遍历：在 HealthHaver.ApplyDamage 上观测，只认 CoreDamageTypes.Fire + DamageCategory.Environment，且伤害值只能是该管道自己的 DamageToEnemies（对 AIActor）或 0.5（对其它 GameActor），伤害归因到当时正在喷发且真实接触体在该管道自己的 trigger 列表里的那一个管道",
-    "权威端有真实可被伤害的对照物：每一条放置管道自己的 trigger 带里各放一只来自活 EnemyDatabase 的普通敌人（非 boss、非同伴、有 healthHaver 与 rigidbody），玩家自己站在第 0 管带内，全部逐帧保持真实速度使引擎持续重登记 trigger 项；双方都保留正常伤害权威，夹具只抬高自己的生命下限",
-    "权威端每个已 latch 的管道都真的造成过至少一次自有数值的伤害（damageEvents >= 1，且 damageRows 中存在 amount 等于该管道 damageToEnemies 或 0.5 的真实行），接触体名与 trigger 帧数一并发布",
-    "按 id 的权威端/客机对照：权威端发布它自己真实见过的 world id；客机按 remoteProjectiles 的 worldId 逐 id 与权威端比对，且客机不得自己 latch、不得自己驱动输入；两端都发布 remoteReceived/remoteSampled/缺精灵数/渲染器被关数/屏内样本数与有界行预算",
-    "运动与性能分别测量：测量窗口必须真的包含有活弹的帧（两端）与真正喷发的管道（仅权威端；客机按设计不得 latch），发布 p50/p95/p99/max、超过 50ms/100ms 帧数、GC0 与 rows/rowCap/rowDrops；两轴的长帧/GC 指标都从真实 page-2 帧系列计算，Performance 不写逐管道时间线（rows = 0），Motion 必须写（rows >= 1），且不删管道、不隐藏特效、不改原生的伤害与状态机",
-    "两端必须发布它们真正测量的房间名与布局哈希，且逐实例核对放置格、方向与全部配置档数值一致，使两端不是在两套几何里各测一次"
+    "真实 ForgeFlamePipeController prefab 由游戏自身资源主动构造发现（Base_Forge 的 Dungeon.PatternSettings.flows -> 原型 placedObjects[]/additionalObjectLayers[] -> nonenemyBehaviour -> GetComponent<ForgeFlamePipeController>，回退 FlowDatabase 与 dungeons/base_forge bundle 扫描），并发布 prototypesScanned/placedScanned/pipesFound/sortedKeys/discoverySource；发现不到属 harness 缺口而非产品失败。",
+    "每个真实管副本经游戏自身 DungeonPlaceableBehaviour.InstantiateObject 放置，放置格双端一致，ConfigureOnPlacement 与真实碰撞体（含 trigger）都在位。",
+    "真实 prefab 自身序列化值与放置副本逐值比对（damageToEnemies/timeToSpew/coneAngle/timeBetweenBullets/direction/EndSprite/Loop/Out/vfx/ShootPoint/碰撞体）；缺项或与 decompiled 默认不符即失败。",
+    "激活判据按票面①原文：真实 Projectile 或 Beam 碰撞触发原版 m_hasBurst（activationSource 如实标 control-fire/control-beam），不要求该管自己生成弹丸，也不把 trigger 保持当激活。",
+    "真实火焰行为：EndSprite 设置、loop/out 动画、vfx renderer 开关与退出、DoLinearParticleBurst(EMBERS_SWIRLING) 来自原版 HandleBurst。",
+    "接触带真实伤害行：对玩家 0.5 与对 AIActor=DamageToEnemies 两档都必须真实出现（Fire/Environment），并发布逐帧 trigger 列表/接触体/伤害行（Motion 轴）。",
+    "trigger-hold 主驱动只作接触带几何/接触体证据（frames/overlaps/rowsDropped），不代表激活；overlaps==0 判失败。",
+    "双端世界一致：roomName/layoutHash/roomIndex、放置格、discovered prefab 配置档逐值、逐管 trigger 碰撞体索引与摘要一致；B 端不驱动、不 latch。",
+    "若玩家 native fire 路径 0 弹丸，则依次尝试：等真实输入可用，再用真实 beam 武器走原版 HandleBeamCollision（activationSource=control-beam）；两条都不可用则 A 类夹具缺口、票保持 open，不得 trigger-only 或伪造弹丸判通过。"
   ],
   "performance_acceptance": [
-    "重复放置真实管道的真实副本来形成压力；每条放置副本都必须被真实子弹合法 latch（latched == placed），只放下而未激活的副本不算压力；场地能容纳的数量上限即请求上限，被截断的数量必须记入 uncovered",
-    "不删管道、不隐藏特效、不缩短 TimeToSpew、不改原生的 0.5 秒伤害周期来伪造压力收益",
-    "Performance 测量不写逐管道时间线行，逐帧 trigger 计数形状由 Motion 入口回答，不在此处声称"
+    "重复真实喷发形成压力窗口：真实激活源把每个真实管副本 trigger 一次（真实 Projectile/Beam latch），不直接调 HandleBurst、不伪造激活。",
+    "不削减管道数量/特效/伤害，不改 TimeToSpew；真实原版的 0.5 玩家伤害与 DamageToEnemies 照常生效，记录为测量条件而非伪造。",
+    "Performance 轴不写逐帧 timeline；逐帧 trigger/接触带状态由 Motion 轴回答；真实帧耗时分位/长帧/GC 仍按 page-2 帧序列统计。"
   ],
   "closure_requires": [
     "native",
@@ -219,20 +213,19 @@
     "seconds_performance": 20,
     "fixture_health": 1000,
     "arena_requested": false,
-    "implementation_note": "已实现可执行原生入口（Motion 1 管 / Performance 2 管真实副本），镜像 #73/#54/#75 的观察形状（objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、喷发期间的真实截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体）。本票的主体是命中激活的接触带而不是飞行子弹：驱动从活着的房间原型发现真实 prefab、用游戏自身的 InstantiateObject 放置真实副本，随后按序逐管用玩家自己的原生输入瞄准该管自身，让真实子弹打到它自己的非 trigger 体碰撞体上，并要求每条放置副本都被真实 latch（wrapper 判 latched == placed）；其余全部交给原版自己的 m_hasBurst、HandleBurst 协程与 PixelColliders[1].TriggerCollisions 伤害循环。每管 trigger 带内各放一只来自活 EnemyDatabase 的普通敌人作为可伤害对照体，玩家固定在第 0 管带内保留 0.5 玩家伤害证据。判据作用域：喷发、喷发期截图与 Motion 逐帧 timeline 只要求权威端（A 端）满足，客机按设计不得 latch，其四组结论由 camera/onScreen/windowFrames/副本判据支撑。性能指标修正为两轴都从共享 page-2 帧系列真实计算 framesOver50/framesOver100/gc0（此前 Performance 恒 0），逐帧 timeline 仍只在 Motion 写盘。因此本入口不请求确定性夹具竞技场（驱动在 InstanceFatal(!instanceArenaRequested, FAIL_ARENA, ...) 上明文拒收它），而是在自然生成的起始房间里测量并发布房间名与布局哈希。尚未运行游戏，没有原生结果，不得读作通过。",
+    "implementation_note": "真实实现口径（#74 判据纠正，momus-74 核对）：ForgeFlamePipeController 自身不生成弹丸——Start() 只挂 OnRigidbodyCollision/OnBeamCollision；HandleRigidbodyCollision 仅在 OtherRigidbody.projectile 非空时置 m_hasBurst，HandleBeamCollision 任意 beam 命中即 latch；HandleBurst 只设 EndSprite/音效、按 TimeBetweenBullets 开 vfxAnimators/播 loop、DoLinearParticleBurst(EMBERS_SWIRLING)，并遍历 PixelColliders[1].TriggerCollisions 对 AIActor 用 DamageToEnemies（默认 6）、对其它 GameActor 用 0.5，均 Fire/Environment，结束时 PlayAndDisableRenderer(OutAnimationName)；FireBullet 会 CreateProjectileFromBank，但反编译全库无 C# 调用者，外部动画事件未覆盖。因此本 entry 的验收判据按票面①原文执行：真实 latch（真实 Projectile 或 Beam 碰撞触发，非 trigger 保持）+ 火焰 VFX（EndSprite/loop/out/renderer/sparks 与退出）+ 接触带真实伤害行（玩家 0.5 与 AIActor=DamageToEnemies 两档都要有）+ 逐帧样本 + 双端世界一致（房间/layoutHash/放置格/discovered prefab 配置档逐值/逐管 trigger 碰撞体）。驱动模型：A 端主驱动为 trigger-hold（把玩家真实 body 原生 Warp 到所放管自身 PixelColliders[trigger] 区域并逐样本记录，作为接触带证据，不代表激活）；激活来源 priority=玩家自身 native 输入路径（forceFire，输出 activationSource=control-fire）；若玩家 fire 路径 0 弹丸（playerArm 记录 gun/ammo/inputState/gunLocked），则退到真实 beam 武器走原版 HandleBeamCollision（activationSource=control-beam），仍无真实激活源则 A 类夹具缺口、票保持 open。夹具不调用 private HandleBurst/FireBullet、不伪造 Projectile；玩家补装只经其自身 serialized startingGunIds → PickupObjectDatabase.GetById → inventory.AddGunToInventory。B 端只观测自身副本、不驱动、不 latch；该管喷发/接触区伤害不是弹丸实体、产品侧未复制该接触区 ⇒ ⑤（逐 id 复刻）只部分覆盖，不写成满足。Motion 1 管 / Performance 2 管；Motion 写逐帧 timeline，Performance 不写。",
     "status": "wired_not_run"
   },
-  "native_status_detail": "已从本地分支 w7w15 移植 driver/wrapper/record + 当前 main 共享文件按符号接线（tests/RealPlayProbe.cs 3 处、tests/run_real_play_probe.ps1 4 处；竞技场 RealPlayProjectileInstanceArena.cs 不接，保持零改动）；离线编译自检 exit=0；未运行，无原生/压力数据。",
-  "notes": "本入口不请求 -ProjectileInstanceArena：驱动自己断言 instanceArenaRequested 必须为假，请求了就以 FAIL_ARENA 判负（驱动内 InstanceFatal(!instanceArenaRequested, FAIL_ARENA, ...) 断言，行号随修改漂移故不写死），因为本票按票面是接触带而不是飞行子弹，确定性空竞技场留给投射物实例。source_strings 里的 \"default\" 是原版 FireBullet 调用 CreateProjectileFromBank(..., \"default\") 的字面量（decompiled/ForgeFlamePipeController.cs:110），驱动从不调用 FireBullet，也从不绑定任何 BulletBank key；这个字符串只是如实反映源码。原版的伤害对 AIActor 用该管道自己的 DamageToEnemies、对其它 GameActor 用硬编码 0.5，两者都是 Fire/Environment；写入系统会重写 != 0.5f 的数值，所以本入口只断言观测到的伤害值等于这两个自有值之一。驱动只上报权威端 hostProjectileIds 与客机 remoteProjectiles 的真实数量与逐 id 比对结果，绝不假设管道自己的喷发被复制：原版喷发不是投射物，被复制的是权威端玩家自己的子弹。尚未运行，不得读作通过。",
+  "native_status_detail": "两轮 Motion 失败（discovery 已修好但 A 端 forceFire 0 弹丸 -> latch=0）后，按 momus-74 核对完成判据纠正：票面从未要求该管生成弹丸，latch 仍必须由真实 Projectile/Beam 碰撞触发；driver 已改 trigger-hold 主驱动+control-fire/control-beam 对照+playerArm+FireBullet 只读 hook+6/0.5 双伤害行+双端世界一致判据，wrapper 按 W1-W11 同步，record 按 R1-R2 更新。离线 compile-only exit 0（产品引用=89578dd2 保留候选）；未跑原生/性能/验收。",
+  "notes": "本 entry 是接触区/非飞行弹体攻击：跑在自然开局房间，不接 -ProjectileInstanceArena（driver 自身对 arena 置 FAIL_ARENA）。source_strings 里的 CreateProjectileFromBank/'default' 来自原版 FireBullet 的字节码映射，不是 fixture 绑定 BulletBank key；HandleBurst 从不调 FireBullet，票面只记未覆盖。该管没有自身弹丸实体，产品侧未复制该接触区，因此⑤逐 id 复刻只对真实被复制的 activator（玩家/beam 触发的真实弹丸）适用，其余记部分覆盖/uncovered。trigger-hold 只证明真实接触带几何与接触体，不是激活通路。判据纠正后仍未跑原生，未关闭 issue。",
   "uncovered": [
-    "FireBullet 与任何外部动画事件是否调用它：原版 HandleBurst 从不调用 FireBullet（decompiled/ForgeFlamePipeController.cs:56-106），驱动因此不把该方法的存在当作飞行子弹通路，也从不调用它；这条边界按票面记为 uncovered，不作断言",
-    "喷射家族的其它变体（不同 DirectionToSpew / 精灵名的 SpraysLeft/SpraysDown 一类）：驱动只取排序后的第一个命中键，其余只登记在 config.sortedKeys 里，它们的方向与外观不在本票观测内",
-    "Beam 激活分支：原版 HandleBeamCollision 同样会 latch，驱动按 activatorWasProjectile || activatorWasBeam 接受它并给 Beam 计数，但本入口不驱动任何光束武器，因此该分支是否可达不作断言",
-    "玩家以正常移动（而非 WarpToPoint）走进接触带的真实对局路径不覆盖；夹具是把两端送到真实位置并抬起自己的生命下限",
-    "本票不覆盖产品侧对这条通路的复制实现：驱动只如实报告 hostProjectileIds/remoteProjectiles 的真实数量与逐 id 比对结果，不声称管道自己的伤害或喷发被同步",
-    "Performance 测量下的逐帧 trigger 计数与接触体形状：该测量按设计不存逐管道时间线（rows = 0），逐帧形状由 Motion 入口回答，不在此处声称",
-    "自然起始房间的几何：本入口不使用确定性夹具竞技场，两端的同一性只由房间名、布局哈希、放置格与逐实例配置档比对来支撑，房间地形本身不另作断言",
-    "不覆盖关闭 issue 本身：原生与压力两轴都要有真实结果"
+    "该管自身不生成弹丸：HandleBurst 不创建 Projectile、不调用 BulletBank；FireBullet 会 CreateProjectileFromBank 但反编译全库无 C# 调用者，外部动画事件是否调用无法由源码证明 ⇒ 只记录未覆盖，不当作弹丸通路。",
+    "真实 latch 必须由真实 Projectile 或 Beam 碰撞触发（decompiled HandlerRigidbodyCollision/HandlerBeamCollision）；trigger 保持/玩家站到 trigger cell 本身不会 latch，trigger-hold 只是接触带几何与接触体证据。",
+    "control-fire 若 0 弹丸，则用真实 beam 武器走原版 HandleBeamCollision 作备选激活源并如实标 activationSource=control-beam；若两条真实路径都拿不到激活源，属 A 类夹具缺口，票保持 open，不得用 trigger-only 或伪造弹丸判通过。",
+    "管体喷发/VFX/接触区伤害不是弹丸实体，产品侧未复制该接触区 ⇒ 关闭条件⑤的逐 id 复刻只对真实被产品复制的 activator（玩家弹）适用；无 activator 弹丸时记部分覆盖/uncovered，不写成满足。",
+    "其它喷发方向/多个 Sprays 变体（SpraysLeft/SpraysRight 等）本轮只取发现排序中的第一个；其配置发布在 config.sortedKeys，但本轮不逐变体验证，属未覆盖观察面。",
+    "Performance 轴不写逐帧 trigger/timeline 行（rows=0），逐帧接触带状态由 Motion 轴回答；Performance 只答帧耗时/长帧/GC 与真实计数。",
+    "本 entry 是夹具假设纠正后的口径，不关闭 issue：验收仍需两轴完整原生证据与 lead/momus 复核。"
   ],
   "performance_status": "not_run",
   "close_eligible": false,

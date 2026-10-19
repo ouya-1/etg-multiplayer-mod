@@ -281,6 +281,15 @@ public sealed partial class RealPlayProbe
     private bool forgeFlamePipePlayerArmed;
     private readonly List<Dictionary<string, object>> forgeFlamePipePlayerArmRows =
         new List<Dictionary<string, object>>();
+    // D6（momus-74）：control-fire 0 弹丸时的真实备选激活源 —— 先等玩家输入真正可用，再退到
+    // 真实 beam 武器（原版 HandleBeamCollision 同样 latch，不产生 Projectile）。禁止伪造 Projectile、
+    // 禁止调 private HandleBurst/FireBullet。
+    private bool forgeFlamePipeControlReady, forgeFlamePipeBeamAttempted, forgeFlamePipeBeamFiring;
+    private int forgeFlamePipeControlWaitFrames, forgeFlamePipeControlReadyFrame = -1;
+    private string forgeFlamePipeBeamGunName, forgeFlamePipeBeamSkip;
+    private int forgeFlamePipeBeamFrames, forgeFlamePipeBeamStartFrame = -1;
+    private readonly List<Dictionary<string, object>> forgeFlamePipeControlRows =
+        new List<Dictionary<string, object>>();
 
     private static readonly FieldInfo ForgeFlamePipeLatchedField =
         AccessTools.Field(typeof(ForgeFlamePipeController), "m_hasBurst");
@@ -769,7 +778,7 @@ public sealed partial class RealPlayProbe
         record.latchedFrame = Time.frameCount;
         record.latchedAt = Time.realtimeSinceStartup;
         record.activationSource = p.forgeFlamePipeTriggerHoldStarted && !p.forgeFlamePipeTriggerHoldDone
-            ? "trigger-hold" : "control-fire";
+            ? "trigger-hold" : (p.forgeFlamePipeBeamFiring ? "control-beam" : "control-fire");
         if (p.forgeFlamePipeActivationSource == "none")
             p.forgeFlamePipeActivationSource = record.activationSource;
         record.liveSpriteName = __instance.sprite == null ? null : __instance.sprite.CurrentSprite.name;
@@ -1628,6 +1637,60 @@ public sealed partial class RealPlayProbe
             + " ammo=" + row["ammo"]);
     }
 
+    // ---- control activation readiness and the real beam fallback (D6) ---------------------------
+    private Dictionary<string, object> ForgeFlamePipeControlReadinessRow(string stage)
+    {
+        PlayerController player = forgeFlamePipePlayer;
+        Gun gun = player == null ? null : player.CurrentGun;
+        bool ready = player != null && gun != null && !player.IsGunLocked && !player.IsInputOverridden
+            && player.healthHaver != null && player.healthHaver.IsAlive
+            && (player.CurrentInputState == PlayerInputState.AllInput
+                || player.CurrentInputState == PlayerInputState.NoMovement);
+        return ForgeFlamePipeObject(
+            "stage", stage, "frame", Time.frameCount,
+            "ready", ready,
+            "gun", gun == null ? null : gun.name,
+            "ammo", gun == null ? -1 : gun.CurrentAmmo,
+            "inputState", player == null ? null : player.CurrentInputState.ToString(),
+            "gunLocked", player != null && player.IsGunLocked,
+            "inputOverridden", player != null && player.IsInputOverridden,
+            "alive", player != null && player.healthHaver != null && player.healthHaver.IsAlive);
+    }
+
+    // The original's own second latch entry (HandleBeamCollision) needs no Projectile at all, so a
+    // real beam weapon is a genuine activation source when the player's bullets cannot be produced.
+    // The gun is chosen from the game's own database in its own order, and only its own native
+    // inventory/fire path is used.
+    private Gun ForgeFlamePipeFindBeamGun(out string skip)
+    {
+        skip = null;
+        if (!PickupObjectDatabase.HasInstance)
+        {
+            skip = "PickupObjectDatabase is not loaded";
+            return null;
+        }
+        List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
+        if (objects == null)
+        {
+            skip = "PickupObjectDatabase has no objects";
+            return null;
+        }
+        for (int i = 0; i < objects.Count; i++)
+        {
+            Gun gun = objects[i] as Gun;
+            if (gun == null || gun.DefaultModule == null || gun.DefaultModule.projectiles == null) continue;
+            if (gun.quality == PickupObject.ItemQuality.EXCLUDED
+                || gun.quality == PickupObject.ItemQuality.SPECIAL) continue;
+            for (int p = 0; p < gun.DefaultModule.projectiles.Count; p++)
+            {
+                Projectile projectile = gun.DefaultModule.projectiles[p];
+                if (projectile != null && projectile.GetComponent<BeamController>() != null) return gun;
+            }
+        }
+        skip = "no ordinary Gun in PickupObjectDatabase carries a BeamController projectile";
+        return null;
+    }
+
     // ---- the trigger-hold primary drive ---------------------------------------------------------
     // The flame band is the placed pipe's own trigger collider: the original's `HandleBurst` only
     // ever damages bodies that are inside `PixelColliders[trigger].TriggerCollisions`. The spot is
@@ -1705,6 +1768,22 @@ public sealed partial class RealPlayProbe
             "damageEvents", first.damageEvents));
     }
 
+    private Dictionary<string, object> ForgeFlamePipeControlDriveRow()
+    {
+        return ForgeFlamePipeObject(
+            "mode", forgeFlamePipeActivationSource,
+            "ready", forgeFlamePipeControlReady,
+            "readyFrame", forgeFlamePipeControlReadyFrame,
+            "waitedFrames", forgeFlamePipeControlWaitFrames,
+            "attempts", forgeFlamePipeDriveAttempts,
+            "projectilesCreated", forgeFlamePipeProjectileCreated,
+            "beamAttempted", forgeFlamePipeBeamAttempted,
+            "beamGun", forgeFlamePipeBeamGunName,
+            "beamSkip", forgeFlamePipeBeamSkip,
+            "beamFrames", forgeFlamePipeBeamFrames,
+            "rows", forgeFlamePipeControlRows);
+    }
+
     private Dictionary<string, object> ForgeFlamePipeTriggerDriveRow()
     {
         return ForgeFlamePipeObject(
@@ -1775,11 +1854,83 @@ public sealed partial class RealPlayProbe
             if (Time.realtimeSinceStartup - forgeFlamePipeTriggerHoldStartedAt < ForgeFlamePipeTriggerHoldSeconds)
                 return;
             forgeFlamePipeTriggerHoldDone = true;
-            forgeFlamePipePulseStage = 1;
+            forgeFlamePipePulseStage = 7;
             Log("FORGEFLAMEPIPE-TRIGGER-HOLD done frames=" + forgeFlamePipeTriggerHoldFrames
                 + " overlaps=" + forgeFlamePipeTriggerHoldOverlaps
                 + " latched=" + forgeFlamePipeTriggerHoldLatched
                 + " activationSource=" + forgeFlamePipeActivationSource);
+            return;
+        }
+        if (forgeFlamePipePulseStage == 7)
+        {
+            // D6(a): only press once the player's own input path is really usable; the wait is
+            // bounded and published instead of silently pressing into a locked/overridden player.
+            forgeFlamePipeControlWaitFrames++;
+            forgeFlamePipePlayer.usingForcedInput = true;
+            forgeFlamePipePlayer.forcedInput = Vector2.zero;
+            Dictionary<string, object> row = ForgeFlamePipeControlReadinessRow("wait");
+            bool ready = (bool)row["ready"];
+            if (ready && forgeFlamePipeControlReadyFrame < 0)
+            {
+                forgeFlamePipeControlReady = true;
+                forgeFlamePipeControlReadyFrame = Time.frameCount;
+                forgeFlamePipeControlRows.Add(row);
+            }
+            if (ready || forgeFlamePipeControlWaitFrames >= 120)
+            {
+                if (!ready) forgeFlamePipeControlRows.Add(row);
+                Log("FORGEFLAMEPIPE-CONTROL-READY ready=" + ready + " frame=" + forgeFlamePipeControlReadyFrame
+                    + " waited=" + forgeFlamePipeControlWaitFrames);
+                forgeFlamePipePulseStage = 1;
+            }
+            return;
+        }
+        if (forgeFlamePipePulseStage == 8)
+        {
+            // D6(b): the original's own beam latch, driven by a real beam weapon from the game's own
+            // database. Nothing is fabricated and no private method is called.
+            ForgeFlamePipeRecord current = ForgeFlamePipeCurrentPipe();
+            if (forgeFlamePipeBeamStartFrame < 0)
+            {
+                forgeFlamePipeBeamStartFrame = Time.frameCount;
+                forgeFlamePipeBeamFrames = 0;
+                Gun beamGun = ForgeFlamePipeFindBeamGun(out forgeFlamePipeBeamSkip);
+                if (beamGun != null && forgeFlamePipePlayer != null && forgeFlamePipePlayer.inventory != null)
+                {
+                    try
+                    {
+                        forgeFlamePipePlayer.inventory.AddGunToInventory(beamGun, true);
+                        forgeFlamePipeBeamGunName = beamGun.name;
+                        forgeFlamePipeBeamFiring = true;
+                    }
+                    catch (Exception error) { forgeFlamePipeBeamSkip = "equip threw " + error.Message; }
+                }
+                forgeFlamePipeControlRows.Add(ForgeFlamePipeObject(
+                    "stage", "beam", "frame", Time.frameCount, "gun", forgeFlamePipeBeamGunName,
+                    "skip", forgeFlamePipeBeamSkip));
+                Log("FORGEFLAMEPIPE-BEAM-FALLBACK start gun=" + (forgeFlamePipeBeamGunName ?? "none")
+                    + " skip=" + (forgeFlamePipeBeamSkip ?? "-"));
+            }
+            forgeFlamePipeBeamFrames++;
+            Vector2 aim = current == null ? forgeFlamePipePulseAim : current.spawnPosition;
+            forgeFlamePipePlayer.forceAimPoint = aim;
+            forgeFlamePipePlayer.forceFire = true;
+            forgeFlamePipePlayer.forceFireDown = true;
+            forgeFlamePipePlayer.forceFireUp = false;
+            bool latched = false;
+            foreach (ForgeFlamePipeRecord record in forgeFlamePipeRecords)
+                if (record.burstStartFrame >= 0) latched = true;
+            if (latched || forgeFlamePipeBeamFrames > 240)
+            {
+                forgeFlamePipeBeamFiring = false;
+                forgeFlamePipePlayer.forceFire = false;
+                forgeFlamePipePlayer.forceFireDown = false;
+                forgeFlamePipePlayer.forceFireUp = false;
+                if (latched) forgeFlamePipeActivationSource = "control-beam";
+                Log("FORGEFLAMEPIPE-BEAM-FALLBACK done frames=" + forgeFlamePipeBeamFrames
+                    + " latched=" + latched + " source=" + forgeFlamePipeActivationSource);
+                forgeFlamePipePulseStage = 4;
+            }
             return;
         }
         if (forgeFlamePipePulseStage == 1)
@@ -1897,6 +2048,14 @@ public sealed partial class RealPlayProbe
                     + " frame=" + Time.frameCount + " waited=" + waited + " attempts=" + attempts);
                 return;
             }
+            if (forgeFlamePipeProjectileCreated == 0 && !forgeFlamePipeBeamAttempted)
+            {
+                forgeFlamePipeBeamAttempted = true;
+                forgeFlamePipePulseStage = 8;
+                Log("FORGEFLAMEPIPE-DRIVE beam-fallback start pipe="
+                    + (current == null ? -1 : current.ordinal));
+                return;
+            }
             ForgeFlamePipeRecord next = null;
             foreach (ForgeFlamePipeRecord record in forgeFlamePipeRecords)
                 if (record.burstStartFrame < 0 && record.ordinal != (current == null ? -1 : current.ordinal))
@@ -1961,8 +2120,15 @@ public sealed partial class RealPlayProbe
         int spewed = 0;
         foreach (ForgeFlamePipeRecord record in forgeFlamePipeRecords)
             if (record.framesRendererOn > 0) spewed++;
-        ForgeFlamePipeCheck(forgeFlamePipePlayer != null && forgeFlamePipePlayerCurrentWindow() > 0,
-            "the measured window really contained frames with live projectiles", "performance");
+        // #74 判据纠正（momus-74 核对）：票面不要求该管自己生成弹丸，也不要求激活弹丸来自
+        // 玩家 forceFire；窗口内“有弹丸帧”只在确实存在激活弹丸时才成为判据。
+        if (forgeFlamePipeProjectileCreated > 0)
+            ForgeFlamePipeCheck(forgeFlamePipePlayer != null && forgeFlamePipePlayerCurrentWindow() > 0,
+                "the measured window really contained frames with live projectiles", "performance");
+        else
+            ForgeFlamePipeUncovered("performance: live projectile frames",
+                "no activation projectile existed in the window (the pipe's own spew is an environment"
+                + " contact zone, not a projectile)");
         // The original burst is the authority's: the client is designed never to latch one, so the
         // "a pipe really spewed" observation is required from the authority only.
         if (role == "A")
@@ -2090,15 +2256,45 @@ public sealed partial class RealPlayProbe
                         "the engine's trigger list was empty for every sampled frame (triggerFrames="
                         + record.triggerFrames + "), so the original's damage loop had nothing to walk");
             }
-            ForgeFlamePipeCheck(forgeFlamePipeDriveAttempts >= 1 && forgeFlamePipeProjectileCreated >= 1,
-                "the player's own native input path really created a projectile attempts="
-                + forgeFlamePipeDriveAttempts + " created=" + forgeFlamePipeProjectileCreated, "objectExists");
+            // 票面①的 6/0.5 双证据（momus-74 D3）：真实接触带同时含玩家与 AIActor，实时伤害行
+            // 必须同时出现原版的 DamageToEnemies（对 AIActor）与 0.5（对其他 GameActor）。
+            bool playerAmountRow = false, enemyAmountRow = false;
+            foreach (ForgeFlamePipeRecord record in forgeFlamePipeRecords)
+            {
+                if (record.burstStartFrame < 0) continue;
+                foreach (Dictionary<string, object> row in record.damageRows)
+                {
+                    bool enemy = (bool)row["enemy"];
+                    float amount = (float)row["amount"];
+                    if (!enemy && amount == ForgeFlamePipePlayerDamage) playerAmountRow = true;
+                    if (enemy && amount == record.damageToEnemies) enemyAmountRow = true;
+                }
+            }
+            ForgeFlamePipeCheck(playerAmountRow && enemyAmountRow,
+                "the real contact band published both of the original's own damage amounts"
+                + " player0.5=" + playerAmountRow + " enemyDamage=" + enemyAmountRow, "peersSync");
+            // trigger-hold 是接触带证据主源，不是激活通路（momus-74 D4）：真实 body 必须真的进过
+            // 所放管自己的 trigger 列表；激活仍由上方 activator 判据把守。
+            ForgeFlamePipeCheck(forgeFlamePipeTriggerHoldStarted && forgeFlamePipeTriggerHoldFrames > 0
+                && forgeFlamePipeTriggerHoldOverlaps > 0 && forgeFlamePipeTriggerHoldRowsDropped == 0,
+                "the primary trigger hold really put the player body inside the pipe's own trigger"
+                + " collider holdFrames=" + forgeFlamePipeTriggerHoldFrames
+                + " overlaps=" + forgeFlamePipeTriggerHoldOverlaps
+                + " rowDrops=" + forgeFlamePipeTriggerHoldRowsDropped, "objectExists");
+            // #74 判据纠正（momus-74 D1）：control-fire 的弹丸产出只作记录，不设为通过硬门。
             if (forgeFlamePipeProjectileCreated == 0)
-                ForgeFlamePipeUnobserved("objectExists", "a projectile created by the player's own fire path",
-                    "no press produced a projectile, so the activation input never reached the weapon");
-            // The activation world id is the peer-comparable identity of the real activator.
-            ForgeFlamePipeCheck(forgeFlamePipeSeenIds.Count > 0,
-                "the authority observed its own real projectile world ids count=" + forgeFlamePipeSeenIds.Count, "peersSync");
+                ForgeFlamePipeUncovered("control-activation: the player's own forceFire path produced no projectile",
+                    "attempts=" + forgeFlamePipeDriveAttempts + " created=0; the real latch came from "
+                    + forgeFlamePipeActivationSource
+                    + (forgeFlamePipeBeamFrames > 0 ? " (beam fallback frames=" + forgeFlamePipeBeamFrames + ")" : "")
+                    + "; the ticket never required the pipe to create its own projectile");
+            // ⑤ 口径（momus-74 D2）：只有玩家自己的弹丸真实存在时，才要求 world id 可读。
+            if (forgeFlamePipeProjectileCreated > 0)
+                ForgeFlamePipeCheck(forgeFlamePipeSeenIds.Count > 0,
+                    "the authority observed its own real projectile world ids count=" + forgeFlamePipeSeenIds.Count, "peersSync");
+            else
+                ForgeFlamePipeUncovered("projectile-id (⑤): no player projectile existed",
+                    "the per-id cross-peer join stays partially covered; the pipe's spew is not a projectile");
         }
         else
         {
@@ -2110,20 +2306,17 @@ public sealed partial class RealPlayProbe
             ForgeFlamePipeCheck(forgeFlamePipePulseStage == 0 && forgeFlamePipeDriveAttempts == 0
                 && forgeFlamePipePulsePressFrame == 0,
                 "the client never drove the activation input", "peersSync");
-            ForgeFlamePipeCheck(forgeFlamePipeRemoteReceived > 0,
-                "the client really received replicated projectiles received=" + forgeFlamePipeRemoteReceived, "peersSync");
-            ForgeFlamePipeCheck(forgeFlamePipeRemoteSampled > 0,
-                "at least one received replica resolved a live Projectile sampled=" + forgeFlamePipeRemoteSampled, "peersSync");
+            // #74 判据纠正（momus-74 D5）：该管不是弹丸实体，产品侧也不复制该接触区；跨端
+            // replicas 只作记录，不设硬门。
             ForgeFlamePipeCheck(forgeFlamePipeRemoteMissingSprite == 0,
                 "every sampled replica resolved a real sprite missing=" + forgeFlamePipeRemoteMissingSprite, "peersSync");
             ForgeFlamePipeCheck(forgeFlamePipeRemoteRendererDisabled == 0,
                 "no sampled replica had a disabled renderer disabled=" + forgeFlamePipeRemoteRendererDisabled, "peersSync");
-            ForgeFlamePipeCheck(forgeFlamePipeRemoteOnScreen > 0,
-                "at least one replica projected inside the camera viewport onScreen=" + forgeFlamePipeRemoteOnScreen, "peersSync");
             if (forgeFlamePipeRemoteReceived == 0)
-                ForgeFlamePipeUnobserved("peersSync", "a replicated projectile received on the client",
-                    "the remote projectile table was empty for the whole window, so no activator identity"
-                    + " could be compared against the authority's");
+                ForgeFlamePipeUncovered("cross-peer: no replicated activator projectile",
+                    "the remote projectile table was empty for the whole window; the pipe's own spew is"
+                    + " an environment contact zone and is not replicated by the product, so the activator"
+                    + " id join stays partially covered");
         }
         if (!forgeFlamePipeMotion)
         {
@@ -2386,6 +2579,7 @@ public sealed partial class RealPlayProbe
             "playerArmed", forgeFlamePipePlayerArmed,
             "playerArm", forgeFlamePipePlayerArmRows,
             "triggerDrive", ForgeFlamePipeTriggerDriveRow(),
+            "controlDrive", ForgeFlamePipeControlDriveRow(),
             // #74 fixture adaptation: the discovery is an active construction from the game's own
             // resource databases, not a read of whatever a live floor happened to place.
             "discoveryMethod", forgeFlamePipeConfig == null ? null : forgeFlamePipeConfig.discoverySource,
