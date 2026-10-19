@@ -58,8 +58,13 @@
 //     referenced, `damageToPlayerPerSecond` likewise), so there is no native player-damage call to
 //     observe. The player is only pulled, exactly as `AdjustRigidbodyVelocity` really does, and that
 //     is what the pull check records.
-//   * debris swallow (`AdjustDebrisVelocity` destroying debris inside `damageRadius`) - no debris is
-//     authored by this fixture, so that branch is not exercised and no check claims it.
+//   * debris swallow (`AdjustDebrisVelocity` destroying debris inside `damageRadius`) - the H-tier
+//     load spawns real shell-casing debris, which the component's own core loop really walks; whether
+//     each one is destroyed depends on the field's own real damageRadius/pull and is published, not
+//     asserted.
+//   * enemy AI firing - the fixed incoming bullets are spawned through the target's own real
+//     AIBulletBank entry at fixed positions/directions/times with the enemy AI disabled, so the
+//     enemy's own attack decision code is not exercised.
 //   * the Outer Limits / Hell synergy branches (`m_planetsEaten > 2`, `OuterLimitsVFX`,
 //     `LateUpdateOutro_Nova`) - the discovery prefers and the checks require the plain, non-synergy
 //     configuration, so those branches are deliberately not exercised.
@@ -89,6 +94,18 @@ public sealed partial class RealPlayProbe
     // Bounded per-object trajectory series (Motion only). The load may create many objects; the
     // series is capped and overflow is published as drops, never hidden.
     private const int BlackHoleMaximumSamples = 32;
+    // A2: the fixed incoming projectile source. Each spawned bullet is a real original projectile
+    // from the discovered enemy's own AIBulletBank (or the runtime-discovered real prefab fallback),
+    // placed at this fixed distance around the live field centre and aimed at it; the enemy's own AI
+    // never fires it. The distance/direction/timing are the same on every run of a tier.
+    private const float BlackHoleIncomingDistance = 6f;
+    // A1: a wall-clock margin on top of the discovered charge entry's own ChargeTime. The live module
+    // accumulates BraveTime.DeltaTime per frame, so a wall-clock hold is frame-rate independent; this
+    // is a fixture margin, never a pass threshold for the component.
+    private const float BlackHoleChargeMarginSeconds = 0.35f;
+    // B: the per-frame load series is bounded like the other evidence series; overflow is counted,
+    // not silently dropped.
+    private const int BlackHoleLoadSamplesMaximum = 20000;
 
     private bool BlackHoleMode { get { return projectileInstanceId == BlackHoleInstanceId; } }
 
@@ -108,6 +125,10 @@ public sealed partial class RealPlayProbe
         // stages therefore need real frames.
         public int chargeProjectileCount;
         public float longestChargeTime, moduleMaxChargeTime;
+        // A1: the ChargeTime of the discovered charge entry that really carries the projectile. The
+        // engine's release selects the entry by the live accumulated charge, and the earlier entries
+        // of the live module carry no projectile at all, so this is the release threshold.
+        public float chosenChargeTime;
         public string chargeProjectileTimes, chargeProjectileTypes;
         public Projectile prefab;
         public string prefabName, componentList, spriteName, materialName;
@@ -159,6 +180,14 @@ public sealed partial class RealPlayProbe
         public readonly List<Vector2> samplePoints = new List<Vector2>();
     }
 
+    // B: one fixed pressure tier. The tier table in BlackHoleTierFor is the only place a load is
+    // chosen; the driver never derives a tier from the measured result.
+    private sealed class BlackHoleLoadTier
+    {
+        public string name;
+        public int requestedFields, incomingTotal, incomingPerField, debris;
+    }
+
     private BlackHoleConfig blackHoleConfig;
     private readonly List<BlackHoleField> blackHoleFields = new List<BlackHoleField>();
     private readonly Dictionary<Projectile, BlackHoleField> blackHoleByProjectile =
@@ -208,6 +237,38 @@ public sealed partial class RealPlayProbe
     private int blackHolePulsePressFrame, blackHolePulseReleaseFrame;
     private bool blackHolePulseCharging, blackHolePulseReleased;
     private int blackHoleChargeArtifacts;
+
+    // A1: the engine's own accumulated charge (read from the live gun's module data) and the release
+    // identity. A release that has not passed the discovered charge entry's own ChargeTime selects an
+    // earlier entry - the live module's earlier entries carry no projectile at all - and creates
+    // nothing, so the drive waits on this value instead of on a frame guess.
+    private float blackHoleChargeAtRelease, blackHoleChargePeak;
+    private float blackHoleChargeStageStart;
+    private bool blackHoleChargeReady;
+
+    // A2/B: the fixed incoming source, the fixed pressure tier and the real per-frame load series.
+    private BlackHoleLoadTier blackHoleTier;
+    private AIBulletBank blackHoleBank;
+    private string blackHoleBankEntry, blackHoleBulletSource;
+    private GameObject blackHoleBulletPrefab;
+    private readonly List<GameObject> blackHoleIncoming = new List<GameObject>();
+    private readonly HashSet<Projectile> blackHoleIncomingProjectiles = new HashSet<Projectile>();
+    private readonly HashSet<int> blackHoleIncomingFields = new HashSet<int>();
+    private readonly List<Dictionary<string, object>> blackHoleIncomingWaves =
+        new List<Dictionary<string, object>>();
+    private int blackHoleIncomingSpawned, blackHoleIncomingSwallowed;
+    private GameObject blackHoleDebrisPrefab;
+    private string blackHoleDebrisSource;
+    private int blackHoleDebrisRequested, blackHoleDebrisSpawned, blackHoleDebrisDestroyed;
+    private bool blackHoleDebrisUnavailable;
+    private readonly List<GameObject> blackHoleDebris = new List<GameObject>();
+    private readonly List<Dictionary<string, object>> blackHoleLoadSamples =
+        new List<Dictionary<string, object>>();
+    private int blackHolePeakRigidbodies, blackHolePeakDebris, blackHolePeakFields, blackHolePeakIncoming;
+    private float blackHoleCoreWindowStart = -1f, blackHoleCoreWindowEnd = -1f;
+    private int blackHoleSampledRows;
+    private int blackHoleRequestedFields, blackHoleTargetFps;
+    private float blackHoleRequestedSeconds;
     private Vector2 blackHolePulseAim;
     private float blackHoleObservedSeconds, blackHoleLoadSeconds;
     private string blackHoleLoadFailure, blackHoleObservation;
@@ -320,6 +381,13 @@ public sealed partial class RealPlayProbe
             config.chargeProjectileTimes = times.ToString();
             config.chargeProjectileTypes = types.ToString();
         }
+        // A1: the ChargeTime of the entry the engine's own release will select once the charge has
+        // really passed it. The live module's earlier entries carry no projectile at all; only the
+        // discovered last entry does, so this value is the release threshold the drive must reach.
+        if (charged && module != null && module.chargeProjectiles != null
+            && variantIndex >= 0 && variantIndex < module.chargeProjectiles.Count
+            && module.chargeProjectiles[variantIndex] != null)
+            config.chosenChargeTime = module.chargeProjectiles[variantIndex].ChargeTime;
         // Every field the original behaviour reads is published as the live prefab carries it. None of
         // these is a source default: they are read off the running component.
         config.prefabRadius = native.radius;
@@ -448,6 +516,8 @@ public sealed partial class RealPlayProbe
             failure = "EnemyDatabase has no entries";
             return false;
         }
+        AIActor fallbackPrefab = null;
+        string fallbackGuid = null, fallbackName = null;
         for (int i = 0; i < entries.Count; i++)
         {
             EnemyDatabaseEntry entry = entries[i];
@@ -461,13 +531,299 @@ public sealed partial class RealPlayProbe
             // A boss is not this entry's target: the original component refuses to pull one, so a boss
             // could never exercise the real enemy branch.
             if (candidate.healthHaver.IsBoss) continue;
-            prefab = candidate;
-            guid = entry.myGuid;
-            name = entry.name;
+            if (fallbackPrefab == null)
+            {
+                fallbackPrefab = candidate;
+                fallbackGuid = entry.myGuid;
+                fallbackName = entry.name;
+            }
+            // A2: the fixed incoming projectiles come from this enemy's own real AIBulletBank, so a
+            // target whose own bank carries a real original projectile entry is preferred; the AI
+            // itself stays disabled and never decides to fire.
+            if (BlackHoleUsableBankEntry(candidate.bulletBank) != null)
+            {
+                prefab = candidate;
+                guid = entry.myGuid;
+                name = entry.name;
+                return true;
+            }
+        }
+        if (fallbackPrefab != null)
+        {
+            prefab = fallbackPrefab;
+            guid = fallbackGuid;
+            name = fallbackName;
             return true;
         }
         failure = "no ordinary EnemyDatabase entry has a health haver and a spec rigidbody";
         return false;
+    }
+
+    // A2: the bank entry this fixture can really spawn as a fixed incoming projectile. It has to be
+    // a real original projectile from the live enemy bank (no BulletScript, so its own end path is the
+    // plain Projectile path and its own object carries a spec rigidbody) and it must not need the
+    // enemy's AI to fire it.
+    private static AIBulletBank.Entry BlackHoleUsableBankEntry(AIBulletBank bank)
+    {
+        if (bank == null || bank.Bullets == null) return null;
+        for (int i = 0; i < bank.Bullets.Count; i++)
+        {
+            AIBulletBank.Entry entry = bank.Bullets[i];
+            if (entry == null || entry.BulletObject == null) continue;
+            if (String.IsNullOrEmpty(entry.Name)) continue;
+            if (entry.rampBullets) continue;
+            Projectile projectile = entry.BulletObject.GetComponent<Projectile>();
+            if (projectile == null || projectile.specRigidbody == null) continue;
+            if (entry.BulletObject.GetComponent<BulletScriptBehavior>() != null) continue;
+            // The spawned bullet has to really move: the component only adjusts a projectile whose own
+            // velocity is non-zero, so a pooled override with speed 0 could never enter its pull. The
+            // effective speed is the entry's own override when it has one.
+            if (entry.OverrideProjectile && entry.ProjectileData == null) continue;
+            float effectiveSpeed = entry.OverrideProjectile
+                ? entry.ProjectileData.speed : projectile.baseData.speed;
+            if (effectiveSpeed <= 0f) continue;
+            return entry;
+        }
+        return null;
+    }
+
+    // B: the fixed pressure tiers. Only the two ticket commands are tier-mapped:
+    //   L: -Fields 6,  fixed incoming 12 (2 per field), debris 0
+    //   H: -Fields 12, fixed incoming 48 (4 per field), debris 32
+    // Any other -Fields value keeps its own field count but adds no incoming/debris load and is
+    // published as "unmapped", so a tier can never be guessed from a different request.
+    private static BlackHoleLoadTier BlackHoleTierFor(int requestedFields)
+    {
+        BlackHoleLoadTier tier = new BlackHoleLoadTier();
+        tier.requestedFields = requestedFields;
+        if (requestedFields == 6)
+        {
+            tier.name = "L"; tier.incomingTotal = 12; tier.incomingPerField = 2; tier.debris = 0;
+        }
+        else if (requestedFields == 12)
+        {
+            tier.name = "H"; tier.incomingTotal = 48; tier.incomingPerField = 4; tier.debris = 32;
+        }
+        else
+        {
+            tier.name = "unmapped"; tier.incomingTotal = 0; tier.incomingPerField = 0; tier.debris = 0;
+        }
+        return tier;
+    }
+
+    // A1: the engine's own accumulated charge of the equipped gun's discovered module, read from the
+    // live RuntimeModuleData rather than assumed from the frame count. A module whose data cannot be
+    // read returns -1 and the drive falls back to its bounded frame/wall-clock release guard.
+    private float BlackHoleLiveChargeTime()
+    {
+        try
+        {
+            if (blackHoleEquipped == null || blackHoleConfig == null) return -1f;
+            Dictionary<ProjectileModule, ModuleShootData> data = blackHoleEquipped.RuntimeModuleData;
+            if (data == null) return -1f;
+            ProjectileModule module = FindBlackHoleModuleObject(blackHoleEquipped, blackHoleConfig.moduleIndex);
+            if (module == null) return -1f;
+            ModuleShootData shootData;
+            if (!data.TryGetValue(module, out shootData) || shootData == null) return -1f;
+            return shootData.chargeTime;
+        }
+        catch (Exception) { return -1f; }
+    }
+
+    // A2: bind the fixed incoming projectile source. Preferred is the spawned target's own real
+    // AIBulletBank entry, so the bullet has the enemy as its origin. The fallback is a real original
+    // projectile prefab discovered from the running EnemyDatabase, spawned directly; the identity of
+    // the source is published either way and never fabricated.
+    private void BindBlackHoleIncoming(AIActor target)
+    {
+        blackHoleBank = target == null ? null : target.bulletBank;
+        AIBulletBank.Entry entry = BlackHoleUsableBankEntry(blackHoleBank);
+        if (entry != null)
+        {
+            blackHoleBankEntry = entry.Name;
+            blackHoleBulletPrefab = entry.BulletObject;
+            Projectile projectile = entry.BulletObject.GetComponent<Projectile>();
+            blackHoleBulletSource = "target AIBulletBank(" + target.name + ") entry " + entry.Name
+                + " prefab " + entry.BulletObject.name
+                + " speed " + (entry.OverrideProjectile ? entry.ProjectileData.speed
+                    : projectile.baseData.speed).ToString("R", CultureInfo.InvariantCulture)
+                + " damage " + projectile.baseData.damage.ToString("R", CultureInfo.InvariantCulture);
+            Log("BLACKHOLE incoming-source " + blackHoleBulletSource);
+            return;
+        }
+        // The target's own bank cannot provide one: fall back to a real original projectile prefab
+        // discovered from another running EnemyDatabase entry's bank. The prefab is the original; the
+        // owner is the spawned target so the bullet belongs to this scene.
+        if (!EnemyDatabase.HasInstance || EnemyDatabase.Instance.Entries == null)
+        {
+            blackHoleBulletSource = null;
+            Log("BLACKHOLE incoming-source unavailable: no running enemy bank carries a spawnable original projectile");
+            return;
+        }
+        List<EnemyDatabaseEntry> entries = EnemyDatabase.Instance.Entries;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            EnemyDatabaseEntry databaseEntry = entries[i];
+            if (databaseEntry == null || databaseEntry.myGuid == null || databaseEntry.myGuid.Length == 0) continue;
+            AIActor actor;
+            try { actor = databaseEntry.GetPrefab<AIActor>(); }
+            catch (Exception) { continue; }
+            if (actor == null || actor == target) continue;
+            AIBulletBank.Entry fallback = BlackHoleUsableBankEntry(actor.bulletBank);
+            if (fallback == null) continue;
+            blackHoleBank = null;
+            blackHoleBankEntry = fallback.Name;
+            blackHoleBulletPrefab = fallback.BulletObject;
+            Projectile projectile = fallback.BulletObject.GetComponent<Projectile>();
+            blackHoleBulletSource = "EnemyDatabase entry " + databaseEntry.name + " guid "
+                + databaseEntry.myGuid + " bank entry " + fallback.Name + " prefab "
+                + fallback.BulletObject.name
+                + " speed " + projectile.baseData.speed.ToString("R", CultureInfo.InvariantCulture)
+                + " damage " + projectile.baseData.damage.ToString("R", CultureInfo.InvariantCulture);
+            Log("BLACKHOLE incoming-source " + blackHoleBulletSource);
+            return;
+        }
+        blackHoleBulletSource = null;
+        Log("BLACKHOLE incoming-source unavailable: no running enemy bank carries a spawnable original projectile");
+    }
+
+    private GameObject SpawnBlackHoleBullet(Vector2 position, float direction)
+    {
+        if (blackHoleBulletPrefab == null) return null;
+        if (blackHoleBank != null)
+            return blackHoleBank.CreateProjectileFromBank(position, direction, blackHoleBankEntry);
+        GameObject bullet = SpawnManager.SpawnProjectile(blackHoleBulletPrefab,
+            new Vector3(position.x, position.y, 0f), Quaternion.Euler(0f, 0f, direction));
+        if (bullet == null) return null;
+        Projectile projectile = bullet.GetComponent<Projectile>();
+        if (projectile != null)
+        {
+            if (blackHoleTargets.Count > 0)
+                projectile.SetOwnerSafe(blackHoleTargets[0], blackHoleTargets[0].name);
+            projectile.SendInDirection(BraveMathCollege.DegreesToVector(direction), false);
+        }
+        return bullet;
+    }
+
+    // A2: the tier's fixed incoming projectiles for one real field, placed at fixed angles around the
+    // field's own live centre and aimed at it. The field's own pull then really drags them into its
+    // centre, where the component's own DieInAir swallows them. Nothing here invents a swallow.
+    private void SpawnBlackHoleIncoming(BlackHoleField field)
+    {
+        if (field == null || field.projectile == null) return;
+        if (blackHoleTier == null || blackHoleTier.incomingPerField <= 0) return;
+        if (blackHoleBulletPrefab == null) return;
+        if (!blackHoleIncomingFields.Add(field.ordinal)) return;
+        Vector2 center = field.projectile.specRigidbody == null
+            ? field.projectile.transform.position.XY() : field.projectile.specRigidbody.UnitCenter;
+        int spawned = 0;
+        for (int i = 0; i < blackHoleTier.incomingPerField; i++)
+        {
+            float angle = 45f + i * 90f;
+            Vector2 direction = new Vector2(Mathf.Cos(angle * Mathf.Deg2Rad), Mathf.Sin(angle * Mathf.Deg2Rad));
+            Vector2 position = center + direction * BlackHoleIncomingDistance;
+            Vector2 toCenter = center - position;
+            float facing = Mathf.Atan2(toCenter.y, toCenter.x) * Mathf.Rad2Deg;
+            GameObject bullet = null;
+            try { bullet = SpawnBlackHoleBullet(position, facing); }
+            catch (Exception error)
+            {
+                Log("BLACKHOLE incoming spawn failed field=" + field.ordinal + " error="
+                    + error.GetType().Name + ": " + error.Message);
+            }
+            if (bullet == null) continue;
+            blackHoleIncoming.Add(bullet);
+            Projectile projectile = bullet.GetComponent<Projectile>();
+            if (projectile != null) blackHoleIncomingProjectiles.Add(projectile);
+            blackHoleIncomingSpawned++;
+            spawned++;
+        }
+        blackHoleIncomingWaves.Add(BlackHoleObject("ordinal", field.ordinal,
+            "frame", Time.frameCount, "at", Time.realtimeSinceStartup,
+            "requested", blackHoleTier.incomingPerField, "spawned", spawned,
+            "centerX", center.x, "centerY", center.y));
+        Log("BLACKHOLE incoming field=" + field.ordinal + " spawned=" + spawned + "/"
+            + blackHoleTier.incomingPerField + " center=" + Vec(center));
+    }
+
+    // B: the real debris load. The prefab is a real shell casing from the running database (equipped
+    // gun first, then any gun, then an enemy bank shell prefab); every spawned object is original
+    // debris and is registered in StaticReferenceManager.AllDebris by DebrisObject's own Awake.
+    private void BindBlackHoleDebris()
+    {
+        if (blackHoleTier == null || blackHoleTier.debris <= 0) return;
+        if (blackHolePlayer != null && blackHolePlayer.CurrentGun != null
+            && blackHolePlayer.CurrentGun.shellCasing != null)
+        {
+            blackHoleDebrisPrefab = blackHolePlayer.CurrentGun.shellCasing;
+            blackHoleDebrisSource = "equipped gun shellCasing " + blackHoleDebrisPrefab.name;
+            return;
+        }
+        if (PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance.Objects != null)
+        {
+            List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
+            for (int i = 0; i < objects.Count; i++)
+            {
+                Gun gun = objects[i] as Gun;
+                if (gun == null || gun.shellCasing == null) continue;
+                blackHoleDebrisPrefab = gun.shellCasing;
+                blackHoleDebrisSource = "PickupObjectDatabase gun " + gun.PickupObjectId + " "
+                    + gun.name + " shellCasing " + blackHoleDebrisPrefab.name;
+                return;
+            }
+        }
+        if (blackHoleTargets.Count > 0 && blackHoleTargets[0].bulletBank != null
+            && blackHoleTargets[0].bulletBank.Bullets != null)
+        {
+            List<AIBulletBank.Entry> bullets = blackHoleTargets[0].bulletBank.Bullets;
+            for (int i = 0; i < bullets.Count; i++)
+            {
+                AIBulletBank.Entry entry = bullets[i];
+                if (entry == null || entry.ShellPrefab == null) continue;
+                blackHoleDebrisPrefab = entry.ShellPrefab;
+                blackHoleDebrisSource = "target AIBulletBank entry " + entry.Name + " ShellPrefab "
+                    + entry.ShellPrefab.name;
+                return;
+            }
+        }
+        blackHoleDebrisUnavailable = true;
+        Log("BLACKHOLE debris unavailable: no running gun or enemy bank carries a real shell prefab");
+    }
+
+    private void SpawnBlackHoleDebris(Vector2 center)
+    {
+        if (blackHoleDebrisPrefab == null || blackHoleTier == null || blackHoleTier.debris <= 0) return;
+        for (int i = 0; i < blackHoleTier.debris; i++)
+        {
+            float angle = i * (360f / Mathf.Max(1f, blackHoleTier.debris));
+            float radius = 3f + (i % 4) * 1.25f;
+            Vector2 direction = new Vector2(Mathf.Cos(angle * Mathf.Deg2Rad), Mathf.Sin(angle * Mathf.Deg2Rad));
+            Vector2 position = center + direction * radius;
+            GameObject debris = null;
+            try
+            {
+                debris = SpawnManager.SpawnDebris(blackHoleDebrisPrefab,
+                    new Vector3(position.x, position.y, -0.05f), Quaternion.identity);
+            }
+            catch (Exception error)
+            {
+                Log("BLACKHOLE debris spawn failed index=" + i + " error="
+                    + error.GetType().Name + ": " + error.Message);
+            }
+            if (debris == null) continue;
+            blackHoleDebris.Add(debris);
+            blackHoleDebrisSpawned++;
+        }
+        Log("BLACKHOLE debris spawned=" + blackHoleDebrisSpawned + "/" + blackHoleTier.debris
+            + " source=" + (blackHoleDebrisSource ?? "unavailable"));
+    }
+
+    private int CountBlackHoleDebrisDestroyed()
+    {
+        int destroyed = 0;
+        for (int i = 0; i < blackHoleDebris.Count; i++)
+            if (blackHoleDebris[i] == null) destroyed++;
+        return destroyed;
     }
 
     // ---- wiring ----------------------------------------------------------------
@@ -699,7 +1055,9 @@ public sealed partial class RealPlayProbe
             field.swallowEvents++;
             p.blackHoleSwallowEvents++;
             p.blackHoleSwallowObserved = true;
+            if (p.blackHoleIncomingProjectiles.Contains(__instance)) p.blackHoleIncomingSwallowed++;
             p.Log("BLACKHOLE swallow ordinal=" + field.ordinal + " victim=" + __instance.name
+                + " incoming=" + p.blackHoleIncomingProjectiles.Contains(__instance)
                 + " sqrDistance=" + sqr.ToString("R", CultureInfo.InvariantCulture));
             return;
         }
@@ -868,6 +1226,32 @@ public sealed partial class RealPlayProbe
                 catch (Exception) { visual = null; }
                 RecordBlackHoleSighting(id, visual, prefab.name);
             }
+        }
+        // A6/B: the real per-frame load inside the observed window. These are engine counts read from
+        // the live world (all rigidbodies the component's own core loop walks, all debris it walks, the
+        // fields alive and the fixture's own incoming bullets alive), recorded for both peers; they are
+        // aggregate rows, never per-bullet rows.
+        if (projectileCasePhase == 2)
+        {
+            int rigidbodies = PhysicsEngine.HasInstance && PhysicsEngine.Instance.AllRigidbodies != null
+                ? PhysicsEngine.Instance.AllRigidbodies.Count : 0;
+            int debris = StaticReferenceManager.AllDebris == null ? 0 : StaticReferenceManager.AllDebris.Count;
+            int fieldsAlive = 0;
+            for (int i = 0; i < blackHoleFields.Count; i++)
+                if (blackHoleFields[i].endedAt == 0) fieldsAlive++;
+            int incomingAlive = 0;
+            for (int i = 0; i < blackHoleIncoming.Count; i++)
+                if (blackHoleIncoming[i] != null) incomingAlive++;
+            blackHolePeakRigidbodies = Math.Max(blackHolePeakRigidbodies, rigidbodies);
+            blackHolePeakDebris = Math.Max(blackHolePeakDebris, debris);
+            blackHolePeakFields = Math.Max(blackHolePeakFields, fieldsAlive);
+            blackHolePeakIncoming = Math.Max(blackHolePeakIncoming, incomingAlive);
+            if (blackHoleLoadSamples.Count < BlackHoleLoadSamplesMaximum)
+                blackHoleLoadSamples.Add(BlackHoleObject(
+                    "seconds", Time.realtimeSinceStartup - blackHoleStartedAt,
+                    "rigidbodies", rigidbodies, "debris", debris, "fields", fieldsAlive,
+                    "incoming", incomingAlive,
+                    "worldProjectiles", projectileCaseMap == null ? 0 : projectileCaseMap.Count));
         }
     }
 
@@ -1067,8 +1451,13 @@ public sealed partial class RealPlayProbe
             projectileInstanceIssue = 47;
             int requested = int.Parse(Arg("-etgm-projectile-count"), CultureInfo.InvariantCulture);
             int seconds = int.Parse(Arg("-etgm-projectile-seconds"), CultureInfo.InvariantCulture);
-            Application.targetFrameRate = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            blackHoleTargetFps = int.Parse(Arg("-etgm-projectile-fps"), CultureInfo.InvariantCulture);
+            Application.targetFrameRate = blackHoleTargetFps;
             QualitySettings.vSyncCount = 0;
+            blackHoleRequestedFields = requested;
+            blackHoleRequestedSeconds = seconds;
+            blackHoleTier = BlackHoleTierFor(requested);
+            blackHoleDebrisRequested = blackHoleTier.debris;
             instanceArenaRequested = ProjectileInstanceArena.Enabled;
             string arenaProblem = null;
             instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(room, out arenaProblem,
@@ -1233,12 +1622,27 @@ public sealed partial class RealPlayProbe
                     }
                     return blackHoleTargets.Count == 0;
                 }, 10f);
+                // A2: bind the fixed incoming source from the target's own live bank (or the real
+                // prefab fallback) once the target really exists in the scene.
+                BindBlackHoleIncoming(target);
             }
             yield return Barrier("blackhole-ready");
             BeginProjectileCasePhase(1);
             yield return new WaitForSeconds(2f);
+            // B: the H-tier debris load is spawned while the frame series is still closed, so its own
+            // spawn cost cannot be read as a core-traversal frame; the load it leaves is what the
+            // component's own core loop then walks every frame.
+            if (role == "A")
+            {
+                BindBlackHoleDebris();
+                SpawnBlackHoleDebris(room.area.UnitCenter);
+            }
             yield return Barrier("blackhole-idle");
             BeginProjectileCasePhase(2);
+            // A6: the shared frame series publishes the product's own world-projectile table count,
+            // the same read the sibling drivers make (authority: host table; client: remote table).
+            projectileCaseMap = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+            blackHoleCoreWindowStart = Time.realtimeSinceStartup;
             blackHoleRunning = true;
             blackHoleMotionStride = requested <= BlackHoleMaximumSamples ? 1
                 : Mathf.CeilToInt((float)requested / BlackHoleMaximumSamples);
@@ -1247,6 +1651,14 @@ public sealed partial class RealPlayProbe
                 + blackHoleObservation + " stride=" + blackHoleMotionStride + " health=1000 targets=1"
                 + " fieldRadius=" + blackHoleConfig.prefabRadius.ToString("R", CultureInfo.InvariantCulture)
                 + " chargeHoldFrames=" + BlackHoleChargeHoldFrames());
+            Log("BLACKHOLE load tier=" + blackHoleTier.name
+                + " requestedFields=" + blackHoleRequestedFields + " seconds=" + seconds
+                + " incomingTotal=" + blackHoleTier.incomingTotal
+                + " incomingPerField=" + blackHoleTier.incomingPerField
+                + " debrisRequested=" + blackHoleDebrisRequested
+                + " debrisSpawned=" + blackHoleDebrisSpawned
+                + " debrisSource=" + (blackHoleDebrisSource ?? "unavailable")
+                + " incomingSource=" + (blackHoleBulletSource ?? "unavailable"));
             if (role == "A") blackHolePlayer.WarpToPoint(shooter, false, true);
             yield return Barrier("blackhole-observers-ready");
             float fired = 0f;
@@ -1266,6 +1678,18 @@ public sealed partial class RealPlayProbe
                     blackHoleDispatched++;
                 }
                 AdvanceBlackHolePulse();
+                if (role == "A")
+                {
+                    // A2: each real field gets the tier's fixed incoming projectiles as soon as its
+                    // own core phase is really running, so the field's own pull can really swallow
+                    // them. One wave per field, never per bullet.
+                    for (int i = 0; i < blackHoleFields.Count; i++)
+                    {
+                        BlackHoleField field = blackHoleFields[i];
+                        if (field.endedAt != 0 || !field.coreStarted) continue;
+                        SpawnBlackHoleIncoming(field);
+                    }
+                }
                 blackHoleObservedSeconds = Time.realtimeSinceStartup - blackHoleStartedAt;
                 yield return null;
             }
@@ -1279,8 +1703,10 @@ public sealed partial class RealPlayProbe
                     "the bounded drain grace expired with this entry's own black hole objects still alive";
             blackHoleLoadSeconds = Time.realtimeSinceStartup - blackHoleStartedAt;
             BeginProjectileCasePhase(3);
+            blackHoleCoreWindowEnd = Time.realtimeSinceStartup;
             yield return new WaitForSeconds(3f);
             ObserveBlackHoleFrame();
+            blackHoleDebrisDestroyed = CountBlackHoleDebrisDestroyed();
             ValidateBlackHole();
             WriteBlackHoleEvidence();
             yield return Barrier("blackhole-evidence");
@@ -1315,6 +1741,12 @@ public sealed partial class RealPlayProbe
             foreach (GameObject obj in blackHoleSources) if (obj != null) UnityEngine.Object.Destroy(obj);
             foreach (AIActor target in blackHoleTargets)
                 if (target != null) UnityEngine.Object.Destroy(target.gameObject);
+            // The fixed incoming bullets this fixture spawned and any debris still alive are this
+            // run's own load; they are removed with the rest of the fixture's objects.
+            foreach (GameObject bullet in blackHoleIncoming)
+                if (bullet != null) UnityEngine.Object.Destroy(bullet);
+            foreach (GameObject debris in blackHoleDebris)
+                if (debris != null) UnityEngine.Object.Destroy(debris);
             if (adjusted && blackHolePlayer != null && blackHolePlayer.healthHaver != null
                 && blackHolePlayer.healthHaver.IsAlive)
             {
@@ -1378,7 +1810,13 @@ public sealed partial class RealPlayProbe
         if (blackHolePulseStage == 0 || blackHolePlayer == null) return;
         blackHolePulseFrames++;
         if (blackHolePulseStage == 1 && blackHolePulseFrames >= 2)
+        {
             blackHolePulseStage = 2;   // the press was consumed; start the real charge hold
+            blackHoleChargeStageStart = Time.realtimeSinceStartup;
+            blackHoleChargeReady = false;
+            blackHoleChargeAtRelease = 0f;
+            blackHoleChargePeak = 0f;
+        }
         if (blackHolePulseStage == 2)
         {
             // The engine's own Gun.IsCharging is the authority on whether the weapon is really
@@ -1387,11 +1825,37 @@ public sealed partial class RealPlayProbe
             // false here.
             if (BlackHoleGunCharging()) blackHolePulseCharging = true;
             blackHolePulseHeldFrames = blackHolePulseFrames - 1;
-            // Release once the module's own charge data says the charge is full, or on a bounded frame
-            // count so a module with no charge data can never hang the run.
-            if (blackHolePulseFrames >= BlackHoleChargeHoldFrames()
-                || (blackHolePulseFrames >= 3 && !BlackHoleGunCharging()))
+            // A1: the engine's own accumulated charge decides the release. The live module's earlier
+            // charge entries carry no projectile at all (the previous round really created nothing at
+            // 1.35 s of charge while the entry that carries the field needs 1.5 s), so a release that
+            // has not passed the discovered entry's own ChargeTime selects an empty entry and creates
+            // nothing. The frame and wall-clock bounds below only keep a module whose live charge data
+            // cannot be read from hanging the run; they are never a pass threshold.
+            float liveCharge = BlackHoleLiveChargeTime();
+            if (liveCharge >= 0f)
+            {
+                if (liveCharge > blackHoleChargePeak) blackHoleChargePeak = liveCharge;
+                blackHoleChargeAtRelease = liveCharge;
+                if (blackHoleConfig != null && liveCharge >= blackHoleConfig.chosenChargeTime)
+                    blackHoleChargeReady = true;
+            }
+            float heldSeconds = Time.realtimeSinceStartup - blackHoleChargeStageStart;
+            bool release = blackHoleChargeReady
+                || (blackHoleConfig != null
+                    && heldSeconds >= blackHoleConfig.chosenChargeTime + BlackHoleChargeMarginSeconds)
+                || (blackHolePulseFrames >= BlackHoleChargeHoldFrames()
+                    && heldSeconds >= BlackHoleChargeMarginSeconds)
+                || (blackHolePulseFrames >= 3 && !BlackHoleGunCharging());
+            if (release)
+            {
+                Log("BLACKHOLE release ordinal=" + blackHoleDispatched + " ready=" + blackHoleChargeReady
+                    + " charge=" + blackHoleChargeAtRelease.ToString("R", CultureInfo.InvariantCulture)
+                    + " target=" + (blackHoleConfig == null ? 0f : blackHoleConfig.chosenChargeTime)
+                        .ToString("R", CultureInfo.InvariantCulture)
+                    + " frames=" + blackHolePulseFrames
+                    + " held=" + heldSeconds.ToString("R", CultureInfo.InvariantCulture));
                 blackHolePulseStage = 3;
+            }
         }
         if (blackHolePulseStage == 3)
         {
@@ -1452,12 +1916,17 @@ public sealed partial class RealPlayProbe
     {
         int margin = 6;
         if (blackHoleConfig == null) return margin;
-        float longest = blackHoleConfig.longestChargeTime > 0f
-            ? blackHoleConfig.longestChargeTime : blackHoleConfig.moduleMaxChargeTime;
-        if (longest <= 0f) longest = 0.4f;
-        int frames = Mathf.CeilToInt(Mathf.Clamp(longest, 0f, 4f) / Mathf.Max(Time.fixedDeltaTime, 1f / 240f))
-            + margin;
-        return Mathf.Clamp(frames, margin, 120);
+        // A1: the release must pass the discovered charge entry's own ChargeTime. The value is
+        // converted to frames with the run's own target frame rate and a margin larger than the
+        // wall-clock fallback, so this bound is a hang guard and never releases before the charge is
+        // really there. A non-charged module (never the case for the discovered one) still gets a
+        // bounded value.
+        float target = blackHoleConfig.chosenChargeTime > 0f
+            ? blackHoleConfig.chosenChargeTime : blackHoleConfig.longestChargeTime;
+        if (target <= 0f) target = 0.4f;
+        int fps = blackHoleTargetFps > 0 ? blackHoleTargetFps : 60;
+        int frames = Mathf.CeilToInt((target + BlackHoleChargeMarginSeconds + 0.4f) * fps) + margin;
+        return Mathf.Clamp(frames, margin, 1200);
     }
 
     private bool BlackHoleSourceAlive()
@@ -1470,6 +1939,17 @@ public sealed partial class RealPlayProbe
 
     private void ValidateBlackHole()
     {
+        // A4: the bounded per-object series is published as coverage, not as a pass threshold. A row
+        // dropped because the 32-object sample cap was reached is a real coverage fact (the same
+        // mechanism #37 already records without blocking); a frame-buffer overflow still blocks.
+        blackHoleSampledRows = 0;
+        int sampledFields = 0;
+        foreach (BlackHoleField field in blackHoleFields)
+        {
+            blackHoleSampledRows += field.samples;
+            if (field.samples > 0) sampledFields++;
+        }
+        blackHoleSampled = sampledFields;
         BlackHoleCheck(blackHoleConfig != null,
             "a running Gun carries the original BlackHoleDoer configuration");
         BlackHoleCheck(blackHoleConfig != null && !blackHoleConfig.synergy,
@@ -1478,9 +1958,10 @@ public sealed partial class RealPlayProbe
             "the discovered module is the charged one the engine really fires from");
         BlackHoleCheck(blackHoleTargets.Count == 1 || role != "A",
             "one real engaged hittable target was present on the authority role targets=" + blackHoleTargets.Count);
-        BlackHoleCheck(blackHoleRowsDropped == 0 && projectileCaseFrameDrops == 0,
-            "bounded evidence has no dropped rows or frames rowsDropped=" + blackHoleRowsDropped
-            + " frameDrops=" + projectileCaseFrameDrops);
+        BlackHoleCheck(projectileCaseFrameDrops == 0,
+            "bounded frame series has no dropped frames frameDrops=" + projectileCaseFrameDrops
+            + " rowsDropped=" + blackHoleRowsDropped + " sampledRows=" + blackHoleSampledRows
+            + " sampledFields=" + blackHoleSampled + " created=" + blackHoleCreated);
         if (role == "A")
         {
             BlackHoleCheck(blackHoleCreated > 0,
@@ -1645,6 +2126,20 @@ public sealed partial class RealPlayProbe
                 lastGc = frame.gc0;
             }
         }
+        // A6/B: the aggregate per-frame load series. It carries engine counts only (no per-bullet
+        // rows), so Performance can publish it without violating the no-detailed-trajectory rule.
+        using (StreamWriter loadWriter = new StreamWriter(Path.Combine(output, "blackhole-load.tsv")))
+        {
+            loadWriter.WriteLine("seconds\trigidbodies\tdebris\tfields\tincoming\tworldProjectiles");
+            foreach (Dictionary<string, object> sample in blackHoleLoadSamples)
+                loadWriter.WriteLine(
+                    Convert.ToString(sample["seconds"], CultureInfo.InvariantCulture) + "\t"
+                    + Convert.ToInt32(sample["rigidbodies"], CultureInfo.InvariantCulture) + "\t"
+                    + Convert.ToInt32(sample["debris"], CultureInfo.InvariantCulture) + "\t"
+                    + Convert.ToInt32(sample["fields"], CultureInfo.InvariantCulture) + "\t"
+                    + Convert.ToInt32(sample["incoming"], CultureInfo.InvariantCulture) + "\t"
+                    + Convert.ToInt32(sample["worldProjectiles"], CultureInfo.InvariantCulture));
+        }
         times.Sort();
         Dictionary<string, object> config = blackHoleConfig == null ? null : BlackHoleObject(
             "gunId", blackHoleConfig.gunId, "gun", blackHoleConfig.gunName,
@@ -1677,17 +2172,44 @@ public sealed partial class RealPlayProbe
             "collideWithTileMap", blackHoleConfig.collideWithTileMap,
             "synergyScaled", blackHoleConfig.synergy,
             "chargeProjectileCount", blackHoleConfig.chargeProjectileCount,
+            "chosenChargeTime", blackHoleConfig.chosenChargeTime,
             "longestChargeTime", blackHoleConfig.longestChargeTime,
             "moduleMaxChargeTime", blackHoleConfig.moduleMaxChargeTime,
             "chargeProjectileTimes", blackHoleConfig.chargeProjectileTimes,
             "chargeProjectileTypes", blackHoleConfig.chargeProjectileTypes,
             "discoverySource", blackHoleConfig.discoverySource,
             "equipPath", blackHoleEquipPath);
+        // A6/B: the scenario the run really requested and the load it really carried, kept next to
+        // the frame numbers so the reviewer can read the tier instead of inferring it.
+        Dictionary<string, object> scenario = BlackHoleObject(
+            "tier", blackHoleTier == null ? "unmapped" : blackHoleTier.name,
+            "measurement", blackHoleObservation,
+            "requestedFields", blackHoleRequestedFields,
+            "requestedSeconds", blackHoleRequestedSeconds,
+            "targetFps", blackHoleTargetFps,
+            "incomingTotal", blackHoleTier == null ? 0 : blackHoleTier.incomingTotal,
+            "incomingPerField", blackHoleTier == null ? 0 : blackHoleTier.incomingPerField,
+            "incomingSpawned", blackHoleIncomingSpawned,
+            "incomingSwallowed", blackHoleIncomingSwallowed,
+            "incomingSource", blackHoleBulletSource,
+            "debrisRequested", blackHoleDebrisRequested,
+            "debrisSpawned", blackHoleDebrisSpawned,
+            "debrisDestroyed", blackHoleDebrisDestroyed,
+            "debrisUnavailable", blackHoleDebrisUnavailable,
+            "debrisSource", blackHoleDebrisSource);
+        Dictionary<string, object> loadRecord = BlackHoleObject(
+            "peakRigidbodies", blackHolePeakRigidbodies, "peakDebris", blackHolePeakDebris,
+            "peakFieldsAlive", blackHolePeakFields, "peakIncomingAlive", blackHolePeakIncoming,
+            "coreWindowStart", blackHoleCoreWindowStart, "coreWindowEnd", blackHoleCoreWindowEnd,
+            "coreWindowSeconds", blackHoleCoreWindowStart < 0f || blackHoleCoreWindowEnd < 0f ? 0f
+                : blackHoleCoreWindowEnd - blackHoleCoreWindowStart,
+            "coreWindowSamples", blackHoleLoadSamples.Count);
         Dictionary<string, object> evidence = BlackHoleObject("schema", 1, "issue", 47,
             "instanceId", BlackHoleInstanceId, "projectileId", "AREA-PLAYER-BLACK-HOLE",
             "role", role, "validated", blackHoleValidated, "passed", blackHolePassed,
             "status", blackHolePassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
             "measurement", blackHoleObservation, "config", config,
+            "scenario", scenario, "load", loadRecord, "incomingWaves", blackHoleIncomingWaves,
             "requestedCount", blackHoleDispatched, "dispatched", blackHoleDispatched,
             "created", blackHoleCreated, "unbound", blackHoleUnbound, "duplicate", blackHoleDuplicate,
             "peakAlive", blackHolePeakAlive, "sourcePeak", blackHoleSourcePeak,
@@ -1698,6 +2220,9 @@ public sealed partial class RealPlayProbe
             "pulseHeldFrames", blackHolePulseHeldFrames, "pulsePressFrame", blackHolePulsePressFrame,
             "pulseReleaseFrame", blackHolePulseReleaseFrame, "chargeHoldFrames", BlackHoleChargeHoldFrames(),
             "chargeArtifacts", blackHoleChargeArtifacts,
+            "chargeTarget", blackHoleConfig == null ? 0f : blackHoleConfig.chosenChargeTime,
+            "chargeAtRelease", blackHoleChargeAtRelease, "chargePeak", blackHoleChargePeak,
+            "chargeReady", blackHoleChargeReady,
             "coreObserved", blackHoleCoreObserved, "pullObserved", blackHolePullObserved,
             "pullEvents", blackHolePullEvents, "swallowObserved", blackHoleSwallowObserved,
             "swallowEvents", blackHoleSwallowEvents, "damageObserved", blackHoleDamageObserved,
@@ -1706,6 +2231,8 @@ public sealed partial class RealPlayProbe
             "passRegistered", blackHolePassRegistered, "passDeregistered", blackHolePassDeregistered,
             "retireObserved", blackHoleRetireObserved,
             "rowDrops", blackHoleRowsDropped, "frameDrops", projectileCaseFrameDrops,
+            "sampledRows", blackHoleSampledRows, "sampledFields", blackHoleSampled,
+            "rowCoverage", blackHoleCreated <= 0 ? 0f : (float)blackHoleSampled / blackHoleCreated,
             "sampleSeconds", blackHoleObservedSeconds, "loadSeconds", blackHoleLoadSeconds,
             "frames", times.Count, "p50Ms", ProjectileCasePercentile(times, .5f),
             "p95Ms", ProjectileCasePercentile(times, .95f), "p99Ms", ProjectileCasePercentile(times, .99f),
@@ -1724,9 +2251,11 @@ public sealed partial class RealPlayProbe
             "fixtureHealth", 1000f, "collisionAndDamageUnmodified", true, "nativeEffectsUnmodified", true,
             "notCovered", new List<string> {
                 "affectsPlayer / damageToPlayerPerSecond: declared on the component but never read in this build, so no native player-damage call exists to observe (the player is only pulled, as AdjustRigidbodyVelocity really does)",
-                "debris swallow (AdjustDebrisVelocity destroying debris inside damageRadius): no debris is authored by this fixture",
+                "debris swallow (AdjustDebrisVelocity destroying debris inside damageRadius): real shell-casing debris are spawned by the fixture as the H-tier load and are walked by the component's own core loop; whether each one is destroyed depends on the field's own real damageRadius/pull and is published as debrisDestroyed, not asserted",
+                "enemy AI firing: the fixed incoming projectiles are spawned through the target's own real AIBulletBank entry at fixed positions/directions/times with the enemy AI disabled, so the enemy's own attack decision code is not exercised",
+                "the prefab's own visual asset identity beyond the sprite/material names: the running prefab publishes no sprite/material name, so no asset-file identity is bound",
                 "Outer Limits / Hell synergy branches: the plain non-synergy configuration is required by the checks",
-                "a run where the charge never reaches the module's own ChargeTime: the release then produces no projectile and created stays 0"
+                "a run where the charge never passes the discovered charge entry's own ChargeTime: the release selects an earlier entry that carries no projectile and created stays 0"
             },
             "boundary", "Original vanilla BlackHoleDoer field: the running PickupObjectDatabase is walked for a Gun whose own "
                 + "module projectile carries the original BlackHoleDoer, and that gun is equipped through the player's own "

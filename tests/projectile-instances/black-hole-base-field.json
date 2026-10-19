@@ -81,16 +81,20 @@
     "source": "decompiled/BlackHoleDoer.cs:97",
     "source_sha256": "B8B3CBBBEAF091004CF0CD1D7D65F040DB4591D14DDD0315ED5AC98137BC4149",
     "roles": {
-      "A": "host: discovers the gun from the running database, spawns one real engaged target, equips and fires the original field, observes pull/swallow/damage/distortion/retire",
+      "A": "host: discovers the gun from the running database, spawns one real engaged target, equips and fires the original field, spawns the tier's fixed incoming real projectiles and debris load, observes pull/swallow/damage/distortion/retire",
       "B": "client: observes the replicated field world IDs and never re-drives it"
     },
     "measurements": ["spawn", "trajectory", "visible effects", "damage and collision", "end", "low-overhead performance"],
-    "implementation_note": "The gun, its charged ProjectileModule, the real projectile prefab and the BlackHoleDoer component on it are the originals; the drive is the player's own native input path split across frames (forceFireDown -> forceFire held past the module's own ChargeTime -> forceFireUp) because the engine reads those fields once per frame and a charged module creates its projectile only on the release.",
+    "implementation_note": "The gun, its charged ProjectileModule, the real projectile prefab and the BlackHoleDoer component on it are the originals; the drive is the player's own native input path split across frames (forceFireDown -> forceFire held until the engine's own accumulated charge passes the discovered charge entry's ChargeTime -> forceFireUp) because the engine reads those fields once per frame and a charged module creates its projectile only on the release, selecting the charge entry by the live charge. The fixed incoming projectiles are spawned through the target enemy's own real AIBulletBank entry at fixed positions/directions/times (the enemy AI itself never fires them); the H-tier debris load is real shell-casing debris spawned from the running database. The load tiers are fixed in the driver: L = -Fields 6 / incoming 12 / debris 0, H = -Fields 12 / incoming 48 / debris 32.",
+    "load_tiers": {
+      "L": {"fields": 6, "incoming": 12, "incoming_per_field": 2, "debris": 0},
+      "H": {"fields": 12, "incoming": 48, "incoming_per_field": 4, "debris": 32}
+    },
     "dev_compile_receipt": "not_run",
     "dev_options_receipt": "not_run",
     "status": "wired_not_run"
   },
-  "native_status_detail": "Wired and offline-compiled only. No real-machine run has been performed for this entry in this session: the wrapper was not launched, the game was not started, and no native evidence exists yet. The record is therefore not close-eligible.",
+  "native_status_detail": "Wired and offline-compiled only; this round added the real-charge release threshold, the fixed incoming real projectiles and the fixed L/H load tiers. No real-machine run has been performed for this entry after these changes: the wrapper was not launched, the game was not started, and no native evidence exists yet. The record is therefore not close-eligible.",
   "performance_status": "not_run",
   "close_eligible": false
 }

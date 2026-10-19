@@ -89,9 +89,15 @@ try{
     if($a.passRegistered -le 0 -or $a.passDeregistered -le 0){throw 'The original distortion pass lifecycle was not observed end to end.'}
     $hostIds=@($a.fields|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     $clientIds=@($b.worldIds|ForEach-Object {[uint32]$_}|Sort-Object -Unique)
+    $clientSightingIds=@($b.sightings|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     if($hostIds.Count -eq 0 -or $clientIds.Count -eq 0){throw 'No real black hole world IDs were observed.'}
-    $matched=@($hostIds|Where-Object {$_ -in $clientIds})
-    if($matched.Count -lt [Math]::Min($hostIds.Count,$clientIds.Count)){throw 'Host/client black hole world ID sets do not agree on the shared ids.'}
+    # A5: every real authority world ID must have been observed by the client - both in its own table
+    # and in its own sighting record. The previous comparison only required the shared count not to be
+    # smaller than the smaller set, so a client that missed an ID could still pass.
+    $missing=@($hostIds|Where-Object {$_ -notin $clientIds})
+    if($missing.Count -ne 0){throw "Host/client black hole world ID sets do not agree; the client never observed host id(s): $($missing -join ',')"}
+    $missingSightings=@($hostIds|Where-Object {$_ -notin $clientSightingIds})
+    if($missingSightings.Count -ne 0){throw "Host/client black hole sightings do not agree; the client has no sighting for host id(s): $($missingSightings -join ',')"}
     $resourceVisible=$true
     foreach($field in $a.fields){
         $sighting=@($b.sightings|Where-Object worldId -eq $field.worldId)
