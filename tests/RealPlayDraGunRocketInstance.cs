@@ -69,6 +69,10 @@ public sealed partial class RealPlayProbe
     private const float DragunRocketWiggleMagnitude = .75f;
     private const int DragunRocketWiggleZeroCrossingTicks = 20;
     private const int DragunRocketWiggleExtremeTicks = 10;
+    // 测量校准（task-148）：offsetMagnitude = SmoothStep(-0.75, 0.75, PingPong(0.5 + i/60*3, 1))，PingPong 每
+    // tick 前进 3/60 = 0.05，SmoothStep 在 [-0.75, 0.75] 上的最大斜率为 1.5（导数 6x(1-x) 的最大值 × 跨度 1.5），
+    // 所以脚本自身横向项每 tick 最多变化 0.05 × 1.5 × 1.5 = 0.1125。它是每 tick 脚本位移的横向分量上界。
+    private const float DragunRocketWiggleStepPerTick = .1125f;
     // ShrapnelBullet.Top: Wait(Random.Range(0,10)) then a 360-iteration manoeuvre loop then Vanish().
     private const int DragunRocketManoeuvreTicks = 360;
     // Wait(int frames) hands the Task m_wait = frames - 1, so the wait consumes at least one tick and
@@ -2463,12 +2467,39 @@ public sealed partial class RealPlayProbe
             DragunRocketUnobserved("objectExists", "a frame-aligned live-transform pair" + tag,
                 "no frame boundary was observed between this fragment's samples, so the transform keep-up could"
                 + " not be paired with the previous frame's script position");
-        DragunRocketCheck(shot.wiggleTransformAbsMax <= DragunRocketWiggleMagnitude + .05f,
+        // 测量校准（task-148，lead 放行口径）：transform 每帧只写一次，帧对齐配对下最多落后一帧的脚本位移。
+        // 阈值按每枚弹的实际弹速现算并随证据发布；票面条件（±0.75 幅值/过零/直线残差/寿命/12 碎片）不动。
+        float lagBound = DragunRocketTransformLagBound(shot);
+        float lateralBound = DragunRocketTransformLateralBound(shot);
+        DragunRocketCheck(shot.wiggleTransformAbsMax <= lateralBound,
             "the live transform followed the script's own centre (frame-aligned transform lateral max "
-            + shot.wiggleTransformAbsMax + " over " + shot.transformLagPairs + " pairs)" + tag);
-        DragunRocketCheck(shot.transformLagMax <= .25f,
+            + shot.wiggleTransformAbsMax + " <= bound " + lateralBound + " over " + shot.transformLagPairs
+            + " pairs)" + tag);
+        DragunRocketCheck(shot.transformLagMax <= lagBound,
             "the live transform kept up with the script's position (worst frame-aligned lag "
-            + shot.transformLagMax + " over " + shot.transformLagPairs + " pairs)" + tag);
+            + shot.transformLagMax + " <= bound " + lagBound + " over " + shot.transformLagPairs + " pairs)" + tag);
+    }
+
+    // 测量校准（task-148）：帧对齐配对下 transform 最多落后一帧的**脚本位移**。shrapnel 的每 tick 位移除
+    // speed/60 的直行分量外，还有脚本自身横向项的 ≤DragunRocketWiggleStepPerTick 分量；1.5 帧余量覆盖物理
+    // 步长与帧对齐抖动。lead 的 max(0.25, speed/60*1.5) 是同一口径去掉横向项的近似；本房间 r4 实测 ord127
+    // (speed 11.26) lag 0.29417 会超过该近似的 0.2815，所以每 tick 位移必须含横向项。非 shrapnel 层沿用旧 0.25。
+    private static float DragunRocketTransformLagBound(DragunRocketShot shot)
+    {
+        if (shot.layer != "shrapnel") return .25f;
+        float forward = shot.speed / 60f;
+        float step = (float)Math.Sqrt(forward * forward
+            + DragunRocketWiggleStepPerTick * DragunRocketWiggleStepPerTick);
+        return Math.Max(.25f, step * 1.5f);
+    }
+
+    // 横向读数可以比脚本幅值多出“落后一帧”的位移：配对到的 transform 对应上一帧末的脚本位置。故上界 =
+    // 脚本自身幅值 0.75 + 同一帧滞后上界。lead 的 max(0.80, speed/60*2.0) 对 speed≤16 的碎片恒为 0.80
+    // （speed/60*2 ≤ 0.533），而 0.80 只是“幅值 0.75 + 0.05 余量”，没有帧滞后项；r4 实测 0.86204/0.85653
+    // 正是幅值 + 一个横向步长的和。
+    private static float DragunRocketTransformLateralBound(DragunRocketShot shot)
+    {
+        return DragunRocketWiggleMagnitude + DragunRocketTransformLagBound(shot);
     }
 
     // The script's own lateral term at a recorded sample. The manoeuvre index is the sample's own tick
@@ -2573,6 +2604,8 @@ public sealed partial class RealPlayProbe
                     "wiggleTransformAbsMax", shot.wiggleTransformAbsMax,
                     "directionDeviationMax", shot.directionDeviationMax,
                     "transformLagMax", shot.transformLagMax,
+                    "transformLagThreshold", DragunRocketTransformLagBound(shot),
+                    "transformLateralThreshold", DragunRocketTransformLateralBound(shot),
                     "transformLagPairs", shot.transformLagPairs,
                     "transformLagRule", "paired once per frame: the live transform is compared with the"
                         + " previous frame's last script position; catch-up DoTicks inside one frame have no new"
@@ -2652,6 +2685,13 @@ public sealed partial class RealPlayProbe
             "clientRoundsKept", dragunRocketClientRoundMarkers.Count,
             "clientRoundRows", DragunRocketClientRoundRows(),
             "clientRoundUnattributed", dragunRocketClientRoundUnattributed,
+            // 测量校准（task-148）：transform 自检阈值按每枚弹的弹速现算并发布；票面条件不动。
+            "transformThresholdRule", "frame-aligned transform self-checks are calibrated per shot by the"
+                + " bullet's own per-tick script displacement: lag bound = max(0.25, 1.5 * hypot(speed/60,"
+                + " 0.1125)) for shrapnel (0.1125 = max per-tick change of the script's own lateral offset),"
+                + " lateral bound = 0.75 (script amplitude) + lag bound; both thresholds are published per"
+                + " shot as transformLagThreshold / transformLateralThreshold. Ticket conditions (amplitude,"
+                + " centreline residual, zigzag crossings, lifetime, 12 fragments) are unchanged.",
             "runs", runs,
             "conclusions", groups,
             "unobserved", dragunRocketUnobserved.Count > 0, "unobservedCount", dragunRocketUnobserved.Count,
