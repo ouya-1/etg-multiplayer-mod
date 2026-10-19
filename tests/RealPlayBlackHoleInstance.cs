@@ -210,6 +210,12 @@ public sealed partial class RealPlayProbe
     // The real distortion-pass lifecycle this entry's own material went through, keyed by material so
     // a pass another system registered can never be counted as this field's.
     private readonly HashSet<Material> blackHolePasses = new HashSet<Material>();
+    // A distortion pass is registered in the component's own Start, which can run before
+    // Projectile.Start hands this entry the field object. The material instance is unique to that
+    // component, so a registration seen before its field exists is kept here and attributed as soon
+    // as the field appears; a pass from another system can never satisfy the check.
+    private readonly Dictionary<Material, long> blackHolePassRegistrations =
+        new Dictionary<Material, long>();
     private bool blackHoleRunning, blackHoleMotion, blackHoleValidated, blackHolePassed;
     private bool blackHolePullObserved, blackHoleSwallowObserved, blackHoleDamageObserved;
     private bool blackHoleDistortionObserved, blackHoleRetireObserved, blackHoleCoreObserved;
@@ -245,6 +251,12 @@ public sealed partial class RealPlayProbe
     private float blackHoleChargeAtRelease, blackHoleChargePeak;
     private float blackHoleChargeStageStart;
     private bool blackHoleChargeReady;
+    // A1: the run-level charge observations. The per-pulse values above are reset when the next press
+    // starts, so the last pulse of a run could read false even though the engine really charged and
+    // released before; these are never reset inside the run.
+    private bool blackHoleChargingSeen, blackHoleChargeReadySeen;
+    private int blackHoleReleases, blackHoleReleasesReady, blackHoleDispatchDeferred;
+    private float blackHoleChargeAtReleaseMaximum;
 
     // A2/B: the fixed incoming source, the fixed pressure tier and the real per-frame load series.
     private BlackHoleLoadTier blackHoleTier;
@@ -630,6 +642,25 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return -1f; }
     }
 
+    // A1: the live module cooldown/reload state. The dispatch waits on it instead of firing into a
+    // cooling module: a press during cooldown is refused by the engine's own initial-shoot path, the
+    // pulse would release with zero charge, and one requested field would be lost.
+    private bool BlackHoleModuleOnCooldown()
+    {
+        try
+        {
+            if (blackHoleEquipped == null || blackHoleConfig == null) return false;
+            Dictionary<ProjectileModule, ModuleShootData> data = blackHoleEquipped.RuntimeModuleData;
+            if (data == null) return false;
+            ProjectileModule module = FindBlackHoleModuleObject(blackHoleEquipped, blackHoleConfig.moduleIndex);
+            if (module == null) return false;
+            ModuleShootData shootData;
+            if (!data.TryGetValue(module, out shootData) || shootData == null) return false;
+            return shootData.onCooldown || shootData.needsReload;
+        }
+        catch (Exception) { return false; }
+    }
+
     // A2: bind the fixed incoming projectile source. Preferred is the spawned target's own real
     // AIBulletBank entry, so the bullet has the enemy as its origin. The fallback is a real original
     // projectile prefab discovered from the running EnemyDatabase, spawned directly; the identity of
@@ -899,6 +930,9 @@ public sealed partial class RealPlayProbe
         field.affectsPlayer = native.affectsPlayer;
         blackHoleFields.Add(field);
         blackHoleByProjectile.Add(projectile, field);
+        // The component may have registered its pass before this field was visible (Start order inside
+        // one GameObject is not guaranteed), so a pending registration is claimed here.
+        AttributeBlackHoleDistortion();
         // The native `Bullet` a real projectile is driven by only becomes reachable after
         // `BulletScriptBehavior.Initialize` runs, so the link is attempted here and again at every
         // observation and end event. If it can never be made the field stays out of the map: no
@@ -917,6 +951,11 @@ public sealed partial class RealPlayProbe
                 field.endedAt = Stopwatch.GetTimestamp();
                 field.lastFrame = Time.frameCount;
             }
+            // Fallback only: the field's own DieInAir is the primary end event; this catches a field
+            // destroyed by any other real path so its end is never left unobserved.
+            if (blackHoleRunning && !field.ended)
+                RecordBlackHoleTermination(null, ending == null ? projectile : ending,
+                    "projectile_destroyed", null);
         };
         Log("BLACKHOLE spawn ordinal=" + field.ordinal + " prefab=" + projectile.name
             + " gun=" + blackHoleConfig.gunId + " module=" + blackHoleConfig.moduleIndex
@@ -958,24 +997,35 @@ public sealed partial class RealPlayProbe
             "native_termination", destroyType.ToString());
     }
 
-    // The original component's own distortion pass registration. Only a material this entry's own
-    // field really created is counted, so an unrelated pass can never satisfy the check.
+    // The original component's own distortion pass registration. The component registers in its own
+    // Start, which can run before Projectile.Start hands this entry the field object, so the pass is
+    // remembered by the material instance the component itself created and attributed as soon as the
+    // field exists. Only a material that really belongs to one of this entry's own fields is counted,
+    // so a pass from another system can never satisfy the check.
     public static void BlackHoleAfterRegisterPass(Material pass)
     {
         RealPlayProbe p = instance;
         if (p == null || !p.blackHoleRunning || pass == null) return;
-        foreach (BlackHoleField field in p.blackHoleFields)
+        if (!p.blackHolePassRegistrations.ContainsKey(pass))
+            p.blackHolePassRegistrations[pass] = Stopwatch.GetTimestamp();
+        p.AttributeBlackHoleDistortion();
+    }
+
+    private void AttributeBlackHoleDistortion()
+    {
+        if (BlackHoleMaterialField == null) return;
+        foreach (BlackHoleField field in blackHoleFields)
         {
-            if (field.doer == null) continue;
-            Material material = BlackHoleMaterialField == null ? null
-                : BlackHoleMaterialField.GetValue(field.doer) as Material;
-            if (material == null || !object.ReferenceEquals(material, pass)) continue;
+            if (field.distortionRegistered || field.doer == null) continue;
+            Material material = BlackHoleMaterialField.GetValue(field.doer) as Material;
+            if (material == null) continue;
+            long registeredAt;
+            if (!blackHolePassRegistrations.TryGetValue(material, out registeredAt)) continue;
             field.distortionRegistered = true;
-            field.registeredAt = Stopwatch.GetTimestamp();
-            p.blackHolePasses.Add(pass);
-            p.blackHolePassRegistered++;
-            p.blackHoleDistortionObserved = true;
-            return;
+            field.registeredAt = registeredAt;
+            blackHolePasses.Add(material);
+            blackHolePassRegistered++;
+            blackHoleDistortionObserved = true;
         }
     }
 
@@ -983,6 +1033,7 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.blackHoleRunning || pass == null) return;
+        p.blackHolePassRegistrations.Remove(pass);
         if (!p.blackHolePasses.Remove(pass)) return;
         foreach (BlackHoleField field in p.blackHoleFields)
         {
@@ -1041,7 +1092,14 @@ public sealed partial class RealPlayProbe
     {
         RealPlayProbe p = instance;
         if (p == null || !p.blackHoleRunning || __instance == null) return;
-        if (__instance.GetComponent<BlackHoleDoer>() != null) return;
+        // The field's own projectile really ends through its own DieInAir (BlackHoleDoer.cs:24-27 calls
+        // it once m_elapsed > 9 or on hit); the AI bullet-bank and BulletScriptBehaviour end hooks only
+        // fire for enemy Bullets. Recording the field's own DieInAir is the honest authority end event.
+        if (__instance.GetComponent<BlackHoleDoer>() != null)
+        {
+            p.RecordBlackHoleTermination(null, __instance, "die_in_air", null);
+            return;
+        }
         foreach (BlackHoleField field in p.blackHoleFields)
         {
             if (field.endedAt != 0 || field.projectile == null) continue;
@@ -1115,6 +1173,7 @@ public sealed partial class RealPlayProbe
         }
         if (role == "A")
         {
+            AttributeBlackHoleDistortion();
             int sourceLive = 0;
             foreach (BlackHoleField field in blackHoleFields)
             {
@@ -1672,10 +1731,12 @@ public sealed partial class RealPlayProbe
                 if (role == "A" && blackHoleDispatched < requested
                     && Time.realtimeSinceStartup >= blackHoleFireAt && blackHolePulseStage == 0)
                 {
-                    DispatchBlackHole(fired);
-                    fired += 1f;
-                    blackHoleFireAt = Time.realtimeSinceStartup + interval;
-                    blackHoleDispatched++;
+                    if (DispatchBlackHole(fired))
+                    {
+                        fired += 1f;
+                        blackHoleFireAt = Time.realtimeSinceStartup + interval;
+                        blackHoleDispatched++;
+                    }
                 }
                 AdvanceBlackHolePulse();
                 if (role == "A")
@@ -1779,9 +1840,19 @@ public sealed partial class RealPlayProbe
     // Each stage is written on one frame and left alone until the next frame, so the engine's own
     // Update consumes it. The hold length comes from the module's own charge data, so a module with no
     // charge entry cannot hang the run.
-    private void DispatchBlackHole(float ordinal)
+    private bool DispatchBlackHole(float ordinal)
     {
-        if (blackHolePlayer == null || blackHoleEquipped == null) return;
+        if (blackHolePlayer == null || blackHoleEquipped == null) return false;
+        // A1: the engine's own module cooldown/reload gates the press. A press that lands while the
+        // module is still cooling down is refused by HandleSpecificInitialGunShoot (Gun.cs:3989), so
+        // the pulse would hold a dead press until its guard expired and one requested field would be
+        // lost. The dispatch waits for the live module state instead of assuming the fixed interval is
+        // longer than the engine's own cooldown.
+        if (BlackHoleModuleOnCooldown())
+        {
+            blackHoleDispatchDeferred++;
+            return false;
+        }
         // The field is aimed down the lane so it comes to rest inside the arena; the aim distance is
         // the shooter's own standoff plus half the component's own pull radius, so the field really
         // covers the target beside the lane and the shooter stays outside its own field.
@@ -1800,6 +1871,7 @@ public sealed partial class RealPlayProbe
             "aimX", aim.x, "aimY", aim.y, "liveProjectiles", blackHolePeakAlive,
             "pressFrame", blackHolePulsePressFrame, "chargeHoldFrames", BlackHoleChargeHoldFrames()));
         Log("BLACKHOLE fire ordinal=" + (int)ordinal + " aim=" + Vec(aim));
+        return true;
     }
 
     // One frame of the drive. Called once per loop iteration, so each stage occupies at least one whole
@@ -1823,7 +1895,11 @@ public sealed partial class RealPlayProbe
             // charging: it is true only while the gun is firing and its module is a charged one whose
             // charge has not fired (Gun.cs:883). A run where the press never reached the weapon reports
             // false here.
-            if (BlackHoleGunCharging()) blackHolePulseCharging = true;
+            if (BlackHoleGunCharging())
+            {
+                blackHolePulseCharging = true;
+                blackHoleChargingSeen = true;
+            }
             blackHolePulseHeldFrames = blackHolePulseFrames - 1;
             // A1: the engine's own accumulated charge decides the release. The live module's earlier
             // charge entries carry no projectile at all (the previous round really created nothing at
@@ -1844,10 +1920,13 @@ public sealed partial class RealPlayProbe
                 || (blackHoleConfig != null
                     && heldSeconds >= blackHoleConfig.chosenChargeTime + BlackHoleChargeMarginSeconds)
                 || (blackHolePulseFrames >= BlackHoleChargeHoldFrames()
-                    && heldSeconds >= BlackHoleChargeMarginSeconds)
-                || (blackHolePulseFrames >= 3 && !BlackHoleGunCharging());
+                    && heldSeconds >= BlackHoleChargeMarginSeconds);
             if (release)
             {
+                blackHoleReleases++;
+                if (blackHoleChargeReady) blackHoleReleasesReady++;
+                if (blackHoleChargeAtRelease > blackHoleChargeAtReleaseMaximum)
+                    blackHoleChargeAtReleaseMaximum = blackHoleChargeAtRelease;
                 Log("BLACKHOLE release ordinal=" + blackHoleDispatched + " ready=" + blackHoleChargeReady
                     + " charge=" + blackHoleChargeAtRelease.ToString("R", CultureInfo.InvariantCulture)
                     + " target=" + (blackHoleConfig == null ? 0f : blackHoleConfig.chosenChargeTime)
@@ -1972,8 +2051,11 @@ public sealed partial class RealPlayProbe
             // The drive's own honesty: the engine really considered the weapon charging, so the press
             // reached it and a real release followed. A run where the press never reached the weapon
             // fails here instead of looking like a component failure.
-            BlackHoleCheck(blackHolePulseCharging,
-                "the engine's own Gun.IsCharging was true during the drive (press, charge and release all real)");
+            BlackHoleCheck(blackHoleChargingSeen,
+                "the engine's own Gun.IsCharging was true during the drive (press, charge and release all real) chargingSeen="
+                + blackHoleChargingSeen + " releases=" + blackHoleReleases
+                + "/" + blackHoleReleasesReady + " maxCharge="
+                + blackHoleChargeAtReleaseMaximum.ToString("R", CultureInfo.InvariantCulture));
             BlackHoleCheck(blackHoleChargeArtifacts == 0,
                 "every created field followed a real release, not an unrelated creation chargeArtifacts="
                 + blackHoleChargeArtifacts);
@@ -2217,6 +2299,10 @@ public sealed partial class RealPlayProbe
             "fields", fields, "worldIds", new List<uint>(blackHoleSeenIds), "sightings", blackHoleSightings,
             "loads", blackHoleLoads, "checks", blackHoleChecks,
             "pulseStage", blackHolePulseStage, "pulseCharging", blackHolePulseCharging,
+            "chargingSeen", blackHoleChargingSeen, "chargeReadySeen", blackHoleChargeReadySeen,
+            "releases", blackHoleReleases, "releasesReady", blackHoleReleasesReady,
+            "chargeAtReleaseMax", blackHoleChargeAtReleaseMaximum,
+            "dispatchDeferred", blackHoleDispatchDeferred,
             "pulseHeldFrames", blackHolePulseHeldFrames, "pulsePressFrame", blackHolePulsePressFrame,
             "pulseReleaseFrame", blackHolePulseReleaseFrame, "chargeHoldFrames", BlackHoleChargeHoldFrames(),
             "chargeArtifacts", blackHoleChargeArtifacts,
