@@ -162,6 +162,13 @@ public sealed partial class RealPlayProbe
         // carries instead of against a number this driver invented
         // (decompiled/TeleportProjModifier.cs:20-41).
         public TeleportProjModifier teleport;
+        // #56 F1 (FI-003 shape): the prefab values below are captured from the live component at
+        // spawn, while the projectile (and the component with it) is still alive. The validators run
+        // long after the rogue bullet has ended, and Unity's destroyed-object fake-null turns any
+        // later read of shot.teleport into a "not read" false negative. teleportConfigCaptured
+        // therefore records the spawn-time capture itself; validation must never gate on the live
+        // component reference.
+        public bool teleportConfigCaptured;
         public float teleportPauseConfigured = -1f;
         public int teleportBudgetConfigured;
         public float teleportCooldownConfigured, teleportMinAngleConfigured, teleportDistanceConfigured;
@@ -894,6 +901,7 @@ public sealed partial class RealPlayProbe
             bool vfxHasEffects;
             shot.teleportVfxPool = PurpleWizardDescribeVfxPool(teleport.teleportVfx, out vfxHasEffects);
             shot.teleportVfxHasEffects = vfxHasEffects;
+            shot.teleportConfigCaptured = true;
             if (branch == "rogue" && projectile.transform != null)
                 purpleWizardVfxParents[projectile.transform] = shot;
             teleport.OnTeleport += delegate {
@@ -2707,7 +2715,11 @@ public sealed partial class RealPlayProbe
     private void PurpleWizardValidateTeleportWindow(PurpleWizardShot shot, string tag)
     {
         shot.hiddenOpenAtEnd = shot.hiddenInside;
-        bool pauseRead = shot.teleport != null && !float.IsNaN(shot.teleportPauseConfigured);
+        // #56 F1 (FI-003 shape): the value was captured at spawn; by validation time the component
+        // reference is a destroyed-object fake-null, so the live reference must not gate the check.
+        // pauseRead still fails when no modifier/pause was recorded at spawn (the capture flag) or
+        // the captured value is not finite.
+        bool pauseRead = shot.teleportConfigCaptured && !float.IsNaN(shot.teleportPauseConfigured);
         PurpleWizardCheck(pauseRead,
             "TeleportProjModifier.teleportPauseTime was read from the live prefab ("
             + (pauseRead ? shot.teleportPauseConfigured.ToString("R", CultureInfo.InvariantCulture) : "not read")
@@ -2804,7 +2816,9 @@ public sealed partial class RealPlayProbe
     private void PurpleWizardValidateTeleportVfx(PurpleWizardShot shot, string tag)
     {
         int teleports = shot.teleports;
-        bool poolKnown = shot.teleport != null && shot.teleport.teleportVfx != null;
+        // #56 F1 (FI-003 shape): the pool identity is the spawn-time snapshot, not a live reference
+        // on a component that no longer exists.
+        bool poolKnown = shot.teleportConfigCaptured && shot.teleportVfxPool != null;
         PurpleWizardCheck(poolKnown, "the live TeleportProjModifier carries its own teleportVfx pool" + tag);
         int expected = teleports * 2;
         PurpleWizardCheck(shot.vfxSpawnOverflow == 0,
@@ -3007,6 +3021,7 @@ public sealed partial class RealPlayProbe
                     "fireAnimationTicks", PurpleWizardTickRows(shot.fireAnimationTicks),
                     // #56: the teleport's own prefab configuration, the measured hidden window, the
                     // VFX calls the original made and the remaining lifetime either side of the jump.
+                    "teleportConfigCaptured", shot.teleportConfigCaptured,
                     "teleportPauseTime", shot.teleportPauseConfigured,
                     "teleportBudget", shot.teleportBudgetConfigured,
                     "teleportCooldown", shot.teleportCooldownConfigured,
