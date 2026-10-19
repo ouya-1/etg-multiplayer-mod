@@ -7,11 +7,16 @@ namespace EtgMultiplayer
     internal struct ProjectileMotionHistory
     {
         internal const float Delay = 0.075f;
+        // #23 (2026-10-19): 观测到的复制弹丸快照间隔中位数 50.8 ms、p90 135.5 ms、最长 503 ms
+        // （issue25 g180 客机轨迹 866 个间隔）。4 个样本只覆盖约 152 ms，而「75 ms 延迟 + p90 抖动」
+        // 需要 210 ms，所以插值在 ~10% 的时间里取不到目标、只能夹在最新样本上——表现就是弹丸停住，
+        // 下一个包到了再单帧跳到前面。8 个样本覆盖约 356 ms，是同一张固定数组、零逐帧分配。
+        private const int Capacity = 8;
         private struct Sample
         {
             internal float x, y, z, time;
         }
-        private Sample a, b, c, d;
+        private Sample a, b, c, d, e, f, g, h;
         private int count;
         private uint sequence;
 
@@ -19,17 +24,32 @@ namespace EtgMultiplayer
 
         private Sample At(int index)
         {
-            if (index == 0) return a;
-            if (index == 1) return b;
-            return index == 2 ? c : d;
+            switch (index)
+            {
+                case 0: return a;
+                case 1: return b;
+                case 2: return c;
+                case 3: return d;
+                case 4: return e;
+                case 5: return f;
+                case 6: return g;
+                default: return h;
+            }
         }
 
         private void Set(int index, Sample value)
         {
-            if (index == 0) a = value;
-            else if (index == 1) b = value;
-            else if (index == 2) c = value;
-            else d = value;
+            switch (index)
+            {
+                case 0: a = value; break;
+                case 1: b = value; break;
+                case 2: c = value; break;
+                case 3: d = value; break;
+                case 4: e = value; break;
+                case 5: f = value; break;
+                case 6: g = value; break;
+                default: h = value; break;
+            }
         }
 
         internal bool Add(float x, float y, float z, float time, uint incoming)
@@ -45,8 +65,11 @@ namespace EtgMultiplayer
                 sample.time = At(count - 1).time;
                 Set(count - 1, sample);
             }
-            else if (count < 4) Set(count++, sample);
-            else { a = b; b = c; c = d; d = sample; }
+            else if (count < Capacity) Set(count++, sample);
+            else
+            {
+                a = b; b = c; c = d; d = e; e = f; f = g; g = h; h = sample;
+            }
             return true;
         }
 

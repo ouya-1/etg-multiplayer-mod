@@ -690,8 +690,47 @@ namespace EtgMultiplayer
             }
         }
 
+        // #23（2026-10-19）：复制弹丸的"表现时钟"。快照时间戳仍然是到达时刻（真实时间），
+        // 但插值查询用这个时钟：它按**游戏时间**推进，所以本地 hit-stop（Time.timeScale=0、
+        // BraveTime.DeltaTime=0）期间会停住，不会让"真实时间已走、弹丸没动"在恢复后变成单帧瞬移。
+        // 停住造成的落后由有界追赶补回（正常 1.15 倍、落后 >250 ms 时 2 倍），不改变平均速度。
+        // 逐帧只有几次 float 运算，没有分配。
+        // 对照开关（默认关，测试专用）：恢复 2026-10-19 之前的采样口径——查询时间就是
+        // "真实时间 - Delay"，本端 hit-stop 期间照样前进。用来在同一 DLL 上做同场 A/B。
+        internal static readonly bool legacyReplicaClock =
+            Environment.GetEnvironmentVariable("ETGM_REPLICA_LEGACY_CLOCK") == "1";
+
+        private float replicaPresentationTime = -1f;
+        private bool replicaClockLogged;
+        private void AdvanceReplicaPresentationClock()
+        {
+            if (legacyReplicaClock)
+            {
+                if (!replicaClockLogged) { replicaClockLogged = true; LogBoth("REPLICA-CLOCK legacy=1"); }
+                replicaPresentationTime = Time.unscaledTime - ProjectileMotionHistory.Delay;
+                return;
+            }
+            float real = Time.unscaledTime;
+            if (!IsFinite(real)) return;
+            float goal = real - ProjectileMotionHistory.Delay;
+            if (replicaPresentationTime < 0f || replicaPresentationTime > goal + 1f)
+            {
+                replicaPresentationTime = goal;
+                return;
+            }
+            float gap = goal - replicaPresentationTime;
+            if (gap <= 0f) { replicaPresentationTime = goal; return; }
+            float game = BraveTime.DeltaTime;
+            if (!IsFinite(game) || game < 0f) game = 0f;
+            if (game > gap) game = gap;
+            float rate = gap > 0.25f ? 2f : 1.15f;
+            float step = game * rate;
+            replicaPresentationTime += step > gap ? gap : step;
+        }
+
         private void TickProjectileSync(float dt)
         {
+            AdvanceReplicaPresentationClock();
             LogTrapAuthority();
             if (hosting && !IsClient)
             {
@@ -794,7 +833,7 @@ namespace EtgMultiplayer
                     if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
                         || !ReferenceEquals(current, state)) continue;
                     float x, y, z;
-                    Vector2 target = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay, out x, out y, out z)
+                    Vector2 target = state.motion.TrySample(replicaPresentationTime, out x, out y, out z)
                         ? new Vector2(x, y) : (Vector2)state.position;
                     if (visualOnlyReplicas)
                     {
@@ -1149,7 +1188,7 @@ namespace EtgMultiplayer
             {
                 if (remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
                 float spawnX, spawnY, spawnZ;
-                Vector3 spawnPosition = state.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay,
+                Vector3 spawnPosition = state.motion.TrySample(replicaPresentationTime,
                     out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
                 // Issue #25 / g178: the fourth argument is `ignoresPools`
                 // (decompiled/SpawnManager.cs:233).  Passing `true` forced a raw
