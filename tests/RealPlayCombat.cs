@@ -48,7 +48,7 @@ public sealed partial class RealPlayProbe
     // 的窄口袋：北面 tile(168,111)、西面 tile(167,112) 都是碰撞体，原生路线却一直给
     // next=(168.5,111.5)（墙格），台阶的 16 向探针也走不出去，于是耗到 75 s 房间截止。
     // 连续 6 s 位置不动时把角色放到本房间离中心最近的可站立格，只在夹具里用，写日志并限次。
-    private float combatWalkStillSince;
+    private float combatWalkStillSince, combatWalkBestGap, combatWalkBestGapAt;
     private Vector2 combatWalkStillAt;
     private int combatWalkWarps;
     private float combatWalkUntil, combatWalkLogAt, combatWalkEmptySince;
@@ -1297,6 +1297,7 @@ public sealed partial class RealPlayProbe
         combatWalkEmptyQueries = 0; combatWalkEmptyAtArrival = 0;
         combatWalkRetryIssued = false; combatWalkSegmentReady = false;
         combatWalkStillSince = 0f; combatWalkStillAt = Vector2.zero; combatWalkWarps = 0;
+        combatWalkBestGap = 0f; combatWalkBestGapAt = 0f;
         combatWalkSegmentRoom = null; combatWalkSegment = Vector2.zero; combatWalkNearest = Vector2.zero;
         combatWalkUntil = 0f; combatWalkLogAt = 0f; combatWalkEmptySince = 0f;
         // Pit-roll attempts and their log line are per room, exactly like the ladder they serve.
@@ -1329,10 +1330,20 @@ public sealed partial class RealPlayProbe
         {
             combatWalkStillAt = here; combatWalkStillSince = now; return;
         }
-        if (combatWalkStillSince <= 0f) { combatWalkStillAt = here; combatWalkStillSince = now; return; }
-        if (now - combatWalkStillSince < 6f || combatWalkWarps >= 2) return;
+        if (combatWalkStillSince <= 0f) { combatWalkStillAt = here; combatWalkStillSince = now; }
+        // 只看“位置不变”不够：#245 实测角色在 (168.5,112.1) 与 (169.8,112.1) 之间来回蹭，
+        // 每帧位移都 >0.35 单位，静止判定永远被重置。再加一条按目标距离的判据——连续 8 s
+        // 没有把离目标的距离刷新到新低，同样算卡死。
+        float gap = Vector2.Distance(here, goal);
+        if (combatWalkBestGap <= 0f || gap < combatWalkBestGap - .75f)
+        {
+            combatWalkBestGap = gap; combatWalkBestGapAt = now;
+        }
+        bool still = now - combatWalkStillSince >= 6f;
+        bool noProgress = combatWalkBestGapAt > 0f && now - combatWalkBestGapAt >= 8f;
+        if ((!still && !noProgress) || combatWalkWarps >= 2) return;
         Vector2 safe = CombatWalkNearestStandable(room, room.area.UnitCenter);
-        float stuck = now - combatWalkStillSince;
+        float stuck = still ? now - combatWalkStillSince : now - combatWalkBestGapAt;
         combatWalkWarps++;
         combatWalkStillAt = here; combatWalkStillSince = now;
         Log("COMBAT-WALK-WARP room=" + CombatRoomName(room) + " from=" + here + " to=" + safe

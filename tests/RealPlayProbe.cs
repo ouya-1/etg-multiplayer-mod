@@ -248,6 +248,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + "	" + probeClockIso + "	" + probeClockText + "	" + gc0
                 + "	" + gc1 + "	" + gc2 + "	" + heapBytes);
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
+            ObserveHeapSpike(heapBytes, frameMs);
         }
         previousFrameTick = tick;
         // #241: the stall detector runs every frame (it has to: the first frame after a stall is the
@@ -359,6 +360,36 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             + " frame=" + Time.frameCount
             + " lastDeltaMs=" + focusLastDeltaMs.ToString("F1", CultureInfo.InvariantCulture));
     }
+        // #23：单帧堆增长归因。默认关闭（ETGM_HEAP_SPIKE_MB>0 才开），因为计数要遍历场景对象。
+        // 打开后一帧的 GC.GetTotalMemory(false) 涨幅超过阈值就写一行 HEAP-SPIKE，附带碎屑/粒子/
+        // 弹丸/敌人数量，用来区分"引擎一次性资源"（爆炸碎屑、贴图）与"弹幕/副本"两类来源。
+        private static double heapSpikeThresholdMb = -1.0;
+        private static long heapSpikeLastHeap, heapSpikeCount, heapSpikeOmitted;
+        private void ObserveHeapSpike(long heapBytes, double frameMs)
+        {
+            if (heapSpikeThresholdMb < 0.0)
+            {
+                string raw = Environment.GetEnvironmentVariable("ETGM_HEAP_SPIKE_MB");
+                double parsed;
+                heapSpikeThresholdMb = raw != null
+                    && double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
+                    ? parsed : 0.0;
+            }
+            long delta = heapBytes - heapSpikeLastHeap;
+            heapSpikeLastHeap = heapBytes;
+            if (heapSpikeThresholdMb <= 0.0 || delta < (long)(heapSpikeThresholdMb * 1048576.0)) return;
+            if (heapSpikeCount >= 40) { heapSpikeOmitted++; return; }
+            heapSpikeCount++;
+            int debris = UnityEngine.Object.FindObjectsOfType<DebrisObject>().Length;
+            int particles = UnityEngine.Object.FindObjectsOfType<ParticleSystem>().Length;
+            int projectiles = UnityEngine.Object.FindObjectsOfType<Projectile>().Length;
+            Log("HEAP-SPIKE frameMs=" + frameMs.ToString("0.0", CultureInfo.InvariantCulture)
+                + " deltaMB=" + (delta / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)
+                + " heapMB=" + (heapBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)
+                + " debris=" + debris + " particles=" + particles + " projectiles=" + projectiles
+                + " enemies=" + combatSeen.Count + " spikes=" + heapSpikeCount);
+        }
+
     private void ObserveFrameFocus(float now, double deltaMs)
     {
         focusLastDeltaMs = (float)deltaMs;

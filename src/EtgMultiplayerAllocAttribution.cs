@@ -54,6 +54,42 @@ namespace EtgMultiplayer
         private long allocProbeNs;
         private static readonly float allocReportIntervalSeconds = ReadAllocReportInterval();
 
+        // #23 / 用户 2026-10-19 修订：飞行记录仪。全程只保留**便宜的分桶计数**（就是本文件本来
+        // 每帧跑的 4 次探针，逐帧重置），只有当这一帧 ms>=阈值 或 堆涨幅>=阈值 时才打一行明细，
+        // 打完清空并计入上限。随机出现的尖峰因此不需要事先知道时刻。
+        // 口径：AllocNow() = GC.GetTotalMemory(false)，报的是 Boehm 堆**大小**的变化，不是分配字节。
+        private static readonly bool allocSpikeEnabled = ReadAllocSpikeEnabled();
+        private static readonly long allocSpikeBytes = ReadAllocSpikeBytes();
+        private static readonly float allocSpikeMs = ReadAllocSpikeMs();
+        private long allocSpikeCount, allocSpikeOmitted;
+
+        private static bool ReadAllocSpikeEnabled()
+        {
+            return Environment.GetEnvironmentVariable("ETGM_ALLOC_SPIKE") != "0";
+        }
+
+        private static long ReadAllocSpikeBytes()
+        {
+            string raw = Environment.GetEnvironmentVariable("ETGM_ALLOC_FRAME_MB");
+            float mb;
+            if (!string.IsNullOrEmpty(raw)
+                && float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out mb) && mb > 0f)
+                return (long)(mb * 1048576f);
+            return 8L * 1048576L;
+        }
+
+        private static float ReadAllocSpikeMs()
+        {
+            string raw = Environment.GetEnvironmentVariable("ETGM_ALLOC_SPIKE_MS");
+            float ms;
+            if (!string.IsNullOrEmpty(raw)
+                && float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out ms) && ms > 0f)
+                return ms;
+            return 100f;
+        }
+
         private static float ReadAllocReportInterval()
         {
             string raw = Environment.GetEnvironmentVariable("ETGM_ALLOC_INTERVAL");
@@ -136,6 +172,14 @@ namespace EtgMultiplayer
 
         private void AllocFrameEnd()
         {
+            long prevD = allocPrevD;
+            // 桶直方图要的是“本帧”的标记值，而下面的代码区会把 preRender/postRender 标记复位，
+            // 所以在复位之前先把它们抄下来。
+            long markA = allocMarkA, markLate = allocMarkLate;
+            long markPre = allocMarkPreRender, markPost = allocMarkPostRender;
+            bool lateFired = markLate >= 0;
+            bool preFired = markPre >= 0;
+            bool postFired = markPost >= 0;
             allocMarkD = AllocNow();
             long mod = allocMarkD - allocMarkA;
             if (allocPrevD >= 0)
@@ -177,7 +221,8 @@ namespace EtgMultiplayer
             allocTailSum += tail;
             allocFrames++;
             int gcNow = GC.CollectionCount(0);
-            if (allocGcPrev >= 0 && gcNow > allocGcPrev) allocGcCount += gcNow - allocGcPrev;
+            int gcDelta = allocGcPrev >= 0 && gcNow > allocGcPrev ? gcNow - allocGcPrev : 0;
+            if (gcDelta > 0) allocGcCount += gcDelta;
             allocGcPrev = gcNow;
             float now = Time.unscaledTime;
             float frameMs = (Time.realtimeSinceStartup - aaFrameStartRealtime) * 1000f;
@@ -189,6 +234,49 @@ namespace EtgMultiplayer
                 aaWinWorstFrameMs = frameMs;
                 aaWinWorstHookMs = (float)hookMs;
                 aaWinWorstCalls = aaHookCalls;
+            }
+            // #23：飞行记录仪输出。条件满足才写一行，然后计数+1；上限 20 行，超过只累加省略数。
+            if (allocSpikeEnabled && prevD >= 0)
+            {
+                long frameDelta = allocMarkD - prevD;
+                // 帧时长要用引擎给的整帧 delta，不是我们 Update 自己的窗口：671 ms 那种卡顿
+                // 往往发生在我们的 Update 之外（原生/渲染），只看 Update 时长会漏掉。
+                float frameDurationMs = Time.unscaledDeltaTime * 1000f;
+                bool heapSpike = frameDelta >= allocSpikeBytes;
+                bool timeSpike = frameDurationMs >= allocSpikeMs || frameMs >= allocSpikeMs;
+                if (heapSpike || timeSpike)
+                {
+                    if (allocSpikeCount >= 20) allocSpikeOmitted++;
+                    else
+                    {
+                        allocSpikeCount++;
+                        long otherFrame = markA - prevD;
+                        long renderFrame = lateFired ? markA - markLate : -1;
+                        long preRenderFrame = (lateFired && preFired) ? markPre - markLate : -1;
+                        long inRenderFrame = (preFired && postFired) ? markPost - markPre : -1;
+                        long postRenderFrame = postFired ? markA - markPost : -1;
+                        LogBoth("ALLOC-SPIKE role=" + (IsClient ? "client" : "host")
+                            + " t=" + now.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + " ms=" + frameDurationMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + " updateMs=" + frameMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + " alloc=" + frameDelta.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            + " gc0=" + gcDelta
+                            + " buckets modKB=" + (mod / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + ",preKB=" + (pre / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + ",midKB=" + (mid / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + ",tailKB=" + (tail / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + ",otherKB=" + (otherFrame / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                            + ",renderKB=" + BucketKb(renderFrame)
+                            + ",preRenderKB=" + BucketKb(preRenderFrame)
+                            + ",inRenderKB=" + BucketKb(inRenderFrame)
+                            + ",postRenderKB=" + BucketKb(postRenderFrame)
+                            + " hookMs=" + hookMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                            + " hookCalls=" + aaHookCalls
+                            + " probes=" + (lateFired ? "late" : "-") + "/" + (preFired ? "pre" : "-") + "/" + (postFired ? "post" : "-")
+                            + " largeRing=unavailable types=unavailable stacks=unavailable"
+                            + " basis=heapSizeDelta spikes=" + allocSpikeCount);
+                    }
+                }
             }
             if (now - aaReportAt >= 10f) AaReport(now);
             // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more
@@ -214,6 +302,12 @@ namespace EtgMultiplayer
             aaWinWorstFrameMs = 0f;
             aaWinWorstHookMs = 0f;
             aaWinWorstCalls = 0;
+        }
+
+        private static string BucketKb(long bytes)
+        {
+            if (bytes < 0) return "na";
+            return (bytes / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private void AllocReport(float now)

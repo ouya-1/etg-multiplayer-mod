@@ -86,3 +86,29 @@ ative`）：
 `build/flowrun-20261019-1525-jumpcap5`（三次同位置失败的中间轮，结论已提取到本文 §3）；
 保留：`build/flowrun-20261019-1615-guard2`、`-1630-guard2b`（守卫与 2 层基线）、
 `build/flowrun-20261019-1645-guard5`（5 层回归进行中）。
+
+## 7. 分配飞行记录仪（2026-10-19 用户修订后实现）
+
+用户修订：不要"快到了再开"，改成全程只记便宜计数，尖峰那一帧才出明细。
+
+已实现（`src/EtgMultiplayerAllocAttribution.cs`）：
+
+- **始终在跑**：本来每帧就有 4 个探针（帧首/session 后/tail 后/帧尾）+ LateUpdate/preRender/postRender，
+  逐帧重置，不采栈、不加额外探针；
+- **只在超阈值时输出**：帧时长（引擎 `Time.unscaledDeltaTime`，不是我们 Update 的窗口）>= 100 ms，
+  或堆涨幅 >= 8 MB（`ETGM_ALLOC_FRAME_MB`），满足才写一行，上限 20 行/会话，`ETGM_ALLOC_SPIKE=0` 关闭；
+- 行格式：`ALLOC-SPIKE role=… t=… ms=… updateMs=… alloc=… gc0=… buckets modKB=…,preKB=…,midKB=…,
+  tailKB=…,otherKB=…,renderKB=…,preRenderKB=…,inRenderKB=…,postRenderKB=… hookMs=… hookCalls=… probes=late/pre/post`。
+
+**没做到的，以及为什么**（不假装做了）：
+
+1. **大块环（≥85 KB 记 类型+8 层栈）**：Unity 自带 Mono 2.0 没有分配回调/Profiler API，
+   `ETGM_ALLOC_HOOKS` 只是给 `Projectile.Update` 和 `tk2dSpriteAnimator.LateUpdate` 两个具体方法
+   加计时钩子，看不到任意一次大分配的**类型**或**栈**。所以行里标 `largeRing=unavailable types=unavailable`。
+2. **主线程栈环（每 10 ms 采样）**：Mono 里不能跨线程读托管栈，`Thread.Suspend` 也拿不到它；
+   `dotnet-trace/gcdump/counters` 依赖 CoreCLR 的 Diagnostics IPC，Unity Mono 上 attach 不上。
+   可行替代是 OS 级采样：Windows Performance Recorder / xperf 按 PID 采 CPU 栈（原生帧可见，
+   托管帧多半无符号），用来回答"主线程当时是不是卡在解压/资源加载/memcpy"。
+
+口径再确认：`alloc=` 是 `GC.GetTotalMemory(false)` 的增量（Boehm 堆大小），
+46 MB 也可能是一次段扩张或一个大对象，不等于 46 MB 小对象分配。
