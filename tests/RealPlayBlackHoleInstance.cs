@@ -2351,7 +2351,12 @@ public sealed partial class RealPlayProbe
             "requestedDebris", blackHoleTier == null ? 0 : blackHoleTier.debris,
             "requestedSeconds", blackHoleTier == null ? 0 : blackHoleTier.seconds,
             "dispatched", blackHoleDispatched,
-            "created", blackHoleCreated, "unbound", blackHoleUnbound, "duplicate", blackHoleDuplicate,
+            "created", blackHoleCreated,
+            // B: the tier's actual spawn counts are published top-level as well as inside the scenario
+            // block, so the wrapper's requested-vs-actual load assertion reads the same published
+            // counts the driver checks use (the r4 wrapper read them at top level and got null).
+            "incomingSpawned", blackHoleIncomingSpawned, "debrisSpawned", blackHoleDebrisSpawned,
+            "unbound", blackHoleUnbound, "duplicate", blackHoleDuplicate,
             "peakAlive", blackHolePeakAlive, "sourcePeak", blackHoleSourcePeak,
             "foreignShots", blackHoleForeignShots,
             "fields", fields, "worldIds", new List<uint>(blackHoleSeenIds), "sightings", blackHoleSightings,
