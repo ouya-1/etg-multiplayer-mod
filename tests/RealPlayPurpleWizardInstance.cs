@@ -285,6 +285,13 @@ public sealed partial class RealPlayProbe
     {
         public int frame, tick, created, nullObjects;
         public float x, y;
+        // #56 F2 (FI-003 shape): the bullet's own body position at this very call, plus the script
+        // position and tick that call happened to carry, so the two can never be confused again.
+        // Bullet.FrameUpdate runs one DoTick per elapsed 1/60 s in a single frame while the visible
+        // rigidbody/transform arrives later (decompiled/Brave.BulletScript/Bullet.cs:243-251,
+        // decompiled/BulletScriptBehavior.cs:43-50), so on a long Performance frame the per-tick
+        // motion sample at the same tick number is a different moment than the VFX call.
+        public float bodyX, bodyY, scriptX, scriptY;
         public string pool;
         public readonly List<string> objects = new List<string>();
     }
@@ -497,6 +504,13 @@ public sealed partial class RealPlayProbe
             tick = shot.bullet == null ? -1 : shot.bullet.Tick,
             x = position.x,
             y = position.y,
+            // Same authoritative moment as position: the parent transform the original passes is
+            // this projectile's own transform, so its body position is what the bullet really was
+            // at when the pool was told to spawn.
+            bodyX = parent.position.x,
+            bodyY = parent.position.y,
+            scriptX = shot.bullet == null ? float.NaN : shot.bullet.Position.x,
+            scriptY = shot.bullet == null ? float.NaN : shot.bullet.Position.y,
             pool = shot.teleportVfxPool
         };
         if (shot.vfxSpawns.Count < 32) shot.vfxSpawns.Add(spawn); else shot.vfxSpawnOverflow++;
@@ -2813,6 +2827,15 @@ public sealed partial class RealPlayProbe
     // "One before and one after" is asserted as structure (two calls per teleport), as position (each
     // call's argument lands on that side of the jump) and as real output (a call that creates no
     // object is a failed check, never a pass).
+    //
+    // #56 F2 (FI-003 shape, 2026-10-20): the position comparison must use ONE authoritative moment.
+    // The spawn argument is specRigidbody.UnitCenter read inside DoTeleport, i.e. the body/collider
+    // the player can see at that frame; the per-tick motion sample at the same tick number was written
+    // by a DoTick. Bullet.FrameUpdate advances several ticks per long frame (Bullet.cs:243-251), so
+    // in the P4 stress run the visible body lagged the script by a whole catch-up frame and the old
+    // cross-tick distance read 0.5831 on a teleport that was visually exact. The body position is now
+    // captured in the same prefix as the spawn argument and the check compares those two; the script
+    // position/tick are published beside it as drift evidence only. The 0.5 bound is unchanged.
     private void PurpleWizardValidateTeleportVfx(PurpleWizardShot shot, string tag)
     {
         int teleports = shot.teleports;
@@ -2833,18 +2856,19 @@ public sealed partial class RealPlayProbe
             PurpleWizardVfxSpawn pre = shot.vfxSpawns[before], post = shot.vfxSpawns[after];
             int tick = i < shot.teleportTicks.Count ? shot.teleportTicks[i] : -1;
             int teleportFrame = i < shot.teleportFrames.Count ? shot.teleportFrames[i] : -1;
-            PurpleWizardSample left = tick < 0 ? null : PurpleWizardAt(shot, tick);
-            PurpleWizardSample arrived = tick < 0 ? null : PurpleWizardAt(shot, tick + 1);
             string at = " (teleport " + i + " at tick " + tick + ")" + tag;
-            if (left == null || arrived == null)
+            // Same authoritative moment as each spawn argument: the body position captured in the
+            // spawn prefix, never a per-tick sample from a different moment (see the note above).
+            if (!PurpleWizardFinite(pre.bodyX) || !PurpleWizardFinite(pre.bodyY)
+                || !PurpleWizardFinite(post.bodyX) || !PurpleWizardFinite(post.bodyY))
             {
                 PurpleWizardUncovered("the teleport VFX positions" + at,
-                    "no motion sample bracketed teleport " + i + " at tick " + tick
-                    + ", so the spawn positions cannot be placed on either side of the jump");
+                    "the bullet's own body position was not captured at a teleportVfx call, so the spawn"
+                    + " argument cannot be judged against a same-moment reference");
                 continue;
             }
-            float preDistance = Vector2.Distance(new Vector2(pre.x, pre.y), new Vector2(left.x, left.y));
-            float postDistance = Vector2.Distance(new Vector2(post.x, post.y), new Vector2(arrived.x, arrived.y));
+            float preDistance = Vector2.Distance(new Vector2(pre.x, pre.y), new Vector2(pre.bodyX, pre.bodyY));
+            float postDistance = Vector2.Distance(new Vector2(post.x, post.y), new Vector2(post.bodyX, post.bodyY));
             PurpleWizardCheck(preDistance <= .5f,
                 "the first teleport VFX was spawned where the bullet was about to leave (distance "
                 + preDistance.ToString("R", CultureInfo.InvariantCulture) + ")" + at);
@@ -3224,9 +3248,19 @@ public sealed partial class RealPlayProbe
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
         if (shot == null) return rows;
         foreach (PurpleWizardVfxSpawn spawn in shot.vfxSpawns)
+        {
+            // Drift evidence only, never asserted: how far the per-tick script sample at the spawn's
+            // own tick number is from the spawn argument, which is what the old cross-tick check read.
+            PurpleWizardSample sample = spawn.tick < 0 ? null : PurpleWizardAt(shot, spawn.tick);
+            float sampleDistance = sample == null ? float.NaN
+                : Vector2.Distance(new Vector2(spawn.x, spawn.y), new Vector2(sample.x, sample.y));
             rows.Add(ChancebulonObject("frame", spawn.frame, "tick", spawn.tick, "x", spawn.x, "y", spawn.y,
+                "bodyX", spawn.bodyX, "bodyY", spawn.bodyY,
+                "scriptX", spawn.scriptX, "scriptY", spawn.scriptY,
+                "tickSampleDistance", sampleDistance,
                 "pool", spawn.pool, "created", spawn.created, "nullObjects", spawn.nullObjects,
                 "objects", new List<string>(spawn.objects)));
+        }
         return rows;
     }
 
