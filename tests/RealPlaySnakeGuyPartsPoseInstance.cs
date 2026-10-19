@@ -32,6 +32,8 @@ public sealed partial class RealPlayProbe
     private const float SnakeGuySettleSeconds = 2f;
     private const float SnakeGuyReplicaSeconds = 90f;
     private const float SnakeGuyWavesEndSeconds = 150f;
+    // ScreenCapture 异步落盘：上一轮实测 PNG 在检查后 2.57–3.03s 才出现，故按帧轮询落盘。
+    private const float SnakeGuyCaptureLandSeconds = 8f;
     private const string SnakeGuyChildPath = "vfx";
     private const string SnakeGuyChildClip = "attack_vfx";
     private const string SnakeGuyRootClip = "attack";
@@ -392,12 +394,14 @@ public sealed partial class RealPlayProbe
         return null;
     }
 
-    private string SnakeGuyPartsPoseRootClip()
+    private string SnakeGuyPartsPoseRootClip(AIActor actor)
     {
+        // 产品对 B 端副本 root 同样是直接 Play(clip)（不经过 ChildAnimator）：客户端必须读
+        // snakeGuyReplica；只读 host 的 snakeGuyActor 会让 B 端每行 rootClip 恒 null。
         try
         {
-            if (snakeGuyActor == null || snakeGuyActor.spriteAnimator == null) return null;
-            tk2dSpriteAnimationClip clip = snakeGuyActor.spriteAnimator.CurrentClip;
+            if (actor == null || actor.spriteAnimator == null) return null;
+            tk2dSpriteAnimationClip clip = actor.spriteAnimator.CurrentClip;
             return clip == null ? null : clip.name;
         }
         catch (Exception) { return null; }
@@ -433,7 +437,7 @@ public sealed partial class RealPlayProbe
             if (childAnimator != null && childAnimator.CurrentClip != null) liveChildClip = childAnimator.CurrentClip.name;
         }
         catch (Exception) { liveChildClip = null; }
-        string rootClip = SnakeGuyPartsPoseRootClip();
+        string rootClip = SnakeGuyPartsPoseRootClip(actor);
         Transform child = null;
         try { child = actor == null ? null : actor.transform.Find(SnakeGuyChildPath); } catch (Exception) { child = null; }
         bool onScreen = SnakeGuyPartsPoseOnScreen(child);
@@ -852,26 +856,51 @@ public sealed partial class RealPlayProbe
         snakeGuyCapturesRequested++;
         string name = "snake-guy-parts-pose-" + role + "-" + label + ".png";
         string path = Path.Combine(output, name);
+        float requestedSeconds = Time.realtimeSinceStartup;
         CaptureProbeScreenshot(path);
         yield return WaitForPhotoFrame("snake-guy-parts-pose " + label);
-        yield return null;
+        // ScreenCapture 是异步落盘：上一轮实测 PNG 在检查后 2.57–3.03s 才出现且 bytes>0，
+        // 固定等一个 null 帧就检查必然抢跑。这里保留超时门，逐帧轮询“出现且非空”，
+        // 并把落盘等待时长/轮询帧数写进证据；落盘慢本身不算失败，只有超时仍为空才记夹具问题。
+        float deadline = requestedSeconds + SnakeGuyCaptureLandSeconds;
         long bytes = -1;
         string sha = null;
-        try
+        int polls = 0;
+        float landedSeconds = -1f;
+        int landedFrame = -1;
+        while (Time.realtimeSinceStartup < deadline)
         {
-            if (File.Exists(path))
+            polls++;
+            try
             {
-                bytes = new FileInfo(path).Length;
-                sha = SnakeGuySha256(path);
+                if (File.Exists(path))
+                {
+                    long length = new FileInfo(path).Length;
+                    if (length > 0)
+                    {
+                        bytes = length;
+                        sha = SnakeGuySha256(path);
+                        landedSeconds = Time.realtimeSinceStartup - requestedSeconds;
+                        landedFrame = Time.frameCount;
+                        break;
+                    }
+                }
             }
+            catch (Exception error) { snakeGuyCaptureProblem = error.GetType().Name; }
+            yield return null;
         }
-        catch (Exception error) { snakeGuyCaptureProblem = error.GetType().Name; }
-        if (bytes <= 0) snakeGuyCaptureProblem = "capture file missing or empty: " + name;
+        if (bytes <= 0)
+            snakeGuyCaptureProblem = "capture did not land within "
+                + SnakeGuyCaptureLandSeconds.ToString("0.#", CultureInfo.InvariantCulture) + "s: " + name;
         snakeGuyCaptures.Add(ChancebulonObject("label", label, "file", name, "bytes", bytes,
-            "sha256", sha, "frame", Time.frameCount, "seconds", Time.realtimeSinceStartup,
+            "sha256", sha, "frame", landedFrame < 0 ? Time.frameCount : landedFrame,
+            "seconds", Time.realtimeSinceStartup, "landedSeconds", landedSeconds,
+            "pollFrames", polls, "landTimeoutSeconds", SnakeGuyCaptureLandSeconds,
             "childVisibleSamples", snakeGuyChildVisibleSamples,
             "childOnScreenSamples", snakeGuyChildOnScreenSamples));
-        Log("SNAKE-GUY-PARTS-POSE CAPTURE " + label + " bytes=" + bytes.ToString(CultureInfo.InvariantCulture));
+        Log("SNAKE-GUY-PARTS-POSE CAPTURE " + label + " bytes=" + bytes.ToString(CultureInfo.InvariantCulture)
+            + " landedSeconds=" + landedSeconds.ToString("0.000", CultureInfo.InvariantCulture)
+            + " polls=" + polls.ToString(CultureInfo.InvariantCulture));
     }
 
     private void SnakeGuyPartsPoseFinishReadings()
