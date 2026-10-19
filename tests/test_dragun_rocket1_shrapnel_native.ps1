@@ -261,7 +261,12 @@ try{
     # family fired in one tick cannot be held whole on the client reliably. The join is therefore
     # "every client id is a host id, at least one matches, the client id set is bounded" -- never a
     # 1:1 count.
-    $foreign=@($receipt.clientIds|Where-Object {$_ -notin $receipt.hostIds})
+    # foreign 全集（lead 裁定 r3f）：必须用 A 端全部 shot 的 worldId（一轮 138 个：Rocket + 125 fan + 12
+    # shrapnel），不能用 12 个碎片 id —— B 收的是整轮 137 发副本（r3f: A 碎片=127..138、B=1..138），用碎片
+    # 全集会把 1..126 误判 foreign。碎片家族归属仍由下方 $match（B∩碎片≥1）与 :254-256 的 hostIds 计数
+    # 检查保证，不动。
+    $hostAllIds=@($a.runs|ForEach-Object { $_.shots }|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    $foreign=@($receipt.clientIds|Where-Object {$_ -notin $hostAllIds})
     if($foreign.Count -ne 0){throw "The client published projectile id(s) the authority never recorded: $($foreign -join ',')"}
     $match=@($receipt.clientIds|Where-Object {$_ -in $receipt.hostIds})
     if($match.Count -lt 1){throw 'No client projectile id matched an authority shrapnel id.'}
