@@ -7,7 +7,7 @@
 - 判定：周期整堆 GC 是**引擎/游戏环境基线**，与 #238 夹具/observer/probe 无因果，产品插件 Update 仅 2.3–3.4%，不是产品可窄修点；不做 T7 产品修复，#238 四项验收结论不变、保持 open（live 三连与客机运动跟随/甩链动画仍未覆盖）。
 - 环境口径（供 #23 弹幕性能票复用）：本机 ETG/Mono Boehm 非分代整堆；轻场景约 10MB/s→20–25s/55–65ms，重场景 27–31MB/s→2.1–2.5s/110–135ms；性能测量必须把 GC 帧单列，不把环境 GC 当弹幕/网络回归，也不用降弹丸/特效“消除”。
 - 身份：freeze-o1 `A40C5440…`（9 输入全 match、product `9D2FA938…` 不变、HEAD=origin/main=`ee63e79`）；O1 run `build/238-chaingunner-baseline-o1-20261019-2323`，wrapper `NATIVE_OBSERVED_REVIEW_REQUIRED`、A/B 26/26、attacks 10/10、unbound=0、residual EtG=0；产品源码改动 0。
-- 清理：O1 run 85MB→约 10MB（保留 logs 7MB/d-analysis/analysis/case-result/frame-times/realplay，删除 native 游戏副本 62MB 等），freeze-o1 1MB 与 run4 12MB 保留；local/ 轻量文本保留。细节见 [O 轮记录](GOAL_TICKET_ROUND_20261019O-gc-baseline.md)。
+- 清理：O1 run 85MB→**16MB**（保留 logs 7MB/d-analysis/analysis/case-result/evidence 帧表与 realplay，删除 native 游戏副本 62MB、formal-save-backup 16MB），freeze-o1 1MB 与 run4 12MB 保留；local/ 轻量文本保留。细节见 [O 轮记录](GOAL_TICKET_ROUND_20261019O-gc-baseline.md)。
 
 ## 2026-10-19（N 轮，#238 单敌甩链锤夹具与双端原生基线）：夹具交付并 PASS，攻击期卡顿未复现三连、无产品定位，#238 保持 open
 

@@ -115,8 +115,8 @@
 
 ## 清理记录
 
-- build：O1 run 85MB → 保留证据（logs 7MB、d-analysis 1MB、analysis/case-result/frame-times/realplay 等）
-  后删除 native 游戏副本 62MB、formal-save-backup 及中间副本；清理后约 10MB。freeze-o1 1MB 保留（身份）。
+- build：O1 run 85MB → 保留证据（logs 7MB、d-analysis 1MB、analysis/case-result/evidence 等）后删除
+  native 游戏副本 62MB 与 formal-save-backup 16MB；清理后 **16MB**。freeze-o1 1MB 保留（身份）。
 - run4/N 轮基线目录 12MB 保留；旧非 V1–V47 产物按规则可直接删除，未扩大范围。
 - local/：本轮新增分析/回执（238-o-a/b/c、238-20261019N-d）为轻量文本，保留；未用 prune_local 删除目录。
 - 未清理项：run4 的 player.log 已在 N 轮被删（历史教训，不重造）；历史其它 run 的 player.log 属旧证据，
