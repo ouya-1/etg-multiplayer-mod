@@ -1574,6 +1574,48 @@ public sealed partial class RealPlayProbe
             + " name=" + progressionFixtureGunName + " infiniteAmmo=" + acquired.InfiniteAmmo);
     }
 
+    // #23 heap composition: per-floor object census, called only at floor enter/leave and at PASS
+    // (never per frame). It records heap size plus the classes a client replica layer can retain:
+    // replica enemies `EtgmEnemy_*`, other `Etgm*` helpers, native AIActors, Projectiles and their
+    // `Etgm*` replicas, Renderers and tk2d animators. "Heap grows every floor" can then be attributed
+    // to a class instead of guessed. The census allocates its own arrays, so the heap before/after
+    // delta is logged as scanKB and never treated as a leak.
+    private void LogHeapComposition(string phase, int floor)
+    {
+        long before = GC.GetTotalMemory(false);
+        int gcBefore = GC.CollectionCount(0);
+        GameObject[] objects = UnityEngine.Object.FindObjectsOfType<GameObject>();
+        int replicaEnemies = 0;
+        int etgmHelpers = 0;
+        for (int i = 0; i < objects.Length; i++)
+        {
+            string name = objects[i] == null ? "" : objects[i].name;
+            if (name.StartsWith("EtgmEnemy_", StringComparison.Ordinal)) replicaEnemies++;
+            else if (name.StartsWith("Etgm", StringComparison.Ordinal)) etgmHelpers++;
+        }
+        Projectile[] projectiles = UnityEngine.Object.FindObjectsOfType<Projectile>();
+        int replicaProjectiles = 0;
+        for (int i = 0; i < projectiles.Length; i++)
+        {
+            Projectile candidate = projectiles[i];
+            if (candidate != null && candidate.gameObject != null
+                && candidate.gameObject.name.StartsWith("Etgm", StringComparison.Ordinal))
+                replicaProjectiles++;
+        }
+        int actors = UnityEngine.Object.FindObjectsOfType<AIActor>().Length;
+        int renderers = UnityEngine.Object.FindObjectsOfType<Renderer>().Length;
+        int animators = UnityEngine.Object.FindObjectsOfType<tk2dSpriteAnimator>().Length;
+        long after = GC.GetTotalMemory(false);
+        Log("HEAP-COMPOSITION phase=" + phase + " floor=" + floor + " role=" + role
+            + " heapMB=" + (after / 1048576L)
+            + " scanKB=" + ((after - before) / 1024L)
+            + " gc=" + (GC.CollectionCount(0) - gcBefore)
+            + " objects=" + objects.Length + " replicaEnemies=" + replicaEnemies
+            + " etgmHelpers=" + etgmHelpers
+            + " projectiles=" + projectiles.Length + " replicaProjectiles=" + replicaProjectiles
+            + " actors=" + actors + " renderers=" + renderers + " animators=" + animators);
+    }
+
     private IEnumerator RunFloorProgression()
     {
         progressionStartedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
@@ -1610,12 +1652,14 @@ public sealed partial class RealPlayProbe
                 + " fixtureHealthMaximum=" + InstanceFixtureHealth.ToString("0.0",
                     CultureInfo.InvariantCulture) + " godMode=false directFloorLoads=false"
                 + " fixtureWarps=false");
+            LogHeapComposition("start", 0);
             for (int floor = 1; floor <= floors; floor++)
             {
                 progressionCurrentFloor = floor;
                 progressionStage = "floor " + floor + " readiness";
                 yield return WaitFloorProgressionReady(floor);
                 Log("READY native floor " + floor);
+                LogHeapComposition("enter", floor);
                 if (floor == 1 && progressionFixtureGunId == 0) PrepareFloorProgressionGun();
                 progressionStage = "floor " + floor + " timing evidence";
                 yield return WaitFloorProgressionEvidence(floor);
@@ -1623,8 +1667,10 @@ public sealed partial class RealPlayProbe
                 yield return ExchangeFloorProgression(floor);
                 if (floor >= floors) break;
                 progressionStage = "floor " + floor + " boss egress and native departure";
+                LogHeapComposition("leave", floor);
                 yield return ClearFloorProgression(floor);
             }
+            LogHeapComposition("pass", floors);
             progressionStatus = "PASS";
             Log("PROGRESSION PASS floors=" + floors + " departures=" + progressionDepartures.Count);
         }
