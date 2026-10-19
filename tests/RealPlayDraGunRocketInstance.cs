@@ -390,6 +390,8 @@ public sealed partial class RealPlayProbe
     private int dragunRocketCameraFixtureFrames, dragunRocketCameraNativeFrames, dragunRocketCaptureFailed;
     private int dragunRocketHitUnbound, dragunRocketHitNotApplied, dragunRocketApplyDepth;
     private int dragunRocketHitReentrantCalls, dragunRocketHitUnlatched;
+    // 夹具环境适配（#67 C2 收尾 gate）：合成 arena 内把原版同伴跟随行为置为 TemporarilyDisabled。
+    private bool dragunRocketArenaCompanionGuard;
     private readonly List<DragunRocketHit> dragunRocketHits = new List<DragunRocketHit>();
     private readonly List<DragunRocketPendingHit> dragunRocketPendingHits = new List<DragunRocketPendingHit>();
 
@@ -397,6 +399,24 @@ public sealed partial class RealPlayProbe
     {
         if (!DragunRocketMode) return;
         dragunRocketMotion = String.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
+        // 夹具环境适配（#67 C2 收尾 gate，2026-10-20）：合成 arena 没有真实 DungeonData 房间网格，原版同伴
+        // （Hunter/Guide 的狗）在 CompanionFollowPlayerBehavior.Update 里用同伴单元格索引 DungeonData 越界，
+        // A/player.log 每帧一条 IndexOutOfRangeException（r3=2066、r4=2072 同量级，历史数据，非本候选/产品
+        // 引入），令 runner 收尾 gate 判 RUNTIME_EXCEPTION。只在本票实例的合成 arena 环境里用原版自己的
+        // TemporarilyDisabled 开关停掉该行：不删实体、不碰产品、不改票面判据，证据里发布 arenaCompanionGuard。
+        MethodInfo companionFollowUpdate = AccessTools.Method(typeof(CompanionFollowPlayerBehavior), "Update");
+        if (companionFollowUpdate == null)
+        {
+            DragunRocketUnobserved("objectExists", "CompanionFollowPlayerBehavior.Update for the arena companion guard",
+                "the fixture could not disable the companion follow behavior in the synthetic arena; the native run"
+                + " would then fail its runtime-exception gate for an environment reason unrelated to #67");
+        }
+        else
+        {
+            observation.Patch(companionFollowUpdate,
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "DragunRocketArenaCompanionPrefix"));
+            dragunRocketArenaCompanionGuard = true;
+        }
         // Bind each BulletScriptSource to the round it belongs to, and take every bullet's own birth tick
         // where it can really be read.  BulletScriptSource.Initialize assigns RootTransform before it
         // calls Bullet.Initialize, so this read-only prefix sees the source transform; the script's own
@@ -435,6 +455,18 @@ public sealed partial class RealPlayProbe
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "DragunRocketBeforeHandleDamage"));
         observation.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamage"),
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "DragunRocketAfterApplyDamage"));
+    }
+
+    // 夹具环境适配（见 InstallDragunRocketDiagnostics）：只在本票实例的夹具里安装。合成 arena 的 DungeonData
+    // 没有同伴所在单元格，原版跟随行为每帧在 GameManager.Instance.Dungeon.data[cell] 处越界抛
+    // IndexOutOfRangeException；原版 Update 自己会在 TemporarilyDisabled 时直接返回 Continue，所以这里用它
+    // 自己的开关跳过原方法（__result=Continue 保持行为语义），不再触碰 DungeonData。
+    public static bool DragunRocketArenaCompanionPrefix(CompanionFollowPlayerBehavior __instance,
+        ref BehaviorResult __result)
+    {
+        __result = BehaviorResult.Continue;
+        if (__instance != null) __instance.TemporarilyDisabled = true;
+        return false;
     }
 
     public static void DragunRocketBeforeInitialize(Bullet __instance)
@@ -2685,6 +2717,13 @@ public sealed partial class RealPlayProbe
             "clientRoundsKept", dragunRocketClientRoundMarkers.Count,
             "clientRoundRows", DragunRocketClientRoundRows(),
             "clientRoundUnattributed", dragunRocketClientRoundUnattributed,
+            // 夹具环境适配（#67 C2 收尾 gate）：合成 arena 内原版同伴跟随行为被 TemporarilyDisabled 停用。
+            "arenaCompanionGuard", dragunRocketArenaCompanionGuard
+                ? "fixture adaptation: CompanionFollowPlayerBehavior.Update is bypassed inside the synthetic arena"
+                    + " through the script's own TemporarilyDisabled switch (the empty arena has no dungeon-data"
+                    + " cell for the vanilla companion; r3/r4 player.log carried 2066/2072 environment"
+                    + " IndexOutOfRangeException lines, unrelated to the product and to this candidate)"
+                : "not installed",
             // 测量校准（task-148）：transform 自检阈值按每枚弹的弹速现算并发布；票面条件不动。
             "transformThresholdRule", "frame-aligned transform self-checks are calibrated per shot by the"
                 + " bullet's own per-tick script displacement: lag bound = max(0.25, 1.5 * hypot(speed/60,"
