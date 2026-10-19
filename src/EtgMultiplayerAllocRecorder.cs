@@ -214,6 +214,7 @@ namespace EtgMultiplayer
             long heapSizeNow = -1L;
             try { heapSizeNow = MonoGcHeapSize(); } catch (Exception) { heapSizeNow = -1L; }
             long usedNow = AllocNow();
+            int camFrameId = allocCameraFrameId;
             int gcNowBegin = GC.CollectionCount(0);
             int gcDeltaFrame = allocRecPrevGcBegin >= 0 && gcNowBegin >= allocRecPrevGcBegin
                 ? gcNowBegin - allocRecPrevGcBegin : -1;
@@ -269,14 +270,6 @@ namespace EtgMultiplayer
                 rec.baseSpriteMs = (float)(allocBaseSpriteTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 rec.baseSpriteCalls = allocBaseSpriteCalls;
                 allocSpriteTicks = 0; allocSpriteCalls = 0; allocBaseSpriteTicks = 0; allocBaseSpriteCalls = 0;
-                rec.cameraName = allocRenderCamera != null ? allocRenderCamera.name : "none";
-                rec.managedMs = (float)AllocManagedMs();
-                rec.topMethods = AllocTopMethods(8);
-                rec.cameraSummary = AllocCameraSummary();
-                rec.gapSummary = GapSummary();
-                double hookTotal;
-                rec.hookSummary = HookSummary(out hookTotal);
-                rec.hookTotalMs = hookTotal;
                 rec.animCalls = allocAnimCalls; rec.projCalls = allocProjCalls;
                 allocAnimTicks = 0; allocAnimCalls = 0; allocProjTicks = 0; allocProjCalls = 0;
                 rec.hasRender = pPostFirst > 0f;
@@ -295,26 +288,55 @@ namespace EtgMultiplayer
                 rec.usedBytes = usedNow;
                 rec.heapSizeBytes = heapSizeNow;
 
+                // ---- 保留决策：先只用数值判定，未入选帧不构造任何摘要 ----
                 bool loading = allocRecPrevLoading;
-                if (loading)
+                int lightestSlot = -1;
+                float lightestWall = 0f;
+                if (!loading && allocRecCount >= AllocRecorderSlots)
                 {
-                    allocRecLoading++;
-                    if (!allocRecLoadSet || rec.wallMs > allocRecLoad.wallMs) { allocRecLoad = rec; allocRecLoadSet = true; }
+                    lightestSlot = 0;
+                    lightestWall = allocRecTop[0].wallMs;
+                    for (int i = 1; i < allocRecCount; i++)
+                        if (allocRecTop[i].wallMs < lightestWall) { lightestSlot = i; lightestWall = allocRecTop[i].wallMs; }
                 }
-                else
+                AllocRecorderPlan.Decision keep = AllocRecorderPlan.Decide(
+                    loading, rec.wallMs, rec.heapDelta,
+                    allocRecCount, AllocRecorderSlots, lightestWall, lightestSlot,
+                    allocRecLoadSet, allocRecLoad.wallMs,
+                    allocRecMaxHeapSet, allocRecMaxHeap.heapDelta);
+                if (loading) allocRecLoading++;
+                else if (keep.Qualifies) allocRecGameplay++;
+
+                // 同一帧命中多个保留理由时，摘要只生成一次，再写进各自位置。
+                if (keep.NeedsSnapshot)
                 {
-                    if (rec.wallMs >= 100f || rec.heapDelta >= 8L * 1048576L)
+                    // 相机条目只在“刚刚结算的这一帧”内有效。
+                    allocCameraSummaryFrameId = camFrameId;
+                    rec.cameraName = allocRenderCamera != null ? allocRenderCamera.name : "none";
+                    rec.managedMs = (float)AllocManagedMs();
+                    rec.topMethods = AllocTopMethods(8);
+                    rec.cameraSummary = AllocCameraSummary();
+                    rec.gapSummary = GapSummary();
+                    double hookTotal;
+                    rec.hookSummary = HookSummary(out hookTotal);
+                    rec.hookTotalMs = hookTotal;
+
+                    if (keep.KeepTop)
                     {
-                        allocRecGameplay++;
-                        AllocRecorderStore(rec);
-                        if (!allocRecMaxHeapSet || rec.heapDelta > allocRecMaxHeap.heapDelta)
-                        { allocRecMaxHeap = rec; allocRecMaxHeapSet = true; }
+                        if (keep.TopSlot < 0 || keep.TopSlot > allocRecCount) AllocRecorderStore(rec);
+                        else if (keep.TopSlot == allocRecCount) allocRecTop[allocRecCount++] = rec;
+                        else allocRecTop[keep.TopSlot] = rec;
                     }
+                    if (keep.KeepLoading) { allocRecLoad = rec; allocRecLoadSet = true; }
+                    if (keep.KeepHeapMax) { allocRecMaxHeap = rec; allocRecMaxHeapSet = true; }
                 }
             }
+            // 清零与边界推进对所有帧都执行（包括未入选帧）：GapReset 会清掉本帧的 GAP 槽，
+            // 所以本帧没调用 GapSummary() 也不会把间隙累积到下一帧。
             AllocResetMethodCounters();
             GapReset();
             HookReset();
+            allocCameraFrameId++;
             allocRecPrevCpuTicks = cpuTicksNow;
             allocRecPrevGcBegin = gcNowBegin;
             allocRecPrevUsed = usedNow;

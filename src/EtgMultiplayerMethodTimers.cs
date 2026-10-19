@@ -29,8 +29,15 @@ namespace EtgMultiplayer
         {
             public int id; public string name;
             public float cullT, preT, postT;
+            // 本条目最后一次收到回调的帧号：摘要只接受与待结算帧同号的条目，
+            // 上一帧出现、本帧缺席的相机不会把旧时间带进这一帧。
+            public int frameId;
         }
         private readonly List<CameraTiming> allocCameras = new List<CameraTiming>();
+        // 相机条目按帧打戳：回调时写入 allocCameraFrameId；结算上一帧时用 allocCameraSummaryFrameId
+        // 在摘要里筛条目，因此上一帧出现、本帧缺席的相机不会把旧时间带进来。
+        private int allocCameraFrameId = 1;
+        private int allocCameraSummaryFrameId;
 
         internal void InstallAllocMethodTimers()
         {
@@ -174,28 +181,38 @@ namespace EtgMultiplayer
                 if (allocCameras[i].id != id) continue;
                 CameraTiming e = allocCameras[i];
                 if (phase == 0) e.cullT = t; else if (phase == 1) e.preT = t; else e.postT = t;
+                e.frameId = allocCameraFrameId;
                 allocCameras[i] = e;
                 return;
             }
             CameraTiming fresh = new CameraTiming { id = id, name = camera.name, cullT = 0f, preT = 0f, postT = 0f };
             if (phase == 0) fresh.cullT = t; else if (phase == 1) fresh.preT = t; else fresh.postT = t;
+            fresh.frameId = allocCameraFrameId;
             allocCameras.Add(fresh);
         }
 
+        // 只摘要“本帧真的收到回调”的相机；端点缺失写 n/a，不跨帧拼接。
         internal string AllocCameraSummary()
         {
             if (allocCameras.Count == 0) return "cam none";
             System.Text.StringBuilder sb = new System.Text.StringBuilder(200);
+            int shown = 0;
             for (int i = 0; i < allocCameras.Count; i++)
             {
                 CameraTiming e = allocCameras[i];
-                float start = e.cullT > 0f ? e.cullT : e.preT;
-                float render = start > 0f && e.postT > 0f ? (e.postT - start) * 1000f : -1f;
+                bool cullOk, preOk, postOk;
+                AllocRecorderPlan.CameraEndpoints(e.frameId, allocCameraSummaryFrameId,
+                    e.cullT, e.preT, e.postT, out cullOk, out preOk, out postOk);
+                if (!cullOk && !preOk && !postOk) continue;
+                float start = cullOk ? e.cullT : e.preT;
+                float render = postOk && start > 0f ? (e.postT - start) * 1000f : -1f;
                 sb.Append(" cam ").Append(e.name)
-                  .Append(" cullMs=").Append(e.cullT > 0f ? ((e.preT > 0f ? e.preT - e.cullT : 0f) * 1000f).ToString("0.0") : "n/a")
+                  .Append(" cullMs=").Append(cullOk && preOk ? ((e.preT - e.cullT) * 1000f).ToString("0.0") : "n/a")
                   .Append(" renderMs=").Append(render < 0f ? "n/a" : render.ToString("0.0"))
-                  .Append(" postMs=").Append(e.postT > 0f ? "0.0" : "n/a");
+                  .Append(" postMs=").Append(postOk ? "0.0" : "n/a");
+                shown++;
             }
+            if (shown == 0) return "cam none";
             return sb.ToString();
         }
 

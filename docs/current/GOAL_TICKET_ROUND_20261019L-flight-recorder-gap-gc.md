@@ -329,3 +329,80 @@ TSV 的 `loading` 列只有 `GameManager.IsLoadingLevel` 一个布尔，看不�
 - 不能说：这不构成“性能改善”（单轮观察、无对照臂）；也**不给原来那次 671 ms 结案**——
   那次是 `gc0=0` 的回执，本轮无回收长帧只有开局三条，与它不同场景。
 - 未覆盖：开局三条的 CPU/GAP（受加载桶只存 1 条所限）；1000 个心形控件对占用的贡献。
+
+## 15. 记录仪修复：未入选帧不再构造诊断摘要（候选 B，待独立跑测）
+
+### 15.1 改了什么
+
+**决策与文本分离**。`AllocRecorderFrameBegin` 先用数值定“这一帧要不要留、留到哪”，只有确定进入某个保留位置
+才生成 `topMethods`/`cameraSummary`/`gapSummary`/`hookSummary`/`managedMs`，以及只为输出而读的
+`allocRenderCamera.name`（Unity 的 `name` getter 会分配字符串，之前每帧执行）。
+
+```csharp
+AllocRecorderPlan.Decision keep = AllocRecorderPlan.Decide(
+    loading, rec.wallMs, rec.heapDelta,
+    allocRecCount, AllocRecorderSlots, lightestWall, lightestSlot,
+    allocRecLoadSet, allocRecLoad.wallMs,
+    allocRecMaxHeapSet, allocRecMaxHeap.heapDelta);
+if (loading) allocRecLoading++;
+else if (keep.Qualifies) allocRecGameplay++;
+
+if (keep.NeedsSnapshot)                 // 同一帧命中多个理由只生成一次
+{
+    allocCameraSummaryFrameId = camFrameId;
+    rec.cameraName = ...; rec.managedMs = ...; rec.topMethods = ...;
+    rec.cameraSummary = ...; rec.gapSummary = ...; rec.hookSummary = ...;
+    if (keep.KeepTop)     { /* 写 Top20 槽 */ }
+    if (keep.KeepLoading) { allocRecLoad = rec; allocRecLoadSet = true; }
+    if (keep.KeepHeapMax) { allocRecMaxHeap = rec; allocRecMaxHeapSet = true; }
+}
+```
+
+判定逻辑抽到 `src/EtgMultiplayerAllocRecorderPlan.cs`（不引用 UnityEngine），三种保留理由独立：
+加载桶最慢一条、游戏内 Top20、最大正向占用变化（**进不了 Top20 也照样刷新**）。
+阈值与替换比较保持原样：`wallMs >= 100` 或 `heapDelta >= 8 MiB`；Top20 满后替换“最轻那一条”所在槽，
+数组保持到达顺序，不排序。
+
+**清零与边界对所有帧照常执行**（未入选帧也执行 `AllocResetMethodCounters/GapReset/HookReset`、推进
+`allocRecPrev*` 与相机帧号）。`GapSummary()` 会消费槽位，但 `GapReset()` 无论是否调用摘要都会清槽，
+所以跳过一次 `GapSummary()` 不会把间隙累积到下一帧。
+
+**相机数据按帧隔离**：`CameraTiming` 加 `frameId`，回调时写当前帧号；摘要只接受与待结算帧同号的条目，
+缺端点写 ` n/a `，不再用上一帧时间补齐（`AllocRecorderPlan.CameraEndpoints`）。
+
+### 15.2 离线验证（无 Unity、无游戏进程、不新增正式探针）
+
+`tests/AllocRecorderPlanTests.cs` + `tests/run_alloc_recorder_plan_tests.ps1`：
+
+```
+CHECKS 34 failures 0
+ALLOC-RECORDER-PLAN-TESTS exit=0
+```
+
+覆盖：普通未入选帧不构造摘要且计数不变；阈值边界（99.9/100.0、8 MiB−1/8 MiB）；Top20 未满→满后替换→
+不达标不替换；**进不了 Top20 但刷新 HEAPMAX 的 105.5 ms 帧**；加载帧只更新加载最大值且不混入游戏桶；
+同帧命中多个理由只生成一份摘要；未入选帧之后回看已存记录不被覆盖；相机跨帧缺席/缺端点/未打戳条目均不输出。
+
+首轮跑出 4 个失败，复核后确认是**测试预期写错**（以为替换会排序、以为未满时新帧会覆盖 0 号槽），
+按原语义改正测试，代码未为迁就测试而改。
+
+### 15.3 两臂身份（已冻结，交独立跑测方）
+
+| 臂 | 源码 | DLL | SHA256 |
+| --- | --- | --- | --- |
+| A（修改前记录仪） | 784a8b7 的两个计时文件（无 Plan 模块） | build/A-recorder-before/EtgMultiplayerMod.dll | E9B187C54F115DD19C316CC536062D2D3E4E481DD4CB1EB80D9EF3FE561B2624 |
+| B（仅含上述修正） | 工作树 HEAD + 本轮改动 | build/B-recorder-after/EtgMultiplayerMod.dll | 47E3E2E4754221C09BB3F5C18C3CE7923C3EE8DDA26D865EE3076DF278AF60B8 |
+
+两臂由同一份 `build/product-compile.rsp` 派生（只替换上面两个文件、移除 Plan 模块、改 `-out`），
+除记录仪外源码完全相同。
+
+### 15.4 交给独立跑测的要求（实现方不自行验收）
+
+固定弹幕专项用例、固定种子/波次/输入/特效；`ETGM_FIXTURE_HEALTH=20`、其余记录开关一致；
+主机候选固定，只改客机 A/B；每次重启双端；三对匹配运行、交错 AB/BA/AB；按相同逻辑负载与测量阶段比较；
+不因倒地重跑整局，负载或阶段未成立就记该轮无效并写明原因。每轮保留完整轻量 `frame-times.tsv`、摘要与身份文件。
+
+### 15.5 边界
+
+本轮只交付“未入选帧不构造诊断摘要”的实现与离线验证，**不宣称零分配、不宣称性能收益**；
+旧 671 ms、148 s 的无回收 105.5 ms、1000 心形控件的占用贡献均不据此结案。#23 保持 open。
