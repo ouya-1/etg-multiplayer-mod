@@ -1,5 +1,14 @@
 # 当前项目状态与整体进度分析
 
+## 2026-10-20（Q 轮，#238 5 层实机推进观察）：当前候选首次 5/5 层 PASS；客机长帧落在探针侧、未复现三连；#238 保持 open
+
+- 用户直接要求"跑一次 5 层实机测试"。冻结 Q1（`build/floors5-freeze-q1-20261020-0050`，json `C74915A6…`）后用当前源绑定候选 `9D2FA938…` 跑 `tests/test_floor_progression_native.ps1 -Floors 5 -Seconds 180`，一次、未重试、未改产品/夹具。
+- **结果 5/5 层 PASS**：`build/238-floors5-q1-20261020-0052`，case `NATIVE_OBSERVED_REVIEW_REQUIRED`、`native/result.json PASS`、`floorProgression=true/floors=5/seconds=180`、双端 `done.txt=PASS real play`、两端 floor-progression.tsv 各 5 行全 `passed=True`、逐层 fingerprint 与 dungeonSha 双端一致、departures 每端 4 条全 elevator、runner 无 REJECTED/TIMEOUT/STALLED、残留 EtG=0；墙钟 925.8s（预算 1080s）。
+- 对照：旧候选 clean5b（0459FEF7，同 seed/参数）floor1 就 `Combat room did not clear Castle_Whirlydoos`；本次同场景通过并跑完 5 层。clean12b（旧时代 5/5 PASS）五个 fingerprint 与本次逐层相同，enter/总墙钟同量级（918s vs 926s）。
+- 性能观察（非验收）：游戏层长帧以整堆 GC 同帧为主（GC 间隔 p50 A 0.67–0.96s / B 0.91–1.32s，pause p50 A 137–161ms / B 146–180ms）。客机非 GC >250ms 共 58 帧（f1–f4=10/14/12/22，A 仅 1），独立复核归因为**测试探针 LateUpdate**（12/12 对上的 ALLOC-SPIKE top=`RealPlayProbe.LateUpdate` 222–391ms；pluginFrame p50 17.1ms；相机 render 0.1–0.5ms），且 52/58 在 2s 内紧接 GC（heap 增长 p50 34.6MB）⇒ 是 probe 分配→GC 的前置帧，不是产品/渲染开销；同样形态在旧 clean12b 上更多（B 78 / A 4），不能判客机产品回归。
+- **三连**：双端每层严格三连=0，无 chain 行、无 6–7s 周期；clean5b 的 17 个严格三连簇未被复现。**#238 保持 open**（live 三连仍只有旧 pre-M 本地双开的 REPRODUCED 记录）。
+- 边界：观察跑测，不是验收基线；探针开销若要细分需 `-etgm-teammate-capture off` 或 `ETGM_PROBE_CHUNKS=1`（本 run 未开）。详情见 [Q 轮记录](GOAL_TICKET_ROUND_20261020Q-floors5.md)。
+
 ## 2026-10-20（P 轮，#238 live-like 受控夹具）：2 链锤错峰 + 客机移动跑通且不复现三连；旧候选同夹具也不复现；#238 保持 open
 
 - 夹具：新 instance `chaingunner-chain-spin-live`——2 只真实 GunNut_Chain 错峰 2.2s、各 10 次真实 GunNutSpin1（20 攻/90s），客机攻击窗内沿 native 输入通路移动、主机静止对照；host 瞄准用产品自身的 `Peer.netPos` 经 `AIBulletBank.FixedPlayerPosition` 注入（人工喂 aim，已记边界）。旧单敌用例与证据格式不变。
