@@ -92,6 +92,9 @@ public sealed partial class RealPlayProbe
     private int snakeGuyRootAttackSamples, snakeGuyChildClipSamples;
     private int snakeGuyRootPendingAtEntry, snakeGuyRootSettleMissing, snakeGuyRootSettleOverWindow;
     private int snakeGuyRootSettleWorstMs = -1, snakeGuyRootSettleWorstSampleDelta = -1;
+    // 子相位自然推进（真刺激）读数：非零 child frame 样本才算覆盖。
+    private int snakeGuyChildFrameMax = -1, snakeGuyChildFrameSamples;
+    private string snakeGuyChildStimulus = "not attempted", snakeGuyChildStimulusProblem;
 
     // Camera / screenshots.
     private bool snakeGuyCameraSampled;
@@ -409,6 +412,25 @@ public sealed partial class RealPlayProbe
             return clip == null ? null : clip.name;
         }
         catch (Exception) { return null; }
+    }
+
+    // 真刺激：让 vfx 子 AIAnimator 自己播 attack_vfx（引擎自然推进帧），而不是 SetFrame 伪造。
+    // 拿不到非零帧时只记 uncovered（childPhase: ...），不把它做成 Motion/Performance 的失败门。
+    private string SnakeGuyPartsPoseAdvanceChild()
+    {
+        try
+        {
+            if (snakeGuyActor == null || snakeGuyActor.aiAnimator == null) return "no root AIAnimator";
+            AIAnimator childAi = snakeGuyActor.aiAnimator.ChildAnimator;
+            if (childAi == null) return "root AIAnimator has no ChildAnimator";
+            if (childAi.spriteAnimator == null) return "ChildAnimator has no spriteAnimator";
+            childAi.PlayUntilCancelled(SnakeGuyChildClip, true);
+            return "child AIAnimator.PlayUntilCancelled(" + SnakeGuyChildClip + ", true)";
+        }
+        catch (Exception error)
+        {
+            return "child PlayUntilCancelled threw " + error.GetType().Name + ": " + error.Message;
+        }
     }
 
     private void SnakeGuyPartsPoseRecordRow(string peerRole, object state, int key, bool host)
@@ -775,6 +797,17 @@ public sealed partial class RealPlayProbe
                         SnakeGuyHarnessFailure("native attack entry threw: " + error.GetType().Name);
                         break;
                     }
+                    // ② 子相位：每 wave 用原生 PlayUntilCancelled 让 vfx 子动画器自然重启/推进；
+                    // 拿不到就记下原因，不伪造帧、不把它做成 Motion/Performance 失败门。
+                    string childStimulus = SnakeGuyPartsPoseAdvanceChild();
+                    if (wave == 0)
+                    {
+                        snakeGuyChildStimulus = childStimulus;
+                        Log("SNAKE-GUY-PARTS-POSE CHILD-STIMULUS " + childStimulus);
+                    }
+                    if (!childStimulus.StartsWith("child AIAnimator.PlayUntilCancelled", StringComparison.Ordinal)
+                        && snakeGuyChildStimulusProblem == null)
+                        snakeGuyChildStimulusProblem = childStimulus;
                     int startFrame = Time.frameCount;
                     while (Time.frameCount - startFrame < SnakeGuyWaveFrames) yield return null;
                     if (snakeGuyCapturesRequested < SnakeGuyMaxCaptures)
@@ -918,6 +951,26 @@ public sealed partial class RealPlayProbe
         snakeGuyGc0End = GC.CollectionCount(0);
         snakeGuyGc1End = GC.CollectionCount(1);
         snakeGuyGc2End = GC.CollectionCount(2);
+        // ② 子相位覆盖读数：数“非零 child frame”行；0 样本只进 uncovered（childPhase: ...），
+        // 不作为 Motion/Performance 的失败门，也不据此伪造帧。
+        snakeGuyChildFrameMax = -1;
+        snakeGuyChildFrameSamples = 0;
+        for (int i = 0; i < snakeGuyRows.Count; i++)
+        {
+            int frame = Convert.ToInt32(snakeGuyRows[i]["frame"], CultureInfo.InvariantCulture);
+            if (frame <= 0) continue;
+            snakeGuyChildFrameSamples++;
+            if (frame > snakeGuyChildFrameMax) snakeGuyChildFrameMax = frame;
+        }
+        if (snakeGuyChildFrameSamples == 0)
+        {
+            string reason = !String.IsNullOrEmpty(snakeGuyChildStimulusProblem)
+                ? snakeGuyChildStimulusProblem
+                : role == "A"
+                    ? "the vfx child animator produced no non-zero frame after the native stimulus"
+                    : "the client saw only frame 0 (the authority's child animator produced no frame changes)";
+            snakeGuyUnobserved.Add("childPhase: non-zero child frame samples unavailable (" + reason + ")");
+        }
     }
 
     // ---------------------------------------------------------------- checks + evidence
@@ -1270,6 +1323,14 @@ public sealed partial class RealPlayProbe
             "wrongRootClipSamples", snakeGuyWrongRootClipSamples,
             "rootAttackSamples", snakeGuyRootAttackSamples,
             "childClipSamples", snakeGuyChildClipSamples,
+            // ② 子相位自然推进读数：非零 child frame 样本（真刺激，不伪造帧）。
+            "childFrameMax", snakeGuyChildFrameMax,
+            "childFrameSamples", snakeGuyChildFrameSamples,
+            "childStimulus", role == "A" ? snakeGuyChildStimulus
+                : "passive: role B only reads product-applied rows",
+            "childStimulusProblem", snakeGuyChildStimulusProblem,
+            "childFrameNote", "非零 child frame 样本只是补充证据：0 样本时只记 childPhase uncovered，"
+                + "不阻塞 Motion/Performance，也不伪造帧。",
             "captures", snakeGuyCaptures, "captureProblem", snakeGuyCaptureProblem,
             "counters", SnakeGuyPartsPoseCountersRow(),
             "windowFrames", snakeGuyFrameDeltas.Count, "windowSeconds", windowSeconds,

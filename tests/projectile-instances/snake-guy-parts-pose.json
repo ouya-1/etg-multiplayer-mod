@@ -64,6 +64,20 @@
   },
   "measured_revision_expected": 133,
   "measured_opcode": "0xC4",
+  "row_rate_contract": {
+    "rationale": "0xC4 是变化触发 + 每 30 帧心跳，不是逐帧流：120 帧/wave 只应出现 entry 与 30/60/90 帧心跳附近的行（两波实测 9 行），因此 wrapper 的行数下界由本记录派生，不能再写死 Waves*10=20。",
+    "wave_frames": 120,
+    "heartbeat_frames": 30,
+    "per_wave_min_formula": "ceil(wave_frames / heartbeat_frames) + 1",
+    "total_min_formula": "sum(per_wave_min over Waves)",
+    "source": "src/EtgMultiplayerMod.cs EnemyChildAnimHeartbeatFrames=30; tests/RealPlaySnakeGuyPartsPoseInstance.cs SnakeGuyWaveFrames=120"
+  },
+  "child_frame_attempt": {
+    "rule": "先尝试让 vfx 子动画器自然推进（真刺激、可重复、不伪造）：A 每 wave 在 root PlayUntilCancelled(attack,true) 后调用 vfx 子 AIAnimator.PlayUntilCancelled(attack_vfx,true)，帧由引擎自然推进，不 SetFrame。",
+    "published": ["childFrameMax", "childFrameSamples", "childStimulus", "childStimulusProblem"],
+    "if_unavailable": "childFrameSamples=0 时只把 childPhase: ... 写入 unobservedItems，不失败、不阻塞 Motion/Performance；wrapper 只对 childPhase: 前缀解除 unobserved 阻塞，其余 unobserved 仍硬失败。",
+    "blocking": false
+  },
   "performance_status": "not_run",
   "close_eligible": false,
   "verification": "未跑",
@@ -88,7 +102,9 @@
       "captures",
       "counters",
       "windowFrames",
-      "measuredRevision"
+      "measuredRevision",
+      "childFrameMax",
+      "childFrameSamples"
     ],
     "join_rule": "同一逐实体 seq：child clip 名相等、|frame 差| <= 2、applied host->apply latency <= 500ms 且 <= 30 采样帧；每轮在两端的入口行都是 child frame=0 且 root=attack。",
     "anti_0x10_rule": "每行 child clip == attack_vfx 且 child != root；根 clip 由根动画器自报，子相位绝不用根 clip 顶替。"
