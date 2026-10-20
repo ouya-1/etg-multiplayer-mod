@@ -714,6 +714,7 @@ function Invoke-TransportPolicyCheck {
         0xC4 = 'State'
         # #193: audited table puts 0xC6 (DynamiteGuy vfx/spark child pose) on the State lane.
         0xC6 = 'State'
+        0x1D = 'State'
         # P3 审计定版（§9.3 覆盖面补齐，2026-09-28）：下面 37 条是 61 个"迁移前靠 Event 兜底"的 opcode 里
         # 审计后**故意**改到别的 lane 的那些（其余 24 个维持 Event）。判据逐条记在
         # docs/SteamNetworkingSockets迁移策略审计_2026-09-28.md：改到 State 的必须有周期/变化重发或

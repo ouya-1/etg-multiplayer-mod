@@ -518,6 +518,12 @@ namespace EtgMultiplayer
         // #193：DynamiteGuy vfx/spark 独立子物体相位（0xC6，主机 → 全体，floor，8 + 24×count，count ≤ 48）。
         // 加法型：既有报文一个字节都不变；旧端在 IsCompletePacket/IsWorldPayload/TransportPolicy 三处静默丢弃。
         // 本票不自升 Revision：本批 132→133 已由最先落地的 #207 一次性完成，本行保持 133。
+        // #196（加法型，不改既有报文；本批 Revision 已由 #207 一次性升到 133，本票不再升版）：
+        //   MsgEnemyChildAnimation（0x1D，主机 → 全体，floor，8 + 55×count，count ≤ 21）按实例级
+        //   线上 id 镜像 CoalGuy/eyes 的 clip 名（ASCII ≤24 + NUL 补齐）+ frame + 可见位 + 局部
+        //   position/rotation/scale + 逐实体 seq；旧端在 IsCompletePacket 的 default 与
+        //   IsWorldPayload 白名单两处静默丢。形状真源是 EtgMultiplayerEnemyChildAnimationWire。
+        //   计划文字写 53B 时漏算了 frame u16，实际记录 55B；详见交付说明（不改变 0x1D 分配）。
         public const byte Revision = 133;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;

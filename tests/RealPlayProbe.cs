@@ -212,6 +212,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #72: this entry's own diagnostic install. It returns immediately unless
         // circleburst-challenge-links is the instance this launch selected.
         InstallCircleBurstDiagnostics(observation);
+        InstallCoalPartsDiagnostics(observation);
         // #68: this entry's own diagnostic install. It returns immediately unless this launch selected
         // metalgearrat-laser-hold, so every other launch's hooks are unchanged.
         InstallMetalGearRatLaserDiagnostics(observation);
@@ -373,6 +374,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #72: this entry's own per-frame sampler, a no-op unless circleburst-challenge-links is the
         // instance this launch selected.
         if (CircleBurstMode) ObserveCircleBurstFrame();
+        if (CoalPartsPoseMode) ObserveCoalPartsPoseFrame();
         // P1 live-like #238 entry "chaingunner-chain-spin-live": two staggered GunNut_Chain actors plus
         // the moving client. The legacy single-enemy entry above keeps its own dispatch untouched.
         if (ChainGunnerLiveMode) ObserveChainGunnerLiveFrame();
@@ -1440,6 +1442,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (ChainGunnerLiveMode) yield return ChainGunnerLiveChecks();
                 // #72: the challenge modifier's own check group; every other entry keeps its branch.
                 else if (CircleBurstMode) yield return CircleBurstChecks();
+                else if (CoalPartsPoseMode) yield return CoalPartsPoseChecks();
                 // #71: the original Meduzi stone-eyes instance has its own check group.
                 else if (MeduziStoneEyesMode) yield return MeduziStoneEyesChecks();
                 // #203: the Tarnisher sub-object phase entry owns its own check group.

@@ -116,6 +116,7 @@ public static class ProjectileInstanceArenaPlan
     public const string HelicopterLightningInstanceId = "helicopter-lightning-chain";
     // #72: the CircleBurstChallengeModifier's warn-then-close electric chain ring entry.
     public const string CircleBurstChallengeInstanceId = "circleburst-challenge-links";
+    public const string CoalPartsPoseInstanceId = "coal-parts-pose";
     // #71: the original Meduzi StoneEyesBehavior expanding wave, measured in the same peer-identical
     // empty room because the ring has to reach the measured player at a fixed distance.
     public const string MeduziStoneEyesInstanceId = "meduzi-stone-eyes-wave";
@@ -544,6 +545,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(ProjectileTrapInstanceId, Default),
         new Admission(HelicopterLightningInstanceId, Default),
         new Admission(CircleBurstChallengeInstanceId, Default),
+        new Admission(CoalPartsPoseInstanceId, Default),
         new Admission(MeduziStoneEyesInstanceId, Default),
         new Admission(SnakeGuyPartsPoseInstanceId, Default),
         new Admission(DynamitePartsPoseInstanceId, Default),

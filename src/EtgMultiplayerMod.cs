@@ -2491,6 +2491,8 @@ namespace EtgMultiplayer
             ApplyPendingEnemyHealth(id, st.actor);
             // #207：子相位读数可能比定义先到（新实体的定义晚一个往返）——建出镜像的这一刻落上去。
             ApplyPendingEnemyChildAnim(id, st.actor);
+            // #196：eyes 子相位读数可能比定义先到——建出镜像的这一刻落上去。
+            ApplyPendingEnemyChildAnimation(id, st.actor);
             PendingEnemyPose pose;
             if (pendingEnemyPoses.TryGetValue(id, out pose))
             {
@@ -2854,6 +2856,8 @@ namespace EtgMultiplayer
                 TickEnemyHealth(dt);
                 // #207：SnakeGuy vfx 子物体相位的采样（变化即发 + 30 帧心跳；不改根 0x10）。
                 TickEnemyChildAnim();
+                // #196：CoalGuy eyes 子物体相位的采样（10 Hz 与 0x10 同节拍；不改根 0x10）。
+                TickEnemyChildAnimation();
             }
             else if (IsClient)
             {
@@ -2865,6 +2869,8 @@ namespace EtgMultiplayer
                 TickPendingEnemyHealth(dt);
                 // #207：等定义时先存下的子相位记录同样按寿命过期（实体/路径一直没来的那种）。
                 TickPendingEnemyChildAnim(dt);
+                // #196：CoalGuy eyes 子相位的 pending 记录同样按寿命过期。
+                TickPendingEnemyChildAnimation(dt);
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -4650,6 +4656,8 @@ namespace EtgMultiplayer
             ResetEnemyHealthState();
             // #207：子相位通道的待定记录/日志节流也是楼层级（逐实体字段随 EnemyState 一起清）。
             ResetEnemyChildAnimState();
+            // #196：eyes 子相位通道的逐实体表/待定读数/限流时间同样是楼层级。
+            ResetEnemyChildAnimationState();
             // P5-26：Jammed 的镜像表/判定上下文/重发环也是楼层级（`nextEnemyId` 在同一处归零）。
             ResetJammedState("floor or session reset");
             // P5-5：LotJ 的 present/镜像/上报重发环同样是楼层级（原生 `Dungeon.CurseReaperActive`
@@ -5958,6 +5966,8 @@ namespace EtgMultiplayer
             else if (type == EnemySubPartsWire.Message) { if (IsClient) HandleEnemySubParts(data); }
             // #193：DynamiteGuy 的 vfx/spark 独立子物体相位（floor 作用域、加法型）。
             else if (type == EnemyChildPoseWire.Message) { if (IsClient) HandleEnemyChildPose(data); }
+            // #196：CoalGuy 的 eyes 独立子物体相位（floor 作用域、加法型；票面唯一具名挂点）。
+            else if (type == EnemyChildAnimationWire.Message) { if (IsClient) HandleEnemyChildAnimation(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6221,6 +6231,10 @@ namespace EtgMultiplayer
                 // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
                 case EnemyChildPoseWire.Message:
                     return EnemyChildPoseWire.Validate(data, ProtocolRevision);
+                // #196：CoalGuy eyes 子物体相位包。形状的真源是 EnemyChildAnimationWire（Unity-free）：
+                // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
+                case EnemyChildAnimationWire.Message:
+                    return EnemyChildAnimationWire.Validate(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision

@@ -209,6 +209,7 @@ namespace EtgMultiplayer
             Row(0x18, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgWeaponDescriptor"),     // MsgWeaponDescriptor
             Row(0x19, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgWeaponDescriptorRequest"),   // MsgWeaponDescriptorRequest
             Row(0x1A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyDeath"),     // MsgEnemyDeath
+            Row(0x1D, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildAnimation"),   // EnemyChildAnimationWire.Message
             // Event / ReliableNoNagle：玩法事务（§9.3 第 8 行）。
             Row(0x20, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyHit"),     // MsgEnemyHit
             // Event / ReliableNoNagle：业务 ACK（§9.3 第 10 行）。

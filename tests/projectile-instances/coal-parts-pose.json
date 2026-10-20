@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "issue_id": 196,
+  "instance": "coal-parts-pose",
+  "test_id": "enemy-presentation-discovery:coal-parts-pose",
+  "issue_title": "[小怪表现待核] CoalGuy：入场 / 战斗 / 离场：独立子动画与挂点",
+  "guid": "9d50684ce2c044e880878e86dbada919",
+  "native_status": "wired_not_run",
+  "performance_status": "not_applicable",
+  "performance_status_detail": "票面无 Performance 关闭条件；本票只有单轴 Motion（groups=1/seconds=30），不建 perf 轴。",
+  "close_eligible": false,
+  "native_entry": {
+    "admitted": true,
+    "issue_id": 196,
+    "instance": "coal-parts-pose",
+    "test_id": "enemy-presentation-discovery:coal-parts-pose",
+    "guid": "9d50684ce2c044e880878e86dbada919",
+    "mode_parameter": "-etgm-projectile-instance coal-parts-pose",
+    "runner": "tests/run_real_play_probe.ps1",
+    "wrapper": "tests/test_coal_parts_pose_native.ps1",
+    "driver": "tests/CoalPartsPoseInstance.cs",
+    "roles": [
+      "A",
+      "B"
+    ],
+    "measurements": [
+      "Motion"
+    ],
+    "windows": {
+      "Motion": 30
+    },
+    "groups": {
+      "Motion": 1
+    },
+    "seconds": 30,
+    "branch": "single",
+    "argv": [
+      "-LaunchGame",
+      "-UserAuthorizedLive",
+      "-SaveProtectionWaived",
+      "-ProductPath",
+      "<RETAINED_DIR>\\EtgMultiplayerMod.dll",
+      "-ProjectileInstance",
+      "coal-parts-pose",
+      "-ProjectileInstanceArena",
+      "-ProjectileObservation",
+      "Motion",
+      "-ProjectileCount",
+      "1",
+      "-ProjectileSeconds",
+      "30",
+      "-ProjectileFrameRate",
+      "60",
+      "-OutputDirectory",
+      "<Out>\\native",
+      "-RoleCount",
+      "2",
+      "-DifferentCharacters",
+      "-ClockSource",
+      "product",
+      "-CameraView",
+      "room",
+      "-GraphicsBackend",
+      "native",
+      "-GraphicsThreading",
+      "default",
+      "-ScreenshotCapture",
+      "unity",
+      "-TimeoutSeconds",
+      "600"
+    ],
+    "native_acceptance": [
+      {
+        "condition": "条1：主机按 GUID 9d50684ce2c044e880878e86dbada919 强制生成 CoalGuy，只驱动本分支的原生方法；客机在主机进入该相位后 30 帧或 500ms 内对应 clip 名一致，frame 差不超过 2。",
+        "evidence": "authoritySpawn.guid/prefabName/nativeCalls（仅 AIActor.Spawn + HealthHaver.ApplyDamage）+ phases[] + A/B samples 的 rootClip/rootFrame（参考）；wrapper G3/G5/G9 与 claims。"
+      },
+      {
+        "condition": "条2：主客双方对同一 CoalGuy 的独立子物体相位一致：CoalGuy/eyes:tk2dSprite、CoalGuy/eyes:tk2dSpriteAnimator；共 1 个独立子动画；客机 30 帧或 500ms 内同一子物体 clip、frame 差≤2；子物体相位不能用根身体 0x10 代替。",
+        "evidence": "child.childAnimatorCount==1、child.childPath 以 /eyes 结尾、components 两项；A/B samples 的 eyesClip/eyesFrame/eyesVisible/eyesLocalPose；rootSubstitutionUsed=false；wrapper G3/G4/G7。"
+      },
+      {
+        "condition": "条3：主机攻击切换触发 FlameOn 的 EyesAnimator/独立眼部 clip 时，客机在 30 帧或 500ms 内播放同一眼部 clip、frame 差≤2；0x8B 火苗/终值色不能代证眼部动画。",
+        "evidence": "flameOn.trigger=HealthHaver.ApplyDamage/damageTypes=None/defaultClipName/playedClipName/frame/sideEffects；wrapper G5/G7。"
+      }
+    ],
+    "source_strings": [
+      "decompiled/CoalGuyController.cs:10 public tk2dSpriteAnimator eyes;",
+      "decompiled/CoalGuyController.cs:37-47 OnDamaged -> FlameOn（非 Water/Ice）",
+      "decompiled/CoalGuyController.cs:49-55 OnPreDeath -> eyes.gameObject.SetActive(false)",
+      "decompiled/CoalGuyController.cs:57-88 FlameOn -> eyes.SetActive(true)/eyes.Play(DefaultClip)",
+      "decompiled/CoalGuyController.cs:83-87 eyes.Play(eyes.DefaultClip)",
+      "decompiled/HealthHaver.cs:550 ApplyDamage"
+    ]
+  },
+  "native_acceptance": [
+    "条1：GUID 强制生成 + 只驱动原生方法；A/B 同 clip 名、frame 差≤2、延迟≤500ms（30 帧与 500ms 都记录，门槛 500ms）。",
+    "条2：子物体 CoalGuy/eyes:tk2dSprite + tk2dSpriteAnimator，共 1 个独立子动画；不得用根 0x10 记录顶替。",
+    "条3：FlameOn 独立眼部 clip 一致；0x8B/终值色不能代证。"
+  ],
+  "uncovered": [
+    "C45 非死亡离场未跑：eyes 无专属原生方法、矩阵未证实，如实记录不据此拒绝关闭。",
+    "Jammed、增益/精英、Turbo 条件态、矩阵非本 focus 层的格不在本票范围，未覆盖。",
+    "只有 base 变体；不同角色/不同种子组合不覆盖。",
+    "原生窗口固定为 Motion groups=1/seconds=30、帧率 60（wrapper 不暴露 -windowed）。"
+  ],
+  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。"
+}
