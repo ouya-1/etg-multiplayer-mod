@@ -67,7 +67,10 @@ public sealed partial class RealPlayProbe
     private const float MeduziStoneEyesBandHalfWidth = .25f;
     private const float MeduziStoneEyesStoneTolerance = .01f;
     private const float MeduziStoneEyesRadiusTolerance = .5f;
-    private const float MeduziStoneEyesCenterTolerance = .02f;
+    // Same-frame semantics: the original reads shootPoint.transform.position inside the fire frame and
+    // passes exactly that value to Exploder.DoDistortionWave (decompiled/MeduziStoneEyesBehavior.cs:122-123),
+    // so the hook's own same-frame read is the baseline and only float noise separates the two.
+    private const float MeduziStoneEyesCenterTolerance = .001f;
     private const float MeduziStoneEyesValueTolerance = 1e-4f;
     private const int MeduziStoneEyesBackgroundTotal = 64;        // record.load_tiers.P
     private const int MeduziStoneEyesBackgroundInitial = 16;
@@ -110,6 +113,11 @@ public sealed partial class RealPlayProbe
         public string stateAtCall;
         public float centerX, centerY, intensity, thickness, maxRadius, duration;
         public int invocation;
+        // Same-frame baseline: the original's AnimationEventTriggered reads shootPoint.transform.position
+        // right before it calls DoDistortionWave; the hook records that read before the original body runs
+        // and once more after it returns, so the expectation is the same frame instead of a wiring snapshot.
+        public float shootPointBeforeX, shootPointBeforeY, shootPointAfterX, shootPointAfterY;
+        public bool shootPointBeforeOk, shootPointAfterOk, shootPointSameFrame;
     }
 
     private sealed class MeduziStoneEyesInvocation
@@ -149,6 +157,8 @@ public sealed partial class RealPlayProbe
         public int distortionCalls;
         public bool distortionParamsMatched;
         public float centerResidual = -1f;
+        public float expectedCenterX = -1f, expectedCenterY = -1f;
+        public bool sameFrameShootPointObserved;
         public string failure;
         public readonly List<MeduziStoneEyesFrameSample> samples = new List<MeduziStoneEyesFrameSample>();
         public readonly List<MeduziStoneEyesWrite> writes = new List<MeduziStoneEyesWrite>();
@@ -262,7 +272,9 @@ public sealed partial class RealPlayProbe
             Log("MEDUZI-STONE-EYES install error: Exploder.DoDistortionWave overload not found");
             return;
         }
-        observation.Patch(distortion, prefix: new HarmonyMethod(typeof(RealPlayProbe), "MeduziBeforeDistortionWave"));
+        observation.Patch(distortion,
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "MeduziBeforeDistortionWave"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "MeduziAfterDistortionWave"));
         Log("MEDUZI-STONE-EYES diagnostics installed: Exploder.DoDistortionWave hook");
     }
 
@@ -276,6 +288,19 @@ public sealed partial class RealPlayProbe
         call.seconds = Time.realtimeSinceStartup - p.meduziStoneEyesStarted;
         call.stateAtCall = p.MeduziStoneEyesReadState();
         call.centerX = center.x; call.centerY = center.y;
+        // The original body (decompiled :122) reads shootPoint.transform.position after this prefix and
+        // passes that exact value on, so the same-frame read here is the correct expectation baseline.
+        try
+        {
+            Vector3 before = p.meduziStoneEyesBehavior.shootPoint.transform.position;
+            call.shootPointBeforeX = before.x;
+            call.shootPointBeforeY = before.y;
+            call.shootPointBeforeOk = true;
+        }
+        catch (Exception beforeError)
+        {
+            p.Log("MEDUZI-STONE-EYES-WAVE shootPoint before read error=" + beforeError);
+        }
         call.intensity = distortionIntensity;
         call.thickness = distortionRadius;
         call.maxRadius = maxRadius;
@@ -292,6 +317,44 @@ public sealed partial class RealPlayProbe
             + " maxRadius=" + maxRadius.ToString("R", CultureInfo.InvariantCulture)
             + " duration=" + duration.ToString("R", CultureInfo.InvariantCulture)
             + " state=" + call.stateAtCall + " frame=" + call.frame);
+    }
+
+    // Same-frame after-read: the original body read the same transform and passed it to DoDistortionWave,
+    // so a read immediately after the call must still see the identical world position. The call object is
+    // shared with the invocation's own list (same reference), so filling it here is visible to the validation
+    // and the evidence. If the transform moved between the two reads the call is published as not-same-frame
+    // and the assertion fails instead of silently accepting the drift.
+    public static void MeduziAfterDistortionWave(Vector2 center, float distortionIntensity, float distortionRadius,
+        float maxRadius, float duration)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.meduziStoneEyesRunning || p.meduziStoneEyesBehavior == null) return;
+        try
+        {
+            Vector3 after = p.meduziStoneEyesBehavior.shootPoint.transform.position;
+            for (int i = p.meduziStoneEyesWaveCalls.Count - 1; i >= 0; i--)
+            {
+                MeduziStoneEyesWaveCall call = p.meduziStoneEyesWaveCalls[i];
+                if (call.frame != Time.frameCount || call.shootPointAfterOk) continue;
+                call.shootPointAfterX = after.x;
+                call.shootPointAfterY = after.y;
+                call.shootPointAfterOk = true;
+                call.shootPointSameFrame = call.shootPointBeforeOk
+                    && Mathf.Abs(after.x - call.shootPointBeforeX) <= MeduziStoneEyesCenterTolerance
+                    && Mathf.Abs(after.y - call.shootPointBeforeY) <= MeduziStoneEyesCenterTolerance;
+                p.Log("MEDUZI-STONE-EYES-WAVE shootPoint same-frame before="
+                    + call.shootPointBeforeX.ToString("R", CultureInfo.InvariantCulture) + ","
+                    + call.shootPointBeforeY.ToString("R", CultureInfo.InvariantCulture) + " after="
+                    + after.x.ToString("R", CultureInfo.InvariantCulture) + ","
+                    + after.y.ToString("R", CultureInfo.InvariantCulture)
+                    + " sameFrame=" + call.shootPointSameFrame);
+                break;
+            }
+        }
+        catch (Exception afterError)
+        {
+            p.Log("MEDUZI-STONE-EYES-WAVE shootPoint after read error=" + afterError);
+        }
     }
 
     private string MeduziStoneEyesReadState()
@@ -1539,9 +1602,13 @@ public sealed partial class RealPlayProbe
                     yield break;
                 }
                 meduziStoneEyesShootPointName = meduziStoneEyesBehavior.shootPoint.name;
-                Vector3 shootPointWorld = meduziStoneEyesBehavior.shootPoint.transform.position;
-                meduziStoneEyesWaveCenterX = shootPointWorld.x;
-                meduziStoneEyesWaveCenterY = shootPointWorld.y;
+                // Placement basis only: the measured player is warped at a fixed fraction of this position
+                // before the first wave. The wave-centre assertion no longer compares against this wiring-time
+                // snapshot; the original reads shootPoint at the fire frame and the DoDistortionWave hook records
+                // that same-frame read as its own baseline.
+                Vector3 placementPoint = meduziStoneEyesBehavior.shootPoint.transform.position;
+                meduziStoneEyesWaveCenterX = placementPoint.x;
+                meduziStoneEyesWaveCenterY = placementPoint.y;
                 if (!MeduziStoneEyesWireBehavior(out problem))
                 {
                     InstanceFatal(false, "FAIL_HARNESS", problem);
@@ -1813,14 +1880,26 @@ public sealed partial class RealPlayProbe
             + invocation.distortionCalls);
         float centerResidual = -1f;
         bool parametersOk = invocation.waveCalls.Count == 1;
+        bool sameFrameCenter = invocation.waveCalls.Count == 1;
         for (int i = 0; i < invocation.waveCalls.Count; i++)
         {
             MeduziStoneEyesWaveCall call = invocation.waveCalls[i];
             Vector2 callCenter = new Vector2(call.centerX, call.centerY);
-            Vector2 waveCenter = new Vector2(meduziStoneEyesWaveCenterX, meduziStoneEyesWaveCenterY);
-            float residual = Vector2.Distance(callCenter, waveCenter);
-            if (centerResidual < 0f || residual > centerResidual) centerResidual = residual;
-            if (residual > MeduziStoneEyesCenterTolerance
+            // Same-frame baseline: the original reads shootPoint.transform.position inside the fire frame and
+            // passes exactly that value to DoDistortionWave (decompiled/MeduziStoneEyesBehavior.cs:122). The
+            // hook recorded that read before the original body ran and again after it returned; the wiring-time
+            // shot point is placement geometry only and is never the assertion baseline.
+            if (call.shootPointBeforeOk)
+            {
+                invocation.expectedCenterX = call.shootPointBeforeX;
+                invocation.expectedCenterY = call.shootPointBeforeY;
+                float residual = Vector2.Distance(callCenter,
+                    new Vector2(call.shootPointBeforeX, call.shootPointBeforeY));
+                if (centerResidual < 0f || residual > centerResidual) centerResidual = residual;
+            }
+            if (!call.shootPointBeforeOk || !call.shootPointAfterOk || !call.shootPointSameFrame) sameFrameCenter = false;
+            if (!call.shootPointBeforeOk
+                || centerResidual > MeduziStoneEyesCenterTolerance
                 || Mathf.Abs(call.intensity - meduziStoneEyesIntensity) > MeduziStoneEyesValueTolerance
                 || Mathf.Abs(call.thickness - meduziStoneEyesThickness) > MeduziStoneEyesValueTolerance
                 || Mathf.Abs(call.maxRadius - meduziStoneEyesMaxRadius) > MeduziStoneEyesValueTolerance
@@ -1829,11 +1908,20 @@ public sealed partial class RealPlayProbe
                 parametersOk = false;
         }
         invocation.centerResidual = centerResidual;
+        invocation.sameFrameShootPointObserved = sameFrameCenter;
         invocation.distortionParamsMatched = parametersOk;
+        MeduziStoneEyesCheckRow(sameFrameCenter,
+            "invocation " + index + " read the behaviour's real shootPoint in the fire frame before and after the"
+            + " original call and both reads agree (beforeOk="
+            + (invocation.waveCalls.Count == 1 && invocation.waveCalls[0].shootPointBeforeOk)
+            + " afterOk=" + (invocation.waveCalls.Count == 1 && invocation.waveCalls[0].shootPointAfterOk)
+            + " sameFrame=" + (invocation.waveCalls.Count == 1 && invocation.waveCalls[0].shootPointSameFrame) + ")");
         MeduziStoneEyesCheckRow(parametersOk,
             "invocation " + index + " called DoDistortionWave with the prefab's own centre/intensity/thickness/maxRadius/"
             + "duration from the original WaitingToFire state (centerResidual="
-            + centerResidual.ToString("R", CultureInfo.InvariantCulture) + ")");
+            + centerResidual.ToString("R", CultureInfo.InvariantCulture) + ", expectedCenter="
+            + invocation.expectedCenterX.ToString("R", CultureInfo.InvariantCulture) + ","
+            + invocation.expectedCenterY.ToString("R", CultureInfo.InvariantCulture) + ")");
         MeduziStoneEyesCheckRow(invocation.ringSamples > 0 && invocation.ringFormulaBad == 0,
             "invocation " + index + " every sampled ring radius equals the original LinearToSmoothStepInterpolate"
             + " formula: samples=" + invocation.ringSamples + " bad=" + invocation.ringFormulaBad);
@@ -1982,11 +2070,19 @@ public sealed partial class RealPlayProbe
                     callRows.Add(ChancebulonObject("frame", call.frame, "seconds", call.seconds,
                         "stateAtCall", call.stateAtCall, "centerX", call.centerX, "centerY", call.centerY,
                         "intensity", call.intensity, "thickness", call.thickness,
-                        "maxRadius", call.maxRadius, "duration", call.duration));
+                        "maxRadius", call.maxRadius, "duration", call.duration,
+                        "shootPointBeforeX", call.shootPointBeforeX, "shootPointBeforeY", call.shootPointBeforeY,
+                        "shootPointAfterX", call.shootPointAfterX, "shootPointAfterY", call.shootPointAfterY,
+                        "shootPointBeforeOk", call.shootPointBeforeOk, "shootPointAfterOk", call.shootPointAfterOk,
+                        "shootPointSameFrame", call.shootPointSameFrame));
                     waveCallRows.Add(ChancebulonObject("invocation", invocation.index, "frame", call.frame,
                         "seconds", call.seconds, "stateAtCall", call.stateAtCall,
                         "centerX", call.centerX, "centerY", call.centerY, "intensity", call.intensity,
-                        "thickness", call.thickness, "maxRadius", call.maxRadius, "duration", call.duration));
+                        "thickness", call.thickness, "maxRadius", call.maxRadius, "duration", call.duration,
+                        "shootPointBeforeX", call.shootPointBeforeX, "shootPointBeforeY", call.shootPointBeforeY,
+                        "shootPointAfterX", call.shootPointAfterX, "shootPointAfterY", call.shootPointAfterY,
+                        "shootPointBeforeOk", call.shootPointBeforeOk, "shootPointAfterOk", call.shootPointAfterOk,
+                        "shootPointSameFrame", call.shootPointSameFrame));
                 }
                 invocationRows.Add(ChancebulonObject(
                     "index", invocation.index, "facingLabel", invocation.facingLabel,
@@ -2012,6 +2108,8 @@ public sealed partial class RealPlayProbe
                     "distortionCalls", invocation.distortionCalls,
                     "distortionParamsMatched", invocation.distortionParamsMatched,
                     "centerResidual", invocation.centerResidual,
+                    "expectedCenterX", invocation.expectedCenterX, "expectedCenterY", invocation.expectedCenterY,
+                    "sameFrameShootPointObserved", invocation.sameFrameShootPointObserved,
                     "writeCount", invocation.writeCount, "firstWriteFrame", invocation.firstWriteFrame,
                     "firstWriteTimer", invocation.firstWriteTimer, "peakTimer", invocation.peakTimer,
                     "zeroFrame", invocation.zeroFrame, "zeroSeconds", invocation.zeroSeconds,
@@ -2121,6 +2219,9 @@ public sealed partial class RealPlayProbe
                 "bankScan", meduziStoneEyesBankScan,
                 "waveCenterX", meduziStoneEyesWaveCenterX,
                 "waveCenterY", meduziStoneEyesWaveCenterY,
+                "centerBasis", "DoDistortionWave center is compared with the same-frame shootPoint world position"
+                    + " read inside the hook before and after the original call; the wiring-time shot point is"
+                    + " placement geometry for the measured player only (decompiled/MeduziStoneEyesBehavior.cs:122).",
                 "playerDistance", meduziStoneEyesPlayerDistance,
                 "started", meduziStoneEyesStarted,
                 "observedSeconds", meduziStoneEyesObservedSeconds,
