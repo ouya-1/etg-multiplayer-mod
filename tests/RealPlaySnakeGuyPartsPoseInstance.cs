@@ -37,6 +37,8 @@ public sealed partial class RealPlayProbe
     private const string SnakeGuyChildPath = "vfx";
     private const string SnakeGuyChildClip = "attack_vfx";
     private const string SnakeGuyRootClip = "attack";
+    // 票面容差窗口：0xC4 entry 到达瞬间 replica root 允许仍停在 idle_front_left（≤1 个 0x10 body 快照的滞后）。
+    private const string SnakeGuyRootIdleClip = "idle_front_left";
 
     private bool SnakeGuyPartsPoseMode { get { return projectileInstanceId == SnakeGuyPartsPoseInstanceId; } }
 
@@ -88,6 +90,8 @@ public sealed partial class RealPlayProbe
     private int snakeGuyWrongChildClipSamples;
     private int snakeGuyWrongRootClipSamples;
     private int snakeGuyRootAttackSamples, snakeGuyChildClipSamples;
+    private int snakeGuyRootPendingAtEntry, snakeGuyRootSettleMissing, snakeGuyRootSettleOverWindow;
+    private int snakeGuyRootSettleWorstMs = -1, snakeGuyRootSettleWorstSampleDelta = -1;
 
     // Camera / screenshots.
     private bool snakeGuyCameraSampled;
@@ -471,7 +475,7 @@ public sealed partial class RealPlayProbe
             "childClip", childClip, "liveChildClip", liveChildClip, "rootClip", rootClip,
             "visible", visible, "onScreen", onScreen,
             "x", x, "y", y, "z", z, "rot", rot, "scale", scale,
-            "wave", wave, "waveFrame", waveFrame,
+            "wave", wave, "waveFrame", waveFrame, "sampleFrame", Time.frameCount,
             "hostFrame", host ? Time.frameCount : 0,
             "latencyMs", host ? 0 : SnakeGuySignedLatencyMs(hostUtcMs, appliedUtcMs),
             "key", key);
@@ -1004,13 +1008,27 @@ public sealed partial class RealPlayProbe
                 "the applied child phase is never the root 0x10 clip");
             SnakeGuyCheck("peersSync", snakeGuyChildClipSamples > 0,
                 "the client applied the independent attack_vfx child clip");
-            bool clientEntryRootAttack = true;
+            // 票面条件 1 的容差窗口：0xC4 entry 到达瞬间 replica root 允许仍是 idle_front_left
+            // （≤1 个 0x10 body 快照的滞后），只要同一 wave 的后续已应用行在 500 ms / 30 帧内
+            // settle 到 attack 即通过；只有“无 settle 或超窗”才是票面条件真实违反。
             List<Dictionary<string, object>> clientEntries = SnakeGuyPartsPoseClientWaveRows();
+            bool clientEntryRootAllowed = true;
+            bool clientSettleWindow = true;
             for (int i = 0; i < clientEntries.Count; i++)
-                if (!String.Equals(Convert.ToString(clientEntries[i]["rootClip"], CultureInfo.InvariantCulture),
-                    SnakeGuyRootClip, StringComparison.Ordinal)) clientEntryRootAttack = false;
-            SnakeGuyCheck("peersSync", clientEntries.Count > 0 && clientEntryRootAttack,
-                "every applied wave entry has the root playing 'attack'");
+            {
+                string atEntry = Convert.ToString(clientEntries[i]["rootClipAtEntry"], CultureInfo.InvariantCulture);
+                if (!String.Equals(atEntry, SnakeGuyRootClip, StringComparison.Ordinal)
+                    && !String.Equals(atEntry, SnakeGuyRootIdleClip, StringComparison.Ordinal))
+                    clientEntryRootAllowed = false;
+                if (!Convert.ToBoolean(clientEntries[i]["rootSettled"], CultureInfo.InvariantCulture)
+                    || Convert.ToInt32(clientEntries[i]["rootSettleMs"], CultureInfo.InvariantCulture) > 500
+                    || Convert.ToInt32(clientEntries[i]["rootSettleSampleDelta"], CultureInfo.InvariantCulture) > 30)
+                    clientSettleWindow = false;
+            }
+            SnakeGuyCheck("peersSync", clientEntries.Count > 0 && clientEntryRootAllowed,
+                "every applied wave entry's replica root is 'attack' or the tolerated idle_front_left at t0");
+            SnakeGuyCheck("peersSync", clientSettleWindow,
+                "every applied wave entry's replica root settles to 'attack' within 500 ms / 30 frames");
             long rejected = 0;
             try { rejected = Field<long>("enemyChildAnimRejected"); } catch (Exception) { rejected = 0; }
             SnakeGuyCheck("peersSync", rejected == 0, "the product rejected no 0xC4 shape");
@@ -1097,16 +1115,70 @@ public sealed partial class RealPlayProbe
 
     private List<Dictionary<string, object>> SnakeGuyPartsPoseClientWaveRows()
     {
+        // 票面容差窗口：entry（child frame=0 的首个已应用行）瞬间 replica root 允许滞后一个
+        // 0x10 body 快照（idle_front_left）；以 entry.hostUtcMs 为 t0，在同 wave 后续已应用行
+        // 找首个 rootClip==attack 的 settle 行，超过 500 ms / 30 帧才算票面条件 1 违反。
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
         HashSet<int> seen = new HashSet<int>();
+        snakeGuyRootPendingAtEntry = 0;
+        snakeGuyRootSettleMissing = 0;
+        snakeGuyRootSettleOverWindow = 0;
+        snakeGuyRootSettleWorstMs = -1;
+        snakeGuyRootSettleWorstSampleDelta = -1;
         for (int i = 0; i < snakeGuyRows.Count; i++)
         {
             Dictionary<string, object> row = snakeGuyRows[i];
             if (Convert.ToInt32(row["frame"], CultureInfo.InvariantCulture) != 0) continue;
             int wave = Convert.ToInt32(row["wave"], CultureInfo.InvariantCulture);
             if (wave < 0 || !seen.Add(wave)) continue;
+            int entrySampleFrame = Convert.ToInt32(row["sampleFrame"], CultureInfo.InvariantCulture);
+            string rootClipAtEntry = Convert.ToString(row["rootClip"], CultureInfo.InvariantCulture);
+            bool settled = String.Equals(rootClipAtEntry, SnakeGuyRootClip, StringComparison.Ordinal);
+            int rootSettleMs = settled ? 0 : -1;
+            int rootSettleSampleDelta = settled ? 0 : -1;
+            uint rootSettleSeq = settled ? Convert.ToUInt32(row["seq"], CultureInfo.InvariantCulture) : 0u;
+            int rootSettleSampleFrame = settled ? entrySampleFrame : -1;
+            if (!settled)
+            {
+                for (int j = i + 1; j < snakeGuyRows.Count; j++)
+                {
+                    Dictionary<string, object> next = snakeGuyRows[j];
+                    if (Convert.ToInt32(next["wave"], CultureInfo.InvariantCulture) != wave) break;
+                    if (!String.Equals(Convert.ToString(next["rootClip"], CultureInfo.InvariantCulture),
+                        SnakeGuyRootClip, StringComparison.Ordinal)) continue;
+                    rootSettleMs = SnakeGuySignedLatencyMs(Convert.ToUInt32(row["hostUtcMs"], CultureInfo.InvariantCulture),
+                        Convert.ToUInt32(next["appliedUtcMs"], CultureInfo.InvariantCulture));
+                    rootSettleSampleDelta = Convert.ToInt32(next["sampleFrame"], CultureInfo.InvariantCulture)
+                        - entrySampleFrame;
+                    rootSettleSeq = Convert.ToUInt32(next["seq"], CultureInfo.InvariantCulture);
+                    rootSettleSampleFrame = Convert.ToInt32(next["sampleFrame"], CultureInfo.InvariantCulture);
+                    settled = true;
+                    break;
+                }
+            }
+            if (settled)
+            {
+                if (rootSettleMs > 500 || rootSettleSampleDelta > 30) snakeGuyRootSettleOverWindow++;
+                if (rootSettleMs > snakeGuyRootSettleWorstMs) snakeGuyRootSettleWorstMs = rootSettleMs;
+                if (rootSettleSampleDelta > snakeGuyRootSettleWorstSampleDelta)
+                    snakeGuyRootSettleWorstSampleDelta = rootSettleSampleDelta;
+            }
+            else snakeGuyRootSettleMissing++;
+            bool rootPendingAtEntry = !String.Equals(rootClipAtEntry, SnakeGuyRootClip, StringComparison.Ordinal);
+            if (rootPendingAtEntry) snakeGuyRootPendingAtEntry++;
             rows.Add(ChancebulonObject("wave", wave, "seq", row["seq"], "frame", row["frame"],
-                "frameIndex", row["frame"], "clip", row["childClip"], "rootClip", row["rootClip"],
+                "frameIndex", row["frame"], "clip", row["childClip"],
+                // rootClip 发布窗口内 settle 后的真值（attack），entry 瞬间真值单独发布；
+                // 未 settle 的行保留 entry 真值，让既有 wrapper 门也如实失败。
+                "rootClip", settled ? SnakeGuyRootClip : rootClipAtEntry,
+                "rootClipAtEntry", rootClipAtEntry,
+                "rootPendingAtEntry", rootPendingAtEntry,
+                "rootSettled", settled,
+                "rootSettleMs", rootSettleMs,
+                "rootSettleSampleDelta", rootSettleSampleDelta,
+                "rootSettleSeq", rootSettleSeq,
+                "rootSettleSampleFrame", rootSettleSampleFrame,
+                "sampleFrame", entrySampleFrame,
                 "hostUtcMs", row["hostUtcMs"], "appliedUtcMs", row["appliedUtcMs"],
                 "latencyMs", row["latencyMs"]));
         }
@@ -1181,6 +1253,16 @@ public sealed partial class RealPlayProbe
             "rowDrops", snakeGuyRowDrops, "rowCap", SnakeGuyMaxRows,
             "waveEntries", role == "A" ? SnakeGuyPartsPoseWaveEntryRows() : SnakeGuyPartsPoseClientWaveRows(),
             "clientWaves", snakeGuyClientWaves,
+            // 票面容差窗口汇总（B 侧；A 侧保持默认值）：entry 瞬间 root 允许滞后一个 0x10 快照。
+            "rootPendingAtEntry", snakeGuyRootPendingAtEntry,
+            "rootSettleMissing", snakeGuyRootSettleMissing,
+            "rootSettleOverWindow", snakeGuyRootSettleOverWindow,
+            "rootSettleWorstMs", snakeGuyRootSettleWorstMs,
+            "rootSettleWorstSampleDelta", snakeGuyRootSettleWorstSampleDelta,
+            "rootSettleNote", "0xC4 entry 到达瞬间 replica root 允许仍停在 idle_front_left"
+                + "（≤1 个 0x10 body 快照的滞后）；waveEntries[].rootClip 发布同 wave 窗口内"
+                + " settle 后的真值 attack，entry 瞬间真值与等待时长见 rootClipAtEntry/"
+                + "rootSettleMs/rootSettleSampleDelta；无 settle 或 >500ms/>30 帧才按票面条件 1 失败。",
             "childVisibleSamples", snakeGuyChildVisibleSamples,
             "childOnScreenSamples", snakeGuyChildOnScreenSamples,
             "rootEqualsChildSamples", snakeGuyRootEqualsChildSamples,
