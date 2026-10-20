@@ -54,7 +54,7 @@ namespace EtgMultiplayer
         // `baseFlatColorOverride` default is (0,0,0,0)).
         private const int FlatColorOffset = WeaponFooterOffset + 20;
         private const byte PhaseIdle = 0, PhaseFire = 1, PhaseReload = 2, PhaseCharge = 3;
-        private const byte PhaseThrowPrep = 4, PhaseThrownOut = 5, PhaseTransform = 6;
+        private const byte PhaseThrowPrep = 4, PhaseThrownOut = 5, PhaseTransform = 6, PhaseSlash = 7;
 
         // Plan 11.3 descriptor (message 0x14): the low-frequency equipment record.  Fixed size so
         // a truncated or padded datagram is refused instead of misread.
@@ -294,6 +294,7 @@ namespace EtgMultiplayer
                         spriteId = gunSprite.spriteId;
                     }
                     phase = GunPhase(gun, player);
+                    phase = SlashPhase(phase, gun);    // #223: legal Hero Sword swing window (7)
                     phaseFlags = UpdateOperation(phase, gun);
                 }
             }
@@ -381,6 +382,73 @@ namespace EtgMultiplayer
                 phase = PhaseIdle;                // the transform latch is consumed once
             lastLocalPhase = phase;
             return flags;
+        }
+
+        // ---- #223 Hero Sword slash witness ------------------------------------------------
+        // Native facts only: the gun is a sword (Gun.IsHeroSword) and its own animator is
+        // playing the shoot clip that Gun.Attack starts ONLY inside the legal branch
+        // (decompiled/Gun.cs:2897-2906: gate :2900, StartCoroutine(HandleSlash) :2903,
+        // HandleShootAnimation(null) :2904).  A cooldown-rejected tap sets IsFiring (:2951) but
+        // never reaches :2903-:2904, so it cannot latch here.
+        //
+        // Fixture expectation (momus plan review, A4): the cooldown variant taps once legally,
+        // then again 50ms later and is refused by the 0.5s cooldown
+        // (tests/GunSyncFixtureActions.cs:1085-1090); the refused tap sets IsFiring but never
+        // enters the legal branch.  The expected evidence is therefore
+        // "phase=7 edges == native HandleSlash rows (=1)", NOT "phase=7 absent", and the refused
+        // tap adds no edge.  A 417/813 first tap from full health still captures its 0x77
+        // projectile (P channel, untouched here, Gun.cs:4617-4620); 574 (HeroSwordDoesntBlank)
+        // never captures 0x77.
+        //
+        // Protocol: WireProtocol.Revision stays 133 - 7 is a new value on the existing phase
+        // byte, and the only receiver that acts on a phase is `remotePhase == PhaseThrownOut`
+        // (src/EtgMultiplayerWeapons.cs:900-901), so an old peer falls through unchanged.  A
+        // behavioural consumer belongs to #217 and would need its own revision decision.
+        //
+        // Semantics: phase 7 is the "legal swing animation window", NOT a damage window - a
+        // receiver must not use it for damage.  When the 0.25s latch outlives the clip and the
+        // phase falls back to a non-Idle value, the existing UpdateOperation raises the stop
+        // bit (bit1) and opens the next operation (bit0); that extra op-id increment is normal
+        // and is supporting evidence only.  A sample with no current gun never reaches this
+        // method, so localSwordAnimWasPlaying is left alone there; the next sword sample still
+        // sees its own edge because the comparison is animator state, not the gun.
+        private const float SlashLatchSeconds = 0.25f;   // >= HandleSlash's 0.2s window; >= 4 samples at 20Hz
+        private bool localSwordAnimWasPlaying;
+        private float localSlashLatchUntil;
+        private bool localSlashUnobservableLogged;
+
+        // The writer's phase with the Hero Sword swing witness folded in: PhaseSlash while the
+        // sword's own shoot clip is playing (or within the latch), otherwise the given phase.
+        private byte SlashPhase(byte phase, Gun gun)
+        {
+            try
+            {
+                if (gun == null || !gun.IsHeroSword)
+                {
+                    localSwordAnimWasPlaying = false;
+                    return phase;
+                }
+                tk2dSpriteAnimator anim = gun.spriteAnimator;
+                string clip = gun.shootAnimation;
+                if (anim == null || string.IsNullOrEmpty(clip))
+                {
+                    if (!localSlashUnobservableLogged)
+                    {
+                        localSlashUnobservableLogged = true;
+                        LogBoth("hero sword slash witness unavailable: gun=" + gun.PickupObjectId
+                            + " anim=" + (anim != null) + " clip=" + (clip == null ? "null" : clip));
+                    }
+                    localSwordAnimWasPlaying = false;
+                    return phase;
+                }
+                bool playing = anim.IsPlaying(clip);
+                float now = Time.unscaledTime;
+                if (playing && !localSwordAnimWasPlaying) localSlashLatchUntil = now + SlashLatchSeconds;
+                localSwordAnimWasPlaying = playing;
+                if (playing || now < localSlashLatchUntil) return PhaseSlash;
+            }
+            catch (Exception) { }
+            return phase;
         }
 
         private float localPhaseStartedAt;
