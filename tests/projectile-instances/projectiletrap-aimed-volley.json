@@ -101,7 +101,7 @@
     "native",
     "performance"
   ],
-  "native_status": "wired_not_run",
+  "native_status": "native_passed",
   "native_entry": {
     "admitted": true,
     "issue_id": 73,
@@ -122,11 +122,11 @@
     "groups_performance": 8,
     "seconds": 20,
     "fixture_health": 1000,
-    "implementation_note": "已实现可执行原生入口，镜像 #54/#75 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）。本票的主体是机关而非敌人，驱动因此不经过任何敌人路径：它用游戏自身的 InstantiateObject 放置真实 prefab（先扫描出厂 bundle 找出真正带 ProjectileTrapController 的资产，逐候选公布判定），然后完全不干预——机关自己的 Update 按自己序列化的计时延迟开火，自己的 TriggerTrap 经 SpawnManager.SpawnProjectile 用自己的模块弹、自己的 overrideProjectileData 和自己的 shootVfx 造子弹。客机场景调用 public BasicTrapController.Trigger()，那正是产品补丁挂接的入口。尚未运行游戏，没有原生结果，不得读作通过。",
-    "status": "wired_not_run"
+    "implementation_note": "已实现可执行原生入口，镜像 #54/#75 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）。本票的主体是机关而非敌人，驱动因此不经过任何敌人路径：它用游戏自身的 InstantiateObject 放置真实 prefab（先扫描出厂 bundle 找出真正带 ProjectileTrapController 的资产，逐候选公布判定），然后完全不干预——机关自己的 Update 按自己序列化的计时延迟开火，自己的 TriggerTrap 经 SpawnManager.SpawnProjectile 用自己的模块弹、自己的 overrideProjectileData 和自己的 shootVfx 造子弹。客机场景调用 public BasicTrapController.Trigger()，那正是产品补丁挂接的入口。2026-10-20 r2d 两轴原生结果、身份、uncovered/长帧/save 差异见 native_status_detail。",
+    "status": "native_passed"
   },
-  "native_status_detail": "已接线未运行：驱动、包装脚本与记录均已就位，本票在三个共享登记文件（tests/RealPlayProbe.cs、tests/RealPlayProjectileInstanceArena.cs、tests/run_real_play_probe.ps1）按 append-only 插入 10 个登记点，但没有任何原生结果，不得读作通过。2026-10-20 Motion FAIL_FIXTURE（分类仍为夹具失败、非产品）后的 5 项夹具修复：①终止证据改挂原生死亡汇合点 Projectile.HandleDestruction（DieInAir 先标记、endFrame 只首记一次、lcr==null 标 native:destruction(null)，OnDespawned 仅作 fallback 并单列）；②两端各自把玩家 hitbox UnitCenter 归位到真实子弹线（WarpToPoint 脚底偏移按实测校准，warmup 弹单独发布、不计入被判定 volleys，每帧只抵消击退漂移并发布残差/归位次数）；③每发弹逐 tick 采样（600/发上限不变）；④测量窗口固定为 cadence 20s，client-request 6s 与 drain≤8s 分开发布、不计入窗口与分位；⑤模板 sprite=null 保留发布，判据改为 prefab 非空且模板或活体 sprite 非空，并单独核活体 sprite/collection/spriteId/宽度/高度/renderer 真实值。仅 tests 3 文件变更，产品 src/协议/kind/Revision 未动，候选 E0A9A9C6@fdfd890 未重冻；仍未运行原生，不得读作通过。 2026-10-20 r2c 夹具血量保持（momus-73 更正后、lead 批准）：r2b 证据复核确认 B 端 fixture 1000 血被客户端恢复流程的 PlayerStats.RecalculateStats 打回 3（B player.log:3155/3159 → :3173/3177），玩家在窗口内死亡（:3394 Player DOWN），产品复制消费者在死亡后的上层更新/会话路径停摆，A 之 21 发（hostIds 15..35）未被 materialize、triggerReplay=0——不是墓碑/pending 产品缺陷，产品侧定性已撤回。r2c 夹具仅两处改动：①每帧/每次 recalc 把两端 PrimaryPlayer 的 staged 1000 血补回并计数（抄 CircleBurstChallengeInstance KeepPlayerAlive 模式；不动伤害/碰撞/权限/无敌帧，damage events 照常记录；发布 fixtureHealthMax/MinObserved、playerHealthRetops、alive-at-request/validation 存活 check）；②request 窗口后补与测量窗口同口径的 ≤8s 终止 drain（不放松任何断言、不删弹，单列 requestDrainSeconds/aliveAfterRequestDrain）。其余 r2b 夹具（warmup/lane/逐 tick/终止分类/窗口 20s/request 6s/drain）一字未改；候选仍 E0A9A9C6@fdfd890 不重冻。仍未运行原生，不得读作通过。 2026-10-20 r2d 夹具边界（lead 批准、momus-73 硬前置）：r2c 的唯一红是终止口径——窗口/request 期间机关继续开火，8s request drain 跑满仍有新弹在飞。r2d 仅四处：①两处 drain 上限 8s→15s（口径不变）；②request 窗口结束→drain 前先停火：禁用各活 BasicTrapController 组件的 Update（原生 cadence 唯一开火入口 decompiled/BasicTrapController.cs:190-201；组件保持完整、不删弹不隐藏），发布停火动作/依据/前后 judged 数/前后 Trigger 调用数与 closed 标志并作为 check；③验证时刻一次性分类仍存活的 judged volley：exitRoomAlive（真实越出 arena 房间边界，发布 id/相位/最后坐标/最后 in-room 坐标/离开帧/存活帧数，仅作 uncovered/边界外记录，绝不当原生终止证据）与 windowEndAlive（房内仍在飞=观测不足，保持红）；check/unobserved/evidence 同源并发布 unterminated ordinals+ids；④wrapper 终止判据同步为『原生终止 或 真实离场且带 exit 帧』，其余 wrapper 判据未动，血量保持/request drain/逐 tick/lane/伤害全部未动。候选 E0A9A9C6@fdfd890 不重冻；仍未运行原生，不得读作通过。",
-  "notes": "本票产品侧已实现模块直生弹复制——机关原生 Update 直接调 TriggerTrap(null)，产品补丁挂在可复现的 TriggerTrap 上，用 TriggerTrap 前缀 + SpawnManager.SpawnProjectile 后缀捕获真实 spawn，经既有 TrapOwnerFamily 无主陷阱通道登记并广播；客户端在 EnsureTrapBulletIndex 追加 ProjectileTrapController 模块弹资源后按内容指纹解析复制体。本轮不抑制客机本地弹（真实对局会同时出现本地弹与复制体；去重/触发同步另立票，不在本票声称）。驱动仍不假设复制，只如实报告 hostProjectileIds/remoteProjectiles 的 id 集与逐 id 比对。",
+  "native_status_detail": "原生两轴结果（2026-10-20 r2d；B 段复核贴纸 2026-10-20 第 9 张已记入票面，本记录只如实记录读数与身份，不作『通过』式表述）。身份：HEAD=origin/main=2ba8d0d；driver ProjectileTrapInstance.cs=a8934ee9636f28cee4c687b3313f67a45d46c758a40645b9e5798de39e1c0c67；wrapper=DC8D81E5AF121C8C7E42CCA9CE53756C7E65A0651B31826B30FE0FD2374781F9；运行记录实例 SHA=47037DFCB3E90221FFD2A71027D58A95A838CA2F50B8A6B6A52F7A2B14A69623（本次更新前，两轴 case-result 的 instanceCaseSha256 均等于它）；runner=835591C94240C857DEF013066E1D6D9DB7037F0F096E1D45B8DDBE88F5DDE52B；候选 DLL SHA256=E0A9A9C68E7582A8527F79FEAC513CA09A2C8FE6E1507CB8518778A55269FBDF（result.json=52A1A19E…，productSourceCommit fdfd89050e2ef5523752b33913727a031d09b56c）。Motion：build/native73-motion-r2d（case-result=E8E538AD99AA83BB45CEED37617835FDF6BA2E1AD3D0D0D041529275181C5FC0，runner.log=376231DA0E40A73DB5343E3F9B0A9971D07BB9D688F14886F3FE9D7EFF010BB4）：A/B status=NATIVE_OBSERVED_REVIEW_REQUIRED、passed=true、unobserved=false、四组全过、checks 38/44 全过；judged 38/39 全部 nativeTerminated（exitRoomAlive=0、windowEndAlive=0、unterminated=[]）；requestDrainQuiesce closed=true（38/38、39/39）；drain 15.01s、requestDrain 1.23/6.00s；damage 21/25（rejected=0、unattributed=0）；health min 989/987.5 且全程存活；hostIds 39⊆clientIds 41；triggerReplay=1；sampleSeconds 20.003/20.015；lane 残差 0；两端逐 tick 轨迹；截图 3/3 landed；rendererDisabled=0、B onScreen 6528；uncovered 2/peer（模板 sprite=null、枚举默认值不可区分，如实披露）。Performance：build/native73-perf-r2d（case-result=4FA2645EA0EB454A093A2C08BFCC4A137611C4D25C3C293CF6B0E62F8CF65B78，runner.log=6ACA656D0E98C7E79E66C353599EE65D2755F3E6A508BBFB2C9E2BF4D853CE27）：A/B status=NATIVE_OBSERVED_REVIEW_REQUIRED、unobserved=false、四组全过、checks 107/113 全过；placedTraps 8=8；judged 288/297 全部 nativeTerminated（exitRoomAlive=0、windowEndAlive=0、unterminated=[]）；peak 45；hostIds 296⊆clientIds 319；damage 22/27；requestDrainQuiesce closed=true；drain 15.01s；长帧如实记录：A p50/p95/p99/max=16.60/19.72/234.08/526.76ms、>50/>100=19/11、gc0=13；B=16.61/20.18/93.28/513.91ms、>50/>100=14/9、gc0=10（8 机关压力下实测特征，只记录、不作通过线）；uncovered 16/peer（8×同两项）。saveAudit：两目录同一组 3 项差异（FORMAL_SAVE_MISSING / SAVE_FILE_SET_CHANGED / FORMAL_SAVE_METADATA_CHANGED），属机器环境差异，如实记录于 case-result.saveAudit；remainingGamePids=[]、EtG=0。清理：r2/r2b/r2c/r2d/perf-r2d 共 392,465,196B 由 p73 在保留各 case-result.json/runner.log 轻量副本后删除，清理前后占用与回执见票面。",
+  "notes": "本票产品侧已实现模块直生弹复制——机关原生 Update 直接调 TriggerTrap(null)，产品补丁挂在可复现的 TriggerTrap 上，用 TriggerTrap 前缀 + SpawnManager.SpawnProjectile 后缀捕获真实 spawn，经既有 TrapOwnerFamily 无主陷阱通道登记并广播；客户端在 EnsureTrapBulletIndex 追加 ProjectileTrapController 模块弹资源后按内容指纹解析复制体。本轮不抑制客机本地弹（真实对局会同时出现本地弹与复制体；去重/触发同步另立票，不在本票声称）。驱动仍不假设复制，只如实报告 hostProjectileIds/remoteProjectiles 的 id 集与逐 id 比对。 2026-10-20 三次夹具修复链（r2b→r2c→r2d，均由 momus-73 复核/lead 批准，产品 src 未动、候选 E0A9A9C6@fdfd890 未重冻）：r2b 血量保持（客户端恢复流程 PlayerStats.RecalculateStats 把 staged 1000 打回 3，改为每帧/每次 recalc 补回并计数，不动伤害/碰撞/权限）；r2c request 窗口后补与测量窗口同口径终止 drain；r2d 停火成封闭集合（禁用各活 BasicTrapController 组件 Update，原生 cadence 唯一开火入口 decompiled/BasicTrapController.cs:190-201，组件保持完整、不删弹不伪造终止）并把终止口径改为『原生终止 或 真实离场（exitRoomAlive）或记录为观测不足（windowEndAlive）』。披露口径：exitRoomAlive 仅进 uncovered 披露（不置 unobserved、不冒充原生终止证据，且仅当真实越出 arena 房间边界），windowEndAlive 仍走 unobserved 并保持红；两轴实测 exitRoomAlive=0、windowEndAlive=0。",
   "uncovered": [
     "机关 prefab 的家族变体（Forge_Face_ShootsEast/West/South 都被扫描并登记）只用一个，其余变体的触发方向与外观不在本票观测内",
     "机关在 PlayerIsNearRoom 之外的休眠行为不覆盖：那正是原生 Update 的门",
@@ -134,13 +134,13 @@
     "真实对局客机本地自生机关弹未去重：本票只交付复制通道并与冻结夹具做逐 id 比对，客机同时存在本地弹与复制体的问题另立独立票（按其自己的原生验收），#73 不声称真实对局已同步。",
     "不覆盖关闭 issue 本身：原生与压力两轴都要有真实结果"
   ],
-  "performance_status": "not_run",
+  "performance_status": "passed",
   "close_eligible": false,
   "verification": {
     "source": "manual_review_only",
     "resources": "manual_bundle_scan_only",
     "test": "planned_not_implemented",
-    "native": "not_run",
-    "performance": "not_run"
+    "native": "passed",
+    "performance": "passed"
   }
 }
