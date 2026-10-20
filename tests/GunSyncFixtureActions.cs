@@ -3,7 +3,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using Dungeonator;
+using FullSerializer;
 using HarmonyLib;
 using UnityEngine;
 
@@ -75,10 +78,67 @@ public sealed partial class GunSyncFixture
     private void LoadActionSelection()
     {
         if (actionCase != null) return;
-        string path = Path.Combine(root, "cases.json");
-        Require(File.Exists(path), "Runner must copy tests/gun-sync/cases.json to the run root.");
-        GunActionCatalog catalog = JsonUtility.FromJson<GunActionCatalog>(File.ReadAllText(path));
-        Require(catalog != null && catalog.schema == 1 && catalog.cases != null, "Invalid action catalog.");
+        // Unity JsonUtility maps scalars but drops arrays of custom classes (measured on
+        // cases.json and gun-action-world.json), so both go through the game's FullSerializer;
+        // the trimmed action-case.json is still preferred when it is the exact selected case.
+        GunActionCatalog catalog = null;
+        Exception parseError = null;
+        string parseErrorText = null;
+        string path = Path.Combine(root, "action-case.json");
+        string text = null;
+        string actionCaseReason = null;
+        if (File.Exists(path))
+        {
+            try { text = File.ReadAllText(path); }
+            catch (Exception error)
+            {
+                parseError = error;
+                actionCaseReason = "read: " + error.GetType().Name + ": " + error.Message;
+            }
+            if (text != null)
+            {
+                string parseFailure;
+                catalog = ParseJsonSerialized<GunActionCatalog>(text, out parseFailure);
+                if (catalog == null)
+                {
+                    actionCaseReason = "parse: " + parseFailure;
+                    parseErrorText = parseFailure;
+                }
+                else if (catalog.schema != 1 || catalog.cases == null || catalog.cases.Length != 1
+                    || catalog.cases[0] == null || catalog.cases[0].id != request.caseId
+                    || catalog.cases[0].issue != request.issue)
+                {
+                    actionCaseReason = "condition: schema=" + catalog.schema + " cases="
+                        + (catalog.cases == null ? -1 : catalog.cases.Length) + " id="
+                        + (catalog.cases != null && catalog.cases.Length > 0 && catalog.cases[0] != null
+                            ? catalog.cases[0].id : "null");
+                    catalog = null;
+                }
+            }
+        }
+        if (catalog == null)
+        {
+            text = null;
+            Note("action-catalog-fallback", "action-case rejected: " + (actionCaseReason ?? "file missing"));
+            path = Path.Combine(root, "cases.json");
+            Require(File.Exists(path), "Runner must copy tests/gun-sync/cases.json to the run root.");
+            text = File.ReadAllText(path);
+            string parseFailure;
+            catalog = ParseJsonSerialized<GunActionCatalog>(text, out parseFailure);
+            if (parseFailure != null) parseErrorText = parseFailure;
+            if (catalog == null || catalog.schema != 1 || catalog.cases == null)
+            {
+                throw new InvalidOperationException("Invalid action catalog: path=" + path
+                    + " bytes=" + new FileInfo(path).Length
+                    + " firstChar=" + (text.Length > 0 ? (int)text[0] : -1)
+                    + " catalogNull=" + (catalog == null)
+                    + " schema=" + (catalog == null ? -1 : catalog.schema)
+                    + " casesNull=" + (catalog == null || catalog.cases == null)
+                    + " caseId=" + request.caseId
+                    + " parseError=" + (parseErrorText ?? "none"), parseError);
+            }
+        }
+        Note("action-catalog", Path.GetFileName(path) + "/sha=" + CatalogSha256(text) + "/parser=fullserializer");
         foreach (GunActionCase candidate in catalog.cases)
             if (candidate.id == request.caseId) { actionCase = candidate; break; }
         Require(actionCase != null && actionCase.issue == request.issue, "Case/issue not in action catalog.");
@@ -91,6 +151,45 @@ public sealed partial class GunSyncFixture
         Require(actionBinding != null, "This variant is not bound to this gunId.");
         Note("action-selection", request.caseId + "/" + request.variant + "/gun=" + request.gunId
             + "/resource=" + actionBinding.resourceIdentity);
+    }
+
+    private static string CatalogSha256(string text)
+    {
+        using (SHA256 sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text)))
+                .Replace("-", "").ToLowerInvariant();
+    }
+
+    private static T ParseJsonSerialized<T>(string text, out string error) where T : class
+    {
+        error = null;
+        try
+        {
+            fsData data = fsJsonParser.Parse(text);
+            T value = null;
+            fsResult result = new fsSerializer().TryDeserialize<T>(data, ref value);
+            if (result.Failed)
+            {
+                error = result.FormattedMessages;
+                return null;
+            }
+            return value;
+        }
+        catch (Exception e) { error = e.GetType().Name + ": " + e.Message; return null; }
+    }
+
+    private static string SerializeJsonSerialized(object value, out string error)
+    {
+        error = null;
+        if (value == null) { error = "null value"; return null; }
+        try
+        {
+            fsData data;
+            fsResult result = new fsSerializer().TrySerialize(value.GetType(), value, out data);
+            if (result.Failed) { error = result.FormattedMessages; return null; }
+            return fsJsonPrinter.CompressedJson(data);
+        }
+        catch (Exception e) { error = e.GetType().Name + ": " + e.Message; return null; }
     }
 
     // Both peers call this after equipped, before sampling. Only A may create world actors.
@@ -147,13 +246,18 @@ public sealed partial class GunSyncFixture
                     + purposes[i] + "/health=" + actionWorld.targets[i].health
                     + "; native AIActor.Spawn; damage/collision/authority unchanged");
             }
-            File.WriteAllText(Path.Combine(root, "gun-action-world.json"), JsonUtility.ToJson(actionWorld, true));
+            string worldJsonError;
+            string worldJson = SerializeJsonSerialized(actionWorld, out worldJsonError);
+            Require(worldJson != null, "World manifest serialize failed: " + worldJsonError);
+            File.WriteAllText(Path.Combine(root, "gun-action-world.json"), worldJson);
         }
         yield return Barrier("action-world-created");
         if (role == "B")
         {
-            actionWorld = JsonUtility.FromJson<GunActionWorld>(
-                File.ReadAllText(Path.Combine(root, "gun-action-world.json")));
+            string worldText = File.ReadAllText(Path.Combine(root, "gun-action-world.json"));
+            string worldParseError;
+            actionWorld = ParseJsonSerialized<GunActionWorld>(worldText, out worldParseError);
+            Require(actionWorld != null, "World manifest parse failed: " + worldParseError);
             Require(actionWorld != null && actionWorld.runId == request.runId
                 && actionWorld.caseId == request.caseId && actionWorld.variant == request.variant,
                 "World manifest does not belong to this action.");

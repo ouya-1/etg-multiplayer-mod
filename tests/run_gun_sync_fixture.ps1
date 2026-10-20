@@ -154,6 +154,44 @@ try {
     $generatedDirectories.Add($inputs)
     Copy-Item -LiteralPath $catalogPath -Destination (Join-Path $run 'cases.json')
     if ((Get-GunFixtureHash (Join-Path $run 'cases.json')) -cne $catalogHash) { throw 'Case catalog changed before freeze.' }
+    # Unity JsonUtility cannot parse the full ~349KB catalog at runtime, so freeze a trimmed
+    # view of exactly the selected case: same shape, only fields the fixture action classes read.
+    $actionBindingFields = @('controller','resourceIdentity','enemyClass','enemyName','enemyGuid',
+        'controllerIndex','moduleIndex','levelIndex','synergy','targetGunId','partnerGunId',
+        'sourceGunId','trigger','fireType','aimType','numToTrigger','shouldUseGunReload','tier',
+        'friendshipRank','targetGunIds','usesMultipleGuns','onlyOnEmptyReload','chargeTime',
+        'duration','fireDuration')
+    $actionBindings = @(foreach ($caseBinding in @($case.variantBindings)) {
+        $trimmedBinding = [ordered]@{variant=$caseBinding.variant; gunId=$caseBinding.gunId}
+        foreach ($field in $actionBindingFields) {
+            $value = $caseBinding.$field
+            if ($null -ne $value) { $trimmedBinding[$field] = $value }
+        }
+        $trimmedBinding
+    })
+    $actionCaseView = [ordered]@{id=$case.id; issue=$case.issue}
+    if ($null -ne $case.key) { $actionCaseView['key'] = $case.key }
+    $actionCaseView['gunIds'] = @($case.gunIds)
+    $actionCaseView['variants'] = @($case.variants)
+    $actionCaseView['ownerRoles'] = @($case.ownerRoles)
+    $actionCaseView['variantBindings'] = @($actionBindings)
+    $actionCaseJson = [ordered]@{schema=1; cases=@($actionCaseView)} | ConvertTo-Json -Depth 8
+    $actionCasePath = Join-Path $run 'action-case.json'
+    [IO.File]::WriteAllText($actionCasePath, $actionCaseJson, [Text.UTF8Encoding]::new($false))
+    $actionCaseSha256 = Get-GunFixtureHash $actionCasePath
+    $identity.Add([ordered]@{path=$actionCasePath; sha256=$actionCaseSha256; kind='action-case'})
+    $actionCaseCheck = Get-Content -LiteralPath $actionCasePath -Raw | ConvertFrom-Json -Depth 8
+    $checkCases = @($actionCaseCheck.cases)
+    $checkCase = if ($checkCases.Count -eq 1) { $checkCases[0] } else { $null }
+    $checkBindings = @(if ($checkCase) { @($checkCase.variantBindings) |
+        Where-Object { $_.variant -ceq $Variant -and $_.gunId -eq $GunId } })
+    $checkOwners = @(if ($checkCase) { @($checkCase.ownerRoles) })
+    if ($actionCaseCheck.schema -ne 1 -or $null -eq $checkCase -or $checkCase.id -cne $CaseId -or
+        $checkBindings.Count -ne 1 -or $Owner -cnotin $checkOwners) {
+        throw ('action-case.json self-check failed: schema=' + $actionCaseCheck.schema +
+            ' cases=' + $checkCases.Count + ' id=' + $(if ($checkCase) { $checkCase.id } else { '' }) +
+            ' binding=' + $checkBindings.Count + ' owners=' + ($checkOwners -join ','))
+    }
     foreach ($name in $sourceFiles) {
         $source = Join-Path $PSScriptRoot $name
         $hash = Get-GunFixtureHash $source
@@ -208,7 +246,8 @@ try {
         ownerRole=$Owner; observation=$Observation.ToLowerInvariant(); seed=$Seed; seconds=$Seconds;
         frameRate=$FrameRate; health=$Health; enemyGuid=$EnemyGuid; runId=$runId;
         candidateSha256=$(if ($candidateRecord) {$candidateRecord.retained.sha256} else {''});
-        fixtureSha256=$fixtureHash; resourceSha256=$resourceHash}
+        fixtureSha256=$fixtureHash; resourceSha256=$resourceHash;
+        catalogSha256=$catalogHash; actionCaseSha256=$actionCaseSha256}
     Write-GunFixtureJson (Join-Path $run 'request.json') $request
     $status = 'COMPILED_NOT_RUN'
     if ($LaunchGame) {
@@ -239,6 +278,7 @@ try {
         try { $socket.Client.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Any, $port)) }
         finally { $socket.Dispose() }
     }
+    $staggerWaitedMs = -1
     foreach ($role in @('A','B')) {
         if (Get-Process -Name EtG -ErrorAction SilentlyContinue | Where-Object Id -NotIn @($owners | ForEach-Object pid)) {
             throw 'Unowned game appeared; no further process launched.'
@@ -272,9 +312,41 @@ try {
             runtime=$runtime; executable=$exe}
         $owners.Add($ownerRecord)
         $nativeLaunched = $true
-        Write-GunFixtureJson (Join-Path $runtime 'launch.json') ([ordered]@{pid=$process.Id;
+        $launch = [ordered]@{pid=$process.Id;
             started=$process.StartTime.ToString('o'); executable=$exe; arguments=$arguments;
-            candidateSha256=$request.candidateSha256; fixtureSha256=$fixtureHash})
+            candidateSha256=$request.candidateSha256; fixtureSha256=$fixtureHash;
+            actionCaseSha256=$actionCaseSha256}
+        if ($role -eq 'B') {
+            $launch['staggerWaitedMs'] = $staggerWaitedMs
+            $launch['staggerSignal'] = 'A:native player'
+        }
+        Write-GunFixtureJson (Join-Path $runtime 'launch.json') $launch
+        if ($role -eq 'A') {
+            # Wait, bounded by the run's own timeout, until A's existing fixture readiness line
+            # is on disk, then let B launch; a timeout fails the run instead of letting both race.
+            $staggerStart = Get-Date
+            $staggerMarker = Join-Path $runtime 'gun-events.tsv'
+            $staggerDeadline = $staggerStart.AddSeconds($TimeoutSeconds)
+            $staggerSeen = $false
+            while ((Get-Date) -lt $staggerDeadline) {
+                $staggerText = ''
+                if (Test-Path -LiteralPath $staggerMarker) {
+                    # The fixture holds the TSV open for append: take a shared read and treat a
+                    # sharing violation as not ready yet; any other IO failure still surfaces.
+                    $stream = $null
+                    try {
+                        $stream = [IO.File]::Open($staggerMarker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                        $reader = [IO.StreamReader]::new($stream)
+                        try { $staggerText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                    } catch [System.IO.IOException] { $staggerText = '' }
+                    finally { if ($stream) { $stream.Dispose() } }
+                    if ($staggerText -match '\tready\tnative player') { $staggerSeen = $true; break }
+                }
+                Start-Sleep -Milliseconds 250
+            }
+            if (-not $staggerSeen) { throw "A did not log 'ready native player' before B launch (stagger timeout)." }
+            $staggerWaitedMs = [int]((Get-Date) - $staggerStart).TotalMilliseconds
+        }
     }
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while (@($owners | Where-Object { -not $_.process.HasExited }).Count) {
@@ -348,7 +420,7 @@ try {
         Write-GunFixtureJson (Join-Path $run 'cleanup.json') ([ordered]@{
             status=$(if ($cleanupFailures.Count) {'BLOCKED'} else {'CLEANED'});
             beforeBytes=$beforeBytes; afterBytes=$afterBytes; removed=@($removed.ToArray());
-            retained='request, source identities, compile diagnostics, native observations/screenshots and launch/audit receipts';
+            retained='request, source identities, compile diagnostics, native observations/screenshots and launch/audit receipts, action-case.json';
             failures=@($cleanupFailures.ToArray())})
         Write-GunFixtureJson (Join-Path $run 'run-result.json') ([ordered]@{
             schema=1; status=$status; error=$failure; issue=$case.issue; caseId=$CaseId; gunId=$GunId;

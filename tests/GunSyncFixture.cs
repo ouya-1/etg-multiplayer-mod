@@ -167,7 +167,8 @@ public sealed partial class GunSyncFixture : BaseUnityPlugin
                 && Convert.ToInt32(Read(mod, role == "A" ? "hostFloorCounter" : "myFloor")) == 1
                 && gm != null && !gm.IsFoyer && !gm.IsLoadingLevel && gm.PrimaryPlayer != null
                 && gm.PrimaryPlayer.CurrentRoom != null && !gm.PrimaryPlayer.IsInputOverridden
-                && Convert.ToBoolean(Invoke(mod, "NativeFloorReady", Read(mod, "currentFloorDescriptor")));
+                && Convert.ToBoolean(InvokeStatic("EtgMultiplayer.EtgMultiplayerPlugin", "NativeFloorReady",
+                    Read(mod, "currentFloorDescriptor")));
         }, 180f);
         player = GameManager.Instance.PrimaryPlayer;
         Require(!player.healthHaver.PreventAllDamage, "Damage must remain enabled.");
@@ -406,6 +407,28 @@ public sealed partial class GunSyncFixture : BaseUnityPlugin
         }
         if (match == null) throw new MissingMethodException(target.GetType().Name, name);
         return match.Invoke(target, args);
+    }
+
+    private static object InvokeStatic(string typeName, string name, params object[] args)
+    {
+        Type type = AccessTools.TypeByName(typeName);
+        Require(type != null, "Call type missing: " + typeName);
+        MethodInfo match = null;
+        foreach (MethodInfo method in type.GetMethods(BindingFlags.Static
+            | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (method.Name != name) continue;
+            ParameterInfo[] parameters = method.GetParameters();
+            if (parameters.Length != args.Length) continue;
+            bool valid = true;
+            for (int i = 0; i < args.Length; i++)
+                if (args[i] != null && !parameters[i].ParameterType.IsInstanceOfType(args[i])) valid = false;
+            if (!valid) continue;
+            if (match != null) throw new AmbiguousMatchException(type.Name + "." + name);
+            match = method;
+        }
+        if (match == null) throw new MissingMethodException(type.FullName, name);
+        return match.Invoke(null, args);
     }
 
     private static string Arg(string name)
