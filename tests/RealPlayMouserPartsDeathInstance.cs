@@ -225,6 +225,22 @@ public sealed partial class RealPlayProbe
                 + "the helmet half is N/A-with-proof by this live-prefab scan, not a new closing condition.");
     }
 
+    private static System.Reflection.FieldInfo mouserFirstFrameField;
+
+    // 只读证据：HealthHaver.isFirstFrame 是 private 字段（decompiled/HealthHaver.cs:212），
+    // 驱动只读取并发布，不修改它；致死仍只经原生 ApplyDamage。
+    private static bool MouserIsFirstFrame(HealthHaver health)
+    {
+        try
+        {
+            if (mouserFirstFrameField == null)
+                mouserFirstFrameField = AccessTools.Field(typeof(HealthHaver), "isFirstFrame");
+            if (mouserFirstFrameField == null) return false;
+            return (bool)mouserFirstFrameField.GetValue(health);
+        }
+        catch (Exception) { return false; }
+    }
+
     private void MouserScanShards()
     {
         if (mouserShardNames.Count == 0) return;
@@ -415,6 +431,18 @@ public sealed partial class RealPlayProbe
                     long roundDeathWall = 0;
                     bool spawned = false;
                     bool dead = false;
+                    int framesWaited = 0;
+                    float healthBefore = -1f;
+                    float healthAfter = -1f;
+                    bool isVulnerableBefore = false;
+                    bool preventAllDamageBefore = false;
+                    bool isFirstFrameBefore = false;
+                    bool clearedVulnerable = false;
+                    bool clearedPreventAllDamage = false;
+                    bool damageApplied = false;
+                    bool deadAfterDamage = false;
+                    bool damageReducedHealth = false;
+                    int damageAttempts = 0;
                     Vector2 point = new Vector2(center.x + 2f + roundIndex * 1.5f, center.y);
                     try
                     {
@@ -442,14 +470,41 @@ public sealed partial class RealPlayProbe
                         float registerUntil = Time.realtimeSinceStartup + 6f;
                         int key;
                         while (Time.realtimeSinceStartup < registerUntil && CoalFindState(mouserActor, out key) == null)
+                        {
+                            framesWaited++;
                             yield return null;
+                        }
+                        // momus-203 r1 修窗：至少等一帧，让 HealthHaver.Update() 把私有 isFirstFrame 清成
+                        // false（decompiled/HealthHaver.cs:442 与 :608）；否则同帧 ApplyDamage 被首帧门吞掉。
+                        framesWaited++;
+                        yield return null;
                         if (mouserActor.healthHaver != null)
                         {
+                            HealthHaver hh = mouserActor.healthHaver;
+                            healthBefore = hh.GetCurrentHealth();
+                            try { isVulnerableBefore = hh.IsVulnerable; } catch (Exception) { }
+                            try { preventAllDamageBefore = hh.PreventAllDamage; } catch (Exception) { }
+                            isFirstFrameBefore = MouserIsFirstFrame(hh);
+                            if (!isVulnerableBefore)
+                            {
+                                try { hh.IsVulnerable = true; } catch (Exception) { }
+                                clearedVulnerable = true;
+                            }
+                            if (preventAllDamageBefore)
+                            {
+                                try { hh.PreventAllDamage = false; } catch (Exception) { }
+                                clearedPreventAllDamage = true;
+                            }
                             try
                             {
-                                mouserActor.healthHaver.ApplyDamage(1000000f, Vector2.up, "etgm-t205-fatal",
-                                    CoreDamageTypes.None, DamageCategory.Normal, true);
+                                hh.ApplyDamage(1000000f, Vector2.up, "etgm-t205-fatal",
+                                    CoreDamageTypes.None, DamageCategory.Unstoppable, true);
+                                damageApplied = true;
+                                damageAttempts = 1;
                                 roundDeathWall = MouserWallMs();
+                                healthAfter = hh.GetCurrentHealth();
+                                deadAfterDamage = hh.IsDead;
+                                damageReducedHealth = healthAfter < healthBefore;
                             }
                             catch (Exception error)
                             {
@@ -460,10 +515,33 @@ public sealed partial class RealPlayProbe
                         float settle = Time.realtimeSinceStartup + MouserRoundSettleSeconds;
                         while (Time.realtimeSinceStartup < settle)
                         {
-                            if (mouserActor != null && mouserActor.healthHaver != null
-                                && mouserActor.healthHaver.IsDead) dead = true;
+                            if (mouserActor != null && mouserActor.healthHaver != null)
+                            {
+                                if (mouserActor.healthHaver.IsDead) dead = true;
+                                healthAfter = mouserActor.healthHaver.GetCurrentHealth();
+                            }
                             MouserScanShards();
                             yield return null;
+                        }
+                        if (!damageApplied)
+                        {
+                            // 已由上面的 harness failure 记录；这里不再冒充死亡。
+                        }
+                        else if (!damageReducedHealth && healthAfter >= healthBefore)
+                        {
+                            MouserHarnessFailure("native lethal ApplyDamage did not reduce Mouser health in round "
+                                + roundIndex + " (before=" + healthBefore.ToString("0.###", CultureInfo.InvariantCulture)
+                                + " after=" + healthAfter.ToString("0.###", CultureInfo.InvariantCulture)
+                                + " isVulnerable=" + isVulnerableBefore + " preventAllDamage=" + preventAllDamageBefore
+                                + " isFirstFrame=" + isFirstFrameBefore + " framesWaited=" + framesWaited
+                                + "); stop with evidence, no retry, no product claim");
+                        }
+                        else if (!dead)
+                        {
+                            MouserHarnessFailure("native lethal ApplyDamage reduced but did not kill Mouser in round "
+                                + roundIndex + " (before=" + healthBefore.ToString("0.###", CultureInfo.InvariantCulture)
+                                + " after=" + healthAfter.ToString("0.###", CultureInfo.InvariantCulture)
+                                + " attempts=" + damageAttempts + ")");
                         }
                         if (dead) mouserDeadCount++;
                     }
@@ -472,6 +550,16 @@ public sealed partial class RealPlayProbe
                         "round", roundIndex, "startWallMs", roundStart,
                         "spawnWallMs", roundSpawnWall, "deathWallMs", roundDeathWall,
                         "spawned", spawned, "deathObserved", dead,
+                        "framesWaited", framesWaited,
+                        "healthBefore", healthBefore, "healthAfter", healthAfter,
+                        "isVulnerableBefore", isVulnerableBefore,
+                        "preventAllDamageBefore", preventAllDamageBefore,
+                        "isFirstFrameBefore", isFirstFrameBefore,
+                        "clearedVulnerable", clearedVulnerable,
+                        "clearedPreventAllDamage", clearedPreventAllDamage,
+                        "damageAttempts", damageAttempts,
+                        "damageApplied", damageApplied, "deadAfterDamage", deadAfterDamage,
+                        "damageReducedHealth", damageReducedHealth,
                         "shardCount", count,
                         "firstShardWallMs", mouserFirstShardWallMs,
                         "shardNames", MouserRoundShardNames()));
