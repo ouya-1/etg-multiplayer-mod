@@ -5,9 +5,9 @@
   "test_id": "enemy-presentation-discovery:coal-parts-pose",
   "issue_title": "[小怪表现待核] CoalGuy：入场 / 战斗 / 离场：独立子动画与挂点",
   "guid": "9d50684ce2c044e880878e86dbada919",
-  "native_status": "wired_not_run",
+  "native_status": "native_passed",
   "performance_status": "not_applicable",
-  "performance_status_detail": "票面无 Performance 关闭条件；本票只有单轴 Motion（groups=1/seconds=30），不建 perf 轴。",
+  "performance_status_detail": "票面无 Performance 关闭条件；本票仅单轴 Motion（groups=1/seconds=30），不建 perf 轴、不写成流畅验收。",
   "close_eligible": false,
   "native_entry": {
     "admitted": true,
@@ -109,7 +109,33 @@
     "C45 非死亡离场未跑：eyes 无专属原生方法、矩阵未证实，如实记录不据此拒绝关闭。",
     "Jammed、增益/精英、Turbo 条件态、矩阵非本 focus 层的格不在本票范围，未覆盖。",
     "只有 base 变体；不同角色/不同种子组合不覆盖。",
-    "原生窗口固定为 Motion groups=1/seconds=30、帧率 60（wrapper 不暴露 -windowed）。"
+    "原生窗口固定为 Motion groups=1/seconds=30、帧率 60（wrapper 不暴露 -windowed）。",
+    "evidenceNotes（B 两条：replicaGone 为产品按预期移除副本、client phases=[]/deathObserved=false 为 B 不驱动相位机）为 evidence-only 披露，不是未覆盖缺口，未据此加减判据。",
+    "actor 全树非 root 的第二个 tk2dSpriteAnimator（实测 2）仅以 actorChildAnimatorCount evidence-only 披露；票面独立子动画判据只数绑定 eyes 子树（=1）。"
   ],
-  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。 【修正记录】计划文字写 53B 漏算 frame u16；实际记录 55B（frame@49/seq@51、MaxRecords=21），B 端 frame≤2 用该字段判定；opcode 0x1D/Revision 133/单轴 Motion 均未变。 【r1 夹具修正】r1 FAIL_HARNESS/FIXTURE：原 childAnimatorCount 数了 actor 全树非 root（实测 2），改为只数票面绑定 eyes 子树（期望 1）+ actorChildAnimatorCount evidence-only 披露；不占产品退回、不改产品/判据、不扩关闭条件。 【r2 夹具分类修正】r2 FAIL_HARNESS/FIXTURE：B 的 replicaGone 是产品按预期移除副本、票面/计划明确 evidence-only，已从 unobservedItems 移到独立 evidence 字段 evidenceNotes/replicaGone；wrapper G1 继续严格要求 unobservedItems 为空（未放松）；B phases=[]/deathObserved=false 随分类修正如实记录、不另加判据；不占产品退回、不改产品。"
+  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。 【修正记录】计划文字写 53B 漏算 frame u16；实际记录 55B（frame@49/seq@51、MaxRecords=21），B 端 frame≤2 用该字段判定；opcode 0x1D/Revision 133/单轴 Motion 均未变。 【r1 夹具修正】r1 FAIL_HARNESS/FIXTURE：原 childAnimatorCount 数了 actor 全树非 root（实测 2），改为只数票面绑定 eyes 子树（期望 1）+ actorChildAnimatorCount evidence-only 披露；不占产品退回、不改产品/判据、不扩关闭条件。 【r2 夹具分类修正】r2 FAIL_HARNESS/FIXTURE：B 的 replicaGone 是产品按预期移除副本、票面/计划明确 evidence-only，已从 unobservedItems 移到独立 evidence 字段 evidenceNotes/replicaGone；wrapper G1 继续严格要求 unobservedItems 为空（未放松）；B phases=[]/deathObserved=false 随分类修正如实记录、不另加判据；不占产品退回、不改产品。 【r1/r2/r3 夹具修链】r1 计数口径（bound eyes subtree=1、actor 全树=2 evidence-only）→ r2 replicaGone 从 unobservedItems 移到 evidenceNotes/replicaGone（wrapper 仍要求 unobservedItems 空）→ r3 单轴 Motion G1-G9 全绿；55B frame 补算记录布局在 r3 前置完成。r3 证据目录保留；r1/r2 证据保留（build/native196-r1-20261020-062817Z、build/native196-r2-20261020-063359Z）。",
+  "native_status_detail": "r1/r2/r3 三轮均为夹具/判据修复、无产品退回，r3 单轴 Motion 原生通过：r1（FAIL_HARNESS/FIXTURE）childAnimatorCount 误数 actor 全树非 root（实测 2），改为只数票面绑定 eyes 子树（期望 1），actor 全树计数作 evidence-only；r2（FAIL_HARNESS/FIXTURE）replicaGone 被误列入 unobservedItems，改为独立 evidence 字段 evidenceNotes/replicaGone（产品按预期移除副本），wrapper 仍严格要求 unobservedItems 为空；r3（head ce5bc03、候选 50440F6D@6973e39、Out build/native196-r3-20261020-063805Z）G1-G9 全 true、problems 空、A/B 均 NATIVE_OBSERVED_REVIEW_REQUIRED、unobservedItems 空、B evidenceNotes 两条为 evidence-only。另按 momus-203 裁定把计划漏算的 frame u16 补入记录布局（RecordSize=55/MaxRecords=21/frame@49/seq@51）。",
+  "verification": "单轴 Motion 原生通过（候选 DLL SHA256 50440F6D1AF7DA9E5FAEFDBB68C65BD1B070CC982782F06D3A590525D9AA67A2@candidateSourceCommit=6973e39、tests-only 后继 head=ce5bc03；产品 src 未变）：Out build/native196-r3-20261020-063805Z；case-result.json SHA256 369C90C089B86C2B1EE7386482C0742C4BB70AB8D25543DD42F0B4742FE280FB；A/projectile-instance.json SHA256 3FD11FD2240D828A14E856D7251E5CEDB991C9ED5F0D847E0E129E981A223F39；B/projectile-instance.json SHA256 55E81BD37E1EF04173939737D8585D5CFE5838DB39EF1B4A064B8D9EDB2628C6。G1-G9 全 true、problems 空、A/B validated/passed=true、harnessFailed=false、unobservedItems=[]、expectedRevision=133、runnerExit=0、remainingGamePids 空。",
+  "native_evidence": {
+    "out": "build/native196-r3-20261020-063805Z",
+    "caseResultSha256": "369C90C089B86C2B1EE7386482C0742C4BB70AB8D25543DD42F0B4742FE280FB",
+    "peerASha256": "3FD11FD2240D828A14E856D7251E5CEDB991C9ED5F0D847E0E129E981A223F39",
+    "peerBSha256": "55E81BD37E1EF04173939737D8585D5CFE5838DB39EF1B4A064B8D9EDB2628C6",
+    "gates": {
+      "G1": true,
+      "G2": true,
+      "G3": true,
+      "G4": true,
+      "G5": true,
+      "G6": true,
+      "G7": true,
+      "G8": true,
+      "G9": true
+    },
+    "problems": [],
+    "sampleCounts": {
+      "A": 265,
+      "B": 246
+    }
+  }
 }
