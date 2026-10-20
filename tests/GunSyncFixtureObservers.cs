@@ -16,6 +16,7 @@ public sealed partial class GunSyncFixture
     private long previousFrameTick;
     private float nextVisualSample, nextScreenshot;
     private readonly Dictionary<string, string> lastChildren = new Dictionary<string, string>();
+    private readonly HashSet<string> visualChildErrors = new HashSet<string>();
     private readonly Dictionary<string, int> nativeCalls = new Dictionary<string, int>();
     private bool functional;
     private int footerOffset, phaseOffset, wireRows;
@@ -207,6 +208,10 @@ public sealed partial class GunSyncFixture
     private void SampleNativeGun(Gun native, string side)
     {
         if (native == null) { SampleAbsent(side); return; }
+        // The target gun's own sprite is the primary sample. A missing sprite here is a real
+        // defect, not an uninitialized child animator, so it stays fail-closed as FIXTURE_ERROR.
+        Require(native.sprite != null, "Native gun sprite unavailable for " + side + " ("
+            + ObjectName(native) + "); fail-closed, no fake gun sample.");
         Transform origin = native.CurrentOwner != null ? native.CurrentOwner.transform : player.transform;
         Light light = native.light;
         Vector3 rootPosition = native.transform.position - origin.position;
@@ -274,12 +279,44 @@ public sealed partial class GunSyncFixture
         visualRows++;
     }
 
+    private void SkipBrokenChild(string side, tk2dSpriteAnimator animator, Exception error)
+    {
+        // Only unexpected animator read failures are dropped; a null clip is not an exception.
+        observationDrops++;
+        string key = side + "/" + ObjectName(animator);
+        if (!visualChildErrors.Add(key)) return;
+        Note("visual-children-error", key + " reason=" + error.GetType().Name + ": " + error.Message
+            + "; unexpected animator read failure; row skipped (observationDrops++)");
+    }
+
     private void SampleChildren(GameObject owner, string side)
     {
         List<string> state = new List<string>();
         foreach (tk2dSpriteAnimator animator in owner.GetComponentsInChildren<tk2dSpriteAnimator>(true))
-            state.Add("anim:" + animator.name + ":" + (animator.CurrentClip != null ? animator.CurrentClip.name : "NA")
-                + ":" + animator.CurrentFrame + ":" + animator.gameObject.activeInHierarchy);
+        {
+            if (animator == null)
+            {
+                // Definite observed state, not a dropped sample: keep the row, frame unknown = -1.
+                state.Add("anim:null:NA:-1:NA");
+                continue;
+            }
+            tk2dSpriteAnimationClip clip;
+            try { clip = animator.CurrentClip; }
+            catch (Exception error) { SkipBrokenChild(side, animator, error); continue; }
+            if (clip == null)
+            {
+                // A null clip is a definite state (animator exists but no frame yet): keep the row
+                // with the existing NA/-1 sentinel style and do not count it as a dropped sample.
+                state.Add("anim:" + animator.name + ":NA:-1:" + animator.gameObject.activeInHierarchy);
+                continue;
+            }
+            try
+            {
+                state.Add("anim:" + animator.name + ":" + clip.name + ":" + animator.CurrentFrame
+                    + ":" + animator.gameObject.activeInHierarchy);
+            }
+            catch (Exception error) { SkipBrokenChild(side, animator, error); }
+        }
         foreach (ParticleSystem particles in owner.GetComponentsInChildren<ParticleSystem>(true))
             state.Add("particles:" + particles.name + ":" + particles.particleCount + ":" + particles.isPlaying);
         foreach (tk2dBaseSprite child in owner.GetComponentsInChildren<tk2dBaseSprite>(true))
