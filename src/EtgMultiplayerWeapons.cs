@@ -276,6 +276,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<ushort, GunVisualResource> gunVisualResourcesByHash =
             new Dictionary<ushort, GunVisualResource>();
         private readonly List<tk2dSpriteCollectionData> collectionIndex = new List<tk2dSpriteCollectionData>();
+        // 同一枪 id 下原生允许的另一种图集形态（TransformGunSynergyProcessor 换图集但保留 id），
+        // key=((ulong)gunId<<16)|atlasHash，与 gunVisualResourcesByHash 一样有界、命中时复验。
+        private readonly Dictionary<ulong, GunVisualResource> provenFormGunVisuals =
+            new Dictionary<ulong, GunVisualResource>();
         private bool collectionIndexReady;
         private const int GunVisualCacheCapacity = 128;
         private const float GunAtlasRetrySeconds = 1f;
@@ -1090,11 +1094,19 @@ namespace EtgMultiplayer
                     ushort localHash = CollectionHash(known.collection);
                     if (localHash != incomingHash)
                     {
-                        descriptorHashMismatch++;
-                        descriptorRefused++;
-                        descriptorLastRefusal = "gun" + incomingGunId + " remote" + incomingHash
-                            + " local" + localHash + " sprite" + BitConverter.ToUInt16(data, 12);
-                        return fresh;
+                        // A gun whose id is the base form can legitimately be drawn from another
+                        // atlas after a native transform.  Accept only an atlas this same gun's own
+                        // processor edges prove; otherwise the original refusal stands unchanged.
+                        GunVisualResource form = ResolveProvenFormGunVisual(incomingGunId, incomingHash,
+                            BitConverter.ToUInt16(data, 12));
+                        if (form == null)
+                        {
+                            descriptorHashMismatch++;
+                            descriptorRefused++;
+                            descriptorLastRefusal = "gun" + incomingGunId + " remote" + incomingHash
+                                + " local" + localHash + " sprite" + BitConverter.ToUInt16(data, 12);
+                            return fresh;
+                        }
                     }
                 }
                 else if (ResolveGunVisualByHash(incomingHash, BitConverter.ToUInt16(data, 12)) == null)
@@ -1799,16 +1811,22 @@ namespace EtgMultiplayer
             ushort localCollectionHash = CollectionHash(resource.collection);
             if (descriptor.collectionHash != localCollectionHash)
             {
-                descriptorHashMismatch++;
-                // Which gun, and the two numbers: a bare count cannot be told apart from a real
-                // content difference, and this one gates drawing entirely.
-                descriptorLastRefusal = "draw gun" + peer.remoteGunId + " remote" + descriptor.collectionHash
-                    + " local" + localCollectionHash + " sprite" + descriptor.baseSpriteId;
-                RetireRemoteCharge(slot, "collection-mismatch");
-                if (exists) DisposeRemoteGunVisual(slot, "collection-mismatch");
-                RetireRemoteGunPresentation(slot, "collection-mismatch");
-                LogRemoteGun(slot, peer, "collection-mismatch");
-                return;
+                GunVisualResource form = ResolveProvenFormGunVisual(peer.remoteGunId,
+                    descriptor.collectionHash, descriptor.baseSpriteId);
+                if (form == null)
+                {
+                    descriptorHashMismatch++;
+                    // Which gun, and the two numbers: a bare count cannot be told apart from a real
+                    // content difference, and this one gates drawing entirely.
+                    descriptorLastRefusal = "draw gun" + peer.remoteGunId + " remote" + descriptor.collectionHash
+                        + " local" + localCollectionHash + " sprite" + descriptor.baseSpriteId;
+                    RetireRemoteCharge(slot, "collection-mismatch");
+                    if (exists) DisposeRemoteGunVisual(slot, "collection-mismatch");
+                    RetireRemoteGunPresentation(slot, "collection-mismatch");
+                    LogRemoteGun(slot, peer, "collection-mismatch");
+                    return;
+                }
+                resource = form;
             }
             if (!GunSpriteDrawable(resource, peer.remoteGunSprite))
             {
@@ -2492,6 +2510,7 @@ namespace EtgMultiplayer
             remoteChargePools.Clear();
             gunVisualResources.Clear();
             gunVisualResourcesByHash.Clear();
+            provenFormGunVisuals.Clear();
             collectionIndex.Clear();
             collectionIndexReady = false;
             gunAtlasRetryAt = 0f;
@@ -2596,6 +2615,105 @@ namespace EtgMultiplayer
             if (gunVisualResourcesByHash.Count >= GunVisualCacheCapacity) gunVisualResourcesByHash.Clear();
             gunVisualResourcesByHash[hash] = null;
             return null;
+        }
+
+        // A native gun can be drawn from another atlas without its pickup id changing:
+        // TransformGunSynergyProcessor switches the live gun's sprite collection to the target gun's
+        // atlas and back (decompiled/TransformGunSynergyProcessor.cs:44-61; Gun.TransformToTargetGun
+        // keeps the id, decompiled/Gun.cs:1032-1057).  The shooter's descriptor already names the
+        // atlas it is really drawing, so the missing receiver-side step is *proof* that this atlas is
+        // one of the same gun's own native transform edges.  The proof reads only that gun's own
+        // processors - never the global catalog - so an unrelated atlas (or a 16-bit CollectionHash
+        // collision with one) can never be selected by this path; two of the gun's own edges that
+        // would both explain the hash are ambiguous and refused, matching ResolveGunVisualByHash.
+        // A missing type/member (offline stand-ins) or any exception is a refusal, never a crash.
+        private GunVisualResource ResolveProvenFormGunVisual(ushort gunId, ushort atlasHash, ushort baseSprite)
+        {
+            if (gunId == 0 || atlasHash == 0) return null;
+            ulong key = ((ulong)gunId << 16) | atlasHash;
+            try
+            {
+                GunVisualResource cached;
+                if (provenFormGunVisuals.TryGetValue(key, out cached))
+                {
+                    if (cached != null && cached.collection != null
+                        && CollectionHash(cached.collection) == atlasHash
+                        && cached.collection.spriteDefinitions != null
+                        && baseSprite < cached.collection.spriteDefinitions.Length
+                        && cached.collection.spriteDefinitions[baseSprite] != null)
+                    {
+                        cached.spriteId = baseSprite;
+                        return cached;
+                    }
+                    provenFormGunVisuals.Remove(key);
+                }
+                Gun template = PickupObjectDatabase.GetById(gunId) as Gun;
+                // The offline extraction compiles against a Gun stand-in that is not a
+                // UnityEngine.Component; going through object keeps the native downcast and
+                // still compiles there (the guard below then refuses).
+                object templateObject = template;
+                UnityEngine.Component templateComponent = templateObject as UnityEngine.Component;
+                if (templateComponent == null) return null;
+                System.Type processorType = System.Type.GetType(
+                    "TransformGunSynergyProcessor, Assembly-CSharp", false);
+                if (processorType == null)
+                {
+                    System.Reflection.Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+                    for (int i = 0; i < assemblies.Length; i++)
+                    {
+                        if (assemblies[i] == null) continue;
+                        processorType = assemblies[i].GetType("TransformGunSynergyProcessor", false);
+                        if (processorType != null) break;
+                    }
+                }
+                if (processorType == null) return null;
+                System.Reflection.MethodInfo getComponents = typeof(UnityEngine.Component).GetMethod(
+                    "GetComponents", new System.Type[] { typeof(System.Type) });
+                if (getComponents == null) return null;
+                UnityEngine.Component[] processors =
+                    getComponents.Invoke(templateComponent, new object[] { processorType })
+                        as UnityEngine.Component[];
+                if (processors == null) return null;
+                // Every processor is visited (gun 340 carries two; its second one is the 340->649
+                // edge), and only an edge that starts at this very gun id may name the form.
+                System.Reflection.FieldInfo nonSynergyField = processorType.GetField("NonSynergyGunId");
+                System.Reflection.FieldInfo synergyField = processorType.GetField("SynergyGunId");
+                if (nonSynergyField == null || synergyField == null) return null;
+                tk2dSpriteCollectionData formCollection = null;
+                Gun formGun = null;
+                for (int i = 0; i < processors.Length; i++)
+                {
+                    object processor = processors[i];
+                    if (processor == null) continue;
+                    object nonSynergyValue = nonSynergyField.GetValue(processor);
+                    object synergyValue = synergyField.GetValue(processor);
+                    if (!(nonSynergyValue is int) || !(synergyValue is int)) continue;
+                    int nonSynergyId = (int)nonSynergyValue;
+                    int synergyId = (int)synergyValue;
+                    if (nonSynergyId != gunId || synergyId <= 0 || synergyId == gunId) continue;
+                    Gun candidate = PickupObjectDatabase.GetById(synergyId) as Gun;
+                    tk2dBaseSprite candidateSprite = candidate != null ? candidate.GetSprite() : null;
+                    tk2dSpriteCollectionData collection = candidateSprite != null ? candidateSprite.Collection : null;
+                    if (collection == null || CollectionHash(collection) != atlasHash
+                        || collection.spriteDefinitions == null
+                        || baseSprite >= collection.spriteDefinitions.Length
+                        || collection.spriteDefinitions[baseSprite] == null) continue;
+                    if (formCollection != null && !object.ReferenceEquals(formCollection, collection))
+                        return null;
+                    formCollection = collection;
+                    formGun = candidate;
+                }
+                if (formCollection == null) return null;
+                GunVisualResource resource = new GunVisualResource {
+                    nativeGun = formGun, collection = formCollection, spriteId = baseSprite };
+                if (provenFormGunVisuals.Count >= GunVisualCacheCapacity) provenFormGunVisuals.Clear();
+                provenFormGunVisuals[key] = resource;
+                return resource;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         // Bodies are rebuilt or destroyed from several paths (identity change, timeout, floor

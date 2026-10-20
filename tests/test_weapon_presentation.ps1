@@ -61,7 +61,8 @@ $members = @{
         'remoteChargeUnresolved','remoteChargeErrors','remoteChargeLastFlags',
         'UpdateRemoteChargeVisual','RetireRemoteCharge','RetireAllRemoteCharges','DestroyRemoteChargeLevel',
         'SpawnRemoteChargeLevel','EnsureRemoteChargeAnchor','FlipRemoteChargeAnchor','GetRemoteChargeClone',
-        'CloneChargePool','ResolveChargedModule','LevelIndexOf'
+        'CloneChargePool','ResolveChargedModule','LevelIndexOf',
+        'ResolveProvenFormGunVisual','provenFormGunVisuals'
     )
     'EtgMultiplayerPlayerShots.cs' = @('RemoteCasingWorldPosition','SpawnRemoteShellCasing','RemoteGunClipFps','remoteCasingMountFallbacks','remoteCasingsSpawned')
     'EtgMultiplayerGunPresentation.cs' = @('RetireRemoteGunPresentation','RetireAllRemoteGunPresentations','TickRemoteGunPresentation','CreateRemoteMuzzlePool','LogRemoteGunPresentation','UpdateRemoteGunPresentationAnchor','StartRemoteGunPresentation','RemoteGunPresentation','remoteGunPresentations','RemoteGunMuzzlePosition','remoteGunPresentationLogAt','RemoteGunPresentationRecord','RemoteGunPresentationLimit','RemoteGunPresentationLogSeconds')

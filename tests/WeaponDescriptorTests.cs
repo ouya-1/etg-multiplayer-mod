@@ -199,6 +199,14 @@ namespace EtgMultiplayer
                 data[16] = 9; r.p.HandleClientWeaponDescriptor(data, r.peer);
                 return r.p.relays.Count == 1;
             });
+            // Negative control for the proven-form helper: a known gun id whose descriptor names an
+            // atlas no native transform edge of that gun proves is still refused, exactly as before.
+            Case("known gun with unproven atlas still refused", delegate {
+                var r = new Rig(false); var other = Atlas("other-atlas");
+                r.p.IngestWeaponDescriptor(r.peer, Descriptor(10, other));
+                return r.p.DescriptorFor(1) == null && r.p.descriptorHashMismatch == 1
+                    && r.p.descriptorRefused == 1 && r.p.descriptorAccepted == 0;
+            });
         }
 
         private static EtgMultiplayerPlugin NativeWeaponSender(Rig rig)
