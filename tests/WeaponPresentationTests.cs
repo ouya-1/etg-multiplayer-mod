@@ -60,6 +60,7 @@ namespace UnityEngine
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
         public static Vector3 zero { get { return new Vector3(0, 0, 0); } }
+        public static Vector3 one { get { return new Vector3(1, 1, 1); } }
         public static Vector3 up { get { return new Vector3(0, 1, 0); } }
         public static Vector3 right { get { return new Vector3(1, 0, 0); } }
         public Vector3 WithZ(float value) { return new Vector3(x, y, value); }
@@ -69,6 +70,8 @@ namespace UnityEngine
         public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
     }
     public struct Quaternion { public float z; public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; }
+        // sisyphus 裁定（2026-10-21，#221 窄修）：本票 charge 消费者产品代码引用的最小 stand-in 声明；不是产品逻辑。
+        public static Quaternion identity { get { return new Quaternion(); } }
         public static Vector3 operator *(Quaternion q, Vector3 v) { return v; } }
     public struct Color
     {
@@ -89,6 +92,8 @@ namespace UnityEngine
     }
     public class BoxCollider2D : Component { }
     public static class Time { public static float unscaledTime; public static float deltaTime; }
+    // sisyphus 裁定（2026-10-21，#221 窄修）：原生 charge 时钟 BraveTime.DeltaTime 的最小 stand-in 声明；不是产品逻辑。
+    public static class BraveTime { public static float DeltaTime; }
     // #218 窄修：远端弹壳/弹夹重建调用原生 debris 生成与触发；夹具无 Unity 运行时，
     // 用返回 null 的无声 stand-in 结束该路径（断言不覆盖 #218 原生表现）。
     public static class Random { public static float value; }
@@ -112,6 +117,10 @@ namespace UnityEngine
         public static int Clamp(int value, int min, int max) { return Math.Min(max, Math.Max(min, value)); }
         public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public const float Rad2Deg = 57.29578f;
+        // sisyphus 裁定（2026-10-21，#221 窄修）：本票 charge 消费者产品代码引用的最小 stand-in 声明；不是产品逻辑。
+        public const float Deg2Rad = 0.0174532924f;
+        public static float Cos(float value) { return (float)Math.Cos(value); }
+        public static float Sin(float value) { return (float)Math.Sin(value); }
         public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
         public static int Max(int a, int b) { return Math.Max(a, b); }
         public static float Max(float a, float b) { return Math.Max(a, b); }
@@ -212,13 +221,24 @@ public class VFXPool
     public VFXComplex[] effects;
     public void SpawnAtPosition(Vector3 position, float zRotation, Transform parent, Vector2 first, Vector2 second, float depthOffset, bool flag) { }
     public void DestroyAll() { }
+    // sisyphus 裁定（2026-10-21，#221 窄修）：本票 charge 消费者产品代码引用的最小 stand-in 声明；不是产品逻辑。
+    public void ToggleRenderers(bool value) { }
 }
 public class ProjectileModule
 {
     public Projectile projectile;
-    public enum ShootStyle { Projectile, Beam }
+    public enum ShootStyle { Projectile, Beam, Charged }
     public ShootStyle shootStyle;
     public Projectile GetCurrentProjectile() { return projectile; }
+    // sisyphus 裁定（2026-10-21，#221 窄修）：本票 charge 消费者产品代码引用的最小 stand-in 声明；不是产品逻辑。
+    public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
+    public ChargeProjectile GetChargeProjectile(float elapsed) { return chargeProjectiles.Count > 0 ? chargeProjectiles[0] : null; }
+    public class ChargeProjectile
+    {
+        public bool UsesVfx;
+        public VFXPool VfxPool;
+        public bool DelayedVFXDestruction;
+    }
 }
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
 public class PlayerController : Component
