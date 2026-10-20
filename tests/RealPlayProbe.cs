@@ -1438,6 +1438,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (CircleBurstMode) yield return CircleBurstChecks();
                 // #71: the original Meduzi stone-eyes instance has its own check group.
                 else if (MeduziStoneEyesMode) yield return MeduziStoneEyesChecks();
+                // #203: the Tarnisher sub-object phase entry owns its own check group.
+                else if (TarnisherPartsMode) yield return TarnisherPartsPoseChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }

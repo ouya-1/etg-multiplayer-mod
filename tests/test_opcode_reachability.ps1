@@ -704,6 +704,10 @@ function Invoke-TransportPolicyCheck {
         # by the next 1 s snapshot and a per-entity seq rejects reordering), so the audited table
         # puts it on the State lane while the legacy classification would still fall back to Event.
         0xC2 = 'State'
+        # #203: the Tarnisher vfx/shadow child-phase mirror is replaceable state too (a lost tick is
+        # repaired by the next 10 Hz snapshot and a per-entity/per-track seq rejects reordering), so
+        # the audited table puts 0xC3 on the State lane while the legacy classification falls back to Event.
+        0xC3 = 'State'
         # #207: the SnakeGuy vfx child-animation phase is replaceable state too (a lost change is
         # repaired by the 30-frame heartbeat, and the per-entity seq rejects reordering), so the
         # audited table puts 0xC4 on the State lane while the legacy classification falls back to Event.

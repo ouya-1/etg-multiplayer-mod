@@ -1556,6 +1556,8 @@ namespace EtgMultiplayer
             ProfileMark("ghosts");
             ProfileCombatBegin();
             TickCombat(dt);
+            // #203：客户端应用独立子物体相位（仅 IsClient 分支生效；host 端不做）。
+            TickEnemySubParts(dt);
             ProfileCombatMark(CombatProfilePart.Core);
             // 计划 14.4：HUD 作用域的每帧驱动（原生只在拾取/换钥匙/进出前厅时调那个方法）。
             TickConsumablesHudScope();
@@ -2845,6 +2847,9 @@ namespace EtgMultiplayer
                     enemySnapTimer = EnemySnapInterval;
                     BroadcastEnemySnap();
                 }
+                // #203：独立子物体相位的采样/广播（本票 GUID 的 vfx/shadow 路径/挂点 + clip 名
+                // + frame + 局部变换；10 Hz 与 0x10 同节拍，加法型、不改根通道）。
+                BroadcastEnemySubParts();
                 // #240：血量镜像的采样/快照（只读本端 `HealthHaver`，不改变任何伤害链）。
                 TickEnemyHealth(dt);
                 // #207：SnakeGuy vfx 子物体相位的采样（变化即发 + 30 帧心跳；不改根 0x10）。
@@ -5945,6 +5950,9 @@ namespace EtgMultiplayer
             // #207：主机权威的 SnakeGuy vfx 子物体相位（子路径 + clip 名 + frame + 局部变换，
             // 独立于根 0x10；旧端在两处静默丢弃该 opcode）。
             else if (type == EnemyChildAnimWire.Message) { if (IsClient) HandleEnemyChildAnim(data); }
+            // #203：主机权威的 Tarnisher 独立子物体相位（vfx/shadow 路径/挂点 + clip 名 + frame
+            // + 局部变换，独立于根 0x10；旧端在两处静默丢弃该 opcode）。
+            else if (type == EnemySubPartsWire.Message) { if (IsClient) HandleEnemySubParts(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6200,6 +6208,10 @@ namespace EtgMultiplayer
                 // magic/type/count/revision/保留位 + 严格长度（截断的包绝不半解码成"某几个子相位"）。
                 case EnemyChildAnimWire.Message:
                     return EnemyChildAnimWire.Validate(data, ProtocolRevision);
+                // #203：独立子物体相位包。形状的真源是 `EnemySubPartsWire`（Unity-free）：
+                // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
+                case EnemySubPartsWire.Message:
+                    return EnemySubPartsWire.Validate(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
