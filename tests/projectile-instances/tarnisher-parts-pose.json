@@ -20,8 +20,8 @@
     "不阻断条：0xC3 是加法型；旧端在 IsCompletePacket default 与 IsWorldPayload 白名单两处静默丢弃它，根 0x10 一个字节不变（仅由 test_opcode_reachability 与编译期结构确认，不在本票原生测试中伪造旧端）。"
   ],
   "closure_requires": "prometheus 原生交付 + momus 复审 + atlas 写票；本记录、夹具和包装脚本本身不关闭 #203，也不得把离线检查写成通过。",
-  "native_status": "wired_not_run",
-  "native_status_detail": "未跑原生通过。r1 Motion 实测为 FAIL_HARNESS（夹具）：旧 wrapper 固定 ≥600 行下限与实测实例窗口不匹配（A 497 行/4.744s、B 425 行/4.495s、drops=0），lead/momus 裁定只把行数下限改为按 peer 实测窗口推导：observedSpanSeconds=该 peer 最后一行 wallMs−第一行 wallMs（A/B 各自，须 ≥4.0s）；expectedRows=ceil(observedSpanSeconds×55)、tolerance=0.5；minRows=max(300, ceil(observedSpanSeconds×30))；其余 G1-G9 判据/阈值不变。r2（候选 37BD1706@58f2125，HEAD 77c3fc1）判 FAIL_HARNESS/FIXTURE（非产品缺陷）：G3 入场窗起点早于 B 首个已应用 vfxClip 样本（A wall 5510 blank vs B None，B 于 5523 才应用首个 clip）；G4 wrongClip 扫描无下一 A change 时越过 deathWall，把死亡后 blank 采样计入（75 行全部在 deathWall 之后）；G5 缺少 death 前最后 A 样本作基线，漏检真实 bite_miss_vfx→blank 变化（A 99131、deathWall 99122）。bounded 修：G3 起点=max(replicaFound+100ms, B 首个已应用 vfxClip 样本 wall)；G4 wrongClip 扫描上界=min(下一 A change, deathWall)；G5 以 deathWall 前最后 A 样本为基线（change 落在 deathWall 后首个样本）；B 阈值 500ms/30 帧/frame≤2 与其余 G1-G9 一字未动；r2 原始 A/B 证据保留，同候选不重冻，r3 单次待跑。",
+  "native_status": "native_passed",
+  "native_status_detail": "r1/r2/r3 三轮全部为夹具/判据修复、无产品退回：r1 Motion FAIL_HARNESS（固定≥600行下限 vs 实测窗口 A 497/4.744s、B 425/4.495s）→ 改为按 peer 实测窗口推导（span≥4.0s；expectedRows=ceil(span×55)、tolerance=0.5、minRows=max(300,ceil(span×30))）；r2（head 77c3fc1）FAIL_HARNESS/FIXTURE（G3 入场窗起点早于 B 首个已应用 vfxClip、G4 wrongClip 扫描越过 deathWall 计入死亡后 blank、G5 缺 death 前基线致漏检 bite_miss_vfx→blank）→ 修为 G3 起点=max(replicaFound+100ms, B 首个已应用 vfxClip)、G4 上界=min(下一 A change, deathWall)、G5 以 deathWall 前最后 A 样本为基线，阈值 500ms/30帧/frame≤2 一字未动；r3（head c370ca8、Out build/native203-r3-20261020-050828Z、候选 37BD1706@58f2125）G1-G9 全过：G3 pairs=130/viol=0、G4 changes=2 entries=2 lat=116/82ms frameDiff=0/0 wrong=0、G5 changes=1 entry latency=23ms frameDiff=0、G9 458/464 行 span=5.178/4.947s、A sent 76=B received/applied 76、shadowApplied=38；未重跑凑绿，原始 A/B 证据保留。",
   "native_entry": {
     "admitted": true,
     "issue_id": 203,
@@ -57,7 +57,7 @@
       "-ScreenshotCapture unity",
       "-TimeoutSeconds 360"
     ],
-    "status": "wired_not_run"
+    "status": "native_passed"
   },
   "measured_revision_expected": 133,
   "measured_opcode": "0xC3",
@@ -75,11 +75,19 @@
     "r1_client_observedSpanSeconds": 4.495,
     "r1_authority_rows": 497,
     "r1_client_rows": 425,
-    "r1_sampleDrops": 0
+    "r1_sampleDrops": 0,
+    "r3_authority_observedSpanSeconds": 5.178,
+    "r3_client_observedSpanSeconds": 4.947,
+    "r3_authority_rows": 458,
+    "r3_client_rows": 464,
+    "r3_entryLatencyP50Ms": 82,
+    "r3_entryLatencyP95Ms": 116,
+    "r3_entryLatencyMaxMs": 116,
+    "r3_frameDiffWorst": 0
   },
   "close_eligible": false,
   "issue_closure_eligible": false,
-  "verification": "未跑原生：r1 Motion FAIL_HARNESS（夹具行数下限），按 lead/momus 裁定 bounded 修后待 Motion r2 单次；产品判据未放松。",
+  "verification": "r3 绿灯：candidate 37BD1706@58f2125（head c370ca8；Out build/native203-r3-20261020-050828Z）；case-result SHA256 5613CDA2766D1A1E9D6DAB7AF6C1C437FCEC472CC49E1BCA1C5471E813ED50B9；A SHA256 D1DC2D8963A82BCD40A2015A5D096377AB18CC07F38F8A69ECDEF0896A9635C2；B SHA256 522F0C962653028F8E39E270BFDF77266F0EA3E0ADB5F28BBBDF6A6EE9736B4A",
   "uncovered": [
     "无性能轴（票面无）：不测帧耗时/GC。",
     "Jammed/增益精英/Turbo/矩阵非本 focus 层不测。",
@@ -90,5 +98,5 @@
     "自然生成路径不测：只跑当前房间内单实例。",
     "四人/异地/非 60fps 不覆盖：固定 RoleCount=2、本机双进程、-ProjectileFrameRate 60。"
   ],
-  "notes": "本票的 0xC3 通道、分发表、World/TransportPolicy、opcode 审计行与 5 个共享夹具落点都在同一 patch 内；主树在提交放行前保持本票路径改动。包装脚本只允许对冻结 retained 候选与 build 下全新 Out 执行一次本轴；不重跑凑绿。"
+  "notes": "本票的 0xC3 通道、分发表、World/TransportPolicy、opcode 审计行与 5 个共享夹具落点都在同一 patch 内；主树在提交放行前保持本票路径改动。包装脚本只允许对冻结 retained 候选与 build 下全新 Out 执行一次本轴；不重跑凑绿。 r3 证据注记：B.replicaGone=true（产品在窗口末前移除副本，按证据发布、不阻断）；B.replicaBinding.replicaName=null 但 wireId=60 且两端按本票 GUID 过滤（B 端只接受本票 GUID 实例），绑定成立；B counters spriteMismatch=4 为应用中间态瞬时计数，B 端 sprite 自检 443 行 0 不匹配；saveAudit 的 FORMAL_SAVE_MISSING/SAVE_FILE_SET_CHANGED/FORMAL_SAVE_METADATA_CHANGED 为既有基线差异；entryLatency p50=82ms/p95=116ms/max=116ms、frameDiffWorst=0；A/B 行数 458/464、drops=0。"
 }
