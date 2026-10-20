@@ -213,6 +213,30 @@ namespace EtgMultiplayer
                 return accepted135 && Host.projectileSnapshotShapeRejected == rejected + before
                     && Host.projectileSnapshotsReceived == received + 1;
             });
+            Case("F8", delegate
+            {
+                // 内层预算边界（#246 native 回归修复）：0x30 16B 头后 count=23 ⇒ 16+23*48=1120 ≤ MaxInnerPayload(1164)，
+                // count=24 ⇒ 1168 超 datagram 预算，收端形状门必须拒绝（发送端只发 ≤23 记录/包）。
+                Time.unscaledTime = 10f;
+                byte[] p23 = new byte[ProjectileHeaderSize + 23 * ProjectileRecordSize];
+                BitConverter.GetBytes(0x4D475445u).CopyTo(p23, 0);
+                p23[4] = 0x30; p23[5] = ProtocolRevision; p23[6] = 23; p23[7] = 0;
+                BitConverter.GetBytes(2u).CopyTo(p23, 8);
+                BitConverter.GetBytes(2000u).CopyTo(p23, ProjectileSourceOffset);
+                long received = Host.projectileSnapshotsReceived;
+                long rejected = Host.projectileSnapshotShapeRejected;
+                Host.HandleProjectileSnapshot(p23);
+                bool accepted23 = Host.projectileSnapshotsReceived == received + 1
+                    && Host.projectileSnapshotShapeRejected == rejected;
+                byte[] p24 = new byte[ProjectileHeaderSize + 24 * ProjectileRecordSize];
+                Array.Copy(p23, p24, ProjectileHeaderSize); p24[6] = 24;
+                Host.HandleProjectileSnapshot(p24);
+                bool rejected24 = Host.projectileSnapshotShapeRejected == rejected + 1
+                    && Host.projectileSnapshotsReceived == received + 1;
+                return accepted23 && rejected24
+                    && ProjectileHeaderSize + 23 * ProjectileRecordSize == 1120
+                    && 1120 <= 1164;
+            });
             Console.WriteLine("HYBRID-SOURCE-CLOCK checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

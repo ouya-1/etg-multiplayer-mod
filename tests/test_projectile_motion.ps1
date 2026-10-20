@@ -37,7 +37,7 @@ try {
     foreach ($path in $parsers) { Add-Type -Path $path }
     $text = [IO.File]::ReadAllText($source)
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
-    $names = @('NetworkProjectile', 'MsgProjectileSnapshot', 'ProjectileHeaderSize', 'ProjectileSourceOffset', 'ProjectileRecordSize', 'ProjectileSnapshotInterval', 'TrapOwnerFamily',
+    $names = @('NetworkProjectile', 'MsgProjectileSnapshot', 'ProjectileHeaderSize', 'ProjectileSourceOffset', 'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'ProjectileSnapshotInterval', 'TrapOwnerFamily',
         'hostProjectiles', 'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
         'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'ReadHostProjectile', 'TickProjectileSync',

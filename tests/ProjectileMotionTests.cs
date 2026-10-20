@@ -411,7 +411,7 @@ namespace EtgMultiplayer
                     });
                 p.projectileSequence = uint.MaxValue - 1;
                 byte[] held = null, heldExpected = null;
-                foreach (int count in new[] { 1, 2, 24 })
+                foreach (int count in new[] { 1, 2, 23 })
                 {
                     uint sequence = unchecked(p.projectileSequence + 1);
                     byte[] expected;
@@ -453,16 +453,16 @@ namespace EtgMultiplayer
                     id = i, owner = 42, position = new Vector3(i, -2.5f, 0),
                     velocity = new Vector2(260, -44), damage = .5f, scale = Vector2.one
                 });
-                for (int i = 0; i < 40; i++) p.BroadcastProjectileChunk(states, 0, 24, 0u);
+                for (int i = 0; i < 40; i++) p.BroadcastProjectileChunk(states, 0, 23, 0u);
                 var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
                 Require(method != null, "CLR allocation counter is unavailable; allocation acceptance was not measured.");
                 Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
                 const int packets = 4000;
                 long before = allocated();
-                for (int i = 0; i < packets; i++) p.BroadcastProjectileChunk(states, 0, 24, 0u);
+                for (int i = 0; i < packets; i++) p.BroadcastProjectileChunk(states, 0, 23, 0u);
                 long bytes = allocated() - before;
                 long budget = (p.published.Length + 64L) * packets;
-                Console.WriteLine("PERF snapshotPackets=" + packets + " recordsPerPacket=24 allocatedBytes=" + bytes
+                Console.WriteLine("PERF snapshotPackets=" + packets + " recordsPerPacket=23 allocatedBytes=" + bytes
                     + " packetOnlyBudgetBytes=" + budget + " downstreamTransport=false");
                 Require(bytes <= budget, "Snapshot scalar encoding allocated temporary arrays: " + bytes);
             });

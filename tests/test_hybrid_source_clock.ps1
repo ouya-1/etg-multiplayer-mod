@@ -75,7 +75,7 @@ try {
         Append-Member "src/EtgMultiplayerPlayerShots.cs" $name $generated
     }
     Append-Member "src/EtgMultiplayerPlayerShotProduction.cs" "BuildPlayerShotProductionBatch" $generated
-    foreach ($name in @("HandleProjectileSnapshot", "ProjectileHeaderSize", "ProjectileSourceOffset", "ProjectileRecordSize")) {
+    foreach ($name in @("HandleProjectileSnapshot", "ProjectileHeaderSize", "ProjectileSourceOffset", "ProjectileRecordSize", "MaxProjectileSnapshotRecords")) {
         Append-Member "src/EtgMultiplayerProjectiles.cs" $name $generated
     }
     $null = $generated.Append("} }`n")

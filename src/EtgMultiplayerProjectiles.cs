@@ -16,6 +16,10 @@ namespace EtgMultiplayer
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
         private const int ProjectileRecordSize = 48;
+        // #246 native 回归修复：0x30 头 12→16B 后单包 24 记录 = 16 + 24*48 = 1168 > MaxInnerPayload(1164)，
+        // 会在 WireProtocol.Write 抛 v18 datagram budget 异常。按预算向下取整 = 23 记录/包
+        // （16 + 23*48 = 1120 ≤ 1164）；一个采样 tick 的 live 弹丸仍由多包完整覆盖。
+        private const int MaxProjectileSnapshotRecords = 23; // (MaxInnerPayload 1164 - 16) / 48 = 23.9
         private const float ProjectileSnapshotInterval = 0.05f;
         // ------------------------------------------------------------------
         // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
@@ -987,8 +991,8 @@ namespace EtgMultiplayer
                 foreach (uint id in removed) RemoveHostProjectile(id);
                 // #246：本采样 tick 只取一次源时刻，该 tick 的所有分包共用（plan B.3）。
                 uint sourceMillis = SourceMillisNow();
-                for (int start = 0; start < live.Count; start += 24)
-                    BroadcastProjectileChunk(live, start, Math.Min(24, live.Count - start), sourceMillis);
+                for (int start = 0; start < live.Count; start += MaxProjectileSnapshotRecords)
+                    BroadcastProjectileChunk(live, start, Math.Min(MaxProjectileSnapshotRecords, live.Count - start), sourceMillis);
             }
             else if (IsClient) TickRemoteProjectiles();
         }
@@ -1214,8 +1218,8 @@ namespace EtgMultiplayer
         private void HandleProjectileSnapshot(byte[] packet)
         {
             // #246（Revision 135）：版本/精确长度门放 handler 自防卫（0 行 Mod.cs/World.cs）。
-            // 旧 12B 头、revision 不符、[7] 非 0、count>24 或尾字节不精确都整包丢弃并计数。
-            if (packet == null || packet[6] > 24 || packet[5] != ProtocolRevision || packet[7] != 0
+            // 旧 12B 头、revision 不符、[7] 非 0、count>23（datagram 预算上限）或尾字节不精确都整包丢弃并计数。
+            if (packet == null || packet[6] > MaxProjectileSnapshotRecords || packet[5] != ProtocolRevision || packet[7] != 0
                 || packet.Length != ProjectileHeaderSize + packet[6] * ProjectileRecordSize)
             {
                 projectileSnapshotShapeRejected++;
