@@ -1239,6 +1239,9 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Cannonbalrog eye hooks failed: " + e); }
                 try { InstallAuthoredAudioCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio capture hooks failed: " + e); }
+                // #220：本机玩家枪/duck 的原生 PostEvent/SetSwitch 观察（只读参数，不替换调用）。
+                try { InstallAuthoredAudioGunCaptureHooks(h); }
+                catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
                 try { InstallMagnificenceHooks(h); }
                 catch (Exception e) { LogBoth("Magnificence hooks failed: " + e); }
@@ -5948,6 +5951,8 @@ namespace EtgMultiplayer
             else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); }
             else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
+            // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
+            else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }

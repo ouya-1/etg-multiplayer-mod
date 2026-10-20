@@ -7,13 +7,13 @@ namespace EtgMultiplayer
     internal static class AuthoredAudioDeliveryWire
     {
         internal const byte Message = 0xBF, AckMessage = 0xC0;
-        internal const byte Open = 0, Event = 1, Ack = 2, Position = 3, End = 4;
+        internal const byte Open = 0, Event = 1, Ack = 2, Position = 3, End = 4, Switch = 5;
         internal const int HeaderSize = 32, EventHeaderSize = 80, StringLimit = 256;
         private static readonly Encoding Text = new UnicodeEncoding(false, false, true);
 
         internal struct Frame
         {
-            internal byte Kind, Site;
+            internal byte Kind, Site, OwnerSlot;
             internal ulong Stream, Sequence, CaptureSequence, OwnerLease, EmitterLease;
             internal ushort OwnerId;
             internal uint CreatedMs;
@@ -22,22 +22,57 @@ namespace EtgMultiplayer
         }
 
         internal static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
-        internal static bool IsDelivery(byte kind) { return kind == Event || kind == Position || kind == End; }
+        internal static bool IsDelivery(byte kind) { return kind == Event || kind == Position || kind == End || kind == Switch; }
         private static bool ValidText(string value)
         {
             if (string.IsNullOrEmpty(value) || value.Length > StringLimit || value.IndexOf('\0') >= 0) return false;
             try { return Text.GetByteCount(value) == value.Length * 2; }
             catch (EncoderFallbackException) { return false; }
         }
+        // Site 5/6 frames are owned by a gun tenure. Their Guid is the identity string
+        // "s<slot>:g<gunId>:t<tenureToken>" and the same slot/gunId must be repeated in the
+        // header bytes; a legacy enemy frame with only Site rewritten therefore stays invalid.
+        private static bool ValidGunIdentity(Frame f)
+        {
+            string text = f.Guid;
+            if (string.IsNullOrEmpty(text) || text.Length < 8) return false;
+            int i = 0;
+            if (text[i] != 's') return false;
+            i++;
+            int slotStart = i;
+            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
+            if (i == slotStart || i - slotStart > 2) return false;
+            int slot = 0;
+            for (int p = slotStart; p < i; p++) slot = slot * 10 + (text[p] - '0');
+            if (slot < 0 || slot > 3 || slot != f.OwnerSlot) return false;
+            if (i + 2 > text.Length || text[i] != ':' || text[i + 1] != 'g') return false;
+            i += 2;
+            int gunStart = i;
+            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
+            if (i == gunStart || i - gunStart > 5) return false;
+            int gunId = 0;
+            for (int p = gunStart; p < i; p++) gunId = gunId * 10 + (text[p] - '0');
+            if (gunId != f.OwnerId) return false;
+            if (i + 2 > text.Length || text[i] != ':' || text[i + 1] != 't') return false;
+            i += 2;
+            int tenureStart = i;
+            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
+            if (i == tenureStart || i - tenureStart > 19) return false;
+            return i == text.Length;
+        }
         internal static bool ValidEvent(Frame f)
         {
-            return f.CaptureSequence != 0 && f.OwnerLease != 0 && f.EmitterLease != 0
-                && f.Site >= 1 && f.Site <= 4 && ValidText(f.Guid) && ValidText(f.Name)
-                && Finite(f.X) && Finite(f.Y) && Finite(f.Z);
+            if (f.CaptureSequence == 0 || f.OwnerLease == 0 || f.EmitterLease == 0
+                || f.Site < 1 || f.Site > 6 || !ValidText(f.Guid) || !ValidText(f.Name)
+                || !Finite(f.X) || !Finite(f.Y) || !Finite(f.Z)) return false;
+            // Site 1..4 are the legacy enemy channel: byte 59 stays reserved zero for them.
+            if (f.Site <= 4) return f.OwnerSlot == 0;
+            if (f.OwnerSlot > 3) return false;
+            return ValidGunIdentity(f);
         }
         internal static byte[] Encode(Frame f, byte revision)
         {
-            if (f.Stream == 0 || f.Kind > End || f.Sequence == ulong.MaxValue
+            if (f.Stream == 0 || f.Kind > Switch || f.Sequence == ulong.MaxValue
                 || (f.Kind == Open && f.Sequence != 0)
                 || (IsDelivery(f.Kind) && (f.Sequence == 0 || !ValidEvent(f)))) return null;
             byte[] packet = new byte[IsDelivery(f.Kind) ? EventHeaderSize + (f.Guid.Length + f.Name.Length) * 2 : HeaderSize];
@@ -53,6 +88,8 @@ namespace EtgMultiplayer
             Put(packet, 48, BitConverter.GetBytes(f.EmitterLease));
             Put(packet, 56, BitConverter.GetBytes(f.OwnerId));
             packet[58] = f.Site;
+            // Site 5/6 carry the source machine's local slot here; Site 1..4 must leave it zero.
+            packet[59] = f.OwnerSlot;
             Put(packet, 60, BitConverter.GetBytes(f.CreatedMs));
             Put(packet, 64, BitConverter.GetBytes((ushort)f.Guid.Length));
             Put(packet, 66, BitConverter.GetBytes((ushort)f.Name.Length));
@@ -76,11 +113,11 @@ namespace EtgMultiplayer
             f.Kind = packet[8];
             f.Stream = BitConverter.ToUInt64(packet, 16);
             f.Sequence = BitConverter.ToUInt64(packet, 24);
-            if (f.Stream == 0 || f.Sequence == ulong.MaxValue || f.Kind > End
+            if (f.Stream == 0 || f.Sequence == ulong.MaxValue || f.Kind > Switch
                 || packet[4] != (f.Kind == Ack ? AckMessage : Message)) return false;
             if (!IsDelivery(f.Kind))
                 return packet.Length == HeaderSize && (f.Kind != Open || f.Sequence == 0);
-            if (f.Sequence == 0 || packet.Length < EventHeaderSize || packet[59] != 0) return false;
+            if (f.Sequence == 0 || packet.Length < EventHeaderSize) return false;
             int guidLength = BitConverter.ToUInt16(packet, 64), nameLength = BitConverter.ToUInt16(packet, 66);
             if (guidLength < 1 || nameLength < 1 || guidLength > StringLimit || nameLength > StringLimit
                 || packet.Length != EventHeaderSize + (guidLength + nameLength) * 2) return false;
@@ -89,6 +126,7 @@ namespace EtgMultiplayer
             f.EmitterLease = BitConverter.ToUInt64(packet, 48);
             f.OwnerId = BitConverter.ToUInt16(packet, 56);
             f.Site = packet[58];
+            f.OwnerSlot = packet[59];
             f.CreatedMs = BitConverter.ToUInt32(packet, 60);
             f.X = BitConverter.ToSingle(packet, 68);
             f.Y = BitConverter.ToSingle(packet, 72);

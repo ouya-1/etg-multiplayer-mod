@@ -683,6 +683,10 @@ namespace EtgMultiplayer
                     ViewportGateRejected("recovery barrier", recoveryReadiness.StageName);
                 return;
             }
+            // #220：客机的枪/duck 音频上行（0xBF）按 gameplay 口径过上面的 recovery/ready 门；
+            // 恢复期这里拒收，客机 sender 会重试（不绕过门，也不回 ACK）。
+            if (packet[4] == AuthoredAudioDeliveryWire.Message)
+            { HandleAuthoredAudioUplink(packet, connection); return; }
             if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);

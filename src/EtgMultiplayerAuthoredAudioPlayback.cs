@@ -18,6 +18,8 @@ namespace EtgMultiplayer
         // budget is served round robin across leases, so a lease that the stream keeps refilling
         // cannot monopolise the front of the order and starve the leases behind it.
         private const int AuthoredAudioPlaybackHoldLimit = 64, AuthoredAudioPlaybackHoldBudget = 8;
+        private const string AuthoredAudioPlaybackLower = "play_state_volume_lower_01";
+        private const string AuthoredAudioPlaybackStop = "stop_state_volume_lower_01";
         private sealed class AuthoredAudioPlaybackEmitter
         {
             internal GameObject gameObject;
@@ -25,6 +27,10 @@ namespace EtgMultiplayer
             internal ushort ownerId;
             internal string guid;
             internal bool registrationAttempted, registered, postAttempted, stopped, unregistered;
+            // #220: Site 5 switch state is applied through the native SetSwitch; a Site 6 duck
+            // entry owns no GameObject and remembers whether the global mix is still lowered.
+            internal byte site;
+            internal bool duckLowered;
         }
         private readonly Dictionary<ulong, AuthoredAudioPlaybackEmitter> authoredAudioPlaybackEmitters
             = new Dictionary<ulong, AuthoredAudioPlaybackEmitter>();
@@ -41,6 +47,55 @@ namespace EtgMultiplayer
         private ulong authoredAudioPlaybackRetrySequence;
         private int authoredAudioPlaybackRetryCount;
 
+        // #220 host-side lane: the host replays the uplink frames of every client in its own
+        // bounded lane (the client lane above stays frozen for the host stream). The lane keeps
+        // the same per-frame order and native acceptance rules; see ApplyAuthoredAudioUplinkHead.
+        private sealed class AuthoredAudioUplinkEmitter
+        {
+            internal GameObject gameObject;
+            internal ulong ownerLease;
+            internal ushort ownerId;
+            internal string guid;
+            internal byte site;
+            internal bool registrationAttempted, registered, postAttempted, stopped, unregistered;
+            internal bool duckLowered;
+        }
+        private sealed class AuthoredAudioUplinkLane
+        {
+            internal readonly Dictionary<ulong, AuthoredAudioUplinkEmitter> emitters
+                = new Dictionary<ulong, AuthoredAudioUplinkEmitter>();
+            internal readonly List<AuthoredAudioUplinkEmitter> cleanup = new List<AuthoredAudioUplinkEmitter>();
+            internal bool busy, cleaning;
+            internal long failures;
+        }
+
+        private bool AuthoredAudioPlaybackPostEvent(string eventName, GameObject target)
+        {
+            if (target == null) return false;
+            AuthoredAudioBeginNativePlayback();
+            try { AkSoundEngine.PostEvent(eventName, target); }
+            finally { AuthoredAudioEndNativePlayback(); }
+            return true;
+        }
+
+        private bool AuthoredAudioPlaybackSetSwitch(string state, GameObject target)
+        {
+            if (target == null) return false;
+            return AuthoredAudioNativeSetSwitch(AuthoredAudioSwitchGroup, state, target);
+        }
+
+        // Bounded once-per-end (or once-per-scope) duck recovery: the native lower/stop pair is
+        // the only real mixer state, so a retired lease that never saw its stop must not leave the
+        // receiving machine's mix lowered forever.
+        private void AuthoredAudioPlaybackDuckRecover(ref bool lowered)
+        {
+            if (!lowered) return;
+            lowered = false;
+            GameObject manager = AuthoredAudioGameManagerObject();
+            if (manager == null) return;
+            AuthoredAudioPlaybackPostEvent(AuthoredAudioPlaybackStop, manager);
+        }
+
         private void ClearAuthoredAudioPlayback()
         {
             authoredAudioPlaybackLease = new object();
@@ -53,7 +108,10 @@ namespace EtgMultiplayer
             authoredAudioPlaybackHeld = 0;
             authoredAudioPlaybackHeldPacket = null;
             foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
+            {
+                if (emitter.duckLowered) AuthoredAudioPlaybackDuckRecover(ref emitter.duckLowered);
                 authoredAudioPlaybackCleanup.Add(emitter);
+            }
             authoredAudioPlaybackEmitters.Clear();
             DrainAuthoredAudioPlaybackCleanup();
         }
@@ -235,10 +293,14 @@ namespace EtgMultiplayer
         private bool ApplyAuthoredAudioPlaybackFrame(object lease, ulong stream,
             AuthoredAudioDeliveryWire.Frame frame, byte[] packet, bool held)
         {
+            // The source machine never dials its own frame back in; on a client only a frame
+            // stamped with the local slot could do that, and the relay excludes the source peer.
+            if (frame.Site >= 5 && IsClient && frame.OwnerSlot == AuthoredAudioPluginLocalSlot())
+                return ConsumeAuthoredAudioPlayback(stream, frame, held);
             AuthoredAudioPlaybackEmitter emitter;
             if (!authoredAudioPlaybackEmitters.TryGetValue(frame.EmitterLease, out emitter))
             {
-                if (frame.Kind != AuthoredAudioDeliveryWire.Event)
+                if (frame.Kind != AuthoredAudioDeliveryWire.Event && frame.Kind != AuthoredAudioDeliveryWire.Switch)
                 {
                     // A lifecycle frame for an emitter this side never built is not applicable
                     // here, and the receiver says so instead of letting it block the stream.
@@ -249,29 +311,34 @@ namespace EtgMultiplayer
                     >= AuthoredAudioPlaybackEmitterLimit)
                     return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
                 emitter = new AuthoredAudioPlaybackEmitter {
-                    gameObject = new GameObject("EtgmAudio_" + stream + "_" + frame.EmitterLease),
-                    ownerLease = frame.OwnerLease, ownerId = frame.OwnerId, guid = frame.Guid };
+                    gameObject = frame.Site == 6 ? null
+                        : new GameObject("EtgmAudio_" + stream + "_" + frame.EmitterLease),
+                    ownerLease = frame.OwnerLease, ownerId = frame.OwnerId, guid = frame.Guid, site = frame.Site,
+                    duckLowered = false };
                 authoredAudioPlaybackEmitters.Add(frame.EmitterLease, emitter);
-                emitter.registrationAttempted = true;
-                try
+                if (emitter.gameObject != null)
                 {
-                    emitter.registered = AkSoundEngine.RegisterGameObj(emitter.gameObject) == AKRESULT.AK_Success;
-                    if (!emitter.registered) emitter.registrationAttempted = false;
-                }
-                catch
-                {
-                    QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
-                    // The tick-level catch owns exception paths so one attempt is counted once.
-                    throw;
-                }
-                if (!emitter.registered)
-                {
-                    QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
-                    return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                    emitter.registrationAttempted = true;
+                    try
+                    {
+                        emitter.registered = AkSoundEngine.RegisterGameObj(emitter.gameObject) == AKRESULT.AK_Success;
+                        if (!emitter.registered) emitter.registrationAttempted = false;
+                    }
+                    catch
+                    {
+                        QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                        // The tick-level catch owns exception paths so one attempt is counted once.
+                        throw;
+                    }
+                    if (!emitter.registered)
+                    {
+                        QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                        return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                    }
                 }
             }
             if (!AuthoredAudioPlaybackCurrent(lease, stream)) return AbandonAuthoredAudioPlayback(held);
-            if (emitter.gameObject == null || emitter.ownerLease != frame.OwnerLease
+            if (emitter.ownerLease != frame.OwnerLease
                 || emitter.ownerId != frame.OwnerId || emitter.guid != frame.Guid)
             {
                 // The emitter this side built no longer matches the frame's wire identity. The
@@ -281,11 +348,57 @@ namespace EtgMultiplayer
                 if (held) ReholdAuthoredAudioPlayback(frame.EmitterLease, packet);
                 return false;
             }
+            // A gun lease can first appear as a duck (Site 6) frame, which owns no object; the
+            // first gun frame of that same tenure upgrades the entry to a registered emitter.
+            if (emitter.gameObject == null && frame.Site != 6
+                && (frame.Kind == AuthoredAudioDeliveryWire.Event || frame.Kind == AuthoredAudioDeliveryWire.Switch))
+            {
+                if (authoredAudioPlaybackEmitters.Count + authoredAudioPlaybackCleanup.Count
+                    >= AuthoredAudioPlaybackEmitterLimit)
+                    return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                emitter.gameObject = new GameObject("EtgmAudio_" + stream + "_" + frame.EmitterLease);
+                emitter.site = frame.Site;
+                emitter.registrationAttempted = true;
+                if (AkSoundEngine.RegisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
+                {
+                    QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                    return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                }
+                emitter.registered = true;
+            }
             if (frame.Kind == AuthoredAudioDeliveryWire.End)
             {
                 if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
+                AuthoredAudioPlaybackDuckRecover(ref emitter.duckLowered);
                 QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
                 return true;
+            }
+            if (frame.Kind == AuthoredAudioDeliveryWire.Switch)
+            {
+                if (emitter.gameObject == null) return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                if (!AuthoredAudioPlaybackCurrent(lease, stream)) return AbandonAuthoredAudioPlayback(held);
+                // SetSwitch is deterministic: a native refusal keeps the head for a retry instead
+                // of consuming the switch state the following events depend on.
+                if (!AuthoredAudioPlaybackSetSwitch(frame.Name, emitter.gameObject))
+                    return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
+                return AuthoredAudioPlaybackCurrent(lease, stream);
+            }
+            if (frame.Site == 6)
+            {
+                // Duck frames are global GameManager events: no per-emitter GameObject, the real
+                // Wwise mixer path is the manager object itself.
+                if (frame.Kind != AuthoredAudioDeliveryWire.Event) return ConsumeAuthoredAudioPlayback(stream, frame, held);
+                GameObject manager = AuthoredAudioGameManagerObject();
+                if (manager == null) return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+                if (!AuthoredAudioPlaybackCurrent(lease, stream)) return AbandonAuthoredAudioPlayback(held);
+                // Once PostEvent is entered its outcome can be indeterminate. Never retry it blindly.
+                if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
+                emitter.postAttempted = true;
+                if (frame.Name == AuthoredAudioPlaybackLower) emitter.duckLowered = true;
+                else if (frame.Name == AuthoredAudioPlaybackStop) emitter.duckLowered = false;
+                AuthoredAudioPlaybackPostEvent(frame.Name, manager);
+                return AuthoredAudioPlaybackCurrent(lease, stream);
             }
             // AkGameObj's default 2D projection uses y as the Wwise z coordinate.
             emitter.gameObject.transform.position = new Vector3(frame.X, frame.Y, frame.Z);
@@ -297,7 +410,7 @@ namespace EtgMultiplayer
             if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
             if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;
             emitter.postAttempted = true;
-            AkSoundEngine.PostEvent(frame.Name, emitter.gameObject);
+            AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
             return AuthoredAudioPlaybackCurrent(lease, stream);
         }
 
@@ -387,6 +500,193 @@ namespace EtgMultiplayer
             if (authoredAudioPlaybackEmitters.TryGetValue(id, out current) && object.ReferenceEquals(current, emitter))
                 authoredAudioPlaybackEmitters.Remove(id);
             if (!authoredAudioPlaybackCleanup.Contains(emitter)) authoredAudioPlaybackCleanup.Add(emitter);
+        }
+
+        // --- #220 host uplink playback lane -----------------------------------------------------
+        private int AuthoredAudioUplinkPlaybackEmitterTotal()
+        {
+            int total = 0;
+            foreach (AuthoredAudioUplinkEndpoint endpoint in authoredAudioUplinks.Values)
+                total += endpoint.lane.emitters.Count + endpoint.lane.cleanup.Count;
+            return total;
+        }
+
+        private void DrainAuthoredAudioUplinkLaneCleanup(AuthoredAudioUplinkLane lane)
+        {
+            if (lane.cleaning || lane.cleanup.Count == 0) return;
+            lane.cleaning = true;
+            try
+            {
+                foreach (AuthoredAudioUplinkEmitter emitter in lane.cleanup.ToArray())
+                {
+                    try
+                    {
+                        if (emitter.gameObject != null)
+                        {
+                            if (emitter.registered && emitter.postAttempted && !emitter.stopped)
+                            {
+                                AkSoundEngine.StopAll(emitter.gameObject);
+                                emitter.stopped = true;
+                            }
+                            if (emitter.registrationAttempted && !emitter.unregistered)
+                            {
+                                if (AkSoundEngine.UnregisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
+                                    continue;
+                                emitter.unregistered = true;
+                            }
+                            UnityEngine.Object.Destroy(emitter.gameObject);
+                        }
+                        lane.cleanup.Remove(emitter);
+                    }
+                    catch
+                    {
+                        lane.failures++;
+                        authoredAudioDeliveryNeedsBaseline = true;
+                    }
+                }
+            }
+            finally { lane.cleaning = false; }
+        }
+
+        private void QueueAuthoredAudioUplinkCleanup(AuthoredAudioUplinkLane lane, ulong id, AuthoredAudioUplinkEmitter emitter)
+        {
+            AuthoredAudioUplinkEmitter current;
+            if (lane.emitters.TryGetValue(id, out current) && object.ReferenceEquals(current, emitter))
+                lane.emitters.Remove(id);
+            if (!lane.cleanup.Contains(emitter)) lane.cleanup.Add(emitter);
+        }
+
+        private void AuthoredAudioUplinkDuckRecover(AuthoredAudioUplinkLane lane, ref bool lowered)
+        {
+            if (!lowered) return;
+            lowered = false;
+            GameObject manager = AuthoredAudioGameManagerObject();
+            if (manager == null) return;
+            AuthoredAudioPlaybackPostEvent(AuthoredAudioPlaybackStop, manager);
+        }
+
+        private void ClearAuthoredAudioUplinkLane(AuthoredAudioUplinkLane lane)
+        {
+            if (lane == null) return;
+            foreach (AuthoredAudioUplinkEmitter emitter in lane.emitters.Values)
+            {
+                if (emitter.duckLowered) AuthoredAudioUplinkDuckRecover(lane, ref emitter.duckLowered);
+                lane.cleanup.Add(emitter);
+            }
+            lane.emitters.Clear();
+            DrainAuthoredAudioUplinkLaneCleanup(lane);
+        }
+
+        // Returns true when the head was handled (consumed or moved into the lane's cleanup).
+        // A false return keeps the head in place for the next tick: a transient native refusal
+        // must never drop the record or let a later frame overtake it.
+        private bool ApplyAuthoredAudioUplinkHead(AuthoredAudioUplinkEndpoint endpoint,
+            AuthoredAudioDeliveryWire.Frame frame, byte[] packet, out bool consumed, out bool held)
+        {
+            consumed = false;
+            held = false;
+            AuthoredAudioUplinkLane lane = endpoint.lane;
+            if (lane.busy || lane.cleaning) return true;
+            lane.busy = true;
+            try
+            {
+                // The relay already excludes the source peer; this is the structural second fence.
+                if (frame.OwnerSlot == (byte)AuthoredAudioPluginLocalSlot()) { consumed = true; return true; }
+                AuthoredAudioUplinkEmitter emitter;
+                if (!lane.emitters.TryGetValue(frame.EmitterLease, out emitter))
+                {
+                    if (frame.Kind != AuthoredAudioDeliveryWire.Event && frame.Kind != AuthoredAudioDeliveryWire.Switch)
+                    {
+                        authoredAudioDeliveryNeedsBaseline = true;
+                        consumed = true;
+                        return true;
+                    }
+                    if (AuthoredAudioUplinkPlaybackEmitterTotal() >= AuthoredAudioPlaybackEmitterLimit) return false;
+                    emitter = new AuthoredAudioUplinkEmitter {
+                        ownerLease = frame.OwnerLease, ownerId = frame.OwnerId, guid = frame.Guid, site = frame.Site };
+                    if (frame.Site != 6)
+                        emitter.gameObject = new GameObject("EtgmAudioUp_" + endpoint.slot + "_" + frame.EmitterLease);
+                    lane.emitters.Add(frame.EmitterLease, emitter);
+                    if (emitter.gameObject != null)
+                    {
+                        emitter.registrationAttempted = true;
+                        if (AkSoundEngine.RegisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
+                        {
+                            QueueAuthoredAudioUplinkCleanup(lane, frame.EmitterLease, emitter);
+                            return false;
+                        }
+                        emitter.registered = true;
+                    }
+                }
+                if (emitter.ownerLease != frame.OwnerLease || emitter.ownerId != frame.OwnerId
+                    || emitter.guid != frame.Guid)
+                {
+                    authoredAudioDeliveryNeedsBaseline = true;
+                    return false;
+                }
+                if (frame.Kind == AuthoredAudioDeliveryWire.End)
+                {
+                    consumed = true;
+                    AuthoredAudioUplinkDuckRecover(lane, ref emitter.duckLowered);
+                    QueueAuthoredAudioUplinkCleanup(lane, frame.EmitterLease, emitter);
+                    return true;
+                }
+                if (emitter.gameObject == null && frame.Site != 6
+                    && (frame.Kind == AuthoredAudioDeliveryWire.Event || frame.Kind == AuthoredAudioDeliveryWire.Switch))
+                {
+                    if (AuthoredAudioUplinkPlaybackEmitterTotal() >= AuthoredAudioPlaybackEmitterLimit) return false;
+                    emitter.gameObject = new GameObject("EtgmAudioUp_" + endpoint.slot + "_" + frame.EmitterLease);
+                    emitter.site = frame.Site;
+                    emitter.registrationAttempted = true;
+                    if (AkSoundEngine.RegisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
+                    {
+                        QueueAuthoredAudioUplinkCleanup(lane, frame.EmitterLease, emitter);
+                        return false;
+                    }
+                    emitter.registered = true;
+                }
+                if (frame.Site == 6)
+                {
+                    GameObject manager = AuthoredAudioGameManagerObject();
+                    if (manager == null) return false;
+                    consumed = true;
+                    emitter.postAttempted = true;
+                    if (frame.Name == AuthoredAudioPlaybackLower) emitter.duckLowered = true;
+                    else if (frame.Name == AuthoredAudioPlaybackStop) emitter.duckLowered = false;
+                    AuthoredAudioPlaybackPostEvent(frame.Name, manager);
+                    return true;
+                }
+                if (frame.Kind == AuthoredAudioDeliveryWire.Switch)
+                {
+                    if (emitter.gameObject == null) return false;
+                    if (!AuthoredAudioPlaybackSetSwitch(frame.Name, emitter.gameObject)) return false;
+                    consumed = true;
+                    return true;
+                }
+                if (emitter.gameObject == null) return false;
+                emitter.gameObject.transform.position = new Vector3(frame.X, frame.Y, frame.Z);
+                if (AkSoundEngine.SetObjectPosition(emitter.gameObject, frame.X, frame.Y, frame.Y,
+                    0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success) return false;
+                consumed = true;
+                if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;
+                emitter.postAttempted = true;
+                AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
+                return true;
+            }
+            catch
+            {
+                lane.failures++;
+                authoredAudioDeliveryNeedsBaseline = true;
+                // Sticky consumption: once this frame committed to the native PostEvent it must
+                // never be re-posted, even if that call threw (a retry could double the sound).
+                // Failures before the commit stay retryable and hit the bounded head retry above.
+                return consumed;
+            }
+            finally
+            {
+                lane.busy = false;
+                DrainAuthoredAudioUplinkLaneCleanup(lane);
+            }
         }
     }
 }
