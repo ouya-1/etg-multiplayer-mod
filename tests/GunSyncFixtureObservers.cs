@@ -29,6 +29,9 @@ public sealed partial class GunSyncFixture
     private int hoverRows;
     private readonly Dictionary<string, int> hoverEventCounts = new Dictionary<string, int>();
     private bool hoverRegistryNoted;
+    // #232 T2b: bounded Predator hook counters; reported once at CloseObservers and never used
+    // for pass/fail.  Rows written, spawns filtered out by the prefab-name gate, hook failures.
+    private int predatorHandoffRows, predatorLockVfxRows, predatorLockVfxFiltered, predatorHookDrops;
     private static readonly string[] GunObservedMethods = {
         "Attack", "ContinueAttack", "CeaseAttack", "Reload", "HandleShootAnimation",
         "ShootSingleProjectile", "BeginFiringBeam", "SpawnShellCasingAtPosition",
@@ -144,6 +147,20 @@ public sealed partial class GunSyncFixture
             }
         }
         Require(hoverFireHooks > 0 && hoverRetireHooks > 0, "Native hover fire/retire entry missing.");
+        // #232 T2a: Predator hooks are installed only for this case in Functional mode, so every
+        // other case pays nothing.  Both postfixes are read-only and never change the observed call.
+        if (request.caseId == "gun-sync/predator-lock" && functional)
+        {
+            MethodInfo handoff = AccessTools.Method(typeof(LockOnHomingModifier), "AssignTargetManually",
+                new Type[] { typeof(AIActor) });
+            Require(handoff != null, "Native Predator handoff entry missing: LockOnHomingModifier.AssignTargetManually");
+            harmony.Patch(handoff, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObservePredatorHandoff"));
+            MethodInfo lockVfx = AccessTools.Method(typeof(SpawnManager), "SpawnVFX",
+                new Type[] { typeof(GameObject), typeof(bool) });
+            Require(lockVfx != null, "Native Predator lock VFX entry missing: SpawnManager.SpawnVFX(GameObject,bool)");
+            harmony.Patch(lockVfx, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObservePredatorLockVfx"));
+            Note("hook", "predator handoff/vfx postfixes=2; observation only");
+        }
         Note("observer-boundary", "VFX/audio rows are real native calls in the case window, not proof of pixels/sound;"
             + " pool rows may include unrelated world effects; correlate resource, position and operation.");
     }
@@ -889,8 +906,85 @@ public sealed partial class GunSyncFixture
 
     private static string F(double value) { return value.ToString("F6", CultureInfo.InvariantCulture); }
 
+    // #232 T2b: read-only Predator observations.  The handoff postfix records the pre-fire target
+    // the native PostProcessProjectile just assigned; the SpawnVFX postfix records the lock VFX
+    // spawn that VFXPool observation cannot see.  Both are scoped to the predicate case window.
+    public static void ObservePredatorHandoff(LockOnHomingModifier __instance, AIActor __0)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional) return;
+        try
+        {
+            Projectile projectile = __instance == null ? null : __instance.GetComponent<Projectile>();
+            string target = __0 == null ? "null"
+                : __0.GetInstanceID() + "/" + __0.EnemyGuid
+                    + "/replica=" + (LooksLikeProductReplica(__0) ? "1" : "0")
+                    + "/quarantine=" + PredatorComponentFlag(__0, "NativeEnemyQuarantine");
+            string lockOnTargetAfter = "-";
+            if (__instance != null)
+            {
+                AIActor after = __instance.lockOnTarget;
+                lockOnTargetAfter = after == null ? "null"
+                    : after.GetInstanceID() + "/" + after.EnemyGuid;
+            }
+            p.Note("native-predator-handoff", "modifier=" + (__instance == null ? -1 : __instance.GetInstanceID())
+                + "/projectile=" + (projectile == null ? -1 : projectile.GetInstanceID())
+                + "/target=" + target + "/lockOnTargetAfter=" + lockOnTargetAfter);
+            p.predatorHandoffRows++;
+        }
+        catch (Exception) { p.predatorHookDrops++; p.observationDrops++; }
+    }
+
+    public static void ObservePredatorLockVfx(GameObject __0, GameObject __result)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional) return;
+        try
+        {
+            if (__0 == null || __0.name == null
+                || __0.name.IndexOf("VFX_LockOn_Predator", StringComparison.Ordinal) < 0)
+            {
+                p.predatorLockVfxFiltered++;
+                return;
+            }
+            string parentName = "-", parentInstance = "-", active = "-";
+            if (__result != null)
+            {
+                active = __result.activeInHierarchy ? "1" : "0";
+                Transform parent = __result.transform.parent;
+                if (parent != null)
+                {
+                    parentName = parent.name;
+                    parentInstance = parent.GetInstanceID().ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            p.Note("native-predator-lock-vfx", "role=" + p.role + "/prefabName=" + __0.name
+                + "/instance=" + (__result == null ? -1 : __result.GetInstanceID())
+                + "/activeInHierarchy=" + active
+                + "/parentName=" + parentName + "/parentInstance=" + parentInstance);
+            p.predatorLockVfxRows++;
+        }
+        catch (Exception) { p.predatorHookDrops++; p.observationDrops++; }
+    }
+
     private void CloseObservers()
     {
+        // #232: one bounded summary line.  A zero row count is recorded as a missing sample
+        // (UNCOVERED), never as a zero measurement or a pass; the receiver legitimately has no
+        // lock-vfx rows because it never owns a native Predator controller (N6).
+        if (functional && request.caseId == "gun-sync/predator-lock")
+        {
+            Note("native-predator-hook-count", "handoffRows=" + predatorHandoffRows
+                + "/lockVfxRows=" + predatorLockVfxRows
+                + "/lockVfxFiltered=" + predatorLockVfxFiltered
+                + "/drops=" + predatorHookDrops);
+            if (predatorHandoffRows == 0)
+                Note("native-predator-handoff-missing",
+                    "no AssignTargetManually call observed in this window; UNCOVERED, not zero");
+            if (predatorLockVfxRows == 0)
+                Note("native-predator-lock-vfx-absent",
+                    "no VFX_LockOn_Predator spawn observed on this end; record only, not zero/pass");
+        }
         foreach (KeyValuePair<string, int> count in nativeCalls)
             Note("native-call-count", count.Key + "=" + count.Value);
         foreach (KeyValuePair<string, int> count in hoverEventCounts)

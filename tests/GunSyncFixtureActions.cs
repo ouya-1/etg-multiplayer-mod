@@ -1808,16 +1808,133 @@ public sealed partial class GunSyncFixture
             ActionStage("predator-target-" + i);
             AimActionTarget(actionTargets[i]);
             yield return Hold(0.6f);
-            AIActor locked = Read(controller, "m_lastLockOnEnemy") as AIActor;
-            Note("native-predator-lock", "input=" + actionWorld.targets[i].guid + "/inputInstance="
-                + actionTargets[i].GetInstanceID() + "/actualInstance=" + (locked == null ? -1 : locked.GetInstanceID()));
+            // #232 T1a: the original native-predator-lock row is kept and extended with the actual
+            // target's identity/position/product flags; the marker and room rows are sampled in the
+            // same frame from the same controller and room.
+            PredatorNoteStage("predator-target-" + i, controller, actionTargets[i], actionWorld.targets[i].guid);
             yield return ShootActionOnce();
         }
         ActionStage("predator-aim-away");
         SetAim(-12f, -8f); yield return Hold(0.5f);
         Note("scope", "Native selector uses room-nearest enemy; aiming away does not imply an unbound lock.");
+        PredatorNoteStage("predator-aim-away", controller, null, null);
+        // Sample before the switch without adding a new action stage: the approved hunk keeps the
+        // existing stage sequence and action input unchanged.
+        PredatorNoteStage("predator-switch-before", controller, null, null);
         ActionStage("predator-switch");
         yield return SwitchAwayAndBack();
+        PredatorNoteStage("predator-switch-after", controller, null, null);
+    }
+
+    // #232 T1b: fixture-side, read-only Predator observation helpers.  Nothing here changes the
+    // action input, gun state or the native controller; a reflection mismatch is a fixture error
+    // on purpose.  The native controller never nulls m_extantLockOnSprite on SpawnManager.Despawn,
+    // so marker state is recorded from activeInHierarchy/parent rather than from null.
+    private void PredatorNoteStage(string stage, Component controller, AIActor input, string inputGuid)
+    {
+        AIActor locked = Read(controller, "m_lastLockOnEnemy") as AIActor;
+        Note("native-predator-lock", "stage=" + stage
+            + "/inputGuid=" + (inputGuid == null ? "-" : inputGuid)
+            + "/inputInstance=" + (input == null ? "-" : input.GetInstanceID().ToString(CultureInfo.InvariantCulture))
+            + "/actualNull=" + (locked == null ? "1" : "0")
+            + "/actualInstance=" + (locked == null ? -1 : locked.GetInstanceID())
+            + "/actualGuid=" + (locked == null ? "-" : locked.EnemyGuid)
+            + "/actualPos=" + PredatorPosition(locked)
+            + "/actualParentRoom=" + (locked == null ? "-" : (locked.ParentRoom != null ? "native" : "null"))
+            + "/actualQuarantine=" + PredatorComponentFlag(locked, "NativeEnemyQuarantine")
+            + "/actualReplica=" + (locked == null ? "-" : (LooksLikeProductReplica(locked) ? "1" : "0")));
+        PredatorNoteMarker(stage, controller);
+        PredatorNoteRoomEnemies(stage);
+    }
+
+    private void PredatorNoteMarker(string stage, Component controller)
+    {
+        object raw = Read(controller, "m_extantLockOnSprite");
+        bool rawNull = object.ReferenceEquals(raw, null);
+        GameObject marker = raw as GameObject;
+        if (!rawNull && marker == null)
+        {
+            Note("native-predator-marker", "stage=" + stage
+                + "/markerNull=0/markerObject=destroyed; controller field is a dead Unity object");
+            return;
+        }
+        if (marker == null)
+        {
+            Note("native-predator-marker", "stage=" + stage + "/markerNull=1");
+            return;
+        }
+        Transform parent = marker.transform.parent;
+        AIActor parentActor = parent == null ? null : parent.GetComponentInParent<AIActor>();
+        Note("native-predator-marker", "stage=" + stage
+            + "/markerNull=0/instance=" + marker.GetInstanceID()
+            + "/name=" + marker.name
+            + "/activeInHierarchy=" + (marker.activeInHierarchy ? "1" : "0")
+            + "/parentInstance=" + (parent == null ? "-" : parent.GetInstanceID().ToString(CultureInfo.InvariantCulture))
+            + "/parentName=" + (parent == null ? "-" : parent.name)
+            + "/parentGuid=" + (parentActor == null ? "-" : parentActor.EnemyGuid)
+            + "/parentReplica=" + PredatorReplicaFlag(parent)
+            + "/parentQuarantine=" + PredatorComponentFlag(parent, "NativeEnemyQuarantine")
+            + "/worldPos=" + PredatorVector(marker.transform.position));
+    }
+
+    private void PredatorNoteRoomEnemies(string stage)
+    {
+        RoomHandler room = player == null ? null : player.CurrentRoom;
+        if (room == null)
+        {
+            Note("native-predator-room-enemies", "stage=" + stage + "/room=null");
+            return;
+        }
+        List<AIActor> enemies = null;
+        // GetNearestEnemy iterates RoomHandler's private activeEnemies list, so the field is read
+        // first; the public accessor is only a bounded fallback for a renamed field.
+        try { enemies = Read(room, "activeEnemies") as List<AIActor>; }
+        catch (MissingMemberException) { enemies = null; }
+        if (enemies == null) enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+        int count = enemies == null ? 0 : enemies.Count;
+        StringBuilder text = new StringBuilder("stage=" + stage + "/count=" + count);
+        int rows = 0;
+        for (int i = 0; enemies != null && i < enemies.Count && rows < 8; i++)
+        {
+            AIActor actor = enemies[i];
+            if (actor == null) continue;
+            text.Append("|").Append(rows).Append(":instance=").Append(actor.GetInstanceID())
+                .Append(",name=").Append(actor.name)
+                .Append(",guid=").Append(actor.EnemyGuid)
+                .Append(",pos=").Append(PredatorPosition(actor))
+                .Append(",quarantine=").Append(PredatorComponentFlag(actor, "NativeEnemyQuarantine"))
+                .Append(",replica=").Append(LooksLikeProductReplica(actor) ? "1" : "0")
+                .Append(",parentRoom=").Append(actor.ParentRoom != null ? "native" : "null");
+            rows++;
+        }
+        if (count > rows) text.Append("|omitted=").Append(count - rows);
+        Note("native-predator-room-enemies", text.ToString());
+    }
+
+    private static string PredatorVector(Vector2 value)
+    {
+        return value.x.ToString("F2", CultureInfo.InvariantCulture) + ","
+            + value.y.ToString("F2", CultureInfo.InvariantCulture);
+    }
+
+    private static string PredatorPosition(AIActor actor)
+    {
+        return actor == null ? "-" : PredatorVector(actor.CenterPosition);
+    }
+
+    private static string PredatorComponentFlag(Component target, string typeName)
+    {
+        if (target == null) return "-";
+        return target.GetComponent(typeName) != null ? "1" : "0";
+    }
+
+    private static string PredatorReplicaFlag(Transform target)
+    {
+        if (target == null) return "-";
+        Transform root = target.root;
+        if (root.GetComponent("NetworkEnemyReplica") != null) return "1";
+        if (root.name.StartsWith("EtgmEnemy_", StringComparison.Ordinal)) return "1";
+        return target.GetComponent("NetworkEnemyReplica") != null ? "1" : "0";
     }
 
     private IEnumerator ActionTalking()
