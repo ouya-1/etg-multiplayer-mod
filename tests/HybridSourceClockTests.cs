@@ -4,7 +4,8 @@ using System.Collections.Generic;
 // #246 离线 smoke：F1/F2（0x77 24B 头 roundtrip/版本拒绝）+ F3（会话/楼层/绑定门）。
 // Unity-free；正例走产品 BuildPlayerShotHeader/IsCompletePlayerShotPacket 抽取成员，
 // fixture 只提供 Peer/owner 链的最小引导，不复制产品逻辑。
-// F6b/F8-F17（0x30 头/handler 门/中继保真/时钟语义）本 smoke 显式标 UNCOVERED。
+// F4/F5 只有 builder 级部分证据（header 字段/序列单调），收端去重与中继缓存路径 UNCOVERED；
+// F6b/F7/F8-F17（0x30 头/handler 门/拆包/时钟语义）本 smoke 显式标 UNCOVERED（不冒充 PASS）。
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -87,6 +88,26 @@ namespace EtgMultiplayer
                 // F3 的 host 归属路径（TryPlayerShotOwner/PlayerShotOwnerContextCurrent）依赖 Peer 会话链，本 smoke 不覆盖。
                 return reject;
             });
+            // F4/F5 部分证据（非 PASS 状态）：builder 级序列单调与同源头字段稳定性；
+            // 收端去重（HandlePlayerShots）与中继缓存（EnqueuePlayerShotRelay/BuildPlayerShotProductionBatch）
+            // 不在 Lease-only 抽取集，保持 UNCOVERED，交完整夹具窗口。
+            try
+            {
+                byte[] first = BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 777u);
+                byte[] second = BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 777u);
+                uint firstSequence = BitConverter.ToUInt32(first, 8);
+                uint secondSequence = BitConverter.ToUInt32(second, 8);
+                bool monotonic = secondSequence == firstSequence + 1 && firstSequence != 0 && secondSequence != 0;
+                bool headerTimeStable = BitConverter.ToUInt32(first, PlayerShotSourceOffset) == 777u
+                    && BitConverter.ToUInt32(second, PlayerShotSourceOffset) == 777u
+                    && BitConverter.ToInt32(first, 12) == BitConverter.ToInt32(second, 12)
+                    && BitConverter.ToUInt32(first, 16) == BitConverter.ToUInt32(second, 16);
+                Console.WriteLine((monotonic && headerTimeStable ? "PARTIAL F4" : "PARTIAL-FAIL F4")
+                    + " builder-sequence-monotonic=header-time-stable; receiver-dedupe=UNCOVERED");
+                Console.WriteLine((headerTimeStable ? "PARTIAL F5" : "PARTIAL-FAIL F5")
+                    + " header-time-fields-stable; relay-copy-fidelity=UNCOVERED");
+            }
+            catch (Exception error) { Console.WriteLine("PARTIAL-FAIL F4/F5 " + error.Message); }
             Console.WriteLine("HYBRID-SOURCE-CLOCK checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
