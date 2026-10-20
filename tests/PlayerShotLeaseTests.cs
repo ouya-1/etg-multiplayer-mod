@@ -535,6 +535,9 @@ namespace EtgMultiplayer
                 target.DestroyTeammateShot(PlayerShotKey(1, 2));
                 Receive(target, replacement, 100);
             };
+            // #246 渲染改为“spriteId 未变则跳过 SetSprite”，回调不再每帧触发；
+            // 强制一次 sprite 变化保持本用例“重入回调发生在渲染中”的原意。
+            first.frame.spriteId = first.visual.spriteId == 1 ? 2 : 1;
             observer.TickTeammateShots(0.01f);
             Check(Has(observer, 1, 1) && Has(observer, 1, 2)
                 && !ReferenceEquals(observer.teammateShots[PlayerShotKey(1, 2)], stale),
@@ -564,7 +567,10 @@ namespace EtgMultiplayer
                 if (callback == "sprite")
                 {
                     observer.TickTeammateShots(0.01f);
-                    observer.teammateShots[PlayerShotKey(1, 1)].visual.onSet = delegate { target.ClearPlayerShotState(); };
+                    PlayerShot spriteShot = observer.teammateShots[PlayerShotKey(1, 1)];
+                    spriteShot.visual.onSet = delegate { target.ClearPlayerShotState(); };
+                    // #246 跳过未变化的 SetSprite：强制一次变化让 onSet 在渲染内触发（更新计数仍只在创建帧 +1）。
+                    spriteShot.frame.spriteId = spriteShot.visual.spriteId == 1 ? 2 : 1;
                 }
                 observer.TickTeammateShots(0.01f);
                 Check(observer.teammateShots.Count == 0 && !observer.teammateShotScratchInUse

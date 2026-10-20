@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using EtgMultiplayer;
 using HarmonyLib;
 using UnityEngine;
 
@@ -31,7 +32,7 @@ public sealed partial class RealPlayProbe
         public long tick;
         public uint id, sourceMillis, sourceTick;
         public float receivedAt, queueDelayMs, targetDisplaySourceMs;
-        public float px, py, pz, vx, vy, angle, scaleX, scaleY;
+        public float px, py, pz, vx, vy, angle, scaleX, scaleY, budgetPx;
         public int flags, netGap, sourceStall, sourceReverse, coalesced, clockAnomaly;
     }
 
