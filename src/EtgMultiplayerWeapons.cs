@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Text;
+using HarmonyLib;
 using UnityEngine;
 
 // R8.2/R8.3 (plan 11.3/11.4): the pose weapon footer and the remote gun/hand visual.
@@ -261,11 +262,13 @@ namespace EtgMultiplayer
             int spriteId = -1;
             byte phase = PhaseIdle;
             byte phaseFlags = 0;
+            Gun gunInHand = null;
             try
             {
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
                 Gun gun = player != null ? player.CurrentGun : null;
+                gunInHand = gun;
                 if (gun != null)
                 {
                     gunId = (ushort)gun.PickupObjectId;
@@ -312,6 +315,11 @@ namespace EtgMultiplayer
                 if (localEquipmentRevision == 0) localEquipmentRevision = 1;
                 gunSwitchedThisSample = true;
             }
+            // lane #217: the native VFXPool calls captured since the previous sample ride the
+            // phase-flag bits nothing wrote before (plan §2.1).  Calls captured for a gun that is
+            // no longer in hand are dropped here, so an old gun's muzzle flash can never be drawn
+            // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
+            phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
             Array.Copy(BitConverter.GetBytes(gunId), 0, pkt, WeaponFooterOffset + 1, 2);
             Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(spriteId, 0, 65535)), 0, pkt, WeaponFooterOffset + 3, 2);
             Array.Copy(BitConverter.GetBytes(angle), 0, pkt, WeaponFooterOffset + 5, 2);
@@ -1293,6 +1301,12 @@ namespace EtgMultiplayer
             visual.mirrored = mirrored;
             visual.aimAngle = peer.remoteGunAngle;
             visual.stateFlags = peer.remoteGunState;
+            remoteGunVisuals[slot] = visual;
+            // lane #217: replay this sample's captured native pool calls now that the gun this
+            // process draws is placed (plan §6 names this consumption point).  Only a fully
+            // placed visual gets here, so a pool event can never invent a gun object; the native
+            // spawn work itself lives in ReplayRemoteGunVfx, wired by InstallGunPresentationHooks.
+            if (remoteGunVfxReplay != null) { try { remoteGunVfxReplay(slot); } catch (Exception) { } }
             visual.drawReady = true;
             remoteGunVisuals[slot] = visual;
             LogRemoteGun(slot, peer, "drawn");
@@ -1371,6 +1385,10 @@ namespace EtgMultiplayer
             if (remoteGunOperations.Remove(slot)) remoteGunOperationResets++;
             RemoteGunVisual visual;
             if (!remoteGunVisuals.TryGetValue(slot, out visual)) return;
+            // lane #217: every existing teardown path (gun switch, no gun, out of hand, no
+            // descriptor, body gone, all) retires the VFX this slot's gun produced, so an old
+            // gun's flash/reload effect never follows the new gun.
+            if (remoteGunVfxRetire != null) { try { remoteGunVfxRetire(slot); } catch (Exception) { } }
             if (visual.go != null)
             {
                 if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
@@ -1568,6 +1586,10 @@ namespace EtgMultiplayer
                 + "/" + descriptorRequestsAnswered + ":ref" + descriptorRefused
                 + ":unres" + descriptorCollectionUnresolved + ":byhash" + descriptorResolvedByHash
                 + ":drawnhash" + descriptorDrawnFromHash + ":idx" + collectionIndexBuilds
+                + " gvfx=cap" + gunVfxCaptured + ":sp" + gunVfxSpawned + ":fin" + gunVfxFinalSpawned
+                + ":crit" + gunVfxCriticalSpawned + ":rel" + gunVfxReloadSpawned
+                + ":emp" + gunVfxEmptySpawned + ":ret" + gunVfxRetired + ":drop" + gunVfxDropped
+                + ":over" + gunVfxOverCap
                 + ":last[" + descriptorLastRefusal + "]";
         }
 
@@ -1611,6 +1633,554 @@ namespace EtgMultiplayer
                 + ":empty" + operation.emptyGuarded + ":stale" + operation.staleDrops
                 + ":at" + (operation.ingestedAt > 0f
                     ? Mathf.RoundToInt((Time.unscaledTime - operation.ingestedAt) * 1000f) : -1);
+        }
+
+        // ---- lane #217: gun presentation VFX (plan §2.1/§7) ------------------------------
+        //
+        // The footer's phase byte already carries UpdateOperation's bits 0/1 and nothing ever set
+        // bits 2-7, so those bits now name the *native VFXPool calls* the shooter's own Gun made
+        // in this sample (sisyphus approved the reuse: packet length, message, revision and opcode
+        // are unchanged, and an older receiver ignores them and simply draws no extra VFX).
+        // Capture is a postfix on the exact overload Gun.HandleShootEffects and Gun.Reload call
+        // (decompiled/VFXPool.cs:46) and is classified by pool *reference* against the local
+        // player's current gun: enemy/scene effects, our own synthetic calls (they use the
+        // database template's pools) and every other VFXPool instance cannot match.
+        //
+        // Replay is local reconstruction on the receiver: the template gun of the same gun id
+        // supplies the same-named pool, the template muzzle/barrel/reload offsets supply the
+        // anchors (mirrored exactly like Gun.HandleSpriteFlip:1876-1909), and the native call
+        // arguments are repeated one for one (decompiled/Gun.cs:3315/4981).  Every spawned root is
+        // leased to the slot and retired through SpawnManager.Despawn by the existing gun-visual
+        // teardown paths.
+        //
+        // The native work below is deliberately not part of the extracted weapon-presentation
+        // product subset (tests/test_weapon_presentation.ps1 compiles a whitelist of members
+        // against stand-in native types that do not model VFXPool/SpawnManager/Harmony): the two
+        // seams the extracted members call are wired here, and everything the extracted members
+        // need on their own is the flag encoder/drainer plus the counters.
+
+        private const byte FlagFireCaptured = 4;      // plan §2.1: real muzzle-pool call(s) this sample
+        private const byte FlagFinalPool = 8;         // ... the finalMuzzleFlashEffects pool was used
+        private const byte FlagCriticalPool = 16;     // ... the CriticalMuzzleFlashEffects pool was used
+        private const byte FlagEmptyReload = 32;      // ... the emptyReloadEffects pool was used
+        private const byte FlagShotCountMask = 192;   // shot count - 1 in bits 6-7 (up to 4 per sample)
+
+        private const byte GunVfxFireNormal = 1;
+        private const byte GunVfxFireFinal = 2;
+        private const byte GunVfxFireCritical = 3;
+        private const byte GunVfxReloadNormal = 4;
+        private const byte GunVfxReloadEmpty = 5;
+
+        private const int GunVfxEventQueueCapacity = 16;
+        private const int GunVfxEventsPerSample = 4;
+        private const int GunVfxLeaseCapacity = 64;
+
+        private struct GunVfxEvent
+        {
+            public Gun gun;
+            public byte kind;
+        }
+
+        private readonly Queue<GunVfxEvent> gunVfxEvents = new Queue<GunVfxEvent>();
+        // Bounded diagnostics: every count is written here and printed by DescribeRemoteGuns.
+        private long gunVfxCaptured;
+        private long gunVfxSpawned;
+        private long gunVfxFinalSpawned;
+        private long gunVfxCriticalSpawned;
+        private long gunVfxReloadSpawned;
+        private long gunVfxEmptySpawned;
+        private long gunVfxRetired;
+        private long gunVfxDropped;
+        private long gunVfxOverCap;
+
+        // The extracted members call only these two seams; InstallGunPresentationHooks wires them
+        // to the native implementations below (the module that owns the offline product subset has
+        // no VFXPool/SpawnManager stand-ins, so the native calls cannot live in extracted code).
+        private Action<int> remoteGunVfxReplay;
+        private Action<int> remoteGunVfxRetire;
+
+        // Drains at most GunVfxEventsPerSample captured calls into the footer's flag bits; the
+        // rest stay queued for the next sample.  Calls captured for a gun that is no longer in
+        // hand are dropped - their pools/anchors belong to a gun the receiver has already retired.
+        private byte DrainGunVfxEvents(Gun gunInHand, byte phase)
+        {
+            byte flags = 0;
+            if (gunInHand == null)
+            {
+                if (gunVfxEvents.Count > 0)
+                {
+                    gunVfxDropped += gunVfxEvents.Count;
+                    gunVfxEvents.Clear();
+                }
+                return 0;
+            }
+            int fireCount = 0, reloadCount = 0, emptyReloadCount = 0;
+            bool final = false, critical = false;
+            int drained = 0;
+            while (drained < GunVfxEventsPerSample && gunVfxEvents.Count > 0)
+            {
+                GunVfxEvent captured = gunVfxEvents.Dequeue();
+                if (!object.ReferenceEquals(captured.gun, gunInHand))
+                {
+                    gunVfxDropped++;
+                    continue;
+                }
+                drained++;
+                switch (captured.kind)
+                {
+                    case GunVfxFireNormal: fireCount++; break;
+                    case GunVfxFireFinal: fireCount++; final = true; break;
+                    case GunVfxFireCritical: fireCount++; critical = true; break;
+                    case GunVfxReloadNormal: reloadCount++; break;
+                    case GunVfxReloadEmpty: reloadCount++; emptyReloadCount++; break;
+                }
+            }
+            if (fireCount > 0)
+            {
+                flags |= FlagFireCaptured;
+                if (final) flags |= FlagFinalPool;
+                if (critical) flags |= FlagCriticalPool;
+                int count = fireCount > GunVfxEventsPerSample ? GunVfxEventsPerSample : fireCount;
+                flags |= (byte)(((count - 1) & 3) << 6);
+                // "event sample first, native phase second" (plan §6): a receiver dedupes fire
+                // events by (operation id, flag bits), and a shot fired between two samples does
+                // not always change the native phase the footer reads (a fast gun can be sampled
+                // idle every time).  Advancing the operation id on every event-bearing sample
+                // keeps two real shots from being mistaken for one repeated sample; bits 0/1 are
+                // still written only by UpdateOperation, so their meaning is unchanged.
+                if (phase != PhaseReload)
+                {
+                    localOperationId++;
+                    if (localOperationId == 0) localOperationId = 1;
+                }
+            }
+            // bit5 only says "this reload used the empty pool": a normal reload (or the empty-pool
+            // fallback to reloadEffects) leaves it clear (plan §2.1); the receiver triggers the
+            // reload replay from the phase/opId the footer already carries and uses this bit only
+            // to pick the pool.
+            if (reloadCount > 0 && emptyReloadCount == reloadCount) flags |= FlagEmptyReload;
+            return flags;
+        }
+
+        // ---- capture side ----------------------------------------------------------------
+
+        private void InstallGunPresentationHooks(Harmony harmony)
+        {
+            if (harmony == null) return;
+            remoteGunVfxReplay = ReplayRemoteGunVfx;
+            remoteGunVfxRetire = RetireRemoteGunVfx;
+            try
+            {
+                var poolCall = AccessTools.Method(typeof(VFXPool), "SpawnAtPosition", new Type[] {
+                    typeof(Vector3), typeof(float), typeof(Transform), typeof(Vector2?), typeof(Vector2?),
+                    typeof(float?), typeof(bool), typeof(VFXComplex.SpawnMethod), typeof(tk2dBaseSprite),
+                    typeof(bool) });
+                if (poolCall != null)
+                    harmony.Patch(poolCall,
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CaptureGunPoolCall"));
+                else LogBoth("gun presentation: VFXPool.SpawnAtPosition(Vector3) not found");
+            }
+            catch (Exception e) { LogBoth("gun presentation: pool capture patch failed: " + e); }
+            try
+            {
+                var spawn = AccessTools.Method(typeof(SpawnManager), "SpawnVFX", new Type[] {
+                    typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
+                if (spawn != null)
+                    harmony.Patch(spawn,
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CaptureGunVfxSpawned"));
+                else LogBoth("gun presentation: SpawnManager.SpawnVFX not found");
+            }
+            catch (Exception e) { LogBoth("gun presentation: spawned-VFX capture patch failed: " + e); }
+        }
+
+        // Postfix of the overload the gun itself calls.  Only the local player's own gun pools are
+        // wire events; anything else (enemies, scene effects, the receiver's synthetic calls on the
+        // database template's pools) fails the reference comparison and is ignored.
+        private static void CaptureGunPoolCall(VFXPool __instance)
+        {
+            try
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+                GameManager gm = GameManager.Instance;
+                PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+                Gun gun = player != null ? player.CurrentGun : null;
+                if (gun == null) return;
+                byte kind = ClassifyGunVfxPool(gun, __instance);
+                if (kind == 0) return;
+                plugin.QueueGunVfxEvent(gun, kind);
+            }
+            catch (Exception) { }
+        }
+
+        private static byte ClassifyGunVfxPool(Gun gun, VFXPool pool)
+        {
+            if (gun == null || pool == null || pool.type == VFXPoolType.None) return 0;
+            if (pool.effects == null || pool.effects.Length == 0) return 0;
+            if (object.ReferenceEquals(pool, gun.muzzleFlashEffects)) return GunVfxFireNormal;
+            if (object.ReferenceEquals(pool, gun.finalMuzzleFlashEffects)) return GunVfxFireFinal;
+            if (object.ReferenceEquals(pool, gun.CriticalMuzzleFlashEffects)) return GunVfxFireCritical;
+            if (object.ReferenceEquals(pool, gun.reloadEffects)) return GunVfxReloadNormal;
+            if (object.ReferenceEquals(pool, gun.emptyReloadEffects)) return GunVfxReloadEmpty;
+            // plan §2.1 includes the Volley charge override pool in the fire capture.  It has no
+            // wire bit of its own, so the receiver rebuilds it with the normal muzzle pool; charge
+            // presentation itself is uncovered by this ticket (R-4, #221).
+            if (GunVfxChargeMuzzlePool(gun, pool)) return GunVfxFireNormal;
+            return 0;
+        }
+
+        private static bool GunVfxChargeMuzzlePool(Gun gun, VFXPool pool)
+        {
+            if (gun.Volley != null && gun.Volley.projectiles != null)
+            {
+                for (int i = 0; i < gun.Volley.projectiles.Count; i++)
+                    if (GunVfxChargeModulePool(gun.Volley.projectiles[i], pool)) return true;
+                return false;
+            }
+            return GunVfxChargeModulePool(gun.DefaultModule, pool);
+        }
+
+        private static bool GunVfxChargeModulePool(ProjectileModule module, VFXPool pool)
+        {
+            if (module == null || module.chargeProjectiles == null) return false;
+            for (int i = 0; i < module.chargeProjectiles.Count; i++)
+            {
+                ProjectileModule.ChargeProjectile charge = module.chargeProjectiles[i];
+                if (charge != null && charge.UsesOverrideMuzzleFlashVfxPool
+                    && object.ReferenceEquals(charge.OverrideMuzzleFlashVfxPool, pool)) return true;
+            }
+            return false;
+        }
+
+        private void QueueGunVfxEvent(Gun gun, byte kind)
+        {
+            if (gun == null || kind == 0) return;
+            while (gunVfxEvents.Count >= GunVfxEventQueueCapacity)
+            {
+                gunVfxEvents.Dequeue();
+                gunVfxDropped++;
+                gunVfxOverCap++;
+            }
+            gunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind });
+            gunVfxCaptured++;
+        }
+
+        // ---- replay side -----------------------------------------------------------------
+
+        private sealed class RemoteGunVfxLease
+        {
+            public GameObject go;
+            public Transform muzzleAnchor;
+            public Transform reloadAnchor;
+            public readonly List<GameObject> spawned = new List<GameObject>();
+            public ushort lastFireOperationId;
+            public byte lastFireFlags;
+            public ushort lastReloadOperationId;
+        }
+
+        private sealed class GunVfxSpawnScope
+        {
+            public int slot;
+            public VFXPool pool;
+        }
+
+        [ThreadStatic] private static GunVfxSpawnScope gunVfxSpawnScope;
+        private readonly Dictionary<int, RemoteGunVfxLease> remoteGunVfxLeases =
+            new Dictionary<int, RemoteGunVfxLease>();
+        private long gunVfxLogs;
+
+        // Postfix of SpawnManager.SpawnVFX: only instances spawned by one of our replay scopes are
+        // leased, and only when the prefab is one of the pool's own effect prefabs (so nested
+        // spawns a prefab performs on setup are not mistaken for the effect root).
+        private static void CaptureGunVfxSpawned(GameObject prefab, GameObject __result)
+        {
+            GunVfxSpawnScope scope = gunVfxSpawnScope;
+            if (scope == null || prefab == null || __result == null) return;
+            if (!GunVfxPoolHasPrefab(scope.pool, prefab)) return;
+            try
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null) return;
+                RemoteGunVfxLease lease;
+                if (!plugin.remoteGunVfxLeases.TryGetValue(scope.slot, out lease) || lease == null) return;
+                for (int i = lease.spawned.Count - 1; i >= 0; i--)
+                {
+                    GameObject leaseObject = lease.spawned[i];
+                    // A finished effect is destroyed or returned to the pool by its own killer; the
+                    // lease only keeps roots that are still playing, so this list stays bounded.
+                    if (leaseObject == null || !leaseObject.activeInHierarchy) lease.spawned.RemoveAt(i);
+                }
+                while (lease.spawned.Count >= GunVfxLeaseCapacity)
+                {
+                    plugin.DespawnGunVfx(lease.spawned[0]);
+                    lease.spawned.RemoveAt(0);
+                    plugin.gunVfxOverCap++;
+                }
+                lease.spawned.Add(__result);
+            }
+            catch (Exception) { }
+        }
+
+        private static bool GunVfxPoolHasPrefab(VFXPool pool, GameObject prefab)
+        {
+            if (pool == null || pool.effects == null || prefab == null) return false;
+            for (int i = 0; i < pool.effects.Length; i++)
+            {
+                VFXComplex complex = pool.effects[i];
+                if (complex == null || complex.effects == null) continue;
+                for (int j = 0; j < complex.effects.Length; j++)
+                {
+                    VFXObject effect = complex.effects[j];
+                    if (effect != null && object.ReferenceEquals(effect.effect, prefab)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool GunVfxPoolUsable(VFXPool pool)
+        {
+            return pool != null && pool.type != VFXPoolType.None
+                && pool.effects != null && pool.effects.Length > 0;
+        }
+
+        // Called once per drawn gun visual.  Replays the sample's fire events (captured count and
+        // pool class) and the reload start (phase/opId already in the footer; bit5 picks the empty
+        // pool).  Dedupe tokens live on the slot lease: fire uses (operation id, flag bits) so a
+        // deferred sample with a different count is still replayed, reload uses the operation id so
+        // a lost "reload started" sample is recovered by the following samples of the same reload.
+        private void ReplayRemoteGunVfx(int slot)
+        {
+            try
+            {
+                if (!sessionStarted) return;
+                Peer peer = WeaponOwnerForSlot(slot);
+                if (peer == null) return;
+                RemoteGunVisual visual;
+                if (!remoteGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
+                RemoteGunVfxLease lease = RemoteGunVfxLeaseFor(slot, visual.go);
+                if (lease == null) return;
+                float angle = visual.aimAngle * 360f / 65535f;
+                byte flags = peer.remoteOperationFlags;
+                byte fireFlags = (byte)(flags & (FlagFireCaptured | FlagFinalPool | FlagCriticalPool
+                    | FlagShotCountMask));
+                if ((flags & FlagFireCaptured) != 0
+                    && (peer.remoteOperationId != lease.lastFireOperationId
+                        || fireFlags != lease.lastFireFlags))
+                {
+                    lease.lastFireOperationId = peer.remoteOperationId;
+                    lease.lastFireFlags = fireFlags;
+                    ReplayRemoteGunFire(peer, lease, slot, angle, visual.mirrored, fireFlags);
+                }
+                if (peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
+                    && peer.remoteOperationId != lease.lastReloadOperationId)
+                {
+                    lease.lastReloadOperationId = peer.remoteOperationId;
+                    ReplayRemoteGunReload(peer, lease, slot, angle, visual.mirrored, flags);
+                }
+            }
+            catch (Exception e) { LogGunVfxFailure("replay", e); }
+        }
+
+        private void ReplayRemoteGunFire(Peer peer, RemoteGunVfxLease lease, int slot, float angle,
+            bool mirrored, byte flags)
+        {
+            Gun template = GunTemplateFor(peer);
+            if (template == null) { gunVfxDropped++; return; }
+            bool final = (flags & FlagFinalPool) != 0;
+            bool critical = (flags & FlagCriticalPool) != 0;
+            VFXPool pool = template.muzzleFlashEffects;
+            // The native selection gates (:3297/:3301) only pick a non-None pool; the receiver
+            // repeats the same condition against the template's pools.
+            if (critical && GunVfxPoolUsable(template.CriticalMuzzleFlashEffects))
+                pool = template.CriticalMuzzleFlashEffects;
+            else if (!critical && final && GunVfxPoolUsable(template.finalMuzzleFlashEffects))
+                pool = template.finalMuzzleFlashEffects;
+            if (!GunVfxPoolUsable(pool)) { gunVfxDropped++; return; }
+            Transform anchor = RemoteGunVfxMuzzleAnchor(lease, template, mirrored);
+            if (anchor == null) { gunVfxDropped++; return; }
+            int count = ((flags & FlagShotCountMask) >> 6) + 1;
+            if (count < 1) count = 1;
+            if (count > GunVfxEventsPerSample) count = GunVfxEventsPerSample;
+            float zRotation = template.preventRotation ? 0f : angle;
+            GunVfxSpawnScope previous = gunVfxSpawnScope;
+            gunVfxSpawnScope = new GunVfxSpawnScope { slot = slot, pool = pool };
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    // decompiled/Gun.cs:3294-3315: position = muzzle/barrel world position with
+                    // z -0.1, zRotation = gun angle (0 when preventRotation), parent = the offset
+                    // transform, zero normals, heightOffGround -0.05, keepReferences.
+                    Vector3 position = anchor.position - new Vector3(0f, 0f, 0.1f);
+                    pool.SpawnAtPosition(position, zRotation, anchor, Vector2.zero, Vector2.zero,
+                        -0.05f, keepReferences: true);
+                    gunVfxSpawned++;
+                    if (critical) gunVfxCriticalSpawned++;
+                    else if (final) gunVfxFinalSpawned++;
+                }
+                try { pool.RemoveDespawnedVfx(); } catch (Exception) { }
+            }
+            finally
+            {
+                gunVfxSpawnScope = previous;
+            }
+        }
+
+        private void ReplayRemoteGunReload(Peer peer, RemoteGunVfxLease lease, int slot, float angle,
+            bool mirrored, byte flags)
+        {
+            Gun template = GunTemplateFor(peer);
+            if (template == null) { gunVfxDropped++; return; }
+            bool empty = (flags & FlagEmptyReload) != 0;
+            // decompiled/Gun.cs:4980: emptyReloadEffects only when the clip is empty *and* the pool
+            // is not None; otherwise reloadEffects (the receiver repeats the same fallback).
+            VFXPool pool = template.reloadEffects;
+            if (empty && GunVfxPoolUsable(template.emptyReloadEffects))
+                pool = template.emptyReloadEffects;
+            if (!GunVfxPoolUsable(pool)) { gunVfxDropped++; return; }
+            Transform templateAnchor = template.reloadOffset;
+            if (templateAnchor == null) { gunVfxDropped++; return; }
+            Transform anchor = RemoteGunVfxReloadAnchor(lease, templateAnchor, mirrored);
+            if (anchor == null) { gunVfxDropped++; return; }
+            // decompiled/Gun.cs:4978-4985: zRotation = gun angle + the offset's own z rotation, or
+            // gun angle - 180 - it when the player sprite is flipped; the offset is unscaled for
+            // the spawn and mirrored on x afterwards.
+            float localZ = templateAnchor.localEulerAngles.z;
+            float zRotation = mirrored ? angle - 180f - localZ : angle + localZ;
+            anchor.localScale = Vector3.one;
+            GunVfxSpawnScope previous = gunVfxSpawnScope;
+            gunVfxSpawnScope = new GunVfxSpawnScope { slot = slot, pool = pool };
+            try
+            {
+                pool.SpawnAtPosition(anchor.position, zRotation, anchor, Vector2.zero, Vector2.zero,
+                    0.0375f, keepReferences: true);
+                if (mirrored) anchor.localScale = new Vector3(-1f, 1f, 1f);
+                gunVfxSpawned++;
+                gunVfxReloadSpawned++;
+                if (empty) gunVfxEmptySpawned++;
+                try { pool.RemoveDespawnedVfx(); } catch (Exception) { }
+            }
+            finally
+            {
+                gunVfxSpawnScope = previous;
+            }
+        }
+
+        private Gun GunTemplateFor(Peer peer)
+        {
+            if (peer == null) return null;
+            try
+            {
+                GunVisualResource resource = ResolveGunVisual(peer.remoteGunId);
+                return resource != null ? resource.nativeGun : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private Transform RemoteGunVfxMuzzleAnchor(RemoteGunVfxLease lease, Gun template, bool mirrored)
+        {
+            // decompiled/Gun.cs:3294: muzzleOffset when present, barrelOffset otherwise.
+            Transform templateAnchor = template.muzzleOffset != null ? template.muzzleOffset : template.barrelOffset;
+            if (templateAnchor == null) return null;
+            Transform anchor = lease.muzzleAnchor;
+            if (anchor == null)
+            {
+                GameObject go = new GameObject("EtgmRemoteGunMuzzle");
+                anchor = go.transform;
+                anchor.parent = lease.go.transform;
+                lease.muzzleAnchor = anchor;
+            }
+            Vector3 local = templateAnchor.localPosition;
+            if (mirrored) local.y = 0f - local.y;    // Gun.HandleSpriteFlip:1876-1880
+            anchor.localPosition = local;
+            anchor.localRotation = templateAnchor.localRotation;
+            anchor.localScale = templateAnchor.localScale;
+            return anchor;
+        }
+
+        private Transform RemoteGunVfxReloadAnchor(RemoteGunVfxLease lease, Transform templateAnchor,
+            bool mirrored)
+        {
+            Transform anchor = lease.reloadAnchor;
+            if (anchor == null)
+            {
+                GameObject go = new GameObject("EtgmRemoteGunReload");
+                anchor = go.transform;
+                anchor.parent = lease.go.transform;
+                lease.reloadAnchor = anchor;
+            }
+            Vector3 local = templateAnchor.localPosition;
+            if (mirrored) local.y = 0f - local.y;    // Gun.HandleSpriteFlip:1885-1888
+            anchor.localPosition = local;
+            anchor.localRotation = templateAnchor.localRotation;
+            anchor.localScale = Vector3.one;
+            return anchor;
+        }
+
+        private RemoteGunVfxLease RemoteGunVfxLeaseFor(int slot, GameObject go)
+        {
+            RemoteGunVfxLease lease;
+            if (remoteGunVfxLeases.TryGetValue(slot, out lease) && lease != null)
+            {
+                if (object.ReferenceEquals(lease.go, go)) return lease;
+                // The visual was rebuilt without a dispose of its predecessor: no old lease may
+                // follow the new object.
+                RetireGunVfxLease(lease);
+            }
+            if (remoteGunVfxLeases.Count >= GunVisualCacheCapacity)
+            {
+                foreach (KeyValuePair<int, RemoteGunVfxLease> kv in remoteGunVfxLeases)
+                    RetireGunVfxLease(kv.Value);
+                remoteGunVfxLeases.Clear();
+            }
+            lease = new RemoteGunVfxLease { go = go };
+            remoteGunVfxLeases[slot] = lease;
+            return lease;
+        }
+
+        private void RetireRemoteGunVfx(int slot)
+        {
+            RemoteGunVfxLease lease;
+            if (!remoteGunVfxLeases.TryGetValue(slot, out lease)) return;
+            remoteGunVfxLeases.Remove(slot);
+            RetireGunVfxLease(lease);
+        }
+
+        private void RetireGunVfxLease(RemoteGunVfxLease lease)
+        {
+            if (lease == null) return;
+            for (int i = lease.spawned.Count - 1; i >= 0; i--)
+            {
+                GameObject leaseObject = lease.spawned[i];
+                if (leaseObject != null && leaseObject.activeInHierarchy) DespawnGunVfx(leaseObject);
+            }
+            lease.spawned.Clear();
+            // The anchors are children of the gun visual object, which the teardown path destroys.
+            lease.muzzleAnchor = null;
+            lease.reloadAnchor = null;
+            lease.go = null;
+        }
+
+        // The same retirement VFXComplex.DestroyAll performs (decompiled/VFXComplex.cs:93-107):
+        // the pooled instance is handed back to SpawnManager, which cannot see it while it still
+        // hangs under our anchor.
+        private void DespawnGunVfx(GameObject instance)
+        {
+            if (instance == null) return;
+            try
+            {
+                if (SpawnManager.Instance != null) instance.transform.parent = SpawnManager.Instance.VFX;
+                SpawnManager.Despawn(instance);
+                gunVfxRetired++;
+            }
+            catch (Exception) { }
+        }
+
+        private void LogGunVfxFailure(string where, Exception error)
+        {
+            gunVfxDropped++;
+            if (++gunVfxLogs > 12) return;
+            LogBoth("gun vfx " + where + " failed: " + (error != null ? error.Message : "unknown"));
         }
     }
 }

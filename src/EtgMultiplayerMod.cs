@@ -1145,6 +1145,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player shot hooks failed: " + e); }
                 try { InstallPlayerMeshHooks(h); }
                 catch (Exception e) { LogBoth("Player mesh hooks failed: " + e); }
+                try { InstallGunPresentationHooks(h); }
+                catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
                 catch (Exception e) { LogBoth("Rocket hooks failed: " + e); }
                 try { InstallVitalsHooks(h); }

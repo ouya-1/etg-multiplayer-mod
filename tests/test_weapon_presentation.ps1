@@ -45,7 +45,13 @@ $members = @{
         'ResolveGunVisual','ResolveGunVisualByHash','MirrorGun','BrakeAngle180',
         'UpdateRemoteGunVisual','ApplyRemoteGunSprite','CreateRemoteGunVisual',
         'DisposeRemoteGunVisual','DisposeAllRemoteGunVisuals','PruneRemoteGunVisuals',
-        '?GunSpriteDrawable','?GunVisualCacheCapacity','?GunAtlasRetrySeconds','?gunAtlasRetryAt','?InvalidateGunVisualResources'
+        '?GunSpriteDrawable','?GunVisualCacheCapacity','?GunAtlasRetrySeconds','?gunAtlasRetryAt','?InvalidateGunVisualResources',
+        'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
+        'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
+        'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',
+        'remoteGunVfxReplay','remoteGunVfxRetire',
+        'gunVfxCaptured','gunVfxSpawned','gunVfxFinalSpawned','gunVfxCriticalSpawned',
+        'gunVfxReloadSpawned','gunVfxEmptySpawned','gunVfxRetired','gunVfxDropped','gunVfxOverCap'
     )
     'EtgMultiplayerPlayerPresentation.cs' = @(
         'PresLink','PresBodyResource','PresShooterHidden','PresDowned','PresStealth','PresReady',
