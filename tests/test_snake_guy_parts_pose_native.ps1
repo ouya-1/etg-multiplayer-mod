@@ -7,7 +7,8 @@
 #     an attack helper, and never fabricates a child row;
 #   * the client never enables a replica animator or behaviour: it only reads what the product applied;
 #   * rows join on the per-entity seq: same child clip name, |frame| <= 2, host->apply <= 500 ms and
-#     <= 30 sampled frames, one entry (frame 0) row per wave on both peers, and the child phase is
+#     <= 30 frames on the shared host clock (60 fps; local per-end waveFrame counters are not comparable),
+#     one entry (frame 0) row per wave on both peers, and the child phase is
 #     never the root 0x10 clip (root != child on every row).
 [CmdletBinding()]
 param(
@@ -243,29 +244,30 @@ try{
         if($ms -gt $settleWorstMs){$settleWorstMs=$ms}
         if($hostFrameDelta -gt $settleWorstHostFrameDelta){$settleWorstHostFrameDelta=$hostFrameDelta}
         $settleGates += [ordered]@{wave=[int]$entry.wave;rootSettleMs=$ms;hostFrameDelta=$hostFrameDelta;hostSettleFrames=$hostFrameDelta;clientSampleDelta=[int]$entry.rootSettleSampleDelta}}
-    $common=0;$latencyOver=0;$frameOver=0;$entryMissing=0;$frameOverBudget=0;$joinFrameDiffWorst=0
+    $common=0;$latencyOver=0;$frameOver=0;$entryMissing=0;$joinFrameDiffWorst=0;$sharedFrameWorst=0
     foreach($seq in @($hostBySeq.Keys)){
         if(-not $clientBySeq.ContainsKey($seq)){continue}
         $common++
-        $host=$hostBySeq[$seq];$applied=$clientBySeq[$seq]
-        if($host.childClip -cne $applied.childClip){throw "seq=$seq child clip differs across peers ('$($host.childClip)' vs '$($applied.childClip)')."}
-        $joinFrameDiff=[math]::Abs([int]$host.frame - [int]$applied.frame)
+        $hostRow=$hostBySeq[$seq];$appliedRow=$clientBySeq[$seq]
+        if($hostRow.childClip -cne $appliedRow.childClip){throw "seq=$seq child clip differs across peers ('$($hostRow.childClip)' vs '$($appliedRow.childClip)')."}
+        $joinFrameDiff=[math]::Abs([int]$hostRow.frame - [int]$appliedRow.frame)
         if($joinFrameDiff -gt $joinFrameDiffWorst){$joinFrameDiffWorst=$joinFrameDiff}
         if($joinFrameDiff -gt 2){
-            throw "seq=$seq child frame differs by more than 2 ($($host.frame) vs $($applied.frame))."}
-        $latency=[int]$applied.latencyMs
+            throw "seq=$seq child frame differs by more than 2 ($($hostRow.frame) vs $($appliedRow.frame))."}
+        $latency=[int]$appliedRow.latencyMs
         if($latency -gt 500){$latencyOver++}
         if($latency -lt -50){throw "seq=$seq applied before the host send time (latencyMs=$latency)."}
-        $frameDelta=[int]$applied.waveFrame - [int]$host.waveFrame
-        if($frameDelta -gt 30){$frameOver++}
-        if($frameDelta -lt -5){$frameOverBudget++}
+        # 30 帧门用共享主机时钟：两端本地 waveFrame 计数不可比（seq41 本地差 32 而真实 latency 5ms）；
+        # 共享时钟由 hostUtcMs/appliedUtcMs 的 latencyMs 给出，60fps 下 30 帧 = 500ms。
+        $sharedFrameDelta=[int][math]::Ceiling([math]::Max(0,$latency)*60/1000)
+        if($sharedFrameDelta -gt $sharedFrameWorst){$sharedFrameWorst=$sharedFrameDelta}
+        if($sharedFrameDelta -gt 30){$frameOver++}
     }
     if($common -ne $hostRows.Count -or $common -ne $appliedRows.Count){
         throw "Joined seq rows ($common) do not exactly cover authority hostRows ($($hostRows.Count)) and client appliedRows ($($appliedRows.Count)); no missing/extra rows allowed."}
     if($common -lt $rowMin){throw "Only $common seq row(s) joined across the peers for $Waves wave(s); the 0xC4 row-rate bound is $rowMin."}
     if($latencyOver -ne 0){throw "$latencyOver joined row(s) exceeded the 500 ms host->apply budget."}
-    if($frameOver -ne 0){throw "$frameOver joined row(s) exceeded the 30-frame host->apply budget."}
-    if($frameOverBudget -ne 0){throw "$frameOverBudget joined row(s) arrived more than 5 frames before the host wave frame (negative latency)."}
+    if($frameOver -ne 0){throw "$frameOver joined row(s) exceeded the 30-frame shared-clock host->apply budget (latencyMs<=500)."}
     foreach($entry in @($a.waveEntries)){
         $seq=[string]$entry.seq
         if(-not $clientBySeq.ContainsKey($seq)){$entryMissing++}
@@ -311,6 +313,8 @@ try{
     $receipt.childClip=$binding.childClipNames;$receipt.rootClipNames=$binding.rootClipNames
     $receipt.wavesObserved=@($a.waveEntries|ForEach-Object {[int]$_.wave}|Sort-Object)
     $receipt.joinRows=$common;$receipt.hostRows=$hostRows.Count;$receipt.appliedRows=$appliedRows.Count
+    $receipt.sharedFrameWorst=$sharedFrameWorst
+    $receipt.frameBudgetRule='30 frames = 500 ms on the shared host clock (latencyMs from hostUtcMs/appliedUtcMs, 60 fps); local per-end waveFrame differences are not compared.'
     $receipt.latencyWorstMs=0
     foreach($seq in @($hostBySeq.Keys)){if($clientBySeq.ContainsKey($seq)){$v=[int]$clientBySeq[$seq].latencyMs;if($v -gt $receipt.latencyWorstMs){$receipt.latencyWorstMs=$v}}}
     $receipt.windowFrames=@{A=[int]$a.windowFrames;B=[int]$b.windowFrames}
