@@ -176,6 +176,9 @@ public sealed partial class RealPlayProbe
     // device margin and not a claim about the original; the per-hit DELTA is what is scored.
     private const float ProjectileTrapPlayerHealthStaged = 1000f;
     private const float ProjectileTrapBuddyHealthStaged = 1000f;
+    // Re-top floor for the staged observer. The prefab's own override damage is 0.5, so this floor only
+    // keeps the observation device alive; the per-hit delta is what the evidence scores.
+    private const float ProjectileTrapPlayerHealthFloor = 200f;
     // The original's own asset-name scan token. It is a scan token only: the asset that really carries
     // the component is what gets loaded, and its full path is published.
     private const string ProjectileTrapAssetToken = "face_shoots";
@@ -363,6 +366,19 @@ public sealed partial class RealPlayProbe
     private int projectileTrapWorstSpawnResidualX1000 = -1;
     private int projectileTrapDamageEvents, projectileTrapDamageRejected, projectileTrapDamageUnattributed;
     private int projectileTrapPlayerHealthRetops;
+    // Fixture health hold (2026-10-20 r2b evidence recheck): the staged 1000 health is not durable by
+    // itself. PlayerStats.RecalculateStats resets a player's maximum health from its own stats
+    // (decompiled/PlayerStats.cs:508-510), and the client recovery restore runs exactly that
+    // (src/EtgMultiplayerRecoveryState.cs:442) before applying its saved health (:457); in r2b that put
+    // the client back to 3 max health, the client player died mid-window, and the product's post-death
+    // update/session path stopped replica materialization (misread as a product path). The hold below
+    // re-asserts only this fixture's own staged maximum/current health; damage, collision, permissions
+    // and invulnerability frames are never touched, and damage events are still recorded as usual.
+    private bool projectileTrapHealthStaged, projectileTrapHealthPlayerAlive = true;
+    private bool projectileTrapHealthAliveAtRequest, projectileTrapHealthAliveAtValidation;
+    private float projectileTrapHealthMaxObserved, projectileTrapHealthMinObserved = Single.MaxValue;
+    private float projectileTrapRequestDrainSeconds;
+    private int projectileTrapAliveAfterRequestDrain;
     private string projectileTrapLayout;
     private string projectileTrapGroup = "objectExists";
     private BasicTrapController projectileTrapTriggerTarget;
@@ -1114,6 +1130,9 @@ public sealed partial class RealPlayProbe
 
     private void ObserveProjectileTrapFrame()
     {
+        // Active from staging onwards, not only while the measured window is open: the client recovery
+        // restore that reset the staged health in r2b runs before the window starts.
+        if (projectileTrapHealthStaged) ProjectileTrapKeepPlayerAlive();
         if (!projectileTrapRunning) return;
         if (projectileCasePhase == 2 && projectileTrapWindowOpen)
         {
@@ -1228,6 +1247,37 @@ public sealed partial class RealPlayProbe
         if (projectileTrapLaneResidual > projectileTrapWorstLaneResidual)
             projectileTrapWorstLaneResidual = projectileTrapLaneResidual;
         if (projectileTrapLaneResidual > 0.25f) projectileTrapLaneMisses++;
+    }
+
+    // Keep the observation device alive without touching the damage path. The pattern mirrors
+    // tests/CircleBurstChallengeInstance.cs:674-681: re-top only this fixture's own staged maximum and
+    // current health, count every re-top and publish it. A re-top can only happen after a stat
+    // recalculation or accumulated damage; the per-hit delta the evidence scores is unaffected.
+    private void ProjectileTrapKeepPlayerAlive()
+    {
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || player.healthHaver == null) return;
+        HealthHaver health = player.healthHaver;
+        if (!health.IsAlive)
+        {
+            projectileTrapHealthPlayerAlive = false;
+            return;
+        }
+        bool retopped = false;
+        if (health.GetMaxHealth() < ProjectileTrapPlayerHealthStaged - 0.001f)
+        {
+            health.SetHealthMaximum(ProjectileTrapPlayerHealthStaged);
+            retopped = true;
+        }
+        if (health.GetCurrentHealth() < ProjectileTrapPlayerHealthFloor)
+        {
+            health.ForceSetCurrentHealth(ProjectileTrapPlayerHealthStaged);
+            retopped = true;
+        }
+        if (retopped) projectileTrapPlayerHealthRetops++;
+        float maximum = health.GetMaxHealth(), current = health.GetCurrentHealth();
+        if (maximum > projectileTrapHealthMaxObserved) projectileTrapHealthMaxObserved = maximum;
+        if (current < projectileTrapHealthMinObserved) projectileTrapHealthMinObserved = current;
     }
 
     private int ProjectileTrapJudgedVolleyCount()
@@ -1552,6 +1602,9 @@ public sealed partial class RealPlayProbe
             }
             player.healthHaver.SetHealthMaximum(ProjectileTrapPlayerHealthStaged);
             player.healthHaver.ForceSetCurrentHealth(ProjectileTrapPlayerHealthStaged);
+            projectileTrapHealthStaged = true;
+            projectileTrapHealthMaxObserved = player.healthHaver.GetMaxHealth();
+            projectileTrapHealthMinObserved = player.healthHaver.GetCurrentHealth();
             adjusted = true;
             // CAP A: the request is clamped to the arena's own capacity and a clamp is named.
             if (requested > ProjectileTrapMaximumTraps)
@@ -1702,6 +1755,8 @@ public sealed partial class RealPlayProbe
                 projectileTrapRequestSent++;
             }
             yield return Barrier("projectiletrap-request");
+            projectileTrapHealthAliveAtRequest = player != null && player.healthHaver != null
+                && player.healthHaver.IsAlive;
             float requestWindow = Time.realtimeSinceStartup + 6f;
             while (Time.realtimeSinceStartup < requestWindow)
             {
@@ -1713,7 +1768,20 @@ public sealed partial class RealPlayProbe
                 }
                 yield return null;
             }
+            // Same bounded termination drain as the measured window: the request phase can fire the trap's
+            // own bullets too, and a bullet still in flight after the request must reach its own end before
+            // validation. Never folded into the measured window or its percentiles; no assertion relaxed.
+            float requestDrainStart = Time.realtimeSinceStartup;
+            float requestDrainUntil = requestDrainStart + 8f;
+            while (Time.realtimeSinceStartup < requestDrainUntil && ProjectileTrapAliveJudgedCount() > 0)
+            {
+                RefreshProjectileTrapIds();
+                yield return null;
+            }
+            projectileTrapRequestDrainSeconds = Time.realtimeSinceStartup - requestDrainStart;
             RefreshProjectileTrapIds();
+            projectileTrapAliveAfterRequestDrain = ProjectileTrapAliveJudgedCount();
+            projectileTrapTerminatedAfterWindow = ProjectileTrapTerminatedAfterWindowCount();
             // The host's own view of the request: the environment-state entry it wrote for this trap.
             if (role == "A")
             {
@@ -1752,6 +1820,7 @@ public sealed partial class RealPlayProbe
                 if (projectileTrapVolleys[i].projectile != null) projectileTrapVolleys[i].projectile.DieInAir();
             for (int i = 0; i < projectileTrapOwnedObjects.Count; i++)
                 if (projectileTrapOwnedObjects[i] != null) UnityEngine.Object.Destroy(projectileTrapOwnedObjects[i]);
+            projectileTrapHealthStaged = false;
             if (adjusted && player != null && player.healthHaver != null && player.healthHaver.IsAlive)
             {
                 player.healthHaver.SetHealthMaximum(maximum);
@@ -1993,6 +2062,20 @@ public sealed partial class RealPlayProbe
             "the player's hitbox centre was held on the real bullet line (worst residual="
             + projectileTrapWorstLaneResidual.ToString("F3", CultureInfo.InvariantCulture)
             + "u, holds=" + projectileTrapLaneMisses + ")");
+        // The observation device's own survival is fixture evidence (momus-73 2026-10-20): the staged
+        // maximum health must really have been in effect and both peers must still be alive at the
+        // request and at validation, otherwise a missing replica would be read as a product result.
+        PlayerController healthPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        projectileTrapHealthAliveAtValidation = healthPlayer != null && healthPlayer.healthHaver != null
+            && healthPlayer.healthHaver.IsAlive;
+        ProjectileTrapCheck(projectileTrapHealthPlayerAlive && projectileTrapHealthAliveAtValidation
+            && projectileTrapHealthAliveAtRequest
+            && projectileTrapHealthMaxObserved >= ProjectileTrapPlayerHealthStaged - 0.001f,
+            "the staged observer player stayed alive with the staged maximum health through the window,"
+            + " the request and validation (retops=" + projectileTrapPlayerHealthRetops
+            + ", observedMax=" + projectileTrapHealthMaxObserved.ToString("F1", CultureInfo.InvariantCulture)
+            + ", observedMin=" + (projectileTrapHealthMinObserved == Single.MaxValue ? -1f : projectileTrapHealthMinObserved).ToString("F1", CultureInfo.InvariantCulture)
+            + ")");
         if (projectileTrapMotion)
             ProjectileTrapCheck(judged == 0 || seriesOk == judged,
                 "Motion: every judged bullet published its own per-tick position series (>=2 strictly"
@@ -2465,6 +2548,13 @@ public sealed partial class RealPlayProbe
             "damageEvents", projectileTrapDamageEvents, "damageRejected", projectileTrapDamageRejected,
             "damageUnattributed", projectileTrapDamageUnattributed,
             "playerHealthRetops", projectileTrapPlayerHealthRetops,
+            "fixtureHealthMaxObserved", projectileTrapHealthMaxObserved,
+            "fixtureHealthMinObserved", projectileTrapHealthMinObserved == Single.MaxValue ? -1f : projectileTrapHealthMinObserved,
+            "fixtureHealthPlayerAlive", projectileTrapHealthPlayerAlive,
+            "fixtureHealthAliveAtRequest", projectileTrapHealthAliveAtRequest,
+            "fixtureHealthAliveAtValidation", projectileTrapHealthAliveAtValidation,
+            "requestDrainSeconds", projectileTrapRequestDrainSeconds,
+            "aliveAfterRequestDrain", projectileTrapAliveAfterRequestDrain,
             "triggerRequestSent", projectileTrapRequestSent, "triggerReplayTriggers", projectileTrapReplayTriggers,
             "hostEnvironmentEntries", projectileTrapHostEnvironmentEntries,
             "conclusions", groups,
