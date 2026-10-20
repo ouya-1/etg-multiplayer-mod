@@ -82,45 +82,352 @@ function Get-GunFixtureNearestRow {
     return $null
 }
 
+function Get-GunFixtureDualWindow {
+    # 窗口锚点（momus addendum C1）：起点=该 role 自己 gun-events.tsv 的 kind=native-dual-pair；
+    # 终点优先 native-dual-end，其次 action-end，再退回该 role wire 最后一条 secondary present 行；
+    # 终点后追加 lead-out（实测尾长，封顶 BudgetTicks=2000ms）。超预算只记 evidence，不是产品失败。
+    param([string]$Role, [hashtable]$Events, [hashtable]$Wire, [long]$BudgetTicks)
+    if ($Events -eq $null) { $Events = @{} }
+    if ($Wire -eq $null) { $Wire = @{} }
+    $evidence = [Collections.Generic.List[string]]::new()
+    $roleEvents = @()
+    if ($Events.ContainsKey($Role)) { $roleEvents = @($Events[$Role]) }
+    $startTick = [long]0
+    $startAnchor = ''
+    foreach ($row in $roleEvents) {
+        if ([string]$row.kind -ceq 'native-dual-pair') {
+            $startTick = [long]$row.utcTicks
+            $startAnchor = 'native-dual-pair'
+            break
+        }
+    }
+    if ($startAnchor -eq '') { return $null }
+    $endTick = [long]0
+    $endAnchor = ''
+    foreach ($row in $roleEvents) {
+        if ([string]$row.kind -cne 'native-dual-end') { continue }
+        $tick = [long]$row.utcTicks
+        if ($tick -ge $startTick -and ($endTick -eq 0 -or $tick -lt $endTick)) {
+            $endTick = $tick
+            $endAnchor = 'native-dual-end'
+        }
+    }
+    if ($endAnchor -eq '') {
+        foreach ($row in $roleEvents) {
+            if ([string]$row.kind -cne 'action-end') { continue }
+            $tick = [long]$row.utcTicks
+            if ($tick -ge $startTick -and ($endTick -eq 0 -or $tick -lt $endTick)) {
+                $endTick = $tick
+                $endAnchor = 'action-end'
+            }
+        }
+    }
+    $roleWire = @()
+    if ($Wire.ContainsKey($Role)) { $roleWire = @($Wire[$Role]) }
+    $lastSecondaryTick = [long]0
+    foreach ($row in $roleWire) {
+        if ((([int]$row.secondaryFlags) -band 1) -ne 1) { continue }
+        $tick = [long]$row.utcTicks
+        if ($tick -gt $lastSecondaryTick) { $lastSecondaryTick = $tick }
+    }
+    if ($endAnchor -eq '') {
+        if ($lastSecondaryTick -ge $startTick) {
+            $endTick = $lastSecondaryTick
+            $endAnchor = 'last-wire-secondary'
+        } else {
+            return $null
+        }
+    }
+    $endAnchorTick = $endTick
+    $naturalTail = $lastSecondaryTick - $endAnchorTick
+    if ($naturalTail -lt 0) { $naturalTail = 0 }
+    $leadOut = $naturalTail
+    if ($leadOut -gt $BudgetTicks) {
+        $leadOut = $BudgetTicks
+        $evidence.Add('WINDOW_BUDGET_EXCEEDED')
+    }
+    return [ordered]@{
+        startTick = $startTick;
+        endTick = ($endAnchorTick + $leadOut);
+        startAnchor = $startAnchor;
+        endAnchor = $endAnchor;
+        endAnchorTick = $endAnchorTick;
+        naturalTailTicks = $naturalTail;
+        leadOutTicks = $leadOut;
+        startLeadInTicks = [long]0;
+        evidence = @($evidence.ToArray());
+    }
+}
+
 # #225 dual-wield evidence.  The second gun is judged from its own observation line, never from
-# the primary gun's rows: a receiver-secondary row that copies the primary identity is a failure,
-# a retirement that comes back is a failure, and the primary may not disappear with the secondary.
-# Identity/retirement/wire-block checks are hard errors; angle/sprite/offset/operation alignment is
-# recorded for review (first native window registers alignment, per plan §5.3).
+# the primary gun's rows.  Identity checks are time-paired and window-bounded: a row only "copies
+# the primary" when the receiver-primary observation at the SAME moment carries the same identity,
+# and receiver identity is compared with the source only inside the native dual window anchored by
+# gun-events.tsv (momus addendum C1/C2).  Transition rows within the measured latency of the
+# receiver's own identity change are recorded, not failed; every other row must match.  The
+# binding pair from cases.json is a hard requirement for the stable window identity.  Retirement
+# and wire checks stay hard.  Window evidence and per-role boundaries are reported for review.
 function Get-GunFixtureDualReport {
-    param($Request, [hashtable]$Visuals, [hashtable]$Wire)
+    param($Request, [hashtable]$Visuals, [hashtable]$Wire, [hashtable]$Events = @{}, $Cases = $null)
+    if ($Visuals -eq $null) { $Visuals = @{} }
+    if ($Wire -eq $null) { $Wire = @{} }
+    if ($Events -eq $null) { $Events = @{} }
     $errors = [Collections.Generic.List[string]]::new()
     $roles = @('A','B')
     $allSecondary = @()
     $visibleSecondary = @()
     $visiblePrimary = @()
-    $copiesPrimary = 0
     foreach ($role in $roles) {
         if (-not $Visuals.ContainsKey($role)) { continue }
         $rows = @($Visuals[$role])
         $secondaryRows = @($rows | Where-Object { [string]$_.side -ceq 'receiver-secondary' })
         $allSecondary += $secondaryRows
-        $roleSecondaryVisible = @($secondaryRows | Where-Object {
+        $visibleSecondary += @($secondaryRows | Where-Object {
             [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 })
-        $rolePrimaryVisible = @($rows | Where-Object {
+        $visiblePrimary += @($rows | Where-Object {
             [string]$_.side -ceq 'receiver-primary' -and [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 })
-        $visibleSecondary += $roleSecondaryVisible
-        $visiblePrimary += $rolePrimaryVisible
-        $primaryKeys = @($rolePrimaryVisible | ForEach-Object { "$($_.gunId)/$($_.collection)" } |
-            Sort-Object -Unique)
-        foreach ($row in $roleSecondaryVisible) {
-            if ($primaryKeys -contains "$($row.gunId)/$($row.collection)") { $copiesPrimary++ }
-        }
     }
     $variant = [string]$Request.variant
     if ($visibleSecondary.Count -eq 0) { $errors.Add('DUAL_SECONDARY_NEVER_DRAWN') }
     if ($visiblePrimary.Count -eq 0) { $errors.Add('DUAL_PRIMARY_NEVER_DRAWN') }
-    if ($copiesPrimary -gt 0) { $errors.Add('DUAL_SECONDARY_COPIES_PRIMARY') }
-    $identities = @($visibleSecondary | ForEach-Object { "$($_.gunId)/$($_.collection)" } |
+
+    # 源端（owner 自己的 source-secondary）身份时间线：只用于报告稳定身份与 swap 诊断；
+    # 真正的判定窗口来自 gun-events.tsv 锚点（C1），不再用身份 run 反推窗口。
+    $owner = [string]$Request.ownerRole
+    $other = if ($owner -ceq 'A') { 'B' } else { 'A' }
+    $ownerSource = @()
+    if ($Visuals.ContainsKey($owner)) {
+        $ownerSource = @($Visuals[$owner] | Where-Object {
+            [string]$_.side -ceq 'source-secondary' -and [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 } |
+            Sort-Object { [long]$_.utcTicks })
+    }
+    $runs = [Collections.Generic.List[object]]::new()
+    foreach ($row in $ownerSource) {
+        $key = "$($row.gunId)/$($row.collection)"
+        $ticks = [long]$row.utcTicks
+        if ($runs.Count -eq 0 -or $runs[$runs.Count - 1].id -cne $key) {
+            $runs.Add([pscustomobject]@{id=$key; startTicks=$ticks; endTicks=$ticks; rows=1})
+        } else {
+            $run = $runs[$runs.Count - 1]
+            $run.endTicks = $ticks
+            $run.rows = $run.rows + 1
+        }
+    }
+    $changes = @()
+    for ($index = 1; $index -lt $runs.Count; $index++) { $changes += [long]$runs[$index].startTicks }
+    $variantAllowsIdentityChanges = $variant -cin @('swap','reconnect-handoff')
+    $dominant = $null
+    foreach ($run in $runs) {
+        if ($dominant -eq $null -or $run.rows -gt $dominant.rows) { $dominant = $run }
+    }
+    $sourceSecondaryIdentities = @($ownerSource | ForEach-Object { "$($_.gunId)/$($_.collection)" } |
         Sort-Object -Unique)
-    if ($identities.Count -gt 1 -and $variant -cnotin @('swap','reconnect-handoff')) {
+    $stableSourceIdentity = if ($dominant -ne $null) { [string]$dominant.id } else { '' }
+    if ($ownerSource.Count -eq 0) { $errors.Add('DUAL_SOURCE_SECONDARY_NEVER_DRAWN') }
+
+    # cases.json binding pair：双持身份必须落在 {gunId, partnerGunId} 内（dual-pair 22↔35/143↔379，
+    # dual-break 22↔35）；swap 允许顺序变化但仍须是配对内身份。缺绑定只记 evidence，不误判失败。
+    $bindingPartnerGunId = -1
+    $bindingVariant = ''
+    if ($Cases -ne $null) {
+        foreach ($caseItem in @($Cases.cases)) {
+            if ([string]$caseItem.id -cne [string]$Request.caseId) { continue }
+            foreach ($bindItem in @($caseItem.variantBindings)) {
+                if ([int]$bindItem.gunId -ne [int]$Request.gunId) { continue }
+                if ([string]$bindItem.variant -ceq [string]$Request.variant) { $bindingPartnerGunId = [int]$bindItem.partnerGunId; $bindingVariant = [string]$bindItem.variant; break }
+            }
+            if ($bindingPartnerGunId -lt 0) {
+                foreach ($bindItem in @($caseItem.variantBindings)) {
+                    if ([int]$bindItem.gunId -ne [int]$Request.gunId) { continue }
+                    $bindingPartnerGunId = [int]$bindItem.partnerGunId
+                    $bindingVariant = [string]$bindItem.variant
+                    break
+                }
+            }
+            break
+        }
+    }
+    $expectedPairGunIds = @([int]$Request.gunId)
+    if ($bindingPartnerGunId -ge 0) { $expectedPairGunIds += $bindingPartnerGunId }
+
+    # 每 role 独立求窗（C1）：role 自己或 owner 的 native-dual-pair 锚点；无锚时才回退到
+    # source-secondary 可见跨度，并把 NATIVE_DUAL_PAIR_ANCHOR_MISSING 记成 evidence。
+    $budgetTicks = [long]20000000
+    $ownerWindow = Get-GunFixtureDualWindow -Role $owner -Events $Events -Wire $Wire -BudgetTicks $budgetTicks
+    $roleWindows = [ordered]@{}
+    $windowEvidence = [Collections.Generic.List[string]]::new()
+    if ($Cases -eq $null) { $windowEvidence.Add('CASES_CATALOG_MISSING') }
+    foreach ($windowRole in $roles) {
+        $roleWindow = Get-GunFixtureDualWindow -Role $windowRole -Events $Events -Wire $Wire -BudgetTicks $budgetTicks
+        $propagated = $false
+        if ($roleWindow -eq $null -and $ownerWindow -ne $null) {
+            $roleWindow = $ownerWindow
+            $propagated = $true
+            $windowEvidence.Add('ROLE_WINDOW_PROPAGATED_FROM_OWNER:' + $windowRole)
+        }
+        if ($roleWindow -eq $null) {
+            if ($ownerSource.Count -eq 0) { continue }
+            $roleWindow = [ordered]@{
+                startTick = [long]$ownerSource[0].utcTicks;
+                endTick = [long]$ownerSource[$ownerSource.Count - 1].utcTicks;
+                startAnchor = 'source-secondary-visible';
+                endAnchor = 'source-secondary-visible';
+                endAnchorTick = [long]$ownerSource[$ownerSource.Count - 1].utcTicks;
+                naturalTailTicks = [long]0;
+                leadOutTicks = [long]0;
+                startLeadInTicks = [long]0;
+                evidence = @('NATIVE_DUAL_PAIR_ANCHOR_MISSING');
+            }
+            $windowEvidence.Add('NATIVE_DUAL_PAIR_ANCHOR_MISSING:' + $windowRole)
+        }
+        $roleWindows[$windowRole] = [ordered]@{
+            startTick = $roleWindow.startTick;
+            endTick = $roleWindow.endTick;
+            startAnchor = $roleWindow.startAnchor;
+            endAnchor = $roleWindow.endAnchor;
+            endAnchorTick = $roleWindow.endAnchorTick;
+            naturalTailTicks = $roleWindow.naturalTailTicks;
+            leadOutTicks = $roleWindow.leadOutTicks;
+            propagated = $propagated;
+            evidence = @($roleWindow.evidence);
+        }
+        foreach ($item in @($roleWindow.evidence)) {
+            if (-not $windowEvidence.Contains([string]$item)) { $windowEvidence.Add([string]$item) }
+        }
+    }
+
+    # 窗口内/外 receiver-secondary 行（C3 的非清空证据）：每 role 独立过滤。
+    $windowEntries = @()
+    $inWindowRows = 0
+    $outOfWindowRows = 0
+    $inWindowByRole = [ordered]@{}
+    $outOfWindowByRole = [ordered]@{}
+    $receiverChangesByRole = @{}
+    foreach ($windowRole in $roles) {
+        if (-not $roleWindows.Contains($windowRole)) { continue }
+        if (-not $Visuals.ContainsKey($windowRole)) { continue }
+        $roleWindow = $roleWindows[$windowRole]
+        $roleSecondaryVisible = @($Visuals[$windowRole] | Where-Object {
+            [string]$_.side -ceq 'receiver-secondary' -and [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 } |
+            Sort-Object { [long]$_.utcTicks })
+        $roleChanges = @()
+        $previousReceiverIdentity = ''
+        foreach ($row in $roleSecondaryVisible) {
+            $receiverKey = "$($row.gunId)/$($row.collection)"
+            if ($previousReceiverIdentity -ne '' -and $receiverKey -cne $previousReceiverIdentity) {
+                $roleChanges += [long]$row.utcTicks
+            }
+            $previousReceiverIdentity = $receiverKey
+        }
+        $receiverChangesByRole[$windowRole] = $roleChanges
+        $inCount = 0
+        $outCount = 0
+        foreach ($row in $roleSecondaryVisible) {
+            $ticks = [long]$row.utcTicks
+            if ($ticks -ge [long]$roleWindow.startTick -and $ticks -le [long]$roleWindow.endTick) {
+                $windowEntries += [pscustomobject]@{role=$windowRole; row=$row}
+                $inCount++
+            } else {
+                $outCount++
+            }
+        }
+        $inWindowRows += $inCount
+        $outOfWindowRows += $outCount
+        $inWindowByRole[$windowRole] = $inCount
+        $outOfWindowByRole[$windowRole] = $outCount
+    }
+    $windowRows = @($windowEntries | ForEach-Object { $_.row })
+    $receiverChangeCount = 0
+    foreach ($changeRole in $receiverChangesByRole.Keys) {
+        $receiverChangeCount += @($receiverChangesByRole[$changeRole]).Count
+    }
+    if ($windowEntries.Count -eq 0 -and $ownerSource.Count -gt 0 -and $roleWindows.Count -gt 0) {
+        $errors.Add('DUAL_RECEIVER_SECONDARY_MISSING_IN_WINDOW')
+    }
+
+    # 同刻配对（C2）：只在窗口内比较；同 frame 优先，否则 utcTicks 最近邻且 ≤100ms。
+    $sameTimePairs = 0
+    $sameTimeCopies = 0
+    foreach ($pairRole in $roles) {
+        $rolePrimary = @()
+        if ($Visuals.ContainsKey($pairRole)) {
+            $rolePrimary = @($Visuals[$pairRole] | Where-Object {
+                [string]$_.side -ceq 'receiver-primary' -and [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 })
+        }
+        $roleWindowSecondary = @($windowEntries | Where-Object { $_.role -ceq $pairRole } | ForEach-Object { $_.row })
+        if (-not $rolePrimary.Count -or -not $roleWindowSecondary.Count) { continue }
+        $primaryByFrame = @{}
+        foreach ($row in $rolePrimary) { $primaryByFrame[[string]$row.frame] = "$($row.gunId)/$($row.collection)" }
+        $primarySorted = @($rolePrimary | Sort-Object { [long]$_.utcTicks })
+        foreach ($row in $roleWindowSecondary) {
+            $paired = $null
+            $frameKey = [string]$row.frame
+            if ($primaryByFrame.ContainsKey($frameKey)) {
+                $paired = $primaryByFrame[$frameKey]
+            } else {
+                $nearestPrimary = Get-GunFixtureNearestRow -Rows $primarySorted -Ticks ([long]$row.utcTicks) -WindowTicks 1000000
+                if ($nearestPrimary -ne $null) { $paired = "$($nearestPrimary.gunId)/$($nearestPrimary.collection)" }
+            }
+            if ($paired -ne $null) {
+                $sameTimePairs++
+                if ($paired -ceq "$($row.gunId)/$($row.collection)") { $sameTimeCopies++ }
+            }
+        }
+    }
+    if ($sameTimeCopies -gt 0) { $errors.Add('DUAL_SECONDARY_COPIES_PRIMARY') }
+
+    # 窗口内逐行与源端-secondary 身份对齐；过渡帧按 receiver 自己身份切换时刻 ±250ms 豁免。
+    $latencySettleTicks = [long]2500000
+    $excusedTransitions = 0
+    $identityMismatches = 0
+    $matchedSourceRows = 0
+    $stableIdentities = @{}
+    foreach ($entry in $windowEntries) {
+        $row = $entry.row
+        $key = "$($row.gunId)/$($row.collection)"
+        $roleChanges = @()
+        if ($receiverChangesByRole.ContainsKey($entry.role)) { $roleChanges = $receiverChangesByRole[$entry.role] }
+        $bestChangeDistance = [long]::MaxValue
+        foreach ($changeTicks in $roleChanges) {
+            $distance = [Math]::Abs([long]$changeTicks - [long]$row.utcTicks)
+            if ($distance -lt $bestChangeDistance) { $bestChangeDistance = $distance }
+        }
+        $excused = $bestChangeDistance -le $latencySettleTicks
+        $mismatch = $false
+        $nearestSource = Get-GunFixtureNearestRow -Rows $ownerSource -Ticks ([long]$row.utcTicks) -WindowTicks 10000000
+        if ($nearestSource -eq $null) {
+            $mismatch = $true
+        } else {
+            $matchedSourceRows++
+            if ("$($nearestSource.gunId)/$($nearestSource.collection)" -cne $key) { $mismatch = $true }
+        }
+        if ($excused) { $excusedTransitions++ }
+        if ($mismatch -and -not $excused) { $identityMismatches++ }
+        if (-not $excused) { $stableIdentities[$key] = $true }
+    }
+    if ($identityMismatches -gt 0 -and $ownerSource.Count -gt 0) { $errors.Add('DUAL_SECONDARY_IDENTITY_MISMATCH_SOURCE') }
+    if (-not $variantAllowsIdentityChanges -and $stableIdentities.Count -gt 1) {
         $errors.Add('DUAL_SECONDARY_IDENTITY_SPLIT')
     }
+    if ($expectedPairGunIds.Count -gt 1 -and [int]$Request.gunId -gt 0) {
+        foreach ($stableKey in $stableIdentities.Keys) {
+            $stableGunId = -1
+            [void][int]::TryParse((([string]$stableKey).Split('/'))[0], [ref]$stableGunId)
+            if ($expectedPairGunIds -notcontains $stableGunId) {
+                $errors.Add('DUAL_SECONDARY_IDENTITY_NOT_IN_BINDING')
+                break
+            }
+        }
+        if ($stableSourceIdentity -ne '') {
+            $sourceGunId = -1
+            [void][int]::TryParse(($stableSourceIdentity.Split('/'))[0], [ref]$sourceGunId)
+            if ($expectedPairGunIds -notcontains $sourceGunId) {
+                $errors.Add('DUAL_SOURCE_SECONDARY_IDENTITY_NOT_IN_BINDING')
+            }
+        }
+    }
+
+    # Retirement stays a hard rule: absent rows after the pair, no resurrection, primary still there.
     if ($variant -ceq 'drop-partner') {
         $absent = @($allSecondary | Where-Object { [int]$_.gunId -lt 0 })
         if ($absent.Count -eq 0) {
@@ -133,8 +440,8 @@ function Get-GunFixtureDualReport {
             if ($primaryAfterRetire.Count -eq 0) { $errors.Add('DUAL_PRIMARY_REMOVED_WITH_SECONDARY') }
         }
     }
-    $owner = [string]$Request.ownerRole
-    $other = if ($owner -ceq 'A') { 'B' } else { 'A' }
+
+    # Wire block: the appended secondary bytes must exist on the dual cases and travel unchanged.
     $ownerWire = @()
     if ($Wire.ContainsKey($owner)) { $ownerWire = @($Wire[$owner]) }
     $otherWire = @()
@@ -169,27 +476,24 @@ function Get-GunFixtureDualReport {
         if ($phaseValue -lt 0 -or $phaseValue -gt 7) { $errors.Add('DUAL_SECONDARY_PHASE_INVALID'); break }
         $null = $operations.Add([int]$row.secondaryOperation)
     }
-    $ownerSource = @()
-    if ($Visuals.ContainsKey($owner)) {
-        $ownerSource = @($Visuals[$owner] | Where-Object {
-            [string]$_.side -ceq 'source-secondary' -and [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 })
-    }
+
+    # Alignment evidence: recorded for review, not a product pass/fail on the first native window.
     $angleDeltas = [Collections.Generic.List[double]]::new()
     $rootDeltas = [Collections.Generic.List[double]]::new()
     $spriteSamples = 0
     $spriteMismatches = 0
     $operationSamples = 0
     $operationMismatches = 0
-    foreach ($role in $roles) {
-        if (-not $Visuals.ContainsKey($role)) { continue }
-        $receiverRows = @($Visuals[$role] | Where-Object {
+    foreach ($alignRole in $roles) {
+        if (-not $Visuals.ContainsKey($alignRole)) { continue }
+        $alignRows = @($Visuals[$alignRole] | Where-Object {
             [string]$_.side -ceq 'receiver-secondary' -and [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 })
-        if (-not $receiverRows.Count) { continue }
+        if (-not $alignRows.Count) { continue }
         $roleReceive = @()
-        if ($Wire.ContainsKey($role)) {
-            $roleReceive = @($Wire[$role] | Where-Object { [string]$_.stage -ceq 'receive' })
+        if ($Wire.ContainsKey($alignRole)) {
+            $roleReceive = @($Wire[$alignRole] | Where-Object { [string]$_.stage -ceq 'receive' })
         }
-        foreach ($row in $receiverRows) {
+        foreach ($row in $alignRows) {
             $wireRow = Get-GunFixtureNearestRow -Rows $roleReceive -Ticks ([long]$row.utcTicks) -WindowTicks 20000000
             if ($wireRow -ne $null) {
                 $wireAngle = [double]$wireRow.secondaryAngle * 360.0 / 65535.0
@@ -217,13 +521,73 @@ function Get-GunFixtureDualReport {
     foreach ($value in $angleDeltas) { if ($value -gt $maxAngle) { $maxAngle = $value } }
     $maxRoot = 0.0
     foreach ($value in $rootDeltas) { if ($value -gt $maxRoot) { $maxRoot = $value } }
+    $windowIdentities = @($windowRows | ForEach-Object { "$($_.gunId)/$($_.collection)" } | Sort-Object -Unique)
+    $windowCounts = [ordered]@{}
+    foreach ($row in $windowRows) {
+        $key = "$($row.gunId)/$($row.collection)"
+        if (-not $windowCounts.Contains($key)) { $windowCounts[$key] = 0 }
+        $windowCounts[$key] = [int]$windowCounts[$key] + 1
+    }
+    $allReceiverIdentities = @($visibleSecondary | ForEach-Object { "$($_.gunId)/$($_.collection)" } | Sort-Object -Unique)
+    $ownerWindowReport = $null
+    if ($roleWindows.Contains($owner)) { $ownerWindowReport = $roleWindows[$owner] }
+    elseif ($roleWindows.Count -gt 0) { $ownerWindowReport = $roleWindows[$roles[0]] }
+    $ownerWindowStart = [long]0
+    $ownerWindowEnd = [long]0
+    $windowStartAnchor = ''
+    $windowEndAnchor = ''
+    $windowEndAnchorTick = [long]0
+    $leadOutTicks = [long]0
+    $naturalTailTicks = [long]0
+    if ($ownerWindowReport -ne $null) {
+        $ownerWindowStart = [long]$ownerWindowReport.startTick
+        $ownerWindowEnd = [long]$ownerWindowReport.endTick
+        $windowStartAnchor = [string]$ownerWindowReport.startAnchor
+        $windowEndAnchor = [string]$ownerWindowReport.endAnchor
+        $windowEndAnchorTick = [long]$ownerWindowReport.endAnchorTick
+        $leadOutTicks = [long]$ownerWindowReport.leadOutTicks
+        $naturalTailTicks = [long]$ownerWindowReport.naturalTailTicks
+    }
     return [ordered]@{
         errors = @($errors.ToArray());
         receiverSecondaryRows = $allSecondary.Count;
         receiverSecondaryVisibleRows = $visibleSecondary.Count;
         receiverPrimaryVisibleRows = $visiblePrimary.Count;
-        receiverSecondaryIdentities = $identities;
-        secondaryCopiesPrimaryRows = $copiesPrimary;
+        receiverSecondaryIdentities = $allReceiverIdentities;
+        sourceSecondaryIdentities = $sourceSecondaryIdentities;
+        sourceWindowStableIdentity = $stableSourceIdentity;
+        dualWindowVariantPolicy = $(if ($variantAllowsIdentityChanges) {'identity-changes-allowed'} else {'stable-identity'});
+        dualWindowStartUtcTicks = $ownerWindowStart;
+        dualWindowEndUtcTicks = $ownerWindowEnd;
+        windowAnchor = $windowStartAnchor;
+        windowEndAnchor = $windowEndAnchor;
+        windowEndAnchorUtcTicks = $windowEndAnchorTick;
+        leadInMs = 0;
+        leadOutMs = [Math]::Round($leadOutTicks / 10000.0, 3);
+        naturalTailMs = [Math]::Round($naturalTailTicks / 10000.0, 3);
+        windowBudgetMs = [Math]::Round($budgetTicks / 10000.0, 3);
+        windowEvidence = @($windowEvidence.ToArray());
+        roleWindows = $roleWindows;
+        inWindowRows = $inWindowRows;
+        outOfWindowRows = $outOfWindowRows;
+        inWindowRowsByRole = $inWindowByRole;
+        outOfWindowRowsByRole = $outOfWindowByRole;
+        dualWindowRows = $windowRows.Count;
+        dualWindowSourceRows = @($ownerSource | Where-Object {
+            [long]$_.utcTicks -ge $ownerWindowStart -and [long]$_.utcTicks -le $ownerWindowEnd }).Count;
+        receiverSecondaryIdentitiesInWindow = $windowIdentities;
+        receiverSecondaryIdentityCountsInWindow = $windowCounts;
+        sourceSecondaryIdentityChanges = $changes.Count;
+        receiverSecondaryIdentityChanges = $receiverChangeCount;
+        expectedPairGunIds = $expectedPairGunIds;
+        bindingGunId = [int]$Request.gunId;
+        bindingPartnerGunId = $bindingPartnerGunId;
+        bindingVariant = $bindingVariant;
+        sameTimePairs = $sameTimePairs;
+        sameTimeCopiesPrimary = $sameTimeCopies;
+        identityMatchedSourceRows = $matchedSourceRows;
+        identityMismatchPairs = $identityMismatches;
+        transitionExcusedPairs = $excusedTransitions;
         wireSecondaryPresentSamples = $presentSend.Count;
         wireMatchedPacketPairs = $matchedPairs;
         secondaryOperationDistinct = $operations.Count;
@@ -238,11 +602,17 @@ function Get-GunFixtureDualReport {
     }
 }
 
+
 if ($FunctionsOnly) { return }
 if (-not $RunDirectory) { throw 'RunDirectory is required.' }
 $run = (Resolve-Path -LiteralPath $RunDirectory).Path
 $request = Get-Content -LiteralPath (Join-Path $run 'request.json') -Raw | ConvertFrom-Json
 $outer = Get-Content -LiteralPath (Join-Path $run 'run-result.json') -Raw | ConvertFrom-Json
+$catalog = $null
+$catalogPath = Join-Path $run 'cases.json'
+if (Test-Path -LiteralPath $catalogPath) {
+    $catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
+}
 $roles = @('A','B')
 $receipts = @()
 $missing = @()
@@ -257,6 +627,7 @@ if ($outer.runId -cne $request.runId) { $errors += 'OUTER_RUN_ID' }
 $timing = [ordered]@{}
 $visualCounts = [ordered]@{}
 $nativeEvents = [ordered]@{}
+$allEvents = @{}
 $allFrames = @{}
 $allVisuals = @{}
 $allWire = @{}
@@ -285,7 +656,9 @@ foreach ($role in $roles) {
     if (Test-Path -LiteralPath $wirePath) { $allWire[$role] = @(Import-Csv -LiteralPath $wirePath -Delimiter "`t") }
     $eventPath = Join-Path $run "$role\gun-events.tsv"
     if (Test-Path -LiteralPath $eventPath) {
-        $nativeEvents[$role] = @(Import-Csv -LiteralPath $eventPath -Delimiter "`t" |
+        $eventRows = @(Import-Csv -LiteralPath $eventPath -Delimiter "`t")
+        $allEvents[$role] = $eventRows
+        $nativeEvents[$role] = @($eventRows |
             Where-Object kind -In @('native-gun','wwise-post','native-vfx-pool','uncovered') |
             Group-Object kind | ForEach-Object { [ordered]@{kind=$_.Name; rows=$_.Count} })
     }
@@ -298,7 +671,7 @@ if ($allWire.ContainsKey($request.ownerRole) -and $allWire.ContainsKey($other)) 
 if ($request.observation -ceq 'functional' -and -not $delay) { $errors += 'NO_MATCHED_WEAPON_PACKETS' }
 $dual = $null
 if ($request.caseId -like 'gun-sync/dual-*' -and $request.observation -ceq 'functional') {
-    $dual = Get-GunFixtureDualReport -Request $request -Visuals $allVisuals -Wire $allWire
+    $dual = Get-GunFixtureDualReport -Request $request -Visuals $allVisuals -Wire $allWire -Events $allEvents -Cases $catalog
     $errors += @($dual.errors)
 }
 $report = [ordered]@{
@@ -315,7 +688,7 @@ $report = [ordered]@{
         '用同一packetHash的发送/接收和operation对齐源帧及观察帧，扣除实测延迟后逐段核对。',
         'VFX调用数不等于可见效果；核对截图、资源、挂点和退休。音效另需真实Wwise输出与听感。',
         'Functional详细观测有额外开销；Timing仅用于同夹具负载下的帧耗时，不代证画面正确。',
-        'dual 断言：receiver-secondary 复制主枪身份/副枪从未进入表示/退休后复活/主枪被误删/线上副枪块缺失或不一致为硬失败；angle/sprite/root/operation 对齐在本工具先登记（review 阈值 angle≤2°、root≤0.25px），首轮 native 不据其对产品判失败。',
+        'dual 窗口锚点=native-dual-pair（gun-events.tsv），终点=native-dual-end→action-end→last-wire-secondary，lead-out 封顶 2000ms，超预算只记 WINDOW_BUDGET_EXCEEDED evidence；receiver-secondary“复制主枪”只在窗口内按同刻配对判定（同 frame 或最近 100ms）；窗口内稳定身份必须与源端-secondary 最近邻一致且落在 cases.json 绑定对 {gunId,partnerGunId} 内（swap 允许顺序变化），真分裂/不在绑定对为硬失败；副枪从未进入表示/源端有副枪而 receiver 窗口内无/退休未观测/退休后复活/主枪被误删/线上副枪块缺失或不一致均为硬失败；angle/sprite/root/operation 对齐先登记（review 阈值 angle≤2°、root≤0.25px）。',
         '本工具不自动关闭Issue；缺样本、异常、未覆盖或局部成功保留原票开放状态。')
 }
 $report | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $run 'analysis.json') -Encoding utf8NoBOM
