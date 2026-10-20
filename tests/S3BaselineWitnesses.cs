@@ -23,7 +23,7 @@ namespace EtgMultiplayer
     // positive cases that only a corrected implementation can satisfy, and all
     // nine defect cases must turn into passes.
     // ---------------------------------------------------------------------------
-    internal static class Time { internal static float unscaledTime, realtimeSinceStartup; }
+    internal static class Time { internal static float unscaledTime, realtimeSinceStartup; internal static int frameCount; }
     internal struct IntVector2
     {
         internal int x, y;
@@ -63,6 +63,11 @@ namespace EtgMultiplayer
         private int goopRepairStalls, goopRepairAttempts;
         private float goopBaselineRequestedAt;
         private string goopRepairReason = "";
+        // R1 witness boundaries: the definition-table generation (invalidates the per-claim
+        // definition cache) and an injectable GC counter so a GC frame is reproducible.
+        private long goopDefinitionTablesReceived;
+        private static int goopBaselineGcStub;
+        private static int GoopBaselineGcCount() { return goopBaselineGcStub; }
         private readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
         private ulong appliedGoopOpPrefix, goopCutApplied, goopNextExpectedOpId = 1;
         private readonly HashSet<ulong> appliedGoopOpIds = new HashSet<ulong>();
@@ -74,7 +79,14 @@ namespace EtgMultiplayer
         private Action restoreObserver;
 
         private void LogBoth(string text) { }
-        private static ulong GoopDefinitionFingerprint(GoopDefinition definition) { return 1; }
+        // R1 (A3): counts per-cell fingerprint work; the per-claim definition cache must keep
+        // this at the number of distinct definitionIndex values, not the number of cells.
+        private static int goopDefinitionFingerprintCalls;
+        private static ulong GoopDefinitionFingerprint(GoopDefinition definition)
+        {
+            goopDefinitionFingerprintCalls++;
+            return 1;
+        }
         private GoopDefinition ResolveGoopDefinition(string name)
         {
             foreach (GoopDefinition d in goopDefinitions) if (d != null && d.name == name) return d;
@@ -320,13 +332,18 @@ namespace EtgMultiplayer
             Feed(p, data, 0);
             if (scenario == 2)
             {
+                // R1 (plan N5): a duplicate Begin/Chunk/End while the block is committing is
+                // ignored, so the second copy must neither re-park nor double the claim.
                 Feed(p, data, 0);
-                if (p.GoopInstallQueued != 2) return false;
+                if (p.clientGoopBaselinePhase != GoopBaselinePhaseCommitting) return false;
             }
             p.TickGoopBaselineInstall();
             Time.unscaledTime = Time.realtimeSinceStartup = 10;
             p.TickGoopBaselineWatchdog();
             if (scenario == 0) return p.goopBaselineRequested && p.goopBaselineApplied == 0;
+            if (scenario == 2)
+                return p.goopBaselineApplied == 1 && Resident() == 2
+                    && p.goopBaselineInstalledCells == 2;
             return p.goopBaselineApplied == 1 && Resident() == (scenario == 1 ? 0 : 2);
         }
 
@@ -345,12 +362,19 @@ namespace EtgMultiplayer
             Check(client.goopBaselineShapeRejects == 0 && client.goopBaselineAggregateRejects == 0,
                 "real wire and aggregate validated");
             Check(client.clientGoopBaselineHash == aggregate, "receiver retains whole snapshot hash");
+            // R1 (plan 4.3): the receive handler verifies and parks the block; conversion,
+            // queueing and the resolver outcome are the next tick's Commit stage.
+            Check(client.clientGoopBaselinePhase == GoopBaselinePhaseCommitting,
+                "verified block parked for the commit stage");
+            if (missingManager) DeadlyDeadlyGoopManager.Managers.Remove(client.goopDefinitions[1]);
+            client.TickGoopBaselineInstall();
             if (unknownDefinition)
                 Check(client.goopUnknownDefinitions == 1 && client.goopRepairPending,
                     "unknown definition requested replay");
-            Check(client.GoopInstallQueued == (unknownDefinition ? 1 : 2), "queue reflects resolver outcome");
-            if (missingManager) DeadlyDeadlyGoopManager.Managers.Remove(client.goopDefinitions[1]);
-            client.TickGoopBaselineInstall();
+            // The claim is released on success, so the install's write counter (cumulative, not
+            // part of the cleared claim) is what proves the commit converted/enqueued the block.
+            Check(client.goopBaselineInstalledCells ==
+                ((unknownDefinition || missingManager) ? 1 : 2), "commit installs the whole snapshot");
             int resident = Resident();
             foreach (byte[] ack in client.sent) host.HandleGoopBaselineApplied(ack, new PeerHandle { id = 1 });
             bool retired = !host.baselineTransfers.HasTransfer(1);
@@ -741,6 +765,266 @@ namespace EtgMultiplayer
                 cleared, p.goopBaselineAssemblyTimeouts, (cleared && silent) ? "PASS" : "FAIL");
             return cleared && silent;
         }
+
+        // ---- R1 (plan 6.1): staged commit / install budget contracts ----
+
+        // Builds a real wire snapshot from an explicit raster so a case can choose the exact
+        // cells (definition mix, lifespan sentinel) it needs.
+        private static List<byte[]> SnapshotCells(uint id, List<GoopCellRecord> cells)
+        {
+            int total;
+            List<byte[]> parts = EncodeCellParts(cells, out total);
+            Check(parts.Count > 0, "explicit raster encodes");
+            List<byte[]> data = new List<byte[]>();
+            data.Add(GoopWire.BuildBaselineBegin(id, 1, 1, 1, cells.Count, ProtocolRevision));
+            List<GoopChunkHash> hashes = new List<GoopChunkHash>();
+            for (int part = 0; part < parts.Count; part++)
+            {
+                List<GoopCellRecord> decoded = CellsOfPart(parts[part]);
+                hashes.Add(new GoopChunkHash { chunkX = 0, chunkY = 0, revision = 1,
+                    partIndex = (ushort)part, partCount = (ushort)parts.Count,
+                    payloadHash = GoopWire.HashCells(decoded) });
+                data.Add(GoopWire.BuildChunk(id, (ushort)part, (ushort)parts.Count, 0, 0, 1, 1,
+                    decoded.Count, parts[part], ProtocolRevision));
+            }
+            data.Add(GoopWire.BuildBaselineEnd(id, GoopWire.AggregateChunkHash(hashes), ProtocolRevision));
+            return data;
+        }
+
+        private static List<GoopCellRecord> TwoCellRaster(bool eternalFirst)
+        {
+            List<GoopCellRecord> cells = new List<GoopCellRecord>();
+            cells.Add(new GoopCellRecord { definitionIndex = 0, strength = 255,
+                remainingLife = eternalFirst ? (ushort)ushort.MaxValue : (ushort)1000, sourceId = 0 });
+            cells.Add(new GoopCellRecord { definitionIndex = 1, strength = 255,
+                remainingLife = 1000, sourceId = 1 });
+            for (int i = 2; i < 256; i++) cells.Add(new GoopCellRecord { stateFlags = GoopCellFlags.EmptySlot });
+            return cells;
+        }
+
+        private static List<GoopCellRecord> OneManagerRaster(int cellCount)
+        {
+            List<GoopCellRecord> cells = new List<GoopCellRecord>();
+            for (int i = 0; i < cellCount; i++)
+                cells.Add(new GoopCellRecord { definitionIndex = 0, strength = 255,
+                    remainingLife = 1000, sourceId = i });
+            for (int i = cellCount; i < 256; i++)
+                cells.Add(new GoopCellRecord { stateFlags = GoopCellFlags.EmptySlot });
+            return cells;
+        }
+
+        // Drives a two-manager snapshot through Commit/ManifestSweep/Drain under a fake 6 ms
+        // per-batch clock, so the tick stops with the claim drained and Cover still pending.
+        private static EtgMultiplayerPlugin CoverReady(uint id, bool eternalFirst)
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells(id, TwoCellRaster(eternalFirst)), 0);
+            p.restoreObserver = delegate { Time.realtimeSinceStartup += 0.006f; };
+            p.TickGoopBaselineInstall();
+            p.restoreObserver = null;
+            return p;
+        }
+
+        internal static bool CommitStageContract()
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            uint aggregate;
+            List<byte[]> data = Snapshot(1, out aggregate);
+            Feed(p, data, 0);
+            // A1: End verified and parked the block; it neither converted nor enqueued a cell.
+            bool parked = p.clientGoopBaselinePhase == GoopBaselinePhaseCommitting
+                && p.clientGoopBaselineId == 1
+                && p.clientGoopBaselineHash == aggregate
+                && p.GoopInstallQueued == 0
+                && p.goopBaselineInstalledCells == 0;
+            p.TickGoopBaselineInstall();
+            // A2: a consistent aggregate commits/enqueues every claimed cell exactly once.
+            bool committed = p.GoopInstallQueued == 0
+                && p.goopBaselineInstalledCells == 2
+                && p.goopBaselineApplied == 1
+                && p.clientGoopBaselinePhase == GoopBaselinePhaseIdle;
+            Console.WriteLine("A1_A2 parked={0} committed={1} contract={2}",
+                parked, committed, (parked && committed) ? "PASS" : "FAIL");
+            return parked && committed;
+        }
+
+        internal static bool AggregateRejectCommitContract()
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            uint aggregate;
+            List<byte[]> data = Snapshot(2, out aggregate);
+            data[2] = GoopWire.BuildBaselineEnd(2, aggregate ^ 0x5A5A5A5Au, ProtocolRevision);
+            Feed(p, data, 0);
+            bool rejected = p.goopBaselineAggregateRejects == 1
+                && p.clientGoopBaselineParts.Count == 0
+                && p.clientGoopBaselinePhase == GoopBaselinePhaseAwaitingParts
+                && p.GoopInstallQueued == 0
+                && p.goopRepairPending;
+            p.TickGoopBaselineInstall();
+            bool silent = p.goopBaselineInstalledCells == 0 && p.sent.Count == 0;
+            Console.WriteLine("A2_REJECT rejected={0} silent={1} contract={2}",
+                rejected, silent, (rejected && silent) ? "PASS" : "FAIL");
+            return rejected && silent;
+        }
+
+        internal static bool DefinitionCacheContract()
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            List<GoopCellRecord> cells = new List<GoopCellRecord>();
+            for (int i = 0; i < 120; i++)
+                cells.Add(new GoopCellRecord { definitionIndex = (byte)(i % 2), strength = 255,
+                    remainingLife = 1000, sourceId = i });
+            for (int i = 120; i < 256; i++)
+                cells.Add(new GoopCellRecord { stateFlags = GoopCellFlags.EmptySlot });
+            Feed(p, SnapshotCells(3, cells), 0);
+            int before = goopDefinitionFingerprintCalls;
+            p.TickGoopBaselineInstall();
+            int calls = goopDefinitionFingerprintCalls - before;
+            // A3: two distinct definitionIndex values in 120 cells resolve exactly twice.
+            bool cached = calls == 2 && p.goopBaselineApplied == 1;
+            Console.WriteLine("A3 fingerprintCalls={0} applied={1} contract={2}",
+                calls, p.goopBaselineApplied, cached ? "PASS" : "FAIL");
+            return cached;
+        }
+
+        internal static bool BudgetContract(bool hard)
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells((uint)(hard ? 41 : 40), OneManagerRaster(2)), 0);
+            p.restoreObserver = delegate { Time.realtimeSinceStartup += (hard ? 0.006f : 0.004f); };
+            p.TickGoopBaselineInstall();
+            bool stopped = p.goopBaselineApplied == 0 && p.sent.Count == 0;
+            bool overshoot = hard ? p.goopInstallBudgetOvershoots == 1 : p.goopInstallBudgetOvershoots == 0;
+            int ticks = 1;
+            while (p.clientGoopBaselinePhase != GoopBaselinePhaseIdle && ticks < 8)
+            {
+                p.TickGoopBaselineInstall();
+                ticks++;
+            }
+            // A5: the soft stop is taken without an overshoot; the hard stop counts exactly one.
+            bool completed = p.goopBaselineApplied == 1 && ticks <= 4;
+            Console.WriteLine("A5 hard={0} stopped={1} overshoot={2} ticks={3} contract={4}",
+                hard, stopped, overshoot, ticks, (stopped && overshoot && completed) ? "PASS" : "FAIL");
+            return stopped && overshoot && completed;
+        }
+
+        internal static bool ExpiryClassificationContract(int scenario)
+        {
+            bool eternal = scenario == 3;
+            EtgMultiplayerPlugin p = CoverReady((uint)(50 + scenario), eternal);
+            Check(p.clientGoopBaselinePhase == GoopBaselinePhaseInstalling, "claim is live");
+            Check(p.goopBaselineInstallStage == GoopBaselineStageCover, "drain done, cover pending");
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[p.goopDefinitions[0]];
+            IntVector2 cell = new IntVector2(0, 0);
+            float expireAt = p.goopBaselineClaim[manager][cell];
+            if (eternal && expireAt != float.MaxValue) return false;
+            if (scenario != 0) manager.Cells.Remove(cell);
+            if (scenario == 1) Time.realtimeSinceStartup = Time.unscaledTime = 1f;
+            if (scenario == 2 || eternal)
+                Time.realtimeSinceStartup = Time.unscaledTime = expireAt + 0.2f + 0.5f;
+            p.TickGoopBaselineInstall();
+            if (scenario == 0)
+            {
+                Console.WriteLine("A6_resident applied={0} accepted={1} contract={2}",
+                    p.goopBaselineApplied, p.goopBaselineAcceptedExpiredTotal,
+                    p.goopBaselineApplied == 1 ? "PASS" : "FAIL");
+                return p.goopBaselineApplied == 1 && p.sent.Count == 1;
+            }
+            if (scenario == 2)
+            {
+                // A6/B4: a cell whose writeAt+lifespan (+margin) has passed is accepted-expired,
+                // the snapshot still reports, and the ledger counts covered+accepted.
+                bool accepted = p.goopBaselineApplied == 1 && p.goopBaselineAcceptedExpiredTotal == 1
+                    && p.sent.Count == 1;
+                Console.WriteLine("A6_expired applied={0} accepted={1} contract={2}",
+                    p.goopBaselineApplied, p.goopBaselineAcceptedExpiredTotal,
+                    accepted ? "PASS" : "FAIL");
+                return accepted;
+            }
+            // A6 negative cases: a hole before the deadline and an eternal absent cell are both
+            // real holes, never accepted-expired, and the claim is withheld.
+            bool withheld = p.sent.Count == 0 && p.goopBaselineApplied == 0
+                && p.goopBaselineClaimUnexplained >= 1 && p.goopBaselineClaimAcceptedExpired == 0;
+            Console.WriteLine("A6_{0} unexplained={1} accepted={2} contract={3}",
+                eternal ? "eternal" : "hole", p.goopBaselineClaimUnexplained,
+                p.goopBaselineClaimAcceptedExpired, withheld ? "PASS" : "FAIL");
+            return withheld;
+        }
+
+        internal static bool EscalationContract()
+        {
+            EtgMultiplayerPlugin ok = Client(true);
+            Feed(ok, SnapshotCells(60, TwoCellRaster(false)), 0);
+            ok.TickGoopBaselineInstall();
+            int okResident = Resident();
+            // A successful install publishes the cut, and the cut publish is itself a
+            // RequestGoopReplay("baseline-tail") by design; the escalation this case is about is
+            // only the baseline want (RequestGoopBaseline).
+            bool silent = ok.goopBaselineApplied == 1 && ok.sent.Count == 1
+                && okResident == 2 && !ok.goopBaselineRequested;
+            EtgMultiplayerPlugin hole = CoverReady(61, false);
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[hole.goopDefinitions[0]];
+            manager.Cells.Remove(new IntVector2(0, 0));
+            hole.TickGoopBaselineInstall();
+            bool escalated = hole.sent.Count == 0 && hole.goopBaselineRequested
+                && hole.goopBaselineInstallTimeouts == 1;
+            Console.WriteLine("A7 applied={0} resident={1} requested={2} silent={3} escalated={4} contract={5}",
+                ok.goopBaselineApplied, okResident, ok.goopBaselineRequested,
+                silent, escalated, (silent && escalated) ? "PASS" : "FAIL");
+            return silent && escalated;
+        }
+
+        internal static bool ClaimLifecycleContract()
+        {
+            EtgMultiplayerPlugin p = Client(false);
+            Feed(p, SnapshotCells(70, TwoCellRaster(false)), 0);
+            p.TickGoopBaselineInstall();
+            // A10: the snapshot is withheld because one cell could not resolve.  The claim keeps
+            // wanted=1 (not zero), the escalation fires once, and the queue is empty.
+            bool first = p.sent.Count == 0
+                && p.clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                && p.goopBaselineInstallTimeouts == 1
+                && p.clientGoopBaselineInstallWanted == 1
+                && p.goopBaselineClaimWanted == 1
+                && p.GoopInstallQueued == 0
+                && p.goopBaselineRequested;
+            // A10: the next tick must not rebuild a zero wanted from the empty queue and report
+            // (that is exactly the observed 18838/19545 bypass), and it must not re-request.
+            p.goopBaselineRequested = false;
+            p.goopRepairPending = false;
+            p.TickGoopBaselineInstall();
+            bool withheld = p.sent.Count == 0 && !p.goopBaselineRequested
+                && p.goopBaselineClaimWanted == 1
+                && p.clientGoopBaselinePhase == GoopBaselinePhaseInstalling;
+            // Only a new Begin (or an abandon) releases the retained claim.
+            p.HandleGoopBaselineBegin(GoopWire.BuildBaselineBegin(70, 1, 1, 1, 256, ProtocolRevision));
+            bool replaced = p.goopBaselineClaimWanted == 0
+                && p.clientGoopBaselinePhase == GoopBaselinePhaseAwaitingParts;
+            Console.WriteLine("A10 first={0} withheld={1} replaced={2} contract={3}",
+                first, withheld, replaced, (first && withheld && replaced) ? "PASS" : "FAIL");
+            return first && withheld && replaced;
+        }
+
+        internal static bool GcFrameContract()
+        {
+            EtgMultiplayerPlugin p = Client(true);
+            Feed(p, SnapshotCells(80, OneManagerRaster(2)), 0);
+            p.restoreObserver = delegate {
+                goopBaselineGcStub++;
+                Time.realtimeSinceStartup += 0.001f;
+            };
+            p.TickGoopBaselineInstall();
+            bool counted = p.goopInstallGcFrames == 1 && p.goopInstallSampleGc[0] >= 1;
+            p.restoreObserver = null;
+            Feed(p, SnapshotCells(81, OneManagerRaster(2)), 0);
+            p.TickGoopBaselineInstall();
+            // A12: a frame without a GC delta is not counted.
+            bool stable = p.goopInstallGcFrames == 1;
+            Console.WriteLine("A12 gcf={0} sampleGc={1} stable={2} contract={3}",
+                p.goopInstallGcFrames, p.goopInstallSampleGc[0], stable,
+                (counted && stable) ? "PASS" : "FAIL");
+            return counted && stable;
+        }
 #endif
     }
 
@@ -818,6 +1102,21 @@ namespace EtgMultiplayer
                         (flags & 2) != 0, (flags & 4) != 0);
                 });
             }
+            // R1 (plan 6.1): staged commit/install framing contracts.
+            Run("R1_commit_stage", true, delegate { return EtgMultiplayerPlugin.CommitStageContract(); });
+            Run("R1_aggregate_reject", true, delegate { return EtgMultiplayerPlugin.AggregateRejectCommitContract(); });
+            Run("R1_definition_cache", true, delegate { return EtgMultiplayerPlugin.DefinitionCacheContract(); });
+            Run("R1_budget_soft", true, delegate { return EtgMultiplayerPlugin.BudgetContract(false); });
+            Run("R1_budget_hard", true, delegate { return EtgMultiplayerPlugin.BudgetContract(true); });
+            for (int scenario = 0; scenario < 4; scenario++)
+            {
+                int expiry = scenario;
+                Run("R1_expiry_" + expiry, true,
+                    delegate { return EtgMultiplayerPlugin.ExpiryClassificationContract(expiry); });
+            }
+            Run("R1_escalation", true, delegate { return EtgMultiplayerPlugin.EscalationContract(); });
+            Run("R1_claim_lifecycle", true, delegate { return EtgMultiplayerPlugin.ClaimLifecycleContract(); });
+            Run("R1_gc_frame", true, delegate { return EtgMultiplayerPlugin.GcFrameContract(); });
 #endif
             Console.WriteLine("WITNESSES mode={0} checks={1} harnessMismatches={2}; contract FAIL denotes a defect",
                 postfixMode ? "postfix" : "prefix", checks, mismatches);

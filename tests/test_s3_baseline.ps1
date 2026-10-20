@@ -183,7 +183,21 @@ $postFixMethods = @(
     @{ label = 'AbandonGoopBaselineAssembly';       text = $baseline; name = 'AbandonGoopBaselineAssembly' },
     @{ label = 'MarkGoopBaselineVerified';          text = $baseline; name = 'MarkGoopBaselineVerified' },
     @{ label = 'PruneSentBaselineAggregates';       text = $baseline; name = 'PruneSentBaselineAggregates' },
-    @{ label = 'ReleaseSentBaselineAggregate';      text = $baseline; name = 'ReleaseSentBaselineAggregate' }
+    @{ label = 'ReleaseSentBaselineAggregate';      text = $baseline; name = 'ReleaseSentBaselineAggregate' },
+    # R1 (plan 4.3/4.5): the staged commit/install state machine.
+    @{ label = 'GoopBaselineResetCommit';           text = $baseline; name = 'GoopBaselineResetCommit' },
+    @{ label = 'GoopBaselineReleaseClaim';          text = $baseline; name = 'GoopBaselineReleaseClaim' },
+    @{ label = 'GoopBaselineBeginCommit';           text = $baseline; name = 'GoopBaselineBeginCommit' },
+    @{ label = 'GoopDefinitionByIndexForClaim';     text = $baseline; name = 'GoopDefinitionByIndexForClaim' },
+    @{ label = 'GoopManagerForClaim';               text = $baseline; name = 'GoopManagerForClaim' },
+    @{ label = 'GoopBaselineCommitStep';            text = $baseline; name = 'GoopBaselineCommitStep' },
+    @{ label = 'GoopBaselineCompleteCommit';        text = $baseline; name = 'GoopBaselineCompleteCommit' },
+    @{ label = 'GoopBaselineManifestSweepStep';     text = $baseline; name = 'GoopBaselineManifestSweepStep' },
+    @{ label = 'GoopBaselineDrainStep';             text = $baseline; name = 'GoopBaselineDrainStep' },
+    @{ label = 'GoopBaselineCoverStep';             text = $baseline; name = 'GoopBaselineCoverStep' },
+    @{ label = 'GoopBaselineReportStep';            text = $baseline; name = 'GoopBaselineReportStep' },
+    @{ label = 'GoopBaselineRecordInstallSample';   text = $baseline; name = 'GoopBaselineRecordInstallSample' },
+    @{ label = 'GoopBaselineLogInstallSamples';     text = $baseline; name = 'GoopBaselineLogInstallSamples' }
 )
 
 $builder = New-Object System.Text.StringBuilder

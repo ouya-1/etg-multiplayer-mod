@@ -1,0 +1,192 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    R1 (lane 252-a1, plan 6.2): offline budget/expiry/integrity contracts for the staged goop
+    baseline install, plus source-level assertions for the R1 scope.
+
+.DESCRIPTION
+    The pure helper class GoopBaselineBudgetMath is sliced verbatim out of the product source
+    (byte-identical text, offsets recorded in result.json) and compiled against
+    tests/GoopBaselineBudgetTests.cs.  Six semantic mutations of the extracted class must each
+    make the same test fail (negative controls, same style as test_goop_op_field_width.ps1).
+
+    tools/extract_product_members.ps1 is the preferred extractor for product members, but it
+    needs the Roslyn assemblies under tools/sync_audit/bin (not present in this worktree), so the
+    slice here is the exact source span and the receipt records source SHA256 + offsets.
+
+    No Unity reference and no native execution: this is a pure csc offline gate.
+#>
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+$out = Join-Path $root ('build/goop-baseline-budget-' + $stamp)
+New-Item -ItemType Directory -Force $out | Out-Null
+$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe not found: $csc" }
+$baseline = Join-Path $root 'src/EtgMultiplayerGoopBaseline.cs'
+$test = Join-Path $PSScriptRoot 'GoopBaselineBudgetTests.cs'
+$text = [IO.File]::ReadAllText($baseline)
+$nl = [Environment]::NewLine
+
+# ---- verbatim extraction of the pure helper class ----
+# Preferred path: the repository's own Roslyn member extractor (tools/extract_product_members.ps1),
+# which copies the member declaration unmodified and records source SHA256 + span in its identity
+# JSON.  If the Roslyn assemblies under tools/sync_audit/bin are not built, fall back to the exact
+# source span (recorded offsets + SHA256) so the gate can still run offline.
+$nl = [Environment]::NewLine
+$extractor = Join-Path $root 'tools/extract_product_members.ps1'
+$roslyn = Join-Path $root 'tools/sync_audit/bin/Debug/net8.0/Microsoft.CodeAnalysis.dll'
+$marker = '        private static class GoopBaselineBudgetMath'
+$sha = [Security.Cryptography.SHA256]::Create()
+if (Test-Path -LiteralPath $roslyn) {
+    $members = @{ 'EtgMultiplayerGoopBaseline.cs' = @('GoopBaselineBudgetMath') }
+    $extracted = Join-Path $out 'BudgetMath.extracted.cs'
+    & $extractor -Source (Join-Path $root 'src') -Out $extracted -Members $members | Out-Null
+    if (-not (Test-Path -LiteralPath $extracted)) {
+        throw "extract_product_members.ps1 produced no output"
+    }
+    $wrapper = [IO.File]::ReadAllText($extracted)
+    # The generated wrapper always imports UnityEngine for the general case; this member is pure
+    # int/float/long code, so the import is stripped to keep the gate free of Unity assemblies.
+    $wrapper = [regex]::Replace($wrapper, '(?m)^using UnityEngine;\s*\r?\n', '')
+    $identity = [ordered]@{
+        source = $baseline
+        sourceSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $baseline).Hash
+        extractor = $extractor
+        extractorSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $extractor).Hash
+        extracted = $extracted
+        extractedSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $extracted).Hash
+        identityJson = "$extracted.identity.json"
+    }
+} else {
+    $start = $text.IndexOf($marker, [StringComparison]::Ordinal)
+    if ($start -lt 0) { throw 'GoopBaselineBudgetMath class not found' }
+    $depth = 0
+    $end = -1
+    for ($i = $start; $i -lt $text.Length; $i++) {
+        if ($text[$i] -eq '{') { $depth++ }
+        elseif ($text[$i] -eq '}') {
+            $depth--
+            if ($depth -eq 0) { $end = $i + 1; break }
+        }
+    }
+    if ($end -lt 0) { throw 'Unbalanced GoopBaselineBudgetMath braces' }
+    $classText = $text.Substring($start, $end - $start)
+    $wrapper = 'using System;' + $nl + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $nl +
+        $classText + $nl + '} }' + $nl
+    $identity = [ordered]@{
+        source = $baseline
+        sourceSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $baseline).Hash
+        start = $start
+        length = $classText.Length
+        classSha256 = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($classText)))
+        extractor = 'verbatim source span (Roslyn tool not built)'
+    }
+}
+$wrapperPath = Join-Path $out 'BudgetMath.cs'
+[IO.File]::WriteAllText($wrapperPath, $wrapper)
+
+function Run-Case([string]$Name, [string]$SourceText, [bool]$ExpectedPass) {
+    $inputPath = Join-Path $out ($Name + '.cs')
+    $exe = Join-Path $out ($Name + '.exe')
+    [IO.File]::WriteAllText($inputPath, $SourceText)
+    & $csc /nologo /target:exe "/out:$exe" $inputPath $test
+    if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $Name" }
+    & $exe 2>&1 | Tee-Object -FilePath (Join-Path $out ($Name + '.log')) | Write-Host
+    $code = $LASTEXITCODE
+    if (($code -eq 0) -ne $ExpectedPass) {
+        throw "Unexpected test result: $Name exit=$code expectedPass=$ExpectedPass"
+    }
+    return [ordered]@{ name = $Name; exit = $code; expectedPass = $ExpectedPass; matched = $true }
+}
+
+$cases = @()
+$cases += Run-Case 'current' $wrapper $true
+$mutations = @(
+    @{ name = 'hard-removed'; old = 'return elapsedMs > hardMs;'; new = 'return false;' },
+    @{ name = 'soft-strict'; old = 'return elapsedMs >= softMs;'; new = 'return elapsedMs > softMs;' },
+    @{ name = 'margin-ignored'; old = 'return expireAt != float.MaxValue && now >= expireAt + marginSeconds;'; new = 'return expireAt != float.MaxValue && now >= expireAt;' },
+    @{ name = 'eternal-accepted'; old = 'return expireAt != float.MaxValue && now >= expireAt + marginSeconds;'; new = 'return expireAt == float.MaxValue || now >= expireAt + marginSeconds;' },
+    @{ name = 'coverage-ge'; old = 'return covered + acceptedExpired == wanted;'; new = 'return covered + acceptedExpired >= wanted;' },
+    @{ name = 'batch-always-full'; old = 'return remainingCells < batchCells ? remainingCells : batchCells;'; new = 'return batchCells;' }
+)
+foreach ($m in $mutations) {
+    if (([regex]::Matches($wrapper, [regex]::Escape($m.old))).Count -ne 1) {
+        throw "Mutation target not unique: $($m.name)"
+    }
+    $cases += Run-Case $m.name ($wrapper.Replace($m.old, $m.new)) $false
+}
+
+# ---- source-level assertions (R1 scope) ----
+$failures = @()
+function Check([bool]$Condition, [string]$Name) {
+    if (-not $Condition) { $script:failures += $Name }
+}
+Check ([regex]::IsMatch($text, 'private const float GoopBaselineInstallSoftBudgetMs = 3\.5f;')) 'soft-budget-constant'
+Check ([regex]::IsMatch($text, 'private const float GoopBaselineInstallHardBudgetMs = 5\.5f;')) 'hard-budget-constant'
+$softMatch = [regex]::Match($text, 'GoopBaselineInstallSoftBudgetMs = ([0-9.]+)f;')
+$hardMatch = [regex]::Match($text, 'GoopBaselineInstallHardBudgetMs = ([0-9.]+)f;')
+if ($softMatch.Success -and $hardMatch.Success) {
+    $soft = [double]$softMatch.Groups[1].Value
+    $hard = [double]$hardMatch.Groups[1].Value
+    Check (($soft -lt $hard) -and ($hard -le 8) -and ($soft -le 5)) 'budget-relation'
+} else {
+    $failures += 'budget-relation'
+}
+$endMatch = [regex]::Match($text, '(?ms)^        private void HandleGoopBaselineEnd\(byte\[\] packet\).*?^        \}')
+Check $endMatch.Success 'end-handler-found'
+if ($endMatch.Success) {
+    Check (-not $endMatch.Value.Contains('EnqueueGoopInstall')) 'end-no-enqueue'
+    Check (-not $endMatch.Value.Contains('GoopWireCellToNative')) 'end-no-convert'
+    Check (-not $endMatch.Value.Contains('HashCells')) 'end-no-hashcells'
+    Check ($endMatch.Value.Contains('GoopBaselineBeginCommit')) 'end-hands-commit'
+}
+Check (-not [regex]::IsMatch($text, '\.definitionFingerprint\s*=')) 'no-per-cell-fingerprint'
+Check (-not [regex]::IsMatch($text, '\.definitionName\s*=')) 'no-per-cell-definition-name'
+Check (-not [regex]::IsMatch($text, '(?m)^\s*private const byte \w*Op\w*\s*=')) 'no-opcode-const-in-baseline'
+foreach ($token in @(':eg', ':eq', ':bm', ':gcf', ':cf')) {
+    Check ($text.Contains('"' + $token + '"')) ('describe-token-' + $token.TrimStart(':'))
+}
+$srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' -File)
+Check (-not (Select-String -LiteralPath $srcFiles.FullName -Pattern 'GoopBaselineCutBuild' -Quiet)) 'no-async-cut-builder'
+$protocol = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProtocol.cs'))
+Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*136')) 'revision-136'
+
+$base = '07352da6085f5f985ca911d00b04144ed5557437'
+$forbidden = @(
+    'src/EtgMultiplayerGoopWire.cs',
+    'src/EtgMultiplayerGoop.cs',
+    'src/EtgMultiplayerMod.cs',
+    'src/EtgMultiplayerTickSections.cs',
+    'src/EtgMultiplayerProtocol.cs'
+)
+$blobs = @()
+foreach ($rel in $forbidden) {
+    $baseBlob = (& git -C $root rev-parse ($base + ':' + $rel) 2>$null)
+    $workBlob = (& git -C $root hash-object -- $rel 2>$null)
+    $same = [bool](($LASTEXITCODE -eq 0) -and $baseBlob -and ($baseBlob -eq $workBlob))
+    Check $same ('blob-unchanged-' + [IO.Path]::GetFileName($rel))
+    $blobs += [ordered]@{ path = $rel; baseBlob = [string]$baseBlob; workBlob = [string]$workBlob; same = $same }
+}
+$casesDiff = (& git -C $root diff --name-only $base -- cases.json build_cases.cjs 2>$null | Out-String).Trim()
+Check ($casesDiff -eq '') 'cases-zero-diff'
+
+$status = if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' }
+[ordered]@{
+    status = $status
+    nativeUnityExecution = $false
+    identity = $identity
+    cases = $cases
+    mutations = $mutations.Count
+    staticFailures = $failures
+    forbiddenBlobs = $blobs
+    casesDiff = $casesDiff
+    inputs = @{
+        baseline = $identity.sourceSha256
+        test = (Get-FileHash -Algorithm SHA256 -LiteralPath $test).Hash
+        runner = (Get-FileHash -Algorithm SHA256 -LiteralPath $PSCommandPath).Hash
+    }
+} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+Write-Host "GOOP_BUDGET_RESULT $status $out"
+if ($status -ne 'PASS') { exit 1 }
+exit 0

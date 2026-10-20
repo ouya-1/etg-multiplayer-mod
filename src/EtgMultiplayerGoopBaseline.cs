@@ -35,6 +35,10 @@ namespace EtgMultiplayer
             public byte[][] partBytes;                  // sender side
             public List<GoopCellRecord>[] partCells;    // receiver side
             public bool[] received;
+            // R1 (plan §4.3): the receiver's expanded per-part hash, computed once when the
+            // part arrives so HandleGoopBaselineEnd only folds cached values.  Local cache,
+            // not a wire field.
+            public uint[] partHashes;
             public bool decoded;
             public List<GoopCellRecord> cells;
         }
@@ -194,6 +198,147 @@ namespace EtgMultiplayer
         // S3-01: the "this claim has already said why it is not reporting" flag for the drop
         // path, separate from the gate's own so both events are logged exactly once per claim.
         private long goopBaselineInstallDropLogged;
+
+        // ---- R1 install framing (plan v3 §4.1-§4.6; sisyphus 2026-10-21 approved counters here) ----
+        // Every stage below runs inside TickGoopBaselineInstall and stops at a unit boundary once
+        // the soft budget is reached; the hard budget is a second, non-negotiable stop.  The old
+        // 192*4 cells / 4ms*4 limits are gone: GoopBaselineInstallCellsPerFrame stays only as the
+        // backpressure window constant (192*8 cells in HandleGoopBaselineBegin).
+        private const float GoopBaselineInstallSoftBudgetMs = 3.5f;
+        private const float GoopBaselineInstallHardBudgetMs = 5.5f;
+        private const int GoopBaselineCommitCellsPerStep = 1024;
+        private const int GoopBaselineInstallBatchCells = 32;
+        private const int GoopBaselineManifestSweepManagersPerStep = 1;
+        private const int GoopBaselineCoverageReadsPerStep = 1024;
+        private const float GoopBaselineExpiryMarginSeconds = 0.2f;
+        // N1 calibration knob for the K3(V4) upper bound: the smallest number of cells a tick is
+        // expected to drain, used only by the analyzer bound and the offline budget test.
+        private const int GoopBaselineInstallMinCellsPerTick = 128;
+        private const int GoopBaselineInstallSamples = 4096;
+        private const int GoopBaselineInstallSampleLogs = 32;
+        private const float GoopBaselineInstallBucketMs = 0.25f;
+        private const int GoopBaselineInstallBuckets = 128;
+
+        private const byte GoopBaselinePhaseCommitting = 4;
+        private const byte GoopBaselineStageIdle = 0;
+        private const byte GoopBaselineStageCommit = 1;
+        private const byte GoopBaselineStageManifestSweep = 2;
+        private const byte GoopBaselineStageDrain = 3;
+        private const byte GoopBaselineStageCover = 4;
+        private const byte GoopBaselineStageReport = 5;
+        private byte goopBaselineInstallStage;
+        // Commit (End -> install) cursors.  The sorted chunk list is walked one cached part at a
+        // time so a 7000-cell conversion is spread over frames instead of running in the receive
+        // handler (plan §4.3).
+        private List<GoopBaselineChunk> goopBaselineCommitChunks;
+        private int goopBaselineCommitChunkIndex;
+        private int goopBaselineCommitPartIndex;
+        private int goopBaselineCommitCellIndex;
+        private int goopBaselineCommitRasterIndex;
+        private uint goopBaselineCommitAggregate;
+        private int goopBaselineCommitDecodedCells;
+        private long goopBaselineCommitClaimed;
+        private long goopBaselineCommitConverted;
+        private long goopBaselineCommitDropped;
+        // The claim: manager -> position -> expireAt.  A cell is stored with its wire lifespan
+        // when the conversion enqueues it and is rewritten to writeAt+lifespan once its write
+        // batch returns (plan §4.5 B4); float.MaxValue is the eternal marker and never expires.
+        private Dictionary<DeadlyDeadlyGoopManager, Dictionary<IntVector2, float>> goopBaselineClaim;
+        private uint goopBaselineClaimId;
+        private long goopBaselineClaimWanted;
+        private long goopBaselineClaimCovered;
+        private long goopBaselineClaimAcceptedExpired;
+        private long goopBaselineClaimUnexplained;
+        private long goopBaselineClaimTicks;
+        private float goopBaselineClaimFirstWriteAt;
+        private float goopBaselineClaimLastWriteAt;
+        private bool goopBaselineClaimRefused;
+        private bool goopBaselineClaimManagerMissing;
+        private long goopBaselineClaimHolesLogged;
+        private string goopBaselineClaimHoleSample = string.Empty;
+        // Definition/manager resolution cache for one claim.  GoopDefinitionByIndex itself
+        // fingerprints the definition on every call, so the conversion must resolve each
+        // definitionIndex once (A3), not once per cell.
+        private GoopDefinition[] goopBaselineClaimDefinitions;
+        private bool[] goopBaselineClaimDefinitionValid;
+        private DeadlyDeadlyGoopManager[] goopBaselineClaimManagers;
+        private long goopBaselineClaimDefinitionTables;
+        // Manifest sweep: every registered definition's manager that receives no cell from this
+        // snapshot is cleared whole, one manager per unit (replaces the unpaced first-tick sweep).
+        private int goopBaselineManifestSweepIndex;
+        // Coverage cursors (one map handle per manager, then presence checks).
+        private List<DeadlyDeadlyGoopManager> goopBaselineCoverManagers;
+        private int goopBaselineCoverManagerIndex;
+        private List<IntVector2> goopBaselineCoverCells;
+        private int goopBaselineCoverCellIndex;
+        private long goopBaselineCoverReads;
+        private long goopBaselineTickBatches;
+        private int goopBaselineTickDrainCells;
+        // Install-frame samples (fixed arrays, no per-tick allocation).  A12/B3: the GC delta is
+        // recorded next to every section ms so the analyzer can separate install cost from
+        // GC/stall frames.
+        private readonly float[] goopInstallSampleMs = new float[GoopBaselineInstallSamples];
+        private readonly int[] goopInstallSampleFrame = new int[GoopBaselineInstallSamples];
+        private readonly int[] goopInstallSampleBatches = new int[GoopBaselineInstallSamples];
+        private readonly int[] goopInstallSampleCells = new int[GoopBaselineInstallSamples];
+        private readonly int[] goopInstallSampleExtras = new int[GoopBaselineInstallSamples];
+        private readonly byte[] goopInstallSampleGc = new byte[GoopBaselineInstallSamples];
+        private readonly float[] goopInstallSampleSort = new float[GoopBaselineInstallSamples];
+        private readonly int[] goopInstallClaimBuckets = new int[GoopBaselineInstallBuckets];
+        private readonly int[] goopInstallRunBuckets = new int[GoopBaselineInstallBuckets];
+        private int goopInstallSampleCount;
+        private long goopInstallGcFrames;
+        private long goopInstallBudgetOvershoots;
+        private long goopBaselineInstallTicksTotal;
+        private long goopBaselineClaimMaxTicks;
+        private long goopBaselineAcceptedExpiredTotal;
+        private float goopBaselineExpiryWindowMax;
+        private long goopBaselineCutFresh;
+        private float goopBaselineCutPeakMs;
+
+        // R1 (plan §6.2): pure budget/expiry/integrity math, extracted verbatim by
+        // tests/test_goop_baseline_budget.ps1.  No Unity or product types are referenced here so
+        // the offline test compiles the same source without the game.
+        private static class GoopBaselineBudgetMath
+        {
+            internal static bool SoftBudgetReached(float elapsedMs, float softMs)
+            {
+                return elapsedMs >= softMs;
+            }
+
+            internal static bool HardBudgetReached(float elapsedMs, float hardMs)
+            {
+                return elapsedMs > hardMs;
+            }
+
+            internal static int BatchCells(int remainingCells, int batchCells)
+            {
+                return remainingCells < batchCells ? remainingCells : batchCells;
+            }
+
+            internal static bool Expired(float now, float expireAt, float marginSeconds)
+            {
+                return expireAt != float.MaxValue && now >= expireAt + marginSeconds;
+            }
+
+            internal static bool CoverageComplete(long covered, long acceptedExpired, long wanted)
+            {
+                return covered + acceptedExpired == wanted;
+            }
+
+            internal static bool ClaimInstalled(bool sameId, long dropped, long seen, long expected,
+                long written, long covered, long acceptedExpired, long wanted)
+            {
+                return sameId && dropped == 0 && seen >= expected && written >= seen
+                    && CoverageComplete(covered, acceptedExpired, wanted);
+            }
+
+            internal static long MinTicksUpperBound(long cells, int minCellsPerTick)
+            {
+                if (cells <= 0 || minCellsPerTick <= 0) return 3;
+                return (cells + minCellsPerTick - 1) / minCellsPerTick + 3;
+            }
+        }
 
         // The end marker's id is read through the wire's own field layout instead of
         // re-deriving offsets here.
@@ -445,9 +590,15 @@ namespace EtgMultiplayer
             goopBaselineRequestServed++;
             goopBaselineCellsSent += totalCells;
             goopBaselineChunksSent += order.Count;
+            // R1 (plan B2): the cut's own synchronous cost is recorded here (fresh cuts only);
+            // the "X ms to snapshot" line keeps its exact old text and value u2014 the counter is
+            // the comparable sample the analyzer reads.
+            float cutMs = (Time.realtimeSinceStartup - started) * 1000f;
+            goopBaselineCutFresh++;
+            if (cutMs > goopBaselineCutPeakMs) goopBaselineCutPeakMs = cutMs;
             LogBoth("Goop baseline " + baselineId + " open for " + openedPeers + " peer(s): " + totalCells
                 + " cells in " + order.Count + " chunks, " + totalEncoded + " encoded bytes, aggregate="
-                + aggregate.ToString("X8") + ", " + (Time.realtimeSinceStartup - started) * 1000f
+                + aggregate.ToString("X8") + ", " + cutMs
                 + "ms to snapshot");
         }
 
@@ -919,7 +1070,13 @@ namespace EtgMultiplayer
                 RequestGoopReplay("baseline-table-identity");
                 return;
             }
-            if (baselineId == clientGoopBaselineId && clientGoopBaselineParts.Count > 0) return;
+            // R1 (plan N5 ①): a duplicate Begin of a block that is already committing is
+            // ignored; a same-id Begin for a refused install is still processed (the
+            // "repeated answer" path S3-01 exercised) and replaces the retained claim.
+            if (baselineId == clientGoopBaselineId
+                && clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
+            if (baselineId == clientGoopBaselineId && clientGoopBaselineParts.Count > 0
+                && clientGoopBaselinePhase != GoopBaselinePhaseInstalling) return;
             if (baselineId == clientGoopBaselineId
                 && clientGoopBaselinePhase == GoopBaselinePhaseInstalling
                 && goopBaselineInstallStallLogged == 0) return;
@@ -947,6 +1104,9 @@ namespace EtgMultiplayer
             }
             // A newer baseline replaces an unfinished older one, and the old id can
             // never be installed afterwards (every part carries its id).
+            // R1 (plan K2 ③): a new Begin is one of the four claim-release events; the claim
+            // and every commit cursor die with the assembly they belonged to.
+            GoopBaselineReleaseClaim();
             clientGoopBaselineParts.Clear();
             clientGoopBaselineReceivedCells = 0;
             goopBaselineKeep = null;
@@ -975,7 +1135,10 @@ namespace EtgMultiplayer
 
         private void HandleGoopChunk(byte[] packet)
         {
-            if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling) return;
+            // R1 (plan N5 ②): parts can no longer rebuild a verified block while it is
+            // committing or installing; only a new Begin replaces it.
+            if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                || clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
             goopChunkHandlerSeen++;
             GoopChunkWire chunk;
             List<GoopCellRecord> cells;
@@ -1046,6 +1209,7 @@ namespace EtgMultiplayer
                 entry.partCount = chunk.partCount;
                 entry.partCells = new List<GoopCellRecord>[chunk.partCount];
                 entry.received = new bool[chunk.partCount];
+                entry.partHashes = new uint[chunk.partCount];
                 clientGoopBaselineParts[key] = entry;
             }
             if (entry.partCount != chunk.partCount || chunk.partIndex >= entry.partCount
@@ -1074,6 +1238,10 @@ namespace EtgMultiplayer
             }
             entry.partCells[chunk.partIndex] = cells;
             entry.received[chunk.partIndex] = true;
+            // R1 (plan §4.3): HashCells already ran once inside ValidateChunk's payload check;
+            // this is the receiver's expanded projection of the same cells, cached here so the
+            // End handler and every later aggregate pass never re-hash a part again.
+            entry.partHashes[chunk.partIndex] = GoopWire.HashCells(cells);
             clientGoopBaselineReceivedCells += (uint)cells.Count;
             goopBaselinePartsReceived++;
             goopBaselineProgressAt = Time.unscaledTime;
@@ -1093,7 +1261,10 @@ namespace EtgMultiplayer
 
         private void HandleGoopBaselineEnd(byte[] packet)
         {
-            if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling) return;
+            // R1 (plan N5 ③): an End that arrives while committing/installing was already
+            // verified and folded; ignore the duplicate.
+            if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
+                || clientGoopBaselinePhase == GoopBaselinePhaseCommitting) return;
             uint aggregate = GoopWire.ReadBaselineEndAggregate(packet);
             uint baselineId = ReadGoopBaselineId(packet);
             GoopWireError error;
@@ -1116,6 +1287,10 @@ namespace EtgMultiplayer
                 RequestGoopReplay("baseline-floor");
                 return;
             }
+            // R1 (plan §4.3): the End handler's work is constant in the cell count - it only
+            // folds the per-part hashes HandleGoopChunk already cached, checks the aggregate and
+            // the declared size, and parks the verified block in Committing.  The per-cell
+            // conversion/enqueue/claim runs in TickGoopBaselineInstall's Commit stage.
             List<GoopChunkHash> hashes = new List<GoopChunkHash>();
             int decodedCells = 0;
             List<GoopBaselineChunk> complete = new List<GoopBaselineChunk>();
@@ -1165,7 +1340,9 @@ namespace EtgMultiplayer
                     hash.partIndex = (ushort)p;
                     hash.partCount = chunk.partCount;
                     hash.revision = chunk.revision;
-                    hash.payloadHash = GoopWire.HashCells(chunk.partCells[p]);
+                    // R1 (plan §4.3): the expanded hash was computed once when the part
+                    // arrived (HandleGoopChunk), so End never re-hashes a part.
+                    hash.payloadHash = chunk.partHashes == null ? 0u : chunk.partHashes[p];
                     hashes.Add(hash);
                     decodedCells += chunk.partCells[p].Count;
                 }
@@ -1195,61 +1372,13 @@ namespace EtgMultiplayer
                     + " want " + aggregate.ToString("X8"));
                 return;
             }
-            goopBaselineChunksReceived += complete.Count;
-            // Everything still queued from an older snapshot is superseded by this one (it is
-            // authoritative for the whole floor), so it is dropped before this snapshot's cells are
-            // appended: the queue then holds at most one snapshot's work instead of every snapshot
-            // the floor produced.
-            int superseded = DropSupersededGoopInstall(baselineId);
-            if (superseded > 0 && goopBaselineSupersededLogged < 8)
-            {
-                goopBaselineSupersededLogged++;
-                LogBoth("Goop baseline " + baselineId + " supersedes " + superseded
-                    + " queued cells from older snapshots (queued=" + GoopInstallQueued + ")");
-            }
-            // S3-01: the wire aggregate proves the bytes arrived, not that this receiver can
-            // install them.  `claimed` counts every non-empty cell of this snapshot; a cell
-            // whose definition cannot be resolved here is *counted*, not skipped silently,
-            // and the install gate refuses to report the snapshot while any cell is missing.
-            long claimed = 0;
-            long converted = 0;
-            for (int c = 0; c < complete.Count; c++)
-            {
-                GoopBaselineChunk chunk = complete[c];
-                List<GoopCellRecord> cells = new List<GoopCellRecord>();
-                for (int p = 0; p < chunk.partCount; p++) cells.AddRange(chunk.partCells[p]);
-                for (int i = 0; i < cells.Count; i++)
-                {
-                    // An Empty marker means "no cell here": it takes part in the raster
-                    // (so positions stay aligned) but is never installed, and the sweep
-                    // removes whatever the receiver still has in that chunk.
-                    if ((cells[i].stateFlags & GoopCellFlags.EmptySlot) != 0) continue;
-                    IntVector2 position = new IntVector2(
-                        (chunk.chunkX << 4) + (i % GoopBaselineChunkCells),
-                        (chunk.chunkY << 4) + ((i / GoopBaselineChunkCells) % GoopBaselineChunkCells));
-                    claimed++;
-                    GoopNativeCell record;
-                    if (!GoopWireCellToNative(cells[i], out record)) continue;
-                    EnqueueGoopInstall(position, record, baselineId);
-                    converted++;
-                }
-            }
-            clientGoopBaselineParts.Clear();
-            clientGoopBaselineReceivedCells = 0;
-            clientGoopBaselineHash = aggregate;
-            // S3-01: the snapshot becomes the install ledger's claim.  It joins the bounded
-            // "already verified" history only after install *and* report (see
-            // TickGoopBaselineInstall), so a repeated Begin of a snapshot whose install is
-            // still unresolved is processed again instead of being ignored as done.
-            clientGoopBaselinePhase = GoopBaselinePhaseInstalling;
-            clientGoopBaselineInstallId = baselineId;
-            clientGoopBaselineInstallExpected = claimed;
-            clientGoopBaselineInstallSeen = 0;
-            clientGoopBaselineInstallWritten = 0;
-            clientGoopBaselineInstallDropped = claimed - converted;
-            goopBaselineInstallStallLogged = 0;
-            LogBoth("Goop baseline " + baselineId + " verified: " + complete.Count + " chunks, "
-                + converted + "/" + claimed + " cells queued for install (queued=" + GoopInstallQueued + ")");
+            // R1 (plan §4.3/§4.5): hand the verified block to the Commit stage.  The
+            // supersede/drop pass, the install ledger, the queue entries and the claim are all
+            // produced there in 1024-cell units so this handler stays constant-cost.
+            GoopBaselineBeginCommit(aggregate, complete, decodedCells);
+            goopBaselineProgressAt = Time.unscaledTime;
+            LogBoth("Goop baseline " + baselineId + " end verified: " + complete.Count + " chunks, "
+                + decodedCells + " cells committing");
         }
 
         // The wire record is a projection: the receiver reconstructs a native cell
@@ -1257,7 +1386,7 @@ namespace EtgMultiplayer
         private bool GoopWireCellToNative(GoopCellRecord wire, out GoopNativeCell record)
         {
             record = new GoopNativeCell();
-            GoopDefinition definition = GoopDefinitionByIndex(wire.definitionIndex);
+            GoopDefinition definition = GoopDefinitionByIndexForClaim(wire.definitionIndex);
             if (definition == null)
             {
                 goopUnknownDefinitions++;
@@ -1279,8 +1408,9 @@ namespace EtgMultiplayer
                 return false;
             }
             record.occupied = true;
-            record.definitionName = definition.name;
-            record.definitionFingerprint = GoopDefinitionFingerprint(definition);
+            // R1 (plan §4.3/§4.4): definitionName/definitionFingerprint have no reader on any
+            // path (adapter write uses the flags/timers below; the wire projection uses
+            // definitionIndex), so the per-cell fingerprint is gone.
             record.definitionIndex = wire.definitionIndex;
             record.stateFlags = wire.stateFlags;
             record.strength = wire.strength;
@@ -1341,301 +1471,675 @@ namespace EtgMultiplayer
             RequestGoopBaseline("assembly-timeout");
         }
 
+        // R1 (plan 4.1-4.6): the install is an explicit staged state machine.  Each stage
+        // advances in fixed units (1024 commit cells, 32-cell write batches, one manifest
+        // manager, 1024 presence reads) and TickGoopBaselineInstall stops at a unit boundary
+        // once the soft budget is used; the hard budget is a second stop that is never bypassed.
         private void TickGoopBaselineInstall()
         {
-            if (GoopInstallQueued <= 0 && clientGoopBaselinePhase != GoopBaselinePhaseInstalling) return;
+            if (goopBaselineClaimRefused) return;
+            if (clientGoopBaselinePhase != GoopBaselinePhaseCommitting
+                && clientGoopBaselinePhase != GoopBaselinePhaseInstalling) return;
             if (clientLoadingFloor != null || pendingStartSeen) return;
-            float started = Time.realtimeSinceStartup;
-            int budget = GoopBaselineInstallCellsPerFrame;
-            int installed = 0;
-            // R6-P12: an install is sliced to bound the per-frame cost, and every slice is
-            // authoritative for the snapshot - but only the union of the slices is.  The
-            // keep-set below is that union, so slice N's authoritative sweep stops deleting
-            // the cells slice N-1 wrote (measured before this: blk387 blocked, ex381 removed
-            // as "extras", i.e. the room's native map ended up holding a handful of cells
-            // while the product reported 387 installed).
-            //
-            // It is computed ONCE per baseline, over the whole queue the End assembled.  A
-            // keep-set rebuilt every tick from what is still queued would only cover the
-            // remaining cells, so tick 2's sweep would delete tick 1's install (measured in
-            // the first attempt at this fix: residency fell back to the last slice).
-            if (goopBaselineKeep == null || goopBaselineKeepForId != clientGoopBaselineId)
+            // P4 floor barrier on the tick path: a block cut for another floor must never be
+            // installed, and Committing/Drain state dies with the assembly (plan N5 6).
+            if (clientGoopBaselineId != 0 && clientGoopBaselineFloor != myFloor)
             {
-                goopBaselineKeep = new Dictionary<DeadlyDeadlyGoopManager, HashSet<IntVector2>>();
-                goopBaselineKeepForId = clientGoopBaselineId;
-                for (int i = goopBaselineInstallHead; i < goopBaselineInstall.Count; i++)
-                {
-                    GoopDefinition queuedDefinition =
-                        GoopDefinitionByIndex(goopBaselineInstall[i].Value.definitionIndex);
-                    if (queuedDefinition == null) continue;
-                    DeadlyDeadlyGoopManager queuedManager =
-                        DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(queuedDefinition);
-                    if (queuedManager == null) continue;
-                    HashSet<IntVector2> set;
-                    if (!goopBaselineKeep.TryGetValue(queuedManager, out set))
-                    {
-                        set = new HashSet<IntVector2>();
-                        goopBaselineKeep[queuedManager] = set;
-                    }
-                    set.Add(goopBaselineInstall[i].Key);
-                }
-                // The reported width is the whole snapshot's cell count, so a run can read
-                // "the sweep was told about all N cells" instead of guessing.
-                long keptCells = 0;
-                foreach (KeyValuePair<DeadlyDeadlyGoopManager, HashSet<IntVector2>> cached in goopBaselineKeep)
-                    keptCells += cached.Value.Count;
-                goopBaselineKeepCells = keptCells;
-                // The snapshot is authoritative for absent definitions too, not only
-                // managers receiving at least one new cell in this install.
-                for (int i = 0; i < goopDefinitions.Count; i++)
-                {
-                    GoopDefinition definition = goopDefinitions[i];
-                    if (definition == null) continue;
-                    DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(definition);
-                    if (manager == null) { clientGoopBaselineInstallDropped++; continue; }
-                    if (goopBaselineKeep.ContainsKey(manager)) continue;
-                    bool previousApplying = applyingNetworkGoop;
-                    applyingNetworkGoop = true;
-                    try
-                    {
-                        GoopNativeRestoreBatch(manager, new List<IntVector2>(), new List<GoopNativeCell>(),
-                            true, 0, 0, new HashSet<IntVector2>());
-                    }
-                    finally { applyingNetworkGoop = previousApplying; }
-                    System.Collections.IDictionary map = GoopNativeCells(manager);
-                    if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;
-                }
+                goopBaselineFloorBarrier++;
+                AbandonGoopBaselineAssembly();
+                clientGoopBaselineFloor = myFloor;
+                RequestGoopReplay("baseline-floor");
+                return;
             }
-            Dictionary<DeadlyDeadlyGoopManager, HashSet<IntVector2>> keep = goopBaselineKeep;
-            int drainedThisTick = 0;
-            while (budget > 0 && GoopInstallQueued > 0)
+            if (goopBaselineInstallStage == GoopBaselineStageIdle) return;
+            float started = Time.realtimeSinceStartup;
+            int gcBefore = GoopBaselineGcCount();
+            goopBaselineInstallTicksTotal++;
+            goopBaselineClaimTicks++;
+            goopBaselineTickBatches = 0;
+            goopBaselineTickDrainCells = 0;
+            while (goopBaselineInstallStage != GoopBaselineStageIdle
+                && goopBaselineInstallStage != GoopBaselineStageReport)
             {
-                Dictionary<DeadlyDeadlyGoopManager, List<IntVector2>> positions =
-                    new Dictionary<DeadlyDeadlyGoopManager, List<IntVector2>>();
-                Dictionary<DeadlyDeadlyGoopManager, List<GoopNativeCell>> records =
-                    new Dictionary<DeadlyDeadlyGoopManager, List<GoopNativeCell>>();
-                // S3-01: how many cells of *this* snapshot's claim each batch carries.
-                Dictionary<DeadlyDeadlyGoopManager, int> claimCells =
-                    new Dictionary<DeadlyDeadlyGoopManager, int>();
-                int slice = Math.Min(budget, 64);
-                for (int i = 0; i < slice && GoopInstallQueued > 0; i++)
+                if (goopBaselineInstallStage == GoopBaselineStageCommit)
                 {
-                    KeyValuePair<IntVector2, GoopNativeCell> pair = goopBaselineInstall[goopBaselineInstallHead];
-                    // S3-01: every queued cell carries the snapshot that asked for it, so a
-                    // cell this end cannot resolve is charged to *that* snapshot's install
-                    // claim (and never to a newer one's) instead of vanishing here.
-                    uint queuedBaseline = goopBaselineInstallBaseline[goopBaselineInstallHead];
-                    goopBaselineInstallHead++;
-                    drainedThisTick++;
-                    GoopDefinition definition = GoopDefinitionByIndex(pair.Value.definitionIndex);
-                    DeadlyDeadlyGoopManager manager = definition == null ? null
-                        : DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(definition);
-                    if (manager == null)
-                    {
-                        // S3-01: a snapshot may only be reported once every cell it claimed
-                        // was installed.  A queued cell whose definition is not in the local
-                        // table yet, or whose goop type has no manager on this floor, is a
-                        // hole in that claim - count it, say so once, and let the repair path
-                        // re-ask for the baseline (the host still holds it while the receiver
-                        // is unverified).
-                        if (queuedBaseline == clientGoopBaselineInstallId)
-                        {
-                            clientGoopBaselineInstallDropped++;
-                            if (goopBaselineInstallDropLogged == 0)
-                            {
-                                goopBaselineInstallDropLogged++;
-                                LogBoth("Goop baseline " + clientGoopBaselineInstallId
-                                    + " install could not resolve a queued cell ("
-                                    + (definition == null ? "definition=missing" : "manager=missing")
-                                    + " expected=" + clientGoopBaselineInstallExpected
-                                    + " dropped=" + clientGoopBaselineInstallDropped
-                                    + " queued=" + GoopInstallQueued + ")");
-                            }
-                            RequestGoopReplay("baseline-definition");
-                        }
-                        continue;
-                    }
-                    List<IntVector2> cellList;
-                    if (!positions.TryGetValue(manager, out cellList))
-                    {
-                        cellList = new List<IntVector2>();
-                        positions[manager] = cellList;
-                        records[manager] = new List<GoopNativeCell>();
-                    }
-                    cellList.Add(pair.Key);
-                    records[manager].Add(pair.Value);
-                    if (queuedBaseline == clientGoopBaselineInstallId)
-                    {
-                        int claimCount;
-                        if (!claimCells.TryGetValue(manager, out claimCount)) claimCount = 0;
-                        claimCells[manager] = claimCount + 1;
-                    }
-                    budget--;
+                    if (GoopBaselineCommitStep()) GoopBaselineCompleteCommit();
                 }
-                foreach (KeyValuePair<DeadlyDeadlyGoopManager, List<IntVector2>> pair in positions)
+                else if (goopBaselineInstallStage == GoopBaselineStageManifestSweep)
                 {
-                    HashSet<IntVector2> keepSet;
-                    if (!keep.TryGetValue(pair.Key, out keepSet)) keepSet = null;
-                    // S3-01: what this snapshot's claim actually handed to the adapter, and
-                    // what the adapter reported writing back.  Neither number is the gate's
-                    // proof (the occupancy read below is), but the pair is what makes "the
-                    // batch ran" distinguishable from "the room holds the snapshot".
-                    int written;
-                    bool previousApplying = applyingNetworkGoop;
-                    applyingNetworkGoop = true;
-                    try
+                    GoopBaselineManifestSweepStep();
+                }
+                else if (goopBaselineInstallStage == GoopBaselineStageDrain)
+                {
+                    GoopBaselineDrainStep();
+                }
+                else if (goopBaselineInstallStage == GoopBaselineStageCover)
+                {
+                    GoopBaselineCoverStep();
+                }
+                if (goopBaselineInstallStage == GoopBaselineStageIdle
+                    || goopBaselineInstallStage == GoopBaselineStageReport) break;
+                float elapsed = (Time.realtimeSinceStartup - started) * 1000f;
+                // The hard stop is tested first: a unit that overshoots the hard budget must be
+                // counted even though it also satisfies the soft rule.
+                if (GoopBaselineBudgetMath.HardBudgetReached(elapsed, GoopBaselineInstallHardBudgetMs))
+                {
+                    goopInstallBudgetOvershoots++;
+                    break;
+                }
+                if (GoopBaselineBudgetMath.SoftBudgetReached(elapsed, GoopBaselineInstallSoftBudgetMs)) break;
+            }
+            float elapsedMs = (Time.realtimeSinceStartup - started) * 1000f;
+            int gcDelta = GoopBaselineGcCount() - gcBefore;
+            GoopBaselineRecordInstallSample(elapsedMs, Time.frameCount, (int)goopBaselineTickBatches,
+                goopBaselineTickDrainCells, 0, gcDelta);
+            if (elapsedMs > goopBaselinePeakChunkMs) goopBaselinePeakChunkMs = elapsedMs;
+            goopBaselineLastChunkMs = elapsedMs;
+            goopBaselineInstalls++;
+            if (goopBaselineClaimTicks > goopBaselineClaimMaxTicks)
+                goopBaselineClaimMaxTicks = goopBaselineClaimTicks;
+            if (goopBaselineInstallStage == GoopBaselineStageReport) GoopBaselineReportStep();
+        }
+
+        private void GoopBaselineResetCommit()
+        {
+            goopBaselineInstallStage = GoopBaselineStageIdle;
+            goopBaselineCommitChunks = null;
+            goopBaselineCommitChunkIndex = 0;
+            goopBaselineCommitPartIndex = 0;
+            goopBaselineCommitCellIndex = 0;
+            goopBaselineCommitRasterIndex = 0;
+            goopBaselineCommitAggregate = 0;
+            goopBaselineCommitDecodedCells = 0;
+            goopBaselineCommitClaimed = 0;
+            goopBaselineCommitConverted = 0;
+            goopBaselineCommitDropped = 0;
+            goopBaselineClaimDefinitions = null;
+            goopBaselineClaimDefinitionValid = null;
+            goopBaselineClaimManagers = null;
+            goopBaselineManifestSweepIndex = 0;
+            goopBaselineCoverManagers = null;
+            goopBaselineCoverCells = null;
+            goopBaselineCoverManagerIndex = 0;
+            goopBaselineCoverCellIndex = 0;
+            goopBaselineCoverReads = 0;
+            goopInstallSampleCount = 0;
+            for (int i = 0; i < GoopBaselineInstallBuckets; i++) goopInstallClaimBuckets[i] = 0;
+        }
+
+        private void GoopBaselineReleaseClaim()
+        {
+            if (goopBaselineClaim != null) goopBaselineClaim.Clear();
+            goopBaselineClaim = null;
+            goopBaselineClaimId = 0;
+            goopBaselineClaimWanted = 0;
+            goopBaselineClaimCovered = 0;
+            goopBaselineClaimAcceptedExpired = 0;
+            goopBaselineClaimUnexplained = 0;
+            goopBaselineClaimTicks = 0;
+            goopBaselineClaimFirstWriteAt = 0f;
+            goopBaselineClaimLastWriteAt = 0f;
+            goopBaselineClaimRefused = false;
+            goopBaselineClaimManagerMissing = false;
+            goopBaselineClaimHolesLogged = 0;
+            goopBaselineClaimHoleSample = string.Empty;
+            goopBaselineKeep = null;
+            goopBaselineKeepForId = 0;
+            GoopBaselineResetCommit();
+        }
+
+        private void GoopBaselineBeginCommit(uint aggregate, List<GoopBaselineChunk> ordered, int decodedCells)
+        {
+            GoopBaselineReleaseClaim();
+            goopBaselineClaim = new Dictionary<DeadlyDeadlyGoopManager, Dictionary<IntVector2, float>>();
+            goopBaselineKeep = new Dictionary<DeadlyDeadlyGoopManager, HashSet<IntVector2>>();
+            goopBaselineKeepForId = clientGoopBaselineId;
+            goopBaselineClaimId = clientGoopBaselineId;
+            goopBaselineClaimDefinitionTables = goopDefinitionTablesReceived;
+            goopBaselineCommitChunks = ordered;
+            goopBaselineCommitAggregate = aggregate;
+            // S3-01 precondition: the whole-snapshot hash is retained from the verified End
+            // until the Applied report clears it, independent of which tick installs the cells.
+            clientGoopBaselineHash = aggregate;
+            goopBaselineCommitDecodedCells = decodedCells;
+            goopBaselineCommitChunkIndex = 0;
+            goopBaselineCommitPartIndex = 0;
+            goopBaselineCommitCellIndex = 0;
+            goopBaselineCommitRasterIndex = 0;
+            goopBaselineCommitClaimed = 0;
+            goopBaselineCommitConverted = 0;
+            goopBaselineCommitDropped = 0;
+            goopBaselineInstallDropLogged = 0;
+            goopBaselineClaimTicks = 0;
+            goopBaselineClaimFirstWriteAt = 0f;
+            goopBaselineClaimLastWriteAt = 0f;
+            goopBaselineInstallStage = GoopBaselineStageCommit;
+            clientGoopBaselinePhase = GoopBaselinePhaseCommitting;
+            goopBaselineProgressAt = Time.unscaledTime;
+        }
+
+        // Resolving one definitionIndex per claim: GoopDefinitionByIndex fingerprints the
+        // definition on every call, so A3 asserts the call count stays at the distinct-index
+        // count, not the cell count.  A received table replacement invalidates the whole cache.
+        private GoopDefinition GoopDefinitionByIndexForClaim(ushort index)
+        {
+            if (goopBaselineClaimDefinitionTables != goopDefinitionTablesReceived)
+            {
+                goopBaselineClaimDefinitions = null;
+                goopBaselineClaimDefinitionValid = null;
+                goopBaselineClaimManagers = null;
+                goopBaselineClaimDefinitionTables = goopDefinitionTablesReceived;
+            }
+            if (goopBaselineClaimDefinitions != null && index < goopBaselineClaimDefinitions.Length
+                && goopBaselineClaimDefinitionValid[index])
+                return goopBaselineClaimDefinitions[index];
+            GoopDefinition definition = GoopDefinitionByIndex(index);
+            if (goopBaselineClaimDefinitions == null || index >= goopBaselineClaimDefinitions.Length)
+            {
+                int wanted = (int)index + 1;
+                if (wanted < goopDefinitions.Count + 8) wanted = goopDefinitions.Count + 8;
+                GoopDefinition[] grown = new GoopDefinition[wanted];
+                bool[] grownValid = new bool[wanted];
+                DeadlyDeadlyGoopManager[] grownManagers = new DeadlyDeadlyGoopManager[wanted];
+                if (goopBaselineClaimDefinitions != null)
+                {
+                    int copy = goopBaselineClaimDefinitions.Length;
+                    if (copy > wanted) copy = wanted;
+                    Array.Copy(goopBaselineClaimDefinitions, grown, copy);
+                    Array.Copy(goopBaselineClaimDefinitionValid, grownValid, copy);
+                    Array.Copy(goopBaselineClaimManagers, grownManagers, copy);
+                }
+                goopBaselineClaimDefinitions = grown;
+                goopBaselineClaimDefinitionValid = grownValid;
+                goopBaselineClaimManagers = grownManagers;
+            }
+            goopBaselineClaimDefinitions[index] = definition;
+            goopBaselineClaimDefinitionValid[index] = true;
+            return definition;
+        }
+
+        private DeadlyDeadlyGoopManager GoopManagerForClaim(ushort index)
+        {
+            GoopDefinition definition = GoopDefinitionByIndexForClaim(index);
+            if (definition == null) return null;
+            if (goopBaselineClaimManagers == null || index >= goopBaselineClaimManagers.Length) return null;
+            DeadlyDeadlyGoopManager manager = goopBaselineClaimManagers[index];
+            if (manager == null)
+            {
+                manager = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(definition);
+                goopBaselineClaimManagers[index] = manager;
+            }
+            return manager;
+        }
+
+        // Commit: convert and enqueue at most GoopBaselineCommitCellsPerStep cells.
+        private bool GoopBaselineCommitStep()
+        {
+            int processed = 0;
+            while (processed < GoopBaselineCommitCellsPerStep
+                && goopBaselineCommitChunks != null
+                && goopBaselineCommitChunkIndex < goopBaselineCommitChunks.Count)
+            {
+                GoopBaselineChunk chunk = goopBaselineCommitChunks[goopBaselineCommitChunkIndex];
+                if (goopBaselineCommitPartIndex >= chunk.partCount)
+                {
+                    goopBaselineCommitChunkIndex++;
+                    goopBaselineCommitPartIndex = 0;
+                    goopBaselineCommitCellIndex = 0;
+                    goopBaselineCommitRasterIndex = 0;
+                    continue;
+                }
+                List<GoopCellRecord> partCells = chunk.partCells[goopBaselineCommitPartIndex];
+                if (goopBaselineCommitCellIndex >= partCells.Count)
+                {
+                    goopBaselineCommitPartIndex++;
+                    goopBaselineCommitCellIndex = 0;
+                    continue;
+                }
+                GoopCellRecord wire = partCells[goopBaselineCommitCellIndex];
+                int rasterIndex = goopBaselineCommitRasterIndex;
+                goopBaselineCommitCellIndex++;
+                goopBaselineCommitRasterIndex++;
+                processed++;
+                if ((wire.stateFlags & GoopCellFlags.EmptySlot) != 0) continue;
+                goopBaselineCommitClaimed++;
+                IntVector2 position = new IntVector2(
+                    (chunk.chunkX << 4) + (rasterIndex % GoopBaselineChunkCells),
+                    (chunk.chunkY << 4) + ((rasterIndex / GoopBaselineChunkCells) % GoopBaselineChunkCells));
+                GoopNativeCell record;
+                if (!GoopWireCellToNative(wire, out record))
+                {
+                    goopBaselineCommitDropped++;
+                    continue;
+                }
+                DeadlyDeadlyGoopManager manager = GoopManagerForClaim(wire.definitionIndex);
+                if (manager == null)
+                {
+                    goopBaselineCommitDropped++;
+                    if (goopBaselineInstallDropLogged == 0)
                     {
-                        written = GoopNativeRestoreBatch(pair.Key, pair.Value, records[pair.Key], true, 0, 0,
-                            keepSet);
+                        goopBaselineInstallDropLogged++;
+                        LogBoth("Goop baseline " + clientGoopBaselineId
+                            + " install could not resolve a queued cell (definitionIndex="
+                            + wire.definitionIndex + "): the snapshot will not report");
                     }
-                    finally { applyingNetworkGoop = previousApplying; }
-                    installed += written;
-                    int claimHere;
-                    if (claimCells.TryGetValue(pair.Key, out claimHere))
-                        clientGoopBaselineInstallSeen += claimHere;
-                    clientGoopBaselineInstallWritten += written > 0 ? written : 0;
-                    // R6-P12: read the native cell map back from the SAME manager this
-                    // batch wrote to.  The product's own "installed" number counts the
-                    // writes it issued; if the map is still empty afterwards the write
-                    // never landed, and if the map is populated while the case oracle
-                    // sees nothing, the oracle is looking at a different manager.
-                    System.Collections.IDictionary verifyMap = GoopNativeCells(pair.Key);
-                    if (verifyMap != null)
+                    continue;
+                }
+                EnqueueGoopInstall(position, record, clientGoopBaselineId);
+                goopBaselineCommitConverted++;
+                Dictionary<IntVector2, float> cells;
+                if (!goopBaselineClaim.TryGetValue(manager, out cells))
+                {
+                    cells = new Dictionary<IntVector2, float>();
+                    goopBaselineClaim[manager] = cells;
+                }
+                if (cells.ContainsKey(position)) continue;
+                cells[position] = record.remainingLifespan;
+                goopBaselineClaimWanted++;
+                HashSet<IntVector2> keep;
+                if (!goopBaselineKeep.TryGetValue(manager, out keep))
+                {
+                    keep = new HashSet<IntVector2>();
+                    goopBaselineKeep[manager] = keep;
+                }
+                keep.Add(position);
+            }
+            return goopBaselineCommitChunks == null
+                || goopBaselineCommitChunkIndex >= goopBaselineCommitChunks.Count;
+        }
+
+        private void GoopBaselineCompleteCommit()
+        {
+            int chunks = goopBaselineCommitChunks == null ? 0 : goopBaselineCommitChunks.Count;
+            long claimed = goopBaselineCommitClaimed;
+            long converted = goopBaselineCommitConverted;
+            long dropped = goopBaselineCommitDropped;
+            goopBaselineChunksReceived += chunks;
+            clientGoopBaselineParts.Clear();
+            clientGoopBaselineReceivedCells = 0;
+            clientGoopBaselineHash = goopBaselineCommitAggregate;
+            goopBaselineKeepCells = goopBaselineClaimWanted;
+            int superseded = DropSupersededGoopInstall(clientGoopBaselineId);
+            if (superseded > 0 && goopBaselineSupersededLogged < 8)
+            {
+                goopBaselineSupersededLogged++;
+                LogBoth("Goop baseline " + clientGoopBaselineId + " supersedes " + superseded
+                    + " queued cells from older snapshots (queued=" + GoopInstallQueued + ")");
+            }
+            // S3-01: the snapshot becomes the install ledger's claim.  It joins the bounded
+            // "already verified" history only after install *and* report, so a repeated Begin
+            // of an unresolved snapshot is processed again instead of being ignored as done.
+            clientGoopBaselinePhase = GoopBaselinePhaseInstalling;
+            clientGoopBaselineInstallId = clientGoopBaselineId;
+            clientGoopBaselineInstallExpected = claimed;
+            clientGoopBaselineInstallSeen = 0;
+            clientGoopBaselineInstallWritten = 0;
+            clientGoopBaselineInstallDropped = dropped;
+            clientGoopBaselineInstallWanted = goopBaselineClaimWanted;
+            clientGoopBaselineInstallCovered = 0;
+            goopBaselineInstallStallLogged = 0;
+            goopBaselineManifestSweepIndex = 0;
+            goopBaselineInstallStage = GoopBaselineStageManifestSweep;
+            LogBoth("Goop baseline " + clientGoopBaselineId + " verified: " + chunks + " chunks, "
+                + converted + "/" + claimed + " cells queued for install (queued=" + GoopInstallQueued + ")");
+        }
+
+        // Manifest sweep: every registered definition's manager that receives no cell from this
+        // snapshot is cleared whole.  One manager per unit replaces the old unpaced first-tick
+        // loop; the per-batch legacy extras sweep inside Drain stays until R2 (TODO R2).
+        private void GoopBaselineManifestSweepStep()
+        {
+            int processed = 0;
+            while (processed < GoopBaselineManifestSweepManagersPerStep
+                && goopBaselineManifestSweepIndex < goopDefinitions.Count)
+            {
+                GoopDefinition definition = goopDefinitions[goopBaselineManifestSweepIndex];
+                goopBaselineManifestSweepIndex++;
+                processed++;
+                if (definition == null) continue;
+                DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(definition);
+                if (manager == null)
+                {
+                    clientGoopBaselineInstallDropped++;
+                    continue;
+                }
+                if (goopBaselineClaim != null && goopBaselineClaim.ContainsKey(manager)) continue;
+                bool previousApplying = applyingNetworkGoop;
+                applyingNetworkGoop = true;
+                try
+                {
+                    GoopNativeRestoreBatch(manager, new List<IntVector2>(), new List<GoopNativeCell>(),
+                        true, 0, 0, null);
+                }
+                finally { applyingNetworkGoop = previousApplying; }
+                System.Collections.IDictionary map = GoopNativeCells(manager);
+                if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;
+            }
+            if (goopBaselineManifestSweepIndex >= goopDefinitions.Count)
+            {
+                goopBaselineManifestSweepIndex = 0;
+                goopBaselineInstallStage = GoopBaselineStageDrain;
+            }
+        }
+
+        // Drain: at most GoopBaselineInstallBatchCells cells, grouped per manager.  The legacy
+        // adapter call still runs its per-batch authoritative extras sweep (TODO R2 replaces it
+        // with the budgeted Sweep stage); this stage only owns the frame budget and the claim's
+        // writeAt bookkeeping.
+        private void GoopBaselineDrainStep()
+        {
+            Dictionary<DeadlyDeadlyGoopManager, List<IntVector2>> positions =
+                new Dictionary<DeadlyDeadlyGoopManager, List<IntVector2>>();
+            Dictionary<DeadlyDeadlyGoopManager, List<GoopNativeCell>> records =
+                new Dictionary<DeadlyDeadlyGoopManager, List<GoopNativeCell>>();
+            int cells = 0;
+            while (cells < GoopBaselineInstallBatchCells && GoopInstallQueued > 0)
+            {
+                KeyValuePair<IntVector2, GoopNativeCell> pair =
+                    goopBaselineInstall[goopBaselineInstallHead];
+                goopBaselineInstallHead++;
+                cells++;
+                DeadlyDeadlyGoopManager manager = GoopManagerForClaim(pair.Value.definitionIndex);
+                if (manager == null)
+                {
+                    if (goopBaselineClaimId == clientGoopBaselineInstallId)
+                        clientGoopBaselineInstallDropped++;
+                    continue;
+                }
+                List<IntVector2> cellList;
+                if (!positions.TryGetValue(manager, out cellList))
+                {
+                    cellList = new List<IntVector2>();
+                    positions[manager] = cellList;
+                    records[manager] = new List<GoopNativeCell>();
+                }
+                cellList.Add(pair.Key);
+                records[manager].Add(pair.Value);
+            }
+            int installed = 0;
+            foreach (KeyValuePair<DeadlyDeadlyGoopManager, List<IntVector2>> batch in positions)
+            {
+                HashSet<IntVector2> keep = null;
+                if (goopBaselineKeep != null) goopBaselineKeep.TryGetValue(batch.Key, out keep);
+                bool previousApplying = applyingNetworkGoop;
+                applyingNetworkGoop = true;
+                int written;
+                try
+                {
+                    written = GoopNativeRestoreBatch(batch.Key, batch.Value, records[batch.Key],
+                        true, 0, 0, keep);
+                }
+                finally { applyingNetworkGoop = previousApplying; }
+                installed += written;
+                clientGoopBaselineInstallSeen += batch.Value.Count;
+                if (written > 0) clientGoopBaselineInstallWritten += written;
+                goopBaselineTickBatches++;
+                goopBaselineTickDrainCells += batch.Value.Count;
+                // B4 (plan 4.5): the write is complete when the batch returns, so the natural
+                // expiry deadline starts at this instant, not at claim start.
+                Dictionary<IntVector2, float> claimed;
+                if (goopBaselineClaim != null && goopBaselineClaim.TryGetValue(batch.Key, out claimed))
+                {
+                    float writeAt = Time.realtimeSinceStartup;
+                    if (goopBaselineClaimFirstWriteAt == 0f) goopBaselineClaimFirstWriteAt = writeAt;
+                    goopBaselineClaimLastWriteAt = writeAt;
+                    for (int i = 0; i < batch.Value.Count; i++)
                     {
-                        goopBaselineVerifyCells += verifyMap.Count;
-                        if (goopBaselineVerifySample.Length == 0)
-                            goopBaselineVerifySample = "room=" + (pair.Value.Count > 0
-                                ? GoopBaselineRoomId(pair.Value[0]) : 0)
-                                + " cells=" + verifyMap.Count + " written=" + pair.Value.Count
-                                // R6-P12: the identity of the manager the batch landed in, so
-                                // the fixture can tell "the cells are in this manager" apart
-                                // from "an independent enumeration of the room's managers sees
-                                // nothing" - the install claim is only real if the second
-                                // reader finds the cells too.
-                                + " mgr=" + pair.Key.GetInstanceID()
-                                + " active=" + (pair.Key.gameObject != null && pair.Key.gameObject.activeInHierarchy)
-                                + " def=" + (pair.Key.goopDefinition != null ? pair.Key.goopDefinition.name : "-");
-                        if (verifyMap.Count == 0) goopBaselineVerifyEmptyBatches++;
+                        float value;
+                        if (!claimed.TryGetValue(batch.Value[i], out value)) continue;
+                        if (value != float.MaxValue) claimed[batch.Value[i]] = writeAt + value;
                     }
                 }
-                if (installed >= GoopBaselineInstallCellsPerFrame * 4) break;
-                if (Time.realtimeSinceStartup - started > GoopBaselineMaxChunkMilliseconds * 4f) break;
+                System.Collections.IDictionary verifyMap = GoopNativeCells(batch.Key);
+                int verifyCount = verifyMap == null ? 0 : verifyMap.Count;
+                goopBaselineVerifyCells += verifyCount;
+                if (verifyCount == 0) goopBaselineVerifyEmptyBatches++;
+                if (goopBaselineVerifySample.Length == 0 && verifyCount == 0)
+                    goopBaselineVerifySample = "manager=" + batch.Key.GetInstanceID()
+                        + " batch=" + batch.Value.Count + " resident=0";
             }
             goopBaselineInstalledCells += installed;
             goopBaselineInstalls++;
-            if (drainedThisTick > goopBaselineInstallDrainPeak) goopBaselineInstallDrainPeak = drainedThisTick;
+            if (cells > goopBaselineInstallDrainPeak) goopBaselineInstallDrainPeak = cells;
             CompactGoopInstallQueue();
-            // R6-P12: when the queue drained, the native maps are read back once more.
-            // "installed" is a write count; this is occupancy, and it is what the case's
-            // independent enumeration has to find.
-            if (GoopInstallQueued == 0)
+            if (GoopInstallQueued != 0) return;
+            // Terminal read (plan 4.2): one map.Count per claim manager, never per cell.
+            goopBaselineFinalCells = 0;
+            goopBaselineFinalEmpty = 0;
+            goopBaselineFinalSample = string.Empty;
+            if (goopBaselineKeep != null)
             {
-                goopBaselineFinalCells = 0;
-                goopBaselineFinalEmpty = 0;
-                foreach (KeyValuePair<DeadlyDeadlyGoopManager, HashSet<IntVector2>> kept in keep)
+                foreach (KeyValuePair<DeadlyDeadlyGoopManager, HashSet<IntVector2>> kept in goopBaselineKeep)
                 {
-                    System.Collections.IDictionary finalMap = GoopNativeCells(kept.Key);
-                    if (finalMap == null) continue;
-                    goopBaselineFinalCells += finalMap.Count;
-                    if (finalMap.Count == 0) goopBaselineFinalEmpty++;
-                    if (goopBaselineFinalSample.Length == 0)
-                        goopBaselineFinalSample = "mgr=" + kept.Key.GetInstanceID()
-                            + " kept=" + kept.Value.Count + " resident=" + finalMap.Count;
+                    if (kept.Key == null) continue;
+                    System.Collections.IDictionary map = GoopNativeCells(kept.Key);
+                    int count = map == null ? 0 : map.Count;
+                    goopBaselineFinalCells += count;
+                    if (count == 0) goopBaselineFinalEmpty++;
+                    if (goopBaselineFinalSample.Length == 0 && count < kept.Value.Count)
+                        goopBaselineFinalSample = "manager=" + kept.Key.GetInstanceID()
+                            + " kept=" + kept.Value.Count + " resident=" + count;
                 }
-                // S3-01: the claim's coverage.  A drained queue only means the drain loop has
-                // nothing left to hand out; this asks the native maps directly whether the
-                // positions this snapshot queued are there.  It is the number the Applied gate
-                // trusts, because it is the only one that is about the room's state rather
-                // than about this end's bookkeeping.
-                if (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
-                    && goopBaselineKeepForId == clientGoopBaselineInstallId)
-                {
-                    long wanted = 0;
-                    long covered = 0;
-                    foreach (KeyValuePair<DeadlyDeadlyGoopManager, HashSet<IntVector2>> claimed in keep)
-                    {
-                        foreach (IntVector2 cell in claimed.Value)
-                        {
-                            wanted++;
-                            GoopNativeCell resident;
-                            if (GoopNativeTryRead(claimed.Key, cell, out resident)) covered++;
-                        }
-                    }
-                    clientGoopBaselineInstallWanted = wanted;
-                    clientGoopBaselineInstallCovered = covered;
-                }
-                goopBaselineKeep = null;
-                goopBaselineKeepForId = 0;
             }
-            float elapsed = (Time.realtimeSinceStartup - started) * 1000f;
-            goopBaselineLastChunkMs = elapsed;
-            if (elapsed > goopBaselinePeakChunkMs) goopBaselinePeakChunkMs = elapsed;
-            if (GoopInstallQueued == 0 && clientGoopBaselineHash != 0
-                && clientGoopBaselinePhase == GoopBaselinePhaseInstalling)
+            goopBaselineInstallStage = GoopBaselineStageCover;
+        }
+
+        // Cover: presence-only walk of the claim.  A resident cell is covered; an absent cell
+        // whose writeAt+lifespan (+margin) has passed is accepted-expired (natural expiry); any
+        // other absent cell is a hole and the snapshot must not report.
+        private void GoopBaselineCoverStep()
+        {
+            if (goopBaselineCoverManagers == null)
             {
-                // S3-01: this end may only report the snapshot once *this* snapshot was
-                // actually installed here.  An empty queue is not that proof - cells whose
-                // definition or manager is missing are taken out of it above - and neither is
-                // the write count the adapter returned.  The proof is the claim's own ledger:
-                // it is this snapshot's claim, nothing was dropped, every claimed cell was
-                // handed over, and the native maps hold every position the claim queued.
-                bool claimInstalled = clientGoopBaselineInstallId == clientGoopBaselineId
-                    && clientGoopBaselineInstallDropped == 0
-                    && clientGoopBaselineInstallSeen >= clientGoopBaselineInstallExpected
-                    && clientGoopBaselineInstallWritten >= clientGoopBaselineInstallSeen
-                    && clientGoopBaselineInstallWanted == clientGoopBaselineInstallCovered;
-                if (!claimInstalled)
-                {
-                    // Not published: the announcement stays live (id, hash and claim are all
-                    // kept) so a re-sent snapshot can complete it.  Both bounded escalations go
-                    // out with this refusal: the repair path (what is missing when a queued cell
-                    // could not be resolved is the definition table and the ops above the cut)
-                    // and the snapshot want itself - only a re-sent baseline carries the cells
-                    // this end had to take back out of the queue, and RequestGoopBaseline is what
-                    // re-arms the repair budget and asks through the rate-limited loop.  The
-                    // counter and the log stay at one per claim, so a stall that keeps refusing
-                    // grows neither.
-                    if (goopBaselineInstallStallLogged == 0)
-                    {
-                        goopBaselineInstallStallLogged++;
-                        goopBaselineInstallTimeouts++;
-                        LogBoth("Goop baseline " + clientGoopBaselineId + " not installed: expected="
-                            + clientGoopBaselineInstallExpected + " seen=" + clientGoopBaselineInstallSeen
-                            + " written=" + clientGoopBaselineInstallWritten + " dropped="
-                            + clientGoopBaselineInstallDropped + " wanted=" + clientGoopBaselineInstallWanted
-                            + " covered=" + clientGoopBaselineInstallCovered + " (not reporting it)");
-                    }
-                    if (!goopBaselineRequested) RequestGoopBaseline("baseline-install");
-                    return;
-                }
-                // The baseline is published: report it so the host knows this
-                // receiver is at the snapshot, and only then accept live deltas.
-                SendWorldPacket(GoopWire.BuildBaselineApplied(clientGoopBaselineId, (ushort)myFloor,
-                    (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision), manualPeer);
-                goopBaselineApplied++;
-                goopBaselineAppliedReports++;
-                clientGoopBaselineHash = 0;
-                PublishGoopBaselineCut(clientGoopBaselineOpCut);
-                // The snapshot is the receiver's new ground truth, so the stall counter that drove the
-                // escalation starts over with it (the replay bookkeeping has just been abandoned).
-                goopRepairStalls = 0;
-                LogBoth("Goop baseline " + clientGoopBaselineId + " applied: " + goopBaselineInstalledCells
-                    + " cells, " + goopBaselinePeakChunkMs.ToString("F1") + "ms peak install frame");
-                // S3-01/S3-03: only now, with the snapshot installed *and* reported, is it
-                // "already verified" on this end.  Until this point a repeated Begin is
-                // processed again (that is how a re-sent snapshot completes an install that
-                // could not finish locally), and the host keeps its copy as long as this
-                // peer's transfer is still open.  The floor is deliberately left as it was:
-                // it is the reference the chunk floor barrier compares against, and this end
-                // is still standing on that floor.
-                MarkGoopBaselineVerified(clientGoopBaselineId);
-                clientGoopBaselineId = 0;
-                clientGoopBaselinePhase = GoopBaselinePhaseIdle;
-                clientGoopBaselineChunks = 0;
-                clientGoopBaselineAt = 0f;
-                goopBaselineProgressAt = 0f;
-                ResetGoopBaselineInstallLedger();
+                goopBaselineCoverManagers = new List<DeadlyDeadlyGoopManager>();
+                foreach (DeadlyDeadlyGoopManager manager in goopBaselineClaim.Keys)
+                    goopBaselineCoverManagers.Add(manager);
+                goopBaselineCoverManagerIndex = 0;
+                goopBaselineCoverCells = null;
+                goopBaselineCoverCellIndex = 0;
             }
+            int reads = 0;
+            while (reads < GoopBaselineCoverageReadsPerStep)
+            {
+                if (goopBaselineCoverCells == null)
+                {
+                    if (goopBaselineCoverManagerIndex >= goopBaselineCoverManagers.Count)
+                    {
+                        goopBaselineInstallStage = GoopBaselineStageReport;
+                        return;
+                    }
+                    DeadlyDeadlyGoopManager manager = goopBaselineCoverManagers[goopBaselineCoverManagerIndex];
+                    goopBaselineCoverManagerIndex++;
+                    Dictionary<IntVector2, float> claimed;
+                    if (manager == null || goopBaselineClaim == null
+                        || !goopBaselineClaim.TryGetValue(manager, out claimed)) continue;
+                    goopBaselineCoverCells = new List<IntVector2>(claimed.Keys);
+                    goopBaselineCoverCellIndex = 0;
+                }
+                DeadlyDeadlyGoopManager coverManager =
+                    goopBaselineCoverManagers[goopBaselineCoverManagerIndex - 1];
+                System.Collections.IDictionary map = GoopNativeCells(coverManager);
+                if (map == null)
+                {
+                    // A destroyed manager is a real hole, never a natural expiry (plan 4.5).
+                    goopBaselineClaimManagerMissing = true;
+                    goopBaselineCoverCells = null;
+                    continue;
+                }
+                Dictionary<IntVector2, float> coverClaim = goopBaselineClaim[coverManager];
+                float now = Time.realtimeSinceStartup;
+                while (goopBaselineCoverCellIndex < goopBaselineCoverCells.Count
+                    && reads < GoopBaselineCoverageReadsPerStep)
+                {
+                    IntVector2 cell = goopBaselineCoverCells[goopBaselineCoverCellIndex];
+                    goopBaselineCoverCellIndex++;
+                    reads++;
+                    if (map.Contains(cell))
+                    {
+                        goopBaselineClaimCovered++;
+                        continue;
+                    }
+                    float expireAt;
+                    coverClaim.TryGetValue(cell, out expireAt);
+                    if (GoopBaselineBudgetMath.Expired(now, expireAt, GoopBaselineExpiryMarginSeconds))
+                    {
+                        goopBaselineClaimAcceptedExpired++;
+                        continue;
+                    }
+                    goopBaselineClaimUnexplained++;
+                    if (goopBaselineClaimHoleSample.Length == 0)
+                        goopBaselineClaimHoleSample = "pos=" + cell.x + "," + cell.y
+                            + " expireAt=" + expireAt.ToString("F3")
+                            + " now=" + now.ToString("F3")
+                            + " writeWindow=" + goopBaselineClaimFirstWriteAt.ToString("F3")
+                            + ".." + goopBaselineClaimLastWriteAt.ToString("F3");
+                }
+                if (goopBaselineCoverCellIndex >= goopBaselineCoverCells.Count)
+                    goopBaselineCoverCells = null;
+            }
+            goopBaselineCoverReads += reads;
+            if (goopBaselineCoverManagerIndex >= goopBaselineCoverManagers.Count
+                && goopBaselineCoverCells == null)
+                goopBaselineInstallStage = GoopBaselineStageReport;
+        }
+
+        // Report: the only place the install claim is released on success.  A refusal keeps the
+        // claim (K2 2) and stops the tick; a new Begin replaces it.  It can never fall back to
+        // "empty queue means wanted==covered==0" (A10).
+        private void GoopBaselineReportStep()
+        {
+            bool sameId = goopBaselineClaimId == clientGoopBaselineId
+                && goopBaselineClaimId == clientGoopBaselineInstallId;
+            bool claimInstalled = GoopBaselineBudgetMath.ClaimInstalled(sameId,
+                clientGoopBaselineInstallDropped, clientGoopBaselineInstallSeen,
+                clientGoopBaselineInstallExpected, clientGoopBaselineInstallWritten,
+                goopBaselineClaimCovered, goopBaselineClaimAcceptedExpired, goopBaselineClaimWanted)
+                && !goopBaselineClaimManagerMissing;
+            clientGoopBaselineInstallWanted = goopBaselineClaimWanted;
+            clientGoopBaselineInstallCovered = goopBaselineClaimCovered + goopBaselineClaimAcceptedExpired;
+            float writeWindow = goopBaselineClaimLastWriteAt - goopBaselineClaimFirstWriteAt;
+            if (writeWindow > goopBaselineExpiryWindowMax) goopBaselineExpiryWindowMax = writeWindow;
+            if (!claimInstalled)
+            {
+                if (goopBaselineInstallStallLogged == 0)
+                {
+                    goopBaselineInstallStallLogged++;
+                    goopBaselineInstallTimeouts++;
+                    LogBoth("Goop baseline " + clientGoopBaselineId + " not installed: expected="
+                        + clientGoopBaselineInstallExpected + " seen=" + clientGoopBaselineInstallSeen
+                        + " written=" + clientGoopBaselineInstallWritten + " dropped="
+                        + clientGoopBaselineInstallDropped + " wanted=" + goopBaselineClaimWanted
+                        + " covered=" + goopBaselineClaimCovered + " accepted-expired="
+                        + goopBaselineClaimAcceptedExpired + " unexplained=" + goopBaselineClaimUnexplained
+                        + " missing-manager=" + goopBaselineClaimManagerMissing
+                        + (goopBaselineClaimHoleSample.Length == 0 ? "" : " hole=" + goopBaselineClaimHoleSample)
+                        + " (not reporting it)");
+                }
+                goopBaselineClaimRefused = true;
+                goopBaselineInstallStage = GoopBaselineStageIdle;
+                if (!goopBaselineRequested) RequestGoopBaseline("baseline-install");
+                return;
+            }
+            // The baseline is published: report it so the host knows this receiver is at the
+            // snapshot, and only then accept live deltas.
+            SendWorldPacket(GoopWire.BuildBaselineApplied(clientGoopBaselineId, (ushort)myFloor,
+                (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision), manualPeer);
+            goopBaselineApplied++;
+            goopBaselineAppliedReports++;
+            clientGoopBaselineHash = 0;
+            PublishGoopBaselineCut(clientGoopBaselineOpCut);
+            // The snapshot is the receiver's new ground truth, so the stall counter that drove the
+            // escalation starts over with it (the replay bookkeeping has just been abandoned).
+            goopRepairStalls = 0;
+            goopBaselineAcceptedExpiredTotal += goopBaselineClaimAcceptedExpired;
+            GoopBaselineLogInstallSamples();
+            LogBoth("Goop baseline " + clientGoopBaselineId + " applied: " + goopBaselineInstalledCells
+                + " cells, " + goopBaselinePeakChunkMs.ToString("F1") + "ms peak install frame, accepted-expired="
+                + goopBaselineClaimAcceptedExpired + " ticks=" + goopBaselineClaimTicks
+                + " window=" + writeWindow.ToString("F3") + "s");
+            // S3-01/S3-03: only now, with the snapshot installed *and* reported, is it
+            // "already verified" on this end.  Until this point a repeated Begin is
+            // processed again (that is how a re-sent snapshot completes an install that
+            // could not finish locally), and the host keeps its copy as long as this
+            // peer's transfer is still open.  The floor is deliberately left as it was:
+            // it is the reference the chunk floor barrier compares against, and this end
+            // is still standing on that floor.
+            MarkGoopBaselineVerified(clientGoopBaselineId);
+            clientGoopBaselineId = 0;
+            clientGoopBaselinePhase = GoopBaselinePhaseIdle;
+            clientGoopBaselineChunks = 0;
+            clientGoopBaselineAt = 0f;
+            goopBaselineProgressAt = 0f;
+            ResetGoopBaselineInstallLedger();
+            GoopBaselineReleaseClaim();
+        }
+
+        // A12/B3: samples are fixed-size and allocation-free; gcDelta comes from the injectable
+        // counter so the offline witness can reproduce a GC frame.
+        private void GoopBaselineRecordInstallSample(float elapsedMs, int frame, int batches, int cells,
+            int extras, int gcDelta)
+        {
+            if (goopInstallSampleCount < GoopBaselineInstallSamples)
+            {
+                int index = goopInstallSampleCount++;
+                goopInstallSampleMs[index] = elapsedMs;
+                goopInstallSampleFrame[index] = frame;
+                goopInstallSampleBatches[index] = batches;
+                goopInstallSampleCells[index] = cells;
+                goopInstallSampleExtras[index] = extras;
+                goopInstallSampleGc[index] = (byte)(gcDelta <= 0 ? 0 : (gcDelta > 255 ? 255 : gcDelta));
+                int bucket = (int)(elapsedMs / GoopBaselineInstallBucketMs);
+                if (bucket < 0) bucket = 0;
+                if (bucket >= GoopBaselineInstallBuckets) bucket = GoopBaselineInstallBuckets - 1;
+                goopInstallClaimBuckets[bucket]++;
+            }
+            if (gcDelta > 0) goopInstallGcFrames++;
+        }
+
+        private void GoopBaselineLogInstallSamples()
+        {
+            int count = goopInstallSampleCount;
+            if (count <= 0) return;
+            for (int i = 0; i < count; i++) goopInstallSampleSort[i] = goopInstallSampleMs[i];
+            Array.Sort(goopInstallSampleSort, 0, count);
+            int over5 = 0, over8 = 0, over16 = 0, over50 = 0, over100 = 0;
+            for (int i = 0; i < count; i++)
+            {
+                float sample = goopInstallSampleSort[i];
+                if (sample > 5f) over5++;
+                if (sample > 8f) over8++;
+                if (sample > 16f) over16++;
+                if (sample > 50f) over50++;
+                if (sample > 100f) over100++;
+            }
+            int p95Index = (int)(count * 0.95f);
+            if (p95Index >= count) p95Index = count - 1;
+            int p99Index = (int)(count * 0.99f);
+            if (p99Index >= count) p99Index = count - 1;
+            LogBoth("Goop baseline " + clientGoopBaselineId + " install frames: n=" + count
+                + " p50=" + goopInstallSampleSort[count / 2].ToString("F2")
+                + " p95=" + goopInstallSampleSort[p95Index].ToString("F2")
+                + " p99=" + goopInstallSampleSort[p99Index].ToString("F2")
+                + " max=" + goopInstallSampleSort[count - 1].ToString("F2")
+                + " >5=" + over5 + " >8=" + over8 + " >16=" + over16
+                + " >50=" + over50 + " >100=" + over100
+                + " gcf=" + goopInstallGcFrames
+                + " overshoots=" + goopInstallBudgetOvershoots);
+            int logged = 0;
+            for (int i = 0; i < count && logged < GoopBaselineInstallSampleLogs; i++, logged++)
+                LogBoth("Goop baseline " + clientGoopBaselineId + " install frame "
+                    + goopInstallSampleFrame[i] + ":" + goopInstallSampleMs[i].ToString("F2")
+                    + "ms batches=" + goopInstallSampleBatches[i] + " cells=" + goopInstallSampleCells[i]
+                    + " extras=" + goopInstallSampleExtras[i] + " gc=" + goopInstallSampleGc[i]);
+            for (int i = 0; i < GoopBaselineInstallBuckets; i++)
+                goopInstallRunBuckets[i] += goopInstallClaimBuckets[i];
+        }
+
+        // A12: indirection so the offline witness can simulate a GC delta; the product version
+        // is the same collection counter AllocAttribution/GapHooks already use.
+        private static int GoopBaselineGcCount()
+        {
+            return GC.CollectionCount(0);
         }
 
         private void HandleGoopBaselineApplied(byte[] packet, PeerHandle from)
@@ -1842,6 +2346,11 @@ namespace EtgMultiplayer
                 + ":opeak" + goopBaselineOutboxPeak + ":bod" + goopBaselineOutboxDropped
                 + ":vr" + goopBaselineVerifiedReports
                 + ":hr" + goopBaselineHalfReadyRejects
+                + ":cf" + goopBaselineCutFresh + ":bm" + goopBaselineCutPeakMs.ToString("F1")
+                + ":eg" + goopBaselineAcceptedExpiredTotal + ":ew" + goopBaselineExpiryWindowMax.ToString("F3")
+                + ":eq" + goopBaselineClaimWanted + ":eqm" + goopBaselineClaimMaxTicks
+                + ":it" + goopBaselineInstallTicksTotal + ":gcf" + goopInstallGcFrames
+                + ":ib" + goopInstallBudgetOvershoots
                 + ":ms" + goopBaselinePeakChunkMs.ToString("F1");
         }
     }
