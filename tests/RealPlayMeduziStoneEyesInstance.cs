@@ -57,6 +57,8 @@ public sealed partial class RealPlayProbe
     private const int MeduziStoneEyesMaxGhostSamples = 2400;
     private const int MeduziStoneEyesMaxPlayerTimerSamples = 2400;
     private const int MeduziStoneEyesMaxBackgroundRows = 128;
+    private const int MeduziStoneEyesMaxBankAuditRows = 256;
+    private const int MeduziStoneEyesMaxEnemyDbAuditRows = 1024;
     private const int MeduziStoneEyesInFireCaptureLimit = 4;
     private const float MeduziStoneEyesInFireCaptureSpacing = 2f;
     private const float MeduziStoneEyesFireTimeoutSeconds = 12f;
@@ -186,7 +188,7 @@ public sealed partial class RealPlayProbe
         public int ordinal, spawnFrame;
         public float x, y, direction, speed;
         public Projectile projectile;
-        public string entry, prefab;
+        public string entry, prefab, guid, sourceKind, enemyEntry;
         public bool destroyed;
         public int destroyFrame = -1;
     }
@@ -231,10 +233,30 @@ public sealed partial class RealPlayProbe
     private readonly List<string> meduziStoneEyesUncoveredItems = new List<string>();
     private int meduziStoneEyesFailures;
     private float meduziStoneEyesStarted, meduziStoneEyesObservedSeconds;
+    private int meduziStoneEyesStartFrame = -1;
 
     // Performance window + background load.
     private int meduziStoneEyesWindowFrames, meduziStoneEyesWindowLiveFrames, meduziStoneEyesWindowPeakLive;
     private int meduziStoneEyesBackgroundRequested, meduziStoneEyesBackgroundGenerated, meduziStoneEyesBackgroundAttempted;
+    // Tier-P applicability: the record's performance_acceptance only allows the background barrage when the
+    // spawned actor's own AIBulletBank really carries a spawnable plain real projectile; a complete per-entry
+    // audit is published either way, and a proven absence is recorded as not-applicable (resource does not
+    // exist) instead of failing the fixture.
+    private bool meduziStoneEyesTierPApplicable;
+    private string meduziStoneEyesTierPStatus = "none";
+    private string meduziStoneEyesTierPReason;
+    private string meduziStoneEyesPerformanceLoad;
+    private readonly List<Dictionary<string, object>> meduziStoneEyesBankAudit = new List<Dictionary<string, object>>();
+    private int meduziStoneEyesBankAuditTotal, meduziStoneEyesBankAuditAccepted, meduziStoneEyesBankAuditRejected, meduziStoneEyesBankAuditDropped;
+    // rev6 D6: own-bank first, then the live EnemyDatabase fallback (same #47 plain-projectile filter).
+    private string meduziStoneEyesBackgroundSourceKind;
+    private string meduziStoneEyesBackgroundGuid, meduziStoneEyesBackgroundEnemyEntry;
+    private string meduziStoneEyesBackgroundCadence, meduziStoneEyesBackgroundFailure;
+    private GameObject meduziStoneEyesBackgroundBulletPrefab;
+    private readonly List<Dictionary<string, object>> meduziStoneEyesEnemyDbAudit = new List<Dictionary<string, object>>();
+    private int meduziStoneEyesEnemyDbScanned, meduziStoneEyesEnemyDbTotal, meduziStoneEyesEnemyDbDropped;
+    private int meduziStoneEyesEnemyDbUnreadablePrefabs;
+    private bool meduziStoneEyesBackgroundScanComplete;
     private string meduziStoneEyesBackgroundEntry, meduziStoneEyesBackgroundPrefab, meduziStoneEyesBackgroundSource;
     private float meduziStoneEyesBackgroundSpeed;
     private int meduziStoneEyesBackgroundAlive, meduziStoneEyesBackgroundAlivePeak;
@@ -1214,44 +1236,295 @@ public sealed partial class RealPlayProbe
     }
 
     // ------------------------------------------------------------------ background load (Performance tier P)
-    private static AIBulletBank.Entry MeduziStoneEyesUsableBankEntry(AIBulletBank bank)
+    // The tier-P load has two real sources, tried in this order:
+    //   1. the spawned actor's own AIBulletBank (the controlled path the fixture always used); every entry
+    //      is published with name/type/script/ramp/speed/real-Projectile/specRigidbody and its own reason;
+    //   2. the live EnemyDatabase: the first prefab whose bank carries a spawnable plain real projectile
+    //      under the same #47 filter (tests/RealPlayBlackHoleInstance.cs:588-610), spawned through
+    //      SpawnManager.SpawnProjectile with SetOwnerSafe + SendInDirection (same shape as #47 :744-760).
+    // Both scans are published entry by entry. If neither finds a resource the tier is not-applicable and
+    // the fixture raises FAIL_HARNESS (a harness classification, not a product failure): the ticket stays
+    // open, the coverage is recorded as uncovered, and no synthetic bullet is created or hand-fired.
+    private static string MeduziStoneEyesDescribeBankEntry(AIBulletBank.Entry entry, Dictionary<string, object> row)
     {
-        if (bank == null || bank.Bullets == null) return null;
-        for (int i = 0; i < bank.Bullets.Count; i++)
+        string name = entry == null ? null : entry.Name;
+        GameObject bulletObject = entry == null ? null : entry.BulletObject;
+        Projectile projectile = bulletObject == null ? null : bulletObject.GetComponent<Projectile>();
+        BulletScriptBehavior script = bulletObject == null ? null : bulletObject.GetComponent<BulletScriptBehavior>();
+        bool ramp = entry != null && entry.rampBullets;
+        bool overrideProjectile = entry != null && entry.OverrideProjectile;
+        bool dataPresent = entry != null && entry.ProjectileData != null;
+        float speed = -1f;
+        string speedSource = null;
+        if (projectile != null)
         {
-            AIBulletBank.Entry entry = bank.Bullets[i];
-            if (entry == null || entry.BulletObject == null) continue;
-            if (String.IsNullOrEmpty(entry.Name)) continue;
-            if (entry.rampBullets) continue;
-            Projectile projectile = entry.BulletObject.GetComponent<Projectile>();
-            if (projectile == null || projectile.specRigidbody == null) continue;
-            if (entry.BulletObject.GetComponent<BulletScriptBehavior>() != null) continue;
-            if (entry.OverrideProjectile && entry.ProjectileData == null) continue;
-            float speed = entry.OverrideProjectile ? entry.ProjectileData.speed : projectile.baseData.speed;
-            if (speed <= 0f) continue;
-            return entry;
+            speed = projectile.baseData.speed;
+            speedSource = "projectile.baseData";
         }
-        return null;
+        if (overrideProjectile && dataPresent)
+        {
+            speed = entry.ProjectileData.speed;
+            speedSource = "projectileData";
+        }
+        string reason = null;
+        if (entry == null) reason = "null entry";
+        else if (bulletObject == null) reason = "null BulletObject (would fall back to the disabled aiShooter gun)";
+        else if (String.IsNullOrEmpty(name)) reason = "empty entry name (CreateProjectileFromBank cannot address it)";
+        else if (ramp) reason = "rampBullets entry";
+        else if (projectile == null) reason = "BulletObject carries no real Projectile";
+        else if (projectile.specRigidbody == null) reason = "real Projectile carries no specRigidbody";
+        else if (script != null) reason = "BulletObject carries BulletScriptBehavior (script-driven bullet, not a plain bank projectile)";
+        else if (overrideProjectile && !dataPresent) reason = "OverrideProjectile without ProjectileData";
+        else if (speed <= 0f) reason = "non-positive speed";
+        row["name"] = name;
+        row["objectName"] = bulletObject == null ? null : bulletObject.name;
+        row["objectPresent"] = bulletObject != null;
+        row["projectileType"] = projectile == null ? null : projectile.GetType().Name;
+        row["hasRealProjectile"] = projectile != null;
+        row["hasSpecRigidbody"] = projectile != null && projectile.specRigidbody != null;
+        row["hasBulletScriptBehavior"] = script != null;
+        row["bulletScriptBehaviorType"] = script == null ? null : script.GetType().Name;
+        row["rampBullets"] = ramp;
+        row["overrideProjectile"] = overrideProjectile;
+        row["projectileDataPresent"] = dataPresent;
+        row["speed"] = speed;
+        row["speedSource"] = speedSource;
+        return reason;
+    }
+
+    private AIBulletBank.Entry MeduziStoneEyesAuditBank(AIBulletBank bank)
+    {
+        meduziStoneEyesBankAudit.Clear();
+        meduziStoneEyesBankAuditTotal = 0;
+        meduziStoneEyesBankAuditAccepted = 0;
+        meduziStoneEyesBankAuditRejected = 0;
+        meduziStoneEyesBankAuditDropped = 0;
+        if (bank == null || bank.Bullets == null) return null;
+        List<AIBulletBank.Entry> entries = bank.Bullets;
+        meduziStoneEyesBankAuditTotal = entries.Count;
+        AIBulletBank.Entry accepted = null;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (meduziStoneEyesBankAudit.Count >= MeduziStoneEyesMaxBankAuditRows)
+            {
+                meduziStoneEyesBankAuditDropped = entries.Count - i;
+                break;
+            }
+            AIBulletBank.Entry entry = entries[i];
+            Dictionary<string, object> row = ChancebulonObject("index", i);
+            string reason = MeduziStoneEyesDescribeBankEntry(entry, row);
+            bool acceptedRow = reason == null && accepted == null;
+            if (acceptedRow) { accepted = entry; meduziStoneEyesBankAuditAccepted++; }
+            else
+            {
+                if (reason == null) reason = "an earlier entry was already accepted";
+                meduziStoneEyesBankAuditRejected++;
+            }
+            row["accepted"] = acceptedRow;
+            row["rejectedReason"] = acceptedRow ? "" : reason;
+            meduziStoneEyesBankAudit.Add(row);
+        }
+        return accepted;
+    }
+
+    private bool MeduziStoneEyesBankAuditReasonsPublished()
+    {
+        if (meduziStoneEyesBankAuditTotal != meduziStoneEyesBankAudit.Count + meduziStoneEyesBankAuditDropped) return false;
+        for (int i = 0; i < meduziStoneEyesBankAudit.Count; i++)
+        {
+            Dictionary<string, object> row = meduziStoneEyesBankAudit[i];
+            if (row == null) return false;
+            if ((bool)row["accepted"]) return false;
+            object reason = row["rejectedReason"];
+            if (reason == null || String.IsNullOrEmpty(Convert.ToString(reason))) return false;
+        }
+        return meduziStoneEyesBankAuditAccepted == 0;
+    }
+
+    // rev6 D6 fallback: deterministic walk of the live EnemyDatabase with the #47 filter. The first hit
+    // wins (entry order x bank order); every considered bank entry is published with its own reason and
+    // the scan is bounded, with the dropped rows counted rather than hidden.
+    private void MeduziStoneEyesAddEnemyDbAuditRow(Dictionary<string, object> row)
+    {
+        if (meduziStoneEyesEnemyDbAudit.Count < MeduziStoneEyesMaxEnemyDbAuditRows)
+            meduziStoneEyesEnemyDbAudit.Add(row);
+        else
+            meduziStoneEyesEnemyDbDropped++;
+    }
+
+    private bool MeduziStoneEyesFindEnemyDatabaseFallback(out AIBulletBank.Entry bankEntry, out AIActor prefabOut,
+        out string guid, out string dbName)
+    {
+        bankEntry = null;
+        prefabOut = null;
+        guid = null;
+        dbName = null;
+        meduziStoneEyesEnemyDbAudit.Clear();
+        meduziStoneEyesEnemyDbScanned = 0;
+        meduziStoneEyesEnemyDbTotal = 0;
+        meduziStoneEyesEnemyDbDropped = 0;
+        meduziStoneEyesEnemyDbUnreadablePrefabs = 0;
+        if (!EnemyDatabase.HasInstance) return false;
+        List<EnemyDatabaseEntry> entries = EnemyDatabase.Instance.Entries;
+        if (entries == null) return false;
+        meduziStoneEyesEnemyDbTotal = entries.Count;
+        for (int e = 0; e < entries.Count; e++)
+        {
+            EnemyDatabaseEntry dbEntry = entries[e];
+            if (dbEntry == null) continue;
+            meduziStoneEyesEnemyDbScanned++;
+            AIActor prefab = null;
+            string prefabReason = null;
+            try { prefab = dbEntry.GetPrefab<AIActor>(); }
+            catch (Exception prefabError) { prefabReason = "GetPrefab<AIActor>() threw: " + prefabError.GetType().Name; }
+            if (prefabReason == null && prefab == null) prefabReason = "GetPrefab<AIActor>() returned null";
+            if (prefabReason == null && (prefab.bulletBank == null || prefab.bulletBank.Bullets == null))
+                prefabReason = "prefab exposes no AIBulletBank bullets";
+            if (prefabReason != null)
+            {
+                meduziStoneEyesEnemyDbUnreadablePrefabs++;
+                Dictionary<string, object> prefabRow = ChancebulonObject("enemyEntry", dbEntry.name,
+                    "guid", dbEntry.myGuid, "prefabName", prefab == null ? null : prefab.name, "bankIndex", -1);
+                prefabRow["accepted"] = false;
+                prefabRow["rejectedReason"] = prefabReason;
+                MeduziStoneEyesAddEnemyDbAuditRow(prefabRow);
+                continue;
+            }
+            for (int b = 0; b < prefab.bulletBank.Bullets.Count; b++)
+            {
+                AIBulletBank.Entry entry = prefab.bulletBank.Bullets[b];
+                Dictionary<string, object> row = ChancebulonObject("enemyEntry", dbEntry.name,
+                    "guid", dbEntry.myGuid, "prefabName", prefab.name, "bankIndex", b);
+                string reason = MeduziStoneEyesDescribeBankEntry(entry, row);
+                bool acceptedRow = reason == null && bankEntry == null;
+                if (acceptedRow)
+                {
+                    bankEntry = entry;
+                    prefabOut = prefab;
+                    guid = dbEntry.myGuid;
+                    dbName = dbEntry.name;
+                }
+                row["accepted"] = acceptedRow;
+                row["rejectedReason"] = acceptedRow ? "" : reason;
+                MeduziStoneEyesAddEnemyDbAuditRow(row);
+                if (bankEntry != null) return true;
+            }
+        }
+        return bankEntry != null;
     }
 
     private bool MeduziStoneEyesBindBackground(out string problem)
     {
         problem = null;
-        if (meduziStoneEyesMotion) return true;
-        if (meduziStoneEyesActor == null || meduziStoneEyesActor.bulletBank == null)
-        { problem = "the spawned actor exposes no AIBulletBank for the real background load"; return false; }
-        AIBulletBank.Entry entry = MeduziStoneEyesUsableBankEntry(meduziStoneEyesActor.bulletBank);
-        if (entry == null) { problem = "the spawned actor's own AIBulletBank carries no spawnable original projectile"; return false; }
+        meduziStoneEyesTierPApplicable = false;
+        meduziStoneEyesTierPStatus = meduziStoneEyesMotion ? "none" : "not-applicable";
+        meduziStoneEyesTierPReason = null;
+        meduziStoneEyesBackgroundSourceKind = "none";
+        meduziStoneEyesBackgroundGuid = null;
+        meduziStoneEyesBackgroundEnemyEntry = null;
+        meduziStoneEyesBackgroundFailure = null;
+        meduziStoneEyesBackgroundCadence = "initial " + MeduziStoneEyesBackgroundInitial
+            + " at window start, then " + MeduziStoneEyesBackgroundPerWave + " at each invocation start, total capped at "
+            + MeduziStoneEyesBackgroundTotal + "; fixed ring radius 1.6 around the wave centre, fixed ordinal angles with a "
+            + MeduziStoneEyesPlayerGapDegrees.ToString("R", CultureInfo.InvariantCulture)
+            + " degree safe sector toward the measured player";
+        if (meduziStoneEyesMotion) { meduziStoneEyesBackgroundRequested = 0; return true; }
+        // The record's requested tier-P load is published before any binding attempt, so a failed bind
+        // still reports requested=64/generated=0 instead of hiding the request.
         meduziStoneEyesBackgroundRequested = MeduziStoneEyesBackgroundTotal;
-        Projectile prototype = entry.BulletObject.GetComponent<Projectile>();
-        meduziStoneEyesBackgroundEntry = entry.Name;
-        meduziStoneEyesBackgroundPrefab = entry.BulletObject.name;
-        meduziStoneEyesBackgroundSpeed = entry.OverrideProjectile ? entry.ProjectileData.speed : prototype.baseData.speed;
-        meduziStoneEyesBackgroundSource = "spawned actor AIBulletBank(" + meduziStoneEyesActor.name + ") entry "
-            + entry.Name + " prefab " + entry.BulletObject.name;
-        Log("MEDUZI-STONE-EYES background-source " + meduziStoneEyesBackgroundSource
-            + " speed=" + meduziStoneEyesBackgroundSpeed.ToString("R", CultureInfo.InvariantCulture));
-        return true;
+        AIBulletBank.Entry ownEntry = null;
+        if (meduziStoneEyesActor != null && meduziStoneEyesActor.bulletBank != null)
+            ownEntry = MeduziStoneEyesAuditBank(meduziStoneEyesActor.bulletBank);
+        else
+        {
+            meduziStoneEyesBankAudit.Clear();
+            meduziStoneEyesBankAuditTotal = 0;
+            meduziStoneEyesBankAuditAccepted = 0;
+            meduziStoneEyesBankAuditRejected = 0;
+            meduziStoneEyesBankAuditDropped = 0;
+        }
+        if (ownEntry != null)
+        {
+            Projectile ownPrototype = ownEntry.BulletObject.GetComponent<Projectile>();
+            meduziStoneEyesTierPApplicable = true;
+            meduziStoneEyesTierPStatus = "P";
+            meduziStoneEyesBackgroundSourceKind = "own-bank";
+            meduziStoneEyesBackgroundEntry = ownEntry.Name;
+            meduziStoneEyesBackgroundPrefab = ownEntry.BulletObject.name;
+            meduziStoneEyesBackgroundGuid = meduziStoneEyesActor.EnemyGuid;
+            meduziStoneEyesBackgroundEnemyEntry = meduziStoneEyesMatchedEntry;
+            meduziStoneEyesBackgroundSpeed = ownEntry.OverrideProjectile
+                ? ownEntry.ProjectileData.speed : ownPrototype.baseData.speed;
+            meduziStoneEyesTierPReason = "the spawned actor's own AIBulletBank entry '" + ownEntry.Name
+                + "' is a spawnable plain real projectile";
+            meduziStoneEyesBackgroundSource = "spawned actor AIBulletBank(" + meduziStoneEyesActor.name
+                + ") entry " + ownEntry.Name + " prefab " + ownEntry.BulletObject.name;
+            Log("MEDUZI-STONE-EYES background-source own-bank " + meduziStoneEyesBackgroundSource
+                + " speed=" + meduziStoneEyesBackgroundSpeed.ToString("R", CultureInfo.InvariantCulture));
+            return true;
+        }
+        AIBulletBank.Entry fallbackEntry = null;
+        AIActor fallbackPrefab = null;
+        string fallbackGuid = null;
+        string fallbackName = null;
+        if (MeduziStoneEyesFindEnemyDatabaseFallback(out fallbackEntry, out fallbackPrefab, out fallbackGuid, out fallbackName))
+        {
+            Projectile fallbackPrototype = fallbackEntry.BulletObject.GetComponent<Projectile>();
+            meduziStoneEyesTierPApplicable = true;
+            meduziStoneEyesTierPStatus = "P";
+            meduziStoneEyesBackgroundSourceKind = "enemy-database-fallback";
+            meduziStoneEyesBackgroundEntry = fallbackEntry.Name;
+            meduziStoneEyesBackgroundPrefab = fallbackEntry.BulletObject.name;
+            meduziStoneEyesBackgroundGuid = fallbackGuid;
+            meduziStoneEyesBackgroundEnemyEntry = fallbackName;
+            meduziStoneEyesBackgroundBulletPrefab = fallbackEntry.BulletObject;
+            // #47 :735-737 uses the real projectile prefab's own baseData.speed for this fallback path;
+            // the bank entry's OverrideProjectile value is not the fallback load and is never published as it.
+            meduziStoneEyesBackgroundSpeed = fallbackPrototype.baseData.speed;
+            meduziStoneEyesTierPReason = "the live EnemyDatabase fallback prefab '" + fallbackPrefab.name
+                + "' bank entry '" + fallbackEntry.Name + "' is a spawnable plain real projectile";
+            meduziStoneEyesBackgroundSource = "live EnemyDatabase entry " + fallbackName + " guid " + fallbackGuid
+                + " bank entry " + fallbackEntry.Name + " prefab " + fallbackEntry.BulletObject.name;
+            Log("MEDUZI-STONE-EYES background-source enemy-database-fallback " + meduziStoneEyesBackgroundSource
+                + " speed=" + meduziStoneEyesBackgroundSpeed.ToString("R", CultureInfo.InvariantCulture));
+            return true;
+        }
+        bool ownScanComplete = meduziStoneEyesBankAuditDropped == 0;
+        bool fallbackScanComplete = meduziStoneEyesEnemyDbDropped == 0
+            && meduziStoneEyesEnemyDbUnreadablePrefabs == 0;
+        meduziStoneEyesBackgroundScanComplete = ownScanComplete && fallbackScanComplete;
+        string ownSummary = meduziStoneEyesActor == null || meduziStoneEyesActor.bulletBank == null
+            ? "is absent"
+            : "(audited=" + meduziStoneEyesBankAuditTotal + " rejected=" + meduziStoneEyesBankAuditRejected
+                + " dropped=" + meduziStoneEyesBankAuditDropped + ")";
+        string fallbackSummary = "(scanned=" + meduziStoneEyesEnemyDbScanned + "/" + meduziStoneEyesEnemyDbTotal
+            + ", hits=0, dropped=" + meduziStoneEyesEnemyDbDropped + ", unreadablePrefabs="
+            + meduziStoneEyesEnemyDbUnreadablePrefabs + ")";
+        if (meduziStoneEyesBackgroundScanComplete)
+        {
+            meduziStoneEyesTierPStatus = "not-applicable";
+            meduziStoneEyesBackgroundFailure = "no tier-P background resource: the spawned actor's own AIBulletBank "
+                + ownSummary + " and the live EnemyDatabase under the same #47 plain-projectile filter "
+                + fallbackSummary + " expose no spawnable plain real projectile (both scans complete)";
+            MeduziStoneEyesUncovered("Performance tier-P background resource", meduziStoneEyesBackgroundFailure
+                + "; tier P is recorded as not-applicable (resource does not exist), the ticket stays open and no"
+                + " synthetic bullet is created or hand-fired");
+        }
+        else
+        {
+            meduziStoneEyesTierPStatus = "scan-incomplete";
+            meduziStoneEyesBackgroundFailure = "tier-P background scan incomplete: own-bank " + ownSummary
+                + " and live EnemyDatabase " + fallbackSummary + "; the absence of a usable resource is not proven,"
+                + " so the zero-hit result is classified FAIL_HARNESS (scan incomplete) instead of not-applicable";
+            MeduziStoneEyesUncovered("Performance tier-P background scan", meduziStoneEyesBackgroundFailure
+                + "; zero hits are only reported as not-applicable when both scans are complete, and the ticket"
+                + " stays open either way");
+        }
+        meduziStoneEyesTierPReason = meduziStoneEyesBackgroundFailure;
+        problem = meduziStoneEyesBackgroundFailure;
+        MeduziStoneEyesHarnessFailure(problem);
+        Log("MEDUZI-STONE-EYES background FAIL_HARNESS: " + problem);
+        return false;
     }
 
     private int MeduziStoneEyesSpawnBackgroundBurst(int count)
@@ -1285,20 +1558,46 @@ public sealed partial class RealPlayProbe
             GameObject bullet = null;
             try
             {
-                bullet = meduziStoneEyesActor.bulletBank.CreateProjectileFromBank(position, angle,
-                    meduziStoneEyesBackgroundEntry);
+                if (meduziStoneEyesBackgroundSourceKind == "enemy-database-fallback")
+                {
+                    // rev6 fallback shape (same as #47 tests/RealPlayBlackHoleInstance.cs:744-760): the real
+                    // projectile prefab spawned through the engine's own SpawnManager, owned by the spawned
+                    // boss and sent in the original fixed direction.
+                    bullet = SpawnManager.SpawnProjectile(meduziStoneEyesBackgroundBulletPrefab,
+                        new Vector3(position.x, position.y, 0f), Quaternion.Euler(0f, 0f, angle));
+                    if (bullet != null)
+                    {
+                        Projectile fallbackProjectile = bullet.GetComponent<Projectile>();
+                        if (fallbackProjectile != null)
+                        {
+                            fallbackProjectile.SetOwnerSafe(meduziStoneEyesActor, meduziStoneEyesActor.name);
+                            fallbackProjectile.SendInDirection(BraveMathCollege.DegreesToVector(angle), false);
+                        }
+                    }
+                }
+                else
+                {
+                    bullet = meduziStoneEyesActor.bulletBank.CreateProjectileFromBank(position, angle,
+                        meduziStoneEyesBackgroundEntry);
+                }
             }
             catch (Exception error) { Log("MEDUZI-STONE-EYES background spawn error=" + error); }
             if (bullet == null) continue;
             meduziStoneEyesBackgroundGenerated++;
             Projectile projectile = bullet.GetComponent<Projectile>();
+            // Per-row speed is read from the projectile the real spawn path produced (own-bank override is
+            // already applied by CreateProjectileFromBank; the fallback uses the prefab's own baseData.speed).
+            float spawnedSpeed = projectile == null ? meduziStoneEyesBackgroundSpeed : projectile.baseData.speed;
             MeduziStoneEyesBackgroundBullet row = new MeduziStoneEyesBackgroundBullet();
             row.ordinal = ordinal;
             row.spawnFrame = Time.frameCount;
             row.x = position.x; row.y = position.y; row.direction = angle;
-            row.speed = meduziStoneEyesBackgroundSpeed;
+            row.speed = spawnedSpeed;
             row.entry = meduziStoneEyesBackgroundEntry;
             row.prefab = meduziStoneEyesBackgroundPrefab;
+            row.guid = meduziStoneEyesBackgroundGuid;
+            row.sourceKind = meduziStoneEyesBackgroundSourceKind;
+            row.enemyEntry = meduziStoneEyesBackgroundEnemyEntry;
             row.projectile = projectile;
             meduziStoneEyesBackgroundBullets.Add(row);
             spawned++;
@@ -1309,6 +1608,12 @@ public sealed partial class RealPlayProbe
         Log("MEDUZI-STONE-EYES background burst spawned=" + spawned
             + " total=" + meduziStoneEyesBackgroundGenerated + "/" + MeduziStoneEyesBackgroundTotal);
         return spawned;
+    }
+
+    private float MeduziStoneEyesBackgroundSecondsAt(int frame)
+    {
+        if (meduziStoneEyesStartFrame < 0) return 0f;
+        return Mathf.Max(0f, (frame - meduziStoneEyesStartFrame) / 60f);
     }
 
     private void MeduziStoneEyesBackgroundTick()
@@ -1656,12 +1961,14 @@ public sealed partial class RealPlayProbe
             BeginProjectileCasePhase(2);
             meduziStoneEyesRunning = true;
             meduziStoneEyesStarted = Time.realtimeSinceStartup;
+            meduziStoneEyesStartFrame = Time.frameCount;
             float until = meduziStoneEyesStarted + meduziStoneEyesRequestedSeconds;
             yield return Barrier("meduzi-stone-eyes-observers-ready");
             int wanted = meduziStoneEyesMotion ? 2 : Math.Max(2, meduziStoneEyesRequestedInvocations);
             if (role == "A")
             {
-                if (!meduziStoneEyesMotion) MeduziStoneEyesSpawnBackgroundBurst(MeduziStoneEyesBackgroundInitial);
+                if (!meduziStoneEyesMotion && meduziStoneEyesTierPApplicable)
+                    MeduziStoneEyesSpawnBackgroundBurst(MeduziStoneEyesBackgroundInitial);
                 int completed = 0;
                 while (completed < wanted && Time.realtimeSinceStartup < until)
                 {
@@ -1686,7 +1993,7 @@ public sealed partial class RealPlayProbe
                             + completed + " within the cooldown bound");
                         break;
                     }
-                    if (!meduziStoneEyesMotion && meduziStoneEyesBackgroundAttempted < MeduziStoneEyesBackgroundTotal)
+                    if (!meduziStoneEyesMotion && meduziStoneEyesTierPApplicable && meduziStoneEyesBackgroundAttempted < MeduziStoneEyesBackgroundTotal)
                         MeduziStoneEyesSpawnBackgroundBurst(MeduziStoneEyesBackgroundPerWave);
                     MeduziStoneEyesBeginInvocation(completed, player);
                     float deadline = Time.realtimeSinceStartup + MeduziStoneEyesEndTimeoutSeconds;
@@ -1797,16 +2104,69 @@ public sealed partial class RealPlayProbe
             }
             else
             {
-                MeduziStoneEyesCheckRow(meduziStoneEyesBackgroundRequested == MeduziStoneEyesBackgroundTotal
-                    && meduziStoneEyesBackgroundGenerated == MeduziStoneEyesBackgroundTotal,
-                    "Performance tier P requested=generated=" + MeduziStoneEyesBackgroundTotal
-                    + " (requested=" + meduziStoneEyesBackgroundRequested
-                    + " generated=" + meduziStoneEyesBackgroundGenerated + ")");
-                MeduziStoneEyesCheckRow(!string.IsNullOrEmpty(meduziStoneEyesBackgroundEntry),
-                    "the background load came from the spawned actor's own real AIBulletBank entry: "
-                    + (meduziStoneEyesBackgroundEntry == null ? "<none>" : meduziStoneEyesBackgroundEntry));
-                MeduziStoneEyesCheckRow(meduziStoneEyesBackgroundAlivePeak > 0,
-                    "real background bullets were alive during the window: peak=" + meduziStoneEyesBackgroundAlivePeak);
+                int auditBadReasons = 0;
+                for (int i = 0; i < meduziStoneEyesBankAudit.Count; i++)
+                {
+                    Dictionary<string, object> auditRow = meduziStoneEyesBankAudit[i];
+                    if (!(bool)auditRow["accepted"]
+                        && String.IsNullOrEmpty(Convert.ToString(auditRow["rejectedReason"]))) auditBadReasons++;
+                }
+                MeduziStoneEyesCheckRow(meduziStoneEyesBackgroundRequested == MeduziStoneEyesBackgroundTotal,
+                    "the tier-P request was published before the binding attempt: requested="
+                    + meduziStoneEyesBackgroundRequested + " of " + MeduziStoneEyesBackgroundTotal);
+                if (meduziStoneEyesTierPApplicable)
+                {
+                    MeduziStoneEyesCheckRow(meduziStoneEyesBackgroundGenerated == MeduziStoneEyesBackgroundTotal,
+                        "Performance tier P generated the requested real background bullets: requested="
+                        + meduziStoneEyesBackgroundRequested + " generated=" + meduziStoneEyesBackgroundGenerated
+                        + " sourceKind=" + meduziStoneEyesBackgroundSourceKind);
+                    MeduziStoneEyesCheckRow(!string.IsNullOrEmpty(meduziStoneEyesBackgroundEntry)
+                        && !string.IsNullOrEmpty(meduziStoneEyesBackgroundPrefab)
+                        && !string.IsNullOrEmpty(meduziStoneEyesBackgroundGuid),
+                        "the background load came from a real bank entry of the live game: sourceKind="
+                        + meduziStoneEyesBackgroundSourceKind + " entry="
+                        + (meduziStoneEyesBackgroundEntry == null ? "<none>" : meduziStoneEyesBackgroundEntry)
+                        + " prefab=" + (meduziStoneEyesBackgroundPrefab == null ? "<none>" : meduziStoneEyesBackgroundPrefab)
+                        + " guid=" + (meduziStoneEyesBackgroundGuid == null ? "<none>" : meduziStoneEyesBackgroundGuid));
+                    MeduziStoneEyesCheckRow(meduziStoneEyesBackgroundAlivePeak > 0,
+                        "real background bullets were alive during the window: peak=" + meduziStoneEyesBackgroundAlivePeak);
+                    MeduziStoneEyesCheckRow(meduziStoneEyesBankAuditTotal
+                        == meduziStoneEyesBankAudit.Count + meduziStoneEyesBankAuditDropped
+                        && meduziStoneEyesBankAuditAccepted + meduziStoneEyesBankAuditRejected
+                            == meduziStoneEyesBankAudit.Count
+                        && auditBadReasons == 0,
+                        "the own-bank scan published every entry with its own reason: total="
+                        + meduziStoneEyesBankAuditTotal + " rows=" + meduziStoneEyesBankAudit.Count
+                        + " accepted=" + meduziStoneEyesBankAuditAccepted + " rejected="
+                        + meduziStoneEyesBankAuditRejected + " dropped=" + meduziStoneEyesBankAuditDropped);
+                    if (meduziStoneEyesBackgroundSourceKind == "enemy-database-fallback")
+                    {
+                        int fallbackBadReasons = 0;
+                        for (int i = 0; i < meduziStoneEyesEnemyDbAudit.Count; i++)
+                        {
+                            Dictionary<string, object> fallbackRow = meduziStoneEyesEnemyDbAudit[i];
+                            if (!(bool)fallbackRow["accepted"]
+                                && String.IsNullOrEmpty(Convert.ToString(fallbackRow["rejectedReason"])))
+                                fallbackBadReasons++;
+                        }
+                        MeduziStoneEyesCheckRow(meduziStoneEyesEnemyDbAudit.Count > 0
+                            && fallbackBadReasons == 0 && meduziStoneEyesEnemyDbScanned > 0,
+                            "the live EnemyDatabase fallback scan published every considered bank entry with its own"
+                            + " reason: rows=" + meduziStoneEyesEnemyDbAudit.Count + " scanned="
+                            + meduziStoneEyesEnemyDbScanned + "/" + meduziStoneEyesEnemyDbTotal
+                            + " dropped=" + meduziStoneEyesEnemyDbDropped);
+                    }
+                    if (meduziStoneEyesBackgroundGenerated < MeduziStoneEyesBackgroundTotal)
+                        MeduziStoneEyesHarnessFailure("the tier-P background load generated "
+                            + meduziStoneEyesBackgroundGenerated + " of " + MeduziStoneEyesBackgroundTotal
+                            + " real bullets (sourceKind=" + meduziStoneEyesBackgroundSourceKind + ")");
+                }
+                else
+                {
+                    MeduziStoneEyesCheckRow(false, "Performance tier P background binding failed before the measured"
+                        + " window: " + (meduziStoneEyesBackgroundFailure == null
+                            ? "<none>" : meduziStoneEyesBackgroundFailure));
+                }
             }
             if (meduziStoneEyesWindowFrames == 0)
                 MeduziStoneEyesUnobserved("the measured window", "no phase-2 frame was sampled at all");
@@ -2128,8 +2488,10 @@ public sealed partial class RealPlayProbe
             {
                 MeduziStoneEyesBackgroundBullet row = meduziStoneEyesBackgroundBullets[i];
                 backgroundRows.Add(ChancebulonObject("ordinal", row.ordinal, "spawnFrame", row.spawnFrame,
+                    "seconds", MeduziStoneEyesBackgroundSecondsAt(row.spawnFrame),
                     "x", row.x, "y", row.y, "direction", row.direction, "speed", row.speed,
-                    "entry", row.entry, "prefab", row.prefab, "destroyed", row.destroyed,
+                    "entry", row.entry, "prefab", row.prefab, "guid", row.guid, "sourceKind", row.sourceKind,
+                    "enemyEntry", row.enemyEntry, "destroyed", row.destroyed,
                     "destroyFrame", row.destroyFrame));
             }
             List<Dictionary<string, object>> replicaRows = new List<Dictionary<string, object>>();
@@ -2175,6 +2537,9 @@ public sealed partial class RealPlayProbe
                 "passed", meduziStoneEyesPassed,
                 "harnessFailed", meduziStoneEyesHarnessFailed,
                 "harnessReason", meduziStoneEyesHarnessReason,
+                "failure", meduziStoneEyesHarnessFailed
+                    ? (meduziStoneEyesHarnessReason == null ? meduziStoneEyesBackgroundFailure : meduziStoneEyesHarnessReason)
+                    : null,
                 "status", effective,
                 "measurement", meduziStoneEyesMotion ? "Motion" : "Performance",
                 "observationArgPresent", meduziStoneEyesObservationArgPresent,
@@ -2229,7 +2594,39 @@ public sealed partial class RealPlayProbe
                 "windowLiveFrames", meduziStoneEyesWindowLiveFrames,
                 "windowPeakLive", meduziStoneEyesWindowPeakLive,
                 "loadSeries", meduziStoneEyesLoadSeries,
-                "backgroundTier", meduziStoneEyesMotion ? "none" : "P",
+                "backgroundTier", meduziStoneEyesMotion ? "none" : meduziStoneEyesTierPStatus,
+                "backgroundTierApplicable", meduziStoneEyesTierPApplicable,
+                "backgroundTierReason", meduziStoneEyesTierPReason,
+                "backgroundSourceKind", meduziStoneEyesBackgroundSourceKind,
+                "backgroundGuid", meduziStoneEyesBackgroundGuid,
+                "backgroundEnemyEntry", meduziStoneEyesBackgroundEnemyEntry,
+                "backgroundCadence", meduziStoneEyesBackgroundCadence,
+                "backgroundFailure", meduziStoneEyesBackgroundFailure,
+                "backgroundLoadDefinition", "tier P first tries the spawned actor's own AIBulletBank (a plain real projectile:"
+                    + " real Projectile + specRigidbody, no BulletScriptBehavior, not rampBullets, speed>0); when that bank"
+                    + " exposes none, the driver walks the live EnemyDatabase with the same #47 filter"
+                    + " (tests/RealPlayBlackHoleInstance.cs:588-610), spawns the first hit with SpawnManager.SpawnProjectile +"
+                    + " SetOwnerSafe + SendInDirection (same shape as #47 :744-760) at the same fixed positions/directions/"
+                    + " cadence, and publishes both entry-by-entry scans. If both scans find nothing the tier is recorded as"
+                    + " not-applicable and the fixture raises FAIL_HARNESS (harness classification, ticket stays open, no"
+                    + " synthetic bullet is created or hand-fired); wrapper/runner are not changed.",
+                "performanceLoad", meduziStoneEyesMotion
+                    ? "Motion tier: no background load is requested or spawned"
+                    : (meduziStoneEyesTierPApplicable
+                        ? "Performance tier P: " + MeduziStoneEyesBackgroundTotal + " real background projectiles from "
+                            + meduziStoneEyesBackgroundSourceKind + " plus the real stone-eye timeline"
+                        : "Performance tier: no tier-P background resource; see backgroundFailure"),
+                "backgroundBankAuditTotal", meduziStoneEyesBankAuditTotal,
+                "backgroundBankAuditAccepted", meduziStoneEyesBankAuditAccepted,
+                "backgroundBankAuditRejected", meduziStoneEyesBankAuditRejected,
+                "backgroundBankAuditDropped", meduziStoneEyesBankAuditDropped,
+                "backgroundBankAudit", meduziStoneEyesBankAudit,
+                "backgroundEnemyDbScanned", meduziStoneEyesEnemyDbScanned,
+                "backgroundEnemyDbTotal", meduziStoneEyesEnemyDbTotal,
+                "backgroundEnemyDbDropped", meduziStoneEyesEnemyDbDropped,
+                "backgroundEnemyDbUnreadablePrefabs", meduziStoneEyesEnemyDbUnreadablePrefabs,
+                "backgroundScanComplete", meduziStoneEyesBackgroundScanComplete,
+                "backgroundEnemyDbAudit", meduziStoneEyesEnemyDbAudit,
                 "backgroundBulletsRequested", meduziStoneEyesBackgroundRequested,
                 "backgroundGenerated", meduziStoneEyesBackgroundGenerated,
                 "backgroundAttempted", meduziStoneEyesBackgroundAttempted,
