@@ -123,7 +123,7 @@ public class tk2dBaseSprite : Component
     public void UpdateZDepth() { if (ThrowDepth) throw new InvalidOperationException("depth-update-injected"); }
 }
 public class tk2dSprite : tk2dBaseSprite { }
-public class tk2dSpriteAnimator : Component { public tk2dSpriteAnimation Library; }
+public class tk2dSpriteAnimator : Component { public tk2dSpriteAnimation Library; public bool IsPlaying(string clip) { return false; } }
 public class tk2dSpriteAnimation { public object[] clips; }
 public class Gun : UnityEngine.Object
 {
@@ -134,6 +134,9 @@ public class Gun : UnityEngine.Object
     public readonly Transform transform = new Transform();
     public Transform barrelOffset;
     public bool IsFiring, IsReloading, IsCharging, IsPreppedForThrow, DidTransformGunThisFrame;
+    public bool IsHeroSword;
+    public tk2dSpriteAnimator spriteAnimator;
+    public string shootAnimation;
     public object CurrentOwner;
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule;
@@ -264,6 +267,10 @@ namespace EtgMultiplayer
             BitConverter.GetBytes(Magic).CopyTo(data, 0);
             data[4] = MsgWeaponDescriptor; data[5] = 1;
             data[6] = ProtocolRevision;
+            // #225: a gun record must name a gun kind and carry the explicit absent-secondary
+            // sentinel; zero-filled padding is a refused record, not an empty secondary.
+            data[7] = WeaponDescriptorKindGun;
+            Array.Copy(BitConverter.GetBytes(NoRemoteGun), 0, data, 40, 2);
             Array.Copy(BitConverter.GetBytes(revision), 0, data, 8, 2);
             Array.Copy(BitConverter.GetBytes(gun), 0, data, 10, 2);
             Array.Copy(BitConverter.GetBytes(baseFrame), 0, data, 12, 2);

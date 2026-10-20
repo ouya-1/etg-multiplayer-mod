@@ -11,6 +11,7 @@ foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) 
 }
 if (Test-Path -LiteralPath $Out) { throw "Extraction target exists: $Out" }
 $declarations = [Collections.Generic.List[string]]::new()
+$seenNodes = [Collections.Generic.HashSet[string]]::new()
 $identity = @()
 foreach ($file in ($Members.Keys | Sort-Object)) {
     $path = Join-Path $Source $file
@@ -29,13 +30,16 @@ foreach ($file in ($Members.Keys | Sort-Object)) {
             $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
         })
         if ($optional -and $nodes.Count -eq 0) { continue }
-        if ($nodes.Count -ne 1) { throw "Expected one product member: $file $name; found $($nodes.Count)" }
-        $node = $nodes[0]
+        if ($nodes.Count -eq 0) { throw "Expected one product member: $file $name; found 0" }
+        foreach ($node in $nodes) {
+        $nodeKey = "$($node.FullSpan.Start):$($node.FullSpan.Length)"
+        if (-not $seenNodes.Add($nodeKey)) { continue }
         $declarations.Add($node.ToFullString())
         $identity += [ordered]@{
             source = $path; sha256 = (Get-FileHash -LiteralPath $path).Hash
             member = $name; start = $node.FullSpan.Start; length = $node.FullSpan.Length
             firstLine = $tree.GetLineSpan($node.Span).StartLinePosition.Line + 1
+        }
         }
     }
 }

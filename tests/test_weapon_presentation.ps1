@@ -51,7 +51,8 @@ $members = @{
         'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',
         'remoteGunVfxReplay','remoteGunVfxRetire',
         'gunVfxCaptured','gunVfxSpawned','gunVfxFinalSpawned','gunVfxCriticalSpawned',
-        'gunVfxReloadSpawned','gunVfxEmptySpawned','gunVfxRetired','gunVfxDropped','gunVfxOverCap'
+        'gunVfxReloadSpawned','gunVfxEmptySpawned','gunVfxRetired','gunVfxDropped','gunVfxOverCap',
+        'WeaponSecondaryBlockSize','WeaponSecondaryOffset','RemoteSecondarySample','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchSecondaryGunSlots','lastLocalSecondaryGunId','lastLocalSecondaryBaseSprite','lastLocalSecondaryCollectionHash','lastLocalSecondaryContentHash','lastLocalSecondaryClipCount','lastLocalSecondaryPresent','localSecondarySwitches','secondaryPresenceSamples','secondaryFooterMisses','remoteSecondarySamplesReceived','remoteSecondaryRetired','remoteSecondarySpriteFallbacks','remoteSecondaryCollectionMismatches','lastSecondaryPhase','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual','CreateRemoteSecondaryGunVisual','ApplyRemoteSecondaryGunSprite','DisposeRemoteSecondaryGunVisual','SetRemoteGunVisualsVisible','SetRemoteGunRendererVisible','SlashPhase','localSwordAnimWasPlaying','localSlashUnobservableLogged','localSlashLatchUntil','SlashLatchSeconds'
     )
     'EtgMultiplayerPlayerPresentation.cs' = @(
         'PresLink','PresBodyResource','PresShooterHidden','PresDowned','PresStealth','PresReady',
