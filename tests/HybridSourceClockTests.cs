@@ -120,20 +120,20 @@ namespace EtgMultiplayer
             {
                 byte[] packet = Host.BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 123456u);
                 return SameHeader(packet, MsgPlayerShots, 1, 1, 1u, 2, 0xAABBCCDDu, 123456u)
-                    && Host.IsCompletePlayerShotPacket(packet, false);
+                    && IsCompletePlayerShotPacket(packet, false);
             });
             Case("F2", delegate
             {
                 byte[] packet = Host.BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 123456u);
                 packet[7] = 134;
-                bool rejectLow = !Host.IsCompletePlayerShotPacket(packet, false);
+                bool rejectLow = !IsCompletePlayerShotPacket(packet, false);
                 packet[7] = 136;
-                bool rejectHigh = !Host.IsCompletePlayerShotPacket(packet, false);
+                bool rejectHigh = !IsCompletePlayerShotPacket(packet, false);
                 packet[7] = ProtocolRevision;
                 byte[] shortPacket = new byte[PlayerShotHeaderSize + PlayerShotRecordSize - 1];
                 Array.Copy(packet, shortPacket, shortPacket.Length);
-                return rejectLow && rejectHigh && !Host.IsCompletePlayerShotPacket(shortPacket, false)
-                    && Host.IsCompletePlayerShotPacket(packet, false);
+                return rejectLow && rejectHigh && !IsCompletePlayerShotPacket(shortPacket, false)
+                    && IsCompletePlayerShotPacket(packet, false);
             });
             Case("F3", delegate
             {
@@ -146,10 +146,10 @@ namespace EtgMultiplayer
                 BitConverter.GetBytes(0u).CopyTo(bindingZero, 16);
                 byte[] slotOutOfRange = (byte[])packet.Clone();
                 slotOutOfRange[5] = (byte)(MaxPeers + 1);
-                bool reject = !Host.IsCompletePlayerShotPacket(sequenceZero, false)
-                    && !Host.IsCompletePlayerShotPacket(floorNegative, false)
-                    && !Host.IsCompletePlayerShotPacket(bindingZero, false)
-                    && !Host.IsCompletePlayerShotPacket(slotOutOfRange, false);
+                bool reject = !IsCompletePlayerShotPacket(sequenceZero, false)
+                    && !IsCompletePlayerShotPacket(floorNegative, false)
+                    && !IsCompletePlayerShotPacket(bindingZero, false)
+                    && !IsCompletePlayerShotPacket(slotOutOfRange, false);
                 // F3 的 host 归属路径（TryPlayerShotOwner/PlayerShotOwnerContextCurrent）依赖 Peer 会话链，本 smoke 不覆盖。
                 return reject;
             });
