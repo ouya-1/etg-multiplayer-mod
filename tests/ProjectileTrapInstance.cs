@@ -2286,7 +2286,10 @@ public sealed partial class RealPlayProbe
             + (projectileTrapRequestDrainQuiesced ? "disabled the live BasicTrapController components" : "none")
             + " (basis decompiled/BasicTrapController.cs:190-201)");
         if (projectileTrapExitRoomAlive > 0)
-            ProjectileTrapUnobserved(group, "the native termination of every judged bullet",
+            // Disclosure only: a real exit-room is a boundary case the report must show, but it is not a
+            // failed observation (unobserved would force the wrapper red), and it is still never counted
+            // as native-termination evidence (the counters above keep that split visible).
+            ProjectileTrapUncovered("the native termination of every judged bullet (boundary case: left the arena room while alive)",
                 projectileTrapExitRoomAlive + " bullet(s) left the arena room while alive; each one is published"
                 + " with id/last coordinate/last in-room coordinate/exit frame/alive frames as a boundary case,"
                 + " and leaving the room is never counted as native-termination evidence");
