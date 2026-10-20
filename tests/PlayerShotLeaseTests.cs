@@ -133,6 +133,10 @@ namespace EtgMultiplayer
 {
     public enum SendResult
     { Sent = 0, Dropped = 1, Failed = 2, BufferConsumed = 3, WouldBlock = 4, NotConnected = 5, InvalidPacket = 6 }
+    // #246 边界：从 PlayerShots 抽取的字段声明引用这两个 reflection 消息 DTO；reflection 的
+    // 原生/消息通道不在本 lease 路径执行，这里只给类型占位（不复制产品逻辑）。
+    public sealed class ProjectileReflectionLeaseLookup { }
+    public sealed class ProjectileReflectionMessageDelivery { }
     public struct PeerHandle : IEquatable<PeerHandle>
     {
         public int id;

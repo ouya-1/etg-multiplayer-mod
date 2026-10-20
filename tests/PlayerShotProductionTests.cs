@@ -43,6 +43,13 @@ namespace UnityEngine
     {
         public float angle;
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { angle = z }; }
+        // #218：root.rotation * local 需要 Quaternion*Vector3（绕 Z 旋转）。
+        public static Vector3 operator *(Quaternion rotation, Vector3 point)
+        {
+            float radians = rotation.angle * (float)Math.PI / 180f;
+            float cos = (float)Math.Cos(radians), sin = (float)Math.Sin(radians);
+            return new Vector3(point.x * cos - point.y * sin, point.x * sin + point.y * cos, point.z);
+        }
     }
     public struct Color32
     {
@@ -54,11 +61,15 @@ namespace UnityEngine
         public Vector3 position, eulerAngles, lossyScale = new Vector3(1, 1, 1);
         public Vector3 right = Vector3.right;
         public Quaternion rotation;
+        // #218 远程抛壳挂点：产品用 Find/InverseTransformPoint 读 prefab 子节点。
+        public Transform Find(string name) { return null; }
+        public Vector3 InverseTransformPoint(Vector3 point) { return point - position; }
     }
     public class GameObject
     {
         public bool activeInHierarchy = true, destroyed;
         public int destroys;
+        public Transform transform = new Transform();
         public T GetComponent<T>() where T : class { return null; }
     }
     public class Component
@@ -144,6 +155,11 @@ public class Gun : PickupObject
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule = new ProjectileModule();
     public GameObject shellCasing;
+    // #218 远程抛壳：数量/帧延迟/射击动画 fps/枪管挂点。
+    public int shellsToLaunchOnFire;
+    public int shellCasingOnFireFrameDelay;
+    public string shootAnimation;
+    public Transform barrelOffset;
 }
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
 public class ProjectileModule
@@ -176,6 +192,12 @@ public static class StaticReferenceManager { public static readonly List<Project
 public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion r) { return null; } }
 public class ShellCasing { public bool usesCustomTargetHeight; public float customTargetHeight; public void Trigger() { } }
 public class DebrisObject : Component { public void Trigger(Vector3 v, float height) { } }
+// #218：远程抛壳协程/枪口动画与本地 hit-stop 钟的最小边界声明。
+public class WaitForSeconds { public WaitForSeconds(float seconds) { } }
+public class tk2dSpriteAnimationClip { public float fps; }
+public class tk2dSpriteAnimator { public tk2dSpriteAnimationClip GetClipByName(string name) { return null; } }
+public static class BraveTime { public static float DeltaTime = 1f / 60f; }
+public class RemoteGunVisual { public GameObject go; public int gunId; }
 
 namespace EtgMultiplayer
 {
@@ -196,6 +218,8 @@ namespace EtgMultiplayer
         private sealed class NetworkProjectile
         {
             public uint id, sequence;
+            // #246：0x77 记录带源采样时刻（ReadPlayerShotFrame/渲染取样使用）。
+            public uint sourceMillis;
             public Projectile projectile;
             public int owner;
             public byte kind, module, variant, flags;
@@ -212,6 +236,8 @@ namespace EtgMultiplayer
             public uint originBinding, highestPlayerShotId, connectionGeneration = 1;
             public Guid participantId = Guid.NewGuid();
             public bool recoveryRequired, transportRecoveryPending, identityAdmitted = true;
+            // #218：ghost 回退路径读远程手部偏移。
+            public Vector2 remoteGunOffset;
         }
         private sealed class Readiness
         {
@@ -219,6 +245,14 @@ namespace EtgMultiplayer
             public bool AllowGameplayRequest() { return allowed; }
         }
         private sealed class Transmission { public PeerHandle target; public byte[] data; public SendResult result; }
+        // #218/#246 边界成员：远程枪视觉表、ghost 回退、协程宿主、回正开关与 0x30 形状计数。
+        private readonly Dictionary<int, RemoteGunVisual> remoteGunVisuals =
+            new Dictionary<int, RemoteGunVisual>();
+        private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
+        private Peer PeerForSlot(int slot) { Peer peer; return remotePlayers.TryGetValue(slot, out peer) ? peer : null; }
+        private void StartCoroutine(IEnumerator routine) { while (routine != null && routine.MoveNext()) { } }
+        private long projectileSnapshotShapeRejected;
+        internal static readonly bool replicaJumpCap = true;
         private const int MaxPeers = 3, WorldEnvelopeSize = 36;
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = WireProtocol.Revision;

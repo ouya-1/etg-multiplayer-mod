@@ -173,8 +173,18 @@ namespace EtgMultiplayer
                 "render uses delayed authoritative position history");
             Time.unscaledTime=10.6f;
             p.TickTeammateShots(.1f);
-            Check(shot.visual.transform.position.x==3 && shot.visual.transform.position.y==4,
-                "missing packets hold the last trajectory sample");
+            // #246 新语义（plan C.1 #9）：停包不立即 HOLD，先做 ≤120ms 有界外推。
+            // displayTime 推进到 10.3s，只越过最新样本(10.2s) 0.1s → 沿最近两样本速度外推 0.1s：
+            // (3,4) + (10,10)*0.1 = (4,5)。
+            Check(Math.Abs(shot.visual.transform.position.x-4f)<.01f
+                && Math.Abs(shot.visual.transform.position.y-5f)<.01f,
+                "missing packets extrapolate within 120ms bound");
+            // 继续推进到目标 10.525s；前向差 0.325s 超限 → 夹在 newest+0.12s：
+            // (3,4)+(10,10)*0.12=(4.2,5.2)，之后恒定不再前进（HOLD），上界就是 120ms。
+            for (int i=0;i<8;i++) p.TickTeammateShots(.1f);
+            Check(Math.Abs(shot.visual.transform.position.x-4.2f)<.01f
+                && Math.Abs(shot.visual.transform.position.y-5.2f)<.01f,
+                "extrapolation capped at 120ms then holds");
             shot.frame.spriteId=9; shot.frame.flags=0;
             p.TickTeammateShots(0);
             Check(shot.visual.spriteId==1 && !shot.visual.FlipX && !shot.visual.FlipY

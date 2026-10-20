@@ -238,6 +238,10 @@ try {
     if ($IdentityProbe) { $sources += Join-Path $PSScriptRoot 'IdentityAnnouncementTests.cs' }
     if ($IdentityProbe -and $hasIdentity) { $sources += Join-Path $Source 'EtgMultiplayerIdentityAnnouncements.cs' }
     $sources += @(foreach ($name in $reflectionTypes) { Join-Path $Source $name })
+    # #246：抽取的 source clock 类型（ProjectileMotionHistory/SourceSampleClock/SourceOffsetEstimator/
+    # SourceClockTraceRow）在独立 Unity-free 源文件；生成路径直接编译该文件。
+    # reflection lease 两字段在本测试里只是类型占位（见 PlayerShotLeaseTests 边界声明），不编入消息实现。
+    $sources += Join-Path $Source 'EtgMultiplayerProjectileMotion.cs'
     $arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $sources
     $defines = @()
     if ($hasLease) { $defines += 'PLAYER_SHOT_LEASE' }
