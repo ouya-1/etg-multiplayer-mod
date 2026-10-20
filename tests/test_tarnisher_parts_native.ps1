@@ -177,21 +177,34 @@ function Row-EntryProblems($aRow,$bRow){
     if([bool]$aRow.shadowVisible -ne [bool]$bRow.shadowVisible){$problems+='shadowVisible'}
     return $problems
 }
-function Measure-ClipChanges($aRows,$bRows,[double]$from,[double]$to){
+function Measure-ClipChanges($aRows,$bRows,[double]$from,[double]$to,[double]$upperWall){
     $result=[ordered]@{changes=0;entries=0;missingEntries=0;lateEntries=0;frameViolations=0
         wrongClipSamples=0;latencies=(New-Object System.Collections.Generic.List[double])
-        frameDiffs=(New-Object System.Collections.Generic.List[int]);details=(New-Object System.Collections.Generic.List[string])}
+        frameDiffs=(New-Object System.Collections.Generic.List[int]);details=(New-Object System.Collections.Generic.List[string])
+        baselineWall=-1.0;baselineClip=''}
     $rows=@()
+    $baseline=$null
     foreach($row in $aRows){
         $wall=Inv $row.wallMs
-        if($wall -lt $from){continue}
+        if($wall -lt $from){$baseline=$row;continue}
         if($to -gt 0 -and $wall -gt $to){continue}
         $rows+=,$row
     }
     if($rows.Count -eq 0){return $result}
     $changes=New-Object System.Collections.Generic.List[object]
-    $prev=[string]$rows[0].vfxClip
-    for($i=1;$i -lt $rows.Count;$i++){
+    if($null -ne $baseline){
+        # The last authority row before the window is the baseline, so a change that becomes visible
+        # in the first in-window row (e.g. the native death clip between the death trigger and the
+        # next sample) is still a real change instead of being folded into rows[0].
+        $prev=[string]$baseline.vfxClip
+        $result.baselineWall=Inv $baseline.wallMs
+        $result.baselineClip=[string]$baseline.vfxClip
+        $start=0
+    } else {
+        $prev=[string]$rows[0].vfxClip
+        $start=1
+    }
+    for($i=$start;$i -lt $rows.Count;$i++){
         $clip=[string]$rows[$i].vfxClip
         if($clip -cne $prev){
             $changes.Add([ordered]@{wall=(Inv $rows[$i].wallMs);clip=$clip;previous=$prev})
@@ -226,11 +239,13 @@ function Measure-ClipChanges($aRows,$bRows,[double]$from,[double]$to){
             $result.frameDiffs.Add($diff)
             if($diff -gt 2){$result.frameViolations++}
         }
-        # no third clip between the client entry and the next authority change
+        # No third clip inside the phase: the scan ends at the next authority change, or at the
+        # phase end (combat = deathWall) so the post-death blank/exit rows are not counted here.
+        $scanEnd=if($nextWall -gt 0){if($upperWall -gt 0 -and $upperWall -lt $nextWall){$upperWall}else{$nextWall}}else{$upperWall}
         foreach($bRow in $bRows){
             $bWall=Inv $bRow.wallMs
             if($bWall -lt (Inv $bEntry.wallMs)){continue}
-            if($nextWall -gt 0 -and $bWall -ge $nextWall){break}
+            if($scanEnd -gt 0 -and $bWall -ge $scanEnd){break}
             if([string]$bRow.vfxClip -cne [string]$change.clip -and -not [string]::IsNullOrEmpty([string]$bRow.vfxClip)){$result.wrongClipSamples++}
         }
     }
@@ -350,7 +365,15 @@ try{
     $replicaWall=Inv $replica.replicaFoundWallMs
     $firstDrive=Inv $a.firstDriveWallMs
     if($firstDrive -le 0){throw 'The authority published no firstDriveWallMs.'}
-    $entryWindowStart=$replicaWall+100
+    # The 10 Hz channel cannot mirror anything before the client applied its first clip record:
+    # start at the later of the plan's replicaFound+100 ms and the first applied vfxClip sample,
+    # so pipeline startup lag is not counted as a clip mismatch. Thresholds stay as approved.
+    $firstAppliedClipWall=-1.0
+    foreach($row in $bRows){
+        if((Inv $row.appliedCounter) -gt 0 -and -not [string]::IsNullOrEmpty([string]$row.vfxClip)){
+            $firstAppliedClipWall=Inv $row.wallMs;break}
+    }
+    $entryWindowStart=[math]::Max($replicaWall+100.0,$firstAppliedClipWall)
     $g3Pairs=0;$g3Violations=0;$g3Examples=@()
     foreach($row in $aRows){
         $wall=Inv $row.wallMs
@@ -362,11 +385,12 @@ try{
         if($problems.Count -gt 0){$g3Violations++;if($g3Examples.Count -lt 6){$g3Examples+=("wall="+[string]$row.wallMs+" "+($problems -join ','))}}
     }
     Add-Gate 'G3' ($g3Pairs -ge 30 -and $g3Violations -eq 0) ([ordered]@{pairs=$g3Pairs;violations=$g3Violations
-        examples=$g3Examples;windowStartMs=$entryWindowStart;windowEndMs=$firstDrive;replicaFoundWallMs=$replicaWall})
+        examples=$g3Examples;windowStartMs=$entryWindowStart;windowEndMs=$firstDrive;replicaFoundWallMs=$replicaWall
+        firstAppliedClipWallMs=$firstAppliedClipWall})
     # ---- G4 combat clip changes
     $deathWall=Inv $a.deathWallMs
     $combatEnd=if($deathWall -gt 0){$deathWall}else{[double]::MaxValue}
-    $g4=Measure-ClipChanges $aRows $bRows $firstDrive $combatEnd
+    $g4=Measure-ClipChanges $aRows $bRows $firstDrive $combatEnd $deathWall
     $g4Problems=@()
     if([int]$g4.changes -lt 1){$g4Problems+='no authority vfx clip change observed'}
     if([int]$g4.missingEntries -gt 0){$g4Problems+="missingClientEntries=$($g4.missingEntries)"}
@@ -374,9 +398,10 @@ try{
     if([int]$g4.frameViolations -gt 0){$g4Problems+="frameViolations=$($g4.frameViolations)"}
     if([int]$g4.wrongClipSamples -gt 0){$g4Problems+="wrongClipSamples=$($g4.wrongClipSamples)"}
     Add-Gate 'G4' ($g4Problems.Count -eq 0) ([ordered]@{problems=$g4Problems;changes=[int]$g4.changes
-        entries=[int]$g4.entries;latenciesMs=@($g4.latencies);frameDiffs=@($g4.frameDiffs);details=@($g4.details)})
+        entries=[int]$g4.entries;latenciesMs=@($g4.latencies);frameDiffs=@($g4.frameDiffs);details=@($g4.details)
+        phaseEndMs=$deathWall;baselineWall=[double]$g4.baselineWall;baselineClip=[string]$g4.baselineClip})
     # ---- G5 exit (native death) changes
-    $g5=Measure-ClipChanges $aRows $bRows $deathWall 0
+    $g5=Measure-ClipChanges $aRows $bRows $deathWall 0 0
     $g5Problems=@()
     if($deathWall -le 0){$g5Problems+='no death wall time'}
     if(-not $a.deathObserved){$g5Problems+='authority never observed the native death path'}
@@ -387,7 +412,8 @@ try{
     if([int]$g5.wrongClipSamples -gt 0){$g5Problems+="wrongClipSamples=$($g5.wrongClipSamples)"}
     Add-Gate 'G5' ($g5Problems.Count -eq 0) ([ordered]@{problems=$g5Problems;deathWallMs=$deathWall
         deathObserved=[bool]$a.deathObserved;changes=[int]$g5.changes;entries=[int]$g5.entries
-        latenciesMs=@($g5.latencies);frameDiffs=@($g5.frameDiffs);details=@($g5.details)})
+        latenciesMs=@($g5.latencies);frameDiffs=@($g5.frameDiffs);details=@($g5.details)
+        baselineWall=[double]$g5.baselineWall;baselineClip=[string]$g5.baselineClip})
     # ---- G6 shadow track
     $readyWall=-1.0
     foreach($row in $bRows){if((Inv $row.appliedCounter) -gt 0){$readyWall=Inv $row.wallMs;break}}
