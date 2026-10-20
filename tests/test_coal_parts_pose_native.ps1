@@ -70,6 +70,10 @@ $record = Get-Content -LiteralPath $instancePath -Raw | ConvertFrom-Json
 if ($record.schema -ne 1 -or $record.issue_id -ne $issueId -or $record.instance -cne $instance -or
     $record.native_entry.admitted -ne $true) { throw 'Instance record is not admitted for #196.' }
 if ($Measurement -cnotin @($record.native_entry.measurements)) { throw 'Measurement is not admitted by the instance record.' }
+if ([int]$record.native_entry.record_size_bytes -ne 55 -or [int]$record.native_entry.max_records -ne 21 -or
+    [int]$record.native_entry.frame_offset -ne 49 -or [int]$record.native_entry.seq_offset -ne 51) {
+    throw 'Instance record layout must be RecordSize=55 / MaxRecords=21 / frame@49 / seq@51.'
+}
 $window = [int]$record.native_entry.windows.$Measurement
 $groupCount = [int]$record.native_entry.groups.$Measurement
 if ($Seconds -eq 0) { $Seconds = $window }
@@ -130,6 +134,9 @@ foreach ($peer in @(@('A', $peerA), @('B', $peerB))) {
             $gateProblems.Add($role + ': conclusion ' + $name)
         }
     }
+    if ([int]$row.recordSize -ne 55 -or [int]$row.maxRecords -ne 21) {
+        $gateProblems.Add($role + ': record layout (must publish recordSize=55/maxRecords=21)')
+    }
     if (@($row.samples).Count -lt 1) { $gateProblems.Add($role + ': no samples') }
 }
 $details.gates = [ordered]@{}
@@ -173,6 +180,28 @@ if (-not ($childOk -and $childBOk)) { $gateProblems.Add('G4 child identity') }
 # applied at least one resolved eyes record.
 $flameOk = $null -ne $peerA.flameOn -and [string]$peerA.flameOn.playedClipName -and
     [int64]$peerB.counters.clipResolved -gt 0 -and [int64]$peerB.counters.applied -gt 0
+# FlameOn frame check: the first A combat sample carrying the played clip and the nearest B sample
+# with the same clip within 500 ms must agree within |frame diff| <= 2 (the frame field added at
+# offset 49 is the transmitted truth; the 500 ms window is unchanged).
+if ($flameOk) {
+    $flameClip = [string]$peerA.flameOn.playedClipName
+    $aFlame = $null
+    foreach ($row in @($peerA.samples)) {
+        if ([string]$row.phase -ceq 'combat' -and [string]$row.eyesClip -ceq $flameClip) { $aFlame = $row; break }
+    }
+    if ($null -eq $aFlame) { $flameOk = $false }
+    else {
+        $bFlame = $null
+        $bestDelta = [double]::MaxValue
+        foreach ($row in @($peerB.samples)) {
+            if ([string]$row.eyesClip -cne $flameClip) { continue }
+            $d = [math]::Abs([double]$row.wallMs - [double]$aFlame.wallMs)
+            if ($d -le 500 -and $d -lt $bestDelta) { $bFlame = $row; $bestDelta = $d }
+        }
+        $flameOk = $null -ne $bFlame -and
+            ([math]::Abs([int]$bFlame.eyesFrame - [int]$aFlame.eyesFrame) -le 2)
+    }
+}
 $details.gates.G5 = $flameOk
 if (-not $flameOk) { $gateProblems.Add('G5 flameOn eyes clip') }
 # G6 death: the native lethal path was observed and OnPreDeath hid the eyes child.

@@ -90,7 +90,12 @@
       "decompiled/CoalGuyController.cs:57-88 FlameOn -> eyes.SetActive(true)/eyes.Play(DefaultClip)",
       "decompiled/CoalGuyController.cs:83-87 eyes.Play(eyes.DefaultClip)",
       "decompiled/HealthHaver.cs:550 ApplyDamage"
-    ]
+    ],
+    "record_size_bytes": 55,
+    "max_records": 21,
+    "frame_offset": 49,
+    "seq_offset": 51,
+    "record_layout_note": "metis-196 计划写 53B 时漏算 frame u16；实际记录 55B（id/slot/flags/nameLen/clipName[24]/5×f32/frame u16@49/seq u32@51），MaxRecords=(1164-8)/55=21；本项为 momus-203 裁定的最小同步修正，不是退回。"
   },
   "native_acceptance": [
     "条1：GUID 强制生成 + 只驱动原生方法；A/B 同 clip 名、frame 差≤2、延迟≤500ms（30 帧与 500ms 都记录，门槛 500ms）。",
@@ -103,5 +108,5 @@
     "只有 base 变体；不同角色/不同种子组合不覆盖。",
     "原生窗口固定为 Motion groups=1/seconds=30、帧率 60（wrapper 不暴露 -windowed）。"
   ],
-  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。"
+  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。 【修正记录】计划文字写 53B 漏算 frame u16；实际记录 55B（frame@49/seq@51、MaxRecords=21），B 端 frame≤2 用该字段判定；opcode 0x1D/Revision 133/单轴 Motion 均未变。"
 }

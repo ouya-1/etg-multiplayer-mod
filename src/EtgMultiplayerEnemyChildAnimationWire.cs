@@ -39,7 +39,7 @@ namespace EtgMultiplayer
     //
     // clip 名按 ASCII 原样上线（≤24 字节，NUL 补齐；接收端按 NUL 截断后逐 clip 反查本端
     // `tk2dSpriteAnimation.GetClipByName` 同名 clip）。局部位置/角度/缩放直接以 f32 上线、
-    // 不做整数量化：53 字节记录在 1164 字节预算内可容纳 21 条，足以按 10 Hz 覆盖本票的
+    // 不做整数量化：55 字节记录在 1164 字节预算内可容纳 21 条，足以按 10 Hz 覆盖本票的
     // 单子物体相位；接收端原样写回 localPosition/localRotation/localScale。
     //
     // `seq` 是**逐实体**的逻辑时钟：权威端每发出一条记录加一，接收端只接受更新的一条
