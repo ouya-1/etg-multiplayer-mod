@@ -174,8 +174,36 @@ try{
     $receipt.clientIds=@($b.remoteProjectiles|ForEach-Object {[uint32]$_.id}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
     if($receipt.hostIds.Count -eq 0){throw 'The authority did not publish a node world id.'}
     if($receipt.clientIds.Count -eq 0){throw 'The client received no replicated projectile at all.'}
-    $missing=@($receipt.hostIds|Where-Object {$_ -notin $receipt.clientIds})
-    if($missing.Count -ne 0){throw "The client never received host projectile id(s): $($missing -join ',')"}
+    # A node created and destroyed inside the same tick (spawnTick==endTick) never reaches the replica
+    # stream: the original's own DieInAir-at-birth path ends it before any copy can be sampled. Its
+    # absence on the client is physics, not a sync defect, so it is listed separately and the
+    # cross-peer coverage gate applies only to nodes with lifetime >= 1 tick. The zero-lifetime nodes
+    # still need host-side creation/destruction evidence, which the per-node loop below reads.
+    $zeroNodes=@($nodes|Where-Object {[int]$_.endTick -ge 0 -and [int]$_.spawnTick -eq [int]$_.endTick})
+    $receipt.zeroLifetimeIds=@($zeroNodes|ForEach-Object {[uint32]$_.worldId}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    $receipt.zeroLifetimeCount=$receipt.zeroLifetimeIds.Count
+    $declaredZero=@($a.zeroLifetimeIds|ForEach-Object {[uint32]$_}|Where-Object {$_ -ne 0}|Sort-Object -Unique)
+    if((@($declaredZero) -join ',') -cne (@($receipt.zeroLifetimeIds) -join ',')){
+        throw "The driver's zero-lifetime id list ($(@($declaredZero) -join ',')) disagrees with the per-node evidence ($(@($receipt.zeroLifetimeIds) -join ','))"}
+    foreach($zero in $zeroNodes){
+        if([uint32]$zero.worldId -eq 0 -or [int]$zero.spawnTick -lt 0 -or [int]$zero.endTick -lt 0 -or
+            [string]::IsNullOrEmpty($zero.nativeTermination) -or [string]::IsNullOrEmpty($zero.truncation)){
+            throw "A zero-lifetime node has no host-side create/destroy evidence (worldId=$($zero.worldId) spawnTick=$($zero.spawnTick) endTick=$($zero.endTick) termination='$($zero.nativeTermination)' truncation='$($zero.truncation)')"}
+    }
+    $receipt.zeroLifetimeEvidence=@($zeroNodes|ForEach-Object {
+        $zeroId=[uint32]$_.worldId
+        [ordered]@{worldId=$zeroId;depth=[int]$_.depth;spawnTick=[int]$_.spawnTick;endTick=[int]$_.endTick
+            lifetimeTicks=[int]$_.endTick-[int]$_.spawnTick;nativeTermination=[string]$_.nativeTermination
+            truncation=[string]$_.truncation;hostCreated=([int]$_.spawnTick -ge 0);hostEnded=([int]$_.endTick -ge 0)
+            clientNotVisible='expected(0-lifetime)';clientVisibleActual=($zeroId -in $receipt.clientIds)}})
+    $receipt.zeroLifetimeClientNotVisible='expected(0-lifetime)'
+    $receipt.zeroLifetimeClientVisibleActual=@($receipt.zeroLifetimeIds|Where-Object {$_ -in $receipt.clientIds})
+    # The cross-peer coverage requirement now applies only to nodes a client could physically see.
+    $liveHostIds=@($receipt.hostIds|Where-Object {$_ -notin $receipt.zeroLifetimeIds})
+    $receipt.liveHostIdCount=$liveHostIds.Count
+    $receipt.clientCoveredLiveIdCount=@($liveHostIds|Where-Object {$_ -in $receipt.clientIds}).Count
+    $missing=@($liveHostIds|Where-Object {$_ -notin $receipt.clientIds})
+    if($missing.Count -ne 0){throw "The client never received host projectile id(s) with lifetime >= 1 tick: $($missing -join ',')"}
     $streamed=@($b.remoteProjectiles|Where-Object {@($_.positions).Count -gt 1})
     if($streamed.Count -lt 1){throw 'The client published no replica trajectory series longer than one sample.'}
     # The recursion's own arithmetic. Every node is a node of a real chain, so each one is asserted on

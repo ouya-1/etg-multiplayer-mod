@@ -1822,6 +1822,11 @@ public sealed partial class RealPlayProbe
                         "truncation", node.truncation, "termination", node.termination,
                         "nativeTermination", node.nativeTermination,
                         "childFired", node.childFired, "worldId", node.worldId,
+                        // A node created and destroyed inside one tick: its lifetime is the measured
+                        // endTick-spawnTick and the wrapper separates exactly this class from the
+                        // cross-peer coverage requirement (no replica sample can exist for it).
+                        "lifetimeTicks", node.endTick < 0 ? -1 : node.endTick - node.spawnTick,
+                        "zeroLifetime", node.endTick >= 0 && node.endTick == node.spawnTick,
                         // The original passes no bank key; the entry it really used is the bank's own
                         // default resolution, published by its own name.
                         "bankKey", node.bankKeyRaw, "resolvedBankEntry", node.resolvedBankEntry,
@@ -1878,6 +1883,7 @@ public sealed partial class RealPlayProbe
         times.Sort();
         Dictionary<string, object> groups = new Dictionary<string, object>();
         foreach (string group in helicopterLightningGroupOrder) groups.Add(group, HelicopterLightningGroupRow(group));
+        List<uint> zeroLifetimeIds = HelicopterLightningZeroLifetimeIds();
         Dictionary<string, object> data = ChancebulonObject("schema", 1, "issue", HelicopterLightningIssueId,
             "instanceId", projectileInstanceId, "projectileId", HelicopterLightningProjectileId,
             "role", role, "branch", HelicopterLightningBranchName,
@@ -1942,6 +1948,11 @@ public sealed partial class RealPlayProbe
             "uncoveredItems", helicopterLightningUncoveredItems,
             "hostIds", HelicopterLightningIdRows(helicopterLightningHostIds),
             "hostIdCount", helicopterLightningHostIds.Count,
+            // Nodes whose own spawnTick equals their endTick (created and destroyed inside the same
+            // tick). They are listed on their own because the client physically cannot observe them,
+            // so the cross-peer coverage gate must not require a replica id for them.
+            "zeroLifetimeIds", zeroLifetimeIds,
+            "zeroLifetimeCount", zeroLifetimeIds.Count,
             "remoteProjectiles", helicopterLightningRemoteRows,
             "remoteReceived", helicopterLightningRemoteReceived,
             "remoteSampled", helicopterLightningRemoteSampled,
@@ -2007,6 +2018,23 @@ public sealed partial class RealPlayProbe
         List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
         foreach (uint id in ids) rows.Add(ChancebulonObject("worldId", id));
         return rows;
+    }
+
+    // The zero-lifetime node class, computed from the same per-node records the evidence publishes:
+    // a node is zero-lifetime when its own spawnTick equals its measured endTick, i.e. the original's
+    // own DieInAir-at-birth path ended it inside the tick that created it, before any replica sample
+    // of it could exist. The list is published separately so a reader can tell this invisible class
+    // apart from a node that really went missing on the client.
+    private List<uint> HelicopterLightningZeroLifetimeIds()
+    {
+        List<uint> ids = new List<uint>();
+        foreach (HelicopterLightningRound run in helicopterLightningRounds)
+            foreach (HelicopterLightningNode node in run.nodes)
+                if (node.worldId != 0 && node.spawnTick >= 0 && node.endTick >= 0
+                    && node.endTick == node.spawnTick && !ids.Contains(node.worldId))
+                    ids.Add(node.worldId);
+        ids.Sort();
+        return ids;
     }
 
     // The per-tick rows are published, not dropped: the series is bounded at a limit above the node's
