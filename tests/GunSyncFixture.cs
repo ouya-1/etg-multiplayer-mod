@@ -271,10 +271,16 @@ public sealed partial class GunSyncFixture : BaseUnityPlugin
     {
         Gun prefab = PickupObjectDatabase.GetById(id) as Gun;
         Require(prefab != null, "Gun resource missing: " + id);
-        Gun result = player.inventory.AddGunToInventory(prefab, true);
+        // 原版 AddGunToInventory(gun, makeActive) 的第二个参数就是“设为当前枪”。
+        // 这里以前固定传 true：非 equip 的靶枪 grant 会悄悄把 CurrentGun 切走，
+        // 后续 TapAction 的“当前枪==动作枪”前置就会假失败（多靶枪用例必现）。
+        // 输入构造只允许 equip 请求切枪，非 equip 必须保持当前枪不变。
+        Gun result = player.inventory.AddGunToInventory(prefab, equip);
         Require(result != null, "Native inventory did not add gun " + id);
         if (equip) Equip(result);
-        Note("fixture-give", id + "; constructed resource, not natural acquisition");
+        Note("fixture-give", id + "/equip=" + (equip ? 1 : 0) + "/current="
+            + (player.CurrentGun != null ? player.CurrentGun.PickupObjectId : -1)
+            + "; constructed resource, not natural acquisition");
         return result;
     }
 

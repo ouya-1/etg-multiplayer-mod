@@ -266,34 +266,99 @@ public sealed partial class GunSyncFixture
             actionTargets = new AIActor[actionWorld.targets.Length];
             if (actionTargets.Length > 0)
             {
-                yield return Wait("host target network replicas", delegate {
-                    var claimed = new HashSet<int>();
-                    for (int i = 0; i < actionTargets.Length; i++)
+                // 目标由 A 端原生 AIActor.Spawn 生成；B 端看到的是产品的网络复制体。
+                // 复制体是裸 Object.Instantiate 建的（src/EtgMultiplayerMod.cs 的 HandleEnemySpawn），
+                // 不走原生房间注册，ParentRoom 恒为 null（产品注释亦写明：复制体没有原版 ParentRoom 注册）。
+                // 这里只按 guid/距离/产品复制体标记匹配，不再要求 ParentRoom==player.CurrentRoom；
+                // 房间一致性已由上面的 actionWorld.roomIndex 校验保证；25s 超时不放宽。
+                float deadline = Time.realtimeSinceStartup + 25f;
+                while (true)
+                {
+                    foreach (string peer in new string[] { "A", "B" })
+                        if (File.Exists(Path.Combine(Path.Combine(root, peer), "fixture-error.txt")))
+                            throw new InvalidOperationException("Peer fixture failed: " + peer);
+                    if (TryBindActionTargets(before)) break;
+                    if (Time.realtimeSinceStartup >= deadline)
                     {
-                        GunActionTarget expected = actionWorld.targets[i];
-                        AIActor best = null;
-                        float distance = Single.MaxValue;
-                        foreach (AIActor candidate in UnityEngine.Object.FindObjectsOfType<AIActor>())
-                        {
-                            if (before.Contains(candidate.GetInstanceID()) || claimed.Contains(candidate.GetInstanceID())
-                                || candidate.EnemyGuid != expected.guid || candidate.ParentRoom != player.CurrentRoom) continue;
-                            float next = Vector2.Distance(candidate.CenterPosition, new Vector2(expected.x, expected.y));
-                            if (next < distance) { best = candidate; distance = next; }
-                        }
-                        if (best == null) return false;
-                        actionTargets[i] = best;
-                        claimed.Add(best.GetInstanceID());
+                        NoteActionTargetCandidates(before, "timeout");
+                        throw new TimeoutException("host target network replicas");
                     }
-                    return true;
-                }, 25f);
+                    yield return null;
+                }
+                Note("ready", "host target network replicas");
             }
             for (int i = 0; i < actionTargets.Length; i++)
                 Note("world-network-target", i + "/" + actionTargets[i].EnemyGuid
                     + "/localInstance=" + actionTargets[i].GetInstanceID()
-                    + "; matched new native actor; no observer-side construction");
+                    + "/root=" + actionTargets[i].transform.root.name
+                    + "/parentRoom=" + (actionTargets[i].ParentRoom != null ? "native" : "null")
+                    + "; matched product replica; no observer-side construction");
         }
         actionWorldPrepared = true;
         yield return Barrier("action-world-ready");
+    }
+
+    // 产品复制体的判别：HandleEnemySpawn 给根对象 add NetworkEnemyReplica，并命名为 EtgmEnemy_<id>。
+    // 用字符串查组件，避免 probe 对产品内部类型的编译依赖。
+    private static bool LooksLikeProductReplica(AIActor candidate)
+    {
+        if (candidate == null) return false;
+        Transform root = candidate.transform.root;
+        if (root.GetComponent("NetworkEnemyReplica") != null) return true;
+        if (root.name.StartsWith("EtgmEnemy_", StringComparison.Ordinal)) return true;
+        return candidate.GetComponent("NetworkEnemyReplica") != null
+            || candidate.name.StartsWith("EtgmEnemy_", StringComparison.Ordinal);
+    }
+
+    private bool TryBindActionTargets(HashSet<int> before)
+    {
+        var claimed = new HashSet<int>();
+        for (int i = 0; i < actionTargets.Length; i++)
+        {
+            GunActionTarget expected = actionWorld.targets[i];
+            AIActor best = null;
+            float distance = Single.MaxValue;
+            foreach (AIActor candidate in UnityEngine.Object.FindObjectsOfType<AIActor>())
+            {
+                if (candidate == null || before.Contains(candidate.GetInstanceID())
+                    || claimed.Contains(candidate.GetInstanceID())
+                    || candidate.EnemyGuid != expected.guid
+                    || !LooksLikeProductReplica(candidate)) continue;
+                float next = Vector2.Distance(candidate.CenterPosition, new Vector2(expected.x, expected.y));
+                if (next < distance) { best = candidate; distance = next; }
+            }
+            if (best == null) return false;
+            actionTargets[i] = best;
+            claimed.Add(best.GetInstanceID());
+        }
+        return true;
+    }
+
+    // 超时只留 bounded 证据（最多 8 条候选），不改判定、不放宽时限。
+    private void NoteActionTargetCandidates(HashSet<int> before, string reason)
+    {
+        int rows = 0;
+        GunActionTarget expected = actionWorld.targets.Length > 0 ? actionWorld.targets[0] : null;
+        foreach (AIActor candidate in UnityEngine.Object.FindObjectsOfType<AIActor>())
+        {
+            if (candidate == null) continue;
+            bool isReplica = LooksLikeProductReplica(candidate);
+            bool inBaseline = before.Contains(candidate.GetInstanceID());
+            if (!inBaseline && !isReplica) continue;
+            if (rows >= 8) break;
+            Note("world-network-target-candidate", reason + "/" + candidate.name
+                + "/guid=" + candidate.EnemyGuid
+                + "/root=" + candidate.transform.root.name
+                + "/replica=" + (isReplica ? 1 : 0)
+                + "/before=" + (inBaseline ? 1 : 0)
+                + "/parentRoom=" + (candidate.ParentRoom != null ? "native" : "null")
+                + (expected != null
+                    ? "/distance=" + Vector2.Distance(candidate.CenterPosition,
+                        new Vector2(expected.x, expected.y)).ToString("F2", CultureInfo.InvariantCulture)
+                    : string.Empty));
+            rows++;
+        }
+        if (rows == 0) Note("world-network-target-candidate", reason + "/none");
     }
 
     private AIActor OrdinaryActionTarget()
@@ -1364,6 +1429,35 @@ public sealed partial class GunSyncFixture
         }
     }
 
+    // encounter 名是本地化文本（本机 m_currentLanguage=CHINESE ⇒ 英文名查不到）。
+    // 解析顺序：Unity prefab 名（英文资源名，不随语言变）→ 英文 encounter 名 → journalData
+    // 原始 key / prefab 名里含 FRIENDSHIP 的唯一 PlayerItem；失败时报语言，便于区分输入缺陷。
+    private static PlayerItem ResolveGunFriendshipPotion()
+    {
+        const string EnglishName = "Potion of Gun Friendship";
+        PlayerItem prefab = PickupObjectDatabase.GetByName(EnglishName) as PlayerItem;
+        if (prefab == null) prefab = PickupObjectDatabase.GetByEncounterName(EnglishName) as PlayerItem;
+        if (prefab == null)
+        {
+            foreach (PickupObject candidate in PickupObjectDatabase.Instance.Objects)
+            {
+                PlayerItem item = candidate as PlayerItem;
+                if (item == null) continue;
+                string raw = item.name;
+                if (item.encounterTrackable != null && item.encounterTrackable.journalData != null)
+                    raw += "/" + item.encounterTrackable.journalData.PrimaryDisplayName;
+                if (raw.IndexOf("friendship", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    prefab = item;
+                    break;
+                }
+            }
+        }
+        Require(prefab != null, "Native active input Potion of Gun Friendship cannot be resolved"
+            + " (language=" + StringTableManager.CurrentLanguage + "); fixture input, not product.");
+        return prefab;
+    }
+
     private IEnumerator ActionHover()
     {
         HoveringGunSynergyProcessor[] processors = gun.GetComponents<HoveringGunSynergyProcessor>();
@@ -1397,8 +1491,7 @@ public sealed partial class GunSyncFixture
             yield return DamageActionPlayer();
         else if (controller.Trigger == HoveringGunSynergyProcessor.TriggerStyle.ON_ACTIVE_ITEM)
         {
-            PlayerItem prefab = PickupObjectDatabase.GetByEncounterName("Potion of Gun Friendship") as PlayerItem;
-            Require(prefab != null, "Native active input Potion of Gun Friendship cannot be resolved in this locale/database.");
+            PlayerItem prefab = ResolveGunFriendshipPotion();
             activeItem = UnityEngine.Object.Instantiate(prefab);
             ownedObjects.Add(activeItem.gameObject);
             activeItem.Pickup(player);
