@@ -1617,8 +1617,13 @@ namespace EtgMultiplayer
         // the secondary runs after the primary's own returns so neither hand can suppress the other.
         private void UpdateRemoteGunVisual(Peer peer, GameObject ghost)
         {
-            if (peer == null || ghost == null) return;
+            if (peer == null) return;
             int slot = peer.assignedSlot;
+            if (ghost == null)
+            {
+                RetireRemoteGunPresentation(slot, "ghost-missing");
+                return;
+            }
             UpdateRemotePrimaryGunVisual(peer, ghost, slot);
             UpdateRemoteSecondaryGunVisual(peer, ghost, slot);
         }
@@ -1652,6 +1657,7 @@ namespace EtgMultiplayer
                 bool byPhase = peer.remoteGunId != NoRemoteGun && (peer.remoteGunState & (16 | 32)) == 0;
                 if (byPhase) remoteGunOutOfHandFrames++;
                 if (exists) DisposeRemoteGunVisual(slot, byPhase ? "out-of-hand-phase" : "no-gun");
+                RetireRemoteGunPresentation(slot, byPhase ? "out-of-hand-phase" : "no-gun");
                 LogRemoteGun(slot, peer, byPhase ? "out-of-hand-phase" : "no-gun");
                 return;
             }
@@ -1663,6 +1669,7 @@ namespace EtgMultiplayer
                 || descriptor.gunId != peer.remoteGunId)
             {
                 if (exists) DisposeRemoteGunVisual(slot, "no-descriptor");
+                RetireRemoteGunPresentation(slot, "no-descriptor");
                 if (!peer.remoteGunGated)
                 {
                     peer.remoteGunGated = true;
@@ -1692,6 +1699,7 @@ namespace EtgMultiplayer
                 descriptorLastRefusal = "gun" + peer.remoteGunId + " atlas" + descriptor.collectionHash
                     + " unresolved at draw";
                 if (exists) DisposeRemoteGunVisual(slot, "resource-missing");
+                RetireRemoteGunPresentation(slot, "resource-missing");
                 LogRemoteGun(slot, peer, "resource-missing");
                 return;
             }
@@ -1707,6 +1715,7 @@ namespace EtgMultiplayer
                 descriptorLastRefusal = "draw gun" + peer.remoteGunId + " remote" + descriptor.collectionHash
                     + " local" + localCollectionHash + " sprite" + descriptor.baseSpriteId;
                 if (exists) DisposeRemoteGunVisual(slot, "collection-mismatch");
+                RetireRemoteGunPresentation(slot, "collection-mismatch");
                 LogRemoteGun(slot, peer, "collection-mismatch");
                 return;
             }
@@ -1714,6 +1723,7 @@ namespace EtgMultiplayer
             {
                 remoteGunSpriteFallbacks++;
                 if (exists) DisposeRemoteGunVisual(slot, "sprite-unavailable");
+                RetireRemoteGunPresentation(slot, "sprite-unavailable");
                 LogRemoteGun(slot, peer, "sprite-unavailable");
                 return;
             }
@@ -1723,7 +1733,12 @@ namespace EtgMultiplayer
             {
                 if (exists) DisposeRemoteGunVisual(slot, "switch");
                 visual = CreateRemoteGunVisual(slot, peer, resource, ghost, descriptor);
-                if (visual.go == null) { LogRemoteGun(slot, peer, "create-failed"); return; }
+                if (visual.go == null)
+                {
+                    RetireRemoteGunPresentation(slot, "create-failed");
+                    LogRemoteGun(slot, peer, "create-failed");
+                    return;
+                }
             }
             else if (visual.sprite == null || visual.spriteId != peer.remoteGunSprite
                 || !object.ReferenceEquals(visual.sprite.Collection, resource.collection))
@@ -1767,6 +1782,7 @@ namespace EtgMultiplayer
             {
                 if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
                 if (++remoteGunSpriteFallbacks <= 8) LogBoth("remote gun placement failed: " + e.Message);
+                RetireRemoteGunPresentation(slot, "placement-failed");
                 LogRemoteGun(slot, peer, "placement-failed");
                 return;
             }
@@ -1784,6 +1800,7 @@ namespace EtgMultiplayer
             visual.drawReady = true;
             remoteGunVisuals[slot] = visual;
             LogRemoteGun(slot, peer, "drawn");
+            TickRemoteGunPresentation(slot, peer, descriptor, visual);
         }
 
         // ---- #225 secondary gun drive -----------------------------------------------------
@@ -2056,6 +2073,7 @@ namespace EtgMultiplayer
             // Plan #215 C2.5: the operation record is part of the slot lease, so the one path
             // every retirement (gate refusal, gun switch, body gone) goes through clears it too.
             if (remoteGunOperations.Remove(slot)) remoteGunOperationResets++;
+            RetireRemoteGunPresentation(slot, reason);
             RemoteGunVisual visual;
             if (!remoteGunVisuals.TryGetValue(slot, out visual)) return;
             // lane #217: every existing teardown path (gun switch, no gun, out of hand, no
@@ -2073,6 +2091,7 @@ namespace EtgMultiplayer
 
         private void DisposeAllRemoteGunVisuals(string reason)
         {
+            RetireAllRemoteGunPresentations(reason);
             List<int> slots = new List<int>(remoteGunVisuals.Keys);
             for (int i = 0; i < slots.Count; i++) DisposeRemoteGunVisual(slots[i], reason);
             // #225: the secondary visuals and their per-sample state die with the primary ones.
@@ -2528,7 +2547,26 @@ namespace EtgMultiplayer
         {
             if (gun == null || pool == null || pool.type == VFXPoolType.None) return 0;
             if (pool.effects == null || pool.effects.Length == 0) return 0;
-            if (object.ReferenceEquals(pool, gun.muzzleFlashEffects)) return GunVfxFireNormal;
+            if (object.ReferenceEquals(pool, gun.muzzleFlashEffects))
+            {
+                // sisyphus 2026-10-21 裁定：(a) 最小互斥守卫。  #217 plan 已把 continuous
+                // muzzle flash / Beam 口焰划归 #222 范围，本 lane 在接收端按 footer 的
+                // phase/operation 本地重建同一连续口焰池，并在 operation 结束/切枪时退休
+                // （decompiled/Gun.cs:3024-3038 与 :3174-3187 是原生 DestroyAll/清 latch 的边界）。
+                // 同一条原生调用若再作为 per-shot 事件上线，#217 会重复 spawn，且 #217 的 lease
+                // 只在 gun-visual teardown 退休、没有按 operation 退休，松手/切枪后会留下循环
+                // 口焰残留；因此 beam + usesContinuousMuzzleFlash 的连续口焰池不采集、不上线，
+                // 由 #222 独占重建与退休。  final/critical/reload/charge 与非 beam 行为不动。
+                bool continuousBeam = false;
+                try
+                {
+                    continuousBeam = gun.usesContinuousMuzzleFlash && gun.DefaultModule != null
+                        && gun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Beam;
+                }
+                catch (Exception) { }
+                if (continuousBeam) return 0;
+                return GunVfxFireNormal;
+            }
             if (object.ReferenceEquals(pool, gun.finalMuzzleFlashEffects)) return GunVfxFireFinal;
             if (object.ReferenceEquals(pool, gun.CriticalMuzzleFlashEffects)) return GunVfxFireCritical;
             if (object.ReferenceEquals(pool, gun.reloadEffects)) return GunVfxReloadNormal;
