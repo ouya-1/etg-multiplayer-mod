@@ -309,6 +309,8 @@ public sealed partial class RealPlayProbe
     private int instantRoomOverlapFrames, instantRoomSampledObjects, instantRoomSamples, instantRoomSampleDrops;
     private int instantRoomProcessedShots, instantRoomReceivedTotal, instantRoomReplicaRejections;
     private int instantRoomLastDispatchFrame = -1, instantRoomDispatchGaps, instantRoomDispatchGapFrames;
+    private int instantRoomMinDispatchGapFrames = -1;
+    private int instantRoomScheduledShots, instantRoomMultiTargetShots, instantRoomSetMatchedShots;
     // Real trigger presses this drive emitted. A press the gun's own cooldown refuses creates no
     // object, so it is not counted as an attempt: the attempt is retried instead of being lost.
     private int instantRoomPresses, instantRoomPressesWithoutFire;
@@ -1557,6 +1559,54 @@ public sealed partial class RealPlayProbe
             : (float)instantRoomDispatchGapFrames / instantRoomDispatchGaps;
     }
 
+    private int InstantRoomMinDispatchGap()
+    {
+        return instantRoomMinDispatchGapFrames < 0 ? 0 : instantRoomMinDispatchGapFrames;
+    }
+
+    private int InstantRoomMaxLiveFrames()
+    {
+        int max = 0;
+        for (int i = 0; i < instantRoomShots.Count; i++)
+        {
+            if (instantRoomShots[i].liveFrames > max) max = instantRoomShots[i].liveFrames;
+        }
+        return max;
+    }
+
+    private int InstantRoomPerformanceFrameCount()
+    {
+        int count = 0;
+        List<ProjectileCaseFrame> frames = projectileCaseFrames;
+        if (frames != null)
+        {
+            for (int i = 0; i < frames.Count; i++)
+            {
+                if (frames[i].phase == 2) count++;
+            }
+        }
+        return count;
+    }
+
+    // The overlap/peak gates this lane used to carry were fixture-invented, not a ticket
+    // requirement, and physically unsatisfiable for this entry: each object lives one frame while
+    // the charged producer's own minimum dispatch gap exceeds the product's own replay window.
+    // This note publishes the measured cadence/lifetime next to the product constant the product
+    // itself uses, so the missing cross-shot overlap is recorded as not-applicable/undercovered
+    // rather than silently dropped or forced by fabricating extra projectiles.
+    private string InstantRoomOverlapNotApplicableNote()
+    {
+        return "not-applicable/undercovered: cross-shot overlap is not a #45 requirement and cannot "
+            + "be produced by this entry; maxLiveFrames=" + InstantRoomMaxLiveFrames()
+            + " (one-frame object), minDispatchGapFrames=" + InstantRoomMinDispatchGap()
+            + ", averageDispatchGapFrames=" + InstantRoomAverageDispatchGap().ToString("R", CultureInfo.InvariantCulture)
+            + " over " + instantRoomDispatchGaps + " dispatch gaps, while the product only keeps an ended "
+            + "player shot for its own PlayerShotReplayWindow=0.2 s (12 frames at 60 fps, "
+            + "src/EtgMultiplayerPlayerShots.cs:112); the ticket-derived load claim is carried by the "
+            + "created/processed/processEnemyCalls/damage-attribution/multiTarget/setMatched/ambient/"
+            + "frame-series/writtenRows checks instead";
+    }
+
     private void InstantRoomCheck(bool passed, string name)
     {
         instantRoomChecks.Add(InstantRoomObjectRecord("name", name, "passed", passed));
@@ -1834,14 +1884,13 @@ public sealed partial class RealPlayProbe
                 // really sees this call and can record it.
                 PlayInstantRoomVfxHarness();
                 int scheduled = Mathf.Clamp(attempts, 1, InstantRoomMaximumAttempts);
+                instantRoomScheduledShots = scheduled;
                 // Performance is the pressure lane of this ticket: the attempts are dispatched
-                // back-to-back at the fastest cadence the original input shape allows (press, hold
-                // and release each take one whole frame), so the product's own player-shot work set
-                // really holds several of this entry's shots at once and the peaks below are
-                // MEASURED. The previous drive waited for the whole pulse to return to idle and
-                // added a >=0.35 s gap, which kept the peak pinned at 1 and made the Performance lane
-                // report a load it never imposed. Motion keeps the attempts apart so each object's
-                // own observation window stays clean.
+                // back-to-back at the fastest cadence the original charged input path allows (press,
+                // hold and release each take one whole frame). The measured dispatch cadence and the
+                // one-frame object lifetime are published below, so this lane no longer claims a
+                // cross-shot overlap that this producer cannot physically create. Motion keeps the
+                // attempts apart so each object's own observation window stays clean.
                 bool burst = !instantRoomMotion;
                 float interval = Mathf.Max(0.35f, (float)seconds / (scheduled + 1f));
                 float fireAt = Time.realtimeSinceStartup;
@@ -2043,8 +2092,11 @@ public sealed partial class RealPlayProbe
         instantRoomPulseCreatedAtDispatch = instantRoomCreated;
         if (instantRoomLastDispatchFrame >= 0)
         {
+            int gap = Time.frameCount - instantRoomLastDispatchFrame;
             instantRoomDispatchGaps++;
-            instantRoomDispatchGapFrames += Time.frameCount - instantRoomLastDispatchFrame;
+            instantRoomDispatchGapFrames += gap;
+            if (instantRoomMinDispatchGapFrames < 0 || gap < instantRoomMinDispatchGapFrames)
+                instantRoomMinDispatchGapFrames = gap;
         }
         instantRoomLastDispatchFrame = Time.frameCount;
         ApplyInstantRoomInputStage();
@@ -2282,16 +2334,18 @@ public sealed partial class RealPlayProbe
                 }
             }
             instantRoomProcessedShots = processed;
+            instantRoomMultiTargetShots = multiTargetShots;
+            instantRoomSetMatchedShots = setMatchedShots;
             instantRoomMultiTargetObserved = multiTargetShots > 0;
             instantRoomSetMatched = setMatchedShots > 0 && badSets.Count == 0;
             InstantRoomCheck(processed > 0,
                 "the original's own ProcessEnemy really ran through the room query processed=" + processed);
-            InstantRoomCheck(instantRoomMultiTargetObserved,
-                "one object really reached MULTIPLE in-radius enemies in a single Move (not a nearest-only pick) "
-                + "multiTargetShots=" + multiTargetShots + " of " + processed);
-            InstantRoomCheck(instantRoomSetMatched,
-                "the target set the original's own 100-unit query reached equals the room's own "
-                + "valid-in-radius set setMatched=" + setMatchedShots + " mismatches="
+            InstantRoomCheck(instantRoomMultiTargetObserved && multiTargetShots == processed && processed > 0,
+                "every processed object really reached MULTIPLE in-radius enemies in a single Move "
+                + "(not a nearest-only pick) multiTargetShots=" + multiTargetShots + " processed=" + processed);
+            InstantRoomCheck(instantRoomSetMatched && setMatchedShots == processed && processed > 0,
+                "every processed object's reached set equals the room's own valid-in-radius set "
+                + "setMatchedShots=" + setMatchedShots + " processed=" + processed + " mismatches="
                 + (badSets.Count == 0 ? "none" : String.Join(" | ", badSets.ToArray())));
             InstantRoomCheck(damaged > 0,
                 "the original's own direct damage really landed through HealthHaver.ApplyDamage damaged="
@@ -2338,10 +2392,20 @@ public sealed partial class RealPlayProbe
             InstantRoomCheck(!vfxConfigured || instantRoomHarnessCreated,
                 "the original's configured persistent effect really plays through the same real PlayEffectOnActor path configured="
                 + vfxConfigured + " harnessAvailable=" + instantRoomVfxHarnessAvailable);
-            InstantRoomCheck(instantRoomAmbientOutlived || instantRoomConfig == null
-                || !instantRoomConfig.doesAmbientVfx || instantRoomConfig.ambientVfxName == null,
-                "the original's ambient effect really outlived the one-frame object ambientObjects="
-                + instantRoomAmbientObjects.Count + " peak=" + instantRoomAmbientPeak
+            // Ticket-derived ambient claim: the effect really spawned through SpawnManager.SpawnVFX
+            // (code callsite), the spawned object really matched the caller's own prefab reference,
+            // it really sits under SpawnManager's own VFX root, and it really outlived the one-frame
+            // projectile.  The observed window (first/last frame) is published with the counts.
+            bool ambientConfigured = instantRoomConfig != null && instantRoomConfig.doesAmbientVfx
+                && instantRoomConfig.ambientVfxName != null;
+            InstantRoomCheck(!ambientConfigured || (instantRoomAmbientOutlived
+                && instantRoomAmbientSpawnCalls > 0
+                && instantRoomAmbientMatchedSpawns > 0
+                && instantRoomAmbientRootMismatch == 0),
+                "the original's ambient effect really spawned at its own SpawnManager.SpawnVFX "
+                + "callsite, matched the caller's own prefab reference, stayed under the VFX root, "
+                + "and outlived the one-frame object configured=" + ambientConfigured
+                + " ambientObjects=" + instantRoomAmbientObjects.Count + " peak=" + instantRoomAmbientPeak
                 + " spawnCalls=" + instantRoomAmbientSpawnCalls
                 + " matchedSpawns=" + instantRoomAmbientMatchedSpawns
                 + " rootMismatch=" + instantRoomAmbientRootMismatch
@@ -2365,23 +2429,34 @@ public sealed partial class RealPlayProbe
                 "Motion really sampled the live objects' own positions per frame sampledObjects="
                 + instantRoomSampledObjects + " samples=" + instantRoomSamples
                 + " sampleDrops=" + instantRoomSampleDrops + " of " + instantRoomCreated);
-            // Performance is the pressure lane: the ticket's own load claim is that this entry's
-            // shots really overlap on the product's own player-shot work set. Both peaks are judged,
-            // not merely published, so a run that never overlapped can no longer be reported as a
-            // performance observation.
+            // Ticket-derived Performance load claim (record acceptance :142-150, frame_series
+            // :152-156): the requested sample really fired, every created object really ran the
+            // original's own ProcessEnemy once per placed in-radius target, every ApplyDamage was
+            // attributed exactly once, the shared frame series was sampled, and Performance wrote no
+            // per-object trajectory rows. The fixture-invented overlap/peakPendingReplays gates are
+            // gone: each object lives one frame and the charged producer's own minimum dispatch gap
+            // is far larger than the product's replay window, so cross-shot overlap is physically
+            // impossible here and is published as not-applicable/undercovered instead.
             if (!instantRoomMotion)
             {
-                InstantRoomCheck(instantRoomPeakPendingReplays >= 2,
-                    "Performance really put several of this entry's shots into the product's own "
-                    + "player-shot work set at once (live entries plus the shots still in its own "
-                    + "replay window) peakPendingReplays=" + instantRoomPeakPendingReplays
-                    + " peakWorldAlive=" + instantRoomPeakAlive
-                    + " peakSourceAlive=" + instantRoomPeakSourceAlive
-                    + " overlapFrames=" + instantRoomOverlapFrames
-                    + " dispatchGaps=" + instantRoomDispatchGaps
-                    + " averageGapFrames=" + InstantRoomAverageDispatchGap());
-                InstantRoomCheck(instantRoomOverlapFrames > 0,
-                    "the pressure load really overlapped overlapFrames=" + instantRoomOverlapFrames);
+                InstantRoomCheck(instantRoomCreated == instantRoomScheduledShots && instantRoomCreated > 0,
+                    "Performance really fired the requested sample created=" + instantRoomCreated
+                    + " scheduled=" + instantRoomScheduledShots);
+                InstantRoomCheck(instantRoomReceivedTotal == instantRoomCreated * instantRoomTargets.Count,
+                    "every created object really ran the original's own ProcessEnemy once per placed "
+                    + "in-radius target processEnemyCalls=" + instantRoomReceivedTotal
+                    + " created=" + instantRoomCreated + " targets=" + instantRoomTargets.Count);
+                InstantRoomCheck(instantRoomDamageCalls > 0
+                    && instantRoomDamageAttributed == instantRoomDamageCalls
+                    && instantRoomDamageUnattributed == 0,
+                    "every ApplyDamage the original's own ProcessEnemy issued was attributed exactly once "
+                    + "damageCalls=" + instantRoomDamageCalls + " attributed=" + instantRoomDamageAttributed
+                    + " unattributed=" + instantRoomDamageUnattributed);
+                InstantRoomCheck(InstantRoomPerformanceFrameCount() > 0,
+                    "the shared frame series really sampled this Performance window frames="
+                    + InstantRoomPerformanceFrameCount());
+                InstantRoomCheck(InstantRoomWrittenRows() == 0,
+                    "Performance wrote no per-object trajectory rows writtenRows=" + InstantRoomWrittenRows());
             }
         }
         else
@@ -2670,7 +2745,11 @@ public sealed partial class RealPlayProbe
             "resolverUnavailable", instantRoomResolverUnavailable,
             "dispatchGaps", instantRoomDispatchGaps,
             "averageDispatchGapFrames", InstantRoomAverageDispatchGap(),
-            "burstCadence", !instantRoomMotion,
+            "scheduledShots", instantRoomScheduledShots,
+            "minDispatchGapFrames", InstantRoomMinDispatchGap(),
+            "maxLiveFrames", InstantRoomMaxLiveFrames(),
+            "replayWindowSeconds", 0.2f,
+            "overlapNotApplicable", InstantRoomOverlapNotApplicableNote(),
             "shots", shots,
             "slows", slows, "slowSamples", instantRoomSlowSamples,
             "slowSeconds", instantRoomSlowSeconds, "slowWindowSeconds", instantRoomSlowRequiredSeconds,

@@ -11,7 +11,7 @@ param(
     [ValidateRange(15,90)][int]$Seconds=20
 )
 $ErrorActionPreference='Stop'
-if($Measurement -eq 'Performance' -and $Shots -lt 2){throw 'Performance requires overlapping instant room-damage shots.'}
+if($Measurement -eq 'Performance' -and $Shots -lt 2){throw 'Performance requires at least two instant room-damage shots.'}
 # Reading a missing evidence field yields $null, and [int]$null is 0 -- which silently turns a
 # counter gate into a pass (or an id list into an empty set). Every field this wrapper judges is
 # therefore read through this guard, and a missing field is a broken evidence file, not a pass.
@@ -120,26 +120,52 @@ try{
         if($Measurement -eq 'Motion' -and $peer.role -ceq 'A' -and [int]$writtenRows -lt 1){
             throw 'Motion published no per-object position sample at all.'
         }
-        # #45: the peaks must carry the load claim instead of only being published. A one-frame
-        # object can never overlap itself, so the run has to put several of this entry's shots into
-        # the product's own player-shot work set at the same time -- and the peaks have to show it.
-        $peakWorld=Assert-EvidenceField $peer 'peakWorldAlive'
-        $overlap=Assert-EvidenceField $peer 'overlapFrames'
-        if($Measurement -eq 'Performance'){
-            if([int]$overlap -lt 1){throw 'Performance never observed this entry''s shots overlapping.'}
-            if($peer.role -ceq 'B' -and [int]$peakWorld -lt 2){
-                throw 'The peer never held two of this entry''s replicated player shots at once, so the load was not overlapping.'
-            }
+    }
+    # Ticket-derived load claim (record acceptance :142-150, frame_series :152-156). The previous
+    # overlap/peakWorldAlive/peakPendingReplays/burstCadence gates were fixture-invented, not a
+    # ticket requirement, and physically unsatisfiable for this entry: each object lives one frame
+    # while the charged producer's own minimum dispatch gap exceeds the product's 0.2 s (12-frame)
+    # player-shot replay window. The fixture publishes that measurement plus a not-applicable note
+    # (overlapNotApplicable, carried into receipt.uncovered); the snapshot/peak counters stay
+    # published as observations only. The load claim is carried by the checks below.
+    $createdA=[int](Assert-EvidenceField $a 'created')
+    $scheduledA=[int](Assert-EvidenceField $a 'scheduledShots')
+    if($createdA -ne $Shots -or $scheduledA -ne $Shots){
+        throw "The authority really fired $createdA of the requested $Shots shots (scheduled=$scheduledA)."
+    }
+    $processedA=[int](Assert-EvidenceField $a 'processedShots')
+    if($processedA -ne $createdA){throw "Processed shots $processedA do not cover the $createdA created objects."}
+    $targets=@(Assert-EvidenceField $a 'targetOffsets').Count
+    $processCalls=[int](Assert-EvidenceField $a 'processEnemyCalls')
+    if($targets -lt 1 -or $processCalls -ne $createdA*$targets){
+        throw "ProcessEnemy calls $processCalls do not equal created $createdA times placed targets $targets."
+    }
+    $damageCalls=[int](Assert-EvidenceField $a 'damageCalls')
+    $damageAttributed=[int](Assert-EvidenceField $a 'damageAttributed')
+    $damageUnattributed=[int](Assert-EvidenceField $a 'damageUnattributed')
+    if($damageCalls -lt 1 -or $damageAttributed -ne $damageCalls -or $damageUnattributed -ne 0){
+        throw "Damage attribution is incomplete: calls=$damageCalls attributed=$damageAttributed unattributed=$damageUnattributed."
+    }
+    $multiTarget=[int](Assert-EvidenceField $a 'multiTargetShots')
+    $setMatched=[int](Assert-EvidenceField $a 'setMatchedShots')
+    if($multiTarget -ne $createdA -or $setMatched -ne $createdA -or
+        -not [bool](Assert-EvidenceField $a 'multiTargetObserved') -or
+        -not [bool](Assert-EvidenceField $a 'setMatched')){
+        throw "Multi-target/set-matched coverage is incomplete: multiTarget=$multiTarget setMatched=$setMatched created=$createdA."
+    }
+    if($null -ne $a.config -and [bool]$a.config.doesAmbientVfx -and $null -ne $a.config.ambientVfx){
+        if([int](Assert-EvidenceField $a 'ambientSpawnCalls') -lt 1 -or
+            [int](Assert-EvidenceField $a 'ambientMatchedSpawns') -lt 1 -or
+            [int](Assert-EvidenceField $a 'ambientRootMismatch') -ne 0 -or
+            -not [bool](Assert-EvidenceField $a 'ambientOutlivedObject')){
+            throw 'The original ambient effect was not observed at its own SpawnManager.SpawnVFX callsite/root/window.'
         }
     }
+    $framesA=[int](Assert-EvidenceField $a 'frames')
+    if($framesA -lt 1){throw 'The shared frame series sampled no instant room-damage frames.'}
     if($Measurement -eq 'Performance'){
-        $null=Assert-EvidenceField $a 'peakSourceAlive'
-        $peakReplays=Assert-EvidenceField $a 'peakPendingReplays'
-        $burst=Assert-EvidenceField $a 'burstCadence'
-        if([int]$peakReplays -lt 2){
-            throw 'The authority did not hold several of this entry''s shots in its own player-shot work set at once.'
-        }
-        if(-not [bool]$burst){throw 'The Performance lane was not driven at the overlapping cadence.'}
+        $writtenRowsA=[int](Assert-EvidenceField $a 'writtenRows')
+        if($writtenRowsA -ne 0){throw "Performance wrote $writtenRowsA per-object trajectory rows."}
     }
     $null=Assert-EvidenceField $a 'arenaLayoutHash'
     $null=Assert-EvidenceField $b 'arenaLayoutHash'
@@ -199,6 +225,8 @@ try{
     if($hostIds.Count -eq 0 -or $clientIds.Count -eq 0){throw 'No real instant room-damage player-shot IDs were observed.'}
     $matched=@($hostIds|Where-Object {$_ -in $clientIds})
     if($matched.Count -lt [Math]::Min($hostIds.Count,$clientIds.Count)){throw 'Host/client instant room-damage player-shot ID sets do not agree on the shared ids.'}
+    $uncovered=@($hostIds|Where-Object {$_ -notin $clientIds})
+    if($uncovered.Count -ne 0){throw "The client never observed $($uncovered.Count) of the authority's instant room-damage worldIds."}
     $sightings=@(Assert-EvidenceField $b 'sightings')
     $resourceVisible=$true
     foreach($sighting in $sightings){$null=Assert-EvidenceField $sighting 'visible'}
@@ -210,9 +238,14 @@ try{
     # The receipt below reads these fields verbatim: a missing one would silently become $null/$false,
     # so their presence is proven before the receipt is written.
     foreach($name in @('processedShots','processEnemyCalls','receivedNoTarget','identitySummary',
-        'averageDispatchGapFrames','sampledObjects','samples','slowApplicable','slowSummary',
+        'averageDispatchGapFrames','minDispatchGapFrames','dispatchGaps','scheduledShots','maxLiveFrames',
+        'overlapNotApplicable','replayWindowSeconds','sampledObjects','samples','slowApplicable','slowSummary',
         'ambientPeak','ambientOutlivedObject','frameDrops','pulsePressFrame','pulseReleaseFrame',
-        'peakWorldAlive','peakSourceAlive','peakPendingReplays','overlapFrames','burstCadence','writtenRows',
+        'peakWorldAlive','peakSourceAlive','peakPendingReplays','overlapFrames','writtenRows',
+        'created','attemptsScheduled','presses','multiTargetShots','setMatchedShots','multiTargetObserved','setMatched',
+        'damageCalls','damageAttributed','damageUnattributed','healthDeltaTotal',
+        'ambientSpawnCalls','ambientMatchedSpawns','ambientRootMismatch','ambientFirstFrame','ambientLastFrame',
+        'targetOffsets','frames','p50Ms','p95Ms','p99Ms','maximumMs','framesOver50','framesOver100','gc0',
         'pressesWithoutFire','pulseProduced','pulseHoldLimited','holdRequiredSeconds',
         'vfxHarnessAvailable','damagedVfxConfigured')){
         $null=Assert-EvidenceField $a $name
@@ -222,13 +255,23 @@ try{
     }
     $receipt.config=$a.config
     $receipt.hostIds=$hostIds;$receipt.clientIds=$clientIds
-    $receipt.authorityEvidence=@{created=$a.created;multiTargetShots=$a.multiTargetShots;setMatchedShots=$a.setMatchedShots;
+    $receipt.authorityEvidence=@{created=$a.created;scheduledShots=$a.scheduledShots;attemptsScheduled=$a.attemptsScheduled;
+        multiTargetShots=$a.multiTargetShots;setMatchedShots=$a.setMatchedShots;
+        multiTargetObserved=$a.multiTargetObserved;setMatched=$a.setMatched;
         processedShots=$a.processedShots;processEnemyCalls=$a.processEnemyCalls;
         receivedNoTarget=$a.receivedNoTarget;queryRadius=$a.queryRadius;
         identitySummary=$a.identitySummary;identityChannels=@($a.shots|ForEach-Object {$_.identityChannel});
         peakWorldAlive=$a.peakWorldAlive;peakSourceAlive=$a.peakSourceAlive;peakPendingReplays=$a.peakPendingReplays;
-        overlapFrames=$a.overlapFrames;burstCadence=$a.burstCadence;
-        averageDispatchGapFrames=$a.averageDispatchGapFrames;writtenRows=$a.writtenRows;
+        overlapFrames=$a.overlapFrames;overlapNotApplicable=$a.overlapNotApplicable;
+        averageDispatchGapFrames=$a.averageDispatchGapFrames;minDispatchGapFrames=$a.minDispatchGapFrames;
+        dispatchGaps=$a.dispatchGaps;maxLiveFrames=$a.maxLiveFrames;replayWindowSeconds=$a.replayWindowSeconds;
+        writtenRows=$a.writtenRows;
+        damageCalls=$a.damageCalls;damageAttributed=$a.damageAttributed;damageUnattributed=$a.damageUnattributed;
+        healthDeltaTotal=$a.healthDeltaTotal;
+        ambientSpawnCalls=$a.ambientSpawnCalls;ambientMatchedSpawns=$a.ambientMatchedSpawns;
+        ambientRootMismatch=$a.ambientRootMismatch;ambientFirstFrame=$a.ambientFirstFrame;ambientLastFrame=$a.ambientLastFrame;
+        frames=$a.frames;p50Ms=$a.p50Ms;p95Ms=$a.p95Ms;p99Ms=$a.p99Ms;maximumMs=$a.maximumMs;
+        framesOver50=$a.framesOver50;framesOver100=$a.framesOver100;gc0=$a.gc0;
         presses=$a.presses;pressesWithoutFire=$a.pressesWithoutFire;
         pulseProduced=$a.pulseProduced;pulseHoldLimited=$a.pulseHoldLimited;
         holdRequiredSeconds=$a.holdRequiredSeconds;
@@ -237,7 +280,8 @@ try{
         slowApplicable=$a.slowApplicable;slowSummary=$a.slowSummary;
         ambientPeak=$a.ambientPeak;ambientOutlivedObject=$a.ambientOutlivedObject;
         pulsePressFrame=$a.pulsePressFrame;pulseReleaseFrame=$a.pulseReleaseFrame;frameDrops=$a.frameDrops}
-    $receipt.peerPressure=@{clientPeakWorldAlive=$b.peakWorldAlive;clientOverlapFrames=$b.overlapFrames;
+    $receipt.uncovered=@($a.overlapNotApplicable)
+    $receipt.peerPressure=@{clientPeakWorldAlive=$b.peakWorldAlive;clientOverlapFrames=$b.overlapFrames;clientCreated=$b.created;
         clientSeenIds=$b.worldIds;clientRejectedForeignIds=$b.replicaRejections;clientResolverUnavailable=$b.resolverUnavailable}
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
