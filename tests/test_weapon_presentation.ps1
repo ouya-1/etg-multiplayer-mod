@@ -49,6 +49,7 @@ $members = @{
         'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
         'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
         'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',
+        'reloadScenePendingGun','reloadScenePendingBits','reloadSceneDeferred',
         'remoteGunVfxReplay','remoteGunVfxRetire',
         'gunVfxCaptured','gunVfxSpawned','gunVfxFinalSpawned','gunVfxCriticalSpawned',
         'gunVfxReloadSpawned','gunVfxEmptySpawned','gunVfxRetired','gunVfxDropped','gunVfxOverCap',

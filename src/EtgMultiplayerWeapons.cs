@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Text;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -2320,6 +2321,16 @@ namespace EtgMultiplayer
                 + ":crit" + gunVfxCriticalSpawned + ":rel" + gunVfxReloadSpawned
                 + ":emp" + gunVfxEmptySpawned + ":ret" + gunVfxRetired + ":drop" + gunVfxDropped
                 + ":over" + gunVfxOverCap
+                // #228 reload-scene evidence (sender capture + receiver rebuild counters; the
+                // pending pair shows an event still waiting for a non-fire sample).
+                + " rscene=cap" + reloadSceneCaptured + ":coa" + reloadSceneCoalesced
+                + ":def" + reloadSceneDeferred + ":pend" + reloadScenePendingBits
+                + ":pd" + reloadScenePendingDropped
+                + ":recv" + reloadSceneRecv + ":sp" + reloadSceneSpawned
+                + ":repl" + reloadSceneReplaced + ":keep" + reloadSceneKept
+                + ":ho" + reloadSceneHandoff + ":noref" + reloadSceneNoRef
+                + ":dedup" + reloadSceneDedup + ":drop" + reloadSceneDropped
+                + ":ret" + reloadSceneRetired
                 + ":last[" + descriptorLastRefusal + "]";
         }
 
@@ -2401,6 +2412,41 @@ namespace EtgMultiplayer
         private const byte GunVfxReloadNormal = 4;
         private const byte GunVfxReloadEmpty = 5;
 
+        // #228 reload-scene events.  The native reload of the three ticket cases spawns objects
+        // outside the VFXPool path (SpawnObjectOnReloadPressed on 196/550, ShovelGunModifier's
+        // hole on 550, Gun.ObjectToInstantiateOnReload on 149/380/702/737), so a receiver that
+        // only replays VFXPool calls never draws them.  The sender captures the native trigger
+        // and publishes a single event bit; the receiver rebuilds the object from its own
+        // template gun (never rerunning the controller, never creating a reward, never
+        // recreating a Projectile).
+        //
+        // phaseFlags (WeaponPhaseOffset+3) bit table -- the whole byte, one owner per meaning:
+        //   bit0/1 = operation start/end edges                              (#215, existing)
+        //   bit2   = FlagFireCaptured (a muzzle-pool call this sample)      (#217, existing)
+        //   bit3   = FlagFinalPool                                          (#217, existing)
+        //   bit4   = FlagCriticalPool                                       (#217, existing)
+        //   bit5   = FlagEmptyReload (the empty reload pool was used)       (#217, existing)
+        //   bit6/7 = FIRE sample: shot count - 1 (0..3)                     (#217, existing, strict)
+        //   bit6   = NON-fire sample: spawn-on-reload event                 (#228, this ticket)
+        //   bit7   = NON-fire sample: shovel-dig event                      (#228, this ticket)
+        // A sample is a "fire sample" exactly when FlagFireCaptured is set.  On such a sample
+        // bit6/7 keep the #217 shot-count meaning and MUST NOT be decoded as events; the sender
+        // never encodes an event there and keeps it pending for the next non-fire sample.
+        //
+        // state byte (WeaponFooterOffset+7): bits 0-5 are the #215 gun state; bit6 belongs to
+        // #229 (Life Orb) and bit7 stays unassigned -- this ticket writes neither of them.
+        //
+        // Protocol stays 134: no length/opcode/layout change, only a second meaning for two
+        // bits that are already redefined by the fire-sample contract.  An old receiver reads
+        // bit6/7 as shotCount only when FlagFireCaptured is set, so a non-fire event sample
+        // degrades there to "no event" (no crash, no invented object); an old sender never sets
+        // these bits outside a fire sample, so a new receiver sees no event from it.
+        private const byte GunVfxReloadSceneSpawnOnReload = 6;   // published as bit6 on a non-fire sample
+        private const byte GunVfxReloadSceneShovelDig = 7;       // published as bit7 on a non-fire sample
+        // Pending bit values used by the two native capture hooks (not part of the wire byte).
+        private const byte ReloadSceneSpawnPending = 1;
+        private const byte ReloadSceneDigPending = 2;
+
         private const int GunVfxEventQueueCapacity = 16;
         private const int GunVfxEventsPerSample = 4;
         private const int GunVfxLeaseCapacity = 64;
@@ -2422,6 +2468,41 @@ namespace EtgMultiplayer
         private long gunVfxRetired;
         private long gunVfxDropped;
         private long gunVfxOverCap;
+        // #228 reload-scene wire pending slot.  The native trigger hooks only set these two
+        // fields; DrainGunVfxEvents (extracted product subset) publishes them into the footer
+        // on the first non-fire sample and clears them.  Only one gun can be pending at a time:
+        // a pending event for a gun that has already left the hand is dropped, because the
+        // footer cannot name a gun that is not the current one.
+        private Gun reloadScenePendingGun;
+        private byte reloadScenePendingBits;
+        // #228 reload-scene evidence counters.  Sender side: captured (native trigger hook) and
+        // coalesced (a second event of the same kind while one is still pending).  Receiver
+        // side: received events, template/prefab misses, spawned copies, replacements, kept
+        // live shields, handoffs to the projectile channel, deduplicated re-samples, dropped
+        // and retired copies.  None of these is referenced from extracted code (the offline
+        // product subset only sees the two pending fields above).
+        private long reloadSceneCaptured;
+        // RF-2 deferred count is incremented inside DrainGunVfxEvents, so this name must be part
+        // of the extracted member whitelist together with the two pending fields (3 names total).
+        private long reloadSceneDeferred;
+        private long reloadSceneCoalesced;
+        private long reloadScenePendingDropped;
+        private long reloadSceneRecv;
+        private long reloadSceneSpawned;
+        private long reloadSceneReplaced;
+        private long reloadSceneKept;
+        private long reloadSceneHandoff;
+        private long reloadSceneNoRef;
+        private long reloadSceneDedup;
+        private long reloadSceneDropped;
+        private long reloadSceneRetired;
+        private long reloadSceneLogs;
+        // #228 receiver peers: transient VFX copies live with the gun visual lease, placed
+        // object copies (Amp/Shield) are per-slot and outlive a gun switch, so they use their
+        // own bounded list per slot.
+        private readonly Dictionary<int, List<RemoteReloadSceneEntry>> remoteReloadScenes =
+            new Dictionary<int, List<RemoteReloadSceneEntry>>();
+        private const int RemoteReloadSceneCapacity = 32;
 
         // The extracted members call only these two seams; InstallGunPresentationHooks wires them
         // to the native implementations below (the module that owns the offline product subset has
@@ -2441,6 +2522,14 @@ namespace EtgMultiplayer
                 {
                     gunVfxDropped += gunVfxEvents.Count;
                     gunVfxEvents.Clear();
+                }
+                // #228 G-1: an empty hand cannot name a gun, so a pending reload-scene event for
+                // the previous gun must never survive into the next gun's footer sample.
+                if (reloadScenePendingBits != 0)
+                {
+                    gunVfxDropped++;
+                    reloadScenePendingGun = null;
+                    reloadScenePendingBits = 0;
                 }
                 return 0;
             }
@@ -2489,6 +2578,40 @@ namespace EtgMultiplayer
             // reload replay from the phase/opId the footer already carries and uses this bit only
             // to pick the pool.
             if (reloadCount > 0 && emptyReloadCount == reloadCount) flags |= FlagEmptyReload;
+            // #228: publish the pending reload-scene event bits on the first sample that the
+            // receiver can read as an event sample.  A fire sample keeps bit6/7 as shotCount, so
+            // the event waits for a later sample instead of corrupting the count.  Only the two
+            // pending fields are referenced here; the bit arithmetic uses literals because this
+            // member is part of the extracted offline product subset (whitelist stays minimal).
+            if (reloadScenePendingBits != 0)
+            {
+                if (!object.ReferenceEquals(reloadScenePendingGun, gunInHand))
+                {
+                    // #228 G-1: the captured gun left the hand before its event could be written;
+                    // the footer cannot name it any more, so the event is dropped (counted on the
+                    // existing bounded drop counter) instead of being drawn on the wrong gun.
+                    gunVfxDropped++;
+                    reloadScenePendingGun = null;
+                    reloadScenePendingBits = 0;
+                }
+                else if (phase == PhaseFire || fireCount > 0)
+                {
+                    // RF-2: a fire sample owns bit6/7 as the #217 shot count.  The event keeps
+                    // waiting (counted via the extracted-visible deferred counter) for the next
+                    // non-fire sample instead of corrupting the count.
+                    reloadSceneDeferred++;
+                }
+                else
+                {
+                    // bit0 -> bit6 (spawn-on-reload), bit1 -> bit7 (shovel-dig).  RF-3(i): both
+                    // bits may be set on the same sample by design (independent bits, independent
+                    // receiver dispatch); the old "both bits = anomaly / only bit6" wording is
+                    // void and must not be reintroduced.
+                    flags |= (byte)(reloadScenePendingBits << 6);
+                    reloadScenePendingGun = null;
+                    reloadScenePendingBits = 0;
+                }
+            }
             return flags;
         }
 
@@ -2521,6 +2644,30 @@ namespace EtgMultiplayer
                 else LogBoth("gun presentation: SpawnManager.SpawnVFX not found");
             }
             catch (Exception e) { LogBoth("gun presentation: spawned-VFX capture patch failed: " + e); }
+            // #228: the native reload triggers of the ticket guns.  Both are iterator methods, so a
+            // prefix runs when StartCoroutine receives them (the scheduling frame); the spawn
+            // itself happens DelayTime/0.75s later inside the coroutine.  A missing method only
+            // disables its event (counted, logged) and never blocks the #217 patches above.
+            try
+            {
+                var spawnScheduled = AccessTools.Method(typeof(SpawnObjectOnReloadPressed), "DoSpawn",
+                    new Type[] { typeof(PlayerController), typeof(float) });
+                if (spawnScheduled != null)
+                    harmony.Patch(spawnScheduled,
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CaptureReloadSceneDoSpawn"));
+                else LogBoth("reload scene: SpawnObjectOnReloadPressed.DoSpawn not found");
+            }
+            catch (Exception e) { LogBoth("reload scene: DoSpawn capture patch failed: " + e); }
+            try
+            {
+                var digScheduled = AccessTools.Method(typeof(ShovelGunModifier), "HandleDig",
+                    new Type[] { typeof(Gun) });
+                if (digScheduled != null)
+                    harmony.Patch(digScheduled,
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CaptureReloadSceneDig"));
+                else LogBoth("reload scene: ShovelGunModifier.HandleDig not found");
+            }
+            catch (Exception e) { LogBoth("reload scene: HandleDig capture patch failed: " + e); }
         }
 
         // Postfix of the overload the gun itself calls.  Only the local player's own gun pools are
@@ -2614,6 +2761,118 @@ namespace EtgMultiplayer
             gunVfxCaptured++;
         }
 
+        // ---- #228 reload-scene capture ----------------------------------------------------
+        //
+        // The two native triggers are captured at their coroutine scheduling call: the prefix of
+        // an iterator method runs before StartCoroutine receives the state machine, i.e. on the
+        // frame the native game decided to spawn.  The spawn itself happens later (DelayTime for
+        // SpawnObjectOnReloadPressed, 0.75s for ShovelGunModifier); the receiver repeats that
+        // delay from its own template, so the event means "this gun will spawn object X", not
+        // "an object already appeared".
+        //
+        // Which native gates already ran before the capture is the point of the capture: 196's
+        // SpawnObjectOnReloadPressed has RequiresActualReload=false/RequiresSynergy=false, so a
+        // full-clip press (no reload phase) is captured exactly like a real reload; 550's dig
+        // coroutine only starts on an auto reload (OnlyOnEmptyReload=1), so a half-clip manual
+        // reload is *not* captured and the receiver cannot invent a hole for it.
+        private const int ReloadSceneLogLimit = 512;
+
+        private static string ReloadSceneCaseFor(int gunId)
+        {
+            switch (gunId)
+            {
+                case 196: return "reload-fossil";
+                case 550: return "reload-shovel";
+                case 149: case 380: case 702: case 737: return "reload-object";
+                default: return "reload-unknown";
+            }
+        }
+
+        private static void CaptureReloadSceneDoSpawn(SpawnObjectOnReloadPressed __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            try
+            {
+                plugin.QueueReloadSceneEvent(__instance.GetComponent<Gun>(), ReloadSceneSpawnPending,
+                    "spawn-on-reload");
+            }
+            catch (Exception e)
+            {
+                plugin.reloadSceneDropped++;
+                if (plugin.reloadSceneLogs++ < ReloadSceneLogLimit)
+                    plugin.LogBoth("RELOADSCENE capture-failed kind=spawn-on-reload error=" + e.Message);
+            }
+        }
+
+        private static void CaptureReloadSceneDig(ShovelGunModifier __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            try
+            {
+                plugin.QueueReloadSceneEvent(__instance.GetComponent<Gun>(), ReloadSceneDigPending,
+                    "shovel-dig");
+            }
+            catch (Exception e)
+            {
+                plugin.reloadSceneDropped++;
+                if (plugin.reloadSceneLogs++ < ReloadSceneLogLimit)
+                    plugin.LogBoth("RELOADSCENE capture-failed kind=shovel-dig error=" + e.Message);
+            }
+        }
+
+        private void QueueReloadSceneEvent(Gun gun, byte pendingBit, string kind)
+        {
+            if (!sessionStarted || gun == null) return;
+            GameManager gm = GameManager.Instance;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player == null) return;
+            if (!object.ReferenceEquals(gun, player.CurrentGun))
+            {
+                // RF-8(ii): the footer's primary block is the only place the event bits ride;
+                // a secondary hand's reload scene is not covered by this ticket.
+                if (object.ReferenceEquals(gun, player.CurrentSecondaryGun)) reloadSceneDropped++;
+                return;
+            }
+            // RF-1/RF-2: a non-reload event advances the operation id now, so the receiver's
+            // (opId, bit) dedupe token is unique even when the native phase never changes (196
+            // full-clip press has no reload phase at all).  Reload-phase events must not bump it
+            // (#215 reload-window bookkeeping), they dedupe on the reload's own operation id.
+            if (!gun.IsReloading)
+            {
+                localOperationId++;
+                if (localOperationId == 0) localOperationId = 1;
+            }
+            if (reloadScenePendingGun != null && !object.ReferenceEquals(reloadScenePendingGun, gun))
+            {
+                // The previous pending event belongs to a gun that is no longer in hand; the
+                // footer cannot name it, so it is dropped instead of drawn on the wrong gun.
+                reloadScenePendingDropped++;
+                reloadScenePendingGun = null;
+                reloadScenePendingBits = 0;
+            }
+            if ((reloadScenePendingBits & pendingBit) != 0)
+            {
+                reloadSceneCoalesced++;
+            }
+            else
+            {
+                reloadScenePendingBits |= pendingBit;
+                reloadScenePendingGun = gun;
+                reloadSceneCaptured++;
+            }
+            // RF-6: both ends stamp the same machine clock so the fixture can join the source
+            // capture and the receiver spawn by utcTicks.
+            if (reloadSceneLogs++ < ReloadSceneLogLimit)
+                LogBoth("RELOADSCENE side=sender utcTicks=" + DateTime.UtcNow.Ticks
+                    + " t=" + Time.unscaledTime.ToString("F3", CultureInfo.InvariantCulture)
+                    + " case=" + ReloadSceneCaseFor(gun.PickupObjectId)
+                    + " gun=" + gun.PickupObjectId + " kind=" + kind
+                    + " reloading=" + gun.IsReloading + " anchor=native opId=" + localOperationId
+                    + " pending=" + reloadScenePendingBits);
+        }
+
         // ---- replay side -----------------------------------------------------------------
 
         private sealed class RemoteGunVfxLease
@@ -2625,6 +2884,19 @@ namespace EtgMultiplayer
             public ushort lastFireOperationId;
             public byte lastFireFlags;
             public ushort lastReloadOperationId;
+            // #228: (opId, bit) dedupe tokens for the two reload-scene event bits.  The same
+            // footer sample is read on every render frame until the next pose arrives, so a bit
+            // must only dispatch once per (operation id, kind).
+            public ushort lastReloadSceneSpawnOperationId;
+            public float lastReloadSceneSpawnAt;
+            public ushort lastReloadSceneDigOperationId;
+            public float lastReloadSceneDigAt;
+            // #228: the placed-object reload scene (Gun.ObjectToInstantiateOnReload) triggers on
+            // its own reload operation id, independently of the VFXPool replay above.
+            public ushort lastReloadScenePlacedOperationId;
+            // #228 barrel anchor for the reload-scene spawn (the same Template-gun barrel the
+            // native spawn uses); a child of the gun visual so it dies with it.
+            public Transform barrelAnchor;
         }
 
         private sealed class GunVfxSpawnScope
@@ -2726,6 +2998,9 @@ namespace EtgMultiplayer
                     lease.lastReloadOperationId = peer.remoteOperationId;
                     ReplayRemoteGunReload(peer, lease, slot, angle, visual.mirrored, flags);
                 }
+                // #228: reload-scene event bits (non-fire samples only) and the placed-object
+                // reload scene.  One line keeps the #217 fire/reload replay above untouched.
+                ReplayRemoteReloadScene(peer, lease, slot, visual, flags);
             }
             catch (Exception e) { LogGunVfxFailure("replay", e); }
         }
@@ -2815,6 +3090,784 @@ namespace EtgMultiplayer
             }
         }
 
+        // ---- #228 reload-scene replay ------------------------------------------------------
+        //
+        // The receiver only rebuilds the presentation object from its own template gun:
+        //   bit6 spawn-on-reload -> SpawnObjectOnReloadPressed.SpawnObject (+DelayTime)
+        //   bit7 shovel-dig      -> ShovelGunModifier.HoleVFX (+0.75s, barrel + (0,-1.125))
+        //   reload op edge       -> Gun.ObjectToInstantiateOnReload (Amp replaced / Shield kept)
+        // It never reruns a controller, never creates a reward and never recreates a Projectile:
+        // the Projectile branch is only counted as a handoff to the projectile channel (#23).
+        // RF-3(i): the spawn-on-reload bit (6) and the shovel-dig bit (7) are independent and
+        // may coexist on one sample (550 bound-synergy shield + dig); there is no "both bits =
+        // anomaly / only bit6" rule any more.
+
+        private struct ReloadSceneSnapshot
+        {
+            public bool valid;
+            public bool mirrored;
+            public Vector3 localPosition;
+            public Quaternion localRotation;
+            public Vector3 localScale;
+            public Vector3 ghostRelative;
+            public Vector3 position;
+            public Quaternion rotation;
+            public Vector3 scale;
+        }
+
+        private sealed class RemoteReloadSceneEntry
+        {
+            public int slot;
+            public bool placed;               // Amp/Shield copy (kept across a gun switch)
+            public bool shield;               // BreakableShieldController copy: kept while alive
+            public bool pooled;               // spawned through SpawnManager (despawn, not destroy)
+            public GameObject holder;
+            public GameObject prefab;
+            public GameObject ghost;
+            public ushort gunId;
+            public Guid wireSession;
+            public uint epoch;
+            public uint originBinding;
+            public int floor;
+            public string introClip;
+            public string idleClip;
+            public float introEndsAt;
+        }
+
+        private static Vector3 ReloadSceneQuantize(Vector3 value, float grid)
+        {
+            if (grid <= 0f) return value;
+            return new Vector3(Mathf.Round(value.x / grid) * grid, Mathf.Round(value.y / grid) * grid,
+                Mathf.Round(value.z / grid) * grid);
+        }
+
+        private bool ReloadSceneEventFresh(ref ushort lastOperationId, ref float lastAt,
+            ushort operationId)
+        {
+            // A footer sample is read again on every render frame until the next pose arrives, so
+            // a set event bit may only dispatch once per (operation id, kind).  Two real events
+            // of one kind always carry different operation ids (capture bumps it outside a
+            // reload; a reload can only dig/shield once).
+            if (operationId == lastOperationId && Time.unscaledTime - lastAt < 0.5f)
+            {
+                reloadSceneDedup++;
+                return false;
+            }
+            lastOperationId = operationId;
+            lastAt = Time.unscaledTime;
+            return true;
+        }
+
+        private void ReplayRemoteReloadScene(Peer peer, RemoteGunVfxLease lease, int slot,
+            RemoteGunVisual visual, byte flags)
+        {
+            if (peer == null || lease == null || visual.go == null) return;
+            // RF-2: the receiver decodes exactly where the sender may encode -- a non-fire phase
+            // sample that did not capture a fire pool call.  A fire sample keeps bit6/7 as the
+            // #217 shot count and is never read as an event here.
+            if (peer.remotePhase != PhaseFire && (flags & FlagFireCaptured) == 0)
+            {
+                if ((flags & (1 << GunVfxReloadSceneSpawnOnReload)) != 0)
+                    ReplayRemoteReloadSceneSpawn(peer, lease, slot, visual);
+                if ((flags & (1 << GunVfxReloadSceneShovelDig)) != 0)
+                    ReplayRemoteReloadSceneDig(peer, lease, slot, visual);
+            }
+            // Gun.CreateAmp runs at the reload start: its own operation edge (independent of the
+            // VFXPool replay above, which is a no-op for these guns) rebuilds the template's
+            // ObjectToInstantiateOnReload.
+            if (peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
+                && peer.remoteOperationId != lease.lastReloadScenePlacedOperationId)
+            {
+                lease.lastReloadScenePlacedOperationId = peer.remoteOperationId;
+                ReplayRemoteReloadScenePlacedObject(peer, slot, visual);
+            }
+        }
+
+        private void ReplayRemoteReloadSceneSpawn(Peer peer, RemoteGunVfxLease lease, int slot,
+            RemoteGunVisual visual)
+        {
+            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneSpawnOperationId,
+                ref lease.lastReloadSceneSpawnAt, peer.remoteOperationId)) return;
+            reloadSceneRecv++;
+            Gun template = GunTemplateFor(peer);
+            SpawnObjectOnReloadPressed trigger = template != null
+                ? template.GetComponent<SpawnObjectOnReloadPressed>() : null;
+            if (trigger == null || trigger.SpawnObject == null)
+            {
+                reloadSceneNoRef++;
+                LogReloadScene("receiver", slot, template != null ? template.PickupObjectId : 0,
+                    "spawn-on-reload", "none", null);
+                return;
+            }
+            GameObject prefab = trigger.SpawnObject;
+            int gunId = template.PickupObjectId;
+            if (prefab.GetComponent<Projectile>() != null)
+            {
+                // Native branch: Object.Instantiate on a Projectile prefab.  Everything after the
+                // shot boundary belongs to the projectile channel (#23); this ticket only records
+                // the handoff and never duplicates the projectile on the receiver.
+                reloadSceneHandoff++;
+                LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "handoff", prefab);
+                return;
+            }
+            if (trigger.tossForce > 0f)
+            {
+                // Debris/toss branch (not bound on the three ticket guns): no visual replay.
+                reloadSceneDropped++;
+                LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "unsupported-toss", prefab);
+                return;
+            }
+            ReloadSceneSnapshot snapshot = CaptureReloadSceneSnapshot(lease, template, visual);
+            if (!snapshot.valid)
+            {
+                reloadSceneNoRef++;
+                LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "no-anchor", prefab);
+                return;
+            }
+            StartCoroutine(ReplayRemoteReloadSceneSpawnRoutine(slot, (ushort)gunId, prefab, snapshot,
+                visual.body, trigger.DelayTime, trigger.preventRotation));
+            LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "scheduled", prefab);
+        }
+
+        private void ReplayRemoteReloadSceneDig(Peer peer, RemoteGunVfxLease lease, int slot,
+            RemoteGunVisual visual)
+        {
+            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneDigOperationId,
+                ref lease.lastReloadSceneDigAt, peer.remoteOperationId)) return;
+            reloadSceneRecv++;
+            Gun template = GunTemplateFor(peer);
+            ShovelGunModifier dig = template != null ? template.GetComponent<ShovelGunModifier>() : null;
+            if (dig == null || dig.HoleVFX == null)
+            {
+                reloadSceneNoRef++;
+                LogReloadScene("receiver", slot, template != null ? template.PickupObjectId : 0,
+                    "shovel-dig", "none", null);
+                return;
+            }
+            ReloadSceneSnapshot snapshot = CaptureReloadSceneSnapshot(lease, template, visual);
+            StartCoroutine(ReplayRemoteReloadSceneDigRoutine(slot, (ushort)template.PickupObjectId,
+                dig.HoleVFX, snapshot, visual.body));
+            LogReloadScene("receiver", slot, template.PickupObjectId, "shovel-dig", "scheduled",
+                dig.HoleVFX);
+        }
+
+        private ReloadSceneSnapshot CaptureReloadSceneSnapshot(RemoteGunVfxLease lease, Gun template,
+            RemoteGunVisual visual)
+        {
+            ReloadSceneSnapshot snapshot = new ReloadSceneSnapshot();
+            if (lease == null || lease.go == null || template == null || template.barrelOffset == null)
+                return snapshot;
+            Transform anchor = RemoteReloadSceneBarrelAnchor(lease, template.barrelOffset,
+                visual.mirrored);
+            if (anchor == null) return snapshot;
+            snapshot.valid = true;
+            snapshot.mirrored = visual.mirrored;
+            snapshot.localPosition = anchor.localPosition;
+            snapshot.localRotation = anchor.localRotation;
+            snapshot.localScale = anchor.localScale;
+            snapshot.position = anchor.position;
+            snapshot.rotation = anchor.rotation;
+            snapshot.scale = anchor.lossyScale;
+            if (visual.body != null)
+                snapshot.ghostRelative = snapshot.position - visual.body.transform.position;
+            return snapshot;
+        }
+
+        private Transform RemoteReloadSceneBarrelAnchor(RemoteGunVfxLease lease, Transform templateAnchor,
+            bool mirrored)
+        {
+            if (lease == null || lease.go == null || templateAnchor == null) return null;
+            Transform anchor = lease.barrelAnchor;
+            if (anchor == null)
+            {
+                GameObject go = new GameObject("EtgmRemoteGunReloadSceneBarrel");
+                anchor = go.transform;
+                anchor.parent = lease.go.transform;
+                lease.barrelAnchor = anchor;
+            }
+            Vector3 local = templateAnchor.localPosition;
+            if (mirrored) local.y = 0f - local.y;   // same mirroring口径 as the #217 muzzle anchor
+            anchor.localPosition = local;
+            anchor.localRotation = templateAnchor.localRotation;
+            anchor.localScale = templateAnchor.localScale;
+            return anchor;
+        }
+
+        private bool ResolveReloadSceneAnchor(int slot, ushort gunId, ReloadSceneSnapshot snapshot,
+            GameObject ghost, out Vector3 position, out Quaternion rotation, out Vector3 scale,
+            out string anchorKind)
+        {
+            position = snapshot.position;
+            rotation = snapshot.rotation;
+            scale = snapshot.scale;
+            anchorKind = "none";
+            // Addendum (b) tier 1: the same gun's visual/lease is still there -> live barrel
+            // anchor (exact, follows the moving ghost).
+            RemoteGunVisual liveVisual;
+            RemoteGunVfxLease liveLease;
+            if (remoteGunVisuals.TryGetValue(slot, out liveVisual) && liveVisual.go != null
+                && liveVisual.gunId == gunId
+                && remoteGunVfxLeases.TryGetValue(slot, out liveLease) && liveLease != null
+                && liveLease.go != null && object.ReferenceEquals(liveLease.go, liveVisual.go)
+                && liveLease.barrelAnchor != null)
+            {
+                Transform anchor = liveLease.barrelAnchor;
+                anchor.localPosition = snapshot.localPosition;
+                anchor.localRotation = snapshot.localRotation;
+                anchor.localScale = snapshot.localScale;
+                position = anchor.position;
+                rotation = anchor.rotation;
+                scale = anchor.lossyScale;
+                anchorKind = "live";
+                return true;
+            }
+            // Tier 2: gun switched away (196 reload-interrupt): the event-time ghost-relative
+            // barrel offset + the current ghost position.  Movement during the delay is the
+            // documented UNCOVERED tolerance (transport delay + 1 sample).
+            if (snapshot.valid && ghost != null)
+            {
+                position = ghost.transform.position + snapshot.ghostRelative;
+                rotation = snapshot.rotation;
+                scale = snapshot.scale;
+                anchorKind = "snapshot-ghost";
+                return true;
+            }
+            // Tier 3: no live anchor and no ghost -> counted miss, nothing fabricated.
+            if (snapshot.valid)
+            {
+                anchorKind = "snapshot-world";
+                return true;
+            }
+            return false;
+        }
+
+        private void ReplayRemoteReloadScenePlacedObject(Peer peer, int slot, RemoteGunVisual visual)
+        {
+            Gun template = GunTemplateFor(peer);
+            if (template == null) { reloadSceneNoRef++; return; }
+            GameObject prefab = template.ObjectToInstantiateOnReload;
+            if (prefab == null) return;
+            // Native CreateAmp (:3714-3743): a live BreakableShieldController copy is kept, a
+            // ShootProjectileOnGunfireDoer copy is deactivated and rebuilt on every reload.
+            bool shield = prefab.GetComponent<BreakableShieldController>() != null;
+            if (shield && FindRemoteReloadScenePlaced(slot, template.PickupObjectId, true) != null)
+            {
+                reloadSceneKept++;
+                LogReloadScene("receiver", slot, template.PickupObjectId, "placed-object", "kept", prefab);
+                return;
+            }
+            RemoteReloadSceneEntry previous = FindRemoteReloadScenePlaced(slot,
+                template.PickupObjectId, false);
+            if (previous != null)
+            {
+                RetireRemoteReloadSceneEntry(slot, previous);
+                reloadSceneReplaced++;
+            }
+            GameObject ghost = visual.body;
+            Vector3 position = ReloadScenePlacedPosition(slot, ghost, shield);
+            string introClip;
+            string idleClip;
+            GameObject holder = null;
+            try
+            {
+                holder = CreateRemoteReloadSceneClone(prefab, position, shield,
+                    out introClip, out idleClip);
+            }
+            catch (Exception e)
+            {
+                reloadSceneDropped++;
+                if (reloadSceneLogs++ < ReloadSceneLogLimit)
+                    LogBoth("RELOADSCENE clone-failed gun=" + template.PickupObjectId
+                        + " error=" + e.Message);
+                return;
+            }
+            if (holder == null) { reloadSceneDropped++; return; }
+            RemoteReloadSceneEntry entry = new RemoteReloadSceneEntry();
+            entry.slot = slot;
+            entry.placed = true;
+            entry.shield = shield;
+            entry.pooled = false;
+            entry.holder = holder;
+            entry.prefab = prefab;
+            entry.ghost = ghost;
+            entry.gunId = (ushort)template.PickupObjectId;
+            entry.wireSession = wireSessionId;
+            entry.epoch = sessionEpoch;
+            entry.floor = hostFloorCounter;
+            Peer placedOwner = WeaponOwnerForSlot(slot);
+            entry.originBinding = placedOwner != null ? placedOwner.originBinding : 0u;
+            entry.introClip = introClip;
+            entry.idleClip = idleClip;
+            TrackRemoteReloadScene(slot, entry);
+            StartCoroutine(DriveRemoteReloadScenePlaced(entry));
+            reloadSceneSpawned++;
+            LogReloadScene("receiver", slot, template.PickupObjectId, "placed-object",
+                shield ? "shield" : "amp", prefab);
+        }
+
+        private Vector3 ReloadScenePlacedPosition(int slot, GameObject ghost, bool shield)
+        {
+            Vector3 center = ReloadSceneGhostCenter(slot, ghost);
+            if (shield)
+            {
+                // BreakableShieldController.Initialize moves the shield to the owner's center.
+                return ReloadSceneQuantize(center, 0.0625f);
+            }
+            try
+            {
+                Dungeon dungeon = GameManager.Instance != null ? GameManager.Instance.Dungeon : null;
+                if (dungeon != null)
+                {
+                    IntVector2 cell = new Vector2(center.x, center.y).ToIntVector2(
+                        VectorConversions.Floor);
+                    RoomHandler room = dungeon.GetRoomFromPosition(cell);
+                    if (room != null)
+                    {
+                        // Native CreateAmp skill: CurrentRoom.GetBestRewardLocation(One,
+                        // RewardLocationStyle.PlayerCenter, giveChestBuffer:false); the receiver
+                        // has no PlayerController for the remote body, so the ghost center is the
+                        // ideal point.  Position is a documented approximation (UNCOVERED).
+                        IntVector2 reward = room.GetBestRewardLocation(IntVector2.One,
+                            new Vector2(center.x, center.y), false);
+                        return ReloadSceneQuantize(reward.ToVector3(), 0.0625f);
+                    }
+                }
+            }
+            catch (Exception) { }
+            return ReloadSceneQuantize(center, 0.0625f);
+        }
+
+        private Vector3 ReloadSceneGhostCenter(int slot, GameObject ghost)
+        {
+            if (ghost == null) return Vector3.zero;
+            try
+            {
+                tk2dBaseSprite body = BodySpriteFor(slot, ghost);
+                if (body != null) return body.WorldCenter;
+            }
+            catch (Exception) { }
+            return ghost.transform.position;
+        }
+
+        private IEnumerator ReplayRemoteReloadSceneSpawnRoutine(int slot, ushort gunId,
+            GameObject prefab, ReloadSceneSnapshot snapshot, GameObject ghost, float delay,
+            bool preventRotation)
+        {
+            uint startEpoch = sessionEpoch;
+            Guid startWire = wireSessionId;
+            int startFloor = hostFloorCounter;
+            Peer startOwner = WeaponOwnerForSlot(slot);
+            uint startBinding = startOwner != null ? startOwner.originBinding : 0u;
+            // R2/native timebase: decompiled/SpawnObjectOnReloadPressed.cs:100-108 counts the
+            // delay with BraveTime.DeltaTime, so the receiver uses the same clock (slow-motion
+            // aware) instead of unscaled time.
+            float elapsed = 0f;
+            float wait = Mathf.Max(0f, delay);
+            while (elapsed < wait)
+            {
+                if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
+                {
+                    reloadSceneDropped++;
+                    yield break;
+                }
+                elapsed += BraveTime.DeltaTime;
+                yield return null;
+            }
+            if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
+            {
+                reloadSceneDropped++;
+                yield break;
+            }
+            Vector3 position;
+            Quaternion rotation;
+            Vector3 scale;
+            string anchorKind;
+            if (!ResolveReloadSceneAnchor(slot, gunId, snapshot, ghost, out position, out rotation,
+                out scale, out anchorKind))
+            {
+                reloadSceneDropped++;
+                LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "missing-anchor", prefab);
+                yield break;
+            }
+            GameObject instance = null;
+            try
+            {
+                // decompiled/SpawnObjectOnReloadPressed.cs:120-145 (tossForce==0 branch):
+                // Instantiate at the barrel position, PlaceAtPositionByAnchor(MiddleCenter), then
+                // the orphaned branch applies the barrel rotation/scale and re-applies the
+                // position.  The native ghost-collision registration does not apply here (this
+                // process has no collider for the remote body).
+                instance = UnityEngine.Object.Instantiate(prefab, position, Quaternion.identity);
+                tk2dBaseSprite sprite = instance.GetComponent<tk2dBaseSprite>();
+                if (sprite != null)
+                {
+                    sprite.PlaceAtPositionByAnchor(position, tk2dBaseSprite.Anchor.MiddleCenter);
+                    sprite.transform.position = ReloadSceneQuantize(sprite.transform.position, 0.0625f);
+                }
+                instance.transform.rotation = preventRotation ? Quaternion.identity : rotation;
+                instance.transform.localScale = scale;
+                instance.transform.position = position;
+            }
+            catch (Exception e)
+            {
+                reloadSceneDropped++;
+                if (reloadSceneLogs++ < ReloadSceneLogLimit)
+                    LogBoth("RELOADSCENE spawn-failed gun=" + gunId + " error=" + e.Message);
+                if (instance != null) UnityEngine.Object.Destroy(instance);
+                yield break;
+            }
+            reloadSceneSpawned++;
+            RemoteReloadSceneEntry entry = new RemoteReloadSceneEntry();
+            entry.slot = slot;
+            entry.placed = false;
+            entry.pooled = false;
+            entry.holder = instance;
+            entry.prefab = prefab;
+            entry.ghost = ghost;
+            entry.gunId = gunId;
+            entry.wireSession = startWire;
+            entry.epoch = startEpoch;
+            entry.floor = startFloor;
+            entry.originBinding = startOwner != null ? startOwner.originBinding : 0u;
+            TrackRemoteReloadScene(slot, entry);
+            LogReloadScene("receiver", slot, gunId, "spawn-on-reload", anchorKind, prefab);
+            while (instance != null && instance.activeInHierarchy)
+            {
+                if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
+                    break;
+                yield return null;
+            }
+            if (instance != null) RetireRemoteReloadSceneEntry(slot, entry);
+            else RemoveRemoteReloadSceneEntry(slot, entry);
+        }
+
+        private IEnumerator ReplayRemoteReloadSceneDigRoutine(int slot, ushort gunId,
+            GameObject holeVfx, ReloadSceneSnapshot snapshot, GameObject ghost)
+        {
+            uint startEpoch = sessionEpoch;
+            Guid startWire = wireSessionId;
+            int startFloor = hostFloorCounter;
+            Peer startOwner = WeaponOwnerForSlot(slot);
+            uint startBinding = startOwner != null ? startOwner.originBinding : 0u;
+            // Same clock as the native dig coroutine: BraveTime.DeltaTime
+            // (decompiled/ShovelGunModifier.cs:94-101).
+            float elapsed = 0f;
+            while (elapsed < 0.75f)
+            {
+                if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
+                {
+                    reloadSceneDropped++;
+                    yield break;
+                }
+                elapsed += BraveTime.DeltaTime;
+                yield return null;
+            }
+            if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
+            {
+                reloadSceneDropped++;
+                yield break;
+            }
+            Vector3 position;
+            Quaternion rotation;
+            Vector3 scale;
+            string anchorKind;
+            if (!ResolveReloadSceneAnchor(slot, gunId, snapshot, ghost, out position, out rotation,
+                out scale, out anchorKind))
+            {
+                reloadSceneDropped++;
+                LogReloadScene("receiver", slot, gunId, "shovel-dig", "missing-anchor", holeVfx);
+                yield break;
+            }
+            GameObject instance = null;
+            try
+            {
+                // decompiled/ShovelGunModifier.cs:86-146: 0.75s after the empty reload starts,
+                // SpawnManager.SpawnVFX(HoleVFX, barrel.position + XY(0,-1.125), identity).
+                instance = SpawnManager.SpawnVFX(holeVfx,
+                    position + new Vector3(0f, -1.125f, 0f), Quaternion.identity);
+            }
+            catch (Exception e)
+            {
+                reloadSceneDropped++;
+                if (reloadSceneLogs++ < ReloadSceneLogLimit)
+                    LogBoth("RELOADSCENE dig-failed gun=" + gunId + " error=" + e.Message);
+                yield break;
+            }
+            if (instance == null)
+            {
+                reloadSceneDropped++;
+                LogReloadScene("receiver", slot, gunId, "shovel-dig", "spawn-returned-null", holeVfx);
+                yield break;
+            }
+            reloadSceneSpawned++;
+            RemoteReloadSceneEntry entry = new RemoteReloadSceneEntry();
+            entry.slot = slot;
+            entry.placed = false;
+            entry.pooled = true;
+            entry.holder = instance;
+            entry.prefab = holeVfx;
+            entry.ghost = ghost;
+            entry.gunId = gunId;
+            entry.wireSession = startWire;
+            entry.epoch = startEpoch;
+            entry.floor = startFloor;
+            entry.originBinding = startOwner != null ? startOwner.originBinding : 0u;
+            TrackRemoteReloadScene(slot, entry);
+            LogReloadScene("receiver", slot, gunId, "shovel-dig", anchorKind, holeVfx);
+            while (instance != null)
+            {
+                if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
+                    break;
+                yield return null;
+            }
+            if (instance != null) RetireRemoteReloadSceneEntry(slot, entry);
+            else RemoveRemoteReloadSceneEntry(slot, entry);
+        }
+
+        private IEnumerator DriveRemoteReloadScenePlaced(RemoteReloadSceneEntry entry)
+        {
+            // Let the deferred Destroy of the stripped authority components flush before the
+            // clone is activated, so no Awake/OnEnable of a gameplay component ever runs.
+            yield return null;
+            if (entry == null || entry.holder == null) yield break;
+            if (!ReloadSceneIdentityCurrent(entry))
+            {
+                RetireRemoteReloadSceneEntry(entry.slot, entry);
+                yield break;
+            }
+            try
+            {
+                entry.holder.SetActive(true);
+                tk2dSpriteAnimator animator = entry.holder.GetComponentInChildren<tk2dSpriteAnimator>(true);
+                if (animator != null && !string.IsNullOrEmpty(entry.introClip))
+                {
+                    animator.Play(entry.introClip);
+                    float duration = 0.25f;
+                    tk2dSpriteAnimationClip clip = animator.Library != null
+                        ? animator.Library.GetClipByName(entry.introClip) : null;
+                    if (clip != null && clip.BaseClipLength > 0f) duration = clip.BaseClipLength;
+                    entry.introEndsAt = Time.unscaledTime + Mathf.Max(0.05f, duration);
+                }
+                else if (animator != null && !string.IsNullOrEmpty(entry.idleClip))
+                {
+                    animator.Play(entry.idleClip);
+                }
+            }
+            catch (Exception) { }
+            while (entry != null && entry.holder != null)
+            {
+                if (!ReloadSceneIdentityCurrent(entry))
+                {
+                    RetireRemoteReloadSceneEntry(entry.slot, entry);
+                    yield break;
+                }
+                if (entry.introEndsAt > 0f && Time.unscaledTime >= entry.introEndsAt)
+                {
+                    entry.introEndsAt = 0f;
+                    try
+                    {
+                        tk2dSpriteAnimator animator =
+                            entry.holder.GetComponentInChildren<tk2dSpriteAnimator>(true);
+                        if (animator != null && !string.IsNullOrEmpty(entry.idleClip))
+                            animator.Play(entry.idleClip);
+                    }
+                    catch (Exception) { }
+                }
+                yield return null;
+            }
+        }
+
+        private bool ReloadSceneRoutineCurrent(uint epoch, Guid wire, int floor, int slot,
+            uint originBinding)
+        {
+            if (!sessionStarted || sessionEpoch != epoch || wireSessionId != wire
+                || hostFloorCounter != floor) return false;
+            // The scheduled spawn/hole may arrive after the slot's body was replaced: a changed
+            // origin binding means a different peer body, so the stale coroutine is discarded
+            // and counted (RF-9: only a session/epoch change discards a scheduled trigger).
+            Peer owner = WeaponOwnerForSlot(slot);
+            if (owner == null) return false;
+            if (originBinding != 0u && owner.originBinding != originBinding) return false;
+            return true;
+        }
+
+        private bool ReloadSceneIdentityCurrent(RemoteReloadSceneEntry entry)
+        {
+            if (entry == null) return false;
+            if (!sessionStarted || sessionEpoch != entry.epoch || wireSessionId != entry.wireSession)
+                return false;
+            if (hostFloorCounter != entry.floor) return false;
+            if (entry.ghost == null) return false;
+            // Peer exit / body replacement retires the slot's placed copies too: the same slot
+            // with a new origin binding is a different body, not the one that spawned the object.
+            Peer owner = WeaponOwnerForSlot(entry.slot);
+            if (owner == null) return false;
+            if (entry.originBinding != 0 && owner.originBinding != entry.originBinding) return false;
+            return true;
+        }
+
+        private GameObject CreateRemoteReloadSceneClone(GameObject prefab, Vector3 position,
+            bool shield, out string introClip, out string idleClip)
+        {
+            introClip = null;
+            idleClip = null;
+            // The clone is a pure visual: only rendering/animation components survive.  The
+            // template prefab's own controller supplies the clip names; Initialize is never
+            // called (RF-8(iii): intro/Deactivate animation semantics stay UNCOVERED).
+            BreakableShieldController shieldTemplate = prefab.GetComponent<BreakableShieldController>();
+            ShootProjectileOnGunfireDoer ampTemplate = prefab.GetComponent<ShootProjectileOnGunfireDoer>();
+            if (shield && shieldTemplate != null)
+            {
+                introClip = shieldTemplate.introAnimation;
+                idleClip = shieldTemplate.idleAnimation;
+            }
+            else if (ampTemplate != null)
+            {
+                introClip = ampTemplate.inAnimation;
+                idleClip = ampTemplate.idleAnimation;
+            }
+            GameObject holder = new GameObject("EtgmRemoteReloadScene_" + (shield ? "shield" : "amp"));
+            holder.SetActive(false);
+            holder.transform.position = position;
+            // Same parent-overload pattern as the existing visual staging code
+            // (EtgMultiplayerBashelliskDeathVisual.cs:246, EtgMultiplayerDragunIntroVisual.cs:163).
+            // The holder is inactive, so the clone's Awake/OnEnable stays deferred until the
+            // driving coroutine activates it after the stripped components are destroyed.
+            GameObject clone = UnityEngine.Object.Instantiate(prefab, holder.transform);
+            if (clone == null)
+            {
+                UnityEngine.Object.Destroy(holder);
+                return null;
+            }
+            clone.transform.localPosition = Vector3.zero;
+            StripReloadSceneAuthority(clone);
+            return holder;
+        }
+
+        private static bool ReloadSceneComponentKept(Component component)
+        {
+            if (component == null) return false;
+            if (component is Transform) return true;
+            if (component is Renderer) return true;
+            if (component is MeshFilter) return true;
+            if (component is ParticleSystem) return true;
+            if (component is tk2dSpriteAnimator) return true;
+            if (component is tk2dBaseSprite) return true;
+            if (component is tk2dSpriteAttachPoint) return true;
+            return false;
+        }
+
+        private static void StripReloadSceneAuthority(GameObject root)
+        {
+            if (root == null) return;
+            // Everything that could run gameplay authority (Projectile, SpeculativeRigidbody,
+            // HealthHaver, MajorBreakable, BreakableShieldController, ShootProjectileOnGunfireDoer,
+            // PickupObject, Gun, AIActor, colliders, rigidbodies, Wwise/AudioSource, PlayMaker ...)
+            // is disabled first and then destroyed; only renderers/animators/particles survive.
+            Component[] components = root.GetComponentsInChildren<Component>(true);
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component component = components[i];
+                if (component == null || ReloadSceneComponentKept(component)) continue;
+                try
+                {
+                    Collider collider = component as Collider;
+                    if (collider != null) collider.enabled = false;
+                    Collider2D collider2d = component as Collider2D;
+                    if (collider2d != null) collider2d.enabled = false;
+                    Behaviour behaviour = component as Behaviour;
+                    if (behaviour != null) behaviour.enabled = false;
+                    UnityEngine.Object.Destroy(component);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private void TrackRemoteReloadScene(int slot, RemoteReloadSceneEntry entry)
+        {
+            if (entry == null) return;
+            List<RemoteReloadSceneEntry> list;
+            if (!remoteReloadScenes.TryGetValue(slot, out list) || list == null)
+            {
+                list = new List<RemoteReloadSceneEntry>();
+                remoteReloadScenes[slot] = list;
+            }
+            while (list.Count >= RemoteReloadSceneCapacity)
+            {
+                RemoteReloadSceneEntry oldest = list[0];
+                list.RemoveAt(0);
+                RetireRemoteReloadSceneEntry(slot, oldest);
+            }
+            list.Add(entry);
+        }
+
+        private void RemoveRemoteReloadSceneEntry(int slot, RemoteReloadSceneEntry entry)
+        {
+            if (entry == null) return;
+            List<RemoteReloadSceneEntry> list;
+            if (remoteReloadScenes.TryGetValue(slot, out list) && list != null) list.Remove(entry);
+        }
+
+        private void RetireRemoteReloadSceneEntry(int slot, RemoteReloadSceneEntry entry)
+        {
+            if (entry == null) return;
+            List<RemoteReloadSceneEntry> list;
+            if (remoteReloadScenes.TryGetValue(slot, out list) && list != null) list.Remove(entry);
+            if (entry.holder != null)
+            {
+                try
+                {
+                    if (entry.pooled) DespawnGunVfx(entry.holder);
+                    else UnityEngine.Object.Destroy(entry.holder);
+                }
+                catch (Exception) { }
+                reloadSceneRetired++;
+            }
+            entry.holder = null;
+        }
+
+        private RemoteReloadSceneEntry FindRemoteReloadScenePlaced(int slot, int gunId, bool shield)
+        {
+            List<RemoteReloadSceneEntry> list;
+            if (!remoteReloadScenes.TryGetValue(slot, out list) || list == null) return null;
+            for (int i = 0; i < list.Count; i++)
+            {
+                RemoteReloadSceneEntry entry = list[i];
+                if (entry == null || !entry.placed || entry.holder == null) continue;
+                if (shield != entry.shield) continue;
+                if (gunId != 0 && entry.gunId != gunId) continue;
+                return entry;
+            }
+            return null;
+        }
+
+        // RF-9 placement: transient replay copies (flame/hole) belong to the slot's gun visual
+        // lease/session and are retired with it; placed Amp/Shield copies keep their own per-slot
+        // bounded list and are cleaned by session/epoch/floor/capacity in their driver routine.
+        private void RetireRemoteReloadSceneTransient(int slot)
+        {
+            List<RemoteReloadSceneEntry> list;
+            if (!remoteReloadScenes.TryGetValue(slot, out list) || list == null) return;
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                RemoteReloadSceneEntry entry = list[i];
+                if (entry != null && !entry.placed) RetireRemoteReloadSceneEntry(slot, entry);
+            }
+        }
+
+        private void LogReloadScene(string side, int slot, int gunId, string kind, string anchor,
+            GameObject prefab)
+        {
+            if (reloadSceneLogs++ >= ReloadSceneLogLimit) return;
+            // RF-6: both ends stamp DateTime.UtcNow.Ticks (same machine clock in the fixture), so
+            // the source capture line and the receiver spawn line can be joined across processes.
+            LogBoth("RELOADSCENE side=" + side + " utcTicks=" + DateTime.UtcNow.Ticks
+                + " t=" + Time.unscaledTime.ToString("F3", CultureInfo.InvariantCulture)
+                + " slot=" + slot + " case=" + ReloadSceneCaseFor(gunId) + " gun=" + gunId
+                + " kind=" + kind + " anchor=" + anchor
+                + " prefab=" + (prefab != null ? prefab.name : "<none>"));
+        }
+
         private Gun GunTemplateFor(Peer peer)
         {
             if (peer == null) return null;
@@ -2879,7 +3932,10 @@ namespace EtgMultiplayer
             if (remoteGunVfxLeases.Count >= GunVisualCacheCapacity)
             {
                 foreach (KeyValuePair<int, RemoteGunVfxLease> kv in remoteGunVfxLeases)
+                {
+                    RetireRemoteReloadSceneTransient(kv.Key);
                     RetireGunVfxLease(kv.Value);
+                }
                 remoteGunVfxLeases.Clear();
             }
             lease = new RemoteGunVfxLease { go = go };
@@ -2889,6 +3945,11 @@ namespace EtgMultiplayer
 
         private void RetireRemoteGunVfx(int slot)
         {
+            // #228 RF-9: transient reload-scene copies (flame jet/hole VFX) belong to the gun
+            // visual lease and are retired with it.  A scheduled interrupt spawn is NOT cancelled
+            // here (native keeps spawning after the gun left the hand); only a session/epoch
+            // change discards it, and the new visual's own lease retires later copies.
+            RetireRemoteReloadSceneTransient(slot);
             RemoteGunVfxLease lease;
             if (!remoteGunVfxLeases.TryGetValue(slot, out lease)) return;
             remoteGunVfxLeases.Remove(slot);
