@@ -45,12 +45,13 @@ namespace UnityEngine
         }
     }
     public sealed class GameObject { public bool activeInHierarchy = true; }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static float timeScale = 1f; }
     public static class Mathf
     {
         public static float Clamp(float a, float b, float c) { return Math.Max(b, Math.Min(c, a)); }
         public static int Clamp(int a, int b, int c) { return Math.Max(b, Math.Min(c, a)); }
         public static float Repeat(float a, float b) { return a - (float)Math.Floor(a / b) * b; }
+        public static int RoundToInt(float v) { return (int)Math.Round(v); }
     }
 }
 public static class BraveTime { public static float DeltaTime = 1f / 60; }
@@ -101,6 +102,15 @@ namespace EtgMultiplayer
         private static uint SourceMillisNow() { return 0u; }
         private void SourceClockCountMode(byte mode) { }
         private void LogBoth(string message) { }
+        // #246 主路径 TickProjectileSync 的下游依赖：TTL 剔除/late-create 分支不在本夹具验证范围，
+        // 只给签名对齐的空实现与字段（不复制产品逻辑；真实分支由 production/收端套件覆盖）。
+        private void PruneLateCreateProjectiles() { }
+        // 多变量声明字段未进抽取名单，按产品签名补最小 stub（星饥饿诊断分支，本夹具不判读数）。
+        private float replicaStarveSince, replicaStarveMaxAge;
+        private int replicaStarveEvents, replicaStarveFrames, replicaStarveCoalesced, replicaStarveLogs;
+        private long projectileTombstoneSkips;
+        private readonly Dictionary<uint, float> lateCreateProjectileIds = new Dictionary<uint, float>();
+        private long projectileLateCreateAttempted;
         private bool hosting, IsClient = true;
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = 135;   // #246（Revision 134→135）

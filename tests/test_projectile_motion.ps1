@@ -42,9 +42,12 @@ try {
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
         'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
-        'BroadcastProjectileChunk',
+        'BroadcastProjectileChunk', 'TickRemoteProjectiles',
         # #246 TickProjectileSync 直接调用：复制表现钟与其开关/状态（同一 Projectiles.cs 真实成员）。
-        'AdvanceReplicaPresentationClock', 'legacyReplicaClock', 'replicaClockLogged', 'replicaPresentationTime')
+        'AdvanceReplicaPresentationClock', 'legacyReplicaClock', 'replicaClockLogged', 'replicaPresentationTime',
+        # TickRemoteProjectiles 真实路径的诊断/限速/visual-only 成员（Projectiles.cs 真实定义，不复制逻辑）。
+        'replicaStarveDiag', 'replicaJumpCap', 'replicaStarveActive',
+        'ReplicaStarveObserve', 'visualOnlyReplicas', 'projectileLateCreateRecovered')
     # TickRemoteProjectiles 只做收端 TTL/星饥饿诊断，本夹具不调用；从 optional 摘除避免把
     # late-create/replica 诊断依赖链整体拖进生成文件（主路径仍由 TickProjectileSync/HandleProjectileSnapshot 覆盖）。
     $optional = @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
