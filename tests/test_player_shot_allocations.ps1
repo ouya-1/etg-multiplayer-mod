@@ -6,6 +6,7 @@ $run = Join-Path $project ('build\player-shot-allocations-' + (Get-Date -Format 
 $null = New-Item -ItemType Directory -Path $run
 $files = @('src/EtgMultiplayerPlayerShots.cs','src/EtgMultiplayerMod.cs',
     'src/EtgMultiplayerPlayerShotLease.cs','src/EtgMultiplayerProtocol.cs','src/EtgMultiplayerReliableStream.cs',
+    'src/EtgMultiplayerProjectileMotion.cs',
     'tests/PlayerShotLegacyLeaseFixture.cs','tests/PlayerShotAllocationTests.cs','tests/test_player_shot_allocations.ps1')
 $manifest = foreach ($file in $files) {
     $target = Join-Path $run $file
@@ -26,7 +27,7 @@ function Compile-Run([string]$Name, [string]$Text) {
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -utf8output -langversion:5 "-out:$exe" `
         $cs (Join-Path $run 'tests/PlayerShotAllocationTests.cs') (Join-Path $run 'tests/PlayerShotLegacyLeaseFixture.cs') `
         (Join-Path $run 'src/EtgMultiplayerPlayerShotLease.cs') (Join-Path $run 'src/EtgMultiplayerProtocol.cs') `
-        (Join-Path $run 'src/EtgMultiplayerReliableStream.cs')
+        (Join-Path $run 'src/EtgMultiplayerReliableStream.cs') (Join-Path $run 'src/EtgMultiplayerProjectileMotion.cs')
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed, not a caught mutation: $Name" }
     $output = @(& $exe)
     $exit = $LASTEXITCODE

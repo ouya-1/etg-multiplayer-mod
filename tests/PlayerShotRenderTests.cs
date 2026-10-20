@@ -89,6 +89,8 @@ namespace EtgMultiplayer
             public Vector3 position;
             public Vector2 velocity, scale;
             public float lastPacket, angle;
+            // #246：TickTeammateShot 读源采样时刻（0x77 记录 [20..23]）。
+            public uint sourceMillis;
         }
         private sealed class PlayerShot
         {
@@ -105,6 +107,11 @@ namespace EtgMultiplayer
         private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
         private long teammateShotsCreated;
         private int missing;
+        // #246：Lease.cs 全文参与编译所需的边界声明（产品定义在 PlayerShots/Projectiles/Mod.cs）。
+        private readonly SourceOffsetEstimator[] playerShotSourceOffset = new SourceOffsetEstimator[MaxPeers + 1];
+        private long projectileSnapshotShapeRejected;
+        internal static readonly bool replicaJumpCap = true;
+        private void LogBoth(string message) { }
         private Projectile prefab = new Projectile { sprite = new tk2dBaseSprite() };
         private Action onResolve;
         private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame)

@@ -41,10 +41,19 @@ namespace EtgMultiplayer
         private long shotHeaderRejected, shotFrameRejected, playerShotSnapshotsReceived;
         private long shotEndedLatchDrops, shotStaleSequenceDrops, shotDescriptionDrops, shotCapacityDrops;
         private int casings;
+        // #246：每 slot 源 offset 估计器（产品定义在 PlayerShots.cs，本离线夹具只需数组本身）。
+        private readonly SourceOffsetEstimator[] playerShotSourceOffset = new SourceOffsetEstimator[MaxPeers + 1];
+        // 产品 SampleArrivalTime 含队列延迟；离线夹具无队列，直接取 unscaledTime 以保持原断言期望。
+        private float SampleArrivalTime() { return Time.unscaledTime; }
+        // Lease.cs 全文参与编译：SourceClockDiagLog 需要的边界声明（产品定义在 Projectiles/Mod.cs）。
+        private long projectileSnapshotShapeRejected;
+        private void LogBoth(string message) { }
         private sealed class NetworkProjectile
         {
             public static int constructions;
             public uint id, sequence;
+            // #246：0x77 记录带源采样时刻（ReadPlayerShotFrame 写入）。
+            public uint sourceMillis;
             public ushort template, spriteId;
             public byte module, variant, kind, flags;
             public Vector3 position;
@@ -60,6 +69,9 @@ namespace EtgMultiplayer
             public PlayerShotOwnerLease ownerLease;
             public tk2dSprite visual;
             public float height, firstSeen, replayUntil;
+            // #246：源采样时钟与位置历史（HandlePlayerShots 使用）；类型由 ProjectileMotion.cs 提供。
+            public SourceSampleClock clock;
+            public ProjectileMotionHistory motion;
             public Color32 color;
             public bool countedMissing;
             public PlayerShot() { constructions++; }
