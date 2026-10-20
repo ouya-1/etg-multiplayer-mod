@@ -102,7 +102,7 @@
     "native",
     "performance"
   ],
-  "native_status": "wired_not_run",
+  "native_status": "native_passed",
   "native_entry": {
     "admitted": true,
     "issue_id": 70,
@@ -125,25 +125,25 @@
     "seconds_interpretation": "seconds 是每轮时长（PER-ROUND），不是整个 run 的单一全局预算：一次完整原版调用最多占用 Seconds 秒轮预算（driver 自己的 25s 轮 coroutine 上限不变），全局轮预算 = Groups × Seconds；wrapper 另加 setupMargin（180s）供启动/屏障/测量窗/存档审计，并把 roundSeconds/roundBudgetSeconds/setupMarginSeconds 写入回执，driver 证据同时发布 roundSeconds/roundBudgetSeconds，两端互相校验。",
     "fixture_health": 1000,
     "implementation_note": "已实现可执行原生入口，镜像 #75 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved/uncovered 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）。驱动只跟随真实脚本自己的链：Fire 的 prefix/postfix 对记录真正发出子节点的父子弹（Bullet.Fire 只在发起者是 Script 时复制 RootTransform，而链节点是普通 Bullet，所以子节点继承不到任何父信息，只能按调用栈归属）；Bullet.DoTick 的 postfix 采样节点自己的私有链状态与脚本位置；BulletScriptBehavior.HandleBulletDestruction 的 prefix 记原生 DestroyType；节点寿命按 Bullet.DoTick 与 Bullet.Task.Tick 的真实语义推为 32 tick 并在证据里给出推导。私有嵌套类型 LightningBullet 用 AccessTools.Inner 在运行时解析身份、按字段名读取 m_direction/m_sign/m_maxRemainingBullets/m_timeSinceLastTurn/m_truePosition；解析不到时发布为 unobserved 而不是用替代值作答。Performance 的 -Seconds 按每轮解释、全局轮预算 = Groups × Seconds（wrapper 加 setupMargin 仅供超时，不进入判据），Groups 轮全部跑满后测量窗仍为 Seconds；wrapper 与 driver 证据互相校验 roundSeconds/roundBudgetSeconds。Motion 观察在固定 8 轮上限与既有 25s 预算内做有界种子搜索（seed=7000001+i*7919），直到保留的一轮同时出现 IsPointInTile 生成点截断与立即 OverlapCast 截断；未保留的尝试在 Validate 前整轮丢弃（链/节点/worldId/来源计数回滚）并以 motionTrialSeeds/motionTrialsDiscarded/motionKeptSeed 发布，保留轮数仍为 1，不作为证据也不放宽 uncovered 门。尚未运行游戏，没有原生结果，不得读作通过。零寿命节点（spawnTick==endTick）单列 zeroLifetimeIds：跨端覆盖门只要求 lifetime>=1 tick 的节点被客机收到；零寿命节点以主机侧创建/销毁证据 + clientNotVisible=expected(0-lifetime) 记录，实际是否收到另记 clientVisibleActual。",
-    "status": "wired_not_run"
+    "status": "native_passed"
   },
-  "native_status_detail": "已接线未运行：驱动、实例记录与包装脚本均已就位，但没有任何原生结果。驱动已在本仓夹具编译单元（runner 的 RealPlayProbe.dll 那一份，63 个源 + 截断 guard）中独立编译通过；这不等于原生通过。",
+  "native_status_detail": "原生两轴通过（2026-10-20 r4；产品 a63f94f/635449FA…、wrapper 7ee62178…、record 7a1947ed…）。Motion: build/native70b-r4（case head=a63f94f；A checks 2238/0、B 19/0；rounds 1、keptSeed 7015839、trials [7000001,7007920,7015839] 丢弃 2；zero 4 / live 131 / covered 131、missingLive=0；geometryEnds=1 / overlapCast=5；A p50/p95/p99/max=16.581/20.224/21.617/112.075ms；B counters tombstoneSkips=0/createTombstoneSkips=0/unknownRemovals=1/lateCreateAttempted=0/lateCreateRecovered=0/lateCreateExpired=0/lateCreatePending=1）。Performance: build/native70c-r4（case head=65223cc7，为 #71 tests-only 提交，开跑前已核 diff a63f94f..HEAD -- src 为空、本票 4 路径未变；8/8 轮、roundBudgetSeconds=200；A checks 17383/0、B 19/0；zero 43 / live 1016 / covered 1016、missingLive=0；geometryEnds=1 / overlapCast=48；A p50/p95/p99/max=16.590/19.824/21.812/112.384ms；B counters tombstoneSkips=0/createTombstoneSkips=0/unknownRemovals=5/lateCreateAttempted=0/lateCreateRecovered=0/lateCreateExpired=5/lateCreatePending=0）。B 段 counters 自证：attempted≥recovered、recovered≤unknownRemovals、pending≈0（Motion pending=1 为收尾时未超时的未知 id 标记，无 live id 缺失）。",
   "uncovered": [
     "原版自己的 IsPointInTile 生成点截断与立即 OverlapCast 截断各自只有当场地上真的出现该情形才能正面确认；Motion 在既有预算内做有界种子搜索直到保留轮同时出现两类；若搜索内仍未出现则记 uncovered（不判通过），不用更弱的代理替代",
     "深度上限 246 只作为上界断言：票面明说不保证每次都达到，故只发布实际到达的深度与链长",
     "私有嵌套 LightningBullet 的字段若在运行时解析不到，相关链断言记 unobserved 而不是用源码默认值作答",
     "bank 扫描 0 命中记 FAIL_HARNESS，不判产品失败",
     "C5 对零寿命节点不提供逐 id 客机轨迹对照：这类节点在原版 1 tick 内 DieInAir，客机侧无该 id 的复制样本可比较（不可见属物理预期，不判同步缺陷，也不作为覆盖通过）",
-    "本轮未运行，资源、原生与性能三轴都没有结果；不覆盖关闭 issue 本身"
+    "资源/视觉轴不在本票 closure_requires（只含 native+performance）；saveAudit 中的 Unity Analytics 噪声属已知环境噪声，不计入本票判据"
   ],
-  "performance_status": "not_run",
+  "performance_status": "passed",
   "close_eligible": false,
   "verification": {
     "source": "manual_review_only",
     "resources": "not_verified",
     "test": "planned_not_implemented",
-    "native": "not_run",
-    "performance": "not_run"
+    "native": "passed",
+    "performance": "passed"
   },
-  "notes": "本票主题是链式/传递：LightningBullet 逐节点传导，所以驱动按「每支链的每一节」记账而不是只数总数。节点类别单位是 HelicopterLightning1.LightningBullet（原版私有嵌套类型），在运行时按类型身份认定。产品短命弹 create/remove 竞态的 late-create 恢复是有界残余不同步：恢复的复制体最多比主机弹多存在 0.75s（等 normal last-packet 超时才销毁），不是完整同步。尚未运行，不得读作通过。"
+  "notes": "本票主题是链式/传递：LightningBullet 逐节点传导，所以驱动按「每支链的每一节」记账而不是只数总数。节点类别单位是 HelicopterLightning1.LightningBullet（原版私有嵌套类型），在运行时按类型身份认定。产品短命弹 create/remove 竞态的 late-create 恢复是有界残余不同步：恢复的复制体最多比主机弹多存在 0.75s（等 normal last-packet 超时才销毁），不是完整同步。原生判据边界（momus-70b 口径）：r4 两轴 counters 的 lateCreateAttempted=0 说明本轮未被「快照晚到」路径命中，只证明墓碑毒化不再发生（unknownRemovals 未落永久墓碑、无 lifetime≥1 id 缺失），不证明所有短命弹都被恢复；恢复复制体 ≤0.75s 尾巴属已知残余（视觉/碰撞），不计关闭条件；saveAudit 中 Unity Analytics 噪声为已知环境噪声。r4 两轴已通过（Motion build/native70b-r4、Performance build/native70c-r4），读数见 native_status_detail。"
 }
