@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -34,6 +35,14 @@ namespace UnityEngine
     public class Transform
     {
         public Vector3 position; public Transform parent; public Quaternion localRotation;
+        public Vector3 right { get { return new Vector3(1, 0, 0); } }
+        public Quaternion rotation;
+        public Vector3 localPosition, localScale, lossyScale;
+        public Vector3 InverseTransformPoint(Vector3 value) { return value; }
+        public Vector3 TransformPoint(Vector3 value) { return value; }
+        public Transform Find(string name) { return null; }
+        public int childCount { get { return 0; } }
+        public Transform GetChild(int index) { return null; }
         public bool IsChildOf(Transform other)
         { for (Transform t = this; t != null; t = t.parent) if (t == other) return true; return false; }
     }
@@ -50,8 +59,17 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+        public static Vector3 zero { get { return new Vector3(0, 0, 0); } }
+        public static Vector3 up { get { return new Vector3(0, 1, 0); } }
+        public static Vector3 right { get { return new Vector3(1, 0, 0); } }
+        public Vector3 WithZ(float value) { return new Vector3(x, y, value); }
+        public static Vector3 operator *(Vector3 a, float f) { return new Vector3(a.x * f, a.y * f, a.z * f); }
+        public static Vector3 operator *(float f, Vector3 a) { return new Vector3(a.x * f, a.y * f, a.z * f); }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z); }
+        public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
     }
-    public struct Quaternion { public float z; public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; } }
+    public struct Quaternion { public float z; public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; }
+        public static Vector3 operator *(Quaternion q, Vector3 v) { return v; } }
     public struct Color
     {
         public float r, g, b, a;
@@ -70,7 +88,24 @@ namespace UnityEngine
         public Color GetColor(string key) { return flat; }
     }
     public class BoxCollider2D : Component { }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static float deltaTime; }
+    // #218 窄修：远端弹壳/弹夹重建调用原生 debris 生成与触发；夹具无 Unity 运行时，
+    // 用返回 null 的无声 stand-in 结束该路径（断言不覆盖 #218 原生表现）。
+    public static class Random { public static float value; }
+    public static class SpawnManager
+    {
+        public static GameObject SpawnDebris(GameObject prefab, Vector3 position, Quaternion rotation) { return null; }
+    }
+    public class ShellCasing : Component
+    {
+        public bool usesCustomTargetHeight;
+        public float customTargetHeight;
+        public void Trigger() { }
+    }
+    public class DebrisObject : Component
+    {
+        public void Trigger(Vector3 velocity, float torque) { }
+    }
     public static class Mathf
     {
         public static float Abs(float value) { return Math.Abs(value); }
@@ -78,6 +113,8 @@ namespace UnityEngine
         public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public const float Rad2Deg = 57.29578f;
         public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
+        public static int Max(int a, int b) { return Math.Max(a, b); }
+        public static float Max(float a, float b) { return Math.Max(a, b); }
     }
     public static class Resources
     {
@@ -123,8 +160,9 @@ public class tk2dBaseSprite : Component
     public void UpdateZDepth() { if (ThrowDepth) throw new InvalidOperationException("depth-update-injected"); }
 }
 public class tk2dSprite : tk2dBaseSprite { }
-public class tk2dSpriteAnimator : Component { public tk2dSpriteAnimation Library; public bool IsPlaying(string clip) { return false; } }
+public class tk2dSpriteAnimator : Component { public tk2dSpriteAnimation Library; public bool IsPlaying(string clip) { return false; } public tk2dSpriteAnimationClip GetClipByName(string name) { return null; } }
 public class tk2dSpriteAnimation { public object[] clips; }
+public class tk2dSpriteAnimationClip { public string name; public float fps; }
 public class Gun : UnityEngine.Object
 {
     public tk2dBaseSprite sprite;
@@ -137,10 +175,16 @@ public class Gun : UnityEngine.Object
     public bool IsHeroSword;
     public tk2dSpriteAnimator spriteAnimator;
     public string shootAnimation;
+    public string reloadAnimation, emptyReloadAnimation;
+    public float AdjustedReloadTime;
+    public GameObject shellCasing, clipObject;
+    public int shellsToLaunchOnReload, reloadShellLaunchFrame, clipsToLaunchOnReload, reloadClipLaunchFrame;
     public object CurrentOwner;
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule;
     public tk2dBaseSprite GetSprite() { return sprite; }
+    // #218 窄修：产品代码从 Gun 组件取 animator/debris；夹具 Gun 无真实组件树，返回 null（调用方均判空）。
+    public T GetComponent<T>() where T : class { return null; }
 }
 public class Projectile : Component { }
 public class ProjectileModule
@@ -193,10 +237,17 @@ namespace EtgMultiplayer
         // #215 窄修：LocalOriginBinding 定义在产品的 EtgMultiplayerIdentity.cs（不在本夹具提取的
         // Weapons.cs span 内），这里给最小 stand-in 使已有断言可编译运行；不复制产品逻辑。
         private uint LocalOriginBinding() { return localOriginBinding; }
+        // #218 窄修：产品协程（remote shell/clip 重建）在夹具无 Unity 运行时执行，用无声
+        // stand-in 满足编译；该夹具断言不覆盖 #218 行为，实机由 native 门覆盖。
+        private object StartCoroutine(IEnumerator routine) { return null; }
         // #215 窄修（sisyphus 裁定 = 方案 A 最小 stand-in）：本票在 Weapons.cs 新增的接收端
         // 操作记录只会被已提取的既有 span 调用（IngestWeaponFooter/UpdateRemoteGunVisual/
         // Dispose*/Prune）。该夹具只编译既有 span、其断言也不覆盖新行为，故用无声 stand-in
         // 满足编译；新逻辑由 compile 槽的真实产品产物覆盖，不在此复制实现。
+        // #218 窄修：产品 Mod.cs 的 ConfigEntry<float> cfgSendRateHz 被 Weapons.cs span 引用，
+        // 本夹具不提取 Mod.cs（BepInEx 类型不可用），用最小 stand-in 提供 20Hz 默认值。
+        private sealed class ConfigEntry<T> { public T Value; }
+        private readonly ConfigEntry<float> cfgSendRateHz = new ConfigEntry<float> { Value = 20f };
         private long remoteGunOperationResets;
         private readonly Dictionary<int, RemoteGunOperation> remoteGunOperations =
             new Dictionary<int, RemoteGunOperation>();

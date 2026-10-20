@@ -8,7 +8,7 @@ if ($Label -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid label' }
 $run = Join-Path $project ('local\weapon-presentation-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (Test-Path -LiteralPath $run) { throw 'Evidence exists' }
 $inputs = New-Item -ItemType Directory -Path (Join-Path $run 'inputs')
-foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerProtocol.cs')) {
+foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerPlayerShots.cs','EtgMultiplayerProtocol.cs')) {
     Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
 }
 foreach ($name in @('EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerMod.cs')) {
@@ -21,7 +21,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WeaponDescriptorTests.cs') -Des
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WeaponPresentationTickTests.cs') -Destination $inputs.FullName
 Copy-Item -LiteralPath $PSCommandPath -Destination $inputs.FullName
 $members = @{
-    'EtgMultiplayerWeapons.cs' = @(
+    'EtgMultiplayerWeapons.cs' = @('SpawnRemoteReloadClip','remoteReloadPeer','remoteReloadLastOp','StartRemoteReloadCasings','remoteReloadCancelSkips','RemoteReloadLog','RemoteReloadCasingRoutine','remoteReloadLogs','RemoteReloadLogLimit','remoteReloadLogAt','RemoteReloadLogSeconds','RemoteReloadRoutineCurrent',
         'NoRemoteGun','WeaponFooterSize','WeaponFooterOffset','WeaponPhaseOffset',
         'OverrideColorOffset','FlatColorOffset','PhaseIdle','PhaseThrowPrep',
         'WeaponDescriptorSize','WeaponDescriptorKindGun','RemoteWeaponDescriptor','RemoteGunVisual',
@@ -54,6 +54,7 @@ $members = @{
         'gunVfxReloadSpawned','gunVfxEmptySpawned','gunVfxRetired','gunVfxDropped','gunVfxOverCap',
         'WeaponSecondaryBlockSize','WeaponSecondaryOffset','RemoteSecondarySample','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchSecondaryGunSlots','lastLocalSecondaryGunId','lastLocalSecondaryBaseSprite','lastLocalSecondaryCollectionHash','lastLocalSecondaryContentHash','lastLocalSecondaryClipCount','lastLocalSecondaryPresent','localSecondarySwitches','secondaryPresenceSamples','secondaryFooterMisses','remoteSecondarySamplesReceived','remoteSecondaryRetired','remoteSecondarySpriteFallbacks','remoteSecondaryCollectionMismatches','lastSecondaryPhase','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual','CreateRemoteSecondaryGunVisual','ApplyRemoteSecondaryGunSprite','DisposeRemoteSecondaryGunVisual','SetRemoteGunVisualsVisible','SetRemoteGunRendererVisible','SlashPhase','localSwordAnimWasPlaying','localSlashUnobservableLogged','localSlashLatchUntil','SlashLatchSeconds'
     )
+    'EtgMultiplayerPlayerShots.cs' = @('RemoteCasingWorldPosition','SpawnRemoteShellCasing','RemoteGunClipFps','remoteCasingMountFallbacks','remoteCasingsSpawned')
     'EtgMultiplayerPlayerPresentation.cs' = @(
         'PresLink','PresBodyResource','PresShooterHidden','PresDowned','PresStealth','PresReady',
         'PresReasonCount','PresHiddenMask','RemotePresentation','remotePresentations',
@@ -67,7 +68,7 @@ $members = @{
     'EtgMultiplayerMod.cs' = @('PeerFloorMismatchSeconds','peerFloorMismatchSince','GhostFloorMismatchGraceSeconds')
 }
 & (Join-Path $project 'tools\extract_product_members.ps1') -Source $inputs.FullName `
-    -Out (Join-Path $inputs.FullName 'Product.cs') -Members $members -Usings @('System.Diagnostics')
+    -Out (Join-Path $inputs.FullName 'Product.cs') -Members $members -Usings @('System.Diagnostics','System.Collections')
 $protocol = Get-Content -LiteralPath (Join-Path $inputs.FullName 'EtgMultiplayerProtocol.cs') -Raw
 $revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);').Groups[1].Value
 if (!$revision) { throw 'Protocol revision not found' }
