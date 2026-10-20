@@ -35,8 +35,34 @@ if ($retained.ok -ne $true -or $retained.stage -cne 'compiled' -or
 }
 $actualSha = (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToUpperInvariant()
 if ($actualSha -cne $retained.retained.sha256.ToUpperInvariant()) { throw 'Candidate DLL SHA256 does not match result.json.' }
+$baselineHead = [string]$retained.baseline.head
 $head = (& git -C $root rev-parse HEAD).Trim()
-if ($retained.baseline.head -cne $head) { throw 'Candidate baseline.head does not match the current HEAD.' }
+# #193 r2 identity gate (momus-203 ruling, same shape as #203): the retained candidate may be
+# reused after a tests-only fix commit. The product identity is the retained DLL SHA plus an empty
+# src diff from candidateSourceCommit; any changed path outside this ticket's test files is refused.
+$ancestorOk = $false
+& git -C $root merge-base --is-ancestor $baselineHead $head 2>$null
+$ancestorOk = ($LASTEXITCODE -eq 0)
+$diffFiles = @(& git -C $root diff --name-only ($baselineHead + '..' + $head))
+$srcDiffFiles = @(& git -C $root diff --name-only ($baselineHead + '..' + $head) -- src)
+$allowedTestPaths = @(
+    'tests/DynamitePartsPoseInstance.cs',
+    'tests/test_dynamite_parts_pose_native.ps1',
+    'tests/projectile-instances/dynamite-parts-pose.json'
+)
+$testsOnly = $true
+foreach ($file in $diffFiles) { if ($allowedTestPaths -cnotcontains $file) { $testsOnly = $false } }
+if (-not $ancestorOk) {
+    throw ('Candidate baseline.head ' + $baselineHead + ' is not an ancestor of HEAD ' + $head + '.')
+}
+if ($srcDiffFiles.Count -gt 0) {
+    throw ('Candidate reuse refused: product src changed since candidateSourceCommit: ' + ($srcDiffFiles -join ','))
+}
+if (-not $testsOnly) {
+    throw ('Candidate reuse refused: delta files are not #193 test files only: ' + ($diffFiles -join ','))
+}
+$deltaText = if ($diffFiles.Count -eq 0) { '<none>' } else { $diffFiles -join ',' }
+Write-Output ('CANDIDATE-SOURCE candidateSourceCommit=' + $baselineHead + ' head=' + $head + ' deltaFiles=' + $deltaText + ' dllSha=' + $actualSha + ' note=tests-only successor commit; product src unchanged')
 $instancePath = Join-Path $PSScriptRoot ('projectile-instances\' + $instance + '.json')
 $record = Get-Content -LiteralPath $instancePath -Raw | ConvertFrom-Json
 if ($record.schema -ne 1 -or $record.issue_id -ne $issueId -or $record.instance -cne $instance -or
@@ -178,7 +204,10 @@ $case = [ordered]@{
     seconds = $Seconds
     runnerExit = $runnerExit
     remainingGamePids = $remaining
-    candidate = [ordered]@{ productPath = $product; dllSha256 = $actualSha; baselineHead = $retained.baseline.head; head = $head }
+    candidate = [ordered]@{ productPath = $product; dllSha256 = $actualSha;
+        candidateSourceCommit = $baselineHead; baselineHead = $baselineHead; head = $head;
+        candidateDeltaFiles = $diffFiles; srcDiffFiles = $srcDiffFiles;
+        note = 'tests-only successor commit; product src unchanged (identityFence src rows unchanged)' }
     gates = $details.gates
     problems = $gateProblems
     details = $details

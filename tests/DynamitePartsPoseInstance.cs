@@ -67,6 +67,7 @@ public sealed partial class RealPlayProbe
     private string dynamiteHarnessReason;
     private bool dynamiteValidated, dynamitePassed;
     private string dynamiteSeed;
+    private string dynamiteMeasurement = "Motion";
     private int dynamiteSampleDrops;
     private string dynamiteCurrentPhase = "startup";
     private string dynamiteBindingProblem;
@@ -162,6 +163,52 @@ public sealed partial class RealPlayProbe
     private static string DynamiteF(float value)
     {
         return value.ToString("0.######", CultureInfo.InvariantCulture);
+    }
+
+    // The runner forwards its canonical lower-case observation token ('motion'/'performance'); the
+    // record/ticket/evidence vocabulary is TitleCase. Map case-insensitively to the canonical name
+    // and fail as HARNESS on anything else instead of publishing a non-canonical measurement.
+    private string DynamiteCanonicalMeasurement()
+    {
+        string raw = Arg("-etgm-projectile-observation");
+        if (String.Equals(raw, "Motion", StringComparison.OrdinalIgnoreCase)) return "Motion";
+        if (String.Equals(raw, "Performance", StringComparison.OrdinalIgnoreCase)) return "Performance";
+        DynamiteHarnessFailure("unknown measurement argument: " + (raw ?? "<none>"));
+        return "Motion";
+    }
+
+    // The shared instance path (RealPlayProjectileInstance) publishes the arena identity from its own
+    // run; this entry has its own check group, so it must capture the same live identity here. The
+    // values are read from the installed fixture arena, never asserted: an arena that does not
+    // validate or is not the generated entrance fails as HARNESS.
+    private void DynamiteCaptureArenaIdentity(RoomHandler room)
+    {
+        if (!ProjectileInstanceArena.Enabled) return;
+        instanceArenaRequested = true;
+        string arenaProblem;
+        int roomIndex;
+        int prototypeIndex;
+        instanceArenaIdentityOk = ProjectileInstanceArena.Validate(room, out arenaProblem, out roomIndex, out prototypeIndex);
+        instanceArenaRoomIndex = roomIndex;
+        instanceArenaPrototypeIndex = prototypeIndex;
+        instanceArenaProblem = arenaProblem;
+        instanceArenaEntrance = ProjectileInstanceArena.IsGeneratedEntrance(room);
+        ProjectileInstanceArena.CountGeneratedCells(room, out instanceArenaOpenCells, out instanceArenaTotalCells);
+        try
+        {
+            instanceArenaLayoutHash = Convert.ToUInt32(Call("LocalLayoutHash"))
+                .ToString("X8", CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { instanceArenaLayoutHash = null; }
+        instanceArenaIdentity = ProjectileInstanceArena.DescribePrototype(ProjectileInstanceArena.Prototype);
+        Log("DYNAMITE-PARTS ARENA " + (instanceArenaIdentity ?? "<none>")
+            + " identity=" + (instanceArenaIdentityOk ? 1 : 0)
+            + " entrance=" + (instanceArenaEntrance ? 1 : 0)
+            + " problem=" + (arenaProblem ?? "<none>"));
+        if (!instanceArenaIdentityOk)
+            DynamiteHarnessFailure("fixture arena identity: " + (arenaProblem ?? "unknown"));
+        if (!instanceArenaEntrance)
+            DynamiteHarnessFailure("fixture arena is not the generated entrance room");
     }
 
     // ---------------------------------------------------------------- discovery / binding truth
@@ -865,6 +912,8 @@ public sealed partial class RealPlayProbe
             yield break;
         }
         RoomHandler room = player.CurrentRoom;
+        dynamiteMeasurement = DynamiteCanonicalMeasurement();
+        DynamiteCaptureArenaIdentity(room);
         RequestFixtureHealth();
         yield return Wait("dynamite-parts session", delegate { return DynamiteSessionReady(); },
             dynamiteRequestedSeconds + 30f, delegate
@@ -1155,7 +1204,7 @@ public sealed partial class RealPlayProbe
         Dictionary<string, object> evidence = ChancebulonObject(
             "schema", 1, "issue", DynamitePartsPoseIssue, "instanceId", DynamitePartsPoseInstanceId,
             "testId", DynamitePartsPoseTestId, "projectileId", DynamitePartsPoseProjectileId, "role", role,
-            "measurement", Arg("-etgm-projectile-observation") ?? "Motion",
+            "measurement", dynamiteMeasurement,
             "seed", dynamiteSeed, "measuredRevision", (int)WireProtocol.Revision,
             "wallClock", "DateTimeOffset.UtcNow Unix ms on the shared machine clock (published as wallMs)",
             "behaviorStateMachinePumped", false,
@@ -1191,6 +1240,12 @@ public sealed partial class RealPlayProbe
             "arenaRequested", instanceArenaRequested,
             "arenaIdentityOk", instanceArenaIdentityOk,
             "arenaEntrance", instanceArenaEntrance,
+            "arenaProblem", instanceArenaProblem,
+            "arenaLayoutHash", instanceArenaLayoutHash,
+            "arenaRoomIndex", instanceArenaRoomIndex,
+            "arenaPrototypeIndex", instanceArenaPrototypeIndex,
+            "arenaOpenCells", instanceArenaOpenCells,
+            "arenaTotalCells", instanceArenaTotalCells,
             "arenaIdentity", instanceArenaIdentity,
             "windowRule", "one sample per rendered frame on each peer; rows join on wallMs within "
                 + "100 ms; the child phase must never be filled from the root 0x10 clip",
