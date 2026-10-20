@@ -1,11 +1,29 @@
 using System;
 using System.Collections.Generic;
 
-// #246 离线 smoke：F1/F2（0x77 24B 头 roundtrip/版本拒绝）+ F3（会话/楼层/绑定门）。
-// Unity-free；正例走产品 BuildPlayerShotHeader/IsCompletePlayerShotPacket 抽取成员，
-// fixture 只提供 Peer/owner 链的最小引导，不复制产品逻辑。
-// F4/F5 只有 builder 级部分证据（header 字段/序列单调），收端去重与中继缓存路径 UNCOVERED；
-// F6b/F7/F8-F17（0x30 头/handler 门/拆包/时钟语义）本 smoke 显式标 UNCOVERED（不冒充 PASS）。
+// 0x30 handler / relay batch 夹具的最小 Vector/Time 声明（global namespace：
+// 生成 Product.cs 不引用 Unity 程序集，抽取成员按非限定名解析到这些类型）。
+public struct Vector2
+{
+    public float x, y;
+    public Vector2(float x, float y) { this.x = x; this.y = y; }
+    public float sqrMagnitude { get { return x * x + y * y; } }
+}
+public struct Vector3
+{
+    public float x, y, z;
+    public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+}
+public static class Time { public static float unscaledTime; }
+
+// #246 离线 smoke：F1/F2（0x77 24B 头 roundtrip/版本拒绝）+ F3（会话/楼层/绑定门）
+// + F5（中继批 BuildPlayerShotProductionBatch 头/记录字节保真）
+// + F7（0x30 16B handler 版本/长度门 134/135）。
+// Unity-free；正例走产品抽取成员，fixture 只提供状态机/owner 链最小声明，不复制产品逻辑。
+// F4（收端同 seq/旧 seq 去重）是 HandlePlayerShots 内联规则，需完整收端夹具 → UNCOVERED；
+// F6b/F8-F17（拆包/时钟语义）同样 UNCOVERED，不冒充 PASS。
+// fixture：产品 BuildPlayerShotHeader/IsCompletePlayerShotPacket/HandleProjectileSnapshot/
+// BuildPlayerShotProductionBatch 抽取成员，其余为编译所需最小声明。
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -18,6 +36,51 @@ namespace EtgMultiplayer
         private const byte MsgPlayerShots = 0x77, MsgPlayerShotEnds = 0x78;
         private const byte ProtocolRevision = /* REVISION */135;
 
+        // ---- 0x30 handler smoke 夹具（F7）：产品 HandleProjectileSnapshot 的编译所需最小面 ----
+        private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles =
+            new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles =
+            new Dictionary<uint, NetworkProjectile>();
+        private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
+        private readonly Dictionary<uint, bool> lateCreateProjectileIds = new Dictionary<uint, bool>();
+        private long projectileSnapshotShapeRejected, projectileSnapshotsReceived, projectileLateCreateAttempted, projectileTombstoneSkips;
+        private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockAnomalies, sourceClockRelocations;
+        private SourceOffsetEstimator projectileSourceOffset;
+        private sealed class Projectile { }
+        private enum CoreDamageTypes { None }
+        private sealed class NetworkProjectile
+        {
+            public uint id, sequence, sourceMillis;
+            public ushort owner, template, spriteId;
+            public byte kind, flags, module, variant;
+            public Vector3 position;
+            public Vector2 velocity, scale;
+            public float damage, angle, lastPacket, receivedAt;
+            public CoreDamageTypes damageTypes;
+            public Projectile projectile;
+            public SourceSampleClock clock;
+            public bool relocateFrame;
+            public ProjectileMotionHistory motion;
+        }
+        private void ProfileEntityRecords(int count) { }
+        private void PruneLateCreateProjectiles() { }
+        private float SampleArrivalTime() { return /* ARRIVAL */10f; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private static bool IsProjectileSampleNewer(uint incoming, uint previous)
+        { return unchecked((int)(incoming - previous)) > 0; }
+
+        // ---- F5 relay 批夹具：产品 BuildPlayerShotProductionBatch 的 relay 分支（local=null）----
+        private sealed class PlayerShot { }
+        private sealed class PlayerShotProductionEntry
+        {
+            public byte[] header, record;
+            public uint id, sampleMillis;
+            public PlayerShot local;
+            public PlayerShotOwnerLease owner;
+        }
+        private byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease expected) { return null; }
+        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis) { return null; }
+
         // 产品 BuildPlayerShotHeader 只调用本引导填写 localPlayerShotOwner（真实实现依赖 Peer/会话链）。
         private bool PrepareLocalPlayerShotOwner()
         {
@@ -26,6 +89,8 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // 产品抽取成员是实例成员；fixture 用单实例 Host 驱动（Main 必须 static）。
+        private static readonly EtgMultiplayerPlugin Host = new EtgMultiplayerPlugin();
         private static int checks, failures;
         private static void Case(string name, Func<bool> body)
         {
@@ -53,26 +118,26 @@ namespace EtgMultiplayer
         {
             Case("F1", delegate
             {
-                byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 123456u);
+                byte[] packet = Host.BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 123456u);
                 return SameHeader(packet, MsgPlayerShots, 1, 1, 1u, 2, 0xAABBCCDDu, 123456u)
-                    && IsCompletePlayerShotPacket(packet, false);
+                    && Host.IsCompletePlayerShotPacket(packet, false);
             });
             Case("F2", delegate
             {
-                byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 123456u);
+                byte[] packet = Host.BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 123456u);
                 packet[7] = 134;
-                bool rejectLow = !IsCompletePlayerShotPacket(packet, false);
+                bool rejectLow = !Host.IsCompletePlayerShotPacket(packet, false);
                 packet[7] = 136;
-                bool rejectHigh = !IsCompletePlayerShotPacket(packet, false);
+                bool rejectHigh = !Host.IsCompletePlayerShotPacket(packet, false);
                 packet[7] = ProtocolRevision;
                 byte[] shortPacket = new byte[PlayerShotHeaderSize + PlayerShotRecordSize - 1];
                 Array.Copy(packet, shortPacket, shortPacket.Length);
-                return rejectLow && rejectHigh && !IsCompletePlayerShotPacket(shortPacket, false)
-                    && IsCompletePlayerShotPacket(packet, false);
+                return rejectLow && rejectHigh && !Host.IsCompletePlayerShotPacket(shortPacket, false)
+                    && Host.IsCompletePlayerShotPacket(packet, false);
             });
             Case("F3", delegate
             {
-                byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 1u);
+                byte[] packet = Host.BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 1u);
                 byte[] sequenceZero = (byte[])packet.Clone();
                 sequenceZero[8] = sequenceZero[9] = sequenceZero[10] = sequenceZero[11] = 0;
                 byte[] floorNegative = (byte[])packet.Clone();
@@ -81,33 +146,73 @@ namespace EtgMultiplayer
                 BitConverter.GetBytes(0u).CopyTo(bindingZero, 16);
                 byte[] slotOutOfRange = (byte[])packet.Clone();
                 slotOutOfRange[5] = (byte)(MaxPeers + 1);
-                bool reject = !IsCompletePlayerShotPacket(sequenceZero, false)
-                    && !IsCompletePlayerShotPacket(floorNegative, false)
-                    && !IsCompletePlayerShotPacket(bindingZero, false)
-                    && !IsCompletePlayerShotPacket(slotOutOfRange, false);
+                bool reject = !Host.IsCompletePlayerShotPacket(sequenceZero, false)
+                    && !Host.IsCompletePlayerShotPacket(floorNegative, false)
+                    && !Host.IsCompletePlayerShotPacket(bindingZero, false)
+                    && !Host.IsCompletePlayerShotPacket(slotOutOfRange, false);
                 // F3 的 host 归属路径（TryPlayerShotOwner/PlayerShotOwnerContextCurrent）依赖 Peer 会话链，本 smoke 不覆盖。
                 return reject;
             });
-            // F4/F5 部分证据（非 PASS 状态）：builder 级序列单调与同源头字段稳定性；
-            // 收端去重（HandlePlayerShots）与中继缓存（EnqueuePlayerShotRelay/BuildPlayerShotProductionBatch）
-            // 不在 Lease-only 抽取集，保持 UNCOVERED，交完整夹具窗口。
-            try
+            // F4 收端同 seq/旧 seq 去重在 HandlePlayerShots 内联（需 Peer/owner/lease/casing 全状态机），
+            // 且产品没有独立可抽取的 freshness helper → 本 smoke 不覆盖，result.uncovered 明确列 F4。
+            Case("F5", delegate
             {
-                byte[] first = BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 777u);
-                byte[] second = BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 777u);
-                uint firstSequence = BitConverter.ToUInt32(first, 8);
-                uint secondSequence = BitConverter.ToUInt32(second, 8);
-                bool monotonic = secondSequence == firstSequence + 1 && firstSequence != 0 && secondSequence != 0;
-                bool headerTimeStable = BitConverter.ToUInt32(first, PlayerShotSourceOffset) == 777u
-                    && BitConverter.ToUInt32(second, PlayerShotSourceOffset) == 777u
-                    && BitConverter.ToInt32(first, 12) == BitConverter.ToInt32(second, 12)
-                    && BitConverter.ToUInt32(first, 16) == BitConverter.ToUInt32(second, 16);
-                Console.WriteLine((monotonic && headerTimeStable ? "PARTIAL F4" : "PARTIAL-FAIL F4")
-                    + " builder-sequence-monotonic=header-time-stable; receiver-dedupe=UNCOVERED");
-                Console.WriteLine((headerTimeStable ? "PARTIAL F5" : "PARTIAL-FAIL F5")
-                    + " header-time-fields-stable; relay-copy-fidelity=UNCOVERED");
-            }
-            catch (Exception error) { Console.WriteLine("PARTIAL-FAIL F4/F5 " + error.Message); }
+                // 0x77 中继批：源包头 24B 经 BuildPlayerShotProductionBatch relay 分支（local=null）
+                // 原样拷贝，只重写 [4] type / [6] count —— 逐字节比对必须一致集合。
+                byte[] source = Host.BuildPlayerShotHeader(MsgPlayerShots, 1, PlayerShotRecordSize, 777u);
+                for (int i = 0; i < PlayerShotRecordSize; i++) source[PlayerShotHeaderSize + i] = (byte)(i * 7 + 1);
+                PlayerShotProductionEntry entry = new PlayerShotProductionEntry
+                {
+                    header = new byte[PlayerShotHeaderSize],
+                    record = new byte[PlayerShotRecordSize],
+                    id = 9u,
+                    local = null,
+                    owner = Host.localPlayerShotOwner
+                };
+                Array.Copy(source, 0, entry.header, 0, PlayerShotHeaderSize);
+                Array.Copy(source, PlayerShotHeaderSize, entry.record, 0, PlayerShotRecordSize);
+                List<PlayerShotProductionEntry> entries = new List<PlayerShotProductionEntry> { entry };
+                byte[] relayed = Host.BuildPlayerShotProductionBatch(entries, false);
+                if (relayed == null || relayed.Length != PlayerShotHeaderSize + PlayerShotRecordSize) return false;
+                bool mustEqual = relayed[4] == MsgPlayerShots && relayed[6] == 1
+                    && BitConverter.ToUInt32(relayed, 0) == BitConverter.ToUInt32(source, 0)
+                    && relayed[7] == source[7]
+                    && BitConverter.ToUInt32(relayed, 8) == BitConverter.ToUInt32(source, 8)
+                    && BitConverter.ToInt32(relayed, 12) == BitConverter.ToInt32(source, 12)
+                    && BitConverter.ToUInt32(relayed, 16) == BitConverter.ToUInt32(source, 16)
+                    && BitConverter.ToUInt32(relayed, PlayerShotSourceOffset) == 777u;
+                for (int i = 0; i < PlayerShotRecordSize; i++)
+                    if (relayed[PlayerShotHeaderSize + i] != source[PlayerShotHeaderSize + i]) mustEqual = false;
+                // 重复 flush 不重打：同一 entry 再构一次，头时间字段/记录仍逐字节一致。
+                byte[] again = Host.BuildPlayerShotProductionBatch(entries, false);
+                bool stable = again != null && again.Length == relayed.Length;
+                if (stable) for (int i = 0; i < relayed.Length; i++) if (again[i] != relayed[i]) stable = false;
+                return mustEqual && stable;
+            });
+            Case("F7", delegate
+            {
+                // 0x30 16B handler 版本/长度门（134 拒绝、135 接受；[7]!=0、count>24、旧 12B 拒绝）。
+                Time.unscaledTime = 10f;
+                byte[] valid = new byte[ProjectileHeaderSize];
+                BitConverter.GetBytes(0x4D475445u).CopyTo(valid, 0);
+                valid[4] = 0x30; valid[5] = ProtocolRevision; valid[6] = 0; valid[7] = 0;
+                BitConverter.GetBytes(1u).CopyTo(valid, 8);
+                BitConverter.GetBytes(1000u).CopyTo(valid, ProjectileSourceOffset);
+                long received = Host.projectileSnapshotsReceived;
+                long rejected = Host.projectileSnapshotShapeRejected;
+                Host.HandleProjectileSnapshot(valid);
+                bool accepted135 = Host.projectileSnapshotsReceived == received + 1 && Host.projectileSnapshotShapeRejected == rejected;
+                byte[] low = (byte[])valid.Clone(); low[5] = 134;
+                byte[] high = (byte[])valid.Clone(); high[5] = 136;
+                byte[] reserved = (byte[])valid.Clone(); reserved[7] = 1;
+                byte[] tooMany = new byte[ProjectileHeaderSize + 25 * ProjectileRecordSize];
+                Array.Copy(valid, tooMany, ProjectileHeaderSize); tooMany[6] = 25;
+                byte[] oldLayout = new byte[12];
+                int before = 0;
+                foreach (byte[] bad in new[] { low, high, reserved, tooMany, oldLayout }) { Host.HandleProjectileSnapshot(bad); before++; }
+                return accepted135 && Host.projectileSnapshotShapeRejected == rejected + before
+                    && Host.projectileSnapshotsReceived == received + 1;
+            });
             Console.WriteLine("HYBRID-SOURCE-CLOCK checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

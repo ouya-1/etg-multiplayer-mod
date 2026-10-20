@@ -23,6 +23,8 @@ $null = New-Item -ItemType Directory -Path $Out
 $sources = @(
     "src/EtgMultiplayerPlayerShotLease.cs",
     "src/EtgMultiplayerPlayerShots.cs",
+    "src/EtgMultiplayerPlayerShotProduction.cs",
+    "src/EtgMultiplayerProjectiles.cs",
     "src/EtgMultiplayerProtocol.cs"
 )
 $fixtureName = "HybridSourceClockTests.cs"
@@ -52,7 +54,7 @@ try {
         $nodes = @($roots[$file].DescendantNodes() | Where-Object {
             if ($_.Parent.Identifier.ValueText -ne "EtgMultiplayerPlugin") { return $false }
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-                return $_.Declaration.Variables.Identifier.ValueText -contains $name
+                return $_.Declaration.Variables.Identifier.ValueText -ccontains $name
             }
             return $_.Identifier.ValueText -ceq $name
         })
@@ -62,7 +64,8 @@ try {
         $null = $generated.Append($text.Substring($node.Span.Start, $node.Span.Length)).Append("`n")
     }
     $generated = [Text.StringBuilder]::new();
-    $null = $generated.Append("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`n")
+    # 夹具在 global namespace 提供 Vector2/Vector3/Time（抽取成员不依赖 Unity 程序集）。
+    $null = $generated.Append("using System;`nusing System.Collections.Generic;`n")
     $null = $generated.Append("namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     foreach ($name in @("PlayerShotHeaderSize", "PlayerShotSourceOffset", "PlayerShotOwnerLease",
         "localPlayerShotOwner", "BuildPlayerShotHeader", "IsCompletePlayerShotPacket")) {
@@ -70,6 +73,10 @@ try {
     }
     foreach ($name in @("PlayerShotRecordSize", "playerShotSequence")) {
         Append-Member "src/EtgMultiplayerPlayerShots.cs" $name $generated
+    }
+    Append-Member "src/EtgMultiplayerPlayerShotProduction.cs" "BuildPlayerShotProductionBatch" $generated
+    foreach ($name in @("HandleProjectileSnapshot", "ProjectileHeaderSize", "ProjectileSourceOffset", "ProjectileRecordSize")) {
+        Append-Member "src/EtgMultiplayerProjectiles.cs" $name $generated
     }
     $null = $generated.Append("} }`n")
     [IO.File]::WriteAllText((Join-Path $Out "Product.cs"), $generated.ToString(), [Text.UTF8Encoding]::new($false))
@@ -81,8 +88,12 @@ try {
     $csc = Join-Path $env:WINDIR "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe not found" }
     $exe = Join-Path $Out "HybridSourceClockTests.exe"
+    $framework = Join-Path $env:WINDIR "Microsoft.NET/Framework64/v4.0.30319"
     $compileArgs = @("-nologo", "-noconfig", "-utf8output", "-langversion:5", "-out:$exe",
-        (Join-Path $Out "Product.cs"), (Join-Path $Out "Fixture.cs"))
+        ("-r:" + (Join-Path $framework "System.dll")),
+        ("-r:" + (Join-Path $framework "System.Core.dll")),
+        (Join-Path $Out "Product.cs"), (Join-Path $Out "Fixture.cs"),
+        (Join-Path $project "src/EtgMultiplayerProjectileMotion.cs"))
     $compileLog = @(& $csc @compileArgs 2>&1 | ForEach-Object { "$_" })
     $compileLog | Set-Content -LiteralPath (Join-Path $Out "compile.log") -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
@@ -96,13 +107,13 @@ try {
     $summary = @($runLog | Where-Object { $_ -match "^HYBRID-SOURCE-CLOCK checks=" })
     if ($summary.Count -ne 1) { throw "Test did not finish" }
     $result.summary = $summary[0]
-    $statuses = @("F1", "F2", "F3");
+    $statuses = @("F1", "F2", "F3", "F5", "F7");
     foreach ($id in $statuses) {
         $line = @($runLog | Where-Object { $_ -match ("^(PASS|FAIL) " + $id + "($| )") });
         $status = if ($line.Count -eq 1 -and $line[0].StartsWith("PASS")) { "PASS" } else { "FAIL" }
         $result.cases += [ordered]@{ id = $id; status = $status }
     }
-    $result.uncovered = @("F6b", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17") |
+    $result.uncovered = @("F4", "F6b", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17") |
         ForEach-Object { [ordered]@{ id = $_; status = "UNCOVERED"; reason = "smoke window: needs full 0x30 handler/relay/clock fixture; not PASS evidence" } }
     $result.offline = if ($testExit -eq 0 -and $result.failures.Count -eq 0) { "PASS" } else { "FAIL" }
     $result.status = "COMPLETE"
