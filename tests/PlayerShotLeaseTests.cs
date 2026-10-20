@@ -125,6 +125,8 @@ public class GameManager
     public static bool HasInstance { get { return true; } }
     public readonly PlayerController PrimaryPlayer = new PlayerController();
 }
+// #246：渲染/接收路径引用本地 hit-stop 钟；lease 离线路径不推进表现，只给可设值边界。
+public static class BraveTime { public static float DeltaTime = 1f / 60f; }
 public static class StaticReferenceManager
 {
     public static readonly List<Projectile> AllProjectiles = new List<Projectile>();
@@ -148,6 +150,10 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        // #246：生成路径引用的产品成员在 Mod.cs/Projectiles.cs（不在本编译集），按边界给最小声明。
+        private float SampleArrivalTime() { return Time.unscaledTime; }
+        private long projectileSnapshotShapeRejected;
+        internal static readonly bool replicaJumpCap = true;
         private sealed partial class Peer
         {
             public PeerHandle handle;
@@ -304,7 +310,7 @@ namespace EtgMultiplayer
 #if PLAYER_SHOT_PRODUCTION
             // Admission tests need an exact record set. Production scheduling
             // is exercised by the complete-source production suite.
-            return WrapWorldPacket(BuildPlayerShotPacket(new List<PlayerShot> { localPlayerShots[projectile] }, 0, 1));
+            return WrapWorldPacket(BuildPlayerShotPacket(new List<PlayerShot> { localPlayerShots[projectile] }, 0, 1, 0u));
 #else
             SendPlayerShots(new List<PlayerShot> { localPlayerShots[projectile] }, 0, 1);
             return sent[0].data;
@@ -326,7 +332,7 @@ namespace EtgMultiplayer
             foreach (uint id in ids) shots.Add(localPlayerShots[Capture(id)]);
             sent.Clear();
 #if PLAYER_SHOT_PRODUCTION
-            return WrapWorldPacket(BuildPlayerShotPacket(shots, 0, shots.Count));
+            return WrapWorldPacket(BuildPlayerShotPacket(shots, 0, shots.Count, 0u));
 #else
             SendPlayerShots(shots, 0, shots.Count);
             return sent[0].data;

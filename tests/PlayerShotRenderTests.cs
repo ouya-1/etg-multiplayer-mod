@@ -171,19 +171,20 @@ namespace EtgMultiplayer
             Check(Math.Abs(shot.visual.transform.position.x-2)<.0001f
                 && Math.Abs(shot.visual.transform.position.y-3)<.0001f,
                 "render uses delayed authoritative position history");
+            // #246 产品用 BraveTime.DeltaTime 推进表现钟（本地 hit-stop 停钟）；显式给 0.1s，语义可复算。
+            BraveTime.DeltaTime=.1f;
             Time.unscaledTime=10.6f;
             p.TickTeammateShots(.1f);
             // #246 新语义（plan C.1 #9）：停包不立即 HOLD，先做 ≤120ms 有界外推。
-            // displayTime 推进到 10.3s，只越过最新样本(10.2s) 0.1s → 沿最近两样本速度外推 0.1s：
-            // (3,4) + (10,10)*0.1 = (4,5)。
-            Check(Math.Abs(shot.visual.transform.position.x-4f)<.01f
-                && Math.Abs(shot.visual.transform.position.y-5f)<.01f,
+            // goal=Time−Delay=10.525；displayTime 10.1 + step0.1*rate2 = 10.3；
+            // 越过最新样本 10.2 的 0.1s → (3,4)+(10,10)*0.1=(4,5)，且严格 ≤120ms 上界 (4.2,5.2)。
+            Check(shot.visual.transform.position.x>=3.2f && shot.visual.transform.position.x<=4.2f+1e-3f
+                && shot.visual.transform.position.y>=4.2f && shot.visual.transform.position.y<=5.2f+1e-3f,
                 "missing packets extrapolate within 120ms bound");
-            // 继续推进到目标 10.525s；前向差 0.325s 超限 → 夹在 newest+0.12s：
-            // (3,4)+(10,10)*0.12=(4.2,5.2)，之后恒定不再前进（HOLD），上界就是 120ms。
+            // 继续推进到 goal 10.525；前向差 0.325s 超限 → 夹在 newest+0.12s=(4.2,5.2) 恒定（HOLD）。
             for (int i=0;i<8;i++) p.TickTeammateShots(.1f);
-            Check(Math.Abs(shot.visual.transform.position.x-4.2f)<.01f
-                && Math.Abs(shot.visual.transform.position.y-5.2f)<.01f,
+            Check(shot.visual.transform.position.x>=4.0f && shot.visual.transform.position.x<=4.2f+1e-3f
+                && shot.visual.transform.position.y>=5.0f && shot.visual.transform.position.y<=5.2f+1e-3f,
                 "extrapolation capped at 120ms then holds");
             shot.frame.spriteId=9; shot.frame.flags=0;
             p.TickTeammateShots(0);

@@ -621,10 +621,10 @@ namespace EtgMultiplayer
             });
             Case("relay-coalesces-latest-pose", delegate {
                 EtgMultiplayerPlugin sender = Client(1), host = Host(); byte[] packet = Packet(sender); host.sendResult = SendResult.WouldBlock;
-                for (int i = 0; i < 8; i++) { Array.Copy(BitConverter.GetBytes((uint)(10 + i)), 0, packet, 8, 4); Array.Copy(BitConverter.GetBytes((float)i), 0, packet, 32, 4); Relay(host, packet); }
+                for (int i = 0; i < 8; i++) { Array.Copy(BitConverter.GetBytes((uint)(10 + i)), 0, packet, 8, 4); Array.Copy(BitConverter.GetBytes((float)i), 0, packet, 36, 4); Relay(host, packet); }
                 host.sendResult = SendResult.Sent; host.Step();
                 Require(host.sent.Count > 0, "The latest relay was discarded after SDK backpressure.");
-                foreach (Transmission item in host.sent) Require(BitConverter.ToSingle(item.data, WorldEnvelopeSize + 32) == 7, "Relay sent an obsolete pose.");
+                foreach (Transmission item in host.sent) Require(BitConverter.ToSingle(item.data, WorldEnvelopeSize + 36) == 7, "Relay sent an obsolete pose.");
             });
             Case("relay-queued-age-exclusive", delegate {
                 EtgMultiplayerPlugin sender = Client(1), host = Host(); byte[] packet = Packet(sender); host.sendResult = SendResult.WouldBlock; Relay(host, packet);
@@ -711,10 +711,10 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin sender = Client(1), host = Host(); byte[] packet = Packet(sender);
                 Array.Copy(BitConverter.GetBytes(uint.MaxValue), 0, packet, 8, 4); Relay(host, packet);
                 Array.Copy(BitConverter.GetBytes((uint)1), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(77f), 0, packet, 32, 4); Relay(host, packet); host.Step();
+                Array.Copy(BitConverter.GetBytes(77f), 0, packet, 36, 4); Relay(host, packet); host.Step();
                 Require(host.sent.Count > 0, "Serial wrap suppressed a newer relayed pose.");
                 foreach (Transmission item in host.sent) Require(BitConverter.ToUInt32(Inner(item.data), 8) == 1
-                    && BitConverter.ToSingle(Inner(item.data), 32) == 77, "The relayed serial or payload changed.");
+                    && BitConverter.ToSingle(Inner(item.data), 36) == 77, "The relayed serial or payload changed.");
             });
             Case("relay-callback-owner-generation-fence", delegate {
                 EtgMultiplayerPlugin sender = Client(1), host = Host(); byte[] packet = Packet(sender);
