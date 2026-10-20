@@ -250,7 +250,8 @@ public sealed partial class RealPlayProbe
     public static void ProjectileMotionWorldPacket(byte[] packet)
     {
         RealPlayProbe probe = instance;
-        if (probe == null || !probe.MotionReady() || packet == null || packet.Length < 12
+        // #246（Revision 135）：0x30 头 12→16B；[12..15] 是源时刻，id 记录自 16 起。
+        if (probe == null || !probe.MotionReady() || packet == null || packet.Length < 16
             || packet[4] != 0x30) return;
         try
         {
@@ -259,7 +260,7 @@ public sealed partial class RealPlayProbe
             int size = (int)AccessTools.Field(typeof(EtgMultiplayerPlugin), "ProjectileRecordSize").GetRawConstantValue();
             for (int i = 0; i < packet[6] && i < MotionMaximumStates; i++)
             {
-                uint id = BitConverter.ToUInt32(packet, 12 + i * size);
+                uint id = BitConverter.ToUInt32(packet, 16 + i * size);
                 if (states.Contains(id))
                     probe.RecordProjectileMotion(MotionWorldPacketPhase, MotionWorldChannel, states[id], null, sequence);
             }

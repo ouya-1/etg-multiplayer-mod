@@ -97,6 +97,7 @@ namespace EtgMultiplayer
     {
         private bool hosting, IsClient = true;
         private const uint Magic = 0x4D475445;
+        private const byte ProtocolRevision = 135;   // #246（Revision 134→135）
         private long pendingProjectileTemplateDrops, pendingProjectileOverflowDrops, pendingProjectileTemplateRetries;
         private long trapBulletIndexMisses;
         private double currentDatagramQueueDelay;
@@ -108,6 +109,9 @@ namespace EtgMultiplayer
         private static bool listCases;
         private byte[] published;
         private void LogTrapAuthority() { }
+        // #246：提取的 HandleProjectileSnapshot 调 Lease 文件的 trace 记录；本测不编译 Lease，最小 stub。
+        private void SourceClockTraceRecord(byte channel, int slot, uint id, uint sourceMillis, float receivedAt,
+            float displayTime, byte mode, byte flags) { }
         private void ApplyProjectileReflectionComponents(NetworkProjectile state) { }
         private bool CanCreateEnemyDummies() { return true; }
         private void ProfileEntityRecords(int count) { }
@@ -134,18 +138,20 @@ namespace EtgMultiplayer
         {
             Time.unscaledTime = apply;
             currentDatagramQueueDelay = apply - arrival;
-            byte[] packet = new byte[60];
+            // #246（Revision 135）：0x30 头 12→16B（[5]=Revision、[7]=0、[12..15] 源时刻）；记录起点 +4。
+            byte[] packet = new byte[64];
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
-            packet[4] = 0x30; packet[6] = 1;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
-            packet[18] = 1; packet[19] = 2;
-            Array.Copy(BitConverter.GetBytes(x), 0, packet, 24, 4);
-            Array.Copy(BitConverter.GetBytes(y), 0, packet, 28, 4);
-            Array.Copy(BitConverter.GetBytes(vx), 0, packet, 32, 4);
-            Array.Copy(BitConverter.GetBytes(vy), 0, packet, 36, 4);
-            Array.Copy(BitConverter.GetBytes(0.5f), 0, packet, 40, 4);
-            Array.Copy(BitConverter.GetBytes(1f), 0, packet, 52, 4);
+            packet[4] = 0x30; packet[5] = ProtocolRevision; packet[6] = 1; packet[7] = 0;
+            Array.Copy(BitConverter.GetBytes(1000u), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 16, 4);
+            packet[22] = 1; packet[23] = 2;
+            Array.Copy(BitConverter.GetBytes(x), 0, packet, 28, 4);
+            Array.Copy(BitConverter.GetBytes(y), 0, packet, 32, 4);
+            Array.Copy(BitConverter.GetBytes(vx), 0, packet, 36, 4);
+            Array.Copy(BitConverter.GetBytes(vy), 0, packet, 40, 4);
+            Array.Copy(BitConverter.GetBytes(0.5f), 0, packet, 44, 4);
             Array.Copy(BitConverter.GetBytes(1f), 0, packet, 56, 4);
+            Array.Copy(BitConverter.GetBytes(1f), 0, packet, 60, 4);
             HandleProjectileSnapshot(packet);
         }
         private void Step(float now, float dt, float timeScale = 1)
@@ -365,7 +371,9 @@ namespace EtgMultiplayer
                 NetworkProjectile s = p.Replica(1);
                 for (int n = 0; n < 3; n++) p.Receive(1, (uint)n + 1, n, 0, 20, 0, 10 + n * .05f, 10 + n * .05f);
                 for (int n = 0; n < 24; n++) p.Step(10.1f + n / 60f, 1f / 60);
-                Require(Math.Abs(s.projectile.transform.position.x - 2) < .001f, "A stalled stream invented more travel.");
+                // #246：短缺口有界外推（≤120ms），超限夹在 newest+120ms 并 HOLD（不飞、不无限补全）。
+                // 末段速度 20px/s ⇒ 2 + 20*0.120 = 4.4px；24 帧（400ms）后必然已到上限。
+                Require(Math.Abs(s.projectile.transform.position.x - 4.4f) < .01f, "Bounded extrapolation exceeded 120ms or kept flying.");
                 Require(s.projectile.collidesWithPlayer && s.projectile.baseData.damage == .5f,
                     "Motion smoothing changed damage or collision.");
             });
@@ -374,11 +382,11 @@ namespace EtgMultiplayer
                 NetworkProjectile s = p.Replica(1);
                 p.Receive(1, 1, 7.25f, -2.5f, 260, -44, 10, 10);
                 s.owner = 42; s.template = 36; s.spriteId = 3;
-                p.BroadcastProjectileChunk(new List<NetworkProjectile> { s }, 0, 1);
-                Require(p.published.Length == 60 && p.published[4] == 0x30
-                    && BitConverter.ToSingle(p.published, 24) == 7.25f
-                    && BitConverter.ToSingle(p.published, 32) == 260f
-                    && BitConverter.ToUInt16(p.published, 16) == 42,
+                p.BroadcastProjectileChunk(new List<NetworkProjectile> { s }, 0, 1, 0u);
+                Require(p.published.Length == 64 && p.published[4] == 0x30
+                    && BitConverter.ToSingle(p.published, 28) == 7.25f
+                    && BitConverter.ToSingle(p.published, 36) == 260f
+                    && BitConverter.ToUInt16(p.published, 20) == 42,
                     "Motion rendering changed the established wire layout.");
             });
             Case("snapshot-writer-preserves-every-byte-and-buffer", delegate {
@@ -404,8 +412,8 @@ namespace EtgMultiplayer
                     using (MemoryStream stream = new MemoryStream())
                     using (BinaryWriter writer = new BinaryWriter(stream))
                     {
-                        writer.Write(Magic); writer.Write((byte)0x30); writer.Write((byte)0);
-                        writer.Write((byte)count); writer.Write((byte)0); writer.Write(sequence);
+                        writer.Write(Magic); writer.Write((byte)0x30); writer.Write(ProtocolRevision);
+                        writer.Write((byte)count); writer.Write((byte)0); writer.Write(sequence); writer.Write(0u);
                         for (int i = 1; i <= count; i++)
                         {
                             NetworkProjectile s = states[i];
@@ -418,7 +426,7 @@ namespace EtgMultiplayer
                         }
                         expected = stream.ToArray();
                     }
-                    p.BroadcastProjectileChunk(states, 1, count);
+                    p.BroadcastProjectileChunk(states, 1, count, 0u);
                     Require(p.published.Length == expected.Length, "Snapshot length changed.");
                     for (int i = 0; i < expected.Length; i++)
                         Require(p.published[i] == expected[i], "Snapshot byte changed at " + i);
@@ -439,13 +447,13 @@ namespace EtgMultiplayer
                     id = i, owner = 42, position = new Vector3(i, -2.5f, 0),
                     velocity = new Vector2(260, -44), damage = .5f, scale = Vector2.one
                 });
-                for (int i = 0; i < 40; i++) p.BroadcastProjectileChunk(states, 0, 24);
+                for (int i = 0; i < 40; i++) p.BroadcastProjectileChunk(states, 0, 24, 0u);
                 var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
                 Require(method != null, "CLR allocation counter is unavailable; allocation acceptance was not measured.");
                 Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
                 const int packets = 4000;
                 long before = allocated();
-                for (int i = 0; i < packets; i++) p.BroadcastProjectileChunk(states, 0, 24);
+                for (int i = 0; i < packets; i++) p.BroadcastProjectileChunk(states, 0, 24, 0u);
                 long bytes = allocated() - before;
                 long budget = (p.published.Length + 64L) * packets;
                 Console.WriteLine("PERF snapshotPackets=" + packets + " recordsPerPacket=24 allocatedBytes=" + bytes

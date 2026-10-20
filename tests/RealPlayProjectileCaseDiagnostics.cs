@@ -247,10 +247,11 @@ public sealed partial class RealPlayProbe
 
     private void RecordCasePacket(byte[] packet, int stage)
     {
-        if (!CaseDiagnosticsActive || packet == null || packet.Length < 12 || packet[4] != 0x30) return;
-        if (packet.Length < 12 + packet[6] * 48) { caseEventDrops++; return; }
+        // #246（Revision 135）：0x30 头 12→16B；id 记录自 16 起（[12..15] 源时刻）。
+        if (!CaseDiagnosticsActive || packet == null || packet.Length < 16 || packet[4] != 0x30) return;
+        if (packet.Length < 16 + packet[6] * 48) { caseEventDrops++; return; }
         for (int i = 0; i < packet[6]; i++)
-            RecordCaseEvent(BitConverter.ToUInt32(packet, 12 + i * 48), stage, -1, -1);
+            RecordCaseEvent(BitConverter.ToUInt32(packet, 16 + i * 48), stage, -1, -1);
     }
 
     public static void CaseSnapshotSent(byte[] packet)

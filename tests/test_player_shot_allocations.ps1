@@ -63,7 +63,7 @@ $mod = [IO.File]::ReadAllText((Join-Path $run 'src/EtgMultiplayerMod.cs'))
 $lease = [IO.File]::ReadAllText((Join-Path $run 'src/EtgMultiplayerPlayerShotLease.cs'))
 if ($mod -notmatch 'case MsgPlayerShots:\s*return IsCompletePlayerShotPacket\(data, false\);' -or
     $mod -notmatch 'case MsgPlayerShotEnds:\s*return IsCompletePlayerShotPacket\(data, true\);' -or
-    -not $lease.Contains('private const int PlayerShotHeaderSize = 20;') -or
+    -not $lease.Contains('private const int PlayerShotHeaderSize = 24;') -or
     -not $lease.Contains('data.Length == PlayerShotHeaderSize + data[6] * (ending ? 4 : PlayerShotRecordSize)')) {
     throw 'Packet bound contract changed'
 }

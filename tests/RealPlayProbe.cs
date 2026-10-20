@@ -169,6 +169,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         InstallTeammateProjectileCaseProbe();
         Harmony observation = new Harmony("com.local.etg.realplay.snapshot");
         InstallProjectileMotionTrace(observation);
+        InstallHybridSourceClock(observation);
         InstallProjectileCaseDiagnostics(observation);
         InstallProjectilePacketObservation(observation);
         InstallProjectileInstanceDiagnostics(observation);

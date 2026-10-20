@@ -98,7 +98,7 @@ try {
             @('nested-releases-lease','if (ownsScratch) teammateShotScratchInUse = false;','teammateShotScratchInUse = false;','nested exception cannot release outer scratch lease'),
             @('skip-colliders','sprite.GetComponents<Collider>(colliders);','','new SetSprite collider disabled in same pass'),
             @('ttl-shortened','> 0.75f','>= 0.75f','ttl boundary remains inclusive'),
-            @('history-undelayed','Time.unscaledTime - ProjectileMotionHistory.Delay','Time.unscaledTime','render uses delayed authoritative position history'),
+            @('history-undelayed','shot.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime)','shot.clock.Advance(Time.unscaledTime, BraveTime.DeltaTime)','render uses delayed authoritative position history'),
             @('missing-repeated','if (!shot.countedMissing)','if (true)','missing prefab logged once without retained references')
         )
         foreach ($m in $mutations) {

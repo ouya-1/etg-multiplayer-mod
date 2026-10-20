@@ -19,23 +19,29 @@ public sealed partial class RuntimeSmokeTests
         if (source == null || sprite == null || sprite.Collection == null)
             throw new InvalidOperationException("Native gun 38 projectile sprite unavailable: source="
                 + (source != null ? source.name : "null") + " sprite=" + sprite);
-        byte[] packet = Packet(0x77, 64);
+        // #246（Revision 135）：0x77 头 20→24B（sourceMillis@20），记录 52B 自 24 起。
+        // native smoke 只用当前布局语义；未跑 native，不作证据。
+        byte[] packet = Packet(0x77, 76);
         packet[5] = slot; packet[6] = 1;
         packet[7] = (byte)typeof(EtgMultiplayerPlugin).GetField("ProtocolRevision", PickupStatic).GetRawConstantValue();
         Put(packet, 8, BitConverter.GetBytes(sequence));
-        Put(packet, 12, BitConverter.GetBytes(id));
-        Put(packet, 16, BitConverter.GetBytes((ushort)38));
-        packet[20] = 1;
-        packet[21] = (byte)(1 | (sprite.IsPerpendicular ? 8 : 0));
-        Put(packet, 22, BitConverter.GetBytes((ushort)sprite.spriteId));
-        Put(packet, 24, BitConverter.GetBytes(position.x));
-        Put(packet, 28, BitConverter.GetBytes(position.y));
-        Put(packet, 32, BitConverter.GetBytes(-1f));
-        Put(packet, 36, BitConverter.GetBytes(3f));
-        Put(packet, 48, BitConverter.GetBytes(1f));
-        Put(packet, 52, BitConverter.GetBytes(1f));
-        Put(packet, 56, BitConverter.GetBytes(sprite.HeightOffGround));
-        packet[60] = packet[61] = packet[62] = packet[63] = 255;
+        Put(packet, 20, BitConverter.GetBytes(0u));
+        Put(packet, 24, BitConverter.GetBytes(id));
+        Put(packet, 28, BitConverter.GetBytes((ushort)38));
+        packet[30] = 1; packet[31] = 0;
+        packet[32] = 1;
+        packet[33] = (byte)(1 | (sprite.IsPerpendicular ? 8 : 0));
+        Put(packet, 34, BitConverter.GetBytes((ushort)sprite.spriteId));
+        Put(packet, 36, BitConverter.GetBytes(position.x));
+        Put(packet, 40, BitConverter.GetBytes(position.y));
+        Put(packet, 44, BitConverter.GetBytes(-1f));
+        Put(packet, 48, BitConverter.GetBytes(0f));
+        Put(packet, 52, BitConverter.GetBytes(0f));
+        Put(packet, 56, BitConverter.GetBytes(3f));
+        Put(packet, 60, BitConverter.GetBytes(1f));
+        Put(packet, 64, BitConverter.GetBytes(1f));
+        Put(packet, 68, BitConverter.GetBytes(sprite.HeightOffGround));
+        packet[72] = packet[73] = packet[74] = packet[75] = 255;
         return packet;
     }
 

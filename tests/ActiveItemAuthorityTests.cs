@@ -327,7 +327,8 @@ namespace EtgMultiplayer
         // (2026-10-13: the shared tree moved WireProtocol.Revision 131 -> 132; 2026-10-20 the #207
         // batch moved it 132 -> 133 for the new additive 0xC4 channel, so this constant was re-frozen
         // to 133).
-        private const byte ProtocolRevision = 134;
+        // #246: protocol Revision 135 (hybrid source clock; 0x77 header 24B / 0x30 header 16B).
+        private const byte ProtocolRevision = 135;
         private bool sessionStarted = true;
         private bool clientMode = true;
         private byte mySlot = 2;

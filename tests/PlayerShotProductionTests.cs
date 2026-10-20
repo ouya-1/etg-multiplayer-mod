@@ -414,7 +414,7 @@ namespace EtgMultiplayer
             Case("control-complete-producer-envelope", delegate {
                 EtgMultiplayerPlugin p = Client(1); byte[] frame = Packet(p);
                 Require(IsCompletePlayerShotPacket(frame, false) && frame[5] == 1 && BitConverter.ToUInt32(frame, 16) == 11
-                    && frame.Length == 72 && BitConverter.ToSingle(frame, 32) == 2, "Wrong complete frame.");
+                    && frame.Length == 76 && BitConverter.ToSingle(frame, 36) == 2, "Wrong complete frame.");
                 WireEnvelope envelope; string error;
                 Require(EnvelopeCodec.TryRead(p.sent[0].data, p.sent[0].data.Length, out envelope, out error)
                     && envelope.Floor == 4 && envelope.OriginBindingId == 11, "Wrong envelope identity.");

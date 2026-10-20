@@ -66,6 +66,8 @@ namespace UnityEngine
         }
     }
     public static class Time { public static float unscaledTime; }
+    // #246: teammate render clock advances on BraveTime.DeltaTime (local hit-stop stops the clock).
+    public static class BraveTime { public static float DeltaTime; }
     public static class Mathf
     {
         public static float Min(float a, float b) { return Math.Min(a, b); }
@@ -97,6 +99,7 @@ namespace EtgMultiplayer
             public Color32 color;
             public bool countedMissing;
             public ProjectileMotionHistory motion;
+            public SourceSampleClock clock;   // #246: per-shot source display clock
         }
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
         private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();

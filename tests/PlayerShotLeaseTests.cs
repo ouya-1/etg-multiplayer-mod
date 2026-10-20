@@ -370,7 +370,7 @@ namespace EtgMultiplayer
             Check(valid && envelope.Scope == WireProtocol.ScopeFloor && envelope.Floor == 4,
                 "producer uses floor envelope");
             byte[] inner = Inner(packet);
-            Check(inner.Length == 20 + PlayerShotRecordSize && BitConverter.ToInt32(inner, 12) == 4
+            Check(inner.Length == 24 + PlayerShotRecordSize && BitConverter.ToInt32(inner, 12) == 4
                 && BitConverter.ToUInt32(inner, 16) == 11, "producer carries exact inner floor and origin");
             inner[5] = 3;
             packet = sender.Rewrap(inner, 11);
