@@ -289,6 +289,84 @@ namespace EtgMultiplayer
         private byte[] lastBuiltWeaponDescriptor;
         private readonly List<int> scratchGunSlots = new List<int>();
 
+        // ---- receive-side charge VFX (lane #221) ------------------------------------------
+        //
+        // The footer carries phase 3 while the shooter charges, but not the shooter's charge time
+        // or its active level.  A receiver therefore re-runs the native level lookup locally on the
+        // same gun template: the clock is BraveTime.DeltaTime (Gun.cs:4131), the level is
+        // ProjectileModule.GetChargeProjectile (ProjectileModule.cs:434-446), and each level's own
+        // VfxPool is what the native Gun spawns (Gun.cs:3389-3401).  Nothing is added to the wire.
+        //
+        // Effect ownership is the one thing that must never be shared: the template pools belong to
+        // the PickupObjectDatabase template and to the local player's own gun.  Each (slot, gunId,
+        // level) gets a shallow clone - new VFXPool/VFXComplex wrappers over the same prefab
+        // references - so the clone owns its spawned-object list and its DestroyAll can only
+        // despawn this slot's effects.  The key includes the slot for exactly that reason: two
+        // teammates holding the same gun must not share one clone.
+        private const int ChargeCloneCapacity = 128;
+        private readonly Dictionary<ChargePoolKey, VFXPool> remoteChargePools =
+            new Dictionary<ChargePoolKey, VFXPool>();
+        private readonly Dictionary<int, RemoteChargeState> remoteChargeStates =
+            new Dictionary<int, RemoteChargeState>();
+        private readonly List<int> scratchChargeSlots = new List<int>();
+        private long remoteChargeStarts, remoteChargeLevelChanges, remoteChargeSpawns,
+            remoteChargeRetires, remoteChargeUnresolved, remoteChargeErrors;
+        private byte remoteChargeLastFlags;
+        private Vector2 remoteChargeLastAnchorOffset;
+        private string remoteChargeLastRetire = "";
+
+        private struct ChargePoolKey : IEquatable<ChargePoolKey>
+        {
+            public int slot;
+            public ushort gunId;
+            public int level;
+
+            public ChargePoolKey(int slot, ushort gunId, int level)
+            {
+                this.slot = slot;
+                this.gunId = gunId;
+                this.level = level;
+            }
+
+            public bool Equals(ChargePoolKey other)
+            {
+                return slot == other.slot && gunId == other.gunId && level == other.level;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is ChargePoolKey && Equals((ChargePoolKey)obj);
+            }
+
+            public override int GetHashCode()
+            {
+                return (slot * 397) ^ (gunId * 31) ^ level;
+            }
+        }
+
+        // One charge level currently playing for this slot: the clone that owns its objects.
+        private sealed class RemoteChargeLevel
+        {
+            public int level;
+            public VFXPool clone;
+        }
+
+        // What the receiver believes about one slot's current charge operation.  The identity is the
+        // footer's own operation key (slot, gunId, operationId); the phase leaving 3 retires it.
+        private sealed class RemoteChargeState
+        {
+            public int slot;
+            public ushort gunId;
+            public ushort operationId;
+            public float elapsed;
+            public int level = -1;
+            public GameObject anchor;
+            public bool lastMirrored;
+            public bool unresolvedCounted;
+            public Vector2 anchorOffset;
+            public readonly List<RemoteChargeLevel> levels = new List<RemoteChargeLevel>();
+        }
+
         // ---- send side -------------------------------------------------------------------
 
         // The flat colour the shooter's own body material carries right now.  Read from the material
@@ -1625,6 +1703,7 @@ namespace EtgMultiplayer
             int slot = peer.assignedSlot;
             if (ghost == null)
             {
+                RetireRemoteCharge(slot, "ghost-missing");
                 RetireRemoteGunPresentation(slot, "ghost-missing");
                 return;
             }
@@ -1636,6 +1715,10 @@ namespace EtgMultiplayer
         // (ConsumeRemoteGunOperation) kept exactly where #215 placed it.
         private void UpdateRemotePrimaryGunVisual(Peer peer, GameObject ghost, int slot)
         {
+            // Lane #221 primary retirement judge: the footer phase leaving 3 (release, cancel,
+            // fire, throw, transform, holster) retires the charge VFX unconditionally before any
+            // branch below can keep drawing the gun.  The start/stop flags are diagnostic only.
+            if (peer.remotePhase != PhaseCharge) RetireRemoteCharge(slot, "phase-left");
             RemoteGunVisual visual;
             bool exists = remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null;
             if (exists)
@@ -1660,6 +1743,7 @@ namespace EtgMultiplayer
             {
                 bool byPhase = peer.remoteGunId != NoRemoteGun && (peer.remoteGunState & (16 | 32)) == 0;
                 if (byPhase) remoteGunOutOfHandFrames++;
+                RetireRemoteCharge(slot, byPhase ? "out-of-hand-phase" : "no-gun");
                 if (exists) DisposeRemoteGunVisual(slot, byPhase ? "out-of-hand-phase" : "no-gun");
                 RetireRemoteGunPresentation(slot, byPhase ? "out-of-hand-phase" : "no-gun");
                 LogRemoteGun(slot, peer, byPhase ? "out-of-hand-phase" : "no-gun");
@@ -1672,6 +1756,7 @@ namespace EtgMultiplayer
             if (descriptor == null || !descriptor.present || descriptor.kind != WeaponDescriptorKindGun
                 || descriptor.gunId != peer.remoteGunId)
             {
+                RetireRemoteCharge(slot, "no-descriptor");
                 if (exists) DisposeRemoteGunVisual(slot, "no-descriptor");
                 RetireRemoteGunPresentation(slot, "no-descriptor");
                 if (!peer.remoteGunGated)
@@ -1702,6 +1787,7 @@ namespace EtgMultiplayer
                 descriptorCollectionUnresolved++;
                 descriptorLastRefusal = "gun" + peer.remoteGunId + " atlas" + descriptor.collectionHash
                     + " unresolved at draw";
+                RetireRemoteCharge(slot, "resource-missing");
                 if (exists) DisposeRemoteGunVisual(slot, "resource-missing");
                 RetireRemoteGunPresentation(slot, "resource-missing");
                 LogRemoteGun(slot, peer, "resource-missing");
@@ -1718,6 +1804,7 @@ namespace EtgMultiplayer
                 // content difference, and this one gates drawing entirely.
                 descriptorLastRefusal = "draw gun" + peer.remoteGunId + " remote" + descriptor.collectionHash
                     + " local" + localCollectionHash + " sprite" + descriptor.baseSpriteId;
+                RetireRemoteCharge(slot, "collection-mismatch");
                 if (exists) DisposeRemoteGunVisual(slot, "collection-mismatch");
                 RetireRemoteGunPresentation(slot, "collection-mismatch");
                 LogRemoteGun(slot, peer, "collection-mismatch");
@@ -1726,6 +1813,7 @@ namespace EtgMultiplayer
             if (!GunSpriteDrawable(resource, peer.remoteGunSprite))
             {
                 remoteGunSpriteFallbacks++;
+                RetireRemoteCharge(slot, "sprite-unavailable");
                 if (exists) DisposeRemoteGunVisual(slot, "sprite-unavailable");
                 RetireRemoteGunPresentation(slot, "sprite-unavailable");
                 LogRemoteGun(slot, peer, "sprite-unavailable");
@@ -1739,6 +1827,7 @@ namespace EtgMultiplayer
                 visual = CreateRemoteGunVisual(slot, peer, resource, ghost, descriptor);
                 if (visual.go == null)
                 {
+                    RetireRemoteCharge(slot, "create-failed");
                     RetireRemoteGunPresentation(slot, "create-failed");
                     LogRemoteGun(slot, peer, "create-failed");
                     return;
@@ -1751,7 +1840,11 @@ namespace EtgMultiplayer
                 // (recoil frame, muzzle flash, or a morph).  Re-sprite the object that already
                 // exists - building one per animation frame is what produced thousands of objects
                 // a minute and a slow frame inside the soak.
-                if (!ApplyRemoteGunSprite(slot, ref visual, resource, peer.remoteGunSprite)) return;
+                if (!ApplyRemoteGunSprite(slot, ref visual, resource, peer.remoteGunSprite))
+                {
+                    RetireRemoteCharge(slot, "sprite-unavailable");
+                    return;
+                }
             }
             // The gun is placed against the ghost root (the pose's own transform), not the body
             // sprite: the sampled offset above is relative to the character root, and mixing the two
@@ -1786,6 +1879,7 @@ namespace EtgMultiplayer
             {
                 if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
                 if (++remoteGunSpriteFallbacks <= 8) LogBoth("remote gun placement failed: " + e.Message);
+                RetireRemoteCharge(slot, "placement-failed");
                 RetireRemoteGunPresentation(slot, "placement-failed");
                 LogRemoteGun(slot, peer, "placement-failed");
                 return;
@@ -1803,6 +1897,11 @@ namespace EtgMultiplayer
             if (remoteGunVfxReplay != null) { try { remoteGunVfxReplay(slot); } catch (Exception) { } }
             visual.drawReady = true;
             remoteGunVisuals[slot] = visual;
+            // Lane #221: the charge VFX consumer runs only after the gun this process draws is
+            // placed, so its anchor rides the same sample and aim as the gun.  It is the merged
+            // file's only charge consumer and shares no mutable state with the #217/#222/#228
+            // pool replay above.
+            UpdateRemoteChargeVisual(slot, peer, visual.go, resource, descriptor, angle, mirrored);
             LogRemoteGun(slot, peer, "drawn");
             TickRemoteGunPresentation(slot, peer, descriptor, visual);
         }
@@ -2006,6 +2105,269 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // ---- charge VFX receive side (lane #221) -------------------------------------------
+
+        // Called after the gun visual is placed for the frame.  The footer's phase is the primary
+        // retirement signal: release, cancel, fire, throw and transform all leave phase 3, so the
+        // old operation's effects go away before a new operation can start.  A changed operation id
+        // is the defensive second trigger (a new charge whose phase edge was never sampled).
+        private void UpdateRemoteChargeVisual(int slot, Peer peer, GameObject go,
+            GunVisualResource resource, RemoteWeaponDescriptor descriptor, float angle, bool mirrored)
+        {
+            if (peer == null || go == null) return;
+            try
+            {
+                remoteChargeLastFlags = peer.remoteOperationFlags;
+                if (peer.remotePhase != PhaseCharge)
+                {
+                    RetireRemoteCharge(slot, "phase-left");
+                    return;
+                }
+                RemoteChargeState state;
+                bool known = remoteChargeStates.TryGetValue(slot, out state) && state != null;
+                if (!known || state.gunId != peer.remoteGunId
+                    || state.operationId != peer.remoteOperationId)
+                {
+                    // A new operation id is a new charge: retire the previous state first, so its
+                    // effects cannot outlive their operation even when the phase edge between the
+                    // two charges was lost between packets.
+                    if (known) RetireRemoteCharge(slot, "operation-changed");
+                    state = new RemoteChargeState {
+                        slot = slot, gunId = peer.remoteGunId, operationId = peer.remoteOperationId
+                    };
+                    remoteChargeStates[slot] = state;
+                    remoteChargeStarts++;
+                }
+                else
+                {
+                    // The native gun adds BraveTime.DeltaTime to its charge clock on every update
+                    // (Gun.cs:4131); hitstop slows both ends by the same clock, so this is the
+                    // closest shared time base that needs no new wire field.
+                    state.elapsed += BraveTime.DeltaTime;
+                }
+                ProjectileModule module = ResolveChargedModule(resource != null ? resource.nativeGun : null);
+                if (module == null)
+                {
+                    // No local template for this gun (a mod asset resolved by atlas hash only) or no
+                    // charged module: recorded as N/A, never faked.
+                    if (!state.unresolvedCounted)
+                    {
+                        state.unresolvedCounted = true;
+                        remoteChargeUnresolved++;
+                    }
+                    return;
+                }
+                ProjectileModule.ChargeProjectile charge = module.GetChargeProjectile(state.elapsed);
+                int level = LevelIndexOf(module, charge);
+                int previous = state.level;
+                if (level == previous)
+                {
+                    if (level >= 0) EnsureRemoteChargeAnchor(state, go, descriptor, angle, mirrored);
+                    return;
+                }
+                ProjectileModule.ChargeProjectile previousCharge = previous >= 0
+                    && previous < module.chargeProjectiles.Count
+                    ? module.chargeProjectiles[previous] : null;
+                if (previousCharge != null && (charge == null || !previousCharge.DelayedVFXDestruction))
+                {
+                    // Native keeps the previous level's effect across a switch only when that level
+                    // asks for delayed destruction; otherwise it is destroyed before the new effect
+                    // spawns (Gun.cs:3369-3388).  Retained chain entries die with the whole state.
+                    DestroyRemoteChargeLevel(state, previous);
+                }
+                state.level = level;
+                if (previous >= 0) remoteChargeLevelChanges++;
+                if (level < 0) return;
+                Transform anchor = EnsureRemoteChargeAnchor(state, go, descriptor, angle, mirrored);
+                if (anchor == null) return;
+                if (!SpawnRemoteChargeLevel(state, level, module.chargeProjectiles[level], anchor, angle))
+                    remoteChargeUnresolved++;
+            }
+            catch (Exception e)
+            {
+                if (++remoteChargeErrors <= 8) LogBoth("remote charge vfx failed: " + e.Message);
+                RetireRemoteCharge(slot, "charge-error");
+            }
+        }
+
+        private static int LevelIndexOf(ProjectileModule module, ProjectileModule.ChargeProjectile charge)
+        {
+            if (module == null || charge == null || module.chargeProjectiles == null) return -1;
+            for (int i = 0; i < module.chargeProjectiles.Count; i++)
+                if (object.ReferenceEquals(module.chargeProjectiles[i], charge)) return i;
+            return -1;
+        }
+
+        private bool SpawnRemoteChargeLevel(RemoteChargeState state, int level,
+            ProjectileModule.ChargeProjectile charge, Transform anchor, float angle)
+        {
+            if (state == null || anchor == null || charge == null) return false;
+            if (!charge.UsesVfx || charge.VfxPool == null) return false;
+            VFXPool clone = GetRemoteChargeClone(state.slot, state.gunId, level, charge.VfxPool);
+            if (clone == null) return false;
+            // The native call shape at Gun.cs:3391: world position at the anchor minus the native
+            // 0.1 z nudge, the aim as z rotation, the gun's own transform as parent, both source
+            // vectors explicitly zero (null would take a different VFXComplex path) and
+            // keepReferences so the clone can despawn exactly the objects it spawned.  The native
+            // gunAngle is signed (-180..180], and VFXComplex flips the effect only when
+            // |zRotation| > 90, so the netted value is passed instead of the footer's 0..360 form.
+            Vector3 position = anchor.position - new Vector3(0f, 0f, 0.1f);
+            clone.SpawnAtPosition(position, BrakeAngle180(angle), anchor, Vector2.zero, Vector2.zero, 2f, true);
+            try { clone.ToggleRenderers(true); } catch (Exception) { }
+            state.levels.Add(new RemoteChargeLevel { level = level, clone = clone });
+            remoteChargeSpawns++;
+            return true;
+        }
+
+        private void DestroyRemoteChargeLevel(RemoteChargeState state, int level)
+        {
+            if (state == null) return;
+            for (int i = state.levels.Count - 1; i >= 0; i--)
+            {
+                RemoteChargeLevel playback = state.levels[i];
+                if (playback == null || playback.level != level) continue;
+                state.levels.RemoveAt(i);
+                if (playback.clone == null) continue;
+                try { playback.clone.DestroyAll(); } catch (Exception) { }
+            }
+        }
+
+        private void RetireRemoteCharge(int slot, string reason)
+        {
+            RemoteChargeState state;
+            if (!remoteChargeStates.TryGetValue(slot, out state) || state == null) return;
+            remoteChargeStates.Remove(slot);
+            remoteChargeRetires++;
+            remoteChargeLastRetire = reason;
+            for (int i = 0; i < state.levels.Count; i++)
+            {
+                RemoteChargeLevel playback = state.levels[i];
+                if (playback == null || playback.clone == null) continue;
+                // The clone belongs to this slot alone: DestroyAll only despawns objects this slot
+                // spawned; the template pool (and other slots' clones) is never touched.
+                try { playback.clone.DestroyAll(); } catch (Exception) { }
+            }
+            state.levels.Clear();
+            if (state.anchor != null)
+            {
+                try { UnityEngine.Object.Destroy(state.anchor); } catch (Exception) { }
+                state.anchor = null;
+            }
+        }
+
+        private void RetireAllRemoteCharges(string reason)
+        {
+            scratchChargeSlots.Clear();
+            foreach (KeyValuePair<int, RemoteChargeState> kv in remoteChargeStates)
+                scratchChargeSlots.Add(kv.Key);
+            for (int i = 0; i < scratchChargeSlots.Count; i++)
+                RetireRemoteCharge(scratchChargeSlots[i], reason);
+        }
+
+        // The module selection the fixture and PlayerShots use for a runtime gun
+        // (tests/GunSyncFixtureActions.cs:369-373, src/EtgMultiplayerPlayerShots.cs:201-202):
+        // Volley.projectiles when a volley exists, otherwise the single module; the first Charged
+        // module with charge projectiles is the one whose levels the sender is running.
+        private static ProjectileModule ResolveChargedModule(Gun gun)
+        {
+            if (gun == null) return null;
+            List<ProjectileModule> modules = new List<ProjectileModule>();
+            if (gun.Volley != null && gun.Volley.projectiles != null) modules.AddRange(gun.Volley.projectiles);
+            else if (gun.DefaultModule != null) modules.Add(gun.DefaultModule);
+            for (int i = 0; i < modules.Count; i++)
+            {
+                ProjectileModule module = modules[i];
+                if (module == null || module.shootStyle != ProjectileModule.ShootStyle.Charged
+                    || module.chargeProjectiles == null || module.chargeProjectiles.Count == 0) continue;
+                return module;
+            }
+            return null;
+        }
+
+        // One clone per (slot, gunId, level).  The cache is bounded; when it is full the clone is
+        // still created and owned by the active state, so retirement never depends on the cache.
+        private VFXPool GetRemoteChargeClone(int slot, ushort gunId, int level, VFXPool template)
+        {
+            ChargePoolKey key = new ChargePoolKey(slot, gunId, level);
+            VFXPool clone;
+            if (remoteChargePools.TryGetValue(key, out clone) && clone != null) return clone;
+            clone = CloneChargePool(template);
+            if (clone == null) return null;
+            if (remoteChargePools.Count < ChargeCloneCapacity) remoteChargePools[key] = clone;
+            return clone;
+        }
+
+        // Shallow clone: new wrappers (VFXComplex keeps its own m_spawnedObjects list) over the
+        // template's prefab array.  This is the ownership boundary - no template pool is ever
+        // ForEach'd or DestroyAll'd for charge effects.
+        private static VFXPool CloneChargePool(VFXPool template)
+        {
+            if (template == null || template.effects == null || template.effects.Length == 0) return null;
+            List<VFXComplex> complexes = new List<VFXComplex>(template.effects.Length);
+            for (int i = 0; i < template.effects.Length; i++)
+            {
+                VFXComplex source = template.effects[i];
+                if (source == null) continue;
+                complexes.Add(new VFXComplex { effects = source.effects });
+            }
+            if (complexes.Count == 0) return null;
+            return new VFXPool { type = template.type, effects = complexes.ToArray() };
+        }
+
+        // The effect is parented to a child of the remote gun root, mirroring the native chargeOffset
+        // (a gun child).  The descriptor publishes barrel and gun-origin anchors, so barrel-minus-gun
+        // rotated back by the current aim recovers the local offset; chargeOffset itself is not on
+        // the wire, which is this plan's accepted approximation and residual.
+        private Transform EnsureRemoteChargeAnchor(RemoteChargeState state, GameObject go,
+            RemoteWeaponDescriptor descriptor, float angle, bool mirrored)
+        {
+            if (state == null || go == null) return null;
+            if (state.anchor != null)
+            {
+                if (state.lastMirrored != mirrored) FlipRemoteChargeAnchor(state, mirrored);
+                return state.anchor.transform;
+            }
+            GameObject anchor = new GameObject("EtgmRemoteChargeAnchor_" + state.slot);
+            anchor.transform.parent = go.transform;
+            anchor.transform.localRotation = Quaternion.identity;
+            anchor.transform.localScale = Vector3.one;
+            Vector2 local = Vector2.zero;
+            if (descriptor != null)
+            {
+                Vector2 delta = descriptor.muzzleAnchor - descriptor.handAnchor;
+                // A descriptor without a barrel anchor has no usable offset; falling back to the gun
+                // root is the plan's stated fallback.
+                if (delta.sqrMagnitude > 1e-6f)
+                {
+                    float radians = angle * Mathf.Deg2Rad;
+                    float cos = Mathf.Cos(radians);
+                    float sin = Mathf.Sin(radians);
+                    // R(-angle) * delta: the published delta in the gun's own frame.
+                    local = new Vector2(cos * delta.x + sin * delta.y, -sin * delta.x + cos * delta.y);
+                }
+            }
+            anchor.transform.localPosition = new Vector3(local.x, local.y, 0f);
+            state.anchor = anchor;
+            state.lastMirrored = mirrored;
+            state.anchorOffset = local;
+            remoteChargeLastAnchorOffset = local;
+            return anchor.transform;
+        }
+
+        // The native gun flips its chargeOffset y together with the sprite's vertical mirror
+        // (Gun.cs:1862-1916); the anchor follows the same rule so the effect stays at the barrel
+        // the receiver draws.
+        private void FlipRemoteChargeAnchor(RemoteChargeState state, bool mirrored)
+        {
+            state.lastMirrored = mirrored;
+            if (state.anchor == null) return;
+            Vector3 local = state.anchor.transform.localPosition;
+            local.y = -local.y;
+            state.anchor.transform.localPosition = local;
+            state.anchorOffset = new Vector2(local.x, local.y);
+            remoteChargeLastAnchorOffset = state.anchorOffset;
+        }
+
         private static bool GunSpriteDrawable(GunVisualResource resource, int spriteId)
         {
             if (resource == null || resource.collection == null || resource.collection.spriteDefinitions == null
@@ -2077,6 +2439,9 @@ namespace EtgMultiplayer
             // Plan #215 C2.5: the operation record is part of the slot lease, so the one path
             // every retirement (gate refusal, gun switch, body gone) goes through clears it too.
             if (remoteGunOperations.Remove(slot)) remoteGunOperationResets++;
+            // Lane #221: the charge VFX state belongs to that same lease; this one funnel retires
+            // it even when the visual record itself is already gone.
+            RetireRemoteCharge(slot, reason);
             RetireRemoteGunPresentation(slot, reason);
             RemoteGunVisual visual;
             if (!remoteGunVisuals.TryGetValue(slot, out visual)) return;
@@ -2105,6 +2470,9 @@ namespace EtgMultiplayer
             for (int i = 0; i < secondarySlots.Count; i++)
                 DisposeRemoteSecondaryGunVisual(secondarySlots[i], reason);
             remoteSecondarySamples.Clear();
+            // Lane #221: charge VFX state is part of the same slot lease as the gun visuals;
+            // retire it before the resource swap below clears the clone cache.
+            RetireAllRemoteCharges(reason);
             InvalidateGunVisualResources();
             remoteGunLogAt.Clear();
             remoteGunDescriptors.Clear();
@@ -2114,6 +2482,14 @@ namespace EtgMultiplayer
 
         private void InvalidateGunVisualResources()
         {
+            // Lane #221: the charge clones were copied from the catalog being invalidated; their
+            // states were retired by the Dispose funnel, and a leftover clone is despawned here.
+            foreach (KeyValuePair<ChargePoolKey, VFXPool> pair in remoteChargePools)
+            {
+                if (pair.Value == null) continue;
+                try { pair.Value.DestroyAll(); } catch (Exception) { }
+            }
+            remoteChargePools.Clear();
             gunVisualResources.Clear();
             gunVisualResourcesByHash.Clear();
             collectionIndex.Clear();
@@ -2266,6 +2642,12 @@ namespace EtgMultiplayer
                 DisposeRemoteSecondaryGunVisual(scratchSecondaryGunSlots[i], "body-gone");
                 remoteSecondarySamples.Remove(scratchSecondaryGunSlots[i]);
             }
+            // Lane #221: body-gone also retires a charge state whose visual record is already gone.
+            scratchChargeSlots.Clear();
+            foreach (KeyValuePair<int, RemoteChargeState> kv in remoteChargeStates)
+                if (!remoteGunVisuals.ContainsKey(kv.Key)) scratchChargeSlots.Add(kv.Key);
+            for (int i = 0; i < scratchChargeSlots.Count; i++)
+                RetireRemoteCharge(scratchChargeSlots[i], "body-gone");
             PruneRemoteGunOperations();
         }
 
@@ -2335,7 +2717,16 @@ namespace EtgMultiplayer
                 + ":dedup" + reloadSceneDedup + ":drop" + reloadSceneDropped
                 + ":ret" + reloadSceneRetired
                 // lane #229: the LifeOrb diag rides on the same bounded report line, once.
-                + ":last[" + descriptorLastRefusal + "]" + DescribeLifeOrb();
+                + ":last[" + descriptorLastRefusal + "]" + DescribeLifeOrb()
+                // lane #221 charge consumer diagnostics: starts / level changes / spawns /
+                // retires / N-A resources, last flags seen, and the last anchor local offset
+                // (the descriptor-anchor residual for the native chargeOffset).
+                + " chg=st" + remoteChargeStarts + ":lvl" + remoteChargeLevelChanges
+                + ":spawn" + remoteChargeSpawns + ":ret" + remoteChargeRetires
+                + ":na" + remoteChargeUnresolved + ":flags" + remoteChargeLastFlags
+                + ":aoff" + remoteChargeLastAnchorOffset.x.ToString("F2", CultureInfo.InvariantCulture)
+                + "," + remoteChargeLastAnchorOffset.y.ToString("F2", CultureInfo.InvariantCulture)
+                + ":err" + remoteChargeErrors + ":last[" + remoteChargeLastRetire + "]";
         }
 
         // Plan 11.3 phase witness: what the receiver believes the held weapon is doing, and the
