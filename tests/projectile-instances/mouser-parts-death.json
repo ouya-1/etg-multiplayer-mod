@@ -111,7 +111,68 @@
     "多簇/3-4 端/弱网不覆盖（Mouser 资源卡仅 1 簇）。",
     "碎片角度/力度数值对等不覆盖（原生随机，只复现主机触发事实）。",
     "原生窗口固定为 Motion groups=1/seconds=30、帧率 60。",
-    "D1 头盔半边为 N/A-with-proof（票面资源卡自身写无该组件/独立子对象），不以未覆盖拒绝关闭。"
+    "D1 头盔半边为 N/A-with-proof（票面资源卡自身写无该组件/独立子对象），不以未覆盖拒绝关闭。",
+    "A5/A6 未闭环：B 端 round0 首批碎片未在观察窗内产生可见 debris 行（B 三行均 round=-1，来自 round1/2），属观察窗/round 映射时序；下一步建议窗口边界/round 映射夹具修（下个会话接手），未发现产品缺陷。"
   ],
-  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 实机输出回填，close_eligible 由关闭条件决定。opcode=0x1B（Event/ReliableNoNagle）、Revision 保持 133（#207 已一次性满足）、单轴 Motion、无 perf 轴；计划 task-126 的 132→133 为旧口径。"
+  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 实机输出回填，close_eligible 由关闭条件决定。opcode=0x1B（Event/ReliableNoNagle）、Revision 保持 133（#207 已一次性满足）、单轴 Motion、无 perf 轴；计划 task-126 的 132→133 为旧口径。 【终局 2026-10-20】r1 FAIL_HARNESS（同帧 ApplyDamage 被 HealthHaver.isFirstFrame 门吞、dead=0）→ 驱动修（yield 一帧+flags 证据+单次 Unstoppable）→ r2 A 侧全绿（三轮 deathObserved、health 1.0→0.0、shards 2/2/1、0x1B captured/sent=3、B received/replays=3、missing/dropped/invalid=0），唯一剩余红 A5/A6=B round0 首批未入窗（B 行 round=-1）。lead 裁定不再修、不重跑，按卡住了收尾；native_status 保持 wired_not_run、close_eligible=false、未关票；不判产品缺陷。",
+  "native_status_detail": "终局=卡住了（lead 2026-10-20 裁定：不再修、不重跑），如实记录未通过：r1（build/mouser205-20261020-071015Z，FAIL_HARNESS/FIXTURE）三轮 spawn 均未死（dead=0、shardCount=0）：同帧 ApplyDamage 被原生 HealthHaver.isFirstFrame 首帧门吞掉（decompiled/HealthHaver.cs:212/442/608；r1 deathWallMs-spawnWallMs=2-4ms）→ 驱动修：spawn 后至少 yield 一帧 + fatal 前记录 health/IsVulnerable/PreventAllDamage/isFirstFrame + 单次 Unstoppable ApplyDamage，health 未减/未死即 harness failure。r2（build/mouser205-r2-20261020-071921Z，case-result 3F442D2B…）A 侧全绿：round0/1/2 deathObserved=true、healthBefore 1.0→healthAfter 0.0、damageApplied=true、shards 2/2/1；0x1B captured/sent=3、B received/replays=3、missing/dropped/invalid=0。**唯一剩余红=A5/A6**：A 共 5 行、B 仅 3 行，B 端 round0 首批碎片未在观察窗内产生可见 debris 行（B 3 行均 round=-1，来自 round1/2），属观察窗/round 映射时序未闭环（B 首次扫描晚于 A round0 的 500ms 窗），未发现产品缺陷；下一步建议=窗口边界/round 映射夹具修（下个会话接手）。",
+  "verification": "未通过（卡住收尾，非产品退回）：r1 build/mouser205-20261020-071015Z（FAIL_HARNESS/FIXTURE，同帧 ApplyDamage 被 isFirstFrame 门吞、dead=0）；r2 build/mouser205-r2-20261020-071921Z（case-result SHA256 3F442D2B07484B35351834575BF06818CBAFB10032FD5E9732C802D100B0F14A；A/projectile-instance.json SHA256 8B247DA2012843730134B802AB18702102C78506577A0FF028CB15A5522B8736；B/projectile-instance.json SHA256 32630590897F538894F8ADD209E31A736E180E5F691109C7DF14FC330AFA6D3A）：A 侧死亡/health 1.0→0.0/shards 2/2/1 与 0x1B captured/sent=3、B received/replays=3 全绿；A5（B 每轮数量与 A 相等）与 A6（500ms 可见窗/位置匹配）未闭环——B round0 首批未入窗，B 行 round=-1。未发现产品缺陷，未关闭、不判通过。",
+  "native_evidence": {
+    "r1": {
+      "out": "build/mouser205-20261020-071015Z",
+      "classification": "FAIL_HARNESS/FIXTURE"
+    },
+    "r2": {
+      "out": "build/mouser205-r2-20261020-071921Z",
+      "caseResultSha256": "3F442D2B07484B35351834575BF06818CBAFB10032FD5E9732C802D100B0F14A",
+      "peerASha256": "8B247DA2012843730134B802AB18702102C78506577A0FF028CB15A5522B8736",
+      "peerBSha256": "32630590897F538894F8ADD209E31A736E180E5F691109C7DF14FC330AFA6D3A",
+      "gates": {
+        "A1": true,
+        "A2": true,
+        "A3": true,
+        "A4": true,
+        "A5": false,
+        "A6": false,
+        "A7": true,
+        "A8": true,
+        "A9": true
+      },
+      "problems": [
+        "A5 per-round shard count match (A total=5, B=3)",
+        "A6 visible/timing/position gate"
+      ],
+      "aRounds": [
+        {
+          "round": 0,
+          "deathObserved": true,
+          "shards": 2
+        },
+        {
+          "round": 1,
+          "deathObserved": true,
+          "shards": 2
+        },
+        {
+          "round": 2,
+          "deathObserved": true,
+          "shards": 1
+        }
+      ],
+      "counters": {
+        "A": {
+          "captured": 3,
+          "sent": 3
+        },
+        "B": {
+          "received": 3,
+          "replays": 3,
+          "missing": 0,
+          "dropped": 0,
+          "invalid": 0
+        }
+      },
+      "remainingRed": "A5/A6: B round0 first shard batch not visible inside the observation window; B rows all round=-1 (from round1/2)"
+    }
+  }
 }
