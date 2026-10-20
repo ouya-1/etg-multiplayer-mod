@@ -1254,7 +1254,7 @@ public sealed partial class RealPlayProbe
                 // stays exactly Seconds after the rounds, so idle frames after the last chain are NOT
                 // folded into the frame percentiles. The wrapper publishes the same arithmetic in its
                 // receipt (roundSeconds/roundBudgetSeconds/setupMarginSeconds).
-                float roundsBudget = seconds * Math.Max(1, wanted);
+                int roundsBudget = seconds * Math.Max(1, wanted);
                 helicopterLightningRoundSeconds = seconds;
                 helicopterLightningRoundBudgetSeconds = roundsBudget;
                 float until = Time.realtimeSinceStartup + roundsBudget;
