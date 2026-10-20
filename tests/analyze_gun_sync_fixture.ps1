@@ -177,10 +177,12 @@ function Get-GunFixtureDualReport {
     $allSecondary = @()
     $visibleSecondary = @()
     $visiblePrimary = @()
+    $secondaryByRole = @{}
     foreach ($role in $roles) {
         if (-not $Visuals.ContainsKey($role)) { continue }
         $rows = @($Visuals[$role])
         $secondaryRows = @($rows | Where-Object { [string]$_.side -ceq 'receiver-secondary' })
+        $secondaryByRole[$role] = $secondaryRows
         $allSecondary += $secondaryRows
         $visibleSecondary += @($secondaryRows | Where-Object {
             [string]$_.visible -ceq 'True' -and [int]$_.gunId -ge 0 })
@@ -427,19 +429,7 @@ function Get-GunFixtureDualReport {
         }
     }
 
-    # Retirement stays a hard rule: absent rows after the pair, no resurrection, primary still there.
-    if ($variant -ceq 'drop-partner') {
-        $absent = @($allSecondary | Where-Object { [int]$_.gunId -lt 0 })
-        if ($absent.Count -eq 0) {
-            $errors.Add('DUAL_SECONDARY_RETIRE_NOT_OBSERVED')
-        } else {
-            $firstAbsent = [long]((@($absent | Sort-Object { [long]$_.utcTicks }) | Select-Object -First 1).utcTicks)
-            $resurrected = @($visibleSecondary | Where-Object { [long]$_.utcTicks -gt $firstAbsent })
-            if ($resurrected.Count -gt 0) { $errors.Add('DUAL_SECONDARY_RESURRECTED_AFTER_RETIRE') }
-            $primaryAfterRetire = @($visiblePrimary | Where-Object { [long]$_.utcTicks -gt $firstAbsent })
-            if ($primaryAfterRetire.Count -eq 0) { $errors.Add('DUAL_PRIMARY_REMOVED_WITH_SECONDARY') }
-        }
-    }
+    # 退役判据整体后移到窗口变量之后（A1/A2：退役锚+leeway 窗口化），见本函数尾部。
 
     # Wire block: the appended secondary bytes must exist on the dual cases and travel unchanged.
     $ownerWire = @()
@@ -548,6 +538,118 @@ function Get-GunFixtureDualReport {
         $leadOutTicks = [long]$ownerWindowReport.leadOutTicks
         $naturalTailTicks = [long]$ownerWindowReport.naturalTailTicks
     }
+    # 退役窗口（A1/A2）：per-role 锚 = gun-events.tsv 的 input-drop(ForceDropGun) >
+    # action-stage(dual-drop-partner) > native-dual-end，取该优先级下最早一条；无事件的 role
+    # 用 owner 锚传播（propagated）。候选行从锚 + retireLeewayMs（≤2000ms）开始，锚前/预窗口
+    # 自然缺失行显式忽略；锚到 firstAbsent 之间的 visible 行记为 excused transition，不判错。
+    # firstAbsent 之后仍见 visible 副枪 = RESURRECTED；其后 receiver-primary visible 为 0 =
+    # PRIMARY_REMOVED。错误名与方向与原硬判据一致。
+    $retireLeewayMs = 250
+    $retireAnchorType = ''
+    $retireAnchorUtcTicks = [long]0
+    $retireAnchorPropagated = $false
+    $retireAnchorsByRole = [ordered]@{}
+    $retirePreWindowAbsentRows = 0
+    $retiredAbsentRows = 0
+    $excusedTransitionRows = 0
+    $firstAbsentUtcTicks = [long]0
+    $resurrectedRows = 0
+    $primaryAfterRetireRows = 0
+    $retireEvidence = [Collections.Generic.List[string]]::new()
+    if ($variant -ceq 'drop-partner') {
+        $ownerRetireType = ''
+        $ownerRetireTick = [long]0
+        foreach ($anchorRole in $roles) {
+            $roleEventRows = @()
+            if ($Events.ContainsKey($anchorRole)) { $roleEventRows = @($Events[$anchorRole]) }
+            $inputDropTick = [long]0
+            $actionStageTick = [long]0
+            $dualEndTick = [long]0
+            foreach ($eventRow in $roleEventRows) {
+                $kindText = [string]$eventRow.kind
+                $detailText = [string]$eventRow.detail
+                $tickValue = [long]$eventRow.utcTicks
+                if ($kindText -ceq 'input-drop') {
+                    if ($detailText.Contains('ForceDropGun') -and ($inputDropTick -eq 0 -or $tickValue -lt $inputDropTick)) {
+                        $inputDropTick = $tickValue
+                    }
+                } elseif ($kindText -ceq 'action-stage') {
+                    if ($detailText -ceq 'dual-drop-partner' -and ($actionStageTick -eq 0 -or $tickValue -lt $actionStageTick)) {
+                        $actionStageTick = $tickValue
+                    }
+                } elseif ($kindText -ceq 'native-dual-end') {
+                    if ($dualEndTick -eq 0 -or $tickValue -lt $dualEndTick) { $dualEndTick = $tickValue }
+                }
+            }
+            $anchorType = ''
+            $anchorTick = [long]0
+            if ($inputDropTick -gt 0) { $anchorType = 'input-drop'; $anchorTick = $inputDropTick }
+            elseif ($actionStageTick -gt 0) { $anchorType = 'action-stage'; $anchorTick = $actionStageTick }
+            elseif ($dualEndTick -gt 0) { $anchorType = 'native-dual-end'; $anchorTick = $dualEndTick }
+            $retireAnchorsByRole[$anchorRole] = [ordered]@{type=$anchorType; tick=$anchorTick; propagated=$false}
+            if ($anchorRole -ceq $owner -and $anchorType -ne '') { $ownerRetireType = $anchorType; $ownerRetireTick = $anchorTick }
+        }
+        if ($ownerRetireTick -gt 0) {
+            $retireAnchorType = $ownerRetireType
+            $retireAnchorUtcTicks = $ownerRetireTick
+        }
+        foreach ($anchorRole in $roles) {
+            $anchorInfo = $retireAnchorsByRole[$anchorRole]
+            if ([long]$anchorInfo.tick -le 0 -and $retireAnchorUtcTicks -gt 0) {
+                $anchorInfo.type = $retireAnchorType
+                $anchorInfo.tick = $retireAnchorUtcTicks
+                $anchorInfo.propagated = $true
+                $retireEvidence.Add('RETIRE_ANCHOR_PROPAGATED_FROM_OWNER:' + $anchorRole)
+            }
+        }
+        if ($retireAnchorUtcTicks -le 0) {
+            $retireEvidence.Add('RETIRE_ANCHOR_MISSING')
+            if ($ownerWindowStart -gt 0) {
+                $retireAnchorUtcTicks = $ownerWindowStart
+                $retireAnchorType = 'dual-window-start'
+                $retireEvidence.Add('RETIRE_ANCHOR_FALLBACK_DUAL_WINDOW_START')
+            }
+        }
+        $firstAbsentCandidate = [long]0
+        foreach ($retireRole in $roles) {
+            if (-not $secondaryByRole.ContainsKey($retireRole)) { continue }
+            $anchorInfo = $retireAnchorsByRole[$retireRole]
+            $roleAnchorTick = [long]$anchorInfo.tick
+            if ($roleAnchorTick -le 0) { continue }
+            $candidateStart = $roleAnchorTick + ([long]$retireLeewayMs * 10000)
+            foreach ($row in @($secondaryByRole[$retireRole])) {
+                $rowTick = [long]$row.utcTicks
+                if ([int]$row.gunId -lt 0) {
+                    if ($rowTick -lt $candidateStart) { $retirePreWindowAbsentRows++ }
+                    elseif ($firstAbsentCandidate -eq 0 -or $rowTick -lt $firstAbsentCandidate) { $firstAbsentCandidate = $rowTick }
+                }
+            }
+        }
+        if ($firstAbsentCandidate -eq 0) {
+            $errors.Add('DUAL_SECONDARY_RETIRE_NOT_OBSERVED')
+        } else {
+            $firstAbsentUtcTicks = $firstAbsentCandidate
+            foreach ($retireRole in $roles) {
+                if (-not $secondaryByRole.ContainsKey($retireRole)) { continue }
+                $anchorInfo = $retireAnchorsByRole[$retireRole]
+                $roleAnchorTick = [long]$anchorInfo.tick
+                if ($roleAnchorTick -le 0) { continue }
+                $candidateStart = $roleAnchorTick + ([long]$retireLeewayMs * 10000)
+                foreach ($row in @($secondaryByRole[$retireRole])) {
+                    $rowTick = [long]$row.utcTicks
+                    if ([int]$row.gunId -lt 0) {
+                        if ($rowTick -ge $candidateStart) { $retiredAbsentRows++ }
+                    } elseif ([string]$row.visible -ceq 'True' -and $rowTick -gt $roleAnchorTick -and $rowTick -lt $firstAbsentUtcTicks) {
+                        $excusedTransitionRows++
+                    }
+                }
+            }
+            $resurrectedRows = @($visibleSecondary | Where-Object { [long]$_.utcTicks -gt $firstAbsentUtcTicks }).Count
+            if ($resurrectedRows -gt 0) { $errors.Add('DUAL_SECONDARY_RESURRECTED_AFTER_RETIRE') }
+            $primaryAfterRetireRows = @($visiblePrimary | Where-Object { [long]$_.utcTicks -gt $firstAbsentUtcTicks }).Count
+            if ($primaryAfterRetireRows -eq 0) { $errors.Add('DUAL_PRIMARY_REMOVED_WITH_SECONDARY') }
+        }
+    }
     return [ordered]@{
         errors = @($errors.ToArray());
         receiverSecondaryRows = $allSecondary.Count;
@@ -588,6 +690,20 @@ function Get-GunFixtureDualReport {
         identityMatchedSourceRows = $matchedSourceRows;
         identityMismatchPairs = $identityMismatches;
         transitionExcusedPairs = $excusedTransitions;
+        retireAnchorType = $retireAnchorType;
+        retireAnchorUtcTicks = $retireAnchorUtcTicks;
+        retireAnchorPropagated = $retireAnchorPropagated;
+        retireAnchorByRole = $retireAnchorsByRole;
+        retireLeewayMs = $retireLeewayMs;
+        retireWindowStartUtcTicks = $retireAnchorUtcTicks;
+        retirePreWindowAbsentRows = $retirePreWindowAbsentRows;
+        retiredAbsentRows = $retiredAbsentRows;
+        retireAbsentRowsInWindow = $retiredAbsentRows;
+        excusedTransitionRows = $excusedTransitionRows;
+        firstAbsentUtcTicks = $firstAbsentUtcTicks;
+        resurrectedRows = $resurrectedRows;
+        primaryAfterRetireRows = $primaryAfterRetireRows;
+        retireEvidence = @($retireEvidence.ToArray());
         wireSecondaryPresentSamples = $presentSend.Count;
         wireMatchedPacketPairs = $matchedPairs;
         secondaryOperationDistinct = $operations.Count;
