@@ -155,9 +155,10 @@
     "Performance不写逐弹轨迹行，但保留真实数量、资源可见与生命周期"
   ],
   "closure_requires": [
-    "native"
+    "native",
+    "performance"
   ],
-  "native_status": "wired_not_run",
+  "native_status": "native_passed",
   "native_entry": {
     "admitted": true,
     "issue_id": 45,
@@ -174,13 +175,25 @@
       "Motion",
       "Performance"
     ],
-    "implementation_note": "本轮只接通原生入口与可执行实现，未运行游戏。业务用固定pwsh，开发只做编译与离线选项验证。尚无原生结果。",
-    "status": "wired_not_run"
+    "implementation_note": "已实现可执行原生入口（运行时发现真实枪配置与其生成方式、三个真实可受击目标、跨帧真实按键驱动、原版100单位房间范围查询的目标集合等价比对、逐只伤害与VFX观察、可选慢速在目标LocalTimeScale上的进入/保持/恢复观察、两端真实worldId比对）。两轴原生读数见 native_status_detail；半径边界不由摆放见证（本竞技场小于原版半径），只比对目标集合并逐条发布距离。",
+    "status": "native_passed"
   },
-  "native_status_detail": "已实现可执行原生入口（运行时发现真实枪配置与其生成方式、三个真实可受击目标、跨帧真实按键驱动、原版100单位房间范围查询的目标集合等价比对、逐只伤害与VFX观察、可选慢速在目标LocalTimeScale上的进入/保持/恢复观察、两端真实worldId比对）。未运行游戏，因此没有原生结果，不得读作通过。半径边界不由摆放见证（本竞技场小于原版半径），只比对目标集合并逐条发布距离。",
+  "native_status_detail": "Motion 与 Performance 均已在候选 local/issue4-20261020-090125239-e320023e（EtgMultiplayerMod.dll 1904D65D…，4,023,296B；sourceCommit 07dce08，sources 602B9E26…/318）上实机通过；tests 身份 HEAD=2ba3416（fixture 13E2541E…、wrapper 98604E62…、record 运行期 06BC6CD6…、runner 835591C9…），产品 src 在 07dce08..2ba3416 无变化。Motion（build/native45-motion-r2-20261020-012231Z，09:22:32–09:23:51，childExit=0、status=NATIVE_OBSERVED_REVIEW_REQUIRED、A 23/23、B 4/4）：created=6/processed=6/processEnemyCalls=18、multiTarget=6/setMatched=6、damageCalls=18 attributed=18 unattributed=0 healthDelta=180、ambient spawns=56 matched=36 rootMismatch=0 outlived(first/last 3053/4161)、hostIds=clientIds=1..6（B sightings 全 visible、client created=0）、frames=1460、p50/p95/p99/max=16.5647/19.2144/21.2044/102.0438ms、>50ms=4/>100ms=2、GC0=4、writtenRows=12、frameDrops=0。Performance（build/native45-perf-r2-20261020-012359Z，09:24:00–09:25:29，childExit=0、A 28/28、B 4/4）：created=24/processed=24/processEnemyCalls=72、multiTarget=24/setMatched=24、damageCalls=72 attributed=72 unattributed=0 healthDelta=720、ambient spawns=217 matched=144 rootMismatch=0 outlived(2944/4476)、hostIds=clientIds=1..24、scheduledShots=24、minDispatchGapFrames=15、averageDispatchGapFrames=20.4366、maxLiveFrames=1、replayWindow=0.2s、frames=1739、p50/p95/p99/max=16.5706/19.4249/20.9063/113.0784ms、>50ms=5/>100ms=3、GC0=5、writtenRows=0、frameDrops=0。证据哈希：Motion case-result 760B150D…/A 19E341D5…/B 52B14E0D…；Performance case-result DD142247…/A 32AE8267…/B DB20F39D…。",
+  "notes": [
+    "提交 2ba3416 的提交信息中 fixtureHash E762CEC0 为笔误（该值是离线 compile-only result.json 的 fixtureHash）；两轮原生证据实际 fixture=13E2541E…、wrapper=98604E62…、record 运行期=06BC6CD6…，台账/票面以 13E2541E 为准。",
+    "candidate 1904D65D@07dce08 在仅改 tests 判据的提交 2ba3416 之后复用；git diff 07dce08..2ba3416 -- src 为空，两轮 receipt 同时记录 head=2ba3416 与 productSourceCommit=07dce08，可审计。"
+  ],
+  "uncovered": [
+    "跨弹重叠：not-applicable/undercovered——对象 1 帧寿命，charged 生产路径实测最小/平均派发间隔 Motion 167/170.33 帧、Performance 15/20.44 帧，均大于产品 PlayerShotReplayWindow=0.2s（12 帧）；票面未要求重叠，非伪造下不可产生（wrapper 已写入 receipt.uncovered）。",
+    "配置未启用慢速（doesRadialSlow=false）与 DamagedEnemyVFX=null：原版未播放慢速/该 VFX，按 not applicable 记录，不强制改写 prefab。",
+    "长帧如实记录、不作性能判定：Motion >100ms 2 帧/max 102.04ms，Performance >100ms 3 帧/max 113.08ms；客机侧几何/伤害/碰撞/结束不复跑（原版语义），只核 ID 集/可见资源/不重造；save audit 为既有基线失败（FORMAL_SAVE_MISSING/SAVE_FILE_SET_CHANGED/FORMAL_SAVE_METADATA_CHANGED），非本轮新增。"
+  ],
   "verification": {
-    "test": "planned_not_implemented",
-    "note": "离线只做了编译与选项验证，二者都不是票据通过条件。"
+    "source": "manual_review_only",
+    "resources": "observed_in_native_run",
+    "test": "native_passed",
+    "native": "passed",
+    "performance": "passed"
   },
   "close_eligible": false
 }
