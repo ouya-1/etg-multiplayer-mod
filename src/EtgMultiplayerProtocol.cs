@@ -536,7 +536,12 @@ namespace EtgMultiplayer
         // 不变，56..69 新增；RoomFootprint Offset 56→70、pose 73→87）；weapon descriptor 由 40B
         // 扩到 58B（40..57 副枪身份块）。旧端按 pose 精确长度 / footer revision 与 descriptor
         // 长度 / revision 拒绝，不会误读。
-        public const byte Revision = 134;
+        // 135（2026-10-21：#246 hybrid-source-clock）：0x77 头 20→24B，尾部追加 [20..23]
+        // sourceMillis u32 = 发送端 Time.unscaledTime 毫秒量化（中继缓存头原样携带，重发不重打）；
+        // 0x30 头 12→16B，启用 [5]=ProtocolRevision、[7] 保留 0、[12..15] sourceMillis，精确长度门
+        // 在 HandleProjectileSnapshot 自防卫（不改 Mod.cs/World.cs）。旧端按各自门/revision 拒绝，
+        // 不会误读。#226 恢复时升至 136。
+        public const byte Revision = 135;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -448,10 +448,11 @@ namespace EtgMultiplayer
             shot.color = sprite.color;
         }
 
-        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count)
+        // #246：sourceMillis 是这一批记录的源采样时刻（同一采样 tick 的条目才可同批；见 Production 分组）。
+        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis)
         {
             if (shots == null || start < 0 || count <= 0 || start > shots.Count - count) return null;
-            byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, count, PlayerShotRecordSize);
+            byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, count, PlayerShotRecordSize, sourceMillis);
             if (packet == null) return null;
             for (int i = 0; i < count; i++)
             {
@@ -560,7 +561,10 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static void ReadPlayerShotFrame(byte[] packet, int o, PlayerShot shot, uint sequence, int slot, float receivedAt)
+        // #246：sourceMillis 来自包头 [20..23]（发送端源采样时刻）；receivedAt 仍用于 TTL/新鲜度，
+        // 两者不混。S1 只把源时刻存进状态，history key 仍为到达时间（S2 改映射时间）。
+        private static void ReadPlayerShotFrame(byte[] packet, int o, PlayerShot shot, uint sequence, int slot,
+            float receivedAt, uint sourceMillis)
         {
             NetworkProjectile frame = shot.frame;
             frame.id = BitConverter.ToUInt32(packet, o); frame.template = BitConverter.ToUInt16(packet, o + 4);
@@ -575,6 +579,7 @@ namespace EtgMultiplayer
             shot.height = BitConverter.ToSingle(packet, o + 44);
             shot.color = new Color32(packet[o + 48], packet[o + 49], packet[o + 50], packet[o + 51]);
             frame.sequence = sequence; frame.lastPacket = receivedAt; frame.owner = slot;
+            frame.sourceMillis = sourceMillis;
             shot.motion.Add(frame.position.x, frame.position.y, frame.position.z, receivedAt, sequence);
         }
 
@@ -592,6 +597,8 @@ namespace EtgMultiplayer
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) { shotHeaderRejected++; return false; }
             float receivedAt = SampleArrivalTime();
+            // #246：头尾 4B 的源采样时刻（整包 = 同一采样 tick）。S1 只读不换 key；S2 起映射/分帧。
+            uint sourceMillis = BitConverter.ToUInt32(packet, PlayerShotSourceOffset);
             playerShotSnapshotsReceived++;
             for (int i = 0; i < packet[6]; i++)
             {
@@ -636,7 +643,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (!existing) shot = new PlayerShot { frame = new NetworkProjectile(), ownerLease = lease };
-                ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt);
+                ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt, sourceMillis);
                 teammateShots[key] = shot;
                 // A brand-new teammate shot id is one trigger pull, which is
                 // exactly when the native gun ejects its casing.

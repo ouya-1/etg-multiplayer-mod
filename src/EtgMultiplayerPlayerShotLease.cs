@@ -6,7 +6,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const int PlayerShotHeaderSize = 20;
+        // #246：头 20→24B（尾部 sourceMillis，见 Protocol.Revision 135 注释）。记录布局不变。
+        private const int PlayerShotHeaderSize = 24;
+        private const int PlayerShotSourceOffset = 20;
 
         private sealed class PlayerShotOwnerLease
         {
@@ -159,7 +161,14 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private byte[] BuildPlayerShotHeader(byte type, int count, int recordSize)
+        // #246：发送端的源采样时刻。量化口径=Time.unscaledTime 毫秒（真实时间；hit-stop 照走），
+        // 与 0x30 表现钟同域；中继缓存头原样携带该值，重发不重打。
+        private static uint SourceMillisNow()
+        {
+            return SourceClock.ToMillis(Time.unscaledTime);
+        }
+
+        private byte[] BuildPlayerShotHeader(byte type, int count, int recordSize, uint sourceMillis)
         {
             if (!PrepareLocalPlayerShotOwner() || count <= 0
                 || count > (type == MsgPlayerShotEnds ? 240 : 20)) return null;
@@ -171,13 +180,15 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(playerShotSequence), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.floor), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(localPlayerShotOwner.binding), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(sourceMillis), 0, packet, PlayerShotSourceOffset, 4);
             return packet;
         }
 
         private byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease expected)
         {
             if (expected == null || !ReferenceEquals(expected, localPlayerShotOwner)) return null;
-            byte[] packet = BuildPlayerShotHeader(MsgPlayerShotEnds, ends.Count, 4);
+            // 0x78 同 24B 头：该字段是结束批构建时的源时刻（诊断/保序），收端不用于插值。
+            byte[] packet = BuildPlayerShotHeader(MsgPlayerShotEnds, ends.Count, 4, SourceMillisNow());
             if (packet == null || !ReferenceEquals(expected, localPlayerShotOwner)) return null;
             for (int i = 0; i < ends.Count; i++)
                 Array.Copy(BitConverter.GetBytes(ends[i]), 0, packet, PlayerShotHeaderSize + i * 4, 4);

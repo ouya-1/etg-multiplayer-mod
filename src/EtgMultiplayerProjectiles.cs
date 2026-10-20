@@ -10,6 +10,11 @@ namespace EtgMultiplayer
     {
         private const byte MsgProjectileSnapshot = 0x30;
         private const byte MsgProjectileRemove = 0x31;
+        // #246（Revision 135）：0x30 头 12→16B，尾部追加 sourceMillis；[5]=ProtocolRevision、
+        // [7] 保留 0。记录 48B 不变。精确长度/版本门在 HandleProjectileSnapshot 自防卫（不改
+        // Mod.cs/World.cs）。
+        private const int ProjectileHeaderSize = 16;
+        private const int ProjectileSourceOffset = 12;
         private const int ProjectileRecordSize = 48;
         private const float ProjectileSnapshotInterval = 0.05f;
         // ------------------------------------------------------------------
@@ -129,6 +134,8 @@ namespace EtgMultiplayer
             public float angle;
             public Vector2 scale = Vector2.one;
             public uint sequence;
+            // #246：该样本在发送端的源采样时刻（Time.unscaledTime 毫秒，LE 上线）；0=未知/旧包。
+            public uint sourceMillis;
             public ProjectileReflectionReplicaState reflection;
             public Projectile reflectionAppliedTo;
             public bool reflectionComponentsRestored;
@@ -804,7 +811,7 @@ namespace EtgMultiplayer
             hostProjectileIds[projectile] = state.id;
             WatchProjectile(projectile);
             ReadHostProjectile(state);
-            BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1);
+            BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1, SourceMillisNow());
         }
 
         private void WatchProjectile(Projectile projectile)
@@ -971,8 +978,10 @@ namespace EtgMultiplayer
                     live.Add(entry.Value);
                 }
                 foreach (uint id in removed) RemoveHostProjectile(id);
+                // #246：本采样 tick 只取一次源时刻，该 tick 的所有分包共用（plan B.3）。
+                uint sourceMillis = SourceMillisNow();
                 for (int start = 0; start < live.Count; start += 24)
-                    BroadcastProjectileChunk(live, start, Math.Min(24, live.Count - start));
+                    BroadcastProjectileChunk(live, start, Math.Min(24, live.Count - start), sourceMillis);
             }
             else if (IsClient) TickRemoteProjectiles();
         }
@@ -1118,17 +1127,23 @@ namespace EtgMultiplayer
             }
         }
 
-        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count)
+        // #246：sourceMillis 由调用方在"采样 tick"取一次并传给本 tick 的所有分包（不得在 send 时
+        // 重取）；包体一旦构建，源时刻随包保存，跨帧排队时不会改变。
+        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count,
+            uint sourceMillis)
         {
-            byte[] packet = new byte[12 + count * ProjectileRecordSize];
+            byte[] packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileSnapshot;
+            packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
             packet[6] = (byte)count;
+            packet[7] = 0;                  // #246：保留字节，收端校验 =0
             ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
+            ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, sourceMillis);
             for (int i = 0; i < count; i++)
             {
                 NetworkProjectile state = states[start + i];
-                int offset = 12 + i * ProjectileRecordSize;
+                int offset = ProjectileHeaderSize + i * ProjectileRecordSize;
                 ProjectileWire.WriteUInt32(packet, offset, state.id);
                 ProjectileWire.WriteUInt16(packet, offset + 4, (ushort)state.owner);
                 packet[offset + 6] = state.kind;
@@ -1162,11 +1177,13 @@ namespace EtgMultiplayer
         {
             ProfileEntityRecords(packet[6]);
             uint sequence = BitConverter.ToUInt32(packet, 8);
+            // #246：16B 头的源采样时刻（本次采样 tick 共用）；S1 只读字段，历史 key 仍用到达时间。
+            uint sourceMillis = BitConverter.ToUInt32(packet, ProjectileSourceOffset);
             projectileSnapshotsReceived++;
             PruneLateCreateProjectiles();
             for (int i = 0; i < packet[6]; i++)
             {
-                int offset = 12 + i * ProjectileRecordSize;
+                int offset = ProjectileHeaderSize + i * ProjectileRecordSize;
                 uint id = BitConverter.ToUInt32(packet, offset);
                 if (removedProjectileIds.Contains(id))
                 {
@@ -1224,6 +1241,7 @@ namespace EtgMultiplayer
                 state.angle = angle;
                 state.scale = scale;
                 state.sequence = sequence;
+                state.sourceMillis = sourceMillis;
                 state.lastPacket = SampleArrivalTime();
                 state.motion.Add(position.x, position.y, position.z, state.lastPacket, sequence);
                 if (state.projectile == null) pendingProjectiles[id] = state;

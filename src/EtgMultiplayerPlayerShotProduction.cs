@@ -551,7 +551,8 @@ namespace EtgMultiplayer
                 }
                 List<PlayerShot> shots = new List<PlayerShot>(entries.Count);
                 foreach (PlayerShotProductionEntry entry in entries) shots.Add(entry.local);
-                return BuildPlayerShotPacket(shots, 0, shots.Count);
+                // S1 暂用构建时刻；S2 改为这批评分的 sampleMillis（同采样 tick 才可同批）。
+                return BuildPlayerShotPacket(shots, 0, shots.Count, SourceMillisNow());
             }
             byte[] packet = new byte[PlayerShotHeaderSize + entries.Count * (ending ? 4 : PlayerShotRecordSize)];
             Array.Copy(first.header, packet, PlayerShotHeaderSize);

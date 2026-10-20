@@ -123,4 +123,40 @@ namespace EtgMultiplayer
             return !float.IsNaN(value) && !float.IsInfinity(value);
         }
     }
+
+    // #246 hybrid-source-clock：源采样时刻的线量化与跨端映射（Unity-free，便于离线复算）。
+    // 口径（plan B.1，sisyphus 已批）：发送端写入 Time.unscaledTime 毫秒（真实时间域，hit-stop
+    // 照走；源端冻结时位置不动而时间前进 ⇒ 接收端插值自然表现为冻结，不触发外推）。接收端对每个
+    // owner 估计一个常数 offset = min(receivedAt - sourceSeconds)，只取前 N 个包；映射后的时间与
+    // 本地真实时间轴同域，可直接与"本地 Time.unscaledTime - Delay"比较。比较一律 wrap-safe。
+    internal static class SourceClock
+    {
+        internal const int SeedPackets = 8;
+        // 一次 offset 观察无效（例如源时间回退/超界）时用于忽略，不写入估计。
+        internal static uint ToMillis(float seconds)
+        {
+            if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0f) return 0;
+            double millis = System.Math.Round((double)seconds * 1000.0);
+            if (millis < 0.0) return 0;
+            if (millis >= 4294967295.0) return uint.MaxValue;
+            return (uint)millis;
+        }
+
+        internal static float ToSeconds(uint millis)
+        {
+            return (float)(millis / 1000.0);
+        }
+
+        // 源域毫秒 → 本地真实时间轴（秒）。
+        internal static float Map(uint sourceMillis, float offsetSeconds)
+        {
+            return ToSeconds(sourceMillis) + offsetSeconds;
+        }
+
+        // wrap-safe：a 是否严格新于 b（0x30 的 IsProjectileSampleNewer 同口径）。
+        internal static bool IsNewer(uint incoming, uint previous)
+        {
+            return unchecked((int)(incoming - previous)) > 0;
+        }
+    }
 }
