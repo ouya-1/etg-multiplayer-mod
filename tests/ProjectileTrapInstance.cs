@@ -179,6 +179,9 @@ public sealed partial class RealPlayProbe
     // Re-top floor for the staged observer. The prefab's own override damage is 0.5, so this floor only
     // keeps the observation device alive; the per-hit delta is what the evidence scores.
     private const float ProjectileTrapPlayerHealthFloor = 200f;
+    // r2d (lead ruling 2026-10-20): both termination drains are bounded at 15s; the request drain runs
+    // on a closed set (the trap is quiesced first), so a longer bound can actually reach zero alive.
+    private const float ProjectileTrapDrainSeconds = 15f;
     // The original's own asset-name scan token. It is a scan token only: the asset that really carries
     // the component is what gets loaded, and its full path is published.
     private const string ProjectileTrapAssetToken = "face_shoots";
@@ -267,6 +270,12 @@ public sealed partial class RealPlayProbe
         public bool muzzleAtShootPoint;
         public int endFrame = -1;
         public string termination;
+        // r2d validation-time classification of a volley that is still alive: whether it really left the
+        // arena room (recorded as a boundary/uncovered case, never as native-termination evidence) and
+        // its last observed coordinates.
+        public bool exitRoomAlive;
+        public float lastX, lastY, lastInRoomX, lastInRoomY;
+        public int lastFrame = -1, exitRoomFrame = -1;
         public bool damageVerdict;
         public int damageFrame = -1;
         public float damageBefore = -1f, damageAfter = -1f, damageApplied;
@@ -379,6 +388,18 @@ public sealed partial class RealPlayProbe
     private float projectileTrapHealthMaxObserved, projectileTrapHealthMinObserved = Single.MaxValue;
     private float projectileTrapRequestDrainSeconds;
     private int projectileTrapAliveAfterRequestDrain;
+    // r2d: the request drain runs on a closed set (trap quiesced first) and every still-alive judged
+    // volley is classified once at validation. exitRoomAlive = really outside the arena room bounds and
+    // only a boundary/uncovered record; windowEndAlive = still inside the room, an observation shortfall
+    // that must stay red. The check, unobserved list and published table all read these same fields.
+    private bool projectileTrapRoomCaptured, projectileTrapRequestDrainQuiesced, projectileTrapRequestDrainClosed;
+    private float projectileTrapRoomLeft, projectileTrapRoomRight, projectileTrapRoomBottom, projectileTrapRoomTop;
+    private readonly List<Dictionary<string, object>> projectileTrapUnterminatedVolleys =
+        new List<Dictionary<string, object>>();
+    private int projectileTrapNativeTerminated, projectileTrapExitRoomAlive, projectileTrapWindowEndAlive;
+    private int projectileTrapRequestDrainJudgedBefore, projectileTrapRequestDrainJudgedAfter;
+    private int projectileTrapRequestDrainCallsBefore, projectileTrapRequestDrainCallsAfter;
+    private float projectileTrapRequestDrainQuiesceSeconds;
     private string projectileTrapLayout;
     private string projectileTrapGroup = "objectExists";
     private BasicTrapController projectileTrapTriggerTarget;
@@ -1280,6 +1301,13 @@ public sealed partial class RealPlayProbe
         if (current < projectileTrapHealthMinObserved) projectileTrapHealthMinObserved = current;
     }
 
+    private int ProjectileTrapTriggerCallsTotal()
+    {
+        int total = 0;
+        for (int i = 0; i < projectileTrapNodes.Count; i++) total += projectileTrapNodes[i].triggerCalls;
+        return total;
+    }
+
     private int ProjectileTrapJudgedVolleyCount()
     {
         int count = 0;
@@ -1583,6 +1611,16 @@ public sealed partial class RealPlayProbe
             int seconds = Int32.Parse(ProjectileTrapArgOr("-etgm-projectile-seconds", "15", out observationPresent),
                 CultureInfo.InvariantCulture);
             RoomHandler room = player.CurrentRoom;
+            if (room != null && room.area != null)
+            {
+                // World-unit arena bounds: 1 cell = 1 world unit (RoomHandler.area is a CellArea;
+                // its UnitLeft/UnitRight/UnitBottom/UnitTop are the same world frame the bullets use).
+                projectileTrapRoomLeft = room.area.UnitLeft;
+                projectileTrapRoomRight = room.area.UnitRight;
+                projectileTrapRoomBottom = room.area.UnitBottom;
+                projectileTrapRoomTop = room.area.UnitTop;
+                projectileTrapRoomCaptured = true;
+            }
             string problem;
             instanceArenaRequested = ProjectileInstanceArena.Enabled;
             instanceArenaIdentityOk = instanceArenaRequested && ProjectileInstanceArena.Validate(room, out problem,
@@ -1735,7 +1773,7 @@ public sealed partial class RealPlayProbe
             // own native termination (8s bound; a longer tail is published, never folded into the
             // window or the frame percentiles).
             float drainStart = Time.realtimeSinceStartup;
-            float drainUntil = drainStart + 8f;
+            float drainUntil = drainStart + ProjectileTrapDrainSeconds;
             while (Time.realtimeSinceStartup < drainUntil && ProjectileTrapAliveJudgedCount() > 0)
             {
                 RefreshProjectileTrapIds();
@@ -1768,11 +1806,26 @@ public sealed partial class RealPlayProbe
                 }
                 yield return null;
             }
-            // Same bounded termination drain as the measured window: the request phase can fire the trap's
-            // own bullets too, and a bullet still in flight after the request must reach its own end before
-            // validation. Never folded into the measured window or its percentiles; no assertion relaxed.
+            // Closed-set drain (momus-73 2026-10-20): the native cadence fires the trap's own bullets only
+            // from BasicTrapController.Update (decompiled/BasicTrapController.cs:190-201), so disabling the
+            // live controller component before the drain stops new judged volleys without touching any
+            // spawned bullet. The action and its basis are published, and the judged-volley / Trigger-call
+            // counts before and after prove the drain set was really closed.
+            projectileTrapRequestDrainJudgedBefore = ProjectileTrapJudgedVolleyCount();
+            projectileTrapRequestDrainCallsBefore = ProjectileTrapTriggerCallsTotal();
+            for (int i = 0; i < projectileTrapNodes.Count; i++)
+                if (projectileTrapNodes[i].controller != null) projectileTrapNodes[i].controller.enabled = false;
+            projectileTrapRequestDrainQuiesced = true;
+            float quiesceStart = Time.realtimeSinceStartup;
+            Log("PROJECTILETRAP request-drain quiesce: disabled " + projectileTrapNodes.Count
+                + " live BasicTrapController component(s); basis=decompiled/BasicTrapController.cs:190-201"
+                + " (native cadence fires from Update only); no bullet deleted or hidden");
+            // One settle step so a spawn already triggered in this frame is judged inside the set.
+            yield return new WaitForSeconds(0.5f);
+            projectileTrapRequestDrainQuiesceSeconds = Time.realtimeSinceStartup - quiesceStart;
+            projectileTrapRequestDrainJudgedBefore = ProjectileTrapJudgedVolleyCount();
             float requestDrainStart = Time.realtimeSinceStartup;
-            float requestDrainUntil = requestDrainStart + 8f;
+            float requestDrainUntil = requestDrainStart + ProjectileTrapDrainSeconds;
             while (Time.realtimeSinceStartup < requestDrainUntil && ProjectileTrapAliveJudgedCount() > 0)
             {
                 RefreshProjectileTrapIds();
@@ -1780,8 +1833,16 @@ public sealed partial class RealPlayProbe
             }
             projectileTrapRequestDrainSeconds = Time.realtimeSinceStartup - requestDrainStart;
             RefreshProjectileTrapIds();
+            projectileTrapRequestDrainJudgedAfter = ProjectileTrapJudgedVolleyCount();
+            projectileTrapRequestDrainCallsAfter = ProjectileTrapTriggerCallsTotal();
+            projectileTrapRequestDrainClosed = projectileTrapRequestDrainJudgedAfter == projectileTrapRequestDrainJudgedBefore;
             projectileTrapAliveAfterRequestDrain = ProjectileTrapAliveJudgedCount();
             projectileTrapTerminatedAfterWindow = ProjectileTrapTerminatedAfterWindowCount();
+            Log("PROJECTILETRAP request-drain closed=" + projectileTrapRequestDrainClosed
+                + " judgedBefore=" + projectileTrapRequestDrainJudgedBefore
+                + " judgedAfter=" + projectileTrapRequestDrainJudgedAfter
+                + " aliveAfter=" + projectileTrapAliveAfterRequestDrain
+                + " drain=" + projectileTrapRequestDrainSeconds);
             // The host's own view of the request: the environment-state entry it wrote for this trap.
             if (role == "A")
             {
@@ -1858,6 +1919,7 @@ public sealed partial class RealPlayProbe
     {
         projectileTrapValidated = true;
         projectileTrapGroup = "objectExists";
+        ProjectileTrapClassifyUnterminated();
         ProjectileTrapCheck(projectileTrapTrapFieldDefaultsDiffer(),
             "at least one live prefab value provably differs from the C# field default, so the published"
             + " values are prefab values and not defaults");
@@ -2096,6 +2158,77 @@ public sealed partial class RealPlayProbe
         return true;
     }
 
+    // r2d: one validation-time snapshot of every judged volley still alive (endFrame < 0). This single
+    // pass feeds the check, the unobserved list and the published table, so their counts cannot disagree.
+    // exitRoomAlive needs a real exit from the arena room bounds and is only a boundary/uncovered record;
+    // windowEndAlive (still inside the room) stays an observation shortfall and keeps the check red.
+    private void ProjectileTrapClassifyUnterminated()
+    {
+        projectileTrapUnterminatedVolleys.Clear();
+        projectileTrapNativeTerminated = 0;
+        projectileTrapExitRoomAlive = 0;
+        projectileTrapWindowEndAlive = 0;
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+        {
+            ProjectileTrapVolley volley = projectileTrapVolleys[i];
+            if (volley.warmup) continue;
+            if (volley.endFrame >= 0) { projectileTrapNativeTerminated++; continue; }
+            float lastX = volley.spawnPoint.x, lastY = volley.spawnPoint.y;
+            float lastInRoomX = lastX, lastInRoomY = lastY;
+            int lastFrame = volley.spawnFrame, exitRoomFrame = -1;
+            for (int s = 0; s < volley.samples.Count; s++)
+            {
+                Dictionary<string, object> sample = volley.samples[s];
+                float x = Convert.ToSingle(sample["x"], CultureInfo.InvariantCulture);
+                float y = Convert.ToSingle(sample["y"], CultureInfo.InvariantCulture);
+                lastX = x; lastY = y;
+                lastFrame = Convert.ToInt32(sample["frame"], CultureInfo.InvariantCulture);
+                bool inRoom = !projectileTrapRoomCaptured
+                    || (x >= projectileTrapRoomLeft && x <= projectileTrapRoomRight
+                        && y >= projectileTrapRoomBottom && y <= projectileTrapRoomTop);
+                if (inRoom) { lastInRoomX = x; lastInRoomY = y; }
+                else if (exitRoomFrame < 0) exitRoomFrame = Convert.ToInt32(sample["frame"], CultureInfo.InvariantCulture);
+            }
+            bool lastOutside = projectileTrapRoomCaptured
+                && (lastX < projectileTrapRoomLeft || lastX > projectileTrapRoomRight
+                    || lastY < projectileTrapRoomBottom || lastY > projectileTrapRoomTop);
+            bool exitRoom = exitRoomFrame >= 0 && lastOutside;
+            volley.exitRoomAlive = exitRoom;
+            volley.lastX = lastX; volley.lastY = lastY;
+            volley.lastInRoomX = lastInRoomX; volley.lastInRoomY = lastInRoomY;
+            volley.lastFrame = lastFrame;
+            volley.exitRoomFrame = exitRoom ? exitRoomFrame : -1;
+            if (exitRoom) projectileTrapExitRoomAlive++;
+            else projectileTrapWindowEndAlive++;
+            projectileTrapUnterminatedVolleys.Add(ChancebulonObject(
+                "ordinal", volley.ordinal, "worldId", volley.worldId, "phase", volley.triggerSource,
+                "class", exitRoom ? "exitRoomAlive" : "windowEndAlive",
+                "lastX", lastX, "lastY", lastY,
+                "lastInRoomX", lastInRoomX, "lastInRoomY", lastInRoomY,
+                "exitFrame", volley.exitRoomFrame, "lastFrame", lastFrame,
+                "aliveFrames", lastFrame - volley.spawnFrame + 1, "samples", volley.samples.Count,
+                "roomLeft", projectileTrapRoomLeft, "roomRight", projectileTrapRoomRight,
+                "roomBottom", projectileTrapRoomBottom, "roomTop", projectileTrapRoomTop,
+                "note", exitRoom
+                    ? "left the arena room while alive; recorded as a boundary/uncovered case, never as native-termination evidence"
+                    : "still inside the arena room at validation; an observation shortfall, not a termination"));
+        }
+    }
+
+    private string ProjectileTrapUnterminatedSummary()
+    {
+        System.Text.StringBuilder text = new System.Text.StringBuilder();
+        for (int i = 0; i < projectileTrapUnterminatedVolleys.Count; i++)
+        {
+            Dictionary<string, object> row = projectileTrapUnterminatedVolleys[i];
+            if (i > 0) text.Append(", ");
+            text.Append("ord").Append(Convert.ToInt32(row["ordinal"], CultureInfo.InvariantCulture));
+            text.Append("/id").Append(Convert.ToUInt32(row["worldId"], CultureInfo.InvariantCulture));
+            text.Append("(").Append((string)row["class"]).Append(")");
+        }
+        return text.ToString();
+    }
+
     private void ProjectileTrapPublishGroups()
     {
         for (int i = 0; i < projectileTrapGroupOrder.Count; i++)
@@ -2111,7 +2244,7 @@ public sealed partial class RealPlayProbe
     {
         const string group = "objectExists";
         int volleys = 0;
-        int overridden = 0, atShootPoint = 0, muzzleOk = 0, trapOwnerOk = 0, terminated = 0, damageOk = 0;
+        int overridden = 0, atShootPoint = 0, muzzleOk = 0, trapOwnerOk = 0, damageOk = 0;
         for (int i = 0; i < projectileTrapVolleys.Count; i++)
         {
             ProjectileTrapVolley volley = projectileTrapVolleys[i];
@@ -2121,7 +2254,8 @@ public sealed partial class RealPlayProbe
             if (projectileTrapWorstSpawnResidualX1000 >= 0 && projectileTrapWorstSpawnResidualX1000 <= 250) atShootPoint++;
             if (volley.muzzleFrame >= 0 && volley.muzzleAtShootPoint) muzzleOk++;
             if (volley.trapOwnerBound) trapOwnerOk++;
-            if (volley.endFrame >= 0) terminated++;
+            // Native/exitRoomAlive/windowEndAlive is classified once at validation in
+            // ProjectileTrapClassifyUnterminated; that same snapshot feeds the check below.
             if (volley.damageApplied > 0f) damageOk++;
         }
         ProjectileTrapGroupCheck(group, volleys > 0,
@@ -2133,12 +2267,33 @@ public sealed partial class RealPlayProbe
             "every bullet got exactly one muzzle effect at the trap's own shootPoint: " + muzzleOk + " of " + volleys);
         ProjectileTrapGroupCheck(group, volleys == 0 || trapOwnerOk == volleys,
             "every bullet carries the original's own TrapOwner: " + trapOwnerOk + " of " + volleys);
-        ProjectileTrapGroupCheck(group, volleys == 0 || terminated == volleys,
-            "every bullet reached a native termination: " + terminated + " of " + volleys);
-        if (volleys > 0 && terminated < volleys)
-            ProjectileTrapUnobserved(group, "a native termination for every bullet",
-                (volleys - terminated) + " bullet(s) were still alive when the window closed, so their own"
-                + " end (a real collision or the original's own range end) was never observed");
+        // r2d termination criterion (lead ruling): each judged bullet either reached a native termination
+        // or is published as a documented boundary case. exitRoomAlive only counts for a bullet that really
+        // left the arena room bounds (and is recorded as uncovered, never as native-termination evidence);
+        // a bullet still inside the room at validation (windowEndAlive) is an observation shortfall and
+        // keeps this check red. The counts come from the same validation-time snapshot as the table below.
+        ProjectileTrapGroupCheck(group, volleys == 0 || projectileTrapWindowEndAlive == 0,
+            "every judged bullet either reached a native termination or left the arena room while alive:"
+            + " native=" + projectileTrapNativeTerminated + " of " + volleys
+            + ", exitRoomAlive=" + projectileTrapExitRoomAlive
+            + ", windowEndAlive=" + projectileTrapWindowEndAlive
+            + (projectileTrapUnterminatedVolleys.Count > 0
+                ? " (unterminated: " + ProjectileTrapUnterminatedSummary() + ")" : ""));
+        ProjectileTrapGroupCheck(group, projectileTrapRequestDrainClosed,
+            "the request termination drain ran on a closed set: judged=" + projectileTrapRequestDrainJudgedBefore
+            + "->" + projectileTrapRequestDrainJudgedAfter + ", Trigger calls=" + projectileTrapRequestDrainCallsBefore
+            + "->" + projectileTrapRequestDrainCallsAfter + ", quiesce="
+            + (projectileTrapRequestDrainQuiesced ? "disabled the live BasicTrapController components" : "none")
+            + " (basis decompiled/BasicTrapController.cs:190-201)");
+        if (projectileTrapExitRoomAlive > 0)
+            ProjectileTrapUnobserved(group, "the native termination of every judged bullet",
+                projectileTrapExitRoomAlive + " bullet(s) left the arena room while alive; each one is published"
+                + " with id/last coordinate/last in-room coordinate/exit frame/alive frames as a boundary case,"
+                + " and leaving the room is never counted as native-termination evidence");
+        if (projectileTrapWindowEndAlive > 0)
+            ProjectileTrapUnobserved(group, "a native termination for every bullet still inside the room",
+                projectileTrapWindowEndAlive + " bullet(s) were still alive inside the arena room at validation"
+                + " (windowEndAlive), so their own native end was not observed");
         if (volleys > 0 && muzzleOk < volleys)
             ProjectileTrapUnobserved(group, "one muzzle effect per bullet at the trap's own shootPoint",
                 (volleys - muzzleOk) + " bullet(s) had no muzzle observation at the trap's own VFXPool and"
@@ -2439,6 +2594,9 @@ public sealed partial class RealPlayProbe
                 "cameraOrthographicSize", volley.cameraOrthographicSize, "cameraAspect", volley.cameraAspect,
                 "warmup", volley.warmup, "projectileRuntimeType", volley.projectileRuntimeType,
                 "minPlayerDistance", volley.minPlayerDistance == Single.MaxValue ? -1f : volley.minPlayerDistance,
+                "exitRoomAlive", volley.exitRoomAlive, "lastX", volley.lastX, "lastY", volley.lastY,
+                "lastInRoomX", volley.lastInRoomX, "lastInRoomY", volley.lastInRoomY,
+                "lastFrame", volley.lastFrame, "exitRoomFrame", volley.exitRoomFrame,
                 "samples", volley.samples));
         }
         List<float> times = new List<float>();
@@ -2555,6 +2713,21 @@ public sealed partial class RealPlayProbe
             "fixtureHealthAliveAtValidation", projectileTrapHealthAliveAtValidation,
             "requestDrainSeconds", projectileTrapRequestDrainSeconds,
             "aliveAfterRequestDrain", projectileTrapAliveAfterRequestDrain,
+            "requestDrainQuiesce", ChancebulonObject(
+                "action", "disabled the live BasicTrapController components before the request termination drain",
+                "basis", "decompiled/BasicTrapController.cs:190-201 (the native cadence fires from Update only)",
+                "quiesced", projectileTrapRequestDrainQuiesced,
+                "quiesceSeconds", projectileTrapRequestDrainQuiesceSeconds,
+                "judgedBefore", projectileTrapRequestDrainJudgedBefore,
+                "judgedAfter", projectileTrapRequestDrainJudgedAfter,
+                "triggerCallsBefore", projectileTrapRequestDrainCallsBefore,
+                "triggerCallsAfter", projectileTrapRequestDrainCallsAfter,
+                "closed", projectileTrapRequestDrainClosed,
+                "note", "the components stay intact and are disabled only for the drain; no bullet is deleted,"
+                    + " hidden or given a fabricated termination"),
+            "nativeTerminated", projectileTrapNativeTerminated,
+            "exitRoomAlive", projectileTrapExitRoomAlive, "windowEndAlive", projectileTrapWindowEndAlive,
+            "unterminatedVolleys", projectileTrapUnterminatedVolleys,
             "triggerRequestSent", projectileTrapRequestSent, "triggerReplayTriggers", projectileTrapReplayTriggers,
             "hostEnvironmentEntries", projectileTrapHostEnvironmentEntries,
             "conclusions", groups,

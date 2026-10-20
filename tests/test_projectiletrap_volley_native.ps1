@@ -167,7 +167,15 @@ try{
                 throw "Peer $($peer.role) volley $($volley.ordinal) carries no real speed, damage or range."}
             if($volley.rendererEnabled -ne $true -or [double]$volley.width -le 0 -or [double]$volley.height -le 0){
                 throw "Peer $($peer.role) volley $($volley.ordinal) has no real visible resource."}
-            if([int]$volley.endFrame -lt 0){throw "Peer $($peer.role) volley $($volley.ordinal) never reached a native termination."}
+            # r2d termination criterion: a judged bullet either reached a native termination or really left
+            # the arena room while alive (the driver publishes that as a boundary/uncovered case, never as
+            # native-termination evidence). A bullet still inside the room at validation keeps this red.
+            if([int]$volley.endFrame -lt 0){
+                if($volley.exitRoomAlive -ne $true){
+                    throw "Peer $($peer.role) volley $($volley.ordinal) neither reached a native termination nor left the arena room (class=$($volley.termination) lastX=$($volley.lastX) lastY=$($volley.lastY))."}
+                if([int]$volley.exitRoomFrame -lt 0){
+                    throw "Peer $($peer.role) volley $($volley.ordinal) claims it left the arena room without a valid exit frame."}
+            }
             if([string]::IsNullOrEmpty($volley.components) -or $volley.components -notmatch 'Projectile'){
                 throw "Peer $($peer.role) volley $($volley.ordinal) is not a real Projectile."}
             if($Measurement -eq 'Motion'){
