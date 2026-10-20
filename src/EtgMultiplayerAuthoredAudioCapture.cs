@@ -168,6 +168,7 @@ namespace EtgMultiplayer
                 || AuthoredAudioNativePost.ReturnType != typeof(uint))
             {
                 AuthoredAudioGunDiagnostic("gun-capture disabled: PostEvent(string,GameObject)->uint missing");
+                AuthoredAudioEmitGunCapabilities(false, false, false);
                 return;
             }
             MethodInfo setSwitch = AccessTools.Method(typeof(AkSoundEngine), "SetSwitch",
@@ -236,6 +237,7 @@ namespace EtgMultiplayer
             if (!gunEventReady && !duckReady)
             {
                 AuthoredAudioGunDiagnostic("gun capture hooks: nothing to patch");
+                AuthoredAudioEmitGunCapabilities(false, false, false);
                 return;
             }
             harmony.Patch(AuthoredAudioNativePost,
@@ -246,6 +248,7 @@ namespace EtgMultiplayer
             authoredAudioGunHooksReady = true;
             AuthoredAudioGunDiagnostic("gun capture hooks: postEvent=1 gun=" + (gunEventReady ? 1 : 0)
                 + " switch=" + (switchReady ? 1 : 0) + " duck=" + (duckReady ? 1 : 0));
+            AuthoredAudioEmitGunCapabilities(gunEventReady, switchReady, duckReady);
         }
 
         private static PropertyInfo authoredAudioManagerInstanceProperty;
@@ -521,13 +524,28 @@ namespace EtgMultiplayer
         // members; a missing logger degrades to silence, never to an exception.
         private static void AuthoredAudioGunDiagnostic(string message)
         {
+            AuthoredAudioGunLog("AUDIO-HOOK " + message);
+        }
+
+        // Machine-readable capability line for native evidence: one line per install, host/client
+        // role plus the three capture ability bits. The raw diagnostic lines above stay as they are.
+        private static void AuthoredAudioEmitGunCapabilities(bool gun, bool switchReady, bool duck)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            AuthoredAudioGunLog("AUDIO-CAPS role=" + (plugin != null && plugin.IsClient ? "client" : "host")
+                + " gun=" + (gun ? 1 : 0) + " switch=" + (switchReady ? 1 : 0)
+                + " duck=" + (duck ? 1 : 0));
+        }
+
+        private static void AuthoredAudioGunLog(string message)
+        {
             try
             {
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null) return;
                 MethodInfo log = typeof(EtgMultiplayerPlugin).GetMethod("LogBoth",
                     BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(string) }, null);
-                if (log != null) log.Invoke(plugin, new object[] { "AUDIO-HOOK " + message });
+                if (log != null) log.Invoke(plugin, new object[] { message });
             }
             catch (Exception) { }
         }
@@ -1045,7 +1063,10 @@ namespace EtgMultiplayer
                 + "/" + authoredAudioJournal.CapacityRefusals
                 + "/" + authoredAudioJournal.NeedsBaseline
                 + "/" + authoredAudioJournal.FirstMissingSequence
-                + "/" + authoredAudioJournal.SequenceExhausted;
+                + "/" + authoredAudioJournal.SequenceExhausted
+                + ":audioCaps=gun" + (authoredAudioGunEventReady ? 1 : 0)
+                + "switch" + (authoredAudioGunSwitchReady ? 1 : 0)
+                + "duck" + (authoredAudioDuckReady ? 1 : 0);
         }
     }
 }
