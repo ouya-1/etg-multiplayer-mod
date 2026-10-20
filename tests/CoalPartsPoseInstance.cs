@@ -120,7 +120,11 @@ public sealed partial class RealPlayProbe
 
     private readonly List<Dictionary<string, object>> coalSamples = new List<Dictionary<string, object>>();
     private readonly List<Dictionary<string, object>> coalChecks = new List<Dictionary<string, object>>();
+    // unobservedItems is reserved for real fixture-integrity failures only (the wrapper's G1
+    // requires it to stay empty). Expected-by-design product removals and client-side phase
+    // bookkeeping are published in evidenceNotes as evidence-only, not as unobserved items.
     private readonly List<string> coalUnobserved = new List<string>();
+    private readonly List<string> coalEvidenceNotes = new List<string>();
     private long coalObservedFrames;
     private bool coalManifestWritten, coalManifestRead;
     private string coalActorKey;
@@ -1291,7 +1295,12 @@ public sealed partial class RealPlayProbe
                 anyVisible = true;
         CoalCheck("objectExists", anyVisible, "the eyes phase was visible in at least one sample");
         if (coalReplicaGone)
-            coalUnobserved.Add("replicaGone: the product removed the replica before the window end (evidence only)");
+            coalEvidenceNotes.Add("replicaGone: the product removed the replica before the window end; "
+                + "this is expected product lifecycle behaviour and evidence-only (phases/replicaBinding "
+                + "still record it; not an unobserved fixture gap).");
+        if (!String.Equals(role, "A", StringComparison.Ordinal))
+            coalEvidenceNotes.Add("client phases=[]/deathObserved=false: role B never drives the native "
+                + "phase machine; these fields are recorded as-is, evidence-only, with no extra gate.");
         bool all = !coalHarnessFailed;
         for (int i = 0; i < coalChecks.Count; i++)
             if (!Convert.ToBoolean(coalChecks[i]["passed"], CultureInfo.InvariantCulture)) all = false;
@@ -1442,6 +1451,7 @@ public sealed partial class RealPlayProbe
                 : coalPassed ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "FAIL_NATIVE",
             "checks", coalChecks, "conclusions", conclusions,
             "unobserved", coalUnobserved.Count > 0, "unobservedItems", coalUnobserved,
+            "evidenceNotes", coalEvidenceNotes, "replicaGone", coalReplicaGone,
             "authoritySpawn", isA ? CoalAuthoritySpawnRow() : null,
             "child", CoalChildRow(),
             "flameOn", CoalFlameOnRow(),

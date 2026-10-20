@@ -111,5 +111,5 @@
     "只有 base 变体；不同角色/不同种子组合不覆盖。",
     "原生窗口固定为 Motion groups=1/seconds=30、帧率 60（wrapper 不暴露 -windowed）。"
   ],
-  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。 【修正记录】计划文字写 53B 漏算 frame u16；实际记录 55B（frame@49/seq@51、MaxRecords=21），B 端 frame≤2 用该字段判定；opcode 0x1D/Revision 133/单轴 Motion 均未变。 【r1 夹具修正】r1 FAIL_HARNESS/FIXTURE：原 childAnimatorCount 数了 actor 全树非 root（实测 2），改为只数票面绑定 eyes 子树（期望 1）+ actorChildAnimatorCount evidence-only 披露；不占产品退回、不改产品/判据、不扩关闭条件。"
+  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。 【修正记录】计划文字写 53B 漏算 frame u16；实际记录 55B（frame@49/seq@51、MaxRecords=21），B 端 frame≤2 用该字段判定；opcode 0x1D/Revision 133/单轴 Motion 均未变。 【r1 夹具修正】r1 FAIL_HARNESS/FIXTURE：原 childAnimatorCount 数了 actor 全树非 root（实测 2），改为只数票面绑定 eyes 子树（期望 1）+ actorChildAnimatorCount evidence-only 披露；不占产品退回、不改产品/判据、不扩关闭条件。 【r2 夹具分类修正】r2 FAIL_HARNESS/FIXTURE：B 的 replicaGone 是产品按预期移除副本、票面/计划明确 evidence-only，已从 unobservedItems 移到独立 evidence 字段 evidenceNotes/replicaGone；wrapper G1 继续严格要求 unobservedItems 为空（未放松）；B phases=[]/deathObserved=false 随分类修正如实记录、不另加判据；不占产品退回、不改产品。"
 }
