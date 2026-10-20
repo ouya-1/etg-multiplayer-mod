@@ -63,7 +63,11 @@ namespace EtgMultiplayer
                 var r = new Rig(false); r.p.IsClient = true; r.p.hosting = false; r.p.HasManualPeer = true;
                 r.p.manualPeer = new PeerHandle { id = 7 };
                 var host = new Peer { assignedSlot = 0, originBinding = 55 };
-                r.p.peers[r.p.manualPeer] = host; var packet = Descriptor(10, r.atlas);
+                r.p.peers[r.p.manualPeer] = host;
+                // #216 已把 descriptor 的 owner 改成 slot 记录（src/EtgMultiplayerWeapons.cs 的
+                // WeaponOwnerForSlot 注释）；该 case 的 setup 仍按旧的连接记录摆放，断言不变，
+                // 这里补上产品现在实际读取的 slot 记录，使既有断言回到当前产品合同。
+                r.p.remotePlayers[0] = host; var packet = Descriptor(10, r.atlas);
                 packet[5] = 0; BitConverter.GetBytes(55u).CopyTo(packet, 36);
                 r.p.AcceptWeaponDescriptorPacket(packet); return r.p.DescriptorFor(0) != null;
             });

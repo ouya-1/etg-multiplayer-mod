@@ -524,6 +524,14 @@ public sealed partial class GunSyncFixture
         yield return Hold(0.15f);
     }
 
+    // A1: the monotonic id the product assigns to its next captured local 0x77 shot.  A zero
+    // delta across the empty press is the "no shot was produced" owner evidence; read-only.
+    private long SourceShotCount()
+    {
+        try { return Convert.ToInt64(Read(mod, "nextPlayerShotId")); }
+        catch (Exception) { return -1L; }
+    }
+
     private float ActionCooldown(Gun value)
     {
         if (value == null) return 0.1f;
@@ -774,6 +782,45 @@ public sealed partial class GunSyncFixture
             PressActionReload(gun);
             yield return Hold(Mathf.Max(0.05f, gun.AdjustedReloadTime * 0.25f));
             yield return SwitchAwayAndBack();
+        }
+        if (variant == "default")
+        {
+            // A1 empty-click negative control (momus 口径): put the owner's own game in the
+            // out-of-ammo state for this stage only, press/release fire, and record the native
+            // readings.  The receiver-side diagnostic is not a judgement input here.
+            ActionStage("magazine-empty-click");
+            PrimeActionGun(gun);
+            int emptyAttacksBefore = AttackResultCount(Gun.AttackResult.Empty);
+            long shotsBefore = SourceShotCount();
+            SetActionField(gun, "ammo", 0);
+            StageActionClip(gun, 0);
+            Note("empty-click-setup", "gun=" + gun.PickupObjectId + "/ammo=" + gun.ammo
+                + "/clip=" + gun.ClipShotsRemaining + "; instance input staged for this stage only, restored");
+            SetTrigger(true);
+            yield return null;
+            bool firingDuringPress = gun.IsFiring;
+            ReleaseFire();
+            yield return Hold(0.2f);
+            int emptyAttacks = AttackResultCount(Gun.AttackResult.Empty) - emptyAttacksBefore;
+            long shotsAfter = SourceShotCount();
+            bool firingAfterRelease = gun.IsFiring;
+            bool emptyClickObserved = emptyAttacks > 0 && !firingDuringPress && !firingAfterRelease
+                && shotsAfter == shotsBefore;
+            Note("empty-click-negative", "gun=" + gun.PickupObjectId
+                + "/attack-empty=" + emptyAttacks
+                + "/isFiring=" + firingDuringPress + "->" + firingAfterRelease
+                + "/local-shots=" + shotsBefore + "->" + shotsAfter
+                + "/prepped=" + gun.IsPreppedForThrow
+                + "/ammo=" + gun.ammo + "/clip=" + gun.ClipShotsRemaining
+                + "/observed=" + emptyClickObserved
+                + "; owner native evidence (AttackResult/IsFiring/shot count), receiver counter diagnostic only");
+            if (!emptyClickObserved)
+                Uncovered("Empty-click negative control lacked the native readings (attack-empty="
+                    + emptyAttacks + ", isFiring=" + firingDuringPress + "->" + firingAfterRelease
+                    + ", local-shots=" + shotsBefore + "->" + shotsAfter + ").");
+            PrimeActionGun(gun);
+            Note("empty-click-restored", "ammo=" + gun.ammo + "/clip=" + gun.ClipShotsRemaining
+                + "; native setup restore, no product acceptance claimed");
         }
     }
 

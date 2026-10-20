@@ -101,6 +101,26 @@ namespace EtgMultiplayer
             public long created;
         }
 
+        // Plan #215 C2.1: the bounded per-slot operation record.  It is rebuilt only from the
+        // footer's existing phase / operationId / flags bytes (C1): no wire field, byte or opcode
+        // is added and the protocol revision is untouched.  The record exists before a gun can be
+        // drawn (the descriptor gate is a drawing gate) and is retired with the slot lease.
+        private sealed class RemoteGunOperation
+        {
+            public Peer owner;
+            public Guid wireSession;
+            public uint epoch, originBinding;
+            public int slot;
+            public byte phase;
+            public ushort operationId;
+            public byte flags;
+            public float ingestedAt;
+            public float reloadStartedAt, reloadDuration, reloadEndedAt;
+            public float fireStartedAt, fireDeadline;
+            public bool firePending;
+            public int emptyGuarded, staleDrops, segments, reloads;
+        }
+
         private sealed class GunVisualResource
         {
             public Gun nativeGun;
@@ -159,6 +179,13 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<int, RemoteGunVisual> remoteGunVisuals = new Dictionary<int, RemoteGunVisual>();
+        // Plan #215 C2.1: one operation record per slot, bounded by the slot namespace
+        // (0..MaxPeers); an origin change replaces the record, it is never appended beside a key.
+        private readonly Dictionary<int, RemoteGunOperation> remoteGunOperations =
+            new Dictionary<int, RemoteGunOperation>();
+        // The window a Fire phase gets to be accompanied by a 0x77 shot on this receiver.  It only
+        // measures the diagnostic counter below; the receiver never synthesizes fire from a phase.
+        private const float RemoteGunFireSampleWindow = 0.25f;
         private readonly Dictionary<ushort, GunVisualResource> gunVisualResources = new Dictionary<ushort, GunVisualResource>();
         // Offset quantisation: 1/256 of a world unit is far below one screen pixel at the game's
         // camera scale, and it keeps the two axes inside one int16 each.
@@ -169,6 +196,12 @@ namespace EtgMultiplayer
         private long remoteGunVisualsCreated, remoteGunVisualsDisposed, remoteGunFooterMisses;
         private long remoteGunOutOfHandFrames;
         private long remoteGunSpriteUpdates, remoteGunSpriteFallbacks;
+        // Plan #215 C2.3 diagnostics: operation segments rebuilt from the footer, stale operation
+        // ids dropped as delayed traffic, records replaced by an origin change, reload windows
+        // opened, and Fire phases that arrived without a matching 0x77 shot.  The last number is
+        // diagnostic only (momus 口径): it is never read by a pass/failure decision.
+        private long remoteGunOperationSegments, remoteGunOperationStale, remoteGunOperationResets;
+        private long remoteGunReloadWindows, remoteGunEmptyGuardedSamples;
         // Descriptor accounting: what the receiver actually did with the low-frequency record.
         private string descriptorLastRefusal = "";
         private long descriptorAccepted, descriptorStale, descriptorHashMismatch, descriptorGated,
@@ -850,7 +883,149 @@ namespace EtgMultiplayer
                 peer.remotePhase = data[WeaponPhaseOffset];
                 peer.remoteOperationId = BitConverter.ToUInt16(data, WeaponPhaseOffset + 1);
                 peer.remoteOperationFlags = data[WeaponPhaseOffset + 3];
+                // Plan #215 C2.2: the same sample's phase/opId/flags feed the bounded operation
+                // record below.  Nothing is sent and no footer byte changes.
+                IngestRemoteGunOperation(peer);
             }
+        }
+
+        // ---- plan #215: receiver-side operation phases ------------------------------------
+
+        // The footer already carries the shooter's phase, its operation segment id and the two
+        // edges, so a receiver can rebuild "a fire/reload/charge segment ran from A to B" without
+        // adding a byte: this is a local reconstruction gated by the same origin rules as the
+        // descriptor.  A footer from a replaced connection, another epoch, another binding or
+        // another slot record can never move the record the current body is drawn from.
+        private void IngestRemoteGunOperation(Peer peer)
+        {
+            if (peer == null) return;
+            int slot = peer.assignedSlot;
+            if (slot < 0 || slot > MaxPeers) return;
+            if (!sessionStarted || wireSessionId == Guid.Empty || sessionEpoch == 0) return;
+            if (peer.originBinding == 0 || !ReferenceEquals(WeaponOwnerForSlot(slot), peer)) return;
+            RemoteGunOperation operation;
+            bool current = remoteGunOperations.TryGetValue(slot, out operation) && operation != null
+                && ReferenceEquals(operation.owner, peer) && operation.wireSession == wireSessionId
+                && operation.epoch == sessionEpoch && operation.originBinding == peer.originBinding;
+            if (!current)
+            {
+                operation = new RemoteGunOperation {
+                    owner = peer, wireSession = wireSessionId, epoch = sessionEpoch,
+                    originBinding = peer.originBinding, slot = slot
+                };
+                remoteGunOperations[slot] = operation;
+                remoteGunOperationResets++;
+                BeginRemoteGunOperation(peer, operation);
+                return;
+            }
+            if (peer.remoteOperationId != operation.operationId)
+            {
+                // The id is the shooter's operation-segment counter (wrap 0 -> 1, see
+                // UpdateOperation).  An older id is delayed traffic: counted and dropped, never
+                // applied to the current segment surface.
+                if (unchecked((short)(peer.remoteOperationId - operation.operationId)) <= 0)
+                {
+                    operation.staleDrops++;
+                    remoteGunOperationStale++;
+                    return;
+                }
+                BeginRemoteGunOperation(peer, operation);
+                return;
+            }
+            // Same segment: only the phase edge and the "previous operation ended" flag can move
+            // inside it, and both mean the same thing here - an open reload window is closed.
+            if (peer.remotePhase != operation.phase || (peer.remoteOperationFlags & 2) != 0)
+            {
+                CloseRemoteGunReload(operation);
+                if (operation.phase == PhaseFire) ResolveRemoteGunFire(operation);
+                operation.phase = peer.remotePhase;
+                operation.flags = peer.remoteOperationFlags;
+                operation.ingestedAt = Time.unscaledTime;
+            }
+        }
+
+        private void BeginRemoteGunOperation(Peer peer, RemoteGunOperation operation)
+        {
+            // A new operation id means the previous segment is over even when its own end edge
+            // was lost with a pose sample.
+            CloseRemoteGunReload(operation);
+            if (operation.phase == PhaseFire) ResolveRemoteGunFire(operation);
+            operation.phase = peer.remotePhase;
+            operation.operationId = peer.remoteOperationId;
+            operation.flags = peer.remoteOperationFlags;
+            operation.ingestedAt = Time.unscaledTime;
+            operation.segments++;
+            remoteGunOperationSegments++;
+            if (operation.phase == PhaseReload)
+            {
+                // Edges come from the wire; the duration is the same gun's local reload time
+                // because the owner's reload bonuses are not on the wire.  Presentation only:
+                // progress is never a judgement input (plan §I).
+                operation.reloadStartedAt = Time.unscaledTime;
+                operation.reloadDuration = RemoteGunReloadDuration(peer.remoteGunId);
+                operation.reloadEndedAt = 0f;
+                operation.reloads++;
+                remoteGunReloadWindows++;
+            }
+            else if (operation.phase == PhaseFire)
+            {
+                // An empty click never produces a Fire segment: Gun.Attack returns Empty from
+                // HandleOutOfAmmo before m_isCurrentlyFiring is set (decompiled Gun.cs:2868-2878),
+                // so this segment is where the receiver-side inconsistency diagnostic lives.
+                operation.fireStartedAt = Time.unscaledTime;
+                operation.fireDeadline = Time.unscaledTime + RemoteGunFireSampleWindow;
+                operation.firePending = true;
+            }
+        }
+
+        private void CloseRemoteGunReload(RemoteGunOperation operation)
+        {
+            if (operation.reloadStartedAt <= 0f || operation.reloadEndedAt >= operation.reloadStartedAt)
+                return;
+            operation.reloadEndedAt = Time.unscaledTime;
+        }
+
+        // Diagnostic only (momus 口径): a Fire phase that arrived without a matching 0x77 shot
+        // inside its window is counted and nothing else happens - the product never synthesizes a
+        // shot or a muzzle event from a phase; the 0x77 channel is the only fire surface here.
+        private void ResolveRemoteGunFire(RemoteGunOperation operation)
+        {
+            if (!operation.firePending) return;
+            operation.firePending = false;
+            if (RemoteGunShotSeen(operation.slot, operation.fireStartedAt)) return;
+            operation.emptyGuarded++;
+            remoteGunEmptyGuardedSamples++;
+        }
+
+        // A shot the shooter's own game put on 0x77, first seen around this phase's window.  The
+        // slack on the lower edge covers the two channels arriving in either order; this is a
+        // diagnostic correlation, not an identity proof.
+        private bool RemoteGunShotSeen(int slot, float since)
+        {
+            try
+            {
+                float from = since - RemoteGunFireSampleWindow;
+                foreach (KeyValuePair<ulong, PlayerShot> pair in teammateShots)
+                {
+                    PlayerShot shot = pair.Value;
+                    if (shot == null || shot.frame == null) continue;
+                    if (shot.frame.owner != slot) continue;
+                    if (shot.firstSeen >= from) return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private float RemoteGunReloadDuration(ushort gunId)
+        {
+            try
+            {
+                GunVisualResource resource = ResolveGunVisual(gunId);
+                Gun gun = resource != null ? resource.nativeGun : null;
+                return gun != null && gun.AdjustedReloadTime > 0f ? gun.AdjustedReloadTime : 0f;
+            }
+            catch (Exception) { return 0f; }
         }
 
         // Gun.HandleAimRotation's own mirror rule, hysteresis included: the sprite flips to the
@@ -870,6 +1045,32 @@ namespace EtgMultiplayer
             if (angle > 180f) angle -= 360f;
             if (angle < -180f) angle += 360f;
             return angle;
+        }
+
+        // Plan #215 C2.3 (after the drawing gates): the descriptor gate has accepted this peer,
+        // so read the operation record the same sample describes.  Reload progress and the
+        // fire-phase check stay presentation-side bookkeeping - no sprite sample is changed, no
+        // shot is synthesized, and the gun keeps drawing exactly what the shooter's game drew.
+        private void ConsumeRemoteGunOperation(Peer peer)
+        {
+            if (peer == null) return;
+            int slot = peer.assignedSlot;
+            RemoteGunOperation operation;
+            if (!remoteGunOperations.TryGetValue(slot, out operation) || operation == null) return;
+            if (!ReferenceEquals(operation.owner, peer) || operation.wireSession != wireSessionId
+                || operation.epoch != sessionEpoch || operation.originBinding != peer.originBinding)
+            {
+                // The same identity gate that keeps a descriptor current retires an operation
+                // record: a replaced owner never inherits the previous segment.
+                remoteGunOperations.Remove(slot);
+                remoteGunOperationResets++;
+                return;
+            }
+            if (!operation.firePending) return;
+            // A shot that appeared and died before the deadline is still evidence: resolve the
+            // window as soon as one is seen, so a fast projectile is not counted as an empty fire.
+            if (Time.unscaledTime >= operation.fireDeadline) ResolveRemoteGunFire(operation);
+            else if (RemoteGunShotSeen(operation.slot, operation.fireStartedAt)) operation.firePending = false;
         }
 
         // Called from the ghost drive with the body the receiver already interpolates, so the gun
@@ -924,6 +1125,10 @@ namespace EtgMultiplayer
                 return;
             }
             peer.remoteGunGated = false;
+            // Plan #215 C2.3: consume the operation this accepted sample described (reload
+            // window bookkeeping and the diagnostic fire check only; the sprite chain below is
+            // untouched and no shot is produced).
+            ConsumeRemoteGunOperation(peer);
             // What to draw is decided in one place: the gun the id names if this process has it,
             // otherwise the atlas the descriptor vouched for (a mod asset, plan 11.3).  Nothing is
             // drawn from an id the database resolves to a different atlas than the shooter named.
@@ -1093,6 +1298,9 @@ namespace EtgMultiplayer
 
         private void DisposeRemoteGunVisual(int slot, string reason)
         {
+            // Plan #215 C2.5: the operation record is part of the slot lease, so the one path
+            // every retirement (gate refusal, gun switch, body gone) goes through clears it too.
+            if (remoteGunOperations.Remove(slot)) remoteGunOperationResets++;
             RemoteGunVisual visual;
             if (!remoteGunVisuals.TryGetValue(slot, out visual)) return;
             if (visual.go != null)
@@ -1112,6 +1320,7 @@ namespace EtgMultiplayer
             remoteGunLogAt.Clear();
             remoteGunDescriptors.Clear();
             remoteWeaponDescriptorHeads.Clear();
+            remoteGunOperations.Clear();
         }
 
         private void InvalidateGunVisualResources()
@@ -1246,6 +1455,32 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < scratchGunSlots.Count; i++)
                 DisposeRemoteGunVisual(scratchGunSlots[i], "body-gone");
+            PruneRemoteGunOperations();
+        }
+
+        // The same lease rule the visual prune applies, for records that never got an object:
+        // an operation without a live body (or with a replaced owner/session/binding) is an
+        // orphan and must not survive its slot.
+        private void PruneRemoteGunOperations()
+        {
+            scratchGunSlots.Clear();
+            foreach (KeyValuePair<int, RemoteGunOperation> kv in remoteGunOperations)
+            {
+                bool alive = false;
+                foreach (KeyValuePair<int, Peer> p in remotePlayers)
+                {
+                    if (p.Value.assignedSlot != kv.Key) continue;
+                    GameObject ghost;
+                    if (ghosts.TryGetValue(p.Key, out ghost) && ghost != null
+                        && ReferenceEquals(kv.Value.owner, p.Value)
+                        && kv.Value.wireSession == wireSessionId && kv.Value.epoch == sessionEpoch
+                        && kv.Value.originBinding == p.Value.originBinding) alive = true;
+                    break;
+                }
+                if (!alive) scratchGunSlots.Add(kv.Key);
+            }
+            for (int i = 0; i < scratchGunSlots.Count; i++)
+                if (remoteGunOperations.Remove(scratchGunSlots[i])) remoteGunOperationResets++;
         }
 
         private string DescribeRemoteGuns()
@@ -1256,6 +1491,9 @@ namespace EtgMultiplayer
             return "guns=vis" + visible + "/made" + remoteGunVisualsCreated + ":dis" + remoteGunVisualsDisposed
                 + ":miss" + remoteGunFooterMisses + ":spr" + remoteGunSpriteUpdates + ":fb" + remoteGunSpriteFallbacks
                 + ":sw" + localGunSwitches + ":ooh" + remoteGunOutOfHandFrames
+                + ":ops" + remoteGunOperations.Count + ":seg" + remoteGunOperationSegments
+                + ":rst" + remoteGunOperationResets + ":stale" + remoteGunOperationStale
+                + ":rld" + remoteGunReloadWindows + ":empty" + remoteGunEmptyGuardedSamples
                 + ":outline0"
                 + " desc=ok" + descriptorAccepted + ":stale" + descriptorStale + ":hash"
                 + descriptorHashMismatch + ":gate" + descriptorGated + ":req" + descriptorRequestsSent
@@ -1277,9 +1515,34 @@ namespace EtgMultiplayer
                 peer = kv.Value;
                 id = kv.Key;
                 return "phase=" + peer.remotePhase + " op=" + peer.remoteOperationId + " flags="
-                    + peer.remoteOperationFlags;
+                    + peer.remoteOperationFlags + DescribeRemoteGunOperation(slot);
             }
             return "phase=none peer=" + id;
+        }
+
+        // Plan #215 C2.3 observer surface: the operation segment this end rebuilt from the
+        // footer's phase/opId/flags, plus the locally derived reload window and the diagnostic
+        // counters.  Read by the fixture as independent evidence; no product gate reads it.
+        private string DescribeRemoteGunOperation(int slot)
+        {
+            RemoteGunOperation operation;
+            if (!remoteGunOperations.TryGetValue(slot, out operation) || operation == null)
+                return " opstate=none";
+            float progress = 0f;
+            if (operation.reloadStartedAt > 0f)
+            {
+                float end = operation.reloadEndedAt >= operation.reloadStartedAt
+                    ? operation.reloadEndedAt : Time.unscaledTime;
+                progress = operation.reloadDuration > 0f
+                    ? Mathf.Clamp01((end - operation.reloadStartedAt) / operation.reloadDuration) : 0f;
+            }
+            return " opstate=seg" + operation.segments
+                + ":op" + operation.operationId + ":phase" + operation.phase + ":flags" + operation.flags
+                + ":rld" + operation.reloads + ":" + progress.ToString("F2", CultureInfo.InvariantCulture)
+                + ":fire" + (operation.firePending ? 1 : 0)
+                + ":empty" + operation.emptyGuarded + ":stale" + operation.staleDrops
+                + ":at" + (operation.ingestedAt > 0f
+                    ? Mathf.RoundToInt((Time.unscaledTime - operation.ingestedAt) * 1000f) : -1);
         }
     }
 }

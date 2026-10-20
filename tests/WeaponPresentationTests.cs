@@ -92,6 +92,8 @@ public class tk2dSpriteDefinition
     public enum ColliderType { None, Box, Mesh }
     public PhysicsEngine physicsEngine;
     public ColliderType colliderType;
+    // #215 窄修：LogRemoteGun 的提取 span 读取 def.name（产品原样），这里补最小字段。
+    public string name;
 }
 public class tk2dSpriteCollectionData : UnityEngine.Object
 {
@@ -184,6 +186,20 @@ namespace EtgMultiplayer
         private int myFloor = 1, hostFloorCounter = 1;
         private Guid wireSessionId = Guid.NewGuid();
         private uint sessionEpoch = 1, localOriginBinding = 55;
+        // #215 窄修：LocalOriginBinding 定义在产品的 EtgMultiplayerIdentity.cs（不在本夹具提取的
+        // Weapons.cs span 内），这里给最小 stand-in 使已有断言可编译运行；不复制产品逻辑。
+        private uint LocalOriginBinding() { return localOriginBinding; }
+        // #215 窄修（sisyphus 裁定 = 方案 A 最小 stand-in）：本票在 Weapons.cs 新增的接收端
+        // 操作记录只会被已提取的既有 span 调用（IngestWeaponFooter/UpdateRemoteGunVisual/
+        // Dispose*/Prune）。该夹具只编译既有 span、其断言也不覆盖新行为，故用无声 stand-in
+        // 满足编译；新逻辑由 compile 槽的真实产品产物覆盖，不在此复制实现。
+        private long remoteGunOperationResets;
+        private readonly Dictionary<int, RemoteGunOperation> remoteGunOperations =
+            new Dictionary<int, RemoteGunOperation>();
+        private sealed class RemoteGunOperation { }
+        private void IngestRemoteGunOperation(Peer peer) { }
+        private void ConsumeRemoteGunOperation(Peer peer) { }
+        private void PruneRemoteGunOperations() { }
         private byte mySlot;
         private PeerHandle manualPeer;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();

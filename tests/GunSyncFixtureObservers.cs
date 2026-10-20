@@ -18,6 +18,9 @@ public sealed partial class GunSyncFixture
     private readonly Dictionary<string, string> lastChildren = new Dictionary<string, string>();
     private readonly HashSet<string> visualChildErrors = new HashSet<string>();
     private readonly Dictionary<string, int> nativeCalls = new Dictionary<string, int>();
+    // A1: the native Gun.Attack result the action gun answered (owner-side empty-click negative
+    // control).  Counted by result name so the action stage can diff one window; observation only.
+    private readonly Dictionary<string, int> attackResults = new Dictionary<string, int>();
     private bool functional;
     private int footerOffset, phaseOffset, wireRows;
     private static readonly string[] GunObservedMethods = {
@@ -37,7 +40,9 @@ public sealed partial class GunSyncFixture
             + "\trootX\trootY\tmuzzleX\tmuzzleY\tammo\tclip\tcharging\treloading\tfiring"
             + "\tlightPresent\tlightEnabled\tlightIntensity\tlightX\tlightY\thandedness\tadditionalHands");
         wire = new StreamWriter(Path.Combine(output, "gun-wire.tsv"));
-        wire.WriteLine("utcTicks\tframe\tstage\tpacketHash\tgunId\tspriteId\tphase\toperation");
+        // B1: footer phase/opId/flags are the operation surface this case reads; the last column
+        // carries what the product ingested for that peer on receive rows (never raw bytes alone).
+        wire.WriteLine("utcTicks\tframe\tstage\tpacketHash\tgunId\tspriteId\tphase\toperation\tflags\tpeer");
         Type product = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         Require(product != null, "Weapon wire observation type missing.");
         footerOffset = Convert.ToInt32(ReadStatic(product, "WeaponFooterOffset"));
@@ -61,6 +66,16 @@ public sealed partial class GunSyncFixture
             Require(hooks > 0, "Native gun observation entry missing: " + name);
             Note("hook", "Gun." + name + " overloads=" + hooks);
         }
+        // A1 empty-click negative control: a postfix only reads the native AttackResult for the
+        // action gun; it changes no behaviour, input or damage path.
+        int attackHooks = 0;
+        foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(Gun)))
+        {
+            if (method.Name != "Attack" || method.IsStatic) continue;
+            harmony.Patch(method, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveGunAttack"));
+            attackHooks++;
+        }
+        Require(attackHooks > 0, "Native gun observation entry missing: Attack result.");
         foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(VFXPool)))
         {
             if (method.Name != "SpawnAtPosition" && method.Name != "SpawnAtLocalPosition"
@@ -93,11 +108,32 @@ public sealed partial class GunSyncFixture
             string hash;
             using (SHA256 sha = SHA256.Create())
                 hash = BitConverter.ToString(sha.ComputeHash(packet)).Replace("-", "");
+            bool send = __originalMethod.Name == "WriteRoomFootprint";
+            // B1: the footer flags byte rides the same layout the product reads (write :297,
+            // receive :852); receive rows also name the product-side peer state after ingest.
+            string peerText = "NA";
+            if (!send)
+            {
+                object peerArg = null;
+                foreach (object arg in __args)
+                    if (arg != null && arg.GetType().Name == "Peer") peerArg = arg;
+                if (peerArg != null)
+                {
+                    try
+                    {
+                        int slot = Convert.ToInt32(Read(peerArg, "assignedSlot"));
+                        peerText = Clean(Convert.ToString(Invoke(p.mod, "DescribeRemotePhase", slot),
+                            CultureInfo.InvariantCulture));
+                    }
+                    catch (Exception) { p.observationDrops++; }
+                }
+            }
             p.wire.WriteLine(DateTime.UtcNow.Ticks + "\t" + Time.frameCount + "\t"
-                + (__originalMethod.Name == "WriteRoomFootprint" ? "send" : "receive") + "\t" + hash
+                + (send ? "send" : "receive") + "\t" + hash
                 + "\t" + BitConverter.ToUInt16(packet, p.footerOffset + 1)
                 + "\t" + BitConverter.ToUInt16(packet, p.footerOffset + 3)
-                + "\t" + packet[p.phaseOffset] + "\t" + BitConverter.ToUInt16(packet, p.phaseOffset + 1));
+                + "\t" + packet[p.phaseOffset] + "\t" + BitConverter.ToUInt16(packet, p.phaseOffset + 1)
+                + "\t" + packet[p.phaseOffset + 3] + "\t" + peerText);
         }
         catch (Exception) { p.observationDrops++; }
         return __exception;
@@ -120,6 +156,37 @@ public sealed partial class GunSyncFixture
         }
         catch (Exception) { p.observationDrops++; }
         return __exception;
+    }
+
+    // A1 empty-click negative control: the native result of the action gun's Attack path.  Empty
+    // is the game's out-of-ammo answer (decompiled Gun.cs:2868-2874) and the owner-side half of
+    // the control; the receiver's emptyGuarded counter stays diagnostic (momus 口径).
+    public static void ObserveGunAttack(Gun __instance, Gun.AttackResult __result)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null || __instance != p.gun) return;
+        try { p.RecordAttackResult(__result); }
+        catch (Exception) { p.observationDrops++; }
+    }
+
+    private void RecordAttackResult(Gun.AttackResult result)
+    {
+        string name = result.ToString();
+        int count;
+        attackResults.TryGetValue(name, out count);
+        attackResults[name] = count + 1;
+        if (result == Gun.AttackResult.Empty)
+            Note("native-attack-empty", "gun=" + gun.PickupObjectId + " ammo=" + gun.CurrentAmmo
+                + " clip=" + gun.ClipShotsRemaining + " emptyTotal=" + (count + 1)
+                + "; owner native result; receiver counters are not judged");
+    }
+
+    // The action stage diffs one window of the same counter; read-only.
+    private int AttackResultCount(Gun.AttackResult result)
+    {
+        int count;
+        attackResults.TryGetValue(result.ToString(), out count);
+        return count;
     }
 
     public static Exception ObservePool(VFXPool __instance, MethodBase __originalMethod,
@@ -244,10 +311,43 @@ public sealed partial class GunSyncFixture
         if (go == null || body == null) { SampleAbsent("receiver-primary"); return; }
         Light light = go.GetComponentInChildren<Light>();
         Vector3 lightPosition = light != null ? light.transform.position - body.transform.position : Vector3.zero;
+        // B1: the two receiver columns used to say "not-in-wire".  They now carry the footer
+        // phase/opId/flags the product ingested for this slot plus its DescribeRemotePhase
+        // witness (diagnostic surface, not a product gate).
+        string footerPhase = "NA", footerOperation = "NA", footerFlags = "NA", operationState = "NA";
+        try
+        {
+            object remotePeer = RemotePeerForSlot(slot);
+            if (remotePeer != null)
+            {
+                footerPhase = Convert.ToString(Read(remotePeer, "remotePhase"), CultureInfo.InvariantCulture);
+                footerOperation = Convert.ToString(Read(remotePeer, "remoteOperationId"), CultureInfo.InvariantCulture);
+                footerFlags = Convert.ToString(Read(remotePeer, "remoteOperationFlags"), CultureInfo.InvariantCulture);
+            }
+            operationState = Clean(Convert.ToString(Invoke(mod, "DescribeRemotePhase", slot),
+                CultureInfo.InvariantCulture));
+        }
+        catch (Exception) { observationDrops++; }
         WriteVisual("receiver-primary", Convert.ToInt32(Read(state, "gunId")), sprite,
             go.transform.eulerAngles.z, go.transform.position - body.transform.position, Vector3.zero,
-            -1, -1, false, false, false, light, lightPosition, "not-in-wire", "not-in-wire");
+            -1, -1, false, false, false, light, lightPosition,
+            "footer-phase=" + footerPhase,
+            "op=" + footerOperation + ":flags=" + footerFlags + ":state=" + operationState);
         if (Time.realtimeSinceStartup >= nextVisualSample) SampleChildren(go, "receiver-primary");
+    }
+
+    // The slot record is the same record the product's DescribeRemotePhase walks.  PeerForSlot
+    // answers the connection record for slot 0 on a client, so it is not usable here.
+    private object RemotePeerForSlot(int slot)
+    {
+        IDictionary peers = Read(mod, "remotePlayers") as IDictionary;
+        if (peers == null) return null;
+        foreach (DictionaryEntry entry in peers)
+        {
+            object peer = entry.Value;
+            if (peer != null && Convert.ToInt32(Read(peer, "assignedSlot")) == slot) return peer;
+        }
+        return null;
     }
 
     private void SampleAbsent(string side)
