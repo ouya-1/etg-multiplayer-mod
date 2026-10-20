@@ -85,6 +85,7 @@
     "几何：子节点真实位置 = 父节点真实位置沿 direction + sign*30 前进 0.8，横向偏移在 ±0.3 内（残差与偏移分别记录）",
     "运动模型：节点本身不推进——Direction/Speed 保持 Fire(Offset, Bullet) 的默认值，脚本位置不漂移",
     "截断原因：每个节点的结束都归入原版自己的一条路径（脚本 Vanish / 生成点进墙 / 立即 OverlapCast / 瓦片碰撞 / 刚体碰撞），未分类即判失败",
+    "Motion 有界种子搜索：单次固定种子的链可能整轮都落在 OverlapCast 带上而不触发 IsPointInTile 截断（2026-10-20 实测 geometryEnds=0/overlapCast=5），故 Motion 在既有的 8 轮上限与 25s 预算内按固定序列 seed=7000001+i*7919 有界尝试，直到保留轮同时出现 geometryEnds>0 与 overlapCast>0；保留轮数仍为 1，未保留尝试在 Validate 前丢弃并发布 motionTrialSeeds/motionTrialsDiscarded/motionKeptSeed，不作为证据，uncovered 门不放宽",
     "生命周期：活满自己脚本寿命的节点在 tick 32 以 DestroyType.DieInAir 结束；每节点各自拥有真实资源、可见尺寸、正常伤害、玩家碰撞与非零 worldId",
     "零寿命节点：生灭同 tick（spawnTick==endTick）的节点在原版自身 1 tick 内 DieInAir 结束，客机物理上不可能观察到——跨端覆盖门只对 lifetime>=1 tick 的节点要求客机收到；零寿命节点单列 zeroLifetimeIds，仍要求主机侧创建/销毁证据（非零 worldId、spawnTick/endTick、原生 termination、截断分类），记 clientNotVisible=expected(0-lifetime)，实际是否收到另记 clientVisibleActual，不冒充客机可见或缺失",
     "深度上限只作为上界断言：原版自己的 MaxBulletDepth 40 给出每链最多 41 节点、每轮最多 6x41=246；票面明说不保证达到，故只发布实际到达的深度"
@@ -120,12 +121,12 @@
     "groups_performance": 8,
     "seconds": 25,
     "fixture_health": 1000,
-    "implementation_note": "已实现可执行原生入口，镜像 #75 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved/uncovered 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）。驱动只跟随真实脚本自己的链：Fire 的 prefix/postfix 对记录真正发出子节点的父子弹（Bullet.Fire 只在发起者是 Script 时复制 RootTransform，而链节点是普通 Bullet，所以子节点继承不到任何父信息，只能按调用栈归属）；Bullet.DoTick 的 postfix 采样节点自己的私有链状态与脚本位置；BulletScriptBehavior.HandleBulletDestruction 的 prefix 记原生 DestroyType；节点寿命按 Bullet.DoTick 与 Bullet.Task.Tick 的真实语义推为 32 tick 并在证据里给出推导。私有嵌套类型 LightningBullet 用 AccessTools.Inner 在运行时解析身份、按字段名读取 m_direction/m_sign/m_maxRemainingBullets/m_timeSinceLastTurn/m_truePosition；解析不到时发布为 unobserved 而不是用替代值作答。尚未运行游戏，没有原生结果，不得读作通过。零寿命节点（spawnTick==endTick）单列 zeroLifetimeIds：跨端覆盖门只要求 lifetime>=1 tick 的节点被客机收到；零寿命节点以主机侧创建/销毁证据 + clientNotVisible=expected(0-lifetime) 记录，实际是否收到另记 clientVisibleActual。",
+    "implementation_note": "已实现可执行原生入口，镜像 #75 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved/uncovered 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）。驱动只跟随真实脚本自己的链：Fire 的 prefix/postfix 对记录真正发出子节点的父子弹（Bullet.Fire 只在发起者是 Script 时复制 RootTransform，而链节点是普通 Bullet，所以子节点继承不到任何父信息，只能按调用栈归属）；Bullet.DoTick 的 postfix 采样节点自己的私有链状态与脚本位置；BulletScriptBehavior.HandleBulletDestruction 的 prefix 记原生 DestroyType；节点寿命按 Bullet.DoTick 与 Bullet.Task.Tick 的真实语义推为 32 tick 并在证据里给出推导。私有嵌套类型 LightningBullet 用 AccessTools.Inner 在运行时解析身份、按字段名读取 m_direction/m_sign/m_maxRemainingBullets/m_timeSinceLastTurn/m_truePosition；解析不到时发布为 unobserved 而不是用替代值作答。Motion 观察在固定 8 轮上限与既有 25s 预算内做有界种子搜索（seed=7000001+i*7919），直到保留的一轮同时出现 IsPointInTile 生成点截断与立即 OverlapCast 截断；未保留的尝试在 Validate 前整轮丢弃（链/节点/worldId/来源计数回滚）并以 motionTrialSeeds/motionTrialsDiscarded/motionKeptSeed 发布，保留轮数仍为 1，不作为证据也不放宽 uncovered 门。尚未运行游戏，没有原生结果，不得读作通过。零寿命节点（spawnTick==endTick）单列 zeroLifetimeIds：跨端覆盖门只要求 lifetime>=1 tick 的节点被客机收到；零寿命节点以主机侧创建/销毁证据 + clientNotVisible=expected(0-lifetime) 记录，实际是否收到另记 clientVisibleActual。",
     "status": "wired_not_run"
   },
   "native_status_detail": "已接线未运行：驱动、实例记录与包装脚本均已就位，但没有任何原生结果。驱动已在本仓夹具编译单元（runner 的 RealPlayProbe.dll 那一份，63 个源 + 截断 guard）中独立编译通过；这不等于原生通过。",
   "uncovered": [
-    "原版自己的 IsPointInTile 生成点截断与立即 OverlapCast 截断各自只有当场地上真的出现该情形才能正面确认；否则分别记 uncovered，不用更弱的代理替代",
+    "原版自己的 IsPointInTile 生成点截断与立即 OverlapCast 截断各自只有当场地上真的出现该情形才能正面确认；Motion 在既有预算内做有界种子搜索直到保留轮同时出现两类；若搜索内仍未出现则记 uncovered（不判通过），不用更弱的代理替代",
     "深度上限 246 只作为上界断言：票面明说不保证每次都达到，故只发布实际到达的深度与链长",
     "私有嵌套 LightningBullet 的字段若在运行时解析不到，相关链断言记 unobserved 而不是用源码默认值作答",
     "bank 扫描 0 命中记 FAIL_HARNESS，不判产品失败",

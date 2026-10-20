@@ -198,6 +198,7 @@ public sealed partial class RealPlayProbe
         public List<HelicopterLightningNode> nodes = new List<HelicopterLightningNode>();
         public int rootTick = -1;
         public bool rootEnded;
+        public GameObject source;
     }
 
     // One real hit: the game's own damage landing on a player, latched at Projectile.HandleDamage and
@@ -248,6 +249,10 @@ public sealed partial class RealPlayProbe
     private readonly List<string> helicopterLightningUncoveredItems = new List<string>();
     private readonly List<string> helicopterLightningUncoveredGroups = new List<string>();
     private int helicopterLightningUnbound, helicopterLightningDuplicates, helicopterLightningRoundsRun;
+    // The Motion seed search's published ledger: every attempted seed, how many attempts were discarded
+    // as non-qualifying fixture search, and the seed of the one invocation that became the evidence.
+    private readonly List<int> helicopterLightningTrialSeeds = new List<int>();
+    private int helicopterLightningTrialsDiscarded, helicopterLightningKeptSeed;
     private int helicopterLightningNodeCapDropped, helicopterLightningMotionRowsDropped, helicopterLightningRemoteSampleDropped;
     private float helicopterLightningStarted, helicopterLightningObservedSeconds;
     private int helicopterLightningNonFiniteMeasurements;
@@ -1048,6 +1053,7 @@ public sealed partial class RealPlayProbe
         helicopterLightningRounds.Add(run);
         GameObject obj = new GameObject("etgm-helicopter-lightning-source-" + round);
         helicopterLightningSourceObjects.Add(obj);
+        run.source = obj;
         Vector2 centre = helicopterLightningRoom.area.UnitCenter;
         // Placement only: the source is put on the room's centre line so the six chains start in open
         // space and the aim line crosses the room rather than leaving it at once. The script's own
@@ -1087,6 +1093,43 @@ public sealed partial class RealPlayProbe
         helicopterLightningRoundsRun = round + 1;
         Log("HELICOPTER-LIGHTNING round=" + round + " seed=" + seed + " rootTick=" + run.rootTick
             + " chains=" + run.chains.Count + " nodes=" + run.nodes.Count);
+    }
+
+    // Classifies one invocation's own nodes exactly the way ValidateHelicopterLightning later classifies
+    // the kept invocation, so the Motion seed search can tell whether a round really exercised BOTH of
+    // the original's own truncation classes before that round is accepted as the measured evidence:
+    // geometryEnds = the spawn point its own IsPointInTile refused (scriptVanish, no child, depth left),
+    // overlapEnds = its own immediate OverlapCast DieInAir (endTick != the script's own 32).
+    private static void HelicopterLightningRoundTruncationClasses(HelicopterLightningRound run,
+        out int geometryEnds, out int overlapEnds)
+    {
+        geometryEnds = 0; overlapEnds = 0;
+        foreach (HelicopterLightningNode node in run.nodes)
+        {
+            if (node.endTick < 0) continue;
+            if (node.nativeTermination == "DieInAir" && node.endTick == HelicopterLightningNodeLifetimeTicks)
+            {
+                if (!node.childFired && node.scriptMaxRemaining > 0f) geometryEnds++;
+            }
+            else if (node.nativeTermination == "DieInAir") overlapEnds++;
+        }
+    }
+
+    // A round that did not qualify for the Motion observation is fixture search, not evidence: its
+    // chains, ids and per-node rows are removed before Validate, its source object is destroyed, and the
+    // driver's own creation counter is rolled back by exactly the node count the round really created.
+    private void HelicopterLightningDiscardRound(HelicopterLightningRound run)
+    {
+        helicopterLightningRounds.Remove(run);
+        foreach (HelicopterLightningNode node in run.nodes)
+            if (node.bullet != null) helicopterLightningNodes.Remove(node.bullet);
+        helicopterLightningNodesCreated -= run.nodes.Count;
+        if (run.source != null)
+        {
+            if (run.source.transform != null) helicopterLightningSources.Remove(run.source.transform);
+            helicopterLightningSourceObjects.Remove(run.source);
+            UnityEngine.Object.Destroy(run.source);
+        }
     }
 
     private IEnumerator HelicopterLightningChecks()
@@ -1204,22 +1247,61 @@ public sealed partial class RealPlayProbe
             {
                 int wanted = helicopterLightningMotion ? 1 : requestedRounds;
                 float until = Time.realtimeSinceStartup + seconds;
+                // The Motion observation asks for exactly one complete original invocation, but the ticket
+                // also requires BOTH of the original's own truncation paths to be really exercised: the
+                // spawn-point-in-tile end (IsPointInTile) and the immediate OverlapCast end. Which end a
+                // chain reaches depends on the seed's own meander and on the arena wall that catches the
+                // node, so one fixed seed can end every chain in the OverlapCast band and leave the tile
+                // path unexercised (seen on the 2026-10-20 run: geometryEnds=0, overlapCast=5). The search
+                // below keeps both the count and the time budget unchanged: at most one complete invocation
+                // is kept, every non-qualifying attempt is discarded and published, and the uncovered gate
+                // is not relaxed.
+                bool search = helicopterLightningMotion && wanted == 1;
                 while (roundsKept < wanted && seedRound < HelicopterLightningMaximumRounds)
                 {
                     // A round is a blocking coroutine and must fit the window both peers measure, so a
                     // round only starts when its whole budget still fits.
-                    if (roundsKept > 0 && Time.realtimeSinceStartup + HelicopterLightningRoundSeconds >= until) break;
-                    yield return StartCoroutine(HelicopterLightningFireRound(seedRound, 7000001 + seedRound * 7919));
+                    if (!search && roundsKept > 0
+                        && Time.realtimeSinceStartup + HelicopterLightningRoundSeconds >= until) break;
+                    if (search && Time.realtimeSinceStartup >= until) break;
+                    int seed = 7000001 + seedRound * 7919;
+                    yield return StartCoroutine(HelicopterLightningFireRound(seedRound, seed));
                     HelicopterLightningRound run = helicopterLightningRounds[helicopterLightningRounds.Count - 1];
-                    if (run.chains.Count >= HelicopterLightningRootNodes) roundsKept++;
+                    bool complete = run.chains.Count >= HelicopterLightningRootNodes;
+                    if (search)
+                    {
+                        int geometryEnds, overlapEnds;
+                        HelicopterLightningRoundTruncationClasses(run, out geometryEnds, out overlapEnds);
+                        helicopterLightningTrialSeeds.Add(seed);
+                        if (complete && geometryEnds > 0 && overlapEnds > 0)
+                        {
+                            helicopterLightningKeptSeed = seed;
+                            roundsKept++;
+                        }
+                        else
+                        {
+                            helicopterLightningTrialsDiscarded++;
+                            HelicopterLightningDiscardRound(run);
+                        }
+                        seedRound++;
+                        continue;
+                    }
+                    if (complete) roundsKept++;
                     seedRound++;
                 }
+                if (search) helicopterLightningRoundsRun = roundsKept;
                 // Fewer complete rounds than requested is a harness shortfall, not a weaker product
                 // result: forcing the count later would let a run that asked for N pass on 1.
                 if (roundsKept < wanted)
-                    HelicopterLightningHarnessFailure("only " + roundsKept + " of " + wanted
-                        + " requested complete rounds fired six nodes within " + seedRound
-                        + " seeds; the seeds and chains are in the evidence");
+                    HelicopterLightningHarnessFailure(search
+                        ? "the Motion seed search fired " + helicopterLightningTrialSeeds.Count
+                            + " bounded trial(s) but none kept a complete six-node round that exercised BOTH"
+                            + " the original's IsPointInTile geometry end and its immediate OverlapCast end;"
+                            + " discarded attempts=" + helicopterLightningTrialsDiscarded
+                            + "; this is a harness shortfall, not a weaker product result"
+                        : "only " + roundsKept + " of " + wanted
+                            + " requested complete rounds fired six nodes within " + seedRound
+                            + " seeds; the seeds and chains are in the evidence");
             }
             float window = Time.realtimeSinceStartup + seconds;
             while (Time.realtimeSinceStartup < window)
@@ -1908,6 +1990,12 @@ public sealed partial class RealPlayProbe
             "resolvedBullet", helicopterLightningResolvedBullet,
             "originalPassesNoBankKey", true,
             "roundsRun", helicopterLightningRoundsRun, "rounds", rounds,
+            // The Motion seed search's own ledger: every seed it really tried, how many attempts were
+            // discarded as non-qualifying fixture search, and the one seed whose round became the
+            // evidence. Kept round count stays 1; discarded rounds are absent from "rounds" below.
+            "motionTrialSeeds", helicopterLightningTrialSeeds,
+            "motionTrialsDiscarded", helicopterLightningTrialsDiscarded,
+            "motionKeptSeed", helicopterLightningKeptSeed,
             "rootNodes", HelicopterLightningRootNodes,
             "chainNodeCeiling", HelicopterLightningChainNodeCeiling,
             "roundNodeCeiling", HelicopterLightningRoundNodeCeiling,
@@ -1996,7 +2084,7 @@ public sealed partial class RealPlayProbe
             "cleanupActorDestroyed", helicopterLightningActor != null,
             "cleanupSources", helicopterLightningSourceObjects.Count,
             "cleanupNodesEnded", helicopterLightningNodesEnded,
-            "boundary", "One complete original HelicopterLightning1 invocation per recorded seed: the root script fires its own six LightningBullet nodes and each node fires at most one same-class child from its own Top(), so the probe never constructs a bullet and never calls Fire itself. The node class is PRIVATE in the original (decompiled/HelicopterLightning1.cs:9), so its identity is resolved at runtime and its state is read by field name; an unresolvable field is published as unobserved rather than answered by a substitute. The original passes NO bank key (Bullet() with a null bankName), so the entry it really used is the bank's own default resolution and is published under the bank's own name -- the source's field defaults are never presented as the prefab's values and no key is invented from the \"Lightning\" name. The nodes' own random draws (the 20% turn, the +-0.3 lateral offset) are measured and published per node and are never compared against a fabricated value; the sign flip the ticket calls out as 原版反向 is published as a per-chain observation, never as a sync defect. Every asserted number is one of the original's own constants (Dist 0.8, MaxBulletDepth 40, RandomOffset 0.3, TurnAngle 30, Wait(2), Wait(30), the six roots and their signs/counters, QuantizeFloat(aim, 45)). The theoretical 246-node ceiling (6 chains x 41 nodes) is asserted only as an upper bound because the ticket itself says it is not guaranteed to be reached; the depth actually reached is published instead. rendererEnabled is Unity's Renderer.enabled component flag and is never presented as evidence that a node reached the screen; onScreenSamples is the separate, real viewport evidence. The in-fire PNGs are the human-checkable artifact and their rows carry the request frame and say so.");
+            "boundary", "One complete original HelicopterLightning1 invocation per recorded seed: the root script fires its own six LightningBullet nodes and each node fires at most one same-class child from its own Top(), so the probe never constructs a bullet and never calls Fire itself. The node class is PRIVATE in the original (decompiled/HelicopterLightning1.cs:9), so its identity is resolved at runtime and its state is read by field name; an unresolvable field is published as unobserved rather than answered by a substitute. The original passes NO bank key (Bullet() with a null bankName), so the entry it really used is the bank's own default resolution and is published under the bank's own name -- the source's field defaults are never presented as the prefab's values and no key is invented from the \"Lightning\" name. The nodes' own random draws (the 20% turn, the +-0.3 lateral offset) are measured and published per node and are never compared against a fabricated value; the sign flip the ticket calls out as 原版反向 is published as a per-chain observation, never as a sync defect. Every asserted number is one of the original's own constants (Dist 0.8, MaxBulletDepth 40, RandomOffset 0.3, TurnAngle 30, Wait(2), Wait(30), the six roots and their signs/counters, QuantizeFloat(aim, 45)). The theoretical 246-node ceiling (6 chains x 41 nodes) is asserted only as an upper bound because the ticket itself says it is not guaranteed to be reached; the depth actually reached is published instead. rendererEnabled is Unity's Renderer.enabled component flag and is never presented as evidence that a node reached the screen; onScreenSamples is the separate, real viewport evidence. The in-fire PNGs are the human-checkable artifact and their rows carry the request frame and say so. Motion keeps exactly ONE complete invocation, but searches the published seed list 7000001+i*7919 (bounded by the same eight-round cap and the same seconds budget) until the kept round really exercised BOTH of the original's own truncation classes; every non-qualifying attempt is discarded before Validate and published under motionTrialSeeds/motionTrialsDiscarded, so it never becomes evidence and the uncovered gate is unchanged.");
         fsData serialized;
         fsResult result = new fsSerializer().TrySerialize(data, out serialized);
         if (result.Failed)

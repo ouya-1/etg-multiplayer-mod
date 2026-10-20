@@ -135,6 +135,19 @@ try{
     # is never a pass.
     $kept=@($a.rounds|Where-Object {[int]$_.chainCount -ge [int]$a.rootNodes})
     if($kept.Count -lt 1){throw 'No complete original invocation fired its own six root nodes on the authority.'}
+    # The Motion observation keeps exactly one complete invocation, and the driver may search the
+    # published seed list to find one that really exercised BOTH of the original's own truncation paths
+    # (spawn-point-in-tile and immediate OverlapCast). The search is bounded and published here; it never
+    # adds rounds to the evidence and never relaxes the uncovered gate enforced further below.
+    if($a.measurement -eq 'Motion'){
+        $trialSeeds=@($a.motionTrialSeeds)
+        if($trialSeeds.Count -lt 1){throw 'Motion published no bounded seed-search ledger.'}
+        if([int]$a.motionKeptSeed -lt 1){throw 'Motion recorded no kept seed.'}
+        if($trialSeeds -notcontains [int]$a.motionKeptSeed){throw 'The Motion kept seed is not in the published trial list.'}
+        if($kept.Count -ne 1){throw "Motion must keep exactly one complete invocation (kept=$($kept.Count))."}
+        if(@($a.rounds).Count -ne 1){throw "Motion published $(@($a.rounds).Count) rounds; discard attempts must not be evidence."}
+        if([int]$a.motionTrialsDiscarded -ne ($trialSeeds.Count - 1)){throw 'The Motion trial ledger and the kept round disagree.'}
+    }
     if([int]$a.nodesCreated -lt 1 -or [int]$a.nodesEnded -lt 1){throw 'The authority recorded no original node at all.'}
     if([int]$a.nodesCreated -gt [int]$a.nodeCap){throw "The recorded node population exceeded the driver's own cap ($($a.nodesCreated) > $($a.nodeCap))."}
     if([int]$a.unbound -ne 0 -or [int]$a.duplicates -ne 0){throw "The driver could not attribute $($a.unbound) spawn(s) or recorded $($a.duplicates) duplicate(s) at the authority."}
