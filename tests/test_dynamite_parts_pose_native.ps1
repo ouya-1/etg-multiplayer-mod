@@ -143,18 +143,29 @@ if ($null -ne $peerA -and $null -ne $peerB) {
         $peerB.arenaRequested -eq $true -and $peerB.arenaIdentityOk -eq $true -and $peerB.arenaEntrance -eq $true
     if (-not $arenaOk) { $gateProblems.Add('arena identity missing') }
     $details.gates.G2 = $arenaOk
-    # G3 entry window: first A vfx clip change vs first B matching clip
+    # G3 entry window (momus-203 exact minimal fix; lead r2 ruling): firstB is still B's first
+    # non-empty clip and must arrive within 500 ms of A's first non-empty clip; then the nearest A
+    # sample within 100 ms of firstB.wall must carry the same clip name and |vfxFrame diff| <= 2.
+    # B following the host's current state at 10 Hz is accepted; the 500 ms tolerance and every
+    # other gate stay unchanged.
     $aRows = @($peerA.samples); $bRows = @($peerB.samples)
-    $firstA = $null; $lastClip = $null
-    foreach ($row in $aRows) {
-        if ($row.vfxClip -and $row.vfxClip -cne $lastClip) { $firstA = $row; break }
-        if ($row.vfxClip) { $lastClip = $row.vfxClip }
+    $firstA = $null; $firstB = $null
+    foreach ($row in $aRows) { if ([string]$row.vfxClip) { $firstA = $row; break } }
+    foreach ($row in $bRows) { if ([string]$row.vfxClip) { $firstB = $row; break } }
+    $g3 = $false
+    if ($null -ne $firstA -and $null -ne $firstB) {
+        $g3Delta = [double]$firstB.wallMs - [double]$firstA.wallMs
+        $nearestA = $null
+        $nearestDelta = [double]::MaxValue
+        foreach ($row in $aRows) {
+            $d = [math]::Abs([double]$row.wallMs - [double]$firstB.wallMs)
+            if ($d -le 100 -and $d -lt $nearestDelta) { $nearestA = $row; $nearestDelta = $d }
+        }
+        if ($g3Delta -le 500 -and $null -ne $nearestA) {
+            $g3FrameDiff = [math]::Abs([int]$nearestA.vfxFrame - [int]$firstB.vfxFrame)
+            $g3 = ([string]$nearestA.vfxClip -ceq [string]$firstB.vfxClip) -and ($g3FrameDiff -le 2)
+        }
     }
-    $firstB = $null
-    foreach ($row in $bRows) { if ($row.vfxClip) { $firstB = $row; break } }
-    $g3 = $null -ne $firstA -and $null -ne $firstB -and
-        [math]::Abs([double]$firstB.wallMs - [double]$firstA.wallMs) -le 500 -and
-        ([string]$firstB.vfxClip -ceq [string]$firstA.vfxClip)
     $details.gates.G3 = $g3
     if (-not $g3) { $gateProblems.Add('G3 entry window') }
     # G4 spark phase rows both sides
