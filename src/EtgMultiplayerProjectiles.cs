@@ -49,6 +49,24 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
+        // #70 momus-70 B 判定（2026-10-20）：0x31 remove 是 ReliableNoNagle、0x30 create 快照是
+        // UnreliableNoDelay；短命节点只活 3-4 tick（50-66ms），它的 create 可能晚于 remove 到达。
+        // 原实现在确认「这个 id 本端是否真的收到过」之前就写永久墓碑（DestroyRemoteProjectile），
+        // 于是从没创建过的 id 被永久毒化：快照被跳过、create 被拒绝，晚到的 create 永远丢。修法：
+        // remove 只对「本端确实收到过（活/待建）」的 id 落永久墓碑；未知 id 只记入有界的 late-create
+        // 标记（带 2s 超时、256 上限），让晚到 create 恢复一次；id 不复用，永久墓碑仍用于已知 id。
+        private readonly Dictionary<uint, float> lateCreateProjectileIds = new Dictionary<uint, float>();
+        private readonly Queue<uint> lateCreateProjectileOrder = new Queue<uint>();
+        private const int LateCreateProjectileCapacity = 256;
+        private const float LateCreateProjectileSeconds = 2f;
+        // #70 可观测计数（B 端证据发布，供核墓碑毒化是否消失）：
+        // tombstoneSkips=快照因永久墓碑被跳过；createTombstoneSkips=create 因永久墓碑被拒；
+        // unknownRemovals=remove 落在从未创建过的 id 上；lateCreateAttempted=带标记的快照记录数
+        // （只是尝试，随后可能被 kind/队列/模板拒绝）；lateCreateRecovered=**实际创建成功**的恢复数
+        // （只在 pending pass 创建成功处计数，momus-70b）；lateCreateExpired=带标记但超时未恢复数。
+        private long projectileTombstoneSkips, projectileCreateTombstoneSkips;
+        private long projectileUnknownRemovals, projectileLateCreateAttempted;
+        private long projectileLateCreateRecovered, projectileLateCreateExpired;
         private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
         private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks = new Dictionary<AIShooter, Action<Projectile>>();
         private readonly HashSet<string> unknownProjectileTemplates = new HashSet<string>();
@@ -1018,7 +1036,13 @@ namespace EtgMultiplayer
                     if (!templateResolved) { pendingProjectileTemplateRetries++; continue; }
                     // Unresolved templates spend no native creation slot. Refusal
                     // preserves the original arrival time and the latest sample.
-                    if (CreateRemoteProjectile(state)) pendingProjectiles.Remove(state.id);
+                    if (CreateRemoteProjectile(state))
+                    {
+                        pendingProjectiles.Remove(state.id);
+                        // #70 momus-70b: count the recovery HERE, after the create really materialized,
+                        // not at snapshot decode time.
+                        if (lateCreateProjectileIds.Remove(state.id)) projectileLateCreateRecovered++;
+                    }
                 }
                 List<uint> expired = scratchExpiredProjectileIds;
                 foreach (NetworkProjectile state in remoteProjectiles.Values) scratchRemoteProjectileStates.Add(state);
@@ -1139,11 +1163,24 @@ namespace EtgMultiplayer
             ProfileEntityRecords(packet[6]);
             uint sequence = BitConverter.ToUInt32(packet, 8);
             projectileSnapshotsReceived++;
+            PruneLateCreateProjectiles();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * ProjectileRecordSize;
                 uint id = BitConverter.ToUInt32(packet, offset);
-                if (removedProjectileIds.Contains(id)) continue;
+                if (removedProjectileIds.Contains(id))
+                {
+                    projectileTombstoneSkips++;
+                    continue;
+                }
+                if (lateCreateProjectileIds.ContainsKey(id))
+                {
+                    // #70: the remove arrived before this create（短命弹：可靠 remove 追上了不可靠的
+                    // 首个快照）. The marker is consumed only where the create really materializes (the
+                    // pending pass), so a record this run later refuses (kind/queue/template) counts as
+                    // an attempt here and is never reported as a recovered create (momus-70b).
+                    projectileLateCreateAttempted++;
+                }
                 // Decode and validate from the packet before touching any state
                 // object, so an existing sample can be updated in place instead
                 // of allocating a replacement every 50ms for every bullet.
@@ -1363,7 +1400,11 @@ namespace EtgMultiplayer
         private bool CreateRemoteProjectile(NetworkProjectile state)
         {
             if (auditNoReplicaCreation) return true;
-            if (removedProjectileIds.Contains(state.id)) return true;
+            if (removedProjectileIds.Contains(state.id))
+            {
+                projectileCreateTombstoneSkips++;
+                return true;
+            }
             // Alive-set convergence (plan V-6 / user ruling #7) does not change this path,
             // and must not: the bullet's own snapshot carries everything that decides
             // whether it can hit a player - damage, damageTypes and the collidesWithPlayer
@@ -1605,11 +1646,19 @@ namespace EtgMultiplayer
 
         private void DestroyRemoteProjectile(uint id, bool tombstone)
         {
-            if (tombstone) removedProjectileIds.Add(id);
+            NetworkProjectile state;
+            bool known = remoteProjectiles.TryGetValue(id, out state) || pendingProjectiles.ContainsKey(id);
+            if (tombstone)
+            {
+                // #70: a permanent tombstone is only safe for an id this client has really received.
+                // For an unknown id (remove arrived before the one-shot create) it would poison every
+                // later snapshot/create forever, so keep only a bounded late-create marker instead.
+                if (known) removedProjectileIds.Add(id);
+                else RememberLateCreateProjectile(id);
+            }
             RetireMineFlayerTrail(id);
             pendingProjectiles.Remove(id);
-            NetworkProjectile state;
-            if (!remoteProjectiles.TryGetValue(id, out state)) return;
+            if (!known || !remoteProjectiles.TryGetValue(id, out state)) return;
             if (state.createdAt > 0f) PerfDangerTerminal((Time.unscaledTime - state.createdAt) * 1000.0);
             // Retire the reflection identity while the mapping is still readable:
             // the host did tell us about this projectile, so it must remain a
@@ -1629,6 +1678,68 @@ namespace EtgMultiplayer
             if (retired != null && !TryReturnProjectileToPool(retired))
                 UnityEngine.Object.Destroy(retired.gameObject);
             remoteProjectiles.Remove(id);
+        }
+
+        // #70: bounded "removal before create" markers. The capacity + 2s deadline keep a long
+        // session from growing the set; a recovered id is removed immediately, and a stale marker is
+        // pruned lazily so it can never suppress an unrelated later create.
+        private void RememberLateCreateProjectile(uint id)
+        {
+            projectileUnknownRemovals++;
+            PruneLateCreateProjectiles();
+            float existing;
+            if (lateCreateProjectileIds.TryGetValue(id, out existing))
+            {
+                // #70 momus-70b: a repeated unknown remove for the same id only refreshes the deadline;
+                // re-enqueueing it would break the queue's deadline order and leave duplicate entries.
+                lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
+                return;
+            }
+            // Strict capacity: dequeue until one entry really leaves the map, so stale/duplicate queue
+            // entries can never let the set grow past LateCreateProjectileCapacity.
+            while (lateCreateProjectileIds.Count >= LateCreateProjectileCapacity
+                && lateCreateProjectileOrder.Count > 0)
+            {
+                uint oldest = lateCreateProjectileOrder.Dequeue();
+                if (lateCreateProjectileIds.Remove(oldest)) projectileLateCreateExpired++;
+            }
+            lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
+            lateCreateProjectileOrder.Enqueue(id);
+        }
+
+        private void PruneLateCreateProjectiles()
+        {
+            if (lateCreateProjectileOrder.Count == 0) return;
+            float now = Time.unscaledTime;
+            while (lateCreateProjectileOrder.Count > 0)
+            {
+                uint head = lateCreateProjectileOrder.Peek();
+                float deadline;
+                if (!lateCreateProjectileIds.TryGetValue(head, out deadline))
+                {
+                    lateCreateProjectileOrder.Dequeue();
+                    continue;
+                }
+                if (deadline > now) break;
+                lateCreateProjectileOrder.Dequeue();
+                lateCreateProjectileIds.Remove(head);
+                projectileLateCreateExpired++;
+            }
+        }
+
+        // #70: the tombstone/late-create counts, read by the native probe through the same reflection
+        // call bridge every other mod-side counter uses (only called when evidence is written).
+        internal static string ProjectileTombstoneCounters()
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst == null) return null;
+            return "tombstoneSkips=" + inst.projectileTombstoneSkips
+                + ";createTombstoneSkips=" + inst.projectileCreateTombstoneSkips
+                + ";unknownRemovals=" + inst.projectileUnknownRemovals
+                + ";lateCreateAttempted=" + inst.projectileLateCreateAttempted
+                + ";lateCreateRecovered=" + inst.projectileLateCreateRecovered
+                + ";lateCreateExpired=" + inst.projectileLateCreateExpired
+                + ";lateCreatePending=" + inst.lateCreateProjectileIds.Count;
         }
 
         private readonly Dictionary<ProjectileResourceKey, float> enemyBulletTemplateUse =
@@ -1757,6 +1868,14 @@ namespace EtgMultiplayer
             hostProjectileIds.Clear();
             pendingProjectiles.Clear();
             removedProjectileIds.Clear();
+            lateCreateProjectileIds.Clear();
+            lateCreateProjectileOrder.Clear();
+            projectileTombstoneSkips = 0;
+            projectileCreateTombstoneSkips = 0;
+            projectileUnknownRemovals = 0;
+            projectileLateCreateAttempted = 0;
+            projectileLateCreateRecovered = 0;
+            projectileLateCreateExpired = 0;
             enemyBulletTemplates.Clear();
             enemyBulletTemplateUse.Clear();
             // R5 (plan 8.2.1): the descriptor catalog is floor scoped.  Clearing it

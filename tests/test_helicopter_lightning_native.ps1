@@ -131,6 +131,8 @@ try{
         if([int]$peer.remoteRowsDropped -ne 0 -or [int]$peer.remoteIdCapDropped -ne 0){throw "Peer $($peer.role) refused replica rows; the received-id evidence is truncated."}
         if([int]$peer.remoteSampleDropped -ne 0){throw "Peer $($peer.role) refused $($peer.remoteSampleDropped) replica position sample(s); a replica series is truncated."}
     }
+    # #70 momus-70 B 判定：plumbing 端的墓碑/晚到 create 计数必须两端都发布，否则本轮不能算通过。
+    if([string]::IsNullOrEmpty($a.projectileTombstoneCounters) -or [string]::IsNullOrEmpty($b.projectileTombstoneCounters)){throw 'Peer evidence is missing the projectile tombstone/late-create counters.'}
     if($a.role -cne 'A' -or $b.role -cne 'B' -or $a.arenaLayoutHash -cne $b.arenaLayoutHash -or
         $a.arenaIdentity -cne $b.arenaIdentity -or $a.arenaRoomIndex -ne $b.arenaRoomIndex){throw 'Native peer roles/arena identities differ.'}
     # The bearer actor and the key the ORIGINAL itself uses must have been discovered from the live

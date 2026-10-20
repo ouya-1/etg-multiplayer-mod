@@ -1901,6 +1901,14 @@ public sealed partial class RealPlayProbe
     private void WriteHelicopterLightningEvidence()
     {
         HelicopterLightningPublishBoundaries();
+        // #70 momus-70 B 判定：plumbing 端墓碑/晚到 create 的可观测计数。通过与其他 mod 计数相同的
+        // 反射调用桥读取 mod 静态方法；拿不到时发布 null 而不是用替代值作答。
+        string projectileTombstoneCounters = null;
+        try { projectileTombstoneCounters = Call("ProjectileTombstoneCounters") as string; }
+        catch (Exception error)
+        {
+            Log("HELICOPTER-LIGHTNING projectile tombstone counters unavailable: " + error.Message);
+        }
         List<Dictionary<string, object>> rounds = new List<Dictionary<string, object>>();
         foreach (HelicopterLightningRound run in helicopterLightningRounds)
         {
@@ -2084,6 +2092,9 @@ public sealed partial class RealPlayProbe
             "hitUnbound", helicopterLightningHitUnbound, "hits", HelicopterLightningHitRows(),
             "hitLatched", helicopterLightningPendingHits.Count, "hitNotApplied", helicopterLightningHitNotApplied,
             "hitReentrantCalls", helicopterLightningHitReentrantCalls, "hitUnlatched", helicopterLightningHitUnlatched,
+            // #70: B 端墓碑毒化/晚到 create 恢复计数（tombstoneSkips/createTombstoneSkips/
+            // unknownRemovals/lateCreateRecovered/lateCreateExpired/lateCreatePending），供核竞态修复。
+            "projectileTombstoneCounters", projectileTombstoneCounters,
             "checks", helicopterLightningChecks,
             "frameDrops", projectileCaseFrameDrops,
             "sampleSeconds", helicopterLightningObservedSeconds, "frames", times.Count,

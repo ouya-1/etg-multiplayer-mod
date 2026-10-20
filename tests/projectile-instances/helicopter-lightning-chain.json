@@ -88,7 +88,8 @@
     "Motion 有界种子搜索：单次固定种子的链可能整轮都落在 OverlapCast 带上而不触发 IsPointInTile 截断（2026-10-20 实测 geometryEnds=0/overlapCast=5），故 Motion 在既有的 8 轮上限与 25s 预算内按固定序列 seed=7000001+i*7919 有界尝试，直到保留轮同时出现 geometryEnds>0 与 overlapCast>0；保留轮数仍为 1，未保留尝试在 Validate 前丢弃并发布 motionTrialSeeds/motionTrialsDiscarded/motionKeptSeed，不作为证据，uncovered 门不放宽",
     "生命周期：活满自己脚本寿命的节点在 tick 32 以 DestroyType.DieInAir 结束；每节点各自拥有真实资源、可见尺寸、正常伤害、玩家碰撞与非零 worldId",
     "零寿命节点：生灭同 tick（spawnTick==endTick）的节点在原版自身 1 tick 内 DieInAir 结束，客机物理上不可能观察到——跨端覆盖门只对 lifetime>=1 tick 的节点要求客机收到；零寿命节点单列 zeroLifetimeIds，仍要求主机侧创建/销毁证据（非零 worldId、spawnTick/endTick、原生 termination、截断分类），记 clientNotVisible=expected(0-lifetime)，实际是否收到另记 clientVisibleActual，不冒充客机可见或缺失",
-    "深度上限只作为上界断言：原版自己的 MaxBulletDepth 40 给出每链最多 41 节点、每轮最多 6x41=246；票面明说不保证达到，故只发布实际到达的深度"
+    "深度上限只作为上界断言：原版自己的 MaxBulletDepth 40 给出每链最多 41 节点、每轮最多 6x41=246；票面明说不保证达到，故只发布实际到达的深度",
+    "同步竞态（2026-10-20 momus-70 B 判定）：0x31 remove 落在未知 id 时不写永久墓碑，只记 2s/256 上限的 late-create 标记，让晚到 create 恢复一次；lateCreateAttempted 只数带标记的快照记录，lateCreateRecovered 只在 pending pass 实际创建成功处 +1（解码/队列/模板拒绝不计），B 证据发布 projectileTombstoneCounters（tombstoneSkips/createTombstoneSkips/unknownRemovals/lateCreateAttempted/lateCreateRecovered/lateCreateExpired/lateCreatePending），wrapper 要求两端都发布；**有界残余不同步**：恢复的复制体没有后续快照（主机已 remove），只能靠 normal 0.75s last-packet 超时才销毁，可能比主机弹多存在最多 0.75s，不得读作完整同步"
   ],
   "performance_acceptance": [
     "重复完整原版六支链，记录实际而非理论 246 上限的在场/创建/退出峰值",
@@ -144,5 +145,5 @@
     "native": "not_run",
     "performance": "not_run"
   },
-  "notes": "本票主题是链式/传递：LightningBullet 逐节点传导，所以驱动按「每支链的每一节」记账而不是只数总数。节点类别单位是 HelicopterLightning1.LightningBullet（原版私有嵌套类型），在运行时按类型身份认定。尚未运行，不得读作通过。"
+  "notes": "本票主题是链式/传递：LightningBullet 逐节点传导，所以驱动按「每支链的每一节」记账而不是只数总数。节点类别单位是 HelicopterLightning1.LightningBullet（原版私有嵌套类型），在运行时按类型身份认定。产品短命弹 create/remove 竞态的 late-create 恢复是有界残余不同步：恢复的复制体最多比主机弹多存在 0.75s（等 normal last-packet 超时才销毁），不是完整同步。尚未运行，不得读作通过。"
 }
