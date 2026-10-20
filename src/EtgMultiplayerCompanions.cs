@@ -1232,7 +1232,11 @@ namespace EtgMultiplayer
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(++companionSequence), 0, packet, 8, 4);
             BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(packet, 12);
-            BitConverter.GetBytes(localOriginBinding).CopyTo(packet, 16);
+            // R2 身份：必须走 LocalOriginBinding()。裸字段 `localOriginBinding` 只在客机槽位分配
+            // 时写入（`EtgMultiplayerSession.cs:186`，`EtgMultiplayerWeapons.cs:916` 同注），主机侧
+            // 恒为 0；主机自持同伴时包头 binding=0，被对端 IsStateShape 的 binding==0 闸门整包拒收
+            // → host→client 方向同伴/悬浮枪永远不可见（2026-10-21 native226b 不对称实测）。
+            BitConverter.GetBytes(LocalOriginBinding()).CopyTo(packet, 16);
             int at = CompanionsWire.StateHeader;
             for (int i = 0; i < count; i++)
             {
@@ -1266,7 +1270,7 @@ namespace EtgMultiplayer
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(++companionSequence), 0, packet, 8, 4);
             BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(packet, 12);
-            BitConverter.GetBytes(localOriginBinding).CopyTo(packet, 16);
+            BitConverter.GetBytes(LocalOriginBinding()).CopyTo(packet, 16);
             for (int i = 0; i < count; i++)
                 Array.Copy(BitConverter.GetBytes(companionRemovedKeys[i]), 0, packet,
                     CompanionsWire.EndsHeader + i * 4, 4);

@@ -182,6 +182,72 @@ internal static class HoverWireShapeProbe
         Check(full.Length <= 1164, "capacity-inner-budget");
         Check(CompanionsWire.IsStateShape(full, 136), "capacity-valid");
 
+        // 6) 双方向对称 + 包头 origin binding 回归：host 自持（slot=0）与 client 自持（slot=1）
+        //    的 kind4 全量表必须同形可解；包头 binding==0 必须被拒。
+        //    2026-10-21 native226b 实测：主机侧裸字段 localOriginBinding 恒 0 → 对端
+        //    IsStateShape 的 binding==0 闸门整包丢弃 → host→client receiver 永不可见；
+        //    client 方向非 0 所以正常。这里把“非 0 才能上线”固化成离线回归闸门。
+        int[] hGuns = new int[] { 16 };
+        int[] hSprites = new int[] { 3 };
+        float[] hAims = new float[] { 90f };
+        float[] hRelX = new float[] { 1.5f };
+        float[] hRelY = new float[] { -2.25f };
+        byte[] hIndexes = new byte[] { 1 };
+        byte[] hCreatorKinds = new byte[] { 0 };
+        int[] hZero = new int[] { 0 };
+        bool[] hWithDefinition = new bool[] { true };
+        int[] hDefinitionLengths = new int[] { 12 };
+        byte[] hExtraFlags = new byte[] { 0 };
+        byte[] fromHost = CompanionsForTest.BuildHoverStateForTest(0, 136, new uint[] { 77u }, hGuns,
+            hSprites, hAims, hRelX, hRelY, hIndexes, hCreatorKinds, hZero, hZero, hZero, hExtraFlags,
+            hWithDefinition, hDefinitionLengths);
+        byte[] fromClient = CompanionsForTest.BuildHoverStateForTest(1, 136, new uint[] { 77u }, hGuns,
+            hSprites, hAims, hRelX, hRelY, hIndexes, hCreatorKinds, hZero, hZero, hZero, hExtraFlags,
+            hWithDefinition, hDefinitionLengths);
+        Check(CompanionsWire.IsStateShape(fromHost, 136) && CompanionsWire.IsStateShape(fromClient, 136),
+            "bidirectional-state-shape");
+        Check(fromHost[5] == 0 && fromClient[5] == 1, "bidirectional-slot-preserved");
+        Check(BitConverter.ToUInt32(fromHost, 16) != 0 && BitConverter.ToUInt32(fromClient, 16) != 0,
+            "bidirectional-binding-nonzero");
+        int bhKeyRaw, bcKeyRaw;
+        byte bhFlags, bhKind, bcFlags, bcKind;
+        int bhClip, bhFrame, bhAngle, bcClip, bcFrame, bcAngle, bhDefOffset, bhDefLength, bcDefOffset, bcDefLength;
+        int bhNext, bcNext;
+        bool hostRead = CompanionsWire.TryReadRecord(fromHost, CompanionsWire.StateHeader, out bhKeyRaw,
+            out bhFlags, out bhKind, out bhClip, out bhFrame, out bhAngle, out bhDefOffset, out bhDefLength,
+            out bhNext);
+        bool clientRead = CompanionsWire.TryReadRecord(fromClient, CompanionsWire.StateHeader, out bcKeyRaw,
+            out bcFlags, out bcKind, out bcClip, out bcFrame, out bcAngle, out bcDefOffset, out bcDefLength,
+            out bcNext);
+        Check(hostRead && clientRead, "bidirectional-record-read");
+        Check(unchecked((uint)bhKeyRaw) == unchecked((uint)bcKeyRaw) && bhKind == bcKind && bhFlags == bcFlags
+            && bhClip == bcClip && bhFrame == bcFrame && bhAngle == bcAngle && bhDefLength == bcDefLength
+            && bhNext == bcNext, "bidirectional-record-headers-equal");
+        int bhGun, bhSprite, bcGun, bcSprite;
+        float bhAim, bhRelX, bhRelY, bcAim, bcRelX, bcRelY;
+        byte bhCreatorIndex, bhCreatorKind, bcCreatorIndex, bcCreatorKind;
+        bool hostPose = CompanionsWire.HoverPose(fromHost, bhDefOffset, bhDefLength, out bhGun, out bhSprite,
+            out bhAim, out bhRelX, out bhRelY, out bhCreatorIndex, out bhCreatorKind);
+        bool clientPose = CompanionsWire.HoverPose(fromClient, bcDefOffset, bcDefLength, out bcGun, out bcSprite,
+            out bcAim, out bcRelX, out bcRelY, out bcCreatorIndex, out bcCreatorKind);
+        Check(hostPose && clientPose, "bidirectional-pose-read");
+        Check(bhGun == bcGun && bhGun == 16 && bhSprite == bcSprite && bhSprite == 3
+            && Math.Abs(bhAim - bcAim) <= 0.01f && Math.Abs(bhRelX - bcRelX) <= 0.01f
+            && Math.Abs(bhRelY - bcRelY) <= 0.01f && bhCreatorIndex == bcCreatorIndex
+            && bhCreatorKind == bcCreatorKind, "bidirectional-pose-values-equal");
+        byte[] hostNoBinding = (byte[])fromHost.Clone();
+        byte[] clientNoBinding = (byte[])fromClient.Clone();
+        for (int b = 16; b < 20; b++) { hostNoBinding[b] = 0; clientNoBinding[b] = 0; }
+        Reject(CompanionsWire.IsStateShape(hostNoBinding, 136), "reject-binding-zero-host");
+        Reject(CompanionsWire.IsStateShape(clientNoBinding, 136), "reject-binding-zero-client");
+        byte[] endsHost = CompanionsForTest.BuildEndsForTest(0, 136, new uint[] { 77u });
+        byte[] endsClient = CompanionsForTest.BuildEndsForTest(1, 136, new uint[] { 77u });
+        Check(CompanionsWire.IsEndsShape(endsHost, 136) && CompanionsWire.IsEndsShape(endsClient, 136),
+            "bidirectional-ends-shape");
+        byte[] endsNoBinding = (byte[])endsHost.Clone();
+        for (int b = 16; b < 20; b++) endsNoBinding[b] = 0;
+        Reject(CompanionsWire.IsEndsShape(endsNoBinding, 136), "reject-binding-zero-ends");
+
         Console.WriteLine("HOVERWIRE OK");
     }
 }
