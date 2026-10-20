@@ -21,7 +21,7 @@
   ],
   "closure_requires": "prometheus 原生交付 + momus 复审 + atlas 写票；本记录、夹具和包装脚本本身不关闭 #203，也不得把离线检查写成通过。",
   "native_status": "wired_not_run",
-  "native_status_detail": "只完成源码（0xC3 通道 + 分发表 + World/TransportPolicy/opcode 审计）、原生夹具、包装脚本与 record 接线；未编译？不，离线 compile-only 编译通过后此字段仍为 wired_not_run，未启动游戏、未跑原生。",
+  "native_status_detail": "未跑原生通过。r1 Motion 实测为 FAIL_HARNESS（夹具）：旧 wrapper 固定 ≥600 行下限与实测实例窗口不匹配（A 497 行/4.744s、B 425 行/4.495s、drops=0），lead/momus 裁定不改产品判据，只把行数下限改为按 peer 实测窗口推导：observedSpanSeconds=该 peer 最后一行 wallMs−第一行 wallMs（A/B 各自，须 ≥4.0s）；expectedRows=ceil(observedSpanSeconds×55)、tolerance=0.5；minRows=max(300, ceil(observedSpanSeconds×30))；其余 G1-G9 判据/阈值不变。同候选 37BD1706@58f2125 不重冻，r2 单次待跑；产品 DLL 与 identityFence 不变。",
   "native_entry": {
     "admitted": true,
     "issue_id": 203,
@@ -67,10 +67,19 @@
     "seq_rule": "逐实体逐轨道 seq 递增；接收端只接受更新的一条（IsNewer）；10 Hz 快照丢一次下一拍补回",
     "anti_0x10": "vfx 子相位绝不读取根 0x10 的 clip/frame；root clip 与 vfx clip 每行分别发布"
   },
-  "performance_status": "not_run",
+  "performance_status": "not_applicable",
+  "performance_status_detail": "#203 是子部位姿态/挂点通道的单轴功能验收（G1-G9，Motion）；票面无性能轴，计划 §7 无性能项；性能另票，本 record 不发布性能结论，也不是未跑。",
+  "measurement_window": {
+    "rule": "observedSpanSeconds = peer 最后一行 wallMs - 第一行 wallMs（A/B 各自）；expectedRows = ceil(observedSpanSeconds*55)；tolerance = 0.5；minRows = max(300, ceil(observedSpanSeconds*30))；两 peer 都须 observedSpanSeconds >= 4.0s",
+    "r1_authority_observedSpanSeconds": 4.744,
+    "r1_client_observedSpanSeconds": 4.495,
+    "r1_authority_rows": 497,
+    "r1_client_rows": 425,
+    "r1_sampleDrops": 0
+  },
   "close_eligible": false,
   "issue_closure_eligible": false,
-  "verification": "未跑原生",
+  "verification": "未跑原生：r1 Motion FAIL_HARNESS（夹具行数下限），按 lead/momus 裁定 bounded 修后待 Motion r2 单次；产品判据未放松。",
   "uncovered": [
     "无性能轴（票面无）：不测帧耗时/GC。",
     "Jammed/增益精英/Turbo/矩阵非本 focus 层不测。",

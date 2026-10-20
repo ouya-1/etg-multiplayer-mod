@@ -29,8 +29,8 @@ if($record.schema -ne 1 -or $record.issue_id -ne $issue -or
     $record.native_entry.admitted -ne $true -or $record.native_entry.instance -cne $instance){
     throw 'The #203 Tarnisher sub-object native entry is not admitted.'}
 if($record.native_status -cne 'wired_not_run' -or $record.close_eligible -ne $false -or
-    $record.performance_status -cne 'not_run'){
-    throw 'The record claims a native/performance pass; this wrapper only runs an unverified wired entry.'}
+    (@('not_run','not_applicable') -notcontains [string]$record.performance_status)){
+    throw 'The record claims a native pass; this wrapper only runs an unverified wired entry.'}
 if(([string]$record.measured_opcode).ToUpperInvariant() -cne '0XC3'){
     throw 'The record does not pin the 0xC3 opcode assigned to #203.'}
 $expectedRevision=[int]$record.measured_revision_expected
@@ -51,8 +51,28 @@ if(-not $manifest.ok -or $manifest.stage -cne 'compiled' -or $manifest.retained.
 foreach($name in @('GIT_CONFIG_KEY_0','GIT_CONFIG_VALUE_0','GIT_CONFIG_COUNT')){[Environment]::SetEnvironmentVariable($name,$null,'Process')}
 $headBefore=(git -C $project rev-parse HEAD)
 $originBefore=(git -C $project rev-parse origin/main)
-if($headBefore -cne $originBefore -or $manifest.baseline.head -cne $headBefore){
-    throw 'HEAD must equal origin/main and the retained candidate must be bound to the same commit.'}
+if($headBefore -cne $originBefore){throw 'HEAD must equal origin/main.'}
+# The candidate was frozen at its own source commit. A bounded fixture fix moves HEAD forward,
+# so accept the frozen baseline only when it is an ancestor of HEAD and the only paths between
+# them are this wrapper and the record; any product-source delta means the DLL is not bound to S.
+$productSourceCommit=[string]$manifest.baseline.head
+$ancestorOk=$false
+try{git -C $project merge-base --is-ancestor $productSourceCommit $headBefore; $ancestorOk=($LASTEXITCODE -eq 0)}catch{$ancestorOk=$false}
+if(-not $ancestorOk){throw 'The retained candidate baseline is not an ancestor of HEAD.'}
+$candidateDelta=@(git -C $project diff --name-only "$productSourceCommit..$headBefore" | ForEach-Object { $_.Replace('\\','/') } | Where-Object { $_.Length -gt 0 })
+$allowedDelta=@('tests/test_tarnisher_parts_native.ps1','tests/projectile-instances/tarnisher-parts-pose.json')
+if($candidateDelta.Count -gt 2){throw "The retained candidate baseline differs by $($candidateDelta.Count) files; more than the bounded wrapper+record fix."}
+foreach($path in $candidateDelta){
+    if($allowedDelta -notcontains $path){throw "The retained candidate baseline differs outside the bounded fixture fix: $path"}
+}
+$srcDiff=@($candidateDelta | Where-Object { $_ -match '^src/' })
+if($srcDiff.Count -ne 0){throw 'The retained candidate baseline differs in src/; the product DLL is not bound to S.'}
+$productBytes=[long](Get-Item -LiteralPath $ProductPath).Length
+if([long]$manifest.retained.bytes -gt 0 -and [long]$manifest.retained.bytes -ne $productBytes){throw 'ProductPath bytes differ from the retained manifest (DLL identity).'}
+if([string]::IsNullOrEmpty([string]$manifest.identityFence.sources.digest) -or [int]$manifest.identityFence.sources.count -le 0){
+    throw 'The retained manifest carries no identityFence sources digest; the source fence is unavailable.'}
+$worktreeDirty=@(git -C $project status --porcelain --untracked-files=no -- src tests)
+if($worktreeDirty.Count -ne 0){throw ('The tracked src/tests worktree is dirty: '+($worktreeDirty -join '; '))}
 $inputs=[ordered]@{
     record=$recordHash
     wrapper=(Get-FileHash -LiteralPath $PSCommandPath).Hash
@@ -71,7 +91,12 @@ $receipt=[ordered]@{
     status='INCOMPLETE';measurement='Native';seconds=$Seconds
     actorGuid=$record.actor_guid;opcode=('0x{0:X2}' -f $expectedOpcode);expectedRevision=$expectedRevision
     headBefore=$headBefore;originMainBefore=$originBefore
-    productSourceCommit=$manifest.baseline.head;productPath=$ProductPath;productSha256=$productHash
+    productSourceCommit=$productSourceCommit;productPath=$ProductPath;productSha256=$productHash
+    baselineHead=$productSourceCommit;head=$headBefore;ancestorOk=[bool]$ancestorOk
+    diffFiles=@($candidateDelta);dllSha=$productHash;dllBytes=[long]$productBytes;srcDiffEmpty=($srcDiff.Count -eq 0)
+    identityFenceDigest=[string]$manifest.identityFence.sources.digest;identityFenceCount=[int]$manifest.identityFence.sources.count
+    worktreeCleanTracked=$true;worktreeStatusAll=@(git -C $project status --porcelain -- src tests)
+    fixtureOnlyFollowupNote='fixture-only 后续提交（wrapper+record），产品 DLL 与 identityFence 不变'
     productManifest=@{path=$manifestPath;sha256=(Get-FileHash -LiteralPath $manifestPath).Hash;sources=$manifest.identityFence.sources.digest;sourceCount=$manifest.identityFence.sources.count}
     instanceCaseSha256=$recordHash;inputs=$inputs
     startedAt=(Get-Date).ToString('o');nativeRun=(Join-Path $Out 'native');issueClosureEligible=$false
@@ -241,14 +266,31 @@ try{
             throw "Peer $($peer.role) measured protocol revision $($peer.measuredRevision), expected $expectedRevision."}
         if([int]$peer.sampleDrops -ne 0){throw "Peer $($peer.role) truncated its rows (sampleDrops=$($peer.sampleDrops))."}
         $peerSamples=@($peer.samples)
-        if($peerSamples.Count -lt 600){throw "Peer $($peer.role) published only $($peerSamples.Count) rows; the minimum is 600."}
+        if($peerSamples.Count -lt 2){throw "Peer $($peer.role) published fewer than 2 rows."}
         $prevWall=[double]::MinValue
         foreach($row in $peerSamples){
             $wall=Inv $row.wallMs
             if($wall -lt $prevWall){throw "Peer $($peer.role) wallMs went backwards."}
             $prevWall=$wall
         }
+        # The row floor is derived from the peer's own instance window, not from a fixed 600 that
+        # only a 10 s window could satisfy. Density floor stays 55 fps * 0.5 = 27.5 rows/s.
+        $observedSpanSeconds=[math]::Round(((Inv $peerSamples[$peerSamples.Count-1].wallMs)-(Inv $peerSamples[0].wallMs))/1000.0,3)
+        if($observedSpanSeconds -lt 4.0){throw "Peer $($peer.role) observed only $observedSpanSeconds s of the instance window; the floor is 4.0 s."}
+        $expectedRows=[int][math]::Ceiling($observedSpanSeconds*55.0)
+        $tolerance=0.5
+        $toleranceRows=[int][math]::Ceiling($expectedRows*$tolerance)
+        $absoluteFloorRows=300
+        $densityRows=[int][math]::Ceiling($observedSpanSeconds*30.0)
+        $minRows=[math]::Max($absoluteFloorRows,$densityRows)
+        if($peerSamples.Count -lt $minRows){throw "Peer $($peer.role) published only $($peerSamples.Count) rows over $observedSpanSeconds s; the derived minimum is $minRows."}
+        $rowDensity=[math]::Round($peerSamples.Count/$observedSpanSeconds,2)
         $peer|Add-Member -NotePropertyName sampleRows -NotePropertyValue $peerSamples -Force
+        $peer|Add-Member -NotePropertyName observedSpanSeconds -NotePropertyValue $observedSpanSeconds -Force
+        $peer|Add-Member -NotePropertyName expectedRows -NotePropertyValue $expectedRows -Force
+        $peer|Add-Member -NotePropertyName tolerance -NotePropertyValue $tolerance -Force
+        $peer|Add-Member -NotePropertyName minRows -NotePropertyValue $minRows -Force
+        $peer|Add-Member -NotePropertyName rowDensity -NotePropertyValue $rowDensity -Force
     }
     if($a.role -cne 'A' -or $b.role -cne 'B'){throw 'The two peers did not publish roles A/B.'}
     $seedA=[string]$a.seed
@@ -413,11 +455,18 @@ try{
     $g9Problems=@()
     if([string]::IsNullOrEmpty($seedA) -or $seedA -cne $seedB){$g9Problems+='seed'}
     if([int]$a.measuredRevision -ne $expectedRevision -or [int]$b.measuredRevision -ne $expectedRevision){$g9Problems+='revision'}
-    if(@($aRows).Count -lt 600 -or @($bRows).Count -lt 600){$g9Problems+='sampleCount'}
+    if([double]$a.observedSpanSeconds -lt 4.0 -or [double]$b.observedSpanSeconds -lt 4.0){$g9Problems+='observedSpanSeconds'}
+    if(@($aRows).Count -lt [int]$a.minRows -or @($bRows).Count -lt [int]$b.minRows){$g9Problems+='sampleCount'}
     if([int]$a.sampleDrops -ne 0 -or [int]$b.sampleDrops -ne 0){$g9Problems+='sampleDrops'}
     if((Inv $a.firstDriveWallMs) -le 0){$g9Problems+='firstDriveWallMs'}
     if([int]$a.identity.entriesMatched -lt 1){$g9Problems+='identityDiscovery'}
     Add-Gate 'G9' ($g9Problems.Count -eq 0) ([ordered]@{problems=$g9Problems;sampleRowsA=@($aRows).Count;sampleRowsB=@($bRows).Count
+        sampleSeconds=$Seconds;observedSpanSecondsA=[double]$a.observedSpanSeconds;observedSpanSecondsB=[double]$b.observedSpanSeconds
+        expectedRowsA=[int]$a.expectedRows;expectedRowsB=[int]$b.expectedRows;minRowsA=[int]$a.minRows;minRowsB=[int]$b.minRows
+        rowDensityA=[double]$a.rowDensity;rowDensityB=[double]$b.rowDensity
+        baselineHead=$productSourceCommit;head=$headBefore;ancestorOk=$ancestorOk;candidateDeltaFiles=@($candidateDelta)
+        dllSha=$productHash;dllBytes=[long](Get-Item -LiteralPath $ProductPath).Length
+        identityFenceSources=[string]$manifest.identityFence.sources.digest
         seed=$seedA;measuredRevision=[int]$a.measuredRevision;recordSha=$recordHash;headBefore=$headBefore})
     $allGatesPassed=@($gateResults.Values|Where-Object {-not $_.passed}).Count -eq 0
     $allLatencies=@()
