@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Net;
 using HarmonyLib;
@@ -22,14 +23,30 @@ namespace EtgMultiplayer
         // replicate debris, each process spawns its own casing when it first
         // sees a teammate shot - the effect is cosmetic, so the local roll is
         // what the user asked for and costs no extra network traffic.
-        private readonly Dictionary<int, GameObject> remoteCasingPrefabs = new Dictionary<int, GameObject>();
+        // #218: the native gun drives the casing count, the frame delay and the launch
+        // point; the wire only carries the shot event (0x77 record template = gun id), so
+        // the receiver rebuilds them from the same Gun resource.  Retired with this change:
+        // the old "one shell per new shot id, at the shot position, no frame delay" path,
+        // and the per-gun prefab cache it needed (PickupObjectDatabase.GetById is typed).
+        private const float RemoteCasingVolleyWindow = 0.04f;     // same trigger pull only
+        private const float RemoteCasingVolleyRadiusSqr = 1.44f;  // same trigger pull only
         // One trigger pull can carry several projectiles (a volley), and each
-        // projectile arrives as its own shot id, so casings are deduped per
-        // slot by a short time and distance window: a volley ejects one casing,
-        // a follow-up shot at a later time still ejects its own.
+        // projectile arrives as its own shot id, so casings are grouped per
+        // slot by a short time and distance window: a volley ejects one casing
+        // batch, a follow-up shot at a later time still ejects its own.  The
+        // window is grouping only, never the casing delay itself.
         private readonly float[] lastCasingTime = new float[MaxPeers + 1];
         private readonly Vector2[] lastCasingPosition = new Vector2[MaxPeers + 1];
         private long remoteCasingsSpawned;
+        // #218 bounded [casing] read-out (fire side): every scheduled volley says
+        // slot/gun/n/frames/fps/mount/fallback/volley, and the counters separate the ways
+        // an incoming shot event produces no fresh volley (grouped / no config / mount).
+        private const int RemoteCasingLogLimit = 60;
+        private const float RemoteCasingLogSeconds = 1f;
+        private int remoteCasingLogs;
+        private float remoteCasingLogAt;
+        private long remoteCasingVolleys, remoteCasingNoConfig;
+        private long remoteCasingMountFallbacks, remoteCasingRetiredSkips;
         // Per-tick reuse: the sync pass ran every 50ms and allocated both a
         // live list and a full dictionary snapshot.
         private readonly List<PlayerShot> scratchLiveShots = new List<PlayerShot>();
@@ -639,31 +656,171 @@ namespace EtgMultiplayer
             return PlayerShotOwnerCurrent(lease);
         }
 
-        // Mirrors Gun.SpawnShellCasingAtPosition for a teammate's shot.  The
-        // native casing is only ever created by the shooter's own gun, so no
-        // other process would see it at all; the prefab is taken from the
-        // shooter's weapon so the casing matches, and the trajectory is rolled
-        // locally on each process.  Cosmetic only, so it stays off the wire.
+        // #218: mirrors Gun.HandleShootEffects / Gun.HandleShellCasingFireDelay (decompiled/
+        // Gun.cs:3292-3336, 3454-3468) for a teammate's shot.  The native casing is only ever
+        // created by the shooter's own gun, so no other process would see it at all; the wire
+        // carries the shot event and the gun id (0x77 record+4 template), so the count, the
+        // frame delay and the launch point are rebuilt from that Gun resource.  The debris
+        // roll stays local: the ticket does not require identical random landing points.
         private void SpawnRemoteFireCasing(PlayerShot shot)
         {
             int slot = shot.frame.owner;
-            if (slot <= 0 || slot > MaxPeers) return;
-            GameObject prefab = RemoteCasingPrefab(shot.frame.template);
-            if (prefab == null) return;
+            if (slot > MaxPeers) return;   // wire-validated; slot 0 (the host) is no longer dropped.
             Vector3 position = shot.frame.position;
-            bool sameVolley = Time.unscaledTime - lastCasingTime[slot] < 0.04f
-                && ((Vector2)position - lastCasingPosition[slot]).sqrMagnitude < 1.44f;
-            if (sameVolley) return;
+            bool sameVolley = Time.unscaledTime - lastCasingTime[slot] < RemoteCasingVolleyWindow
+                && ((Vector2)position - lastCasingPosition[slot]).sqrMagnitude < RemoteCasingVolleyRadiusSqr;
+            // Move the latch on every incoming shot event so the next trigger pull is compared
+            // against the last event, not against the last volley that happened to spawn.
             lastCasingTime[slot] = Time.unscaledTime;
             lastCasingPosition[slot] = position;
-            GameObject go = SpawnManager.SpawnDebris(prefab, position, Quaternion.Euler(0f, 0f, shot.frame.angle));
+            if (sameVolley)
+            {
+                // The retired 40ms branch treated this as the casing delay itself; it is only
+                // the same-trigger-pull grouping now.
+                remoteCasingRetiredSkips++;
+                return;
+            }
+            ushort gunId = shot.frame.template;
+            Gun gun = gunId != 0 ? PickupObjectDatabase.GetById(gunId) as Gun : null;
+            GameObject prefab = gun != null ? gun.shellCasing : null;
+            int shells = gun != null ? gun.shellsToLaunchOnFire : 0;
+            int frames = gun != null ? gun.shellCasingOnFireFrameDelay : 0;
+            bool fpsFallback;
+            float fps = RemoteGunClipFps(gun, gun != null ? gun.shootAnimation : null, out fpsFallback);
+            if (gun == null || prefab == null || shells <= 0)
+            {
+                // Gun 38 (shellsToLaunchOnFire = 0): the native gun ejects nothing, so the old
+                // unconditional one-shell compensation was a false positive; counted, not hidden.
+                remoteCasingNoConfig++;
+                RemoteCasingLog("fire slot=" + slot + " gun=" + gunId + " n=" + shells
+                    + " frames=" + frames + " fps=" + fps + " mount=none fallback=false volley=0"
+                    + " fpsFallback=" + (fpsFallback ? "true" : "false") + " cause=no-config");
+                return;
+            }
+            remoteCasingVolleys++;
+            float delay = frames > 0 ? frames / fps : 0f;
+            StartCoroutine(RemoteCasingRoutine(slot, gunId, prefab, shells, frames,
+                fps, fpsFallback, delay, position, shot.frame.angle));
+        }
+
+        // #218: the native coroutine waits frameLength * shellCasingOnFireFrameDelay where
+        // frameLength = 1/current-clip.fps; frames <= 0 takes the native immediate branch.
+        private IEnumerator RemoteCasingRoutine(int slot, ushort gunId, GameObject prefab, int shells,
+            int frames, float fps, bool fpsFallback, float delay, Vector3 shotPosition, float shotAngle)
+        {
+            if (delay > 0f) yield return new WaitForSeconds(delay);
+            Vector3 position;
+            string source;
+            bool fallback;
+            if (!RemoteCasingWorldPosition(slot, gunId, "Casing", shotAngle, out position, out source, out fallback))
+                position = shotPosition;   // nothing local to mount on: the shot position.
+            for (int i = 0; i < shells; i++) SpawnRemoteShellCasing(prefab, position, shotAngle);
+            RemoteCasingLog("fire slot=" + slot + " gun=" + gunId + " n=" + shells
+                + " frames=" + frames + " fps=" + fps + " mount=" + source
+                + " fallback=" + (fallback ? "true" : "false") + " volley=" + remoteCasingVolleys
+                + " spawn=" + remoteCasingsSpawned + " fpsFallback=" + (fpsFallback ? "true" : "false"));
+        }
+
+        // #218 bounded [casing] writer: first 60 lines, at most one per second, then silence.
+        private void RemoteCasingLog(string message)
+        {
+            if (remoteCasingLogs >= RemoteCasingLogLimit) return;
+            float now = Time.unscaledTime;
+            if (now - remoteCasingLogAt < RemoteCasingLogSeconds) return;
+            remoteCasingLogAt = now;
+            remoteCasingLogs++;
+            LogBoth("[casing] " + message);
+        }
+
+        // The fps the native delays are expressed in: HandleShellCasingFireDelay uses the
+        // current shoot clip's fps and HandleReload waits on the reload clip's frames.  A
+        // missing resource says so and falls back to 15 instead of dividing by zero.
+        private static float RemoteGunClipFps(Gun gun, string clipName, out bool fallback)
+        {
+            fallback = false;
+            try
+            {
+                if (gun != null && !string.IsNullOrEmpty(clipName))
+                {
+                    tk2dSpriteAnimator animator = gun.GetComponent<tk2dSpriteAnimator>();
+                    if (animator != null)
+                    {
+                        tk2dSpriteAnimationClip clip = animator.GetClipByName(clipName);
+                        if (clip != null && clip.fps > 0f) return clip.fps;
+                    }
+                }
+            }
+            catch (Exception) { }
+            fallback = true;
+            return 15f;
+        }
+
+        // #218 mount point: the native launch points are children of the gun prefab
+        // (transform.Find("Casing"/"Clip"), decompiled/Gun.cs:803-805,1491-1498; Casing falls
+        // back to barrelOffset).  The prefab local offset is rotated by the remote gun visual
+        // root; without that visual, the ghost root plus the sampled hand offset is the
+        // fallback, and false means neither exists (the caller decides where the debris goes).
+        private bool RemoteCasingWorldPosition(int slot, ushort gunId, string childName, float aimAngle,
+            out Vector3 position, out string source, out bool fallback)
+        {
+            position = Vector3.zero;
+            source = "none";
+            fallback = false;
+            Vector3 local = Vector3.zero;
+            Gun gun = gunId != 0 ? PickupObjectDatabase.GetById(gunId) as Gun : null;
+            if (gun != null)
+            {
+                try
+                {
+                    Transform attach = gun.transform.Find(childName);
+                    if (attach != null)
+                    {
+                        local = gun.transform.InverseTransformPoint(attach.position);
+                        source = childName;
+                    }
+                    else if (childName == "Casing" && gun.barrelOffset != null)
+                    {
+                        local = gun.transform.InverseTransformPoint(gun.barrelOffset.position);
+                        source = "Barrel";
+                    }
+                }
+                catch (Exception) { local = Vector3.zero; source = "none"; }
+            }
+            RemoteGunVisual visual;
+            if (remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
+            {
+                Transform root = visual.go.transform;
+                position = root.position + root.rotation * local;
+                return true;
+            }
+            GameObject ghost;
+            if (ghosts.TryGetValue(slot, out ghost) && ghost != null)
+            {
+                Peer peer = PeerForSlot(slot);
+                Vector2 offset = peer != null ? peer.remoteGunOffset : Vector2.zero;
+                Vector3 rootPosition = ghost.transform.position + new Vector3(offset.x, offset.y, 0f);
+                position = rootPosition + Quaternion.Euler(0f, 0f, aimAngle) * local;
+                fallback = true;
+                remoteCasingMountFallbacks++;
+                return true;
+            }
+            fallback = true;
+            remoteCasingMountFallbacks++;
+            return false;
+        }
+
+        // #218: mirrors Gun.SpawnShellCasingAtPosition (decompiled/Gun.cs:3470-3511) with the
+        // existing receiver-side height correction (the native trigger aims the fall at the
+        // first player's height; aim at the shooter's launch height instead).  The random
+        // landing roll is deliberately local, as the ticket allows.
+        private void SpawnRemoteShellCasing(GameObject prefab, Vector3 position, float angle)
+        {
+            if (prefab == null) return;
+            GameObject go = SpawnManager.SpawnDebris(prefab, position, Quaternion.Euler(0f, 0f, angle));
             if (go == null) return;
             ShellCasing casing = go.GetComponent<ShellCasing>();
             if (casing != null)
             {
-                // The native trigger aims the fall at the primary player's
-                // height; the shooter stands somewhere else, so aim at the
-                // reported shot height instead.
                 casing.usesCustomTargetHeight = true;
                 casing.customTargetHeight = position.y;
                 casing.Trigger();
@@ -675,18 +832,6 @@ namespace EtgMultiplayer
                 - 1.5f * Vector3.right * side * (UnityEngine.Random.value + 1.5f);
             debris.Trigger(new Vector3(vector.x, 0f, vector.y), 0.05f);
             remoteCasingsSpawned++;
-        }
-
-        private GameObject RemoteCasingPrefab(ushort gunId)
-        {
-            if (gunId == 0) return null;
-            GameObject cached;
-            if (remoteCasingPrefabs.TryGetValue(gunId, out cached)) return cached;
-            Gun gun = PickupObjectDatabase.GetById(gunId) as Gun;
-            GameObject prefab = gun != null ? gun.shellCasing : null;
-            if (remoteCasingPrefabs.Count >= 64) remoteCasingPrefabs.Clear();
-            remoteCasingPrefabs[gunId] = prefab;
-            return prefab;
         }
 
         private void RelayPlayerShotPacket(byte[] packet, PeerHandle source, bool ending)

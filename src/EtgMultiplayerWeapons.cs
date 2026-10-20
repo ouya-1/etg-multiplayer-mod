@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
@@ -1212,6 +1213,37 @@ namespace EtgMultiplayer
                 // Plan #215 C2.2: the same sample's phase/opId/flags feed the bounded operation
                 // record below.  Nothing is sent and no footer byte changes.
                 IngestRemoteGunOperation(peer);
+                // #218: a reload operation is the only reliable reload event on the wire (the
+                // footer has no ammo or animation-frame fields), so latch it per slot: one new
+                // operation id in PhaseReload starts exactly one rebuild of the native shells
+                // and clips.
+                int reloadSlot = peer.assignedSlot;
+                if (reloadSlot >= 0 && reloadSlot <= MaxPeers)
+                {
+                    if (!object.ReferenceEquals(remoteReloadPeer[reloadSlot], peer))
+                    {
+                        // A different peer object on the same slot is a new connection: its
+                        // operation ids start over, so an old latch must not suppress it.
+                        remoteReloadPeer[reloadSlot] = peer;
+                        remoteReloadLastOp[reloadSlot] = 0;
+                    }
+                    if (peer.remotePhase == PhaseReload && peer.remoteGunId != NoRemoteGun
+                        && peer.remoteOperationId != remoteReloadLastOp[reloadSlot])
+                    {
+                        remoteReloadLastOp[reloadSlot] = peer.remoteOperationId;
+                        // Never let a presentation failure escape into pose ingestion: the
+                        // pose path must keep running even if the gun resource cannot be read.
+                        try { StartRemoteReloadCasings(reloadSlot, peer); }
+                        catch (Exception error)
+                        {
+                            remoteReloadCancelSkips++;
+                            RemoteReloadLog("reload cancel slot=" + reloadSlot
+                                + " op=" + peer.remoteOperationId + " gun=" + peer.remoteGunId
+                                + " cancel=" + remoteReloadCancelSkips + " cause=exception "
+                                + error.Message);
+                        }
+                    }
+                }
             }
             // #225: the secondary block is sampled per pose, never inferred from the primary.  The
             // decoded sample is Weapons-owned; Peer keeps describing the primary gun only.
@@ -1369,6 +1401,170 @@ namespace EtgMultiplayer
                 return gun != null && gun.AdjustedReloadTime > 0f ? gun.AdjustedReloadTime : 0f;
             }
             catch (Exception) { return 0f; }
+        }
+
+        // ---- #218 reload casings/clips ---------------------------------------------------
+        // The footer only reports "a reload operation started" (phase + operation id); the
+        // native reload coroutine (decompiled/Gun.cs:5069-5132) then waits until the reload
+        // animation reaches reloadShellLaunchFrame / reloadClipLaunchFrame to eject
+        // shellsToLaunchOnReload shells / clipsToLaunchOnReload clips from the prefab's
+        // Casing / Clip attach points.  These rebuild that from the gun resource the footer
+        // names.  State is per slot: the last operation id that already owns a routine, and
+        // the peer object it belongs to, so a reconnect cannot inherit a stale latch.
+        private readonly ushort[] remoteReloadLastOp = new ushort[MaxPeers + 1];
+        private readonly Peer[] remoteReloadPeer = new Peer[MaxPeers + 1];
+        private const int RemoteReloadLogLimit = 60;
+        private const float RemoteReloadLogSeconds = 1f;
+        private int remoteReloadLogs;
+        private float remoteReloadLogAt;
+        private long remoteReloadShells, remoteReloadClips, remoteReloadCancelSkips, remoteReloadNoConfig;
+
+        private void RemoteReloadLog(string message)
+        {
+            if (remoteReloadLogs >= RemoteReloadLogLimit) return;
+            float now = Time.unscaledTime;
+            if (now - remoteReloadLogAt < RemoteReloadLogSeconds) return;
+            remoteReloadLogAt = now;
+            remoteReloadLogs++;
+            LogBoth("[casing] " + message);
+        }
+
+        // Momus #4: the same reload phase can carry a second operation (an interrupt that
+        // starts a new reload without an idle sample in between), so a routine locked to the
+        // previous operation id has to retire instead of racing the new one.
+        private bool RemoteReloadRoutineCurrent(int slot, Peer peer, ushort gunId, ushort operation)
+        {
+            if (peer == null || slot < 0 || slot > MaxPeers
+                || !object.ReferenceEquals(remoteReloadPeer[slot], peer)) return false;
+            Peer live;
+            return remotePlayers.TryGetValue(slot, out live) && object.ReferenceEquals(live, peer)
+                && peer.remotePhase == PhaseReload && peer.remoteGunId == gunId
+                && peer.remoteOperationId == operation;
+        }
+
+        private void StartRemoteReloadCasings(int slot, Peer peer)
+        {
+            if (peer == null || slot < 0 || slot > MaxPeers) return;
+            ushort gunId = peer.remoteGunId;
+            ushort operation = peer.remoteOperationId;
+            Gun gun = gunId != NoRemoteGun ? PickupObjectDatabase.GetById(gunId) as Gun : null;
+            GameObject shellPrefab = gun != null ? gun.shellCasing : null;
+            GameObject clipPrefab = gun != null ? gun.clipObject : null;
+            int shellCount = gun != null ? gun.shellsToLaunchOnReload : 0;
+            int shellFrame = gun != null ? gun.reloadShellLaunchFrame : 0;
+            int clipCount = gun != null ? gun.clipsToLaunchOnReload : 0;
+            int clipFrame = gun != null ? gun.reloadClipLaunchFrame : 0;
+            bool wantShell = shellCount > 0 && shellPrefab != null;
+            bool wantClip = clipCount > 0 && clipPrefab != null;
+            if (!wantShell && !wantClip)
+            {
+                // Gun 2 (clipsToLaunchOnReload = 1 but clipObject is null) and gun 51 (all
+                // zero) land here: their configured reload ejects nothing, and that is N/A
+                // with config, not a missing effect.
+                remoteReloadNoConfig++;
+                RemoteReloadLog("reload slot=" + slot + " op=" + operation + " gun=" + gunId
+                    + " nS=" + shellCount + " frameS=" + shellFrame
+                    + " nC=" + clipCount + " frameC=" + clipFrame
+                    + " wantS=0 wantC=0 cause=no-config");
+                return;
+            }
+            bool fpsFallback;
+            // The native coroutine plays emptyReloadAnimation only when it is set and the gun
+            // is empty; the footer has no empty/half bit, so reloadAnimation is the primary
+            // (momus note: 2/38/51 have no emptyReloadAnimation, so T1 has no difference).
+            string clipName = gun != null && !string.IsNullOrEmpty(gun.reloadAnimation)
+                ? gun.reloadAnimation : gun != null ? gun.emptyReloadAnimation : null;
+            float fps = RemoteGunClipFps(gun, clipName, out fpsFallback);
+            // The footer is sampled at the pose rate (20Hz by default) and the reload started
+            // somewhere inside the last sampling interval: half an interval is subtracted so
+            // the debris leaves roughly when the native one did, bounded below by zero.
+            float sampleHalf = 0.5f / Mathf.Max(cfgSendRateHz.Value, 1f);
+            float shellDelay = wantShell ? Mathf.Max(0f, shellFrame / fps - sampleHalf) : 0f;
+            float clipDelay = wantClip ? Mathf.Max(0f, clipFrame / fps - sampleHalf) : 0f;
+            RemoteReloadLog("reload slot=" + slot + " op=" + operation + " gun=" + gunId
+                + " nS=" + shellCount + " frameS=" + shellFrame
+                + " nC=" + clipCount + " frameC=" + clipFrame
+                + " wantS=" + (wantShell ? "1" : "0") + " wantC=" + (wantClip ? "1" : "0")
+                + " fps=" + fps + " delayS=" + shellDelay + " delayC=" + clipDelay
+                + " fpsFallback=" + (fpsFallback ? "true" : "false"));
+            StartCoroutine(RemoteReloadCasingRoutine(slot, peer, gunId, operation,
+                shellPrefab, wantShell ? shellCount : 0, shellFrame, shellDelay,
+                clipPrefab, wantClip ? clipCount : 0, clipFrame, clipDelay));
+        }
+
+        private IEnumerator RemoteReloadCasingRoutine(int slot, Peer peer, ushort gunId, ushort operation,
+            GameObject shellPrefab, int shellCount, int shellFrame, float shellDelay,
+            GameObject clipPrefab, int clipCount, int clipFrame, float clipDelay)
+        {
+            bool shellDone = shellPrefab == null || shellCount <= 0;
+            bool clipDone = clipPrefab == null || clipCount <= 0;
+            string config = " slot=" + slot + " op=" + operation + " gun=" + gunId
+                + " nS=" + shellCount + " frameS=" + shellFrame
+                + " nC=" + clipCount + " frameC=" + clipFrame;
+            string shellMount = "none", clipMount = "none";
+            bool shellFallback = false, clipFallback = false;
+            float elapsed = 0f;
+            while (!shellDone || !clipDone)
+            {
+                if (!RemoteReloadRoutineCurrent(slot, peer, gunId, operation))
+                {
+                    remoteReloadCancelSkips++;
+                    RemoteReloadLog("reload cancel" + config + " cancel=" + remoteReloadCancelSkips
+                        + " phase=" + peer.remotePhase);
+                    yield break;
+                }
+                float aimAngle = peer.remoteGunAngle * 360f / 65535f;
+                if (!shellDone && elapsed >= shellDelay)
+                {
+                    Vector3 position;
+                    if (!RemoteCasingWorldPosition(slot, gunId, "Casing", aimAngle,
+                            out position, out shellMount, out shellFallback))
+                    {
+                        remoteReloadCancelSkips++;
+                        RemoteReloadLog("reload cancel" + config + " cancel=" + remoteReloadCancelSkips
+                            + " cause=no-mount");
+                        yield break;
+                    }
+                    for (int i = 0; i < shellCount; i++) SpawnRemoteShellCasing(shellPrefab, position, aimAngle);
+                    remoteReloadShells += shellCount;
+                    shellDone = true;
+                }
+                if (!clipDone && elapsed >= clipDelay)
+                {
+                    Vector3 position;
+                    if (!RemoteCasingWorldPosition(slot, gunId, "Clip", aimAngle,
+                            out position, out clipMount, out clipFallback))
+                    {
+                        remoteReloadCancelSkips++;
+                        RemoteReloadLog("reload cancel" + config + " cancel=" + remoteReloadCancelSkips
+                            + " cause=no-mount");
+                        yield break;
+                    }
+                    for (int i = 0; i < clipCount; i++) SpawnRemoteReloadClip(clipPrefab, position, aimAngle);
+                    remoteReloadClips += clipCount;
+                    clipDone = true;
+                }
+                if (shellDone && clipDone) break;
+                yield return null;
+                elapsed += Time.deltaTime;
+            }
+            RemoteReloadLog("reload spawn" + config + " shells=" + remoteReloadShells
+                + " clips=" + remoteReloadClips + " mountS=" + shellMount
+                + " fallbackS=" + (shellFallback ? "true" : "false")
+                + " mountC=" + clipMount + " fallbackC=" + (clipFallback ? "true" : "false"));
+        }
+
+        // Native SpawnClipAtPosition: position.WithZ(-0.05f), then DebrisObject.Trigger
+        // ((0,-1,0), 0.25f) (decompiled/Gun.cs:3513-3538).
+        private void SpawnRemoteReloadClip(GameObject prefab, Vector3 position, float angle)
+        {
+            if (prefab == null) return;
+            GameObject go = SpawnManager.SpawnDebris(prefab, position.WithZ(-0.05f),
+                Quaternion.Euler(0f, 0f, angle));
+            if (go == null) return;
+            DebrisObject debris = go.GetComponent<DebrisObject>();
+            if (debris == null) return;
+            debris.Trigger(new Vector3(0f, -1f, 0f), 0.25f);
         }
 
         // Gun.HandleAimRotation's own mirror rule, hysteresis included: the sprite flips to the
