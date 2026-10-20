@@ -29,6 +29,8 @@ public sealed partial class RealPlayProbe
     private const int SnakeGuyMaxRows = 12000;
     private const int SnakeGuyMaxCaptures = 4;
     private const int SnakeGuyMaxFrameRows = 240000;
+    // ③ 子/根动画器连续序列采样上限（约 60fps×60s，够覆盖两轴轮次前段；超出记 drops）。
+    private const int SnakeGuyMaxAnimatorSamples = 4000;
     private const float SnakeGuySettleSeconds = 2f;
     private const float SnakeGuyReplicaSeconds = 90f;
     private const float SnakeGuyWavesEndSeconds = 150f;
@@ -92,9 +94,16 @@ public sealed partial class RealPlayProbe
     private int snakeGuyRootAttackSamples, snakeGuyChildClipSamples;
     private int snakeGuyRootPendingAtEntry, snakeGuyRootSettleMissing, snakeGuyRootSettleOverWindow;
     private int snakeGuyRootSettleWorstMs = -1, snakeGuyRootSettleWorstSampleDelta = -1;
-    // 子相位自然推进（真刺激）读数：非零 child frame 样本才算覆盖。
+    // ③ 子相位：走原生 engage/awaken 路径后的读数（禁 SetFrame/pump/直接驱子动画器）。
     private int snakeGuyChildFrameMax = -1, snakeGuyChildFrameSamples;
     private string snakeGuyChildStimulus = "not attempted", snakeGuyChildStimulusProblem;
+    private string snakeGuyChildFrameProgression = "unknown";
+    private readonly List<Dictionary<string, object>> snakeGuyChildWaveProgression = new List<Dictionary<string, object>>();
+    private int snakeGuyChildSequenceDistinct = -1, snakeGuyChildSequenceMin = -1, snakeGuyChildSequenceMax = -1;
+    private readonly List<Dictionary<string, object>> snakeGuyAnimatorSequence = new List<Dictionary<string, object>>();
+    private int snakeGuyAnimatorSequenceDrops;
+    private bool snakeGuyEngaged, snakeGuyHasBeenAwoken, snakeGuyInvisibleUntilAwaken;
+    private int snakeGuyActorState = -1;
 
     // Camera / screenshots.
     private bool snakeGuyCameraSampled;
@@ -340,9 +349,62 @@ public sealed partial class RealPlayProbe
                 + "\t" + GC.CollectionCount(2).ToString(CultureInfo.InvariantCulture));
             if (snakeGuyFrameDeltas.Count % 300 == 0) snakeGuyFrameTable.Flush();
         }
+        SnakeGuyPartsPoseSampleAnimatorSequence();
         SnakeGuyPartsPoseSampleCamera();
         if (role == "A") SnakeGuyPartsPoseSampleHost();
         else SnakeGuyPartsPoseSampleClient();
+    }
+
+    // ③ 连续序列：每帧记录子/根动画器 enabled/activeInHierarchy/Playing/CurrentFrame 与
+    // actor State/HasBeenAwoken/invisibleUntilAwaken；有界、超限只记 drops，不伪造。
+    private void SnakeGuyPartsPoseSampleAnimatorSequence()
+    {
+        AIActor actor = role == "A" ? snakeGuyActor : snakeGuyReplica;
+        if (actor == null || actor.gameObject == null) return;
+        if (snakeGuyAnimatorSequence.Count >= SnakeGuyMaxAnimatorSamples)
+        {
+            snakeGuyAnimatorSequenceDrops++;
+            return;
+        }
+        tk2dSpriteAnimator childAnimator = null;
+        GameObject childObject = null;
+        tk2dSpriteAnimator rootAnimator = null;
+        try
+        {
+            Transform child = actor.transform.Find(SnakeGuyChildPath);
+            childObject = child == null ? null : child.gameObject;
+            childAnimator = child == null ? null : child.GetComponent<tk2dSpriteAnimator>();
+            rootAnimator = actor.spriteAnimator;
+        }
+        catch (Exception) { }
+        bool childEnabled = false, childActive = false, childPlaying = false;
+        bool rootEnabled = false, rootActive = false, rootPlaying = false;
+        int childFrame = -1, rootFrame = -1, state = -1;
+        bool awoken = false, engaged = false, invisible = false;
+        try { childEnabled = childAnimator != null && childAnimator.enabled; } catch (Exception) { }
+        try { childActive = childObject != null && childObject.activeInHierarchy; } catch (Exception) { }
+        try { childPlaying = childAnimator != null && childAnimator.Playing; } catch (Exception) { }
+        try { childFrame = childAnimator == null ? -1 : childAnimator.CurrentFrame; } catch (Exception) { }
+        try { rootEnabled = rootAnimator != null && rootAnimator.enabled; } catch (Exception) { }
+        try { rootActive = actor.gameObject.activeInHierarchy; } catch (Exception) { }
+        try { rootPlaying = rootAnimator != null && rootAnimator.Playing; } catch (Exception) { }
+        try { rootFrame = rootAnimator == null ? -1 : rootAnimator.CurrentFrame; } catch (Exception) { }
+        try { state = (int)actor.State; } catch (Exception) { }
+        try { awoken = actor.HasBeenAwoken; } catch (Exception) { }
+        try { engaged = actor.HasBeenEngaged; } catch (Exception) { }
+        try { invisible = actor.invisibleUntilAwaken; } catch (Exception) { }
+        snakeGuyActorState = state;
+        snakeGuyHasBeenAwoken = awoken;
+        snakeGuyEngaged = engaged;
+        snakeGuyInvisibleUntilAwaken = invisible;
+        snakeGuyAnimatorSequence.Add(ChancebulonObject(
+            "frame", Time.frameCount, "role", role,
+            "childEnabled", childEnabled, "childActive", childActive,
+            "childPlaying", childPlaying, "childFrame", childFrame,
+            "rootEnabled", rootEnabled, "rootActive", rootActive,
+            "rootPlaying", rootPlaying, "rootFrame", rootFrame,
+            "state", state, "hasBeenAwoken", awoken, "hasBeenEngaged", engaged,
+            "invisibleUntilAwaken", invisible));
     }
 
     private void SnakeGuyPartsPoseSampleCamera()
@@ -412,25 +474,6 @@ public sealed partial class RealPlayProbe
             return clip == null ? null : clip.name;
         }
         catch (Exception) { return null; }
-    }
-
-    // 真刺激：让 vfx 子 AIAnimator 自己播 attack_vfx（引擎自然推进帧），而不是 SetFrame 伪造。
-    // 拿不到非零帧时只记 uncovered（childPhase: ...），不把它做成 Motion/Performance 的失败门。
-    private string SnakeGuyPartsPoseAdvanceChild()
-    {
-        try
-        {
-            if (snakeGuyActor == null || snakeGuyActor.aiAnimator == null) return "no root AIAnimator";
-            AIAnimator childAi = snakeGuyActor.aiAnimator.ChildAnimator;
-            if (childAi == null) return "root AIAnimator has no ChildAnimator";
-            if (childAi.spriteAnimator == null) return "ChildAnimator has no spriteAnimator";
-            childAi.PlayUntilCancelled(SnakeGuyChildClip, true);
-            return "child AIAnimator.PlayUntilCancelled(" + SnakeGuyChildClip + ", true)";
-        }
-        catch (Exception error)
-        {
-            return "child PlayUntilCancelled threw " + error.GetType().Name + ": " + error.Message;
-        }
     }
 
     private void SnakeGuyPartsPoseRecordRow(string peerRole, object state, int key, bool host)
@@ -732,7 +775,7 @@ public sealed partial class RealPlayProbe
                 Vector2 center = room.area.UnitCenter;
                 Vector2 point = new Vector2(center.x + 2f, center.y);
                 AIActor actor = AIActor.Spawn(snakeGuyPrefab, point, room, false,
-                    AIActor.AwakenAnimationType.Default, false);
+                    AIActor.AwakenAnimationType.Default, true);
                 snakeGuyActor = actor;
                 snakeGuySpawned = actor != null;
                 if (actor == null)
@@ -740,11 +783,23 @@ public sealed partial class RealPlayProbe
                     SnakeGuyHarnessFailure("SnakeGuy prefab spawn returned null");
                     yield break;
                 }
+                // ③ 原生 engage/awaken 路径：放置时 autoEngage=true，随后 HasBeenEngaged=true 触发
+                // OnEngaged → ToggleRenderers（打开 vfx 子动画器）与默认 spawn/awaken 动画；不手工改
+                // State，也禁 SetFrame/pump/直接驱子 animator 伪造。
                 if (actor.behaviorSpeculator != null) actor.behaviorSpeculator.enabled = false;
                 if (actor.aiShooter != null) actor.aiShooter.enabled = false;
-                actor.State = AIActor.ActorState.Normal;
-                actor.IsGone = false;
+                try
+                {
+                    if (!actor.HasBeenEngaged) actor.HasBeenEngaged = true;
+                }
+                catch (Exception error)
+                {
+                    snakeGuyChildStimulusProblem = "native engagement threw " + error.GetType().Name;
+                }
                 actor.PlayerTarget = player;
+                snakeGuyChildStimulus = "native AIActor.Spawn(autoEngage=true) + HasBeenEngaged=true"
+                    + " -> OnEngaged/ToggleRenderers (decompiled AIActor.cs:2477-2537,2077-2093);"
+                    + " no SetFrame/pump/direct child animator drive";
                 SnakeGuyPartsPoseReadBinding();
                 // 产品在它自己的 Update 里登记新敌人，这里必须让出帧；阻塞主线程只会让登记永远
                 // 不发生（曾经用 Thread.Sleep，会把真实的 0 次登记误报成 FAIL_HARNESS）。
@@ -797,17 +852,6 @@ public sealed partial class RealPlayProbe
                         SnakeGuyHarnessFailure("native attack entry threw: " + error.GetType().Name);
                         break;
                     }
-                    // ② 子相位：每 wave 用原生 PlayUntilCancelled 让 vfx 子动画器自然重启/推进；
-                    // 拿不到就记下原因，不伪造帧、不把它做成 Motion/Performance 失败门。
-                    string childStimulus = SnakeGuyPartsPoseAdvanceChild();
-                    if (wave == 0)
-                    {
-                        snakeGuyChildStimulus = childStimulus;
-                        Log("SNAKE-GUY-PARTS-POSE CHILD-STIMULUS " + childStimulus);
-                    }
-                    if (!childStimulus.StartsWith("child AIAnimator.PlayUntilCancelled", StringComparison.Ordinal)
-                        && snakeGuyChildStimulusProblem == null)
-                        snakeGuyChildStimulusProblem = childStimulus;
                     int startFrame = Time.frameCount;
                     while (Time.frameCount - startFrame < SnakeGuyWaveFrames) yield return null;
                     if (snakeGuyCapturesRequested < SnakeGuyMaxCaptures)
@@ -951,25 +995,70 @@ public sealed partial class RealPlayProbe
         snakeGuyGc0End = GC.CollectionCount(0);
         snakeGuyGc1End = GC.CollectionCount(1);
         snakeGuyGc2End = GC.CollectionCount(2);
-        // ② 子相位覆盖读数：数“非零 child frame”行；0 样本只进 uncovered（childPhase: ...），
-        // 不作为 Motion/Performance 的失败门，也不据此伪造帧。
+        // ③ 子相位覆盖：走原生 engage/awaken 路径后，按 wave 统计子帧 distinct/推进区间；
+        // 同时看连续 animator 序列里子动画器 CurrentFrame 是否推进。能推进→wrapper 补每轮
+        // 子帧推进覆盖 + join frame 差；证明原生确实静态→childFrameProgression=static uncovered，
+        // 不阻塞 Motion/Performance，也不伪造帧。
         snakeGuyChildFrameMax = -1;
         snakeGuyChildFrameSamples = 0;
+        snakeGuyChildWaveProgression.Clear();
+        Dictionary<int, HashSet<int>> waveFrames = new Dictionary<int, HashSet<int>>();
         for (int i = 0; i < snakeGuyRows.Count; i++)
         {
-            int frame = Convert.ToInt32(snakeGuyRows[i]["frame"], CultureInfo.InvariantCulture);
-            if (frame <= 0) continue;
-            snakeGuyChildFrameSamples++;
-            if (frame > snakeGuyChildFrameMax) snakeGuyChildFrameMax = frame;
+            Dictionary<string, object> row = snakeGuyRows[i];
+            int frame = Convert.ToInt32(row["frame"], CultureInfo.InvariantCulture);
+            if (frame > 0)
+            {
+                snakeGuyChildFrameSamples++;
+                if (frame > snakeGuyChildFrameMax) snakeGuyChildFrameMax = frame;
+            }
+            int wave = Convert.ToInt32(row["wave"], CultureInfo.InvariantCulture);
+            if (wave < 0) continue;
+            HashSet<int> frames;
+            if (!waveFrames.TryGetValue(wave, out frames))
+            {
+                frames = new HashSet<int>();
+                waveFrames[wave] = frames;
+            }
+            frames.Add(frame);
         }
-        if (snakeGuyChildFrameSamples == 0)
+        int progressedWaves = 0;
+        foreach (KeyValuePair<int, HashSet<int>> pair in waveFrames)
+        {
+            List<int> sorted = new List<int>(pair.Value);
+            sorted.Sort();
+            int min = sorted[0], max = sorted[sorted.Count - 1];
+            bool progressed = sorted.Count >= 2;
+            if (progressed) progressedWaves++;
+            snakeGuyChildWaveProgression.Add(ChancebulonObject(
+                "wave", pair.Key, "rows", sorted.Count, "distinct", sorted.Count,
+                "min", min, "max", max, "range", max - min, "progressed", progressed,
+                "frames", string.Join(",", sorted.ConvertAll(delegate(int value) {
+                    return value.ToString(CultureInfo.InvariantCulture);
+                }).ToArray())));
+        }
+        HashSet<int> sequenceFrames = new HashSet<int>();
+        int sequenceMin = int.MaxValue, sequenceMax = int.MinValue;
+        for (int i = 0; i < snakeGuyAnimatorSequence.Count; i++)
+        {
+            int childFrame = Convert.ToInt32(snakeGuyAnimatorSequence[i]["childFrame"], CultureInfo.InvariantCulture);
+            if (childFrame < 0) continue;
+            sequenceFrames.Add(childFrame);
+            if (childFrame < sequenceMin) sequenceMin = childFrame;
+            if (childFrame > sequenceMax) sequenceMax = childFrame;
+        }
+        snakeGuyChildSequenceDistinct = sequenceFrames.Count;
+        snakeGuyChildSequenceMin = sequenceFrames.Count == 0 ? -1 : sequenceMin;
+        snakeGuyChildSequenceMax = sequenceFrames.Count == 0 ? -1 : sequenceMax;
+        // 票面对象是攻击子相位：推进只看 per-wave 已应用行；spawn/awaken 期序列只作原始证据发布。
+        snakeGuyChildFrameProgression = progressedWaves > 0 ? "progressed" : "static";
+        if (snakeGuyChildFrameProgression == "static")
         {
             string reason = !String.IsNullOrEmpty(snakeGuyChildStimulusProblem)
                 ? snakeGuyChildStimulusProblem
-                : role == "A"
-                    ? "the vfx child animator produced no non-zero frame after the native stimulus"
-                    : "the client saw only frame 0 (the authority's child animator produced no frame changes)";
-            snakeGuyUnobserved.Add("childPhase: non-zero child frame samples unavailable (" + reason + ")");
+                : "native engage/awaken path ran but no child frame progression was observed";
+            snakeGuyUnobserved.Add("childPhase: childFrameProgression=static (" + reason
+                + "; per-wave child frames and the raw animator sequence are published)");
         }
     }
 
@@ -1061,12 +1150,12 @@ public sealed partial class RealPlayProbe
                 "the applied child phase is never the root 0x10 clip");
             SnakeGuyCheck("peersSync", snakeGuyChildClipSamples > 0,
                 "the client applied the independent attack_vfx child clip");
-            // 票面条件 1 的容差窗口：0xC4 entry 到达瞬间 replica root 允许仍是 idle_front_left
-            // （≤1 个 0x10 body 快照的滞后），只要同一 wave 的后续已应用行在 500 ms / 30 帧内
-            // settle 到 attack 即通过；只有“无 settle 或超窗”才是票面条件真实违反。
+            // 票面条件 1（轮5 裁定）：entry 瞬间 replica root 允许仍是 idle_front_left；settle 门
+            // 用 host 帧 —— rootSettleMs<=500 或 hostFrameDelta<=30（30 帧=host 帧，wrapper 用
+            // A hostRows.hostFrame 按 seq join 实测并发布）；client sample delta 只记录不判。
             List<Dictionary<string, object>> clientEntries = SnakeGuyPartsPoseClientWaveRows();
             bool clientEntryRootAllowed = true;
-            bool clientSettleWindow = true;
+            bool clientSettlePresent = true;
             for (int i = 0; i < clientEntries.Count; i++)
             {
                 string atEntry = Convert.ToString(clientEntries[i]["rootClipAtEntry"], CultureInfo.InvariantCulture);
@@ -1074,14 +1163,13 @@ public sealed partial class RealPlayProbe
                     && !String.Equals(atEntry, SnakeGuyRootIdleClip, StringComparison.Ordinal))
                     clientEntryRootAllowed = false;
                 if (!Convert.ToBoolean(clientEntries[i]["rootSettled"], CultureInfo.InvariantCulture)
-                    || Convert.ToInt32(clientEntries[i]["rootSettleMs"], CultureInfo.InvariantCulture) > 500
-                    || Convert.ToInt32(clientEntries[i]["rootSettleSampleDelta"], CultureInfo.InvariantCulture) > 30)
-                    clientSettleWindow = false;
+                    || Convert.ToInt32(clientEntries[i]["rootSettleMs"], CultureInfo.InvariantCulture) < 0)
+                    clientSettlePresent = false;
             }
             SnakeGuyCheck("peersSync", clientEntries.Count > 0 && clientEntryRootAllowed,
                 "every applied wave entry's replica root is 'attack' or the tolerated idle_front_left at t0");
-            SnakeGuyCheck("peersSync", clientSettleWindow,
-                "every applied wave entry's replica root settles to 'attack' within 500 ms / 30 frames");
+            SnakeGuyCheck("peersSync", clientEntries.Count > 0 && clientSettlePresent,
+                "every applied wave entry has a replica-root settle sample (ms + host-frame OR gate is applied by the wrapper)");
             long rejected = 0;
             try { rejected = Field<long>("enemyChildAnimRejected"); } catch (Exception) { rejected = 0; }
             SnakeGuyCheck("peersSync", rejected == 0, "the product rejected no 0xC4 shape");
@@ -1323,14 +1411,26 @@ public sealed partial class RealPlayProbe
             "wrongRootClipSamples", snakeGuyWrongRootClipSamples,
             "rootAttackSamples", snakeGuyRootAttackSamples,
             "childClipSamples", snakeGuyChildClipSamples,
-            // ② 子相位自然推进读数：非零 child frame 样本（真刺激，不伪造帧）。
+            // ③ 子相位：原生 engage/awaken 路径的连续动画器序列 + 每 wave 子帧推进区间。
             "childFrameMax", snakeGuyChildFrameMax,
             "childFrameSamples", snakeGuyChildFrameSamples,
+            "childFrameProgression", snakeGuyChildFrameProgression,
+            "childWaveProgression", snakeGuyChildWaveProgression,
+            "childSequenceDistinct", snakeGuyChildSequenceDistinct,
+            "childSequenceMin", snakeGuyChildSequenceMin,
+            "childSequenceMax", snakeGuyChildSequenceMax,
             "childStimulus", role == "A" ? snakeGuyChildStimulus
                 : "passive: role B only reads product-applied rows",
             "childStimulusProblem", snakeGuyChildStimulusProblem,
-            "childFrameNote", "非零 child frame 样本只是补充证据：0 样本时只记 childPhase uncovered，"
-                + "不阻塞 Motion/Performance，也不伪造帧。",
+            "animatorSequence", snakeGuyAnimatorSequence,
+            "animatorSequenceDrops", snakeGuyAnimatorSequenceDrops,
+            "actorState", snakeGuyActorState,
+            "actorHasBeenAwoken", snakeGuyHasBeenAwoken,
+            "actorHasBeenEngaged", snakeGuyEngaged,
+            "actorInvisibleUntilAwaken", snakeGuyInvisibleUntilAwaken,
+            "childFrameNote", "轮5 裁定：子相位走原生 engage/awaken 路径（autoEngage + HasBeenEngaged→"
+                + "OnEngaged/ToggleRenderers），禁 SetFrame/pump/直驱子 animator；progressed 时补每轮"
+                + "推进覆盖，static 时只记 childPhase uncovered（附原始序列），不阻塞两轴、不冒充。",
             "captures", snakeGuyCaptures, "captureProblem", snakeGuyCaptureProblem,
             "counters", SnakeGuyPartsPoseCountersRow(),
             "windowFrames", snakeGuyFrameDeltas.Count, "windowSeconds", windowSeconds,

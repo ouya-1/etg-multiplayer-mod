@@ -65,17 +65,26 @@
   "measured_revision_expected": 133,
   "measured_opcode": "0xC4",
   "row_rate_contract": {
-    "rationale": "0xC4 是变化触发 + 每 30 帧心跳，不是逐帧流：120 帧/wave 只应出现 entry 与 30/60/90 帧心跳附近的行（两波实测 9 行），因此 wrapper 的行数下界由本记录派生，不能再写死 Waves*10=20。",
+    "rationale": "0xC4 是变化触发 + 每 30 帧心跳，不是逐帧流：120 帧/wave 的 floor(120/30)=4 行是最低心跳节律（轮5 裁定 Waves*4=8，不再用 Waves*10=20）；行不得退化成“有行就算”，另需逐 wave≥4、相邻行 waveFrame 间隔≤32、B appliedRows 的 seq 集合恰好覆盖 A 全部 hostRows（无缺无多、common==hostRows.Count）。",
     "wave_frames": 120,
     "heartbeat_frames": 30,
-    "per_wave_min_formula": "ceil(wave_frames / heartbeat_frames) + 1",
-    "total_min_formula": "sum(per_wave_min over Waves)",
+    "per_wave_min": 4,
+    "per_wave_min_formula": "floor(wave_frames / heartbeat_frames)",
+    "total_min_formula": "Waves * per_wave_min",
+    "row_interval_max": 32,
+    "coverage_rule": "B appliedRows seq set == A hostRows seq set (no missing, no extra); common == hostRows.Count",
     "source": "src/EtgMultiplayerMod.cs EnemyChildAnimHeartbeatFrames=30; tests/RealPlaySnakeGuyPartsPoseInstance.cs SnakeGuyWaveFrames=120"
   },
+  "settle_gate": {
+    "rule": "票面“30 帧或 500 ms”中的 30 帧按 HOST 帧计：通过 = rootSettleMs<=500 或 hostFrameDelta<=30（wrapper 用 A hostRows.hostFrame 按 seq join 到 B 的 entry/settle 行实测，并发布 hostFrameDelta/hostSettleFrames）。",
+    "hostFrameDelta_source": "A hostRows[seq].hostFrame (host Time.frameCount) for the B entry seq and its rootSettleSeq; client sample delta 只记录、不单独判失败。",
+    "blocking": true
+  },
   "child_frame_attempt": {
-    "rule": "先尝试让 vfx 子动画器自然推进（真刺激、可重复、不伪造）：A 每 wave 在 root PlayUntilCancelled(attack,true) 后调用 vfx 子 AIAnimator.PlayUntilCancelled(attack_vfx,true)，帧由引擎自然推进，不 SetFrame。",
-    "published": ["childFrameMax", "childFrameSamples", "childStimulus", "childStimulusProblem"],
-    "if_unavailable": "childFrameSamples=0 时只把 childPhase: ... 写入 unobservedItems，不失败、不阻塞 Motion/Performance；wrapper 只对 childPhase: 前缀解除 unobserved 阻塞，其余 unobserved 仍硬失败。",
+    "rule": "轮5 裁定：票面无“非零帧”字样但静态 frame0 无判别力 → 走原生 engage/awaken 路径（AIActor.Spawn(autoEngage=true) + HasBeenEngaged=true 触发 OnEngaged → ToggleRenderers/默认 spawn 动画，decompiled AIActor.cs:2477-2537,2077-2093），禁 SetFrame/pump/直接驱子 animator 伪造。",
+    "published": ["childFrameMax", "childFrameSamples", "childFrameProgression", "childWaveProgression", "animatorSequence", "animatorSequenceDrops", "childStimulus", "childStimulusProblem", "actorState", "actorHasBeenAwoken", "actorHasBeenEngaged", "actorInvisibleUntilAwaken"],
+    "progressed_rule": "childFrameProgression=progressed 时 wrapper 补“每轮子帧推进覆盖”（每 wave distinct child frame>=2）并保留 join frame 差实测（|host.frame-applied.frame|<=2）。",
+    "static_rule": "证明原生确实静态（childFrameProgression=static）时只把 childPhase: childFrameProgression=static(...) 写入 unobservedItems 并附原始 animatorSequence；不阻塞 Motion/Performance、不冒充推进。",
     "blocking": false
   },
   "performance_status": "not_run",
@@ -104,7 +113,10 @@
       "windowFrames",
       "measuredRevision",
       "childFrameMax",
-      "childFrameSamples"
+      "childFrameSamples",
+      "childFrameProgression",
+      "childWaveProgression",
+      "animatorSequence"
     ],
     "join_rule": "同一逐实体 seq：child clip 名相等、|frame 差| <= 2、applied host->apply latency <= 500ms 且 <= 30 采样帧；每轮在两端的入口行都是 child frame=0 且 root=attack。",
     "anti_0x10_rule": "每行 child clip == attack_vfx 且 child != root；根 clip 由根动画器自报，子相位绝不用根 clip 顶替。"

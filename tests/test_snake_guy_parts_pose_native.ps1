@@ -34,14 +34,17 @@ if($record.native_status -cne 'wired_not_run' -or $record.close_eligible -ne $fa
 if($record.native_entry.measurements.$Measurement.waves -ne $Waves -or
     $record.native_entry.measurements.$Measurement.seconds -ne $Seconds){
     throw 'The record and the wrapper disagree on the measured waves/seconds.'}
-# ---- ① 行数下界由 record 的 0xC4 心跳节律派生，不写死 Waves*10。
-# 0xC4 = 变化触发 + 每 heartbeat_frames 帧心跳：每 wave 至少 entry + 各心跳行 = ceil(wave_frames/heartbeat)+1。
+# ---- ① 行数下界由 record 的 0xC4 心跳节律派生（轮5 裁定），不写死 Waves*10。
+# perWaveMin=floor(wave_frames/heartbeat_frames)，rowMin=Waves*perWaveMin；另有逐 wave≥perWaveMin、
+# 相邻行 waveFrame 间隔<=row_interval_max、B appliedRows seq 恰好覆盖 A hostRows 的独立检查。
 $rate=$record.row_rate_contract
 if($null -eq $rate -or [int]$rate.wave_frames -lt 1 -or [int]$rate.heartbeat_frames -lt 1){
     throw 'The record publishes no 0xC4 row-rate contract (wave_frames/heartbeat_frames); the row bound must not be hard-coded.'}
-$perWaveRowMin=[int][math]::Ceiling([double]$rate.wave_frames/[double]$rate.heartbeat_frames)+1
-$rowMin=0
-for($waveIndex=0;$waveIndex -lt $Waves;$waveIndex++){$rowMin+=$perWaveRowMin}
+$perWaveRowMin=[int][math]::Floor([double]$rate.wave_frames/[double]$rate.heartbeat_frames)
+if($null -ne $rate.per_wave_min -and [int]$rate.per_wave_min -ne $perWaveRowMin){
+    throw 'The record per_wave_min does not match floor(wave_frames/heartbeat_frames).'}
+$rowMin=$Waves*$perWaveRowMin
+$rowIntervalMax=if($null -ne $rate.row_interval_max){[int]$rate.row_interval_max}else{32}
 $Out=[IO.Path]::GetFullPath($Out)
 $build=[IO.Path]::GetFullPath((Join-Path $project 'build'))+'\'
 if(-not $Out.StartsWith($build,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)){throw 'Output must be a fresh build child.'}
@@ -159,6 +162,11 @@ try{
         $waveRows=[int]$hostRowsByWave[$waveIndex]
         if($waveRows -lt $perWaveRowMin){
             throw "Authority wave $waveIndex recorded only $waveRows child-phase row(s); the 0xC4 row-rate bound is $perWaveRowMin."}}
+    for($i=1;$i -lt $hostRows.Count;$i++){
+        if([int]$hostRows[$i].wave -ne [int]$hostRows[$i-1].wave){continue}
+        $gap=[int]$hostRows[$i].waveFrame-[int]$hostRows[$i-1].waveFrame
+        if($gap -lt 0 -or $gap -gt $rowIntervalMax){
+            throw "Authority waveFrame interval between seq rows is $gap (bound $rowIntervalMax); the 0xC4 heartbeat cadence is broken."}}
     foreach($entry in @($a.waveEntries)){
         if([int]$entry.frameIndex -ne 0){throw "Authority wave $($entry.wave) entry starts at child frame $($entry.frameIndex), not 0."}
         if($entry.clip -cne 'attack_vfx'){throw "Authority wave $($entry.wave) entry names '$($entry.clip)', not attack_vfx."}
@@ -199,19 +207,51 @@ try{
         if([string]::IsNullOrEmpty([string]$row.rootClip)){throw "Client row seq=$seq has no root clip; the replica root animator must really be playing."}
         if($row.childClip -ceq $row.rootClip){throw "Client row seq=$seq uses the root clip as the child phase (0x10 substitution)."}
     }
+    # ① B appliedRows 的 seq 集合必须恰好覆盖 A 全部 hostRows（无缺无多）。
+    $missingSeqs=@($hostRows|Where-Object {-not $clientBySeq.ContainsKey([string]$_.seq)})
+    if($missingSeqs.Count -ne 0){
+        throw "The client applied rows miss $($missingSeqs.Count) authority seq row(s) (first '$($missingSeqs[0].seq)')."}
+    $extraSeqs=@($appliedRows|Where-Object {-not $hostBySeq.ContainsKey([string]$_.seq)})
+    if($extraSeqs.Count -ne 0){
+        throw "The client applied rows contain $($extraSeqs.Count) seq row(s) the authority never sent (first '$($extraSeqs[0].seq)')."}
+    for($i=1;$i -lt $appliedRows.Count;$i++){
+        if([int]$appliedRows[$i].wave -ne [int]$appliedRows[$i-1].wave){continue}
+        $gap=[int]$appliedRows[$i].waveFrame-[int]$appliedRows[$i-1].waveFrame
+        if($gap -lt 0 -or $gap -gt $rowIntervalMax){
+            throw "Client waveFrame interval between applied seq rows is $gap (bound $rowIntervalMax); the 0xC4 heartbeat cadence is broken."}}
     $appliedRowsByWave=@{}
     foreach($row in $appliedRows){$w=[int]$row.wave;if($w -ge 0){$appliedRowsByWave[$w]=[int]$appliedRowsByWave[$w]+1}}
     for($waveIndex=0;$waveIndex -lt $Waves;$waveIndex++){
         $waveRows=[int]$appliedRowsByWave[$waveIndex]
         if($waveRows -lt $perWaveRowMin){
             throw "Client wave $waveIndex recorded only $waveRows applied child-phase row(s); the 0xC4 row-rate bound is $perWaveRowMin."}}
-    $common=0;$latencyOver=0;$frameOver=0;$entryMissing=0;$frameOverBudget=0
+    # ---- ② settle 门（轮5 裁定）：30 帧 = HOST 帧；通过 = rootSettleMs<=500 或 hostFrameDelta<=30。
+    # hostFrameDelta 用 A hostRows.hostFrame 按 seq join 到 B 的 entry/settle 行实测；client sample delta 只记录不判。
+    $settleGates=@();$settleWorstMs=0;$settleWorstHostFrameDelta=-1
+    foreach($entry in @($b.waveEntries)){
+        $entrySeq=[string]$entry.seq
+        $ms=[int]$entry.rootSettleMs
+        $hostFrameDelta=-1
+        if($hostBySeq.ContainsKey($entrySeq)){
+            $entryHostFrame=[int]$hostBySeq[$entrySeq].hostFrame
+            $settleSeq=[string]$entry.rootSettleSeq
+            if(-not [string]::IsNullOrEmpty($settleSeq) -and $hostBySeq.ContainsKey($settleSeq)){
+                $hostFrameDelta = [int]$hostBySeq[$settleSeq].hostFrame - $entryHostFrame}}
+        $pass=(($ms -le 500) -or ($hostFrameDelta -ge 0 -and $hostFrameDelta -le 30))
+        if(-not $pass){
+            throw "Applied wave $($entry.wave) replica-root settle failed both ticket bounds (rootSettleMs=$ms, hostFrameDelta=$hostFrameDelta); requires <=500 ms OR <=30 host frames."}
+        if($ms -gt $settleWorstMs){$settleWorstMs=$ms}
+        if($hostFrameDelta -gt $settleWorstHostFrameDelta){$settleWorstHostFrameDelta=$hostFrameDelta}
+        $settleGates += [ordered]@{wave=[int]$entry.wave;rootSettleMs=$ms;hostFrameDelta=$hostFrameDelta;hostSettleFrames=$hostFrameDelta;clientSampleDelta=[int]$entry.rootSettleSampleDelta}}
+    $common=0;$latencyOver=0;$frameOver=0;$entryMissing=0;$frameOverBudget=0;$joinFrameDiffWorst=0
     foreach($seq in @($hostBySeq.Keys)){
         if(-not $clientBySeq.ContainsKey($seq)){continue}
         $common++
         $host=$hostBySeq[$seq];$applied=$clientBySeq[$seq]
         if($host.childClip -cne $applied.childClip){throw "seq=$seq child clip differs across peers ('$($host.childClip)' vs '$($applied.childClip)')."}
-        if([math]::Abs([int]$host.frame - [int]$applied.frame) -gt 2){
+        $joinFrameDiff=[math]::Abs([int]$host.frame - [int]$applied.frame)
+        if($joinFrameDiff -gt $joinFrameDiffWorst){$joinFrameDiffWorst=$joinFrameDiff}
+        if($joinFrameDiff -gt 2){
             throw "seq=$seq child frame differs by more than 2 ($($host.frame) vs $($applied.frame))."}
         $latency=[int]$applied.latencyMs
         if($latency -gt 500){$latencyOver++}
@@ -220,6 +260,8 @@ try{
         if($frameDelta -gt 30){$frameOver++}
         if($frameDelta -lt -5){$frameOverBudget++}
     }
+    if($common -ne $hostRows.Count -or $common -ne $appliedRows.Count){
+        throw "Joined seq rows ($common) do not exactly cover authority hostRows ($($hostRows.Count)) and client appliedRows ($($appliedRows.Count)); no missing/extra rows allowed."}
     if($common -lt $rowMin){throw "Only $common seq row(s) joined across the peers for $Waves wave(s); the 0xC4 row-rate bound is $rowMin."}
     if($latencyOver -ne 0){throw "$latencyOver joined row(s) exceeded the 500 ms host->apply budget."}
     if($frameOver -ne 0){throw "$frameOver joined row(s) exceeded the 30-frame host->apply budget."}
@@ -238,6 +280,30 @@ try{
         if([int]$peer.rootAttackSamples -lt 1){throw "Peer $($peer.role) never sampled the root 'attack' clip."}
         if([int]$peer.childClipSamples -lt 1){throw "Peer $($peer.role) never sampled the independent 'attack_vfx' child clip."}
     }
+    # ---- ③ 子相位（轮5 裁定）：原生 engage/awaken 路径；progressed 必须补每轮子帧推进覆盖，
+    # static 必须如实记 childPhase uncovered 并附原始 animatorSequence（不阻塞、不冒充）。
+    foreach($peer in @($a,$b)){
+        $progression=[string]$peer.childFrameProgression
+        if($progression -notin @('progressed','static')){
+            throw "Peer $($peer.role) published childFrameProgression '$progression' (expected progressed/static)."}
+        if(@($peer.animatorSequence).Count -lt 1){
+            throw "Peer $($peer.role) published no child/root animator sequence."}
+        if($progression -ceq 'static'){
+            if([int]$peer.childFrameSamples -ne 0){
+                throw "Peer $($peer.role) childFrameProgression=static but childFrameSamples=$($peer.childFrameSamples)."}
+            if(@($peer.unobservedItems|Where-Object {([string]$_) -match '^childPhase: childFrameProgression=static'}).Count -eq 0){
+                throw "Peer $($peer.role) static child phase did not record the childPhase uncovered marker."}
+        }else{
+            if([int]$peer.childFrameSamples -lt 1){
+                throw "Peer $($peer.role) childFrameProgression=progressed but childFrameSamples=0."}
+            $waveProgression=@($peer.childWaveProgression)
+            if($waveProgression.Count -eq 0){
+                throw "Peer $($peer.role) progressed child phase published no per-wave progression."}
+            foreach($wp in $waveProgression){
+                if(-not [bool]$wp.progressed -or [int]$wp.distinct -lt 2){
+                    throw "Peer $($peer.role) wave $($wp.wave) child frame progression is not covered (distinct=$($wp.distinct))."}}
+        }
+    }
     # ---- performance readings are published only; no millisecond threshold is a closing condition.
     $receipt.measuredRevision=[int]$a.measuredRevision
     $receipt.opcodeObserved=$expectedOpcode
@@ -255,9 +321,16 @@ try{
     $receipt.framesOver50=@{A=[int]$a.framesOver50;B=[int]$b.framesOver50}
     $receipt.gc0=@{A=[int]$a.gc0;B=[int]$b.gc0}
     $receipt.childPhaseRows=@{A=$hostRows.Count;B=$appliedRows.Count}
-    $receipt.childRowRate=@{perWaveMin=$perWaveRowMin;totalMin=$rowMin;waveFrames=[int]$rate.wave_frames;heartbeatFrames=[int]$rate.heartbeat_frames}
+    $receipt.childRowRate=@{perWaveMin=$perWaveRowMin;totalMin=$rowMin;waveFrames=[int]$rate.wave_frames;heartbeatFrames=[int]$rate.heartbeat_frames;intervalMax=$rowIntervalMax}
     $receipt.childFrameMax=@{A=[int]$a.childFrameMax;B=[int]$b.childFrameMax}
     $receipt.childFrameSamples=@{A=[int]$a.childFrameSamples;B=[int]$b.childFrameSamples}
+    $receipt.childFrameProgression=@{A=[string]$a.childFrameProgression;B=[string]$b.childFrameProgression}
+    $receipt.childWaveProgression=@{A=@($a.childWaveProgression);B=@($b.childWaveProgression)}
+    $receipt.animatorSequenceCount=@{A=@($a.animatorSequence).Count;B=@($b.animatorSequence).Count}
+    $receipt.settleGates=$settleGates
+    $receipt.settleWorstMs=$settleWorstMs
+    $receipt.settleWorstHostFrameDelta=$settleWorstHostFrameDelta
+    $receipt.joinFrameDiffWorst=$joinFrameDiffWorst
     $receipt.childStimulus=$a.childStimulus
     $receipt.peerSummaries=@($a,$b)
     $receipt.status='NATIVE_OBSERVED_REVIEW_REQUIRED'
