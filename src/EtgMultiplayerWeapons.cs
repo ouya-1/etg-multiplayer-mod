@@ -458,7 +458,10 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(gunId), 0, pkt, WeaponFooterOffset + 1, 2);
             Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(spriteId, 0, 65535)), 0, pkt, WeaponFooterOffset + 3, 2);
             Array.Copy(BitConverter.GetBytes(angle), 0, pkt, WeaponFooterOffset + 5, 2);
-            pkt[WeaponFooterOffset + 7] = state;
+            // bit6 = LifeOrb soul level (lifeOrbStateBits; see the GUN_STATE_FLAGS table above the
+            // field's declaration in the lane #229 block).  An older receiver only masks 16|32 and
+            // reads bit6 as "no soul"; an older sender leaves it clear.
+            pkt[WeaponFooterOffset + 7] = (byte)(state | lifeOrbStateBits);
             pkt[OverrideColorOffset] = (byte)Mathf.Clamp(Mathf.RoundToInt(overrideColor.r * 255f), 0, 255);
             pkt[OverrideColorOffset + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(overrideColor.g * 255f), 0, 255);
             pkt[OverrideColorOffset + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(overrideColor.b * 255f), 0, 255);
@@ -2331,7 +2334,8 @@ namespace EtgMultiplayer
                 + ":ho" + reloadSceneHandoff + ":noref" + reloadSceneNoRef
                 + ":dedup" + reloadSceneDedup + ":drop" + reloadSceneDropped
                 + ":ret" + reloadSceneRetired
-                + ":last[" + descriptorLastRefusal + "]";
+                // lane #229: the LifeOrb diag rides on the same bounded report line, once.
+                + ":last[" + descriptorLastRefusal + "]" + DescribeLifeOrb();
         }
 
         // Plan 11.3 phase witness: what the receiver believes the held weapon is doing, and the
@@ -3001,6 +3005,10 @@ namespace EtgMultiplayer
                 // #228: reload-scene event bits (non-fire samples only) and the placed-object
                 // reload scene.  One line keeps the #217 fire/reload replay above untouched.
                 ReplayRemoteReloadScene(peer, lease, slot, visual, flags);
+                // lane #229: the LifeOrb overhead/burst is driven by the footer state bit6 level
+                // latch and by the same reload operation edge above (no second release bit is
+                // added; the level seen before this sample decides whether the burst was armed).
+                ReplayRemoteLifeOrb(slot, peer, visual);
             }
             catch (Exception e) { LogGunVfxFailure("replay", e); }
         }
@@ -3950,6 +3958,8 @@ namespace EtgMultiplayer
             // here (native keeps spawning after the gun left the hand); only a session/epoch
             // change discards it, and the new visual's own lease retires later copies.
             RetireRemoteReloadSceneTransient(slot);
+            // lane #229: the LifeOrb overhead lease is retired with the gun visual it belongs to.
+            RetireRemoteLifeOrb(slot);
             RemoteGunVfxLease lease;
             if (!remoteGunVfxLeases.TryGetValue(slot, out lease)) return;
             remoteGunVfxLeases.Remove(slot);
@@ -3991,6 +4001,331 @@ namespace EtgMultiplayer
             gunVfxDropped++;
             if (++gunVfxLogs > 12) return;
             LogBoth("gun vfx " + where + " failed: " + (error != null ? error.Message : "unknown"));
+        }
+
+        // ---- lane #229: Life Orb (gun 595) soul level, OverheadVFX and OnBurstGunVFX ---------
+        //
+        // GUN_STATE_FLAGS - the footer's state byte at WeaponFooterOffset + 7 (WeaponFooterOffset
+        // is PacketSize + 8, the byte is written right after the aim angle):
+        //   bit0 0x01 firing               (GunStateFlags)
+        //   bit1 0x02 reloading            (GunStateFlags)
+        //   bit2 0x04 charging             (GunStateFlags)
+        //   bit3 0x08 dodge-rolling        (GunStateFlags)
+        //   bit4 0x10 holstered / no gun   (GunStateFlags)
+        //   bit5 0x20 gun not in hand      (GunStateFlags)
+        //   bit6 0x40 LifeOrb soul level   1 = a soul is stored (full idle), 0 = none
+        //                                  (*this ticket*; set/cleared only by the local
+        //                                  LifeOrbGunModifier observation hooks in
+        //                                  EtgMultiplayerActiveEffects.cs, written here)
+        //   bit7 0x80 reserved             never written by this build, the read side ignores it
+        //
+        // Degradation, no revision bump: the footer length (24 + #225's 14-byte secondary block),
+        // the message, the opcode and every offset are untouched, so an older receiver (protocol
+        // 134) keeps reading this byte and only masks 16|32 - it sees bit6 as "no soul": it does
+        // not crash and does not take a wrong path.  An older sender leaves bit6 clear, so this
+        // build reads "no soul" for it.  The level describes the sender's own local gun at this
+        // sample; it is never derived from a sprite id or a clip name.
+        private byte lifeOrbStateBits;
+        private const byte LifeOrbSoulStateBit = 0x40;
+        private const ushort LifeOrbGunId = 595;
+        // The receiver's per-slot LifeOrb lease.  The level is a latch over received samples:
+        // native order at a reload press is "spawn OnBurstGunVFX -> damage -> ClearSoul", so the
+        // sample that first carries the new reload operation may already read level 0.  The burst
+        // therefore uses the level seen *before* the sample being applied (state.level), while the
+        // reload operation edge itself is #217's operation id (the same edge its reload replay
+        // uses, which survives a lost footer sample).  No second release bit exists on the wire.
+        private sealed class RemoteLifeOrbState
+        {
+            public bool level;
+            public GameObject overhead;
+            public tk2dBaseSprite overheadSprite;
+            public Transform barrelAnchor;
+            // Set when this sample's reload released the burst.  The sender's ClearSoul runs in
+            // the same frame as its footer sample, so that sample (or the next one) can still carry
+            // bit6=1 after the release; without this latch the next sample would Show the overhead
+            // again and read as a leftover of the old effect.
+            public bool awaitClear;
+            public ushort lastReleaseOperationId;
+            public long samples;
+            public long shown;
+            public long released;
+            public long retired;
+            public long missed;
+        }
+        private readonly Dictionary<int, RemoteLifeOrbState> remoteLifeOrbStates =
+            new Dictionary<int, RemoteLifeOrbState>();
+        private long lifeOrbShown, lifeOrbReleased, lifeOrbRetired, lifeOrbMissed, lifeOrbSamples;
+        private long lifeOrbLogs;
+        private bool lifeOrbTemplateMissingLogged;
+
+        private LifeOrbGunModifier LifeOrbTemplateFor(Peer peer)
+        {
+            Gun template = GunTemplateFor(peer);
+            if (template == null) return null;
+            try { return template.GetComponent<LifeOrbGunModifier>(); }
+            catch (Exception) { return null; }
+        }
+
+        private RemoteLifeOrbState LifeOrbStateFor(int slot)
+        {
+            RemoteLifeOrbState state;
+            if (remoteLifeOrbStates.TryGetValue(slot, out state) && state != null) return state;
+            if (remoteLifeOrbStates.Count > MaxPeers)
+            {
+                List<int> stale = new List<int>(remoteLifeOrbStates.Keys);
+                for (int i = 0; i < stale.Count; i++)
+                {
+                    RemoteLifeOrbState old;
+                    if (!remoteLifeOrbStates.TryGetValue(stale[i], out old)) continue;
+                    RetireLifeOrbState(old);
+                    remoteLifeOrbStates.Remove(stale[i]);
+                }
+            }
+            state = new RemoteLifeOrbState();
+            remoteLifeOrbStates[slot] = state;
+            return state;
+        }
+
+        // Local reconstruction of the two Life Orb effects: the template gun of the same id owns the
+        // same modifier and therefore the same OverheadVFX/OnBurstGunVFX prefab references (no name
+        // is hardcoded), exactly like #217 rebuilds the gun's own muzzle/reload pools.  The level,
+        // the release edge and the retirement are all footer/operation data the receiver already
+        // has; nothing is inferred from a sprite id.
+        private void ReplayRemoteLifeOrb(int slot, Peer peer, RemoteGunVisual visual)
+        {
+            if (peer == null || visual.go == null || visual.body == null) return;
+            RemoteLifeOrbState state = LifeOrbStateFor(slot);
+            bool level = (peer.remoteGunState & LifeOrbSoulStateBit) != 0;
+            bool reloadEdge = peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
+                && peer.remoteOperationId != state.lastReleaseOperationId;
+            state.samples++;
+            lifeOrbSamples++;
+            bool wasLevel = state.level;
+            // A cleared level ends the release latch; until then a stale bit6 in the sample that
+            // follows the release must not replay the overhead (C5 leftover-effect criterion).
+            if (!level) state.awaitClear = false;
+            // A fresh 0 -> 1 rise after a release is a new soul, not the stale bit6 of the one that
+            // was released: the native can store a soul while the reload is still running (the
+            // overhead then reappears on the sender), so this rise must be allowed to Show again
+            // instead of waiting for the next clear.
+            if (level && !wasLevel) state.awaitClear = false;
+            if (level && state.overhead == null && !state.awaitClear)
+                ShowRemoteLifeOrb(slot, peer, visual, state);
+            if (reloadEdge)
+            {
+                state.lastReleaseOperationId = peer.remoteOperationId;
+                // The burst is armed by the level that was visible before the clear, never by the
+                // sample that already carries level 0 (the same-frame clear race).  Only a real
+                // release raises the latch: a plain reload (no level before it) must not suppress a
+                // soul that gets stored during that reload.
+                if (wasLevel)
+                {
+                    ReleaseRemoteLifeOrb(slot, peer, visual, state);
+                    state.awaitClear = true;
+                }
+            }
+            else if (!level && wasLevel)
+            {
+                // Cleared without a reload sample (gun disabled, lost or stowed): drop it too.
+                RetireLifeOrbOverhead(state);
+                LogLifeOrb("retire", slot, state);
+            }
+            state.level = level;
+        }
+
+        private void ShowRemoteLifeOrb(int slot, Peer peer, RemoteGunVisual visual, RemoteLifeOrbState state)
+        {
+            LifeOrbGunModifier modifier = LifeOrbTemplateFor(peer);
+            if (modifier == null || modifier.OverheadVFX == null)
+            {
+                state.missed++;
+                lifeOrbMissed++;
+                if (!lifeOrbTemplateMissingLogged)
+                {
+                    lifeOrbTemplateMissingLogged = true;
+                    LogBoth("lifeorb template unavailable: gun=" + peer.remoteGunId
+                        + " modifier=" + (modifier != null)
+                        + " (template prefab/modifier not resolved on this process)");
+                }
+                return;
+            }
+            tk2dBaseSprite body = BodySpriteFor(slot, visual.body);
+            if (body == null) { state.missed++; lifeOrbMissed++; return; }
+            GameObject spawned = null;
+            try
+            {
+                // decompiled/GameActor.cs:920-952 (PlayEffectOnActor with attached: true): spawn
+                // from the pool, place the sprite by the MiddleCenter anchor at the body's world
+                // center plus the offset, parent it to the actor, lift it 0.2, attach the renderer
+                // to the body sprite for depth and quantise the local position to 1/16.
+                spawned = SpawnManager.SpawnVFX(modifier.OverheadVFX);
+                if (spawned == null) { state.missed++; lifeOrbMissed++; return; }
+                tk2dBaseSprite vfx = spawned.GetComponent<tk2dBaseSprite>();
+                Vector3 position = body.WorldCenter.ToVector3ZUp() + Vector3.up;
+                if (vfx != null) vfx.PlaceAtPositionByAnchor(position, tk2dBaseSprite.Anchor.MiddleCenter);
+                else spawned.transform.position = position;
+                spawned.transform.parent = visual.body.transform;
+                if (vfx != null) vfx.HeightOffGround = 0.2f;
+                if (vfx != null) body.AttachRenderer(vfx);
+                spawned.transform.localPosition =
+                    spawned.transform.localPosition.QuantizeFloor(0.0625f);
+                // The native call also hands a SmartOverheadVFXController its real PlayerController.
+                // A ghost is a sprite-only object with no PlayerController, so that initialisation is
+                // N/A on this side (recorded as an uncovered boundary, never faked with the wrong
+                // player).  Its Update only works once initialised (decompiled/
+                // SmartOverheadVFXController.cs:27-33), so without it the component is a no-op and
+                // the lease's own placement stands; the component is left untouched so the pooled
+                // instance returns to SpawnManager exactly as it was despawned.
+                state.overhead = spawned;
+                state.overheadSprite = vfx;
+                state.shown++;
+                lifeOrbShown++;
+                LogLifeOrb("show", slot, state);
+            }
+            catch (Exception error)
+            {
+                if (spawned != null) DespawnLifeOrbVfx(spawned);
+                state.missed++;
+                lifeOrbMissed++;
+                if (++lifeOrbLogs <= 20)
+                    LogBoth("lifeorb show failed: " + (error != null ? error.Message : "unknown"));
+            }
+        }
+
+        private void ReleaseRemoteLifeOrb(int slot, Peer peer, RemoteGunVisual visual,
+            RemoteLifeOrbState state)
+        {
+            LifeOrbGunModifier modifier = LifeOrbTemplateFor(peer);
+            if (modifier != null && modifier.OnBurstGunVFX != null)
+            {
+                Gun template = GunTemplateFor(peer);
+                Transform anchor = RemoteLifeOrbBarrelAnchor(state, visual, template);
+                if (anchor == null)
+                {
+                    state.missed++;
+                    lifeOrbMissed++;
+                }
+                else
+                {
+                    try
+                    {
+                        // decompiled/LifeOrbGunModifier.cs:39-46: the native burst is
+                        // SpawnManager.SpawnVFX(OnBurstGunVFX, owner.CurrentGun.barrelOffset.position,
+                        // Quaternion.identity) - unparented, unrotated, and always the *barrel*
+                        // offset (never the muzzle offset #217's fire anchor prefers).
+                        SpawnManager.SpawnVFX(modifier.OnBurstGunVFX, anchor.position, Quaternion.identity);
+                        state.released++;
+                        lifeOrbReleased++;
+                    }
+                    catch (Exception error)
+                    {
+                        state.missed++;
+                        lifeOrbMissed++;
+                        if (++lifeOrbLogs <= 20)
+                            LogBoth("lifeorb burst failed: " + (error != null ? error.Message : "unknown"));
+                    }
+                }
+            }
+            RetireLifeOrbOverhead(state);
+            LogLifeOrb("release", slot, state);
+        }
+
+        // A dedicated barrel anchor on the remote gun visual, built from the template gun's own
+        // barrelOffset with the same mirroring rule #217 uses for its offsets
+        // (Gun.HandleSpriteFlip:1876-1880 flips the local y when the sprite is mirrored).
+        private Transform RemoteLifeOrbBarrelAnchor(RemoteLifeOrbState state, RemoteGunVisual visual,
+            Gun template)
+        {
+            if (state == null || visual.go == null || template == null
+                || template.barrelOffset == null)
+                return null;
+            try
+            {
+                Transform anchor = state.barrelAnchor;
+                if (anchor == null || anchor.parent == null)
+                {
+                    GameObject go = new GameObject("EtgmRemoteGunBarrel");
+                    anchor = go.transform;
+                    anchor.parent = visual.go.transform;
+                    state.barrelAnchor = anchor;
+                }
+                Vector3 local = template.barrelOffset.localPosition;
+                if (visual.mirrored) local.y = 0f - local.y;
+                anchor.localPosition = local;
+                anchor.localRotation = template.barrelOffset.localRotation;
+                anchor.localScale = template.barrelOffset.localScale;
+                return anchor;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private void RetireRemoteLifeOrb(int slot)
+        {
+            RemoteLifeOrbState state;
+            if (!remoteLifeOrbStates.TryGetValue(slot, out state)) return;
+            remoteLifeOrbStates.Remove(slot);
+            RetireLifeOrbState(state);
+        }
+
+        private void RetireLifeOrbState(RemoteLifeOrbState state)
+        {
+            if (state == null) return;
+            RetireLifeOrbOverhead(state);
+            // The barrel anchor is a child of the gun visual object, which the teardown path destroys.
+            state.barrelAnchor = null;
+            state.level = false;
+        }
+
+        private void RetireLifeOrbOverhead(RemoteLifeOrbState state)
+        {
+            if (state == null) return;
+            if (state.overhead != null)
+            {
+                try
+                {
+                    tk2dBaseSprite vfx = state.overheadSprite;
+                    if (vfx != null && vfx.attachParent != null) vfx.attachParent.DetachRenderer(vfx);
+                }
+                catch (Exception) { }
+                DespawnLifeOrbVfx(state.overhead);
+                state.retired++;
+                lifeOrbRetired++;
+            }
+            state.overhead = null;
+            state.overheadSprite = null;
+        }
+
+        private void DespawnLifeOrbVfx(GameObject instance)
+        {
+            if (instance == null) return;
+            try
+            {
+                if (SpawnManager.Instance != null) instance.transform.parent = SpawnManager.Instance.VFX;
+                if (!SpawnManager.Despawn(instance)) UnityEngine.Object.Destroy(instance);
+            }
+            catch (Exception)
+            {
+                try { UnityEngine.Object.Destroy(instance); }
+                catch (Exception) { }
+            }
+        }
+
+        private void LogLifeOrb(string what, int slot, RemoteLifeOrbState state)
+        {
+            if (++lifeOrbLogs > 40) return;
+            LogBoth("lifeorb slot=" + slot + " level=" + (state != null && state.level ? 1 : 0)
+                + " show=" + (state != null ? state.shown : 0)
+                + " release=" + (state != null ? state.released : 0)
+                + " retire=" + (state != null ? state.retired : 0)
+                + " miss=" + (state != null ? state.missed : 0)
+                + " sample=" + (state != null ? state.samples : 0)
+                + " what=" + what);
+        }
+
+        private string DescribeLifeOrb()
+        {
+            return " lifeorb=show" + lifeOrbShown + ":rel" + lifeOrbReleased + ":ret" + lifeOrbRetired
+                + ":miss" + lifeOrbMissed + ":smp" + lifeOrbSamples + ":st" + remoteLifeOrbStates.Count;
         }
     }
 }

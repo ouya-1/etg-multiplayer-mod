@@ -843,6 +843,54 @@ namespace EtgMultiplayer
                     typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemDamageCreditPrefix")));
                 installed++;
             }
+
+            // lane #229 (Life Orb): two read-only observations of the native modifier - the soul
+            // stored / soul cleared edges that drive the footer state byte bit6 the gun drive writes
+            // - and the A2a confirmed-hit delivery for this machine's own 0x21.  Nothing here changes
+            // native behaviour: the postfixes only move the plugin's own footer bit, and the prefix
+            // returns true on every path.  A missing native member is counted and logged, never
+            // thrown (a missing hook leaves that observation absent, it does not break the item).
+            int lifeOrbInstalled = 0;
+            try
+            {
+                MethodInfo lifeOrbStored = AccessTools.Method(typeof(LifeOrbGunModifier),
+                    "HandlePlayerDealtDamage",
+                    new Type[] { typeof(PlayerController), typeof(float), typeof(bool), typeof(HealthHaver) });
+                MethodInfo lifeOrbCleared = AccessTools.Method(typeof(LifeOrbGunModifier), "ClearSoul",
+                    new Type[] { typeof(bool) });
+                MethodInfo lifeOrbWorldPacket = AccessTools.Method(typeof(EtgMultiplayerPlugin),
+                    "HandleWorldPacket", new Type[] { typeof(byte[]), typeof(PeerHandle) });
+                if (lifeOrbStored != null)
+                {
+                    harmony.Patch(lifeOrbStored, postfix: new HarmonyMethod(
+                        typeof(EtgMultiplayerPlugin).GetMethod("LifeOrbSoulStoredPostfix")));
+                    lifeOrbInstalled++;
+                }
+                if (lifeOrbCleared != null)
+                {
+                    harmony.Patch(lifeOrbCleared, postfix: new HarmonyMethod(
+                        typeof(EtgMultiplayerPlugin).GetMethod("LifeOrbSoulClearedPostfix")));
+                    lifeOrbInstalled++;
+                }
+                if (lifeOrbWorldPacket != null)
+                {
+                    harmony.Patch(lifeOrbWorldPacket, prefix: new HarmonyMethod(
+                        typeof(EtgMultiplayerPlugin).GetMethod("LifeOrbHitAckPrefix")));
+                    lifeOrbInstalled++;
+                }
+                lifeOrbHooked = lifeOrbInstalled;
+                LogBoth(lifeOrbInstalled == 3
+                    ? "Life Orb observation hooks installed (soul stored + soul cleared + confirmed-hit ack)."
+                    : "Life Orb observation hooks PARTIAL: installed=" + lifeOrbInstalled + "/3"
+                        + " (soul-stored=" + (lifeOrbStored != null) + " soul-cleared="
+                        + (lifeOrbCleared != null) + " confirmed-hit-ack=" + (lifeOrbWorldPacket != null)
+                        + "); a missing hook leaves that observation absent.");
+            }
+            catch (Exception lifeOrbError)
+            {
+                LogBoth("Life Orb observation hooks failed: "
+                    + (lifeOrbError != null ? lifeOrbError.Message : "unknown"));
+            }
             LogBoth(installed == 11
                 ? "Active-item profile hooks installed (DoStrike + 2x HandleEngoopening + radial control"
                     + " + shield + heal + escape + spawn-object + room-object + escape-rope"
@@ -3488,6 +3536,194 @@ namespace EtgMultiplayer
                     activeItemShieldBlocked++;
                 }
             }
+        }
+
+        // ---- lane #229 (Life Orb, gun 595): soul level observation and A2a confirmed-hit delivery --
+        //
+        // The footer state byte's bit6 (GUN_STATE_FLAGS; the table lives next to lifeOrbStateBits in
+        // EtgMultiplayerWeapons.cs) is this process's own Life Orb soul level.  It is set only after
+        // the native handler really stored a soul (a fatal damage context for this player's held 595
+        // gun) and cleared from ClearSoul - the single native reset path (reload release, OnDisable,
+        // losing/disabled gun) - so the latch equals the native truth without polling private fields
+        // every frame.  It describes the owner's own process only; a teammate's level arrives in the
+        // footer's state byte and is rebuilt by the gun drive.
+        private int lifeOrbHooked;
+        private long lifeOrbStored, lifeOrbCleared;
+        private long lifeOrbConfirmDelivered, lifeOrbConfirmDedup, lifeOrbConfirmMissed;
+        private int lifeOrbA2aUnavailable;
+        private long lifeOrbHookLogs;
+        private readonly uint[] lifeOrbAckRing = new uint[64];
+        private int lifeOrbAckCursor;
+        private static MethodInfo lifeOrbDealtHandler;
+        private static bool lifeOrbDealtHandlerResolved;
+
+        // The extra member is the footer state byte's bit6 (soul level); it is written/cleared by
+        // these two observations only.  An older receiver only masks 16|32, so it reads bit6 as
+        // 'no soul': no crash and no wrong path; an older sender leaves it clear, so this build
+        // reads 'no soul' for it.  No protocol revision/length/offset changes: only a spare bit in
+        // an existing byte of the footer (the rest of the pose payload is untouched).
+        public static void LifeOrbSoulStoredPostfix(LifeOrbGunModifier __instance,
+            PlayerController source, float damage, bool fatal, HealthHaver target)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+            if (!fatal || source == null) return;
+            try
+            {
+                Gun gun = source.CurrentGun;
+                if (gun == null) return;
+                // The direct truth of a stored soul is the native full-idle switch: only the fatal
+                // branch of LifeOrbGunModifier.HandlePlayerDealtDamage sets this exact clip on the
+                // gun instance (decompiled/LifeOrbGunModifier.cs:125-131, single-instance guarded),
+                // while the burst-damage early-return (:115) never stores a soul and a null
+                // OverheadVFX never reaches the full state.  Aligning on the clip means a kill
+                // during the reload burst (m_isDealingBurstDamage) cannot set the footer bit, and
+                // the bit tracks the state the game's own gun is drawing.
+                if (gun.idleAnimation != "life_orb_full_idle") return;
+                if (gun.GetComponent<LifeOrbGunModifier>() != __instance) return;
+                plugin.lifeOrbStateBits = LifeOrbSoulStateBit; // 0x40 (see the bit table)
+                plugin.lifeOrbStored++;
+                if (plugin.lifeOrbHookLogs++ < 20)
+                    plugin.LogBoth("lifeorb soul stored on this process: gun=" + gun.PickupObjectId
+                        + " fatal=1 state-bit=0x40");
+            }
+            catch (Exception) { }
+        }
+
+        // ClearSoul is the only native reset of the stored soul, and the modifier belongs to this
+        // player's own 595 gun, so the bit is cleared on every path it takes (reload release,
+        // OnDisable while switching away, a lost/disabled gun).  A null current gun is accepted:
+        // that is exactly the 'gun gone' case the ticket calls out.
+        public static void LifeOrbSoulClearedPostfix(LifeOrbGunModifier __instance, bool disabling)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            try
+            {
+                if (plugin.lifeOrbStateBits == 0) return;
+                plugin.lifeOrbStateBits = 0;
+                plugin.lifeOrbCleared++;
+                if (plugin.lifeOrbHookLogs++ < 20)
+                    plugin.LogBoth("lifeorb soul cleared on this process: disabling="
+                        + (disabling ? 1 : 0) + " state-bit=0");
+            }
+            catch (Exception) { }
+        }
+
+        // A2a: the authority's confirmed hit for a hit this client requested (0x21 MsgEnemyHitAck)
+        // has exactly the named damage context the local modifier needs, and the native context never
+        // runs on a client (its damage is submitted to the host, not applied locally).  This prefix
+        // reads the confirmed result before the dispatcher removes the pending entry and delivers it
+        // to this machine's own 595 modifier once.  It is read-only: no mapping is changed, no 0x20
+        // is sent, no 0x5F is touched, ApplyDamage is not re-run and nothing is re-accounted.
+        //
+        // Boundaries written down (momus RF-2): 0x21 carries no gun identity (PendingEnemyHit keeps
+        // only packet/epoch/floor/nextSend/expires), so a gun switch inside the acknowledgement
+        // window can misattribute or drop a confirmed hit; and 0x21 has no fatal bit, so this build
+        // derives fatal as 'applied > 0 and authoritative remaining health <= 0'.  The only filter
+        // claimed here is: client side + the sequence is still pending locally + the current held
+        // gun is 595 + its LifeOrbGunModifier is present.  No multi-gun switching scenario is
+        // claimed verified (recorded as UNCOVERED in the ticket evidence).
+        public static bool LifeOrbHitAckPrefix(byte[] data, PeerHandle from)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return true;
+            try
+            {
+                if (!plugin.sessionStarted || !plugin.IsClient) return true;
+                if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return true;
+                uint sequence = BitConverter.ToUInt32(data, 8);
+                if (!plugin.pendingEnemyHits.ContainsKey(sequence)) return true;
+                plugin.ConfirmLifeOrbHit(data);
+            }
+            catch (Exception) { }
+            return true;
+        }
+
+        // The confirmed-hit half of A2a.  Layout is BuildHitAck (Combat.cs:783-791): sequence u32@8,
+        // applied f32@12, remaining f32@16, target id u16@20.  The delivery is one reflective call
+        // of the modifier's own private handler (momus PASS plan wording): the same argument triple
+        // the native context would have carried, with the local player as the source argument.
+        private void ConfirmLifeOrbHit(byte[] data)
+        {
+            uint sequence = BitConverter.ToUInt32(data, 8);
+            float applied = BitConverter.ToSingle(data, 12);
+            float remaining = BitConverter.ToSingle(data, 16);
+            int id = BitConverter.ToUInt16(data, 20);
+            if (!(applied > 0f) || !IsFinite(applied) || !IsFinite(remaining)) return;
+            if (LifeOrbAckSeen(sequence)) { lifeOrbConfirmDedup++; return; }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController local = gm != null ? gm.PrimaryPlayer : null;
+            Gun gun = local != null ? local.CurrentGun : null;
+            if (gun == null || gun.PickupObjectId != LifeOrbGunId) { lifeOrbConfirmMissed++; return; }
+            LifeOrbGunModifier modifier = null;
+            try { modifier = gun.GetComponent<LifeOrbGunModifier>(); }
+            catch (Exception) { }
+            if (modifier == null) { lifeOrbConfirmMissed++; return; }
+            // momus RF-1: the target is best effort.  A fatal ack often arrives after the 0x1A final
+            // state already removed the enemy from enemyStates, and the native handler tolerates a
+            // null target (it still stores the soul; the target only feeds its last-target
+            // accumulation and the enemy-side kill VFX this ticket does not own).  The hit therefore
+            // still gets delivered once, with target=null, and a missing target never counts as a miss.
+            HealthHaver target = null;
+            EnemyState enemy;
+            if (enemyStates.TryGetValue(id, out enemy) && enemy != null && enemy.actor != null)
+                target = enemy.actor.healthHaver;
+            bool fatal = remaining <= 0f;
+            MethodInfo handler = LifeOrbDealtHandler();
+            if (handler == null)
+            {
+                if (lifeOrbA2aUnavailable == 0)
+                {
+                    lifeOrbA2aUnavailable = 1;
+                    LogBoth("Life Orb A2a unavailable: LifeOrbGunModifier.HandlePlayerDealtDamage not"
+                        + " resolved; confirmed hits are not delivered (B column falls back to"
+                        + " UNCOVERED, not to a claimed pass).");
+                }
+                return;
+            }
+            try
+            {
+                handler.Invoke(modifier, new object[] { local, applied, fatal, target });
+                lifeOrbConfirmDelivered++;
+                if (lifeOrbHookLogs++ < 40)
+                    LogBoth("lifeorb confirmed hit delivered: seq=" + sequence + " applied=" + applied
+                        + " remaining=" + remaining + " fatal=" + (fatal ? 1 : 0)
+                        + " target=" + (target != null));
+            }
+            catch (Exception error)
+            {
+                if (lifeOrbA2aUnavailable == 0)
+                {
+                    lifeOrbA2aUnavailable = 1;
+                    Exception inner = error != null ? error.InnerException : null;
+                    LogBoth("Life Orb A2a delivery failed: "
+                        + (inner != null ? inner.Message : (error != null ? error.Message : "unknown")));
+                }
+            }
+        }
+
+        private bool LifeOrbAckSeen(uint sequence)
+        {
+            for (int i = 0; i < lifeOrbAckRing.Length; i++)
+                if (lifeOrbAckRing[i] == sequence) return true;
+            lifeOrbAckRing[lifeOrbAckCursor] = sequence;
+            lifeOrbAckCursor = (lifeOrbAckCursor + 1) % lifeOrbAckRing.Length;
+            return false;
+        }
+
+        private static MethodInfo LifeOrbDealtHandler()
+        {
+            if (lifeOrbDealtHandlerResolved) return lifeOrbDealtHandler;
+            lifeOrbDealtHandlerResolved = true;
+            try
+            {
+                lifeOrbDealtHandler = AccessTools.Method(typeof(LifeOrbGunModifier),
+                    "HandlePlayerDealtDamage",
+                    new Type[] { typeof(PlayerController), typeof(float), typeof(bool), typeof(HealthHaver) });
+            }
+            catch (Exception) { lifeOrbDealtHandler = null; }
+            return lifeOrbDealtHandler;
         }
     }
 }

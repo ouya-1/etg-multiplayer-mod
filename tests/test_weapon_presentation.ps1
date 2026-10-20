@@ -29,7 +29,7 @@ $members = @{
         'remoteGunVisualsCreated','remoteGunOutOfHandFrames','remoteGunSpriteUpdates',
         'descriptorLastRefusal','descriptorAccepted','descriptorCollectionUnresolved',
         'gunVisualResourcesByHash','collectionIndex','collectionIndexReady','remoteGunDescriptors',
-        'scratchGunSlots','localEquipmentRevision',
+        'scratchGunSlots','localEquipmentRevision','lifeOrbStateBits',
         'IngestWeaponFooter','WeaponFooterValid','WriteQuantised','ReadQuantised',
         # sisyphus 裁定（2026-10-20，#215 窄修基线红）：extractor 成员表自基线起缺这四项引用；
         # WeaponOwnerForSlot/LogRemoteGun(+它引用的节流常量)/remoteGunLogAt 从产品 span 提取，
