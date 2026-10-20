@@ -294,15 +294,15 @@ namespace EtgMultiplayer
             RoomFootprint decoded;
             RoomFootprint box = Box(-25, 33, 19, 21);
             byte[] packet = Packet(box, 1);
-            Check(packet.Length == 73 && RoomFootprintWire.TryRead(packet, out decoded)
+            Check(packet.Length == 87 && RoomFootprintWire.TryRead(packet, out decoded)
                 && decoded.MinX == -25 && decoded.MinY == 33 && decoded.MaxX == -6 && decoded.MaxY == 54,
                 "signed primary corners roundtrip");
             Check(!RoomFootprintWire.TryRead(null, out decoded), "null wire rejected");
-            foreach (int size in new[] { 0, 24, 32, 56, 72, 74, 100 })
+            foreach (int size in new[] { 0, 24, 32, 56, 70, 86, 88, 100 })
                 Check(!RoomFootprintWire.TryRead(new byte[size], out decoded), "exact wire length " + size);
-            packet[56] = 2;
+            packet[70] = 2;
             Check(!RoomFootprintWire.TryRead(packet, out decoded), "unknown footprint flag rejected");
-            packet[56] = 0;
+            packet[70] = 0;
             Check(!RoomFootprintWire.TryRead(packet, out decoded), "absent footprint cannot carry corners");
             RoomFootprintWire.Write(packet, new RoomFootprint());
             Check(RoomFootprintWire.TryRead(packet, out decoded) && !decoded.Present,
@@ -319,7 +319,7 @@ namespace EtgMultiplayer
             Check(RoomFootprintWire.Valid(Box(-1048576, -1048576, 1023, 1023))
                 && RoomFootprintWire.Valid(Box(1048576, 1048576, 0, 0)), "inclusive world bounds");
             RoomFootprintWire.Write(packet, box);
-            Array.Copy(BitConverter.GetBytes(int.MaxValue), 0, packet, 65, 4);
+            Array.Copy(BitConverter.GetBytes(int.MaxValue), 0, packet, 79, 4);
             Check(!RoomFootprintWire.TryRead(packet, out decoded), "malformed received bounds rejected");
         }
         private static void GeometryCases()
@@ -335,7 +335,7 @@ namespace EtgMultiplayer
             local.specRigidbody = new SpeculativeRigidbody { PrimaryPixelCollider = Collider(box),
                 HitboxPixelCollider = Collider(Box(200, 200, 3, 3)) };
             Check(SampleRoomFootprint(local).MaxX == 16, "sample primary collider not hitbox");
-            byte[] packet = new byte[73];
+            byte[] packet = new byte[87];
             p.WriteRoomFootprint(packet);
             RoomFootprint decoded;
             Check(RoomFootprintWire.TryRead(packet, out decoded) && decoded.MaxX == 16,
@@ -521,7 +521,7 @@ namespace EtgMultiplayer
             plugin.ApplyRemotePose(stale, remote, new PeerHandle(), 1);
             Check(remote.roomFootprint.MinX == 1 && plugin.footerReads == 2,
                 "stale pose cannot replace footprint");
-            packet = Packet(Box(20, 20, 16, 16), 2); packet[56] = 2;
+            packet = Packet(Box(20, 20, 16, 16), 2); packet[70] = 2;
             plugin.ApplyRemotePose(packet, remote, new PeerHandle(), 1);
             Check(remote.roomFootprint.MinX == 1, "malformed pose cannot replace footprint");
             packet = Packet(Box(20, 20, 16, 16), 2);

@@ -531,7 +531,12 @@ namespace EtgMultiplayer
         //   物理或死亡权威。客机用本端同 prefab 原生 SpawnManager.SpawnDebris + DebrisObject.Trigger 重放。
         //   形状真源是 EtgMultiplayerEnemyShardFx.cs（Wire 段 Unity-free）；旧端在 IsCompletePacket 的
         //   default、IsWorldPayload 白名单与 TransportPolicy 表三处静默丢弃（加法型的正常表现）。
-        public const byte Revision = 133;
+        // 134（2026-10-20：#225 本批升至 134；同批 #226 后续 rebase 时升至 135）：pose weapon
+        // footer 在原有 24 字节主枪块之后追加 14 字节副枪 per-sample 块（原 32..55 字节/语义/量化
+        // 不变，56..69 新增；RoomFootprint Offset 56→70、pose 73→87）；weapon descriptor 由 40B
+        // 扩到 58B（40..57 副枪身份块）。旧端按 pose 精确长度 / footer revision 与 descriptor
+        // 长度 / revision 拒绝，不会误读。
+        public const byte Revision = 134;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

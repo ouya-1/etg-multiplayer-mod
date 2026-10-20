@@ -334,16 +334,9 @@ namespace EtgMultiplayer
         // really changed a renderer, which is what the downed-presentation counter reports.
         private bool SetRemoteGunVisible(Peer peer, GameObject ghost, bool visible)
         {
-            RemoteGunVisual visual;
-            if (peer == null || !remoteGunVisuals.TryGetValue(peer.assignedSlot, out visual)
-                || visual.sprite == null) return false;
-            visible = visible && visual.go != null && visual.drawReady
-                && object.ReferenceEquals(visual.body, ghost)
-                && WeaponDescriptorOriginCurrent(peer, visual.origin);
-            Renderer renderer = visual.sprite.renderer;
-            if (renderer == null || renderer.enabled == visible) return false;
-            renderer.enabled = visible;
-            return true;
+            // #225: both hands of a dual pair are one visibility decision; the rule itself lives in
+            // the gun drive so a hidden/downed body can never keep one gun of the pair visible.
+            return SetRemoteGunVisualsVisible(peer, ghost, visible);
         }
 
         private void ReleasePresentation(int slot)

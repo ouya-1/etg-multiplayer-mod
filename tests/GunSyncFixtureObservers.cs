@@ -22,7 +22,7 @@ public sealed partial class GunSyncFixture
     // control).  Counted by result name so the action stage can diff one window; observation only.
     private readonly Dictionary<string, int> attackResults = new Dictionary<string, int>();
     private bool functional;
-    private int footerOffset, phaseOffset, wireRows;
+    private int footerOffset, phaseOffset, secondaryOffset, wireRows;
     private static readonly string[] GunObservedMethods = {
         "Attack", "ContinueAttack", "CeaseAttack", "Reload", "HandleShootAnimation",
         "ShootSingleProjectile", "BeginFiringBeam", "SpawnShellCasingAtPosition",
@@ -42,11 +42,16 @@ public sealed partial class GunSyncFixture
         wire = new StreamWriter(Path.Combine(output, "gun-wire.tsv"));
         // B1: footer phase/opId/flags are the operation surface this case reads; the last column
         // carries what the product ingested for that peer on receive rows (never raw bytes alone).
-        wire.WriteLine("utcTicks\tframe\tstage\tpacketHash\tgunId\tspriteId\tphase\toperation\tflags\tpeer");
+        wire.WriteLine("utcTicks\tframe\tstage\tpacketHash\tgunId\tspriteId\tphase\toperation\tflags\tpeer"
+            + "\tsecondaryFlags\tsecondarySpriteId\tsecondaryAngle\tsecondaryPhase\tsecondaryOperation");
         Type product = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         Require(product != null, "Weapon wire observation type missing.");
         footerOffset = Convert.ToInt32(ReadStatic(product, "WeaponFooterOffset"));
         phaseOffset = Convert.ToInt32(ReadStatic(product, "WeaponPhaseOffset"));
+        // #225: the secondary per-sample block is appended inside the extended footer (fixed
+        // reflection name).  Reading it here makes a layout drift fail in this fixture instead of
+        // silently shifting the appended gun-wire columns.
+        secondaryOffset = Convert.ToInt32(ReadStatic(product, "WeaponSecondaryOffset"));
         // Room footprint is the final inner-pose writer; the weapon writer runs before it.
         foreach (string name in new string[] { "WriteRoomFootprint", "IngestWeaponFooter" })
         {
@@ -128,12 +133,26 @@ public sealed partial class GunSyncFixture
                     catch (Exception) { p.observationDrops++; }
                 }
             }
+            // #225: decode the appended secondary block with the product's real offsets.  A short
+            // legacy layout keeps sentinel values (-1) instead of making the final columns shift.
+            int secondaryFlags = 0, secondarySprite = -1, secondaryAngle = -1, secondaryPhase = -1,
+                secondaryOperation = -1;
+            if (packet.Length >= p.secondaryOffset + 14)
+            {
+                secondaryFlags = packet[p.secondaryOffset];
+                secondarySprite = BitConverter.ToUInt16(packet, p.secondaryOffset + 1);
+                secondaryAngle = BitConverter.ToUInt16(packet, p.secondaryOffset + 3);
+                secondaryPhase = packet[p.secondaryOffset + 10];
+                secondaryOperation = BitConverter.ToUInt16(packet, p.secondaryOffset + 11);
+            }
             p.wire.WriteLine(DateTime.UtcNow.Ticks + "\t" + Time.frameCount + "\t"
                 + (send ? "send" : "receive") + "\t" + hash
                 + "\t" + BitConverter.ToUInt16(packet, p.footerOffset + 1)
                 + "\t" + BitConverter.ToUInt16(packet, p.footerOffset + 3)
                 + "\t" + packet[p.phaseOffset] + "\t" + BitConverter.ToUInt16(packet, p.phaseOffset + 1)
-                + "\t" + packet[p.phaseOffset + 3] + "\t" + peerText);
+                + "\t" + packet[p.phaseOffset + 3] + "\t" + peerText
+                + "\t" + secondaryFlags + "\t" + secondarySprite + "\t" + secondaryAngle
+                + "\t" + secondaryPhase + "\t" + secondaryOperation);
         }
         catch (Exception) { p.observationDrops++; }
         return __exception;
@@ -300,40 +319,72 @@ public sealed partial class GunSyncFixture
                     if (target != null) SampleChildren(target.gameObject, "receiver-enemy-hierarchy");
             return;
         }
+        int slot = request.ownerRole == "A" ? 0 : 1;
         IDictionary map = Read(mod, "remoteGunVisuals") as IDictionary;
         Require(map != null, "Product remoteGunVisuals observation map missing.");
-        int slot = request.ownerRole == "A" ? 0 : 1;
-        if (!map.Contains(slot)) { SampleAbsent("receiver-primary"); return; }
-        object state = map[slot];
+        if (map.Contains(slot)) SampleReceiverVisual(slot, map[slot], "receiver-primary");
+        else SampleAbsent("receiver-primary");
+        // #225: the second gun of a native dual pair is its own product map and visual line.  Both
+        // hands are sampled on every tick, so a pair is never judged from one side's presence and a
+        // primary retirement cannot hide a stale second gun (or the reverse).
+        IDictionary secondary = Read(mod, "remoteSecondaryGunVisuals") as IDictionary;
+        Require(secondary != null, "Product remoteSecondaryGunVisuals observation map missing.");
+        if (secondary.Contains(slot)) SampleReceiverVisual(slot, secondary[slot], "receiver-secondary");
+        else SampleAbsent("receiver-secondary");
+    }
+
+    private void SampleReceiverVisual(int slot, object state, string side)
+    {
         GameObject go = Read(state, "go") as GameObject;
         GameObject body = Read(state, "body") as GameObject;
         tk2dBaseSprite sprite = Read(state, "sprite") as tk2dBaseSprite;
-        if (go == null || body == null) { SampleAbsent("receiver-primary"); return; }
+        if (go == null || body == null) { SampleAbsent(side); return; }
         Light light = go.GetComponentInChildren<Light>();
         Vector3 lightPosition = light != null ? light.transform.position - body.transform.position : Vector3.zero;
-        // B1: the two receiver columns used to say "not-in-wire".  They now carry the footer
-        // phase/opId/flags the product ingested for this slot plus its DescribeRemotePhase
-        // witness (diagnostic surface, not a product gate).
-        string footerPhase = "NA", footerOperation = "NA", footerFlags = "NA", operationState = "NA";
-        try
+        if (side == "receiver-primary")
         {
-            object remotePeer = RemotePeerForSlot(slot);
-            if (remotePeer != null)
+            // B1: the two receiver columns used to say "not-in-wire".  They now carry the footer
+            // phase/opId/flags the product ingested for this slot plus its DescribeRemotePhase
+            // witness (diagnostic surface, not a product gate).
+            string footerPhase = "NA", footerOperation = "NA", footerFlags = "NA", operationState = "NA";
+            try
             {
-                footerPhase = Convert.ToString(Read(remotePeer, "remotePhase"), CultureInfo.InvariantCulture);
-                footerOperation = Convert.ToString(Read(remotePeer, "remoteOperationId"), CultureInfo.InvariantCulture);
-                footerFlags = Convert.ToString(Read(remotePeer, "remoteOperationFlags"), CultureInfo.InvariantCulture);
+                object remotePeer = RemotePeerForSlot(slot);
+                if (remotePeer != null)
+                {
+                    footerPhase = Convert.ToString(Read(remotePeer, "remotePhase"), CultureInfo.InvariantCulture);
+                    footerOperation = Convert.ToString(Read(remotePeer, "remoteOperationId"), CultureInfo.InvariantCulture);
+                    footerFlags = Convert.ToString(Read(remotePeer, "remoteOperationFlags"), CultureInfo.InvariantCulture);
+                }
+                operationState = Clean(Convert.ToString(Invoke(mod, "DescribeRemotePhase", slot),
+                    CultureInfo.InvariantCulture));
             }
-            operationState = Clean(Convert.ToString(Invoke(mod, "DescribeRemotePhase", slot),
-                CultureInfo.InvariantCulture));
+            catch (Exception) { observationDrops++; }
+            WriteVisual("receiver-primary", Convert.ToInt32(Read(state, "gunId")), sprite,
+                go.transform.eulerAngles.z, go.transform.position - body.transform.position, Vector3.zero,
+                -1, -1, false, false, false, light, lightPosition,
+                "footer-phase=" + footerPhase,
+                "op=" + footerOperation + ":flags=" + footerFlags + ":state=" + operationState);
         }
-        catch (Exception) { observationDrops++; }
-        WriteVisual("receiver-primary", Convert.ToInt32(Read(state, "gunId")), sprite,
-            go.transform.eulerAngles.z, go.transform.position - body.transform.position, Vector3.zero,
-            -1, -1, false, false, false, light, lightPosition,
-            "footer-phase=" + footerPhase,
-            "op=" + footerOperation + ":flags=" + footerFlags + ":state=" + operationState);
-        if (Time.realtimeSinceStartup >= nextVisualSample) SampleChildren(go, "receiver-primary");
+        else
+        {
+            // #225: the product keeps per-hand operation bookkeeping on the secondary visual; it is
+            // exposed verbatim.  The second gun's state is never inferred from the primary hand.
+            string op = "NA", phaseText = "NA", flags = "NA";
+            try
+            {
+                op = Convert.ToString(Read(state, "lastOperationId"), CultureInfo.InvariantCulture);
+                phaseText = Convert.ToString(Read(state, "lastPhase"), CultureInfo.InvariantCulture);
+                flags = Convert.ToString(Read(state, "stateFlags"), CultureInfo.InvariantCulture);
+            }
+            catch (Exception) { observationDrops++; }
+            WriteVisual("receiver-secondary", Convert.ToInt32(Read(state, "gunId")), sprite,
+                go.transform.eulerAngles.z, go.transform.position - body.transform.position, Vector3.zero,
+                -1, -1, false, false, false, light, lightPosition,
+                "not-in-wire",
+                "op=" + op + ":phase=" + phaseText + ":flags=" + flags);
+        }
+        if (Time.realtimeSinceStartup >= nextVisualSample) SampleChildren(go, side);
     }
 
     // The slot record is the same record the product's DescribeRemotePhase walks.  PeerForSlot

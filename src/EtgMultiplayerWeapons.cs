@@ -32,8 +32,13 @@ namespace EtgMultiplayer
         // with a 639ms client frame inside the soak.  Reading the sprite id costs the same two
         // bytes, lets the receiver re-sprite an existing object instead of rebuilding it, and
         // makes a morph (which swaps the live sprite) visible without guessing.
-        private const int WeaponFooterSize = 24;
+        // #225 (protocol 134): the footer is append-only.  The original 24-byte primary block keeps
+        // offsets 32..55 and their values; a 14-byte secondary block follows at 56..69.  The
+        // reflection name WeaponSecondaryOffset is the fixture's wire anchor, so it is fixed.
+        private const int WeaponSecondaryBlockSize = 14;
+        private const int WeaponFooterSize = 24 + WeaponSecondaryBlockSize;
         private const int WeaponFooterOffset = PacketSize + 8;
+        private const int WeaponSecondaryOffset = WeaponFooterOffset + 24;
         // Plan 11.3: the phase of the current weapon operation, the operation's id and the two
         // edges that matter (a new operation started / the previous one stopped without a
         // completion signal).  The receiver uses them to close the "a one-shot End packet was
@@ -59,7 +64,10 @@ namespace EtgMultiplayer
 
         // Plan 11.3 descriptor (message 0x14): the low-frequency equipment record.  Fixed size so
         // a truncated or padded datagram is refused instead of misread.
-        internal const int WeaponDescriptorSize = 40;
+        // #225: the descriptor grew by an 18-byte secondary identity block (40..57), so a 133 build
+        // and a 134 build can never read each other's record: length and revision are both gate
+        // bytes.  The original 0..39 layout is untouched.
+        internal const int WeaponDescriptorSize = 58;
         internal const byte WeaponDescriptorKindGun = 0, WeaponDescriptorKindEmpty = 1;
 
         internal sealed class RemoteWeaponDescriptor
@@ -82,6 +90,16 @@ namespace EtgMultiplayer
             public uint epoch, originBinding;
             public int floor;
             public byte[] sample;
+            // #225 (protocol 134): the second gun of a native dual-wield pair.  Only meaningful when
+            // secondaryFlags bit0 is set; an absent pair is a sentinel gun id plus a zero tail.
+            public ushort secondaryGunId;
+            public ushort secondaryBaseSpriteId;
+            public ushort secondaryCollectionHash;
+            public ushort secondaryContentHash;
+            public Vector2 secondaryHandAnchor;
+            public Vector2 secondaryMuzzleAnchor;
+            public byte secondaryClipCount;
+            public byte secondaryFlags;
         }
 
         private struct RemoteGunVisual
@@ -100,6 +118,24 @@ namespace EtgMultiplayer
             // way round draws a left-aiming gun as its own upside-down twin.
             public bool mirrored;
             public long created;
+            // #225: each hand keeps its own operation bookkeeping; the receiver never infers the
+            // second gun's operation state from the primary hand's slot.
+            public ushort lastOperationId;
+            public byte lastPhase;
+        }
+
+        // #225: one pose sample's secondary weapon block, decoded by IngestWeaponFooter.  It is kept
+        // here (Weapons-owned) instead of on Peer so the pose path in Mod.cs stays unchanged.
+        private struct RemoteSecondarySample
+        {
+            public bool present;
+            public ushort spriteId;
+            public ushort angle;
+            public byte state;
+            public Vector2 offset;
+            public byte phase;
+            public ushort operationId;
+            public byte operationFlags;
         }
 
         // Plan #215 C2.1: the bounded per-slot operation record.  It is rebuilt only from the
@@ -187,6 +223,13 @@ namespace EtgMultiplayer
         // The window a Fire phase gets to be accompanied by a 0x77 shot on this receiver.  It only
         // measures the diagnostic counter below; the receiver never synthesizes fire from a phase.
         private const float RemoteGunFireSampleWindow = 0.25f;
+        // #225: the second gun of a native dual pair is its own visual line.  Kept here (not on Peer)
+        // so Mod.cs's pose/peer records and the primary gun drive stay byte-for-byte unchanged.
+        private readonly Dictionary<int, RemoteGunVisual> remoteSecondaryGunVisuals =
+            new Dictionary<int, RemoteGunVisual>();
+        private readonly Dictionary<int, RemoteSecondarySample> remoteSecondarySamples =
+            new Dictionary<int, RemoteSecondarySample>();
+        private readonly List<int> scratchSecondaryGunSlots = new List<int>();
         private readonly Dictionary<ushort, GunVisualResource> gunVisualResources = new Dictionary<ushort, GunVisualResource>();
         // Offset quantisation: 1/256 of a world unit is far below one screen pixel at the game's
         // camera scale, and it keeps the two axes inside one int16 each.
@@ -194,6 +237,22 @@ namespace EtgMultiplayer
         private ushort lastLocalGunId = NoRemoteGun;
         private tk2dSpriteCollectionData lastLocalGunCollection;
         private long localGunSwitches;
+        // #225: the descriptor-level identity of the secondary gun as last written.  A change here
+        // (including pair appear/disappear) is what forces a descriptor on its own; the per-sample
+        // sprite is not identity and must not churn the equipment revision.
+        private ushort lastLocalSecondaryGunId = NoRemoteGun;
+        private ushort lastLocalSecondaryBaseSprite;
+        private ushort lastLocalSecondaryCollectionHash;
+        private ushort lastLocalSecondaryContentHash;
+        private byte lastLocalSecondaryClipCount;
+        private bool lastLocalSecondaryPresent;
+        private long localSecondarySwitches;
+        private long secondaryPresenceSamples;
+        private long secondaryFooterMisses;
+        private long remoteSecondarySamplesReceived;
+        private long remoteSecondaryVisualsCreated, remoteSecondaryVisualsDisposed, remoteSecondaryRetired;
+        private long remoteSecondaryAwaitingDescriptor, remoteSecondarySpriteUpdates, remoteSecondarySpriteFallbacks;
+        private long remoteSecondaryCollectionMismatches;
         private long remoteGunVisualsCreated, remoteGunVisualsDisposed, remoteGunFooterMisses;
         private long remoteGunOutOfHandFrames;
         private long remoteGunSpriteUpdates, remoteGunSpriteFallbacks;
@@ -246,6 +305,8 @@ namespace EtgMultiplayer
         // The footer is written straight into the pose packet.  Every field is read from the live
         // local player at this sample: the gun it actually holds, its quantised aim angle and the
         // animation state the body is in, so a receiver never has to infer a gun from the body.
+        // Protocol 134 (#225): after the unchanged 24-byte primary footer, 14 bytes carry the same
+        // sample for the second gun of a native dual-wield pair (player.CurrentSecondaryGun).
         private void WriteWeaponFooter(byte[] pkt)
         {
             pkt[WeaponFooterOffset] = ProtocolRevision;
@@ -263,6 +324,18 @@ namespace EtgMultiplayer
             byte phase = PhaseIdle;
             byte phaseFlags = 0;
             Gun gunInHand = null;
+            bool secondaryPresent = false;
+            ushort secondaryGunId = NoRemoteGun;
+            ushort secondaryBaseSprite = 0;
+            ushort secondaryCollectionHash = 0;
+            ushort secondaryContentHash = 0;
+            byte secondaryClipCount = 0;
+            ushort secondarySpriteId = 0;
+            ushort secondaryAngle = 0;
+            byte secondaryState = 0;
+            Vector2 secondaryHandOffset = Vector2.zero;
+            byte secondaryPhase = PhaseIdle;
+            byte secondaryPhaseFlags = 0;
             try
             {
                 GameManager gm = GameManager.Instance;
@@ -298,11 +371,46 @@ namespace EtgMultiplayer
                     }
                     phase = GunPhase(gun, player);
                     phase = SlashPhase(phase, gun);    // #223: legal Hero Sword swing window (7)
-                    phaseFlags = UpdateOperation(phase, gun);
+                    phaseFlags = UpdateOperation(phase, gun, ref lastLocalPhase, ref localPhaseStartedAt);
+                }
+                // #225: the second gun is sampled from the object the shooter's own game draws, by
+                // the same rules as the primary (own sprite id/aim/hand/phase, never the primary's
+                // values standing in for it).  CurrentSecondaryGun is the native reading: it is null
+                // unless the native inventory is actually dual-wielding.
+                Gun secondary = player != null ? player.CurrentSecondaryGun : null;
+                if (secondary != null)
+                {
+                    secondaryPresent = true;
+                    secondaryGunId = (ushort)secondary.PickupObjectId;
+                    Vector3 center = player.CenterPosition;
+                    Vector2 aimPoint = player.unadjustedAimPoint;
+                    Vector2 aim = aimPoint - new Vector2(center.x, center.y);
+                    float degrees = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg;
+                    if (degrees < 0f) degrees += 360f;
+                    secondaryAngle = (ushort)Mathf.Clamp(Mathf.RoundToInt(degrees * 65535f / 360f), 0, 65535);
+                    secondaryState = GunStateFlags(secondary, player, true);
+                    Vector3 gunPos = secondary.transform.position;
+                    Vector3 rootPos = player.transform.position;
+                    secondaryHandOffset = new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y);
+                    tk2dBaseSprite secondarySprite = secondary.sprite;
+                    if (secondarySprite != null)
+                    {
+                        secondarySpriteId = (ushort)Mathf.Clamp(secondarySprite.spriteId, 0, 65535);
+                        secondaryBaseSprite = secondarySpriteId;
+                        secondaryCollectionHash = CollectionHash(secondarySprite.Collection);
+                        secondaryClipCount = (byte)Mathf.Clamp(
+                            secondarySprite.Collection != null && secondarySprite.Collection.spriteDefinitions != null
+                                ? secondarySprite.Collection.spriteDefinitions.Length : 0, 0, 255);
+                    }
+                    secondaryContentHash = GunContentHash(secondary);
+                    secondaryPhase = GunPhase(secondary, player, true);
+                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary,
+                        ref lastSecondaryPhase, ref secondaryPhaseStartedAt);
                 }
             }
             catch (Exception) { }
             gunSwitchedThisSample = false;
+            bool secondarySwitchedThisSample = false;
             if (gunId != lastLocalGunId || collection != lastLocalGunCollection)
             {
                 // A new gun - or the same gun drawn from another atlas - is a switch, and only a
@@ -320,6 +428,31 @@ namespace EtgMultiplayer
             // no longer in hand are dropped here, so an old gun's muzzle flash can never be drawn
             // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
             phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
+            // #225: SameWeaponIdentity only names primary bytes, so a secondary-only identity change
+            // (other gun, atlas, content, clip, or the pair appearing/disappearing) has to move the
+            // equipment revision explicitly or the receiver would never receive the new record.
+            // A swap changes the primary too, so the revision is bumped once per sample.
+            if (secondaryPresent != lastLocalSecondaryPresent || secondaryGunId != lastLocalSecondaryGunId
+                || secondaryBaseSprite != lastLocalSecondaryBaseSprite
+                || secondaryCollectionHash != lastLocalSecondaryCollectionHash
+                || secondaryContentHash != lastLocalSecondaryContentHash
+                || secondaryClipCount != lastLocalSecondaryClipCount)
+            {
+                lastLocalSecondaryPresent = secondaryPresent;
+                lastLocalSecondaryGunId = secondaryGunId;
+                lastLocalSecondaryBaseSprite = secondaryBaseSprite;
+                lastLocalSecondaryCollectionHash = secondaryCollectionHash;
+                lastLocalSecondaryContentHash = secondaryContentHash;
+                lastLocalSecondaryClipCount = secondaryClipCount;
+                localSecondarySwitches++;
+                if (!gunSwitchedThisSample)
+                {
+                    localEquipmentRevision++;
+                    if (localEquipmentRevision == 0) localEquipmentRevision = 1;
+                }
+                secondarySwitchedThisSample = true;
+            }
+            if (secondaryPresent) secondaryPresenceSamples++;
             Array.Copy(BitConverter.GetBytes(gunId), 0, pkt, WeaponFooterOffset + 1, 2);
             Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(spriteId, 0, 65535)), 0, pkt, WeaponFooterOffset + 3, 2);
             Array.Copy(BitConverter.GetBytes(angle), 0, pkt, WeaponFooterOffset + 5, 2);
@@ -337,9 +470,24 @@ namespace EtgMultiplayer
             pkt[WeaponPhaseOffset] = phase;
             Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponPhaseOffset + 1, 2);
             pkt[WeaponPhaseOffset + 3] = phaseFlags;
+            // The secondary block is cleared even though the pose buffer is new: an unchanged
+            // buffer must never resurrect a pair the shooter already broke.
+            Array.Clear(pkt, WeaponSecondaryOffset, WeaponSecondaryBlockSize);
+            if (secondaryPresent)
+            {
+                pkt[WeaponSecondaryOffset] = 1;
+                Array.Copy(BitConverter.GetBytes(secondarySpriteId), 0, pkt, WeaponSecondaryOffset + 1, 2);
+                Array.Copy(BitConverter.GetBytes(secondaryAngle), 0, pkt, WeaponSecondaryOffset + 3, 2);
+                pkt[WeaponSecondaryOffset + 5] = secondaryState;
+                WriteQuantised(pkt, WeaponSecondaryOffset + 6, secondaryHandOffset.x);
+                WriteQuantised(pkt, WeaponSecondaryOffset + 8, secondaryHandOffset.y);
+                pkt[WeaponSecondaryOffset + 10] = secondaryPhase;
+                Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponSecondaryOffset + 11, 2);
+                pkt[WeaponSecondaryOffset + 13] = secondaryPhaseFlags;
+            }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
             // cannot draw before it arrives, so it must not be left to a slow periodic tick alone.
-            if (Time.unscaledTime >= descriptorResendAt || gunSwitchedThisSample)
+            if (Time.unscaledTime >= descriptorResendAt || gunSwitchedThisSample || secondarySwitchedThisSample)
                 SendWeaponDescriptor();
         }
 
@@ -347,12 +495,22 @@ namespace EtgMultiplayer
         // reported only when the native state actually says so; anything unreadable stays Idle.
         private static byte GunPhase(Gun gun, PlayerController player)
         {
+            return GunPhase(gun, player, false);
+        }
+
+        // #225: the same reading for either hand.  Comparing a second gun against player.CurrentGun
+        // would report it as thrown out on every sample, so the hand the caller is sampling decides
+        // which slot names "in hand now".
+        private static byte GunPhase(Gun gun, PlayerController player, bool secondary)
+        {
             try
             {
                 // Same reading as the state bits: the phase describes the *hand*, so a gun that
                 // is back under the player's attach point is not "thrown out" even while its
                 // CurrentOwner is still null and its IsInWorld flag is still set from the throw.
-                if (!GunInHand(gun, player) || player.CurrentGun != gun) return PhaseThrownOut;
+                if (!GunInHand(gun, player)
+                    || (secondary ? player.CurrentSecondaryGun != gun : player.CurrentGun != gun))
+                    return PhaseThrownOut;
                 if (gun.CurrentOwner == null && gun.IsPreppedForThrow) return PhaseThrownOut;
                 if (gun.IsPreppedForThrow) return PhaseThrowPrep;
                 if (gun.IsCharging) return PhaseCharge;
@@ -366,29 +524,33 @@ namespace EtgMultiplayer
 
         private ushort localOperationId;
         private byte lastLocalPhase = PhaseIdle;
+        // #225: the pair shares the one monotonic operation counter (so an id never names two
+        // operations), but each hand keeps its own last phase/start, or alternating fire would
+        // overwrite the other hand's operation and the receiver's shared slot would lose edges.
+        private byte lastSecondaryPhase = PhaseIdle;
         private bool gunSwitchedThisSample;
 
         // Operation semantics, exactly as far as they can be read natively: a new operation id
         // means "a new fire/reload/charge/throw started at this sample", and the stop flag means
         // "the previous operation phase ended here, with or without a completion packet".  The
         // receiver therefore never depends on a single End event surviving.
-        private byte UpdateOperation(byte phase, Gun gun)
+        private byte UpdateOperation(byte phase, Gun gun, ref byte lastPhase, ref float phaseStartedAt)
         {
             byte flags = 0;
             bool starting = phase != PhaseIdle
-                && (phase != lastLocalPhase || (phase == PhaseFire && !gun.IsFiring));
-            if (starting && phase != lastLocalPhase)
+                && (phase != lastPhase || (phase == PhaseFire && !gun.IsFiring));
+            if (starting && phase != lastPhase)
             {
                 localOperationId++;
                 if (localOperationId == 0) localOperationId = 1;
                 flags |= 1;
-                localPhaseStartedAt = Time.unscaledTime;
+                phaseStartedAt = Time.unscaledTime;
             }
-            if (lastLocalPhase != PhaseIdle && phase != lastLocalPhase)
+            if (lastPhase != PhaseIdle && phase != lastPhase)
                 flags |= 2;                       // the previous operation phase ended here
-            if (phase == PhaseTransform && lastLocalPhase == PhaseTransform)
+            if (phase == PhaseTransform && lastPhase == PhaseTransform)
                 phase = PhaseIdle;                // the transform latch is consumed once
-            lastLocalPhase = phase;
+            lastPhase = phase;
             return flags;
         }
 
@@ -459,7 +621,7 @@ namespace EtgMultiplayer
             return phase;
         }
 
-        private float localPhaseStartedAt;
+        private float localPhaseStartedAt, secondaryPhaseStartedAt;
 
         private static void WriteQuantised(byte[] pkt, int offset, float value)
         {
@@ -477,6 +639,13 @@ namespace EtgMultiplayer
         // Only facts this process can read natively are set; a bit nobody sets stays clear.
         private static byte GunStateFlags(Gun gun, PlayerController player)
         {
+            return GunStateFlags(gun, player, false);
+        }
+
+        // #225: the state bits are per hand for the same reason as GunPhase; bit 16 still describes
+        // the body's primary hand only, so a secondary sample never invents a "holstered" reading.
+        private static byte GunStateFlags(Gun gun, PlayerController player, bool secondary)
+        {
             byte flags = 0;
             try
             {
@@ -484,12 +653,14 @@ namespace EtgMultiplayer
                 if (gun.IsReloading) flags |= 2;
                 if (gun.IsCharging) flags |= 4;
                 if (player.IsDodgeRolling) flags |= 8;
-                if (player.CurrentGun == null) flags |= 16;      // holstered / no gun in hand
+                if (!secondary && player.CurrentGun == null) flags |= 16;   // holstered / no gun in hand
                 // 32 = this gun is not attached to the player's hand right now.  It is read from
                 // the parent the game itself moves (see GunInHand): CurrentGun keeps naming a
                 // thrown gun and Gun.IsInWorld stays true after the gun has come back, so neither
                 // of those says whether it is in hand.
-                if (!GunInHand(gun, player) || player.CurrentGun != gun) flags |= 32;
+                if (!GunInHand(gun, player)
+                    || (secondary ? player.CurrentSecondaryGun != gun : player.CurrentGun != gun))
+                    flags |= 32;
             }
             catch (Exception) { }
             return flags;
@@ -576,6 +747,11 @@ namespace EtgMultiplayer
             ushort gunId = NoRemoteGun;
             ushort baseSprite = 0, collectionHash = 0, contentHash = 0, clipCount = 0;
             Vector2 hand = Vector2.zero, muzzle = Vector2.zero;
+            ushort secondaryGunId = NoRemoteGun;
+            ushort secondaryBaseSprite = 0, secondaryCollectionHash = 0, secondaryContentHash = 0,
+                secondaryClipCount = 0;
+            Vector2 secondaryHand = Vector2.zero, secondaryMuzzle = Vector2.zero;
+            bool secondaryPresent = false;
             byte variant = 0;
             try
             {
@@ -605,6 +781,34 @@ namespace EtgMultiplayer
                         muzzle = new Vector2(barrel.x - root.x, barrel.y - root.y);
                     }
                 }
+                // #225: the descriptor names the second gun too - which gun it is, its atlas/content
+                // fingerprint and the anchors the receiver places it by.  The per-sample block only
+                // carries the mutable sample (sprite/aim/hand/phase), so a receiver can never draw a
+                // pair member from a primary-gun stand-in.
+                Gun secondary = player != null ? player.CurrentSecondaryGun : null;
+                if (secondary != null)
+                {
+                    secondaryPresent = true;
+                    secondaryGunId = (ushort)secondary.PickupObjectId;
+                    tk2dBaseSprite secondarySprite = secondary.sprite;
+                    if (secondarySprite != null)
+                    {
+                        secondaryBaseSprite = (ushort)Mathf.Clamp(secondarySprite.spriteId, 0, 65535);
+                        secondaryCollectionHash = CollectionHash(secondarySprite.Collection);
+                        secondaryClipCount = (ushort)Mathf.Clamp(
+                            secondarySprite.Collection != null && secondarySprite.Collection.spriteDefinitions != null
+                                ? secondarySprite.Collection.spriteDefinitions.Length : 0, 0, 255);
+                    }
+                    secondaryContentHash = GunContentHash(secondary);
+                    Vector3 root = player.transform.position;
+                    Vector3 secondaryPos = secondary.transform.position;
+                    secondaryHand = new Vector2(secondaryPos.x - root.x, secondaryPos.y - root.y);
+                    if (secondary.barrelOffset != null)
+                    {
+                        Vector3 barrel = secondary.barrelOffset.position;
+                        secondaryMuzzle = new Vector2(barrel.x - root.x, barrel.y - root.y);
+                    }
+                }
             }
             catch (Exception) { }
             pkt[7] = gunId == NoRemoteGun ? WeaponDescriptorKindEmpty : WeaponDescriptorKindGun;
@@ -630,6 +834,18 @@ namespace EtgMultiplayer
             // (src/EtgMultiplayerWorld.cs:468, :478), and on a client that method returns the very same
             // field, so naming it here changes nothing on the client and fixes the host.
             BitConverter.GetBytes(LocalOriginBinding()).CopyTo(pkt, 36);
+            // #225: append-only secondary identity block.  An absent pair is the sentinel gun id plus
+            // an all-zero tail, so a receiver that reused a record's bytes cannot see a stale pair.
+            Array.Copy(BitConverter.GetBytes(secondaryGunId), 0, pkt, 40, 2);
+            Array.Copy(BitConverter.GetBytes(secondaryBaseSprite), 0, pkt, 42, 2);
+            Array.Copy(BitConverter.GetBytes(secondaryCollectionHash), 0, pkt, 44, 2);
+            Array.Copy(BitConverter.GetBytes(secondaryContentHash), 0, pkt, 46, 2);
+            WriteQuantised(pkt, 48, secondaryHand.x);
+            WriteQuantised(pkt, 50, secondaryHand.y);
+            WriteQuantised(pkt, 52, secondaryMuzzle.x);
+            WriteQuantised(pkt, 54, secondaryMuzzle.y);
+            pkt[56] = (byte)secondaryClipCount;
+            pkt[57] = secondaryPresent ? (byte)1 : (byte)0;
             // Native content/character changes can occur without a gun or atlas switch.
             if (lastBuiltWeaponDescriptor != null && !SameWeaponIdentity(lastBuiltWeaponDescriptor, pkt)
                 && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 8) == localEquipmentRevision)
@@ -701,10 +917,31 @@ namespace EtgMultiplayer
                 || data[5] != peer.assignedSlot || data[6] != ProtocolRevision
                 || (data[7] != WeaponDescriptorKindGun && data[7] != WeaponDescriptorKindEmpty)
                 || BitConverter.ToUInt16(data, 8) == 0
-                || (data[7] == WeaponDescriptorKindEmpty) != (BitConverter.ToUInt16(data, 10) == NoRemoteGun))
+                || (data[7] == WeaponDescriptorKindEmpty) != (BitConverter.ToUInt16(data, 10) == NoRemoteGun)
+                || data[57] > 1)
             {
                 descriptorRefused++;
                 return false;
+            }
+            // #225 (protocol 134): the secondary block is validated as one unit.  When its present
+            // bit is set it must name a real gun and the primary record must be a gun too; when it
+            // is clear the block is the sentinel gun id plus an all-zero tail, so a padded/rewritten
+            // record cannot smuggle a pair past the gate.
+            bool secondaryPresent = (data[57] & 1) != 0;
+            ushort incomingSecondaryGunId = BitConverter.ToUInt16(data, 40);
+            if (secondaryPresent)
+            {
+                if (data[7] != WeaponDescriptorKindGun || incomingSecondaryGunId == NoRemoteGun)
+                {
+                    descriptorRefused++;
+                    return false;
+                }
+            }
+            else
+            {
+                if (incomingSecondaryGunId != NoRemoteGun) { descriptorRefused++; return false; }
+                for (int i = 42; i < WeaponDescriptorSize; i++)
+                    if (data[i] != 0) { descriptorRefused++; return false; }
             }
             ushort revision = BitConverter.ToUInt16(data, 8);
             int slot = peer.assignedSlot;
@@ -717,7 +954,14 @@ namespace EtgMultiplayer
                 handAnchor = new Vector2(ReadQuantised(data, 18), ReadQuantised(data, 20)),
                 muzzleAnchor = new Vector2(ReadQuantised(data, 22), ReadQuantised(data, 24)),
                 clipCount = data[26], variant = data[27], sourceTick = BitConverter.ToUInt32(data, 28),
-                receivedAt = (long)(Time.unscaledTime * 1000f)
+                receivedAt = (long)(Time.unscaledTime * 1000f),
+                secondaryGunId = incomingSecondaryGunId,
+                secondaryBaseSpriteId = BitConverter.ToUInt16(data, 42),
+                secondaryCollectionHash = BitConverter.ToUInt16(data, 44),
+                secondaryContentHash = BitConverter.ToUInt16(data, 46),
+                secondaryHandAnchor = new Vector2(ReadQuantised(data, 48), ReadQuantised(data, 50)),
+                secondaryMuzzleAnchor = new Vector2(ReadQuantised(data, 52), ReadQuantised(data, 54)),
+                secondaryClipCount = data[56], secondaryFlags = data[57]
             };
             if (!WeaponDescriptorOriginCurrent(peer, descriptor)) { descriptorRefused++; return false; }
             RemoteWeaponDescriptor current;
@@ -932,6 +1176,12 @@ namespace EtgMultiplayer
                 // separately) and show no gun rather than a wrong one.
                 remoteGunFooterMisses++;
                 peer.remoteGunId = NoRemoteGun;
+                // #225: an invalid footer carries no trustworthy secondary block either.  The old
+                // pair must not stay on screen behind a refused sample, so it is dropped here
+                // instead of waiting for the next accepted footer.
+                secondaryFooterMisses++;
+                remoteSecondarySamples.Remove(peer.assignedSlot);
+                DisposeRemoteSecondaryGunVisual(peer.assignedSlot, "footer-invalid");
                 return;
             }
             peer.remoteGunId = BitConverter.ToUInt16(data, WeaponFooterOffset + 1);
@@ -963,6 +1213,23 @@ namespace EtgMultiplayer
                 // record below.  Nothing is sent and no footer byte changes.
                 IngestRemoteGunOperation(peer);
             }
+            // #225: the secondary block is sampled per pose, never inferred from the primary.  The
+            // decoded sample is Weapons-owned; Peer keeps describing the primary gun only.
+            RemoteSecondarySample secondary = new RemoteSecondarySample();
+            secondary.present = (data[WeaponSecondaryOffset] & 1) != 0;
+            if (secondary.present)
+            {
+                remoteSecondarySamplesReceived++;
+                secondary.spriteId = BitConverter.ToUInt16(data, WeaponSecondaryOffset + 1);
+                secondary.angle = BitConverter.ToUInt16(data, WeaponSecondaryOffset + 3);
+                secondary.state = data[WeaponSecondaryOffset + 5];
+                secondary.offset = new Vector2(ReadQuantised(data, WeaponSecondaryOffset + 6),
+                    ReadQuantised(data, WeaponSecondaryOffset + 8));
+                secondary.phase = data[WeaponSecondaryOffset + 10];
+                secondary.operationId = BitConverter.ToUInt16(data, WeaponSecondaryOffset + 11);
+                secondary.operationFlags = data[WeaponSecondaryOffset + 13];
+            }
+            remoteSecondarySamples[peer.assignedSlot] = secondary;
         }
 
         // ---- plan #215: receiver-side operation phases ------------------------------------
@@ -1149,12 +1416,21 @@ namespace EtgMultiplayer
             else if (RemoteGunShotSeen(operation.slot, operation.fireStartedAt)) operation.firePending = false;
         }
 
-        // Called from the ghost drive with the body the receiver already interpolates, so the gun
-        // uses the same sample time as the body it belongs to.
+        // Called from the ghost drive with the body the receiver already interpolates, so the guns
+        // use the same sample time as the body they belong to.  Both hands are driven from here;
+        // the secondary runs after the primary's own returns so neither hand can suppress the other.
         private void UpdateRemoteGunVisual(Peer peer, GameObject ghost)
         {
             if (peer == null || ghost == null) return;
             int slot = peer.assignedSlot;
+            UpdateRemotePrimaryGunVisual(peer, ghost, slot);
+            UpdateRemoteSecondaryGunVisual(peer, ghost, slot);
+        }
+
+        // R8.2/R8.3 primary gun drive; the pre-#225 primary path with #215's operation bookkeeping
+        // (ConsumeRemoteGunOperation) kept exactly where #215 placed it.
+        private void UpdateRemotePrimaryGunVisual(Peer peer, GameObject ghost, int slot)
+        {
             RemoteGunVisual visual;
             bool exists = remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null;
             if (exists)
@@ -1301,6 +1577,8 @@ namespace EtgMultiplayer
             visual.mirrored = mirrored;
             visual.aimAngle = peer.remoteGunAngle;
             visual.stateFlags = peer.remoteGunState;
+            visual.lastOperationId = peer.remoteOperationId;
+            visual.lastPhase = peer.remotePhase;
             remoteGunVisuals[slot] = visual;
             // lane #217: replay this sample's captured native pool calls now that the gun this
             // process draws is placed (plan §6 names this consumption point).  Only a fully
@@ -1310,6 +1588,205 @@ namespace EtgMultiplayer
             visual.drawReady = true;
             remoteGunVisuals[slot] = visual;
             LogRemoteGun(slot, peer, "drawn");
+        }
+
+        // ---- #225 secondary gun drive -----------------------------------------------------
+        // The second gun is created from the descriptor's own secondary identity (never the primary
+        // gun's resource), updated from its own sample block and retired on its own conditions.  It
+        // is deliberately not gated by the primary path: a refused/lost primary footer must not
+        // leave a stale second gun, and the primary no-gun phase must not delete a gun the shooter
+        // is still drawing.
+        private void UpdateRemoteSecondaryGunVisual(Peer peer, GameObject ghost, int slot)
+        {
+            RemoteGunVisual visual;
+            bool exists = remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null;
+            if (exists)
+            {
+                visual.drawReady = false;
+                remoteSecondaryGunVisuals[slot] = visual;
+            }
+            RemoteSecondarySample sample;
+            bool sampled = remoteSecondarySamples.TryGetValue(slot, out sample) && sample.present;
+            RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
+            if (!sampled || descriptor == null || !descriptor.present
+                || descriptor.kind != WeaponDescriptorKindGun || (descriptor.secondaryFlags & 1) == 0)
+            {
+                // A sample that names a second gun without a current descriptor naming it is waited
+                // for, counted, and never drawn from a guess.
+                if (sampled) remoteSecondaryAwaitingDescriptor++;
+                if (exists) DisposeRemoteSecondaryGunVisual(slot, sampled ? "no-descriptor" : "sample-absent");
+                return;
+            }
+            GunVisualResource resource = ResolveGunVisual(descriptor.secondaryGunId);
+            if (resource == null || resource.collection == null)
+            {
+                resource = ResolveGunVisualByHash(descriptor.secondaryCollectionHash,
+                    descriptor.secondaryBaseSpriteId);
+                if (resource != null && resource.collection != null) descriptorDrawnFromHash++;
+            }
+            if (resource == null || resource.collection == null)
+            {
+                remoteSecondaryAwaitingDescriptor++;
+                if (exists) DisposeRemoteSecondaryGunVisual(slot, "resource-missing");
+                return;
+            }
+            if (descriptor.secondaryCollectionHash != CollectionHash(resource.collection))
+            {
+                remoteSecondaryCollectionMismatches++;
+                descriptorLastRefusal = "secondary gun" + descriptor.secondaryGunId + " remote"
+                    + descriptor.secondaryCollectionHash + " local" + CollectionHash(resource.collection)
+                    + " sprite" + descriptor.secondaryBaseSpriteId;
+                if (exists) DisposeRemoteSecondaryGunVisual(slot, "collection-mismatch");
+                return;
+            }
+            if (!GunSpriteDrawable(resource, sample.spriteId))
+            {
+                remoteSecondarySpriteFallbacks++;
+                if (exists) DisposeRemoteSecondaryGunVisual(slot, "sprite-unavailable");
+                return;
+            }
+            if (!exists || visual.gunId != descriptor.secondaryGunId
+                || !object.ReferenceEquals(visual.body, ghost)
+                || !WeaponDescriptorOriginCurrent(peer, visual.origin))
+            {
+                if (exists) DisposeRemoteSecondaryGunVisual(slot, "switch");
+                visual = CreateRemoteSecondaryGunVisual(slot, ghost, descriptor, resource, sample.spriteId);
+                if (visual.go == null) return;
+            }
+            else if (visual.sprite == null || visual.spriteId != sample.spriteId
+                || !object.ReferenceEquals(visual.sprite.Collection, resource.collection))
+            {
+                if (!ApplyRemoteSecondaryGunSprite(slot, ref visual, resource, sample.spriteId)) return;
+            }
+            Vector2 centre = ghost.transform.position;
+            float angle = sample.angle * 360f / 65535f;
+            Vector2 offset = sample.offset;
+            if (offset.sqrMagnitude < 1e-6f) offset = descriptor.secondaryHandAnchor;
+            bool mirrored = MirrorGun(visual.mirrored, angle);
+            try
+            {
+                visual.go.transform.position = new Vector3(centre.x + offset.x, centre.y + offset.y,
+                    ghost.transform.position.z - 0.01f);
+                visual.go.transform.localRotation = Quaternion.Euler(0f, 0f, angle);
+                tk2dBaseSprite gunSprite = visual.sprite;
+                if (gunSprite != null)
+                {
+                    gunSprite.FlipY = mirrored;
+                    gunSprite.renderer.enabled = true;
+                    gunSprite.UpdateZDepth();
+                }
+            }
+            catch (Exception e)
+            {
+                if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
+                if (++remoteSecondarySpriteFallbacks <= 8)
+                    LogBoth("remote secondary gun placement failed: " + e.Message);
+                return;
+            }
+            visual.mirrored = mirrored;
+            visual.aimAngle = sample.angle;
+            visual.stateFlags = sample.state;
+            visual.lastOperationId = sample.operationId;
+            visual.lastPhase = sample.phase;
+            visual.drawReady = true;
+            remoteSecondaryGunVisuals[slot] = visual;
+        }
+
+        private RemoteGunVisual CreateRemoteSecondaryGunVisual(int slot, GameObject body,
+            RemoteWeaponDescriptor origin, GunVisualResource resource, ushort spriteId)
+        {
+            RemoteGunVisual visual = new RemoteGunVisual { body = body, origin = origin };
+            try
+            {
+                GameObject go = new GameObject("EtgmRemoteSecondaryGun_" + slot);
+                visual.go = go;
+                go.transform.parent = null;
+                tk2dSprite sprite = go.AddComponent<tk2dSprite>();
+                visual.sprite = sprite;
+                sprite.renderer.enabled = false;
+                if (!GunSpriteDrawable(resource, spriteId))
+                    throw new InvalidOperationException("remote secondary gun sprite unavailable");
+                sprite.SetSprite(resource.collection, spriteId);
+                visual.gunId = origin.secondaryGunId;
+                visual.spriteId = spriteId;
+                visual.created = (long)(Time.unscaledTime * 1000f);
+                remoteSecondaryVisualsCreated++;
+            }
+            catch (Exception e)
+            {
+                LogBoth("remote secondary gun visual failed for gun " + origin.secondaryGunId + ": " + e.Message);
+                if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
+                if (visual.go != null) UnityEngine.Object.Destroy(visual.go);
+                visual.go = null;
+            }
+            remoteSecondaryGunVisuals[slot] = visual;
+            return visual;
+        }
+
+        private bool ApplyRemoteSecondaryGunSprite(int slot, ref RemoteGunVisual visual,
+            GunVisualResource resource, ushort spriteId)
+        {
+            try
+            {
+                if (visual.sprite == null || !GunSpriteDrawable(resource, spriteId)) return false;
+                visual.sprite.renderer.enabled = false;
+                visual.sprite.SetSprite(resource.collection, spriteId);
+                visual.spriteId = spriteId;
+                remoteSecondarySpriteUpdates++;
+                remoteSecondaryGunVisuals[slot] = visual;
+                return true;
+            }
+            catch (Exception e)
+            {
+                if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
+                if (++remoteSecondarySpriteFallbacks <= 8)
+                    LogBoth("remote secondary gun sprite failed: " + e.Message);
+                remoteSecondaryGunVisuals[slot] = visual;
+                return false;
+            }
+        }
+
+        private void DisposeRemoteSecondaryGunVisual(int slot, string reason)
+        {
+            RemoteGunVisual visual;
+            if (!remoteSecondaryGunVisuals.TryGetValue(slot, out visual)) return;
+            if (visual.go != null)
+            {
+                if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
+                UnityEngine.Object.Destroy(visual.go);
+                remoteSecondaryVisualsDisposed++;
+            }
+            remoteSecondaryGunVisuals.Remove(slot);
+            remoteSecondaryRetired++;
+        }
+
+        // #225: one visibility decision for both guns (called from PlayerPresentation), so a hidden
+        // or downed body can never be left holding one visible gun of the pair.  Private because
+        // the peer record it takes is a private nested type (Mod.cs Peer) and both files are the
+        // same partial class; the plan's "internal" wording cannot expose a private parameter type.
+        private bool SetRemoteGunVisualsVisible(Peer peer, GameObject ghost, bool visible)
+        {
+            if (peer == null) return false;
+            int slot = peer.assignedSlot;
+            bool changed = false;
+            RemoteGunVisual visual;
+            if (remoteGunVisuals.TryGetValue(slot, out visual))
+                changed |= SetRemoteGunRendererVisible(peer, ghost, visual, visible);
+            if (remoteSecondaryGunVisuals.TryGetValue(slot, out visual))
+                changed |= SetRemoteGunRendererVisible(peer, ghost, visual, visible);
+            return changed;
+        }
+
+        private bool SetRemoteGunRendererVisible(Peer peer, GameObject ghost, RemoteGunVisual visual, bool visible)
+        {
+            if (visual.sprite == null) return false;
+            visible = visible && visual.go != null && visual.drawReady
+                && object.ReferenceEquals(visual.body, ghost)
+                && WeaponDescriptorOriginCurrent(peer, visual.origin);
+            Renderer renderer = visual.sprite.renderer;
+            if (renderer == null || renderer.enabled == visible) return false;
+            renderer.enabled = visible;
+            return true;
         }
 
         private static bool GunSpriteDrawable(GunVisualResource resource, int spriteId)
@@ -1402,6 +1879,13 @@ namespace EtgMultiplayer
         {
             List<int> slots = new List<int>(remoteGunVisuals.Keys);
             for (int i = 0; i < slots.Count; i++) DisposeRemoteGunVisual(slots[i], reason);
+            // #225: the secondary visuals and their per-sample state die with the primary ones.
+            // Ghost clearing, peer exit and floor changes all route through here, so no second gun
+            // object or stale sample can outlive the body it was drawn for.
+            List<int> secondarySlots = new List<int>(remoteSecondaryGunVisuals.Keys);
+            for (int i = 0; i < secondarySlots.Count; i++)
+                DisposeRemoteSecondaryGunVisual(secondarySlots[i], reason);
+            remoteSecondarySamples.Clear();
             InvalidateGunVisualResources();
             remoteGunLogAt.Clear();
             remoteGunDescriptors.Clear();
@@ -1541,6 +2025,28 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < scratchGunSlots.Count; i++)
                 DisposeRemoteGunVisual(scratchGunSlots[i], "body-gone");
+            // #225: the secondary visuals and their samples are pruned by the same body rule.  A
+            // peer that left, or a ghost that was rebuilt, must not leave a second gun behind.
+            scratchSecondaryGunSlots.Clear();
+            foreach (KeyValuePair<int, RemoteGunVisual> kv in remoteSecondaryGunVisuals)
+            {
+                bool alive = false;
+                foreach (KeyValuePair<int, Peer> p in remotePlayers)
+                {
+                    if (p.Value.assignedSlot != kv.Key) continue;
+                    GameObject ghost;
+                    if (ghosts.TryGetValue(p.Key, out ghost) && ghost != null
+                        && object.ReferenceEquals(kv.Value.body, ghost)
+                        && WeaponDescriptorOriginCurrent(p.Value, kv.Value.origin)) alive = true;
+                    break;
+                }
+                if (!alive) scratchSecondaryGunSlots.Add(kv.Key);
+            }
+            for (int i = 0; i < scratchSecondaryGunSlots.Count; i++)
+            {
+                DisposeRemoteSecondaryGunVisual(scratchSecondaryGunSlots[i], "body-gone");
+                remoteSecondarySamples.Remove(scratchSecondaryGunSlots[i]);
+            }
             PruneRemoteGunOperations();
         }
 
@@ -1574,6 +2080,9 @@ namespace EtgMultiplayer
             int visible = 0;
             foreach (KeyValuePair<int, RemoteGunVisual> kv in remoteGunVisuals)
                 if (kv.Value.go != null) visible++;
+            int secondaryVisible = 0;
+            foreach (KeyValuePair<int, RemoteGunVisual> kv in remoteSecondaryGunVisuals)
+                if (kv.Value.go != null) secondaryVisible++;
             return "guns=vis" + visible + "/made" + remoteGunVisualsCreated + ":dis" + remoteGunVisualsDisposed
                 + ":miss" + remoteGunFooterMisses + ":spr" + remoteGunSpriteUpdates + ":fb" + remoteGunSpriteFallbacks
                 + ":sw" + localGunSwitches + ":ooh" + remoteGunOutOfHandFrames
@@ -1581,6 +2090,12 @@ namespace EtgMultiplayer
                 + ":rst" + remoteGunOperationResets + ":stale" + remoteGunOperationStale
                 + ":rld" + remoteGunReloadWindows + ":empty" + remoteGunEmptyGuardedSamples
                 + ":outline0"
+                + ":sec=vis" + secondaryVisible + "/made" + remoteSecondaryVisualsCreated
+                + ":dis" + remoteSecondaryVisualsDisposed + ":await" + remoteSecondaryAwaitingDescriptor
+                + ":ret" + remoteSecondaryRetired + ":sw2" + localSecondarySwitches
+                + ":smp" + secondaryPresenceSamples + "/" + remoteSecondarySamplesReceived
+                + ":sfb" + remoteSecondarySpriteFallbacks + ":smis" + remoteSecondaryCollectionMismatches
+                + ":smiss" + secondaryFooterMisses
                 + " desc=ok" + descriptorAccepted + ":stale" + descriptorStale + ":hash"
                 + descriptorHashMismatch + ":gate" + descriptorGated + ":req" + descriptorRequestsSent
                 + "/" + descriptorRequestsAnswered + ":ref" + descriptorRefused
