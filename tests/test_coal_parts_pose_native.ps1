@@ -118,7 +118,11 @@ foreach ($peer in @(@('A', $peerA), @('B', $peerB))) {
     $details[$role] = [ordered]@{ schema = $row.schema; issue = $row.issue; instanceId = $row.instanceId;
         testId = $row.testId; measurement = $row.measurement; validated = $row.validated; passed = $row.passed;
         harnessFailed = $row.harnessFailed; sampleCount = $row.sampleCount; sampleDrops = $row.sampleDrops;
-        status = $row.status; seed = $row.seed; windowFrames = $row.windowFrames }
+        status = $row.status; seed = $row.seed; windowFrames = $row.windowFrames;
+        # evidence-only transparency: actor-wide non-root animator count (the ticket's closing
+        # judgement uses the bound eyes subtree count, expected exactly 1).
+        actorChildAnimatorCount = $row.child.actorChildAnimatorCount;
+        boundChildAnimatorCount = $row.child.childAnimatorCount }
     if ($row.schema -ne 1) { $gateProblems.Add($role + ': schema') }
     if ($row.issue -ne $issueId) { $gateProblems.Add($role + ': issue') }
     if ($row.instanceId -cne $instance) { $gateProblems.Add($role + ': instanceId') }

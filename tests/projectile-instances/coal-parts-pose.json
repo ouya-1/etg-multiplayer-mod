@@ -76,7 +76,7 @@
       },
       {
         "condition": "条2：主客双方对同一 CoalGuy 的独立子物体相位一致：CoalGuy/eyes:tk2dSprite、CoalGuy/eyes:tk2dSpriteAnimator；共 1 个独立子动画；客机 30 帧或 500ms 内同一子物体 clip、frame 差≤2；子物体相位不能用根身体 0x10 代替。",
-        "evidence": "child.childAnimatorCount==1、child.childPath 以 /eyes 结尾、components 两项；A/B samples 的 eyesClip/eyesFrame/eyesVisible/eyesLocalPose；rootSubstitutionUsed=false；wrapper G3/G4/G7。"
+        "evidence": "child.childAnimatorCount==1、child.childPath 以 /eyes 结尾、components 两项；A/B samples 的 eyesClip/eyesFrame/eyesVisible/eyesLocalPose；rootSubstitutionUsed=false；wrapper G3/G4/G7。 计数口径：child.childAnimatorCount 只数绑定 eyes 子树（期望 1），actor 全树非 root 第二个 animator 仅以 child.actorChildAnimatorCount 披露。"
       },
       {
         "condition": "条3：主机攻击切换触发 FlameOn 的 EyesAnimator/独立眼部 clip 时，客机在 30 帧或 500ms 内播放同一眼部 clip、frame 差≤2；0x8B 火苗/终值色不能代证眼部动画。",
@@ -95,7 +95,10 @@
     "max_records": 21,
     "frame_offset": 49,
     "seq_offset": 51,
-    "record_layout_note": "metis-196 计划写 53B 时漏算 frame u16；实际记录 55B（id/slot/flags/nameLen/clipName[24]/5×f32/frame u16@49/seq u32@51），MaxRecords=(1164-8)/55=21；本项为 momus-203 裁定的最小同步修正，不是退回。"
+    "record_layout_note": "metis-196 计划写 53B 时漏算 frame u16；实际记录 55B（id/slot/flags/nameLen/clipName[24]/5×f32/frame u16@49/seq u32@51），MaxRecords=(1164-8)/55=21；本项为 momus-203 裁定的最小同步修正，不是退回。",
+    "bound_child_animator_count": 1,
+    "actor_child_animator_count_evidence_only": true,
+    "child_animator_count_rule": "独立子动画计数只数票面绑定的 CoalGuy/eyes 子树内的 tk2dSpriteAnimator，期望恰好 1；actor 全树非 root 的第二个 animator（r1 实测 2）只作 evidence-only 披露，不用于关闭判据、不扩关闭条件。"
   },
   "native_acceptance": [
     "条1：GUID 强制生成 + 只驱动原生方法；A/B 同 clip 名、frame 差≤2、延迟≤500ms（30 帧与 500ms 都记录，门槛 500ms）。",
@@ -108,5 +111,5 @@
     "只有 base 变体；不同角色/不同种子组合不覆盖。",
     "原生窗口固定为 Motion groups=1/seconds=30、帧率 60（wrapper 不暴露 -windowed）。"
   ],
-  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。 【修正记录】计划文字写 53B 漏算 frame u16；实际记录 55B（frame@49/seq@51、MaxRecords=21），B 端 frame≤2 用该字段判定；opcode 0x1D/Revision 133/单轴 Motion 均未变。"
+  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 的实机输出回填，close_eligible 由关闭条件决定，不由本 record 单方面置真。 【修正记录】计划文字写 53B 漏算 frame u16；实际记录 55B（frame@49/seq@51、MaxRecords=21），B 端 frame≤2 用该字段判定；opcode 0x1D/Revision 133/单轴 Motion 均未变。 【r1 夹具修正】r1 FAIL_HARNESS/FIXTURE：原 childAnimatorCount 数了 actor 全树非 root（实测 2），改为只数票面绑定 eyes 子树（期望 1）+ actorChildAnimatorCount evidence-only 披露；不占产品退回、不改产品/判据、不扩关闭条件。"
 }

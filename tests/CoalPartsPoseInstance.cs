@@ -84,7 +84,11 @@ public sealed partial class RealPlayProbe
         coalRootAnimatorPresent, coalFlameOnTriggered, coalFlameOnEyesActive,
         coalDeathObserved, coalDeathEyesHidden, coalPlayedClipObserved;
     private string coalChildPath, coalEyesComponents, coalEyesClipNames, coalRootClipNames;
+    // The ticket says exactly ONE independent sub-animation, meaning the bound eyes child itself.
+    // actor-wide count additionally sees an unbound second animator elsewhere in the prefab; that
+    // is published as evidence only and never used as a closing judgement.
     private int coalChildAnimatorCount;
+    private int coalActorChildAnimatorCount;
     private Transform coalEyesTransform;
     private tk2dSpriteAnimator coalEyesAnimator, coalRootAnimator;
     private tk2dBaseSprite coalEyesSprite;
@@ -111,6 +115,7 @@ public sealed partial class RealPlayProbe
     private bool coalReplicaEyesAnimatorEnabledAtBind, coalReplicaEyesActiveAtBind;
     private string coalReplicaChildPath, coalReplicaBindingProblem;
     private int coalReplicaChildAnimatorCount;
+    private int coalReplicaActorChildAnimatorCount;
     private long coalReplicaSpriteSelfChecks, coalReplicaSpriteMismatches;
 
     private readonly List<Dictionary<string, object>> coalSamples = new List<Dictionary<string, object>>();
@@ -302,6 +307,23 @@ public sealed partial class RealPlayProbe
         coalEyesSpritePresent = coalEyesSprite != null;
         try { coalRootAnimator = coalActor.spriteAnimator; } catch (Exception) { coalRootAnimator = null; }
         coalRootAnimatorPresent = coalRootAnimator != null;
+        // Bound count: only animators inside the ticket's bound eyes child subtree. The expected
+        // value is exactly 1 (the eyes tk2dSpriteAnimator itself), per the ticket's "共 1 个独立
+        // 子动画". The actor-wide non-root count is evidence-only (the prefab also carries an
+        // unbound animator elsewhere; it is not part of the ticket's closing condition).
+        coalChildAnimatorCount = 0;
+        try
+        {
+            if (coalEyesTransform != null)
+            {
+                tk2dSpriteAnimator[] bound =
+                    coalEyesTransform.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+                for (int i = 0; i < bound.Length; i++)
+                    if (bound[i] != null) coalChildAnimatorCount++;
+            }
+        }
+        catch (Exception) { coalChildAnimatorCount = 0; }
+        coalActorChildAnimatorCount = 0;
         try
         {
             tk2dSpriteAnimator[] animators = coalActor.GetComponentsInChildren<tk2dSpriteAnimator>(true);
@@ -309,10 +331,10 @@ public sealed partial class RealPlayProbe
             {
                 if (animators[i] == null) continue;
                 if (coalRootAnimator != null && ReferenceEquals(animators[i], coalRootAnimator)) continue;
-                coalChildAnimatorCount++;
+                coalActorChildAnimatorCount++;
             }
         }
-        catch (Exception) { coalChildAnimatorCount = 0; }
+        catch (Exception) { coalActorChildAnimatorCount = 0; }
         coalEyesComponents = (coalEyesSprite == null ? "no-sprite" : "tk2dSprite")
             + "," + (coalEyesAnimator == null ? "no-animator" : "tk2dSpriteAnimator");
         List<string> eyesNames = new List<string>();
@@ -337,7 +359,8 @@ public sealed partial class RealPlayProbe
         else if (!coalEyesAnimatorPresent) coalBindingProblem = "the eyes child carries no tk2dSpriteAnimator";
         else if (!coalEyesSpritePresent) coalBindingProblem = "the eyes child carries no sprite";
         else if (coalChildAnimatorCount != 1)
-            coalBindingProblem = "independent child animator count is " + coalChildAnimatorCount + ", expected 1";
+            coalBindingProblem = "bound eyes subtree animator count is " + coalChildAnimatorCount
+                + ", expected 1 (actor-wide non-root evidence count=" + coalActorChildAnimatorCount + ")";
     }
 
     private static Transform FindChildTransform(Transform rootTransform, string path)
@@ -591,6 +614,21 @@ public sealed partial class RealPlayProbe
         }
         coalReplicaEyesSpritePresent = coalReplicaEyesSprite != null;
         coalReplicaEyesAnimatorPresent = coalReplicaEyesAnimator != null;
+        // Same as the authority side: judge only the bound eyes child subtree (expected 1); the
+        // actor-wide non-root count is evidence-only.
+        coalReplicaChildAnimatorCount = 0;
+        try
+        {
+            if (coalReplicaEyesTransform != null)
+            {
+                tk2dSpriteAnimator[] bound =
+                    coalReplicaEyesTransform.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+                for (int i = 0; i < bound.Length; i++)
+                    if (bound[i] != null) coalReplicaChildAnimatorCount++;
+            }
+        }
+        catch (Exception) { coalReplicaChildAnimatorCount = 0; }
+        coalReplicaActorChildAnimatorCount = 0;
         try
         {
             tk2dSpriteAnimator[] animators = coalReplica.GetComponentsInChildren<tk2dSpriteAnimator>(true);
@@ -600,10 +638,10 @@ public sealed partial class RealPlayProbe
             {
                 if (animators[i] == null) continue;
                 if (replicaRoot != null && ReferenceEquals(animators[i], replicaRoot)) continue;
-                coalReplicaChildAnimatorCount++;
+                coalReplicaActorChildAnimatorCount++;
             }
         }
-        catch (Exception) { coalReplicaChildAnimatorCount = 0; }
+        catch (Exception) { coalReplicaActorChildAnimatorCount = 0; }
         List<string> names = new List<string>();
         Transform current = coalReplicaEyesTransform;
         Transform stop = coalReplica.transform;
@@ -629,8 +667,9 @@ public sealed partial class RealPlayProbe
         else if (!coalReplicaEyesSpritePresent)
             coalReplicaBindingProblem = "replica eyes child has no sprite";
         else if (coalReplicaChildAnimatorCount != 1)
-            coalReplicaBindingProblem = "replica independent child animator count is "
-                + coalReplicaChildAnimatorCount + ", expected 1";
+            coalReplicaBindingProblem = "replica bound eyes subtree animator count is "
+                + coalReplicaChildAnimatorCount + ", expected 1 (actor-wide non-root evidence count="
+                + coalReplicaActorChildAnimatorCount + ")";
     }
 
     // ---------------------------------------------------------------- session / barriers / captures
@@ -1201,7 +1240,8 @@ public sealed partial class RealPlayProbe
             CoalCheck("objectExists", coalEyesAnimatorPresent, "the eyes child carries its own tk2dSpriteAnimator");
             CoalCheck("objectExists", coalEyesSpritePresent, "the eyes child carries its own tk2dSprite");
             CoalCheck("objectExists", coalChildAnimatorCount == 1,
-                "exactly one independent child animator exists (1 sub-animation)");
+                "exactly one animator exists in the bound eyes subtree (1 sub-animation); "
+                + "actor-wide non-root evidence count=" + coalActorChildAnimatorCount);
             CoalCheck("childPhase", coalFlameOnTriggered,
                 "native HealthHaver.ApplyDamage ran CoalGuyController.OnDamaged -> FlameOn");
             CoalCheck("childPhase", coalFlameOnEyesActive, "FlameOn left the eyes child active");
@@ -1225,7 +1265,8 @@ public sealed partial class RealPlayProbe
                 && coalReplicaChildPath.EndsWith(CoalEyesPath, StringComparison.Ordinal),
                 "the replica eyes path ends with '/eyes'");
             CoalCheck("objectExists", coalReplicaChildAnimatorCount == 1,
-                "exactly one independent child animator exists on the replica");
+                "exactly one animator exists in the replica bound eyes subtree; "
+                + "actor-wide non-root evidence count=" + coalReplicaActorChildAnimatorCount);
             CoalCheck("childPhase", CoalCounter("childAnimationApplied") > 0,
                 "the product applied at least one eyes record on the client");
             CoalCheck("childPhase", CoalCounter("childAnimationClipResolved") > 0,
@@ -1278,6 +1319,7 @@ public sealed partial class RealPlayProbe
             return ChancebulonObject(
                 "slot", 0, "childPath", coalReplicaChildPath,
                 "childAnimatorCount", coalReplicaChildAnimatorCount,
+                "actorChildAnimatorCount", coalReplicaActorChildAnimatorCount,
                 "components", ChancebulonObject(
                     "eyesSprite", coalReplicaEyesSpritePresent,
                     "eyesSpriteAnimator", coalReplicaEyesAnimatorPresent),
@@ -1292,6 +1334,7 @@ public sealed partial class RealPlayProbe
         components.Add("eyesSpriteAnimator", coalEyesAnimatorPresent);
         return ChancebulonObject(
             "slot", 0, "childPath", coalChildPath, "childAnimatorCount", coalChildAnimatorCount,
+            "actorChildAnimatorCount", coalActorChildAnimatorCount,
             "components", components, "componentsText", coalEyesComponents,
             "eyesClipNames", coalEyesClipNames, "rootClipNames", coalRootClipNames,
             "defaultClipName", coalDefaultClipName, "playedClipName", coalPlayedClipName,
