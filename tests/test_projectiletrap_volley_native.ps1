@@ -130,8 +130,14 @@ try{
             if([int]$trap.shootStyle -eq 2){throw "Peer $($peer.role) trap $($trap.index) uses the Beam shoot style the original refuses."}
             if($trap.hasOverride -ne $true){throw "Peer $($peer.role) trap $($trap.index) has no overrideProjectileData to prove the overwrite."}
             if($trap.hasShootPoint -ne $true -or $trap.hasShootVfx -ne $true){throw "Peer $($peer.role) trap $($trap.index) has no shootPoint or no shootVfx."}
-            if([string]::IsNullOrEmpty($trap.moduleProjectilePrefab) -or [string]::IsNullOrEmpty($trap.moduleProjectileSprite)){
-                throw "Peer $($peer.role) trap $($trap.index) module projectile has no real prefab or sprite."}
+            # The serialized module template carries sprite=null before Projectile.Start; the real
+            # sprite is measured on the bullets the trap fired (published as liveProjectile*).
+            if([string]::IsNullOrEmpty($trap.moduleProjectilePrefab) -or
+                ([string]::IsNullOrEmpty($trap.moduleProjectileSprite) -and [string]::IsNullOrEmpty($trap.liveProjectileSprite))){
+                throw "Peer $($peer.role) trap $($trap.index) module projectile has no real prefab or sprite (template=$($trap.moduleProjectileSprite) live=$($trap.liveProjectileSprite))."}
+            if([int]$trap.liveProjectileSamples -lt 1 -or $trap.liveProjectileRendererEnabled -ne $true -or
+                [double]$trap.liveProjectileWidth -le 0 -or [double]$trap.liveProjectileHeight -le 0){
+                throw "Peer $($peer.role) trap $($trap.index) fired no bullet with a real sprite, enabled renderer and real bounds (live=$($trap.liveProjectileSprite) width=$($trap.liveProjectileWidth) height=$($trap.liveProjectileHeight) renderer=$($trap.liveProjectileRendererEnabled))."}
             if($trap.moduleProjectileCollidesWithPlayer -ne $true){throw "Peer $($peer.role) trap $($trap.index) projectile cannot collide with players."}
             if([int]$trap.triggerTrapCalls -lt 1){throw "Peer $($peer.role) trap $($trap.index) never ran the original TriggerTrap."}
             if([int]$trap.beamRefusals -ne 0){throw "Peer $($peer.role) trap $($trap.index) refused a Beam trigger."}
@@ -164,6 +170,18 @@ try{
             if([int]$volley.endFrame -lt 0){throw "Peer $($peer.role) volley $($volley.ordinal) never reached a native termination."}
             if([string]::IsNullOrEmpty($volley.components) -or $volley.components -notmatch 'Projectile'){
                 throw "Peer $($peer.role) volley $($volley.ordinal) is not a real Projectile."}
+            if($Measurement -eq 'Motion'){
+                $series=@($volley.samples)
+                if($series.Count -lt 2){
+                    throw "Peer $($peer.role) volley $($volley.ordinal) published $($series.Count) per-tick sample(s), so the Motion series is not a trajectory."}
+                $previousTick=[int]$series[0].tick
+                for($sampleIndex=1;$sampleIndex -lt $series.Count;$sampleIndex++){
+                    $currentTick=[int]$series[$sampleIndex].tick
+                    if($currentTick -le $previousTick){
+                        throw "Peer $($peer.role) volley $($volley.ordinal) has a non-increasing tick series ($previousTick then $currentTick)."}
+                    $previousTick=$currentTick
+                }
+            }
         }
         if([double]$peer.worstSpawnResidual -gt 0.25){
             throw "Peer $($peer.role) spawned a bullet $($peer.worstSpawnResidual) units away from the trap's own shootPoint."}
@@ -182,6 +200,12 @@ try{
     # harness shortfall and is never a pass.
     if([int]$a.windowFrames -lt 1 -or [int]$a.windowBulletFrames -lt 1){
         throw "The measured window had no frame with live bullets (frames=$($a.windowFrames) withBullets=$($a.windowBulletFrames))."
+    }
+    # The measured window must be the requested cadence window itself; the client-request window and
+    # the termination drain are published separately (windowSeconds/drainSeconds) and never folded in.
+    foreach($peer in @($a,$b)){
+        if([double]$peer.sampleSeconds -lt ([double]$Seconds - 1.0) -or [double]$peer.sampleSeconds -gt ([double]$Seconds + 1.0)){
+            throw "Peer $($peer.role) measured window $($peer.sampleSeconds)s does not match the requested $($Seconds)s."}
     }
     # Both peers must have taken a real picture during the firing, not before it.
     foreach($peer in @($a,$b)){

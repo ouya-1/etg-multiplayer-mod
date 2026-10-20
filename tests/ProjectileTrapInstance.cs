@@ -214,6 +214,14 @@ public sealed partial class RealPlayProbe
         public bool usesOptionalFinalProjectile;
         public string moduleProjectilePrefab, moduleProjectileSprite, moduleProjectileSpriteCollection;
         public int moduleProjectileSpriteId;
+        // Live facts measured on the fired bullets (the serialized template carries no sprite before
+        // Projectile.Start; the clone's real sprite/renderer/bounds are read from the bullets the trap
+        // itself fired, and are published beside the template value instead of replacing it).
+        public string liveProjectileSprite, liveProjectileSpriteCollection;
+        public int liveProjectileSpriteId = -1;
+        public float liveProjectileWidth, liveProjectileHeight;
+        public bool liveProjectileRendererEnabled;
+        public int liveProjectileSamples;
         public float moduleProjectileDamage, moduleProjectileSpeed, moduleProjectileRange, moduleProjectileForce, moduleProjectileDamping;
         public bool moduleProjectileCollidesWithPlayer, moduleProjectileCollidesWithEnemies;
         public bool moduleProjectileCollidesWithTiles;
@@ -245,7 +253,8 @@ public sealed partial class RealPlayProbe
         public float speed, damage, range, force, damping;
         public bool overrideMatched, ownerIsNull, shooterBound, trapOwnerBound;
         public bool collidesWithPlayer, collidesWithTiles;
-        public string prefab, sprite, material;
+        public string prefab, sprite, material, spriteCollection;
+        public int spriteId = -1;
         public float width, height;
         public bool rendererEnabled;
         public string components;
@@ -267,6 +276,11 @@ public sealed partial class RealPlayProbe
         public Vector3 cameraPosition;
         public bool sampled;
         public int sampledTicks;
+        // Fixture staging: warm-up bullets exist only to calibrate the player hitbox onto the real
+        // bullet line; they are published separately and never judged.
+        public bool warmup;
+        public string projectileRuntimeType;
+        public float minPlayerDistance = Single.MaxValue;
         // 采样时机（metis-73 裁定 task-127）：SpawnProjectile 返回时 overrideProjectileData 尚未
         // SetAll、Projectile.Start 尚未执行，所以 spawn 时刻只登记对象身份；override/damage 等由
         // TriggerTrap 返回后的 postfix 回填，speed/direction 由 Start 后的首帧（或 DieInAir 兜底）回填。
@@ -312,6 +326,23 @@ public sealed partial class RealPlayProbe
     private bool projectileTrapHarnessFailed, projectileTrapUncovered;
     private string projectileTrapHarnessReason;
     private float projectileTrapStarted, projectileTrapObservedSeconds;
+    // Fixture staging / measured window (momus-73 ruling 2026-10-20): warm-up calibrates the player
+    // hitbox onto the real bullet line; the measured window is the cadence window only, and the
+    // termination drain is published separately so it can never stretch the window.
+    private bool projectileTrapWarmup = true, projectileTrapAligned, projectileTrapWindowOpen;
+    private PlayerController projectileTrapLanePlayer;
+    private Vector2 projectileTrapLaneAnchor, projectileTrapLaneDesiredCenter;
+    private float projectileTrapLaneOffsetX, projectileTrapLaneOffsetY, projectileTrapLaneResidual;
+    private float projectileTrapWorstLaneResidual;
+    private int projectileTrapLaneMisses;
+    private float projectileTrapClosestHitboxDistance = -1f;
+    private float projectileTrapWindowSeconds, projectileTrapDrainSeconds, projectileTrapWindowStartSeconds;
+    private int projectileTrapWarmupVolleys, projectileTrapAliveAtWindowClose, projectileTrapTerminatedAfterWindow;
+    private int projectileTrapWindowEndFrame = -1;
+    private int projectileTrapDisposalFallbacks;
+    // The projectile whose HandleDamage is open, so a real collision's ApplyDamage can be attributed
+    // to the bullet even when no TriggerTrap is open (the trap's own bullets hit long after it).
+    private Projectile projectileTrapHandlingProjectile;
     private int projectileTrapRequestedTraps, projectileTrapPlacedTraps;
     private bool projectileTrapCountArgPresent, projectileTrapObservationArgPresent;
     private int projectileTrapVolleysDropped, projectileTrapSamplesDropped, projectileTrapTrapsDropped;
@@ -369,19 +400,37 @@ public sealed partial class RealPlayProbe
         MethodInfo muzzle = AccessTools.Method(typeof(VFXPool), "SpawnAtLocalPosition");
         if (muzzle != null)
             observation.Patch(muzzle, postfix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapAfterMuzzleVfx"));
-        // (5) The real damage verdict on the bullet, and (6) the health change it caused.
+        // (5) The real damage verdict on the bullet, and (6) the health change it caused. The prefix
+        // only records which projectile is being handled, so a collision long after any TriggerTrap
+        // bracket can still attribute the ApplyDamage it causes to that bullet.
         MethodInfo handleDamage = AccessTools.Method(typeof(Projectile), "HandleDamage");
         if (handleDamage != null)
-            observation.Patch(handleDamage, postfix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapAfterHandleDamage"));
+            observation.Patch(handleDamage,
+                prefix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapBeforeHandleDamage"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapAfterHandleDamage"));
         MethodInfo applyDamage = AccessTools.Method(typeof(HealthHaver), "ApplyDamage");
         if (applyDamage != null)
             observation.Patch(applyDamage,
                 prefix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapBeforeApplyDamage"),
                 postfix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapAfterApplyDamage"));
-        // (7) The native termination of every spawned bullet.
+        // (7) The native termination of every spawned bullet. DieInAir marks the range/beam path
+        // first (its own body calls HandleDestruction at decompiled/Projectile.cs:1598); every other
+        // native death (tile collision :2295, actor/rigidbody collision :2367) funnels through
+        // HandleDestruction (:1428-1431). Both observers only read; endFrame is written once by
+        // whichever fires first. The prefab bullet is the base Projectile component (published as
+        // projectileRuntimeType), so no subclass override can route around this method.
         MethodInfo dieInAir = AccessTools.Method(typeof(Projectile), "DieInAir");
         if (dieInAir != null)
             observation.Patch(dieInAir, prefix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapBeforeDieInAir"));
+        MethodInfo destruction = AccessTools.Method(typeof(Projectile), "HandleDestruction");
+        if (destruction != null)
+            observation.Patch(destruction, prefix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapBeforeDestruction"));
+        // (8) Pooled bullets return through Projectile.OnDespawned. This is only a fallback for a
+        // disposal that never reached HandleDestruction, and it is published under its own class so
+        // the two paths can never be read as the same evidence.
+        MethodInfo despawned = AccessTools.Method(typeof(Projectile), "OnDespawned");
+        if (despawned != null)
+            observation.Patch(despawned, prefix: new HarmonyMethod(typeof(RealPlayProbe), "ProjectileTrapBeforeDespawned"));
     }
 
     public static void ProjectileTrapBeforeTrigger(BasicTrapController __instance)
@@ -506,8 +555,11 @@ public sealed partial class RealPlayProbe
         volley.triggerSource = p.projectileTrapTriggerSource;
         volley.spawned = __result;
         volley.projectile = projectile;
+        volley.projectileRuntimeType = projectile.GetType().FullName;
         volley.spawnFrame = Time.frameCount;
         volley.spawnPoint = __result.transform.position;
+        volley.warmup = p.projectileTrapWarmup;
+        if (volley.warmup) p.projectileTrapWarmupVolleys++;
         // 采样时机（metis-73 裁定 task-127）：这个 postfix 在 SpawnProjectile 返回处执行，此时原生
         // overrideProjectileData 还没有 SetAll（decompiled/ProjectileTrapController.cs:50-55），
         // Projectile.Start 也还没跑（Speed/Direction 仍是 0）。所以这里只登记 spawn 时刻
@@ -516,6 +568,9 @@ public sealed partial class RealPlayProbe
         // 或 DieInAir 兜底回填。
         volley.prefab = __result.name;
         volley.sprite = projectile.sprite == null ? null : projectile.sprite.name;
+        volley.spriteId = projectile.sprite == null ? -1 : projectile.sprite.spriteId;
+        volley.spriteCollection = projectile.sprite == null || projectile.sprite.Collection == null
+            ? null : projectile.sprite.Collection.name;
         volley.material = projectile.sprite == null || projectile.sprite.renderer == null
             || projectile.sprite.renderer.sharedMaterial == null ? null : projectile.sprite.renderer.sharedMaterial.name;
         volley.width = projectile.sprite == null ? 0f : projectile.sprite.GetBounds().size.x;
@@ -540,6 +595,7 @@ public sealed partial class RealPlayProbe
             + " prefab=" + volley.prefab + " sprite=" + volley.sprite
             + " collidesWithPlayer=" + volley.collidesWithPlayer
             + " at=" + volley.spawnPoint.x + "," + volley.spawnPoint.y
+            + (volley.warmup ? " warmup=true" : "")
             + " nativeReadings=deferred(native initialization runs after SpawnProjectile returns)");
     }
 
@@ -600,6 +656,14 @@ public sealed partial class RealPlayProbe
         if (!ReferenceEquals(__instance, p.projectileTrapPendingDamageHaver)) return;
         float after = __instance.GetCurrentHealth();
         ProjectileTrapVolley volley = p.projectileTrapCurrentVolley;
+        if (volley == null && p.projectileTrapHandlingProjectile != null)
+        {
+            // A real collision: no TriggerTrap bracket is open, so attribute the health change
+            // through the projectile whose HandleDamage is executing right now.
+            ProjectileTrapVolley handled;
+            if (p.projectileTrapVolleyByProjectile.TryGetValue(p.projectileTrapHandlingProjectile, out handled))
+                volley = handled;
+        }
         if (volley != null)
         {
             volley.damageFrame = p.projectileTrapPendingDamageFrame;
@@ -642,6 +706,8 @@ public sealed partial class RealPlayProbe
         p.Log("PROJECTILETRAP damage ord=" + volley.ordinal + " frame=" + volley.damageFrame
             + " before=" + volley.damageBefore + " after=" + volley.damageAfter
             + " applied=" + volley.damageApplied + " source=" + (volley.damageSourceName ?? "null"));
+        if (ReferenceEquals(p.projectileTrapHandlingProjectile, __instance))
+            p.projectileTrapHandlingProjectile = null;
     }
 
     public static void ProjectileTrapBeforeDieInAir(Projectile __instance)
@@ -657,6 +723,57 @@ public sealed partial class RealPlayProbe
             p.ProjectileTrapFinalizeMotion(volley, "dieInAir");
         volley.endFrame = Time.frameCount;
         volley.termination = "native:DieInAir";
+    }
+
+    public static void ProjectileTrapBeforeDestruction(Projectile __instance, CollisionData lcr)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.projectileTrapRunning || __instance == null) return;
+        ProjectileTrapVolley volley;
+        if (!p.projectileTrapVolleyByProjectile.TryGetValue(__instance, out volley)) return;
+        // First observer wins: the DieInAir prefix marks its path before its own body reaches
+        // HandleDestruction, so this never overwrites an earlier termination.
+        if (volley.endFrame >= 0) return;
+        if (!volley.finalized) p.ProjectileTrapFinalizeMotion(volley, "destruction");
+        volley.endFrame = Time.frameCount;
+        volley.termination = ProjectileTrapTerminationLabel(lcr);
+        p.Log("PROJECTILETRAP termination ord=" + volley.ordinal + " frame=" + volley.endFrame
+            + " kind=" + volley.termination);
+    }
+
+    // The native death class, read from the CollisionData the game itself passed in. lcr == null is
+    // NOT labelled as range: the game also reaches that form through beam removal and an explicit
+    // ForceDestruction, so it stays its own class instead of an invented cause.
+    private static string ProjectileTrapTerminationLabel(CollisionData lcr)
+    {
+        if (lcr == null) return "native:destruction(null)";
+        SpeculativeRigidbody other = lcr.OtherRigidbody;
+        if (other == null) return "native:collision(tile)";
+        if (other.healthHaver != null && instance != null && instance.ProjectileTrapIsObservedPlayer(other.healthHaver))
+            return "native:collision(player)";
+        return "native:collision(rigidbody)";
+    }
+
+    public static void ProjectileTrapBeforeDespawned(Projectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.projectileTrapRunning || __instance == null) return;
+        ProjectileTrapVolley volley;
+        if (!p.projectileTrapVolleyByProjectile.TryGetValue(__instance, out volley)) return;
+        if (volley.endFrame >= 0) return;
+        if (!volley.finalized) p.ProjectileTrapFinalizeMotion(volley, "despawn");
+        volley.endFrame = Time.frameCount;
+        volley.termination = "native:disposal(OnDespawned)";
+        p.projectileTrapDisposalFallbacks++;
+        p.Log("PROJECTILETRAP termination ord=" + volley.ordinal + " frame=" + volley.endFrame
+            + " kind=" + volley.termination + " (disposal fallback)");
+    }
+
+    public static void ProjectileTrapBeforeHandleDamage(Projectile __instance)
+    {
+        RealPlayProbe p = instance;
+        if (p == null || !p.projectileTrapRunning || __instance == null) return;
+        p.projectileTrapHandlingProjectile = __instance;
     }
 
     // ---------------------------------------------------------------- small helpers
@@ -998,7 +1115,7 @@ public sealed partial class RealPlayProbe
     private void ObserveProjectileTrapFrame()
     {
         if (!projectileTrapRunning) return;
-        if (projectileCasePhase == 2)
+        if (projectileCasePhase == 2 && projectileTrapWindowOpen)
         {
             int alive = projectileCaseMap == null ? 0 : projectileCaseMap.Count;
             projectileTrapWindowFrames++;
@@ -1024,6 +1141,18 @@ public sealed partial class RealPlayProbe
             // 不受 projectileTrapMotion 开关限制，Performance 轴同样生效。
             if (!volley.finalized) ProjectileTrapFinalizeMotion(volley, "firstFrame");
             if (volley.projectile == null || volley.endFrame >= 0) continue;
+            // 逐 tick 采样（momus-73 裁定 2026-10-20）：Motion 要求每发弹的完整逐帧位置序列，而不是
+            // 只在生成/触发返回时采一次。600/发上限不变。
+            ProjectileTrapSampleVolley(volley, volley.samples.Count);
+            // Diagnostic only (never a pass criterion): closest approach between the bullet's own
+            // hitbox centre and the staged player's hitbox centre.
+            if (projectileTrapLanePlayer != null && projectileTrapLanePlayer.specRigidbody != null
+                && volley.projectile.specRigidbody != null)
+            {
+                float laneDistance = Vector2.Distance(volley.projectile.specRigidbody.UnitCenter,
+                    projectileTrapLanePlayer.specRigidbody.UnitCenter);
+                if (laneDistance < volley.minPlayerDistance) volley.minPlayerDistance = laneDistance;
+            }
             volley.screenSamples++;
             if (!volley.cameraSampled)
             {
@@ -1040,7 +1169,101 @@ public sealed partial class RealPlayProbe
                 volley.lastOnScreenFrame = Time.frameCount;
             }
         }
+        if (projectileTrapRunning && projectileTrapAligned) ProjectileTrapHoldLane();
         if (role == "B") ObserveProjectileTrapReplicas(camera);
+    }
+
+    // Fixture staging: WarpToPoint sets the feet position, so the player's hitbox centre sits above
+    // it. Align the hitbox centre to the real bullet line (calibrated from a live warm-up bullet
+    // when one exists) and publish the measured offset and residual. Only positions change; damage,
+    // collision, permissions and invulnerability frames are untouched.
+    private void ProjectileTrapAlignPlayer(PlayerController player, ProjectileTrapVolley lineVolley)
+    {
+        if (player == null || player.specRigidbody == null) return;
+        projectileTrapLanePlayer = player;
+        Vector2 linePoint;
+        if (lineVolley != null && lineVolley.projectile != null)
+        {
+            linePoint = lineVolley.projectile.specRigidbody == null
+                ? (Vector2)lineVolley.projectile.transform.position
+                : lineVolley.projectile.specRigidbody.UnitCenter;
+            projectileTrapLaneDesiredCenter = new Vector2(linePoint.x + 6f, linePoint.y);
+        }
+        else
+        {
+            ProjectileTrapNode first = projectileTrapNodes[0];
+            projectileTrapLaneDesiredCenter = new Vector2(first.shootPointWorld.x + 6f, first.shootPointWorld.y);
+        }
+        player.WarpToPoint(projectileTrapLaneDesiredCenter, false, false);
+        Vector2 offset = player.specRigidbody.UnitCenter - projectileTrapLaneDesiredCenter;
+        projectileTrapLaneOffsetX = offset.x;
+        projectileTrapLaneOffsetY = offset.y;
+        projectileTrapLaneAnchor = projectileTrapLaneDesiredCenter - offset;
+        player.WarpToPoint(projectileTrapLaneAnchor, false, false);
+        projectileTrapLaneResidual = Vector2.Distance(player.specRigidbody.UnitCenter, projectileTrapLaneDesiredCenter);
+        if (projectileTrapLaneResidual > projectileTrapWorstLaneResidual)
+            projectileTrapWorstLaneResidual = projectileTrapLaneResidual;
+        Log("PROJECTILETRAP lane role=" + role
+            + " desired=" + projectileTrapLaneDesiredCenter.x.ToString("F3", CultureInfo.InvariantCulture)
+            + "," + projectileTrapLaneDesiredCenter.y.ToString("F3", CultureInfo.InvariantCulture)
+            + " hitboxOffset=" + offset.x.ToString("F3", CultureInfo.InvariantCulture)
+            + "," + offset.y.ToString("F3", CultureInfo.InvariantCulture)
+            + " anchor=" + projectileTrapLaneAnchor.x.ToString("F3", CultureInfo.InvariantCulture)
+            + "," + projectileTrapLaneAnchor.y.ToString("F3", CultureInfo.InvariantCulture)
+            + " residual=" + projectileTrapLaneResidual.ToString("F3", CultureInfo.InvariantCulture)
+            + " warmupVolleys=" + projectileTrapWarmupVolleys);
+    }
+
+    private void ProjectileTrapHoldLane()
+    {
+        if (projectileTrapLanePlayer == null || projectileTrapLanePlayer.specRigidbody == null) return;
+        Vector2 centre = projectileTrapLanePlayer.specRigidbody.UnitCenter;
+        // Only compensate real drift (damage knockback, physics or a peer's correction); a small
+        // float-level difference is left alone so the player is not warped every single frame.
+        if (Mathf.Abs(centre.y - projectileTrapLaneDesiredCenter.y) <= 0.15f
+            && Mathf.Abs(centre.x - projectileTrapLaneDesiredCenter.x) <= 0.75f) return;
+        projectileTrapLanePlayer.WarpToPoint(projectileTrapLaneAnchor, false, false);
+        projectileTrapLaneResidual = Vector2.Distance(projectileTrapLanePlayer.specRigidbody.UnitCenter,
+            projectileTrapLaneDesiredCenter);
+        if (projectileTrapLaneResidual > projectileTrapWorstLaneResidual)
+            projectileTrapWorstLaneResidual = projectileTrapLaneResidual;
+        if (projectileTrapLaneResidual > 0.25f) projectileTrapLaneMisses++;
+    }
+
+    private int ProjectileTrapJudgedVolleyCount()
+    {
+        int count = 0;
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+            if (!projectileTrapVolleys[i].warmup) count++;
+        return count;
+    }
+
+    private int ProjectileTrapAliveJudgedCount()
+    {
+        int count = 0;
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+            if (!projectileTrapVolleys[i].warmup && projectileTrapVolleys[i].endFrame < 0) count++;
+        return count;
+    }
+
+    private int ProjectileTrapTerminatedJudgedCount()
+    {
+        int count = 0;
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+            if (!projectileTrapVolleys[i].warmup && projectileTrapVolleys[i].endFrame >= 0) count++;
+        return count;
+    }
+
+    private int ProjectileTrapTerminatedAfterWindowCount()
+    {
+        int count = 0;
+        if (projectileTrapWindowEndFrame < 0) return 0;
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+        {
+            ProjectileTrapVolley volley = projectileTrapVolleys[i];
+            if (!volley.warmup && volley.endFrame > projectileTrapWindowEndFrame) count++;
+        }
+        return count;
     }
 
     private void ObserveProjectileTrapReplicas(Camera camera)
@@ -1246,7 +1469,8 @@ public sealed partial class RealPlayProbe
         if (role == "A")
         {
             for (int i = 0; i < projectileTrapVolleys.Count; i++)
-                if (projectileTrapVolleys[i].worldId != 0 && projectileTrapVolleys[i].endFrame < 0
+                if (!projectileTrapVolleys[i].warmup && projectileTrapVolleys[i].worldId != 0
+                    && projectileTrapVolleys[i].endFrame < 0
                     && !ids.Contains(projectileTrapVolleys[i].worldId)) ids.Add(projectileTrapVolleys[i].worldId);
             return ids;
         }
@@ -1384,17 +1608,16 @@ public sealed partial class RealPlayProbe
                 WriteProjectileTrapEvidence();
                 yield break;
             }
-            // Staging. Only positions change: the observer stands on the first trap's own fire lane so
-            // the bullet's real collision and damage can be measured, and the peer on this end of the
-            // second role stays off every lane. The trap, its prefab values, its bullet, its damage and
-            // its collision are untouched.
+            // Staging. Only positions change: both peers stand their own player on the first trap's
+            // own fire lane and place the player's hitbox centre on the real bullet line (measured
+            // after WarpToPoint; the feet position sits below the hitbox). The trap, its prefab
+            // values, its bullet, its damage, its collision and its permissions are untouched.
             ProjectileTrapNode laneTrap = projectileTrapNodes[0];
-            Vector2 lanePoint = new Vector2(laneTrap.shootPointWorld.x + 6f, laneTrap.shootPointWorld.y);
-            Vector2 offLane = new Vector2(laneTrap.shootPointWorld.x + 3f, laneTrap.shootPointWorld.y - 4f);
-            if (role == "A") player.WarpToPoint(lanePoint, false, true);
-            else player.WarpToPoint(offLane, false, true);
+            ProjectileTrapAlignPlayer(player, null);
             projectileTrapLayout = "column spacing 7 cells, row spacing 2 cells, first cell 6,6,"
-                + " lane from trap 0's own shootPoint +6 units east, off-lane point -4 units south"
+                + " both peers station their own player on trap 0's own fire lane (shootPoint +6 units"
+                + " east), hitbox UnitCenter aligned to the real bullet line by the measured collider"
+                + " offset; warm-up bullets are not judged"
                 + " (arena " + ProjectileInstanceArenaPlan.RoomWidth + "x" + ProjectileInstanceArenaPlan.RoomHeight + ")";
             yield return Barrier("projectiletrap-ready");
             projectileCaseFrames = new List<ProjectileCaseFrame>(20000);
@@ -1408,9 +1631,35 @@ public sealed partial class RealPlayProbe
             projectileTrapStarted = Time.realtimeSinceStartup;
             projectileTrapGroup = "objectExists";
             yield return Barrier("projectiletrap-observers-ready");
+            // Warm-up: the trap's own timer fires its own bullets while the hooks record them, but a
+            // warm-up bullet exists only to measure the real bullet's hitbox centre and calibrate the
+            // player onto that line; it is published separately and never judged.
+            projectileTrapWarmup = true;
+            float warmupUntil = Time.realtimeSinceStartup + 6f;
+            ProjectileTrapVolley warmupLine = null;
+            while (Time.realtimeSinceStartup < warmupUntil && warmupLine == null)
+            {
+                RefreshProjectileTrapIds();
+                for (int i = 0; i < projectileTrapVolleys.Count; i++)
+                {
+                    ProjectileTrapVolley candidate = projectileTrapVolleys[i];
+                    if (!candidate.warmup || !candidate.finalized || candidate.projectile == null) continue;
+                    warmupLine = candidate;
+                    break;
+                }
+                if (warmupLine != null) break;
+                yield return null;
+            }
+            ProjectileTrapAlignPlayer(player, warmupLine);
+            projectileTrapWarmup = false;
+            projectileTrapAligned = true;
             // The native cadence window. The traps are never touched here: their own Timer drives them.
             projectileTrapTriggerSource = "native-cadence";
-            float until = Time.realtimeSinceStartup + seconds;
+            float windowStart = Time.realtimeSinceStartup;
+            projectileTrapStarted = windowStart;
+            projectileTrapWindowStartSeconds = windowStart - projectileCaseStarted;
+            projectileTrapWindowOpen = true;
+            float until = windowStart + seconds;
             while (Time.realtimeSinceStartup < until)
             {
                 RefreshProjectileTrapIds();
@@ -1421,7 +1670,27 @@ public sealed partial class RealPlayProbe
                 }
                 yield return null;
             }
+            projectileTrapWindowOpen = false;
+            projectileTrapWindowSeconds = Time.realtimeSinceStartup - windowStart;
+            // The measured window is the cadence window itself; sampleSeconds is never stretched by
+            // the client-request window or by this drain.
+            projectileTrapObservedSeconds = projectileTrapWindowSeconds;
+            projectileTrapWindowEndFrame = Time.frameCount;
+            projectileTrapAliveAtWindowClose = ProjectileTrapAliveJudgedCount();
             RefreshProjectileTrapIds();
+            // Drain: keep observing after the measured window until every judged bullet reached its
+            // own native termination (8s bound; a longer tail is published, never folded into the
+            // window or the frame percentiles).
+            float drainStart = Time.realtimeSinceStartup;
+            float drainUntil = drainStart + 8f;
+            while (Time.realtimeSinceStartup < drainUntil && ProjectileTrapAliveJudgedCount() > 0)
+            {
+                RefreshProjectileTrapIds();
+                yield return null;
+            }
+            projectileTrapDrainSeconds = Time.realtimeSinceStartup - drainStart;
+            RefreshProjectileTrapIds();
+            projectileTrapTerminatedAfterWindow = ProjectileTrapTerminatedAfterWindowCount();
             // The client-request scenario: the native public entry the product patches, called the way
             // the game's own callers call it. Both peers keep the window open across the round trip.
             if (role == "B")
@@ -1461,7 +1730,6 @@ public sealed partial class RealPlayProbe
                     }
                 }
             }
-            projectileTrapObservedSeconds = Time.realtimeSinceStartup - projectileTrapStarted;
             projectileTrapWindowCovered = projectileTrapWindowBulletFrames > 0;
             BeginProjectileCasePhase(3); yield return new WaitForSeconds(3f);
             ProjectileTrapValidate();
@@ -1576,7 +1844,8 @@ public sealed partial class RealPlayProbe
         if (projectileTrapMotion)
         {
             bool anySampled = false;
-            for (int i = 0; i < projectileTrapVolleys.Count; i++) if (projectileTrapVolleys[i].sampled) anySampled = true;
+            for (int i = 0; i < projectileTrapVolleys.Count; i++)
+                if (!projectileTrapVolleys[i].warmup && projectileTrapVolleys[i].sampled) anySampled = true;
             if (!anySampled)
                 ProjectileTrapUncovered("the per-tick per-volley series",
                     "Motion mode records one series per volley but no volley existed to sample");
@@ -1586,11 +1855,11 @@ public sealed partial class RealPlayProbe
             // The client's own locally spawned trap bullets are the same list it recorded from its own
             // traps' native fires; they are published beside the received replicas and are never folded
             // into them, because a locally fired bullet is not evidence of replication.
-            projectileTrapLocalBulletsOnClient = projectileTrapVolleys.Count;
+            projectileTrapLocalBulletsOnClient = ProjectileTrapJudgedVolleyCount();
             ProjectileTrapCheck(true, "the client's own locally spawned trap bullets are published"
                 + " separately from its replicas: " + projectileTrapLocalBulletsOnClient);
         }
-        if (projectileTrapVolleys.Count == 0)
+        if (ProjectileTrapJudgedVolleyCount() == 0)
         {
             ProjectileTrapHarnessFailure("no bullet was produced by " + projectileTrapPlacedTraps
                 + " real trap(s) inside the window on peer " + role + ": seconds="
@@ -1604,6 +1873,7 @@ public sealed partial class RealPlayProbe
             return;
         }
         for (int i = 0; i < projectileTrapNodes.Count; i++) ProjectileTrapValidateTrap(projectileTrapNodes[i]);
+        ProjectileTrapValidateFixtureFacts();
         ProjectileTrapPublishGroups();
         projectileTrapPassed = ProjectileTrapAllChecks();
     }
@@ -1624,6 +1894,24 @@ public sealed partial class RealPlayProbe
     private void ProjectileTrapValidateTrap(ProjectileTrapNode node)
     {
         string tag = " (trap " + node.index + ")";
+        // The serialized module template carries sprite=null before Start; the real sprite and bounds
+        // are measured on the bullets this trap actually fired, and published beside the template.
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+        {
+            ProjectileTrapVolley volley = projectileTrapVolleys[i];
+            if (volley.warmup || !ReferenceEquals(volley.trap, node)) continue;
+            if (String.IsNullOrEmpty(volley.sprite)) continue;
+            if (String.IsNullOrEmpty(node.liveProjectileSprite))
+            {
+                node.liveProjectileSprite = volley.sprite;
+                node.liveProjectileSpriteCollection = volley.spriteCollection;
+                node.liveProjectileSpriteId = volley.spriteId;
+            }
+            node.liveProjectileWidth = volley.width;
+            node.liveProjectileHeight = volley.height;
+            node.liveProjectileRendererEnabled = node.liveProjectileRendererEnabled || volley.rendererEnabled;
+            node.liveProjectileSamples++;
+        }
         ProjectileTrapCheck(node.hasShootPoint, "the live trap's own shootPoint is bound, so the muzzle can exist" + tag);
         ProjectileTrapCheck(node.hasShootVfx,
             "the live trap's own shootVfx is bound (" + node.shootVfxType + ", effects=" + node.shootVfxEffectCount
@@ -1647,9 +1935,22 @@ public sealed partial class RealPlayProbe
         ProjectileTrapCheck(node.hasOverride,
             "the live trap's overrideProjectileData is bound (" + node.overrideDamage + "/" + node.overrideSpeed
             + "/" + node.overrideRange + "/" + node.overrideForce + "/" + node.overrideDamping + ")" + tag);
-        ProjectileTrapCheck(node.moduleProjectilePrefab != null && node.moduleProjectileSprite != null,
-            "the module's projectile has a real prefab and a real sprite (" + node.moduleProjectilePrefab
-            + " / " + node.moduleProjectileSprite + ")" + tag);
+        ProjectileTrapCheck(node.moduleProjectilePrefab != null
+            && (node.moduleProjectileSprite != null || node.liveProjectileSprite != null),
+            "the module's projectile has a real prefab and a real sprite (prefab=" + node.moduleProjectilePrefab
+            + ", template=" + (node.moduleProjectileSprite ?? "null")
+            + ", live=" + (node.liveProjectileSprite ?? "null") + ")" + tag);
+        ProjectileTrapCheck(node.liveProjectileSamples > 0 && node.liveProjectileRendererEnabled
+            && node.liveProjectileWidth > 0f && node.liveProjectileHeight > 0f,
+            "a fired bullet exposed its real sprite, collection, enabled renderer and real bounds (live="
+            + (node.liveProjectileSprite ?? "null") + " / " + (node.liveProjectileSpriteCollection ?? "null")
+            + " id=" + node.liveProjectileSpriteId + " " + node.liveProjectileWidth + "x" + node.liveProjectileHeight
+            + " renderer=" + node.liveProjectileRendererEnabled + ", samples=" + node.liveProjectileSamples + ")" + tag);
+        if (node.moduleProjectileSprite == null && node.liveProjectileSprite != null)
+            ProjectileTrapUncovered("the module template projectile's own sprite" + tag,
+                "the serialized module template carries sprite=null before Projectile.Start, so the authoring"
+                + " sprite value cannot be read from it; the sprite/collection/spriteId/bounds are measured on"
+                + " the fired bullets instead (live=" + node.liveProjectileSprite + ")");
         ProjectileTrapCheck(node.moduleProjectileCollidesWithPlayer,
             "the module's projectile really collides with players, so a damage collision is possible" + tag);
         ProjectileTrapCheck(!node.moduleProjectileCollidesWithEnemies,
@@ -1658,13 +1959,58 @@ public sealed partial class RealPlayProbe
         // CAP A reachability: the trap must have fired at least one volley inside the window.
         int volleys = 0;
         for (int i = 0; i < projectileTrapVolleys.Count; i++)
-            if (ReferenceEquals(projectileTrapVolleys[i].trap, node)) volleys++;
+            if (!projectileTrapVolleys[i].warmup && ReferenceEquals(projectileTrapVolleys[i].trap, node)) volleys++;
         ProjectileTrapCheck(volleys > 0,
             "the trap's own native cadence produced at least one bullet inside the window" + tag);
         if (volleys == 0)
             ProjectileTrapUncovered("the trap's own trigger result" + tag,
                 "triggerTrapCalls=" + node.triggerTrapCalls + " and no bullet was recorded for this trap; a"
                 + " trap outside GameManager.PlayerIsNearRoom never ticks (decompiled/BasicTrapController.cs:192)");
+    }
+
+    private void ProjectileTrapValidateFixtureFacts()
+    {
+        int judged = 0, baseProjectile = 0, seriesOk = 0;
+        float closest = Single.MaxValue;
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+        {
+            ProjectileTrapVolley volley = projectileTrapVolleys[i];
+            if (volley.warmup) continue;
+            judged++;
+            if (String.Equals(volley.projectileRuntimeType, typeof(Projectile).FullName, StringComparison.Ordinal))
+                baseProjectile++;
+            if (ProjectileTrapSeriesMonotonic(volley)) seriesOk++;
+            if (volley.minPlayerDistance < closest) closest = volley.minPlayerDistance;
+        }
+        // The prefab bullet is the base Projectile component (published runtime type), so no subclass
+        // override can bypass the HandleDestruction observer the termination evidence rests on.
+        ProjectileTrapCheck(judged == 0 || baseProjectile == judged,
+            "every judged bullet is the base Projectile component, so no subclass can route around the"
+            + " observed HandleDestruction: " + baseProjectile + " of " + judged);
+        // The fixture staging is itself evidenced: the player's hitbox centre must really be held on
+        // the bullet line, otherwise the damage gap would be read as a product result.
+        ProjectileTrapCheck(projectileTrapAligned && projectileTrapWorstLaneResidual <= 0.25f,
+            "the player's hitbox centre was held on the real bullet line (worst residual="
+            + projectileTrapWorstLaneResidual.ToString("F3", CultureInfo.InvariantCulture)
+            + "u, holds=" + projectileTrapLaneMisses + ")");
+        if (projectileTrapMotion)
+            ProjectileTrapCheck(judged == 0 || seriesOk == judged,
+                "Motion: every judged bullet published its own per-tick position series (>=2 strictly"
+                + " increasing ticks): " + seriesOk + " of " + judged);
+        if (closest != Single.MaxValue) projectileTrapClosestHitboxDistance = closest;
+    }
+
+    private bool ProjectileTrapSeriesMonotonic(ProjectileTrapVolley volley)
+    {
+        if (volley.samples.Count < 2) return false;
+        int previous = Convert.ToInt32(volley.samples[0]["tick"], CultureInfo.InvariantCulture);
+        for (int i = 1; i < volley.samples.Count; i++)
+        {
+            int current = Convert.ToInt32(volley.samples[i]["tick"], CultureInfo.InvariantCulture);
+            if (current <= previous) return false;
+            previous = current;
+        }
+        return true;
     }
 
     private void ProjectileTrapPublishGroups()
@@ -1681,11 +2027,13 @@ public sealed partial class RealPlayProbe
     private void ProjectileTrapGroupObject()
     {
         const string group = "objectExists";
-        int volleys = projectileTrapVolleys.Count;
+        int volleys = 0;
         int overridden = 0, atShootPoint = 0, muzzleOk = 0, trapOwnerOk = 0, terminated = 0, damageOk = 0;
-        for (int i = 0; i < volleys; i++)
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
         {
             ProjectileTrapVolley volley = projectileTrapVolleys[i];
+            if (volley.warmup) continue;
+            volleys++;
             if (volley.overrideMatched) overridden++;
             if (projectileTrapWorstSpawnResidualX1000 >= 0 && projectileTrapWorstSpawnResidualX1000 <= 250) atShootPoint++;
             if (volley.muzzleFrame >= 0 && volley.muzzleAtShootPoint) muzzleOk++;
@@ -1717,7 +2065,7 @@ public sealed partial class RealPlayProbe
         if (damageOk == 0)
             ProjectileTrapUnobserved(group, "a bullet whose real collision removed health",
                 "no bullet removed health from an observed player: the lane, the collidesWithPlayer flag"
-                + " (" + (volleys > 0 ? projectileTrapVolleys[0].collidesWithPlayer.ToString() : "n/a")
+                + " (" + (volleys > 0 ? "see per-volley collidesWithPlayer" : "n/a")
                 + "), the player's invulnerability frames and the real collision path are all published,"
                 + " and a rejected ApplyDamage is counted as rejectedTargets=" + projectileTrapDamageRejected);
     }
@@ -1765,10 +2113,10 @@ public sealed partial class RealPlayProbe
         {
             ProjectileTrapGroupCheck(group, projectileTrapHostIds.Count > 0,
                 "the authority published the trap bullets' own network ids: " + projectileTrapHostIds.Count
-                + " of " + projectileTrapVolleys.Count);
-            if (projectileTrapHostIds.Count == 0 && projectileTrapVolleys.Count > 0)
+                + " of " + ProjectileTrapJudgedVolleyCount());
+            if (projectileTrapHostIds.Count == 0 && ProjectileTrapJudgedVolleyCount() > 0)
                 ProjectileTrapUnobserved(group, "a network id for the authority's trap bullet",
-                    projectileTrapVolleys.Count + " real bullets were produced by the real trap and the"
+                    ProjectileTrapJudgedVolleyCount() + " real bullets were produced by the real trap and the"
                     + " product's own hostProjectileIds map holds none of them: the trap's bullet has"
                     + " Owner == null and no AIBulletBank, so CaptureEnemyProjectile"
                     + " (src/EtgMultiplayerProjectiles.cs:556) and HandleTrapBankProjectile"
@@ -1826,6 +2174,7 @@ public sealed partial class RealPlayProbe
         bool volleyOnScreen = false, cameraRead = false;
         for (int i = 0; i < projectileTrapVolleys.Count; i++)
         {
+            if (projectileTrapVolleys[i].warmup) continue;
             if (projectileTrapVolleys[i].cameraSampled) cameraRead = true;
             if (projectileTrapVolleys[i].onScreenSamples > 0) volleyOnScreen = true;
         }
@@ -1929,6 +2278,13 @@ public sealed partial class RealPlayProbe
                 "moduleProjectileSprite", node.moduleProjectileSprite,
                 "moduleProjectileSpriteId", node.moduleProjectileSpriteId,
                 "moduleProjectileSpriteCollection", node.moduleProjectileSpriteCollection,
+                "liveProjectileSprite", node.liveProjectileSprite,
+                "liveProjectileSpriteId", node.liveProjectileSpriteId,
+                "liveProjectileSpriteCollection", node.liveProjectileSpriteCollection,
+                "liveProjectileWidth", node.liveProjectileWidth,
+                "liveProjectileHeight", node.liveProjectileHeight,
+                "liveProjectileRendererEnabled", node.liveProjectileRendererEnabled,
+                "liveProjectileSamples", node.liveProjectileSamples,
                 "moduleProjectileComponents", node.moduleProjectileComponents,
                 "moduleProjectileDamage", node.moduleProjectileDamage,
                 "moduleProjectileSpeed", node.moduleProjectileSpeed,
@@ -1955,9 +2311,21 @@ public sealed partial class RealPlayProbe
                 "prefabNameUsedAsBankKey", false));
         }
         List<Dictionary<string, object>> volleys = new List<Dictionary<string, object>>();
+        List<Dictionary<string, object>> warmupVolleys = new List<Dictionary<string, object>>();
         for (int i = 0; i < projectileTrapVolleys.Count; i++)
         {
             ProjectileTrapVolley volley = projectileTrapVolleys[i];
+            if (volley.warmup)
+            {
+                warmupVolleys.Add(ChancebulonObject(
+                    "ordinal", volley.ordinal, "trap", volley.trap == null ? -1 : volley.trap.index,
+                    "spawnFrame", volley.spawnFrame, "finalized", volley.finalized,
+                    "speed", volley.speed, "samples", volley.samples.Count,
+                    "endFrame", volley.endFrame, "termination", volley.termination,
+                    "note", "warm-up bullet used only to calibrate the player hitbox onto the real bullet"
+                        + " line; published separately and never judged"));
+                continue;
+            }
             volleys.Add(ChancebulonObject(
                 "ordinal", volley.ordinal, "trap", volley.trap == null ? -1 : volley.trap.index,
                 "triggerOrdinal", volley.triggerOrdinal, "triggerSource", volley.triggerSource,
@@ -1986,6 +2354,8 @@ public sealed partial class RealPlayProbe
                 "firstOnScreenFrame", volley.firstOnScreenFrame, "lastOnScreenFrame", volley.lastOnScreenFrame,
                 "cameraSampled", volley.cameraSampled, "cameraAvailable", volley.cameraAvailable,
                 "cameraOrthographicSize", volley.cameraOrthographicSize, "cameraAspect", volley.cameraAspect,
+                "warmup", volley.warmup, "projectileRuntimeType", volley.projectileRuntimeType,
+                "minPlayerDistance", volley.minPlayerDistance == Single.MaxValue ? -1f : volley.minPlayerDistance,
                 "samples", volley.samples));
         }
         List<float> times = new List<float>();
@@ -2001,6 +2371,10 @@ public sealed partial class RealPlayProbe
                     + frame.ms.ToString("R", CultureInfo.InvariantCulture) + "\t" + frame.count + "\t" + frame.gc0 + "\t"
                     + frame.frame + "\t" + frame.startTick + "\t" + frame.endTick);
                 if (frame.phase != 2) continue;
+                // Percentiles are computed over the measured cadence window only; the client-request
+                // window and the termination drain are published separately and never stretch it.
+                if (frame.seconds < projectileTrapWindowStartSeconds
+                    || frame.seconds > projectileTrapWindowStartSeconds + projectileTrapWindowSeconds) continue;
                 times.Add(frame.ms); if (frame.ms > 50f) over50++; if (frame.ms > 100f) over100++;
                 if (firstGc < 0) firstGc = frame.gc0; lastGc = frame.gc0;
             }
@@ -2016,6 +2390,30 @@ public sealed partial class RealPlayProbe
         List<Dictionary<string, object>> hostIds = new List<Dictionary<string, object>>();
         for (int i = 0; i < projectileTrapHostIds.Count; i++)
             hostIds.Add(ChancebulonObject("worldId", projectileTrapHostIds[i]));
+        Dictionary<string, object> terminationCounts = new Dictionary<string, object>();
+        int judgedVolleys = 0;
+        for (int i = 0; i < projectileTrapVolleys.Count; i++)
+        {
+            ProjectileTrapVolley volley = projectileTrapVolleys[i];
+            if (volley.warmup) continue;
+            judgedVolleys++;
+            string kind = volley.termination == null ? "alive-at-validation" : volley.termination;
+            object current;
+            terminationCounts.TryGetValue(kind, out current);
+            terminationCounts[kind] = (current == null ? 0 : Convert.ToInt32(current, CultureInfo.InvariantCulture)) + 1;
+        }
+        Dictionary<string, object> laneFacts = ChancebulonObject(
+            "player", projectileTrapLanePlayer == null ? null : projectileTrapLanePlayer.name,
+            "desiredCenterX", projectileTrapLaneDesiredCenter.x, "desiredCenterY", projectileTrapLaneDesiredCenter.y,
+            "anchorX", projectileTrapLaneAnchor.x, "anchorY", projectileTrapLaneAnchor.y,
+            "hitboxOffsetX", projectileTrapLaneOffsetX, "hitboxOffsetY", projectileTrapLaneOffsetY,
+            "residual", projectileTrapLaneResidual, "worstResidual", projectileTrapWorstLaneResidual,
+            "holds", projectileTrapLaneMisses, "warmupVolleys", projectileTrapWarmupVolleys,
+            "closestHitboxDistance", projectileTrapClosestHitboxDistance,
+            "note", "fixture staging only: both peers station their own player so the player hitbox"
+                + " UnitCenter sits on the real bullet line; the measured offset is WarpToPoint's feet"
+                + " position below the hitbox. Damage, collision, permissions and invulnerability frames"
+                + " are never touched.");
         Dictionary<string, object> evidence = ChancebulonObject(
             "schema", 1, "issue", ProjectileTrapIssue, "instanceId", projectileInstanceId,
             "entryId", ProjectileTrapEntryId, "testId", ProjectileTrapTestId,
@@ -2042,6 +2440,14 @@ public sealed partial class RealPlayProbe
             "bundleScanTruncated", projectileTrapBundleTruncated, "bundleScanLimit", ProjectileTrapBundleScanMaximum,
             "scanToken", ProjectileTrapAssetToken,
             "traps", traps, "volleys", volleys, "volleyCount", volleys.Count,
+            "judgedVolleys", judgedVolleys, "warmupVolleys", warmupVolleys.Count,
+            "warmupVolleyRows", warmupVolleys,
+            "windowSeconds", projectileTrapWindowSeconds, "drainSeconds", projectileTrapDrainSeconds,
+            "windowStartSeconds", projectileTrapWindowStartSeconds,
+            "aliveAtWindowClose", projectileTrapAliveAtWindowClose,
+            "terminatedAfterWindow", projectileTrapTerminatedAfterWindow,
+            "terminationCounts", terminationCounts, "disposalFallbacks", projectileTrapDisposalFallbacks,
+            "lane", laneFacts,
             "volleysDropped", projectileTrapVolleysDropped, "volleyLimit", ProjectileTrapMaximumVolleys,
             "samplesDropped", projectileTrapSamplesDropped,
             "sampleLimit", ProjectileTrapMaximumSamples,
