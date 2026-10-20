@@ -215,6 +215,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #68: this entry's own diagnostic install. It returns immediately unless this launch selected
         // metalgearrat-laser-hold, so every other launch's hooks are unchanged.
         InstallMetalGearRatLaserDiagnostics(observation);
+        // #193: DynamiteGuy vfx/spark 子物体相位的只读诊断安装；不是本实例启动时直接返回。
+        InstallDynamitePartsPoseDiagnostics(observation);
         // #216/#217/#220/#236: the teammate-presentation recorder's read-only hooks. They are installed
         // only when the floor-progression entry is the one this launch selected.
         InstallTeammatePresentationObservation(observation);
@@ -361,6 +363,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #207: the SnakeGuy vfx child-phase entry's own per-frame sampler (a no-op unless the
         // snake-guy-parts-pose instance selected this launch).
         if (SnakeGuyPartsPoseMode) ObserveSnakeGuyPartsPoseFrame();
+        // #193: DynamiteGuy vfx/spark 子物体的逐帧采样器（不是本实例启动时为空操作）。
+        if (DynamitePartsPoseMode) ObserveDynamitePartsPoseFrame();
         // #68: this entry's own per-frame sampler, dispatched from the same LateUpdate chain and a
         // no-op unless metalgearrat-laser-hold is the instance this launch selected.
         if (MetalGearRatLaserMode) ObserveMetalGearRatLaserFrame();
@@ -1440,6 +1444,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 else if (MeduziStoneEyesMode) yield return MeduziStoneEyesChecks();
                 // #203: the Tarnisher sub-object phase entry owns its own check group.
                 else if (TarnisherPartsMode) yield return TarnisherPartsPoseChecks();
+                // #193: the DynamiteGuy sub-object phase entry owns its own check group.
+                else if (DynamitePartsPoseMode) yield return DynamitePartsPoseChecks();
                 else yield return ProjectileInstanceChecks();
                 yield break;
             }

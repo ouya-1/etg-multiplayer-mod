@@ -122,6 +122,8 @@ public static class ProjectileInstanceArenaPlan
     // #207: the SnakeGuy vfx child-phase entry needs the same peer-identical decoration-free room:
     // the child clip/frame/latency rows only join when both peers measure the same arena geometry.
     public const string SnakeGuyPartsPoseInstanceId = "snake-guy-parts-pose";
+    // #193: the DynamiteGuy sub-object phase entry (same single-instance arena path).
+    public const string DynamitePartsPoseInstanceId = "dynamite-parts-pose";
     // #81: the Blobulord entrance/death driver needs the same peer-identical, decoration-free room.
     // Its own recorded trigger (BossIntroBlobulordInstance.cs:1092) is entered through the intro
     // doer's public TriggerSequence *because* this arena is an entrance room with no boss trigger
@@ -544,6 +546,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(CircleBurstChallengeInstanceId, Default),
         new Admission(MeduziStoneEyesInstanceId, Default),
         new Admission(SnakeGuyPartsPoseInstanceId, Default),
+        new Admission(DynamitePartsPoseInstanceId, Default),
     };
 
     // The layout this launch measures in. It is a pure function of the instance id, so both peers

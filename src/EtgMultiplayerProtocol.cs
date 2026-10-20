@@ -515,6 +515,9 @@ namespace EtgMultiplayer
         //   镜像 Tarnisher/vfx、Tarnisher/shadow 的路径/挂点 + clip 名 + frame + 局部变换；旧端在
         //   `IsCompletePacket` 的 `default` 与 `IsWorldPayload` 白名单两处静默丢。形状真源是
         //   `EtgMultiplayerEnemySubPartsWire`。
+        // #193：DynamiteGuy vfx/spark 独立子物体相位（0xC6，主机 → 全体，floor，8 + 24×count，count ≤ 48）。
+        // 加法型：既有报文一个字节都不变；旧端在 IsCompletePacket/IsWorldPayload/TransportPolicy 三处静默丢弃。
+        // 本票不自升 Revision：本批 132→133 已由最先落地的 #207 一次性完成，本行保持 133。
         public const byte Revision = 133;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;

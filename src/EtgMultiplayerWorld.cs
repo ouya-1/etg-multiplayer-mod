@@ -369,6 +369,9 @@ namespace EtgMultiplayer
                 // #203：Tarnisher 的 vfx/shadow 独立子物体相位（主机 → 全体）同样是楼层状态。
                 // 少了这一行，包会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
                 || type == EnemySubPartsWire.Message
+                // #193：DynamiteGuy 的 vfx/spark 独立子物体相位（主机 → 全体）同样是楼层状态。
+                // 少了这一行，包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
+                || type == EnemyChildPoseWire.Message
                 // P5-10：Magnificence 的两个包都是楼层作用域的（状态整份 / 累计量上报）。
                 // 少了这一行，两个包都会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
                 || type == MsgMagnificenceState || type == MsgMagnificencePickup

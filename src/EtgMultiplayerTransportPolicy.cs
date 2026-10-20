@@ -349,6 +349,10 @@ namespace EtgMultiplayer
             // 下一拍 10 Hz 快照补回，逐实体逐轨道 seq 保证乱序数据报不会把子相位往回滚。少了这一行，
             // 发送边界会按 "unknownOpcodes" 显式拒发，修复等于没接上。
             Row(0xC3, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemySubParts"),
+            // #193：DynamiteGuy vfx/spark 独立子物体相位。State（高频、可丢、按当前值重发）——丢一次由
+            // 下一拍 10 Hz 快照补回，逐实体逐轨道 seq 保证乱序数据报不会把子相位往回滚。少了这一行，
+            // 发送边界会按 "unknownOpcodes" 显式拒发，修复等于没接上。opcode 0xC6 是 2026-10-20 统一裁定给本票的号段。
+            Row(0xC6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildPose"),
         };
 
         // 计划 §9.2：把 lane 配置写进调用方给的定长数组（`EgmNetLaneConfigRequest` 的

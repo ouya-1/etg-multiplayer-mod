@@ -1,0 +1,453 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // #193：DynamiteGuy 的独立子物体相位镜像（0xC6，主机 → 全体，floor 作用域）。
+    //
+    //   * 主机：与 0x10 同节拍（10 Hz）在 BroadcastEnemySnap() 尾部读注册 GUID 的
+    //     `vfx`（tk2dSpriteAnimator 当前 clip 名 hash + frame + 可见性 + 相对 actor 根的
+    //     局部位置）与 `spark`（SimpleSparksDoer.enabled 相位 + 局部位置），上限 MaxRecords
+    //     分片、逐实体逐轨道 seq 递增后广播；不改变任何原生动画/AI/伤害链。
+    //   * 客机：收到后先 Validate 再逐条应用：vfx 只启用 tk2dSpriteAnimator 并按 clipHash
+    //     反查本端同名 clip 手工贴 clip/frame（换 clip 才 Play，同 clip 内漂移>6 才限流
+    //     SetFrame，口径同 #242 根动画修正）；spark 只写 SimpleSparksDoer.enabled。
+    //     根 0x10 一个字节都不改：本通道是加法型，旧端在三处白名单静默丢弃。
+    // 线上布局/量化的真源是 EtgMultiplayerEnemyChildPoseWire；本段只做采样/应用与有界计数。
+    public partial class EtgMultiplayerPlugin
+    {
+        private const float EnemyChildPoseSampleInterval = 0.1f;
+        private const int EnemyChildPoseFrameDriftMax = 6;
+        private const float EnemyChildPoseNudgeSeconds = 0.2f;
+        private const int EnemyChildPoseMaxViews = 512;
+        private const float EnemyChildPoseLogSeconds = 10f;
+        private const int EnemyChildPoseLogCap = 24;
+
+        private sealed class ChildPoseView
+        {
+            public AIActor actor;
+            public Transform vfx;
+            public Transform spark;
+            public tk2dSpriteAnimator vfxAnimator;
+            public tk2dBaseSprite vfxSprite;
+            public MonoBehaviour sparkDoer;
+            public uint vfxSeq;
+            public uint sparkSeq;
+        }
+
+        // 客机最后应用值：driver 通过反射读 `enemyChildPoseApplied` 作为 C2 的"新通道应用"证据。
+        public sealed class AppliedChildPose
+        {
+            public ushort id;
+            public uint childHash;
+            public uint clipHash;
+            public ushort frame;
+            public short x;
+            public short y;
+            public byte flags;
+            public uint seq;
+            public float wall;
+            public bool clipResolved;
+        }
+
+        private readonly Dictionary<int, ChildPoseView> enemyChildPoseViews = new Dictionary<int, ChildPoseView>();
+        private readonly Dictionary<long, AppliedChildPose> enemyChildPoseApplied = new Dictionary<long, AppliedChildPose>();
+        private readonly Dictionary<long, uint> enemyChildPoseAppliedSeq = new Dictionary<long, uint>();
+        private readonly Dictionary<long, float> enemyChildPoseNudgeAt = new Dictionary<long, float>();
+        private readonly List<EnemyChildPoseWire.Record> enemyChildPoseBatch = new List<EnemyChildPoseWire.Record>();
+        private readonly EnemyChildPoseWire.Record enemyChildPoseScratch = new EnemyChildPoseWire.Record();
+        private readonly List<int> enemyChildPoseScratchIds = new List<int>();
+        private readonly List<long> enemyChildPoseScratchKeys = new List<long>();
+        private float enemyChildPoseLastSample;
+        private float enemyChildPoseLogTimer;
+        private int enemyChildPoseQueued;
+        private long childPoseSent, childPoseReceived, childPoseDrops, childPoseStale;
+        private long childPoseInvalid, childPoseMissing, childPoseApplied;
+        private long childClipResolved, childClipUnresolved, childAnimatorEnabled, childSparkToggles;
+        private long childPoseLogLines;
+
+        private static Transform FindEnemyChildPoseChild(Transform root, string path)
+        {
+            if (root == null || String.IsNullOrEmpty(path)) return null;
+            Transform direct = null;
+            try { direct = root.Find(path); } catch (Exception) { direct = null; }
+            if (direct != null) return direct;
+            try
+            {
+                Transform[] all = root.GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    if (all[i] == null) continue;
+                    if (!String.Equals(all[i].name, path, StringComparison.Ordinal)) continue;
+                    return all[i];
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        private MonoBehaviour FindSimpleSparksDoer(Transform child)
+        {
+            if (child == null) return null;
+            try { return child.GetComponent("SimpleSparksDoer") as MonoBehaviour; }
+            catch (Exception) { return null; }
+        }
+
+        // 解析/缓存 vfx（tk2dSpriteAnimator + tk2dBaseSprite）与 spark（SimpleSparksDoer）。
+        // vfx 必需；spark 缺失时只少一路采样，不臆造挂点、不退化成根动画器。
+        private bool BindEnemyChildPoseView(int id, AIActor actor, out ChildPoseView view)
+        {
+            view = null;
+            if (actor == null) return false;
+            ChildPoseView cached;
+            if (enemyChildPoseViews.TryGetValue(id, out cached) && cached != null
+                && ReferenceEquals(cached.actor, actor) && cached.vfx != null && cached.vfxAnimator != null)
+            {
+                view = cached;
+                return true;
+            }
+            ChildPoseView fresh = new ChildPoseView();
+            fresh.actor = actor;
+            fresh.vfx = FindEnemyChildPoseChild(actor.transform, EnemyChildPoseWire.VfxPath);
+            fresh.spark = FindEnemyChildPoseChild(actor.transform, EnemyChildPoseWire.SparkPath);
+            if (fresh.vfx != null)
+            {
+                try { fresh.vfxAnimator = fresh.vfx.GetComponent<tk2dSpriteAnimator>(); }
+                catch (Exception) { fresh.vfxAnimator = null; }
+                if (fresh.vfxAnimator == null)
+                {
+                    try
+                    {
+                        AIAnimator ai = fresh.vfx.GetComponent<AIAnimator>();
+                        if (ai != null) fresh.vfxAnimator = ai.spriteAnimator;
+                    }
+                    catch (Exception) { fresh.vfxAnimator = null; }
+                }
+                try { fresh.vfxSprite = fresh.vfx.GetComponent<tk2dBaseSprite>(); }
+                catch (Exception) { fresh.vfxSprite = null; }
+                if (fresh.vfxSprite == null && fresh.vfxAnimator != null) fresh.vfxSprite = fresh.vfxAnimator.sprite;
+            }
+            fresh.sparkDoer = FindSimpleSparksDoer(fresh.spark);
+            if (fresh.vfx == null || fresh.vfxAnimator == null)
+            {
+                childPoseMissing++;
+                return false;
+            }
+            if (enemyChildPoseViews.Count < EnemyChildPoseMaxViews) enemyChildPoseViews[id] = fresh;
+            view = fresh;
+            return true;
+        }
+
+        private EnemyChildPoseWire.Record GetEnemyChildPoseRecord(int index)
+        {
+            while (enemyChildPoseBatch.Count <= index) enemyChildPoseBatch.Add(new EnemyChildPoseWire.Record());
+            return enemyChildPoseBatch[index];
+        }
+
+        // 主机：与 0x10 同节拍，对 alive 里每个注册实体发 vfx + spark 两条记录。
+        private void BroadcastEnemyChildPose(List<KeyValuePair<int, EnemyState>> alive)
+        {
+            enemyChildPoseLogTimer += Time.unscaledDeltaTime;
+            if (enemyChildPoseLogTimer >= EnemyChildPoseLogSeconds)
+            {
+                enemyChildPoseLogTimer = 0f;
+                LogEnemyChildPose();
+            }
+            if (!sessionStarted || alive == null || alive.Count == 0) return;
+            if (Time.unscaledTime - enemyChildPoseLastSample < EnemyChildPoseSampleInterval) return;
+            enemyChildPoseLastSample = Time.unscaledTime;
+            enemyChildPoseQueued = 0;
+            for (int i = 0; i < alive.Count; i++)
+            {
+                EnemyState state = alive[i].Value;
+                if (state == null || state.actor == null) continue;
+                if (!EnemyChildPoseWire.IsRegisteredGuid(state.guid)) continue;
+                if (state.floor != hostFloorCounter) continue;
+                ChildPoseView view;
+                if (!BindEnemyChildPoseView(alive[i].Key, state.actor, out view)) continue;
+                QueueEnemyChildPoseRecord((ushort)alive[i].Key, EnemyChildPoseWire.VfxPath, view);
+                if (view.sparkDoer != null) QueueEnemyChildPoseRecord((ushort)alive[i].Key, EnemyChildPoseWire.SparkPath, view);
+            }
+            FlushEnemyChildPoseBatch();
+        }
+
+        private void QueueEnemyChildPoseRecord(ushort id, string childName, ChildPoseView view)
+        {
+            if (enemyChildPoseQueued >= EnemyChildPoseWire.MaxRecords) FlushEnemyChildPoseBatch();
+            EnemyChildPoseWire.Record record = GetEnemyChildPoseRecord(enemyChildPoseQueued);
+            record.id = id;
+            record.childHash = EnemyChildPoseWire.HashText(childName);
+            record.flags = 0;
+            if (childName == EnemyChildPoseWire.VfxPath)
+            {
+                Transform child = view.vfx;
+                tk2dSpriteAnimator animator = view.vfxAnimator;
+                tk2dSpriteAnimationClip clip = animator == null ? null : animator.CurrentClip;
+                bool clipPresent = clip != null && clip.frames != null && clip.frames.Length > 0 && clip.name != null;
+                int frame = 0;
+                if (clipPresent) frame = Mathf.Clamp(animator.CurrentFrame, 0, clip.frames.Length - 1);
+                bool visible = false;
+                try
+                {
+                    visible = view.vfxSprite != null && view.vfxSprite.renderer != null
+                        && view.vfxSprite.renderer.enabled && view.vfxSprite.gameObject.activeInHierarchy;
+                }
+                catch (Exception) { visible = false; }
+                record.flags = (byte)((visible ? EnemyChildPoseWire.FlagVisible : 0)
+                    | (animator != null && animator.enabled ? EnemyChildPoseWire.FlagEnabled : 0));
+                record.clipHash = clipPresent ? EnemyChildPoseWire.HashText(clip.name) : 0u;
+                record.frame = (ushort)frame;
+                if (child != null) FillEnemyChildPoseTransform(record, child);
+                else { record.x = 0; record.y = 0; }
+                record.seq = view.vfxSeq + 1u;
+            }
+            else
+            {
+                Transform child = view.spark;
+                MonoBehaviour doer = view.sparkDoer;
+                bool enabled = doer != null && doer.enabled;
+                record.flags = (byte)((enabled ? EnemyChildPoseWire.FlagVisible : 0)
+                    | (enabled ? EnemyChildPoseWire.FlagEnabled : 0));
+                record.clipHash = 0u;
+                record.frame = 0;
+                if (child != null) FillEnemyChildPoseTransform(record, child);
+                else { record.x = 0; record.y = 0; }
+                record.seq = view.sparkSeq + 1u;
+            }
+            enemyChildPoseQueued++;
+        }
+
+        private static void FillEnemyChildPoseTransform(EnemyChildPoseWire.Record record, Transform child)
+        {
+            Vector3 localPosition = child.localPosition;
+            record.x = EnemyChildPoseWire.QuantizePosition(localPosition.x);
+            record.y = EnemyChildPoseWire.QuantizePosition(localPosition.y);
+        }
+
+        private void FlushEnemyChildPoseBatch()
+        {
+            int queued = enemyChildPoseQueued;
+            enemyChildPoseQueued = 0;
+            int start = 0;
+            while (start < queued)
+            {
+                int count = Math.Min(EnemyChildPoseWire.MaxRecords, queued - start);
+                byte[] packet = EnemyChildPoseWire.Build(ProtocolRevision, enemyChildPoseBatch, start, count);
+                if (packet == null) break;
+                if (!BroadcastWorldPacket(packet)) break;   // 会话未开：不留账，下一拍重来
+                for (int i = 0; i < count; i++) CommitEnemyChildPoseHost(enemyChildPoseBatch[start + i]);
+                childPoseSent += count;
+                start += count;
+            }
+        }
+
+        private void CommitEnemyChildPoseHost(EnemyChildPoseWire.Record record)
+        {
+            ChildPoseView view;
+            if (!enemyChildPoseViews.TryGetValue(record.id, out view) || view == null) return;
+            if (record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath)) view.vfxSeq = record.seq;
+            else view.sparkSeq = record.seq;
+        }
+
+        // 客机：Validate 后逐条应用（seq 逐实体逐轨道拒乱序；复制体未到就丢弃，下一拍重发补回）。
+        private void HandleEnemyChildPose(byte[] data)
+        {
+            if (!IsClient) return;
+            if (!EnemyChildPoseWire.Validate(data, ProtocolRevision))
+            {
+                childPoseInvalid++;
+                return;
+            }
+            int count = data[EnemyChildPoseWire.CountOffset];
+            for (int i = 0; i < count; i++)
+            {
+                EnemyChildPoseWire.Record record = enemyChildPoseScratch;
+                if (!EnemyChildPoseWire.ReadRecord(data, i, record))
+                {
+                    childPoseInvalid++;
+                    continue;
+                }
+                childPoseReceived++;
+                long key = ((long)record.id << 32) | record.childHash;
+                uint lastApplied;
+                if (enemyChildPoseAppliedSeq.TryGetValue(key, out lastApplied)
+                    && !IsEnemySampleNewer(record.seq, lastApplied))
+                {
+                    childPoseStale++;
+                    continue;
+                }
+                EnemyState state;
+                if (!enemyStates.TryGetValue(record.id, out state) || state == null || state.actor == null)
+                {
+                    childPoseDrops++;
+                    continue;
+                }
+                ChildPoseView view;
+                if (!BindEnemyChildPoseView(record.id, state.actor, out view))
+                {
+                    childPoseMissing++;
+                    continue;
+                }
+                ApplyEnemyChildPose(view, record);
+                enemyChildPoseAppliedSeq[key] = record.seq;
+                AppliedChildPose applied = new AppliedChildPose();
+                applied.id = record.id;
+                applied.childHash = record.childHash;
+                applied.clipHash = record.clipHash;
+                applied.frame = record.frame;
+                applied.x = record.x;
+                applied.y = record.y;
+                applied.flags = record.flags;
+                applied.seq = record.seq;
+                applied.wall = Time.unscaledTime;
+                applied.clipResolved = record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath)
+                    && record.clipHash != 0u;
+                enemyChildPoseApplied[key] = applied;
+                childPoseApplied++;
+            }
+        }
+
+        private void ApplyEnemyChildPose(ChildPoseView view, EnemyChildPoseWire.Record record)
+        {
+            if (record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath))
+            {
+                tk2dSpriteAnimator animator = view.vfxAnimator;
+                if (record.clipHash != 0u && animator != null)
+                {
+                    tk2dSpriteAnimationClip clip = FindEnemyChildPoseClip(animator, record.clipHash);
+                    if (clip == null || clip.frames == null || clip.frames.Length == 0)
+                    {
+                        childClipUnresolved++;
+                    }
+                    else
+                    {
+                        childClipResolved++;
+                        if (!animator.enabled)
+                        {
+                            try { animator.enabled = true; childAnimatorEnabled++; }
+                            catch (Exception) { }
+                        }
+                        int frame = Mathf.Clamp((int)record.frame, 0, clip.frames.Length - 1);
+                        try
+                        {
+                            if (animator.CurrentClip != clip)
+                            {
+                                float startTime = (clip.fps > 0f && frame > 0)
+                                    ? Mathf.Min(frame / clip.fps, (clip.frames.Length - 0.01f) / clip.fps)
+                                    : 0f;
+                                animator.Play(clip, startTime, 0f);
+                            }
+                            else if (Mathf.Abs(animator.CurrentFrame - frame) > EnemyChildPoseFrameDriftMax)
+                            {
+                                long key = ((long)record.id << 32) | record.childHash;
+                                float lastNudge;
+                                if (!enemyChildPoseNudgeAt.TryGetValue(key, out lastNudge)
+                                    || Time.unscaledTime - lastNudge >= EnemyChildPoseNudgeSeconds)
+                                {
+                                    enemyChildPoseNudgeAt[key] = Time.unscaledTime;
+                                    animator.SetFrame(frame, false);
+                                }
+                            }
+                        }
+                        catch (Exception) { childClipUnresolved++; }
+                    }
+                }
+                if (view.vfxSprite != null && view.vfxSprite.renderer != null)
+                    view.vfxSprite.renderer.enabled = (record.flags & EnemyChildPoseWire.FlagVisible) != 0;
+                ApplyEnemyChildPoseTransform(view.vfx, record);
+            }
+            else
+            {
+                MonoBehaviour doer = view.sparkDoer;
+                bool enabled = (record.flags & EnemyChildPoseWire.FlagEnabled) != 0;
+                if (doer != null)
+                {
+                    try
+                    {
+                        if (doer.enabled != enabled)
+                        {
+                            doer.enabled = enabled;
+                            childSparkToggles++;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                ApplyEnemyChildPoseTransform(view.spark, record);
+            }
+        }
+
+        private static tk2dSpriteAnimationClip FindEnemyChildPoseClip(tk2dSpriteAnimator animator, uint clipHash)
+        {
+            if (animator == null || animator.Library == null || animator.Library.clips == null) return null;
+            tk2dSpriteAnimationClip[] clips = animator.Library.clips;
+            for (int i = 0; i < clips.Length; i++)
+            {
+                if (clips[i] == null || clips[i].name == null) continue;
+                if (EnemyChildPoseWire.HashText(clips[i].name) == clipHash) return clips[i];
+            }
+            return null;
+        }
+
+        private static void ApplyEnemyChildPoseTransform(Transform child, EnemyChildPoseWire.Record record)
+        {
+            if (child == null) return;
+            Vector3 localPosition = child.localPosition;
+            localPosition.x = EnemyChildPoseWire.DequantizePosition(record.x);
+            localPosition.y = EnemyChildPoseWire.DequantizePosition(record.y);
+            child.localPosition = localPosition;
+        }
+
+        // 实体退场/复用后视图与已应用表就没有意义了：只在表显著大于当前敌人数时扫一次。
+        private void PruneEnemyChildPoseViews()
+        {
+            if (enemyChildPoseViews.Count > enemyStates.Count + 16)
+            {
+                enemyChildPoseScratchIds.Clear();
+                foreach (KeyValuePair<int, ChildPoseView> kv in enemyChildPoseViews)
+                    if (!enemyStates.ContainsKey(kv.Key)) enemyChildPoseScratchIds.Add(kv.Key);
+                for (int i = 0; i < enemyChildPoseScratchIds.Count; i++)
+                    enemyChildPoseViews.Remove(enemyChildPoseScratchIds[i]);
+                enemyChildPoseScratchIds.Clear();
+            }
+            if (enemyChildPoseApplied.Count > enemyStates.Count * 2 + 16)
+            {
+                enemyChildPoseScratchKeys.Clear();
+                foreach (KeyValuePair<long, AppliedChildPose> kv in enemyChildPoseApplied)
+                {
+                    int id = (int)(kv.Key >> 32);
+                    if (!enemyStates.ContainsKey(id)) enemyChildPoseScratchKeys.Add(kv.Key);
+                }
+                for (int i = 0; i < enemyChildPoseScratchKeys.Count; i++)
+                    enemyChildPoseApplied.Remove(enemyChildPoseScratchKeys[i]);
+                enemyChildPoseScratchKeys.Clear();
+            }
+        }
+
+        // ClearEnemies() 的同一节点：清掉对已不存在的实体持有的子相位状态。
+        private void ClearEnemyChildPoseState()
+        {
+            enemyChildPoseViews.Clear();
+            enemyChildPoseApplied.Clear();
+            enemyChildPoseAppliedSeq.Clear();
+            enemyChildPoseNudgeAt.Clear();
+        }
+
+        private void LogEnemyChildPose()
+        {
+            if (childPoseLogLines >= EnemyChildPoseLogCap) return;
+            childPoseLogLines++;
+            LogBoth("ENEMY-CHILD-POSE sent=" + childPoseSent
+                + " rx=" + childPoseReceived
+                + " applied=" + childPoseApplied
+                + " invalid=" + childPoseInvalid
+                + " stale=" + childPoseStale
+                + " drops=" + childPoseDrops
+                + " missing=" + childPoseMissing
+                + " clipResolved=" + childClipResolved
+                + " clipUnresolved=" + childClipUnresolved
+                + " animatorEnabled=" + childAnimatorEnabled
+                + " sparkToggles=" + childSparkToggles);
+        }
+    }
+}

@@ -3446,6 +3446,7 @@ namespace EtgMultiplayer
 
             for (int start = 0; start < alive.Count; start += EnemySnapshotChunkSize)
                 BroadcastEnemySnapshotChunk(alive, start, Math.Min(EnemySnapshotChunkSize, alive.Count - start));
+            BroadcastEnemyChildPose(alive);
         }
 
         private void BroadcastEnemySnapshotChunk(List<KeyValuePair<int, EnemyState>> alive, int start, int n)
@@ -4624,6 +4625,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates) kv.Value.history.Clear();
             DropAllReplicaBodyParts();
             enemyStates.Clear();
+            ClearEnemyChildPoseState();
             pendingEnemySpawns.Clear();
             pendingEnemySpawnAt.Clear();
             pendingEnemyPoses.Clear();
@@ -5436,7 +5438,8 @@ namespace EtgMultiplayer
                 || type == MsgProjectileRemove
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
-                || type == MsgGoopOps || type == MsgGoopRequest || type == MsgGoopBaselineApplied;
+                || type == MsgGoopOps || type == MsgGoopRequest || type == MsgGoopBaselineApplied
+                || type == EnemyChildPoseWire.Message;
         }
 
         // R08（细则 §9.5）：入站授权是**时序**判据——入队时成立不代表排出时仍成立。
@@ -5953,6 +5956,8 @@ namespace EtgMultiplayer
             // #203：主机权威的 Tarnisher 独立子物体相位（vfx/shadow 路径/挂点 + clip 名 + frame
             // + 局部变换，独立于根 0x10；旧端在两处静默丢弃该 opcode）。
             else if (type == EnemySubPartsWire.Message) { if (IsClient) HandleEnemySubParts(data); }
+            // #193：DynamiteGuy 的 vfx/spark 独立子物体相位（floor 作用域、加法型）。
+            else if (type == EnemyChildPoseWire.Message) { if (IsClient) HandleEnemyChildPose(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6212,6 +6217,10 @@ namespace EtgMultiplayer
                 // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
                 case EnemySubPartsWire.Message:
                     return EnemySubPartsWire.Validate(data, ProtocolRevision);
+                // #193：DynamiteGuy vfx/spark 子物体相位包。形状的真源是 EnemyChildPoseWire（Unity-free）：
+                // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
+                case EnemyChildPoseWire.Message:
+                    return EnemyChildPoseWire.Validate(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
