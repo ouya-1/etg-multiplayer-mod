@@ -255,6 +255,7 @@ public sealed partial class RealPlayProbe
     private int helicopterLightningTrialsDiscarded, helicopterLightningKeptSeed;
     private int helicopterLightningNodeCapDropped, helicopterLightningMotionRowsDropped, helicopterLightningRemoteSampleDropped;
     private float helicopterLightningStarted, helicopterLightningObservedSeconds;
+    private int helicopterLightningRoundSeconds, helicopterLightningRoundBudgetSeconds;
     private int helicopterLightningNonFiniteMeasurements;
     private int helicopterLightningWindowFrames, helicopterLightningWindowBulletFrames, helicopterLightningWindowPeakNodes;
     private bool helicopterLightningWindowCoveredNodes;
@@ -1246,7 +1247,17 @@ public sealed partial class RealPlayProbe
             if (role == "A")
             {
                 int wanted = helicopterLightningMotion ? 1 : requestedRounds;
-                float until = Time.realtimeSinceStartup + seconds;
+                // -Seconds is the PER-ROUND budget: one complete original invocation is allowed at most
+                // this many seconds (the round coroutine's own wait cap is HelicopterLightningRoundSeconds)
+                // and the whole round sequence gets wanted x Seconds, so a Performance run of Groups=8 is
+                // not cut off after the first round by a single global 25s deadline. The measured window
+                // stays exactly Seconds after the rounds, so idle frames after the last chain are NOT
+                // folded into the frame percentiles. The wrapper publishes the same arithmetic in its
+                // receipt (roundSeconds/roundBudgetSeconds/setupMarginSeconds).
+                float roundsBudget = seconds * Math.Max(1, wanted);
+                helicopterLightningRoundSeconds = seconds;
+                helicopterLightningRoundBudgetSeconds = roundsBudget;
+                float until = Time.realtimeSinceStartup + roundsBudget;
                 // The Motion observation asks for exactly one complete original invocation, but the ticket
                 // also requires BOTH of the original's own truncation paths to be really exercised: the
                 // spawn-point-in-tile end (IsPointInTile) and the immediate OverlapCast end. Which end a
@@ -1261,8 +1272,7 @@ public sealed partial class RealPlayProbe
                 {
                     // A round is a blocking coroutine and must fit the window both peers measure, so a
                     // round only starts when its whole budget still fits.
-                    if (!search && roundsKept > 0
-                        && Time.realtimeSinceStartup + HelicopterLightningRoundSeconds >= until) break;
+                    if (!search && roundsKept > 0 && Time.realtimeSinceStartup >= until) break;
                     if (search && Time.realtimeSinceStartup >= until) break;
                     int seed = 7000001 + seedRound * 7919;
                     yield return StartCoroutine(HelicopterLightningFireRound(seedRound, seed));
@@ -2053,6 +2063,11 @@ public sealed partial class RealPlayProbe
             "remoteIdCapDropped", helicopterLightningRemoteIdCapDroppedIds.Count,
             "remoteIdLimit", HelicopterLightningRemoteMaximumIds,
             "remoteSampleLimit", HelicopterLightningRemoteMaximumSamples,
+            // The budget arithmetic, published so a reader can see the round sequence was not cut short:
+            // -Seconds is per round, the round sequence gets Groups x Seconds, the measured window stays
+            // Seconds after the last round (never the idle time after the chains).
+            "roundSeconds", helicopterLightningRoundSeconds,
+            "roundBudgetSeconds", helicopterLightningRoundBudgetSeconds,
             "windowFrames", helicopterLightningWindowFrames,
             "windowBulletFrames", helicopterLightningWindowBulletFrames,
             "windowPeakBullets", helicopterLightningWindowPeakNodes,
@@ -2084,7 +2099,7 @@ public sealed partial class RealPlayProbe
             "cleanupActorDestroyed", helicopterLightningActor != null,
             "cleanupSources", helicopterLightningSourceObjects.Count,
             "cleanupNodesEnded", helicopterLightningNodesEnded,
-            "boundary", "One complete original HelicopterLightning1 invocation per recorded seed: the root script fires its own six LightningBullet nodes and each node fires at most one same-class child from its own Top(), so the probe never constructs a bullet and never calls Fire itself. The node class is PRIVATE in the original (decompiled/HelicopterLightning1.cs:9), so its identity is resolved at runtime and its state is read by field name; an unresolvable field is published as unobserved rather than answered by a substitute. The original passes NO bank key (Bullet() with a null bankName), so the entry it really used is the bank's own default resolution and is published under the bank's own name -- the source's field defaults are never presented as the prefab's values and no key is invented from the \"Lightning\" name. The nodes' own random draws (the 20% turn, the +-0.3 lateral offset) are measured and published per node and are never compared against a fabricated value; the sign flip the ticket calls out as 原版反向 is published as a per-chain observation, never as a sync defect. Every asserted number is one of the original's own constants (Dist 0.8, MaxBulletDepth 40, RandomOffset 0.3, TurnAngle 30, Wait(2), Wait(30), the six roots and their signs/counters, QuantizeFloat(aim, 45)). The theoretical 246-node ceiling (6 chains x 41 nodes) is asserted only as an upper bound because the ticket itself says it is not guaranteed to be reached; the depth actually reached is published instead. rendererEnabled is Unity's Renderer.enabled component flag and is never presented as evidence that a node reached the screen; onScreenSamples is the separate, real viewport evidence. The in-fire PNGs are the human-checkable artifact and their rows carry the request frame and say so. Motion keeps exactly ONE complete invocation, but searches the published seed list 7000001+i*7919 (bounded by the same eight-round cap and the same seconds budget) until the kept round really exercised BOTH of the original's own truncation classes; every non-qualifying attempt is discarded before Validate and published under motionTrialSeeds/motionTrialsDiscarded, so it never becomes evidence and the uncovered gate is unchanged.");
+            "boundary", "One complete original HelicopterLightning1 invocation per recorded seed: the root script fires its own six LightningBullet nodes and each node fires at most one same-class child from its own Top(), so the probe never constructs a bullet and never calls Fire itself. The node class is PRIVATE in the original (decompiled/HelicopterLightning1.cs:9), so its identity is resolved at runtime and its state is read by field name; an unresolvable field is published as unobserved rather than answered by a substitute. The original passes NO bank key (Bullet() with a null bankName), so the entry it really used is the bank's own default resolution and is published under the bank's own name -- the source's field defaults are never presented as the prefab's values and no key is invented from the \"Lightning\" name. The nodes' own random draws (the 20% turn, the +-0.3 lateral offset) are measured and published per node and are never compared against a fabricated value; the sign flip the ticket calls out as 原版反向 is published as a per-chain observation, never as a sync defect. Every asserted number is one of the original's own constants (Dist 0.8, MaxBulletDepth 40, RandomOffset 0.3, TurnAngle 30, Wait(2), Wait(30), the six roots and their signs/counters, QuantizeFloat(aim, 45)). The theoretical 246-node ceiling (6 chains x 41 nodes) is asserted only as an upper bound because the ticket itself says it is not guaranteed to be reached; the depth actually reached is published instead. rendererEnabled is Unity's Renderer.enabled component flag and is never presented as evidence that a node reached the screen; onScreenSamples is the separate, real viewport evidence. The in-fire PNGs are the human-checkable artifact and their rows carry the request frame and say so. Motion keeps exactly ONE complete invocation, but searches the published seed list 7000001+i*7919 (bounded by the same eight-round cap and the same seconds budget) until the kept round really exercised BOTH of the original's own truncation classes; every non-qualifying attempt is discarded before Validate and published under motionTrialSeeds/motionTrialsDiscarded, so it never becomes evidence and the uncovered gate is unchanged. -Seconds is the PER-ROUND budget: each original invocation owns at most Seconds of round time (published as roundSeconds), the round sequence owns Groups x Seconds (published as roundBudgetSeconds, and the wrapper's ready receipt carries the same arithmetic), and the measured window is the Seconds AFTER the last round -- so a Performance run of eight groups really runs all eight rounds while the frame percentiles never absorb the idle time after the chains.");
         fsData serialized;
         fsResult result = new fsSerializer().TrySerialize(data, out serialized);
         if (result.Failed)

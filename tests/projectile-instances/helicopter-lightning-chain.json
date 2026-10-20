@@ -94,7 +94,8 @@
     "重复完整原版六支链，记录实际而非理论 246 上限的在场/创建/退出峰值",
     "测量窗口必须真的包含有活节点的帧；空场窗口记 FAIL_HARNESS",
     "不删弹、不隐藏特效、不减伤害或碰撞以伪造压力收益",
-    "轨迹与低开销帧耗时分别测量；记 p50/p95/p99/max、超过 50ms 与 100ms 帧数、GC0 与未覆盖项"
+    "轨迹与低开销帧耗时分别测量；记 p50/p95/p99/max、超过 50ms 与 100ms 帧数、GC0 与未覆盖项",
+    "预算口径（2026-10-20 lead 裁定）：-Seconds 按每轮解释，全局轮预算 = Groups × Seconds（wrapper 另加 setupMargin 只用于超时上限，不进入判据）；Performance 的 Groups 轮必须全部跑满，每轮仍受 driver 自己的 25s 轮上限约束；测量窗仍是最后一轮结束之后的 Seconds，轮内活节点帧计入 performance 组，空场窗口/少轮均记 FAIL_HARNESS"
   ],
   "closure_requires": [
     "native",
@@ -120,8 +121,9 @@
     "groups_motion": 1,
     "groups_performance": 8,
     "seconds": 25,
+    "seconds_interpretation": "seconds 是每轮时长（PER-ROUND），不是整个 run 的单一全局预算：一次完整原版调用最多占用 Seconds 秒轮预算（driver 自己的 25s 轮 coroutine 上限不变），全局轮预算 = Groups × Seconds；wrapper 另加 setupMargin（180s）供启动/屏障/测量窗/存档审计，并把 roundSeconds/roundBudgetSeconds/setupMarginSeconds 写入回执，driver 证据同时发布 roundSeconds/roundBudgetSeconds，两端互相校验。",
     "fixture_health": 1000,
-    "implementation_note": "已实现可执行原生入口，镜像 #75 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved/uncovered 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）。驱动只跟随真实脚本自己的链：Fire 的 prefix/postfix 对记录真正发出子节点的父子弹（Bullet.Fire 只在发起者是 Script 时复制 RootTransform，而链节点是普通 Bullet，所以子节点继承不到任何父信息，只能按调用栈归属）；Bullet.DoTick 的 postfix 采样节点自己的私有链状态与脚本位置；BulletScriptBehavior.HandleBulletDestruction 的 prefix 记原生 DestroyType；节点寿命按 Bullet.DoTick 与 Bullet.Task.Tick 的真实语义推为 32 tick 并在证据里给出推导。私有嵌套类型 LightningBullet 用 AccessTools.Inner 在运行时解析身份、按字段名读取 m_direction/m_sign/m_maxRemainingBullets/m_timeSinceLastTurn/m_truePosition；解析不到时发布为 unobserved 而不是用替代值作答。Motion 观察在固定 8 轮上限与既有 25s 预算内做有界种子搜索（seed=7000001+i*7919），直到保留的一轮同时出现 IsPointInTile 生成点截断与立即 OverlapCast 截断；未保留的尝试在 Validate 前整轮丢弃（链/节点/worldId/来源计数回滚）并以 motionTrialSeeds/motionTrialsDiscarded/motionKeptSeed 发布，保留轮数仍为 1，不作为证据也不放宽 uncovered 门。尚未运行游戏，没有原生结果，不得读作通过。零寿命节点（spawnTick==endTick）单列 zeroLifetimeIds：跨端覆盖门只要求 lifetime>=1 tick 的节点被客机收到；零寿命节点以主机侧创建/销毁证据 + clientNotVisible=expected(0-lifetime) 记录，实际是否收到另记 clientVisibleActual。",
+    "implementation_note": "已实现可执行原生入口，镜像 #75 的观察形状（room 相机夹具、objectExists/screenVisible/peersSync/performance 四组结论、unobserved/uncovered 清单、开火期间两端截图、B 端按 remoteProjectiles 的 worldId 逐 id 校验复制体并核轨迹序列）。驱动只跟随真实脚本自己的链：Fire 的 prefix/postfix 对记录真正发出子节点的父子弹（Bullet.Fire 只在发起者是 Script 时复制 RootTransform，而链节点是普通 Bullet，所以子节点继承不到任何父信息，只能按调用栈归属）；Bullet.DoTick 的 postfix 采样节点自己的私有链状态与脚本位置；BulletScriptBehavior.HandleBulletDestruction 的 prefix 记原生 DestroyType；节点寿命按 Bullet.DoTick 与 Bullet.Task.Tick 的真实语义推为 32 tick 并在证据里给出推导。私有嵌套类型 LightningBullet 用 AccessTools.Inner 在运行时解析身份、按字段名读取 m_direction/m_sign/m_maxRemainingBullets/m_timeSinceLastTurn/m_truePosition；解析不到时发布为 unobserved 而不是用替代值作答。Performance 的 -Seconds 按每轮解释、全局轮预算 = Groups × Seconds（wrapper 加 setupMargin 仅供超时，不进入判据），Groups 轮全部跑满后测量窗仍为 Seconds；wrapper 与 driver 证据互相校验 roundSeconds/roundBudgetSeconds。Motion 观察在固定 8 轮上限与既有 25s 预算内做有界种子搜索（seed=7000001+i*7919），直到保留的一轮同时出现 IsPointInTile 生成点截断与立即 OverlapCast 截断；未保留的尝试在 Validate 前整轮丢弃（链/节点/worldId/来源计数回滚）并以 motionTrialSeeds/motionTrialsDiscarded/motionKeptSeed 发布，保留轮数仍为 1，不作为证据也不放宽 uncovered 门。尚未运行游戏，没有原生结果，不得读作通过。零寿命节点（spawnTick==endTick）单列 zeroLifetimeIds：跨端覆盖门只要求 lifetime>=1 tick 的节点被客机收到；零寿命节点以主机侧创建/销毁证据 + clientNotVisible=expected(0-lifetime) 记录，实际是否收到另记 clientVisibleActual。",
     "status": "wired_not_run"
   },
   "native_status_detail": "已接线未运行：驱动、实例记录与包装脚本均已就位，但没有任何原生结果。驱动已在本仓夹具编译单元（runner 的 RealPlayProbe.dll 那一份，63 个源 + 截断 guard）中独立编译通过；这不等于原生通过。",

@@ -45,6 +45,15 @@ if(-not $Out.StartsWith($build,[StringComparison]::OrdinalIgnoreCase) -or (Test-
 $ancestor=[IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($Out))
 while($null -ne $ancestor){if($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Output has a reparse ancestor.'};$ancestor=$ancestor.Parent}
 if(Get-Process -Name EtG -ErrorAction SilentlyContinue){throw 'Existing game; nothing launched.'}
+# -Seconds is the PER-ROUND duration, not one global run budget: one complete original invocation may
+# own at most Seconds of round time (the driver's own round coroutine cap), the whole round sequence gets
+# Groups x Seconds, and setupMargin covers game start, barriers, the measured window and the save/teardown
+# audit. The driver receives the same arithmetic for its round budget (published as roundSeconds /
+# roundBudgetSeconds) and this receipt records it, so a Performance run of eight groups really runs all
+# eight rounds instead of being cut off after the first one by a single 25s deadline.
+$globalBudgetSeconds=[int]$Groups*[int]$Seconds
+$setupMarginSeconds=180
+$timeoutSeconds=[Math]::Max(360,$globalBudgetSeconds+$setupMarginSeconds)
 $pwsh='C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe'
 $ProductPath=(Resolve-Path -LiteralPath $ProductPath).Path
 $productHash=(Get-FileHash -LiteralPath $ProductPath).Hash
@@ -56,7 +65,7 @@ if(-not $manifest.ok -or $manifest.stage -cne 'compiled' -or $manifest.retained.
 foreach($name in @('GIT_CONFIG_KEY_0','GIT_CONFIG_VALUE_0','GIT_CONFIG_COUNT')){[Environment]::SetEnvironmentVariable($name,$null,'Process')}
 $receipt=[ordered]@{
     schema=1;issue=70;projectileId='PRJ-BOSS-HELICOPTER-LIGHTNING';testId='helicopter-lightning-nodes';case=$instance;mode='Native';status='INCOMPLETE'
-    measurement=$Measurement;groups=$Groups;seconds=$Seconds;branch=$record.native_entry.branch
+    measurement=$Measurement;groups=$Groups;seconds=$Seconds;roundSeconds=$Seconds;roundBudgetSeconds=$globalBudgetSeconds;setupMarginSeconds=$setupMarginSeconds;branch=$record.native_entry.branch
     head=(git -C $project rev-parse HEAD);productSourceCommit=$manifest.baseline.head;productPath=$ProductPath;productSha256=$productHash
     productManifest=@{path=$manifestPath;sha256=(Get-FileHash -LiteralPath $manifestPath).Hash;sources=$manifest.identityFence.sources.digest;sourceCount=$manifest.identityFence.sources.count}
     instanceCaseSha256=$recordHash;wrapperSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
@@ -83,7 +92,7 @@ try{
         # driver publishes whether the fixture really owned the camera while the chains ran, and a
         # fixture that never posed the camera leaves the run unobserved rather than a pass.
         '-ClockSource','product','-CameraView','room','-GraphicsBackend','native',
-        '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',360)
+        '-GraphicsThreading','default','-ScreenshotCapture','unity','-TimeoutSeconds',$timeoutSeconds)
     & $pwsh @arguments 2>&1|Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit=$LASTEXITCODE
     if($LASTEXITCODE -ne 0){throw "Native runner exited $LASTEXITCODE; inspect original runner.log."}
@@ -147,6 +156,15 @@ try{
         if($kept.Count -ne 1){throw "Motion must keep exactly one complete invocation (kept=$($kept.Count))."}
         if(@($a.rounds).Count -ne 1){throw "Motion published $(@($a.rounds).Count) rounds; discard attempts must not be evidence."}
         if([int]$a.motionTrialsDiscarded -ne ($trialSeeds.Count - 1)){throw 'The Motion trial ledger and the kept round disagree.'}
+    }
+    # -Seconds is per-round on both sides: the driver must have received exactly Seconds per round and a
+    # round budget of Groups x Seconds, and a Performance run must have really kept all Groups complete
+    # rounds (the driver's own loop fails as a harness shortfall otherwise, but the receipt says it too).
+    if([int]$a.roundSeconds -ne [int]$Seconds -or [int]$a.roundBudgetSeconds -ne $globalBudgetSeconds){
+        throw "The driver's round budget ($($a.roundSeconds)s x $($a.groups) = $($a.roundBudgetSeconds)s) does not match the wrapper's per-round interpretation ($Seconds s x $Groups = $globalBudgetSeconds s)."
+    }
+    if($Measurement -eq 'Performance' -and $kept.Count -ne [int]$Groups){
+        throw "Performance must keep all $Groups complete rounds (kept=$($kept.Count))."
     }
     if([int]$a.nodesCreated -lt 1 -or [int]$a.nodesEnded -lt 1){throw 'The authority recorded no original node at all.'}
     if([int]$a.nodesCreated -gt [int]$a.nodeCap){throw "The recorded node population exceeded the driver's own cap ($($a.nodesCreated) > $($a.nodeCap))."}
