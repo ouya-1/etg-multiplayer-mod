@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "issue_id": 205,
+  "instance": "mouser-parts-death",
+  "test_id": "enemy-presentation-discovery:mouser-parts-death",
+  "issue_title": "[小怪表现待核] Mouser：死亡：头盔脱落与碎片",
+  "guid": "be0683affb0e41bbb699cb7125fdded6",
+  "native_status": "wired_not_run",
+  "performance_status": "not_applicable",
+  "performance_status_detail": "票面无 Performance 关闭条件；本票仅单轴 Motion（groups=1/seconds=30），不建 perf 轴、不写成流畅验收。",
+  "close_eligible": false,
+  "native_entry": {
+    "admitted": true,
+    "issue_id": 205,
+    "instance": "mouser-parts-death",
+    "test_id": "enemy-presentation-discovery:mouser-parts-death",
+    "guid": "be0683affb0e41bbb699cb7125fdded6",
+    "mode_parameter": "-etgm-projectile-instance mouser-parts-death",
+    "runner": "tests/run_real_play_probe.ps1",
+    "wrapper": "tests/test_mouser_parts_death_native.ps1",
+    "driver": "tests/RealPlayMouserPartsDeathInstance.cs",
+    "roles": [
+      "A",
+      "B"
+    ],
+    "measurements": [
+      "Motion"
+    ],
+    "windows": {
+      "Motion": 30
+    },
+    "groups": {
+      "Motion": 1
+    },
+    "seconds": 30,
+    "branch": "single",
+    "argv": [
+      "-LaunchGame",
+      "-UserAuthorizedLive",
+      "-SaveProtectionWaived",
+      "-ProductPath",
+      "<RETAINED_DIR>\\EtgMultiplayerMod.dll",
+      "-ProjectileInstance",
+      "mouser-parts-death",
+      "-ProjectileInstanceArena",
+      "-ProjectileObservation",
+      "Motion",
+      "-ProjectileCount",
+      "1",
+      "-ProjectileSeconds",
+      "30",
+      "-ProjectileFrameRate",
+      "60",
+      "-OutputDirectory",
+      "<Out>\\native",
+      "-RoleCount",
+      "2",
+      "-DifferentCharacters",
+      "-Seed",
+      "205205",
+      "-ClockSource",
+      "product",
+      "-CameraView",
+      "room",
+      "-GraphicsBackend",
+      "native",
+      "-GraphicsThreading",
+      "default",
+      "-ScreenshotCapture",
+      "unity",
+      "-TimeoutSeconds",
+      "600"
+    ],
+    "native_acceptance": [
+      {
+        "condition": "条1：主机按 GUID be0683affb0e41bbb699cb7125fdded6 强制生成 Mouser，只驱动本分支的原生方法；客机在主机进入该相位后 30 帧或 500ms 内对应 clip 名一致，frame 差不超过 2。",
+        "evidence": "authoritySpawn.guid/prefabName/nativeCalls（仅 AIActor.Spawn + HealthHaver.ApplyDamage）+ prefabScan；碎片自身动画若存在记 clip/frame 差，不存在则 shardAnimator=false 记 N/A-with-proof；0x10 根记录不参与判据。"
+      },
+      {
+        "condition": "条2：主机死亡相位触发 SpawnShardsOnDeath 的 shardClusters 碎片时，客机在 30 帧或 500ms 内可见同一碎片簇；数量与时序以票面资源卡为准，通用 deathEffect/尸体不自动代证。",
+        "evidence": "wire 0x1B 事实（id/cluster/object/force/spawn/frame/UTC）+ A/B shardRows；wrapper G3/G4/G5/G6/G7；D1 头盔 N/A-with-proof 单独证据。"
+      }
+    ],
+    "source_strings": [
+      "decompiled/SpawnShardsOnDeath.cs:34-96 OnTrigger -> HandleShardSpawns -> ShardCluster.SpawnShards",
+      "decompiled/SpawnShardsOnDeath.cs:39 HandleShardSpawns",
+      "decompiled/ShardCluster.cs minFromCluster/maxFromCluster/clusterObjects/SpawnShards",
+      "decompiled/HelmetController.cs:20-31 OnPreDeath（Mouser prefab 无该组件，D1 记 N/A-with-proof）",
+      "decompiled/HealthHaver.cs:1310-1315 FinalizeDeath -> OnDeath 触发原生死亡附属"
+    ],
+    "record_size_bytes": 24,
+    "max_records": 48,
+    "header_size": 8,
+    "channel": "Event/ReliableNoNagle",
+    "record_layout_note": "0x1B 记录 24B：id u16@0|cluster u8@2|object u8@3|forceX i16@4|forceY i16@6|spawnX i16@8|spawnY i16@10|hostFrame u32@12|hostUtcMs u32@16|保留 u32@20；MaxRecords=(1164-8)/24=48；主机每次死亡≤8、每包≤16、pending≤256。",
+    "bounds": {
+      "per_death_max": 8,
+      "chunk_max": 16,
+      "pending_max": 256
+    },
+    "helmet_na_with_proof": true
+  },
+  "native_acceptance": [
+    "条1：GUID 强制生成 + 只驱动原生方法；碎片自身动画若存在比 clip/frame（≤2），不存在记 N/A-with-proof；不得用根 0x10 代证。",
+    "条2：主客双方同一碎片簇可见；数量与时序以票面资源卡为准（shardClusters.Length=1、min=1、max=2）；客机 30 帧或 500ms 内可见；通用 deathEffect/尸体不代证。",
+    "D1 头盔口径：Mouser prefab 无 HelmetController/独立子对象，运行期扫描证据记 N/A-with-proof，不阻断关闭、不为脱盔新增条件。"
+  ],
+  "uncovered": [
+    "Jammed、增益/精英、Turbo 条件态、矩阵非本 focus 层的格不在本票范围，未覆盖。",
+    "只有 base 变体；不同角色/不同种子组合不覆盖。",
+    "多簇/3-4 端/弱网不覆盖（Mouser 资源卡仅 1 簇）。",
+    "碎片角度/力度数值对等不覆盖（原生随机，只复现主机触发事实）。",
+    "原生窗口固定为 Motion groups=1/seconds=30、帧率 60。",
+    "D1 头盔半边为 N/A-with-proof（票面资源卡自身写无该组件/独立子对象），不以未覆盖拒绝关闭。"
+  ],
+  "notes": "record 由 hephaestus 写，仅登记通道/入口/执行口径；native_status 以 prometheus 实机输出回填，close_eligible 由关闭条件决定。opcode=0x1B（Event/ReliableNoNagle）、Revision 保持 133（#207 已一次性满足）、单轴 Motion、无 perf 轴；计划 task-126 的 132→133 为旧口径。"
+}

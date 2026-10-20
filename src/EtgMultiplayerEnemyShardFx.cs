@@ -1,0 +1,498 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // #205「Mouser：死亡：头盔脱落与碎片」的线上契约与权威/客机实现（**加法型**通道，
+    // 主机 → 全体，Event/ReliableNoNagle；旧端在 IsCompletePacket/IsWorldPayload/策略表三处静默丢弃）。
+    //
+    // 为什么必须是一条新通道：0x1A `MsgEnemyDeath` 的死亡描述符（id/angle/cause/category/flags）
+    // 不含"碎片簇/对象索引/触发力/触发位置"；0x10 根身体记录只是根 clip/frame，票面失败条明确
+    // 禁止用 0x10 代证子物体相位。0x1B 只携带主机原生 SpawnShardsOnDeath.HandleShardSpawns
+    // 实际产生的**事实**：enemy wireId + clusterIndex + objectIndex + 触发力（×100 量化）+
+    // 触发位置（×16 量化）+ 主机帧/UTC；不携带对象引用，不收/不放伤害、物理或死亡权威。
+    //
+    // 布局（真源就是本文件，tests/EnemyShardFxWireTests.cs 离线复算）：
+    //   [0..3] magic | [4] 0x1B | [5] 保留(=0) | [6] count（≤48）| [7] ProtocolRevision
+    //   记录 24B：id u16@0 | cluster u8@2 | object u8@3
+    //            | forceX i16@4 | forceY i16@6 | spawnX i16@8 | spawnY i16@10
+    //            | hostFrame u32@12 | hostUtcMs u32@16 | 保留 u32@20
+    // 主机每次死亡受 PerDeathMax=8 / 每包 ChunkMax=16 / pending PendingMax=256 有界。
+    // 客机按 record 重放：用本端同 prefab 的原生 SpawnManager.SpawnDebris + DebrisObject.Trigger
+    // （自身 heightOffGround/rotationMultiplier/inertialMass），簇/对象索引必须命中本端资源卡。
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgEnemyShardBurst = 0x1B;
+        private const int EnemyShardBurstHeaderSize = 8;
+        private const int EnemyShardBurstRecordSize = 24;
+        private const int EnemyShardBurstMaxRecords =
+            (WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize;
+        private const int EnemyShardBurstPerDeathMax = 8;
+        private const int EnemyShardBurstChunkMax = 16;
+        private const int EnemyShardBurstPendingMax = 256;
+        private const float EnemyShardBurstForceUnits = 100f;
+        private const float EnemyShardBurstSpawnUnits = 16f;
+        private const float EnemyShardBurstDeathOwnerTtl = 8f;
+        private const int EnemyShardBurstDeathOwnerMax = 512;
+
+        private sealed class EnemyShardBurstRecord
+        {
+            public ushort id;
+            public byte cluster;
+            public byte objectIndex;
+            public short forceX;
+            public short forceY;
+            public short spawnX;
+            public short spawnY;
+            public uint hostFrame;
+            public uint hostUtcMs;
+        }
+
+        private sealed class EnemyShardBurstPending
+        {
+            public ushort id;
+            public byte cluster;
+            public byte objectIndex;
+            public short forceX;
+            public short forceY;
+            public short spawnX;
+            public short spawnY;
+            public uint hostFrame;
+            public uint hostUtcMs;
+            public float expiresAt;
+        }
+
+        private readonly Dictionary<int, ushort> shardDeathWireIds = new Dictionary<int, ushort>();
+        private readonly Dictionary<int, float> shardDeathWireTimes = new Dictionary<int, float>();
+        private readonly HashSet<int> shardCaptureBeforeIds = new HashSet<int>();
+        private readonly List<EnemyShardBurstRecord> shardBurstBatch = new List<EnemyShardBurstRecord>();
+        private readonly List<EnemyShardBurstPending> shardBurstPending = new List<EnemyShardBurstPending>();
+        private EnemyShardBurstRecord shardBurstScratch = new EnemyShardBurstRecord();
+        private SpawnShardsOnDeath shardCaptureOwner;
+        private bool shardCaptureActive;
+        private long shardBurstsCaptured, shardRecordsSent, shardRecordsReceived;
+        private long shardReplays, shardReplayMissing, shardDropped, shardInvalid;
+        private int shardReplayFrameMax;
+        private long shardBurstLogLines;
+        private bool shardHookLogged;
+
+        private static short QuantizeShardForce(float value)
+        {
+            if (Single.IsNaN(value)) return 0;
+            return (short)Math.Max(-32000f, Math.Min(32000f,
+                (float)Math.Round(value * EnemyShardBurstForceUnits)));
+        }
+
+        private static short QuantizeShardSpawn(float value)
+        {
+            if (Single.IsNaN(value)) return 0;
+            return (short)Math.Max(-32000f, Math.Min(32000f,
+                (float)Math.Round(value * EnemyShardBurstSpawnUnits)));
+        }
+
+        private static byte[] BuildEnemyShardBurstPacket(byte revision,
+            List<EnemyShardBurstRecord> records, int start, int count)
+        {
+            if (records == null) return null;
+            if (count <= 0 || count > EnemyShardBurstMaxRecords) return null;
+            if (start < 0 || start + count > records.Count) return null;
+            byte[] packet = new byte[EnemyShardBurstHeaderSize + EnemyShardBurstRecordSize * count];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            packet[4] = MsgEnemyShardBurst;
+            packet[5] = 0;
+            packet[6] = (byte)count;
+            packet[7] = revision;
+            for (int i = 0; i < count; i++)
+            {
+                int off = EnemyShardBurstHeaderSize + i * EnemyShardBurstRecordSize;
+                EnemyShardBurstRecord record = records[start + i];
+                if (record == null) return null;
+                Array.Copy(BitConverter.GetBytes(record.id), 0, packet, off + 0, 2);
+                packet[off + 2] = record.cluster;
+                packet[off + 3] = record.objectIndex;
+                Array.Copy(BitConverter.GetBytes(record.forceX), 0, packet, off + 4, 2);
+                Array.Copy(BitConverter.GetBytes(record.forceY), 0, packet, off + 6, 2);
+                Array.Copy(BitConverter.GetBytes(record.spawnX), 0, packet, off + 8, 2);
+                Array.Copy(BitConverter.GetBytes(record.spawnY), 0, packet, off + 10, 2);
+                Array.Copy(BitConverter.GetBytes(record.hostFrame), 0, packet, off + 12, 4);
+                Array.Copy(BitConverter.GetBytes(record.hostUtcMs), 0, packet, off + 16, 4);
+                Array.Copy(BitConverter.GetBytes(0u), 0, packet, off + 20, 4);
+            }
+            return packet;
+        }
+
+        private static bool ReadEnemyShardBurstRecord(byte[] data, int index,
+            EnemyShardBurstRecord record)
+        {
+            if (data == null || record == null || index < 0) return false;
+            int off = EnemyShardBurstHeaderSize + index * EnemyShardBurstRecordSize;
+            if (off + EnemyShardBurstRecordSize > data.Length) return false;
+            record.id = BitConverter.ToUInt16(data, off + 0);
+            record.cluster = data[off + 2];
+            record.objectIndex = data[off + 3];
+            record.forceX = BitConverter.ToInt16(data, off + 4);
+            record.forceY = BitConverter.ToInt16(data, off + 6);
+            record.spawnX = BitConverter.ToInt16(data, off + 8);
+            record.spawnY = BitConverter.ToInt16(data, off + 10);
+            record.hostFrame = BitConverter.ToUInt32(data, off + 12);
+            record.hostUtcMs = BitConverter.ToUInt32(data, off + 16);
+            return true;
+        }
+
+        private static bool ValidateEnemyShardBurst(byte[] data, byte revision)
+        {
+            if (data == null || data.Length < EnemyShardBurstHeaderSize) return false;
+            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            if (data[4] != MsgEnemyShardBurst) return false;
+            if (data[5] != 0) return false;
+            int count = data[6];
+            if (count <= 0 || count > EnemyShardBurstMaxRecords) return false;
+            if (data[7] != revision) return false;
+            if (data.Length != EnemyShardBurstHeaderSize + EnemyShardBurstRecordSize * count) return false;
+            for (int i = 0; i < count; i++)
+            {
+                int off = EnemyShardBurstHeaderSize + i * EnemyShardBurstRecordSize;
+                if (BitConverter.ToUInt32(data, off + 20) != 0u) return false;
+            }
+            return true;
+        }
+
+        internal void NoteDeathShardOwner(int deathInstance, ushort wireId)
+        {
+            if (!hosting || deathInstance == 0 || wireId == 0) return;
+            if (shardDeathWireIds.Count >= EnemyShardBurstDeathOwnerMax)
+            {
+                shardDeathWireIds.Clear();
+                shardDeathWireTimes.Clear();
+            }
+            shardDeathWireIds[deathInstance] = wireId;
+            shardDeathWireTimes[deathInstance] = Time.unscaledTime;
+        }
+
+        private ushort ShardWireIdFor(SpawnShardsOnDeath owner)
+        {
+            if (owner == null) return 0;
+            AIActor actor = null;
+            try { actor = owner.aiActor; } catch (Exception) { actor = null; }
+            if (actor == null || actor.gameObject == null) return 0;
+            int instance = actor.gameObject.GetInstanceID();
+            ushort wireId;
+            if (shardDeathWireIds.TryGetValue(instance, out wireId)) return wireId;
+            int resolved = EnemyIdForActor(actor);
+            return resolved >= 0 && resolved <= UInt16.MaxValue ? (ushort)resolved : (ushort)0;
+        }
+
+        public static void ShardSpawnPrefix(SpawnShardsOnDeath __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || __instance == null) return;
+            plugin.shardCaptureOwner = __instance;
+            plugin.shardCaptureActive = true;
+            plugin.shardCaptureBeforeIds.Clear();
+            List<DebrisObject> all = StaticReferenceManager.AllDebris;
+            if (all == null) return;
+            for (int i = 0; i < all.Count; i++)
+                if (all[i] != null && all[i].gameObject != null)
+                    plugin.shardCaptureBeforeIds.Add(all[i].gameObject.GetInstanceID());
+        }
+
+        public static void ShardSpawnPostfix(SpawnShardsOnDeath __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.shardCaptureActive || plugin.shardCaptureOwner == null) return;
+            if (!ReferenceEquals(plugin.shardCaptureOwner, __instance))
+            {
+                plugin.shardCaptureActive = false;
+                return;
+            }
+            plugin.shardCaptureActive = false;
+            ushort wireId = plugin.ShardWireIdFor(__instance);
+            if (wireId == 0) return;
+            int clusterCount = __instance.shardClusters == null ? 0 : __instance.shardClusters.Length;
+            List<DebrisObject> all = StaticReferenceManager.AllDebris;
+            if (all == null) return;
+            int captured = 0;
+            for (int i = 0; i < all.Count && captured < EnemyShardBurstPerDeathMax; i++)
+            {
+                DebrisObject debris = all[i];
+                if (debris == null || debris.gameObject == null) continue;
+                if (plugin.shardCaptureBeforeIds.Contains(debris.gameObject.GetInstanceID())) continue;
+                byte clusterIndex;
+                byte objectIndex;
+                if (!plugin.ResolveShardSlot(__instance, debris, clusterCount,
+                    out clusterIndex, out objectIndex)) continue;
+                Vector3 force = plugin.ShardTriggerForce(debris);
+                Vector3 position = debris.transform.position;
+                EnemyShardBurstRecord record = new EnemyShardBurstRecord();
+                record.id = wireId;
+                record.cluster = clusterIndex;
+                record.objectIndex = objectIndex;
+                record.forceX = QuantizeShardForce(force.x);
+                record.forceY = QuantizeShardForce(force.y);
+                record.spawnX = QuantizeShardSpawn(position.x);
+                record.spawnY = QuantizeShardSpawn(position.y);
+                record.hostFrame = (uint)Time.frameCount;
+                record.hostUtcMs = (uint)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0,
+                    DateTimeKind.Utc)).TotalMilliseconds;
+                plugin.CaptureShardRecord(record);
+                plugin.shardBurstsCaptured++;
+                captured++;
+            }
+            if (captured > 0) plugin.FlushShardBurstBatch();
+            plugin.LogShardCaptureOnce(captured);
+        }
+
+        private void CaptureShardRecord(EnemyShardBurstRecord record)
+        {
+            shardBurstBatch.Add(record);
+            if (shardBurstBatch.Count >= EnemyShardBurstChunkMax) FlushShardBurstBatch();
+        }
+
+        private void FlushShardBurstBatch()
+        {
+            if (shardBurstBatch.Count == 0) return;
+            int start = 0;
+            while (start < shardBurstBatch.Count)
+            {
+                int count = Math.Min(EnemyShardBurstChunkMax, shardBurstBatch.Count - start);
+                if (count > EnemyShardBurstMaxRecords) count = EnemyShardBurstMaxRecords;
+                byte[] packet = BuildEnemyShardBurstPacket(ProtocolRevision, shardBurstBatch, start, count);
+                if (packet == null) break;
+                if (!BroadcastWorldPacket(packet))
+                {
+                    shardDropped += count;
+                    break;
+                }
+                shardRecordsSent += count;
+                start += count;
+            }
+            if (start > 0) shardBurstBatch.RemoveRange(0, Math.Min(start, shardBurstBatch.Count));
+        }
+
+        private void LogShardCaptureOnce(int captured)
+        {
+            if (shardHookLogged) return;
+            shardHookLogged = true;
+            LogBoth("SHARD-FX capture first wireId=" + ShardWireIdFor(shardCaptureOwner)
+                + " newDebris=" + captured
+                + " clusters=" + (shardCaptureOwner == null || shardCaptureOwner.shardClusters == null
+                    ? -1 : shardCaptureOwner.shardClusters.Length));
+        }
+
+        private bool ResolveShardSlot(SpawnShardsOnDeath owner, DebrisObject debris, int clusterCount,
+            out byte clusterIndex, out byte objectIndex)
+        {
+            clusterIndex = 0;
+            objectIndex = 0;
+            if (owner.shardClusters == null) return false;
+            string debrisName = debris.gameObject.name;
+            for (int c = 0; c < owner.shardClusters.Length; c++)
+            {
+                ShardCluster cluster = owner.shardClusters[c];
+                if (cluster == null || cluster.clusterObjects == null) continue;
+                for (int o = 0; o < cluster.clusterObjects.Length; o++)
+                {
+                    DebrisObject prefab = cluster.clusterObjects[o];
+                    if (prefab == null || prefab.gameObject == null) continue;
+                    if (!String.Equals(prefab.gameObject.name + "(Clone)", debrisName, StringComparison.Ordinal)
+                        && !debrisName.StartsWith(prefab.gameObject.name, StringComparison.Ordinal)) continue;
+                    if (c > Byte.MaxValue || o > Byte.MaxValue) continue;
+                    clusterIndex = (byte)c;
+                    objectIndex = (byte)o;
+                    return true;
+                }
+            }
+            if (clusterCount == 1 && owner.shardClusters[0] != null
+                && owner.shardClusters[0].clusterObjects != null
+                && owner.shardClusters[0].clusterObjects.Length == 1)
+            {
+                clusterIndex = 0;
+                objectIndex = 0;
+                return true;
+            }
+            return false;
+        }
+
+        private Vector3 ShardTriggerForce(DebrisObject debris)
+        {
+            try
+            {
+                System.Reflection.FieldInfo velocityField = AccessTools.Field(typeof(DebrisObject), "m_velocity");
+                if (velocityField == null) return Vector3.zero;
+                Vector3 velocity = (Vector3)velocityField.GetValue(debris);
+                return velocity * Mathf.Max(0.01f, debris.inertialMass);
+            }
+            catch (Exception) { return Vector3.zero; }
+        }
+
+        private void HandleEnemyShardBurst(byte[] data)
+        {
+            if (!IsClient) return;
+            if (!ValidateEnemyShardBurst(data, ProtocolRevision))
+            {
+                shardInvalid++;
+                return;
+            }
+            int count = data[6];
+            for (int i = 0; i < count; i++)
+            {
+                EnemyShardBurstRecord record = shardBurstScratch;
+                if (!ReadEnemyShardBurstRecord(data, i, record))
+                {
+                    shardInvalid++;
+                    continue;
+                }
+                shardRecordsReceived++;
+                if (!ReplayShardRecord(record))
+                {
+                    if (shardBurstPending.Count >= EnemyShardBurstPendingMax)
+                    {
+                        shardDropped++;
+                        continue;
+                    }
+                    EnemyShardBurstPending pending = new EnemyShardBurstPending();
+                    pending.id = record.id;
+                    pending.cluster = record.cluster;
+                    pending.objectIndex = record.objectIndex;
+                    pending.forceX = record.forceX;
+                    pending.forceY = record.forceY;
+                    pending.spawnX = record.spawnX;
+                    pending.spawnY = record.spawnY;
+                    pending.hostFrame = record.hostFrame;
+                    pending.hostUtcMs = record.hostUtcMs;
+                    pending.expiresAt = Time.unscaledTime + 6f;
+                    shardBurstPending.Add(pending);
+                }
+            }
+        }
+
+        private bool ReplayShardRecord(EnemyShardBurstRecord record)
+        {
+            int replayStartFrame = Time.frameCount;
+            AIActor prefab = ShardPrefabFor(record.id);
+            if (prefab == null)
+            {
+                shardReplayMissing++;
+                return false;
+            }
+            SpawnShardsOnDeath shards = prefab.GetComponent<SpawnShardsOnDeath>();
+            if (shards == null || shards.shardClusters == null
+                || record.cluster >= shards.shardClusters.Length)
+            {
+                shardReplayMissing++;
+                return false;
+            }
+            ShardCluster cluster = shards.shardClusters[record.cluster];
+            if (cluster == null || cluster.clusterObjects == null
+                || record.objectIndex >= cluster.clusterObjects.Length)
+            {
+                shardReplayMissing++;
+                return false;
+            }
+            DebrisObject template = cluster.clusterObjects[record.objectIndex];
+            if (template == null || template.gameObject == null)
+            {
+                shardReplayMissing++;
+                return false;
+            }
+            Vector3 position = new Vector3(
+                record.spawnX / EnemyShardBurstSpawnUnits,
+                record.spawnY / EnemyShardBurstSpawnUnits, 0f);
+            Vector3 force = new Vector3(
+                record.forceX / EnemyShardBurstForceUnits,
+                record.forceY / EnemyShardBurstForceUnits, 0f);
+            GameObject spawned = SpawnManager.SpawnDebris(template.gameObject, position, Quaternion.identity);
+            if (spawned == null)
+            {
+                shardReplayMissing++;
+                return false;
+            }
+            DebrisObject debris = spawned.GetComponent<DebrisObject>();
+            if (debris == null)
+            {
+                shardReplayMissing++;
+                return false;
+            }
+            float height = 0.5f;
+            try { height = shards.heightOffGround; } catch (Exception) { height = 0.5f; }
+            float angular = cluster.rotationMultiplier > 0f ? cluster.rotationMultiplier : 1f;
+            debris.Trigger(force, height, angular);
+            int replayDelayFrames = Time.frameCount - replayStartFrame;
+            if (replayDelayFrames > shardReplayFrameMax) shardReplayFrameMax = replayDelayFrames;
+            shardReplays++;
+            return true;
+        }
+
+        private AIActor ShardPrefabFor(ushort wireId)
+        {
+            string guid = null;
+            EnemyState state;
+            if (enemyStates.TryGetValue(wireId, out state) && state != null) guid = state.guid;
+            if (String.IsNullOrEmpty(guid)) return null;
+            try { return EnemyDatabase.GetOrLoadByGuid(guid); }
+            catch (Exception) { return null; }
+        }
+
+        private void TickEnemyShardFx()
+        {
+            if (shardBurstPending.Count == 0) return;
+            float now = Time.unscaledTime;
+            for (int i = shardBurstPending.Count - 1; i >= 0; i--)
+            {
+                EnemyShardBurstPending pending = shardBurstPending[i];
+                if (pending == null) { shardBurstPending.RemoveAt(i); continue; }
+                if (now > pending.expiresAt)
+                {
+                    shardBurstPending.RemoveAt(i);
+                    shardDropped++;
+                    continue;
+                }
+                if (ReplayShardRecord(PendingToRecord(pending))) shardBurstPending.RemoveAt(i);
+            }
+        }
+
+        private static EnemyShardBurstRecord PendingToRecord(EnemyShardBurstPending pending)
+        {
+            EnemyShardBurstRecord record = new EnemyShardBurstRecord();
+            record.id = pending.id;
+            record.cluster = pending.cluster;
+            record.objectIndex = pending.objectIndex;
+            record.forceX = pending.forceX;
+            record.forceY = pending.forceY;
+            record.spawnX = pending.spawnX;
+            record.spawnY = pending.spawnY;
+            record.hostFrame = pending.hostFrame;
+            record.hostUtcMs = pending.hostUtcMs;
+            return record;
+        }
+
+        // 只读证据出口（供原生夹具发布 Axis A 的通道计数；不改变任何发送/接收行为）。
+        public static long ShardFxBurstsCaptured { get { return Instance == null ? 0 : Instance.shardBurstsCaptured; } }
+        public static long ShardFxRecordsSent { get { return Instance == null ? 0 : Instance.shardRecordsSent; } }
+        public static long ShardFxRecordsReceived { get { return Instance == null ? 0 : Instance.shardRecordsReceived; } }
+        public static long ShardFxReplays { get { return Instance == null ? 0 : Instance.shardReplays; } }
+        public static long ShardFxReplayMissing { get { return Instance == null ? 0 : Instance.shardReplayMissing; } }
+        public static long ShardFxDropped { get { return Instance == null ? 0 : Instance.shardDropped; } }
+        public static int ShardFxReplayFrameMax { get { return Instance == null ? 0 : Instance.shardReplayFrameMax; } }
+        public static long ShardFxInvalid { get { return Instance == null ? 0 : Instance.shardInvalid; } }
+        public static int ShardFxRecordSize { get { return EnemyShardBurstRecordSize; } }
+        public static int ShardFxRecordMax { get { return EnemyShardBurstMaxRecords; } }
+        public static int ShardFxHeaderSize { get { return EnemyShardBurstHeaderSize; } }
+
+        private void LogEnemyShardFx()
+        {
+            if (shardBurstLogLines >= 24) return;
+            shardBurstLogLines++;
+            LogBoth("SHARD-FX captured=" + shardBurstsCaptured
+                + " sent=" + shardRecordsSent
+                + " recv=" + shardRecordsReceived
+                + " replay=" + shardReplays
+                + " missing=" + shardReplayMissing
+                + " dropped=" + shardDropped
+                + " invalid=" + shardInvalid);
+        }
+    }
+}

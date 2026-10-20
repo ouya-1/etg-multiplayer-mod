@@ -119,6 +119,10 @@ public static class ProjectileInstanceArenaTests
             && !ProjectileInstanceArenaPlan.Admitted("true", null), "plan-gate-combination",
             "the arena gate did not require the argument AND the admitted instance");
 
+        // #205: the Mouser death-shard entry is admitted into the same deterministic empty room.
+        Check(ProjectileInstanceArenaPlan.MatchesInstance("mouser-parts-death")
+            && ProjectileInstanceArenaPlan.Admitted("true", "mouser-parts-death"),
+            "plan-instance-mouser-admitted", "the #205 mouser-parts-death entry is not admitted by the arena plan");
         // Frozen identity: both peers derive it from the same text, and it must not drift silently.
         Check(ProjectileInstanceArenaPlan.GuidText() == "etgm-arena33-g138-77c98dcc6f820dcc",
             "plan-frozen-guid", "guid=" + ProjectileInstanceArenaPlan.GuidText());

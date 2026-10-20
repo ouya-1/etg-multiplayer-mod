@@ -1124,6 +1124,17 @@ namespace EtgMultiplayer
                         Log.LogInfo("AIActor.EraseFromExistence patched for the corpse policy.");
                     }
                     else Log.LogError("AIActor.EraseFromExistence not found!");
+                    // #205：SpawnShardsOnDeath 的碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型 0x1B）。
+                    // 只观测原生死亡链自己产生的 debris（AllDebris 差集），不改写伤害/物理/死亡权威。
+                    MethodInfo shardHook = AccessTools.Method(typeof(SpawnShardsOnDeath), "HandleShardSpawns");
+                    if (shardHook != null)
+                    {
+                        h.Patch(shardHook,
+                            prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPrefix")),
+                            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPostfix")));
+                        Log.LogInfo("SpawnShardsOnDeath.HandleShardSpawns patched for the shard-fx facts.");
+                    }
+                    else Log.LogError("SpawnShardsOnDeath.HandleShardSpawns not found!");
                 }
                 catch (Exception e) { LogBoth("Death-descriptor hooks failed: " + e); }
                 try { InstallCombatHooks(h); }
@@ -2871,6 +2882,8 @@ namespace EtgMultiplayer
                 TickPendingEnemyChildAnim(dt);
                 // #196：CoalGuy eyes 子相位的 pending 记录同样按寿命过期。
                 TickPendingEnemyChildAnimation(dt);
+                // #205：客机碎片事实的 pending（prefab/资源未就绪时暂存）按 6s 寿命过期。
+                TickEnemyShardFx();
                 if (CanCreateEnemyDummies())
                 {
                     scratchPendingEnemySpawnIds.Clear();
@@ -3289,6 +3302,8 @@ namespace EtgMultiplayer
                     death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
                     int deathInstance = a != null && a.gameObject != null
                         ? a.gameObject.GetInstanceID() : 0;
+                    // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（TTL 8s、上限 512）。
+                    if (deathInstance != 0) NoteDeathShardOwner(deathInstance, (ushort)kv.Key);
                     if (deathInstance != 0)
                     {
                         byte angle;
@@ -5443,6 +5458,9 @@ namespace EtgMultiplayer
                 || type == MimicBeamWire.Message
                 || type == DragunIntroWire.Message
                 || type == MsgEnemySpawn || type == MsgEnemyRemove || type == MsgEnemyDeath
+                // #205：碎片簇事实是低频、一次性、死亡事务的一部分（同 0x1A MsgEnemyDeath），
+                // 丢失无法本地重建，因此与死亡描述符同等豁免有界积压。
+                || type == MsgEnemyShardBurst
                 || type == MsgProjectileRemove
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
@@ -5968,6 +5986,9 @@ namespace EtgMultiplayer
             else if (type == EnemyChildPoseWire.Message) { if (IsClient) HandleEnemyChildPose(data); }
             // #196：CoalGuy 的 eyes 独立子物体相位（floor 作用域、加法型；票面唯一具名挂点）。
             else if (type == EnemyChildAnimationWire.Message) { if (IsClient) HandleEnemyChildAnimation(data); }
+            // #205：Mouser 死亡碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型；只传事实，
+            // 客机用本端同 prefab 的原生 SpawnManager.SpawnDebris + DebrisObject.Trigger 重放）。
+            else if (type == MsgEnemyShardBurst) { if (IsClient) HandleEnemyShardBurst(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6235,6 +6256,10 @@ namespace EtgMultiplayer
                 // magic/type/保留位/count/revision + 严格长度（截断的包绝不半解码成"某几个子相位"）。
                 case EnemyChildAnimationWire.Message:
                     return EnemyChildAnimationWire.Validate(data, ProtocolRevision);
+                // #205：Mouser 死亡碎片簇事实包。形状真源是 EtgMultiplayerEnemyShardFx.cs 的
+                // ValidateEnemyShardBurst：magic/type/保留位/count/revision + 严格长度 + 保留字 0。
+                case MsgEnemyShardBurst:
+                    return ValidateEnemyShardBurst(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
@@ -7634,6 +7659,8 @@ namespace EtgMultiplayer
             // here so "the animation played wrong because the descriptor was lost" can be
             // told apart from "the descriptor arrived and was applied".
             sb.Append(" dedx=sent").Append(deathDescriptorsSent)
+                // #205：碎片簇事实计数（捕获/发送；接收侧计数见 SHARD-FX 日志行）。
+                .Append(":shrd").Append(shardBurstsCaptured)
                 // E7 诊断（只读）：`sent` 只在 `BroadcastWorldPacket` 之后无条件累加，
                 // 因此它**不能**证明包真的出去了；`ns` 是 `WrapWorldPacket` 因会话闸门返回 null 的次数，
                 // `res` 是冗余重播实际发出的次数（F.17 读到 4）。

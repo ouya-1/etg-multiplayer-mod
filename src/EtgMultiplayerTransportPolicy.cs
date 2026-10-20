@@ -209,6 +209,8 @@ namespace EtgMultiplayer
             Row(0x18, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgWeaponDescriptor"),     // MsgWeaponDescriptor
             Row(0x19, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgWeaponDescriptorRequest"),   // MsgWeaponDescriptorRequest
             Row(0x1A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyDeath"),     // MsgEnemyDeath
+            // #205：死亡一次性碎片簇事实（同 0x1A 的死亡事务；无周期重发可修 State 丢包，按 Event/ReliableNoNagle）。
+            Row(0x1B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyShardBurst"),   // EtgMultiplayerEnemyShardFx.cs
             Row(0x1D, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildAnimation"),   // EnemyChildAnimationWire.Message
             // Event / ReliableNoNagle：玩法事务（§9.3 第 8 行）。
             Row(0x20, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyHit"),     // MsgEnemyHit

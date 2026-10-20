@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 namespace EtgMultiplayer
@@ -524,6 +524,13 @@ namespace EtgMultiplayer
         //   position/rotation/scale + 逐实体 seq；旧端在 IsCompletePacket 的 default 与
         //   IsWorldPayload 白名单两处静默丢。形状真源是 EtgMultiplayerEnemyChildAnimationWire。
         //   计划文字写 53B 时漏算了 frame u16，实际记录 55B；详见交付说明（不改变 0x1D 分配）。
+        // #205（加法型，不改既有报文；本批 Revision 已由 #207 一次性升到 133，本票不再升版）：
+        //   MsgEnemyShardBurst（0x1B，主机 → 全体，floor，Event/ReliableNoNagle，8 + 24×count，
+        //   count ≤ 48）按实例级线上 id 携带主机原生 SpawnShardsOnDeath 实际产生的碎片事实：
+        //   clusterIndex/objectIndex + 量化触发力/位置 + 主机帧/UTC；不携带对象引用、不收/不放伤害、
+        //   物理或死亡权威。客机用本端同 prefab 原生 SpawnManager.SpawnDebris + DebrisObject.Trigger 重放。
+        //   形状真源是 EtgMultiplayerEnemyShardFx.cs（Wire 段 Unity-free）；旧端在 IsCompletePacket 的
+        //   default、IsWorldPayload 白名单与 TransportPolicy 表三处静默丢弃（加法型的正常表现）。
         public const byte Revision = 133;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;

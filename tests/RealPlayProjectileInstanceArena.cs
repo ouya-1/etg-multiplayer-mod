@@ -117,6 +117,9 @@ public static class ProjectileInstanceArenaPlan
     // #72: the CircleBurstChallengeModifier's warn-then-close electric chain ring entry.
     public const string CircleBurstChallengeInstanceId = "circleburst-challenge-links";
     public const string CoalPartsPoseInstanceId = "coal-parts-pose";
+    // #205: the Mouser death-shard entry needs the same peer-identical empty room so both peers
+    // observe the same shard cluster geometry and the same generated entrance.
+    public const string MouserPartsDeathInstanceId = "mouser-parts-death";
     // #71: the original Meduzi StoneEyesBehavior expanding wave, measured in the same peer-identical
     // empty room because the ring has to reach the measured player at a fixed distance.
     public const string MeduziStoneEyesInstanceId = "meduzi-stone-eyes-wave";
@@ -546,6 +549,7 @@ public static class ProjectileInstanceArenaPlan
         new Admission(HelicopterLightningInstanceId, Default),
         new Admission(CircleBurstChallengeInstanceId, Default),
         new Admission(CoalPartsPoseInstanceId, Default),
+        new Admission(MouserPartsDeathInstanceId, Default),
         new Admission(MeduziStoneEyesInstanceId, Default),
         new Admission(SnakeGuyPartsPoseInstanceId, Default),
         new Admission(DynamitePartsPoseInstanceId, Default),
