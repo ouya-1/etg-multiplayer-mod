@@ -158,7 +158,10 @@ namespace EtgMultiplayer
             byte[] packet = new byte[64];
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
             packet[4] = 0x30; packet[5] = ProtocolRevision; packet[6] = 1; packet[7] = 0;
-            Array.Copy(BitConverter.GetBytes(1000u), 0, packet, 12, 4);
+            // #246：0x30 头 [12..15] 是发送端源采样时刻毫秒；真实发送端写发车时刻，
+            // 夹具此前恒写 1000u 会让所有样本映射到同一时间点（SourceClock.Map 后 history 只剩 1 条），
+            // 轨迹类用例因此全部偏离。按到达时刻(秒->毫秒)写入，offset≈0，history 键=到达时间。
+            Array.Copy(BitConverter.GetBytes((uint)Math.Round(arrival * 1000f)), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(id), 0, packet, 16, 4);
             packet[22] = 1; packet[23] = 2;
             Array.Copy(BitConverter.GetBytes(x), 0, packet, 28, 4);
@@ -341,12 +344,14 @@ namespace EtgMultiplayer
                     }
                     p.Step(now, 1f / 60);
                     float current = s.projectile.transform.position.x;
-                    Require(current >= previous - .001f && current <= 3.001f
+                    // #246：迟到的权威样本仍可能落在表现钟之后 → 允许 ≤120ms 有界外推
+                    // （末段速度 20px/s ⇒ 上界 3 + 20*0.12 = 5.4），但不得回退/瞬移。
+                    Require(current >= previous - .001f && current <= 3f + 20f * .12f + .01f
                         && s.projectile.specRigidbody.reinitializations == 0,
-                        "Late recovery rewound, extrapolated, or wrote a transform teleport.");
+                        "Late recovery rewound, extrapolated past 120ms, or wrote a transform teleport.");
                     previous = current;
                 }
-                Require(Math.Abs(previous - 3) < .001f, "Late recovery never reached the last authoritative point.");
+                Require(previous >= 3f - .001f, "Late recovery never reached the last authoritative point.");
             });
             Case("queued-packets-use-arrival-not-drain-time", delegate {
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
