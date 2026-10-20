@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -17,12 +18,29 @@ namespace EtgMultiplayer
             public GameObject[] owned;
             public int roomX, roomY;
             public float expires;
+            // Deferred default-blast sound state. PresentNativeExplosionVisual fills this
+            // (that member is extracted by the offline lifecycle fixture, whose stub has no
+            // AkSoundEngine and whose ExplosionData has no playDefaultSFX). Only field types
+            // known to that fixture are used here; the native gate is evaluated in Tick.
+            public ExplosionData data;
+            public float soundX, soundY;
+            // soundAgeMs = Replay-corrected receive age (ms); soundFrame is assigned by the
+            // non-extracted Tick (the fixture's Time stand-in has no frameCount, so Present
+            // must not read it).
+            public uint soundSequence, soundCreatedMs, soundSentMs, soundAgeMs;
+            public byte soundKind;
+            public bool soundDefault, soundPending;
+            public int soundFrame;
         }
         private readonly List<ExplosionSend> explosionSends = new List<ExplosionSend>();
         private readonly Dictionary<uint, ExplosionView> explosionViews = new Dictionary<uint, ExplosionView>();
         private readonly EnemyExplosionWire.Replay explosionReplay = new EnemyExplosionWire.Replay();
         private float explosionPulseAt, explosionDiagAt;
         private long explosionReceived, explosionRendered, explosionExpired, explosionResourceMissing, explosionSendOverflow;
+        // Deliberately placed OUTSIDE the offline lifecycle fixture's field Span (its span
+        // ends on the line above): only non-extracted members (Tick/helper) reference these.
+        private long explosionSoundPlayed, explosionSoundSkipped, explosionSoundErrors, explosionSoundTicks;
+        private long explosionSoundTicksMax;
 
         private void QueueEnemyExplosionVisual(EnemyExplosionWire.Frame frame)
         {
@@ -60,7 +78,10 @@ namespace EtgMultiplayer
                 LogBoth("Native explosion sync observed=" + explosionObserved + " warnings=" + explosionWarningsObserved
                     + " rx=" + explosionReceived + " rendered=" + explosionRendered + " expired=" + explosionExpired
                     + " resourceMissing=" + explosionResourceMissing + " observerErrors=" + explosionObservationErrors
-                    + " overflow=" + explosionSendOverflow + " views=" + explosionViews.Count);
+                    + " overflow=" + explosionSendOverflow + " views=" + explosionViews.Count
+                    + " soundPlayed=" + explosionSoundPlayed + " soundSkipped=" + explosionSoundSkipped
+                    + " soundErrors=" + explosionSoundErrors + " soundTicks=" + explosionSoundTicks
+                    + " soundTicksMax=" + explosionSoundTicksMax);
             }
             if (explosionViews.Count == 0) return;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
@@ -68,9 +89,69 @@ namespace EtgMultiplayer
             foreach (uint id in new List<uint>(explosionViews.Keys))
             {
                 ExplosionView view = explosionViews[id];
+                // The 0xB5 blast is already accepted and unique for this Sequence. Play its
+                // default sound once even if the visual view is retired later in this same
+                // sweep; the sound is fire-and-forget and independent of the view lifetime.
+                // Host never enters here: pending is only set by the client presentation path.
+                if (view.soundPending)
+                {
+                    view.soundPending = false;
+                    view.soundFrame = Time.frameCount;
+                    // Outer catch is defensive only; the helper owns skip/error/perf counters.
+                    try { PresentNativeExplosionDefaultSound(view); }
+                    catch (Exception error)
+                    {
+                        explosionSoundErrors++;
+                        if (explosionSoundErrors <= 8) LogBoth("native explosion default sound failed: " + error);
+                    }
+                }
                 if (!IsClient || !sessionStarted || !CanCreateEnemyDummies() || view.go == null || now >= view.expires
                     || room == null || room.area.basePosition.x != view.roomX || room.area.basePosition.y != view.roomY)
                     DestroyExplosionView(id);
+            }
+        }
+        private void PresentNativeExplosionDefaultSound(ExplosionView view)
+        {
+            // Defensive native gate: data.effect is already a view-creation precondition, so
+            // this only protects future callers. No native PostEvent means no observer sound.
+            if (view.data == null || !view.data.playDefaultSFX || view.data.effect == null)
+            { explosionSoundSkipped++; return; }
+            GameObject soundSource = null;
+            try
+            {
+                // Mirror decompiled/Exploder.cs:519-526: a bare "SoundSource" object at the
+                // accepted explosion position with z replaced by y, the same hard-coded
+                // default blast event, and the same 5 second self-retirement. Never attached
+                // to the staging/view hierarchy and never stopped by room/session teardown.
+                soundSource = new GameObject("EtgmExplosionSound");
+                soundSource.transform.position = new Vector3(view.soundX, view.soundY, view.soundY);
+                // P6: only this client product call is timed (host native call has no probe).
+                Stopwatch soundWatch = Stopwatch.StartNew();
+                uint playingId = AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
+                soundWatch.Stop();
+                long soundTicks = soundWatch.ElapsedTicks;
+                explosionSoundPlayed++;
+                explosionSoundTicks += soundTicks;
+                if (soundTicks > explosionSoundTicksMax) explosionSoundTicksMax = soundTicks;
+                if (explosionSoundPlayed <= 32)
+                    LogBoth("EXPLOSION SOUND side=" + (IsClient ? "client" : "host")
+                        + " seq=" + view.soundSequence + " kind=" + view.soundKind
+                        + " default=" + view.soundDefault + " playingId=" + playingId
+                        + " x=" + view.soundX + " y=" + view.soundY + " z=" + view.soundY
+                        + " frame=" + view.soundFrame + " created=" + view.soundCreatedMs
+                        + " sent=" + view.soundSentMs + " ageMs=" + view.soundAgeMs
+                        + " delayFrames=" + (Time.frameCount - view.soundFrame)
+                        + " ticks=" + soundTicks + " ms="
+                        + (soundTicks * 1000.0 / Stopwatch.Frequency));
+            }
+            catch (Exception error)
+            {
+                explosionSoundErrors++;
+                if (explosionSoundErrors <= 8) LogBoth("native explosion default sound failed: " + error);
+            }
+            finally
+            {
+                if (soundSource != null) UnityEngine.Object.Destroy(soundSource, 5f);
             }
         }
         private void HandleEnemyExplosionVisual(byte[] packet)
@@ -184,6 +265,21 @@ namespace EtgMultiplayer
                     if (normal == Vector2.zero) launcher.Launch(); else launcher.Launch(normal);
                 Transform scorch = go.transform.Find("scorch");
                 if (scorch != null) scorch.gameObject.SetLayerRecursively(LayerMask.NameToLayer("BG_Critical"));
+                // Stage only the data identity here; this member is extracted by the offline
+                // lifecycle fixture, so it must not reference AkSoundEngine or read
+                // playDefaultSFX. The non-extracted helper evaluates the native gate.
+                view.data = data;
+                view.soundKind = (byte)frame.Kind;
+                view.soundDefault = frame.DefaultEffect;
+                view.soundX = frame.X;
+                view.soundY = frame.Y;
+                view.soundSequence = frame.Sequence;
+                view.soundCreatedMs = frame.CreatedMs;
+                view.soundSentMs = frame.SentMs;
+                // Replay-corrected receive age (accepted frames are <= 800ms). The receiver
+                // frame number is assigned by the non-extracted Tick instead.
+                view.soundAgeMs = (uint)(age > 0f ? age * 1000f : 0f);
+                view.soundPending = true;
             }
             explosionRendered++;
         }
