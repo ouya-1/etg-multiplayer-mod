@@ -87,6 +87,9 @@ namespace EtgMultiplayer
         private uint projectileSequence;
         private float projectileSendTimer;
         private long projectileSnapshotsReceived;
+        // #246：0x30 的源时钟 offset 按 host 单份（前 8 包取 min、之后常数），以及精确门拒绝计数。
+        private SourceOffsetEstimator projectileSourceOffset;
+        private long projectileSnapshotShapeRejected;
         // 陷阱/建筑类炮塔弹丸：本端内容指纹索引 + 权威/抑制/重放读数。
         private readonly Dictionary<uint, Projectile> trapBulletTemplates = new Dictionary<uint, Projectile>();
         private float trapBulletIndexNextScanAt;
@@ -136,6 +139,9 @@ namespace EtgMultiplayer
             public uint sequence;
             // #246：该样本在发送端的源采样时刻（Time.unscaledTime 毫秒，LE 上线）；0=未知/旧包。
             public uint sourceMillis;
+            // #246：共享表现钟与取样模式（逐实体）；relocateFrame 让 SOURCE_RELOCATED 帧豁免一次回正限速。
+            public SourceSampleClock clock;
+            public bool relocateFrame;
             public ProjectileReflectionReplicaState reflection;
             public Projectile reflectionAppliedTo;
             public bool reflectionComponentsRestored;
@@ -957,6 +963,7 @@ namespace EtgMultiplayer
         private void TickProjectileSync(float dt)
         {
             AdvanceReplicaPresentationClock();
+            SourceClockDiagLog();
             LogTrapAuthority();
             if (hosting && !IsClient)
             {
@@ -1084,8 +1091,25 @@ namespace EtgMultiplayer
                         }
                     }
                     float x, y, z;
-                    Vector2 target = state.motion.TrySample(replicaPresentationTime, out x, out y, out z)
-                        ? new Vector2(x, y) : (Vector2)state.position;
+                    Vector2 target;
+                    if (!SourceClock.Legacy && state.motion.Count > 0)
+                    {
+                        // #246 共享取样合同（两通道一致）：表现钟按 BraveTime.DeltaTime 推进（本地 hit-stop
+                        // 停钟）；历史覆盖内插值，超过最新样本 ≤120ms 有界外推，超限 HOLD 不再前进。
+                        // 二次对照（ETGM_REPLICA_LEGACY_CLOCK=1）：查询用墙钟；默认按游戏时间推进。
+                        if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
+                        else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, nativeDelta);
+                        byte mode = state.clock.SampleTarget(state.motion, out x, out y, out z);
+                        SourceClockCountMode(mode);
+                        SourceClockTraceRecord(0, state.owner, state.id, state.sourceMillis, state.lastPacket,
+                            state.clock.DisplayTime, mode, state.flags);
+                        target = new Vector2(x, y);
+                    }
+                    else
+                    {
+                        target = state.motion.TrySample(replicaPresentationTime, out x, out y, out z)
+                            ? new Vector2(x, y) : (Vector2)state.position;
+                    }
                     if (visualOnlyReplicas)
                     {
                         // Visual-only: the same sampled target, written straight into the
@@ -1100,7 +1124,21 @@ namespace EtgMultiplayer
                     // 用「(target - pos) / dt」会把它写成一次瞬移。这里把单帧位移限制在
                     // 「历史平均速度 × dt × 2」以内，余量在随后几帧里按同样上限追上，
                     // 正常运动（误差 < 一半）完全不受影响。
-                    if (replicaJumpCap && state.motion.Count >= 3)
+                    if (!SourceClock.Legacy)
+                    {
+                        // #246：回正同样有界——单帧位移 ≤ max(recentSpeed×dt×2, 0.02px)，余量后续帧追，
+                        // 不一次补完；SOURCE_RELOCATED 帧豁免一次。
+                        if (state.relocateFrame) state.relocateFrame = false;
+                        else if (replicaJumpCap && state.motion.Count >= 3)
+                        {
+                            float tx = target.x, ty = target.y;
+                            SourceSampleClock.ClampCorrection(ref tx, ref ty,
+                                projectile.transform.position.x, projectile.transform.position.y,
+                                state.motion.RecentSpeed(), nativeDelta);
+                            target = new Vector2(tx, ty);
+                        }
+                    }
+                    else if (replicaJumpCap && state.motion.Count >= 3)
                     {
                         Vector2 here = projectile.transform.position;
                         float recent = state.motion.RecentSpeed();
@@ -1175,10 +1213,30 @@ namespace EtgMultiplayer
 
         private void HandleProjectileSnapshot(byte[] packet)
         {
+            // #246（Revision 135）：版本/精确长度门放 handler 自防卫（0 行 Mod.cs/World.cs）。
+            // 旧 12B 头、revision 不符、[7] 非 0、count>24 或尾字节不精确都整包丢弃并计数。
+            if (packet == null || packet[6] > 24 || packet[5] != ProtocolRevision || packet[7] != 0
+                || packet.Length != ProjectileHeaderSize + packet[6] * ProjectileRecordSize)
+            {
+                projectileSnapshotShapeRejected++;
+                return;
+            }
             ProfileEntityRecords(packet[6]);
             uint sequence = BitConverter.ToUInt32(packet, 8);
-            // #246：16B 头的源采样时刻（本次采样 tick 共用）；S1 只读字段，历史 key 仍用到达时间。
+            // #246：16B 头的源采样时刻（本次采样 tick 共用）；经 host 常数 offset 映射到本地真实时间轴。
+            // legacy 开关下退回 134 语义（到达时间 key、无外推）。
             uint sourceMillis = BitConverter.ToUInt32(packet, ProjectileSourceOffset);
+            float arrivedAt = SampleArrivalTime();
+            float mappedTime = arrivedAt;
+            if (!SourceClock.Legacy)
+            {
+                projectileSourceOffset.Observe(sourceMillis, arrivedAt);
+                mappedTime = SourceClock.Map(sourceMillis, projectileSourceOffset.Offset);
+                // #246 分类计数：源端停顿与网络缺口分开（只读，有界日志见 SourceClockDiagLog）。
+                byte gapKind = projectileSourceOffset.Classify(sourceMillis, arrivedAt);
+                if (gapKind == 1) sourceClockNetGaps++;
+                else if (gapKind == 2) sourceClockSourceStalls++;
+            }
             projectileSnapshotsReceived++;
             PruneLateCreateProjectiles();
             for (int i = 0; i < packet[6]; i++)
@@ -1217,7 +1275,8 @@ namespace EtgMultiplayer
                 float angle = BitConverter.ToUInt16(packet, offset + 38) * 360f / 65535f;
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
-                if (id == 0 || kind > 2 || (flags & ~15) != 0 || damage < 0f
+                // #246：bit7 (0x80)=SOURCE_RELOCATED（仅 0x30）；其余保留位仍拒绝。单条 continue，不影响同包。
+                if (id == 0 || kind > 2 || (flags & ~(15 | 0x80)) != 0 || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y)) continue;
@@ -1226,6 +1285,33 @@ namespace EtgMultiplayer
                 if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
                 NetworkProjectile state = existed ? previous : new NetworkProjectile();
                 if (!existed) state.receivedAt = Time.unscaledTime;
+                if (!SourceClock.Legacy)
+                {
+                    // #246：异常/重定位裁决在写入历史前做。无 relocate 的 >250ms 跳变只计数并丢该条
+                    // （HOLD，不回拉）；bit7 明确重定位则对齐表现钟并豁免一次回正限速。
+                    bool relocated = (flags & 0x80) != 0;
+                    // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
+                    bool firstSample = !state.clock.Seeded;
+                    if (firstSample) state.clock.Seed(Time.unscaledTime - ProjectileMotionHistory.Delay);
+                    if (relocated)
+                    {
+                        state.clock.Relocate(Time.unscaledTime - ProjectileMotionHistory.Delay);
+                        state.relocateFrame = true;
+                        sourceClockRelocations++;
+                    }
+                    else if (!firstSample)
+                    {
+                        float drift = mappedTime - state.clock.DisplayTime;
+                        if (drift > SourceSampleClock.ClockAnomalyLimit || drift < -SourceSampleClock.ClockAnomalyLimit)
+                        {
+                            // 丢该样本但刷新新鲜度，否则持续异常会让副本因 0.75s 无包被销毁（HOLD 变消失）。
+                            state.clock.Anomaly();
+                            sourceClockAnomalies++;
+                            state.lastPacket = arrivedAt;
+                            continue;
+                        }
+                    }
+                }
                 state.id = id;
                 state.owner = owner;
                 state.kind = kind;
@@ -1242,8 +1328,9 @@ namespace EtgMultiplayer
                 state.scale = scale;
                 state.sequence = sequence;
                 state.sourceMillis = sourceMillis;
-                state.lastPacket = SampleArrivalTime();
-                state.motion.Add(position.x, position.y, position.z, state.lastPacket, sequence);
+                // TTL/新鲜度仍用到达时间（lastPacket），历史 key 用源时间映射值；两者不混。
+                state.lastPacket = arrivedAt;
+                state.motion.Add(position.x, position.y, position.z, mappedTime, sequence);
                 if (state.projectile == null) pendingProjectiles[id] = state;
                 else remoteProjectiles[id] = state;
             }
@@ -1889,6 +1976,13 @@ namespace EtgMultiplayer
             lateCreateProjectileIds.Clear();
             lateCreateProjectileOrder.Clear();
             projectileTombstoneSkips = 0;
+            projectileSourceOffset.Reset();
+            projectileSnapshotShapeRejected = 0;
+            // #246：源时钟诊断/TRACE 环随会话清理复位（计数不跨会话累计）。
+            sourceClockNetGaps = sourceClockSourceStalls = sourceClockAnomalies = 0;
+            sourceClockRelocations = sourceClockExtrapFrames = sourceClockHoldFrames = sourceClockRecoverFrames = 0;
+            sourceClockTraceHead = sourceClockTraceCount = 0;
+            sourceClockDiagAt = 0f;
             projectileCreateTombstoneSkips = 0;
             projectileUnknownRemovals = 0;
             projectileLateCreateAttempted = 0;

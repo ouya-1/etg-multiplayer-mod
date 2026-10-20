@@ -111,6 +111,8 @@ namespace EtgMultiplayer
             endedTeammateShots.RemoveWhere(delegate(ulong key) { return (int)(key >> 32) == slot; });
             lastCasingTime[slot] = 0f;
             lastCasingPosition[slot] = Vector2.zero;
+            // #246：owner 退役后该 slot 的源时钟 offset 必须重新播种（前 8 包）。
+            if (slot >= 0 && slot < playerShotSourceOffset.Length) playerShotSourceOffset[slot].Reset();
             // Detach every old entry before a callback can admit a replacement owner.
             List<KeyValuePair<ulong, PlayerShot>> retiring =
                 new List<KeyValuePair<ulong, PlayerShot>>(teammateShots);
@@ -193,6 +195,48 @@ namespace EtgMultiplayer
             for (int i = 0; i < ends.Count; i++)
                 Array.Copy(BitConverter.GetBytes(ends[i]), 0, packet, PlayerShotHeaderSize + i * 4, 4);
             return packet;
+        }
+
+        // #246 诊断：两通道共用计数（只读、有界节流打印）与有界 TRACE 环。零逐帧分配。
+        private const int SourceClockTraceCapacity = 512;
+        private readonly SourceClockTraceRow[] sourceClockTraceRows = new SourceClockTraceRow[SourceClockTraceCapacity];
+        private int sourceClockTraceHead, sourceClockTraceCount;
+        private float sourceClockDiagAt;
+        private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockAnomalies;
+        private long sourceClockRelocations, sourceClockExtrapFrames, sourceClockHoldFrames, sourceClockRecoverFrames;
+
+        private void SourceClockTraceRecord(byte channel, int slot, uint id, uint sourceMillis, float receivedAt,
+            float displayTime, byte mode, byte flags)
+        {
+            if (!SourceClock.Trace) return;
+            SourceClockTraceRow row;
+            row.channel = channel; row.slot = slot; row.id = id; row.sourceMillis = sourceMillis;
+            row.receivedAt = receivedAt; row.displayTime = displayTime; row.mode = mode; row.flags = flags;
+            sourceClockTraceRows[sourceClockTraceHead] = row;
+            sourceClockTraceHead++;
+            if (sourceClockTraceHead >= SourceClockTraceCapacity) sourceClockTraceHead = 0;
+            if (sourceClockTraceCount < SourceClockTraceCapacity) sourceClockTraceCount++;
+        }
+
+        private void SourceClockCountMode(byte mode)
+        {
+            if (!SourceClock.Diag) return;
+            if (mode == SourceSampleClock.ModeExtrap) sourceClockExtrapFrames++;
+            else if (mode == SourceSampleClock.ModeHold) sourceClockHoldFrames++;
+            else if (mode == SourceSampleClock.ModeRecover) sourceClockRecoverFrames++;
+        }
+
+        private void SourceClockDiagLog()
+        {
+            if (!SourceClock.Diag) return;
+            float now = Time.unscaledTime;
+            if (now - sourceClockDiagAt < 5f) return;
+            sourceClockDiagAt = now;
+            LogBoth("[source-clock] netGaps=" + sourceClockNetGaps + " sourceStalls=" + sourceClockSourceStalls
+                + " anomalies=" + sourceClockAnomalies + " relocations=" + sourceClockRelocations
+                + " extrapFrames=" + sourceClockExtrapFrames + " holdFrames=" + sourceClockHoldFrames
+                + " recoverFrames=" + sourceClockRecoverFrames + " shapeRejected=" + projectileSnapshotShapeRejected
+                + " legacy=" + (SourceClock.Legacy ? 1 : 0));
         }
 
         private static void DestroyPlayerShotVisual(PlayerShot shot)

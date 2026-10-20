@@ -47,6 +47,9 @@ namespace EtgMultiplayer
             public PlayerShot local;
             public byte[] header, record;
             public uint id, version;
+            // #246：本条目姿态的源采样时刻（Time.unscaledTime ms，与位置读取同 tick）。终值姿态沿用
+            // 最后采样时刻（不重打）；同 sampleMillis 的条目才允许同包（Flush 分组）。
+            public uint sampleMillis;
             public int slot;
             public float observedAt, replayUntil;
             public bool ended;
@@ -268,7 +271,7 @@ namespace EtgMultiplayer
             PlayerShotProductionEntry entry = new PlayerShotProductionEntry {
                 key = PlayerShotKey(context.slot, shot.frame.id), id = shot.frame.id, slot = context.slot,
                 context = context, owner = shot.ownerLease, local = shot, version = 1,
-                observedAt = Time.unscaledTime
+                observedAt = Time.unscaledTime, sampleMillis = SourceMillisNow()
             };
             CapturePlayerShotTargets(entry, null);
             playerShotProduction.Add(entry.key, entry);
@@ -346,6 +349,8 @@ namespace EtgMultiplayer
                 catch (Exception error) { ShotDropLog("terminal-position", error.Message); }
                 if (!PlayerShotProductionEntryCurrent(entry) || entry.ended) return;
             }
+            // #246：终值姿态沿用最后一次采样的 sampleMillis（不重打；≤1 帧误差由 motion.Add 的
+            // coalesce 吸收）。0x78 头的 [20..23] 另取结束批构建时刻，仅诊断/保序。
             // Repeated final poses must not restart the receiver's extrapolation.
             shot.frame.velocity = Vector2.zero;
             entry.ended = true;
@@ -492,6 +497,8 @@ namespace EtgMultiplayer
                         return true;
                     }
                     entry.observedAt = now;
+                    // #246：与上面的 ReadLocalPlayerShot 同一 tick 打戳；重放帧沿用该值，不重打。
+                    entry.sampleMillis = SourceMillisNow();
                     entry.version++;
                 }
             }
@@ -551,8 +558,8 @@ namespace EtgMultiplayer
                 }
                 List<PlayerShot> shots = new List<PlayerShot>(entries.Count);
                 foreach (PlayerShotProductionEntry entry in entries) shots.Add(entry.local);
-                // S1 暂用构建时刻；S2 改为这批评分的 sampleMillis（同采样 tick 才可同批）。
-                return BuildPlayerShotPacket(shots, 0, shots.Count, SourceMillisNow());
+                // #246：整批共用 first 的源采样时刻；同批已由 Flush 分组保证 sampleMillis 相同。
+                return BuildPlayerShotPacket(shots, 0, shots.Count, first.sampleMillis);
             }
             byte[] packet = new byte[PlayerShotHeaderSize + entries.Count * (ending ? 4 : PlayerShotRecordSize)];
             Array.Copy(first.header, packet, PlayerShotHeaderSize);
@@ -596,7 +603,9 @@ namespace EtgMultiplayer
                     PlayerShotProductionEntry entry = window[(firstIndex + candidate) % window.Count];
                     if (entry.slot != first.slot || !ReferenceEquals(entry.owner, first.owner)
                         || (entry.local == null) != (first.local == null)
-                        || (entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8))) continue;
+                        || (entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8))
+                        // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
+                        || (entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     foreach (PlayerShotProductionTarget target in entry.targets)
                         if (SamePlayerShotTarget(target, recipient) && PlayerShotTargetDue(entry, target, ending))
                         { batch.Add(entry); targets.Add(target); versions.Add(entry.version); break; }

@@ -118,6 +118,21 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // #246：从最新样本沿末段速度有界外推（forward 由调用方夹在 ExtrapolationLimit 内）。
+        // 末段跨度 <=0（coalesced/单样本）时退回最新点，不制造速度。
+        internal void Extrapolate(float forward, out float x, out float y, out float z)
+        {
+            Sample last = At(count - 1);
+            x = last.x; y = last.y; z = last.z;
+            if (!(forward > 0f) || count < 2) return;
+            Sample previous = At(count - 2);
+            float span = last.time - previous.time;
+            if (!(span > 0.0001f)) return;
+            x = last.x + (last.x - previous.x) / span * forward;
+            y = last.y + (last.y - previous.y) / span * forward;
+            z = last.z + (last.z - previous.z) / span * forward;
+        }
+
         private static bool Finite(float value)
         {
             return !float.IsNaN(value) && !float.IsInfinity(value);
@@ -132,7 +147,16 @@ namespace EtgMultiplayer
     internal static class SourceClock
     {
         internal const int SeedPackets = 8;
-        // 一次 offset 观察无效（例如源时间回退/超界）时用于忽略，不写入估计。
+        // A/B 与负控：同 DLL 上完全回到 134 语义（接收端用到达时间、无外推、player-relay 墙钟−Delay）。
+        // 只读一次环境变量；默认关（新行为默认开）。
+        internal static readonly bool Legacy =
+            Environment.GetEnvironmentVariable("ETGM_SOURCE_CLOCK_LEGACY") == "1";
+        // #246 诊断（默认关，关时零行为/零分配）：DIAG=有界节流汇总行；TRACE=有界环供新 probe 读取。
+        internal static readonly bool Diag =
+            Environment.GetEnvironmentVariable("ETGM_SOURCE_CLOCK_DIAG") == "1";
+        internal static readonly bool Trace =
+            Environment.GetEnvironmentVariable("ETGM_SOURCE_CLOCK_TRACE") == "1";
+
         internal static uint ToMillis(float seconds)
         {
             if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0f) return 0;
@@ -157,6 +181,167 @@ namespace EtgMultiplayer
         internal static bool IsNewer(uint incoming, uint previous)
         {
             return unchecked((int)(incoming - previous)) > 0;
+        }
+    }
+
+    // #246：每个 owner 一份 offset 估计器（0x77 按 slot、0x30 按 host）。只取前 N=8 个包的
+    // 最小 age = receivedAt - sourceSeconds；取到后按常数使用、不再修正（异常只走 HOLD，不回写）。
+    internal struct SourceOffsetEstimator
+    {
+        private float offset;
+        private int samples;
+        private bool has;
+        internal bool Has { get { return has; } }
+        internal int Samples { get { return samples; } }
+        internal float Offset { get { return offset; } }
+
+        internal void Reset()
+        {
+            offset = 0f; samples = 0; has = false;
+        }
+
+        internal void Observe(uint sourceMillis, float receivedAt)
+        {
+            if (samples >= SourceClock.SeedPackets) return;
+            float age = receivedAt - SourceClock.ToSeconds(sourceMillis);
+            if (float.IsNaN(age) || float.IsInfinity(age) || age < -1f) return;
+            if (!has || age < offset) { offset = age; has = true; }
+            samples++;
+        }
+
+        // #246 分类（只读计数，plan B.1）：0=none，1=netGap（到达间隔 > 2×EMA 且源时间差≈到达差），
+        // 2=sourceStall（样本仍到达但源时间前进≈0）。逐包调用，无分配。
+        private float lastArrival, arrivalEma;
+        private uint lastSourceMillis;
+        private bool arrivalSeeded;
+
+        internal byte Classify(uint sourceMillis, float receivedAt)
+        {
+            byte kind = 0;
+            if (arrivalSeeded)
+            {
+                float arrivalDelta = receivedAt - lastArrival;
+                float sourceDelta = (float)unchecked((int)(sourceMillis - lastSourceMillis)) / 1000f;
+                if (arrivalDelta > 0f)
+                {
+                    float ema = arrivalEma > 0f ? arrivalEma : 0.05f;
+                    if (arrivalDelta > ema * 2f && sourceDelta >= arrivalDelta * 0.5f) kind = 1;
+                    else if (arrivalDelta < ema * 2f && sourceDelta < 0.002f) kind = 2;
+                    arrivalEma = ema * 0.875f + arrivalDelta * 0.125f;
+                }
+            }
+            lastArrival = receivedAt; lastSourceMillis = sourceMillis; arrivalSeeded = true;
+            return kind;
+        }
+    }
+
+    // #246：有界、零分配的源时钟轨迹行（ETGM_SOURCE_CLOCK_TRACE=1 时由接收/渲染点写入；
+    // 新 probe 驱动按索引读走并写自己的 CSV；固定容量覆盖写）。
+    internal struct SourceClockTraceRow
+    {
+        internal byte channel;      // 0=0x30 enemy，1=0x77 teammate
+        internal int slot;
+        internal uint id;
+        internal uint sourceMillis;
+        internal float receivedAt;
+        internal float displayTime;
+        internal byte mode;
+        internal byte flags;
+    }
+
+    // #246：逐实体的表现时钟 + 取样模式（Unity-free；0x77/0x30 共用）。displayTime 在本地真实时间轴
+    // 上按调用方给的 gameDelta（BraveTime.DeltaTime）推进 ⇒ 本地 hit-stop 停钟；源端冻结时样本时间
+    // 前进而位置不动 ⇒ 插值自然冻结，不进入外推。查询模式：INTERP/EXTRAP/HOLD（RELOCATE 仅 0x30）。
+    internal struct SourceSampleClock
+    {
+        internal const float ExtrapolationLimit = 0.120f;
+        internal const float ClockAnomalyLimit = 0.250f;
+        internal const byte ModeInterp = 0, ModeExtrap = 1, ModeHold = 2, ModeRelocate = 3, ModeRecover = 4;
+        private float displayTime;
+        private bool seeded;
+        internal int interpFrames, extrapFrames, holdFrames, recoverFrames, relocateFrames, anomalyFrames;
+
+        internal bool Seeded { get { return seeded; } }
+        internal float DisplayTime { get { return displayTime; } }
+
+        internal void Reset()
+        {
+            displayTime = 0f; seeded = false;
+            interpFrames = extrapFrames = holdFrames = recoverFrames = relocateFrames = anomalyFrames = 0;
+        }
+
+        internal void Seed(float value)
+        {
+            displayTime = value; seeded = true;
+        }
+
+        // 明确重定位（仅 0x30 的 SOURCE_RELOCATED）：时钟直接对齐到该样本，单帧豁免回正限速。
+        internal void Relocate(float value)
+        {
+            displayTime = value; seeded = true; relocateFrames++;
+        }
+
+        internal void Anomaly()
+        {
+            anomalyFrames++;
+        }
+
+        // A/B 对照（ETGM_REPLICA_LEGACY_CLOCK=1）：查询时刻直接用墙钟（真实时间−Delay），
+        // 不按游戏时间推进；历史仍按源时间映射，二者只差时钟推进口径。
+        internal void Align(float value)
+        {
+            displayTime = value; seeded = true;
+        }
+
+        // 与现有 replica 表现钟同数值口径：goal=本地 Time.unscaledTime−Delay，1.15×/2× 有界追赶，
+        // 落后/超前 >1s 直接重锚（会话恢复）。gameDelta 由调用方传 BraveTime.DeltaTime。
+        internal void Advance(float goal, float gameDelta)
+        {
+            if (!(goal > 0f) || float.IsNaN(goal) || float.IsInfinity(goal)) return;
+            if (!seeded) { displayTime = goal; seeded = true; return; }
+            if (displayTime > goal + 1f) { displayTime = goal; return; }
+            float gap = goal - displayTime;
+            if (gap <= 0f) { displayTime = goal; return; }
+            float step = gameDelta;
+            if (float.IsNaN(step) || step < 0f) step = 0f;
+            if (step > gap) step = gap;
+            float rate = gap > 0.25f ? 2f : 1.15f;
+            float advance = step * rate;
+            displayTime += advance > gap ? gap : advance;
+        }
+
+        // 取当前 displayTime 的目标位置：历史覆盖内插值；超过最新样本则 ≤120ms 有界外推，
+        // 超限夹在 newest+120ms（HOLD，不再前进）。返回本帧唯一主模式。
+        internal byte SampleTarget(ProjectileMotionHistory history, out float x, out float y, out float z)
+        {
+            x = y = z = 0f;
+            if (history.Count == 0) { holdFrames++; return ModeHold; }
+            float newest = history.NewestTime;
+            if (displayTime > newest)
+            {
+                float forward = displayTime - newest;
+                float capped = forward < ExtrapolationLimit ? forward : ExtrapolationLimit;
+                history.Extrapolate(capped, out x, out y, out z);
+                if (forward < ExtrapolationLimit) { extrapFrames++; return ModeExtrap; }
+                holdFrames++; return ModeHold;
+            }
+            if (!history.TrySample(displayTime, out x, out y, out z)) { holdFrames++; return ModeHold; }
+            interpFrames++; return ModeInterp;
+        }
+
+        // 回正：单帧显示位移上限 = max(recentSpeed×dt×2, 0.02px)（复用 replicaJumpCap 口径），
+        // 超限按上限移动、余量后续帧追，不一次补完。
+        internal static void ClampCorrection(ref float x, ref float y, float hereX, float hereY,
+            float recentSpeed, float dt)
+        {
+            float limit = recentSpeed * dt * 2f;
+            if (!(limit > 0.02f)) limit = 0.02f;
+            float dx = x - hereX, dy = y - hereY;
+            float distance = (float)System.Math.Sqrt((double)(dx * dx + dy * dy));
+            if (!(distance > limit) || !(limit > 0f)) return;
+            float scale = limit / distance;
+            x = hereX + dx * scale;
+            y = hereY + dy * scale;
         }
     }
 }

@@ -37,6 +37,8 @@ namespace EtgMultiplayer
         // window is grouping only, never the casing delay itself.
         private readonly float[] lastCasingTime = new float[MaxPeers + 1];
         private readonly Vector2[] lastCasingPosition = new Vector2[MaxPeers + 1];
+        // #246：每个 slot（owner）一份源时钟 offset 估计器；前 8 包取 min、之后常数。会话/owner 变更时重置。
+        private readonly SourceOffsetEstimator[] playerShotSourceOffset = new SourceOffsetEstimator[MaxPeers + 1];
         private long remoteCasingsSpawned;
         // #218 bounded [casing] read-out (fire side): every scheduled volley says
         // slot/gun/n/frames/fps/mount/fallback/volley, and the counters separate the ways
@@ -136,6 +138,8 @@ namespace EtgMultiplayer
             public PlayerShotOwnerLease ownerLease;
             public NetworkProjectile frame;
             public ProjectileMotionHistory motion;
+            // #246：共享表现钟（源时间映射/≤120ms 有界外推/单帧回正限速）；0x77 无重定位位。
+            public SourceSampleClock clock;
             public tk2dSprite visual;
             public float height;
             public Color32 color;
@@ -561,10 +565,10 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // #246：sourceMillis 来自包头 [20..23]（发送端源采样时刻）；receivedAt 仍用于 TTL/新鲜度，
-        // 两者不混。S1 只把源时刻存进状态，history key 仍为到达时间（S2 改映射时间）。
+        // #246：sourceMillis 来自包头 [20..23]（发送端源采样时刻）；mappedTime 是映射到本地真实时间轴
+        // 后的 history key，receivedAt 仍只用于 TTL/新鲜度，两者不混。
         private static void ReadPlayerShotFrame(byte[] packet, int o, PlayerShot shot, uint sequence, int slot,
-            float receivedAt, uint sourceMillis)
+            float receivedAt, uint sourceMillis, float mappedTime)
         {
             NetworkProjectile frame = shot.frame;
             frame.id = BitConverter.ToUInt32(packet, o); frame.template = BitConverter.ToUInt16(packet, o + 4);
@@ -580,7 +584,7 @@ namespace EtgMultiplayer
             shot.color = new Color32(packet[o + 48], packet[o + 49], packet[o + 50], packet[o + 51]);
             frame.sequence = sequence; frame.lastPacket = receivedAt; frame.owner = slot;
             frame.sourceMillis = sourceMillis;
-            shot.motion.Add(frame.position.x, frame.position.y, frame.position.z, receivedAt, sequence);
+            shot.motion.Add(frame.position.x, frame.position.y, frame.position.z, mappedTime, sequence);
         }
 
         private bool HandlePlayerShots(byte[] packet)
@@ -597,8 +601,19 @@ namespace EtgMultiplayer
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) { shotHeaderRejected++; return false; }
             float receivedAt = SampleArrivalTime();
-            // #246：头尾 4B 的源采样时刻（整包 = 同一采样 tick）。S1 只读不换 key；S2 起映射/分帧。
+            // #246：整包 = 同一源采样 tick；源时刻经 per-slot 常数 offset 映射到本地真实时间轴再进历史。
+            // legacy 开关下退回 134 语义（到达时间 key、无外推）。
             uint sourceMillis = BitConverter.ToUInt32(packet, PlayerShotSourceOffset);
+            float mappedSource = receivedAt;
+            if (!SourceClock.Legacy)
+            {
+                playerShotSourceOffset[slot].Observe(sourceMillis, receivedAt);
+                // #246 分类计数：源端停顿与网络缺口分开（只读；有界日志见 SourceClockDiagLog）。
+                byte gapKind = playerShotSourceOffset[slot].Classify(sourceMillis, receivedAt);
+                if (gapKind == 1) sourceClockNetGaps++;
+                else if (gapKind == 2) sourceClockSourceStalls++;
+                mappedSource = SourceClock.Map(sourceMillis, playerShotSourceOffset[slot].Offset);
+            }
             playerShotSnapshotsReceived++;
             for (int i = 0; i < packet[6]; i++)
             {
@@ -643,7 +658,24 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (!existing) shot = new PlayerShot { frame = new NetworkProjectile(), ownerLease = lease };
-                ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt, sourceMillis);
+                if (!SourceClock.Legacy)
+                {
+                    // #246：异常判在写历史前。0x77 没有源端重定位位 ⇒ 不可解释的跳变只计 unknown/HOLD，
+                    // 不回拉、不按距离判；首帧把表现钟锚到本地 goal。
+                    // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
+                    bool firstSample = !shot.clock.Seeded;
+                    if (firstSample) shot.clock.Seed(Time.unscaledTime - ProjectileMotionHistory.Delay);
+                    float drift = mappedSource - shot.clock.DisplayTime;
+                    if (!firstSample && (drift > SourceSampleClock.ClockAnomalyLimit || drift < -SourceSampleClock.ClockAnomalyLimit))
+                    {
+                        shot.clock.Anomaly();
+                        sourceClockAnomalies++;
+                        // 刷新新鲜度，避免持续异常让副本因 0.75s 无包被销毁（HOLD 变消失）。
+                        shot.frame.lastPacket = receivedAt;
+                        continue;
+                    }
+                }
+                ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt, sourceMillis, mappedSource);
                 teammateShots[key] = shot;
                 // A brand-new teammate shot id is one trigger pull, which is
                 // exactly when the native gun ejects its casing.
@@ -1009,8 +1041,28 @@ namespace EtgMultiplayer
             }
             tk2dSprite sprite = shot.visual;
             float x, y, z;
-            sprite.transform.position = shot.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay, out x, out y, out z)
-                ? new Vector3(x, y, z) : shot.frame.position;
+            Vector3 displayed;
+            if (!SourceClock.Legacy && shot.motion.Count > 0)
+            {
+                // #246 共享取样合同（与 0x30 同一套）：表现钟按 BraveTime.DeltaTime 推进（本地 hit-stop
+                // 停钟）；历史内插值、≤120ms 有界外推、超限 HOLD；最后走单帧回正限速（0x77 无重定位位）。
+                shot.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime);
+                byte mode = shot.clock.SampleTarget(shot.motion, out x, out y, out z);
+                SourceClockCountMode(mode);
+                SourceClockTraceRecord(1, shot.frame.owner, shot.frame.id, shot.frame.sourceMillis,
+                    shot.frame.lastPacket, shot.clock.DisplayTime, mode, shot.frame.flags);
+                if (replicaJumpCap)
+                    SourceSampleClock.ClampCorrection(ref x, ref y,
+                        sprite.transform.position.x, sprite.transform.position.y,
+                        shot.motion.RecentSpeed(), BraveTime.DeltaTime);
+                displayed = new Vector3(x, y, z);
+            }
+            else
+            {
+                displayed = shot.motion.TrySample(Time.unscaledTime - ProjectileMotionHistory.Delay, out x, out y, out z)
+                    ? new Vector3(x, y, z) : shot.frame.position;
+            }
+            sprite.transform.position = displayed;
             sprite.transform.rotation = Quaternion.Euler(0f, 0f, shot.frame.angle);
             try
             {
@@ -1050,6 +1102,8 @@ namespace EtgMultiplayer
             ClearPlayerShotProduction();
             teammateShots.Clear();
             playerShotOwners.Clear();
+            // #246：会话/owner 变更后源时钟 offset 必须重新播种（前 8 包）。
+            for (int i = 0; i < playerShotSourceOffset.Length; i++) playerShotSourceOffset[i].Reset();
             localPlayerShotOwner = null;
             localPlayerShots.Clear();
             pendingPlayerShotReplays.Clear();
