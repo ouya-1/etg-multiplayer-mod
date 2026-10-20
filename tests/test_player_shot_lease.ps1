@@ -113,7 +113,16 @@ try {
         'ValidatePlayerShotFrames', 'ReadPlayerShotFrame', 'HandlePlayerShots',
         'RelayPlayerShotPacket', 'ForgetLocalPlayerShot', 'HandlePlayerShotEnds',
         'DestroyTeammateShot', 'TickPlayerShots', 'TickTeammateShots', 'TickTeammateShot',
-        'ClearPlayerShotState')) { Append-Method $shots $name }
+        'ClearPlayerShotState', 'PlayerShotModelDiagLog', 'TicksToMicros')) { Append-Method $shots $name }
+    # #247：收包路径与发送决策引用的 Unity-free 模型弹成员（在 PlayerShots.cs 末段，边界外）。逐字抽取，
+    # 不重写；夹具对 game 类型/资格判定给最小边界声明。
+    foreach ($name in @('UpdateTeammateShotModel', 'DecidePlayerShotSend', 'PlayerShotAppearanceChanged',
+        'PlayerShotAngleDelta', 'PlayerShotModelColorKey', 'PlayerShotCorrectionThreshold',
+        'PlayerShotVelocityChanged')) { Append-Method $shots $name }
+    foreach ($name in @('PlayerShotModelAngleThreshold', 'PlayerShotModelExtrapolationLimit',
+        'PlayerShotModelMinCorrection', 'PlayerShotModelVelocityAbsolute', 'PlayerShotModelVelocityFraction')) {
+        Append-Field $shots $name
+    }
     if ($hasProduction) { Append-Method $shots 'CapturePlayerShotNative' }
     $network = @($roots['EtgMultiplayerProjectiles.cs'].DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and

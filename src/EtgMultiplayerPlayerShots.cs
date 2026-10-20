@@ -132,6 +132,14 @@ namespace EtgMultiplayer
         private readonly List<PlayerShot> pendingPlayerShotReplays = new List<PlayerShot>();
         private readonly List<PlayerShot> scratchShotReplays = new List<PlayerShot>();
         private long playerShotReplayFramesSent;
+        // #247 hybrid-player-linear 计数（发送端在 PlayerShotProduction 计数，收端在 Handle/Tick 计数）。
+        private long playerShotModelCreated, playerShotModelWarmups, playerShotModelCorrectionsVisual,
+            playerShotModelCorrectionsAngle, playerShotModelCorrectionsPosition, playerShotModelKeepalives,
+            playerShotModelDemotions, playerShotModelFramesSent, playerShotModelBytesSent, playerShotModelIneligible;
+        private long playerShotModelFramesRendered, playerShotModelCorrectionsApplied,
+            playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotionsObserved;
+        private long playerShotModelScanTicks, playerShotModelEncodeTicks;
+        private float playerShotModelDiagAt;
 
         private sealed class PlayerShot
         {
@@ -149,6 +157,11 @@ namespace EtgMultiplayer
             public float replayUntil;
             // Kept with the visual across snapshots, so a missing resource is reported once.
             public bool countedMissing;
+            // #247 hybrid-player-linear：收端模型弹状态。资格由创建记录 identity->prefab 判定（双端同源）；
+            // 速度一致样本 >=2 后才启用长续算；速度明显变化则单向退模，回 120ms 路径。
+            public bool modelEligible, modelLinear;
+            public int modelSamples;
+            public LinearShotModel model;
         }
 
         private void InstallPlayerShotHooks(Harmony harmony)
@@ -676,6 +689,8 @@ namespace EtgMultiplayer
                     }
                 }
                 ReadPlayerShotFrame(packet, o, shot, sequence, slot, receivedAt, sourceMillis, mappedSource);
+                // #247：首条记录=创建描述（建模型候选）；后续记录=可变更新（安全门/退模观察）。
+                UpdateTeammateShotModel(shot, existing, mappedSource);
                 teammateShots[key] = shot;
                 // A brand-new teammate shot id is one trigger pull, which is
                 // exactly when the native gun ejects its casing.
@@ -976,6 +991,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             TickPlayerShotProduction(dt);
             TickTeammateShots(dt);
+            PlayerShotModelDiagLog();
         }
 
         private void TickTeammateShots(float dt)
@@ -1047,7 +1063,21 @@ namespace EtgMultiplayer
                 // #246 共享取样合同（与 0x30 同一套）：表现钟按 BraveTime.DeltaTime 推进（本地 hit-stop
                 // 停钟）；历史内插值、≤120ms 有界外推、超限 HOLD；最后走单帧回正限速（0x77 无重定位位）。
                 shot.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime);
-                byte mode = shot.clock.SampleTarget(shot.motion, out x, out y, out z);
+                byte mode;
+                if (shot.modelLinear && !PlayerShotModel.Legacy && shot.clock.DisplayTime > shot.motion.NewestTime)
+                {
+                    // #247：已确认线性弹在稀疏修正之间按最近一条权威记录本地匀速续算。上限 0.35s（保活
+                    // 250ms+tick 量化扣 Delay 后仍有余量），超限 HOLD，绝不回拉；0x77 无 RELOCATE 位。
+                    float forward = shot.clock.DisplayTime - shot.motion.NewestTime;
+                    float capped = forward < PlayerShotModelExtrapolationLimit ? forward : PlayerShotModelExtrapolationLimit;
+                    shot.model.EvalForward(capped, out x, out y, out z);
+                    if (forward < PlayerShotModelExtrapolationLimit) { mode = SourceSampleClock.ModeExtrap; playerShotModelExtrapFrames++; }
+                    else { mode = SourceSampleClock.ModeHold; playerShotModelHoldFrames++; }
+                }
+                else
+                {
+                    mode = shot.clock.SampleTarget(shot.motion, out x, out y, out z);
+                }
                 SourceClockCountMode(mode);
                 SourceClockTraceRecord(1, shot.frame.owner, shot.frame.id, shot.frame.sourceMillis,
                     shot.frame.lastPacket, shot.clock.DisplayTime, mode, shot.frame.flags);
@@ -1095,6 +1125,262 @@ namespace EtgMultiplayer
             sprite.UpdateZDepth();
         }
 
+        // ===== #247 hybrid-player-linear（A2：Unity-free helper 留在本文件，可被离线夹具抽取；0 新 src 文件） =====
+        // 合同：0x77/0x78 头/记录/精确门逐字不动；仅 Revision 137 显式断代。每 (slot,id) 首条全记录=创建描述
+        // （身份+初始运动+初始外观+sourceMillis），后续全记录=可变更新（外观/角度/偏差修正+250ms 保活），
+        // 0x78=显式结束。资源事实确认可线性的弹才稀疏；未证明/非线性弹保持现行 50ms 全记录。
+        private const float PlayerShotModelKeepaliveSeconds = 0.25f;
+        private const float PlayerShotModelWarmupSeconds = 0.05f;
+        private const int PlayerShotModelWarmupCount = 2;
+        // 续算上限推导：保活 250ms + tick 量化 <=50ms => 锚点缺口 <=300ms；显示端 Delay=75ms 先扣掉
+        // => 最大前推约 225ms，再留丢一包/抖动余量 => 0.35s（且 < 收端 TTL 0.75s/2）。
+        private const float PlayerShotModelExtrapolationLimit = 0.35f;
+        private const float PlayerShotModelAngleThreshold = 0.5f;     // 度
+        private const float PlayerShotModelMinCorrection = 0.5f;      // 世界单位（与 wire 位置同口径）
+        private const float PlayerShotModelVelocityAbsolute = 1.0f;   // 世界单位/秒
+        private const float PlayerShotModelVelocityFraction = 0.01f;
+
+        // A/B 与负控：同 DLL 上回到 136 语义（发送 50ms 全记录、收端不做模型续算）。只读一次环境变量。
+        private static class PlayerShotModel
+        {
+            internal static readonly bool Legacy =
+                Environment.GetEnvironmentVariable("ETGM_PLAYER_SHOT_MODEL") == "legacy";
+            internal static readonly bool Diag =
+                Environment.GetEnvironmentVariable("ETGM_PLAYER_SHOT_MODEL_DIAG") == "1";
+            internal static readonly bool Trace =
+                Environment.GetEnvironmentVariable("ETGM_PLAYER_SHOT_MODEL_TRACE") == "1";
+        }
+
+        // 发送决策（Unity-free 纯函数，C3 离线断言对象）。
+        private enum PlayerShotSendDecision : byte
+        {
+            None = 0, Warmup = 1, Correction = 2, Keepalive = 3, Full = 4
+        }
+
+        private struct PlayerShotSendState
+        {
+            internal bool modelLive;
+            internal bool ended;
+            internal bool birthSent;
+            internal bool warmupPending;
+            internal bool appearanceChanged;
+            internal bool angleChanged;
+            internal bool deviationOverThreshold;
+            internal bool keepaliveDue;
+            internal bool velocityChanged;
+        }
+
+        private static PlayerShotSendDecision DecidePlayerShotSend(PlayerShotSendState state)
+        {
+            // ended/replay 恒 Full（RF-4：决策只在 local!=null && !ended 分支计算）。
+            if (state.ended || !state.modelLive || state.velocityChanged) return PlayerShotSendDecision.Full;
+            if (!state.birthSent) return PlayerShotSendDecision.Warmup;   // 首条=创建描述
+            if (state.appearanceChanged || state.angleChanged || state.deviationOverThreshold)
+                return PlayerShotSendDecision.Correction;
+            if (state.warmupPending) return PlayerShotSendDecision.Warmup;
+            if (state.keepaliveDue) return PlayerShotSendDecision.Keepalive;
+            return PlayerShotSendDecision.None;
+        }
+
+        // 位置修正阈值 = max(0.5, |v|/120+0.05)：半帧行程（60fps）+ 余量，单位与 wire 位置一致（世界单位）。
+        private static float PlayerShotCorrectionThreshold(float speed)
+        {
+            float bySpeed = speed * (1f / 120f) + 0.05f;
+            return bySpeed > PlayerShotModelMinCorrection ? bySpeed : PlayerShotModelMinCorrection;
+        }
+
+        // 速度变化退模阈值：max(1.0, 1%|v|)。
+        private static bool PlayerShotVelocityChanged(float vx, float vy, float anchorVx, float anchorVy)
+        {
+            float dx = vx - anchorVx, dy = vy - anchorVy;
+            float change = (float)Math.Sqrt((double)(dx * dx + dy * dy));
+            float speed = (float)Math.Sqrt((double)(anchorVx * anchorVx + anchorVy * anchorVy));
+            float limit = speed * PlayerShotModelVelocityFraction;
+            if (limit < PlayerShotModelVelocityAbsolute) limit = PlayerShotModelVelocityAbsolute;
+            return change > limit;
+        }
+
+        private static float PlayerShotAngleDelta(float left, float right)
+        {
+            float delta = left - right;
+            while (delta > 180f) delta -= 360f;
+            while (delta < -180f) delta += 360f;
+            return delta < 0f ? -delta : delta;
+        }
+
+        // 外观可变字段比较：spriteId/flags/scale/height/color 任一变化都必须发修正（不得当常量缓存）。
+        private static bool PlayerShotAppearanceChanged(ushort spriteId, byte flags, float scaleX, float scaleY,
+            float height, int color, ushort sentSpriteId, byte sentFlags, float sentScaleX, float sentScaleY,
+            float sentHeight, int sentColor)
+        {
+            return spriteId != sentSpriteId || flags != sentFlags || scaleX != sentScaleX
+                || scaleY != sentScaleY || height != sentHeight || color != sentColor;
+        }
+
+        private static int PlayerShotModelColorKey(Color32 color)
+        {
+            return color.r | (color.g << 8) | (color.b << 16) | (color.a << 24);
+        }
+
+        // 线性锚点模型：pos(t) = p0 + v*(t-t0)。t 域 = 发送端源秒 / 收端映射到本地时间轴后的秒（#246 同域）。
+        private struct LinearShotModel
+        {
+            internal bool valid;
+            internal float time, x, y, z, vx, vy;
+
+            internal void Seed(float anchorTime, float px, float py, float pz, float pvx, float pvy)
+            {
+                valid = true; time = anchorTime; x = px; y = py; z = pz; vx = pvx; vy = pvy;
+            }
+
+            internal void EvalForward(float forward, out float px, out float py, out float pz)
+            {
+                px = x + vx * forward; py = y + vy * forward; pz = z;
+            }
+
+            internal void Eval(float displayTime, out float px, out float py, out float pz)
+            {
+                EvalForward(displayTime - time, out px, out py, out pz);
+            }
+
+            internal float Deviation(float px, float py, float displayTime)
+            {
+                float forward = displayTime - time;
+                float dx = px - (x + vx * forward), dy = py - (y + vy * forward);
+                return (float)Math.Sqrt((double)(dx * dx + dy * dy));
+            }
+        }
+
+        // 资格（sender 与 receiver 同源）：identity -> ResolvePlayerShotPrefab；精确类型白名单拒绝一切
+        // 覆写 Move 的子类（InputGuidedProjectile/HelixProjectile/BoomerangProjectile/ArcProjectile 等）。
+        // 组件面按类型名黑名单拒绝 BulletScriptBehavior/HomingModifier/LockOnHomingModifier/BounceProjModifier，
+        // 覆写运动模块用反射探测 Projectile.OverrideMotionModule（存在且非 null 即拒）——都不硬引用 game
+        // 子类型，离线夹具可同源抽取/断言。实弹面（类型/禁用组件/运动模块覆写）由 sender 额外核对；
+        // 收端无实弹，只能按 prefab 判定。
+        private static Type playerShotOverrideMotionType;
+        private static System.Reflection.FieldInfo playerShotOverrideMotionField;
+
+        private static bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live)
+        {
+            if (identity == null || prefab == null || PlayerShotModel.Legacy) return false;
+            if (prefab.GetType() != typeof(Projectile)) return false;
+            if (PlayerShotModelModuleCharged(identity)) return false;
+            if (PlayerShotHasOverrideMotion(prefab)) return false;
+            if (PlayerShotHasForbiddenComponent(prefab)) return false;
+            if (live != null && !PlayerShotModelSampleMatchesPrefab(live, prefab)) return false;
+            return true;
+        }
+
+        // Projectile.OverrideMotionModule（decompiled/Projectile.cs:256）是字段而不是组件；反射探测避免
+        // 硬引用 game 类型，按 prefab 类型缓存 FieldInfo（每发只判一次、无逐帧分配）。
+        private static bool PlayerShotHasOverrideMotion(Projectile prefab)
+        {
+            Type type = prefab.GetType();
+            if (playerShotOverrideMotionType != type)
+            {
+                playerShotOverrideMotionType = type;
+                playerShotOverrideMotionField = type.GetField("OverrideMotionModule",
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            }
+            return playerShotOverrideMotionField != null && playerShotOverrideMotionField.GetValue(prefab) != null;
+        }
+
+        private static bool PlayerShotHasForbiddenComponent(Projectile prefab)
+        {
+            Component[] components = prefab.GetComponents<Component>();
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component component = components[i];
+                if (component == null) continue;
+                string name = component.GetType().Name;
+                if (name == "BulletScriptBehavior" || name == "HomingModifier"
+                    || name == "LockOnHomingModifier" || name == "BounceProjModifier") return true;
+            }
+            return false;
+        }
+
+        // 实弹面同构：同运行时类型，且实弹上不得出现禁用组件或运动模块覆写。不做整组件集相等比较
+        // （prefab 与实例的良性运行时组件差异会误杀正常直线弹）；"多出即拒"只针对本模型要挡的偏离。
+        private static bool PlayerShotModelSampleMatchesPrefab(Projectile live, Projectile prefab)
+        {
+            if (live == null || prefab == null || live.GetType() != prefab.GetType()) return false;
+            if (PlayerShotHasForbiddenComponent(live)) return false;
+            if (PlayerShotHasOverrideMotion(live)) return false;
+            return true;
+        }
+
+        private static bool PlayerShotModelModuleCharged(NetworkProjectile identity)
+        {
+            Gun gun = PickupObjectDatabase.GetById(identity.template) as Gun;
+            if (gun == null) return true;   // 解析失败保守拒（走非线性全量路径）
+            ProjectileModule module = gun.Volley != null && identity.module < gun.Volley.projectiles.Count
+                ? gun.Volley.projectiles[identity.module] : gun.DefaultModule;
+            return module == null || module.shootStyle == ProjectileModule.ShootStyle.Charged;
+        }
+
+        // 收端：首条记录建模型候选；后续记录做安全门（>=2 个速度一致样本才启用长续算）与退模观察。
+        private void UpdateTeammateShotModel(PlayerShot shot, bool existing, float mappedSource)
+        {
+            if (PlayerShotModel.Legacy || SourceClock.Legacy || shot == null || shot.frame == null) return;
+            NetworkProjectile frame = shot.frame;
+            if (!existing)
+            {
+                shot.modelEligible = PlayerShotModelEligible(frame, ResolvePlayerShotPrefab(frame), null);
+                shot.modelSamples = 0;
+                shot.modelLinear = false;
+                if (shot.modelEligible) playerShotModelFramesRendered++;
+            }
+            else if (shot.modelEligible)
+            {
+                playerShotModelCorrectionsApplied++;
+            }
+            if (!shot.modelEligible) return;
+            float vx = frame.velocity.x, vy = frame.velocity.y;
+            if (shot.modelSamples == 0)
+            {
+                shot.model.Seed(mappedSource, frame.position.x, frame.position.y, frame.position.z, vx, vy);
+                shot.modelSamples = 1;
+                return;
+            }
+            if (PlayerShotVelocityChanged(vx, vy, shot.model.vx, shot.model.vy))
+            {
+                // 速度明显变化 => 单向退模（此后按 120ms HOLD/外推路径，不再长续算）。
+                shot.modelEligible = false;
+                shot.modelLinear = false;
+                playerShotModelDemotionsObserved++;
+                return;
+            }
+            shot.model.Seed(mappedSource, frame.position.x, frame.position.y, frame.position.z, vx, vy);
+            if (shot.modelSamples < int.MaxValue) shot.modelSamples++;
+            if (shot.modelSamples >= 2) shot.modelLinear = true;
+        }
+
+        // [shots-model] 有界诊断行（5s 节流；ETGM_PLAYER_SHOT_MODEL_DIAG=1），零逐帧分配。
+        private void PlayerShotModelDiagLog()
+        {
+            if (!PlayerShotModel.Diag) return;
+            float now = Time.unscaledTime;
+            if (now - playerShotModelDiagAt < 5f) return;
+            playerShotModelDiagAt = now;
+            LogBoth("[shots-model] role=" + (IsClient ? "client" : "host")
+                + " created=" + playerShotModelCreated + " warn=" + playerShotModelWarmups
+                + " corr=" + (playerShotModelCorrectionsVisual + playerShotModelCorrectionsAngle + playerShotModelCorrectionsPosition)
+                + "(" + playerShotModelCorrectionsVisual + "/" + playerShotModelCorrectionsAngle + "/" + playerShotModelCorrectionsPosition + ")"
+                + " keep=" + playerShotModelKeepalives + " demote=" + playerShotModelDemotions
+                + " ineligible=" + playerShotModelIneligible
+                + " frames=" + playerShotModelFramesSent + " bytes=" + playerShotModelBytesSent
+                + " recvFrames=" + playerShotModelFramesRendered + " recvCorr=" + playerShotModelCorrectionsApplied
+                + " extrap=" + playerShotModelExtrapFrames + " hold=" + playerShotModelHoldFrames
+                + " recvDemote=" + playerShotModelDemotionsObserved
+                + " scanUs=" + TicksToMicros(playerShotModelScanTicks)
+                + " encodeUs=" + TicksToMicros(playerShotModelEncodeTicks));
+        }
+
+        private static long TicksToMicros(long ticks)
+        {
+            if (ticks <= 0) return 0;
+            return ticks * 1000000L / System.Diagnostics.Stopwatch.Frequency;
+        }
         private void ClearPlayerShotState()
         {
             List<PlayerShot> retired = new List<PlayerShot>(teammateShots.Values);

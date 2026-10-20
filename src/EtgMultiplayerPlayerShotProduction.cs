@@ -53,6 +53,18 @@ namespace EtgMultiplayer
             public int slot;
             public float observedAt, replayUntil;
             public bool ended;
+            // #247 hybrid-player-linear：本地模型弹状态。capture 后 modelPending=true，首个生产采样判定资格
+            // 并锚定；此后每次成功发送重锚并刷新 sent 快照（外观/角度/偏差比较基准）。
+            public bool modelPending, modelLinear, modelHasSentSnapshot;
+            public LinearShotModel model;
+            public float modelAnchorVx, modelAnchorVy, modelLastSentAt, modelSentAngle;
+            public ushort modelSentSpriteId;
+            public byte modelSentFlags;
+            public float modelSentScaleX, modelSentScaleY, modelSentHeight;
+            public int modelSentColor;
+            public int modelWarmupsLeft;
+            public bool modelCorrectionVisual, modelCorrectionAngle, modelCorrectionPosition;
+            public PlayerShotSendDecision sendDecision;
             public LinkedListNode<PlayerShotProductionEntry> node;
             public readonly List<PlayerShotProductionTarget> targets = new List<PlayerShotProductionTarget>();
         }
@@ -271,7 +283,11 @@ namespace EtgMultiplayer
             PlayerShotProductionEntry entry = new PlayerShotProductionEntry {
                 key = PlayerShotKey(context.slot, shot.frame.id), id = shot.frame.id, slot = context.slot,
                 context = context, owner = shot.ownerLease, local = shot, version = 1,
-                observedAt = Time.unscaledTime, sampleMillis = SourceMillisNow()
+                observedAt = Time.unscaledTime, sampleMillis = SourceMillisNow(),
+                // #247：捕获同帧 Velocity 尚未写（decompiled/Projectile.cs:1411 在 Move() 才写）=> 资格延迟到
+                // 首个生产采样判定。不绕过生产间隔（capture 不得重置发送时钟）；创建描述在下一个
+                // 生产 tick 随首采样发出（≤50ms，通常≤1~3 帧）。
+                modelPending = !PlayerShotModel.Legacy
             };
             CapturePlayerShotTargets(entry, null);
             playerShotProduction.Add(entry.key, entry);
@@ -354,7 +370,15 @@ namespace EtgMultiplayer
             // Repeated final poses must not restart the receiver's extrapolation.
             shot.frame.velocity = Vector2.zero;
             entry.ended = true;
+            entry.sendDecision = PlayerShotSendDecision.Full;
             entry.replayUntil = Time.unscaledTime + PlayerShotReplayWindow;
+            float endedAt = Time.unscaledTime;
+            // RF-4：终值/replay 帧恒为 50ms Full。模型弹最后一次发送可能把 nextFrameAt 推到 250ms，
+            // 必须拉回现在，否则 200ms replay 窗内一帧都不发、结束消息先到。nextEndAt 保持原值（0）：
+            // ending 到期条件本身已含 now>=replayUntil；先到 replay 后到 end 与 RetireWithoutReplay 的
+            // "立即结束"路径都依赖它不被推迟。
+            for (int i = 0; i < entry.targets.Count; i++)
+                entry.targets[i].nextFrameAt = endedAt;
             shot.replayUntil = entry.replayUntil;
             pendingPlayerShotEnds[shot.frame.id] = entry.replayUntil;
             pendingPlayerShotReplays.Add(shot);
@@ -500,6 +524,9 @@ namespace EtgMultiplayer
                     // #246：与上面的 ReadLocalPlayerShot 同一 tick 打戳；重放帧沿用该值，不重打。
                     entry.sampleMillis = SourceMillisNow();
                     entry.version++;
+                    // #247：首采样判定资格（RF-3），此后每采样点算发送决策（ended/replay 不进这里，RF-4）。
+                    if (entry.modelPending) SeedPlayerShotModel(entry);
+                    else if (entry.modelLinear) UpdatePlayerShotModelDecision(entry, now);
                 }
             }
             if (!entry.ended && (now < entry.observedAt || now - entry.observedAt >= PlayerShotQueuedPoseLifetime))
@@ -535,6 +562,12 @@ namespace EtgMultiplayer
             if (ending)
                 return entry.ended && now >= entry.replayUntil && now >= target.nextEndAt
                     && (!target.endSent || now - target.firstEndAt < PlayerShotEndRepeatWindow);
+            if (!entry.ended && entry.modelLinear)
+                // #247：模型弹只在有创建/预热/修正/保活决策时发；nextFrameAt 即逐目标的 nextDueAt。
+                // 外观/角度/偏差修正必须即时（不等保活定时器），但每个采样只发一次（同一样本版本
+                // 多 recipient 各发一包后不再重复）；其余按 nextFrameAt。
+                return (entry.sendDecision == PlayerShotSendDecision.Correction && entry.version != target.sentVersion)
+                    || (now >= target.nextFrameAt && entry.sendDecision != PlayerShotSendDecision.None);
             return (!entry.ended || now < entry.replayUntil) && now >= target.nextFrameAt
                 && (!target.birthSent || entry.version != target.sentVersion || entry.ended);
         }
@@ -611,15 +644,17 @@ namespace EtgMultiplayer
                         { batch.Add(entry); targets.Add(target); versions.Add(entry.version); break; }
                     if (batch.Count >= (ending ? 240 : 20)) break;
                 }
+                long encodeStart = PlayerShotModel.Diag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 byte[] inner = BuildPlayerShotProductionBatch(batch, ending);
                 if (inner == null || !PlayerShotProductionEntryCurrent(first)) return;
                 byte[] packet = EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, (ushort)first.owner.floor,
                     first.owner.epoch, first.owner.session, first.owner.binding);
+                if (encodeStart != 0L) playerShotModelEncodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - encodeStart;
                 budget--;
                 float now = Time.unscaledTime;
                 for (int i = 0; i < targets.Count; i++)
                     if (ending) targets[i].nextEndAt = now + ProjectileSnapshotInterval;
-                    else targets[i].nextFrameAt = now + ProjectileSnapshotInterval;
+                    else targets[i].nextFrameAt = now + PlayerShotModelNextInterval(batch[i]);
                 SendResult result;
                 try { result = TrySendTo(packet, recipient.handle); }
                 catch (Exception error) { playerShotProductionSendFailures++; ShotDropLog("production-send", error.Message); continue; }
@@ -630,6 +665,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (ending) playerShotEndsSent += batch.Count; else playerShotFramesSent += batch.Count;
+                if (!ending) PlayerShotModelNoteBatchSent(batch, now, packet.Length);
                 if (!PlayerShotProductionEntryCurrent(first) || !PlayerShotTargetIdentityCurrent(recipient)) return;
                 for (int i = 0; i < batch.Count; i++)
                 {
@@ -649,6 +685,134 @@ namespace EtgMultiplayer
             }
         }
 
+        // ===== #247 hybrid-player-linear：发送端模型弹（资格首采样判定 / 稀疏决策 / 计数） =====
+
+        // 首个生产采样（RF-3）：此处 frame 已由 ReadLocalPlayerShot 写入当前速度（捕获同帧 Velocity 尚未写）。
+        // 资格失败或 v=0 => 永久非模型（不重试，避免抖动），走现行 50ms 全记录；成功则锚定并立刻发创建描述。
+        private void SeedPlayerShotModel(PlayerShotProductionEntry entry)
+        {
+            entry.modelPending = false;
+            PlayerShot shot = entry.local;
+            if (shot == null || shot.frame == null || entry.ended || PlayerShotModel.Legacy) return;
+            NetworkProjectile frame = shot.frame;
+            if (PlayerShotModelEligible(frame, ResolvePlayerShotPrefab(frame), frame.projectile))
+            {
+                float vx = frame.velocity.x, vy = frame.velocity.y;
+                if (IsFinite(vx) && IsFinite(vy) && vx * vx + vy * vy > 0.000001f)
+                {
+                    entry.modelLinear = true;
+                    entry.modelWarmupsLeft = PlayerShotModelWarmupCount;
+                    entry.modelAnchorVx = vx;
+                    entry.modelAnchorVy = vy;
+                    entry.model.Seed(SourceClock.ToSeconds(entry.sampleMillis), frame.position.x,
+                        frame.position.y, frame.position.z, vx, vy);
+                    entry.modelHasSentSnapshot = false;
+                    entry.sendDecision = PlayerShotSendDecision.Warmup;   // 首条=创建描述
+                    return;
+                }
+            }
+            entry.modelLinear = false;
+            playerShotModelIneligible++;
+            entry.sendDecision = PlayerShotSendDecision.Full;
+        }
+
+        // 每个生产采样点重算决策：外观/角度/位置偏差 => 即时修正；250ms 无变化 => 保活；速度明显变化 => 单向退模。
+        private void UpdatePlayerShotModelDecision(PlayerShotProductionEntry entry, float now)
+        {
+            PlayerShot shot = entry.local;
+            entry.sendDecision = PlayerShotSendDecision.None;
+            entry.modelCorrectionVisual = false;
+            entry.modelCorrectionAngle = false;
+            entry.modelCorrectionPosition = false;
+            if (shot == null || shot.frame == null) { entry.modelLinear = false; return; }
+            NetworkProjectile frame = shot.frame;
+            if (PlayerShotVelocityChanged(frame.velocity.x, frame.velocity.y, entry.modelAnchorVx, entry.modelAnchorVy))
+            {
+                entry.modelLinear = false;
+                playerShotModelDemotions++;
+                entry.sendDecision = PlayerShotSendDecision.Full;   // 当帧补一条全记录锚点，此后 50ms 全记录
+                for (int i = 0; i < entry.targets.Count; i++) entry.targets[i].nextFrameAt = now;
+                return;
+            }
+            bool visual = entry.modelHasSentSnapshot && PlayerShotAppearanceChanged(frame.spriteId, frame.flags,
+                frame.scale.x, frame.scale.y, shot.height, PlayerShotModelColorKey(shot.color),
+                entry.modelSentSpriteId, entry.modelSentFlags, entry.modelSentScaleX, entry.modelSentScaleY,
+                entry.modelSentHeight, entry.modelSentColor);
+            bool angle = entry.modelHasSentSnapshot
+                && PlayerShotAngleDelta(frame.angle, entry.modelSentAngle) > PlayerShotModelAngleThreshold;
+            float speed = (float)Math.Sqrt((double)(frame.velocity.x * frame.velocity.x + frame.velocity.y * frame.velocity.y));
+            bool position = entry.modelHasSentSnapshot
+                && entry.model.Deviation(frame.position.x, frame.position.y, SourceClock.ToSeconds(entry.sampleMillis))
+                    > PlayerShotCorrectionThreshold(speed);
+            bool warmup = entry.modelWarmupsLeft > 0;
+            bool keepalive = entry.modelHasSentSnapshot
+                && now - entry.modelLastSentAt >= PlayerShotModelKeepaliveSeconds;
+            PlayerShotSendState state = new PlayerShotSendState {
+                modelLive = true, ended = entry.ended, birthSent = entry.modelHasSentSnapshot,
+                warmupPending = warmup, appearanceChanged = visual, angleChanged = angle,
+                deviationOverThreshold = position, keepaliveDue = keepalive, velocityChanged = false
+            };
+            entry.sendDecision = DecidePlayerShotSend(state);
+            if (entry.sendDecision == PlayerShotSendDecision.Correction)
+            {
+                entry.modelCorrectionVisual = visual;
+                entry.modelCorrectionAngle = angle;
+                entry.modelCorrectionPosition = position;
+            }
+        }
+
+        // 下一包间隔：非模型/ended 保持 50ms 全记录；模型弹预热 50ms、稳态 250ms。
+        private static float PlayerShotModelNextInterval(PlayerShotProductionEntry entry)
+        {
+            if (entry == null || entry.ended || !entry.modelLinear) return ProjectileSnapshotInterval;
+            return entry.sendDecision == PlayerShotSendDecision.Warmup
+                ? PlayerShotModelWarmupSeconds : PlayerShotModelKeepaliveSeconds;
+        }
+
+        // 发送成功后按决策计数，并把模型/外观快照重锚到这条已发记录（偏差从此条起算）。
+        private void PlayerShotModelNoteBatchSent(List<PlayerShotProductionEntry> batch, float now, int packetLength)
+        {
+            bool anyModel = false;
+            for (int i = 0; i < batch.Count; i++)
+            {
+                PlayerShotProductionEntry entry = batch[i];
+                if (entry == null || entry.local == null || entry.ended || !entry.modelLinear) continue;
+                anyModel = true;
+                PlayerShotModelNoteSent(entry, now);
+            }
+            if (anyModel) playerShotModelBytesSent += packetLength;
+        }
+
+        private void PlayerShotModelNoteSent(PlayerShotProductionEntry entry, float now)
+        {
+            PlayerShot shot = entry.local;
+            bool first = !entry.modelHasSentSnapshot;
+            if (first) playerShotModelCreated++;
+            else if (entry.sendDecision == PlayerShotSendDecision.Warmup) playerShotModelWarmups++;
+            else if (entry.sendDecision == PlayerShotSendDecision.Keepalive) playerShotModelKeepalives++;
+            else if (entry.sendDecision == PlayerShotSendDecision.Correction)
+            {
+                if (entry.modelCorrectionVisual) playerShotModelCorrectionsVisual++;
+                if (entry.modelCorrectionAngle) playerShotModelCorrectionsAngle++;
+                if (entry.modelCorrectionPosition) playerShotModelCorrectionsPosition++;
+            }
+            playerShotModelFramesSent++;
+            if (!first && entry.modelWarmupsLeft > 0) entry.modelWarmupsLeft--;
+            entry.modelLastSentAt = now;
+            entry.modelHasSentSnapshot = true;
+            entry.modelAnchorVx = shot.frame.velocity.x;
+            entry.modelAnchorVy = shot.frame.velocity.y;
+            entry.model.Seed(SourceClock.ToSeconds(entry.sampleMillis), shot.frame.position.x,
+                shot.frame.position.y, shot.frame.position.z, entry.modelAnchorVx, entry.modelAnchorVy);
+            entry.modelSentSpriteId = shot.frame.spriteId;
+            entry.modelSentFlags = shot.frame.flags;
+            entry.modelSentScaleX = shot.frame.scale.x;
+            entry.modelSentScaleY = shot.frame.scale.y;
+            entry.modelSentHeight = shot.height;
+            entry.modelSentColor = PlayerShotModelColorKey(shot.color);
+            entry.modelSentAngle = shot.frame.angle;
+        }
+
         private void TickPlayerShotProduction(float dt)
         {
             if (playerShotProductionActive || playerShotCaptureActive) return;
@@ -662,6 +826,7 @@ namespace EtgMultiplayer
                     && now - playerShotProductionTickAt < ProjectileSnapshotInterval) return;
                 playerShotProductionTickAt = now;
                 playerShotTimer = ProjectileSnapshotInterval;
+                long scanStart = PlayerShotModel.Diag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 ProcessPlayerShotCaptureCandidates();
                 if (!PlayerShotProductionContextCurrent(context)) return;
                 RescanPlayerShotCandidates();
@@ -679,6 +844,7 @@ namespace EtgMultiplayer
                     if (!PlayerShotProductionContextCurrent(context)) return;
                     if (current) window.Add(entry);
                 }
+                if (scanStart != 0L) playerShotModelScanTicks += System.Diagnostics.Stopwatch.GetTimestamp() - scanStart;
                 FlushPlayerShotProduction(window);
             }
             finally { playerShotProductionActive = false; }

@@ -328,7 +328,8 @@ namespace EtgMultiplayer
         // batch moved it 132 -> 133 for the new additive 0xC4 channel, so this constant was re-frozen
         // to 133).
         // #246: protocol Revision 135 (hybrid source clock; 0x77 header 24B / 0x30 header 16B).
-        private const byte ProtocolRevision = 136;
+        // #247: Revision 137 (hybrid-player-linear; 0x77 cadence/continuation semantics, wire shape unchanged).
+        private const byte ProtocolRevision = 137;
         private bool sessionStarted = true;
         private bool clientMode = true;
         private byte mySlot = 2;

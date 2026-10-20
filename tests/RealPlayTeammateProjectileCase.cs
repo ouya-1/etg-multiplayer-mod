@@ -48,6 +48,14 @@ public static class TeammateProjectileCasePlan
     // carries the same literal for its own gate, and the offline regression asserts the two agree
     // instead of trusting either one.
     public const string CaseId = "teammate-straight";
+    // #247：同一驱动同时承载 hybrid-player-linear（0x77 创建/稀疏/续算用例）。两 case 的输入脉冲、
+    // 交替轮次与回执合同相同；只有产品侧 0x77 cadence 不同（不新增开关）。
+    public static readonly string[] CaseIds = { "teammate-straight", "hybrid-player-linear" };
+    public static bool IsCase(string caseId)
+    {
+        for (int i = 0; i < CaseIds.Length; i++) if (CaseIds[i] == caseId) return true;
+        return false;
+    }
     // A turn shorter than this cannot hold a press/release pulse and the settle after it.
     public const float MinimumTurnSeconds = 0.6f;
     // The real input pulse: how long the fire button is held before it is released.
@@ -127,9 +135,9 @@ public static class TeammateProjectileCasePlan
         return set;
     }
 
-    public static string Describe(string role, int pulses, int seconds)
+    public static string Describe(string caseId, string role, int pulses, int seconds)
     {
-        return "case=" + CaseId + " role=" + role
+        return "case=" + caseId + " role=" + role
             + " pulses=" + pulses.ToString(CultureInfo.InvariantCulture)
             + " seconds=" + seconds.ToString(CultureInfo.InvariantCulture)
             + " turnSeconds=" + TurnSeconds(pulses, seconds).ToString("F3", CultureInfo.InvariantCulture)
@@ -299,7 +307,7 @@ public sealed partial class RealPlayProbe
     // describes the authored-wave cases, so this entry supplies its own instead of publishing a
     // boundary that is not the one this run had.
     private const string TeammateCaseBoundary =
-        "g193 (#23) teammate-straight: a two-peer native sample of the ordinary player gun. The real "
+        "g193 (#23) teammate-straight / #247 hybrid-player-linear: a two-peer native sample of the ordinary player gun. The real "
         + "local player fires its own real gun through the player's own forceFire/forceFireDown/forceFireUp "
         + "and forceAimPoint input path, on a fixed alternating turn schedule both peers compute "
         + "identically, and each peer observes the other peer's replicated bullets. This entry authors no "
@@ -376,7 +384,7 @@ public sealed partial class RealPlayProbe
 
     private bool TeammateProjectileCaseMode
     {
-        get { return projectileCaseName == TeammateProjectileCasePlan.CaseId; }
+        get { return TeammateProjectileCasePlan.IsCase(projectileCaseName); }
     }
 
     // The press/release pulse is only consumed while this case drives the real player gun: the
@@ -534,7 +542,7 @@ public sealed partial class RealPlayProbe
         string[] ended = TeammateProjectileCasePlan.Missing(teammateCaseLocalIds.ToArray(),
             new List<string>(teammateCaseLocalCurrent).ToArray());
         TeammateCaseEvidence evidence = new TeammateCaseEvidence {
-            caseId = TeammateProjectileCasePlan.CaseId, role = role, status = status, issue = issue,
+            caseId = projectileCaseName, role = role, status = status, issue = issue,
             boundary = TeammateCaseBoundary,
             gun = teammateCaseGun == null ? null : teammateCaseGun.name,
             gunId = teammateCaseGun == null ? -1 : teammateCaseGun.PickupObjectId,
@@ -601,7 +609,7 @@ public sealed partial class RealPlayProbe
         // it into the shared record would let an overlap request read as an overlap observation of a
         // schedule that never existed.
         Check(waveMode == ProjectileCaseWavePlan.ModeLegacy,
-            "teammate-straight has no wave schedule; the requested wave mode must be " + ProjectileCaseWavePlan.ModeLegacy
+            projectileCaseName + " has no wave schedule; the requested wave mode must be " + ProjectileCaseWavePlan.ModeLegacy
             + ", got " + waveMode);
         PlayerController player = GameManager.Instance.PrimaryPlayer;
         RoomHandler room = player.CurrentRoom;
@@ -689,7 +697,7 @@ public sealed partial class RealPlayProbe
             yield return Barrier("teammate-case-idle");
             BeginProjectileCasePhase(2);
             teammateCaseActive = true;
-            Log("TEAMMATE-CASE begin " + TeammateProjectileCasePlan.Describe(role, count, seconds)
+            Log("TEAMMATE-CASE begin " + TeammateProjectileCasePlan.Describe(projectileCaseName, role, count, seconds)
                 + " gun=" + gun.PickupObjectId.ToString(CultureInfo.InvariantCulture) + " name=" + gun.name
                 + " style=" + style.ToString()
                 + " health=100 normal-damage=true teammate-channel=true pulses-is-not-bullet-count=true");

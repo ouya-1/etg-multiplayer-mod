@@ -554,7 +554,8 @@ namespace EtgMultiplayer
         // flags bit4 `FlagHoverYFlip` 仅 kind=4 允许（kind=1..3 仍按原掩码逐字拒）；kind=1..3 的
         // 收发语义/长度门槛一律不变。旧端在 `CompanionsWire.TryReadRecord` 的 kind 白名单处拒绝整包
         // （不会误读半条），所以必须升版。形状真源 `CompanionsWire`（本段与它同步）。
-        public const byte Revision = 136;
+        // 137（2026-10-21：#247 hybrid-player-linear）：0x77 稀疏保活/显式断代（24B 头/52B 记录/精确门形状逐字不变，仅记录 cadence 与收端续算语义；旧 136 端整包拒收；#250 后续再抬 138）。
+        public const byte Revision = 137;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

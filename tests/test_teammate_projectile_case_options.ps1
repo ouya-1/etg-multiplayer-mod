@@ -71,6 +71,12 @@ Assert-True ($rows[0].issue -eq 23 -and $rows[0].native -eq $true) `
     'teammate-straight is bound to issue 23 and is a native case'
 Assert-True ($null -eq $rows[0].offlineCase -or -not $rows[0].offlineCase) `
     'teammate-straight has no offline substitute, so no offline stand-in can be published for it'
+$hybridRows = @($catalog.cases | Where-Object { $_.id -ceq 'hybrid-player-linear' })
+Assert-True ($hybridRows.Count -eq 1) 'the real case catalog declares hybrid-player-linear exactly once'
+Assert-True ($hybridRows[0].issue -eq 247 -and $hybridRows[0].native -eq $true) `
+    'hybrid-player-linear is bound to issue 247 and is a native case'
+Assert-True ($null -eq $hybridRows[0].offlineCase -or -not $hybridRows[0].offlineCase) `
+    'hybrid-player-linear has no offline stand-in; its offline checks are a separate product-path test'
 $catalogIds = @($catalog.cases | ForEach-Object id)
 Assert-True (($catalogIds | Sort-Object -Unique).Count -eq $catalogIds.Count) `
     'the case catalog still has one row per id'
@@ -122,7 +128,9 @@ function Invoke-CaseAdmissionMatrix([scriptblock]$WrapperNativeGate, [scriptbloc
         @{ name = 'uppercase-native'; case = 'Teammate-Straight'; mode = 'Native'; arena = $true; wrapperAdmit = $false; runnerAdmit = $false },
         @{ name = 'similar-name-native'; case = 'teammate-straight2'; mode = 'Native'; arena = $true; wrapperAdmit = $false; runnerAdmit = $false },
         @{ name = 'instance-id-as-case'; case = 'bashellisk-side-wave'; mode = 'Native'; arena = $true; wrapperAdmit = $false; runnerAdmit = $false },
-        @{ name = 'teammate-straight-offline'; case = 'teammate-straight'; mode = 'Offline'; arena = $true; wrapperAdmit = $false; runnerAdmit = $true }
+        @{ name = 'teammate-straight-offline'; case = 'teammate-straight'; mode = 'Offline'; arena = $true; wrapperAdmit = $false; runnerAdmit = $true },
+        @{ name = 'hybrid-player-linear-native'; case = 'hybrid-player-linear'; mode = 'Native'; arena = $false; wrapperAdmit = $true; runnerAdmit = $true },
+        @{ name = 'hybrid-player-linear-arena-refused'; case = 'hybrid-player-linear'; mode = 'Native'; arena = $true; wrapperAdmit = $false; runnerAdmit = $false }
     )) {
         $wrapperThrew = Invoke-WrapperAdmission $WrapperNativeGate $WrapperGate $row.case $row.mode $row.arena
         $runnerThrew = Invoke-RunnerAdmission $RunnerGate $row.case $row.arena
@@ -204,9 +212,9 @@ function Test-ProbeCaseDispatch([string]$Source, [string]$FixtureSource) {
     else {
         $planId = @($selector[0].DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -and
-            $_.Identifier.ValueText -ceq 'CaseId'
+            $_.Identifier.ValueText -ceq 'IsCase'
         })
-        if ($planId.Count -ne 1) { $problems.Add('the case selector does not compare against the plan case id') }
+        if ($planId.Count -ne 1) { $problems.Add('the case selector does not compare against the plan case set') }
     }
     # The pulse consumer is a new observation surface: it may only be installed for this case, and
     # only on the player's own update.

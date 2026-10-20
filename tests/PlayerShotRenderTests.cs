@@ -102,6 +102,10 @@ namespace EtgMultiplayer
             public bool countedMissing;
             public ProjectileMotionHistory motion;
             public SourceSampleClock clock;   // #246: per-shot source display clock
+            // #247：模型弹渲染分支读取的字段（类型在 PlayerShots.cs 末段，本抽取集不含）。
+            public bool modelEligible, modelLinear;
+            public int modelSamples;
+            public LinearShotModel model;
         }
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
         private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
@@ -121,6 +125,21 @@ namespace EtgMultiplayer
         private static tk2dSprite CreateRocketSprite(tk2dBaseSprite s, string name)
         { return createOverride == null ? new tk2dSprite() : createOverride(); }
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason) { missing++; }
+        // #247 边界：被抽取的 TickTeammateShot 渲染分支引用模型弹类型/常量/计数；本抽取编译集不含
+        // PlayerShots.cs 末段声明，这里给最小等价声明（Legacy=false 保留真实分支结构）。
+        private static class PlayerShotModel
+        {
+            internal static readonly bool Legacy = false;
+            internal static readonly bool Diag = false;
+        }
+        private struct LinearShotModel
+        {
+            internal float time, x, y, z, vx, vy;
+            internal void EvalForward(float forward, out float px, out float py, out float pz)
+            { px = x + vx * forward; py = y + vy * forward; pz = z; }
+        }
+        private const float PlayerShotModelExtrapolationLimit = 0.35f;
+        private long playerShotModelExtrapFrames, playerShotModelHoldFrames;
         private static int checks, failures;
         private static void Check(bool result, string name)
         { checks++; if (!result) failures++; Console.WriteLine((result ? "PASS " : "FAIL ") + name); }

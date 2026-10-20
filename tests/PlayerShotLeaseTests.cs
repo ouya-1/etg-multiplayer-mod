@@ -227,6 +227,32 @@ namespace EtgMultiplayer
             if (onDescribe != null) onDescribe();
             return new NetworkProjectile { kind = 1, template = 38 };
         }
+        // #247 边界：Production.cs 在本编译集整体编入，其对 PlayerShots.cs 末段模型弹成员的引用由这些
+        // 最小声明满足（Legacy=true：本 lease 夹具不进入模型续算；发送/收包/租约语义仍用真实产品代码）。
+        private static class PlayerShotModel
+        {
+            internal static readonly bool Legacy = true;
+            internal static readonly bool Diag = false;
+        }
+        private struct LinearShotModel
+        {
+            internal float time, x, y, z, vx, vy;
+            internal void Seed(float anchorTime, float px, float py, float pz, float pvx, float pvy)
+            { time = anchorTime; x = px; y = py; z = pz; vx = pvx; vy = pvy; }
+            internal void EvalForward(float forward, out float px, out float py, out float pz)
+            { px = x + vx * forward; py = y + vy * forward; pz = z; }
+            internal float Deviation(float px, float py, float displayTime)
+            { float forward = displayTime - time; float dx = px - (x + vx * forward), dy = py - (y + vy * forward); return (float)Math.Sqrt(dx * dx + dy * dy); }
+        }
+        private enum PlayerShotSendDecision { None, Warmup, Correction, Keepalive, Full }
+        private struct PlayerShotSendState
+        {
+            public bool modelLive, ended, birthSent, warmupPending, appearanceChanged;
+            public bool angleChanged, deviationOverThreshold, keepaliveDue, velocityChanged;
+        }
+        private const float PlayerShotModelKeepaliveSeconds = 0.25f, PlayerShotModelWarmupSeconds = 0.05f;
+        private const int PlayerShotModelWarmupCount = 2;
+        private static bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live) { return false; }
         private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame)
         {
             if (onResolve != null) onResolve();

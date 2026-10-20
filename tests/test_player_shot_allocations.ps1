@@ -16,8 +16,8 @@ $manifest = foreach ($file in $files) {
 }
 $manifest | Export-Csv -LiteralPath (Join-Path $run 'inputs.csv') -NoTypeInformation -Encoding utf8
 $source = [IO.File]::ReadAllText((Join-Path $run 'src/EtgMultiplayerPlayerShots.cs'))
-$methods = [regex]::Matches($source, '(?ms)^        private (?:bool (?:HandlePlayerShots|ValidatePlayerShotFrames)|void DestroyTeammateShot|static void ReadPlayerShotFrame)\([^)]*\).*?^        \}')
-if ($methods.Count -ne 4) { throw "Unexpected method count $($methods.Count)" }
+$methods = [regex]::Matches($source, '(?ms)^        private (?:bool (?:HandlePlayerShots|ValidatePlayerShotFrames)|void (?:DestroyTeammateShot|UpdateTeammateShotModel)|static void ReadPlayerShotFrame)\([^)]*\).*?^        \}')
+if ($methods.Count -ne 5) { throw "Unexpected method count $($methods.Count)" }
 $baseline = "using System; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
     (($methods | ForEach-Object Value) -join "`n") + "`n} }"
 function Compile-Run([string]$Name, [string]$Text) {

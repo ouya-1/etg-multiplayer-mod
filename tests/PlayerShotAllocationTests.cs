@@ -33,6 +33,8 @@ namespace UnityEngine
 
 namespace EtgMultiplayer
 {
+    // #247 边界：收包路径模型续算引用 Projectile 类型（产品在 game 程序集）。
+    public class Projectile { }
     public partial class EtgMultiplayerPlugin
     {
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
@@ -74,9 +76,31 @@ namespace EtgMultiplayer
             public ProjectileMotionHistory motion;
             public Color32 color;
             public bool countedMissing;
+            // #247：收端模型弹状态（UpdateTeammateShotModel 读取）。
+            public bool modelEligible, modelLinear;
+            public int modelSamples;
+            public LinearShotModel model;
             public PlayerShot() { constructions++; }
         }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        // #247 边界：抽取的收包路径引用模型弹续算类型；本分配基线不编 PlayerShots.cs 末段，
+        // 这里给最小声明（Legacy=true 即收包侧不进入模型续算，分配语义仍走真实 TTL/丢弃分支）。
+        private static class PlayerShotModel
+        {
+            internal static readonly bool Legacy = true;
+            internal static readonly bool Diag = false;
+        }
+        private struct LinearShotModel
+        {
+            internal float time, x, y, z, vx, vy;
+            internal void Seed(float anchorTime, float px, float py, float pz, float pvx, float pvy)
+            { time = anchorTime; x = px; y = py; z = pz; vx = pvx; vy = pvy; }
+        }
+        private const float PlayerShotModelKeepaliveSeconds = 0.25f;
+        private long playerShotModelFramesRendered, playerShotModelCorrectionsApplied, playerShotModelDemotionsObserved;
+        private static bool PlayerShotVelocityChanged(float vx, float vy, float ax, float ay) { return false; }
+        private static bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live) { return false; }
+        private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame) { return null; }
         private static ulong PlayerShotKey(int slot, uint id) { return ((ulong)slot << 32) | id; }
         private void ShotDropLog(string channel, string text) { }
         private void ShotMakeLog(string channel, string text) { }
