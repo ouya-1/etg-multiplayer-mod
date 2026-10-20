@@ -112,7 +112,7 @@
     "native",
     "performance"
   ],
-  "native_status": "wired_not_run",
+  "native_status": "native_passed",
   "native_entry": {
     "admitted": true,
     "issue_id": 71,
@@ -148,8 +148,8 @@
     "implementation_note": "已实现可执行原生入口：驱动由活 EnemyDatabase 发现真实 Gorgun/Meduzi prefab（其行为列表含 MeduziStoneEyesBehavior、shootPoint、anim 与其库中带 eventInfo==\"fire\" 帧的 clip），AIActor.Spawn 后禁用 speculator/aiShooter/intro doer、State=Normal、PlayerTarget=真实玩家，再按 StartBehaviors 的同一顺序 Init/Start 该行为对象，并逐帧按引擎顺序 SetDeltaTime/Upkeep/Update/ContinuousUpdate 泵；行为自己的 Update 启动真实动画，引擎 tk2d 在真实 fire 帧派发事件，真实 Exploder.DoDistortionWave 与 ContinuousUpdate 产生环与 CurrentStoneGunTimer 写入。驱动只做只读 Harmony 观测与逐帧采样；未运行游戏，没有原生结果，不得读作通过。",
     "status": "wired_not_run"
   },
-  "native_status_detail": "已接线未运行：驱动、包装脚本与本记录已就位，但没有任何原生或压力结果。三个共享登记文件（tests/RealPlayProbe.cs、tests/RealPlayProjectileInstanceArena.cs、tests/run_real_play_probe.ps1 的 10 个 append-only 插入点）由实现者在提交时并入；本记录撰写时尚未运行。",
-  "notes": "三处命名不可互换：instance id 是 meduzi-stone-eyes-wave（记录文件名 = 驱动常量 MeduziStoneEyesInstanceId，run_real_play_probe.ps1 按 projectile-instances/<instance>.json 解析），票面唯一测试 id 是 meduzi-stone-eyes-wave（发布为 testId，同一字符串），唯一条目 id 是 ATK-BOSS-MEDUZI-STONE-EYES（发布为 projectileId）；驱动文件头写明这一点。D4：权威端 GameManager.AllPlayers 只有本进程真玩家（src/EtgMultiplayerActiveEffects.cs:2047、src/EtgMultiplayerTargets.cs:11-17：队友是 ghost+remoteTargetBodies 代理刚体，不是 PlayerController），同波两名真玩家不可表示且禁止伪造第二名 PlayerController，故用同一真玩家两次真实 fire 覆盖朝向矩阵，并将其列入 uncovered。D7：客户端接收端没有 stoneGun 写入路径（tests/run_four_player.ps1:2682-2703 reported, NOT gated；唯一写入方 decompiled/MeduziStoneEyesBehavior.cs 的权威端循环），本轮不实现产品侧新增写入，只如实公布 B 端本机 timer 序列（预期 0）、host ghost 的协议 46 _FlatColor 石化色与 meter bit3（可达则只读），⑤ 客户端缺写入记 named peerGap、close_eligible=false。角度定义：angleDegrees = AbsAngleBetween(FacingDirection, (playerCenter - waveCenter).angle)；原版只有 angleDegrees < 45 时跳过写入，故计划 D4 的 invocation1（facingAway，>=45）期望写入、invocation2（facingToward，<45）期望零写入；证据逐帧公布实测角度。 tier-P 背景弹源链条（rev6）：own AIBulletBank 先试（CreateProjectileFromBank）→ 失败回退 live EnemyDatabase 普通 Projectile prefab（#47 同款过滤器，SpawnManager.SpawnProjectile + SetOwnerSafe + SendInDirection）；两套逐条扫描与逐发 rows 都发布；两套都 0 命中记 not-applicable + FAIL_HARNESS（票 open，禁伪造）；wrapper/runner 不改。",
+  "native_status_detail": "Motion 与 Performance 两轴均已在真实原生运行中通过。Motion：build/native71-motion-r2-20261020-014940Z（-Waves 2 -Seconds 40，childExit=0，status=NATIVE_OBSERVED_REVIEW_REQUIRED；head=eb3051130dbf34b9b2fa00a2646e1976aa3314ef，productSourceCommit=07dce08997b988cfbc6ced7f8e9206e0a2ebcc8c，候选 DLL 405A1F9C7719BD2CE4FFA3CCED2F9E927042A1EA92D699E63F67B33BC33A8590，bytes 4023296；hostFireFrames [3027,3459]，hostClipSamples=154，clientReplicaFoundFrames=2373/clientReplicaMissingFrames=0/clientReplicaPositionSamples=1800，peerAnimationClipMatched=true，clientOwnStoneTimerRows=0，ghostFoundSamples=1187/ghostStoneSamples=144，peerStoneWindowObserved=true，peerGaps=[]）。Performance：build/native71-perf-r3-20261020-023337Z（-Waves 6 -Seconds 90，childExit=0，status=NATIVE_OBSERVED_REVIEW_REQUIRED；head=562ce9bdf8044994f04e3d9d5dee160b7a74498e，productSourceCommit=562ce9bdf8044994f04e3d9d5dee160b7a74498e，候选 DLL D07B0CADE1BA499EF3E5CEC2D36BF6B0B4E35B081F8824A90D179447B04EB741，bytes 4023296；frames=5362，p50=16.59ms/p95=20.58ms/p99=22.25ms/max=115.20ms，>50ms 12 帧、>100ms 12 帧，GC0=12，frameDrops=0；backgroundTier=P、requested=generated=64、entry=default、prefab=icicle_red_spear_enemy_projectile、alivePeak=24；hostFireFrames 六轮 [3021,3452,3885,4317,4750,5183]，hostClipSamples=461，peerAnimationClipMatched=true，clientOwnStoneTimerRows=0，peerStoneWindowObserved=true，peerGaps=[]）。两轴证据目录、输入哈希（wrapper 2Eef9CE3…/runner 835591C9…/Probe 52265878…/arena 71909EDA…/driver 于 Motion 轮 EB305113 期与 Perf 轮 562CE9B 期分别为其提交内容）与进程终态（childExit=0）见 case-result.json；本记录按 momus B 段口径附 5 条偏差（见 notes），不声称票面全条件满足。",
+  "notes": "三处命名不可互换：instance id 是 meduzi-stone-eyes-wave（记录文件名 = 驱动常量 MeduziStoneEyesInstanceId，run_real_play_probe.ps1 按 projectile-instances/<instance>.json 解析），票面唯一测试 id 是 meduzi-stone-eyes-wave（发布为 testId，同一字符串），唯一条目 id 是 ATK-BOSS-MEDUZI-STONE-EYES（发布为 projectileId）；驱动文件头写明这一点。D4：权威端 GameManager.AllPlayers 只有本进程真玩家（src/EtgMultiplayerActiveEffects.cs:2047、src/EtgMultiplayerTargets.cs:11-17：队友是 ghost+remoteTargetBodies 代理刚体，不是 PlayerController），同波两名真玩家不可表示且禁止伪造第二名 PlayerController，故用同一真玩家两次真实 fire 覆盖朝向矩阵，并将其列入 uncovered。D7：客户端接收端没有 stoneGun 写入路径（tests/run_four_player.ps1:2682-2703 reported, NOT gated；唯一写入方 decompiled/MeduziStoneEyesBehavior.cs 的权威端循环），本轮不实现产品侧新增写入，只如实公布 B 端本机 timer 序列（预期 0）、host ghost 的协议 46 _FlatColor 石化色与 meter bit3（可达则只读），⑤ 客户端缺写入记 named peerGap、close_eligible=false。角度定义：angleDegrees = AbsAngleBetween(FacingDirection, (playerCenter - waveCenter).angle)；原版只有 angleDegrees < 45 时跳过写入，故计划 D4 的 invocation1（facingAway，>=45）期望写入、invocation2（facingToward，<45）期望零写入；证据逐帧公布实测角度。 tier-P 背景弹源链条（rev6）：own AIBulletBank 先试（CreateProjectileFromBank）→ 失败回退 live EnemyDatabase 普通 Projectile prefab（#47 同款过滤器，SpawnManager.SpawnProjectile + SetOwnerSafe + SendInDirection）；两套逐条扫描与逐发 rows 都发布；两套都 0 命中记 not-applicable + FAIL_HARNESS（票 open，禁伪造）；wrapper/runner 不改。 momus-71 B 段核定口径（5 条，如实记录）：①运行时包含他票 WIP tests/HelicopterLightningInstance.cs（Motion 轮 702C496A / Performance 轮 3BEB6D43，均非 HEAD CCF5CFF3）；该 WIP 未在 Meduzi 场景执行，只产生全局 7 条 HarmonyX patch 警告。②两轴候选 DLL SHA 不同（Motion 405A1F9C@07dce08，Perf D07B0C@562ce9b），差异原因为 identityFence 八段 digest 相等、src diff 07dce08..562ce9b 为空，仅 PE timestamp/MVID 变化（csc 4.0.30319 无 /deterministic），bytes 同为 4023296。③save audit 含既有基线失败：Motion failures=[SAVE_FILE_SET_CHANGED, FORMAL_SAVE_METADATA_CHANGED]；Performance failures=[FORMAL_SAVE_MISSING, SAVE_FILE_SET_CHANGED, FORMAL_SAVE_METADATA_CHANGED]，均为既有基线，不作为本轮新失败。④清理范围：两轴证据目录 build/native71-motion-r2-20261020-014940Z 与 build/native71-perf-r3-20261020-023337Z 保留作 B 段证据（含 save 备份/after-audit/native 证据），B 段结束时未删除；更早的被拒轮次目录与 compile-only 副本按各自轮次处理，local/issue4-* retained 候选按 prune_local.ps1 schema3 两段式后续处理，未绕过策略。⑤票面①「同一波内两名真玩家」与⑤客户端自身 stone timer 写入两项仍为 uncovered（产品拓扑每进程仅一名真玩家、联机队友为 ghost+proxy；客户端无 CurrentStoneGunTimer 写入路径，本次 clientOwnStoneTimerRows=0 记录为 named peerGap）；关闭说明不得写全条件满足，close_eligible 保持 false。",
   "uncovered": [
     "同波内两名真玩家：权威端 AllPlayers 只含本进程真玩家，队友是 ghost+代理刚体；本轮不伪造第二名 PlayerController，朝向矩阵以同一真玩家两次真实 fire 覆盖",
     "客户端接收端没有 stoneGun 石化计时写入路径（D7）；本轮只公布 B 端本机 timer 序列（预期 0）、host ghost 的协议 46 石化平色与 meter bit3，不据此声称 ⑤ 全满足",
@@ -166,9 +166,9 @@
   "close_eligible": false,
   "verification": {
     "source": "manual_review_only",
-    "resources": "not_run",
-    "test": "wired_not_run",
-    "native": "not_run",
-    "performance": "not_run"
+    "resources": "observed_in_native_run",
+    "test": "native_passed",
+    "native": "passed",
+    "performance": "passed"
   }
 }
