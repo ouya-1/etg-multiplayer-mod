@@ -46,6 +46,12 @@ function To-Float([object]$value) {
     if (-not [double]::TryParse($text, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) { return [double]::NaN }
     return $parsed
 }
+function To-IntOrNull([object]$value) {
+    $parsed = To-Float $value
+    if ([double]::IsNaN($parsed) -or [double]::IsInfinity($parsed)) { return $null }
+    if ($parsed -lt [int]::MinValue -or $parsed -gt [int]::MaxValue) { return $null }
+    return [int][Math]::Round($parsed)
+}
 function Percentile([double[]]$values, [double]$q) {
     if ($null -eq $values -or $values.Length -eq 0) { return [double]::NaN }
     $sorted = [double[]]($values | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)
@@ -71,15 +77,25 @@ foreach ($row in $rows) {
     $idText = [string]$row.id
     if ($role -ne $SourceRole -and $role -ne $ObserverRole) { continue }
     if ($idText -eq "" -or $idText -eq "0") { $invalidSamples++; continue }
+    # NaN/Inf 行（含整型列的 "NaN"/越界值）按 invalidSamples 计，不做 [int] 强转，避免整份复算中断。
+    $mode = To-IntOrNull $row.mode; $flags = To-IntOrNull $row.flags
+    $netGap = To-IntOrNull $row.netGap; $sourceStall = To-IntOrNull $row.sourceStall
+    $sourceReverse = To-IntOrNull $row.sourceReverse; $coalesced = To-IntOrNull $row.coalesced
+    $clockAnomaly = To-IntOrNull $row.clockAnomaly
+    if ($null -eq $mode -or $null -eq $flags -or $null -eq $netGap -or $null -eq $sourceStall -or
+        $null -eq $sourceReverse -or $null -eq $coalesced -or $null -eq $clockAnomaly) {
+        $invalidSamples++
+        continue
+    }
     $item = [ordered]@{
         id = $idText; role = $role; sourceMillis = (To-Float $row.sourceMillis); sourceTick = (To-Float $row.sourceTick);
         receivedAt = (To-Float $row.receivedAt); targetDisplaySourceMs = (To-Float $row.targetDisplaySourceMs);
         px = (To-Float $row.px); py = (To-Float $row.py); pz = (To-Float $row.pz);
         vx = (To-Float $row.vx); vy = (To-Float $row.vy); angle = (To-Float $row.angle);
-        mode = [int](To-Float $row.mode); flags = [int](To-Float $row.flags);
-        netGap = [int](To-Float $row.netGap); sourceStall = [int](To-Float $row.sourceStall);
-        sourceReverse = [int](To-Float $row.sourceReverse); coalesced = [int](To-Float $row.coalesced);
-        clockAnomaly = [int](To-Float $row.clockAnomaly); frame = (To-Float $row.frame);
+        mode = $mode; flags = $flags;
+        netGap = $netGap; sourceStall = $sourceStall;
+        sourceReverse = $sourceReverse; coalesced = $coalesced;
+        clockAnomaly = $clockAnomaly; frame = (To-Float $row.frame);
     }
     if ($role -eq $SourceRole) {
         if ([double]::IsNaN($item.sourceMillis) -or [double]::IsNaN($item.px)) { $invalidSamples++; continue }

@@ -186,6 +186,13 @@ namespace EtgMultiplayer
                     p.transform.position.y + delta.y, p.transform.position.z);
             }
         }
+        // #246：产品表现钟按帧追赶（Advance 每帧最多 step*rate），而夹具在 Receive 时才给 Time 赋值；
+        // 若收完包直接断言首帧，displayTime 还停在拿包时刻的 seed（旧样本之前）→ 会读成 HOLD。
+        // 这里按真实收端节奏补一段“收包后的帧”，让表现钟走到 Time−Delay 再断言。
+        private static void WarmFrames(EtgMultiplayerPlugin p, float start, int frames, float scale = 1f)
+        {
+            for (int i = 0; i < frames; i++) p.Step(start + i / 60f, 1f / 60f, scale);
+        }
         private static void Require(bool condition, string text)
         { if (!condition) throw new InvalidOperationException(text); }
         private static void Case(string name, Action body)
@@ -205,6 +212,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
                 NetworkProjectile s = p.Replica(1);
                 for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 0, 0, 10 + n * .05f, 10 + n * .05f);
+                WarmFrames(p, 10f, 10);
                 p.Step(10.15f, 1f / 60);
                 Require(s.projectile.transform.position.x > .5f && s.projectile.transform.position.x <= 3,
                     "A moving script bullet stayed pinned because its instantaneous velocity was zero.");
@@ -307,6 +315,7 @@ namespace EtgMultiplayer
                 for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 260, -44,
                     10 + n * .05f, 10 + n * .05f);
                 s.flags |= 1;
+                WarmFrames(p, 10f, 10);
                 p.Step(10.15f, 1f / 60);
                 Require(s.projectile.IsBlackBullet && s.projectile.collidesWithPlayer
                     && s.projectile.baseData.damage == .5f
@@ -357,6 +366,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
                 NetworkProjectile s = p.Replica(1);
                 for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 0, 0, 10 + n * .05f, 10.3f);
+                WarmFrames(p, 10f, 19);
                 p.Step(10.3f, 1f / 60);
                 Require(s.projectile.transform.position.x > 2.9f, "Queue drain invented a future playback clock.");
                 Require(Math.Abs(s.lastPacket - 10.15f) < .001f, "Queue delay extended sample freshness.");
@@ -375,6 +385,7 @@ namespace EtgMultiplayer
                     EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
                     NetworkProjectile s = p.Replica(1);
                     for (int n = 0; n < 4; n++) p.Receive(1, (uint)n + 1, n, 0, 0, 0, 10 + n * .05f, 10 + n * .05f);
+                    WarmFrames(p, 10f, 10); // 先按 1x 走帧让表现钟追上，再在 Step 上施加 timeScale
                     p.Step(10.15f, 1f / 60, scale);
                     Require(s.projectile.transform.position.x > .5f && s.projectile.transform.position.x <= 3,
                         "Unscaled render delta was used for native physics displacement.");
