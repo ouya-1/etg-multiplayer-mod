@@ -18,6 +18,11 @@ public sealed partial class GunSyncFixture
     private readonly Dictionary<string, string> lastChildren = new Dictionary<string, string>();
     private readonly HashSet<string> visualChildErrors = new HashSet<string>();
     private readonly Dictionary<string, int> nativeCalls = new Dictionary<string, int>();
+    // H6 (#227): native ParticleSystem.Emit totals by instance id and the last total reported
+    // per sampled instance.  The delta is the per-sample Emit count of the Planet controller's
+    // target system; observation only (never read by the product).
+    private readonly Dictionary<int, int> particleEmits = new Dictionary<int, int>();
+    private readonly Dictionary<int, int> particleEmitSeen = new Dictionary<int, int>();
     // A1: the native Gun.Attack result the action gun answered (owner-side empty-click negative
     // control).  Counted by result name so the action stage can diff one window; observation only.
     private readonly Dictionary<string, int> attackResults = new Dictionary<string, int>();
@@ -105,6 +110,23 @@ public sealed partial class GunSyncFixture
             if (method.Name == "SetSwitch" && args.Length == 3 && args[2].ParameterType == typeof(GameObject))
                 harmony.Patch(method, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveSwitch"));
         }
+        // H6 (#227): count the requested particle count of the native ParticleSystem.Emit
+        // overloads so the Planet 597 controller's per-fire / per-reload burst can be compared
+        // with the receiver's rebuilt particle system.  Observation only.
+        int particleEmitHooks = 0;
+        foreach (MethodInfo method in AccessTools.GetDeclaredMethods(typeof(ParticleSystem)))
+        {
+            if (method.Name != "Emit" || method.IsStatic) continue;
+            ParameterInfo[] emitArgs = method.GetParameters();
+            bool countArg = false;
+            for (int i = 0; i < emitArgs.Length; i++)
+                if (emitArgs[i].ParameterType == typeof(int)) countArg = true;
+            if (!countArg) continue;
+            harmony.Patch(method, postfix: new HarmonyMethod(typeof(GunSyncFixture), "ObserveParticleEmit"));
+            particleEmitHooks++;
+        }
+        Require(particleEmitHooks > 0, "Native particle Emit observation entry missing: ParticleSystem.Emit");
+        Note("hook", "ParticleSystem.Emit overloads=" + particleEmitHooks);
         // #226 hover: a separate gun-hover.tsv carries native hover instances (owner) and the
         // product's owned presentation proxies (receiver).  Hooks are fixture-side only: the receiver
         // process must never run native hover creation/Fire/OnDestroy, which is the A1 asymmetry.
@@ -979,7 +1001,18 @@ public sealed partial class GunSyncFixture
             catch (Exception error) { SkipBrokenChild(side, animator, error); }
         }
         foreach (ParticleSystem particles in owner.GetComponentsInChildren<ParticleSystem>(true))
-            state.Add("particles:" + particles.name + ":" + particles.particleCount + ":" + particles.isPlaying);
+        {
+            int id = particles.GetInstanceID();
+            int total, seen;
+            particleEmits.TryGetValue(id, out total);
+            particleEmitSeen.TryGetValue(id, out seen);
+            particleEmitSeen[id] = total;
+            // H6 (#227): emits=<delta since the previous sample>/<total>, then the particle
+            // transform position (the native controller mirrors only its Y sign on flip).
+            state.Add("particles:" + particles.name + ":" + particles.particleCount + ":" + particles.isPlaying
+                + ":emits" + (total - seen) + "/" + total + ":" + particles.transform.localPosition);
+        }
+        if (particleEmitSeen.Count > 4096) particleEmitSeen.Clear();
         foreach (tk2dBaseSprite child in owner.GetComponentsInChildren<tk2dBaseSprite>(true))
             state.Add("sprite:" + child.name + ":" + child.spriteId + ":" + child.FlipY + ":"
                 + (child.renderer != null && child.renderer.enabled) + ":" + child.transform.localPosition);
@@ -989,6 +1022,28 @@ public sealed partial class GunSyncFixture
             Note("visual-children", side + " " + current);
             lastChildren[side] = current;
         }
+    }
+
+    // H6 (#227): postfix for the native ParticleSystem.Emit overloads.  Counts the requested
+    // particle count per instance so SampleChildren can expose the per-sample delta.
+    public static void ObserveParticleEmit(ParticleSystem __instance, object[] __args)
+    {
+        GunSyncFixture p = instance;
+        if (p == null || !p.active || !p.functional || __instance == null) return;
+        try
+        {
+            int count = 0;
+            if (__args != null)
+                for (int i = 0; i < __args.Length; i++)
+                    if (__args[i] is int) { count = (int)__args[i]; break; }
+            if (count <= 0) count = 1;
+            int id = __instance.GetInstanceID();
+            int total;
+            p.particleEmits.TryGetValue(id, out total);
+            p.particleEmits[id] = total + count;
+            if (p.particleEmits.Count > 4096) p.particleEmits.Clear();
+        }
+        catch (Exception) { p.observationDrops++; }
     }
 
     private static string F(double value) { return value.ToString("F6", CultureInfo.InvariantCulture); }

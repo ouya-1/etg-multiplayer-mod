@@ -3491,6 +3491,12 @@ namespace EtgMultiplayer
                 if (peer == null) return;
                 RemoteGunVisual visual;
                 if (!remoteGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
+                // #227: rebuild the gun's native child presentation (Tachyon 562 idle VFX,
+                // Gunderfury 732 tier idle VFX, Planet 597 particle system) from the receiver's
+                // own gun template.  This per-drawn-frame hook runs after the :1854-1865 sprite
+                // swap and must not require drawReady (set at :1916, later).  Zero wire.
+                try { TickRemoteGunChildPresentation(slot); }
+                catch (Exception e) { LogGunVfxFailure("child", e); }
                 RemoteGunVfxLease lease = RemoteGunVfxLeaseFor(slot, visual.go);
                 if (lease == null) return;
                 float angle = visual.aimAngle * 360f / 65535f;
@@ -4462,6 +4468,9 @@ namespace EtgMultiplayer
 
         private void RetireRemoteGunVfx(int slot)
         {
+            // #227: the rebuilt native child presentation (idle VFX/particle system) belongs to
+            // this gun visual lease; every teardown path reaches this funnel.
+            RetireRemoteGunChildPresentation(slot);
             // #228 RF-9: transient reload-scene copies (flame jet/hole VFX) belong to the gun
             // visual lease and are retired with it.  A scheduled interrupt spawn is NOT cancelled
             // here (native keeps spawning after the gun left the hand); only a session/epoch
