@@ -8,7 +8,7 @@ if ($Label -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid label' }
 $run = Join-Path $project ('local\weapon-presentation-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (Test-Path -LiteralPath $run) { throw 'Evidence exists' }
 $inputs = New-Item -ItemType Directory -Path (Join-Path $run 'inputs')
-foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerPlayerShots.cs','EtgMultiplayerProtocol.cs')) {
+foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerPlayerShots.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerGunPresentation.cs')) {
     Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
 }
 foreach ($name in @('EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerMod.cs')) {
@@ -55,6 +55,7 @@ $members = @{
         'WeaponSecondaryBlockSize','WeaponSecondaryOffset','RemoteSecondarySample','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchSecondaryGunSlots','lastLocalSecondaryGunId','lastLocalSecondaryBaseSprite','lastLocalSecondaryCollectionHash','lastLocalSecondaryContentHash','lastLocalSecondaryClipCount','lastLocalSecondaryPresent','localSecondarySwitches','secondaryPresenceSamples','secondaryFooterMisses','remoteSecondarySamplesReceived','remoteSecondaryRetired','remoteSecondarySpriteFallbacks','remoteSecondaryCollectionMismatches','lastSecondaryPhase','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual','CreateRemoteSecondaryGunVisual','ApplyRemoteSecondaryGunSprite','DisposeRemoteSecondaryGunVisual','SetRemoteGunVisualsVisible','SetRemoteGunRendererVisible','SlashPhase','localSwordAnimWasPlaying','localSlashUnobservableLogged','localSlashLatchUntil','SlashLatchSeconds'
     )
     'EtgMultiplayerPlayerShots.cs' = @('RemoteCasingWorldPosition','SpawnRemoteShellCasing','RemoteGunClipFps','remoteCasingMountFallbacks','remoteCasingsSpawned')
+    'EtgMultiplayerGunPresentation.cs' = @('RetireRemoteGunPresentation','RetireAllRemoteGunPresentations','TickRemoteGunPresentation','CreateRemoteMuzzlePool','LogRemoteGunPresentation','UpdateRemoteGunPresentationAnchor','StartRemoteGunPresentation','RemoteGunPresentation','remoteGunPresentations','RemoteGunMuzzlePosition','remoteGunPresentationLogAt','RemoteGunPresentationRecord','RemoteGunPresentationLimit','RemoteGunPresentationLogSeconds')
     'EtgMultiplayerPlayerPresentation.cs' = @(
         'PresLink','PresBodyResource','PresShooterHidden','PresDowned','PresStealth','PresReady',
         'PresReasonCount','PresHiddenMask','RemotePresentation','remotePresentations',

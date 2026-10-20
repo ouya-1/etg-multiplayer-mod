@@ -177,6 +177,11 @@ public class Gun : UnityEngine.Object
     public string shootAnimation;
     public string reloadAnimation, emptyReloadAnimation;
     public float AdjustedReloadTime;
+    public string gunSwitchGroup;
+    public bool isAudioLoop;
+    public bool preventRotation;
+    public bool usesContinuousMuzzleFlash;
+    public VFXPool muzzleFlashEffects;
     public GameObject shellCasing, clipObject;
     public int shellsToLaunchOnReload, reloadShellLaunchFrame, clipsToLaunchOnReload, reloadClipLaunchFrame;
     public object CurrentOwner;
@@ -187,9 +192,32 @@ public class Gun : UnityEngine.Object
     public T GetComponent<T>() where T : class { return null; }
 }
 public class Projectile : Component { }
+// #222 窄修：GunPresentation 的远程枪口池只读取/包装这几项；夹具给最小声明（不复制产品行为）。
+// #222 窄修：远程枪口循环音走 WWise；夹具只给无副作用的最小 API 声明（记录为边界，不复制音频行为）。
+public enum AKRESULT { AK_Success, AK_Fail }
+public static class AkSoundEngine
+{
+    public static void SetObjectPosition(GameObject gameObject, Transform transform) { }
+    public static AKRESULT RegisterGameObj(GameObject gameObject) { return AKRESULT.AK_Success; }
+    public static void SetSwitch(string switchGroup, string switchValue, GameObject gameObject) { }
+    public static uint PostEvent(string eventName, GameObject gameObject) { return 0u; }
+    public static void UnregisterGameObj(GameObject gameObject) { }
+    public static void StopPlayingID(uint playingId) { }
+}
+public enum VFXPoolType { None, Muzzle }
+public class VFXComplex { public object[] effects; }
+public class VFXPool
+{
+    public VFXPoolType type;
+    public VFXComplex[] effects;
+    public void SpawnAtPosition(Vector3 position, float zRotation, Transform parent, Vector2 first, Vector2 second, float depthOffset, bool flag) { }
+    public void DestroyAll() { }
+}
 public class ProjectileModule
 {
     public Projectile projectile;
+    public enum ShootStyle { Projectile, Beam }
+    public ShootStyle shootStyle;
     public Projectile GetCurrentProjectile() { return projectile; }
 }
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
@@ -207,6 +235,7 @@ public class PlayerController : Component
 public class GameManager
 {
     public static GameManager Instance;
+    public static bool AUDIO_ENABLED = true;
     public PlayerController PrimaryPlayer;
     public bool IsLoadingLevel;
 }
