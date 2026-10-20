@@ -149,6 +149,7 @@ public class ProjectileVolleyData { public List<ProjectileModule> projectiles = 
 public class PlayerController : Component
 {
     public Gun CurrentGun;
+    public Gun CurrentSecondaryGun;
     public Vector3 CenterPosition;
     public Vector2 unadjustedAimPoint;
     public bool IsDodgeRolling;
